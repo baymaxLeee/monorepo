@@ -48,11 +48,11 @@ function statusIcon(status: ToolState): ReactNode {
     case "input-streaming":
       return <CircleIcon className="size-4" />;
     case "output-available":
-      return <CheckCircleIcon className="size-4 text-foreground" />;
+      return <CheckCircleIcon className="size-4 text-success-foreground" />;
     case "output-denied":
-      return <XCircleIcon className="size-4 text-orange-600" />;
+      return <XCircleIcon className="size-4 text-warning-foreground" />;
     case "output-error":
-      return <XCircleIcon className="size-4 text-red-600" />;
+      return <XCircleIcon className="size-4 text-destructive" />;
     default:
       return <CircleIcon className="size-4" />;
   }

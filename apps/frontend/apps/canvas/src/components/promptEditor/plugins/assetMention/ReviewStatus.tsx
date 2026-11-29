@@ -1,5 +1,5 @@
 import { Tooltip, TooltipContent, TooltipTrigger, Button } from "@repo/design-system";
-import { ArrowRight, ShieldCheck as IconCompliancePlanarity } from "lucide-react";
+import { ArrowRight, Shield, ShieldCheck, ShieldX } from "lucide-react";
 
 import { asset as assetIDL } from "@/domain";
 import t from "@/utils/i18n";
@@ -8,10 +8,11 @@ import type { AssetMentionItem } from "./types";
 
 type ShieldTone = "muted" | "processing" | "approved" | "failed";
 
-const ICON_TONE_CLASSES: Record<Exclude<ShieldTone, "processing">, string> = {
-  approved: "[&>path:first-child]:fill-[#369AFE]",
-  failed: "[&>path:first-child]:fill-[#BD7E00]",
-  muted: "[&>path:first-child]:fill-[#C7CCD6]",
+const reviewToneClasses: Record<ShieldTone, string> = {
+  approved: "text-success-foreground",
+  failed: "text-destructive",
+  processing: "text-primary",
+  muted: "text-muted-foreground",
 };
 
 export function ReviewShield({ tone }: { tone: ShieldTone }) {
@@ -23,9 +24,8 @@ export function ReviewShield({ tone }: { tone: ShieldTone }) {
       />
     );
   }
-  return (
-    <IconCompliancePlanarity aria-hidden className={`shrink-0 ${ICON_TONE_CLASSES[tone]}`} height="14" width="14" />
-  );
+  const Icon = { approved: ShieldCheck, failed: ShieldX, muted: Shield }[tone];
+  return <Icon aria-hidden className={`shrink-0 ${reviewToneClasses[tone]}`} size={14} />;
 }
 
 function ReviewActionArrow() {
@@ -112,7 +112,7 @@ export function AssetReviewMark({ asset, showDetails = false }: { asset: AssetMe
   const mark = (
     <span
       aria-label={t("审核状态：{status}", { status: t("审核通过") })}
-      className="inline-flex shrink-0 items-center justify-center"
+      className="inline-flex shrink-0 items-center justify-center rounded-full bg-success p-0.5"
     >
       <ReviewShield tone="approved" />
     </span>
@@ -151,23 +151,16 @@ export function AssetReviewFooter({
   const canAddToLibrary = Boolean(onAddToLibrary) && approved.length > 0;
   const tone = approved.length ? "approved" : reviewTone(review);
   let label = t("未审核");
-  let labelClass = "text-muted-foreground";
   let detail: string | undefined;
-  let detailClass = "";
   if (approved.length) {
     label = t("审核通过");
-    labelClass = "font-medium text-[#3491FA]";
     detail =
       approved.length > 1 ? t("{count}个预置权益包", { count: approved.length }) : reviewPackageName(approved[0]);
-    detailClass = "text-[#57A9FB]";
   } else if (review?.Status === assetIDL.AssetReviewStatus.FAILED) {
     label = t("审核未通过");
-    labelClass = "font-medium text-[#C04F00]";
     detail = review.FailureReason ? `( ${review.FailureReason} )` : undefined;
-    detailClass = "text-[#FF832B]";
   } else if (review) {
     label = t("审核中");
-    labelClass = "font-medium text-primary";
   }
 
   return (
@@ -176,9 +169,9 @@ export function AssetReviewFooter({
         canSubmit ? "group-hover:bg-muted" : ""
       }`}
     >
-      <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
+      <div className={`flex min-w-0 flex-1 items-center gap-1 overflow-hidden ${reviewToneClasses[tone]}`}>
         <ReviewShield tone={tone} />
-        <span className={`shrink-0 ${labelClass}`}>{label}</span>
+        <span className={tone === "muted" ? "shrink-0" : "shrink-0 font-medium"}>{label}</span>
         {detail ? (
           approved.length > 1 ? (
             <Tooltip>
@@ -189,7 +182,7 @@ export function AssetReviewFooter({
                       count: approved.length,
                       names: approved.map(reviewPackageName).join("、"),
                     })}
-                    className={`min-w-0 flex-1 cursor-help truncate underline decoration-dotted underline-offset-2 ${detailClass}`}
+                    className="min-w-0 flex-1 cursor-help truncate underline decoration-dotted underline-offset-2"
                   >
                     {detail}
                   </span>
@@ -206,7 +199,7 @@ export function AssetReviewFooter({
               </TooltipContent>
             </Tooltip>
           ) : (
-            <span className={`min-w-0 flex-1 truncate ${detailClass}`} title={detail}>
+            <span className="min-w-0 flex-1 truncate" title={detail}>
               {detail}
             </span>
           )

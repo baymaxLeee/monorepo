@@ -68,7 +68,8 @@ export function ContextUsage({ value, loading, ...props }: ContextUsageProps) {
   const categoryDenominator = usedTokens;
   const remainingBeforeCompaction =
     usedTokens != null && autoCompactAt != null ? Math.max(0, autoCompactAt - usedTokens) : null;
-  const ringClass = fraction >= 0.9 ? "text-destructive" : fraction >= 0.7 ? "text-amber-500" : "text-muted-foreground";
+  const ringClass =
+    fraction >= 0.9 ? "text-destructive" : fraction >= 0.7 ? "text-warning-foreground" : "text-muted-foreground";
 
   return (
     <Popover {...props}>

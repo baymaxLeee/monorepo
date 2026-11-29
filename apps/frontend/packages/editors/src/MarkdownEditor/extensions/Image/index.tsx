@@ -162,19 +162,16 @@ export const ImageNodeView: React.FC<NodeViewProps> = (props) => {
 
   return (
     <NodeViewWrapper
-      className={cn(
-        "relative inline-block leading-none outline-none",
-        selected && "outline outline-2 outline-blue-500",
-      )}
+      className={cn("relative inline-block leading-none outline-none", selected && "outline outline-2 outline-ring")}
     >
       <img className="block max-w-full" src={imgSrc} alt={alt} title={title} />
       {loading && !error && (
-        <div className="absolute inset-0 flex items-center justify-center bg-white/60">
+        <div className="absolute inset-0 flex items-center justify-center bg-background/80">
           <Loader2 className="size-6 animate-spin text-muted-foreground" />
         </div>
       )}
       {error && (
-        <div className="absolute inset-0 flex items-center justify-center border border-red-500/60 bg-red-500/10 text-xs leading-none text-red-700">
+        <div className="absolute inset-0 flex items-center justify-center border border-destructive/40 bg-card text-xs leading-none text-destructive">
           上传失败
         </div>
       )}

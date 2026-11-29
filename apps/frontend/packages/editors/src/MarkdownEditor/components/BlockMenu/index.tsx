@@ -74,11 +74,11 @@ export const BlockMenu: React.FC<BlockMenuProps> = ({ editor }) => {
               <button
                 type="button"
                 aria-label="插入块"
-                className="group/blockmenu-trigger flex size-6 cursor-pointer select-none items-center justify-center rounded border bg-background transition-all hover:scale-105 hover:border-blue-500 hover:bg-blue-50 active:scale-95"
+                className="group/blockmenu-trigger flex size-6 cursor-pointer select-none items-center justify-center rounded border bg-background transition-all hover:scale-105 hover:border-ring hover:bg-accent active:scale-95"
               />
             }
           >
-            <span className="font-serif text-lg font-light leading-none text-muted-foreground transition-colors group-hover/blockmenu-trigger:text-blue-600">
+            <span className="font-serif text-lg font-light leading-none text-muted-foreground transition-colors group-hover/blockmenu-trigger:text-accent-foreground">
               +
             </span>
           </PopoverTrigger>

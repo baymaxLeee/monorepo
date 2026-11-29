@@ -1,7 +1,7 @@
 import { Loader2Icon, PlaySquareIcon } from "lucide-react";
 
 import { parseToolOutcome, toolOutcomePayload } from "../lib/tool-outcome";
-import { ChatMediaCard } from "./ChatMediaCard";
+import { ChatMediaCard, ChatMediaError } from "./ChatMediaCard";
 
 export type GenerateVideoOutput = {
   ok: boolean;
@@ -48,11 +48,7 @@ export function ChatVideoCard({
   const completed = parsed?.status === "completed" && Boolean(fileId);
 
   if (failed) {
-    return (
-      <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs leading-relaxed text-red-700">
-        {errorText?.trim() || parsed?.error?.trim() || "视频生成失败。"}
-      </div>
-    );
+    return <ChatMediaError>{errorText?.trim() || parsed?.error?.trim() || "视频生成失败。"}</ChatMediaError>;
   }
 
   if (completed && fileId) {

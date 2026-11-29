@@ -2024,7 +2024,7 @@ function StudioContent() {
       />
       {showModelAvailabilityWarning ? (
         <div
-          className={`bg-amber-50 dark:bg-amber-950 px-6 py-2 text-(length:--text-compact) text-amber-800 dark:text-amber-200 ${
+          className={`bg-warning px-6 py-2 text-compact text-warning-foreground ${
             view === "canvas"
               ? `absolute right-0 top-[48px] z-20 ${assetsOpen ? "left-[300px]" : "left-0"}`
               : "shrink-0"
@@ -2072,9 +2072,7 @@ function StudioContent() {
                     variant="ghost"
                     aria-label={t(assetsOpen ? "折叠项目资产" : "展开项目资产")}
                     className={`flex h-6 w-6 cursor-pointer items-center justify-center rounded-[8px] border-0 ${
-                      assetsOpen
-                        ? "bg-[transparent]"
-                        : "bg-[color-mix(in_srgb,#f6f6f6_70%,transparent)] backdrop-blur-[16px]"
+                      assetsOpen ? "bg-[transparent]" : "bg-muted/70 backdrop-blur-[16px]"
                     }`}
                     onClick={() => setAssetsOpen((open) => !open)}
                     type="button"

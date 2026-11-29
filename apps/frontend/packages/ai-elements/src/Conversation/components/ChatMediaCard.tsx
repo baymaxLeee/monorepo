@@ -1,5 +1,14 @@
+import { Alert } from "@repo/design-system/shadcn/alert";
 import { cn } from "@repo/shared";
 import type { LucideIcon } from "lucide-react";
+
+export function ChatMediaError({ children }: { children: string }) {
+  return (
+    <Alert variant="destructive" role="note" className="px-3 text-xs leading-relaxed">
+      {children}
+    </Alert>
+  );
+}
 
 export function ChatMediaCard({
   icon: Icon,

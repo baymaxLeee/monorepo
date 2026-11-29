@@ -14,8 +14,8 @@ export function SessionTraceLine({
       status={status === "completed" || status === "cancelled" ? undefined : status}
       data-status={status}
       className={cn(
-        status === "completed" && "*:data-[slot=trace-icon]:text-green-600",
-        status === "cancelled" && "*:data-[slot=trace-icon]:text-orange-600",
+        status === "completed" && "*:data-[slot=trace-icon]:text-success-foreground",
+        status === "cancelled" && "*:data-[slot=trace-icon]:text-warning-foreground",
         status === "running" && "*:data-[slot=trace-icon]:text-primary",
         className,
       )}

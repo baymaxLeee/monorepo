@@ -22,7 +22,7 @@ const supportedLanguages: string[] = [...lowlight.listLanguages(), "html"].sort(
 const ACTION_BTN_CLS =
   "flex h-6 cursor-pointer select-none items-center gap-1 rounded px-2 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground";
 
-const ACTION_BTN_ACTIVE_CLS = "bg-blue-50 text-blue-600 hover:text-blue-600";
+const ACTION_BTN_ACTIVE_CLS = "bg-accent text-accent-foreground hover:text-accent-foreground ring-1 ring-ring";
 
 export const CodeBlockComponent: React.FC<NodeViewProps> = ({ node, updateAttributes }) => {
   const { language, title } = node.attrs;
@@ -46,7 +46,7 @@ export const CodeBlockComponent: React.FC<NodeViewProps> = ({ node, updateAttrib
     <NodeViewWrapper className="my-2 w-full">
       <div
         className={cn(
-          "flex flex-col overflow-hidden rounded-lg border bg-muted transition-[border-color,box-shadow] duration-200 hover:border-blue-400/60 hover:shadow-[0_0_0_1px_rgba(59,130,246,0.1)]",
+          "flex flex-col overflow-hidden rounded-lg border bg-muted transition-[border-color,box-shadow] duration-200 hover:border-ring hover:ring-1 hover:ring-ring/20",
           isCollapsed ? "h-10" : "min-h-10",
         )}
       >

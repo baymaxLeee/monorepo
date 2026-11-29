@@ -93,10 +93,13 @@ Vercel 的 Title Case、英文文案使用 `&` 等品牌规则不直接套用到
 - 次级区域：`secondary` / `secondary-foreground`
 - 弱化区域：`muted` / `muted-foreground`
 - 悬停和选择：`accent` / `accent-foreground`
-- 危险操作：`destructive` / `destructive-foreground`
+- 成功与警告使用 `success` / `success-foreground` 和 `warning` / `warning-foreground`。用 `bg-success` 或 `bg-warning` 作为提示底色，配对的前景色用于文字与图标，也可直接用于页面、卡片或浮层。
+- 失败消息在普通表面使用 `text-destructive`。实心危险操作使用 `bg-destructive text-destructive-foreground`。
 - 结构与焦点：`border`、`input`、`ring`
 - 数据图表：`chart-1` 至 `chart-5`
 - 应用侧栏：完整 `sidebar-*` token 组
+
+状态必须同时有文字或可识别的图标。调整色值时，在浅色和深色下分别验证普通状态文字与实际背景的对比度至少为 4.5∶1，包含悬停后的背景。新增公共颜色按 shadcn 的方式成对定义，并按 Geist 的背景、文字和图标用途选色。[shadcn Theming](https://ui.shadcn.com/docs/theming#adding-new-tokens) · [Geist Colors](https://vercel.com/geist/colors)
 
 ### 主题从浏览器到微前端
 

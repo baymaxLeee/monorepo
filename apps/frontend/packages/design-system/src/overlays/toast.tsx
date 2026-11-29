@@ -61,7 +61,7 @@ function ToastIcon({ type }: { type: string | undefined }) {
   let icon: React.ReactNode = null;
 
   if (type === "success") {
-    icon = <CircleCheckIcon aria-hidden="true" />;
+    icon = <CircleCheckIcon className="text-success-foreground" aria-hidden="true" />;
   }
 
   if (type === "info") {
@@ -69,7 +69,7 @@ function ToastIcon({ type }: { type: string | undefined }) {
   }
 
   if (type === "warning") {
-    icon = <TriangleAlertIcon aria-hidden="true" />;
+    icon = <TriangleAlertIcon className="text-warning-foreground" aria-hidden="true" />;
   }
 
   if (type === "error") {

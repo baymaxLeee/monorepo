@@ -64,11 +64,7 @@ interface IProps {
 
 const colorNormalizer = typeof document !== "undefined" ? document.createElement("div") : null;
 
-/**
- * 普通图标按钮（B/I/U/S/Code/Link 等）。
- * active 仅改文字色，
- * 蓝色文字 + hover 浅灰底，跟原 Arco 工具栏视觉一致。
- */
+/** 普通图标按钮（B/I/U/S/Code/Link 等）。 */
 function btnCls(opts?: { isActive?: boolean; isDisabled?: boolean }) {
   const { isActive = false, isDisabled = false } = opts ?? {};
   return cn(
@@ -76,7 +72,7 @@ function btnCls(opts?: { isActive?: boolean; isDisabled?: boolean }) {
     isDisabled
       ? "pointer-events-none cursor-not-allowed text-muted-foreground/50 opacity-50"
       : "cursor-pointer hover:bg-accent",
-    isActive && !isDisabled && "text-blue-600",
+    isActive && !isDisabled && "bg-accent text-accent-foreground",
   );
 }
 
@@ -89,7 +85,7 @@ function triggerCls(opts?: { isActive?: boolean; isDisabled?: boolean }) {
     isDisabled
       ? "pointer-events-none cursor-not-allowed text-muted-foreground/50 opacity-50"
       : "cursor-pointer hover:bg-accent data-popup-open:bg-accent data-popup-open:[&>svg.icon-down]:rotate-180",
-    isActive && !isDisabled && "text-blue-600",
+    isActive && !isDisabled && "bg-accent text-accent-foreground",
   );
 }
 
@@ -281,7 +277,7 @@ export const ColorPickerContent = ({ editor, onClose }: { editor: Editor; onClos
                     type="button"
                     className={cn(
                       "flex size-6 cursor-pointer items-center justify-center rounded border border-border transition-all",
-                      isColorActive(item.color) ? "border-blue-600" : "hover:border-blue-600/60",
+                      isColorActive(item.color) ? "border-foreground" : "hover:border-ring",
                     )}
                     onClick={() => handleSetColor(item.color)}
                   />
@@ -308,15 +304,15 @@ export const ColorPickerContent = ({ editor, onClose }: { editor: Editor; onClos
                     className={cn(
                       "group/bg relative flex size-6 cursor-pointer items-center justify-center overflow-hidden rounded border border-transparent transition-all",
                       isBgActive(item.color)
-                        ? "scale-[0.85] border-blue-600"
-                        : "hover:scale-[0.85] hover:border-blue-600/60",
+                        ? "scale-[0.85] border-foreground"
+                        : "hover:scale-[0.85] hover:border-ring",
                     )}
                     onClick={() => handleSetBg(item.color)}
                   />
                 }
               >
                 <div
-                  className="absolute inset-0 rounded-sm transition-transform group-hover/bg:scale-95 group-hover/bg:outline group-hover/bg:outline-2 group-hover/bg:outline-white group-active/bg:scale-90"
+                  className="absolute inset-0 rounded-sm transition-transform group-hover/bg:scale-95 group-hover/bg:outline group-hover/bg:outline-2 group-hover/bg:outline-background group-active/bg:scale-90"
                   style={{ backgroundColor: item.color }}
                 >
                   {item.color === "transparent" && (
@@ -377,7 +373,7 @@ const AlignDropdownItems = ({ editor, textAlign }: { editor: Editor; textAlign: 
   };
 
   const itemCls = (active: boolean) =>
-    cn("gap-2 [&>svg]:size-4", active && "font-medium text-blue-600 focus:text-blue-600");
+    cn("gap-2 [&>svg]:size-4", active && "bg-accent font-medium text-accent-foreground");
 
   return (
     <>
@@ -472,7 +468,7 @@ const NodeTypeDropdownItems = ({
   };
 
   const itemCls = (key: string) =>
-    cn("gap-2 [&>svg]:size-4", activeNodeType === key && "font-medium text-blue-600 focus:text-blue-600");
+    cn("gap-2 [&>svg]:size-4", activeNodeType === key && "bg-accent font-medium text-accent-foreground");
 
   return (
     <>

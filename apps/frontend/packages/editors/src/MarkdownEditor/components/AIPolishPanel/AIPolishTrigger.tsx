@@ -34,7 +34,7 @@ export const AIPolishTrigger = ({ editor, onOpen, showDivider = false }: AIPolis
             <button
               type="button"
               aria-label="AI 润色"
-              className="inline-flex h-7 select-none items-center justify-center gap-1 rounded-md px-1.5 text-blue-600 transition-colors hover:bg-accent [&>svg]:size-4"
+              className="inline-flex h-7 select-none items-center justify-center gap-1 rounded-md px-1.5 text-foreground transition-colors hover:bg-accent hover:text-accent-foreground [&>svg]:size-4"
               onMouseDown={(event) => event.preventDefault()}
               onClick={onOpen}
             />
