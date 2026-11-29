@@ -1,5 +1,7 @@
 line-length = 120
 target-version = "py314"
+# Keep Python tooling state inside the backend workspace in this polyglot monorepo.
+cache-dir = "apps/backend/.ruff_cache"
 extend-exclude = [
   "**/migrations/**",
   "**/__pycache__/**",
