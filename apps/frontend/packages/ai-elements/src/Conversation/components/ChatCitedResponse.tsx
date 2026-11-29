@@ -42,8 +42,13 @@ function citationSource(citation: Citation): SourceItem {
       };
 }
 
-function resolvedCitationSource(citation: Citation, sources: SourceItem[]): SourceItem {
-  return sources.find((source) => sourceId(source) === citation.source.id) ?? citationSource(citation);
+function listedCitationIndex(citation: Citation, sources: SourceItem[]) {
+  const evidence = citation.source;
+  return sources.findIndex(
+    (source) =>
+      sourceId(source) === evidence.id ||
+      (evidence.sourceType === "url" && "url" in source && source.url === evidence.url),
+  );
 }
 
 function CitationLink({ href, children }: { href?: string; children?: ReactNode }) {
@@ -103,8 +108,9 @@ function CitationMarker({
   const citationIndex = typeof rawIndex === "number" ? rawIndex : Number(rawIndex);
   const citation = Number.isInteger(citationIndex) ? citations[citationIndex] : undefined;
   if (!citation) return <sup {...props} />;
-  const source = resolvedCitationSource(citation, sources);
-  const listedSourceIndex = sources.findIndex((candidate) => sourceId(candidate) === citation.source.id);
+
+  const listedSourceIndex = listedCitationIndex(citation, sources);
+  const source = sources[listedSourceIndex] ?? citationSource(citation);
   return (
     <InlineCitation
       source={source}
@@ -155,9 +161,9 @@ export function ChatCitedResponse({
       {unpositionedCitations.length ? (
         <span className="mt-1 flex flex-wrap gap-1" aria-label="此文本的引用">
           {unpositionedCitations.map((citation) => {
-            const source = resolvedCitationSource(citation, sources);
             const citationIndex = citations.indexOf(citation);
-            const listedSourceIndex = sources.findIndex((candidate) => sourceId(candidate) === citation.source.id);
+            const listedSourceIndex = listedCitationIndex(citation, sources);
+            const source = sources[listedSourceIndex] ?? citationSource(citation);
             return (
               <InlineCitation
                 key={`${citation.source.id}-${citationIndex}`}

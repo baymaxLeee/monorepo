@@ -72,8 +72,13 @@ The focused viewport's End key also uses that command so a native animated jump
 cannot finish at an outdated bottom while new chunks arrive.
 
 Tool details use [shadcn Trace disclosure](https://ui.shadcn.com/docs/ai-elements/base/tool).
-Our conversation defaults ordinary tools and terminal logs to collapsed summaries;
-approvals, questions and errors remain visible. Expanding details grows the shared
+[Terminal](https://ui.shadcn.com/docs/ai-elements/base/terminal) and
+[Sources](https://ui.shadcn.com/docs/ai-elements/base/sources) follow the Base Rhea
+demos using shared Base Nova primitives. Terminal opens when running output arrives,
+honors manual disclosure, and caps the output panel at `max-h-64`. Sources starts
+expanded and lists each URL once.
+Our conversation defaults ordinary tools to collapsed summaries;
+approvals, questions and errors remain visible. Outside Terminal, expanding details grows the shared
 viewport instead of creating another bounded output scroller. Streamdown's native
 [`codeBlockMaxHeight` and `tableMaxHeight`](https://streamdown.ai/docs/configuration)
 are set to `0` for messages, retaining horizontal scrolling for wide content.

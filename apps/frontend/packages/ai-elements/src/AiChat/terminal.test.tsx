@@ -13,15 +13,16 @@ test("bash streams a compact status by default, with command and logs available 
   const view = (output: string, isStreaming: boolean) => (
     <Terminal command={command} output={output} isStreaming={isStreaming} exitCode={isStreaming ? undefined : 0} />
   );
-  const { rerender } = render(view("日志 1", true));
-  const trigger = screen.getByRole("button", { name: /bash report.sh.*运行中/ });
+  const { rerender } = render(view("", true));
+  const trigger = screen.getByRole("button", { name: /bash report\.sh.*执行中/s });
   expect(trigger.getAttribute("aria-expanded")).toBe("false");
   expect(screen.queryByText("日志 1")).toBeNull();
   rerender(view("日志 1\n日志 2", true));
-  expect(trigger.getAttribute("aria-expanded")).toBe("false");
+  expect(trigger.getAttribute("aria-expanded")).toBe("true");
+  fireEvent.click(trigger);
   fireEvent.click(trigger);
   expect(isInaccessible(screen.getByText("日志 2"))).toBe(false);
-  expect(screen.getByText(/echo finished/).textContent).toBe(command);
+  expect(trigger.textContent).toContain(command);
   rerender(view("日志 1\n日志 2\n日志 3", false));
   expect(trigger.getAttribute("aria-expanded")).toBe("true");
   expect(isInaccessible(screen.getByText("日志 3"))).toBe(false);
@@ -37,13 +38,14 @@ test("a failed bash call exposes its failure status while details remain collaps
 
 test("a bash call opens while running and closes on completion", async () => {
   const view = render(<ChatTerminalTool input={{ command: "test" }} output={{ output: "running" }} running />);
-  const trigger = await screen.findByRole("button", { name: /test.*运行中/ });
+  const trigger = await screen.findByRole("button", { name: /test.*执行中/ });
   expect(trigger.getAttribute("aria-expanded")).toBe("true");
 
   view.rerender(
     <ChatTerminalTool input={{ command: "test" }} output={{ output: "done", exit_code: 0 }} running={false} />,
   );
   expect(trigger.getAttribute("aria-expanded")).toBe("false");
+  expect(trigger.textContent).toContain("已完成");
   fireEvent.click(trigger);
   expect(screen.getByText("done")).toBeTruthy();
 });

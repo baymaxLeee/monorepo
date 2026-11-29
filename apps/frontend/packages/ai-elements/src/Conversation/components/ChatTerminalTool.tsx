@@ -1,10 +1,9 @@
-import { TestResults } from "@repo/ai-elements";
+import { TestResults, type ToolHeaderProps } from "@repo/ai-elements";
 import { Skeleton } from "@repo/design-system";
 import { lazy, memo, Suspense, useMemo } from "react";
 
 import { parseTapResults } from "../lib/tap-results";
 import { parseToolOutcome, toolOutcomePayload } from "../lib/tool-outcome";
-import { useToolDisclosure } from "./useToolDisclosure";
 
 const Terminal = lazy(() => import("@repo/ai-elements/terminal").then((module) => ({ default: module.Terminal })));
 
@@ -13,11 +12,13 @@ export function ChatTerminalTool({
   output,
   errorText,
   running,
+  state,
 }: {
   input: unknown;
   output: unknown;
   errorText?: string;
   running: boolean;
+  state?: ToolHeaderProps["state"];
 }) {
   const args = input && typeof input === "object" ? (input as Record<string, unknown>) : {};
   const outcome = parseToolOutcome(output);
@@ -26,7 +27,6 @@ export function ChatTerminalTool({
   const exitCode = result.exit_code;
   const stdout = typeof result.output === "string" ? result.output : "";
   const failure = errorText ?? (outcome?.ok === false ? outcome.error.message : undefined);
-  const disclosure = useToolDisclosure(!running);
   return (
     <TerminalContent
       command={
@@ -39,7 +39,7 @@ export function ChatTerminalTool({
       stdout={stdout}
       failure={failure}
       running={running}
-      {...disclosure}
+      state={state}
       exitCode={typeof exitCode === "number" ? exitCode : undefined}
     />
   );
@@ -52,16 +52,14 @@ const TerminalContent = memo(function TerminalContent({
   stdout,
   failure,
   running,
-  open,
-  onOpenChange,
+  state,
   exitCode,
 }: {
   command: string;
   stdout: string;
   failure?: string;
   running: boolean;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
+  state?: ToolHeaderProps["state"];
   exitCode?: number;
 }) {
   const suites = useMemo(() => (!running ? parseTapResults(stdout) : null), [stdout, running]);
@@ -74,10 +72,9 @@ const TerminalContent = memo(function TerminalContent({
           command={command}
           output={output}
           isStreaming={running}
+          state={state}
           failed={failure !== undefined || (exitCode !== undefined && exitCode !== 0)}
           exitCode={exitCode}
-          open={open}
-          onOpenChange={onOpenChange}
         />
       </Suspense>
     </>

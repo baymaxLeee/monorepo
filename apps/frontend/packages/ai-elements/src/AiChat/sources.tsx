@@ -1,4 +1,3 @@
-import { Badge } from "@repo/design-system/shadcn/badge";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@repo/design-system/shadcn/hover-card";
 import {
   Trace,
@@ -11,7 +10,7 @@ import {
 } from "@repo/design-system/shadcn/trace";
 import { cn, getErrorMessage, isPublicHttpUrl } from "@repo/shared";
 import type { Citation, SourceDocumentUIPart, SourceUrlUIPart } from "ai";
-import { ExternalLinkIcon, LinkIcon } from "lucide-react";
+import { ArrowUpRightIcon, GlobeIcon } from "lucide-react";
 import { useState, type ComponentProps, type ReactNode } from "react";
 
 export type SourceItem =
@@ -47,7 +46,7 @@ export function Sources({
   }
   return (
     <Trace className={cn("not-prose", className)}>
-      <TraceCollapsible {...props}>
+      <TraceCollapsible defaultOpen {...props}>
         {children ?? (
           <>
             <SourcesTrigger count={sources?.length ?? 0} />
@@ -72,12 +71,12 @@ export type SourcesTriggerProps = ComponentProps<typeof TraceCollapsibleTrigger>
 
 export function SourcesTrigger({ className, count, children, ...props }: SourcesTriggerProps) {
   return (
-    <TraceCollapsibleTrigger className={cn("flex items-center gap-2", className)} {...props}>
+    <TraceCollapsibleTrigger className={cn("rounded-lg focus-visible:ring-ring/30", className)} {...props}>
       {children ?? (
         <>
           <TraceLine>
             <TraceIcon>
-              <LinkIcon />
+              <GlobeIcon />
             </TraceIcon>
             <TraceTitle>使用了 {count} 个来源</TraceTitle>
           </TraceLine>
@@ -89,8 +88,12 @@ export function SourcesTrigger({ className, count, children, ...props }: Sources
 
 export type SourcesContentProps = ComponentProps<typeof TraceCollapsibleContent>;
 
-export function SourcesContent({ className, ...props }: SourcesContentProps) {
-  return <TraceCollapsibleContent className={cn("flex flex-col gap-2", className)} {...props} />;
+export function SourcesContent({ children, ...props }: SourcesContentProps) {
+  return (
+    <TraceCollapsibleContent {...props}>
+      <Trace>{children}</Trace>
+    </TraceCollapsibleContent>
+  );
 }
 
 function sourceKey(source: SourceItem, index: number) {
@@ -119,61 +122,40 @@ export function Source({
   ...props
 }: SourceProps) {
   const value = (source ?? {}) as Record<string, unknown>;
-  const title = String(propsTitle ?? value.title ?? value.filename ?? value.url ?? propsHref ?? "Source");
   const rawHref = resolvedHref ?? propsHref ?? (typeof value.url === "string" ? value.url : undefined);
   const href = rawHref && isSafeResolvedHref(rawHref) ? rawHref : undefined;
-  const content = children ?? (
-    <>
-      <TraceIcon>
-        <LinkIcon />
-      </TraceIcon>
-      <TraceTitle>{title}</TraceTitle>
-      {source?.type ? (
-        <Badge variant="outline" className="h-5 shrink-0 text-[10px]">
-          {source.type.replace("source-", "")}
-        </Badge>
-      ) : null}
-      {href ? <ExternalLinkIcon className="size-3 shrink-0 text-muted-foreground" /> : null}
-    </>
+  const hostname = href && isPublicHttpUrl(href) ? new URL(href).hostname : undefined;
+  const title = String(propsTitle ?? value.title ?? value.filename ?? hostname ?? value.url ?? propsHref ?? "来源");
+  const content = (
+    <TraceLine>
+      <TraceTitle title={title}>
+        {children ?? title}
+        {href && <span className="sr-only">（在新标签页中打开）</span>}
+      </TraceTitle>
+      {href && (
+        <TraceIcon>
+          <ArrowUpRightIcon />
+        </TraceIcon>
+      )}
+    </TraceLine>
   );
-  if (!href && onOpen)
+  if (href)
+    return (
+      <a className={className} href={href} title={propsTitle} rel="noreferrer" target="_blank" {...props}>
+        {content}
+      </a>
+    );
+  if (onOpen)
     return (
       <SourceAction
         onOpen={onOpen}
-        className={cn(
-          "flex min-w-0 items-center gap-2 rounded-md border bg-background px-3 py-2 text-left text-xs hover:bg-accent",
-          className,
-        )}
+        className={cn("max-w-full rounded-lg focus-visible:ring-2 focus-visible:ring-ring", className)}
         aria-label={props["aria-label"]}
       >
         {content}
       </SourceAction>
     );
-  if (!href) {
-    return (
-      <div
-        className={cn("flex min-w-0 items-center gap-2 rounded-md border bg-background px-3 py-2 text-xs", className)}
-      >
-        {content}
-      </div>
-    );
-  }
-  return (
-    <a
-      className={cn(
-        "flex min-w-0 items-center gap-2 rounded-md border bg-background px-3 py-2 text-xs text-foreground hover:bg-accent",
-        className,
-      )}
-      href={href}
-      title={propsTitle}
-      rel="noreferrer"
-      target="_blank"
-      {...props}
-    >
-      <TraceLine>{content}</TraceLine>
-      <span className="sr-only">（在新标签页中打开）</span>
-    </a>
-  );
+  return <div className={className}>{content}</div>;
 }
 
 export type InlineCitationProps = ComponentProps<"a"> & {

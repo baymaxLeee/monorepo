@@ -116,10 +116,15 @@ export function ChatMessageView({
         .trim(),
     [message.parts],
   );
-  const sources = useMemo(
-    () => message.parts.filter((part) => part.type === "source-url" || part.type === "source-document"),
-    [message.parts],
-  );
+  const sources = useMemo(() => {
+    const urls = new Set<string>();
+    return message.parts.flatMap((part): SourceItem[] => {
+      if (part.type === "source-document") return [part];
+      if (part.type !== "source-url" || urls.has(part.url)) return [];
+      urls.add(part.url);
+      return [part];
+    });
+  }, [message.parts]);
   const openImagePreview = useChatStore((s) => s.openImagePreview);
   useEffect(
     () => () => {

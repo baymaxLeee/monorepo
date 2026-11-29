@@ -79,7 +79,7 @@ test("preliminary terminal output remains open until the tool reaches a final st
     toolMetadata: { agent: { uiKind: "terminal" } },
   };
   const view = render(message(preliminary));
-  const trigger = await screen.findByRole("button", { name: /test.*运行中/ });
+  const trigger = await screen.findByRole("button", { name: /test.*执行中/ });
   expect(trigger.getAttribute("aria-expanded")).toBe("true");
 
   view.rerender(message({ ...preliminary, preliminary: false, output: { output: "done", exit_code: 0 } }));
@@ -518,4 +518,30 @@ test("an automatic rejection explains why the tool could not execute", async () 
   if (trigger.getAttribute("aria-expanded") !== "true") fireEvent.click(trigger);
   expect(await screen.findByText("patch hunk must contain a change")).toBeTruthy();
   expect(screen.getByText("工具调用被自动拒绝。")).toBeTruthy();
+});
+
+test("sources open with one row per URL and use the hostname for untitled pages", () => {
+  render(
+    <ChatMessageView
+      {...props}
+      message={{
+        id: "sources",
+        role: "assistant",
+        parts: [
+          { type: "source-url", sourceId: "1", url: "https://example.com/doc", title: "Guide | example.com" },
+          { type: "source-url", sourceId: "2", url: "https://example.com/doc" },
+          { type: "source-url", sourceId: "3", url: "https://docs.example.org/help" },
+        ],
+      }}
+    />,
+  );
+  const trigger = screen.getByRole("button", { name: "使用了 2 个来源" });
+  expect(trigger.getAttribute("aria-expanded")).toBe("true");
+  expect(screen.getAllByRole("link")).toHaveLength(2);
+  expect(screen.getByRole("link", { name: /Guide \| example.com/ }).getAttribute("target")).toBe("_blank");
+  expect(screen.getByRole("link", { name: /docs.example.org/ }).getAttribute("href")).toBe(
+    "https://docs.example.org/help",
+  );
+  fireEvent.click(trigger);
+  expect(trigger.getAttribute("aria-expanded")).toBe("false");
 });

@@ -91,6 +91,8 @@ export type ToolHeaderProps = Omit<ComponentProps<typeof TraceCollapsibleTrigger
   type: ToolPart["type"];
   state: ToolState;
   preliminary?: boolean;
+  icon?: ReactNode;
+  statusDetail?: string;
   toolName?: string;
 };
 
@@ -100,6 +102,8 @@ export function ToolHeader({
   type,
   state,
   preliminary,
+  icon,
+  statusDetail,
   toolName,
   children,
   ...props
@@ -123,11 +127,12 @@ export function ToolHeader({
     <TraceCollapsibleTrigger className={className} {...props}>
       {children ?? (
         <TraceLine status={status}>
-          <TraceIcon>
-            <WrenchIcon />
-          </TraceIcon>
-          <TraceTitle>{title ?? derivedName}</TraceTitle>
-          <TraceDescription>{preliminary ? "执行中" : (STATUS_LABELS[state] ?? state)}</TraceDescription>
+          <TraceIcon>{icon ?? <WrenchIcon />}</TraceIcon>
+          <TraceTitle title={title}>{title ?? derivedName}</TraceTitle>
+          <TraceDescription>
+            {preliminary ? "执行中" : (STATUS_LABELS[state] ?? state)}
+            {statusDetail}
+          </TraceDescription>
         </TraceLine>
       )}
     </TraceCollapsibleTrigger>

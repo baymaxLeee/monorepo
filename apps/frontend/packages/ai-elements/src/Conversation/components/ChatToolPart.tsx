@@ -115,7 +115,15 @@ export function ChatToolPart({
   }
 
   if (kind === "terminal") {
-    return <ChatTerminalTool input={input} output={output} errorText={errorText} running={!toolSettled(part)} />;
+    return (
+      <ChatTerminalTool
+        state={part.state}
+        input={input}
+        output={output}
+        errorText={errorText}
+        running={!toolSettled(part)}
+      />
+    );
   }
 
   if (kind === "subagent") {
