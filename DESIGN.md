@@ -98,6 +98,8 @@ Vercel 的 Title Case、英文文案使用 `&` 等品牌规则不直接套用到
 - 数据图表：`chart-1` 至 `chart-5`
 - 应用侧栏：完整 `sidebar-*` token 组
 
+Platform 在首屏绘制前解析当前浏览器的 `platform.theme` 偏好，默认跟随系统外观。应用栏底部的主题按钮一键切换浅色与深色；手动选择在刷新后保留，并同步到同源标签页。Host 的 `ThemeProvider`（next-themes）负责在 `<html>` 上更新主题 class 与原生控件的 `color-scheme`，使登录页、微前端与挂载到 body 的浮层共享同一外观。参见 [shadcn 官网切换按钮](https://github.com/shadcn-ui/ui/blob/main/apps/v4/components/mode-switcher.tsx)与 [Vercel Web Interface Guidelines](https://vercel.com/design/guidelines)。
+
 ### Token 规则
 
 - 必须使用语义 utility，例如 `bg-background`、`text-muted-foreground`、`border-border`、`ring-ring`。

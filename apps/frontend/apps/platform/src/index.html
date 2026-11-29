@@ -3,6 +3,24 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <!-- The host loads React and its stylesheet asynchronously. Set the document canvas before first paint. -->
+    <script>
+      (() => {
+        let theme;
+        try {
+          theme = localStorage.getItem("platform.theme");
+          if (theme !== null && !["light", "dark", "system"].includes(theme)) {
+            localStorage.removeItem("platform.theme");
+          }
+        } catch {}
+        if (theme !== "light" && theme !== "dark") {
+          theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        }
+        document.documentElement.classList.add(theme);
+        document.documentElement.style.colorScheme = theme;
+      })();
+    </script>
     <title>Baymax-Platform</title>
     <link rel="icon" href="data:," />
   </head>

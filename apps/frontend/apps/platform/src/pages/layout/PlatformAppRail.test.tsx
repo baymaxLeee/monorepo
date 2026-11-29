@@ -1,5 +1,6 @@
 import { TooltipProvider } from "@repo/design-system";
 import { usePlatformStore, type PlatformUser } from "@repo/runtime";
+import { screen } from "@testing-library/react";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
@@ -100,6 +101,7 @@ test("keeps registry apps in the stable rail and applies the route access policy
   expect(container.querySelector('a[aria-label="Chat"]')).toBeTruthy();
   expect(container.querySelector('a[aria-label="Canvas"]')?.getAttribute("aria-current")).toBe("page");
   expect(container.querySelector('a[aria-label="Admin"]')).toBeNull();
+  expect(screen.getByRole("button", { name: "深色模式" })).toBeTruthy();
   const account = container.querySelector<HTMLButtonElement>('button[aria-label="账号：User"]');
   expect(account).toBeTruthy();
   await act(async () => account!.click());

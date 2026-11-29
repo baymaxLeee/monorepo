@@ -1,6 +1,7 @@
 import { ErrorBoundary, toast, Toaster, TooltipProvider } from "@repo/design-system";
 import { Events, on, usePlatformStore } from "@repo/runtime";
 import { QueryClientProvider } from "@tanstack/react-query";
+import { ThemeProvider } from "next-themes";
 import { useEffect } from "react";
 import { RouterProvider } from "react-router-dom";
 import { useShallow } from "zustand/react/shallow";
@@ -39,12 +40,14 @@ export function App() {
         console.error("[platform] render error", error, info);
       }}
     >
-      <QueryClientProvider client={queryClient}>
-        <TooltipProvider>
-          <RouterProvider router={router} />
-          <Toaster />
-        </TooltipProvider>
-      </QueryClientProvider>
+      <ThemeProvider attribute="class" storageKey="platform.theme" defaultTheme="system">
+        <QueryClientProvider client={queryClient}>
+          <TooltipProvider>
+            <RouterProvider router={router} />
+            <Toaster />
+          </TooltipProvider>
+        </QueryClientProvider>
+      </ThemeProvider>
     </ErrorBoundary>
   );
 }

@@ -8,6 +8,7 @@ import { Link, useLocation } from "react-router-dom";
 import { canAccessApp } from "../../router/access";
 import { type App, loadApps } from "../../router/app-registry";
 import { PlatformUserMenu } from "./PlatformUserMenu";
+import { ThemeToggle } from "./ThemeToggle";
 
 const appIcons: Record<string, LucideIcon> = {
   admin: SettingsIcon,
@@ -79,7 +80,8 @@ export function PlatformAppRail() {
           );
         })}
       </nav>
-      <div className="mt-auto">
+      <div className="mt-auto flex flex-col items-center gap-1">
+        <ThemeToggle />
         <PlatformUserMenu />
       </div>
     </aside>
