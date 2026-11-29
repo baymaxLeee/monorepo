@@ -63,7 +63,14 @@ export function appendWorkspaceChangeEvent(messages: ModelMessage[], paths: stri
 
 export function renderExecutionEnvironment(environment: ExecutionEnvironment): string {
   assertEnvironment(environment);
-  const body = escapeXmlText(JSON.stringify(environment));
+  const body = [
+    escapeXmlText(JSON.stringify(environment)),
+    environment.deliverables === "workspace-reference"
+      ? "For each completed requested deliverable, include a Markdown link in the final response using ./ followed by its workspace-relative path."
+      : null,
+  ]
+    .filter((line): line is string => line !== null)
+    .join("\n");
   return xmlSection(INSTRUCTION_SECTION_TAGS.executionEnvironment, body)!;
 }
 

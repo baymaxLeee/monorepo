@@ -7,7 +7,6 @@ import {
   selectConversationHistory,
 } from "@repo/api/chat";
 import { getErrorMessage } from "@repo/shared";
-import { lastAssistantMessageIsCompleteWithApprovalResponses, lastAssistantMessageIsCompleteWithToolCalls } from "ai";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 
@@ -18,7 +17,7 @@ import {
   type ChatUIMessage,
 } from "../lib/chat-message";
 import {
-  hasCompletedClientTool,
+  hasCompletedClientContinuation,
   hasPendingClientTool,
   validateConversationMessages,
 } from "../lib/conversation-messages";
@@ -150,9 +149,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor, r
         messageMetadataSchema: chatMessageMetadataSchema,
         dataPartSchemas: chatDataPartSchemas,
         sendAutomaticallyWhen: (options) =>
-          pendingClientContinuationRef.current &&
-          ((hasCompletedClientTool(options.messages) && lastAssistantMessageIsCompleteWithToolCalls(options)) ||
-            lastAssistantMessageIsCompleteWithApprovalResponses(options)),
+          pendingClientContinuationRef.current && hasCompletedClientContinuation(options.messages),
         onError: (error) => {
           if (error.name !== "AbortError" && connectedChatRef.current === chat) {
             setIssue({ kind: "connection", message: error.message });
@@ -210,10 +207,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor, r
               .catch(() => {});
             return;
           }
-          const responseReady =
-            pendingClientContinuationRef.current &&
-            (hasCompletedClientTool(chat.messages) ||
-              lastAssistantMessageIsCompleteWithApprovalResponses({ messages: chat.messages }));
+          const responseReady = pendingClientContinuationRef.current && hasCompletedClientContinuation(chat.messages);
           if (!responseReady) pendingClientContinuationRef.current = false;
           transport.clearPendingRequest?.();
           setIssue(null);

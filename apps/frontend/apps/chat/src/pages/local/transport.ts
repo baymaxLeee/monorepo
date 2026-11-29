@@ -1,5 +1,6 @@
+import { hasCompletedClientContinuation, type ChatUIMessage } from "@repo/ai-elements/conversation";
 import type { DesktopBridge, DesktopEvent, LocalThread } from "@repo/runtime/desktop";
-import type { ChatTransport, UIMessage, UIMessageChunk } from "ai";
+import type { ChatTransport, UIMessageChunk } from "ai";
 
 import { localUIMessageParts } from "./local-user-message";
 
@@ -105,7 +106,7 @@ export async function attachLocalStream(
   }
 }
 
-export class LocalChatTransport implements ChatTransport<UIMessage> {
+export class LocalChatTransport implements ChatTransport<ChatUIMessage> {
   private subscription?: AbortController;
   private initial: Awaited<ReturnType<typeof attachLocalStream>> | null = null;
   constructor(
@@ -125,7 +126,7 @@ export class LocalChatTransport implements ChatTransport<UIMessage> {
     this.initial = connection;
     return this.initial.thread;
   }
-  async sendMessages(options: Parameters<ChatTransport<UIMessage>["sendMessages"]>[0]) {
+  async sendMessages(options: Parameters<ChatTransport<ChatUIMessage>["sendMessages"]>[0]) {
     if (options.trigger !== "submit-message") throw new Error("本地会话不支持重新生成已执行的工具");
     const last = options.messages.at(-1);
     const signal = this.subscribe(options.abortSignal);
@@ -135,7 +136,7 @@ export class LocalChatTransport implements ChatTransport<UIMessage> {
       if (parts.length === 0) throw new Error("需要用户消息");
       if (this.uiAgent) await this.bridge.send(this.id, parts, last.id, { uiAgent: "ui-sdk" });
       else await this.bridge.send(this.id, parts, last.id);
-    } else if (last?.role === "assistant" && this.uiAgent) {
+    } else if (last?.role === "assistant" && hasCompletedClientContinuation(options.messages)) {
       const thread = await this.bridge.getThread(this.id);
       if (!thread.turnId) throw new Error("页面工具所对应的本地轮次已经结束");
       await this.bridge.continueClientTool(this.id, thread.turnId, last);

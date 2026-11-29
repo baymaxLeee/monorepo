@@ -123,7 +123,6 @@ export interface DesktopBridge {
     messageId: string,
     mode: "follow-up" | "next-turn",
   ): Promise<{ admission: "accepted" | "duplicate"; turnId: string }>;
-  approve(id: string, approvalId: string, approved: boolean): Promise<void>;
   setExecutionPolicy(
     id: string,
     approvalPolicy: LocalApprovalPolicy,

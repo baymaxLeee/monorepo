@@ -130,7 +130,7 @@ export function ChatPanels() {
           <ResizableHandle
             key="history-resize"
             aria-label="调整会话记录宽度"
-            className="bg-transparent data-[separator=active]:bg-border data-[separator=focus]:bg-border data-[separator=hover]:bg-border"
+            className="bg-transparent focus-visible:ring-0 data-[separator=active]:bg-border data-[separator=focus]:bg-border data-[separator=hover]:bg-border"
           />
         ) : null}
         <ResizablePanel

@@ -160,11 +160,13 @@ vi.mock("@repo/design-system", () => ({
 vi.mock("../../components/ChatMessageView", () => ({
   ChatMessageView: ({
     message,
+    onAnswerClientTool,
     onToolApproval,
     busy,
     onEditMessage,
   }: {
     message: UIMessage;
+    onAnswerClientTool: (toolName: string, toolCallId: string, output: unknown) => void;
     onToolApproval: (id: string, approved: boolean) => void;
     busy: boolean;
     onEditMessage: ChatMessageViewProps["onEditMessage"];
@@ -176,6 +178,9 @@ vi.mock("../../components/ChatMessageView", () => ({
     return (
       <div data-testid={message.id} data-busy={busy}>
         {text}
+        <button onClick={() => onAnswerClientTool("ask_user", "ask", { answers: { scope: { answers: ["云端"] } } })}>
+          回答客户端工具
+        </button>
         <button onClick={() => onToolApproval("approval", true)}>授权</button>
       </div>
     );
@@ -357,6 +362,30 @@ test("hydrating an advertised UI tool never executes an action or submits a resu
   await publish();
   expect(executor).not.toHaveBeenCalled();
   expect(state.addToolOutput).not.toHaveBeenCalled();
+});
+
+test("cloud conversations provide request options to the shared client-tool continuation", async () => {
+  state.status = "ready";
+  const requestBody = { client_capabilities: { ui_agent: "ui-sdk" } };
+  render(
+    <MemoryRouter>
+      <ChatSession conversationId="conversation" requestBody={requestBody} />
+    </MemoryRouter>,
+  );
+  await waitFor(() => expect(screen.getByText("Test")).toBeTruthy());
+
+  fireEvent.click(screen.getByRole("button", { name: "回答客户端工具" }));
+
+  expect(state.addToolOutput).toHaveBeenCalledWith({
+    tool: "ask_user",
+    toolCallId: "ask",
+    output: {
+      ok: true,
+      status: "completed",
+      data: { answers: { scope: { answers: ["云端"] } } },
+    },
+    options: { body: requestBody },
+  });
 });
 
 test("editing a message on HTTP preserves its target and generates a new message id", async () => {

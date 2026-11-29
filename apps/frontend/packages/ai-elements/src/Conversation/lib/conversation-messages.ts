@@ -1,5 +1,10 @@
 import { type ConversationMessage } from "@repo/api/chat";
-import { isToolUIPart, validateUIMessages } from "ai";
+import {
+  isToolUIPart,
+  lastAssistantMessageIsCompleteWithApprovalResponses,
+  lastAssistantMessageIsCompleteWithToolCalls,
+  validateUIMessages,
+} from "ai";
 
 import { chatDataPartSchemas, chatMessageMetadataSchema, type ChatUIMessage } from "./chat-message";
 
@@ -45,6 +50,13 @@ export function hasCompletedClientTool(messages: ChatUIMessage[]): boolean {
         isClientTool(part) &&
         (part.state === "output-error" || (part.state === "output-available" && !part.preliminary)),
     );
+}
+
+export function hasCompletedClientContinuation(messages: ChatUIMessage[]): boolean {
+  return (
+    (hasCompletedClientTool(messages) && lastAssistantMessageIsCompleteWithToolCalls({ messages })) ||
+    lastAssistantMessageIsCompleteWithApprovalResponses({ messages })
+  );
 }
 
 export function isClientTool(part: Extract<ChatUIMessage["parts"][number], { toolCallId: string }>): boolean {

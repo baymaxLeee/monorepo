@@ -168,6 +168,7 @@ test("keyboard resizing updates the separator without rendering the conversation
   await mount();
   const separator = screen.getByRole("separator", { name: "调整会话记录宽度" });
   expect(separator.getAttribute("class")).toContain("bg-transparent");
+  expect(separator.getAttribute("class")).toContain("focus-visible:ring-0");
   const previous = separator.getAttribute("aria-valuenow");
   fireEvent.keyDown(separator, { key: "ArrowRight" });
   expect(separator.getAttribute("aria-valuenow")).not.toBe(previous);

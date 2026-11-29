@@ -51,9 +51,26 @@ closer AGENTS file. See the
 - Reuse official AI SDK message, stream, tool and artifact primitives. Verify
   unfamiliar APIs against installed types/source; do not invent limits or
   orchestration policy.
+- Solve systemic problems toward the long-term terminal architecture. Prefer an
+  in-place greenfield refactor of the owning module over a temporary patch,
+  compatibility shim, parallel protocol, fallback branch or duplicated state;
+  remove superseded paths and migrate every in-scope producer, consumer, test
+  and generated contract to one authoritative model.
+- Before deciding core Runtime architecture--including Turns, tool execution,
+  approvals, blocking user input, suspension/resumption, cancellation,
+  compaction and recovery--trace the corresponding local Codex and pi source
+  paths end to end. Record which behavior is verified source evidence, which is
+  an inference and where this repository intentionally differs; never claim a
+  broader upstream review than was actually performed.
 - Preserve stored data and deployment compatibility. Database changes follow the
   [migration contract](docs/开发规范/database-migrations.md): append versioned
   migrations, never rewrite applied history or reset data to make an upgrade pass.
+- Do not retain obsolete internal compatibility merely to avoid a refactor. If
+  the terminal design conflicts materially with persisted data, database models,
+  schemas or deployed-version compatibility, first present the exact impact and
+  greenfield migration/reset boundary and obtain explicit authorization for that
+  destructive scope; once authorized, implement the terminal design directly
+  without keeping the superseded architecture alive.
 - Put narrower rules in the closest AGENTS file. Do not copy owner-specific
   inventories or runbooks into this repository entry point.
 

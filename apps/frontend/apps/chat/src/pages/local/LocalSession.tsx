@@ -6,7 +6,7 @@ import {
   ChatPrompt,
   contextCompactionStatusText,
   ConversationSessionView,
-  hasCompletedClientTool,
+  hasCompletedClientContinuation,
   PageToolSession,
   modelRetryStatusText,
   type ClientToolExecutor,
@@ -19,7 +19,6 @@ import { listProviders, type ModelProvider } from "@repo/api/admin";
 import { getLocalInferenceConfig, type GetLocalInferenceConfig200 } from "@repo/api/chat";
 import type { DesktopBridge, LocalThread } from "@repo/runtime/desktop";
 import { getErrorMessage, randomId } from "@repo/shared";
-import { lastAssistantMessageIsCompleteWithToolCalls } from "ai";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { selectLocalArtifact, useLocalArtifact } from "../../stores/useLocalArtifact";
@@ -84,10 +83,7 @@ export function LocalSession({
         generateId: randomId,
         dataPartSchemas: chatDataPartSchemas,
         sendAutomaticallyWhen: (options) => {
-          const ready =
-            pendingClientContinuation.current &&
-            hasCompletedClientTool(options.messages) &&
-            lastAssistantMessageIsCompleteWithToolCalls(options);
+          const ready = pendingClientContinuation.current && hasCompletedClientContinuation(options.messages);
           if (ready) pendingClientContinuation.current = false;
           return ready;
         },
@@ -121,7 +117,6 @@ export function LocalSession({
   );
   const [status, setStatus] = useState(chat.status);
   const [state, setState] = useState(() => localSessionState(initial));
-  const approving = useRef(false);
   const scrollRef = useRef<ConversationScrollHandle>(null);
 
   useEffect(() => {
@@ -195,24 +190,7 @@ export function LocalSession({
     [initial.id],
   );
 
-  const approve = useCallback(
-    async (id: string, accepted: boolean) => {
-      if (approving.current) return;
-      approving.current = true;
-      setError(null);
-      try {
-        await bridge.approve(initial.id, id, accepted);
-        const thread = await transport.load();
-        chat.messages = thread.messages as ChatUIMessage[];
-        await chat.resumeStream();
-      } catch (cause) {
-        setError(getErrorMessage(cause));
-      } finally {
-        approving.current = false;
-      }
-    },
-    [bridge, chat, initial.id, transport, page],
-  );
+  const canContinueClientTool = useCallback(() => state.status === "waiting", [state.status]);
 
   const busy = state.status === "running" || status === "streaming" || status === "submitted";
   const updateModelBinding = useCallback(
@@ -296,13 +274,13 @@ export function LocalSession({
       conversationId={initial.id}
       loading={false}
       branches={[]}
+      clientToolContinuation={{ canContinue: canContinueClientTool, pending: pendingClientContinuation }}
       onOpenWorkspaceFile={openWorkspaceFile}
       pendingInputs={state.pendingInputs.flatMap((input) =>
         input.state === "accepted" || input.state === "not_delivered" || input.state === "unconfirmed"
           ? [{ id: input.id, text: input.text, mode: input.mode, state: input.state }]
           : [],
       )}
-      onToolApproval={(id, accepted) => void approve(id, accepted)}
       issue={
         error || state.error ? (
           <p role="alert" className="mx-auto w-full max-w-4xl px-4 text-sm text-destructive">

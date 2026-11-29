@@ -4,7 +4,12 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import type { LanguageModelV4StreamPart } from "@ai-sdk/provider";
-import { type AgentPluginManifest, type ResolvedTurnPluginSnapshot, defineAgentTool } from "@repo/agent-runtime";
+import {
+  type AgentPluginManifest,
+  type ResolvedTurnPluginSnapshot,
+  applyToolApprovalResponse,
+  defineAgentTool,
+} from "@repo/agent-runtime";
 import { isToolUIPart, tool } from "ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -922,7 +927,17 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       runtime = new DesktopSessionManager(f.options);
       runtimes.push(runtime);
     }
-    runtime.approve(id, approvalId, true);
+    const response = applyToolApprovalResponse(waiting.messages, { approvalId, approved: true }).at(-1);
+    if (!response || !waiting.turnId) throw new Error("missing approval continuation");
+    const forged = structuredClone(response);
+    const forgedApproval = forged.parts.find(
+      (part) => isToolUIPart(part) && part.state === "approval-responded" && part.approval.id === approvalId,
+    );
+    if (!forgedApproval || forgedApproval.state !== "approval-responded") throw new Error("missing approval response");
+    Object.assign(forgedApproval.approval, { requestReason: "forged" });
+    expect(() => runtime.continueClientTool(id, waiting.turnId!, forged)).toThrow("审批响应无效");
+    expect(runtime.get(id).status).toBe("waiting");
+    runtime.continueClientTool(id, waiting.turnId, response);
     const completed = await done(runtime, id);
     expect(completed.error).toBeNull();
     expect(completed.status).toBe("idle");
@@ -961,7 +976,9 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     f.runtime.send(f.thread.id, user("run"), randomUUID());
     const waiting = await done(f.runtime, f.thread.id);
     const approvalId = pendingApproval(waiting);
-    f.runtime.approve(f.thread.id, approvalId, true);
+    const response = applyToolApprovalResponse(waiting.messages, { approvalId, approved: true }).at(-1);
+    if (!response || !waiting.turnId) throw new Error("missing approval continuation");
+    f.runtime.continueClientTool(f.thread.id, waiting.turnId, response);
     const completed = await done(f.runtime, f.thread.id);
     const marker = join(f.thread.workspace, "marker.txt");
     if (changed) {

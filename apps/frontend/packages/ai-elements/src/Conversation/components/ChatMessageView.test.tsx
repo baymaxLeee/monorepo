@@ -36,6 +36,24 @@ const running: DynamicToolUIPart = {
   input: { query: "raw-input" },
 };
 
+test("local assistant Markdown links open workspace previews", () => {
+  const onOpenWorkspaceFile = vi.fn();
+  render(
+    <ChatMessageView
+      {...props}
+      onOpenWorkspaceFile={onOpenWorkspaceFile}
+      message={{
+        id: "message",
+        role: "assistant",
+        parts: [{ type: "text", text: "[查看报告](./reports/demo.md)" }],
+      }}
+    />,
+  );
+
+  fireEvent.click(screen.getByRole("link", { name: "查看报告" }));
+  expect(onOpenWorkspaceFile).toHaveBeenCalledWith("reports/demo.md");
+});
+
 test("a running tool opens and closes when it completes", async () => {
   const view = render(message(running));
   expect((await screen.findByRole("button", { name: /fetch\s*执行中/ })).getAttribute("aria-expanded")).toBe("true");

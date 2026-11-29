@@ -48,7 +48,6 @@ if (process.isMainFrame && expected && location.origin === decodeURIComponent(ex
     continueClientTool: (id, expectedTurnId, message) => call("continueClientTool", { id, expectedTurnId, message }),
     submitRunInput: (id, expectedTurnId, text, messageId, mode) =>
       call("submitRunInput", { id, expectedTurnId, text, messageId, mode }),
-    approve: (id, approvalId, approved) => call("approve", { id, approvalId, approved }),
     setExecutionPolicy: (id, approvalPolicy, permissionProfile) =>
       call("setExecutionPolicy", { id, approvalPolicy, permissionProfile }),
     setModelBinding: (id, providerId, reasoningEffort) => call("setModelBinding", { id, providerId, reasoningEffort }),

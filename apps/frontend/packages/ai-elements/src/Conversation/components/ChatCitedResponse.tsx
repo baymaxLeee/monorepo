@@ -8,6 +8,7 @@ type CitationContextValue = {
   sources: SourceItem[];
   resolveSourceHref?: (source: SourceItem) => string | undefined;
   resolveSourceAction?: (source: SourceItem) => (() => Promise<void>) | undefined;
+  onOpenWorkspaceFile?: (path: string) => void;
 };
 
 const CitationContext = createContext<CitationContextValue>({ citations: [], sources: [] });
@@ -42,7 +43,8 @@ function resolvedCitationSource(citation: Citation, sources: SourceItem[]): Sour
 }
 
 function CitationLink({ href, children }: { href?: string; children?: ReactNode }) {
-  const { citations, sources, resolveSourceHref, resolveSourceAction } = useContext(CitationContext);
+  const { citations, sources, resolveSourceHref, resolveSourceAction, onOpenWorkspaceFile } =
+    useContext(CitationContext);
   // Match explicit links to native evidence without changing Streamdown's renderer
   // identity when text chunks or late source parts arrive.
   const index = citations.length
@@ -51,6 +53,7 @@ function CitationLink({ href, children }: { href?: string; children?: ReactNode 
         const value = source as Record<string, unknown>;
         return value.url === href && href && isPublicHttpUrl(href);
       });
+  const workspacePath = onOpenWorkspaceFile ? workspacePathFromHref(href) : null;
   return index >= 0 ? (
     <InlineCitation
       source={sources[index]}
@@ -60,11 +63,33 @@ function CitationLink({ href, children }: { href?: string; children?: ReactNode 
     >
       {children}
     </InlineCitation>
+  ) : workspacePath ? (
+    <a
+      href={href}
+      onClick={(event) => {
+        event.preventDefault();
+        onOpenWorkspaceFile?.(workspacePath);
+      }}
+    >
+      {children}
+    </a>
   ) : (
     <a href={href} target="_blank" rel="noreferrer">
       {children}
     </a>
   );
+}
+
+function workspacePathFromHref(href: string | undefined): string | null {
+  if (!href) return null;
+  try {
+    const url = new URL(href, "https://workspace.invalid");
+    if (url.origin !== "https://workspace.invalid" || url.search || url.hash) return null;
+    const path = decodeURIComponent(url.pathname.slice(1));
+    return path && path.split("/").every((segment) => segment !== "..") ? path : null;
+  } catch {
+    return null;
+  }
 }
 
 function CitationMarker({
@@ -98,6 +123,7 @@ export function ChatCitedResponse({
   citations = [],
   resolveSourceHref,
   resolveSourceAction,
+  onOpenWorkspaceFile,
 }: {
   text: string;
   streaming: boolean;
@@ -105,6 +131,7 @@ export function ChatCitedResponse({
   citations?: Citation[];
   resolveSourceHref?: (source: SourceItem) => string | undefined;
   resolveSourceAction?: (source: SourceItem) => (() => Promise<void>) | undefined;
+  onOpenWorkspaceFile?: (path: string) => void;
 }) {
   const unpositionedCitations = citations.filter(
     (citation) =>
@@ -115,7 +142,7 @@ export function ChatCitedResponse({
       citation.endIndex > text.length,
   );
   return (
-    <CitationContext value={{ citations, sources, resolveSourceHref, resolveSourceAction }}>
+    <CitationContext value={{ citations, sources, resolveSourceHref, resolveSourceAction, onOpenWorkspaceFile }}>
       <MessageResponse isAnimating={streaming} components={citationComponents} citations={citations}>
         {text}
       </MessageResponse>

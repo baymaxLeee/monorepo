@@ -92,6 +92,27 @@ test("citations match explicit source URLs without inventing references", () => 
   expect(screen.getByRole("link", { name: "其他" }).getAttribute("href")).toBe("https://example.com/other");
   expect(screen.queryByText("2")).toBeNull();
 });
+
+test("local workspace Markdown links open the existing file preview", () => {
+  const openWorkspaceFile = vi.fn();
+  render(
+    <ChatCitedResponse
+      streaming={false}
+      text="已完成 [本地报告](./reports/local%20report.md)，参考 [外部说明](https://example.com/help)。"
+      sources={[]}
+      onOpenWorkspaceFile={openWorkspaceFile}
+    />,
+  );
+
+  fireEvent.click(screen.getByRole("link", { name: "本地报告" }));
+  expect(openWorkspaceFile).toHaveBeenCalledWith("reports/local report.md");
+  expect(screen.getByRole("link", { name: "外部说明" }).getAttribute("href")).toBe("https://example.com/help");
+});
+
+test("workspace-relative Markdown stays an ordinary link without a local opener", () => {
+  render(<ChatCitedResponse streaming={false} text="[本地报告](./reports/local.md)" sources={[]} />);
+  expect(screen.getByRole("link", { name: "本地报告" }).getAttribute("target")).toBe("_blank");
+});
 test("native citations do not duplicate explicit URL fallback citations", () => {
   const url = "https://example.com/evidence";
   render(

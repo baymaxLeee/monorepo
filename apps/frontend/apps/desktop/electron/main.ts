@@ -272,10 +272,6 @@ async function start() {
             })
             .parse(payload),
         );
-      case "approve": {
-        const p = z.strictObject({ id, approvalId: z.string().max(200), approved: z.boolean() }).parse(payload);
-        return scopedCall("approve", p);
-      }
       case "setExecutionPolicy":
         return scopedCall(
           "setExecutionPolicy",

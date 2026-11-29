@@ -193,11 +193,6 @@ async function dispatch(method: string, payload: unknown) {
         .parse(payload);
       return runtime.submitRunInput(p.id, p.expectedTurnId, p.text, p.messageId, p.mode);
     }
-    case "approve": {
-      const p = z.object({ id: idSchema, approvalId: z.string().max(200), approved: z.boolean() }).parse(payload);
-      runtime.approve(p.id, p.approvalId, p.approved);
-      return null;
-    }
     case "setExecutionPolicy": {
       const p = z
         .object({

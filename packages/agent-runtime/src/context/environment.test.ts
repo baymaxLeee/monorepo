@@ -37,3 +37,21 @@ test("invalid environment facts fail before a model call", () => {
     /cannot advertise network protocols/,
   );
 });
+
+test("local workspace deliverables require relative Markdown links", () => {
+  const rendered = attachExecutionEnvironment("core", {
+    ...environment,
+    location: "local",
+    workspace: {
+      ...environment.workspace,
+      root: "/project",
+      isolation: "direct",
+      persistence: "host",
+      externalSources: "unavailable",
+    },
+    deliverables: "workspace-reference",
+  });
+  assert.match(rendered, /Markdown link/u);
+  assert.match(rendered, /workspace-relative path/u);
+  assert.doesNotMatch(attachExecutionEnvironment("core", environment), /workspace-relative path/u);
+});

@@ -9,6 +9,10 @@ import { useLocalArtifact } from "../../stores/useLocalArtifact";
 import { LocalSession } from "./LocalSession";
 import { LocalChatTransport } from "./transport";
 
+type ClientToolContinuation = Parameters<
+  typeof ConversationModule.ConversationSessionView
+>[0]["clientToolContinuation"];
+
 const promptValue: PromptInputValue = {
   text: "创建文件",
   segments: [{ type: "text", text: "创建文件" }],
@@ -31,6 +35,7 @@ const sessionViewApi = vi.hoisted(() => ({
     messages: Array<{ id: string; role: string; parts: unknown[] }>;
   } | null,
   runActive: false,
+  clientToolContinuation: null as ClientToolContinuation | null,
 }));
 
 vi.mock("@repo/ai-elements", () => ({
@@ -63,21 +68,23 @@ vi.mock("@repo/ai-elements/conversation", async (importOriginal) => ({
     composer,
     issue,
     onOpenWorkspaceFile,
-    onToolApproval,
+    clientToolContinuation,
     runActive,
   }: {
     chat: {
       resumeStream(): Promise<void>;
+      addToolApprovalResponse(options: { id: string; approved: boolean }): Promise<void>;
       messages: Array<{ id: string; role: string; parts: unknown[] }>;
     };
     composer: (activePlan: null) => ReactNode;
     issue: ReactNode;
     onOpenWorkspaceFile?: (path: string) => void;
-    onToolApproval: (id: string, approved: boolean) => void;
+    clientToolContinuation: ClientToolContinuation;
     runActive?: boolean;
   }) => {
     sessionViewApi.chat = chat;
     sessionViewApi.runActive = Boolean(runActive);
+    sessionViewApi.clientToolContinuation = clientToolContinuation;
     return (
       <div>
         <button disabled={!onOpenWorkspaceFile} onClick={() => onOpenWorkspaceFile?.("report.md")}>
@@ -85,7 +92,15 @@ vi.mock("@repo/ai-elements/conversation", async (importOriginal) => ({
         </button>
         {issue}
         {composer(null)}
-        <button onClick={() => onToolApproval("approval", true)}>共享授权</button>
+        <button
+          onClick={() => {
+            if (!clientToolContinuation.canContinue()) return;
+            clientToolContinuation.pending.current = true;
+            void chat.addToolApprovalResponse({ id: "approval", approved: true });
+          }}
+        >
+          共享授权
+        </button>
       </div>
     );
   },
@@ -178,7 +193,6 @@ function fixture(status: LocalThread["status"] = "idle", segment: LocalStream["s
         off();
       };
     }),
-    approve: vi.fn(async () => {}),
     stop: vi.fn(async () => {}),
     send: vi.fn(async () => {}),
     getThread: vi.fn(async () => thread),
@@ -197,6 +211,7 @@ beforeEach(() => {
   promptApi.setValue.mockClear();
   sessionViewApi.chat = null;
   sessionViewApi.runActive = false;
+  sessionViewApi.clientToolContinuation = null;
 });
 
 test("keeps the transcript pending while the native runtime is active", () => {
@@ -407,12 +422,34 @@ test("updates the local model, reasoning and execution policy through the bridge
   );
 });
 
-test("shared tool approval reloads the local journal", async () => {
+test("shared tool approval uses the common assistant-message continuation", async () => {
   const f = fixture("waiting");
+  f.thread.messages = [
+    {
+      id: "assistant",
+      role: "assistant",
+      parts: [
+        {
+          type: "tool-bash",
+          toolCallId: "shell",
+          state: "approval-requested",
+          input: { command: "touch marker.txt" },
+          approval: { id: "approval" },
+        },
+      ],
+    },
+  ];
   render(<LocalSession bridge={f.bridge} initial={f.thread} transport={f.transport} />);
   fireEvent.click(screen.getByText("共享授权"));
-  await waitFor(() => expect(f.bridge.approve).toHaveBeenCalledWith("local", "approval", true));
-  await waitFor(() => expect(f.bridge.openStream).toHaveBeenCalledWith("local"));
+  await waitFor(() => expect(f.bridge.continueClientTool).toHaveBeenCalled());
+});
+
+test("provides the shared client-tool continuation policy while the native turn is waiting", () => {
+  const f = fixture("waiting");
+  render(<LocalSession bridge={f.bridge} initial={f.thread} transport={f.transport} />);
+
+  expect(sessionViewApi.clientToolContinuation?.canContinue()).toBe(true);
+  expect(sessionViewApi.clientToolContinuation?.requestOptions).toBeUndefined();
 });
 
 test("runtime recovery reloads persisted state and navigation only detaches", async () => {

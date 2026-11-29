@@ -157,7 +157,8 @@ export function ChatSession({
     selectHistory,
     pendingClientContinuationRef,
   } = useConversationChat(id, clientToolExecutor, requestBody);
-  const { sendMessage, regenerate, addToolOutput, addToolApprovalResponse } = chat;
+  const { sendMessage, regenerate } = chat;
+  const clientToolRequestOptions = useMemo(() => ({ body: requestBody }), [requestBody]);
   const [pageToolWaiting, setPageToolWaiting] = useState(false);
   const [status, setStatus] = useState<typeof chat.status>(chat.status);
   const runActive = status === "streaming" || status === "submitted";
@@ -313,20 +314,6 @@ export function ChatSession({
     ],
   );
 
-  const answerClientTool = useCallback(
-    (toolName: string, toolCallId: string, output: unknown) => {
-      if (!canStartHistoryMutation()) return;
-      pendingClientContinuationRef.current = true;
-      addToolOutput({
-        tool: toolName,
-        toolCallId,
-        output: toolName === "ask_user" ? { ok: true, status: "completed", data: output } : output,
-        options: { body: requestBody },
-      });
-    },
-    [addToolOutput, canStartHistoryMutation, requestBody],
-  );
-
   const openArtifact = useCallback(
     (documentId: string) => {
       if (!id) {
@@ -347,14 +334,6 @@ export function ChatSession({
     [id, openFilePreview],
   );
 
-  const approveTool = useCallback(
-    (approvalId: string, approved: boolean) => {
-      if (!canStartHistoryMutation()) return;
-      pendingClientContinuationRef.current = true;
-      void addToolApprovalResponse({ id: approvalId, approved, options: { body: requestBody } });
-    },
-    [addToolApprovalResponse, canStartHistoryMutation, requestBody],
-  );
   const editMessage = useCallback(
     async (messageId: string, parts: ChatUIMessage["parts"]) => {
       if (!canStartHistoryMutation()) return;
@@ -387,6 +366,11 @@ export function ChatSession({
       loading={loading}
       branches={detail?.branches ?? []}
       pendingInputs={pendingInputs}
+      clientToolContinuation={{
+        canContinue: canStartHistoryMutation,
+        pending: pendingClientContinuationRef,
+        requestOptions: clientToolRequestOptions,
+      }}
       onPageToolWaiting={setPageToolWaiting}
       onPendingInputsDelivered={acknowledgeDeliveredRunInputs}
       scrollRef={conversationScrollRef}
@@ -398,8 +382,6 @@ export function ChatSession({
       onSelectBranch={selectHistory}
       onEditMessage={editMessage}
       onRegenerate={regenerateMessage}
-      onAnswerClientTool={answerClientTool}
-      onToolApproval={approveTool}
       issue={
         issue ? (
           <ChatSessionIssue

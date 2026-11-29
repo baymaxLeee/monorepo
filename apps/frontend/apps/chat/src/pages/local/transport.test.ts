@@ -94,7 +94,17 @@ describe("native UIMessage IPC transport", () => {
     const assistant = {
       id: "assistant",
       role: "assistant" as const,
-      parts: [{ type: "text" as const, text: "页面状态已读取" }],
+      parts: [
+        {
+          type: "tool-snapshot" as const,
+          toolCallId: "snapshot-call",
+          state: "output-available" as const,
+          providerExecuted: false,
+          toolMetadata: { agent: { execution: "client", uiKind: "agent-ui" } },
+          input: {},
+          output: { ok: true, status: "completed", data: [] },
+        },
+      ],
     };
 
     await transport.sendMessages({
@@ -116,6 +126,87 @@ describe("native UIMessage IPC transport", () => {
       uiAgent: "ui-sdk",
     });
     expect(f.bridge.continueClientTool).toHaveBeenCalledWith(thread.id, "turn", assistant);
+  });
+
+  test("continues a built-in client tool without opting into Agent UI", async () => {
+    const value = snapshot();
+    value.segment = null;
+    const f = fixture(value);
+    const transport = new LocalChatTransport(f.bridge, thread.id);
+    const assistant = {
+      id: "assistant",
+      role: "assistant" as const,
+      parts: [
+        {
+          type: "tool-ask_user" as const,
+          toolCallId: "ask",
+          state: "output-available" as const,
+          providerExecuted: false,
+          toolMetadata: { agent: { execution: "client", uiKind: "ask-user" } },
+          input: {},
+          output: { ok: true, status: "completed", data: { answers: {} } },
+        },
+      ],
+    };
+
+    await transport.sendMessages({
+      trigger: "submit-message",
+      chatId: thread.id,
+      messageId: assistant.id,
+      messages: [assistant],
+      abortSignal: undefined,
+    });
+
+    expect(f.bridge.continueClientTool).toHaveBeenCalledWith(thread.id, "turn", assistant);
+  });
+
+  test("continues a tool approval through the same assistant-message transport", async () => {
+    const value = snapshot();
+    value.segment!.done = true;
+    const f = fixture(value);
+    const transport = new LocalChatTransport(f.bridge, thread.id);
+    const assistant = {
+      id: "assistant",
+      role: "assistant" as const,
+      parts: [
+        {
+          type: "tool-bash" as const,
+          toolCallId: "shell",
+          state: "approval-responded" as const,
+          input: { command: "touch marker.txt" },
+          approval: { id: "approval", approved: true },
+        },
+      ],
+    };
+
+    const stream = await transport.sendMessages({
+      trigger: "submit-message",
+      chatId: thread.id,
+      messageId: assistant.id,
+      messages: [assistant],
+      abortSignal: undefined,
+    });
+
+    expect(f.bridge.continueClientTool).toHaveBeenCalledWith(thread.id, "turn", assistant);
+    expect((await stream.getReader().read()).value?.type).toBe("start");
+  });
+
+  test("refuses to replay an assistant message that is not a completed client tool", async () => {
+    const value = snapshot();
+    value.segment = null;
+    const f = fixture(value);
+    const transport = new LocalChatTransport(f.bridge, thread.id);
+
+    await expect(
+      transport.sendMessages({
+        trigger: "submit-message",
+        chatId: thread.id,
+        messageId: "assistant",
+        messages: [{ id: "assistant", role: "assistant", parts: [{ type: "text", text: "do not replay" }] }],
+        abortSignal: undefined,
+      }),
+    ).rejects.toThrow("请发送新消息继续");
+    expect(f.bridge.continueClientTool).not.toHaveBeenCalled();
   });
 
   test("deduplicates events racing with replay and preserves native chunk order", async () => {

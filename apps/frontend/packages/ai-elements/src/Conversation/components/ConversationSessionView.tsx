@@ -1,6 +1,7 @@
 import type { PromptInputRef } from "@repo/ai-elements/prompt-input";
 import { type RefObject, type ComponentProps, type ReactNode, useCallback, useState } from "react";
 
+import { type ClientToolContinuation, useClientToolContinuation } from "../hooks/useClientToolContinuation";
 import { MCPAppContext, type createMCPAppContext } from "../lib/mcp-app-context";
 import type { ActiveTodoList } from "./ChatPlanState";
 import { ChatStream } from "./ChatStream";
@@ -17,8 +18,9 @@ export function ConversationSessionView({
   pendingInputs,
   promptRef,
   appContext,
+  clientToolContinuation,
   ...stream
-}: ComponentProps<typeof ChatStream> & {
+}: Omit<ComponentProps<typeof ChatStream>, "onAnswerClientTool" | "onToolApproval"> & {
   title: string;
   issue?: ReactNode;
   composer: (activePlan: ActiveTodoList | null) => ReactNode;
@@ -26,6 +28,7 @@ export function ConversationSessionView({
   appContext?: ReturnType<typeof createMCPAppContext>;
   promptRef?: RefObject<PromptInputRef | null>;
   pendingInputs?: readonly PendingAgentInput[];
+  clientToolContinuation: ClientToolContinuation;
 }) {
   const [activePlan, setActivePlan] = useState<ActivePlanState | null>(null);
   const conversationId = stream.conversationId;
@@ -40,12 +43,13 @@ export function ConversationSessionView({
     [conversationId],
   );
   const displayedPlan = activePlan?.conversationId === conversationId ? activePlan.plan : null;
+  const continuation = useClientToolContinuation(stream.chat, clientToolContinuation);
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
       <h1 className="sr-only">{title}</h1>
       <MCPAppContext.Provider value={appContext}>
         <MCPAppComposer.Provider value={promptRef}>
-          <ChatStream {...stream} onActivePlanChange={onActivePlanChange} />
+          <ChatStream {...stream} onActivePlanChange={onActivePlanChange} {...continuation} />
         </MCPAppComposer.Provider>
       </MCPAppContext.Provider>
       <PendingInputStack inputs={pendingInputs ?? []} />

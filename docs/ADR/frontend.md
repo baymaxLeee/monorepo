@@ -102,6 +102,11 @@ Base UI Sheet 展示侧栏和预览，正文保持挂载。列宽、键盘缩放
 不订阅消息；高频 `useChat` 订阅下沉到 `ChatStream` 的 transcript 内容叶子，保留 SDK
 消息更新节流。文本增量不重新执行 `Conversation` / `MessageScroller` 壳层或未变化的历史
 消息行；生成状态变化才通知输入区，不触发会话容器或编辑器重渲染。
+`ConversationSessionView` 统一把待回答客户端工具和人工审批规范化为官方 `addToolOutput` /
+`addToolApprovalResponse` 调用；Cloud 和 Desktop 控制器只提供当前是否允许续接、共用的
+pending ref 与各自 transport options，不得在页面控制器重复包装 `ask_user` 输出、直连原生审批
+IPC 或另建续接协议。两类等待点都结束当前物理 stream，并通过同一条 assistant-message
+continuation 恢复同一逻辑 Turn；Desktop 的 segment replay 与 Cloud 的持久化 journal 负责覆盖订阅间隙。
 正文通过 [React `useDeferredValue`](https://react.dev/reference/react/useDeferredValue) 消费
 消息与状态的一致快照，异步工具和重型内容在各自消息内部收口，不能用一个
 `Suspense` fallback 替换完整 transcript；停止、授权和客户端工具续跑直接读取实时 SDK 状态，Canvas

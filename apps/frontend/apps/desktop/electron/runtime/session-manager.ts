@@ -21,7 +21,6 @@ import {
   type PluginActivation,
   type ResolvedPluginSet,
   type ResolvedTurnPluginSnapshot,
-  applyToolApprovalResponse,
   finalizeInterruptedMessages,
   hasPendingToolApprovals,
   type RuntimeTurnSettings,
@@ -125,9 +124,15 @@ function hasPendingClientTools(messages: UIMessage[]) {
 function immutableToolIdentity(part: ReturnType<typeof asToolPart>) {
   return Object.fromEntries(
     Object.entries(part).filter(
-      ([key, value]) => value !== undefined && !["state", "output", "errorText", "preliminary"].includes(key),
+      ([key, value]) =>
+        value !== undefined && !["state", "output", "errorText", "preliminary", "approval"].includes(key),
     ),
   );
+}
+
+function approvalRequestIdentity(part: ReturnType<typeof asToolPart>) {
+  const approval = "approval" in part ? part.approval : undefined;
+  return approval && Object.fromEntries(Object.entries(approval).filter(([key]) => key !== "approved"));
 }
 
 function asToolPart(part: AnyUIMessage["parts"][number]) {
@@ -153,9 +158,28 @@ function mergeClientContinuation(persisted: AnyUIMessage, client: AnyUIMessage, 
       throw new Error("客户端工具结果不能重排工具调用");
     }
     if (isDeepStrictEqual(original, response)) return original;
-    if (!isPendingClientTool(original)) throw new Error(`工具 ${original.toolCallId} 不等待客户端结果`);
+    const pendingClientTool = isPendingClientTool(original);
+    const pendingApproval = original.state === "approval-requested";
+    if (!pendingClientTool && !pendingApproval) throw new Error(`工具 ${original.toolCallId} 不等待客户端结果`);
     if (!isDeepStrictEqual(immutableToolIdentity(response), immutableToolIdentity(original))) {
       throw new Error(`工具 ${original.toolCallId} 身份不匹配`);
+    }
+    if (pendingApproval) {
+      if (original.approval.isAutomatic) throw new Error("自动审批不能由客户端回答");
+      if (
+        response.state !== "approval-responded" ||
+        typeof response.approval.approved !== "boolean" ||
+        ("output" in response && response.output !== undefined) ||
+        ("errorText" in response && response.errorText !== undefined) ||
+        !isDeepStrictEqual(approvalRequestIdentity(response), approvalRequestIdentity(original))
+      ) {
+        throw new Error(`工具 ${original.toolCallId} 的审批响应无效`);
+      }
+      completed++;
+      return response;
+    }
+    if ("approval" in response && response.approval !== undefined) {
+      throw new Error("客户端工具结果不能引入审批");
     }
     if (response.state !== "output-available" && response.state !== "output-error") {
       throw new Error(`工具 ${original.toolCallId} 的页面结果状态无效`);
@@ -390,14 +414,6 @@ export class DesktopSessionManager {
       .finally(() => active.settlements.delete(outcome));
     active.settlements.add(outcome);
     return { admission: "accepted" as const, turnId: expectedTurnId };
-  }
-  approve(id: string, approvalId: string, approved: boolean) {
-    if (this.active.has(id)) throw new Error("会话仍在执行");
-    const thread = this.get(id);
-    if (thread.status !== "waiting") throw new Error("审批已过期");
-    thread.messages = applyToolApprovalResponse(thread.messages, { approvalId, approved });
-    this.save(thread);
-    if (!hasPendingToolApprovals(thread.messages) && !hasPendingClientTools(thread.messages)) this.start(thread);
   }
   async setExecutionPolicy(
     id: string,

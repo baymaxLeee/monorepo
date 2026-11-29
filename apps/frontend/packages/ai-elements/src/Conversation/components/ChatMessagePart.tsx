@@ -75,6 +75,7 @@ export const ChatMessagePart = memo(function ChatMessagePart({
         citations={part.citations}
         resolveSourceHref={resolveSourceHref}
         resolveSourceAction={resolveSourceAction}
+        onOpenWorkspaceFile={onOpenWorkspaceFile}
       />
     );
   }
