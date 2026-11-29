@@ -83,7 +83,7 @@ export function renderAssetReviewTooltipContent({
   if (!current) return null;
 
   return (
-    <div className="grid gap-x-3 text-xs leading-5 text-white" style={{ gridTemplateColumns: "auto minmax(0, 155px)" }}>
+    <div className="grid gap-x-3 text-xs leading-5" style={{ gridTemplateColumns: "auto minmax(0, 155px)" }}>
       <span>{t("审核状态")}</span>
       <span>{reviewStatusText(current)}</span>
       <span>{t("权益包")}</span>

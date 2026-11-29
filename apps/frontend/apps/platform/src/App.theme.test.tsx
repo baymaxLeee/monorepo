@@ -35,6 +35,21 @@ test("switches from the resolved system theme and restores the explicit choice o
   expect(localStorage.getItem("platform.theme")).toBe("dark");
 });
 
+test("honors a preference from another tab and resolves system against this window", () => {
+  const media = window.matchMedia("(prefers-color-scheme: dark)");
+  vi.stubGlobal("matchMedia", () => ({ ...media, matches: true }));
+  render(<App />);
+  const toggle = screen.getByRole("button", { name: "深色模式", pressed: true });
+
+  fireEvent(window, new StorageEvent("storage", { key: "platform.theme", newValue: "light" }));
+  expect(toggle.getAttribute("aria-pressed")).toBe("false");
+  expect(document.documentElement.style.colorScheme).toBe("light");
+
+  fireEvent(window, new StorageEvent("storage", { key: "platform.theme", newValue: "system" }));
+  expect(toggle.getAttribute("aria-pressed")).toBe("true");
+  expect(document.documentElement.style.colorScheme).toBe("dark");
+});
+
 test("keeps the current page usable when browser storage is unavailable", () => {
   vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
     throw new DOMException("Storage unavailable", "SecurityError");

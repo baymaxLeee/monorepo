@@ -9,7 +9,7 @@
 
 @plugin "@tailwindcss/typography";
 
-@custom-variant dark (&:is(.dark *));
+@custom-variant dark (&:where(html.dark, html.dark *));
 
 @source "../../../apps/*/src/**/*.{ts,tsx}";
 @source "./**/*.{ts,tsx}";
@@ -109,7 +109,7 @@
   --sidebar-ring: var(--color-neutral-400);
 }
 
-.dark {
+:root.dark {
   color-scheme: dark;
   --background: var(--color-neutral-950);
   --foreground: var(--color-neutral-50);

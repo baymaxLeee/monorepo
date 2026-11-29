@@ -1,4 +1,5 @@
 import { Button, toast } from "@repo/design-system";
+import { useResolvedTheme } from "@repo/design-system/hooks/use-resolved-theme";
 import {
   Background,
   type Edge,
@@ -126,6 +127,7 @@ function CanvasBoardInner({
   nodePubSub: CanvasNodeStore;
   projectId: string;
 }) {
+  const theme = useResolvedTheme();
   const workspaceRef = useRef<HTMLDivElement>(null);
   const assetStore = useStudioAssetStore();
   const mutationCoordinator = useStudioMutationCoordinator();
@@ -878,6 +880,7 @@ function CanvasBoardInner({
             <CanvasEditingContext.Provider value={editingContextValue}>
               <CanvasQuickCreateContext.Provider value={quickCreateContextValue}>
                 <ReactFlow<CanvasFlowNode, Edge>
+                  colorMode={theme}
                   edgeTypes={canvasEdgeTypes}
                   deleteKeyCode={["Backspace", "Delete"]}
                   edges={edges}

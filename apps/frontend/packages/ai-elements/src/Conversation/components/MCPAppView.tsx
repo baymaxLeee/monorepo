@@ -1,6 +1,7 @@
 import { MCPAppRenderer, type MCPAppBridgeHandlers, type MCPAppRendererProps } from "@ai-sdk/react";
 import type { PromptInputRef } from "@repo/ai-elements/prompt-input";
 import { Button } from "@repo/design-system";
+import { useResolvedTheme } from "@repo/design-system/hooks/use-resolved-theme";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { z } from "zod";
 
@@ -69,6 +70,8 @@ export function readMCPAppView(part: MCPAppRendererProps["part"]) {
 }
 
 export function MCPAppView({ view }: { view: NonNullable<ReturnType<typeof readMCPAppView>> }) {
+  const theme = useResolvedTheme();
+  const hostContext = useMemo(() => ({ theme, displayMode: "inline" as const }), [theme]);
   const composer = useContext(MCPAppComposer);
   const appContext = useContext(MCPAppContext);
   const [height, setHeight] = useState<number>();
@@ -181,6 +184,7 @@ export function MCPAppView({ view }: { view: NonNullable<ReturnType<typeof readM
         part={view.part}
         resource={resource}
         handlers={handlers}
+        hostContext={hostContext}
         sandbox={height ? { ...sandbox, style: { height, maxHeight: "75vh" } } : sandbox}
       />
       {suggestion && (

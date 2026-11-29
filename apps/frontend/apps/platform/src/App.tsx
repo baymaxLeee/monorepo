@@ -9,6 +9,7 @@ import { useShallow } from "zustand/react/shallow";
 import { onSessionChange } from "./auth/session";
 import { queryClient } from "./query-client";
 import { router } from "./router";
+import themeConfig from "./theme-config.json";
 
 export function App() {
   const { setUser, resetPlatformState } = usePlatformStore(
@@ -40,7 +41,12 @@ export function App() {
         console.error("[platform] render error", error, info);
       }}
     >
-      <ThemeProvider attribute="class" storageKey="platform.theme" defaultTheme="system">
+      <ThemeProvider
+        attribute="class"
+        storageKey={themeConfig.storageKey}
+        defaultTheme="system"
+        disableTransitionOnChange
+      >
         <QueryClientProvider client={queryClient}>
           <TooltipProvider>
             <RouterProvider router={router} />

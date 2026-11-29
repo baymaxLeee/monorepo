@@ -28,6 +28,7 @@
     "@codemirror/legacy-modes": "^6.5.2",
     "@codemirror/search": "^6.0.0",
     "@codemirror/state": "^6.4.0",
+    "@codemirror/theme-one-dark": "catalog:",
     "@codemirror/view": "^6.23.0",
     "@hookform/resolvers": "catalog:",
     "@repo/design-system": "workspace:*",

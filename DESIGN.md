@@ -98,7 +98,11 @@ Vercel 的 Title Case、英文文案使用 `&` 等品牌规则不直接套用到
 - 数据图表：`chart-1` 至 `chart-5`
 - 应用侧栏：完整 `sidebar-*` token 组
 
-Platform 在首屏绘制前解析当前浏览器的 `platform.theme` 偏好，默认跟随系统外观。应用栏底部的主题按钮一键切换浅色与深色；手动选择在刷新后保留，并同步到同源标签页。Host 的 `ThemeProvider`（next-themes）负责在 `<html>` 上更新主题 class 与原生控件的 `color-scheme`，使登录页、微前端与挂载到 body 的浮层共享同一外观。参见 [shadcn 官网切换按钮](https://github.com/shadcn-ui/ui/blob/main/apps/v4/components/mode-switcher.tsx)与 [Vercel Web Interface Guidelines](https://vercel.com/design/guidelines)。
+### 主题从浏览器到微前端
+
+- **偏好与实际外观**。Platform 是主题偏好的写入方。`platform.theme` 保存当前浏览器的 `system`、`light` 或 `dark`，首次访问跟随系统。应用栏按钮按当前实际外观一键反转，账号菜单可恢复跟随系统。系统模式响应操作系统变化，显式选择跨刷新、同源标签页生效。参见 [shadcn 官网按钮](https://github.com/shadcn-ui/ui/blob/main/apps/v4/components/mode-switcher.tsx)与 [shadcn 三种偏好](https://ui.shadcn.com/docs/dark-mode/vite)。
+- **首屏与运行时**。Host HTML 在 React 启动前解析偏好，设置 `<html>` 的主题 class 和 `color-scheme`。生产 HTML 在 head 加载全局 CSS，浏览器的 `theme-color` 读取设计系统的 `--background`。React 启动后由 next-themes 维护根节点与跨标签同步。切换时临时关闭 CSS 过渡，使文字、背景和弹层同时换色。参见 [Tailwind Dark Mode](https://tailwindcss.com/docs/dark-mode)、[next-themes](https://github.com/pacocoursey/next-themes#disable-transitions-on-theme-change) 与 [Vercel Web Interface Guidelines](https://vercel.com/design/guidelines)。
+- **消费与隔离**。普通页面、Chat Sources 和挂到 body 的 Base UI 浮层直接继承语义 token。需要显式传入明暗值的第三方组件通过 `@repo/design-system/hooks/use-resolved-theme` 只读订阅文档根节点；React Flow 接收 `colorMode`，CodeMirror 原地重配外观并保留选区和历史。MCP App 通过 AI SDK 的 `hostContext.theme` 接收实际外观。媒体内容、打印样式和独立 HTML 预览按各自渲染边界处理。参见 [Base UI 样式](https://base-ui.com/react/handbook/styling)、[React Flow 主题](https://reactflow.dev/learn/customization/theming) 与 [CodeMirror 样式](https://codemirror.net/examples/styling/)。
 
 ### Token 规则
 

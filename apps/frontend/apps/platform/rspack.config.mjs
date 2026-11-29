@@ -8,6 +8,7 @@ import { defineConfig } from "@rspack/cli";
 import rspack from "@rspack/core";
 
 import { ARTIFACT_RUNTIME_ASSETS, setupArtifactRuntime } from "./artifact-runtime.config.mjs";
+import themeConfig from "./src/theme-config.json" with { type: "json" };
 
 const PORT = Number(process.env.PORT ?? 3000);
 const API_TARGET = process.env.API_TARGET ?? "http://localhost:8000";
@@ -62,7 +63,7 @@ export default defineConfig({
     ],
   },
   plugins: [
-    new rspack.HtmlRspackPlugin({ template: "./src/index.html", publicPath: "/" }),
+    new rspack.HtmlRspackPlugin({ template: "./src/index.html", publicPath: "/", templateParameters: themeConfig }),
     new rspack.CopyRspackPlugin({
       patterns: ARTIFACT_RUNTIME_ASSETS.map((asset) => ({
         from: asset.file,

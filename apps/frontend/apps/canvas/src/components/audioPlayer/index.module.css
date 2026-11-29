@@ -17,7 +17,6 @@
 .player {
   width: 100%;
   height: 38px;
-  color-scheme: light;
   /*
    * 设计稿顺序：播放 → 进度 → 时间 → 音量。
    * 音量被包在 volume-control-container 里，不给它设 order 的话默认是 0，

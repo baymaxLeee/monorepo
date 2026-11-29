@@ -1,6 +1,6 @@
 import type { MCPAppBridgeHandlers, MCPAppRendererProps } from "@ai-sdk/react";
 import type { PromptInputRef } from "@repo/ai-elements/prompt-input";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 
 import { createMCPAppContext, MCPAppContext } from "../lib/mcp-app-context";
@@ -10,7 +10,7 @@ let handlers: MCPAppBridgeHandlers;
 vi.mock("@ai-sdk/react", () => ({
   MCPAppRenderer: (props: MCPAppRendererProps) => {
     handlers = props.handlers!;
-    return <div>result view</div>;
+    return <div data-theme={props.hostContext?.theme}>result view</div>;
   },
 }));
 afterEach(cleanup);
@@ -33,6 +33,17 @@ test("only completed MCP calls can render and the host serves only the captured 
   render(<MCPAppView view={view} />);
   expect(await handlers.readResource!({ uri: resource.uri })).toMatchObject({ contents: [{ text: resource.html }] });
   expect(() => handlers.readResource!({ uri: "ui://other" })).toThrow();
+});
+test("passes the document theme to an already mounted MCP app", async () => {
+  render(<MCPAppView view={readMCPAppView(part)!} />);
+  const app = screen.getByText("result view");
+  expect(app.getAttribute("data-theme")).toBe("light");
+  try {
+    document.documentElement.classList.add("dark");
+    await waitFor(() => expect(app.getAttribute("data-theme")).toBe("dark"));
+  } finally {
+    document.documentElement.classList.remove("dark");
+  }
 });
 test("a follow-up enters the existing composer only after review and preserves its draft", async () => {
   const input = {

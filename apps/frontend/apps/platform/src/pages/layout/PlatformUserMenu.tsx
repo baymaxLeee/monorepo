@@ -4,6 +4,7 @@ import {
   AvatarImage,
   Button,
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
@@ -14,6 +15,7 @@ import {
 import { clearUser as clearObservabilityUser } from "@repo/observability";
 import { getPlatformAuth, type PlatformMembership, usePlatformStore } from "@repo/runtime";
 import { BrainIcon, CheckIcon, LogOutIcon, UserIcon } from "lucide-react";
+import { useTheme } from "next-themes";
 import { useNavigate } from "react-router-dom";
 import { useShallow } from "zustand/react/shallow";
 
@@ -27,6 +29,7 @@ function activeMemberships(memberships: PlatformMembership[] | undefined): Platf
 
 export function PlatformUserMenu() {
   const navigate = useNavigate();
+  const { theme, resolvedTheme, setTheme } = useTheme();
   const { user, setUser } = usePlatformStore(useShallow((state) => ({ user: state.user, setUser: state.setUser })));
   if (!user) return null;
 
@@ -83,6 +86,13 @@ export function PlatformUserMenu() {
             记忆
           </DropdownMenuItem>
         </DropdownMenuGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuCheckboxItem
+          checked={theme === "system"}
+          onCheckedChange={(checked) => setTheme(checked ? "system" : resolvedTheme === "dark" ? "dark" : "light")}
+        >
+          跟随系统外观
+        </DropdownMenuCheckboxItem>
         {workspaces.length > 1 ? (
           <>
             <DropdownMenuSeparator />

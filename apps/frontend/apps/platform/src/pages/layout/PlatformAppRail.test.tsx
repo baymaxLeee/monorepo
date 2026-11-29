@@ -1,6 +1,7 @@
 import { TooltipProvider } from "@repo/design-system";
 import { usePlatformStore, type PlatformUser } from "@repo/runtime";
 import { screen } from "@testing-library/react";
+import { ThemeProvider } from "next-themes";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
@@ -79,6 +80,9 @@ let root: Root | undefined;
 afterEach(() => {
   root?.unmount();
   root = undefined;
+  localStorage.removeItem("platform.theme");
+  document.documentElement.classList.remove("dark", "light");
+  document.documentElement.style.removeProperty("color-scheme");
   document.body.innerHTML = "";
   usePlatformStore.getState().resetPlatformState();
 });
@@ -92,7 +96,9 @@ test("keeps registry apps in the stable rail and applies the route access policy
     root!.render(
       <MemoryRouter initialEntries={["/platform/canvas/projects"]}>
         <TooltipProvider>
-          <PlatformAppRail />
+          <ThemeProvider attribute="class" storageKey="platform.theme">
+            <PlatformAppRail />
+          </ThemeProvider>
         </TooltipProvider>
       </MemoryRouter>,
     );
@@ -102,12 +108,18 @@ test("keeps registry apps in the stable rail and applies the route access policy
   expect(container.querySelector('a[aria-label="Canvas"]')?.getAttribute("aria-current")).toBe("page");
   expect(container.querySelector('a[aria-label="Admin"]')).toBeNull();
   expect(screen.getByRole("button", { name: "深色模式" })).toBeTruthy();
+  await act(async () => screen.getByRole("button", { name: "深色模式" }).click());
   const account = container.querySelector<HTMLButtonElement>('button[aria-label="账号：User"]');
   expect(account).toBeTruthy();
   await act(async () => account!.click());
+  const system = screen.getByRole("menuitemcheckbox", { name: "跟随系统外观", checked: false });
   expect(document.body.textContent).toContain("个人资料");
   expect(document.body.textContent).toContain("记忆");
   expect(document.body.textContent).not.toContain("设置");
+
+  await act(async () => system.click());
+  expect(localStorage.getItem("platform.theme")).toBe("system");
+  expect(document.documentElement.classList.contains("dark")).toBe(false);
 
   await act(async () => {
     usePlatformStore.getState().setUser({

@@ -1,10 +1,11 @@
 import { Annotation, Compartment, EditorState, type Extension } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
+import { useResolvedTheme } from "@repo/design-system/hooks/use-resolved-theme";
 import { cn } from "@repo/shared";
 import type React from "react";
 import { useEffect, useRef } from "react";
 
-import { basicSetup } from "./constants";
+import { basicSetup, editorAppearance } from "./constants";
 import type { CodeEditorProps } from "./interface";
 import { getLanguageExtension } from "./utils";
 
@@ -33,6 +34,8 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   style,
   className,
 }) => {
+  const theme = useResolvedTheme();
+  const themeCompartment = useRef(new Compartment());
   const containerRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const statesRef = useRef(new Map<string, CachedEditorState>());
@@ -69,6 +72,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       doc,
       extensions: [
         basicSetup,
+        themeCompartment.current.of(editorAppearance[theme]),
         EditorView.lineWrapping,
         EditorState.tabSize.of(2),
         EditorView.updateListener.of((update) => {
@@ -196,6 +200,14 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       effects: readOnlyCompartmentRef.current.reconfigure(readOnly ? EditorState.readOnly.of(true) : []),
     });
   }, [cacheKey, readOnly]);
+
+  // Restoring a cached file can also restore the appearance it had when last open.
+  useEffect(() => {
+    const view = viewRef.current;
+    if (view && themeCompartment.current.get(view.state) !== editorAppearance[theme]) {
+      view.dispatch({ effects: themeCompartment.current.reconfigure(editorAppearance[theme]) });
+    }
+  }, [cacheKey, theme]);
 
   return <div ref={containerRef} style={style} className={cn(styles.root, className)} />;
 };

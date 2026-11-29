@@ -4,21 +4,24 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" />
     <!-- The host loads React and its stylesheet asynchronously. Set the document canvas before first paint. -->
     <script>
       (() => {
+        const storageKey = "<%= storageKey %>";
         let theme;
         try {
-          theme = localStorage.getItem("platform.theme");
+          theme = localStorage.getItem(storageKey);
           if (theme !== null && !["light", "dark", "system"].includes(theme)) {
-            localStorage.removeItem("platform.theme");
+            localStorage.removeItem(storageKey);
           }
         } catch {}
         if (theme !== "light" && theme !== "dark") {
           theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
         }
-        document.documentElement.classList.add(theme);
-        document.documentElement.style.colorScheme = theme;
+        const root = document.documentElement;
+        root.classList.add(theme);
+        root.style.colorScheme = theme;
       })();
     </script>
     <title>Baymax-Platform</title>
@@ -26,5 +29,19 @@
   </head>
   <body>
     <div id="root"></div>
+    <script>
+      (() => {
+        const root = document.documentElement;
+        const meta = document.querySelector('meta[name="theme-color"]');
+        function syncBrowserColor() {
+          const surface = getComputedStyle(root).getPropertyValue("--background").trim();
+          if (surface) meta.content = surface;
+        }
+        // Production links the host stylesheet in head. Dev injects it from the entry script.
+        syncBrowserColor();
+        document.addEventListener("DOMContentLoaded", syncBrowserColor, { once: true });
+        new MutationObserver(syncBrowserColor).observe(root, { attributes: true, attributeFilter: ["class"] });
+      })();
+    </script>
   </body>
 </html>

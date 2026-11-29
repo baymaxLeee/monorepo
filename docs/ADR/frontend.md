@@ -43,6 +43,8 @@ Tailwind 全局 CSS 由 design-system/host 负责；不混入第二套 primitive
 正式表达能力，样式必须跟随 owner。design-system 全局入口不持有 Editor、Viewer、
 AI Elements、Chat 或 app 选择器。仓库不保留 Less 语言、依赖或 app 私有 loader。
 
+浏览器主题偏好归 Platform。微前端通过文档根节点消费实际外观，可跨 Federation 边界继承 CSS 变量或订阅明暗变化，无需共享 UI 包的 React Context 实例。见 [主题契约](../../DESIGN.md#主题从浏览器到微前端)。
+
 Overlay 层级按 React 所有权和 portal-layer 管理，不维护业务 z-index 表。
 AI UI 消费原生消息/工具/审批/来源/文件部分，依据 metadata 选择展示，不靠
 工具名称硬编码另一套协议。AI Elements 保持源码组合和重型子路径边界。

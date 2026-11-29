@@ -1,4 +1,3 @@
-import "@repo/design-system/styles.css";
 import { initObservability, installWebVitals } from "@repo/observability";
 import { createRoot } from "react-dom/client";
 

@@ -12,12 +12,12 @@ import { isDescendant, updateTree } from "../utils";
 
 const NODE_BASE = "flex cursor-default items-center text-sm transition-colors";
 const TREE_NODE_CLS = "h-8 gap-2 whitespace-nowrap pr-2 text-foreground hover:bg-muted";
-const TREE_NODE_ACTIVE = "bg-[#e8f3ff] text-[#1677ff] hover:bg-[#e8f3ff]";
-const TREE_NODE_DRAGOVER = "bg-[#d4e8ff]";
+const TREE_NODE_ACTIVE = "bg-accent text-accent-foreground hover:bg-accent";
+const TREE_NODE_DRAGOVER = "bg-accent ring-1 ring-inset ring-ring";
 const NODE_ICON_CLS =
-  "mr-1 flex shrink-0 items-center justify-center [&_svg]:size-5 [&_svg]:stroke-2 [&:has(svg.lucide-folder)]:text-[#f3c623] [&:has(svg.lucide-folder-open)]:text-[#f3c623] [&:has(svg.lucide-file-text)]:text-[#1677ff]";
+  "mr-1 flex shrink-0 items-center justify-center [&_svg]:size-5 [&_svg]:stroke-2 [&:has(svg.lucide-folder)]:text-[#f3c623] [&:has(svg.lucide-folder-open)]:text-[#f3c623] [&:has(svg.lucide-file-text)]:text-link";
 const SEARCH_ITEM_CLS = "h-7 gap-1 whitespace-nowrap px-3 text-foreground hover:bg-muted";
-const SEARCH_ITEM_ACTIVE = "bg-[#e8f3ff]";
+const SEARCH_ITEM_ACTIVE = "bg-accent text-accent-foreground";
 const MENU_ITEM_CLS =
   "cursor-default px-4 py-1.5 text-xs transition-colors hover:bg-accent hover:text-accent-foreground";
 
@@ -27,7 +27,7 @@ function activateTreeNode(event: React.KeyboardEvent, action: () => void): void 
     action();
   }
 }
-const MENU_ITEM_DANGER = "text-[#e5484d] hover:bg-[#fff0ed] hover:text-[#e5484d]";
+const MENU_ITEM_DANGER = "text-destructive hover:bg-destructive/10 hover:text-destructive";
 
 function buildDirPath(nodeMap: Map<string, FileNode>, node: FileNode): string {
   const parts: string[] = [];
@@ -49,7 +49,7 @@ function highlightMatch(text: string, keyword: string): React.ReactNode {
   return (
     <>
       {text.slice(0, idx)}
-      <span className="font-semibold text-[#1677ff]">{text.slice(idx, idx + kw.length)}</span>
+      <span className="font-semibold text-link">{text.slice(idx, idx + kw.length)}</span>
       {text.slice(idx + kw.length)}
     </>
   );
@@ -392,7 +392,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
         ref={inputRef}
         className={cn(
           "h-6 w-full rounded-sm border bg-background px-1 text-sm text-foreground outline-none",
-          nameError ? "border-destructive" : "border-[#1677ff]",
+          nameError ? "border-destructive" : "border-ring",
         )}
         defaultValue={defaultValue}
         onChange={(e) => validateName(e.target.value.trim())}
@@ -415,7 +415,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
         }}
       />
       {nameError && (
-        <div className="absolute inset-x-0 top-full z-10 mt-px break-all border border-[#be1100] bg-[#752020] px-2 py-1 text-xs leading-5 text-white">
+        <div className="absolute inset-x-0 top-full z-10 mt-px break-all border border-destructive bg-popover px-2 py-1 text-xs leading-5 text-destructive">
           {nameError}
         </div>
       )}

@@ -299,7 +299,7 @@ export const FileWorkspace = forwardRef<FileWorkspaceRef, FileWorkspaceProps>(
           className="group relative z-10 w-px shrink-0 cursor-col-resize border-0 bg-border p-0"
           onMouseDown={handleResizeStart}
         >
-          <span className="pointer-events-none absolute inset-y-0 -left-px w-0.5 bg-transparent transition-colors group-hover:bg-[#1677ff] group-active:bg-[#1677ff]" />
+          <span className="pointer-events-none absolute inset-y-0 -left-px w-0.5 bg-transparent transition-colors group-hover:bg-ring group-active:bg-ring" />
         </button>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <EditorPanel
