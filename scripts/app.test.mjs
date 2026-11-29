@@ -88,6 +88,7 @@ exec ${JSON.stringify(process.execPath)} -e '
         "-s",
         path.join(realpathSync(directory), ".overmind.sock"),
       ]);
+      assert.equal(existsSync(path.join(directory, ".overmind.sock")), false);
     },
   );
 });

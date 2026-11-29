@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 
 const LOCAL_URL = "http://localhost:3000/";
@@ -33,15 +33,16 @@ try {
 let stack;
 let stackDone;
 let desktop;
+let desktopDone;
 let stopping = false;
 let stopPromise;
 const overmindSocket = resolve(".overmind.sock");
-const overmindSocketPreexisted = existsSync(overmindSocket);
+let ownsOvermindSocket = false;
 
-function signalStack(signal) {
-  if (!stack?.pid) return;
+function signalGroup(child, signal) {
+  if (!child?.pid) return;
   try {
-    process.kill(-stack.pid, signal);
+    process.kill(-child.pid, signal);
   } catch (error) {
     if (error.code !== "ESRCH") throw error;
   }
@@ -59,7 +60,7 @@ async function waitFor(promise, milliseconds) {
 }
 
 async function stopOwnedOvermind() {
-  if (overmindSocketPreexisted || !existsSync(overmindSocket)) return;
+  if (!ownsOvermindSocket || !existsSync(overmindSocket)) return;
   const quit = spawn("overmind", ["quit", "-s", overmindSocket], { stdio: "ignore" });
   const quitDone = completion(quit);
   if (!(await waitFor(quitDone, 5_000))) {
@@ -68,16 +69,34 @@ async function stopOwnedOvermind() {
   }
 }
 
+async function prepareOvermindSocket() {
+  if (!existsSync(overmindSocket)) return;
+  const status = spawn("overmind", ["status", "-s", overmindSocket], { stdio: "ignore" });
+  const result = await completion(status);
+  if (!result.error && result.code === 0) {
+    throw new Error(`An Overmind dev stack is already running at ${overmindSocket}`);
+  }
+  rmSync(overmindSocket, { force: true });
+}
+
+async function stopGroup(child, done) {
+  if (!child?.pid || !done) return;
+  signalGroup(child, "SIGTERM");
+  if (!(await waitFor(done, 5_000))) {
+    signalGroup(child, "SIGKILL");
+    await done;
+  }
+}
+
 async function stopAll() {
   stopping = true;
-  desktop?.kill("SIGTERM");
-  // Overmind owns a detached tmux server, so signalling only the `just dev`
-  // process group leaves every pane alive. Ask an Overmind instance created by
-  // this app to quit before falling back to process-group termination. mprocs and
-  // the shell fallback remain owned by the original detached process group.
-  await stopOwnedOvermind();
-  signalStack("SIGTERM");
-  if (stackDone && !(await waitFor(stackDone, 5_000))) signalStack("SIGKILL");
+  signalGroup(desktop, "SIGTERM");
+  try {
+    await stopOwnedOvermind();
+    await Promise.all([stopGroup(desktop, desktopDone), stopGroup(stack, stackDone)]);
+  } finally {
+    if (ownsOvermindSocket) rmSync(overmindSocket, { force: true });
+  }
 }
 
 function stop() {
@@ -118,6 +137,8 @@ async function ready() {
 
 try {
   if (mode === "local") {
+    await prepareOvermindSocket();
+    ownsOvermindSocket = true;
     console.log("→ Starting local Web stack");
     stack = spawn("just", ["dev"], { stdio: "inherit", detached: true });
     stackDone = completion(stack);
@@ -133,9 +154,10 @@ try {
   console.log(`→ Starting Electron with ${url}`);
   const args = ["--dir", "apps/frontend/apps/desktop", "launch", `--platform-url=${url}`];
   if (mode === "vps" && parsed.protocol === "http:") args.push("--allow-http");
-  desktop = spawn("pnpm", args, { stdio: "inherit" });
+  desktop = spawn("pnpm", args, { stdio: "inherit", detached: true });
+  desktopDone = completion(desktop);
   const result = await Promise.race([
-    completion(desktop),
+    desktopDone,
     ...(stackDone
       ? [
           stackDone.then(({ code, error }) => {
