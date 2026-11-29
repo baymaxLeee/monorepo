@@ -27,6 +27,7 @@ func TestNormalizePluginSelectionsEncodesEmptySelectionAsJSONArray(t *testing.T)
 }
 
 type sagaRepositoryStub struct {
+	FeedbackRepository
 	reserve       func(ConversationIntent) (Conversation, error)
 	bind          func(string, string) (Conversation, error)
 	recordFailure func(string, ConversationState, error) error

@@ -20,6 +20,15 @@ const approvalPolicies = new Set(["never", "on-request", "unless-trusted", "gran
 const permissionProfiles = new Set([":read-only", ":workspace", ":danger-full-access"]);
 const contextUsageCategoryIds = new Set(["system", "tools", "rules", "skills", "mcp", "memory", "conversation"]);
 
+export interface LocalTurnProjection {
+  turnId: string;
+  providerId: string;
+  model: string;
+  status: string;
+  startedAt: string;
+  finishedAt: string | null;
+}
+
 function parseContextUsage(value: unknown): LocalThread["contextUsage"] {
   if (value == null) return null;
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("本地上下文用量格式无效");
@@ -143,6 +152,54 @@ export class LocalJournal {
         PRAGMA user_version=3;
         COMMIT;`);
     }
+    // Additive to v3 so existing desktop releases can still open the journal.
+    this.db.exec(`CREATE TABLE IF NOT EXISTS turn_models (
+      turn_id TEXT PRIMARY KEY REFERENCES thread_turns(id) ON DELETE CASCADE,
+      provider_id TEXT NOT NULL, model TEXT NOT NULL
+    )`);
+  }
+
+  recordTurnModel(turnId: string, providerId: string, model: string) {
+    this.db
+      .prepare("INSERT INTO turn_models(turn_id,provider_id,model) VALUES(?,?,?) ON CONFLICT(turn_id) DO NOTHING")
+      .run(turnId, providerId, model);
+  }
+
+  getFeedbackTarget(threadId: string, messageId: string) {
+    const row = this.db
+      .prepare(`SELECT
+      COALESCE(i.turn_id,json_extract(i.value,'$.metadata.runId')) AS turn_id,
+      COALESCE(t.status,json_extract(i.value,'$.metadata.status')) AS status,
+      COALESCE(m.provider_id,json_extract(i.value,'$.metadata.providerId')) AS provider_id,
+      COALESCE(m.model,json_extract(i.value,'$.metadata.model')) AS model
+      FROM items i
+      LEFT JOIN thread_turns t ON t.id=i.turn_id
+      LEFT JOIN turn_models m ON m.turn_id=i.turn_id
+      WHERE i.thread_id=? AND i.id=? AND json_extract(i.value,'$.role')='assistant'`)
+      .get(threadId, messageId);
+    if (!row || row.status === "running" || row.status === "streaming" || row.status === "waiting")
+      throw new Error("本地回复尚未就绪");
+    return {
+      turn_id: typeof row.turn_id === "string" ? row.turn_id : null,
+      provider_id: typeof row.provider_id === "string" ? row.provider_id : null,
+      model: typeof row.model === "string" ? row.model : null,
+    };
+  }
+
+  getTurnProjection(turnId: string): LocalTurnProjection | null {
+    const row = this.db
+      .prepare(`SELECT t.id,t.status,t.created_at,t.finished_at,m.provider_id,m.model
+      FROM thread_turns t JOIN turn_models m ON m.turn_id=t.id WHERE t.id=?`)
+      .get(turnId);
+    if (!row) return null;
+    return {
+      turnId: String(row.id),
+      providerId: String(row.provider_id),
+      model: String(row.model),
+      status: String(row.status),
+      startedAt: String(row.created_at),
+      finishedAt: typeof row.finished_at === "string" ? row.finished_at : null,
+    };
   }
 
   list(): LocalThread[] {
@@ -158,7 +215,11 @@ export class LocalJournal {
       .prepare(`WITH RECURSIVE path AS (
       SELECT * FROM items WHERE thread_id=$thread AND id=$leaf UNION ALL
       SELECT i.* FROM items i JOIN path p ON i.thread_id=p.thread_id AND i.id=p.parent_id
-    ) SELECT id,value FROM path ORDER BY sequence`)
+    ) SELECT p.id,p.value,p.turn_id,t.status,t.created_at,t.finished_at,m.provider_id,m.model
+      FROM path p
+      LEFT JOIN thread_turns t ON t.id=p.turn_id
+      LEFT JOIN turn_models m ON m.turn_id=p.turn_id
+      ORDER BY p.sequence`)
       .all({ thread: id, leaf });
   }
 
@@ -166,9 +227,30 @@ export class LocalJournal {
     const row = this.db.prepare("SELECT metadata,leaf_id FROM threads WHERE id=?").get(id);
     if (!row) throw new Error("本地会话不存在");
     const metadata = parseThreadMetadata(String(row.metadata));
-    const messages = this.path(id, selectedLeaf ?? (row.leaf_id as string | null)).map((item) =>
-      restoreToolSources(JSON.parse(String(item.value)) as UIMessage),
-    );
+    const messages = this.path(id, selectedLeaf ?? (row.leaf_id as string | null)).map((item) => {
+      const message = restoreToolSources(JSON.parse(String(item.value)) as UIMessage);
+      if (
+        message.role !== "assistant" ||
+        typeof item.turn_id !== "string" ||
+        typeof item.created_at !== "string" ||
+        typeof item.provider_id !== "string" ||
+        typeof item.model !== "string"
+      )
+        return message;
+      return {
+        ...message,
+        metadata: {
+          ...(message.metadata && typeof message.metadata === "object" ? message.metadata : {}),
+          runId: item.turn_id,
+          providerId: item.provider_id,
+          model: item.model,
+          status: localMessageStatus(String(item.status)),
+          historyRevision: 0,
+          startedAt: item.created_at,
+          finishedAt: typeof item.finished_at === "string" ? item.finished_at : null,
+        },
+      };
+    });
     return { ...metadata, messages, branches: this.branches(id, messages) };
   }
 
@@ -219,7 +301,10 @@ export class LocalJournal {
           .prepare(
             `INSERT INTO thread_turns(id,thread_id,status,created_at,finished_at,error)
              VALUES(?,?,?,?,?,?)
-             ON CONFLICT(id) DO UPDATE SET status=excluded.status, finished_at=excluded.finished_at, error=excluded.error`,
+             ON CONFLICT(id) DO UPDATE SET
+               status=excluded.status,
+               finished_at=COALESCE(thread_turns.finished_at, excluded.finished_at),
+               error=excluded.error`,
           )
           .run(
             thread.turnId,
@@ -349,4 +434,11 @@ export class LocalJournal {
   close(): void {
     this.db.close();
   }
+}
+
+function localMessageStatus(status: string): "streaming" | "completed" | "failed" | "cancelled" {
+  if (status === "running") return "streaming";
+  if (status === "cancelled") return "cancelled";
+  if (status === "error" || status === "interrupted") return "failed";
+  return "completed";
 }

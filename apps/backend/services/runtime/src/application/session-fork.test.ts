@@ -107,6 +107,31 @@ test("forked attachment points at the file owned by the child session", () => {
   assert.throws(() => forkMessageContent(content, { ...input, fileIds: {} }), /无法创建完整分支/);
 });
 
+test("fork snapshots immutable feedback attribution from the original Turn", () => {
+  const content = {
+    version: 2,
+    parts: [{ type: "text", text: "reply" }],
+    metadata: { runId: "turn", providerId: "provider", model: "model" },
+  };
+  assert.deepEqual(
+    forkMessageContent(content, {
+      sourceId: "source",
+      sessionId: "branch",
+      messageId: "reply",
+      fileIds: {},
+    }).metadata,
+    {
+      fork: {
+        conversationId: "source",
+        messageId: "reply",
+        turnId: "turn",
+        providerId: "provider",
+        model: "model",
+      },
+    },
+  );
+});
+
 test("file references remap while completed results remain history and unfinished tools cannot resume", () => {
   const content = {
     version: 1,

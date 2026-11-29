@@ -8,6 +8,7 @@ export OTEL_EXPORTER_OTLP_PROTOCOL="${OTEL_EXPORTER_OTLP_PROTOCOL:-http/protobuf
 # the dev compose credentials (see docker-compose.yml observability profile) so
 # the panel shows span counts locally after `just up-observability`.
 export CLICKHOUSE_HTTP_URL="${CLICKHOUSE_HTTP_URL:-http://localhost:8123}"
+export CHAT_FEEDBACK_CLICKHOUSE_PASSWORD="${CHAT_FEEDBACK_CLICKHOUSE_PASSWORD:-chat-feedback}"
 export CLICKHOUSE_USER="${CLICKHOUSE_USER:-default}"
 export CLICKHOUSE_PASSWORD="${CLICKHOUSE_PASSWORD:-clickhouse}"
 

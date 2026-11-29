@@ -13,10 +13,12 @@ export const chatMessageMetadataSchema = z
   .object({
     runId: z.string().min(1).max(32).optional(),
     providerId: z.string().max(32).optional(),
-    model: z.string().max(120).optional(),
+    model: z.string().max(200).optional(),
     responseId: z.string().nullable().optional(),
     parentResponseId: z.string().nullable().optional(),
     status: z.enum(["streaming", "completed", "failed", "cancelled"]).optional(),
+    startedAt: z.iso.datetime({ offset: true }).optional(),
+    finishedAt: z.iso.datetime({ offset: true }).nullable().optional(),
     finishReason: z.string().optional(),
     usage: usageSchema.optional(),
     historyRevision: z.number().int().nonnegative().optional(),
@@ -24,6 +26,9 @@ export const chatMessageMetadataSchema = z
       .object({
         conversationId: z.string().min(1).max(32),
         messageId: z.string().min(1).max(32),
+        turnId: z.string().min(1).max(32).optional(),
+        providerId: z.string().max(32).optional(),
+        model: z.string().max(200).optional(),
       })
       .optional(),
   })

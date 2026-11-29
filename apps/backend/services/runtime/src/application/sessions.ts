@@ -146,12 +146,27 @@ function toSession(row: typeof threads.$inferSelect): Session {
   };
 }
 
-function toMessage(row: typeof threadItems.$inferSelect): Message {
+function toMessage(
+  row: typeof threadItems.$inferSelect,
+  timing?: { startedAt: Date | null; completedAt: Date | null },
+): Message {
+  const metadata = row.content.metadata;
+  const content =
+    row.role === "assistant" && timing?.startedAt && metadata && typeof metadata === "object"
+      ? {
+          ...row.content,
+          metadata: {
+            ...metadata,
+            startedAt: iso(timing.startedAt),
+            finishedAt: timing.completedAt ? iso(timing.completedAt) : null,
+          },
+        }
+      : row.content;
   return {
     id: row.id,
     session_id: row.threadId,
     role: row.role as Message["role"],
-    content: row.content,
+    content,
     status: row.status as Message["status"],
     parent_message_id: row.parentItemId,
     branch_index: row.branchIndex,
@@ -231,12 +246,65 @@ export function buildMessageBranches(allMessages: Message[], selectedPath: Messa
   });
 }
 
+export async function getFeedbackTarget(sessionId: string, messageId: string) {
+  const readTarget = async (threadId: string, itemId: string) => {
+    const [item] = await getDb()
+      .select({
+        content: threadItems.content,
+        status: threadItems.status,
+        turn_id: threadItems.turnId,
+        model: threadTurns.model,
+        provider_id: threadTurns.providerId,
+        turn_status: threadTurns.status,
+      })
+      .from(threadItems)
+      .leftJoin(threadTurns, eq(threadTurns.id, threadItems.turnId))
+      .where(and(eq(threadItems.threadId, threadId), eq(threadItems.id, itemId), eq(threadItems.role, "assistant")));
+    return item;
+  };
+  const item = await readTarget(sessionId, messageId);
+  if (!item) throw new NotFoundError("assistant reply not found");
+  if (item.status === "streaming" || ["running", "cancel_requested", "waiting"].includes(item.turn_status ?? "")) {
+    throw new ConflictError("reply is still in progress");
+  }
+  let target = item;
+  const visited = new Set([`${sessionId}:${messageId}`]);
+  while (!target.turn_id) {
+    const fork = target.content.metadata?.fork;
+    if (!fork || typeof fork !== "object" || Array.isArray(fork)) break;
+    const sourceTurnId = "turnId" in fork && typeof fork.turnId === "string" ? fork.turnId : null;
+    if (sourceTurnId) {
+      return {
+        turn_id: sourceTurnId,
+        model: "model" in fork && typeof fork.model === "string" ? fork.model : null,
+        provider_id: "providerId" in fork && typeof fork.providerId === "string" ? fork.providerId : null,
+      };
+    }
+    const sourceSessionId =
+      "conversationId" in fork && typeof fork.conversationId === "string"
+        ? fork.conversationId
+        : "sessionId" in fork && typeof fork.sessionId === "string"
+          ? fork.sessionId
+          : null;
+    const sourceMessageId = "messageId" in fork && typeof fork.messageId === "string" ? fork.messageId : null;
+    if (!sourceSessionId || !sourceMessageId) break;
+    const key = `${sourceSessionId}:${sourceMessageId}`;
+    if (visited.has(key) || visited.size >= 32) throw new ConflictError("fork feedback attribution is cyclic");
+    visited.add(key);
+    const source = await readTarget(sourceSessionId, sourceMessageId);
+    if (!source) break;
+    target = source;
+  }
+  return { turn_id: target.turn_id, model: target.model, provider_id: target.provider_id };
+}
+
 export async function getSession(sessionId: string): Promise<SessionDetail> {
   const row = await getSessionRow(sessionId);
   const db = getDb();
   const messageRows = await db
-    .select()
+    .select({ item: threadItems, turnStartedAt: threadTurns.startedAt, turnCompletedAt: threadTurns.completedAt })
     .from(threadItems)
+    .leftJoin(threadTurns, eq(threadTurns.id, threadItems.turnId))
     .where(eq(threadItems.threadId, sessionId))
     .orderBy(asc(threadItems.ordinal));
   const [latestRun] = await db
@@ -246,7 +314,9 @@ export async function getSession(sessionId: string): Promise<SessionDetail> {
     .orderBy(desc(threadTurns.ordinal))
     .limit(1);
   const files = await listSessionFiles({ sessionId });
-  const allMessages = messageRows.map(toMessage);
+  const allMessages = messageRows.map((message) =>
+    toMessage(message.item, { startedAt: message.turnStartedAt, completedAt: message.turnCompletedAt }),
+  );
   const selectedMessages = selectMessagePath(allMessages, row.selectedItemId);
   return {
     ...toSession(row),
@@ -410,7 +480,10 @@ export async function listMessages(sessionId: string, leafMessageId?: string | n
       .where(eq(threadItems.threadId, sessionId))
       .orderBy(asc(threadItems.ordinal));
     const selectedLeaf = leafMessageId === undefined ? (session?.selectedItemId ?? null) : leafMessageId;
-    return selectMessagePath(rows.map(toMessage), selectedLeaf);
+    return selectMessagePath(
+      rows.map((message) => toMessage(message)),
+      selectedLeaf,
+    );
   });
 }
 

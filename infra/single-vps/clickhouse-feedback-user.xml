@@ -1,0 +1,11 @@
+<clickhouse>
+  <users>
+    <chat_feedback>
+      <password from_env="CHAT_FEEDBACK_CLICKHOUSE_PASSWORD"/>
+      <networks><ip>::/0</ip></networks>
+      <profile>default</profile>
+      <quota>default</quota>
+      <grants><query>GRANT INSERT ON chat_analytics.feedback_events</query></grants>
+    </chat_feedback>
+  </users>
+</clickhouse>

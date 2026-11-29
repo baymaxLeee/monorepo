@@ -88,6 +88,7 @@ type ConversationIntent struct {
 }
 
 type Repository interface {
+	FeedbackRepository
 	Ping(context.Context) error
 	Reserve(context.Context, AuthContext, ConversationIntent) (Conversation, error)
 	BindRuntimeThread(context.Context, AuthContext, string, string) (Conversation, error)
@@ -113,14 +114,14 @@ type RuntimeClient interface {
 }
 
 type RuntimeProviderCapability struct {
-	ID                 string         `json:"id"`
-	Model              string         `json:"model"`
-	BaseURL            string         `json:"baseUrl"`
-	APIKey             string         `json:"apiKey"`
-	ContextWindow      int            `json:"contextWindow"`
-	MaxOutputTokens    int            `json:"maxOutputTokens"`
-	SupportsImageInput bool           `json:"supportsImageInput"`
-	ProviderKind       string         `json:"providerKind,omitempty"`
+	ID                 string `json:"id"`
+	Model              string `json:"model"`
+	BaseURL            string `json:"baseUrl"`
+	APIKey             string `json:"apiKey"`
+	ContextWindow      int    `json:"contextWindow"`
+	MaxOutputTokens    int    `json:"maxOutputTokens"`
+	SupportsImageInput bool   `json:"supportsImageInput"`
+	ProviderKind       string `json:"providerKind,omitempty"`
 }
 
 type RuntimeProviderPricing struct {

@@ -12,6 +12,7 @@ import {
   createSession,
   deleteSession,
   getSession,
+  getFeedbackTarget,
   getSessionFile,
   selectSessionHistory,
   unfinishedSessionTurnId,
@@ -31,7 +32,7 @@ const createSchema = z
   .object({
     request_id: z.string().min(8).max(64),
     provider_id: z.string().max(32).optional().nullable(),
-    model: z.string().max(120).optional().nullable(),
+    model: z.string().max(128).optional().nullable(),
     reasoning_effort: reasoningEffortSchema.optional().nullable(),
     approval_policy: approvalPolicySchema.optional().nullable(),
     permission_profile: permissionProfileSchema.optional().nullable(),
@@ -41,7 +42,7 @@ const createSchema = z
 const updateModelSchema = z
   .object({
     provider_id: z.string().min(1).max(32),
-    model: z.string().min(1).max(120),
+    model: z.string().min(1).max(128),
     reasoning_effort: reasoningEffortSchema,
   })
   .strict();
@@ -101,6 +102,10 @@ sessionsRoutes.patch("/:sessionId/execution-policy", zValidator("json", updateEx
     }),
   );
 });
+
+sessionsRoutes.get("/:sessionId/messages/:messageId/feedback-target", async (c) =>
+  c.json(await getFeedbackTarget(c.req.param("sessionId"), c.req.param("messageId"))),
+);
 
 sessionsRoutes.post("/:sessionId/history/select", zValidator("json", selectHistorySchema), async (c) =>
   c.json(await selectSessionHistory(c.req.param("sessionId"), c.req.valid("json"))),

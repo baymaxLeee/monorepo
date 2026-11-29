@@ -14,8 +14,22 @@ import (
 )
 
 type repositoryStub struct {
+	application.FeedbackRepository
 	conversation application.Conversation
 	memories     []application.UserMemory
+}
+
+type feedbackRepositoryStub struct {
+	target application.FeedbackTarget
+}
+
+func (stub *feedbackRepositoryStub) ListFeedback(context.Context, application.FeedbackThread) (map[string]string, error) {
+	return map[string]string{}, nil
+}
+
+func (stub *feedbackRepositoryStub) SaveFeedback(_ context.Context, _ application.FeedbackThread, _ string, _ string, target application.FeedbackTarget) error {
+	stub.target = target
+	return nil
 }
 
 type heartbeatRecorder struct {
@@ -149,6 +163,29 @@ func TestMissingGatewayScopeIsRejected(t *testing.T) {
 	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/conversations", nil))
 	if response.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401; body=%s", response.Code, response.Body.String())
+	}
+}
+
+func TestLocalFeedbackAcceptsAdminModelIdentifierLimit(t *testing.T) {
+	feedback := &feedbackRepositoryStub{}
+	handler := New(application.NewService(repositoryStub{FeedbackRepository: feedback}, &runtimeStub{}, capabilityResolverStub{}))
+	for index := 0; index < 100; index++ {
+		ready := httptest.NewRecorder()
+		handler.ServeHTTP(ready, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+		if ready.Code == http.StatusOK {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	model := strings.Repeat("m", 200)
+	body := strings.NewReader(`{"message_id":"assistant","rating":"up","local_target":{"turn_id":"turn","provider_id":"provider","model":"` + model + `"}}`)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, scopedRequest(http.MethodPut, "/feedback/local/thread", body))
+	if response.Code != http.StatusNoContent {
+		t.Fatalf("response = %d %s", response.Code, response.Body.String())
+	}
+	if feedback.target.Model == nil || *feedback.target.Model != model {
+		t.Fatalf("saved model = %v, want 200-character identifier", feedback.target.Model)
 	}
 }
 

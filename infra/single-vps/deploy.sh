@@ -88,6 +88,8 @@ rsync -avz --delete \
     --include='docker-compose.prod.yml' \
     --include='render-env.sh' \
     --include='reset-application-data.sh' \
+    --include='feedback-analytics.sql' \
+    --include='clickhouse-feedback-user.xml' \
     --include='otel-collector.yaml' \
     --include='clickhouse-low-memory.xml' \
     --include='clickhouse-users.xml' \
@@ -119,10 +121,16 @@ ssh "${REMOTE}" "cd ${DEPLOY_DIR} && docker compose -f docker-compose.prod.yml -
 ssh "${REMOTE}" "docker pull '${IMAGE_REGISTRY}/sandbox-runtime:${IMAGE_TAG}'"
 ssh "${REMOTE}" "docker info --format '{{json .Runtimes}}' | grep -q runsc"
 
+echo "→ initializing feedback analytics (non-blocking for core Chat availability)"
+if ! ssh "${REMOTE}" "cd ${DEPLOY_DIR} && docker compose -f docker-compose.prod.yml --env-file .env run --rm feedback-analytics-init"; then
+    echo "⚠ feedback analytics initialization failed; Chat will start and retain its PostgreSQL outbox for retry" >&2
+    echo "  Inspect: ssh ${REMOTE} 'cd ${DEPLOY_DIR} && docker compose -f docker-compose.prod.yml --env-file .env run --rm feedback-analytics-init'" >&2
+fi
+
 echo "→ starting/restarting services"
 if ! ssh "${REMOTE}" "cd ${DEPLOY_DIR} && docker compose -f docker-compose.prod.yml --env-file .env up -d --remove-orphans"; then
     echo "✗ compose startup failed; collecting one-shot container logs" >&2
-    ssh "${REMOTE}" "cd ${DEPLOY_DIR} && docker compose -f docker-compose.prod.yml --env-file .env logs --tail=80 db-init workflow-db-init iam-bootstrap admin-plugin-seed" || true
+    ssh "${REMOTE}" "cd ${DEPLOY_DIR} && docker compose -f docker-compose.prod.yml --env-file .env logs --tail=80 db-init workflow-db-init iam-bootstrap admin-plugin-seed feedback-analytics-init" || true
     exit 1
 fi
 

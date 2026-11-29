@@ -2251,6 +2251,27 @@
         ],
         "type": "object"
       },
+      "MessageFeedbackList": {
+        "properties": {
+          "ratings": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/MessageRating"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "ratings"
+        ],
+        "type": "object"
+      },
+      "MessageRating": {
+        "enum": [
+          "up",
+          "down"
+        ],
+        "type": "string"
+      },
       "PermissionProfile": {
         "enum": [
           ":read-only",
@@ -2435,7 +2456,7 @@
             "type": "integer"
           },
           "model": {
-            "maxLength": 120,
+            "maxLength": 128,
             "minLength": 1,
             "type": "string"
           },
@@ -3785,6 +3806,132 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/feedback/{mode}/{thread_id}": {
+      "get": {
+        "operationId": "listMessageFeedback",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "mode",
+            "required": true,
+            "schema": {
+              "enum": [
+                "cloud",
+                "local"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageFeedbackList"
+                }
+              }
+            },
+            "description": "Current user's ratings"
+          }
+        }
+      },
+      "put": {
+        "operationId": "setMessageFeedback",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "mode",
+            "required": true,
+            "schema": {
+              "enum": [
+                "cloud",
+                "local"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "local_target": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "model": {
+                        "maxLength": 200,
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "provider_id": {
+                        "maxLength": 32,
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "turn_id": {
+                        "maxLength": 128,
+                        "nullable": true,
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "message_id": {
+                    "maxLength": 128,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "rating": {
+                    "enum": [
+                      "up",
+                      "down",
+                      "clear"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "message_id",
+                  "rating"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Rating saved"
+          },
+          "404": {
+            "description": "Unknown reply"
+          },
+          "409": {
+            "description": "Unsettled reply"
           }
         }
       }

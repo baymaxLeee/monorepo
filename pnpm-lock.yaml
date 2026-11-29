@@ -1074,6 +1074,9 @@ importers:
       '@streamdown/mermaid':
         specifier: 'catalog:'
         version: 1.0.3(react@19.3.0)
+      '@tanstack/react-query':
+        specifier: 'catalog:'
+        version: 5.101.2(react@19.3.0)
       '@tiptap/core':
         specifier: 3.33.0
         version: 3.33.0(@tiptap/pm@3.33.0)

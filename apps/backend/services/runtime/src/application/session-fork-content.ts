@@ -18,6 +18,11 @@ export function forkMessageContent(
   },
 ): PersistedThreadItemContent {
   const { sourceId, sessionId, fileIds } = input;
+  const sourceMetadata = record(content.metadata) ? content.metadata : {};
+  const sourceFork = record(sourceMetadata.fork) ? sourceMetadata.fork : {};
+  const turnId = typeof sourceFork.turnId === "string" ? sourceFork.turnId : sourceMetadata.runId;
+  const providerId = typeof sourceFork.providerId === "string" ? sourceFork.providerId : sourceMetadata.providerId;
+  const model = typeof sourceFork.model === "string" ? sourceFork.model : sourceMetadata.model;
   function remap(value: unknown, key = ""): unknown {
     if (Array.isArray(value)) return value.map((entry) => remap(entry, key));
     if (record(value))
@@ -66,6 +71,14 @@ export function forkMessageContent(
   return {
     version: content.version,
     parts,
-    metadata: { fork: { sessionId: sourceId, messageId: input.messageId } },
+    metadata: {
+      fork: {
+        conversationId: sourceId,
+        messageId: input.messageId,
+        ...(typeof turnId === "string" ? { turnId } : {}),
+        ...(typeof providerId === "string" ? { providerId } : {}),
+        ...(typeof model === "string" ? { model } : {}),
+      },
+    },
   };
 }

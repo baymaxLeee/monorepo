@@ -9,9 +9,12 @@ import (
 )
 
 type Querier interface {
+	AcknowledgeFeedbackEvents(ctx context.Context, versions []int64) error
 	ActivateMemoryCandidate(ctx context.Context, arg ActivateMemoryCandidateParams) (UserMemory, error)
 	BeginConversationDelete(ctx context.Context, arg BeginConversationDeleteParams) (Conversation, error)
 	BindConversationRuntimeThread(ctx context.Context, arg BindConversationRuntimeThreadParams) (Conversation, error)
+	ClaimFeedbackEvents(ctx context.Context) ([]ClaimFeedbackEventsRow, error)
+	ClearMessageFeedback(ctx context.Context, arg ClearMessageFeedbackParams) error
 	CompleteConversationDelete(ctx context.Context, arg CompleteConversationDeleteParams) (Conversation, error)
 	DeleteMemory(ctx context.Context, arg DeleteMemoryParams) (string, error)
 	FindConversationByIdempotency(ctx context.Context, arg FindConversationByIdempotencyParams) (Conversation, error)
@@ -19,10 +22,12 @@ type Querier interface {
 	GetMemoryForUpdate(ctx context.Context, arg GetMemoryForUpdateParams) (UserMemory, error)
 	ListActiveMemories(ctx context.Context, arg ListActiveMemoriesParams) ([]UserMemory, error)
 	ListConversations(ctx context.Context, arg ListConversationsParams) ([]Conversation, error)
+	ListMessageFeedback(ctx context.Context, arg ListMessageFeedbackParams) ([]ListMessageFeedbackRow, error)
 	ListPendingMemoryCandidates(ctx context.Context, arg ListPendingMemoryCandidatesParams) ([]UserMemory, error)
 	RecordConversationSagaFailure(ctx context.Context, arg RecordConversationSagaFailureParams) (Conversation, error)
 	RejectMemoryCandidate(ctx context.Context, arg RejectMemoryCandidateParams) (string, error)
 	ReserveConversation(ctx context.Context, arg ReserveConversationParams) (Conversation, error)
+	SetMessageFeedback(ctx context.Context, arg SetMessageFeedbackParams) error
 	SupersedeActiveMemory(ctx context.Context, arg SupersedeActiveMemoryParams) error
 	UpdateConversationTitle(ctx context.Context, arg UpdateConversationTitleParams) (Conversation, error)
 	UpdateConversationTitleIfDefault(ctx context.Context, arg UpdateConversationTitleIfDefaultParams) (Conversation, error)

@@ -21,6 +21,37 @@ test("hydration accepts empty history and native user messages without metadata"
   ]);
 });
 
+test("hydration preserves authoritative Turn timing and the Desktop model identifier limit", async () => {
+  const stored = {
+    id: "assistant",
+    role: "assistant",
+    content: {
+      version: 2,
+      parts: [{ type: "text", text: "done" }],
+      metadata: {
+        runId: "turn",
+        providerId: "provider",
+        model: "m".repeat(200),
+        status: "completed",
+        historyRevision: 1,
+        startedAt: "2026-01-01T00:00:00.000Z",
+        finishedAt: "2026-01-01T00:00:05.000Z",
+      },
+    },
+  } as unknown as ConversationMessage;
+
+  expect(await validateConversationMessages([stored])).toMatchObject([
+    {
+      id: "assistant",
+      metadata: {
+        model: "m".repeat(200),
+        startedAt: "2026-01-01T00:00:00.000Z",
+        finishedAt: "2026-01-01T00:00:05.000Z",
+      },
+    },
+  ]);
+});
+
 test("hydration rejects malformed native parts and unregistered business data", async () => {
   for (const part of [
     { type: "text", text: 42 },

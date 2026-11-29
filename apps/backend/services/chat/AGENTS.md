@@ -3,7 +3,7 @@
 Thin Web Chat product boundary. Runtime owns messages, Turns, Agent execution,
 Sandbox and durable Jobs.
 
-- Chat owns only product conversation metadata and the mapping to one Runtime Session.
+- Chat owns product conversation metadata, user feedback and the mapping to one Runtime Session.
 - Execution, message, file, approval and run routes are authenticated proxies to Runtime.
 - Never add model, tool, Sandbox, Workflow or run-journal code here.
 - Cross-service creation uses Runtime idempotency and a durable local mapping.

@@ -315,6 +315,66 @@
         }
       }
     },
+    "/v1/sessions/{session_id}/messages/{message_id}/feedback-target": {
+      "get": {
+        "operationId": "getSessionFeedbackTarget",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "message_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Attribution for a settled assistant reply",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "turn_id",
+                    "model",
+                    "provider_id"
+                  ],
+                  "properties": {
+                    "turn_id": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "model": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "provider_id": {
+                      "type": "string",
+                      "nullable": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown reply"
+          },
+          "409": {
+            "description": "Unsettled reply"
+          }
+        }
+      }
+    },
     "/v1/sessions/{session_id}/history/select": {
       "post": {
         "operationId": "selectSessionHistory",
@@ -1304,7 +1364,7 @@
           "model": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 120
+            "maxLength": 128
           },
           "baseUrl": {
             "type": "string",
@@ -2340,7 +2400,7 @@
           },
           "model": {
             "type": "string",
-            "maxLength": 120,
+            "maxLength": 128,
             "nullable": true
           },
           "reasoning_effort": {
@@ -2403,7 +2463,7 @@
           "model": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 120
+            "maxLength": 128
           },
           "reasoning_effort": {
             "$ref": "#/components/schemas/ReasoningEffort"

@@ -63,11 +63,13 @@ services:
     profiles: ["observability"]
     mem_limit: 2g
     environment:
+      CHAT_FEEDBACK_CLICKHOUSE_PASSWORD: chat-feedback
       CLICKHOUSE_DB: otel
       CLICKHOUSE_USER: default
       CLICKHOUSE_PASSWORD: clickhouse
     ports: ["8123:8123", "9000:9000"]
     volumes:
+      - ./infra/single-vps/clickhouse-feedback-user.xml:/etc/clickhouse-server/users.d/feedback.xml:ro
       - clickhouse_data:/var/lib/clickhouse
       - clickhouse_logs:/var/log/clickhouse-server
       - ./infra/single-vps/clickhouse-low-memory.xml:/etc/clickhouse-server/config.d/low-memory.xml:ro
@@ -77,6 +79,19 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+  feedback-analytics-init:
+    image: clickhouse/clickhouse-server:26.6.1.1193
+    profiles: ["observability"]
+    depends_on:
+      clickhouse: { condition: service_healthy }
+    entrypoint: ["clickhouse-client"]
+    command: ["--host", "clickhouse", "--queries-file", "/schema.sql"]
+    environment:
+      CLICKHOUSE_PASSWORD: clickhouse
+    volumes:
+      - ./infra/single-vps/feedback-analytics.sql:/schema.sql:ro
+    restart: "no"
 
   otel-collector:
     image: otel/opentelemetry-collector-contrib:0.155.0

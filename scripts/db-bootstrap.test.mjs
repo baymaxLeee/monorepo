@@ -31,5 +31,7 @@ test("local application reset preserves Admin and IAM while clearing every dispo
   assert.match(reset, /DROP DATABASE IF EXISTS "workflow" WITH \(FORCE\)/);
   assert.match(reset, /redis-cli FLUSHALL/);
   assert.match(reset, /DROP DATABASE IF EXISTS otel; CREATE DATABASE otel/);
+  assert.match(reset, /DROP DATABASE IF EXISTS chat_analytics/);
+  assert.match(reset, /run --rm feedback-analytics-init/);
   assert.match(justfile, /reset-application-data:\n\s+@\.\/scripts\/reset-application-data\.sh/);
 });

@@ -273,8 +273,25 @@ export function LocalSession({
     setState(localSessionState(snapshot));
     if (action.type !== "select") await chat.resumeStream();
   }
+  const verifyFeedbackReply = useCallback(
+    async (id: string) => {
+      if (bridge.getFeedbackTarget) return bridge.getFeedbackTarget(initial.id, id);
+      const thread = await bridge.getThread(initial.id);
+      const message = thread.messages.find((item) => item.id === id);
+      if (
+        message?.role !== "assistant" ||
+        (message === thread.messages.at(-1) && ["running", "waiting"].includes(thread.status))
+      ) {
+        throw new Error("本地回复尚未就绪");
+      }
+      return undefined;
+    },
+    [bridge, initial.id],
+  );
   return (
     <ConversationSessionView
+      feedbackMode="local"
+      verifyFeedbackReply={verifyFeedbackReply}
       promptRef={promptRef}
       appContext={appContext}
       title={state.title}

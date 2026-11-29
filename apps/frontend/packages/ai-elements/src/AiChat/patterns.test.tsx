@@ -1,4 +1,4 @@
-import { act, fireEvent, isInaccessible, render, screen } from "@testing-library/react";
+import { fireEvent, isInaccessible, render, screen } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 
 import {
@@ -61,7 +61,7 @@ test("a user's reasoning disclosure choice survives streaming updates", () => {
     </Reasoning>
   );
   const { rerender } = render(view(true));
-  const trigger = screen.getByRole("button", { name: "思考中… 0 秒" });
+  const trigger = screen.getByRole("button", { name: "思考中…" });
   expect(trigger.getAttribute("aria-expanded")).toBe("true");
   fireEvent.click(trigger);
   rerender(view(true));
@@ -72,37 +72,20 @@ test("a user's reasoning disclosure choice survives streaming updates", () => {
   expect(trigger.getAttribute("aria-expanded")).toBe("true");
 });
 
-test("reasoning labels show elapsed time only for an observed streaming interval", () => {
-  vi.useFakeTimers({ toFake: ["performance", "setInterval", "clearInterval"] });
-  try {
-    const view = (streaming: boolean) => (
-      <Reasoning isStreaming={streaming}>
-        <ReasoningTrigger />
-        <ReasoningContent>摘要</ReasoningContent>
-      </Reasoning>
-    );
-    const { rerender, unmount } = render(view(false));
-    const button = screen.getByRole("button", { name: "思考过程" });
-    rerender(view(true));
-    expect(button.textContent).toBe("思考中… 0 秒");
-    fireEvent.click(button);
-    act(() => {
-      vi.advanceTimersByTime(5000);
-    });
-    expect(button.textContent).toBe("思考中… 5 秒");
-    expect(button.getAttribute("aria-expanded")).toBe("false");
-    rerender(view(false));
-    act(() => {
-      vi.advanceTimersByTime(3000);
-    });
-    expect(button.textContent).toBe("思考了 5 秒");
-    rerender(view(true));
-    expect(button.textContent).toBe("思考中… 0 秒");
-    unmount();
-    expect(vi.getTimerCount()).toBe(0);
-  } finally {
-    vi.useRealTimers();
-  }
+test("completed reasoning has the same label after reopening a conversation", () => {
+  const view = (streaming: boolean) => (
+    <Reasoning isStreaming={streaming}>
+      <ReasoningTrigger />
+      <ReasoningContent>摘要</ReasoningContent>
+    </Reasoning>
+  );
+  const live = render(view(true));
+  live.rerender(view(false));
+  expect(screen.getByRole("button", { name: "思考过程" })).toBeTruthy();
+  live.unmount();
+  render(view(false));
+  fireEvent.click(screen.getByRole("button", { name: "思考过程" }));
+  expect(isInaccessible(screen.getByText("摘要"))).toBe(false);
 });
 
 test("approval actions appear only while waiting and keep the user's decision", () => {

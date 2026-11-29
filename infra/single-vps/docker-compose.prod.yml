@@ -103,10 +103,12 @@ services:
     container_name: monorepo-clickhouse
     mem_limit: 2g
     environment:
+      CHAT_FEEDBACK_CLICKHOUSE_PASSWORD: ${CHAT_FEEDBACK_CLICKHOUSE_PASSWORD:?CHAT_FEEDBACK_CLICKHOUSE_PASSWORD is required}
       CLICKHOUSE_DB: otel
       CLICKHOUSE_USER: default
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?CLICKHOUSE_PASSWORD is required}
     volumes:
+      - ./clickhouse-feedback-user.xml:/etc/clickhouse-server/users.d/feedback.xml:ro
       - clickhouse_data:/var/lib/clickhouse
       - clickhouse_logs:/var/log/clickhouse-server
       - ./clickhouse-low-memory.xml:/etc/clickhouse-server/config.d/low-memory.xml:ro
@@ -117,6 +119,19 @@ services:
       timeout: 3s
       retries: 12
     <<: *restart_policy
+
+  feedback-analytics-init:
+    image: clickhouse/clickhouse-server:26.6.1.1193
+    profiles: ["analytics-init"]
+    depends_on:
+      clickhouse: { condition: service_healthy }
+    entrypoint: ["clickhouse-client"]
+    command: ["--host", "clickhouse", "--queries-file", "/schema.sql"]
+    environment:
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?CLICKHOUSE_PASSWORD is required}
+    volumes:
+      - ./feedback-analytics.sql:/schema.sql:ro
+    restart: "no"
 
   otel-collector:
     image: otel/opentelemetry-collector-contrib:0.155.0
@@ -381,6 +396,8 @@ services:
       ENVIRONMENT: single-vps
       OTEL_SERVICE_NAME: chat
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      CLICKHOUSE_HTTP_URL: http://clickhouse:8123
+      CHAT_FEEDBACK_CLICKHOUSE_PASSWORD: ${CHAT_FEEDBACK_CLICKHOUSE_PASSWORD:?CHAT_FEEDBACK_CLICKHOUSE_PASSWORD is required}
       PORT: "8009"
       POSTGRES_HOST: postgres
       POSTGRES_PORT: "5432"

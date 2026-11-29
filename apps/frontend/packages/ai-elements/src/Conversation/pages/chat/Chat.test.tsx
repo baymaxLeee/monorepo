@@ -1,7 +1,9 @@
 import type { PromptInputValue } from "@repo/ai-elements/prompt-input";
 import type * as Api from "@repo/api";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, fireEvent, render as renderUI, screen, waitFor } from "@testing-library/react";
 import type { UIMessage } from "ai";
+import type { ReactElement } from "react";
 import { Suspense, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { MemoryRouter } from "react-router-dom";
@@ -73,6 +75,7 @@ vi.mock("@repo/api", async (original) => ({
   authFetch: vi.fn(),
 }));
 vi.mock("@repo/api/chat", () => ({
+  listMessageFeedback: async () => ({ ratings: {} }),
   cancelConversationAgentRun: state.cancel,
   submitConversationAgentRunInput: state.submitInput,
   getConversationAgentRunInput: state.getInput,
@@ -291,6 +294,13 @@ async function mount() {
   state.rowRenders = [];
   state.sessionRenders = 0;
   return view;
+}
+
+function render(element: ReactElement) {
+  const client = new QueryClient();
+  return renderUI(element, {
+    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
 }
 
 test("an attachment-only follow-up sends the uploaded document from the current conversation", async () => {

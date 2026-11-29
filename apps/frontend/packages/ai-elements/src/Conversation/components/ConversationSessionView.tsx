@@ -1,8 +1,10 @@
 import type { PromptInputRef } from "@repo/ai-elements/prompt-input";
+import { Button } from "@repo/design-system";
 import { getDesktopBridge } from "@repo/runtime/desktop";
 import { type MouseEvent, type RefObject, type ComponentProps, type ReactNode, useCallback, useState } from "react";
 
 import { type ClientToolContinuation, useClientToolContinuation } from "../hooks/useClientToolContinuation";
+import { useMessageFeedback } from "../hooks/useMessageFeedback";
 import { useSourceAction } from "../hooks/useSourceAction";
 import { MCPAppContext, type createMCPAppContext } from "../lib/mcp-app-context";
 import { ChatImagePreview } from "./ChatImagePreview";
@@ -24,6 +26,8 @@ function openDesktopLink(event: MouseEvent<HTMLDivElement>) {
 }
 
 export function ConversationSessionView({
+  feedbackMode,
+  verifyFeedbackReply,
   title,
   issue,
   composer,
@@ -33,7 +37,9 @@ export function ConversationSessionView({
   appContext,
   clientToolContinuation,
   ...stream
-}: Omit<ComponentProps<typeof ChatStream>, "onAnswerClientTool" | "onToolApproval"> & {
+}: Omit<ComponentProps<typeof ChatStream>, "onAnswerClientTool" | "onToolApproval" | "onFeedback" | "ratings"> & {
+  feedbackMode: "local" | "cloud";
+  verifyFeedbackReply?: Parameters<typeof useMessageFeedback>[2];
   title: string;
   issue?: ReactNode;
   composer: (activePlan: ActiveTodoList | null) => ReactNode;
@@ -45,6 +51,7 @@ export function ConversationSessionView({
 }) {
   const [activePlan, setActivePlan] = useState<ActivePlanState | null>(null);
   const conversationId = stream.conversationId;
+  const feedback = useMessageFeedback(feedbackMode, conversationId, verifyFeedbackReply);
   const onActivePlanChange = useCallback(
     (plan: ActiveTodoList | null) => {
       setActivePlan((current) => {
@@ -66,12 +73,22 @@ export function ConversationSessionView({
           <ChatStream
             resolveSourceAction={resolveSourceAction}
             {...stream}
+            ratings={feedback.query.data?.ratings}
+            onFeedback={feedback.query.data ? feedback.save : undefined}
             onActivePlanChange={onActivePlanChange}
             {...continuation}
           />
         </MCPAppComposer.Provider>
       </MCPAppContext.Provider>
       <PendingInputStack inputs={pendingInputs ?? []} />
+      {feedback.query.isError && (
+        <div role="alert" className="mx-auto flex items-center gap-2 text-sm">
+          读取评价失败
+          <Button variant="ghost" onClick={() => void feedback.query.refetch()}>
+            重试
+          </Button>
+        </div>
+      )}
       {issue}
       {composer(displayedPlan)}
       <ChatImagePreview sessionId={conversationId} />

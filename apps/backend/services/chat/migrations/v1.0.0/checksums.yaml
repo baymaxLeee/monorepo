@@ -5,3 +5,23 @@ steps:
       checksum: a479db210a547f72f0f2bb7eabc86c2c8728d56a309bf49fc07d96a000358ed3
       files:
         v1.0.0.0.up.sql: 25e9d1f5b900ec55ba9a823601078b68a5d15f95b73767a648ca44f41124f8ac
+    - version: v1.0.0.1
+      checksum: 0ba98ba406dccaca0abfd12cfb264bb4b124c329b8f30a4ec2051c4f5f2db830
+      files:
+        v1.0.0.1.up.sql: 3d2299140eabb075f4ab6832bdb2a4c6d5794bcdcb4bb7995b68a0752100ca9a
+    - version: v1.0.0.2
+      checksum: 9fa8420bd672a9a7c6e9ddf3a9f94926bf7bcfb21303e7067fab265c22374ccc
+      files:
+        v1.0.0.2.up.sql: eafacf8d7c6922d683270e4bcb05570f4856101fbb1fdc90608ee82294876253
+    - version: v1.0.0.3
+      checksum: f1d3b5f414cfa93722b2bb1e8970602996547f7e86719a1f9290e35d9be11c80
+      files:
+        v1.0.0.3.up.sql: d2ab92f6dd6e0ce03f29db0db4f0be428652fd12014f4cc670d4c6c5fe6308f7
+    - version: v1.0.0.4
+      checksum: 57aca4295a9dc960438f524754c30c8647cb9a2a5731a5d3a2caffa5de7ad7e6
+      files:
+        v1.0.0.4.up.sql: f6d397767c7ab30243ac2ae0601f20734ef6d860bf6bf82e518d03d5e136e9e8
+    - version: v1.0.0.5
+      checksum: abadae1e399818d3a835d0ab6a4040c89ae75212a2b3cdbe9ecbe2b1fa1616ca
+      files:
+        v1.0.0.5.up.sql: 745c304c17718150a2412ccec5bb9e8b5b160ccd56ac76dc5b697fc05ebe045d

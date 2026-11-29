@@ -95,6 +95,48 @@ it("persists one append-only thread rollout in the kernel database", async () =>
   reopened.close();
 });
 
+it("hydrates authoritative Turn timing and preserves feedback attribution in a fork", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "runtime-turn-projection-"));
+  directories.push(directory);
+  const sourceId = "77777777-7777-4777-8777-777777777777";
+  const value = thread(sourceId, "timing");
+  value.status = "running";
+  value.updatedAt = "2026-01-01T00:00:00.000Z";
+  const journal = new LocalJournal(directory);
+  journal.save(value);
+  journal.recordTurnModel(value.turnId!, "provider", "m".repeat(200));
+  value.messages.push({ id: "assistant", role: "assistant", parts: [{ type: "text", text: "done" }] });
+  value.status = "idle";
+  value.updatedAt = "2026-01-01T00:00:05.000Z";
+  journal.save(value);
+  value.updatedAt = "2026-01-01T00:01:00.000Z";
+  journal.save(value);
+
+  const hydrated = journal.get(sourceId);
+  expect(hydrated.messages.at(-1)?.metadata).toMatchObject({
+    runId: value.turnId,
+    providerId: "provider",
+    model: "m".repeat(200),
+    status: "completed",
+    startedAt: "2026-01-01T00:00:00.000Z",
+    finishedAt: "2026-01-01T00:00:05.000Z",
+  });
+  expect(journal.getFeedbackTarget(sourceId, "assistant")).toEqual({
+    turn_id: value.turnId,
+    provider_id: "provider",
+    model: "m".repeat(200),
+  });
+
+  const fork = { ...thread("fork", "fork"), turnId: null, messages: hydrated.messages };
+  journal.save(fork);
+  expect(journal.getFeedbackTarget(fork.id, "assistant")).toEqual({
+    turn_id: value.turnId,
+    provider_id: "provider",
+    model: "m".repeat(200),
+  });
+  journal.close();
+});
+
 it("preserves a version two transcript when migrating it to selectable history", async () => {
   const directory = await mkdtemp(join(tmpdir(), "runtime-history-migration-"));
   directories.push(directory);

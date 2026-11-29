@@ -58,6 +58,7 @@ type AgentAttemptOperation = AgentRunOperation | "internal" | "recovery";
 export type ClaimedAgentRun = {
   runId: string;
   attemptEpoch: bigint;
+  startedAt: string;
   historyRevision: number;
   historyMessageId: string;
   inputMessageId: string | null;
@@ -394,6 +395,7 @@ export async function claimAgentRunOperation(input: {
       return {
         runId: existing.run.id,
         attemptEpoch: existing.attempt.attemptEpoch,
+        startedAt: existing.run.startedAt.toISOString(),
         duplicate: true,
         streaming: existing.run.status === "running" || existing.run.status === "cancel_requested",
         historyRevision: Number(existing.attempt.historyRevision),
@@ -661,7 +663,20 @@ export async function claimAgentRunOperation(input: {
         updatedAt: now,
       })
       .where(eq(threads.id, input.sessionId));
-    return { runId, attemptEpoch, duplicate: false, historyRevision, historyMessageId, inputMessageId };
+    const [claimedRun] = await tx
+      .select({ startedAt: threadTurns.startedAt })
+      .from(threadTurns)
+      .where(eq(threadTurns.id, runId));
+    if (!claimedRun) throw new Error(`logical Turn ${runId} disappeared while being claimed`);
+    return {
+      runId,
+      attemptEpoch,
+      startedAt: claimedRun.startedAt.toISOString(),
+      duplicate: false,
+      historyRevision,
+      historyMessageId,
+      inputMessageId,
+    };
   });
 }
 
@@ -676,6 +691,7 @@ export async function getAgentRunById(runId: string): Promise<{
   historyMessageId: string | null;
   historyRevision: number | null;
   outputMessageId: string | null;
+  startedAt: string;
 } | null> {
   const [row] = await getDb().select().from(threadTurns).where(eq(threadTurns.id, runId));
   if (!row) {
@@ -700,6 +716,7 @@ export async function getAgentRunById(runId: string): Promise<{
     historyMessageId: attempt?.historyItemId ?? null,
     historyRevision: attempt?.historyRevision == null ? null : Number(attempt.historyRevision),
     outputMessageId: row.outputItemId,
+    startedAt: row.startedAt.toISOString(),
   };
 }
 
@@ -778,7 +795,12 @@ export async function finishAgentRun(input: {
       if (!item) throw new Error(`agent run ${input.runId} assistant item does not exist`);
       const metadata =
         item.content.metadata && typeof item.content.metadata === "object"
-          ? { ...item.content.metadata, status: status === "cancelled" ? "cancelled" : "failed" }
+          ? {
+              ...item.content.metadata,
+              status: status === "cancelled" ? "cancelled" : "failed",
+              startedAt: run.startedAt.toISOString(),
+              finishedAt: now.toISOString(),
+            }
           : item.content.metadata;
       await tx
         .update(threadItems)
@@ -935,7 +957,7 @@ export async function persistCompletedStep(owner: RunLeaseToken, id: string, con
   });
 }
 
-function awaitsClientContinuation(parts: unknown[]): boolean {
+export function awaitsClientContinuation(parts: unknown[]): boolean {
   return parts.some((part) => {
     if (!part || typeof part !== "object") return false;
     const tool = part as Record<string, unknown>;
@@ -965,6 +987,7 @@ export async function finalizeAgentRunJournal(input: {
   cachedInputTokens?: number | null;
   reasoningTokens?: number | null;
   totalTokens?: number | null;
+  finishedAt?: Date;
 }): Promise<{ outputMessageId: string | null; historyRevision: number; status: AgentRunStatus }> {
   return getDb().transaction(async (tx) => {
     const [binding] = await tx
@@ -998,7 +1021,7 @@ export async function finalizeAgentRunJournal(input: {
       throw new ConflictError("run history binding is no longer current", "run_history_conflict");
     }
 
-    const now = new Date();
+    const now = input.finishedAt ?? new Date();
     const aborted = input.aborted || run.status === "cancel_requested" || input.status === "cancelled";
     const status: AgentRunStatus = aborted
       ? "cancelled"
@@ -1016,19 +1039,22 @@ export async function finalizeAgentRunJournal(input: {
             parts: terminalFailure
               ? finalizeTerminalParts(input.message.content.parts as UIMessage<unknown, any, any>["parts"], status)
               : input.message.content.parts,
-            ...(input.message.content.metadata
-              ? {
-                  metadata: {
-                    ...input.message.content.metadata,
-                    status:
-                      status === "completed" || status === "waiting"
-                        ? "completed"
-                        : status === "cancelled"
-                          ? "cancelled"
-                          : "failed",
-                  },
-                }
-              : {}),
+            metadata: {
+              ...(input.message.content.metadata ?? {
+                runId: run.id,
+                providerId: run.providerId,
+                model: run.model,
+                historyRevision,
+              }),
+              status:
+                status === "completed" || status === "waiting"
+                  ? "completed"
+                  : status === "cancelled"
+                    ? "cancelled"
+                    : "failed",
+              startedAt: run.startedAt.toISOString(),
+              finishedAt: status === "waiting" ? null : now.toISOString(),
+            },
           },
         }
       : null;
@@ -1170,7 +1196,12 @@ export async function cancelWaitingAgentRun(
     const now = new Date();
     const metadata =
       item.content.metadata && typeof item.content.metadata === "object"
-        ? { ...item.content.metadata, status: "cancelled" }
+        ? {
+            ...item.content.metadata,
+            status: "cancelled",
+            startedAt: run.startedAt.toISOString(),
+            finishedAt: now.toISOString(),
+          }
         : item.content.metadata;
     await tx
       .update(threadItems)

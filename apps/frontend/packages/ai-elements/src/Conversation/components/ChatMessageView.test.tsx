@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { DynamicToolUIPart } from "ai";
 import { expect, test, vi } from "vitest";
 
@@ -470,15 +470,8 @@ test("message actions keep copy, edit, regenerate, checkpoint, and branch operat
       onFork={onFork}
     />,
   );
-  const like = screen.getByRole("button", { name: "点赞" });
-  const dislike = screen.getByRole("button", { name: "点踩" });
-  expect(like.getAttribute("aria-pressed")).toBe("false");
-  fireEvent.click(like);
-  expect(like.getAttribute("aria-pressed")).toBe("true");
-  expect(dislike.getAttribute("aria-pressed")).toBe("false");
-  fireEvent.click(dislike);
-  expect(dislike.getAttribute("aria-pressed")).toBe("true");
-  expect(like.getAttribute("aria-pressed")).toBe("false");
+  expect(screen.queryByRole("button", { name: "点赞" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "点踩" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "重新生成" }));
   await waitFor(() => expect(onRegenerate).toHaveBeenCalledWith("assistant-b"));
   fireEvent.click(screen.getByRole("button", { name: "上一个分支" }));
@@ -564,4 +557,111 @@ test("a local image attachment renders and opens the shared preview without a cl
   fireEvent.click(screen.getByRole("button", { name: /local.png/ }));
   expect(useChatStore.getState().imagePreview).toMatchObject({ open: true, images: [{ inlineUrl: url }] });
   useChatStore.getState().closeImagePreview();
+});
+
+test("feedback uses the displayed reply ID and preserves its confirmed vote on failure", async () => {
+  const save = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(undefined);
+  const view = (rating?: "up" | "down", streaming = false) => (
+    <ChatMessageView
+      {...props}
+      message={{ id: "candidate-b", role: "assistant", parts: [{ type: "text", text: "答复" }] }}
+      streaming={streaming}
+      rating={rating}
+      onFeedback={save}
+    />
+  );
+  const { rerender } = render(view("up", true));
+  expect(screen.queryByRole("button", { name: "点赞" })).toBeNull();
+  rerender(view("up"));
+  const up = screen.getByRole("button", { name: "点赞" });
+  const down = screen.getByRole("button", { name: "点踩" });
+  expect(up.getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(down);
+  expect((await screen.findByRole("alert")).textContent).toBe("评价保存失败，请重试");
+  expect(up.getAttribute("aria-pressed")).toBe("true");
+  expect(save).toHaveBeenCalledWith("candidate-b", "down");
+  fireEvent.click(up);
+  await waitFor(() => expect(save).toHaveBeenCalledWith("candidate-b", null));
+});
+
+test("feedback persistence does not put regeneration into its busy state", async () => {
+  let finishFeedback!: () => void;
+  const save = vi.fn(
+    () =>
+      new Promise<void>((resolve) => {
+        finishFeedback = resolve;
+      }),
+  );
+  const regenerate = vi.fn(async () => {});
+  render(
+    <ChatMessageView
+      {...props}
+      streaming={false}
+      message={{ id: "assistant", role: "assistant", parts: [{ type: "text", text: "答复" }] }}
+      onFeedback={save}
+      onRegenerate={regenerate}
+    />,
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "点赞" }));
+  expect(screen.getByRole("button", { name: "重新生成" }).querySelector('[data-slot="spinner"]')).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "重新生成" }));
+  await waitFor(() => expect(regenerate).toHaveBeenCalledWith("assistant"));
+  finishFeedback();
+  await waitFor(() => expect(save).toHaveBeenCalledWith("assistant", "up"));
+});
+
+test("Turn duration uses persisted timestamps while running and after reopening", () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime("2026-01-01T00:00:03.500Z");
+    const live = render(
+      <ChatMessageView
+        {...props}
+        message={{
+          id: "assistant",
+          role: "assistant",
+          parts: [{ type: "text", text: "答复" }],
+          metadata: {
+            runId: "turn",
+            providerId: "provider",
+            model: "model",
+            status: "streaming",
+            historyRevision: 0,
+            startedAt: "2026-01-01T00:00:00.000Z",
+            finishedAt: null,
+          },
+        }}
+      />,
+    );
+    expect(screen.getByLabelText("Turn 已执行 3 秒")).toBeTruthy();
+    act(() => vi.advanceTimersByTime(2000));
+    expect(screen.getByLabelText("Turn 已执行 5 秒")).toBeTruthy();
+    live.unmount();
+    expect(vi.getTimerCount()).toBe(0);
+
+    render(
+      <ChatMessageView
+        {...props}
+        streaming={false}
+        message={{
+          id: "assistant",
+          role: "assistant",
+          parts: [{ type: "text", text: "答复" }],
+          metadata: {
+            runId: "turn",
+            providerId: "provider",
+            model: "model",
+            status: "completed",
+            historyRevision: 0,
+            startedAt: "2026-01-01T00:00:00.000Z",
+            finishedAt: "2026-01-01T00:01:05.000Z",
+          },
+        }}
+      />,
+    );
+    expect(screen.getByLabelText("Turn 耗时 1 分 5 秒")).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
 });

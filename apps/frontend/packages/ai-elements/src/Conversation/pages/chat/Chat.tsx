@@ -352,6 +352,7 @@ export function ChatSession({
   );
   return (
     <ConversationSessionView
+      feedbackMode="cloud"
       promptRef={promptRef}
       appContext={appContext}
       title={detail?.title ?? "新对话"}

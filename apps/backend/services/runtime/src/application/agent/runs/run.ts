@@ -59,6 +59,7 @@ import {
 } from "./continuation.js";
 import { abortRun, registerRunController, releaseRun } from "./lease.js";
 import {
+  awaitsClientContinuation,
   claimAgentRunOperation,
   finalizeAgentRunJournal,
   persistCompletedStep,
@@ -643,6 +644,12 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
     });
 
     let stepJournalError: Error | undefined;
+    let terminalFinishedAt: string | undefined;
+    const projectFinishedAt = (waiting: boolean) => {
+      if (waiting) return null;
+      terminalFinishedAt ??= new Date().toISOString();
+      return terminalFinishedAt;
+    };
     const uiStream = createUIMessageStream<AnyUIMessage>({
       originalMessages: modelUiMessages,
       generateId: () => assistantMessageId,
@@ -658,6 +665,8 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
             responseId: initialLineage.responseId,
             parentResponseId: initialLineage.parentResponseId,
             status: "streaming",
+            startedAt: claim.startedAt,
+            finishedAt: null,
             historyRevision: claim.historyRevision,
           } satisfies ChatMessageMetadata,
         });
@@ -699,6 +708,8 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
           responseId: lineage.responseId,
           parentResponseId: lineage.parentResponseId,
           status: aborted ? "cancelled" : failed ? "failed" : "completed",
+          startedAt: claim.startedAt,
+          finishedAt: projectFinishedAt(!aborted && !failed && awaitsClientContinuation(end.responseMessage.parts)),
           finishReason: end.finishReason,
           usage: tokens,
           historyRevision: claim.historyRevision,
@@ -749,6 +760,8 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
                 responseId: lineage.responseId,
                 parentResponseId: lineage.parentResponseId,
                 status: terminalStatus,
+                startedAt: claim.startedAt,
+                finishedAt: projectFinishedAt(terminalStatus === "completed" && awaitsClientContinuation(parts)),
                 finishReason,
                 usage: tokens,
                 historyRevision: claim.historyRevision,
@@ -773,6 +786,7 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
                 cachedInputTokens: tokens.cachedInputTokens,
                 reasoningTokens: tokens.reasoningTokens,
                 totalTokens: tokens.totalTokens,
+                ...(terminalFinishedAt ? { finishedAt: new Date(terminalFinishedAt) } : {}),
               });
             },
           });
@@ -907,6 +921,7 @@ export async function resumeClaimedAgentRun(
       claim: {
         runId: token.runId,
         attemptEpoch: token.attemptEpoch,
+        startedAt: run.startedAt,
         duplicate: false,
         historyRevision: envelope.historyRevision,
         historyMessageId: envelope.historyMessageId,

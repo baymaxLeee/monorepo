@@ -61,7 +61,7 @@ export const threads = pgTable(
   "threads",
   {
     id: varchar("id", { length: 32 }).primaryKey(),
-    model: varchar("model", { length: 120 }).notNull().default(""),
+    model: varchar("model", { length: 128 }).notNull().default(""),
     providerId: varchar("provider_id", { length: 32 }).notNull().default(""),
     reasoningEffort: varchar("reasoning_effort", { length: 16 }).notNull().default("medium"),
     approvalPolicy: varchar("approval_policy", { length: 24 }).notNull().default("on-request"),
@@ -89,7 +89,7 @@ export const threadTurns = pgTable(
       .references(() => threads.id, { onDelete: "cascade" }),
     ordinal: bigint("ordinal", { mode: "bigint" }).notNull(),
     providerId: varchar("provider_id", { length: 32 }).notNull().default(""),
-    model: varchar("model", { length: 120 }).notNull().default(""),
+    model: varchar("model", { length: 128 }).notNull().default(""),
     status: varchar("status", { length: 20 }).notNull(),
     error: text("error"),
     inputItemId: varchar("input_item_id", { length: 32 }),

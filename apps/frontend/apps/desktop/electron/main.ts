@@ -244,6 +244,7 @@ async function start() {
       }
       case "changeHistory":
         return scopedCall(method, historyRequest.parse(payload));
+      case "getFeedbackTarget":
       case "forkThread":
         return scopedCall(method, z.strictObject({ id, target: id }).parse(payload));
       case "send":

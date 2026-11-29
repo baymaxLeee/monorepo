@@ -7,15 +7,14 @@ import {
   TraceTitle,
 } from "@repo/design-system/shadcn/trace";
 import { cn } from "@repo/shared";
-import type { ComponentProps, ReactNode } from "react";
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import type { ComponentProps } from "react";
+import { createContext, useContext, useState } from "react";
 
 import { MessageResponse } from "./message";
 
 type ReasoningContextValue = {
   isOpen: boolean;
   isStreaming: boolean;
-  duration?: number;
   setIsOpen: (open: boolean) => void;
 };
 
@@ -32,7 +31,6 @@ export type ReasoningProps = ComponentProps<"div"> & {
   open?: boolean;
   defaultOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
-  duration?: number;
 };
 
 export function Reasoning({
@@ -41,36 +39,18 @@ export function Reasoning({
   open,
   defaultOpen,
   onOpenChange,
-  duration,
   children,
   ...props
 }: ReasoningProps) {
   // An explicit user choice wins over automatic streaming open/close transitions.
   const [userOpen, setUserOpen] = useState<boolean | undefined>(defaultOpen);
-  const startedAt = useRef<number | null>(null);
-  const [observedDuration, setObservedDuration] = useState<number>();
-  useEffect(() => {
-    if (isStreaming) {
-      const start = performance.now();
-      startedAt.current = start;
-      setObservedDuration(0);
-      const timer = window.setInterval(() => {
-        setObservedDuration(Math.floor((performance.now() - start) / 1000));
-      }, 1000);
-      return () => window.clearInterval(timer);
-    } else if (startedAt.current !== null) {
-      setObservedDuration(Math.round((performance.now() - startedAt.current) / 1000));
-      startedAt.current = null;
-    }
-    return undefined;
-  }, [isStreaming]);
   const isOpen = open ?? userOpen ?? isStreaming;
   const setIsOpen = (next: boolean) => {
     setUserOpen(next);
     onOpenChange?.(next);
   };
   return (
-    <ReasoningContext value={{ isOpen, isStreaming, duration: duration ?? observedDuration, setIsOpen }}>
+    <ReasoningContext value={{ isOpen, isStreaming, setIsOpen }}>
       <Trace className={cn("not-prose", className)} {...props}>
         <TraceCollapsible open={isOpen} onOpenChange={setIsOpen}>
           {children}
@@ -80,26 +60,14 @@ export function Reasoning({
   );
 }
 
-export type ReasoningTriggerProps = ComponentProps<typeof TraceCollapsibleTrigger> & {
-  getThinkingMessage?: (isStreaming: boolean, duration?: number) => ReactNode;
-};
+export type ReasoningTriggerProps = ComponentProps<typeof TraceCollapsibleTrigger>;
 
-function thinkingMessage(streaming: boolean, duration?: number) {
-  return streaming
-    ? `思考中… ${duration ?? 0} 秒`
-    : duration === undefined
-      ? "思考过程"
-      : duration === 0
-        ? "思考不到 1 秒"
-        : `思考了 ${duration} 秒`;
-}
-
-export function ReasoningTrigger({ children, getThinkingMessage = thinkingMessage, ...props }: ReasoningTriggerProps) {
-  const { duration, isStreaming } = useReasoning();
+export function ReasoningTrigger({ children, ...props }: ReasoningTriggerProps) {
+  const { isStreaming } = useReasoning();
   return (
     <TraceCollapsibleTrigger {...props}>
       <TraceLine status={isStreaming ? "running" : undefined}>
-        <TraceTitle>{children ?? getThinkingMessage(isStreaming, duration)}</TraceTitle>
+        <TraceTitle>{children ?? (isStreaming ? "思考中…" : "思考过程")}</TraceTitle>
       </TraceLine>
     </TraceCollapsibleTrigger>
   );

@@ -39,10 +39,11 @@ fi
 echo "→ clearing disposable Redis state"
 docker exec monorepo-redis redis-cli FLUSHALL >/dev/null
 
-echo "→ clearing disposable ClickHouse telemetry"
+echo "→ clearing disposable ClickHouse telemetry and feedback analytics"
 docker compose --profile observability stop otel-collector >/dev/null
 docker exec monorepo-clickhouse clickhouse-client --multiquery \
-  --query 'DROP DATABASE IF EXISTS otel; CREATE DATABASE otel;'
+  --query 'DROP DATABASE IF EXISTS otel; CREATE DATABASE otel; DROP DATABASE IF EXISTS chat_analytics;'
+docker compose --profile observability run --rm feedback-analytics-init
 
 echo "→ applying fresh application schemas"
 "$ROOT/scripts/workflow-postgres-bootstrap.sh"

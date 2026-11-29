@@ -11,6 +11,7 @@ import (
 	httpapi "github.com/example/monorepo/chat/internal/api/http"
 	"github.com/example/monorepo/chat/internal/application"
 	adminclient "github.com/example/monorepo/chat/internal/infrastructure/admin"
+	"github.com/example/monorepo/chat/internal/infrastructure/analytics"
 	"github.com/example/monorepo/chat/internal/infrastructure/persistence"
 	runtimeclient "github.com/example/monorepo/chat/internal/infrastructure/runtime"
 	innerruntime "github.com/example/monorepo/inner-api-go/runtime"
@@ -52,6 +53,33 @@ func Run(ctx context.Context) error {
 	defer service.Close()
 	if err := service.Ping(ctx); err != nil {
 		return fmt.Errorf("check chat persistence readiness: %w", err)
+	}
+
+	if config.FeedbackURL != "" {
+		writer, err := analytics.NewFeedbackWriter(config.FeedbackURL, config.FeedbackPassword)
+		if err != nil {
+			return err
+		}
+		exportCtx, stop := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			for exportCtx.Err() == nil {
+				n, err := repository.ExportFeedback(exportCtx, writer.Write)
+				if err != nil && exportCtx.Err() == nil {
+					slog.WarnContext(exportCtx, "feedback delivery pending", "error", err)
+				}
+				if err == nil && n > 0 {
+					continue
+				}
+				select {
+				case <-exportCtx.Done():
+					return
+				case <-time.After(5 * time.Second):
+				}
+			}
+		}()
+		defer func() { stop(); <-done }()
 	}
 
 	server := &http.Server{

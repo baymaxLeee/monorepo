@@ -164,6 +164,10 @@ async function dispatch(method: string, payload: unknown) {
       return runtime.openStream(idSchema.parse(payload));
     case "get":
       return runtime.get(idSchema.parse(payload));
+    case "getFeedbackTarget": {
+      const p = z.strictObject({ id: idSchema, target: idSchema }).parse(payload);
+      return runtime.getFeedbackTarget(p.id, p.target);
+    }
     case "forkThread": {
       const p = z.strictObject({ id: idSchema, target: idSchema }).parse(payload);
       return runtime.forkThread(p.id, p.target);

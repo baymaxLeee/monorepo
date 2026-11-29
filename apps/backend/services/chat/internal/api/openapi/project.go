@@ -204,6 +204,25 @@ func Project(runtimeDocument []byte) ([]byte, error) {
 			},
 		}},
 	}}
+	delete(projectedPaths, "/conversations/{conversation_id}/messages/{message_id}/feedback-target")
+	rating := map[string]any{"type": "string", "enum": []string{"up", "down"}}
+	schemas["MessageRating"] = rating
+	refRating := map[string]any{"$ref": "#/components/schemas/MessageRating"}
+	schemas["MessageFeedbackList"] = objectPropertySchema("ratings", map[string]any{"type": "object", "additionalProperties": refRating})
+	feedbackInput := map[string]any{"type": "object", "required": []string{"message_id", "rating"}, "additionalProperties": false,
+		"properties": map[string]any{"message_id": map[string]any{"type": "string", "minLength": 1, "maxLength": 128}, "rating": map[string]any{"type": "string", "enum": []string{"up", "down", "clear"}}}}
+	object(feedbackInput["properties"])["local_target"] = map[string]any{
+		"type": "object", "additionalProperties": false, "properties": map[string]any{
+			"turn_id":     map[string]any{"type": "string", "maxLength": 128, "nullable": true},
+			"provider_id": map[string]any{"type": "string", "maxLength": 32, "nullable": true},
+			"model":       map[string]any{"type": "string", "maxLength": 200, "nullable": true},
+		},
+	}
+	params := []any{map[string]any{"name": "mode", "in": "path", "required": true, "schema": map[string]any{"type": "string", "enum": []string{"cloud", "local"}}}, map[string]any{"name": "thread_id", "in": "path", "required": true, "schema": stringSchema}}
+	projectedPaths["/feedback/{mode}/{thread_id}"] = map[string]any{
+		"get": map[string]any{"operationId": "listMessageFeedback", "parameters": params, "responses": map[string]any{"200": map[string]any{"description": "Current user's ratings", "content": map[string]any{"application/json": map[string]any{"schema": map[string]any{"$ref": "#/components/schemas/MessageFeedbackList"}}}}}},
+		"put": map[string]any{"operationId": "setMessageFeedback", "parameters": params, "requestBody": map[string]any{"required": true, "content": map[string]any{"application/json": map[string]any{"schema": feedbackInput}}}, "responses": map[string]any{"204": map[string]any{"description": "Rating saved"}, "404": map[string]any{"description": "Unknown reply"}, "409": map[string]any{"description": "Unsettled reply"}}},
+	}
 	addMemoryPaths(projectedPaths)
 	return json.MarshalIndent(contract, "", "  ")
 }

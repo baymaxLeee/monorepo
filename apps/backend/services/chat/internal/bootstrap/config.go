@@ -11,17 +11,20 @@ import (
 )
 
 type Config struct {
-	Environment      string
-	Port             int
-	DatabaseURL      string
-	RuntimeURL       string
-	AdminRPCTarget   string
-	InternalAPIToken string
-	ShutdownTimeout  time.Duration
+	FeedbackURL, FeedbackPassword string
+	Environment                   string
+	Port                          int
+	DatabaseURL                   string
+	RuntimeURL                    string
+	AdminRPCTarget                string
+	InternalAPIToken              string
+	ShutdownTimeout               time.Duration
 }
 
 func LoadConfig() (Config, error) {
 	raw, err := envconfig.ParseAs[struct {
+		FeedbackURL      string        `env:"CLICKHOUSE_HTTP_URL"`
+		FeedbackPassword string        `env:"CHAT_FEEDBACK_CLICKHOUSE_PASSWORD"`
 		Environment      string        `env:"ENVIRONMENT" envDefault:"development"`
 		Port             int           `env:"PORT" envDefault:"8009"`
 		PostgresHost     string        `env:"POSTGRES_HOST" envDefault:"localhost"`
@@ -45,6 +48,7 @@ func LoadConfig() (Config, error) {
 		}
 	}
 	return Config{
+		FeedbackURL: raw.FeedbackURL, FeedbackPassword: raw.FeedbackPassword,
 		Environment: environment, Port: raw.Port,
 		DatabaseURL: fmt.Sprintf("postgres://%s:%s@%s:%d/%s",
 			url.QueryEscape(raw.PostgresUser), url.QueryEscape(raw.PostgresPassword), raw.PostgresHost,

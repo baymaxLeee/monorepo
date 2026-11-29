@@ -39,6 +39,7 @@ if (process.isMainFrame && expected && location.origin === decodeURIComponent(ex
         bytes: new Uint8Array(await file.arrayBuffer()),
       });
     },
+    getFeedbackTarget: (id, target) => call("getFeedbackTarget", { id, target }),
     getThread: (id) => call("get", id),
     forkThread: (id, target) => call("forkThread", { id, target }),
     changeHistory: (id, expectedLeaf, action, clientCapabilities) =>

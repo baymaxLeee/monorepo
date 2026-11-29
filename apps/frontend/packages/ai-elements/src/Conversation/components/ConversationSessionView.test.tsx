@@ -1,9 +1,13 @@
 import { type Chat } from "@ai-sdk/react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render as renderUI, screen } from "@testing-library/react";
+import type { ReactElement } from "react";
 import { createRef, useState } from "react";
 import { expect, test, vi } from "vitest";
 
 import type { ChatUIMessage } from "../lib/chat-message";
+
+vi.mock("@repo/api/chat", async (load) => ({ ...(await load()), listMessageFeedback: async () => ({ ratings: {} }) }));
 
 vi.mock("./ChatStream", () => ({
   ChatStream: ({
@@ -35,10 +39,18 @@ vi.mock("./ChatStream", () => ({
 
 import { ConversationSessionView } from "./ConversationSessionView";
 
+function render(element: ReactElement) {
+  const client = new QueryClient();
+  return renderUI(element, {
+    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+}
+
 test("pending inputs live outside the streaming transcript measurement boundary", () => {
   const pending = { current: false };
   render(
     <ConversationSessionView
+      feedbackMode="cloud"
       title="会话"
       chat={{} as Chat<ChatUIMessage>}
       clientToolContinuation={{ canContinue: () => true, pending }}
@@ -67,6 +79,7 @@ test("normalizes client tool answers and submits them through the shared Chat in
   const pending = { current: false };
   render(
     <ConversationSessionView
+      feedbackMode="cloud"
       title="会话"
       chat={{ addToolOutput, addToolApprovalResponse } as unknown as Chat<ChatUIMessage>}
       clientToolContinuation={{

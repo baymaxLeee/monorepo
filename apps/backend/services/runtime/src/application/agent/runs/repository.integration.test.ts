@@ -27,6 +27,7 @@ import {
   createSession as createRuntimeSession,
   deleteSession,
   unfinishedSessionTurnId,
+  getFeedbackTarget,
   listMessages,
   selectSessionHistory,
   updateSessionExecutionPolicy,
@@ -771,6 +772,8 @@ test("client continuation validation and journal merge share the claim transacti
       message: { id: assistantId, status: "ok", content: { version: 2, parts: [awaiting] } },
     });
     assert.equal(waiting.status, "waiting");
+    const [waitingMessage] = await getDb().select().from(threadItems).where(eq(threadItems.id, assistantId));
+    assert.ok(waitingMessage);
     const operation = {
       sessionId,
       providerId: "test-provider",
@@ -783,6 +786,7 @@ test("client continuation validation and journal merge share the claim transacti
     const response = (value: string, id = "q") => ({
       id: assistantId,
       role: "assistant" as const,
+      metadata: waitingMessage.content.metadata,
       parts: [
         {
           ...awaiting,
@@ -799,6 +803,8 @@ test("client continuation validation and journal merge share the claim transacti
     const [message] = await getDb().select().from(threadItems).where(eq(threadItems.id, assistantId));
     assert.equal(unchanged?.historyRevision, 1n);
     assert.deepEqual(message?.content.parts, [awaiting]);
+    assert.equal(message?.content.metadata?.startedAt, claim.startedAt);
+    assert.equal(message?.content.metadata?.finishedAt, null);
     assert.equal((await getDb().select().from(threadTurns).where(eq(threadTurns.threadId, sessionId))).length, 1);
     assert.equal((await getDb().select().from(turnLeases).where(eq(turnLeases.threadId, sessionId))).length, 0);
 
@@ -938,6 +944,62 @@ test("a waiting logical Turn blocks admission of a second Turn", { skip: !enable
   }
 });
 
+test("feedback attribution survives deleting the source of a copied fork reply", { skip: !enabled }, async () => {
+  const { sessionId: sourceSessionId } = await createSession();
+  const { sessionId: forkSessionId } = await createSession();
+  try {
+    const claim = await claimSubmit(sourceSessionId);
+    const sourceMessageId = identifier("msg");
+    await finalizeAgentRunJournal({
+      ...lease(claim),
+      parts: [{ type: "text", text: "source reply" }],
+      aborted: false,
+      status: "completed",
+      message: {
+        id: sourceMessageId,
+        status: "ok",
+        content: { version: 2, parts: [{ type: "text", text: "source reply" }] },
+      },
+    });
+    const forkMessageId = identifier("msg");
+    await getDb()
+      .insert(threadItems)
+      .values({
+        id: forkMessageId,
+        threadId: forkSessionId,
+        ordinal: 1n,
+        role: "assistant",
+        content: {
+          version: 2,
+          parts: [{ type: "text", text: "source reply" }],
+          metadata: {
+            fork: {
+              conversationId: sourceSessionId,
+              messageId: sourceMessageId,
+              turnId: claim.runId,
+              providerId: "test-provider",
+              model: "test-model",
+            },
+          },
+        },
+        status: "ok",
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+
+    await deleteSession(sourceSessionId);
+
+    assert.deepEqual(await getFeedbackTarget(forkSessionId, forkMessageId), {
+      turn_id: claim.runId,
+      provider_id: "test-provider",
+      model: "test-model",
+    });
+  } finally {
+    await cleanup(forkSessionId);
+    await cleanup(sourceSessionId).catch(() => {});
+  }
+});
+
 test(
   "cancelling a waiting approval is atomic, idempotent, and rejects late responses",
   { skip: !enabled },
@@ -1068,6 +1130,8 @@ test(
         message: { id: assistantId, status: "ok", content: { version: 2, parts: [approvalRequest] } },
       });
       assert.equal(waiting.status, "waiting");
+      const [waitingMessage] = await getDb().select().from(threadItems).where(eq(threadItems.id, assistantId));
+      assert.ok(waitingMessage);
 
       const continued = await claimAgentRunOperation({
         sessionId,
@@ -1080,6 +1144,7 @@ test(
         continuationMessage: {
           id: assistantId,
           role: "assistant",
+          metadata: waitingMessage.content.metadata,
           parts: [
             {
               ...approvalRequest,
@@ -1286,6 +1351,7 @@ test("a trace completion gap cannot override the SDK outcome or leave a running 
         createdAt: new Date(),
       });
     const messageId = identifier("msg");
+    const finishedAt = new Date(Date.now() + 1_000);
     await finalizeAgentRunJournal({
       ...lease(claim),
       parts: [{ type: "text", text: "partial" }],
@@ -1296,6 +1362,7 @@ test("a trace completion gap cannot override the SDK outcome or leave a running 
         status: "ok",
         content: { version: 2, parts: [{ type: "text", text: "partial" }], metadata: { status: "completed" } },
       },
+      finishedAt,
     });
     const [run] = await getDb().select().from(threadTurns).where(eq(threadTurns.id, claim.runId));
     const [message] = await getDb().select().from(threadItems).where(eq(threadItems.id, messageId));
@@ -1303,6 +1370,9 @@ test("a trace completion gap cannot override the SDK outcome or leave a running 
     assert.equal(run?.status, "completed");
     assert.equal(message?.status, "ok");
     assert.equal(message?.content.metadata?.status, "completed");
+    assert.equal(message?.content.metadata?.startedAt, claim.startedAt);
+    assert.equal(message?.content.metadata?.finishedAt, finishedAt.toISOString());
+    assert.equal(run?.completedAt?.toISOString(), finishedAt.toISOString());
     assert.equal(step?.status, "failed");
     assert.match(step?.summary ?? "", /trace/);
     assert.deepEqual(message?.content.parts, [{ type: "text", text: "partial" }]);
@@ -1348,6 +1418,8 @@ test("cancellation committed after the stream snapshot wins in journal finalizat
     assert.equal(run?.status, "cancelled");
     assert.equal(message?.status, "failed");
     assert.equal(message?.content.metadata?.status, "cancelled");
+    assert.equal(message?.content.metadata?.startedAt, claim.startedAt);
+    assert.equal(typeof message?.content.metadata?.finishedAt, "string");
     assert.ok(message);
     assert.equal((message.content.parts[0] as { state: string }).state, "output-error");
     assert.equal(toolCall?.status, "failed");

@@ -37,8 +37,10 @@ type ChatTranscriptProps = Pick<
   | "onRegenerate"
   | "onAnswerClientTool"
   | "onToolApproval"
+  | "onFeedback"
   | "onFork"
 > & {
+  ratings?: Record<string, NonNullable<ChatMessageViewProps["rating"]>>;
   messages: ChatUIMessage[];
   status: "submitted" | "streaming" | "ready" | "error";
   runActive?: boolean;
@@ -82,6 +84,8 @@ export const ChatTranscript = memo(function ChatTranscript({
   resolveSourceAction,
   onSelectBranch,
   onEditMessage,
+  ratings,
+  onFeedback,
   onRegenerate,
   onAnswerClientTool,
   onToolApproval,
@@ -150,6 +154,8 @@ export const ChatTranscript = memo(function ChatTranscript({
               branch={message ? branchBySelectedMessage.get(message.id) : undefined}
               onSelectBranch={onSelectBranch}
               onEditMessage={onEditMessage}
+              rating={message ? ratings?.[message.id] : undefined}
+              onFeedback={onFeedback}
               onRegenerate={onRegenerate}
               onAnswerClientTool={onAnswerClientTool}
               onToolApproval={onToolApproval}

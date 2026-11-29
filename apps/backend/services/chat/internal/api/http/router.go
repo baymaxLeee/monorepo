@@ -36,6 +36,8 @@ func New(service *application.Service) http.Handler {
 
 	api := router.Group("")
 	api.Use(transport.requireReady, requireAuth)
+	api.GET("/feedback/:mode/:thread", transport.listFeedback)
+	api.PUT("/feedback/:mode/:thread", transport.setFeedback)
 	api.GET("/conversations", transport.listConversations)
 	api.POST("/conversations", transport.createConversation)
 	api.POST("/conversations/canvas", transport.createCanvasConversation)
@@ -105,6 +107,31 @@ func requireAuth(c *gin.Context) {
 	}
 	c.Request = request.WithContext(context.WithValue(request.Context(), authContextKey{}, scope))
 	c.Next()
+}
+
+func feedbackThread(c *gin.Context) application.FeedbackThread {
+	return application.FeedbackThread{AuthContext: auth(c.Request), Mode: c.Param("mode"), ThreadID: c.Param("thread")}
+}
+func (router *Router) listFeedback(c *gin.Context) {
+	ratings, err := router.service.ListFeedback(c.Request.Context(), feedbackThread(c))
+	c.Header("Cache-Control", "no-store")
+	writeResult(c.Writer, c.Request, http.StatusOK, map[string]any{"ratings": ratings}, err)
+}
+func (router *Router) setFeedback(c *gin.Context) {
+	var body struct {
+		MessageID   string                      `json:"message_id"`
+		Rating      string                      `json:"rating"`
+		LocalTarget *application.FeedbackTarget `json:"local_target"`
+	}
+	if err := decodeJSON(c.Request, &body); err != nil {
+		writeInvalidRequest(c.Writer)
+		return
+	}
+	if err := router.service.SetFeedback(c.Request.Context(), feedbackThread(c), body.MessageID, body.Rating, body.LocalTarget); err != nil {
+		writeError(c.Writer, c.Request, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
 }
 
 func (router *Router) listConversations(c *gin.Context) {

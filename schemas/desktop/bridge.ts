@@ -110,6 +110,7 @@ export interface DesktopBridge {
     pluginActivations: LocalPluginActivation[],
   ): Promise<LocalThread>;
   referenceFile(id: string, file: File): Promise<string>;
+  getFeedbackTarget?(id: string, target: string): Promise<{turn_id: string | null; provider_id: string | null; model: string | null}>;
   getThread(id: string): Promise<LocalThread>;
   forkThread?(id: string, target: string): Promise<string>;
   changeHistory?(id: string, expectedLeaf: string, action:

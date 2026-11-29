@@ -11,7 +11,7 @@ import {
   MessageToolbar,
   type SourceItem,
 } from "@repo/ai-elements";
-import { type MessageBranchGroup } from "@repo/api/chat";
+import { type MessageRating, type MessageBranchGroup } from "@repo/api/chat";
 import { Button, Spinner } from "@repo/design-system";
 import { cn } from "@repo/shared";
 import { isFileUIPart, isReasoningFileUIPart, isToolUIPart } from "ai";
@@ -21,8 +21,8 @@ import {
   PencilIcon,
   RefreshCwIcon,
   SaveIcon,
-  ThumbsDownIcon,
   ThumbsUpIcon,
+  ThumbsDownIcon,
   XIcon,
 } from "lucide-react";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -54,6 +54,8 @@ const StableSources = memo(
 
 export interface ChatMessageViewProps {
   message: ChatUIMessage;
+  rating?: MessageRating;
+  onFeedback?: (id: string, rating: MessageRating | null) => Promise<void>;
   onFork?: (messageId: string) => Promise<void>;
   conversationId: string;
   streaming: boolean;
@@ -74,6 +76,8 @@ export interface ChatMessageViewProps {
 
 export function ChatMessageView({
   message,
+  rating,
+  onFeedback,
   onFork,
   conversationId,
   streaming,
@@ -101,9 +105,9 @@ export function ChatMessageView({
       .join("\n"),
   );
   const [actionBusy, setActionBusy] = useState(false);
+  const [feedbackBusy, setFeedbackBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-  const [feedback, setFeedback] = useState<"like" | "dislike" | null>(null);
   const copyResetRef = useRef<number | null>(null);
 
   const visibleParts = useMemo(() => visibleMessageParts(message.parts), [message.parts]);
@@ -216,6 +220,9 @@ export function ChatMessageView({
           {!isUser && message.metadata?.status === "cancelled" ? (
             <div className="rounded-md border px-3 py-2 text-sm text-muted-foreground">本次生成已停止。</div>
           ) : null}
+          {!isUser ? (
+            <TurnDuration startedAt={message.metadata?.startedAt} finishedAt={message.metadata?.finishedAt} />
+          ) : null}
         </MessageContent>
         {editing ? (
           <form
@@ -252,7 +259,13 @@ export function ChatMessageView({
             </div>
           </form>
         ) : null}
-        {!streaming && (copyText || onEditMessage || onRegenerate || onFork || (branch && onSelectBranch)) ? (
+        {!streaming &&
+        (copyText ||
+          (message.role === "assistant" && onFeedback) ||
+          onEditMessage ||
+          onRegenerate ||
+          onFork ||
+          (branch && onSelectBranch)) ? (
           <MessageToolbar
             className={cn(
               "mt-1 w-fit max-w-full flex-wrap gap-1",
@@ -291,28 +304,34 @@ export function ChatMessageView({
                   <PencilIcon />
                 </MessageAction>
               ) : null}
-              {!isUser && copyText ? (
-                <>
-                  <MessageAction
-                    tooltip={feedback === "like" ? "取消点赞" : "点赞"}
-                    label="点赞"
-                    aria-pressed={feedback === "like"}
-                    className={cn(feedback === "like" && "bg-accent text-accent-foreground")}
-                    onClick={() => setFeedback((current) => (current === "like" ? null : "like"))}
-                  >
-                    <ThumbsUpIcon />
-                  </MessageAction>
-                  <MessageAction
-                    tooltip={feedback === "dislike" ? "取消点踩" : "点踩"}
-                    label="点踩"
-                    aria-pressed={feedback === "dislike"}
-                    className={cn(feedback === "dislike" && "bg-accent text-accent-foreground")}
-                    onClick={() => setFeedback((current) => (current === "dislike" ? null : "dislike"))}
-                  >
-                    <ThumbsDownIcon />
-                  </MessageAction>
-                </>
-              ) : null}
+              {message.role === "assistant" &&
+                onFeedback &&
+                (["up", "down"] as const).map((value) => {
+                  const label = value === "up" ? "点赞" : "点踩";
+                  return (
+                    <MessageAction
+                      key={value}
+                      label={label}
+                      tooltip={rating === value ? `取消${label}` : label}
+                      aria-pressed={rating === value}
+                      disabled={feedbackBusy}
+                      className={cn(rating === value && "bg-accent text-accent-foreground")}
+                      onClick={async () => {
+                        setFeedbackBusy(true);
+                        setActionError(null);
+                        try {
+                          await onFeedback(message.id, rating === value ? null : value);
+                        } catch {
+                          setActionError("评价保存失败，请重试");
+                        } finally {
+                          setFeedbackBusy(false);
+                        }
+                      }}
+                    >
+                      {value === "up" ? <ThumbsUpIcon /> : <ThumbsDownIcon />}
+                    </MessageAction>
+                  );
+                })}
               {!isUser && onRegenerate ? (
                 <MessageAction
                   tooltip="重新生成"
@@ -362,6 +381,36 @@ export function ChatMessageView({
       </div>
     </AiMessage>
   );
+}
+
+function TurnDuration({ startedAt, finishedAt }: { startedAt?: string; finishedAt?: string | null }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!startedAt || finishedAt !== null) return undefined;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [startedAt, finishedAt]);
+  if (!startedAt) return null;
+  const start = Date.parse(startedAt);
+  const end = finishedAt === null ? now : finishedAt ? Date.parse(finishedAt) : null;
+  if (!Number.isFinite(start) || end === null || !Number.isFinite(end)) return null;
+  const duration = formatTurnDuration(Math.max(0, end - start));
+  const label = finishedAt === null ? `已执行 ${duration}` : `耗时 ${duration}`;
+  return (
+    <span aria-label={`Turn ${label}`} className="text-xs text-muted-foreground">
+      {label}
+    </span>
+  );
+}
+
+function formatTurnDuration(durationMs: number): string {
+  const seconds = Math.floor(durationMs / 1000);
+  if (seconds === 0) return "不到 1 秒";
+  if (seconds < 60) return `${seconds} 秒`;
+  const minutes = Math.floor(seconds / 60);
+  const remainder = seconds % 60;
+  return remainder === 0 ? `${minutes} 分钟` : `${minutes} 分 ${remainder} 秒`;
 }
 
 function editedMessageParts(parts: ChatUIMessage["parts"], text: string): ChatUIMessage["parts"] {

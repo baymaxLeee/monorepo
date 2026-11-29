@@ -10,6 +10,7 @@ import (
 )
 
 type titleRepositoryStub struct {
+	FeedbackRepository
 	conversation Conversation
 	updates      []string
 }

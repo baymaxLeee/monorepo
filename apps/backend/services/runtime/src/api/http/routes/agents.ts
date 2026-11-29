@@ -26,7 +26,7 @@ export function createAgentsRoutes(dependencies: { toolCatalog: ToolCatalog }) {
   const providerCapabilitySchema = z
     .object({
       id: z.string().min(1).max(32),
-      model: z.string().min(1).max(120),
+      model: z.string().min(1).max(128),
       baseUrl: z.url().max(2_048),
       apiKey: z.string().min(1).max(16_384),
       contextWindow: z.number().int().positive(),

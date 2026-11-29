@@ -162,7 +162,7 @@ export interface RuntimeProviderCapability {
   maxOutputTokens: number;
   /**
    * @minLength 1
-   * @maxLength 120
+   * @maxLength 128
    */
   model: string;
   /** @maxLength 64 */
@@ -951,6 +951,19 @@ export interface MemoryCandidateList {
   candidates: MemoryCandidate[];
 }
 
+export type MessageRating = (typeof MessageRating)[keyof typeof MessageRating];
+
+export const MessageRating = {
+  up: "up",
+  down: "down",
+} as const;
+
+export type MessageFeedbackListRatings = { [key: string]: MessageRating };
+
+export interface MessageFeedbackList {
+  ratings: MessageFeedbackListRatings;
+}
+
 export interface RejectedMemory {
   rejected: boolean;
 }
@@ -1105,6 +1118,43 @@ export const StartConversationStream409Code = {
 export type StartConversationStream409 = {
   code: StartConversationStream409Code;
   message: string;
+};
+
+export type SetMessageFeedbackBodyLocalTarget = {
+  /**
+   * @maxLength 200
+   * @nullable
+   */
+  model?: string | null;
+  /**
+   * @maxLength 32
+   * @nullable
+   */
+  provider_id?: string | null;
+  /**
+   * @maxLength 128
+   * @nullable
+   */
+  turn_id?: string | null;
+};
+
+export type SetMessageFeedbackBodyRating =
+  (typeof SetMessageFeedbackBodyRating)[keyof typeof SetMessageFeedbackBodyRating];
+
+export const SetMessageFeedbackBodyRating = {
+  up: "up",
+  down: "down",
+  clear: "clear",
+} as const;
+
+export type SetMessageFeedbackBody = {
+  local_target?: SetMessageFeedbackBodyLocalTarget;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  message_id: string;
+  rating: SetMessageFeedbackBodyRating;
 };
 
 export type GetLocalInferenceConfigParams = {
@@ -1740,6 +1790,34 @@ export const startConversationStream = (
   );
 };
 
+export const listMessageFeedback = (
+  mode: "cloud" | "local",
+  threadId: string,
+  options?: SecondParameter<typeof apiMutator<MessageFeedbackList>>,
+) => {
+  return apiMutator<MessageFeedbackList>(
+    { url: `/api/chat-server/feedback/${mode}/${threadId}`, method: "GET" },
+    options,
+  );
+};
+
+export const setMessageFeedback = (
+  mode: "cloud" | "local",
+  threadId: string,
+  setMessageFeedbackBody: SetMessageFeedbackBody,
+  options?: SecondParameter<typeof apiMutator<void>>,
+) => {
+  return apiMutator<void>(
+    {
+      url: `/api/chat-server/feedback/${mode}/${threadId}`,
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      data: setMessageFeedbackBody,
+    },
+    options,
+  );
+};
+
 export const chatHealthz = (options?: SecondParameter<typeof apiMutator<void>>) => {
   return apiMutator<void>({ url: `/api/chat-server/healthz`, method: "GET" }, options);
 };
@@ -1855,6 +1933,8 @@ export type CallConversationAppToolResult = NonNullable<Awaited<ReturnType<typeo
 export type UpdateConversationModelResult = NonNullable<Awaited<ReturnType<typeof updateConversationModel>>>;
 export type ResumeConversationStreamResult = NonNullable<Awaited<ReturnType<typeof resumeConversationStream>>>;
 export type StartConversationStreamResult = NonNullable<Awaited<ReturnType<typeof startConversationStream>>>;
+export type ListMessageFeedbackResult = NonNullable<Awaited<ReturnType<typeof listMessageFeedback>>>;
+export type SetMessageFeedbackResult = NonNullable<Awaited<ReturnType<typeof setMessageFeedback>>>;
 export type ChatHealthzResult = NonNullable<Awaited<ReturnType<typeof chatHealthz>>>;
 export type GetLocalInferenceConfigResult = NonNullable<Awaited<ReturnType<typeof getLocalInferenceConfig>>>;
 export type StreamLocalInferenceResult = NonNullable<Awaited<ReturnType<typeof streamLocalInference>>>;

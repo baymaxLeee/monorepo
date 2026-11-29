@@ -144,6 +144,25 @@ const openapi = {
         },
       },
     },
+    "/sessions/{session_id}/messages/{message_id}/feedback-target": {
+      get: {
+        operationId: "getSessionFeedbackTarget",
+        parameters: [pathParam, { ...pathParam, name: "message_id" }],
+        responses: {
+          "200": jsonResponse("Attribution for a settled assistant reply", {
+            type: "object",
+            required: ["turn_id", "model", "provider_id"],
+            properties: {
+              turn_id: { type: "string", nullable: true },
+              model: { type: "string", nullable: true },
+              provider_id: { type: "string", nullable: true },
+            },
+          }),
+          "404": { description: "Unknown reply" },
+          "409": { description: "Unsettled reply" },
+        },
+      },
+    },
     "/sessions/{session_id}/history/select": {
       post: {
         operationId: "selectSessionHistory",
@@ -434,7 +453,7 @@ const openapi = {
         required: ["id", "model", "baseUrl", "apiKey", "contextWindow", "maxOutputTokens", "supportsImageInput"],
         properties: {
           id: { type: "string", minLength: 1, maxLength: 32 },
-          model: { type: "string", minLength: 1, maxLength: 120 },
+          model: { type: "string", minLength: 1, maxLength: 128 },
           baseUrl: { type: "string", format: "uri", maxLength: 2048 },
           apiKey: { type: "string", minLength: 1, maxLength: 16384 },
           contextWindow: { type: "integer", minimum: 1 },
@@ -468,7 +487,7 @@ const openapi = {
         properties: {
           request_id: { type: "string", minLength: 8, maxLength: 64 },
           provider_id: { type: "string", maxLength: 32, nullable: true },
-          model: { type: "string", maxLength: 120, nullable: true },
+          model: { type: "string", maxLength: 128, nullable: true },
           reasoning_effort: { ...ref("ReasoningEffort"), nullable: true },
           approval_policy: { ...ref("ApprovalPolicy"), nullable: true },
           permission_profile: { ...ref("PermissionProfile"), nullable: true },
@@ -492,7 +511,7 @@ const openapi = {
         additionalProperties: false,
         properties: {
           provider_id: { type: "string", minLength: 1, maxLength: 32 },
-          model: { type: "string", minLength: 1, maxLength: 120 },
+          model: { type: "string", minLength: 1, maxLength: 128 },
           reasoning_effort: ref("ReasoningEffort"),
         },
       },
