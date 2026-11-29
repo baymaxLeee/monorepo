@@ -4,6 +4,7 @@ import test from "node:test";
 import type { UIMessage } from "ai";
 
 import {
+  approvalRequestIdentity,
   applyToolApprovalResponse,
   finalizeInterruptedMessages,
   hasPendingToolApprovals,
@@ -52,6 +53,35 @@ test("approval response rejects stale and duplicate identities", () => {
         approved: false,
       }),
     /重复/,
+  );
+});
+
+test("approval response preserves the SDK's explicit optional reason field", () => {
+  const updated = applyToolApprovalResponse([approvalMessage()], {
+    approvalId: "approval-1",
+    approved: true,
+    reason: undefined,
+  });
+
+  assert.deepEqual(updated[0]?.parts[0], {
+    ...approvalMessage().parts[0],
+    state: "approval-responded",
+    approval: { id: "approval-1", approved: true, reason: undefined },
+  });
+});
+
+test("approval request identity excludes only SDK decision fields", () => {
+  const request = {
+    id: "approval-1",
+    requestReason: "requires workspace access",
+    descriptor: { command: "touch result.txt" },
+  };
+
+  assert.deepEqual(approvalRequestIdentity({ ...request, approved: true, reason: undefined }), request);
+  assert.deepEqual(approvalRequestIdentity({ ...request, approved: false, reason: "not now" }), request);
+  assert.notDeepEqual(
+    approvalRequestIdentity({ ...request, approved: true, descriptor: { command: "rm -rf ." } }),
+    approvalRequestIdentity(request),
   );
 });
 

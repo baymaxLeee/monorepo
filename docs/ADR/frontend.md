@@ -107,8 +107,9 @@ Base UI Sheet 展示侧栏和预览，正文保持挂载。列宽、键盘缩放
 pending ref 与各自 transport options，不得在页面控制器重复包装 `ask_user` 输出、直连原生审批
 IPC 或另建续接协议。两类等待点都结束当前物理 stream，并通过同一条 assistant-message
 continuation 恢复同一逻辑 Turn；Desktop 的 segment replay 与 Cloud 的持久化 journal 负责覆盖订阅间隙。
-正文通过 [React `useDeferredValue`](https://react.dev/reference/react/useDeferredValue) 消费
-消息与状态的一致快照，异步工具和重型内容在各自消息内部收口，不能用一个
+正文通过 AI SDK 的消息更新 throttle 与 React `useDeferredValue` 消费消息和状态的一致快照；正在生成的
+tool input 必须直接消费已 throttle 的实时 snapshot，不能进入 deferred 路径，否则连续 delta 会反复中断
+后台渲染，使用户只能在参数结束后看到结果。异步工具和重型内容在各自消息内部收口，不能用一个
 `Suspense` fallback 替换完整 transcript；停止、授权和客户端工具续跑直接读取实时 SDK 状态，Canvas
 完成通知在实时订阅内处理。历史消息按 SDK 引用、操作回调与小型任务/计划上下文复用，
 不深比较正文和工具载荷；真实文档、任务或回调变化仍更新消息。历史分批展示并以消息 id

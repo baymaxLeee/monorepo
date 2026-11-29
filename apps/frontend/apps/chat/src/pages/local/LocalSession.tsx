@@ -276,6 +276,7 @@ export function LocalSession({
       branches={[]}
       clientToolContinuation={{ canContinue: canContinueClientTool, pending: pendingClientContinuation }}
       onOpenWorkspaceFile={openWorkspaceFile}
+      workspaceRoot={initial.workspace}
       pendingInputs={state.pendingInputs.flatMap((input) =>
         input.state === "accepted" || input.state === "not_delivered" || input.state === "unconfirmed"
           ? [{ id: input.id, text: input.text, mode: input.mode, state: input.state }]

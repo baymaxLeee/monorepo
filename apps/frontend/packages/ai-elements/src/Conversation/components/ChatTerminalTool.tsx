@@ -30,8 +30,8 @@ export function ChatTerminalTool({
   return (
     <TerminalContent
       command={
-        typeof args.cmd === "string"
-          ? args.cmd
+        typeof args.command === "string"
+          ? args.command
           : typeof args.session_id === "number"
             ? `终端 ${args.session_id}`
             : "运行命令"

@@ -33,8 +33,8 @@ vi.mock("../lib/tap-results", async (original) => {
   };
 });
 vi.mock("@repo/ai-elements/terminal", () => ({
-  Terminal: (props: { output: string }) => {
-    work.terminal();
+  Terminal: (props: { command: string; output: string }) => {
+    work.terminal(props);
     return <pre>{props.output}</pre>;
   },
 }));
@@ -87,7 +87,7 @@ test("completed terminal work is isolated from subsequent text chunks", async ()
     type: "tool-bash",
     toolCallId: "bash",
     state: "output-available",
-    input: { cmd: "test" },
+    input: { command: "test" },
     output: { output: "TAP version 13\nok 1 - valid\n1..1", exit_code: 0 },
     toolMetadata: { agent: { uiKind: "terminal" } },
   };
@@ -103,26 +103,37 @@ test("completed terminal work is isolated from subsequent text chunks", async ()
 
 test("terminal parsing follows merged output and completion while failure details update independently", async () => {
   const stdout = "TAP version 13\nok 1 - valid\n1..1";
-  const view = render(<ChatTerminalTool input={{ cmd: "test" }} output={{ output: stdout }} running />);
+  const view = render(<ChatTerminalTool input={{ command: "test" }} output={{ output: stdout }} running />);
   await screen.findByText(/TAP version 13/);
   expect(work.parseTap).not.toHaveBeenCalled();
-  view.rerender(<ChatTerminalTool input={{ cmd: "test" }} output={{ output: stdout }} running={false} />);
+  view.rerender(<ChatTerminalTool input={{ command: "test" }} output={{ output: stdout }} running={false} />);
   const parsed = work.parseTap.mock.calls.length;
   for (let i = 0; i < 10; i++)
     view.rerender(
-      <ChatTerminalTool input={{ cmd: "test" }} output={{ output: stdout }} errorText={`error ${i}`} running={false} />,
+      <ChatTerminalTool
+        input={{ command: "test" }}
+        output={{ output: stdout }}
+        errorText={`error ${i}`}
+        running={false}
+      />,
     );
   expect(work.parseTap).toHaveBeenCalledTimes(parsed);
   expect(screen.getByText(/error 9/)).toBeTruthy();
   view.rerender(
     <ChatTerminalTool
-      input={{ cmd: "test" }}
+      input={{ command: "test" }}
       output={{ output: stdout.replace("ok 1", "not ok 1") }}
       running={false}
     />,
   );
   expect(work.parseTap).toHaveBeenCalledTimes(parsed + 1);
   fireEvent.click(screen.getByRole("button", { name: /1 项失败/ }));
+});
+
+test("terminal renders the current Bash command input while it streams", async () => {
+  render(<ChatTerminalTool input={{ command: "pnpm test" }} output={undefined} running />);
+
+  expect(work.terminal).toHaveBeenLastCalledWith(expect.objectContaining({ command: "pnpm test", isStreaming: true }));
 });
 
 test("native range citations do not reparse completed blocks on later text deltas", () => {

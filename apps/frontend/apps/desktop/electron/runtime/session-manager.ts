@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { LanguageModelV4Middleware } from "@ai-sdk/provider";
 import {
   RuntimeTurn,
+  approvalRequestIdentity,
   findAppCallback,
   callMcpAppTool,
   type TurnScope,
@@ -130,11 +131,6 @@ function immutableToolIdentity(part: ReturnType<typeof asToolPart>) {
   );
 }
 
-function approvalRequestIdentity(part: ReturnType<typeof asToolPart>) {
-  const approval = "approval" in part ? part.approval : undefined;
-  return approval && Object.fromEntries(Object.entries(approval).filter(([key]) => key !== "approved"));
-}
-
 function asToolPart(part: AnyUIMessage["parts"][number]) {
   if (!isToolUIPart(part)) throw new Error("客户端工具结果包含无效工具");
   return part;
@@ -171,7 +167,7 @@ function mergeClientContinuation(persisted: AnyUIMessage, client: AnyUIMessage, 
         typeof response.approval.approved !== "boolean" ||
         ("output" in response && response.output !== undefined) ||
         ("errorText" in response && response.errorText !== undefined) ||
-        !isDeepStrictEqual(approvalRequestIdentity(response), approvalRequestIdentity(original))
+        !isDeepStrictEqual(approvalRequestIdentity(response.approval), approvalRequestIdentity(original.approval))
       ) {
         throw new Error(`工具 ${original.toolCallId} 的审批响应无效`);
       }

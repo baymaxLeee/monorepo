@@ -37,7 +37,7 @@ test("text deltas do not update an unchanged sibling tool part", async () => {
     type: "tool-bash",
     toolCallId: "bash",
     state: "output-available",
-    input: { cmd: "test" },
+    input: { command: "test" },
     output: { output: "done", exit_code: 0 },
   } as const;
   const message = (text: string): ChatUIMessage => ({

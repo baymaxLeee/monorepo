@@ -51,6 +51,7 @@ export interface ChatMessageViewProps {
   onOpenArtifact?: (documentId: string) => void;
   onOpenFile?: (fileId: string) => void;
   onOpenWorkspaceFile?: (path: string) => void;
+  workspaceRoot?: string;
   resolveSourceHref?: (source: SourceItem) => string | undefined;
   resolveSourceAction?: (source: SourceItem) => (() => Promise<void>) | undefined;
   branch?: MessageBranchGroup;
@@ -70,6 +71,7 @@ export function ChatMessageView({
   onOpenArtifact,
   onOpenFile,
   onOpenWorkspaceFile,
+  workspaceRoot,
   resolveSourceHref,
   resolveSourceAction,
   branch,
@@ -141,6 +143,7 @@ export function ChatMessageView({
                 onOpenArtifact={onOpenArtifact}
                 onOpenFile={onOpenFile}
                 onOpenWorkspaceFile={onOpenWorkspaceFile}
+                workspaceRoot={workspaceRoot}
                 resolveSourceHref={resolveSourceHref}
                 resolveSourceAction={resolveSourceAction}
                 onOpenImage={onOpenImage}

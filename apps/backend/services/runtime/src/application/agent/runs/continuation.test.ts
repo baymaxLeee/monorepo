@@ -108,6 +108,18 @@ test("approval response must preserve the server approval id and call identity",
   assert.throws(() => mergeClientContinuation(persisted, client), /approval|identity|overwrite/i);
 });
 
+test("SDK-native approval decisions may add the optional user reason", () => {
+  const persisted = awaiting({ state: "approval-requested", approval: { id: "approval-one" } });
+
+  for (const reason of [undefined, "needed for this task"]) {
+    const client = awaiting({
+      state: "approval-responded",
+      approval: { id: "approval-one", approved: true, reason },
+    });
+    assert.doesNotThrow(() => mergeClientContinuation(persisted, client));
+  }
+});
+
 test("approval response freezes future request descriptor fields", () => {
   const request = { id: "approval-one", futureConstraint: { scope: "exact-command" } };
   const persisted = awaiting({ state: "approval-requested", approval: request });

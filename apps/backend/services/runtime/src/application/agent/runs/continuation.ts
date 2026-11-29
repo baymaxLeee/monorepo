@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 
 import {
+  approvalRequestIdentity,
   continuedSkillName,
   toolOutcomeData,
   toolOutcomeSchema,
@@ -57,17 +58,6 @@ function immutableToolIdentity(part: ReturnType<typeof asToolPart>) {
   );
 }
 
-function approvalRequestIdentity(part: ReturnType<typeof asToolPart>) {
-  const approval = "approval" in part ? part.approval : undefined;
-  if (!approval) {
-    return undefined;
-  }
-  // The decision is the only client-owned approval field. Freeze every current
-  // and future request descriptor so an SDK extension cannot become an
-  // unvalidated capability injection path.
-  return Object.fromEntries(Object.entries(approval).filter(([key]) => key !== "approved"));
-}
-
 function validateResponseTransition(
   persisted: ReturnType<typeof asToolPart>,
   client: ReturnType<typeof asToolPart>,
@@ -99,7 +89,7 @@ function validateResponseTransition(
     if (client.state !== "approval-responded") {
       throw new RequestError(`toolCallId ${persisted.toolCallId} has an invalid approval transition`);
     }
-    if (!isDeepStrictEqual(approvalRequestIdentity(persisted), approvalRequestIdentity(client))) {
+    if (!isDeepStrictEqual(approvalRequestIdentity(persisted.approval), approvalRequestIdentity(client.approval))) {
       throw new RequestError(`approval identity mismatch for toolCallId ${persisted.toolCallId}`);
     }
     return;

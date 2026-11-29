@@ -50,7 +50,7 @@ test("local assistant Markdown links open workspace previews", () => {
     />,
   );
 
-  fireEvent.click(screen.getByRole("link", { name: "查看报告" }));
+  fireEvent.click(screen.getByRole("button", { name: "打开文件 demo.md" }));
   expect(onOpenWorkspaceFile).toHaveBeenCalledWith("reports/demo.md");
 });
 
@@ -74,7 +74,7 @@ test("preliminary terminal output remains open until the tool reaches a final st
     toolName: "bash",
     state: "output-available",
     preliminary: true,
-    input: { cmd: "test" },
+    input: { command: "test" },
     output: { output: "partial" },
     toolMetadata: { agent: { uiKind: "terminal" } },
   };

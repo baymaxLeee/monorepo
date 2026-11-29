@@ -11,6 +11,7 @@ import { SparklesIcon } from "lucide-react";
 import { lazy, memo, Suspense } from "react";
 
 import type { ChatUIMessage } from "../lib/chat-message";
+import { workspaceFileDisplayPath } from "../lib/workspace-file-path";
 import { shallowEqualSnapshot, shallowEqualSnapshotList } from "./chat-render-cache";
 import { ChatCitedResponse } from "./ChatCitedResponse";
 import { ChatFileTag } from "./ChatFileTag";
@@ -27,6 +28,7 @@ type ChatMessagePartProps = {
   onOpenArtifact?: (documentId: string) => void;
   onOpenFile?: (fileId: string) => void;
   onOpenWorkspaceFile?: (path: string) => void;
+  workspaceRoot?: string;
   resolveSourceHref?: (source: SourceItem) => string | undefined;
   resolveSourceAction?: (source: SourceItem) => (() => Promise<void>) | undefined;
   onOpenImage: (partIndex: number) => void;
@@ -44,6 +46,7 @@ export const ChatMessagePart = memo(function ChatMessagePart({
   onOpenArtifact,
   onOpenFile,
   onOpenWorkspaceFile,
+  workspaceRoot,
   resolveSourceHref,
   resolveSourceAction,
   onOpenImage,
@@ -76,6 +79,7 @@ export const ChatMessagePart = memo(function ChatMessagePart({
         resolveSourceHref={resolveSourceHref}
         resolveSourceAction={resolveSourceAction}
         onOpenWorkspaceFile={onOpenWorkspaceFile}
+        workspaceRoot={workspaceRoot}
       />
     );
   }
@@ -120,7 +124,14 @@ export const ChatMessagePart = memo(function ChatMessagePart({
         : onOpenFile
           ? () => onOpenFile(artifact.file_id)
           : undefined;
-    return <ChatFileTag filename={artifact.filename} title={artifact.title} onOpen={open} />;
+    return (
+      <ChatFileTag
+        filename={artifact.filename}
+        title={artifact.title}
+        path={workspaceFileDisplayPath(workspaceRoot, artifact.workspace_path ?? artifact.filename)}
+        onOpen={open}
+      />
+    );
   }
 
   if (isFileUIPart(part)) {
@@ -192,6 +203,7 @@ function sameMessagePartProps(previous: ChatMessagePartProps, next: ChatMessageP
     previous.onOpenArtifact === next.onOpenArtifact &&
     previous.onOpenFile === next.onOpenFile &&
     previous.onOpenWorkspaceFile === next.onOpenWorkspaceFile &&
+    previous.workspaceRoot === next.workspaceRoot &&
     previous.resolveSourceHref === next.resolveSourceHref &&
     previous.resolveSourceAction === next.resolveSourceAction &&
     previous.onOpenImage === next.onOpenImage &&

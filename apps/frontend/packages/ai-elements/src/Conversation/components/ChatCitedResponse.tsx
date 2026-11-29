@@ -3,12 +3,16 @@ import { isPublicHttpUrl } from "@repo/shared";
 import type { Citation } from "ai";
 import { createContext, useContext, type ComponentProps, type ReactNode } from "react";
 
+import { workspaceFileDisplayPath } from "../lib/workspace-file-path";
+import { ChatFileTag } from "./ChatFileTag";
+
 type CitationContextValue = {
   citations: Citation[];
   sources: SourceItem[];
   resolveSourceHref?: (source: SourceItem) => string | undefined;
   resolveSourceAction?: (source: SourceItem) => (() => Promise<void>) | undefined;
   onOpenWorkspaceFile?: (path: string) => void;
+  workspaceRoot?: string;
 };
 
 const CitationContext = createContext<CitationContextValue>({ citations: [], sources: [] });
@@ -43,7 +47,7 @@ function resolvedCitationSource(citation: Citation, sources: SourceItem[]): Sour
 }
 
 function CitationLink({ href, children }: { href?: string; children?: ReactNode }) {
-  const { citations, sources, resolveSourceHref, resolveSourceAction, onOpenWorkspaceFile } =
+  const { citations, sources, resolveSourceHref, resolveSourceAction, onOpenWorkspaceFile, workspaceRoot } =
     useContext(CitationContext);
   // Match explicit links to native evidence without changing Streamdown's renderer
   // identity when text chunks or late source parts arrive.
@@ -54,6 +58,7 @@ function CitationLink({ href, children }: { href?: string; children?: ReactNode 
         return value.url === href && href && isPublicHttpUrl(href);
       });
   const workspacePath = onOpenWorkspaceFile ? workspacePathFromHref(href) : null;
+  const workspaceFilename = workspacePath?.split("/").at(-1);
   return index >= 0 ? (
     <InlineCitation
       source={sources[index]}
@@ -63,16 +68,13 @@ function CitationLink({ href, children }: { href?: string; children?: ReactNode 
     >
       {children}
     </InlineCitation>
-  ) : workspacePath ? (
-    <a
-      href={href}
-      onClick={(event) => {
-        event.preventDefault();
-        onOpenWorkspaceFile?.(workspacePath);
-      }}
-    >
-      {children}
-    </a>
+  ) : workspacePath && workspaceFilename ? (
+    <ChatFileTag
+      filename={workspaceFilename}
+      title={workspaceFilename}
+      path={workspaceFileDisplayPath(workspaceRoot, workspacePath)}
+      onOpen={() => onOpenWorkspaceFile?.(workspacePath)}
+    />
   ) : (
     <a href={href} target="_blank" rel="noreferrer">
       {children}
@@ -124,6 +126,7 @@ export function ChatCitedResponse({
   resolveSourceHref,
   resolveSourceAction,
   onOpenWorkspaceFile,
+  workspaceRoot,
 }: {
   text: string;
   streaming: boolean;
@@ -132,6 +135,7 @@ export function ChatCitedResponse({
   resolveSourceHref?: (source: SourceItem) => string | undefined;
   resolveSourceAction?: (source: SourceItem) => (() => Promise<void>) | undefined;
   onOpenWorkspaceFile?: (path: string) => void;
+  workspaceRoot?: string;
 }) {
   const unpositionedCitations = citations.filter(
     (citation) =>
@@ -142,7 +146,9 @@ export function ChatCitedResponse({
       citation.endIndex > text.length,
   );
   return (
-    <CitationContext value={{ citations, sources, resolveSourceHref, resolveSourceAction, onOpenWorkspaceFile }}>
+    <CitationContext
+      value={{ citations, sources, resolveSourceHref, resolveSourceAction, onOpenWorkspaceFile, workspaceRoot }}
+    >
       <MessageResponse isAnimating={streaming} components={citationComponents} citations={citations}>
         {text}
       </MessageResponse>

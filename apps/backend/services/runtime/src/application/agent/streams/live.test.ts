@@ -34,9 +34,9 @@ test("active projection coalesces deltas and keeps semantic tool state", () => {
     { type: "text-delta", id: "text", delta: "world" },
     { type: "text-end", id: "text" },
     { type: "tool-input-start", toolCallId: "tool", toolName: "bash" },
-    { type: "tool-input-delta", toolCallId: "tool", inputTextDelta: '{"cmd":' },
+    { type: "tool-input-delta", toolCallId: "tool", inputTextDelta: '{"command":' },
     { type: "tool-input-delta", toolCallId: "tool", inputTextDelta: '"pwd"}' },
-    { type: "tool-input-available", toolCallId: "tool", toolName: "bash", input: { cmd: "pwd" } },
+    { type: "tool-input-available", toolCallId: "tool", toolName: "bash", input: { command: "pwd" } },
     { type: "tool-output-available", toolCallId: "tool", output: { stdout: "first" }, preliminary: true },
     { type: "tool-output-available", toolCallId: "tool", output: { stdout: "final" } },
     { type: "data-model-retry", data: { state: "retrying" }, transient: true },
@@ -49,7 +49,7 @@ test("active projection coalesces deltas and keeps semantic tool state", () => {
     { type: "text-start", id: "text" },
     { type: "text-delta", id: "text", delta: "hello world" },
     { type: "text-end", id: "text" },
-    { type: "tool-input-available", toolCallId: "tool", toolName: "bash", input: { cmd: "pwd" } },
+    { type: "tool-input-available", toolCallId: "tool", toolName: "bash", input: { command: "pwd" } },
     { type: "tool-output-available", toolCallId: "tool", output: { stdout: "final" } },
   ]);
 });

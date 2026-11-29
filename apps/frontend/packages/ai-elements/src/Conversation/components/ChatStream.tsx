@@ -72,6 +72,13 @@ function extendActivePlan(previous: ActiveTodoList | null, message: ChatUIMessag
   return messagePlan === undefined ? previous : messagePlan;
 }
 
+function hasStreamingToolInput(messages: ChatUIMessage[]) {
+  const last = messages.at(-1);
+  return (
+    last?.role === "assistant" && last.parts.some((part) => isToolUIPart(part) && part.state === "input-streaming")
+  );
+}
+
 // The only live SDK subscriber in the conversation UI. Keeping it below the
 // scroller shell means text deltas cannot re-render its provider or viewport.
 export const ChatStreamContent = memo(function ChatStreamContent({
@@ -85,10 +92,12 @@ export const ChatStreamContent = memo(function ChatStreamContent({
   ...props
 }: ChatStreamContentProps) {
   const { messages, status } = useChat({ chat, resume, throttle: 50 });
-  // Keep the transport/status subscriber current while React schedules the
-  // high-frequency transcript as one consistent, interruptible snapshot. This
-  // prevents a suspending message renderer from replacing the whole session UI.
-  const transcript = useDeferredValue(useMemo(() => ({ messages, status }), [messages, status]));
+  const liveTranscript = useMemo(() => ({ messages, status }), [messages, status]);
+  const deferredTranscript = useDeferredValue(liveTranscript);
+  // Tool arguments are already bounded by the SDK throttle and must remain
+  // observable while they stream. Deferring them can restart the background
+  // render on every delta, leaving the visible tool card stale until input ends.
+  const transcript = hasStreamingToolInput(messages) ? liveTranscript : deferredTranscript;
   const projectActivePlan = useMemo(
     () => createSnapshotTailProjection<ChatUIMessage, ActiveTodoList | null>(null, extendActivePlan),
     [],

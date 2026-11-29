@@ -19,6 +19,7 @@ export {
   type ModelStreamRetryPolicy,
 } from "./turn/model-retry.js";
 export {
+  approvalRequestIdentity,
   applyToolApprovalResponse,
   finalizeInterruptedMessages,
   finalizeInterruptedParts,

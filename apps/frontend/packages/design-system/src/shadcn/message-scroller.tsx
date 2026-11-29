@@ -25,15 +25,33 @@ function MessageScroller({ className, ...props }: React.ComponentProps<typeof Me
 
 function MessageScrollerViewport({
   className,
+  onBlur,
+  onKeyDown,
   ...props
 }: React.ComponentProps<typeof MessageScrollerPrimitive.Viewport>) {
+  const [focusRingSuppressed, setFocusRingSuppressed] = React.useState(false);
+
   return (
     <MessageScrollerPrimitive.Viewport
       data-slot="message-scroller-viewport"
       className={cn(
-        "size-full min-h-0 min-w-0 scroll-fade-b scrollbar-hide overflow-y-auto overscroll-contain contain-content [overflow-anchor:none] outline-none focus-visible:shadow-[inset_3px_0_var(--ring)] forced-colors:focus-visible:outline-2 forced-colors:focus-visible:-outline-offset-2 data-pending-scroll:invisible",
+        "size-full min-h-0 min-w-0 scroll-fade-b scrollbar-hide overflow-y-auto overscroll-contain contain-content [overflow-anchor:none] outline-none forced-colors:focus-visible:outline-2 forced-colors:focus-visible:-outline-offset-2 data-pending-scroll:invisible",
+        !focusRingSuppressed && "focus-visible:shadow-[inset_3px_0_var(--ring)]",
         className,
       )}
+      onBlur={(event) => {
+        onBlur?.(event);
+        setFocusRingSuppressed(false);
+      }}
+      onKeyDown={(event) => {
+        onKeyDown?.(event);
+        if (event.target !== event.currentTarget) return;
+        if (event.key === "Escape") {
+          if (!event.defaultPrevented) setFocusRingSuppressed(true);
+          return;
+        }
+        setFocusRingSuppressed(false);
+      }}
       {...props}
     />
   );

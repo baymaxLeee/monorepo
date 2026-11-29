@@ -1,14 +1,14 @@
 import { cn } from "@repo/shared";
 import {
   BookOpenText,
+  Braces,
+  CodeXml,
   Container,
   Database,
   FileArchive,
   FileAudio2,
-  FileCode2,
   FileCog,
   FileImage,
-  FileJson2,
   FileKey2,
   FileLock2,
   FileQuestion,
@@ -18,6 +18,8 @@ import {
   FileType2,
   FileVideo2,
   GitBranch,
+  Hash,
+  Package,
   type LucideIcon,
   type LucideProps,
 } from "lucide-react";
@@ -33,12 +35,12 @@ const FILE_ICON_MAP: Record<string, LucideIcon> = {
   avi: FileVideo2,
   bash: FileTerminal,
   bmp: FileImage,
-  c: FileCode2,
-  cc: FileCode2,
+  c: CodeXml,
+  cc: CodeXml,
   conf: FileCog,
-  cpp: FileCode2,
-  cs: FileCode2,
-  css: FileType2,
+  cpp: CodeXml,
+  cs: CodeXml,
+  css: Hash,
   csv: FileSpreadsheet,
   db: Database,
   dockerfile: Container,
@@ -47,19 +49,19 @@ const FILE_ICON_MAP: Record<string, LucideIcon> = {
   env: FileCog,
   gif: FileImage,
   gitignore: GitBranch,
-  go: FileCode2,
+  go: CodeXml,
   gz: FileArchive,
-  h: FileCode2,
-  hpp: FileCode2,
-  htm: FileCode2,
-  html: FileCode2,
+  h: CodeXml,
+  hpp: CodeXml,
+  htm: CodeXml,
+  html: CodeXml,
   ini: FileCog,
-  java: FileCode2,
+  java: CodeXml,
   jpeg: FileImage,
   jpg: FileImage,
-  js: FileCode2,
-  json: FileJson2,
-  jsx: FileCode2,
+  js: FileType2,
+  json: Braces,
+  jsx: FileType2,
   key: FileKey2,
   lock: FileLock2,
   log: FileText,
@@ -79,41 +81,59 @@ const FILE_ICON_MAP: Record<string, LucideIcon> = {
   png: FileImage,
   ppt: FileText,
   pptx: FileText,
-  proto: FileCode2,
-  py: FileCode2,
+  proto: CodeXml,
+  py: CodeXml,
   rar: FileArchive,
-  rb: FileCode2,
-  rs: FileCode2,
-  sass: FileType2,
-  scss: FileType2,
+  rb: CodeXml,
+  rs: CodeXml,
+  sass: Hash,
+  scss: Hash,
   sh: FileTerminal,
   sql: Database,
   sqlite: Database,
   svg: FileImage,
   tar: FileArchive,
   toml: FileCog,
-  ts: FileCode2,
-  tsx: FileCode2,
+  ts: FileType2,
+  tsx: FileType2,
   txt: FileText,
   wav: FileAudio2,
   webm: FileVideo2,
   xls: FileSpreadsheet,
   xlsx: FileSpreadsheet,
-  xml: FileCode2,
+  xml: CodeXml,
   yaml: FileCog,
   yml: FileCog,
   zip: FileArchive,
 };
 
+const FILE_NAME_ICON_MAP: Record<string, LucideIcon> = {
+  ".env": FileCog,
+  ".gitignore": GitBranch,
+  ".npmrc": FileCog,
+  dockerfile: Container,
+  makefile: FileTerminal,
+  "package-lock.json": FileLock2,
+  "package.json": Package,
+  "pnpm-lock.yaml": FileLock2,
+  "yarn.lock": FileLock2,
+  "jsconfig.json": FileCog,
+  "tsconfig.json": FileCog,
+};
+
+function getFileName(filename: string): string {
+  return filename.trim().toLowerCase().replaceAll("\\", "/").split("/").at(-1) ?? "";
+}
+
 function getFileExt(filename: string): string {
-  const normalized = filename.trim().toLowerCase();
-  const cleanName = normalized.startsWith(".") ? normalized.slice(1) : normalized;
+  const cleanName = filename.startsWith(".") ? filename.slice(1) : filename;
   const index = cleanName.lastIndexOf(".");
   return index >= 0 ? cleanName.slice(index + 1) : cleanName;
 }
 
 export function getFileIcon(filename: string): LucideIcon {
-  return FILE_ICON_MAP[getFileExt(filename)] ?? FileQuestion;
+  const fileName = getFileName(filename);
+  return FILE_NAME_ICON_MAP[fileName] ?? FILE_ICON_MAP[getFileExt(fileName)] ?? FileQuestion;
 }
 
 export const FileIcon = forwardRef<SVGSVGElement, FileIconProps>(

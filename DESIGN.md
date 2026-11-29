@@ -147,6 +147,7 @@ Vercel 的 Title Case、英文文案使用 `&` 等品牌规则不直接套用到
 | 页面与主文字 | `--background / --foreground` | white / neutral-950 | neutral-950 / neutral-50 |
 | 辅助说明 | `--muted-foreground` | neutral-500 | neutral-400 |
 | 主操作及文字 | `--primary / --primary-foreground` | neutral-900 / neutral-50 | neutral-200 / neutral-900 |
+| 链接与可点击文件 | `--link` | blue-700 | blue-400 |
 | 卡片、浮层及文字 | `--card / --card-foreground`、`--popover / --popover-foreground` | white / neutral-950 | neutral-900 / neutral-50 |
 | 侧栏及文字 | `--sidebar / --sidebar-foreground` | neutral-50 / neutral-950 | neutral-900 / neutral-50 |
 | 弱化与选中表面 | `--muted`、`--accent`、`--sidebar-accent` | neutral-100 | neutral-800 |
@@ -210,6 +211,7 @@ Vercel 的 Title Case、英文文案使用 `&` 等品牌规则不直接套用到
 - 不移除 focus outline。使用 design-system 的 `ring-ring` / `focus-visible` 样式，避免点击后持续出现无意义焦点装饰。
 - 自定义复合控件必须复用 Base UI 的键盘和焦点模型，不手写残缺的 menu、listbox、tabs 或 dialog。
 - 打开临时表面后焦点进入其中，关闭后回到触发点；动态插入内容不得无故抢焦点。
+- `Escape` 关闭临时表面时由该表面归还焦点；未关闭任何表面的裸 `Escape` 不得仅因输入模态切换，让整页滚动区或分隔条突然出现焦点装饰。结构区域可以抑制这一次装饰，但不得为消除装饰而无条件 `blur()`，后续真实键盘交互仍须恢复焦点提示。
 - 快捷键不能覆盖浏览器/系统惯例；展示快捷键时使用平台可理解的符号或文本，并提供普通 UI 路径。
 
 ### Accessible name 与 semantics

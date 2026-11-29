@@ -93,18 +93,27 @@ test("citations match explicit source URLs without inventing references", () => 
   expect(screen.queryByText("2")).toBeNull();
 });
 
-test("local workspace Markdown links open the existing file preview", () => {
+test("local workspace Markdown links render as file tags with their full path", async () => {
   const openWorkspaceFile = vi.fn();
-  render(
+  const { container } = render(
     <ChatCitedResponse
       streaming={false}
       text="已完成 [本地报告](./reports/local%20report.md)，参考 [外部说明](https://example.com/help)。"
       sources={[]}
       onOpenWorkspaceFile={openWorkspaceFile}
+      workspaceRoot="/workspace"
     />,
   );
 
-  fireEvent.click(screen.getByRole("link", { name: "本地报告" }));
+  const tag = screen.getByRole("button", { name: "打开文件 local report.md" });
+  expect(container.querySelector(".lucide-book-open-text")).toBeTruthy();
+  fireEvent.focus(tag);
+  await waitFor(() => {
+    expect(document.querySelector('[data-slot="tooltip-content"]')?.textContent).toContain(
+      "/workspace/reports/local report.md",
+    );
+  });
+  fireEvent.click(tag);
   expect(openWorkspaceFile).toHaveBeenCalledWith("reports/local report.md");
   expect(screen.getByRole("link", { name: "外部说明" }).getAttribute("href")).toBe("https://example.com/help");
 });

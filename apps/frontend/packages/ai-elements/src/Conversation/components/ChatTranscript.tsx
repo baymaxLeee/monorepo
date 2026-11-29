@@ -29,6 +29,7 @@ type ChatTranscriptProps = Pick<
   | "onOpenArtifact"
   | "onOpenFile"
   | "onOpenWorkspaceFile"
+  | "workspaceRoot"
   | "resolveSourceHref"
   | "resolveSourceAction"
   | "onSelectBranch"
@@ -76,6 +77,7 @@ export const ChatTranscript = memo(function ChatTranscript({
   onOpenArtifact,
   onOpenFile,
   onOpenWorkspaceFile,
+  workspaceRoot,
   resolveSourceHref,
   resolveSourceAction,
   onSelectBranch,
@@ -142,6 +144,7 @@ export const ChatTranscript = memo(function ChatTranscript({
               onOpenArtifact={onOpenArtifact}
               onOpenFile={onOpenFile}
               onOpenWorkspaceFile={onOpenWorkspaceFile}
+              workspaceRoot={workspaceRoot}
               resolveSourceHref={resolveSourceHref}
               resolveSourceAction={resolveSourceAction}
               branch={message ? branchBySelectedMessage.get(message.id) : undefined}

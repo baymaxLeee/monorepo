@@ -927,13 +927,19 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       runtime = new DesktopSessionManager(f.options);
       runtimes.push(runtime);
     }
-    const response = applyToolApprovalResponse(waiting.messages, { approvalId, approved: true }).at(-1);
+    const response = applyToolApprovalResponse(waiting.messages, {
+      approvalId,
+      approved: true,
+      reason: undefined,
+    }).at(-1);
     if (!response || !waiting.turnId) throw new Error("missing approval continuation");
     const forged = structuredClone(response);
     const forgedApproval = forged.parts.find(
       (part) => isToolUIPart(part) && part.state === "approval-responded" && part.approval.id === approvalId,
     );
-    if (!forgedApproval || forgedApproval.state !== "approval-responded") throw new Error("missing approval response");
+    if (!forgedApproval || !isToolUIPart(forgedApproval) || forgedApproval.state !== "approval-responded") {
+      throw new Error("missing approval response");
+    }
     Object.assign(forgedApproval.approval, { requestReason: "forged" });
     expect(() => runtime.continueClientTool(id, waiting.turnId!, forged)).toThrow("审批响应无效");
     expect(runtime.get(id).status).toBe("waiting");

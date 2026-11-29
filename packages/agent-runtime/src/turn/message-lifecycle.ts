@@ -11,10 +11,20 @@ function approvalId(part: AnyPart): string | undefined {
   return part.approval.id;
 }
 
+/**
+ * Project the server-owned identity of an SDK approval request.
+ * `approved` and `reason` are supplied by the user's decision; every other
+ * present field remains frozen across the continuation boundary.
+ */
+export function approvalRequestIdentity(approval: object | undefined): Record<string, unknown> | undefined {
+  if (!approval) return undefined;
+  return Object.fromEntries(Object.entries(approval).filter(([key]) => key !== "approved" && key !== "reason"));
+}
+
 /** Apply one SDK-native approval response. Approval ids are one-shot and unique within a thread journal. */
 export function applyToolApprovalResponse(
   messages: AnyUIMessage[],
-  response: { approvalId: string; approved: boolean },
+  response: { approvalId: string; approved: boolean; reason?: string },
 ): AnyUIMessage[] {
   let matches = 0;
   const updated = messages.map((message) => ({
@@ -27,7 +37,11 @@ export function applyToolApprovalResponse(
       return {
         ...part,
         state: "approval-responded" as const,
-        approval: { ...part.approval, approved: response.approved },
+        approval: {
+          ...part.approval,
+          approved: response.approved,
+          ...(Object.hasOwn(response, "reason") ? { reason: response.reason } : {}),
+        },
       } as AnyPart;
     }),
   })) as AnyUIMessage[];
