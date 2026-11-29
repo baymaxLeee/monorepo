@@ -69,7 +69,8 @@ function countMessageCanvasCompletions(message: ChatUIMessage) {
 
 function extendActivePlan(previous: ActiveTodoList | null, message: ChatUIMessage) {
   const messagePlan = projectMessageActiveTodoList(message);
-  return messagePlan === undefined ? previous : messagePlan;
+  if (messagePlan !== undefined) return messagePlan;
+  return message.role === "assistant" ? null : previous;
 }
 
 function hasStreamingToolInput(messages: ChatUIMessage[]) {

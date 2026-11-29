@@ -304,13 +304,55 @@ test("a failed plan update keeps the latest successful snapshot", () => {
     input: {},
     errorText: "更新失败",
   };
-  const projected = projectActiveTodoList([
-    { id: "first", role: "assistant", parts: [successful] },
-    { id: "second", role: "assistant", parts: [failed] },
-  ]);
+  const projected = projectActiveTodoList([{ id: "reply", role: "assistant", parts: [successful, failed] }]);
   expect(projected?.todos.map((todo) => todo.content)).toEqual(["继续实现"]);
 });
-test("a later turn cannot complete an older plan and an empty snapshot clears it", () => {
+test("a newly admitted turn clears the previous turn plan before publishing its own", () => {
+  const oldPlan: ChatUIMessage["parts"][number] = {
+    type: "tool-update_plan",
+    toolCallId: "old-plan",
+    toolMetadata: { agent: { uiKind: "todo-list" } },
+    state: "output-available",
+    input: {},
+    output: { ok: true, status: "completed", data: { plan: [{ step: "旧任务", status: "completed" }] } },
+  };
+  const metadata = (runId: string) => ({
+    runId,
+    providerId: "provider",
+    model: "model",
+    responseId: null,
+    parentResponseId: null,
+    status: "streaming" as const,
+    historyRevision: 1,
+  });
+  const waitingForAdmission: ChatUIMessage[] = [
+    { id: "old-reply", role: "assistant", metadata: metadata("old-run"), parts: [oldPlan] },
+    { id: "next-request", role: "user", parts: [{ type: "text", text: "新任务" }] },
+  ];
+  const failedNewPlan: ChatUIMessage["parts"][number] = {
+    type: "tool-update_plan",
+    toolCallId: "new-plan",
+    toolMetadata: { agent: { uiKind: "todo-list" } },
+    state: "output-error",
+    input: {},
+    errorText: "更新失败",
+  };
+
+  expect(projectActiveTodoList(waitingForAdmission)?.todos.map((todo) => todo.content)).toEqual(["旧任务"]);
+  expect(
+    projectActiveTodoList([
+      ...waitingForAdmission,
+      { id: "new-reply", role: "assistant", metadata: metadata("new-run"), parts: [] },
+    ]),
+  ).toBeNull();
+  expect(
+    projectActiveTodoList([
+      ...waitingForAdmission,
+      { id: "new-reply", role: "assistant", metadata: metadata("new-run"), parts: [failedNewPlan] },
+    ]),
+  ).toBeNull();
+});
+test("a later turn cannot inherit an older plan and an empty snapshot clears the current turn", () => {
   const plan: ChatUIMessage["parts"][number] = {
     type: "tool-update_plan",
     toolCallId: "plan",
@@ -335,14 +377,14 @@ test("a later turn cannot complete an older plan and an empty snapshot clears it
     { id: "plan-owner", role: "assistant", parts: [plan] },
     { id: "later-turn", role: "assistant", parts: [unrelatedArtifact] },
   ];
-  expect(projectActiveTodoList(messages)?.deliverableCompletion.artifact).toEqual([]);
+  expect(projectActiveTodoList(messages)).toBeNull();
 
   const clearPlan: ChatUIMessage["parts"][number] = {
     ...plan,
     toolCallId: "clear",
     output: { ok: true, status: "completed", data: { plan: [] } },
   };
-  expect(projectActiveTodoList([...messages, { id: "clear-plan", role: "assistant", parts: [clearPlan] }])).toBeNull();
+  expect(projectActiveTodoList([{ id: "current-turn", role: "assistant", parts: [plan, clearPlan] }])).toBeNull();
 });
 test("checkpoint prevents duplicate requests and preserves retry after failure", async () => {
   let reject: (error: Error) => void = () => {};

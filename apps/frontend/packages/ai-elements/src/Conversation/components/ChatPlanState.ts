@@ -86,8 +86,10 @@ export function projectMessageActiveTodoList(message: ChatUIMessage): ActiveTodo
 
 export function projectActiveTodoList(messages: ChatUIMessage[]): ActiveTodoList | null {
   for (let messageIndex = messages.length - 1; messageIndex >= 0; messageIndex--) {
-    const projection = projectMessageActiveTodoList(messages[messageIndex]);
+    const message = messages[messageIndex];
+    const projection = projectMessageActiveTodoList(message);
     if (projection !== undefined) return projection;
+    if (message.role === "assistant") return null;
   }
   return null;
 }

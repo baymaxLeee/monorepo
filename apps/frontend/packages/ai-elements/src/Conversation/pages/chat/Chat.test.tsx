@@ -455,6 +455,35 @@ test("the latest plan snapshot stays inside the composer above its input while i
   expect(progress.compareDocumentPosition(screen.getByRole("textbox")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
+test("the composer clears a completed turn plan when the next assistant turn starts", async () => {
+  const oldReply = {
+    id: "old-reply",
+    role: "assistant" as const,
+    parts: [
+      {
+        type: "tool-update_plan" as const,
+        toolCallId: "old-plan",
+        toolMetadata: { agent: { uiKind: "todo-list" } },
+        state: "output-available" as const,
+        input: {},
+        output: { ok: true, status: "completed", data: { plan: [{ step: "旧任务", status: "completed" }] } },
+      },
+    ],
+  };
+  state.messages = [oldReply];
+  await mount();
+  expect((await screen.findByLabelText("任务进度")).textContent).toContain("旧任务");
+
+  state.messages = [
+    oldReply,
+    { id: "next-request", role: "user", parts: [{ type: "text", text: "新任务" }] },
+    { id: "new-reply", role: "assistant", parts: [] },
+  ];
+  await publish();
+
+  await waitFor(() => expect(screen.queryByLabelText("任务进度")).toBeNull());
+});
+
 test("a published text delta is deferred outside the transport commit", async () => {
   await mount();
   state.messages = [{ id: "live", role: "assistant", parts: [{ type: "text", text: "实时增量" }] }];
