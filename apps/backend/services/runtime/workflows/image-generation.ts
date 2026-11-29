@@ -1,4 +1,4 @@
-import { generateImage, NoImageGeneratedError, type JSONValue } from "ai";
+import { generateImage, NoImageGeneratedError } from "ai";
 import { getWorkflowMetadata } from "workflow";
 import { z } from "zod";
 
@@ -10,10 +10,7 @@ export const imageGenerationInputSchema = z.object({
     message: "image provider capability is required",
   }),
   prompts: z.array(z.string().min(1).max(4_000)).min(1).max(6),
-  size: z
-    .string()
-    .regex(/^\d+x\d+$/)
-    .default("2048x2048"),
+  size: z.string().regex(/^\d+x\d+$/),
   references: z
     .array(
       z.object({
@@ -22,8 +19,7 @@ export const imageGenerationInputSchema = z.object({
         mediaType: z.string().regex(/^image\//),
       }),
     )
-    .max(5)
-    .default([]),
+    .max(5),
   idempotencyKey: z.string().min(1).max(120),
 });
 
@@ -39,7 +35,6 @@ type GeneratedImage = {
 };
 type FailedImage = { index: number; message: string };
 
-const IMAGE_OWNED_KEYS = new Set(["response_format", "prompt", "model", "n", "test_prompt"]);
 const IMAGE_EXTENSIONS: Record<string, string> = {
   "image/png": "png",
   "image/jpeg": "jpg",
@@ -48,19 +43,6 @@ const IMAGE_EXTENSIONS: Record<string, string> = {
   "image/bmp": "bmp",
   "image/svg+xml": "svg",
 };
-
-function isJsonValue(value: unknown): value is JSONValue {
-  if (value == null || ["string", "boolean"].includes(typeof value)) return true;
-  if (typeof value === "number") return Number.isFinite(value);
-  if (Array.isArray(value)) return value.every(isJsonValue);
-  return typeof value === "object" && Object.values(value as Record<string, unknown>).every(isJsonValue);
-}
-
-function providerOptions(extraBody: Record<string, unknown>): Record<string, JSONValue> {
-  return Object.fromEntries(
-    Object.entries(extraBody).filter(([key, value]) => !IMAGE_OWNED_KEYS.has(key) && isJsonValue(value)),
-  ) as Record<string, JSONValue>;
-}
 
 function mediaType(value: string | undefined, bytes: Uint8Array): string {
   if (value?.startsWith("image/")) return value;
@@ -134,7 +116,7 @@ async function generateOneImageStep(
       n: 1,
       abortSignal: cancellation.signal,
       providerOptions: {
-        [configured.providerOptionsKey]: { ...providerOptions(provider.extraBody), size: input.size },
+        [configured.providerOptionsKey]: { size: input.size },
       },
     });
     const file = generated.images[0] ?? generated.image;

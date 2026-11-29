@@ -2349,10 +2349,6 @@
             "minimum": 0,
             "type": "integer"
           },
-          "extraBody": {
-            "additionalProperties": true,
-            "type": "object"
-          },
           "id": {
             "type": "string"
           },
@@ -2364,9 +2360,6 @@
             "type": "integer"
           },
           "model": {
-            "type": "string"
-          },
-          "name": {
             "type": "string"
           },
           "pricing": {
@@ -2404,11 +2397,9 @@
         },
         "required": [
           "id",
-          "name",
           "model",
           "baseUrl",
           "apiKey",
-          "extraBody",
           "contextWindow",
           "maxOutputTokens",
           "pricing",
@@ -2434,10 +2425,6 @@
             "minimum": 1,
             "type": "integer"
           },
-          "extraBody": {
-            "additionalProperties": true,
-            "type": "object"
-          },
           "id": {
             "maxLength": 32,
             "minLength": 1,
@@ -2452,11 +2439,6 @@
             "minLength": 1,
             "type": "string"
           },
-          "name": {
-            "maxLength": 120,
-            "minLength": 1,
-            "type": "string"
-          },
           "providerKind": {
             "maxLength": 64,
             "type": "string"
@@ -2467,11 +2449,9 @@
         },
         "required": [
           "id",
-          "name",
           "model",
           "baseUrl",
           "apiKey",
-          "extraBody",
           "contextWindow",
           "maxOutputTokens",
           "supportsImageInput"

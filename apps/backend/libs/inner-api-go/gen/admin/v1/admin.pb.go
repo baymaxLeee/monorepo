@@ -253,14 +253,12 @@ type ModelProvider struct {
 	state        protoimpl.MessageState `protogen:"open.v1"`
 	Id           string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	UserId       string                 `protobuf:"bytes,2,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
-	Name         string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
 	Model        string                 `protobuf:"bytes,4,opt,name=model,proto3" json:"model,omitempty"`
 	ProviderKind ProviderKind           `protobuf:"varint,5,opt,name=provider_kind,json=providerKind,proto3,enum=admin.v1.ProviderKind" json:"provider_kind,omitempty"`
 	// Chat providers always expose RESPONSES_DIALECT_ARK; absent for non-chat providers.
 	ResponsesDialect   *ResponsesDialect `protobuf:"varint,6,opt,name=responses_dialect,json=responsesDialect,proto3,enum=admin.v1.ResponsesDialect,oneof" json:"responses_dialect,omitempty"`
 	BaseUrl            string            `protobuf:"bytes,7,opt,name=base_url,json=baseUrl,proto3" json:"base_url,omitempty"`
 	ApiKey             string            `protobuf:"bytes,8,opt,name=api_key,json=apiKey,proto3" json:"api_key,omitempty"`
-	ExtraBody          *structpb.Struct  `protobuf:"bytes,9,opt,name=extra_body,json=extraBody,proto3" json:"extra_body,omitempty"`
 	Pricing            *ProviderPricing  `protobuf:"bytes,10,opt,name=pricing,proto3,oneof" json:"pricing,omitempty"`
 	ContextWindow      int32             `protobuf:"varint,11,opt,name=context_window,json=contextWindow,proto3" json:"context_window,omitempty"`
 	MaxOutputTokens    int32             `protobuf:"varint,12,opt,name=max_output_tokens,json=maxOutputTokens,proto3" json:"max_output_tokens,omitempty"`
@@ -315,13 +313,6 @@ func (x *ModelProvider) GetUserId() string {
 	return ""
 }
 
-func (x *ModelProvider) GetName() string {
-	if x != nil {
-		return x.Name
-	}
-	return ""
-}
-
 func (x *ModelProvider) GetModel() string {
 	if x != nil {
 		return x.Model
@@ -355,13 +346,6 @@ func (x *ModelProvider) GetApiKey() string {
 		return x.ApiKey
 	}
 	return ""
-}
-
-func (x *ModelProvider) GetExtraBody() *structpb.Struct {
-	if x != nil {
-		return x.ExtraBody
-	}
-	return nil
 }
 
 func (x *ModelProvider) GetPricing() *ProviderPricing {
@@ -409,7 +393,6 @@ func (x *ModelProvider) GetIsEnabled() bool {
 type ProviderCatalogItem struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	Model         string                 `protobuf:"bytes,3,opt,name=model,proto3" json:"model,omitempty"`
 	ProviderKind  ProviderKind           `protobuf:"varint,4,opt,name=provider_kind,json=providerKind,proto3,enum=admin.v1.ProviderKind" json:"provider_kind,omitempty"`
 	Pricing       *ProviderPricing       `protobuf:"bytes,5,opt,name=pricing,proto3,oneof" json:"pricing,omitempty"`
@@ -452,13 +435,6 @@ func (*ProviderCatalogItem) Descriptor() ([]byte, []int) {
 func (x *ProviderCatalogItem) GetId() string {
 	if x != nil {
 		return x.Id
-	}
-	return ""
-}
-
-func (x *ProviderCatalogItem) GetName() string {
-	if x != nil {
-		return x.Name
 	}
 	return ""
 }
@@ -4078,18 +4054,15 @@ const file_admin_v1_admin_proto_rawDesc = "" +
 	"\x0fProviderPricing\x12\x1a\n" +
 	"\bcurrency\x18\x01 \x01(\tR\bcurrency\x12)\n" +
 	"\x04unit\x18\x02 \x01(\x0e2\x15.admin.v1.PricingUnitR\x04unit\x12*\n" +
-	"\x11unit_price_micros\x18\x03 \x01(\x03R\x0funitPriceMicros\"\xf8\x04\n" +
+	"\x11unit_price_micros\x18\x03 \x01(\x03R\x0funitPriceMicros\"\xca\x04\n" +
 	"\rModelProvider\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x17\n" +
-	"\auser_id\x18\x02 \x01(\tR\x06userId\x12\x12\n" +
-	"\x04name\x18\x03 \x01(\tR\x04name\x12\x14\n" +
+	"\auser_id\x18\x02 \x01(\tR\x06userId\x12\x14\n" +
 	"\x05model\x18\x04 \x01(\tR\x05model\x12;\n" +
 	"\rprovider_kind\x18\x05 \x01(\x0e2\x16.admin.v1.ProviderKindR\fproviderKind\x12L\n" +
 	"\x11responses_dialect\x18\x06 \x01(\x0e2\x1a.admin.v1.ResponsesDialectH\x00R\x10responsesDialect\x88\x01\x01\x12\x19\n" +
 	"\bbase_url\x18\a \x01(\tR\abaseUrl\x12\x17\n" +
-	"\aapi_key\x18\b \x01(\tR\x06apiKey\x126\n" +
-	"\n" +
-	"extra_body\x18\t \x01(\v2\x17.google.protobuf.StructR\textraBody\x128\n" +
+	"\aapi_key\x18\b \x01(\tR\x06apiKey\x128\n" +
 	"\apricing\x18\n" +
 	" \x01(\v2\x19.admin.v1.ProviderPricingH\x01R\apricing\x88\x01\x01\x12%\n" +
 	"\x0econtext_window\x18\v \x01(\x05R\rcontextWindow\x12*\n" +
@@ -4101,10 +4074,11 @@ const file_admin_v1_admin_proto_rawDesc = "" +
 	"is_enabled\x18\x0f \x01(\bR\tisEnabledB\x14\n" +
 	"\x12_responses_dialectB\n" +
 	"\n" +
-	"\b_pricing\"\x90\x02\n" +
+	"\b_pricingJ\x04\b\x03\x10\x04J\x04\b\t\x10\n" +
+	"R\x04nameR\n" +
+	"extra_body\"\x88\x02\n" +
 	"\x13ProviderCatalogItem\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05model\x18\x03 \x01(\tR\x05model\x12;\n" +
 	"\rprovider_kind\x18\x04 \x01(\x0e2\x16.admin.v1.ProviderKindR\fproviderKind\x128\n" +
 	"\apricing\x18\x05 \x01(\v2\x19.admin.v1.ProviderPricingH\x00R\apricing\x88\x01\x01\x12\x1d\n" +
@@ -4113,7 +4087,7 @@ const file_admin_v1_admin_proto_rawDesc = "" +
 	"\n" +
 	"is_enabled\x18\a \x01(\bR\tisEnabledB\n" +
 	"\n" +
-	"\b_pricing\"d\n" +
+	"\b_pricingJ\x04\b\x02\x10\x03R\x04name\"d\n" +
 	"\x12GetProviderRequest\x12-\n" +
 	"\x05actor\x18\x01 \x01(\v2\x17.common.v1.ActorContextR\x05actor\x12\x1f\n" +
 	"\vprovider_id\x18\x02 \x01(\tR\n" +
@@ -4538,124 +4512,123 @@ var file_admin_v1_admin_proto_goTypes = []any{
 	(*DeleteReviewedAssetResponse)(nil),          // 64: admin.v1.DeleteReviewedAssetResponse
 	nil,                                          // 65: admin.v1.AgentPluginActivation.BindingsEntry
 	nil,                                          // 66: admin.v1.AgentPluginConnectionGrant.HeadersEntry
-	(*structpb.Struct)(nil),                      // 67: google.protobuf.Struct
-	(*v1.ActorContext)(nil),                      // 68: common.v1.ActorContext
+	(*v1.ActorContext)(nil),                      // 67: common.v1.ActorContext
+	(*structpb.Struct)(nil),                      // 68: google.protobuf.Struct
 	(*timestamppb.Timestamp)(nil),                // 69: google.protobuf.Timestamp
 }
 var file_admin_v1_admin_proto_depIdxs = []int32{
 	2,  // 0: admin.v1.ProviderPricing.unit:type_name -> admin.v1.PricingUnit
 	0,  // 1: admin.v1.ModelProvider.provider_kind:type_name -> admin.v1.ProviderKind
 	1,  // 2: admin.v1.ModelProvider.responses_dialect:type_name -> admin.v1.ResponsesDialect
-	67, // 3: admin.v1.ModelProvider.extra_body:type_name -> google.protobuf.Struct
-	3,  // 4: admin.v1.ModelProvider.pricing:type_name -> admin.v1.ProviderPricing
-	0,  // 5: admin.v1.ProviderCatalogItem.provider_kind:type_name -> admin.v1.ProviderKind
-	3,  // 6: admin.v1.ProviderCatalogItem.pricing:type_name -> admin.v1.ProviderPricing
-	68, // 7: admin.v1.GetProviderRequest.actor:type_name -> common.v1.ActorContext
-	4,  // 8: admin.v1.GetProviderResponse.provider:type_name -> admin.v1.ModelProvider
-	68, // 9: admin.v1.GetDefaultProviderRequest.actor:type_name -> common.v1.ActorContext
-	4,  // 10: admin.v1.GetDefaultProviderResponse.provider:type_name -> admin.v1.ModelProvider
-	68, // 11: admin.v1.GetProviderByKindRequest.actor:type_name -> common.v1.ActorContext
-	0,  // 12: admin.v1.GetProviderByKindRequest.kind:type_name -> admin.v1.ProviderKind
-	4,  // 13: admin.v1.GetProviderByKindResponse.provider:type_name -> admin.v1.ModelProvider
-	68, // 14: admin.v1.GetTaskProviderRequest.actor:type_name -> common.v1.ActorContext
-	4,  // 15: admin.v1.GetTaskProviderResponse.provider:type_name -> admin.v1.ModelProvider
-	68, // 16: admin.v1.ListProviderCatalogRequest.actor:type_name -> common.v1.ActorContext
-	5,  // 17: admin.v1.ListProviderCatalogResponse.providers:type_name -> admin.v1.ProviderCatalogItem
-	68, // 18: admin.v1.ListSkillsRequest.actor:type_name -> common.v1.ActorContext
-	16, // 19: admin.v1.ListSkillsResponse.skills:type_name -> admin.v1.SkillSummary
-	68, // 20: admin.v1.GetSkillRequest.actor:type_name -> common.v1.ActorContext
-	19, // 21: admin.v1.GetSkillResponse.skill:type_name -> admin.v1.Skill
-	68, // 22: admin.v1.GetSkillFileRequest.actor:type_name -> common.v1.ActorContext
-	20, // 23: admin.v1.GetSkillFileResponse.file:type_name -> admin.v1.SkillFile
-	67, // 24: admin.v1.CanvasModelSelection.parameters:type_name -> google.protobuf.Struct
-	25, // 25: admin.v1.CanvasDefaults.inference:type_name -> admin.v1.CanvasModelSelection
-	25, // 26: admin.v1.CanvasDefaults.image:type_name -> admin.v1.CanvasModelSelection
-	25, // 27: admin.v1.CanvasDefaults.video:type_name -> admin.v1.CanvasModelSelection
-	26, // 28: admin.v1.CanvasSettings.defaults:type_name -> admin.v1.CanvasDefaults
-	68, // 29: admin.v1.GetCanvasSettingsRequest.actor:type_name -> common.v1.ActorContext
-	27, // 30: admin.v1.GetCanvasSettingsResponse.settings:type_name -> admin.v1.CanvasSettings
-	68, // 31: admin.v1.ListAgentPluginsRequest.actor:type_name -> common.v1.ActorContext
-	32, // 32: admin.v1.ListAgentPluginsResponse.plugins:type_name -> admin.v1.AgentPluginCatalogItem
-	40, // 33: admin.v1.AgentPluginCatalogItem.latest_release:type_name -> admin.v1.AgentPluginManifest
-	65, // 34: admin.v1.AgentPluginActivation.bindings:type_name -> admin.v1.AgentPluginActivation.BindingsEntry
-	68, // 35: admin.v1.ResolveAgentPluginsRequest.actor:type_name -> common.v1.ActorContext
-	33, // 36: admin.v1.ResolveAgentPluginsRequest.activations:type_name -> admin.v1.AgentPluginActivation
-	67, // 37: admin.v1.AgentPluginToolPolicy.source_projection:type_name -> google.protobuf.Struct
-	67, // 38: admin.v1.AgentPluginMCPTool.input_schema:type_name -> google.protobuf.Struct
-	67, // 39: admin.v1.AgentPluginMCPTool.output_schema:type_name -> google.protobuf.Struct
-	35, // 40: admin.v1.AgentPluginMCPTool.policy:type_name -> admin.v1.AgentPluginToolPolicy
-	36, // 41: admin.v1.AgentPluginMCPTool.planning:type_name -> admin.v1.AgentPluginToolPlanning
-	37, // 42: admin.v1.AgentPluginMCPServer.tools:type_name -> admin.v1.AgentPluginMCPTool
-	38, // 43: admin.v1.AgentPluginManifest.mcp_servers:type_name -> admin.v1.AgentPluginMCPServer
-	39, // 44: admin.v1.AgentPluginManifest.skills:type_name -> admin.v1.AgentPluginSkillContribution
-	40, // 45: admin.v1.ResolvedAgentPlugin.manifest:type_name -> admin.v1.AgentPluginManifest
-	33, // 46: admin.v1.ResolvedAgentPlugin.activation:type_name -> admin.v1.AgentPluginActivation
-	66, // 47: admin.v1.AgentPluginConnectionGrant.headers:type_name -> admin.v1.AgentPluginConnectionGrant.HeadersEntry
-	69, // 48: admin.v1.AgentPluginConnectionGrant.expires_at:type_name -> google.protobuf.Timestamp
-	69, // 49: admin.v1.ResolvedAgentPluginSnapshot.resolved_at:type_name -> google.protobuf.Timestamp
-	41, // 50: admin.v1.ResolvedAgentPluginSnapshot.plugins:type_name -> admin.v1.ResolvedAgentPlugin
-	42, // 51: admin.v1.ResolvedAgentPluginSnapshot.connection_grants:type_name -> admin.v1.AgentPluginConnectionGrant
-	43, // 52: admin.v1.ResolveAgentPluginsResponse.snapshot:type_name -> admin.v1.ResolvedAgentPluginSnapshot
-	69, // 53: admin.v1.BenefitPackage.created_at:type_name -> google.protobuf.Timestamp
-	69, // 54: admin.v1.BenefitPackage.updated_at:type_name -> google.protobuf.Timestamp
-	68, // 55: admin.v1.ListAvailableBenefitPackagesRequest.actor:type_name -> common.v1.ActorContext
-	45, // 56: admin.v1.ListAvailableBenefitPackagesResponse.packages:type_name -> admin.v1.BenefitPackage
-	48, // 57: admin.v1.ReserveReviewResponse.reservation:type_name -> admin.v1.ReviewReservation
-	68, // 58: admin.v1.ReserveReviewRequest.actor:type_name -> common.v1.ActorContext
-	68, // 59: admin.v1.TransitionReviewRequest.actor:type_name -> common.v1.ActorContext
-	48, // 60: admin.v1.TransitionReviewResponse.reservation:type_name -> admin.v1.ReviewReservation
-	53, // 61: admin.v1.BeginReviewCleanupResponse.cleanup:type_name -> admin.v1.ReviewCleanup
-	68, // 62: admin.v1.BeginReviewCleanupRequest.actor:type_name -> common.v1.ActorContext
-	68, // 63: admin.v1.CompleteReviewCleanupRequest.actor:type_name -> common.v1.ActorContext
-	53, // 64: admin.v1.CompleteReviewCleanupResponse.cleanup:type_name -> admin.v1.ReviewCleanup
-	68, // 65: admin.v1.SubmitReviewedAssetRequest.actor:type_name -> common.v1.ActorContext
-	58, // 66: admin.v1.SubmitReviewedAssetResponse.asset:type_name -> admin.v1.ReviewedAsset
-	68, // 67: admin.v1.GetReviewedAssetRequest.actor:type_name -> common.v1.ActorContext
-	58, // 68: admin.v1.GetReviewedAssetResponse.asset:type_name -> admin.v1.ReviewedAsset
-	68, // 69: admin.v1.DeleteReviewedAssetRequest.actor:type_name -> common.v1.ActorContext
-	6,  // 70: admin.v1.ProviderService.GetProvider:input_type -> admin.v1.GetProviderRequest
-	8,  // 71: admin.v1.ProviderService.GetDefaultProvider:input_type -> admin.v1.GetDefaultProviderRequest
-	10, // 72: admin.v1.ProviderService.GetProviderByKind:input_type -> admin.v1.GetProviderByKindRequest
-	12, // 73: admin.v1.ProviderService.GetTaskProvider:input_type -> admin.v1.GetTaskProviderRequest
-	14, // 74: admin.v1.ProviderService.ListProviderCatalog:input_type -> admin.v1.ListProviderCatalogRequest
-	17, // 75: admin.v1.ConfigurationService.ListSkills:input_type -> admin.v1.ListSkillsRequest
-	21, // 76: admin.v1.ConfigurationService.GetSkill:input_type -> admin.v1.GetSkillRequest
-	23, // 77: admin.v1.ConfigurationService.GetSkillFile:input_type -> admin.v1.GetSkillFileRequest
-	28, // 78: admin.v1.ConfigurationService.GetCanvasSettings:input_type -> admin.v1.GetCanvasSettingsRequest
-	46, // 79: admin.v1.BenefitPackageService.ListAvailableBenefitPackages:input_type -> admin.v1.ListAvailableBenefitPackagesRequest
-	50, // 80: admin.v1.BenefitPackageService.ReserveReview:input_type -> admin.v1.ReserveReviewRequest
-	51, // 81: admin.v1.BenefitPackageService.TransitionReview:input_type -> admin.v1.TransitionReviewRequest
-	55, // 82: admin.v1.BenefitPackageService.BeginReviewCleanup:input_type -> admin.v1.BeginReviewCleanupRequest
-	56, // 83: admin.v1.BenefitPackageService.CompleteReviewCleanup:input_type -> admin.v1.CompleteReviewCleanupRequest
-	59, // 84: admin.v1.BenefitPackageService.SubmitReviewedAsset:input_type -> admin.v1.SubmitReviewedAssetRequest
-	61, // 85: admin.v1.BenefitPackageService.GetReviewedAsset:input_type -> admin.v1.GetReviewedAssetRequest
-	63, // 86: admin.v1.BenefitPackageService.DeleteReviewedAsset:input_type -> admin.v1.DeleteReviewedAssetRequest
-	30, // 87: admin.v1.AgentPluginService.ListAgentPlugins:input_type -> admin.v1.ListAgentPluginsRequest
-	34, // 88: admin.v1.AgentPluginService.ResolveAgentPlugins:input_type -> admin.v1.ResolveAgentPluginsRequest
-	7,  // 89: admin.v1.ProviderService.GetProvider:output_type -> admin.v1.GetProviderResponse
-	9,  // 90: admin.v1.ProviderService.GetDefaultProvider:output_type -> admin.v1.GetDefaultProviderResponse
-	11, // 91: admin.v1.ProviderService.GetProviderByKind:output_type -> admin.v1.GetProviderByKindResponse
-	13, // 92: admin.v1.ProviderService.GetTaskProvider:output_type -> admin.v1.GetTaskProviderResponse
-	15, // 93: admin.v1.ProviderService.ListProviderCatalog:output_type -> admin.v1.ListProviderCatalogResponse
-	18, // 94: admin.v1.ConfigurationService.ListSkills:output_type -> admin.v1.ListSkillsResponse
-	22, // 95: admin.v1.ConfigurationService.GetSkill:output_type -> admin.v1.GetSkillResponse
-	24, // 96: admin.v1.ConfigurationService.GetSkillFile:output_type -> admin.v1.GetSkillFileResponse
-	29, // 97: admin.v1.ConfigurationService.GetCanvasSettings:output_type -> admin.v1.GetCanvasSettingsResponse
-	47, // 98: admin.v1.BenefitPackageService.ListAvailableBenefitPackages:output_type -> admin.v1.ListAvailableBenefitPackagesResponse
-	49, // 99: admin.v1.BenefitPackageService.ReserveReview:output_type -> admin.v1.ReserveReviewResponse
-	52, // 100: admin.v1.BenefitPackageService.TransitionReview:output_type -> admin.v1.TransitionReviewResponse
-	54, // 101: admin.v1.BenefitPackageService.BeginReviewCleanup:output_type -> admin.v1.BeginReviewCleanupResponse
-	57, // 102: admin.v1.BenefitPackageService.CompleteReviewCleanup:output_type -> admin.v1.CompleteReviewCleanupResponse
-	60, // 103: admin.v1.BenefitPackageService.SubmitReviewedAsset:output_type -> admin.v1.SubmitReviewedAssetResponse
-	62, // 104: admin.v1.BenefitPackageService.GetReviewedAsset:output_type -> admin.v1.GetReviewedAssetResponse
-	64, // 105: admin.v1.BenefitPackageService.DeleteReviewedAsset:output_type -> admin.v1.DeleteReviewedAssetResponse
-	31, // 106: admin.v1.AgentPluginService.ListAgentPlugins:output_type -> admin.v1.ListAgentPluginsResponse
-	44, // 107: admin.v1.AgentPluginService.ResolveAgentPlugins:output_type -> admin.v1.ResolveAgentPluginsResponse
-	89, // [89:108] is the sub-list for method output_type
-	70, // [70:89] is the sub-list for method input_type
-	70, // [70:70] is the sub-list for extension type_name
-	70, // [70:70] is the sub-list for extension extendee
-	0,  // [0:70] is the sub-list for field type_name
+	3,  // 3: admin.v1.ModelProvider.pricing:type_name -> admin.v1.ProviderPricing
+	0,  // 4: admin.v1.ProviderCatalogItem.provider_kind:type_name -> admin.v1.ProviderKind
+	3,  // 5: admin.v1.ProviderCatalogItem.pricing:type_name -> admin.v1.ProviderPricing
+	67, // 6: admin.v1.GetProviderRequest.actor:type_name -> common.v1.ActorContext
+	4,  // 7: admin.v1.GetProviderResponse.provider:type_name -> admin.v1.ModelProvider
+	67, // 8: admin.v1.GetDefaultProviderRequest.actor:type_name -> common.v1.ActorContext
+	4,  // 9: admin.v1.GetDefaultProviderResponse.provider:type_name -> admin.v1.ModelProvider
+	67, // 10: admin.v1.GetProviderByKindRequest.actor:type_name -> common.v1.ActorContext
+	0,  // 11: admin.v1.GetProviderByKindRequest.kind:type_name -> admin.v1.ProviderKind
+	4,  // 12: admin.v1.GetProviderByKindResponse.provider:type_name -> admin.v1.ModelProvider
+	67, // 13: admin.v1.GetTaskProviderRequest.actor:type_name -> common.v1.ActorContext
+	4,  // 14: admin.v1.GetTaskProviderResponse.provider:type_name -> admin.v1.ModelProvider
+	67, // 15: admin.v1.ListProviderCatalogRequest.actor:type_name -> common.v1.ActorContext
+	5,  // 16: admin.v1.ListProviderCatalogResponse.providers:type_name -> admin.v1.ProviderCatalogItem
+	67, // 17: admin.v1.ListSkillsRequest.actor:type_name -> common.v1.ActorContext
+	16, // 18: admin.v1.ListSkillsResponse.skills:type_name -> admin.v1.SkillSummary
+	67, // 19: admin.v1.GetSkillRequest.actor:type_name -> common.v1.ActorContext
+	19, // 20: admin.v1.GetSkillResponse.skill:type_name -> admin.v1.Skill
+	67, // 21: admin.v1.GetSkillFileRequest.actor:type_name -> common.v1.ActorContext
+	20, // 22: admin.v1.GetSkillFileResponse.file:type_name -> admin.v1.SkillFile
+	68, // 23: admin.v1.CanvasModelSelection.parameters:type_name -> google.protobuf.Struct
+	25, // 24: admin.v1.CanvasDefaults.inference:type_name -> admin.v1.CanvasModelSelection
+	25, // 25: admin.v1.CanvasDefaults.image:type_name -> admin.v1.CanvasModelSelection
+	25, // 26: admin.v1.CanvasDefaults.video:type_name -> admin.v1.CanvasModelSelection
+	26, // 27: admin.v1.CanvasSettings.defaults:type_name -> admin.v1.CanvasDefaults
+	67, // 28: admin.v1.GetCanvasSettingsRequest.actor:type_name -> common.v1.ActorContext
+	27, // 29: admin.v1.GetCanvasSettingsResponse.settings:type_name -> admin.v1.CanvasSettings
+	67, // 30: admin.v1.ListAgentPluginsRequest.actor:type_name -> common.v1.ActorContext
+	32, // 31: admin.v1.ListAgentPluginsResponse.plugins:type_name -> admin.v1.AgentPluginCatalogItem
+	40, // 32: admin.v1.AgentPluginCatalogItem.latest_release:type_name -> admin.v1.AgentPluginManifest
+	65, // 33: admin.v1.AgentPluginActivation.bindings:type_name -> admin.v1.AgentPluginActivation.BindingsEntry
+	67, // 34: admin.v1.ResolveAgentPluginsRequest.actor:type_name -> common.v1.ActorContext
+	33, // 35: admin.v1.ResolveAgentPluginsRequest.activations:type_name -> admin.v1.AgentPluginActivation
+	68, // 36: admin.v1.AgentPluginToolPolicy.source_projection:type_name -> google.protobuf.Struct
+	68, // 37: admin.v1.AgentPluginMCPTool.input_schema:type_name -> google.protobuf.Struct
+	68, // 38: admin.v1.AgentPluginMCPTool.output_schema:type_name -> google.protobuf.Struct
+	35, // 39: admin.v1.AgentPluginMCPTool.policy:type_name -> admin.v1.AgentPluginToolPolicy
+	36, // 40: admin.v1.AgentPluginMCPTool.planning:type_name -> admin.v1.AgentPluginToolPlanning
+	37, // 41: admin.v1.AgentPluginMCPServer.tools:type_name -> admin.v1.AgentPluginMCPTool
+	38, // 42: admin.v1.AgentPluginManifest.mcp_servers:type_name -> admin.v1.AgentPluginMCPServer
+	39, // 43: admin.v1.AgentPluginManifest.skills:type_name -> admin.v1.AgentPluginSkillContribution
+	40, // 44: admin.v1.ResolvedAgentPlugin.manifest:type_name -> admin.v1.AgentPluginManifest
+	33, // 45: admin.v1.ResolvedAgentPlugin.activation:type_name -> admin.v1.AgentPluginActivation
+	66, // 46: admin.v1.AgentPluginConnectionGrant.headers:type_name -> admin.v1.AgentPluginConnectionGrant.HeadersEntry
+	69, // 47: admin.v1.AgentPluginConnectionGrant.expires_at:type_name -> google.protobuf.Timestamp
+	69, // 48: admin.v1.ResolvedAgentPluginSnapshot.resolved_at:type_name -> google.protobuf.Timestamp
+	41, // 49: admin.v1.ResolvedAgentPluginSnapshot.plugins:type_name -> admin.v1.ResolvedAgentPlugin
+	42, // 50: admin.v1.ResolvedAgentPluginSnapshot.connection_grants:type_name -> admin.v1.AgentPluginConnectionGrant
+	43, // 51: admin.v1.ResolveAgentPluginsResponse.snapshot:type_name -> admin.v1.ResolvedAgentPluginSnapshot
+	69, // 52: admin.v1.BenefitPackage.created_at:type_name -> google.protobuf.Timestamp
+	69, // 53: admin.v1.BenefitPackage.updated_at:type_name -> google.protobuf.Timestamp
+	67, // 54: admin.v1.ListAvailableBenefitPackagesRequest.actor:type_name -> common.v1.ActorContext
+	45, // 55: admin.v1.ListAvailableBenefitPackagesResponse.packages:type_name -> admin.v1.BenefitPackage
+	48, // 56: admin.v1.ReserveReviewResponse.reservation:type_name -> admin.v1.ReviewReservation
+	67, // 57: admin.v1.ReserveReviewRequest.actor:type_name -> common.v1.ActorContext
+	67, // 58: admin.v1.TransitionReviewRequest.actor:type_name -> common.v1.ActorContext
+	48, // 59: admin.v1.TransitionReviewResponse.reservation:type_name -> admin.v1.ReviewReservation
+	53, // 60: admin.v1.BeginReviewCleanupResponse.cleanup:type_name -> admin.v1.ReviewCleanup
+	67, // 61: admin.v1.BeginReviewCleanupRequest.actor:type_name -> common.v1.ActorContext
+	67, // 62: admin.v1.CompleteReviewCleanupRequest.actor:type_name -> common.v1.ActorContext
+	53, // 63: admin.v1.CompleteReviewCleanupResponse.cleanup:type_name -> admin.v1.ReviewCleanup
+	67, // 64: admin.v1.SubmitReviewedAssetRequest.actor:type_name -> common.v1.ActorContext
+	58, // 65: admin.v1.SubmitReviewedAssetResponse.asset:type_name -> admin.v1.ReviewedAsset
+	67, // 66: admin.v1.GetReviewedAssetRequest.actor:type_name -> common.v1.ActorContext
+	58, // 67: admin.v1.GetReviewedAssetResponse.asset:type_name -> admin.v1.ReviewedAsset
+	67, // 68: admin.v1.DeleteReviewedAssetRequest.actor:type_name -> common.v1.ActorContext
+	6,  // 69: admin.v1.ProviderService.GetProvider:input_type -> admin.v1.GetProviderRequest
+	8,  // 70: admin.v1.ProviderService.GetDefaultProvider:input_type -> admin.v1.GetDefaultProviderRequest
+	10, // 71: admin.v1.ProviderService.GetProviderByKind:input_type -> admin.v1.GetProviderByKindRequest
+	12, // 72: admin.v1.ProviderService.GetTaskProvider:input_type -> admin.v1.GetTaskProviderRequest
+	14, // 73: admin.v1.ProviderService.ListProviderCatalog:input_type -> admin.v1.ListProviderCatalogRequest
+	17, // 74: admin.v1.ConfigurationService.ListSkills:input_type -> admin.v1.ListSkillsRequest
+	21, // 75: admin.v1.ConfigurationService.GetSkill:input_type -> admin.v1.GetSkillRequest
+	23, // 76: admin.v1.ConfigurationService.GetSkillFile:input_type -> admin.v1.GetSkillFileRequest
+	28, // 77: admin.v1.ConfigurationService.GetCanvasSettings:input_type -> admin.v1.GetCanvasSettingsRequest
+	46, // 78: admin.v1.BenefitPackageService.ListAvailableBenefitPackages:input_type -> admin.v1.ListAvailableBenefitPackagesRequest
+	50, // 79: admin.v1.BenefitPackageService.ReserveReview:input_type -> admin.v1.ReserveReviewRequest
+	51, // 80: admin.v1.BenefitPackageService.TransitionReview:input_type -> admin.v1.TransitionReviewRequest
+	55, // 81: admin.v1.BenefitPackageService.BeginReviewCleanup:input_type -> admin.v1.BeginReviewCleanupRequest
+	56, // 82: admin.v1.BenefitPackageService.CompleteReviewCleanup:input_type -> admin.v1.CompleteReviewCleanupRequest
+	59, // 83: admin.v1.BenefitPackageService.SubmitReviewedAsset:input_type -> admin.v1.SubmitReviewedAssetRequest
+	61, // 84: admin.v1.BenefitPackageService.GetReviewedAsset:input_type -> admin.v1.GetReviewedAssetRequest
+	63, // 85: admin.v1.BenefitPackageService.DeleteReviewedAsset:input_type -> admin.v1.DeleteReviewedAssetRequest
+	30, // 86: admin.v1.AgentPluginService.ListAgentPlugins:input_type -> admin.v1.ListAgentPluginsRequest
+	34, // 87: admin.v1.AgentPluginService.ResolveAgentPlugins:input_type -> admin.v1.ResolveAgentPluginsRequest
+	7,  // 88: admin.v1.ProviderService.GetProvider:output_type -> admin.v1.GetProviderResponse
+	9,  // 89: admin.v1.ProviderService.GetDefaultProvider:output_type -> admin.v1.GetDefaultProviderResponse
+	11, // 90: admin.v1.ProviderService.GetProviderByKind:output_type -> admin.v1.GetProviderByKindResponse
+	13, // 91: admin.v1.ProviderService.GetTaskProvider:output_type -> admin.v1.GetTaskProviderResponse
+	15, // 92: admin.v1.ProviderService.ListProviderCatalog:output_type -> admin.v1.ListProviderCatalogResponse
+	18, // 93: admin.v1.ConfigurationService.ListSkills:output_type -> admin.v1.ListSkillsResponse
+	22, // 94: admin.v1.ConfigurationService.GetSkill:output_type -> admin.v1.GetSkillResponse
+	24, // 95: admin.v1.ConfigurationService.GetSkillFile:output_type -> admin.v1.GetSkillFileResponse
+	29, // 96: admin.v1.ConfigurationService.GetCanvasSettings:output_type -> admin.v1.GetCanvasSettingsResponse
+	47, // 97: admin.v1.BenefitPackageService.ListAvailableBenefitPackages:output_type -> admin.v1.ListAvailableBenefitPackagesResponse
+	49, // 98: admin.v1.BenefitPackageService.ReserveReview:output_type -> admin.v1.ReserveReviewResponse
+	52, // 99: admin.v1.BenefitPackageService.TransitionReview:output_type -> admin.v1.TransitionReviewResponse
+	54, // 100: admin.v1.BenefitPackageService.BeginReviewCleanup:output_type -> admin.v1.BeginReviewCleanupResponse
+	57, // 101: admin.v1.BenefitPackageService.CompleteReviewCleanup:output_type -> admin.v1.CompleteReviewCleanupResponse
+	60, // 102: admin.v1.BenefitPackageService.SubmitReviewedAsset:output_type -> admin.v1.SubmitReviewedAssetResponse
+	62, // 103: admin.v1.BenefitPackageService.GetReviewedAsset:output_type -> admin.v1.GetReviewedAssetResponse
+	64, // 104: admin.v1.BenefitPackageService.DeleteReviewedAsset:output_type -> admin.v1.DeleteReviewedAssetResponse
+	31, // 105: admin.v1.AgentPluginService.ListAgentPlugins:output_type -> admin.v1.ListAgentPluginsResponse
+	44, // 106: admin.v1.AgentPluginService.ResolveAgentPlugins:output_type -> admin.v1.ResolveAgentPluginsResponse
+	88, // [88:107] is the sub-list for method output_type
+	69, // [69:88] is the sub-list for method input_type
+	69, // [69:69] is the sub-list for extension type_name
+	69, // [69:69] is the sub-list for extension extendee
+	0,  // [0:69] is the sub-list for field type_name
 }
 
 func init() { file_admin_v1_admin_proto_init() }

@@ -29,7 +29,7 @@ func publicProvider(value application.ProviderPublic) adminapi.ModelProvider {
 		v := adminapi.ModelProviderResponsesDialectArkResponses
 		dialect = &v
 	}
-	return adminapi.ModelProvider{Id: p.ID, UserId: p.UserID, WorkspaceId: p.WorkspaceID, TenantId: p.TenantID, Name: p.Name, Model: p.Model, ProviderKind: adminapi.ModelProviderProviderKind(p.Kind), ResponsesDialect: dialect, BaseUrl: p.BaseURL, ApiKeyMasked: value.APIKeyMasked, ExtraBody: value.ExtraBody, Pricing: pricing(value.Pricing), ContextWindowK: float32(p.ContextWindow) / 1024, MaxOutputTokensK: float32(p.MaxOutputTokens) / 1024, SupportsImageInput: p.SupportsImageInput, IsDefault: p.IsDefault, IsEnabled: p.IsEnabled, CreatedAt: p.CreatedAt.UTC().Format(timeLayout), UpdatedAt: p.UpdatedAt.UTC().Format(timeLayout)}
+	return adminapi.ModelProvider{Id: p.ID, UserId: p.UserID, WorkspaceId: p.WorkspaceID, TenantId: p.TenantID, Model: p.Model, ProviderKind: adminapi.ModelProviderProviderKind(p.Kind), ResponsesDialect: dialect, BaseUrl: p.BaseURL, ApiKeyMasked: value.APIKeyMasked, Pricing: pricing(value.Pricing), ContextWindowK: float32(p.ContextWindow) / 1024, MaxOutputTokensK: float32(p.MaxOutputTokens) / 1024, SupportsImageInput: p.SupportsImageInput, IsDefault: p.IsDefault, IsEnabled: p.IsEnabled, CreatedAt: p.CreatedAt.UTC().Format(timeLayout), UpdatedAt: p.UpdatedAt.UTC().Format(timeLayout)}
 }
 
 const timeLayout = "2006-01-02T15:04:05.999999Z"
@@ -89,7 +89,6 @@ func (h *Handler) UpdateProvider(c *gin.Context, id string, _ adminapi.UpdatePro
 			_ = json.Unmarshal(value, target)
 		}
 	}
-	decode("name", &p.Name)
 	decode("model", &p.Model)
 	decode("base_url", &p.BaseURL)
 	decode("supports_image_input", &p.SupportsImageInput)
@@ -100,9 +99,6 @@ func (h *Handler) UpdateProvider(c *gin.Context, id string, _ adminapi.UpdatePro
 	}
 	if value, ok := raw["responses_dialect"]; ok {
 		_ = json.Unmarshal(value, &p.ResponsesDialect)
-	}
-	if value, ok := raw["extra_body"]; ok {
-		_ = json.Unmarshal(value, &current.ExtraBody)
 	}
 	if value, ok := raw["pricing"]; ok {
 		_ = json.Unmarshal(value, &current.Pricing)
@@ -162,10 +158,6 @@ func (h *Handler) CreateProvider(c *gin.Context, _ adminapi.CreateProviderParams
 	if body.SupportsImageInput != nil {
 		supportsImage = *body.SupportsImageInput
 	}
-	extra := map[string]any{}
-	if body.ExtraBody != nil {
-		extra = *body.ExtraBody
-	}
 	var dialect *string
 	if body.ResponsesDialect != nil {
 		value := string(*body.ResponsesDialect)
@@ -176,7 +168,7 @@ func (h *Handler) CreateProvider(c *gin.Context, _ adminapi.CreateProviderParams
 		raw, _ := json.Marshal(body.Pricing)
 		_ = json.Unmarshal(raw, &price)
 	}
-	value, err := h.Providers.Create(r.Context(), a, application.CreateProvider{Name: body.Name, Model: body.Model, Kind: kind, ResponsesDialect: dialect, BaseURL: body.BaseUrl, APIKey: body.ApiKey, ExtraBody: extra, Pricing: price, ContextWindow: contextWindow, MaxOutputTokens: maxOutput, SupportsImageInput: supportsImage, IsDefault: isDefault, IsEnabled: isEnabled})
+	value, err := h.Providers.Create(r.Context(), a, application.CreateProvider{Model: body.Model, Kind: kind, ResponsesDialect: dialect, BaseURL: body.BaseUrl, APIKey: body.ApiKey, Pricing: price, ContextWindow: contextWindow, MaxOutputTokens: maxOutput, SupportsImageInput: supportsImage, IsDefault: isDefault, IsEnabled: isEnabled})
 	if err != nil {
 		writeError(w, err)
 		return

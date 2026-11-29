@@ -12,13 +12,13 @@ export function Component() {
   return (
     <LocalSessionRoute
       uiAgent
-      renderSession={({ bridge, thread, transport }) => (
-        <Session key={thread.id} bridge={bridge} initial={thread} transport={transport} />
+      renderSession={({ bridge, thread, transport, onOpenFork }) => (
+        <Session key={thread.id} bridge={bridge} initial={thread} transport={transport} onOpenFork={onOpenFork} />
       )}
     />
   );
 }
-function Session({ bridge, initial: thread, transport }: ComponentProps<typeof LocalSession>) {
+function Session({ bridge, initial: thread, transport, onOpenFork }: ComponentProps<typeof LocalSession>) {
   const [page] = useState(createWorkspaceBridge);
   return (
     <div className="flex h-full min-h-0 flex-col lg:flex-row">
@@ -28,6 +28,7 @@ function Session({ bridge, initial: thread, transport }: ComponentProps<typeof L
           bridge={bridge}
           initial={thread}
           transport={transport}
+          onOpenFork={onOpenFork}
           clientToolExecutor={page.execute}
           preparePageContext={page.prepareContext}
         />

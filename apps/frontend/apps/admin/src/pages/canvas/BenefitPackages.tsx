@@ -352,7 +352,7 @@ function PackageDialog({
               {providers.map((provider) => (
                 <label key={provider.id} className="flex items-center gap-3 text-sm">
                   <Checkbox
-                    aria-label={`${provider.name} · ${provider.model}`}
+                    aria-label={provider.model}
                     disabled={!provider.is_enabled || claimed.has(provider.id)}
                     checked={draft.model_ids.includes(provider.id)}
                     onCheckedChange={(checked) =>
@@ -364,7 +364,7 @@ function PackageDialog({
                       })
                     }
                   />
-                  {provider.name} · {provider.model}
+                  {provider.model}
                   {claimed.has(provider.id) ? "（已绑定其他权益包）" : ""}
                 </label>
               ))}

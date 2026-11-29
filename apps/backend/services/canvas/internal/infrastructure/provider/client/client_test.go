@@ -15,7 +15,6 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/test/bufconn"
-	"google.golang.org/protobuf/types/known/structpb"
 )
 
 func TestCreateResponsesCallsConfiguredTextProviderDirectly(t *testing.T) {
@@ -219,8 +218,7 @@ func (server *providerServer) assertScope(tenantID, workspaceID string) {
 
 func providerDirectoryServer(t *testing.T, provider admin.Provider, taskCredentials bool) *admin.Directory {
 	t.Helper()
-	extra, _ := structpb.NewStruct(provider.ExtraBody)
-	implementation := &providerServer{t: t, taskCredentials: taskCredentials, provider: &adminv1.ModelProvider{Id: provider.ID, Name: provider.Name, Model: provider.Model, ProviderKind: providerKindProto(provider.ProviderKind), BaseUrl: provider.BaseURL, ApiKey: provider.APIKey, ExtraBody: extra, ContextWindow: int32(provider.ContextWindow), MaxOutputTokens: int32(provider.MaxOutputTokens), SupportsImageInput: provider.SupportsImageInput, IsDefault: provider.IsDefault, IsEnabled: provider.IsEnabled}}
+	implementation := &providerServer{t: t, taskCredentials: taskCredentials, provider: &adminv1.ModelProvider{Id: provider.ID, Model: provider.Model, ProviderKind: providerKindProto(provider.ProviderKind), BaseUrl: provider.BaseURL, ApiKey: provider.APIKey, ContextWindow: int32(provider.ContextWindow), MaxOutputTokens: int32(provider.MaxOutputTokens), SupportsImageInput: provider.SupportsImageInput, IsDefault: provider.IsDefault, IsEnabled: provider.IsEnabled}}
 	listener := bufconn.Listen(1 << 20)
 	server := grpc.NewServer()
 	adminv1.RegisterProviderServiceServer(server, implementation)

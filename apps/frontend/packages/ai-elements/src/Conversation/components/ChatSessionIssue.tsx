@@ -14,7 +14,7 @@ export function ChatSessionIssue({
   return (
     <div
       role="alert"
-      className="mx-auto flex w-full max-w-4xl flex-wrap items-center gap-2 px-4 py-2 text-sm text-destructive"
+      className="mx-auto flex w-full max-w-3xl flex-wrap items-center gap-2 px-4 py-2 text-sm text-destructive"
     >
       <span>
         {issue.kind === "cancel" ? "停止未确认：" : issue.kind === "history" ? "消息同步失败：" : "连接或生成中断："}

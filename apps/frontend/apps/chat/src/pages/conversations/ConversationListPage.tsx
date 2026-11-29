@@ -156,7 +156,7 @@ export function ConversationListPage() {
         target={location === "local" ? localProjectLabel(project) : "云端"}
       />
       {error ? (
-        <p role="alert" className="mx-auto w-full max-w-4xl px-4 text-sm text-destructive">
+        <p role="alert" className="mx-auto w-full max-w-3xl px-4 text-sm text-destructive">
           {error}
         </p>
       ) : null}

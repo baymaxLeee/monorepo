@@ -23,8 +23,10 @@ export const videoGenerationInputSchema = z.object({
     message: "video provider capability is required",
   }),
   prompt: z.string().min(1).max(4_000),
-  references: z.array(videoReferenceSchema).max(5).default([]),
-  durationSeconds: z.number().int().min(ARK_DURATION_MIN).max(ARK_DURATION_MAX).optional(),
+  references: z.array(videoReferenceSchema).max(5),
+  ratio: z.string().min(1),
+  resolution: z.string().min(1),
+  durationSeconds: z.number().int().min(ARK_DURATION_MIN).max(ARK_DURATION_MAX),
   filename: z.string().min(1).max(160),
   idempotencyKey: z.string().min(1).max(120),
 });
@@ -75,7 +77,8 @@ async function createVideoStep(input: VideoGenerationInput): Promise<string> {
       prompt: input.prompt,
       images,
       seconds: input.durationSeconds,
-      extraBody: provider.extraBody,
+      ratio: input.ratio,
+      resolution: input.resolution,
       signal: AbortSignal.any([cancellation.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]),
     });
     await recordExternalTask(workflowRunId, `provider:${providerTaskId}`);

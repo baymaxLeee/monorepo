@@ -498,8 +498,6 @@ export const CreateModelProviderInputResponsesDialect = {
   deepseek_responses: "deepseek_responses",
 } as const;
 
-export type CreateModelProviderInputExtraBody = { [key: string]: unknown };
-
 export type ProviderPricingUnit = (typeof ProviderPricingUnit)[keyof typeof ProviderPricingUnit];
 
 export const ProviderPricingUnit = {
@@ -521,11 +519,6 @@ export interface ProviderPricing {
 export interface CreateModelProviderInput {
   /**
    * @minLength 1
-   * @maxLength 100
-   */
-  name: string;
-  /**
-   * @minLength 1
    * @maxLength 128
    */
   model: string;
@@ -541,7 +534,6 @@ export interface CreateModelProviderInput {
    * @maxLength 4096
    */
   api_key: string;
-  extra_body?: CreateModelProviderInputExtraBody;
   pricing?: ProviderPricing | null;
   /**
    * Context window in K tokens; 1K = 1024 tokens
@@ -725,21 +717,17 @@ export const InternalModelProviderResponsesDialect = {
   deepseek_responses: "deepseek_responses",
 } as const;
 
-export type InternalModelProviderExtraBody = { [key: string]: unknown };
-
 /**
  * Internal view: decrypted api_key. Service-to-service only.
  */
 export interface InternalModelProvider {
   id: string;
   user_id: string;
-  name: string;
   model: string;
   provider_kind: InternalModelProviderProviderKind;
   responses_dialect: InternalModelProviderResponsesDialect;
   base_url: string;
   api_key: string;
-  extra_body: InternalModelProviderExtraBody;
   pricing: ProviderPricing | null;
   context_window: number;
   max_output_tokens: number;
@@ -796,8 +784,6 @@ export const ModelProviderResponsesDialect = {
   deepseek_responses: "deepseek_responses",
 } as const;
 
-export type ModelProviderExtraBody = { [key: string]: unknown };
-
 /**
  * Public view: masked api_key, safe to serve to admin MFE / browser.
  */
@@ -806,13 +792,11 @@ export interface ModelProvider {
   user_id: string;
   workspace_id: string;
   tenant_id: string;
-  name: string;
   model: string;
   provider_kind: ModelProviderProviderKind;
   responses_dialect: ModelProviderResponsesDialect;
   base_url: string;
   api_key_masked: string;
-  extra_body: ModelProviderExtraBody;
   pricing: ProviderPricing | null;
   /** Context window in K tokens; 1K = 1024 tokens */
   context_window_k: number;
@@ -1094,16 +1078,12 @@ export const UpdateModelProviderInputResponsesDialect = {
   deepseek_responses: "deepseek_responses",
 } as const;
 
-export type UpdateModelProviderInputExtraBody = { [key: string]: unknown } | null;
-
 export interface UpdateModelProviderInput {
-  name?: string | null;
   model?: string | null;
   provider_kind?: UpdateModelProviderInputProviderKind;
   responses_dialect?: UpdateModelProviderInputResponsesDialect;
   base_url?: string | null;
   api_key?: string | null;
-  extra_body?: UpdateModelProviderInputExtraBody;
   pricing?: ProviderPricing | null;
   /** Context window in K tokens; 1K = 1024 tokens */
   context_window_k?: number | null;

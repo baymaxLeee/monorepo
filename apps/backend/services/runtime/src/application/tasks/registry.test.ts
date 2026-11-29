@@ -19,11 +19,9 @@ test("image generation validates a bounded durable batch", () => {
 
   const provider = {
     id: "provider",
-    name: "Image Provider",
     model: "image-model",
     baseUrl: "https://provider.example/v1",
     apiKey: "secret",
-    extraBody: {},
     contextWindow: 0,
     maxOutputTokens: 0,
     pricing: null,
@@ -34,6 +32,8 @@ test("image generation validates a bounded durable batch", () => {
     sessionId: "session",
     provider,
     prompts: ["first image", "second image"],
+    size: "2048x2048",
+    references: [],
     idempotencyKey: "tool-call",
   });
   assert.equal(valid.success, true);
@@ -41,9 +41,16 @@ test("image generation validates a bounded durable batch", () => {
   const oversized = definition.inputSchema.safeParse({
     provider,
     prompts: Array.from({ length: 7 }, (_, index) => `image ${index}`),
+    size: "2048x2048",
+    references: [],
     idempotencyKey: "tool-call",
   });
   assert.equal(oversized.success, false);
+
+  assert.equal(
+    definition.inputSchema.safeParse({ provider, prompts: ["image"], idempotencyKey: "tool-call" }).success,
+    false,
+  );
 });
 
 test("video generation validates a frozen provider capability without business identity", () => {
@@ -54,11 +61,9 @@ test("video generation validates a frozen provider capability without business i
     sessionId: "session",
     provider: {
       id: "video-provider",
-      name: "Video Provider",
       model: "video-model",
       baseUrl: "https://provider.example/v1",
       apiKey: "secret",
-      extraBody: {},
       contextWindow: 0,
       maxOutputTokens: 0,
       pricing: { currency: "USD", unit: "generated_second", unitPriceMicros: 1 },
@@ -68,6 +73,8 @@ test("video generation validates a frozen provider capability without business i
     filename: "demo.mp4",
     prompt: "Create a short demo in a clean studio with a moving light.",
     references: [],
+    ratio: "16:9",
+    resolution: "720p",
     durationSeconds: 4,
     idempotencyKey: "tool-call",
   };
@@ -76,4 +83,7 @@ test("video generation validates a frozen provider capability without business i
   assert.equal("tenantId" in input, false);
   assert.equal("workspaceId" in input, false);
   assert.equal("userId" in input, false);
+
+  const { ratio: _ratio, ...withoutRatio } = input;
+  assert.equal(definition.inputSchema.safeParse(withoutRatio).success, false);
 });

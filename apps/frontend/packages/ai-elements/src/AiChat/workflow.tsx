@@ -37,9 +37,10 @@ export function Plan({ className, ...props }: PlanProps) {
 
 export type PlanHeaderProps = Omit<ComponentProps<typeof TraceCollapsibleTrigger>, "title"> & {
   title?: ReactNode;
+  description?: ReactNode;
   status?: WorkflowStatus;
 };
-export function PlanHeader({ title = "计划", status, children, ...props }: PlanHeaderProps) {
+export function PlanHeader({ title = "计划", description, status, children, ...props }: PlanHeaderProps) {
   return (
     <TraceCollapsibleTrigger {...props}>
       <TraceLine status={workflowTraceStatus(status)}>
@@ -47,6 +48,7 @@ export function PlanHeader({ title = "计划", status, children, ...props }: Pla
           <ListTodoIcon />
         </TraceIcon>
         <TraceTitle>{children ?? title}</TraceTitle>
+        {description ? <TraceDescription>{description}</TraceDescription> : null}
       </TraceLine>
     </TraceCollapsibleTrigger>
   );

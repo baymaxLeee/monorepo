@@ -40,8 +40,8 @@ export function LocalComposerEndControls({
   onModelChange,
   onReasoningChange,
 }: {
-  models: ReadonlyArray<{ id: string; name: string; model?: string }>;
-  fallbackModel: { id: string; name: string; model?: string };
+  models: ReadonlyArray<{ id: string; model: string }>;
+  fallbackModel: { id: string; model: string };
   state: LocalComposerState;
   busy: boolean;
   onModelChange: (providerId: string) => void;

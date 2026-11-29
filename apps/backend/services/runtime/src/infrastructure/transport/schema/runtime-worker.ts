@@ -283,14 +283,10 @@ export interface components {
   schemas: {
     ProviderCapability: {
       id: string;
-      name: string;
       model: string;
       /** Format: uri */
       baseUrl: string;
       apiKey: string;
-      extraBody: {
-        [key: string]: unknown;
-      };
       contextWindow: number;
       maxOutputTokens: number;
       pricing: {
@@ -320,7 +316,6 @@ export interface components {
       sessionId?: string;
       provider: components["schemas"]["ProviderCapability"];
       prompts: string[];
-      /** @default 2048x2048 */
       size: string;
       references: components["schemas"]["ImageReference"][];
       idempotencyKey: string;
@@ -330,7 +325,9 @@ export interface components {
       provider: components["schemas"]["ProviderCapability"];
       prompt: string;
       references: components["schemas"]["VideoReference"][];
-      durationSeconds?: number;
+      ratio: string;
+      resolution: string;
+      durationSeconds: number;
       filename: string;
       idempotencyKey: string;
     };

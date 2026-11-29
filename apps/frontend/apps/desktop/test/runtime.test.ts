@@ -163,6 +163,33 @@ function docsSnapshot(): ResolvedTurnPluginSnapshot {
 }
 
 describe.skipIf(process.platform !== "darwin")("local assistant owns execution and recovery", () => {
+  it("keeps edited prompts and regenerated answers selectable after reopening and forks the selected path", async () => {
+    const { runtime, thread, options } = await fixture(async () => reply(text()));
+    const prompt = randomUUID();
+    runtime.send(thread.id, user("原问题"), prompt);
+    const original = (await done(runtime, thread.id)).messages;
+    const first = original.at(-1)!.id;
+    runtime.changeHistory(thread.id, first, { type: "regenerate", target: first });
+    const regenerated = await done(runtime, thread.id);
+    const second = regenerated.messages.at(-1)!.id;
+    expect(regenerated.messages.map((m) => m.id)).toEqual([prompt, second]);
+    expect(regenerated.branches?.[0]?.candidates.map((c) => c.message_id)).toEqual([first, second]);
+    expect(() => runtime.changeHistory(thread.id, first, { type: "select", target: first })).toThrow("历史已变化");
+    runtime.changeHistory(thread.id, second, { type: "edit", target: prompt, parts: user("新问题") });
+    const edited = await done(runtime, thread.id);
+    expect(edited.messages[0]?.parts).toEqual(user("新问题"));
+    runtime.changeHistory(thread.id, edited.messages.at(-1)!.id, { type: "select", target: second });
+    runtime.changeHistory(thread.id, second, { type: "select", target: first });
+    const fork = await runtime.forkThread(thread.id, first);
+    expect(runtime.get(fork).messages).toEqual(original);
+    await runtime.close();
+    runtimes.splice(runtimes.indexOf(runtime), 1);
+    const reopened = new DesktopSessionManager(options);
+    runtimes.push(reopened);
+    expect(reopened.get(thread.id).messages).toEqual(original);
+    expect(reopened.get(thread.id).branches).toHaveLength(2);
+  });
+
   it("retries a connection-only model failure three times and reports recovery", async () => {
     let calls = 0;
     const events: DesktopEvent[] = [];

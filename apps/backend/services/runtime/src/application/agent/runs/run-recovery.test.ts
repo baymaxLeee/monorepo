@@ -10,7 +10,6 @@ const providerBinding = {
   id: "provider",
   model: "model",
   baseUrl: "https://provider.example/v1",
-  extraBody: { store: false },
   contextWindow: 128_000,
   maxOutputTokens: 8_192,
   supportsImageInput: true,
@@ -64,7 +63,7 @@ function dependencies(overrides: Partial<ClaimedRecoveryDependencies> = {}) {
   let executionInput: RunAgentInput | undefined;
   let resumeLeaf: string | undefined;
   const capabilities: TurnCapabilities = {
-    provider: { ...providerBinding, name: "Provider", apiKey: "secret" },
+    provider: { ...providerBinding, apiKey: "secret" },
     plugins: {
       schemaVersion: 1,
       snapshotId: "snapshot",
@@ -122,7 +121,7 @@ test("claimed recovery reacquires authority, resumes the selected boundary, and 
     executionInput: {
       reasoningEffort: "medium",
       capabilities: {
-        provider: { ...providerBinding, name: "Provider", apiKey: "secret" },
+        provider: { ...providerBinding, apiKey: "secret" },
         plugins: {
           schemaVersion: 1,
           snapshotId: "snapshot",
@@ -146,7 +145,7 @@ test("claimed recovery reacquires authority, resumes the selected boundary, and 
 test("provider generation drift fails before SDK re-entry and releases the claimed attempt", async () => {
   const { deps, state } = dependencies({
     renewCapabilities: async () => ({
-      provider: { ...providerBinding, name: "Provider", apiKey: "secret", baseUrl: "https://changed.example/v1" },
+      provider: { ...providerBinding, apiKey: "secret", baseUrl: "https://changed.example/v1" },
       plugins: {
         schemaVersion: 1,
         snapshotId: "snapshot",

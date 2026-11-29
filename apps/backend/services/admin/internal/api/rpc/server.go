@@ -148,7 +148,7 @@ func (s *Server) ListProviderCatalog(ctx context.Context, request *adminv1.ListP
 	result := make([]*adminv1.ProviderCatalogItem, 0, len(values))
 	for _, value := range values {
 		pricing := pricingFromJSON(value.PricingJSON)
-		result = append(result, &adminv1.ProviderCatalogItem{Id: value.ID, Name: value.Name, Model: value.Model, ProviderKind: providerKind(value.Kind), Pricing: pricing, IsDefault: value.IsDefault, IsEnabled: value.IsEnabled})
+		result = append(result, &adminv1.ProviderCatalogItem{Id: value.ID, Model: value.Model, ProviderKind: providerKind(value.Kind), Pricing: pricing, IsDefault: value.IsDefault, IsEnabled: value.IsEnabled})
 	}
 	return &adminv1.ListProviderCatalogResponse{Providers: result}, nil
 }
@@ -366,8 +366,7 @@ func (value *selection) proto() *adminv1.CanvasModelSelection {
 
 func provider(value application.ProviderInternal) *adminv1.ModelProvider {
 	p := value.Provider
-	extra, _ := structpb.NewStruct(value.ExtraBody)
-	result := &adminv1.ModelProvider{Id: p.ID, UserId: p.UserID, Name: p.Name, Model: p.Model, ProviderKind: providerKind(p.Kind), BaseUrl: p.BaseURL, ApiKey: value.APIKey, ExtraBody: extra, Pricing: pricing(value.Pricing), ContextWindow: int32(p.ContextWindow), MaxOutputTokens: int32(p.MaxOutputTokens), SupportsImageInput: p.SupportsImageInput, IsDefault: p.IsDefault, IsEnabled: p.IsEnabled}
+	result := &adminv1.ModelProvider{Id: p.ID, UserId: p.UserID, Model: p.Model, ProviderKind: providerKind(p.Kind), BaseUrl: p.BaseURL, ApiKey: value.APIKey, Pricing: pricing(value.Pricing), ContextWindow: int32(p.ContextWindow), MaxOutputTokens: int32(p.MaxOutputTokens), SupportsImageInput: p.SupportsImageInput, IsDefault: p.IsDefault, IsEnabled: p.IsEnabled}
 	if p.Kind == "chat" {
 		dialect := adminv1.ResponsesDialect_RESPONSES_DIALECT_ARK
 		result.ResponsesDialect = &dialect

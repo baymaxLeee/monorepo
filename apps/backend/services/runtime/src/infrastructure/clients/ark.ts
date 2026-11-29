@@ -1,7 +1,6 @@
 import { secureProviderFetch } from "#runtime/provider-url";
 
 import { clampArkDuration } from "../../application/video/limits.js";
-import { pickArkVideoBody } from "../../application/video/output-config.js";
 
 const VIDEO_TASKS_PATH = "/contents/generations/tasks";
 
@@ -79,16 +78,17 @@ export async function createArkVideoTask(input: {
   apiKey: string;
   model: string;
   prompt: string;
-  images?: ArkImageRef[];
-  seconds?: number;
+  images: ArkImageRef[];
+  seconds: number;
   seed?: number;
-  extraBody: Record<string, unknown>;
+  ratio: string;
+  resolution: string;
   signal?: AbortSignal;
 }): Promise<string> {
   const caps = seedanceCaps(input.model);
   const url = `${arkApiRoot(input.baseUrl)}${VIDEO_TASKS_PATH}`;
 
-  const images = input.images ?? [];
+  const images = input.images;
   const content: ArkContentItem[] = [{ type: "text", text: input.prompt }];
   for (const image of images) {
     content.push({ type: "image_url", image_url: { url: image.url }, role: image.role });
@@ -101,7 +101,8 @@ export async function createArkVideoTask(input: {
   const body: Record<string, unknown> = {
     model: input.model,
     content,
-    ...pickArkVideoBody(input.extraBody),
+    ratio: input.ratio,
+    resolution: input.resolution,
     ...(input.seed != null ? { seed: input.seed } : {}),
     [caps.durationField]: durationValue,
   };
@@ -125,7 +126,7 @@ export async function createArkVideoTask(input: {
   }
   console.log("[runtime-worker] ark video task created", {
     taskId: data.id,
-    requestedSeconds: input.seconds ?? null,
+    requestedSeconds: input.seconds,
     durationSent: durationValue,
     referenceImages: images.filter((i) => i.role === "reference_image").length,
     mode: inReferenceMode ? "reference" : "text",
@@ -138,7 +139,6 @@ export async function generateArkImageUrl(input: {
   apiKey: string;
   model: string;
   prompt: string;
-  extraBody?: Record<string, unknown>;
   signal?: AbortSignal;
 }): Promise<string> {
   const url = `${arkApiRoot(input.baseUrl)}/images/generations`;
@@ -151,7 +151,6 @@ export async function generateArkImageUrl(input: {
     body: JSON.stringify({
       model: input.model,
       prompt: input.prompt,
-      ...input.extraBody,
       response_format: "url",
     }),
     signal: input.signal,

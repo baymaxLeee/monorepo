@@ -77,7 +77,7 @@ it("persists one append-only thread rollout in the kernel database", async () =>
     .map((row) => String(row.name));
   expect(tables).toContain("thread_turns");
   expect(tables).not.toContain("turns");
-  expect(database.prepare("PRAGMA user_version").get()?.user_version).toBe(2);
+  expect(database.prepare("PRAGMA user_version").get()?.user_version).toBe(3);
   database.close();
   value.messages.push({ id: `${id}-assistant`, role: "assistant", parts: [{ type: "text", text: "done" }] });
   journal.save(value);
@@ -93,6 +93,29 @@ it("persists one append-only thread rollout in the kernel database", async () =>
   reopened.remove(id);
   expect(() => reopened.get(id)).toThrow("本地会话不存在");
   reopened.close();
+});
+
+it("preserves a version two transcript when migrating it to selectable history", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "runtime-history-migration-"));
+  directories.push(directory);
+  const value = thread("legacy", "history");
+  value.messages.push({ id: "reply", role: "assistant", parts: [{ type: "text", text: "answer" }] });
+  const journal = new LocalJournal(directory);
+  journal.save(value);
+  journal.close();
+
+  const db = new DatabaseSync(join(directory, "runtime-v2.sqlite"));
+  db.exec(
+    "ALTER TABLE items DROP COLUMN parent_id; ALTER TABLE items DROP COLUMN created_at; ALTER TABLE threads DROP COLUMN leaf_id; PRAGMA user_version=2",
+  );
+  db.close();
+  const migrated = new LocalJournal(directory);
+  try {
+    expect(migrated.get(value.id).messages).toEqual(value.messages);
+    expect(migrated.get(value.id).branches).toEqual([]);
+  } finally {
+    migrated.close();
+  }
 });
 
 it("installs context checkpoints with revision fencing", async () => {

@@ -143,7 +143,7 @@ replacement generation 校验是必须保留的语义。当前 projection 在单
 
 ContextUsage 表示最近一次活动模型上下文，不是会话累计花费：每个 model request 在 middleware 完成最终 prompt/tool 组装后立即通过 transient `data-context-usage` 发布 portable estimate；该 step 完成后再用 provider input usage 加上会留在后续上下文中的非 reasoning 输出发布 confirmed snapshot。它不按文本 delta/token 高频更新。分类始终是估算，分类和等于展示总量。Cloud 从两个 model-step 边界实时暴露该值；Desktop 使用相同边界，并在 step 完成时把 confirmed snapshot 持久化到 thread。两端都展示原始 model window、统一自动压缩水位和是否已有 checkpoint，且压缩不会删除原始 journal。
 
-Desktop relay 不使用 stored provider lineage，但使用同一个 journal projection、budget 和 checkpoint 机制。其 authority 是 Desktop 宿主数据目录中的 `runtime-v2.sqlite`，schema 为 `threads`、`thread_turns`、`items`、`context_checkpoints`、`turn_plugin_snapshots`，`user_version=2`。上层应用可以为不同登录态选择隔离的数据目录，但 shared runtime schema 不保存 tenant/workspace/user identity。旧 `runtime.sqlite`、`runtime-v1.sqlite`、`sessions.sqlite` 和 Electron `userData` journal 不读取、不迁移、不覆盖；这是明确的零兼容切换。
+Desktop relay 不使用 stored provider lineage，但使用同一个 journal projection、budget 和 checkpoint 机制。其 authority 是 Desktop 宿主数据目录中的 `runtime-v2.sqlite`，schema 为 `threads`、`thread_turns`、`items`、`context_checkpoints`、`turn_plugin_snapshots`，`user_version=3`。打开 v2 journal 时按消息顺序补齐父节点和选中的末条消息。编辑和重新生成各自追加同级候选，切换历史时在同一事务内清除原路径的上下文 checkpoint。本地分支会话复制截至指定回答的对话记录和会话附件，沿用原项目目录。上层应用可以为不同登录态选择隔离的数据目录，但 shared runtime schema 不保存 tenant/workspace/user identity。旧 `runtime.sqlite`、`runtime-v1.sqlite`、`sessions.sqlite` 和 Electron `userData` journal 不读取、不迁移、不覆盖；这是明确的零兼容切换。
 
 ## 工具 runtime
 

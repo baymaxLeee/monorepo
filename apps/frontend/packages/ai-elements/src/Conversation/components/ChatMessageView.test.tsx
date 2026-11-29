@@ -380,10 +380,56 @@ test("reasoning files stay in a separate disclosure instead of becoming final at
   expect(screen.queryByText("思考过程")).toBeNull();
 });
 
-test("message actions use explicit edit, regenerate, and server branch operations", async () => {
+test.each(["user", "assistant"] as const)(
+  "copies %s text when clipboard access is unavailable or denied",
+  async (role) => {
+    const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    const exec = Object.getOwnPropertyDescriptor(document, "execCommand");
+    const copied: string[] = [];
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: role === "user" ? undefined : { writeText: vi.fn().mockRejectedValue(new Error("denied")) },
+    });
+    Object.defineProperty(document, "execCommand", {
+      configurable: true,
+      value: (command: string) => {
+        expect(command).toBe("copy");
+        const input = document.activeElement as HTMLTextAreaElement;
+        copied.push(input.value.slice(input.selectionStart, input.selectionEnd));
+        return true;
+      },
+    });
+    try {
+      render(
+        <ChatMessageView
+          {...props}
+          streaming={false}
+          message={{ id: role, role, parts: [{ type: "text", text: "第一行\n第二行" }] }}
+        />,
+      );
+      const button = screen.getByRole("button", { name: "复制消息" });
+      button.focus();
+      fireEvent.click(button);
+      await screen.findByRole("button", { name: "已复制" });
+      expect(copied).toEqual(["第一行\n第二行"]);
+      expect(document.activeElement).toBe(button);
+      expect(document.querySelector("textarea")).toBeNull();
+    } finally {
+      if (original) Object.defineProperty(navigator, "clipboard", original);
+      else Reflect.deleteProperty(navigator, "clipboard");
+      if (exec) Object.defineProperty(document, "execCommand", exec);
+      else Reflect.deleteProperty(document, "execCommand");
+    }
+  },
+);
+
+test("message actions keep copy, edit, regenerate, checkpoint, and branch operations beside the message", async () => {
+  const writeText = vi.fn(async () => {});
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
   const onEditMessage = vi.fn(async () => {});
   const onRegenerate = vi.fn(async () => {});
   const onSelectBranch = vi.fn(async () => {});
+  const onFork = vi.fn(async () => {});
   const view = render(
     <ChatMessageView
       {...props}
@@ -392,6 +438,14 @@ test("message actions use explicit edit, regenerate, and server branch operation
       onEditMessage={onEditMessage}
     />,
   );
+  const userToolbar = view.container.querySelector('[data-slot="message-toolbar"]');
+  const userTurnContent = userToolbar?.closest('[data-slot="message-turn-content"]');
+  expect(userTurnContent?.classList.contains("ml-auto")).toBe(true);
+  expect(userTurnContent?.classList.contains("w-fit")).toBe(true);
+  expect(userTurnContent?.querySelector('[data-slot="message-content"]')).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "复制消息" }));
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith("旧问题"));
+  expect(screen.getByRole("button", { name: "已复制" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "编辑消息" }));
   fireEvent.change(screen.getByRole("textbox", { name: "编辑消息" }), { target: { value: "新问题" } });
   fireEvent.click(screen.getByRole("button", { name: "保存并重新生成" }));
@@ -412,12 +466,24 @@ test("message actions use explicit edit, regenerate, and server branch operation
       }}
       onRegenerate={onRegenerate}
       onSelectBranch={onSelectBranch}
+      onFork={onFork}
     />,
   );
+  const like = screen.getByRole("button", { name: "点赞" });
+  const dislike = screen.getByRole("button", { name: "点踩" });
+  expect(like.getAttribute("aria-pressed")).toBe("false");
+  fireEvent.click(like);
+  expect(like.getAttribute("aria-pressed")).toBe("true");
+  expect(dislike.getAttribute("aria-pressed")).toBe("false");
+  fireEvent.click(dislike);
+  expect(dislike.getAttribute("aria-pressed")).toBe("true");
+  expect(like.getAttribute("aria-pressed")).toBe("false");
   fireEvent.click(screen.getByRole("button", { name: "重新生成" }));
   await waitFor(() => expect(onRegenerate).toHaveBeenCalledWith("assistant-b"));
   fireEvent.click(screen.getByRole("button", { name: "上一个分支" }));
   await waitFor(() => expect(onSelectBranch).toHaveBeenCalledWith("leaf-a"));
+  fireEvent.click(screen.getByRole("button", { name: "从此处创建分支" }));
+  await waitFor(() => expect(onFork).toHaveBeenCalledWith("assistant-b"));
 });
 
 test("native tool title and preliminary output remain visibly in progress", async () => {

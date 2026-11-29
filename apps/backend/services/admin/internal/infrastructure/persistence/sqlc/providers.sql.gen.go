@@ -38,13 +38,11 @@ INSERT INTO
         user_id,
         workspace_id,
         tenant_id,
-        name,
         model,
         provider_kind,
         responses_dialect,
         base_url,
         api_key_enc,
-        extra_body,
         pricing_json,
         context_window,
         max_output_tokens,
@@ -66,28 +64,24 @@ VALUES
         $8,
         $9,
         $10,
-        $11,
-        $12,
-        $13::bigint,
-        $14::bigint,
+        $11::bigint,
+        $12::bigint,
+        $13,
+        $14,
         $15,
         $16,
-        $17,
-        $18,
-        $19
+        $17
     )
 RETURNING
     id,
     user_id,
     workspace_id,
     tenant_id,
-    name,
     model,
     provider_kind,
     responses_dialect,
     base_url,
     api_key_enc,
-    extra_body,
     pricing_json,
     context_window,
     max_output_tokens,
@@ -103,13 +97,11 @@ type CreateProviderParams struct {
 	UserID             string
 	WorkspaceID        string
 	TenantID           string
-	Name               string
 	Model              string
 	ProviderKind       string
 	ResponsesDialect   *string
 	BaseUrl            string
 	ApiKeyEnc          string
-	ExtraBody          string
 	PricingJson        *string
 	ContextWindow      int64
 	MaxOutputTokens    int64
@@ -125,13 +117,11 @@ type CreateProviderRow struct {
 	UserID             string
 	WorkspaceID        string
 	TenantID           string
-	Name               string
 	Model              string
 	ProviderKind       string
 	ResponsesDialect   *string
 	BaseUrl            string
 	ApiKeyEnc          string
-	ExtraBody          string
 	PricingJson        *string
 	ContextWindow      int32
 	MaxOutputTokens    int32
@@ -148,13 +138,11 @@ func (q *Queries) CreateProvider(ctx context.Context, arg CreateProviderParams) 
 		arg.UserID,
 		arg.WorkspaceID,
 		arg.TenantID,
-		arg.Name,
 		arg.Model,
 		arg.ProviderKind,
 		arg.ResponsesDialect,
 		arg.BaseUrl,
 		arg.ApiKeyEnc,
-		arg.ExtraBody,
 		arg.PricingJson,
 		arg.ContextWindow,
 		arg.MaxOutputTokens,
@@ -170,13 +158,11 @@ func (q *Queries) CreateProvider(ctx context.Context, arg CreateProviderParams) 
 		&i.UserID,
 		&i.WorkspaceID,
 		&i.TenantID,
-		&i.Name,
 		&i.Model,
 		&i.ProviderKind,
 		&i.ResponsesDialect,
 		&i.BaseUrl,
 		&i.ApiKeyEnc,
-		&i.ExtraBody,
 		&i.PricingJson,
 		&i.ContextWindow,
 		&i.MaxOutputTokens,
@@ -239,13 +225,11 @@ SELECT
     user_id,
     workspace_id,
     tenant_id,
-    name,
     model,
     provider_kind,
     responses_dialect,
     base_url,
     api_key_enc,
-    extra_body,
     pricing_json,
     context_window,
     max_output_tokens,
@@ -278,13 +262,11 @@ type GetDefaultProviderRow struct {
 	UserID             string
 	WorkspaceID        string
 	TenantID           string
-	Name               string
 	Model              string
 	ProviderKind       string
 	ResponsesDialect   *string
 	BaseUrl            string
 	ApiKeyEnc          string
-	ExtraBody          string
 	PricingJson        *string
 	ContextWindow      int32
 	MaxOutputTokens    int32
@@ -303,13 +285,11 @@ func (q *Queries) GetDefaultProvider(ctx context.Context, arg GetDefaultProvider
 		&i.UserID,
 		&i.WorkspaceID,
 		&i.TenantID,
-		&i.Name,
 		&i.Model,
 		&i.ProviderKind,
 		&i.ResponsesDialect,
 		&i.BaseUrl,
 		&i.ApiKeyEnc,
-		&i.ExtraBody,
 		&i.PricingJson,
 		&i.ContextWindow,
 		&i.MaxOutputTokens,
@@ -328,13 +308,11 @@ SELECT
     user_id,
     workspace_id,
     tenant_id,
-    name,
     model,
     provider_kind,
     responses_dialect,
     base_url,
     api_key_enc,
-    extra_body,
     pricing_json,
     context_window,
     max_output_tokens,
@@ -362,13 +340,11 @@ type GetProviderRow struct {
 	UserID             string
 	WorkspaceID        string
 	TenantID           string
-	Name               string
 	Model              string
 	ProviderKind       string
 	ResponsesDialect   *string
 	BaseUrl            string
 	ApiKeyEnc          string
-	ExtraBody          string
 	PricingJson        *string
 	ContextWindow      int32
 	MaxOutputTokens    int32
@@ -387,13 +363,11 @@ func (q *Queries) GetProvider(ctx context.Context, arg GetProviderParams) (GetPr
 		&i.UserID,
 		&i.WorkspaceID,
 		&i.TenantID,
-		&i.Name,
 		&i.Model,
 		&i.ProviderKind,
 		&i.ResponsesDialect,
 		&i.BaseUrl,
 		&i.ApiKeyEnc,
-		&i.ExtraBody,
 		&i.PricingJson,
 		&i.ContextWindow,
 		&i.MaxOutputTokens,
@@ -412,13 +386,11 @@ SELECT
     user_id,
     workspace_id,
     tenant_id,
-    name,
     model,
     provider_kind,
     responses_dialect,
     base_url,
     api_key_enc,
-    extra_body,
     pricing_json,
     context_window,
     max_output_tokens,
@@ -451,13 +423,11 @@ type GetProviderByKindRow struct {
 	UserID             string
 	WorkspaceID        string
 	TenantID           string
-	Name               string
 	Model              string
 	ProviderKind       string
 	ResponsesDialect   *string
 	BaseUrl            string
 	ApiKeyEnc          string
-	ExtraBody          string
 	PricingJson        *string
 	ContextWindow      int32
 	MaxOutputTokens    int32
@@ -476,13 +446,11 @@ func (q *Queries) GetProviderByKind(ctx context.Context, arg GetProviderByKindPa
 		&i.UserID,
 		&i.WorkspaceID,
 		&i.TenantID,
-		&i.Name,
 		&i.Model,
 		&i.ProviderKind,
 		&i.ResponsesDialect,
 		&i.BaseUrl,
 		&i.ApiKeyEnc,
-		&i.ExtraBody,
 		&i.PricingJson,
 		&i.ContextWindow,
 		&i.MaxOutputTokens,
@@ -501,13 +469,11 @@ SELECT
     user_id,
     workspace_id,
     tenant_id,
-    name,
     model,
     provider_kind,
     responses_dialect,
     base_url,
     api_key_enc,
-    extra_body,
     pricing_json,
     context_window,
     max_output_tokens,
@@ -536,13 +502,11 @@ type ListProvidersRow struct {
 	UserID             string
 	WorkspaceID        string
 	TenantID           string
-	Name               string
 	Model              string
 	ProviderKind       string
 	ResponsesDialect   *string
 	BaseUrl            string
 	ApiKeyEnc          string
-	ExtraBody          string
 	PricingJson        *string
 	ContextWindow      int32
 	MaxOutputTokens    int32
@@ -567,13 +531,11 @@ func (q *Queries) ListProviders(ctx context.Context, arg ListProvidersParams) ([
 			&i.UserID,
 			&i.WorkspaceID,
 			&i.TenantID,
-			&i.Name,
 			&i.Model,
 			&i.ProviderKind,
 			&i.ResponsesDialect,
 			&i.BaseUrl,
 			&i.ApiKeyEnc,
-			&i.ExtraBody,
 			&i.PricingJson,
 			&i.ContextWindow,
 			&i.MaxOutputTokens,
@@ -599,13 +561,11 @@ SELECT
     user_id,
     workspace_id,
     tenant_id,
-    name,
     model,
     provider_kind,
     responses_dialect,
     base_url,
     api_key_enc,
-    extra_body,
     pricing_json,
     context_window,
     max_output_tokens,
@@ -634,13 +594,11 @@ type LockProviderRow struct {
 	UserID             string
 	WorkspaceID        string
 	TenantID           string
-	Name               string
 	Model              string
 	ProviderKind       string
 	ResponsesDialect   *string
 	BaseUrl            string
 	ApiKeyEnc          string
-	ExtraBody          string
 	PricingJson        *string
 	ContextWindow      int32
 	MaxOutputTokens    int32
@@ -659,13 +617,11 @@ func (q *Queries) LockProvider(ctx context.Context, arg LockProviderParams) (Loc
 		&i.UserID,
 		&i.WorkspaceID,
 		&i.TenantID,
-		&i.Name,
 		&i.Model,
 		&i.ProviderKind,
 		&i.ResponsesDialect,
 		&i.BaseUrl,
 		&i.ApiKeyEnc,
-		&i.ExtraBody,
 		&i.PricingJson,
 		&i.ContextWindow,
 		&i.MaxOutputTokens,
@@ -691,36 +647,32 @@ func (q *Queries) LockProviderDefaults(ctx context.Context, lockKey string) erro
 const saveProvider = `-- name: SaveProvider :one
 UPDATE model_providers
 SET
-    name = $1,
-    model = $2,
-    provider_kind = $3,
-    responses_dialect = $4,
-    base_url = $5,
-    api_key_enc = $6,
-    extra_body = $7,
-    pricing_json = $8,
-    context_window = $9::bigint,
-    max_output_tokens = $10::bigint,
-    supports_image_input = $11,
-    is_default = $12,
-    is_enabled = $13,
+    model = $1,
+    provider_kind = $2,
+    responses_dialect = $3,
+    base_url = $4,
+    api_key_enc = $5,
+    pricing_json = $6,
+    context_window = $7::bigint,
+    max_output_tokens = $8::bigint,
+    supports_image_input = $9,
+    is_default = $10,
+    is_enabled = $11,
     updated_at = now()
 WHERE
-    id = $14
-    AND workspace_id = $15
-    AND tenant_id = $16
+    id = $12
+    AND workspace_id = $13
+    AND tenant_id = $14
 RETURNING
     id,
     user_id,
     workspace_id,
     tenant_id,
-    name,
     model,
     provider_kind,
     responses_dialect,
     base_url,
     api_key_enc,
-    extra_body,
     pricing_json,
     context_window,
     max_output_tokens,
@@ -732,13 +684,11 @@ RETURNING
 `
 
 type SaveProviderParams struct {
-	Name               string
 	Model              string
 	ProviderKind       string
 	ResponsesDialect   *string
 	BaseUrl            string
 	ApiKeyEnc          string
-	ExtraBody          string
 	PricingJson        *string
 	ContextWindow      int64
 	MaxOutputTokens    int64
@@ -755,13 +705,11 @@ type SaveProviderRow struct {
 	UserID             string
 	WorkspaceID        string
 	TenantID           string
-	Name               string
 	Model              string
 	ProviderKind       string
 	ResponsesDialect   *string
 	BaseUrl            string
 	ApiKeyEnc          string
-	ExtraBody          string
 	PricingJson        *string
 	ContextWindow      int32
 	MaxOutputTokens    int32
@@ -774,13 +722,11 @@ type SaveProviderRow struct {
 
 func (q *Queries) SaveProvider(ctx context.Context, arg SaveProviderParams) (SaveProviderRow, error) {
 	row := q.db.QueryRow(ctx, saveProvider,
-		arg.Name,
 		arg.Model,
 		arg.ProviderKind,
 		arg.ResponsesDialect,
 		arg.BaseUrl,
 		arg.ApiKeyEnc,
-		arg.ExtraBody,
 		arg.PricingJson,
 		arg.ContextWindow,
 		arg.MaxOutputTokens,
@@ -797,13 +743,11 @@ func (q *Queries) SaveProvider(ctx context.Context, arg SaveProviderParams) (Sav
 		&i.UserID,
 		&i.WorkspaceID,
 		&i.TenantID,
-		&i.Name,
 		&i.Model,
 		&i.ProviderKind,
 		&i.ResponsesDialect,
 		&i.BaseUrl,
 		&i.ApiKeyEnc,
-		&i.ExtraBody,
 		&i.PricingJson,
 		&i.ContextWindow,
 		&i.MaxOutputTokens,
@@ -828,13 +772,11 @@ RETURNING
     user_id,
     workspace_id,
     tenant_id,
-    name,
     model,
     provider_kind,
     responses_dialect,
     base_url,
     api_key_enc,
-    extra_body,
     pricing_json,
     context_window,
     max_output_tokens,
@@ -850,13 +792,11 @@ type SetDefaultProviderRow struct {
 	UserID             string
 	WorkspaceID        string
 	TenantID           string
-	Name               string
 	Model              string
 	ProviderKind       string
 	ResponsesDialect   *string
 	BaseUrl            string
 	ApiKeyEnc          string
-	ExtraBody          string
 	PricingJson        *string
 	ContextWindow      int32
 	MaxOutputTokens    int32
@@ -875,13 +815,11 @@ func (q *Queries) SetDefaultProvider(ctx context.Context, id string) (SetDefault
 		&i.UserID,
 		&i.WorkspaceID,
 		&i.TenantID,
-		&i.Name,
 		&i.Model,
 		&i.ProviderKind,
 		&i.ResponsesDialect,
 		&i.BaseUrl,
 		&i.ApiKeyEnc,
-		&i.ExtraBody,
 		&i.PricingJson,
 		&i.ContextWindow,
 		&i.MaxOutputTokens,

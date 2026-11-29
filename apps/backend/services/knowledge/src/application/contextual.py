@@ -81,7 +81,6 @@ async def contextualize_chunks(
                     model=provider.model,
                     input=_PROMPT.format(document=_document_view(document_text, chunk), chunk=chunk),
                     max_output_tokens=settings.contextual_context_max_tokens,
-                    extra_body=provider.extra_body or None,
                 )
             except Exception:
                 return None

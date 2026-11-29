@@ -239,11 +239,9 @@
         "additionalProperties": false,
         "required": [
           "id",
-          "name",
           "model",
           "baseUrl",
           "apiKey",
-          "extraBody",
           "contextWindow",
           "maxOutputTokens",
           "pricing",
@@ -252,10 +250,6 @@
         ],
         "properties": {
           "id": {
-            "type": "string",
-            "minLength": 1
-          },
-          "name": {
             "type": "string",
             "minLength": 1
           },
@@ -271,10 +265,6 @@
             "type": "string",
             "minLength": 1,
             "writeOnly": true
-          },
-          "extraBody": {
-            "type": "object",
-            "additionalProperties": true
           },
           "contextWindow": {
             "type": "integer",
@@ -376,6 +366,7 @@
         "required": [
           "provider",
           "prompts",
+          "size",
           "references",
           "idempotencyKey"
         ],
@@ -398,8 +389,7 @@
           },
           "size": {
             "type": "string",
-            "pattern": "^\\d+x\\d+$",
-            "default": "2048x2048"
+            "pattern": "^\\d+x\\d+$"
           },
           "references": {
             "type": "array",
@@ -422,6 +412,9 @@
           "provider",
           "prompt",
           "references",
+          "ratio",
+          "resolution",
+          "durationSeconds",
           "filename",
           "idempotencyKey"
         ],
@@ -443,6 +436,12 @@
             "items": {
               "$ref": "#/components/schemas/VideoReference"
             }
+          },
+          "ratio": {
+            "type": "string"
+          },
+          "resolution": {
+            "type": "string"
           },
           "durationSeconds": {
             "type": "integer",

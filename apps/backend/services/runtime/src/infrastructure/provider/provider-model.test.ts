@@ -12,11 +12,9 @@ const prompt: LanguageModelV4CallOptions["prompt"] = [{ role: "user", content: [
 
 const provider = {
   id: "provider-id",
-  name: "Provider",
   model: "gpt-test",
   baseUrl: "https://8.8.8.8/responses",
   apiKey: "secret",
-  extraBody: { safe_extension: { enabled: true }, model: "must-not-win", stream: false },
   contextWindow: 128_000,
   maxOutputTokens: 8_192,
 };
@@ -27,7 +25,7 @@ test("rejects local and reserved provider addresses before fetch", async () => {
   await assert.rejects(assertPublicProviderUrl("http://[::1]/v1"), /private or reserved/);
 });
 
-test("uses the Ark Responses contract while preserving safe body extensions", async () => {
+test("uses the Ark Responses contract", async () => {
   const originalFetch = globalThis.fetch;
   let requestUrl = "";
   let requestBody: Record<string, unknown> = {};
@@ -77,7 +75,6 @@ test("uses the Ark Responses contract while preserving safe body extensions", as
     assert.equal(requestBody.previous_response_id, "resp_parent");
     assert.equal(requestBody.parallel_tool_calls, false);
     assert.equal("context_management" in requestBody, false);
-    assert.deepEqual(requestBody.safe_extension, { enabled: true });
     assert.equal(result.content[0]?.type, "text");
 
     await createProviderModel(provider, { store: false }).doGenerate({ prompt });

@@ -7,6 +7,17 @@ import type { LocalUserMessagePart } from "../contracts/bridge.generated";
 export const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const MAX_FILE_PARTS = 8;
 const MAX_MESSAGE_PARTS = MAX_FILE_PARTS * 2 + 1;
+const target = z.string().uuid();
+export const historyRequest = z.strictObject({
+  id: target,
+  expectedLeaf: target,
+  clientCapabilities: z.strictObject({ uiAgent: z.literal("ui-sdk").optional() }).optional(),
+  action: z.discriminatedUnion("type", [
+    z.strictObject({ type: z.literal("edit"), target, parts: z.unknown().transform(parseLocalUserMessageParts) }),
+    z.strictObject({ type: z.literal("regenerate"), target }),
+    z.strictObject({ type: z.literal("select"), target }),
+  ]),
+});
 const MAX_TEXT_LENGTH = 64_000;
 const MAX_DATA_URL_LENGTH = 14_100_000;
 

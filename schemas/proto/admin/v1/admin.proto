@@ -72,14 +72,14 @@ message ProviderPricing {
 message ModelProvider {
   string id = 1;
   string user_id = 2;
-  string name = 3;
+  reserved 3, 9;
+  reserved "name", "extra_body";
   string model = 4;
   ProviderKind provider_kind = 5;
   // Chat providers always expose RESPONSES_DIALECT_ARK; absent for non-chat providers.
   optional ResponsesDialect responses_dialect = 6;
   string base_url = 7;
   string api_key = 8;
-  google.protobuf.Struct extra_body = 9;
   optional ProviderPricing pricing = 10;
   int32 context_window = 11;
   int32 max_output_tokens = 12;
@@ -90,7 +90,8 @@ message ModelProvider {
 
 message ProviderCatalogItem {
   string id = 1;
-  string name = 2;
+  reserved 2;
+  reserved "name";
   string model = 3;
   ProviderKind provider_kind = 4;
   optional ProviderPricing pricing = 5;

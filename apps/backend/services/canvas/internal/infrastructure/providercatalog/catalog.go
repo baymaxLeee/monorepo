@@ -31,7 +31,7 @@ func (catalog *Catalog) List(ctx context.Context, scope applicationproject.Scope
 			continue
 		}
 		value := map[string]any{
-			"ID": provider.ID, "Name": provider.Name, "ModelName": provider.Model,
+			"ID": provider.ID, "Name": provider.Model, "ModelName": provider.Model,
 			"Provider": provider.ProviderKind, "IsPublic": true, "IsDefault": provider.IsDefault,
 			"Granted": provider.IsEnabled, "Status": map[bool]string{true: "Running", false: "Disabled"}[provider.IsEnabled],
 		}
@@ -90,7 +90,7 @@ func (catalog *Catalog) Resolve(ctx context.Context, actor applicationmodel.Acto
 		}
 		item := applicationmodel.Resolution{
 			Selection:   applicationmodel.Selection{ModelID: provider.ID},
-			ModelName:   provider.Name,
+			ModelName:   provider.Model,
 			ModelSource: applicationmodel.SourceSystemDistributed,
 		}
 		switch requirement.Capability {

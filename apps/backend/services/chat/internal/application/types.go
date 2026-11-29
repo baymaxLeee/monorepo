@@ -114,11 +114,9 @@ type RuntimeClient interface {
 
 type RuntimeProviderCapability struct {
 	ID                 string         `json:"id"`
-	Name               string         `json:"name"`
 	Model              string         `json:"model"`
 	BaseURL            string         `json:"baseUrl"`
 	APIKey             string         `json:"apiKey"`
-	ExtraBody          map[string]any `json:"extraBody"`
 	ContextWindow      int            `json:"contextWindow"`
 	MaxOutputTokens    int            `json:"maxOutputTokens"`
 	SupportsImageInput bool           `json:"supportsImageInput"`
@@ -133,11 +131,9 @@ type RuntimeProviderPricing struct {
 
 type RuntimeMediaProviderCapability struct {
 	ID              string                  `json:"id"`
-	Name            string                  `json:"name"`
 	Model           string                  `json:"model"`
 	BaseURL         string                  `json:"baseUrl"`
 	APIKey          string                  `json:"apiKey"`
-	ExtraBody       map[string]any          `json:"extraBody"`
 	ContextWindow   int                     `json:"contextWindow"`
 	MaxOutputTokens int                     `json:"maxOutputTokens"`
 	Pricing         *RuntimeProviderPricing `json:"pricing"`

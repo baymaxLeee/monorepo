@@ -90,7 +90,6 @@ function resumeEnvelope(claim: { historyMessageId: string; historyRevision: numb
           id: "test-provider",
           model: "test-model",
           baseUrl: "https://example.test/v1",
-          extraBody: {},
           contextWindow: 128_000,
           maxOutputTokens: 8_000,
           supportsImageInput: false,

@@ -17,7 +17,7 @@ import { useState } from "react";
 import { composerControlClassName } from "../../composer-control-styles";
 
 export interface ChatComposerControlsProps {
-  models: ReadonlyArray<{ id: string; name: string; model?: string }>;
+  models: ReadonlyArray<{ id: string; model: string }>;
   selectedModelId: string | null;
   onSelectModel?: (id: string) => void;
   reasoningEffort?: ReasoningEffort;
@@ -47,7 +47,7 @@ export function ChatComposerControls({
 }: ChatComposerControlsProps) {
   const [open, setOpen] = useState(false);
   const selectedModel = models.find((model) => model.id === selectedModelId);
-  const selectedModelLabel = selectedModel?.name ?? "选择模型";
+  const selectedModelLabel = selectedModel?.model ?? "选择模型";
   const reasoningLabel = REASONING_OPTIONS.find((option) => option.id === reasoningEffort)?.label;
   const triggerContent = (
     <>
@@ -87,17 +87,12 @@ export function ChatComposerControls({
               {models.map((model) => (
                 <CommandItem
                   key={model.id}
-                  value={`${model.name} ${model.model ?? ""} ${model.id}`}
-                  aria-label={model.name}
+                  value={`${model.model} ${model.id}`}
+                  aria-label={model.model}
                   disabled={!onSelectModel}
                   onSelect={() => onSelectModel?.(model.id)}
                 >
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate">{model.name}</span>
-                    {model.model && model.model !== model.name ? (
-                      <span className="block truncate text-xs text-muted-foreground">{model.model}</span>
-                    ) : null}
-                  </span>
+                  <span className="min-w-0 flex-1 truncate">{model.model}</span>
                   {model.id === selectedModelId ? <CheckIcon className="size-4 shrink-0" aria-hidden="true" /> : null}
                 </CommandItem>
               ))}

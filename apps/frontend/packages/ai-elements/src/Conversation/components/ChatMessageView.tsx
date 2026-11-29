@@ -15,8 +15,17 @@ import { type MessageBranchGroup } from "@repo/api/chat";
 import { Button, Spinner } from "@repo/design-system";
 import { cn } from "@repo/shared";
 import { isFileUIPart, isReasoningFileUIPart, isToolUIPart } from "ai";
-import { PencilIcon, RefreshCwIcon, SaveIcon, XIcon } from "lucide-react";
-import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  CheckIcon,
+  CopyIcon,
+  PencilIcon,
+  RefreshCwIcon,
+  SaveIcon,
+  ThumbsDownIcon,
+  ThumbsUpIcon,
+  XIcon,
+} from "lucide-react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import type { ChatUIMessage } from "../lib/chat-message";
 import { documentIdFromFilePart } from "../lib/file-parts";
@@ -93,13 +102,31 @@ export function ChatMessageView({
   );
   const [actionBusy, setActionBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [feedback, setFeedback] = useState<"like" | "dislike" | null>(null);
+  const copyResetRef = useRef<number | null>(null);
 
   const visibleParts = useMemo(() => visibleMessageParts(message.parts), [message.parts]);
+  const copyText = useMemo(
+    () =>
+      message.parts
+        .filter((part) => part.type === "text")
+        .map((part) => part.text)
+        .join("\n")
+        .trim(),
+    [message.parts],
+  );
   const sources = useMemo(
     () => message.parts.filter((part) => part.type === "source-url" || part.type === "source-document"),
     [message.parts],
   );
   const openImagePreview = useChatStore((s) => s.openImagePreview);
+  useEffect(
+    () => () => {
+      if (copyResetRef.current !== null) window.clearTimeout(copyResetRef.current);
+    },
+    [],
+  );
   const imageRefs = useMemo(
     () =>
       message.parts.flatMap((part, partIndex) => {
@@ -126,144 +153,198 @@ export function ChatMessageView({
 
   return (
     <AiMessage from={message.role} className={cn(!isUser && "max-w-full items-stretch")}>
-      <MessageContent
-        className={cn(isUser ? "flex flex-wrap items-center gap-x-1 gap-y-2 leading-relaxed" : "w-full space-y-3")}
+      <div
+        data-slot="message-turn-content"
+        className={cn("flex min-w-0 flex-col", isUser ? "ml-auto w-fit max-w-[80%] items-end" : "w-full items-stretch")}
       >
-        {visibleParts.map(
-          (part, index) =>
-            part && (
-              <ChatMessagePart
-                key={partKey(message.id, part, index)}
-                part={part}
-                sources={sources}
-                partIndex={index}
-                conversationId={conversationId}
-                streaming={streaming}
-                variant={variant}
-                onOpenArtifact={onOpenArtifact}
-                onOpenFile={onOpenFile}
-                onOpenWorkspaceFile={onOpenWorkspaceFile}
-                workspaceRoot={workspaceRoot}
-                resolveSourceHref={resolveSourceHref}
-                resolveSourceAction={resolveSourceAction}
-                onOpenImage={onOpenImage}
-                onAnswerClientTool={onAnswerClientTool}
-                onToolApproval={onToolApproval}
-              />
-            ),
-        )}
-        {!isUser && (
-          <StableSources
-            sources={sources}
-            resolveSourceHref={resolveSourceHref}
-            resolveSourceAction={resolveSourceAction}
-          />
-        )}
-        {!isUser && message.metadata?.status === "failed" ? (
-          <div
-            role="alert"
-            className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
-          >
-            本次生成失败，已保留此前完成的内容。
-          </div>
-        ) : null}
-        {!isUser && message.metadata?.status === "cancelled" ? (
-          <div className="rounded-md border px-3 py-2 text-sm text-muted-foreground">本次生成已停止。</div>
-        ) : null}
-      </MessageContent>
-      {editing ? (
-        <form
-          className="w-full space-y-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (!editText.trim() || !onEditMessage || actionBusy) return;
-            setActionBusy(true);
-            setActionError(null);
-            void onEditMessage(message.id, editedMessageParts(message.parts, editText))
-              .then(() => setEditing(false))
-              .catch((error: unknown) => setActionError(error instanceof Error ? error.message : "编辑失败"))
-              .finally(() => setActionBusy(false));
-          }}
+        <MessageContent
+          className={cn(isUser ? "flex flex-wrap items-center gap-x-1 gap-y-2 leading-relaxed" : "w-full space-y-3")}
         >
-          <label className="sr-only" htmlFor={`edit-${message.id}`}>
-            编辑消息
-          </label>
-          <textarea
-            id={`edit-${message.id}`}
-            value={editText}
-            onChange={(event) => setEditText(event.target.value)}
-            className="min-h-24 w-full resize-y rounded-lg border bg-background px-3 py-2 text-sm"
-          />
-          <div className="flex justify-end gap-2">
-            <Button type="button" size="sm" variant="ghost" disabled={actionBusy} onClick={() => setEditing(false)}>
-              <XIcon />
-              取消
-            </Button>
-            <Button type="submit" size="sm" disabled={actionBusy || !editText.trim()}>
-              {actionBusy ? <Spinner /> : <SaveIcon />}
-              保存并重新生成
-            </Button>
-          </div>
-        </form>
-      ) : null}
-      {!streaming && (onEditMessage || onRegenerate || (branch && onSelectBranch)) ? (
-        <MessageToolbar>
-          <MessageActions>
-            {isUser && onEditMessage ? (
-              <MessageAction
-                tooltip="编辑消息"
-                label="编辑消息"
-                disabled={busy || actionBusy}
-                onClick={() => {
-                  setActionError(null);
-                  setEditing(true);
-                }}
-              >
-                <PencilIcon />
-              </MessageAction>
-            ) : null}
-            {!isUser && onRegenerate ? (
-              <MessageAction
-                tooltip="重新生成"
-                label="重新生成"
-                disabled={busy || actionBusy}
-                onClick={() => {
+          {visibleParts.map(
+            (part, index) =>
+              part && (
+                <ChatMessagePart
+                  key={partKey(message.id, part, index)}
+                  part={part}
+                  sources={sources}
+                  partIndex={index}
+                  conversationId={conversationId}
+                  streaming={streaming}
+                  variant={variant}
+                  onOpenArtifact={onOpenArtifact}
+                  onOpenFile={onOpenFile}
+                  onOpenWorkspaceFile={onOpenWorkspaceFile}
+                  workspaceRoot={workspaceRoot}
+                  resolveSourceHref={resolveSourceHref}
+                  resolveSourceAction={resolveSourceAction}
+                  onOpenImage={onOpenImage}
+                  onAnswerClientTool={onAnswerClientTool}
+                  onToolApproval={onToolApproval}
+                />
+              ),
+          )}
+          {!isUser && (
+            <StableSources
+              sources={sources}
+              resolveSourceHref={resolveSourceHref}
+              resolveSourceAction={resolveSourceAction}
+            />
+          )}
+          {!isUser && message.metadata?.status === "failed" ? (
+            <div
+              role="alert"
+              className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
+            >
+              本次生成失败，已保留此前完成的内容。
+            </div>
+          ) : null}
+          {!isUser && message.metadata?.status === "cancelled" ? (
+            <div className="rounded-md border px-3 py-2 text-sm text-muted-foreground">本次生成已停止。</div>
+          ) : null}
+        </MessageContent>
+        {editing ? (
+          <form
+            className="w-full space-y-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!editText.trim() || !onEditMessage || actionBusy) return;
+              setActionBusy(true);
+              setActionError(null);
+              void onEditMessage(message.id, editedMessageParts(message.parts, editText))
+                .then(() => setEditing(false))
+                .catch((error: unknown) => setActionError(error instanceof Error ? error.message : "编辑失败"))
+                .finally(() => setActionBusy(false));
+            }}
+          >
+            <label className="sr-only" htmlFor={`edit-${message.id}`}>
+              编辑消息
+            </label>
+            <textarea
+              id={`edit-${message.id}`}
+              value={editText}
+              onChange={(event) => setEditText(event.target.value)}
+              className="min-h-24 w-full resize-y rounded-lg border bg-background px-3 py-2 text-sm"
+            />
+            <div className="flex justify-end gap-2">
+              <Button type="button" size="sm" variant="ghost" disabled={actionBusy} onClick={() => setEditing(false)}>
+                <XIcon />
+                取消
+              </Button>
+              <Button type="submit" size="sm" disabled={actionBusy || !editText.trim()}>
+                {actionBusy ? <Spinner /> : <SaveIcon />}
+                保存并重新生成
+              </Button>
+            </div>
+          </form>
+        ) : null}
+        {!streaming && (copyText || onEditMessage || onRegenerate || onFork || (branch && onSelectBranch)) ? (
+          <MessageToolbar
+            className={cn(
+              "mt-1 w-fit max-w-full flex-wrap gap-1",
+              isUser ? "self-end justify-end" : "self-start justify-start",
+            )}
+          >
+            <MessageActions className="flex-wrap">
+              {copyText ? (
+                <MessageAction
+                  tooltip={copied ? "已复制" : "复制消息"}
+                  label={copied ? "已复制" : "复制消息"}
+                  onClick={() => {
+                    setActionError(null);
+                    void copyMessageText(copyText)
+                      .then(() => {
+                        setCopied(true);
+                        if (copyResetRef.current !== null) window.clearTimeout(copyResetRef.current);
+                        copyResetRef.current = window.setTimeout(() => setCopied(false), 1500);
+                      })
+                      .catch(() => setActionError("复制失败，请重试"));
+                  }}
+                >
+                  {copied ? <CheckIcon /> : <CopyIcon />}
+                </MessageAction>
+              ) : null}
+              {isUser && onEditMessage ? (
+                <MessageAction
+                  tooltip="编辑消息"
+                  label="编辑消息"
+                  disabled={busy || actionBusy}
+                  onClick={() => {
+                    setActionError(null);
+                    setEditing(true);
+                  }}
+                >
+                  <PencilIcon />
+                </MessageAction>
+              ) : null}
+              {!isUser && copyText ? (
+                <>
+                  <MessageAction
+                    tooltip={feedback === "like" ? "取消点赞" : "点赞"}
+                    label="点赞"
+                    aria-pressed={feedback === "like"}
+                    className={cn(feedback === "like" && "bg-accent text-accent-foreground")}
+                    onClick={() => setFeedback((current) => (current === "like" ? null : "like"))}
+                  >
+                    <ThumbsUpIcon />
+                  </MessageAction>
+                  <MessageAction
+                    tooltip={feedback === "dislike" ? "取消点踩" : "点踩"}
+                    label="点踩"
+                    aria-pressed={feedback === "dislike"}
+                    className={cn(feedback === "dislike" && "bg-accent text-accent-foreground")}
+                    onClick={() => setFeedback((current) => (current === "dislike" ? null : "dislike"))}
+                  >
+                    <ThumbsDownIcon />
+                  </MessageAction>
+                </>
+              ) : null}
+              {!isUser && onRegenerate ? (
+                <MessageAction
+                  tooltip="重新生成"
+                  label="重新生成"
+                  disabled={busy || actionBusy}
+                  onClick={() => {
+                    setActionBusy(true);
+                    setActionError(null);
+                    void onRegenerate(message.id)
+                      .catch((error: unknown) =>
+                        setActionError(error instanceof Error ? error.message : "重新生成失败"),
+                      )
+                      .finally(() => setActionBusy(false));
+                  }}
+                >
+                  {actionBusy ? <Spinner /> : <RefreshCwIcon />}
+                </MessageAction>
+              ) : null}
+              {!isUser && onFork ? (
+                <ChatCheckpoint messageId={message.id} disabled={busy || actionBusy} onFork={onFork} />
+              ) : null}
+            </MessageActions>
+            {branch && onSelectBranch ? (
+              <BranchSelector
+                branch={branch}
+                busy={busy || actionBusy}
+                onSelect={async (leafMessageId) => {
                   setActionBusy(true);
                   setActionError(null);
-                  void onRegenerate(message.id)
-                    .catch((error: unknown) => setActionError(error instanceof Error ? error.message : "重新生成失败"))
-                    .finally(() => setActionBusy(false));
+                  try {
+                    await onSelectBranch(leafMessageId);
+                  } catch (error) {
+                    setActionError(error instanceof Error ? error.message : "切换候选失败");
+                  } finally {
+                    setActionBusy(false);
+                  }
                 }}
-              >
-                {actionBusy ? <Spinner /> : <RefreshCwIcon />}
-              </MessageAction>
+              />
             ) : null}
-          </MessageActions>
-          {branch && onSelectBranch ? (
-            <BranchSelector
-              branch={branch}
-              busy={busy || actionBusy}
-              onSelect={async (leafMessageId) => {
-                setActionBusy(true);
-                setActionError(null);
-                try {
-                  await onSelectBranch(leafMessageId);
-                } catch (error) {
-                  setActionError(error instanceof Error ? error.message : "切换候选失败");
-                } finally {
-                  setActionBusy(false);
-                }
-              }}
-            />
-          ) : null}
-        </MessageToolbar>
-      ) : null}
-      {actionError ? (
-        <p role="alert" className="text-xs text-destructive">
-          {actionError}
-        </p>
-      ) : null}
-      {!isUser && !streaming && onFork && <ChatCheckpoint messageId={message.id} disabled={busy} onFork={onFork} />}
+          </MessageToolbar>
+        ) : null}
+        {actionError ? (
+          <p role="alert" className={cn("text-xs text-destructive", isUser && "text-right")}>
+            {actionError}
+          </p>
+        ) : null}
+      </div>
     </AiMessage>
   );
 }
@@ -299,6 +380,7 @@ function BranchSelector({
   );
   return (
     <MessageBranch
+      className="w-fit shrink-0"
       currentBranch={selectedIndex}
       totalBranches={branch.candidates.length}
       onBranchChange={(index) => {
@@ -314,6 +396,37 @@ function BranchSelector({
       </MessageBranchSelector>
     </MessageBranch>
   );
+}
+
+async function copyMessageText(text: string) {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return;
+    } catch {
+      // Some embedded browsers expose the API but deny permission to write.
+    }
+  }
+  const previousFocus = document.activeElement;
+  const selection = document.getSelection();
+  const ranges = Array.from({ length: selection?.rangeCount ?? 0 }, (_, i) => selection!.getRangeAt(i).cloneRange());
+  const field = document.createElement("textarea");
+  field.value = text;
+  field.readOnly = true;
+  field.style.cssText = "position:fixed;top:0;left:0;opacity:0;pointer-events:none";
+  document.body.append(field);
+  try {
+    field.focus({ preventScroll: true });
+    field.select();
+    if (!document.execCommand("copy")) throw new Error("复制失败");
+  } finally {
+    field.remove();
+    if (previousFocus instanceof HTMLElement) previousFocus.focus({ preventScroll: true });
+    if (selection && ranges.length) {
+      selection.removeAllRanges();
+      for (const range of ranges) selection.addRange(range);
+    }
+  }
 }
 
 function partKey(messageId: string, part: ChatUIMessage["parts"][number], index: number) {

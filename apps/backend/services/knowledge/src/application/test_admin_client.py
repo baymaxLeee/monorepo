@@ -6,7 +6,6 @@ import admin.v1.admin_pb2_grpc as admin_pb2_grpc
 import grpc
 import pytest
 from bootstrap.config import Settings
-from google.protobuf import struct_pb2
 
 from application.admin_client import AdminClient, ProviderNotConfiguredError
 
@@ -24,12 +23,10 @@ class ProviderService(admin_pb2_grpc.ProviderServiceServicer):
             provider=admin_pb2.ModelProvider(
                 id=request.provider_id,
                 user_id="user-1",
-                name="Vision",
                 model="vision-model",
                 provider_kind=admin_pb2.PROVIDER_KIND_CHAT,
                 base_url="https://provider.example/v1",
                 api_key="secret",
-                extra_body=struct_pb2.Struct(),
                 context_window=128000,
                 max_output_tokens=4096,
                 supports_image_input=True,

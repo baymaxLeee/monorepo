@@ -274,7 +274,11 @@ export type MessageToolbarProps = ComponentProps<"div">;
 
 export function MessageToolbar({ className, children, ...props }: MessageToolbarProps) {
   return (
-    <div className={cn("mt-3 flex w-full items-center justify-between gap-4", className)} {...props}>
+    <div
+      data-slot="message-toolbar"
+      className={cn("mt-3 flex w-full items-center justify-between gap-4", className)}
+      {...props}
+    >
       {children}
     </div>
   );

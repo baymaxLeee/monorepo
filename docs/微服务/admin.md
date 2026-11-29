@@ -31,9 +31,8 @@
   - `api_key` 以带版本 envelope 的 AES-256-GCM 密文落库（`api_key_enc`）；公开响应返回 `api_key_masked`
     （前 4 + 后 4 + 中间 `****`），明文仅在受 caller allowlist 保护的 ProviderService RPC 回传给 sibling
     服务消费
-  - `extra_body` —— vendor-specific 透传 JSON（例如 DeepSeek V4 的
-    `{"thinking": {"type": "enabled"}}`），消费服务在调用时与 per-request
-    的 `thinking` / `reasoning_effort` 合并
+  - Provider 以 `model` 作为唯一模型标识与展示名，不保存独立名称或 vendor-specific
+    请求体扩展；运行时请求参数由对应调用路径的显式契约负责。
   - 公开 Admin API 与表单用 `context_window_k` / `max_output_tokens_k`
     配置（`1K = 1024 tokens`，0.25K 步进）；数据库和内部 Proto 契约
     仍使用精确 token 整数，避免运行时单位换算。

@@ -1,8 +1,6 @@
 import { createOpenAI, type OpenAIResponsesProviderOptions } from "@ai-sdk/openai";
 import type {
   ImageModelV4,
-  JSONObject,
-  JSONValue,
   LanguageModelV4,
   LanguageModelV4CallOptions,
   LanguageModelV4Middleware,
@@ -25,35 +23,14 @@ export const JSON_OBJECT_MODE_INSTRUCTION =
 
 export interface LanguageProviderSnapshot {
   id: string;
-  name: string;
   model: string;
   baseUrl: string;
   apiKey: string;
-  extraBody: Record<string, unknown>;
   contextWindow: number;
   maxOutputTokens: number;
 }
 
 export type ReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
-
-const PROVIDER_BODY_RESERVED_KEYS = new Set([
-  "model",
-  "input",
-  "instructions",
-  "tools",
-  "tool_choice",
-  "stream",
-  "store",
-  "previous_response_id",
-  "conversation",
-  "context_management",
-  "max_output_tokens",
-  "temperature",
-  "top_p",
-  "user",
-  "reasoning_effort",
-  "parallel_tool_calls",
-]);
 
 async function secureProviderRequest(input: Parameters<typeof fetch>[0], init?: RequestInit): Promise<Response> {
   return await secureProviderFetch(input, init);
@@ -85,44 +62,16 @@ function providerName(providerId: string): string {
   return `capabilityProvider-${providerId}`;
 }
 
-function isJsonValue(value: unknown): value is JSONValue {
-  if (value == null) {
-    return true;
-  }
-  const type = typeof value;
-  if (type === "string" || type === "boolean") {
-    return true;
-  }
-  if (type === "number") {
-    return Number.isFinite(value);
-  }
-  if (Array.isArray(value)) {
-    return value.every(isJsonValue);
-  }
-  if (type !== "object") {
-    return false;
-  }
-  return Object.values(value as Record<string, unknown>).every(isJsonValue);
-}
-
-function providerBodyOptions(
-  provider: LanguageProviderSnapshot,
-  options: { parallelToolCalls?: boolean | null; reasoningEffort?: ReasoningEffort | null; store?: boolean },
-): { requestBody: JSONObject; providerOptions: OpenAIResponsesProviderOptions } {
-  const body: JSONObject = {};
-  for (const [key, value] of Object.entries(provider.extraBody)) {
-    if (!PROVIDER_BODY_RESERVED_KEYS.has(key) && isJsonValue(value)) {
-      body[key] = value;
-    }
-  }
-
-  const providerOptions: OpenAIResponsesProviderOptions = {
+function providerOptions(options: {
+  parallelToolCalls?: boolean | null;
+  reasoningEffort?: ReasoningEffort | null;
+  store?: boolean;
+}): OpenAIResponsesProviderOptions {
+  return {
     parallelToolCalls: options.parallelToolCalls ?? undefined,
     reasoningEffort: options.reasoningEffort ?? undefined,
     store: options.store ?? true,
   };
-
-  return { requestBody: body, providerOptions };
 }
 
 function normalizeResponsesEventLine(line: string): string | null {
@@ -256,7 +205,7 @@ async function normalizeResponsesJson(response: Response): Promise<Response> {
   });
 }
 
-function createResponsesFetch(extraBody: JSONObject): typeof fetch {
+function createResponsesFetch(): typeof fetch {
   return async (input, init) => {
     if (typeof init?.body !== "string") {
       return secureProviderRequest(input, init);
@@ -265,8 +214,7 @@ function createResponsesFetch(extraBody: JSONObject): typeof fetch {
     if (!url.endsWith("/responses")) {
       return secureProviderRequest(input, init);
     }
-    const body = JSON.parse(init.body) as JSONObject;
-    Object.assign(body, extraBody);
+    const body = JSON.parse(init.body) as Record<string, unknown>;
     delete body.context_management;
     const response = await secureProviderRequest(input, { ...init, body: JSON.stringify(body) });
     return response.headers.get("content-type")?.includes("text/event-stream")
@@ -446,12 +394,12 @@ export function createProviderModel(
   options: { parallelToolCalls?: boolean | null; reasoningEffort?: ReasoningEffort | null; store?: boolean } = {},
 ): LanguageModelV4 {
   const name = providerName(provider.id);
-  const { requestBody, providerOptions: configured } = providerBodyOptions(provider, options);
+  const configured = providerOptions(options);
   const openai = createOpenAI({
     name,
     baseURL: normalizeOpenAIBaseUrl(provider.baseUrl),
     apiKey: provider.apiKey,
-    fetch: createResponsesFetch(requestBody),
+    fetch: createResponsesFetch(),
   });
   const providerSettings: LanguageModelV4Middleware = {
     specificationVersion: "v4",

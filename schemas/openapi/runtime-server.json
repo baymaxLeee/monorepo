@@ -1288,11 +1288,9 @@
         "additionalProperties": false,
         "required": [
           "id",
-          "name",
           "model",
           "baseUrl",
           "apiKey",
-          "extraBody",
           "contextWindow",
           "maxOutputTokens",
           "supportsImageInput"
@@ -1302,11 +1300,6 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 32
-          },
-          "name": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 120
           },
           "model": {
             "type": "string",
@@ -1322,10 +1315,6 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 16384
-          },
-          "extraBody": {
-            "type": "object",
-            "additionalProperties": true
           },
           "contextWindow": {
             "type": "integer",
@@ -2607,11 +2596,9 @@
         "additionalProperties": false,
         "required": [
           "id",
-          "name",
           "model",
           "baseUrl",
           "apiKey",
-          "extraBody",
           "contextWindow",
           "maxOutputTokens",
           "pricing",
@@ -2620,9 +2607,6 @@
         ],
         "properties": {
           "id": {
-            "type": "string"
-          },
-          "name": {
             "type": "string"
           },
           "model": {
@@ -2634,10 +2618,6 @@
           },
           "apiKey": {
             "type": "string"
-          },
-          "extraBody": {
-            "type": "object",
-            "additionalProperties": true
           },
           "contextWindow": {
             "type": "integer",

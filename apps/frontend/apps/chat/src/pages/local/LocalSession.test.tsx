@@ -57,9 +57,7 @@ vi.mock("@repo/api/chat", () => ({
   })),
 }));
 vi.mock("@repo/api/admin", () => ({
-  listProviders: vi.fn(async () => [
-    { id: "provider", name: "baymax", model: "test-model", provider_kind: "chat", is_enabled: true },
-  ]),
+  listProviders: vi.fn(async () => [{ id: "provider", model: "test-model", provider_kind: "chat", is_enabled: true }]),
 }));
 vi.mock("@repo/ai-elements/conversation", async (importOriginal) => ({
   ...(await importOriginal<typeof ConversationModule>()),
@@ -143,12 +141,12 @@ vi.mock("@repo/ai-elements/conversation", async (importOriginal) => ({
     onSelectModel,
     onReasoningEffortChange,
   }: {
-    models: Array<{ name: string }>;
+    models: Array<{ model: string }>;
     onSelectModel?: (providerId: string) => void;
     onReasoningEffortChange?: (effort: "high") => void;
   }) => (
     <span>
-      模型 {models.map((model) => model.name).join(" / ") || "推理模型"}
+      模型 {models.map((model) => model.model).join(" / ") || "推理模型"}
       <button onClick={() => onSelectModel?.("provider-2")}>切换模型</button>
       <button onClick={() => onReasoningEffortChange?.("high")}>切换推理</button>
     </span>
@@ -383,7 +381,7 @@ test("uses the shared session composer and sends native local message parts", as
 
   expect(screen.getByText("发送消息或创建任务…")).toBeTruthy();
   expect(screen.getByTestId("local-context-usage")).toBeTruthy();
-  expect(await screen.findByText("模型 baymax")).toBeTruthy();
+  expect(await screen.findByText("模型 test-model")).toBeTruthy();
   fireEvent.click(screen.getByText("发送测试"));
 
   await waitFor(() =>
@@ -410,7 +408,7 @@ test("running input is admitted as a follow-up without creating another turn", a
 test("updates the local model, reasoning and execution policy through the bridge", async () => {
   const f = fixture();
   render(<LocalSession bridge={f.bridge} initial={f.thread} transport={f.transport} />);
-  await screen.findByText(/模型 baymax/);
+  await screen.findByText(/模型 test-model/);
 
   fireEvent.click(screen.getByText("切换模型"));
   await waitFor(() => expect(f.bridge.setModelBinding).toHaveBeenCalledWith("local", "provider-2", "medium"));

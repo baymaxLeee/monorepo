@@ -11,11 +11,9 @@ import { resolveInferenceProvider } from "../../../application/inference/service
 const providerCapabilitySchema = z
   .object({
     id: z.string().min(1).max(32),
-    name: z.string().min(1).max(120),
     model: z.string().min(1).max(120),
     baseUrl: z.url().max(2_048),
     apiKey: z.string().min(1).max(16_384),
-    extraBody: z.record(z.string(), z.unknown()),
     contextWindow: z.number().int().positive(),
     maxOutputTokens: z.number().int().nonnegative(),
     supportsImageInput: z.boolean(),

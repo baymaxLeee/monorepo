@@ -35,45 +35,41 @@ class AttachmentConversionError(BaseError):
 
 
 class _ResponsesCompletions:
-    def __init__(self, client: OpenAI, max_tokens: int, extra_body: dict[str, Any] | None = None) -> None:
+    def __init__(self, client: OpenAI, max_tokens: int) -> None:
         self._client = client
         self._max_tokens = max_tokens
-        self._extra_body = extra_body or None
 
     def create(self, *, model: str, messages: list[dict[str, Any]], **_: Any) -> Any:
         response = self._client.responses.create(
             model=model,
             input=cast(Any, _responses_input(messages)),
             max_output_tokens=self._max_tokens,
-            extra_body=self._extra_body,
         )
         # MarkItDown 0.1.x hardcodes the Chat-shaped return at this external boundary.
         return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=response.output_text))])
 
 
 class _ResponsesChat:
-    def __init__(self, client: OpenAI, max_tokens: int, extra_body: dict[str, Any] | None = None) -> None:
+    def __init__(self, client: OpenAI, max_tokens: int) -> None:
         self._client = client
         self._max_tokens = max_tokens
-        self._extra_body = extra_body or None
 
     @property
     def completions(self) -> _ResponsesCompletions:
-        return _ResponsesCompletions(self._client, self._max_tokens, self._extra_body)
+        return _ResponsesCompletions(self._client, self._max_tokens)
 
 
 class _VisionCaptionClient:
-    def __init__(self, client: OpenAI, *, max_tokens: int, extra_body: dict[str, Any] | None = None) -> None:
+    def __init__(self, client: OpenAI, *, max_tokens: int) -> None:
         self._client = client
         self._max_tokens = max_tokens
-        self._extra_body = extra_body or None
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._client, name)
 
     @property
     def chat(self) -> _ResponsesChat:
-        return _ResponsesChat(self._client, self._max_tokens, self._extra_body)
+        return _ResponsesChat(self._client, self._max_tokens)
 
 
 def _responses_input(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -123,7 +119,7 @@ class ConvertService:
                     markdown = ""
                 elif not provider.supports_image_input:
                     # Non-vision chat models 400 on image input (Ark et al.).
-                    vision_note = f"provider '{provider.name}' does not support image input; caption skipped"
+                    vision_note = f"model '{provider.model}' does not support image input; caption skipped"
                     markdown = ""
                 else:
                     markdown = await anyio.to_thread.run_sync(
@@ -168,7 +164,6 @@ class ConvertService:
             llm_client=_VisionCaptionClient(
                 client,
                 max_tokens=settings.attachment_vision_max_tokens,
-                extra_body=provider.extra_body,
             ),
             llm_model=provider.model,
             llm_prompt=IMAGE_INGEST_PROMPT,
@@ -236,7 +231,6 @@ class ConvertService:
             model=provider.model,
             input=cast(Any, _responses_input(messages)),
             max_output_tokens=settings.attachment_vision_max_tokens,
-            extra_body=provider.extra_body or None,
         )
         return response.output_text.strip()
 

@@ -23,8 +23,8 @@ test("shared composer controls combine model and reasoning selection in one popo
   render(
     <ChatComposerControls
       models={[
-        { id: "local", name: "baymax" },
-        { id: "next", name: "next-model" },
+        { id: "local", model: "baymax" },
+        { id: "next", model: "next-model" },
       ]}
       selectedModelId="local"
       onSelectModel={selectModel}

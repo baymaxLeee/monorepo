@@ -187,14 +187,12 @@ export interface ProviderPricing {
 export interface ModelProvider {
   id: string;
   userId: string;
-  name: string;
   model: string;
   providerKind: ProviderKind;
   /** Chat providers always expose RESPONSES_DIALECT_ARK; absent for non-chat providers. */
   responsesDialect?: ResponsesDialect | undefined;
   baseUrl: string;
   apiKey: string;
-  extraBody?: { [key: string]: any } | undefined;
   pricing?: ProviderPricing | undefined;
   contextWindow: number;
   maxOutputTokens: number;
@@ -205,7 +203,6 @@ export interface ModelProvider {
 
 export interface ProviderCatalogItem {
   id: string;
-  name: string;
   model: string;
   providerKind: ProviderKind;
   pricing?: ProviderPricing | undefined;
@@ -689,13 +686,11 @@ function createBaseModelProvider(): ModelProvider {
   return {
     id: "",
     userId: "",
-    name: "",
     model: "",
     providerKind: 0,
     responsesDialect: undefined,
     baseUrl: "",
     apiKey: "",
-    extraBody: undefined,
     pricing: undefined,
     contextWindow: 0,
     maxOutputTokens: 0,
@@ -713,9 +708,6 @@ export const ModelProvider: MessageFns<ModelProvider> = {
     if (message.userId !== "") {
       writer.uint32(18).string(message.userId);
     }
-    if (message.name !== "") {
-      writer.uint32(26).string(message.name);
-    }
     if (message.model !== "") {
       writer.uint32(34).string(message.model);
     }
@@ -730,9 +722,6 @@ export const ModelProvider: MessageFns<ModelProvider> = {
     }
     if (message.apiKey !== "") {
       writer.uint32(66).string(message.apiKey);
-    }
-    if (message.extraBody !== undefined) {
-      Struct.encode(Struct.wrap(message.extraBody), writer.uint32(74).fork()).join();
     }
     if (message.pricing !== undefined) {
       ProviderPricing.encode(message.pricing, writer.uint32(82).fork()).join();
@@ -784,14 +773,6 @@ export const ModelProvider: MessageFns<ModelProvider> = {
             message.userId = reader.string();
             continue;
           }
-          case 3: {
-            if (tag !== 26) {
-              break;
-            }
-
-            message.name = reader.string();
-            continue;
-          }
           case 4: {
             if (tag !== 34) {
               break;
@@ -830,14 +811,6 @@ export const ModelProvider: MessageFns<ModelProvider> = {
             }
 
             message.apiKey = reader.string();
-            continue;
-          }
-          case 9: {
-            if (tag !== 74) {
-              break;
-            }
-
-            message.extraBody = Struct.unwrap(Struct.decode(reader, reader.uint32()));
             continue;
           }
           case 10: {
@@ -908,7 +881,6 @@ export const ModelProvider: MessageFns<ModelProvider> = {
         : isSet(object.user_id)
           ? globalThis.String(object.user_id)
           : "",
-      name: isSet(object.name) ? globalThis.String(object.name) : "",
       model: isSet(object.model) ? globalThis.String(object.model) : "",
       providerKind: isSet(object.providerKind)
         ? providerKindFromJSON(object.providerKind)
@@ -930,11 +902,6 @@ export const ModelProvider: MessageFns<ModelProvider> = {
         : isSet(object.api_key)
           ? globalThis.String(object.api_key)
           : "",
-      extraBody: isObject(object.extraBody)
-        ? object.extraBody
-        : isObject(object.extra_body)
-          ? object.extra_body
-          : undefined,
       pricing: isSet(object.pricing) ? ProviderPricing.fromJSON(object.pricing) : undefined,
       contextWindow: isSet(object.contextWindow)
         ? globalThis.Number(object.contextWindow)
@@ -972,9 +939,6 @@ export const ModelProvider: MessageFns<ModelProvider> = {
     if (message.userId !== "") {
       obj.userId = message.userId;
     }
-    if (message.name !== "") {
-      obj.name = message.name;
-    }
     if (message.model !== "") {
       obj.model = message.model;
     }
@@ -989,9 +953,6 @@ export const ModelProvider: MessageFns<ModelProvider> = {
     }
     if (message.apiKey !== "") {
       obj.apiKey = message.apiKey;
-    }
-    if (message.extraBody !== undefined) {
-      obj.extraBody = message.extraBody;
     }
     if (message.pricing !== undefined) {
       obj.pricing = ProviderPricing.toJSON(message.pricing);
@@ -1021,13 +982,11 @@ export const ModelProvider: MessageFns<ModelProvider> = {
     const message = createBaseModelProvider();
     message.id = object.id ?? "";
     message.userId = object.userId ?? "";
-    message.name = object.name ?? "";
     message.model = object.model ?? "";
     message.providerKind = object.providerKind ?? 0;
     message.responsesDialect = object.responsesDialect ?? undefined;
     message.baseUrl = object.baseUrl ?? "";
     message.apiKey = object.apiKey ?? "";
-    message.extraBody = object.extraBody ?? undefined;
     message.pricing =
       object.pricing !== undefined && object.pricing !== null ? ProviderPricing.fromPartial(object.pricing) : undefined;
     message.contextWindow = object.contextWindow ?? 0;
@@ -1040,16 +999,13 @@ export const ModelProvider: MessageFns<ModelProvider> = {
 };
 
 function createBaseProviderCatalogItem(): ProviderCatalogItem {
-  return { id: "", name: "", model: "", providerKind: 0, pricing: undefined, isDefault: false, isEnabled: false };
+  return { id: "", model: "", providerKind: 0, pricing: undefined, isDefault: false, isEnabled: false };
 }
 
 export const ProviderCatalogItem: MessageFns<ProviderCatalogItem> = {
   encode(message: ProviderCatalogItem, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     if (message.id !== "") {
       writer.uint32(10).string(message.id);
-    }
-    if (message.name !== "") {
-      writer.uint32(18).string(message.name);
     }
     if (message.model !== "") {
       writer.uint32(26).string(message.model);
@@ -1088,14 +1044,6 @@ export const ProviderCatalogItem: MessageFns<ProviderCatalogItem> = {
             }
 
             message.id = reader.string();
-            continue;
-          }
-          case 2: {
-            if (tag !== 18) {
-              break;
-            }
-
-            message.name = reader.string();
             continue;
           }
           case 3: {
@@ -1153,7 +1101,6 @@ export const ProviderCatalogItem: MessageFns<ProviderCatalogItem> = {
   fromJSON(object: any): ProviderCatalogItem {
     return {
       id: isSet(object.id) ? globalThis.String(object.id) : "",
-      name: isSet(object.name) ? globalThis.String(object.name) : "",
       model: isSet(object.model) ? globalThis.String(object.model) : "",
       providerKind: isSet(object.providerKind)
         ? providerKindFromJSON(object.providerKind)
@@ -1179,9 +1126,6 @@ export const ProviderCatalogItem: MessageFns<ProviderCatalogItem> = {
     if (message.id !== "") {
       obj.id = message.id;
     }
-    if (message.name !== "") {
-      obj.name = message.name;
-    }
     if (message.model !== "") {
       obj.model = message.model;
     }
@@ -1206,7 +1150,6 @@ export const ProviderCatalogItem: MessageFns<ProviderCatalogItem> = {
   fromPartial(object: DeepPartial<ProviderCatalogItem>): ProviderCatalogItem {
     const message = createBaseProviderCatalogItem();
     message.id = object.id ?? "";
-    message.name = object.name ?? "";
     message.model = object.model ?? "";
     message.providerKind = object.providerKind ?? 0;
     message.pricing =

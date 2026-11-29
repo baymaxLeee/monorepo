@@ -140,7 +140,6 @@ beforeEach(() => {
   mocks.providers.mockResolvedValue([
     {
       id: "cloud-model",
-      name: "Cloud Model",
       model: "ark-model",
       provider_kind: "chat",
       is_enabled: true,
@@ -160,7 +159,7 @@ test("new conversation renders the shared cloud composer and submits its request
   );
   expect(screen.queryByRole("combobox", { name: "执行位置" })).toBeNull();
   expect(screen.getByTestId("max-files").textContent).toBe("8");
-  expect(await screen.findByText("Cloud Model")).toBeTruthy();
+  expect(await screen.findByText("ark-model")).toBeTruthy();
   expect(screen.getByRole("combobox", { name: "授权策略" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "选择插件" })).toBeNull();
   fireEvent.click(screen.getByText("发送测试"));
@@ -195,7 +194,7 @@ test("Desktop uses the local context editor and starts in the selected project",
   await waitFor(() => expect(screen.getByRole("button", { name: "选择项目" }).textContent).toContain("monorepo"));
   expect(screen.queryByRole("button", { name: "选择插件" })).toBeNull();
   expect(screen.getByRole("heading").textContent).toContain("你想让我们在 monorepo 中构建什么？");
-  expect(await screen.findByText("Cloud Model")).toBeTruthy();
+  expect(await screen.findByText("ark-model")).toBeTruthy();
   fireEvent.click(screen.getByText("发送测试"));
   await waitFor(() =>
     expect(mocks.local).toHaveBeenCalledWith(
@@ -220,7 +219,7 @@ test("Desktop removes a newly created local thread when its first message is rej
       <ConversationListPage />
     </MemoryRouter>,
   );
-  await screen.findByText("Cloud Model");
+  await screen.findByText("ark-model");
   await waitFor(() => expect(screen.getByRole("button", { name: "选择项目" }).textContent).toContain("monorepo"));
   fireEvent.click(screen.getByText("发送测试"));
 
@@ -236,7 +235,7 @@ test("Desktop can switch its new conversation to the shared cloud creation path"
       <ConversationListPage />
     </MemoryRouter>,
   );
-  await screen.findByText("Cloud Model");
+  await screen.findByText("ark-model");
   fireEvent.click(screen.getByText("切换云端"));
   fireEvent.click(screen.getByText("发送测试"));
 
@@ -258,7 +257,7 @@ test("Desktop falls back to cloud when native local execution is unavailable", a
   );
 
   await waitFor(() => expect(screen.getByRole("combobox", { name: "执行位置" }).textContent).toContain("云端"));
-  await screen.findByText("Cloud Model");
+  await screen.findByText("ark-model");
   fireEvent.click(screen.getByText("发送测试"));
   await waitFor(() => expect(mocks.create).toHaveBeenCalledOnce());
   expect(mocks.local).not.toHaveBeenCalled();
@@ -270,7 +269,7 @@ test("new conversation uploads attachments before handing the first message to t
       <ConversationListPage />
     </MemoryRouter>,
   );
-  await screen.findByText("Cloud Model");
+  await screen.findByText("ark-model");
   fireEvent.click(screen.getByText("发送附件测试"));
   await waitFor(() => expect(mocks.upload).toHaveBeenCalledOnce());
   await waitFor(() =>
@@ -302,7 +301,7 @@ test("retry after an attachment upload fails reuses the same cloud conversation"
       <ConversationListPage />
     </MemoryRouter>,
   );
-  await screen.findByText("Cloud Model");
+  await screen.findByText("ark-model");
   fireEvent.click(screen.getByText("发送附件测试"));
   await screen.findByText("upload interrupted");
   expect(mocks.navigate).not.toHaveBeenCalled();
@@ -324,7 +323,7 @@ test("new conversation keeps the editor enabled while creation is pending", asyn
       <ConversationListPage />
     </MemoryRouter>,
   );
-  await screen.findByText("Cloud Model");
+  await screen.findByText("ark-model");
   fireEvent.click(screen.getByText("发送测试"));
   await waitFor(() => expect(mocks.create).toHaveBeenCalledOnce());
   expect(screen.getByTestId("new-composer").dataset).toMatchObject({ disabled: "false", loading: "true" });
@@ -344,7 +343,7 @@ test("repeated submit while creating cannot create duplicate conversations", asy
       <ConversationListPage />
     </MemoryRouter>,
   );
-  expect(await screen.findByText("Cloud Model")).toBeTruthy();
+  expect(await screen.findByText("ark-model")).toBeTruthy();
   fireEvent.click(screen.getByText("发送测试"));
   fireEvent.click(screen.getByText("发送测试"));
   expect(mocks.create).toHaveBeenCalledTimes(1);

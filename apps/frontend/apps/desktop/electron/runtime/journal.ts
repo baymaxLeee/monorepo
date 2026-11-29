@@ -84,7 +84,7 @@ export class LocalJournal {
     this.db = new DatabaseSync(join(directory, "runtime-v2.sqlite"));
     this.db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;");
     const version = Number(this.db.prepare("PRAGMA user_version").get()?.user_version ?? 0);
-    if (version !== 0 && version !== 2) {
+    if (![0, 2, 3].includes(version)) {
       this.db.close();
       throw new Error("本地 runtime 数据版本不兼容，请升级桌面应用");
     }
@@ -130,6 +130,18 @@ export class LocalJournal {
         PRAGMA user_version=2;
         COMMIT;`);
     }
+    if (version < 3) {
+      this.db.exec(`BEGIN IMMEDIATE;
+        ALTER TABLE items ADD COLUMN parent_id TEXT;
+        ALTER TABLE items ADD COLUMN created_at TEXT NOT NULL DEFAULT '';
+        ALTER TABLE threads ADD COLUMN leaf_id TEXT;
+        UPDATE items AS i SET parent_id=(SELECT id FROM items WHERE thread_id=i.thread_id AND sequence=i.sequence-1),
+          created_at=COALESCE((SELECT created_at FROM thread_turns WHERE id=i.turn_id),
+            (SELECT json_extract(metadata,'$.updatedAt') FROM threads WHERE id=i.thread_id));
+        UPDATE threads SET leaf_id=(SELECT id FROM items WHERE thread_id=threads.id ORDER BY sequence DESC LIMIT 1);
+        PRAGMA user_version=3;
+        COMMIT;`);
+    }
   }
 
   list(): LocalThread[] {
@@ -140,19 +152,59 @@ export class LocalJournal {
       .map((thread) => ({ ...thread, messages: [] }));
   }
 
-  get(id: string): LocalThread {
-    const row = this.db.prepare("SELECT metadata FROM threads WHERE id=?").get(id);
-    if (!row) throw new Error("本地会话不存在");
-    const metadata = parseThreadMetadata(String(row.metadata));
-    const messages = this.db
-      .prepare("SELECT value FROM items WHERE thread_id=? ORDER BY sequence")
-      .all(id)
-      .map((item) => JSON.parse(String(item.value)) as UIMessage);
-    return { ...metadata, messages };
+  private path(id: string, leaf: string | null) {
+    return this.db
+      .prepare(`WITH RECURSIVE path AS (
+      SELECT * FROM items WHERE thread_id=$thread AND id=$leaf UNION ALL
+      SELECT i.* FROM items i JOIN path p ON i.thread_id=p.thread_id AND i.id=p.parent_id
+    ) SELECT id,value FROM path ORDER BY sequence`)
+      .all({ thread: id, leaf });
   }
 
-  save(thread: LocalThread): void {
-    const { messages, ...metadata } = thread;
+  get(id: string, selectedLeaf?: string): LocalThread {
+    const row = this.db.prepare("SELECT metadata,leaf_id FROM threads WHERE id=?").get(id);
+    if (!row) throw new Error("本地会话不存在");
+    const metadata = parseThreadMetadata(String(row.metadata));
+    const messages = this.path(id, selectedLeaf ?? (row.leaf_id as string | null)).map(
+      (item) => JSON.parse(String(item.value)) as UIMessage,
+    );
+    return { ...metadata, messages, branches: this.branches(id, messages) };
+  }
+
+  private branches(id: string, path: UIMessage[]): NonNullable<LocalThread["branches"]> {
+    const rows = this.db
+      .prepare(
+        "SELECT id,parent_id,created_at,sequence,json_extract(value,'$.role') AS role FROM items WHERE thread_id=? ORDER BY sequence DESC",
+      )
+      .all(id);
+    const leaves = new Map<string, { id: string; sequence: number }>();
+    type Candidate = NonNullable<LocalThread["branches"]>[number]["candidates"][number];
+    const children = new Map<string | null, Candidate[]>();
+    for (const row of rows) {
+      const key = String(row.id),
+        parent = row.parent_id as string | null;
+      const leaf = leaves.get(key) ?? { id: key, sequence: Number(row.sequence) };
+      if (parent && leaf.sequence > (leaves.get(parent)?.sequence ?? -1)) leaves.set(parent, leaf);
+      const siblings = children.get(parent) ?? [];
+      siblings.push({
+        message_id: key,
+        leaf_message_id: leaf.id,
+        role: row.role as UIMessage["role"],
+        created_at: String(row.created_at),
+      });
+      children.set(parent, siblings);
+    }
+    return path.flatMap((message, index) => {
+      const parent = path[index - 1]?.id ?? null;
+      const candidates = children.get(parent) ?? [];
+      return candidates.length > 1
+        ? [{ parent_message_id: parent, selected_message_id: message.id, candidates: candidates.reverse() }]
+        : [];
+    });
+  }
+
+  save(thread: LocalThread, changePath = false): void {
+    const { messages, branches: _branches, ...metadata } = thread;
     this.db.exec("BEGIN IMMEDIATE");
     try {
       this.db
@@ -177,21 +229,36 @@ export class LocalJournal {
             thread.error,
           );
       }
-      const existing = this.db
-        .prepare("SELECT id, sequence FROM items WHERE thread_id=? ORDER BY sequence")
-        .all(thread.id);
-      for (const [index, row] of existing.entries()) {
-        if (Number(row.sequence) !== index || messages[index]?.id !== String(row.id)) {
-          throw new Error("local rollout history is not append-only");
-        }
+      const oldLeaf = this.db.prepare("SELECT leaf_id FROM threads WHERE id=?").get(thread.id)?.leaf_id as
+        | string
+        | null;
+      if (!changePath && oldLeaf && !messages.some((message) => message.id === oldLeaf)) {
+        throw new Error("local rollout history is not append-only");
       }
       const insert = this.db.prepare(
-        `INSERT INTO items(thread_id,id,sequence,turn_id,value) VALUES(?,?,?,?,?)
-         ON CONFLICT(thread_id,id) DO UPDATE SET value=excluded.value`,
+        `INSERT INTO items(thread_id,id,sequence,turn_id,value,parent_id,created_at) VALUES(?,?,?,?,?,?,?)
+         ON CONFLICT(thread_id,id) DO UPDATE SET value=excluded.value WHERE items.parent_id IS excluded.parent_id`,
+      );
+      let seq = Number(
+        this.db.prepare("SELECT COALESCE(MAX(sequence),-1) AS seq FROM items WHERE thread_id=?").get(thread.id)?.seq,
       );
       for (const [index, message] of messages.entries()) {
-        insert.run(thread.id, message.id, index, thread.turnId, JSON.stringify(message));
+        if (
+          !insert.run(
+            thread.id,
+            message.id,
+            ++seq,
+            thread.turnId,
+            JSON.stringify(message),
+            messages[index - 1]?.id ?? null,
+            thread.updatedAt,
+          ).changes
+        )
+          throw new Error("local rollout history is not append-only");
       }
+      this.db.prepare("UPDATE threads SET leaf_id=? WHERE id=?").run(messages.at(-1)?.id ?? null, thread.id);
+      if (changePath) this.db.prepare("DELETE FROM context_checkpoints WHERE thread_id=?").run(thread.id);
+      thread.branches = this.branches(thread.id, messages);
       this.db.exec("COMMIT");
     } catch (error) {
       this.db.exec("ROLLBACK");

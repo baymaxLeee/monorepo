@@ -1,4 +1,4 @@
-import { Plan, PlanContent, PlanHeader, Task, TaskTitle } from "@repo/ai-elements";
+import { Plan, PlanContent, PlanHeader, Task, TaskTitle, type WorkflowStatus } from "@repo/ai-elements";
 
 import { parseToolOutcome, toolOutcomePayload } from "../lib/tool-outcome";
 
@@ -148,9 +148,30 @@ export function ChatTodoListCard({
   }));
   const done = items.filter((item) => item.effective === "completed").length;
   const cancelled = items.filter((item) => item.effective === "cancelled").length;
+  const failed = items.filter((item) => item.effective === "failed").length;
+  const current =
+    items.find((item) => item.effective === "running") ??
+    items.find((item) => item.effective === "pending") ??
+    items.find((item) => item.effective === "failed") ??
+    items.find((item) => item.effective === "cancelled");
+  const status: WorkflowStatus = failed
+    ? "failed"
+    : current?.effective === "running" || current?.effective === "pending"
+      ? "running"
+      : cancelled
+        ? "cancelled"
+        : "completed";
+  const summary = current?.content ?? "全部任务已完成";
+  const progress = [
+    `${done}/${items.length} 已完成`,
+    cancelled ? `${cancelled} 已取消` : null,
+    failed ? `${failed} 失败` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   return (
     <Plan>
-      <PlanHeader title={`任务清单 · ${done}/${items.length}${cancelled ? ` · 已取消 ${cancelled}` : ""}`} />
+      <PlanHeader title={`计划：${summary}`} description={progress} status={status} />
       <PlanContent>
         {items.map((item) => (
           <Task key={item.id} status={item.effective}>

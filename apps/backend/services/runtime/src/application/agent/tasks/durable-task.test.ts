@@ -37,11 +37,9 @@ test("durable tool waits for the admitted task result", async () => {
       payload: {
         provider: {
           id: "provider",
-          name: "Image Provider",
           model: "image-model",
           baseUrl: "https://provider.example/v1",
           apiKey: "secret",
-          extraBody: {},
           contextWindow: 0,
           maxOutputTokens: 0,
           pricing: null,
@@ -84,11 +82,9 @@ test("durable tool reattaches when the first stream ends before Workflow linkage
       payload: {
         provider: {
           id: "provider",
-          name: "Image Provider",
           model: "image-model",
           baseUrl: "https://provider.example/v1",
           apiKey: "secret",
-          extraBody: {},
           contextWindow: 0,
           maxOutputTokens: 0,
           pricing: null,
@@ -130,11 +126,9 @@ test("durable tool reports a terminal task failure", async () => {
         payload: {
           provider: {
             id: "provider",
-            name: "Image Provider",
             model: "image-model",
             baseUrl: "https://provider.example/v1",
             apiKey: "secret",
-            extraBody: {},
             contextWindow: 0,
             maxOutputTokens: 0,
             pricing: null,
@@ -174,11 +168,9 @@ test("durable task helper does not submit an already-aborted tool call", async (
         payload: {
           provider: {
             id: "provider",
-            name: "Image Provider",
             model: "image-model",
             baseUrl: "https://provider.example/v1",
             apiKey: "secret",
-            extraBody: {},
             contextWindow: 0,
             maxOutputTokens: 0,
             pricing: null,

@@ -141,7 +141,7 @@ function SettingsForm({
                         .filter((provider) => provider.provider_kind === slot.kind && provider.is_enabled)
                         .map((provider) => (
                           <SelectItem key={provider.id} value={provider.id}>
-                            {provider.name} · {provider.model}
+                            {provider.model}
                           </SelectItem>
                         ))}
                     </SelectContent>

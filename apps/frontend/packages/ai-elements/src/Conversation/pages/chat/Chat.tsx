@@ -393,12 +393,12 @@ export function ChatSession({
         ) : modelRetry ? (
           <p
             role={modelRetry.state === "retrying" ? "status" : "alert"}
-            className="mx-auto w-full max-w-4xl px-4 text-sm text-muted-foreground"
+            className="mx-auto w-full max-w-3xl px-4 text-sm text-muted-foreground"
           >
             {modelRetryStatusText(modelRetry)}
           </p>
         ) : contextCompaction ? (
-          <p role="status" className="mx-auto w-full max-w-4xl px-4 text-sm text-muted-foreground">
+          <p role="status" className="mx-auto w-full max-w-3xl px-4 text-sm text-muted-foreground">
             {contextCompactionStatusText(contextCompaction)}
           </p>
         ) : null

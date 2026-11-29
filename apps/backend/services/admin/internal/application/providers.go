@@ -27,19 +27,16 @@ type TestProviderInput struct {
 type ProviderPublic struct {
 	Provider     domain.Provider
 	APIKeyMasked string
-	ExtraBody    map[string]any
 	Pricing      map[string]any
 }
 type ProviderInternal struct {
-	Provider  domain.Provider
-	APIKey    string
-	ExtraBody map[string]any
-	Pricing   map[string]any
+	Provider domain.Provider
+	APIKey   string
+	Pricing  map[string]any
 }
 type CreateProvider struct {
-	Name, Model, Kind, BaseURL, APIKey       string
+	Model, Kind, BaseURL, APIKey             string
 	ResponsesDialect                         *string
-	ExtraBody                                map[string]any
 	Pricing                                  map[string]any
 	ContextWindow, MaxOutputTokens           int
 	SupportsImageInput, IsDefault, IsEnabled bool
@@ -61,14 +58,14 @@ func (s ProviderService) public(p domain.Provider) (ProviderPublic, error) {
 	if err != nil {
 		return ProviderPublic{}, NewError(500, "provider_key_undecryptable", err.Error())
 	}
-	return ProviderPublic{Provider: p, APIKeyMasked: maskSecret(key), ExtraBody: parseObject(p.ExtraBody), Pricing: parseOptionalObject(p.PricingJSON)}, nil
+	return ProviderPublic{Provider: p, APIKeyMasked: maskSecret(key), Pricing: parseOptionalObject(p.PricingJSON)}, nil
 }
 func (s ProviderService) internal(p domain.Provider) (ProviderInternal, error) {
 	key, err := s.Keys.Decrypt(p.APIKeyEncrypted)
 	if err != nil {
 		return ProviderInternal{}, NewError(500, "provider_key_undecryptable", err.Error())
 	}
-	return ProviderInternal{Provider: p, APIKey: key, ExtraBody: parseObject(p.ExtraBody), Pricing: parseOptionalObject(p.PricingJSON)}, nil
+	return ProviderInternal{Provider: p, APIKey: key, Pricing: parseOptionalObject(p.PricingJSON)}, nil
 }
 func (s ProviderService) List(ctx context.Context, a Actor) ([]ProviderPublic, error) {
 	rows, err := s.Repository.List(ctx, a.WorkspaceID, a.TenantID)
@@ -146,14 +143,13 @@ func (s ProviderService) Create(ctx context.Context, a Actor, input CreateProvid
 	if err != nil {
 		return ProviderPublic{}, err
 	}
-	extra, _ := json.Marshal(input.ExtraBody)
 	var pricing *string
 	if input.Pricing != nil {
 		raw, _ := json.Marshal(input.Pricing)
 		text := string(raw)
 		pricing = &text
 	}
-	p := domain.Provider{ID: strings.ReplaceAll(uuid.NewString(), "-", "")[:12], UserID: a.UserID, WorkspaceID: a.WorkspaceID, TenantID: a.TenantID, Name: input.Name, Model: input.Model, Kind: input.Kind, ResponsesDialect: input.ResponsesDialect, BaseURL: baseURL, APIKeyEncrypted: encrypted, ExtraBody: string(extra), PricingJSON: pricing, ContextWindow: input.ContextWindow, MaxOutputTokens: input.MaxOutputTokens, SupportsImageInput: input.SupportsImageInput, IsDefault: input.IsDefault, IsEnabled: input.IsEnabled}
+	p := domain.Provider{ID: strings.ReplaceAll(uuid.NewString(), "-", "")[:12], UserID: a.UserID, WorkspaceID: a.WorkspaceID, TenantID: a.TenantID, Model: input.Model, Kind: input.Kind, ResponsesDialect: input.ResponsesDialect, BaseURL: baseURL, APIKeyEncrypted: encrypted, PricingJSON: pricing, ContextWindow: input.ContextWindow, MaxOutputTokens: input.MaxOutputTokens, SupportsImageInput: input.SupportsImageInput, IsDefault: input.IsDefault, IsEnabled: input.IsEnabled}
 	p, err = s.Repository.Create(ctx, p, input.IsDefault)
 	if err != nil {
 		return ProviderPublic{}, err
@@ -195,8 +191,6 @@ func (s ProviderService) Update(ctx context.Context, a Actor, value ProviderPubl
 			return ProviderPublic{}, err
 		}
 	}
-	extra, _ := json.Marshal(value.ExtraBody)
-	p.ExtraBody = string(extra)
 	if value.Pricing == nil {
 		p.PricingJSON = nil
 	} else {
@@ -269,7 +263,7 @@ func (s ProviderService) Test(ctx context.Context, a Actor, id string, input Tes
 	}
 	return s.Probe.Probe(ctx, ProviderProbeRequest{
 		Kind:    provider.Provider.Kind,
-		BaseURL: baseURL, APIKey: apiKey, Model: model, ExtraBody: provider.ExtraBody,
+		BaseURL: baseURL, APIKey: apiKey, Model: model,
 	}), nil
 }
 

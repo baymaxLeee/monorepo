@@ -3,7 +3,7 @@ import { getDesktopBridge, type LocalThread } from "@repo/runtime/desktop";
 import { cn, getErrorMessage } from "@repo/shared";
 import { SparklesIcon } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
-import { Link, Navigate, useParams } from "react-router-dom";
+import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 
 import { LocalSession } from "./LocalSession";
 import { LocalChatTransport } from "./transport";
@@ -12,9 +12,10 @@ interface LocalSessionRenderProps {
   bridge: NonNullable<ReturnType<typeof getDesktopBridge>>;
   thread: LocalThread;
   transport: LocalChatTransport;
+  onOpenFork: (id: string) => void;
 }
 
-const renderDefaultSession = ({ bridge, thread, transport }: LocalSessionRenderProps) => (
+const renderDefaultSession = ({ bridge, thread, transport, onOpenFork }: LocalSessionRenderProps) => (
   <div className="relative h-full min-h-0">
     <Link
       to={`/platform/chat/local/${thread.id}/agent-ui`}
@@ -26,7 +27,7 @@ const renderDefaultSession = ({ bridge, thread, transport }: LocalSessionRenderP
       <SparklesIcon className="size-4" aria-hidden="true" />
       Agent UI
     </Link>
-    <LocalSession bridge={bridge} initial={thread} transport={transport} />
+    <LocalSession key={thread.id} bridge={bridge} initial={thread} transport={transport} onOpenFork={onOpenFork} />
   </div>
 );
 
@@ -39,6 +40,7 @@ export function LocalSessionRoute({
 }) {
   const bridge = getDesktopBridge();
   const { id } = useParams();
+  const navigate = useNavigate();
   const [loaded, setLoaded] = useState<{ thread: LocalThread; transport: LocalChatTransport } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -88,7 +90,12 @@ export function LocalSessionRoute({
           {error}
         </p>
       ) : loaded?.thread.id === id ? (
-        renderSession({ bridge, thread: loaded.thread, transport: loaded.transport })
+        renderSession({
+          bridge,
+          thread: loaded.thread,
+          transport: loaded.transport,
+          onOpenFork: (next) => void navigate(`/platform/chat/local/${next}${uiAgent ? "/agent-ui" : ""}`),
+        })
       ) : (
         <Skeleton className="m-6 h-32" />
       )}

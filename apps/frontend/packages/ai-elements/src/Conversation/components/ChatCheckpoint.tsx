@@ -1,4 +1,5 @@
-import { Checkpoint, CheckpointIcon, CheckpointTrigger } from "@repo/ai-elements";
+import { MessageAction } from "@repo/ai-elements";
+import { Spinner } from "@repo/design-system";
 import { getErrorMessage } from "@repo/shared";
 import { GitBranchIcon } from "lucide-react";
 import { useRef, useState } from "react";
@@ -30,23 +31,19 @@ export function ChatCheckpoint({
     }
   }
   return (
-    <div className="mt-3">
-      <Checkpoint>
-        <CheckpointIcon>
-          <GitBranchIcon />
-        </CheckpointIcon>
-        <CheckpointTrigger
-          disabled={disabled || pending}
-          onClick={() => void create()}
-          tooltip="保留到此处的对话与当前文件快照；不回滚文件或重放工具。"
-        >
-          {pending ? "正在创建分支…" : "从此处创建分支"}
-        </CheckpointTrigger>
-      </Checkpoint>
+    <div className="contents">
+      <MessageAction
+        disabled={disabled || pending}
+        onClick={() => void create()}
+        label="从此处创建分支"
+        tooltip="从此处创建新会话，保留截至这条回答的对话记录"
+      >
+        {pending ? <Spinner /> : <GitBranchIcon />}
+      </MessageAction>
       {error && (
-        <p role="alert" className="mt-2 text-xs text-destructive">
+        <span role="alert" className="text-xs text-destructive">
           {error}
-        </p>
+        </span>
       )}
     </div>
   );

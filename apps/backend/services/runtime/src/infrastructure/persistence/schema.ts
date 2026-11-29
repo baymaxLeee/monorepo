@@ -39,7 +39,6 @@ export interface PersistedTurnResumeSnapshot {
       id: string;
       model: string;
       baseUrl: string;
-      extraBody: Record<string, unknown>;
       contextWindow: number;
       maxOutputTokens: number;
       supportsImageInput: boolean;

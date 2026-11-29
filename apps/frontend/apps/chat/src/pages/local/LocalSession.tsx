@@ -23,7 +23,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { selectLocalArtifact, useLocalArtifact } from "../../stores/useLocalArtifact";
 import { localSessionState } from "./local-session-state";
-import { localPromptMessageParts } from "./local-user-message";
+import { localPromptMessageParts, localUIMessageParts } from "./local-user-message";
 import { LocalComposerEndControls, LocalComposerStartControls } from "./LocalComposerControls";
 import type { LocalChatTransport } from "./transport";
 
@@ -33,12 +33,14 @@ export function LocalSession({
   transport,
   clientToolExecutor,
   preparePageContext,
+  onOpenFork,
 }: {
   bridge: DesktopBridge;
   initial: LocalThread;
   transport: LocalChatTransport;
   clientToolExecutor?: ClientToolExecutor;
   preparePageContext?: PreparePageContext;
+  onOpenFork?: (id: string) => void;
 }) {
   const [error, setError] = useState<string | null>(null);
   const [modelRetry, setModelRetry] = useState<ChatUIDataTypes["model-retry"] | null>(null);
@@ -261,6 +263,16 @@ export function LocalSession({
     [appContext, bridge, busy, chat, initial.id, preparePageContext, state.status, state.turnId],
   );
 
+  async function changeHistory(action: Parameters<NonNullable<DesktopBridge["changeHistory"]>>[2]) {
+    const leaf = chat.messages.at(-1)?.id;
+    if (!bridge.changeHistory || !leaf || busy || state.status === "waiting") throw new Error("当前无法修改会话历史");
+    pendingClientContinuation.current = false;
+    await bridge.changeHistory(initial.id, leaf, action, page ? { uiAgent: "ui-sdk" } : {});
+    const snapshot = await transport.load();
+    chat.messages = snapshot.messages as ChatUIMessage[];
+    setState(localSessionState(snapshot));
+    if (action.type !== "select") await chat.resumeStream();
+  }
   return (
     <ConversationSessionView
       promptRef={promptRef}
@@ -273,7 +285,19 @@ export function LocalSession({
       runActive={state.status === "running"}
       conversationId={initial.id}
       loading={false}
-      branches={[]}
+      branches={state.branches}
+      onFork={
+        bridge.forkThread && onOpenFork
+          ? async (target) => onOpenFork(await bridge.forkThread!(initial.id, target))
+          : undefined
+      }
+      onEditMessage={
+        bridge.changeHistory
+          ? (target, parts) => changeHistory({ type: "edit", target, parts: localUIMessageParts(parts) })
+          : undefined
+      }
+      onRegenerate={bridge.changeHistory ? (target) => changeHistory({ type: "regenerate", target }) : undefined}
+      onSelectBranch={bridge.changeHistory ? (target) => changeHistory({ type: "select", target }) : undefined}
       clientToolContinuation={{ canContinue: canContinueClientTool, pending: pendingClientContinuation }}
       onOpenWorkspaceFile={openWorkspaceFile}
       workspaceRoot={initial.workspace}
@@ -284,18 +308,18 @@ export function LocalSession({
       )}
       issue={
         error || state.error ? (
-          <p role="alert" className="mx-auto w-full max-w-4xl px-4 text-sm text-destructive">
+          <p role="alert" className="mx-auto w-full max-w-3xl px-4 text-sm text-destructive">
             {error ?? state.error}
           </p>
         ) : modelRetry ? (
           <p
             role={modelRetry.state === "retrying" ? "status" : "alert"}
-            className="mx-auto w-full max-w-4xl px-4 text-sm text-muted-foreground"
+            className="mx-auto w-full max-w-3xl px-4 text-sm text-muted-foreground"
           >
             {modelRetryStatusText(modelRetry)}
           </p>
         ) : contextCompaction ? (
-          <p role="status" className="mx-auto w-full max-w-4xl px-4 text-sm text-muted-foreground">
+          <p role="status" className="mx-auto w-full max-w-3xl px-4 text-sm text-muted-foreground">
             {contextCompactionStatusText(contextCompaction)}
           </p>
         ) : null
@@ -329,7 +353,7 @@ export function LocalSession({
               models={models}
               fallbackModel={{
                 id: state.providerId,
-                name: inferenceConfig?.providerName ?? inferenceConfig?.model ?? "推理模型",
+                model: inferenceConfig?.model ?? "推理模型",
               }}
               state={state}
               busy={busy}

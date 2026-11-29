@@ -8,7 +8,7 @@ import {
   MessageScrollerViewport,
 } from "./message-scroller";
 
-test("an unhandled Escape does not newly highlight the focused structural viewport", () => {
+test("the focused transcript stays free of a left-edge shadow during keyboard shortcuts", () => {
   const { container } = render(
     <MessageScrollerProvider>
       <MessageScroller>
@@ -21,14 +21,11 @@ test("an unhandled Escape does not newly highlight the focused structural viewpo
 
   const viewport = container.querySelector<HTMLElement>('[data-slot="message-scroller-viewport"]');
   expect(viewport).not.toBeNull();
-  expect(viewport?.getAttribute("class")).toContain("focus-visible:shadow-[inset_3px_0_var(--ring)]");
-
   viewport?.focus();
-  fireEvent.keyDown(viewport!, { key: "Escape" });
-  expect(document.activeElement).toBe(viewport);
-  expect(viewport?.getAttribute("class")).not.toContain("focus-visible:shadow-[inset_3px_0_var(--ring)]");
+  for (const key of ["Shift", "Meta", "Escape", "ArrowDown"]) {
+    fireEvent.keyDown(viewport!, { key, shiftKey: ["Shift", "Meta"].includes(key), metaKey: key === "Meta" });
+    expect(document.activeElement).toBe(viewport);
+    expect(viewport?.className).not.toContain("focus-visible:shadow-");
+  }
   expect(viewport?.getAttribute("class")).toContain("forced-colors:focus-visible:outline-2");
-
-  fireEvent.keyDown(viewport!, { key: "ArrowDown" });
-  expect(viewport?.getAttribute("class")).toContain("focus-visible:shadow-[inset_3px_0_var(--ring)]");
 });

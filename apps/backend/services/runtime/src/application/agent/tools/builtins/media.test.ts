@@ -35,8 +35,14 @@ test("media tools expose fixed-model durable generation with explicit user-confi
 
   const imageSchema = await asSchema(manifests[0]!.tool!.inputSchema).jsonSchema;
   const videoSchema = await asSchema(manifests[1]!.tool!.inputSchema).jsonSchema;
-  assert.deepEqual(imageSchema.required?.sort(), ["aspect_ratio", "prompts", "resolution"]);
-  assert.deepEqual(videoSchema.required?.sort(), ["duration_seconds", "prompt", "ratio", "resolution"]);
+  assert.deepEqual(imageSchema.required?.sort(), ["aspect_ratio", "prompts", "reference_file_ids", "resolution"]);
+  assert.deepEqual(videoSchema.required?.sort(), [
+    "duration_seconds",
+    "prompt",
+    "ratio",
+    "reference_file_ids",
+    "resolution",
+  ]);
   assert.equal(JSON.stringify([imageSchema, videoSchema]).includes("provider_id"), false);
   assert.match(manifests[0]?.tool?.description?.toString() ?? "", /Seedream/);
   assert.match(manifests[1]?.tool?.description?.toString() ?? "", /Seedance 2\.5/);

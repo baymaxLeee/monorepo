@@ -157,7 +157,7 @@ test("submission keeps the same pending indicator until assistant content arrive
   const replyRow = pending.closest('[data-slot="message-scroller-item"]');
   view.rerender(transcript([user, assistant], "streaming"));
   expect(screen.getByRole("status")).toBe(pending);
-  expect(screen.queryByText("思考中…")).toBeNull();
+  expect(screen.queryByText(/^思考中/)).toBeNull();
   view.rerender(
     transcript(
       [user, { ...assistant, parts: [{ type: "text", text: "first delta", state: "streaming" }] }],

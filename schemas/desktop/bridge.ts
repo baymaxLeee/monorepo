@@ -46,6 +46,11 @@ export interface LocalContextUsage {
 }
 
 export interface LocalThread {
+  branches?: Array<{
+    parent_message_id: string | null;
+    selected_message_id: string;
+    candidates: Array<{ message_id: string; leaf_message_id: string; role: UIMessage["role"]; created_at: string }>;
+  }>;
   id: string;
   mode: "local";
   title: string;
@@ -106,6 +111,11 @@ export interface DesktopBridge {
   ): Promise<LocalThread>;
   referenceFile(id: string, file: File): Promise<string>;
   getThread(id: string): Promise<LocalThread>;
+  forkThread?(id: string, target: string): Promise<string>;
+  changeHistory?(id: string, expectedLeaf: string, action:
+    | { type: "edit"; target: string; parts: LocalUserMessagePart[] }
+    | { type: "regenerate" | "select"; target: string }, clientCapabilities?: LocalClientCapabilities
+  ): Promise<void>;
   callAppTool(id:string, requestId:string, toolCallId:string, name:string, args:Record<string,unknown>):Promise<unknown>;
   cancelAppCall(id:string, requestId:string):Promise<void>;
   openStream(id: string): Promise<LocalStream>;

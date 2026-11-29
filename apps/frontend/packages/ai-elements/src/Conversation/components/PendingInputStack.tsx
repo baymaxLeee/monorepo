@@ -11,7 +11,7 @@ export const PendingInputStack = memo(function PendingInputStack({ inputs }: { i
   if (inputs.length === 0) return null;
 
   return (
-    <div className="mx-auto flex w-full max-w-4xl shrink-0 flex-col gap-2 px-4 pb-2">
+    <div className="mx-auto flex w-full max-w-3xl shrink-0 flex-col gap-2 px-4 pb-2">
       {inputs.map((input) => (
         <div key={input.id} className="flex w-full justify-end" aria-label="待发送消息">
           <div className="flex max-w-[85%] flex-col items-end gap-1 rounded-2xl bg-muted px-4 py-2 leading-relaxed">

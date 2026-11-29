@@ -12,12 +12,10 @@ import (
 
 type Provider struct {
 	ID                 string         `json:"id"`
-	Name               string         `json:"name"`
 	Model              string         `json:"model"`
 	ProviderKind       string         `json:"provider_kind"`
 	BaseURL            string         `json:"base_url"`
 	APIKey             string         `json:"api_key"`
-	ExtraBody          map[string]any `json:"extra_body"`
 	Pricing            *Pricing       `json:"pricing"`
 	ContextWindow      int64          `json:"context_window"`
 	MaxOutputTokens    int64          `json:"max_output_tokens"`
@@ -88,7 +86,7 @@ func (d *Directory) List(ctx context.Context, tenantID, workspaceID string) ([]P
 	providers := make([]Provider, 0, len(response.GetProviders()))
 	for _, item := range response.GetProviders() {
 		providers = append(providers, Provider{
-			ID: item.GetId(), Name: item.GetName(), Model: item.GetModel(), ProviderKind: providerKind(item.GetProviderKind()),
+			ID: item.GetId(), Model: item.GetModel(), ProviderKind: providerKind(item.GetProviderKind()),
 			Pricing: pricingFromProto(item.GetPricing()), IsDefault: item.GetIsDefault(), IsEnabled: item.GetIsEnabled(),
 		})
 	}
@@ -100,13 +98,9 @@ func actor(tenantID, workspaceID string) *commonv1.ActorContext {
 }
 
 func providerFromProto(value *adminv1.ModelProvider) Provider {
-	extra := map[string]any(nil)
-	if value.GetExtraBody() != nil {
-		extra = value.GetExtraBody().AsMap()
-	}
 	return Provider{
-		ID: value.GetId(), Name: value.GetName(), Model: value.GetModel(), ProviderKind: providerKind(value.GetProviderKind()),
-		BaseURL: value.GetBaseUrl(), APIKey: value.GetApiKey(), ExtraBody: extra, Pricing: pricingFromProto(value.GetPricing()),
+		ID: value.GetId(), Model: value.GetModel(), ProviderKind: providerKind(value.GetProviderKind()),
+		BaseURL: value.GetBaseUrl(), APIKey: value.GetApiKey(), Pricing: pricingFromProto(value.GetPricing()),
 		ContextWindow: int64(value.GetContextWindow()), MaxOutputTokens: int64(value.GetMaxOutputTokens()),
 		SupportsImageInput: value.GetSupportsImageInput(), IsDefault: value.GetIsDefault(), IsEnabled: value.GetIsEnabled(),
 	}

@@ -5,11 +5,9 @@ import { conversationTitlePart, generateConversationTitlePart, sanitizeConversat
 
 const provider = {
   id: "provider-id",
-  name: "Provider",
   model: "gpt-test",
   baseUrl: "https://8.8.8.8/responses",
   apiKey: "secret",
-  extraBody: {},
   contextWindow: 128_000,
   maxOutputTokens: 8_192,
 };

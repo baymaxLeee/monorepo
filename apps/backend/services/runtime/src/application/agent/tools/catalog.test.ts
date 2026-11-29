@@ -10,11 +10,9 @@ import { ToolCatalog, type HostPluginContext, type PluginSkillAssetLoader, type 
 
 const textProvider: LanguageProviderSnapshot = {
   id: "provider",
-  name: "Provider",
   model: "model",
   baseUrl: "https://example.com/v1",
   apiKey: "test",
-  extraBody: {},
   contextWindow: 128_000,
   maxOutputTokens: 4_096,
 };

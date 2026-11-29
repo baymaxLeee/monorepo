@@ -10,7 +10,7 @@ import (
 	"github.com/example/monorepo/admin/internal/application"
 )
 
-func TestProbeChatRetriesWithoutForcedToolChoiceWhenThinkingRejectsIt(t *testing.T) {
+func TestProbeChatRetriesWithoutForcedToolChoiceWhenProviderRejectsIt(t *testing.T) {
 	t.Parallel()
 
 	requests := 0
@@ -37,8 +37,8 @@ func TestProbeChatRetriesWithoutForcedToolChoiceWhenThinkingRejectsIt(t *testing
 			if _, exists := body["tool_choice"]; exists {
 				t.Errorf("fallback request forced tool_choice: %#v", body["tool_choice"])
 			}
-			if got := body["reasoning_effort"]; got != "high" {
-				t.Errorf("reasoning_effort = %#v, want high", got)
+			if _, exists := body["reasoning_effort"]; exists {
+				t.Errorf("unexpected configured reasoning_effort: %#v", body)
 			}
 			writeProbeJSON(t, w, map[string]any{
 				"id": "response-1",
@@ -60,14 +60,7 @@ func TestProbeChatRetriesWithoutForcedToolChoiceWhenThinkingRejectsIt(t *testing
 	defer server.Close()
 
 	result := New().Probe(context.Background(), application.ProviderProbeRequest{
-		Kind:    "chat",
-		BaseURL: server.URL,
-		APIKey:  "test-key",
-		Model:   "kimi-k3-1-pro-261024",
-		ExtraBody: map[string]any{
-			"reasoning_effort": "high",
-			"thinking":         map[string]any{"type": "enabled"},
-		},
+		Kind: "chat", BaseURL: server.URL, APIKey: "test-key", Model: "kimi-k3-1-pro-261024",
 	})
 
 	if !result.OK {
@@ -155,7 +148,6 @@ func TestProbeImageChecksArkConnectivityWithoutGeneratingImage(t *testing.T) {
 
 	result := New().Probe(context.Background(), application.ProviderProbeRequest{
 		Kind: "image", BaseURL: server.URL, APIKey: "test-key", Model: "seedream-model",
-		ExtraBody: map[string]any{"size": "2K", "watermark": false},
 	})
 	if !result.OK || result.Sample == nil || *result.Sample != "Ark API authenticated; image model seedream-model was not invoked" {
 		t.Fatalf("probe result = %#v", result)

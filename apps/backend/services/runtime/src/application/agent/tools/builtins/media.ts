@@ -103,7 +103,6 @@ function emittedDataSchema<T>(schema: z.ZodType<T>): z.ZodType<ToolEmission<T>> 
 const referenceFileIdsSchema = z
   .array(z.string().min(1).max(32))
   .max(5)
-  .default([])
   .describe("Runtime Session image file ids to use as generation or editing references.");
 
 const generateImagesInputSchema = z.object({
@@ -255,10 +254,11 @@ async function* generateVideo(
           sessionId: context.sessionId,
           provider: {
             ...provider,
-            extraBody: { ...provider.extraBody, ratio: input.ratio, resolution: input.resolution },
           },
           prompt: input.prompt,
           references: references.map(({ assetId, revisionId }) => ({ assetId, revisionId })),
+          ratio: input.ratio,
+          resolution: input.resolution,
           durationSeconds: input.duration_seconds,
           filename,
           idempotencyKey: ownerRef,

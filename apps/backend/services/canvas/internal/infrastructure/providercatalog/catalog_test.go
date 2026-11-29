@@ -22,7 +22,7 @@ func (server *providerServer) GetProvider(_ context.Context, request *adminv1.Ge
 	if request.GetActor().GetTenantId() != "tenant-1" || request.GetActor().GetWorkspaceId() != "workspace-1" {
 		server.t.Fatalf("unexpected scope: %#v", request.GetActor())
 	}
-	return &adminv1.GetProviderResponse{Provider: &adminv1.ModelProvider{Id: "chat-provider", Name: "Chat", Model: "chat-model", ProviderKind: adminv1.ProviderKind_PROVIDER_KIND_CHAT, IsEnabled: true}}, nil
+	return &adminv1.GetProviderResponse{Provider: &adminv1.ModelProvider{Id: "chat-provider", Model: "chat-model", ProviderKind: adminv1.ProviderKind_PROVIDER_KIND_CHAT, IsEnabled: true}}, nil
 }
 
 func testDirectory(t *testing.T) *admin.Directory {

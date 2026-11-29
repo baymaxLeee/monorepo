@@ -12,11 +12,9 @@ const workloadHeaders = {
 
 const provider = {
   id: "provider-1",
-  name: "Provider",
   model: "model-1",
   baseUrl: "https://provider.example/v1",
   apiKey: "secret",
-  extraBody: {},
   contextWindow: 128_000,
   maxOutputTokens: 8_192,
   supportsImageInput: true,

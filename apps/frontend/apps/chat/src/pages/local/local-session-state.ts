@@ -2,6 +2,7 @@ import type { LocalThread } from "@repo/runtime/desktop";
 
 export function localSessionState(thread: LocalThread) {
   return {
+    branches: thread.branches ?? [],
     title: thread.title,
     status: thread.status,
     turnId: thread.turnId,

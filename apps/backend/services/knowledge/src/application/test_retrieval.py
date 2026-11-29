@@ -11,11 +11,9 @@ def _provider(model: str) -> ProviderSnapshot:
     return ProviderSnapshot(
         id=model,
         user_id="user",
-        name=model,
         model=model,
         base_url="https://models.invalid/v1",
         api_key="secret",
-        extra_body={},
         is_default=True,
         is_enabled=True,
     )

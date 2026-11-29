@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { realpath, rm } from "node:fs/promises";
+import { cp, realpath, rm, stat } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 
 import type { LanguageModelV4Middleware } from "@ai-sdk/provider";
@@ -57,6 +57,7 @@ import {
 import type { ZodType } from "zod";
 
 import type {
+  DesktopBridge,
   DesktopEvent,
   LocalApprovalPolicy,
   LocalClientCapabilities,
@@ -270,9 +271,9 @@ export class DesktopSessionManager {
   get(id: string) {
     return this.current.get(id) ?? this.journal.get(id);
   }
-  private save(thread: LocalThread) {
+  private save(thread: LocalThread, changePath = false) {
     thread.updatedAt = new Date().toISOString();
-    this.journal.save(thread);
+    this.journal.save(thread, changePath);
     this.options.emit({ type: "thread", thread: structuredClone(thread) });
   }
   private emitStreamChunk(threadId: string, chunk: UIMessageChunk) {
@@ -338,6 +339,82 @@ export class DesktopSessionManager {
   }
   openStream(id: string) {
     return { thread: this.get(id), segment: this.segments.get(id) ?? null };
+  }
+  async forkThread(id: string, target: string) {
+    const source = this.journal.get(id);
+    if (this.closed || this.active.has(id) || source.status === "waiting") throw new Error("请先结束当前轮次");
+    const index = source.messages.findIndex((m) => m.id === target && m.role === "assistant");
+    if (index < 0) throw new Error("回答不存在");
+    const newId = randomUUID();
+    const oldRoot = attachmentDirectory(this.options.directory, id);
+    const newRoot = attachmentDirectory(this.options.directory, newId);
+    try {
+      const exists = await stat(oldRoot).catch((err: NodeJS.ErrnoException) => {
+        if (err.code !== "ENOENT") throw err;
+        return null;
+      });
+      if (exists) await cp(oldRoot, newRoot, { recursive: true, errorOnExist: true, force: false });
+      const messages: UIMessage[] = JSON.parse(
+        JSON.stringify(source.messages.slice(0, index + 1)),
+        (_key, value: unknown) => (typeof value === "string" ? value.replaceAll(oldRoot + "/", newRoot + "/") : value),
+      );
+      this.save({
+        ...source,
+        id: newId,
+        title: source.title + " · 分支",
+        messages: finalizeInterruptedMessages(messages, "已在原会话结束"),
+        turnId: null,
+        status: "idle",
+        pendingInputs: [],
+        contextUsage: null,
+        error: null,
+        clientCapabilities: {},
+      });
+      return newId;
+    } catch (error) {
+      await rm(newRoot, { recursive: true, force: true });
+      throw error;
+    }
+  }
+  changeHistory(
+    id: string,
+    expectedLeaf: string,
+    action: Parameters<NonNullable<DesktopBridge["changeHistory"]>>[2],
+    clientCapabilities: LocalClientCapabilities = {},
+  ) {
+    if (this.closed || this.active.has(id)) throw new Error("当前无法修改会话历史");
+    const thread = this.journal.get(id);
+    if (thread.status === "waiting" || thread.status === "running") throw new Error("请先结束当前轮次");
+    if (thread.messages.at(-1)?.id !== expectedLeaf) throw new Error("会话历史已变化，请重新选择消息");
+    thread.contextUsage = null;
+    thread.pendingInputs = [];
+    thread.error = null;
+    if (action.type === "select") {
+      if (
+        !thread.branches?.some((group) =>
+          group.candidates.some((candidate) => candidate.leaf_message_id === action.target),
+        )
+      )
+        throw new Error("候选回答不存在");
+      thread.messages = this.journal.get(id, action.target).messages;
+      thread.turnId = null;
+      thread.status = "idle";
+      this.save(thread, true);
+      this.segments.delete(id);
+      return;
+    }
+    const index = thread.messages.findIndex((message) => message.id === action.target);
+    if (thread.messages[index]?.role !== (action.type === "edit" ? "user" : "assistant"))
+      throw new Error("消息不可编辑或重新生成");
+    thread.messages = thread.messages.slice(0, index);
+    thread.messages.push(
+      action.type === "edit"
+        ? { id: randomUUID(), role: "user", parts: action.parts }
+        : { id: randomUUID(), role: "assistant", parts: [] },
+    );
+    thread.turnId = randomUUID();
+    thread.clientCapabilities = structuredClone(clientCapabilities);
+    this.start(thread, true);
   }
   send(id: string, parts: LocalUserMessagePart[], messageId: string, clientCapabilities: LocalClientCapabilities = {}) {
     if (this.active.has(id)) throw new Error("当前会话仍在执行");
@@ -438,18 +515,18 @@ export class DesktopSessionManager {
     thread.reasoningEffort = reasoningEffort;
     this.save(thread);
   }
-  private start(thread: LocalThread) {
+  private start(thread: LocalThread, changePath = false) {
     if (this.closed) throw new Error("本地运行时正在关闭");
+    thread.status = "running";
+    thread.error = null;
+    this.save(thread, changePath);
     this.segments.set(thread.id, {
       id: randomUUID(),
       messages: structuredClone(thread.messages),
       chunks: [],
       done: false,
     });
-    thread.status = "running";
-    thread.error = null;
     this.current.set(thread.id, thread);
-    this.save(thread);
     const turn = new RuntimeTurn();
     const turnId = thread.turnId;
     if (!turnId) throw new Error("本地轮次缺少标识");
@@ -574,6 +651,8 @@ export class DesktopSessionManager {
       },
     };
     const original = structuredClone(thread.messages);
+    const reserved = original.at(-1);
+    const reservedId = reserved?.role === "assistant" && reserved.parts.length === 0 ? original.pop()?.id : undefined;
     const checkpoint = this.journal.getCheckpoint(thread.id);
     const projected = await projectRuntimeContext({
       messages: original,
@@ -586,7 +665,7 @@ export class DesktopSessionManager {
       onCompaction: publishContextCompaction,
       saveCheckpoint: async (checkpoint) => this.journal.saveCheckpoint(thread.id, checkpoint),
     });
-    const assistantId = original.at(-1)?.role === "assistant" ? original.at(-1)!.id : randomUUID();
+    const assistantId = reservedId ?? (original.at(-1)?.role === "assistant" ? original.at(-1)!.id : randomUUID());
     return {
       messages: projected.messages,
       settings: {

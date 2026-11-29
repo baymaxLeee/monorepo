@@ -78,7 +78,7 @@ func apiRoot(raw string) string {
 }
 
 func (c Client) probeChat(ctx context.Context, request application.ProviderProbeRequest) (string, error) {
-	body := filtered(request.ExtraBody, "model", "input", "instructions", "max_output_tokens", "stream", "store", "previous_response_id", "tools", "tool_choice")
+	body := map[string]any{}
 	body["model"] = request.Model
 	body["instructions"] = "You are a helpful assistant."
 	body["input"] = "Call provider_connectivity_probe with value ping."
@@ -108,7 +108,7 @@ func (c Client) probeChat(ctx context.Context, request application.ProviderProbe
 		return "", fmt.Errorf("api: Responses function calling returned no function_call")
 	}
 	functionOutput := map[string]any{"type": "function_call_output", "call_id": call["call_id"], "output": `{"value":"ping"}`}
-	second := filtered(request.ExtraBody, "model", "input", "instructions", "max_output_tokens", "stream", "store", "previous_response_id", "tools", "tool_choice")
+	second := map[string]any{}
 	second["model"], second["max_output_tokens"], second["stream"], second["store"] = request.Model, 512, false, true
 	second["input"] = []any{functionOutput}
 	second["previous_response_id"] = first["id"]
@@ -155,7 +155,7 @@ func (c Client) probeArkDataPlane(ctx context.Context, request application.Provi
 func (c Client) probeEmbedding(ctx context.Context, request application.ProviderProbeRequest) (string, error) {
 	multimodal := strings.Contains(strings.ToLower(request.Model), "vision") || strings.Contains(strings.ToLower(request.Model), "multimodal")
 	path := "/embeddings"
-	body := filtered(request.ExtraBody, "model", "input", "encoding_format")
+	body := map[string]any{}
 	body["model"] = request.Model
 	body["input"] = "connectivity ping"
 	label := "embedding"
@@ -208,20 +208,6 @@ func (c Client) doJSON(ctx context.Context, method, target, apiKey string, body 
 		}
 	}
 	return value, nil
-}
-
-func filtered(source map[string]any, reserved ...string) map[string]any {
-	blocked := make(map[string]struct{}, len(reserved))
-	for _, key := range reserved {
-		blocked[key] = struct{}{}
-	}
-	result := map[string]any{}
-	for key, value := range source {
-		if _, exists := blocked[key]; !exists {
-			result[key] = value
-		}
-	}
-	return result
 }
 
 func embeddingDimension(data any) int {

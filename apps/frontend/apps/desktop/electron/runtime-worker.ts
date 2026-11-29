@@ -7,7 +7,7 @@ import { z } from "zod";
 
 import { inferenceConfigSchema } from "../contracts/inference.generated";
 import { appToolCall, cancelAppCall } from "./local-app-call";
-import { parseLocalUserMessageParts } from "./local-user-message";
+import { historyRequest, parseLocalUserMessageParts } from "./local-user-message";
 import { importAttachmentRequest, workspaceFileRequest } from "./runtime/attachments";
 import { DesktopSessionManager } from "./runtime/session-manager";
 
@@ -164,6 +164,15 @@ async function dispatch(method: string, payload: unknown) {
       return runtime.openStream(idSchema.parse(payload));
     case "get":
       return runtime.get(idSchema.parse(payload));
+    case "forkThread": {
+      const p = z.strictObject({ id: idSchema, target: idSchema }).parse(payload);
+      return runtime.forkThread(p.id, p.target);
+    }
+    case "changeHistory": {
+      const p = historyRequest.parse(payload);
+      runtime.changeHistory(p.id, p.expectedLeaf, p.action, p.clientCapabilities);
+      return null;
+    }
     case "send": {
       const p = z
         .object({

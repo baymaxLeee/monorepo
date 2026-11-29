@@ -40,6 +40,9 @@ if (process.isMainFrame && expected && location.origin === decodeURIComponent(ex
       });
     },
     getThread: (id) => call("get", id),
+    forkThread: (id, target) => call("forkThread", { id, target }),
+    changeHistory: (id, expectedLeaf, action, clientCapabilities) =>
+      call("changeHistory", { id, expectedLeaf, action, clientCapabilities }),
     callAppTool: (id, requestId, toolCallId, name, args) =>
       call("callAppTool", { id, requestId, toolCallId, name, args }),
     cancelAppCall: (id, requestId) => call("cancelAppCall", { id, requestId }),

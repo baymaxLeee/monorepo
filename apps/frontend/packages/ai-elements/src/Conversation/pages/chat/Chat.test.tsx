@@ -99,9 +99,7 @@ vi.mock("@repo/api/chat", () => ({
   updateConversationExecutionPolicy: state.updatePolicy,
 }));
 vi.mock("@repo/api/admin", () => ({
-  listProviders: vi.fn(async () => [
-    { id: "provider", name: "Model", model: "model", provider_kind: "chat", is_enabled: true },
-  ]),
+  listProviders: vi.fn(async () => [{ id: "provider", model: "model", provider_kind: "chat", is_enabled: true }]),
   listSkills: vi.fn(async () => []),
 }));
 vi.mock("../../lib/transport", () => ({ createConversationTransport: vi.fn(() => ({})) }));

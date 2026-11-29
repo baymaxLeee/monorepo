@@ -84,13 +84,9 @@ func (resolver *CapabilityResolver) ResolveProvider(
 	if provider.GetProviderKind() != adminv1.ProviderKind_PROVIDER_KIND_CHAT || !provider.GetIsEnabled() {
 		return application.RuntimeProviderCapability{}, errors.New("selected Runtime provider is not an enabled chat provider")
 	}
-	extraBody := map[string]any{}
-	if provider.GetExtraBody() != nil {
-		extraBody = provider.GetExtraBody().AsMap()
-	}
 	return application.RuntimeProviderCapability{
-		ID: provider.GetId(), Name: provider.GetName(), Model: provider.GetModel(), BaseURL: provider.GetBaseUrl(),
-		APIKey: provider.GetApiKey(), ExtraBody: extraBody, ContextWindow: int(provider.GetContextWindow()),
+		ID: provider.GetId(), Model: provider.GetModel(), BaseURL: provider.GetBaseUrl(),
+		APIKey: provider.GetApiKey(), ContextWindow: int(provider.GetContextWindow()),
 		MaxOutputTokens: int(provider.GetMaxOutputTokens()), SupportsImageInput: provider.GetSupportsImageInput(),
 		ProviderKind: "chat",
 	}, nil
@@ -120,10 +116,6 @@ func (resolver *CapabilityResolver) resolveMedia(
 		if provider == nil || !provider.GetIsEnabled() || provider.GetProviderKind() != kind {
 			return application.RuntimeMediaCapabilities{}, fmt.Errorf("admin returned an invalid Runtime media provider %s", summary.GetId())
 		}
-		extraBody := map[string]any{}
-		if provider.GetExtraBody() != nil {
-			extraBody = provider.GetExtraBody().AsMap()
-		}
 		var pricing *application.RuntimeProviderPricing
 		if value := provider.GetPricing(); value != nil {
 			unit := "generated_item"
@@ -139,8 +131,8 @@ func (resolver *CapabilityResolver) resolveMedia(
 			providerKind = "video"
 		}
 		providers = append(providers, application.RuntimeMediaProviderCapability{
-			ID: provider.GetId(), Name: provider.GetName(), Model: provider.GetModel(), BaseURL: provider.GetBaseUrl(),
-			APIKey: provider.GetApiKey(), ExtraBody: extraBody, ContextWindow: int(provider.GetContextWindow()),
+			ID: provider.GetId(), Model: provider.GetModel(), BaseURL: provider.GetBaseUrl(),
+			APIKey: provider.GetApiKey(), ContextWindow: int(provider.GetContextWindow()),
 			MaxOutputTokens: int(provider.GetMaxOutputTokens()), Pricing: pricing, ProviderKind: providerKind,
 			IsDefault: provider.GetIsDefault(),
 		})

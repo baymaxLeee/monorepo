@@ -9,7 +9,7 @@ import { DesktopAuth } from "./auth";
 import { APP_ORIGIN, APP_SCHEME, APP_URL, registerEmbeddedPlatform } from "./embedded-platform";
 import { RuntimeHost } from "./host-runtime";
 import { appToolCall, cancelAppCall } from "./local-app-call";
-import { parseLocalUserMessageParts } from "./local-user-message";
+import { historyRequest, parseLocalUserMessageParts } from "./local-user-message";
 import { selectPlatform } from "./platform-selector";
 import { type PackagedPlatform, platformLaunch, platformUrl } from "./platform-url";
 import { resolveRuntimeHome, scopedSessionDirectory } from "./runtime-home";
@@ -242,6 +242,10 @@ async function start() {
         if (confirmed.response === 1) await scopedCall("remove", threadId);
         return null;
       }
+      case "changeHistory":
+        return scopedCall(method, historyRequest.parse(payload));
+      case "forkThread":
+        return scopedCall(method, z.strictObject({ id, target: id }).parse(payload));
       case "send":
         return scopedCall("send", {
           ...z

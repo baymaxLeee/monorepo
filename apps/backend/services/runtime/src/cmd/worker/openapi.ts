@@ -17,11 +17,9 @@ const providerCapabilitySchema = {
   additionalProperties: false,
   required: [
     "id",
-    "name",
     "model",
     "baseUrl",
     "apiKey",
-    "extraBody",
     "contextWindow",
     "maxOutputTokens",
     "pricing",
@@ -30,11 +28,9 @@ const providerCapabilitySchema = {
   ],
   properties: {
     id: { type: "string", minLength: 1 },
-    name: { type: "string", minLength: 1 },
     model: { type: "string", minLength: 1 },
     baseUrl: { type: "string", format: "uri" },
     apiKey: { type: "string", minLength: 1, writeOnly: true },
-    extraBody: { type: "object", additionalProperties: true },
     contextWindow: { type: "integer", minimum: 0 },
     maxOutputTokens: { type: "integer", minimum: 0 },
     pricing: nullable({
@@ -76,7 +72,7 @@ const videoReferenceSchema = {
 const imageGenerationTaskPayloadSchema = {
   type: "object",
   additionalProperties: false,
-  required: ["provider", "prompts", "references", "idempotencyKey"],
+  required: ["provider", "prompts", "size", "references", "idempotencyKey"],
   properties: {
     sessionId: { type: "string" },
     provider: ref("ProviderCapability"),
@@ -86,7 +82,7 @@ const imageGenerationTaskPayloadSchema = {
       maxItems: 6,
       items: { type: "string", minLength: 1, maxLength: 4_000 },
     },
-    size: { type: "string", pattern: "^\\d+x\\d+$", default: "2048x2048" },
+    size: { type: "string", pattern: "^\\d+x\\d+$" },
     references: { type: "array", maxItems: 5, items: ref("ImageReference") },
     idempotencyKey: { type: "string", minLength: 1, maxLength: 120 },
   },
@@ -95,12 +91,23 @@ const imageGenerationTaskPayloadSchema = {
 const videoGenerationTaskPayloadSchema = {
   type: "object",
   additionalProperties: false,
-  required: ["provider", "prompt", "references", "filename", "idempotencyKey"],
+  required: [
+    "provider",
+    "prompt",
+    "references",
+    "ratio",
+    "resolution",
+    "durationSeconds",
+    "filename",
+    "idempotencyKey",
+  ],
   properties: {
     sessionId: { type: "string" },
     provider: ref("ProviderCapability"),
     prompt: { type: "string", minLength: 1, maxLength: 4_000 },
     references: { type: "array", maxItems: 5, items: ref("VideoReference") },
+    ratio: { type: "string" },
+    resolution: { type: "string" },
     durationSeconds: { type: "integer", minimum: 4, maximum: 30 },
     filename: { type: "string", minLength: 1, maxLength: 160 },
     idempotencyKey: { type: "string", minLength: 1, maxLength: 120 },

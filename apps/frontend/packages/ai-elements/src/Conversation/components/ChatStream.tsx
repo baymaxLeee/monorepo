@@ -158,7 +158,7 @@ export const ChatStreamContent = memo(function ChatStreamContent({
 export const ChatStream = memo(function ChatStream({ scrollRef, ...content }: ChatStreamProps) {
   return (
     <Conversation className="min-h-0 flex-1 basis-0" scrollRef={scrollRef}>
-      <ConversationContent className="mx-auto w-full max-w-4xl gap-6 px-4 py-6">
+      <ConversationContent className="mx-auto w-full max-w-3xl gap-8 px-4 py-6">
         <ChatStreamContent {...content} />
       </ConversationContent>
       <ConversationScrollButton />

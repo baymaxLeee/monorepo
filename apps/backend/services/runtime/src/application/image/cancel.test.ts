@@ -7,11 +7,9 @@ const input = {
   sessionId: "session",
   provider: {
     id: "provider",
-    name: "Image Provider",
     model: "image-model",
     baseUrl: "https://provider.example/v1",
     apiKey: "secret",
-    extraBody: {},
     contextWindow: 0,
     maxOutputTokens: 0,
     pricing: null,

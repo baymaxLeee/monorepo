@@ -3,11 +3,8 @@ import test from "node:test";
 
 import { clampArkDuration } from "./limits.js";
 
-test("provider durations stay within supported bounds, including malformed inputs", () => {
+test("provider durations stay within supported bounds", () => {
   for (const [input, expected] of [
-    [undefined, 12],
-    [NaN, 12],
-    [Infinity, 12],
     [-1, 4],
     [4.4, 4],
     [14.8, 15],
@@ -16,4 +13,9 @@ test("provider durations stay within supported bounds, including malformed input
   ] as const) {
     assert.equal(clampArkDuration(input), expected, `duration ${input}`);
   }
+});
+
+test("provider durations reject missing or malformed caller input instead of defaulting", () => {
+  assert.throws(() => clampArkDuration(Number.NaN), /finite number/);
+  assert.throws(() => clampArkDuration(Number.POSITIVE_INFINITY), /finite number/);
 });

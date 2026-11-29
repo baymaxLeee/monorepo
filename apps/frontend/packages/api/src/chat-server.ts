@@ -90,8 +90,6 @@ export const RuntimeMediaProviderCapabilityProviderKind = {
   video: "video",
 } as const;
 
-export type RuntimeMediaProviderCapabilityExtraBody = { [key: string]: unknown };
-
 /**
  * @nullable
  */
@@ -107,13 +105,11 @@ export interface RuntimeMediaProviderCapability {
   baseUrl: string;
   /** @minimum 0 */
   contextWindow: number;
-  extraBody: RuntimeMediaProviderCapabilityExtraBody;
   id: string;
   isDefault: boolean;
   /** @minimum 0 */
   maxOutputTokens: number;
   model: string;
-  name: string;
   /** @nullable */
   pricing: RuntimeMediaProviderCapabilityPricing;
   providerKind: RuntimeMediaProviderCapabilityProviderKind;
@@ -147,8 +143,6 @@ export interface MemoryDatum {
   id: string;
 }
 
-export type RuntimeProviderCapabilityExtraBody = { [key: string]: unknown };
-
 export interface RuntimeProviderCapability {
   /**
    * @minLength 1
@@ -159,7 +153,6 @@ export interface RuntimeProviderCapability {
   baseUrl: string;
   /** @minimum 1 */
   contextWindow: number;
-  extraBody: RuntimeProviderCapabilityExtraBody;
   /**
    * @minLength 1
    * @maxLength 32
@@ -172,11 +165,6 @@ export interface RuntimeProviderCapability {
    * @maxLength 120
    */
   model: string;
-  /**
-   * @minLength 1
-   * @maxLength 120
-   */
-  name: string;
   /** @maxLength 64 */
   providerKind?: string;
   supportsImageInput: boolean;

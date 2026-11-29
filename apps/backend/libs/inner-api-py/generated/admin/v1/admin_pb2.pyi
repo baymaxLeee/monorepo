@@ -58,16 +58,14 @@ class ProviderPricing(_message.Message):
     def __init__(self, currency: _Optional[str] = ..., unit: _Optional[_Union[PricingUnit, str]] = ..., unit_price_micros: _Optional[int] = ...) -> None: ...
 
 class ModelProvider(_message.Message):
-    __slots__ = ("id", "user_id", "name", "model", "provider_kind", "responses_dialect", "base_url", "api_key", "extra_body", "pricing", "context_window", "max_output_tokens", "supports_image_input", "is_default", "is_enabled")
+    __slots__ = ("id", "user_id", "model", "provider_kind", "responses_dialect", "base_url", "api_key", "pricing", "context_window", "max_output_tokens", "supports_image_input", "is_default", "is_enabled")
     ID_FIELD_NUMBER: _ClassVar[int]
     USER_ID_FIELD_NUMBER: _ClassVar[int]
-    NAME_FIELD_NUMBER: _ClassVar[int]
     MODEL_FIELD_NUMBER: _ClassVar[int]
     PROVIDER_KIND_FIELD_NUMBER: _ClassVar[int]
     RESPONSES_DIALECT_FIELD_NUMBER: _ClassVar[int]
     BASE_URL_FIELD_NUMBER: _ClassVar[int]
     API_KEY_FIELD_NUMBER: _ClassVar[int]
-    EXTRA_BODY_FIELD_NUMBER: _ClassVar[int]
     PRICING_FIELD_NUMBER: _ClassVar[int]
     CONTEXT_WINDOW_FIELD_NUMBER: _ClassVar[int]
     MAX_OUTPUT_TOKENS_FIELD_NUMBER: _ClassVar[int]
@@ -76,38 +74,34 @@ class ModelProvider(_message.Message):
     IS_ENABLED_FIELD_NUMBER: _ClassVar[int]
     id: str
     user_id: str
-    name: str
     model: str
     provider_kind: ProviderKind
     responses_dialect: ResponsesDialect
     base_url: str
     api_key: str
-    extra_body: _struct_pb2.Struct
     pricing: ProviderPricing
     context_window: int
     max_output_tokens: int
     supports_image_input: bool
     is_default: bool
     is_enabled: bool
-    def __init__(self, id: _Optional[str] = ..., user_id: _Optional[str] = ..., name: _Optional[str] = ..., model: _Optional[str] = ..., provider_kind: _Optional[_Union[ProviderKind, str]] = ..., responses_dialect: _Optional[_Union[ResponsesDialect, str]] = ..., base_url: _Optional[str] = ..., api_key: _Optional[str] = ..., extra_body: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., pricing: _Optional[_Union[ProviderPricing, _Mapping]] = ..., context_window: _Optional[int] = ..., max_output_tokens: _Optional[int] = ..., supports_image_input: _Optional[bool] = ..., is_default: _Optional[bool] = ..., is_enabled: _Optional[bool] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., user_id: _Optional[str] = ..., model: _Optional[str] = ..., provider_kind: _Optional[_Union[ProviderKind, str]] = ..., responses_dialect: _Optional[_Union[ResponsesDialect, str]] = ..., base_url: _Optional[str] = ..., api_key: _Optional[str] = ..., pricing: _Optional[_Union[ProviderPricing, _Mapping]] = ..., context_window: _Optional[int] = ..., max_output_tokens: _Optional[int] = ..., supports_image_input: _Optional[bool] = ..., is_default: _Optional[bool] = ..., is_enabled: _Optional[bool] = ...) -> None: ...
 
 class ProviderCatalogItem(_message.Message):
-    __slots__ = ("id", "name", "model", "provider_kind", "pricing", "is_default", "is_enabled")
+    __slots__ = ("id", "model", "provider_kind", "pricing", "is_default", "is_enabled")
     ID_FIELD_NUMBER: _ClassVar[int]
-    NAME_FIELD_NUMBER: _ClassVar[int]
     MODEL_FIELD_NUMBER: _ClassVar[int]
     PROVIDER_KIND_FIELD_NUMBER: _ClassVar[int]
     PRICING_FIELD_NUMBER: _ClassVar[int]
     IS_DEFAULT_FIELD_NUMBER: _ClassVar[int]
     IS_ENABLED_FIELD_NUMBER: _ClassVar[int]
     id: str
-    name: str
     model: str
     provider_kind: ProviderKind
     pricing: ProviderPricing
     is_default: bool
     is_enabled: bool
-    def __init__(self, id: _Optional[str] = ..., name: _Optional[str] = ..., model: _Optional[str] = ..., provider_kind: _Optional[_Union[ProviderKind, str]] = ..., pricing: _Optional[_Union[ProviderPricing, _Mapping]] = ..., is_default: _Optional[bool] = ..., is_enabled: _Optional[bool] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., model: _Optional[str] = ..., provider_kind: _Optional[_Union[ProviderKind, str]] = ..., pricing: _Optional[_Union[ProviderPricing, _Mapping]] = ..., is_default: _Optional[bool] = ..., is_enabled: _Optional[bool] = ...) -> None: ...
 
 class GetProviderRequest(_message.Message):
     __slots__ = ("actor", "provider_id")

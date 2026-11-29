@@ -12,7 +12,6 @@ import common.v1.context_pb2 as context_pb2
 import grpc
 from bootstrap.config import Settings, get_settings
 from cachetools import TTLCache
-from google.protobuf.json_format import MessageToDict
 from inner_api.transport import CallOptions, InnerApiCaller
 from knowledge_kernel.errors import BaseError
 from knowledge_kernel.tracing import propagation_headers
@@ -32,11 +31,9 @@ class AdminUnavailableError(BaseError):
 class ProviderSnapshot:
     id: str
     user_id: str
-    name: str
     model: str
     base_url: str
     api_key: str
-    extra_body: dict[str, Any]
     is_default: bool
     is_enabled: bool
     supports_image_input: bool = False
@@ -130,11 +127,9 @@ class AdminClient:
         return ProviderSnapshot(
             id=data.id,
             user_id=data.user_id,
-            name=data.name,
             model=data.model,
             base_url=data.base_url,
             api_key=data.api_key,
-            extra_body=MessageToDict(data.extra_body),
             is_default=data.is_default,
             is_enabled=data.is_enabled,
             supports_image_input=data.supports_image_input,

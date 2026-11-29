@@ -7599,12 +7599,6 @@
       },
       "CreateModelProviderInput": {
         "properties": {
-          "name": {
-            "type": "string",
-            "maxLength": 100,
-            "minLength": 1,
-            "title": "Name"
-          },
           "model": {
             "type": "string",
             "maxLength": 128,
@@ -7652,11 +7646,6 @@
             "minLength": 1,
             "title": "Api Key"
           },
-          "extra_body": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Extra Body"
-          },
           "pricing": {
             "anyOf": [
               {
@@ -7703,7 +7692,6 @@
         },
         "type": "object",
         "required": [
-          "name",
           "model",
           "responses_dialect",
           "base_url",
@@ -7915,10 +7903,6 @@
             "type": "string",
             "title": "User Id"
           },
-          "name": {
-            "type": "string",
-            "title": "Name"
-          },
           "model": {
             "type": "string",
             "title": "Model"
@@ -7958,11 +7942,6 @@
             "type": "string",
             "title": "Api Key"
           },
-          "extra_body": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Extra Body"
-          },
           "pricing": {
             "anyOf": [
               {
@@ -7998,13 +7977,11 @@
         "required": [
           "id",
           "user_id",
-          "name",
           "model",
           "provider_kind",
           "responses_dialect",
           "base_url",
           "api_key",
-          "extra_body",
           "pricing",
           "context_window",
           "max_output_tokens",
@@ -8168,10 +8145,6 @@
             "type": "string",
             "title": "Tenant Id"
           },
-          "name": {
-            "type": "string",
-            "title": "Name"
-          },
           "model": {
             "type": "string",
             "title": "Model"
@@ -8210,11 +8183,6 @@
           "api_key_masked": {
             "type": "string",
             "title": "Api Key Masked"
-          },
-          "extra_body": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Extra Body"
           },
           "pricing": {
             "anyOf": [
@@ -8263,13 +8231,11 @@
           "user_id",
           "workspace_id",
           "tenant_id",
-          "name",
           "model",
           "provider_kind",
           "responses_dialect",
           "base_url",
           "api_key_masked",
-          "extra_body",
           "pricing",
           "context_window_k",
           "max_output_tokens_k",
@@ -9455,19 +9421,6 @@
       },
       "UpdateModelProviderInput": {
         "properties": {
-          "name": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 100,
-                "minLength": 1
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Name"
-          },
           "model": {
             "anyOf": [
               {
@@ -9541,18 +9494,6 @@
               }
             ],
             "title": "Api Key"
-          },
-          "extra_body": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Extra Body"
           },
           "pricing": {
             "anyOf": [

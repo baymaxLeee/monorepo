@@ -14,7 +14,7 @@ export async function resolveInferenceProvider(
   return {
     config: {
       providerId: provider.id,
-      providerName: provider.name,
+      providerName: provider.model,
       reasoningEffort,
       model: provider.model,
       contextWindow: provider.contextWindow,
