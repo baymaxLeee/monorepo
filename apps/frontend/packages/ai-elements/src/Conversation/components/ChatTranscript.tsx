@@ -1,5 +1,5 @@
-import { ConversationEmptyState } from "@repo/ai-elements";
-import { Button, MessageScrollerItem, Spinner } from "@repo/design-system";
+import { ConversationEmptyState, ConversationItem } from "@repo/ai-elements";
+import { Button, Spinner } from "@repo/design-system";
 import { memo, useEffect, useMemo, useState } from "react";
 
 import type { ChatUIMessage } from "../lib/chat-message";
@@ -17,9 +17,9 @@ const TranscriptMessageRow = memo(function TranscriptMessageRow({
   ...props
 }: TranscriptMessageRowProps) {
   return (
-    <MessageScrollerItem messageId={message?.id} scrollAnchor={message?.role === "user"}>
+    <ConversationItem messageId={message?.id} scrollAnchor={message?.role === "user"}>
       {pending || !message ? <ThinkingStatus /> : <ChatMessageView key={message.id} message={message} {...props} />}
-    </MessageScrollerItem>
+    </ConversationItem>
   );
 });
 
@@ -108,7 +108,7 @@ export const ChatTranscript = memo(function ChatTranscript({
   return (
     <>
       {start > 0 ? (
-        <MessageScrollerItem>
+        <ConversationItem>
           <Button
             variant="ghost"
             className="w-full text-muted-foreground"
@@ -116,16 +116,16 @@ export const ChatTranscript = memo(function ChatTranscript({
           >
             显示更早的消息
           </Button>
-        </MessageScrollerItem>
+        </ConversationItem>
       ) : null}
       {loading && messages.length === 0 ? (
-        <MessageScrollerItem>
+        <ConversationItem>
           <ConversationEmptyState title="加载中" description="正在读取会话..." />
-        </MessageScrollerItem>
+        </ConversationItem>
       ) : messages.length === 0 ? (
-        <MessageScrollerItem>
+        <ConversationItem>
           <ConversationEmptyState title="开始对话" description="输入你的问题，或粘贴、拖入文件开始。" />
-        </MessageScrollerItem>
+        </ConversationItem>
       ) : (
         visibleMessages.map((message, index) => {
           const previous = messages[start + index - 1];

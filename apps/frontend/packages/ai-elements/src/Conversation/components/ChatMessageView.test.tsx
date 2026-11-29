@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { DynamicToolUIPart } from "ai";
 import { expect, test, vi } from "vitest";
 
+import { useChatStore } from "../store/useChatStore";
 import { ChatMessageView, type ChatMessageViewProps } from "./ChatMessageView";
 
 vi.stubGlobal(
@@ -544,4 +545,23 @@ test("sources open with one row per URL and use the hostname for untitled pages"
   );
   fireEvent.click(trigger);
   expect(trigger.getAttribute("aria-expanded")).toBe("false");
+});
+
+test("a local image attachment renders and opens the shared preview without a cloud document ID", () => {
+  const url = "data:image/png;base64,aGVsbG8=";
+  render(
+    <ChatMessageView
+      {...props}
+      onOpenArtifact={undefined}
+      message={{
+        id: "local-image",
+        role: "user",
+        parts: [{ type: "file", filename: "local.png", mediaType: "image/png", url }],
+      }}
+    />,
+  );
+  expect(screen.getByRole("img", { name: "local.png" }).getAttribute("src")).toBe(url);
+  fireEvent.click(screen.getByRole("button", { name: /local.png/ }));
+  expect(useChatStore.getState().imagePreview).toMatchObject({ open: true, images: [{ inlineUrl: url }] });
+  useChatStore.getState().closeImagePreview();
 });

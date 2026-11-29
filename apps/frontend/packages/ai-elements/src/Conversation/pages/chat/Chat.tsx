@@ -15,14 +15,12 @@ import { useShallow } from "zustand/react/shallow";
 
 import { ChatComposer } from "../../components/ChatComposer";
 import type { ReasoningEffort as ComposerReasoningEffort } from "../../components/ChatComposerControls";
-import { ChatImagePreview } from "../../components/ChatImagePreview";
 import { ChatSessionIssue } from "../../components/ChatSessionIssue";
 import { ConversationSessionView } from "../../components/ConversationSessionView";
 import type { ApprovalPolicyValue, PermissionProfileValue } from "../../components/ExecutionPolicy";
 import { useAgentRunInputs } from "../../hooks/useAgentRunInputs";
 import { useConversationChat } from "../../hooks/useConversationChat";
 import { useForkConversation } from "../../hooks/useForkConversation";
-import { useSourceAction } from "../../hooks/useSourceAction";
 import type { ChatUIMessage } from "../../lib/chat-message";
 import { buildUserFilePart } from "../../lib/file-parts";
 import { createMCPAppContext } from "../../lib/mcp-app-context";
@@ -352,7 +350,6 @@ export function ChatSession({
     },
     [canStartHistoryMutation, pendingClientContinuationRef, regenerate, requestBody],
   );
-  const resolveSourceAction = useSourceAction(id);
   return (
     <ConversationSessionView
       promptRef={promptRef}
@@ -378,7 +375,6 @@ export function ChatSession({
       onCanvasChange={onCanvasChange}
       onOpenArtifact={openArtifact}
       onOpenFile={openFile}
-      resolveSourceAction={resolveSourceAction}
       onSelectBranch={selectHistory}
       onEditMessage={editMessage}
       onRegenerate={regenerateMessage}
@@ -426,7 +422,6 @@ export function ChatSession({
           activePlan={activePlan}
         />
       )}
-      overlay={<ChatImagePreview />}
     />
   );
 }

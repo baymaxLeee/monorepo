@@ -230,7 +230,7 @@ Vercel 的 Title Case、英文文案使用 `&` 等品牌规则不直接套用到
 
 ## Forms、validation 与 feedback
 
-- 标准表单直接使用 React Hook Form 的 `Controller` 和 Base Nova `Field` / `FieldLabel` / `FieldError`；错误与 schema 保持一致。官方 registry 的 `Form` 组件保留完整基线，但业务代码不与 `Field` 混用其旧 `FormControl` 组合，也不在多个 `useState` 中重复校验规则。
+- 标准表单直接使用 React Hook Form 的 `Controller` 和 Base Nova `Field` / `FieldLabel` / `FieldError`，错误与 schema 保持一致。现有 `FormControl` 属于本地旧表单组合，新的业务表单统一使用 `Field`。校验规则由 schema 集中维护，避免在多个 `useState` 中重复校验。
 - label、description、control、error 通过 id/ARIA 正确关联。必填、格式和限制应在输入前或输入时可理解。
 - 在 blur 或 submit 后显示字段错误；不要在用户尚未完成输入时持续报错。提交失败后聚焦或滚动到首个错误，并保留用户输入。
 - 选择合适的 `type`、`inputMode`、`name` 和 `autocomplete`，让浏览器提供正确键盘和自动填充。
@@ -425,7 +425,7 @@ pnpm lint:ui-contracts
 
 ## 上游依据
 
-本规范会吸收上游实践，但本仓库的 token、公共 API 和可访问性契约优先。升级上游组件时使用最新稳定 shadcn CLI 对目标集合做一次性生成或覆盖，再集中恢复少量仓库级集成并审查完整 diff；不要逐组件手抄上游代码。
+本仓库通过官方 shadcn CLI 获取 Base Nova 源码，用 `just ui-add <组件> --diff <文件>` 查看上游变更。基础组件遵循仓库 lint 和格式规范，验收时核对组件结构、默认属性、Tailwind 类名和交互行为。主题 token 由全局样式提供，公共入口组合仓库需要的浮层层级和无障碍行为。升级时同时验证这些入口及其调用方。
 
 - Vercel Web Interface Guidelines：https://vercel.com/design/guidelines
 - Vercel Web Interface Guidelines source：https://github.com/vercel-labs/web-interface-guidelines

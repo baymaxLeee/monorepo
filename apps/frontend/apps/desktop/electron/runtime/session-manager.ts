@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 
 import type { LanguageModelV4Middleware } from "@ai-sdk/provider";
 import {
+  toAgentUIMessageStream,
   RuntimeTurn,
   approvalRequestIdentity,
   findAppCallback,
@@ -50,7 +51,6 @@ import {
   createUIMessageStream,
   getToolName,
   isToolUIPart,
-  toUIMessageStream,
   type UIMessage,
   type UIMessageChunk,
 } from "ai";
@@ -721,7 +721,7 @@ export class DesktopSessionManager {
         tools,
         host: { original, assistantId },
       } = await turn.start((scope) => this.prepare(thread, scope));
-      const stream = toUIMessageStream({
+      const stream = toAgentUIMessageStream({
         stream: result.stream,
         tools,
         originalMessages: original,

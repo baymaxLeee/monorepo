@@ -143,7 +143,7 @@ export const ChatMessagePart = memo(function ChatMessagePart({
         variant={variant}
         onOpenArtifact={onOpenArtifact}
         onOpenFile={onOpenFile}
-        onOpenImage={onOpenArtifact ? onOpenImage : undefined}
+        onOpenImage={onOpenImage}
       />
     );
   }
@@ -160,7 +160,7 @@ export const ChatMessagePart = memo(function ChatMessagePart({
             variant={variant}
             onOpenArtifact={onOpenArtifact}
             onOpenFile={onOpenFile}
-            onOpenImage={onOpenArtifact ? onOpenImage : undefined}
+            onOpenImage={onOpenImage}
           />
         </ReasoningAttachmentContent>
       </Reasoning>

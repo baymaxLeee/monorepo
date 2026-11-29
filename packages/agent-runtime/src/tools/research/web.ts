@@ -106,7 +106,7 @@ export function createWebFetchManifest() {
         return toolFailed(issue);
       },
     },
-    { ...readPolicy, callableByCodeMode: true },
+    { ...readPolicy, callableByCodeMode: true, sourceProjection: { kind: "fetched-page" } },
     { summary: "Read a public web page or text URL as Markdown.", parallelizable: true },
   );
 }

@@ -78,6 +78,7 @@ export {
   type ConversationContentProps,
   ConversationDownload,
   type ConversationDownloadProps,
+  ConversationItem,
   ConversationEmptyState,
   type ConversationEmptyStateProps,
   type ConversationProps,
@@ -211,5 +212,6 @@ export * from "./stack-trace";
 export * from "./subagent";
 export * from "./test-results";
 export * from "@repo/design-system/shadcn/trace";
+export { SessionTraceLine as TraceLine, type SessionTraceStatus as TraceStatus } from "./session-trace-line";
 export * from "@repo/design-system/shadcn/code-block";
 export * from "./model-picker";

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import {
+  restoreToolSources,
   parseCheckpointState,
   normalizePersistedTurnPluginSnapshot,
   type RuntimeContextCheckpoint,
@@ -165,8 +166,8 @@ export class LocalJournal {
     const row = this.db.prepare("SELECT metadata,leaf_id FROM threads WHERE id=?").get(id);
     if (!row) throw new Error("本地会话不存在");
     const metadata = parseThreadMetadata(String(row.metadata));
-    const messages = this.path(id, selectedLeaf ?? (row.leaf_id as string | null)).map(
-      (item) => JSON.parse(String(item.value)) as UIMessage,
+    const messages = this.path(id, selectedLeaf ?? (row.leaf_id as string | null)).map((item) =>
+      restoreToolSources(JSON.parse(String(item.value)) as UIMessage),
     );
     return { ...metadata, messages, branches: this.branches(id, messages) };
   }

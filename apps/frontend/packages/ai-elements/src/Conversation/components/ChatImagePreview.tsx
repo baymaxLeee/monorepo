@@ -4,7 +4,7 @@ import { useShallow } from "zustand/react/shallow";
 import { useDocumentBlobUrls } from "../hooks/useDocumentSource";
 import { useChatStore } from "../store/useChatStore";
 
-export function ChatImagePreview() {
+export function ChatImagePreview({ sessionId }: { sessionId: string }) {
   const { imagePreview, closeImagePreview, setImagePreviewIndex } = useChatStore(
     useShallow((s) => ({
       imagePreview: s.imagePreview,
@@ -12,12 +12,14 @@ export function ChatImagePreview() {
       setImagePreviewIndex: s.setImagePreviewIndex,
     })),
   );
-  const { open, conversationId, images, index } = imagePreview;
+  const { conversationId, images, index } = imagePreview;
+  const open = imagePreview.open && conversationId === sessionId;
 
-  const documentIds = open ? images.map((image) => image.documentId) : [];
+  const documentIds = open ? images.flatMap((image) => (image.documentId ? [image.documentId] : [])) : [];
   const urls = useDocumentBlobUrls(conversationId ?? undefined, documentIds);
-  const items = images.map((image, i) => ({
-    src: urls[i],
+  const byId = new Map(documentIds.map((id, i) => [id, urls[i]]));
+  const items = images.map((image) => ({
+    src: image.inlineUrl ?? (image.documentId && byId.get(image.documentId)),
     alt: image.filename,
   }));
 

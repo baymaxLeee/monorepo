@@ -126,19 +126,7 @@ vi.mock("@repo/ai-elements", () => ({
     return <div>{children}</div>;
   },
   ConversationContent: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-  ConversationEmptyState: () => null,
-  ConversationScrollButton: () => null,
-  Plan: ({ children }: { children: ReactNode }) => <section>{children}</section>,
-  PlanContent: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-  PlanHeader: ({ title }: { title: ReactNode }) => <button>{title}</button>,
-  Task: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-  TaskTitle: ({ children }: { children: ReactNode }) => <span>{children}</span>,
-}));
-vi.mock("@repo/design-system", () => ({
-  Button: ({ children, onClick }: { children: ReactNode; onClick: () => void }) => (
-    <button onClick={onClick}>{children}</button>
-  ),
-  MessageScrollerItem: ({
+  ConversationItem: ({
     children,
     messageId,
     scrollAnchor: _scrollAnchor,
@@ -152,6 +140,18 @@ vi.mock("@repo/design-system", () => ({
     if (messageId) state.rowRenders.push(messageId);
     return <div {...props}>{children}</div>;
   },
+  ConversationEmptyState: () => null,
+  ConversationScrollButton: () => null,
+  Plan: ({ children }: { children: ReactNode }) => <section>{children}</section>,
+  PlanContent: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  PlanHeader: ({ title }: { title: ReactNode }) => <button>{title}</button>,
+  Task: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  TaskTitle: ({ children }: { children: ReactNode }) => <span>{children}</span>,
+}));
+vi.mock("@repo/design-system", () => ({
+  Button: ({ children, onClick }: { children: ReactNode; onClick: () => void }) => (
+    <button onClick={onClick}>{children}</button>
+  ),
   Spinner: () => null,
   toast: { add: vi.fn() },
 }));

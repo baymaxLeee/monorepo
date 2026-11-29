@@ -1,8 +1,7 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { Dialog, DialogContent, DialogTitle, DialogTrigger, Toaster, toast } from "@repo/design-system";
+import { Popover, PopoverContent, PopoverTrigger } from "@repo/design-system/shadcn/popover";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, test } from "vitest";
-
-import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "./dialog";
-import { Popover, PopoverContent, PopoverTrigger } from "./popover";
 
 function Popup({ name, container, zIndex }: { name: string; container?: HTMLElement; zIndex?: number }) {
   return (
@@ -88,4 +87,15 @@ test("Escape closes the popup first and returns focus before closing its dialog"
   fireEvent.keyDown(document.activeElement!, { key: "Escape" });
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "窗口" })).toBeNull());
   await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "打开窗口" })));
+});
+
+test("the global toaster displays notifications from the public manager above modal layers", async () => {
+  render(<Toaster />);
+  act(() => {
+    toast.add({ title: "Saved", type: "success" });
+  });
+  const title = await screen.findByText("Saved");
+  const viewport = title.closest<HTMLElement>('[data-slot="toast-viewport"]');
+  expect(viewport?.classList.contains("top-4")).toBe(true);
+  expect(viewport?.style.zIndex).toBe("2147483647");
 });

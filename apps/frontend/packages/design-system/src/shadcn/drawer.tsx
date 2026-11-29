@@ -1,10 +1,6 @@
-"use client";
-
 import { Drawer as DrawerPrimitive } from "@base-ui/react/drawer";
 import { cn } from "cn";
 import * as React from "react";
-
-import { ModalLayerProvider, useModalLayer, useModalLayerStyle } from "./portal-layer";
 
 type DrawerContextProps = {
   hasSnapPoints: boolean;
@@ -92,30 +88,17 @@ function DrawerSwipeHandle({ className, ...props }: React.ComponentProps<"div">)
   );
 }
 
-function DrawerContent({
-  className,
-  children,
-  container,
-  style,
-  ...props
-}: DrawerPrimitive.Popup.Props & {
-  container?: DrawerPrimitive.Portal.Props["container"];
-}) {
+function DrawerContent({ className, children, ...props }: DrawerPrimitive.Popup.Props) {
   const { hasSnapPoints, modal, showSwipeHandle, swipeDirection } = useDrawer();
-  const layer = useModalLayer(style);
-  const popupStyle = useModalLayerStyle(style, layer.modalZIndex);
   const swipeAxis = swipeDirection === "down" || swipeDirection === "up" ? "y" : "x";
 
   return (
-    <DrawerPortal data-slot="drawer-portal" container={container}>
-      {modal === true && (
-        <DrawerOverlay data-snap-points={hasSnapPoints ? "" : undefined} style={{ zIndex: layer.modalZIndex - 1 }} />
-      )}
+    <DrawerPortal data-slot="drawer-portal">
+      {modal === true && <DrawerOverlay data-snap-points={hasSnapPoints ? "" : undefined} />}
       <DrawerPrimitive.Viewport
         data-slot="drawer-viewport"
         data-modal={modal}
         className="pointer-events-none fixed inset-0 z-50 select-none data-[modal=true]:pointer-events-auto"
-        style={{ zIndex: layer.modalZIndex }}
       >
         <DrawerPrimitive.Popup
           data-slot="drawer-popup"
@@ -148,20 +131,17 @@ function DrawerContent({
             "data-[swipe-direction=right]:right-0 data-[swipe-direction=right]:origin-right data-[swipe-direction=right]:[--closed-transform:translate3d(calc(100%+var(--drawer-inset,0px)+2px),0,0)] data-[swipe-direction=right]:[--translate-x:calc(var(--drawer-swipe-movement-x)-var(--stack-peek-offset)-(var(--stack-shrink)*100%))]",
             className,
           )}
-          style={popupStyle}
           {...props}
         >
-          <ModalLayerProvider layer={layer}>
-            {showSwipeHandle && <DrawerSwipeHandle />}
-            <DrawerPrimitive.Content
-              data-slot="drawer-content"
-              className={cn(
-                "flex min-h-0 flex-1 flex-col overflow-hidden overscroll-contain rounded-[inherit] transition-opacity duration-300 ease-[cubic-bezier(0.45,1.005,0,1.005)] select-text group-data-nested-drawer-open/drawer-popup:opacity-0 group-data-nested-drawer-swiping/drawer-popup:opacity-100 group-data-swiping/drawer-popup:select-none",
-              )}
-            >
-              {children}
-            </DrawerPrimitive.Content>
-          </ModalLayerProvider>
+          {showSwipeHandle && <DrawerSwipeHandle />}
+          <DrawerPrimitive.Content
+            data-slot="drawer-content"
+            className={cn(
+              "flex min-h-0 flex-1 flex-col overflow-hidden overscroll-contain rounded-[inherit] transition-opacity duration-300 ease-[cubic-bezier(0.45,1.005,0,1.005)] select-text group-data-nested-drawer-open/drawer-popup:opacity-0 group-data-nested-drawer-swiping/drawer-popup:opacity-100 group-data-swiping/drawer-popup:select-none",
+            )}
+          >
+            {children}
+          </DrawerPrimitive.Content>
         </DrawerPrimitive.Popup>
       </DrawerPrimitive.Viewport>
     </DrawerPortal>

@@ -1,15 +1,6 @@
-import { createHash } from "node:crypto";
-
 import type { ToolSet } from "@ai-sdk/provider-utils";
-import { fileDataChunks, isToolOutcome } from "@repo/agent-runtime";
-import {
-  isToolUIPart,
-  toUIMessageStream,
-  type TextStreamPart,
-  type UIMessage,
-  type UIMessageChunk,
-  type UIMessageStreamOnEndCallback,
-} from "ai";
+import { fileDataChunks, toAgentUIMessageStream } from "@repo/agent-runtime";
+import { type TextStreamPart, type UIMessage, type UIMessageChunk, type UIMessageStreamOnEndCallback } from "ai";
 
 import { uploadAsset } from "../../../infrastructure/clients/storage.js";
 import { RequestError } from "../../errors.js";
@@ -21,23 +12,6 @@ type AnyUIMessage = UIMessage<unknown, any, any>;
 type AgentStreamEndEvent = Parameters<UIMessageStreamOnEndCallback<AnyUIMessage>>[0];
 
 type NativeFileChunk = Extract<UIMessageChunk, { type: "file" | "reasoning-file" }>;
-type NativeSourceChunk = Extract<UIMessageChunk, { type: "source-url" | "source-document" }>;
-type SourceProjection = { kind: "url-results" } | { kind: "document-results"; resolver: string };
-
-function sourceProjection(part: { toolMetadata?: unknown }): SourceProjection | null {
-  if (!part.toolMetadata || typeof part.toolMetadata !== "object" || Array.isArray(part.toolMetadata)) return null;
-  const agent = (part.toolMetadata as Record<string, unknown>).agent;
-  if (!agent || typeof agent !== "object" || Array.isArray(agent)) return null;
-  const projection = (agent as Record<string, unknown>).sourceProjection;
-  if (!projection || typeof projection !== "object" || Array.isArray(projection)) return null;
-  const candidate = projection as Record<string, unknown>;
-  if (candidate.kind === "url-results") return { kind: "url-results" };
-  if (candidate.kind === "document-results" && typeof candidate.resolver === "string" && candidate.resolver) {
-    return { kind: "document-results", resolver: candidate.resolver };
-  }
-  return null;
-}
-
 export interface NativePartDependencies {
   fetchDataUrl: typeof fetch;
   uploadAsset: typeof uploadAsset;
@@ -96,12 +70,11 @@ export function createPublishedAgentPartStream<TOOLS extends ToolSet>(input: {
     rejectEnd(error);
   };
 
-  const sdkStream = toUIMessageStream<TOOLS, AnyUIMessage>({
+  const sdkStream = toAgentUIMessageStream<TOOLS, AnyUIMessage>({
     stream: input.modelStream,
     tools: input.tools,
     originalMessages: input.originalMessages,
     generateMessageId: () => input.assistantMessageId,
-    sendSources: true,
     sendStart: false,
     // Let the SDK observe the finish reason, then suppress its envelope below.
     sendFinish: true,
@@ -141,9 +114,6 @@ export function createPublishedAgentPartStream<TOOLS extends ToolSet>(input: {
           closed = true;
           reader.releaseLock();
           if (!endEvent) throw new Error("AI SDK stream ended without an onEnd event");
-          // Completed search evidence survives a later tool/provider failure.
-          const projectedSources = await projectSearchSourceParts(endEvent.responseMessage.parts);
-          for (const part of projectedSources) controller.enqueue(part);
           settleEnd(endEvent);
           controller.close();
           return;
@@ -263,58 +233,4 @@ export async function publishNativeFileParts(
     published.push({ ...part, url });
   }
   return published;
-}
-
-export async function projectSearchSourceParts(parts: AnyUIMessage["parts"]): Promise<NativeSourceChunk[]> {
-  const projected: NativeSourceChunk[] = [];
-  const sourceIds = new Set(
-    parts.flatMap((part) => (part.type === "source-url" || part.type === "source-document" ? [part.sourceId] : [])),
-  );
-  for (const part of parts) {
-    if (!isToolUIPart(part) || part.state !== "output-available" || part.preliminary) continue;
-    const outcome = isToolOutcome(part.output) ? part.output : null;
-    if (!outcome || outcome.status !== "completed" || !outcome.data || typeof outcome.data !== "object") continue;
-    const results = "results" in outcome.data && Array.isArray(outcome.data.results) ? outcome.data.results : [];
-    const projection = sourceProjection(part);
-    if (projection?.kind === "url-results") {
-      for (const item of results) {
-        if (!item || typeof item !== "object") continue;
-        const row = item as Record<string, unknown>;
-        if (typeof row.url !== "string") continue;
-        let url: URL;
-        try {
-          url = new URL(row.url);
-        } catch {
-          continue;
-        }
-        if (url.protocol !== "http:" && url.protocol !== "https:") continue;
-        const sourceId = `web-${createHash("sha256").update(url.href).digest("hex").slice(0, 20)}`;
-        if (sourceIds.has(sourceId)) continue;
-        sourceIds.add(sourceId);
-        projected.push({
-          type: "source-url",
-          sourceId,
-          url: url.href,
-          ...(typeof row.title === "string" && row.title ? { title: row.title } : {}),
-        });
-      }
-    }
-    if (projection?.kind === "document-results") {
-      for (const item of results) {
-        if (!item || typeof item !== "object") continue;
-        const row = item as Record<string, unknown>;
-        if (typeof row.document_id !== "string" || sourceIds.has(row.document_id)) continue;
-        sourceIds.add(row.document_id);
-        projected.push({
-          type: "source-document",
-          sourceId: row.document_id,
-          mediaType: typeof row.media_type === "string" ? row.media_type : "application/octet-stream",
-          title: typeof row.title === "string" && row.title ? row.title : "Knowledge source",
-          ...(typeof row.filename === "string" && row.filename ? { filename: row.filename } : {}),
-          providerMetadata: { chat: { resolver: projection.resolver } },
-        });
-      }
-    }
-  }
-  return projected;
 }

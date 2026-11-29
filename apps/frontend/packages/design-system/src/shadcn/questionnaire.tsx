@@ -1,5 +1,3 @@
-"use client";
-
 import { buttonVariants, type Button } from "@repo/design-system/shadcn/button";
 import { Questionnaire as QuestionnairePrimitive } from "@shadcn/react/questionnaire";
 import { cn } from "cn";

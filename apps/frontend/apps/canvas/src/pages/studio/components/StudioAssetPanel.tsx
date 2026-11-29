@@ -685,11 +685,13 @@ export function StudioAssetPanel({
                       value={item.ResourceID}
                     >
                       <div className="flex h-[42px] items-center gap-2">
-                        <AccordionTrigger
-                          className={`${styles.groupTrigger} h-[42px] min-w-0 items-center justify-start gap-1 py-0 no-underline hover:no-underline`}
-                        >
-                          {renderResourceHeader(item)}
-                        </AccordionTrigger>
+                        <div className="min-w-0 flex-1">
+                          <AccordionTrigger
+                            className={`${styles.groupTrigger} h-[42px] min-w-0 items-center justify-start gap-1 py-0 no-underline hover:no-underline`}
+                          >
+                            {renderResourceHeader(item)}
+                          </AccordionTrigger>
+                        </div>
                         {item.OwnerType === resource.ResourceOwnerType.OFFICIAL ? null : (
                           <div onClick={(event) => event.stopPropagation()}>
                             <ActionDropdown

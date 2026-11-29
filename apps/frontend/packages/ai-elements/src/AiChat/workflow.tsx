@@ -5,17 +5,17 @@ import {
   TraceCollapsibleTrigger,
   TraceDescription,
   TraceIcon,
-  TraceLine,
   TraceTitle,
-  type TraceStatus,
 } from "@repo/design-system/shadcn/trace";
 import { cn } from "@repo/shared";
 import { CheckCircleIcon, CircleIcon, ListTodoIcon, Loader2Icon, XCircleIcon } from "lucide-react";
 import type { ComponentProps, HTMLAttributes, ReactNode } from "react";
 
+import { SessionTraceLine, type SessionTraceStatus } from "./session-trace-line";
+
 export type WorkflowStatus = "pending" | "running" | "completed" | "failed" | "cancelled";
 
-export function workflowTraceStatus(status?: WorkflowStatus): TraceStatus | undefined {
+export function workflowTraceStatus(status?: WorkflowStatus): SessionTraceStatus | undefined {
   return status === "failed" ? "error" : status;
 }
 
@@ -43,13 +43,13 @@ export type PlanHeaderProps = Omit<ComponentProps<typeof TraceCollapsibleTrigger
 export function PlanHeader({ title = "计划", description, status, children, ...props }: PlanHeaderProps) {
   return (
     <TraceCollapsibleTrigger {...props}>
-      <TraceLine status={workflowTraceStatus(status)}>
+      <SessionTraceLine status={workflowTraceStatus(status)}>
         <TraceIcon>
           <ListTodoIcon />
         </TraceIcon>
         <TraceTitle>{children ?? title}</TraceTitle>
         {description ? <TraceDescription>{description}</TraceDescription> : null}
-      </TraceLine>
+      </SessionTraceLine>
     </TraceCollapsibleTrigger>
   );
 }
@@ -67,11 +67,11 @@ export type TaskProps = HTMLAttributes<HTMLDivElement> & { status?: WorkflowStat
 export function Task({ className, status = "pending", children, ...props }: TaskProps) {
   return (
     <div className={cn("flex min-w-0 items-start gap-2", className)} {...props}>
-      <TraceLine status={workflowTraceStatus(status)} className="mt-0.5 shrink-0">
+      <SessionTraceLine status={workflowTraceStatus(status)} className="mt-0.5 shrink-0">
         <TraceIcon>
           <StatusIcon status={status} />
         </TraceIcon>
-      </TraceLine>
+      </SessionTraceLine>
       <div className="min-w-0 flex-1">{children}</div>
     </div>
   );
@@ -90,14 +90,14 @@ export type QueueProps = ComponentProps<typeof Trace>;
 export function Queue(props: QueueProps) {
   return <Trace {...props} />;
 }
-export type QueueItemProps = ComponentProps<typeof TraceLine> & { active?: boolean };
+export type QueueItemProps = ComponentProps<typeof SessionTraceLine> & { active?: boolean };
 export function QueueItem({ active, children, ...props }: QueueItemProps) {
   return (
-    <TraceLine status={active ? "running" : "pending"} {...props}>
+    <SessionTraceLine status={active ? "running" : "pending"} {...props}>
       <TraceIcon>
         <StatusIcon status={active ? "running" : "pending"} />
       </TraceIcon>
       <TraceTitle>{children}</TraceTitle>
-    </TraceLine>
+    </SessionTraceLine>
   );
 }

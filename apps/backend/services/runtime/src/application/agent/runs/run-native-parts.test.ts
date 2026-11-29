@@ -178,6 +178,45 @@ test("real SDK stream projects completed search results and keeps the native too
   assert.deepEqual(tool.output, outcome);
 });
 
+test("completed fetch publishes the final page once in both the live stream and saved SDK message", async () => {
+  const url = "https://example.com/guide";
+  const input = { url: "https://example.com/redirect" };
+  const output = { ok: true, status: "completed", data: { type: "document", finalUrl: url, title: "Guide" } };
+  const toolCall = {
+    toolCallId: "fetch",
+    toolName: "web_fetch",
+    dynamic: true,
+    input,
+    toolMetadata: { agent: { sourceProjection: { kind: "fetched-page" } } },
+  };
+  const parts = createPublishedAgentPartStream({
+    modelStream: modelStream([
+      { type: "start" },
+      { type: "tool-call", ...toolCall },
+      { type: "tool-result", ...toolCall, preliminary: true, output },
+      { type: "tool-result", ...toolCall, output },
+      { type: "tool-call", ...toolCall, toolCallId: "fetch-again" },
+      { type: "tool-result", ...toolCall, toolCallId: "fetch-again", output },
+      finishPart(),
+    ]),
+    tools: {},
+    originalMessages: [userMessage],
+    assistantMessageId: "assistant",
+    publicationContext,
+    onError: () => "failed",
+    dependencies: dependencies(),
+  });
+  const chunks = await collect(parts.stream);
+  const urls = chunks.filter((chunk) => chunk.type === "source-url");
+  assert.equal(urls.length, 1);
+  assert.equal(urls[0]?.url, url);
+  const saved = (await parts.end).responseMessage.parts.filter((part) => part.type === "source-url");
+  assert.deepEqual(
+    saved.map((part) => [part.sourceId, part.url, part.title]),
+    urls.map((part) => [part.sourceId, part.url, part.title]),
+  );
+});
+
 test("namespaced MCP document search projects sources from manifest metadata", async () => {
   const input = { query: "runtime" };
   const outcome = {

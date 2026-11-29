@@ -2,6 +2,7 @@ import { Button } from "@repo/design-system/shadcn/button";
 import {
   MessageScroller,
   MessageScrollerProvider,
+  MessageScrollerItem,
   MessageScrollerContent,
   MessageScrollerButton,
   useMessageScroller,
@@ -52,6 +53,15 @@ export function ConversationContent({ className, scrollClassName, ...props }: Co
     <ConversationViewport className={scrollClassName}>
       <MessageScrollerContent className={cn("gap-4 p-4", className)} {...props} />
     </ConversationViewport>
+  );
+}
+
+export function ConversationItem({ className, ...props }: ComponentProps<typeof MessageScrollerItem>) {
+  return (
+    <MessageScrollerItem
+      className={cn("[contain-intrinsic-size:none] [content-visibility:visible]", className)}
+      {...props}
+    />
   );
 }
 

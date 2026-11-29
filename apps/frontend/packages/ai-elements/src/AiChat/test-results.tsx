@@ -6,11 +6,12 @@ import {
   TraceCollapsibleTrigger,
   TraceDescription,
   TraceIcon,
-  TraceLine,
   TraceTitle,
 } from "@repo/design-system/shadcn/trace";
 import { CheckCircleIcon, CircleIcon, FlaskConicalIcon, XCircleIcon } from "lucide-react";
 import { type ComponentProps, useEffect, useRef, useState } from "react";
+
+import { SessionTraceLine } from "./session-trace-line";
 
 export interface TestResult {
   id: string;
@@ -45,13 +46,15 @@ export function TestResults({ suites, isRunning = false, ...props }: TestResults
     <Trace {...props}>
       <TraceCollapsible {...disclosure}>
         <TraceCollapsibleTrigger>
-          <TraceLine status={isRunning ? "running" : failed ? "error" : tests.length > 0 ? "completed" : undefined}>
+          <SessionTraceLine
+            status={isRunning ? "running" : failed ? "error" : tests.length > 0 ? "completed" : undefined}
+          >
             <TraceIcon>
               <FlaskConicalIcon />
             </TraceIcon>
             <TraceTitle>{isRunning ? "测试运行中" : `${passed} 项通过，${failed} 项失败`}</TraceTitle>
             <TraceDescription>共 {tests.length} 项</TraceDescription>
-          </TraceLine>
+          </SessionTraceLine>
         </TraceCollapsibleTrigger>
         <TraceCollapsibleContent>
           <Trace>
@@ -70,9 +73,9 @@ export function TestSuite({ suite }: { suite: TestSuiteResult }) {
   return (
     <TraceCollapsible {...disclosure}>
       <TraceCollapsibleTrigger>
-        <TraceLine status={failed ? "error" : undefined}>
+        <SessionTraceLine status={failed ? "error" : undefined}>
           <TraceTitle>{suite.name}</TraceTitle>
-        </TraceLine>
+        </SessionTraceLine>
       </TraceCollapsibleTrigger>
       <TraceCollapsibleContent>
         <Trace>
@@ -87,7 +90,7 @@ export function TestSuite({ suite }: { suite: TestSuiteResult }) {
 export function Test({ result }: { result: TestResult }) {
   return (
     <div className="flex-col items-stretch gap-2">
-      <TraceLine
+      <SessionTraceLine
         status={
           result.status === "failed"
             ? "error"
@@ -112,7 +115,7 @@ export function Test({ result }: { result: TestResult }) {
         </TraceTitle>
         <span className="sr-only">{result.status}</span>
         {result.durationMs !== undefined ? <TraceDescription>{result.durationMs} ms</TraceDescription> : null}
-      </TraceLine>
+      </SessionTraceLine>
       {result.error ? (
         <CodeBlock size="sm" variant="destructive">
           <CodeBlockContent wrap>{result.error}</CodeBlockContent>

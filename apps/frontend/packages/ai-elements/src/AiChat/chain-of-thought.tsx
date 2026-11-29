@@ -6,11 +6,12 @@ import {
   TraceCollapsibleTrigger,
   TraceDescription,
   TraceIcon,
-  TraceLine,
   TraceTitle,
 } from "@repo/design-system/shadcn/trace";
 import { BrainIcon } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
+
+import { SessionTraceLine } from "./session-trace-line";
 
 export type ChainOfThoughtProps = ComponentProps<typeof TraceCollapsible>;
 export function ChainOfThought(props: ChainOfThoughtProps) {
@@ -26,12 +27,12 @@ export function ChainOfThoughtHeader({
 }: ComponentProps<typeof TraceCollapsibleTrigger>) {
   return (
     <TraceCollapsibleTrigger {...props}>
-      <TraceLine>
+      <SessionTraceLine>
         <TraceIcon>
           <BrainIcon />
         </TraceIcon>
         <TraceTitle>{children}</TraceTitle>
-      </TraceLine>
+      </SessionTraceLine>
     </TraceCollapsibleTrigger>
   );
 }
@@ -42,7 +43,7 @@ export function ChainOfThoughtContent({ children, ...props }: ComponentProps<typ
     </TraceCollapsibleContent>
   );
 }
-export type ChainOfThoughtStepProps = Omit<ComponentProps<typeof TraceLine>, "status"> & {
+export type ChainOfThoughtStepProps = Omit<ComponentProps<typeof SessionTraceLine>, "status"> & {
   label: ReactNode;
   description?: ReactNode;
   icon?: ReactNode;
@@ -50,12 +51,15 @@ export type ChainOfThoughtStepProps = Omit<ComponentProps<typeof TraceLine>, "st
 };
 export function ChainOfThoughtStep({ label, description, icon, status, children, ...props }: ChainOfThoughtStepProps) {
   return (
-    <TraceLine status={status === "active" ? "running" : status === "complete" ? "completed" : status} {...props}>
+    <SessionTraceLine
+      status={status === "active" ? "running" : status === "complete" ? "completed" : status}
+      {...props}
+    >
       {icon ? <TraceIcon>{icon}</TraceIcon> : null}
       <TraceTitle>{label}</TraceTitle>
       {description ? <TraceDescription>{description}</TraceDescription> : null}
       {children}
-    </TraceLine>
+    </SessionTraceLine>
   );
 }
 export function ChainOfThoughtSearchResults(props: ComponentProps<"div">) {

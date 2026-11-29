@@ -29,3 +29,11 @@ export function conversationFileIdFromFilePart(part: FileUIPart | ReasoningFileU
     )?.[1] ?? null
   );
 }
+
+export function inlineImageUrl(part: FileUIPart | ReasoningFileUIPart): string | undefined {
+  return part.mediaType.startsWith("image/") ? inlineFileUrl(part) : undefined;
+}
+
+export function inlineFileUrl(part: FileUIPart | ReasoningFileUIPart): string | undefined {
+  return part.url.startsWith(`data:${part.mediaType};base64,`) ? part.url : undefined;
+}

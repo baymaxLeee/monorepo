@@ -5,13 +5,13 @@ import {
   TraceCollapsibleContent,
   TraceCollapsibleTrigger,
   TraceIcon,
-  TraceLine,
   TraceTitle,
 } from "@repo/design-system/shadcn/trace";
 import { BotIcon } from "lucide-react";
 import type { ComponentProps } from "react";
 
 import { MessageResponse } from "./message";
+import { SessionTraceLine } from "./session-trace-line";
 import { workflowTraceStatus, type WorkflowStatus } from "./workflow";
 
 export type SubagentProps = ComponentProps<typeof TraceCollapsible>;
@@ -30,13 +30,13 @@ export type SubagentHeaderProps = ComponentProps<typeof TraceCollapsibleTrigger>
 export function SubagentHeader({ name, model, status, ...props }: SubagentHeaderProps) {
   return (
     <TraceCollapsibleTrigger {...props}>
-      <TraceLine status={workflowTraceStatus(status)}>
+      <SessionTraceLine status={workflowTraceStatus(status)}>
         <TraceIcon>
           <BotIcon />
         </TraceIcon>
         <TraceTitle>{name}</TraceTitle>
         {model ? <Badge variant="secondary">{model}</Badge> : null}
-      </TraceLine>
+      </SessionTraceLine>
     </TraceCollapsibleTrigger>
   );
 }

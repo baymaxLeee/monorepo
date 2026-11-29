@@ -47,3 +47,24 @@ test("denied source access closes the reserved tab and remains retryable", async
   expect(tab.location.replace).not.toHaveBeenCalled();
   expect(result.current({ ...source, providerMetadata: undefined })).toBeUndefined();
 });
+
+test("packaged desktop downloads the authorized relative Storage URL through its API proxy", async () => {
+  const { result } = renderHook(() => useSourceAction("conversation"));
+  const open = vi.fn();
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  vi.stubGlobal("desktop", { version: 9 });
+  vi.stubGlobal("window", { location: new URL("app://platform/local/thread"), open });
+  try {
+    delivery.mockResolvedValue({ url: "/api/storage-server/media/asset/revisions/rev/content?sig=test" });
+    await result.current(source)!();
+    expect(open).not.toHaveBeenCalled();
+    expect(click).toHaveBeenCalledOnce();
+    expect(click.mock.contexts[0]).toMatchObject({
+      href: "app://platform/api/storage-server/media/asset/revisions/rev/content?sig=test",
+      download: "",
+    });
+  } finally {
+    vi.unstubAllGlobals();
+    click.mockRestore();
+  }
+});

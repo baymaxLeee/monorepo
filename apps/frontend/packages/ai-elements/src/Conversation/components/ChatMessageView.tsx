@@ -28,7 +28,7 @@ import {
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import type { ChatUIMessage } from "../lib/chat-message";
-import { documentIdFromFilePart } from "../lib/file-parts";
+import { documentIdFromFilePart, inlineImageUrl } from "../lib/file-parts";
 import { useChatStore } from "../store/useChatStore";
 import { shallowEqualSnapshotList } from "./chat-render-cache";
 import { ChatCheckpoint } from "./ChatCheckpoint";
@@ -139,7 +139,17 @@ export function ChatMessageView({
           return [];
         }
         const documentId = documentIdFromFilePart(part);
-        return documentId ? [{ documentId, filename: "filename" in part ? part.filename : undefined, partIndex }] : [];
+        const inlineUrl = inlineImageUrl(part);
+        return documentId || inlineUrl
+          ? [
+              {
+                documentId: documentId ?? undefined,
+                inlineUrl,
+                filename: "filename" in part ? part.filename : undefined,
+                partIndex,
+              },
+            ]
+          : [];
       }),
     [message.parts],
   );

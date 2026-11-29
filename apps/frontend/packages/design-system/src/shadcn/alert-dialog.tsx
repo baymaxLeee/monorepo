@@ -3,8 +3,6 @@ import { Button } from "@repo/design-system/shadcn/button";
 import { cn } from "cn";
 import * as React from "react";
 
-import { ModalLayerProvider, useModalLayer, useModalLayerStyle } from "./portal-layer";
-
 function AlertDialog({ ...props }: AlertDialogPrimitive.Root.Props) {
   return <AlertDialogPrimitive.Root data-slot="alert-dialog" {...props} />;
 }
@@ -32,20 +30,14 @@ function AlertDialogOverlay({ className, ...props }: AlertDialogPrimitive.Backdr
 
 function AlertDialogContent({
   className,
-  children,
-  container,
   size = "default",
-  style,
   ...props
 }: AlertDialogPrimitive.Popup.Props & {
-  container?: AlertDialogPrimitive.Portal.Props["container"];
   size?: "default" | "sm";
 }) {
-  const layer = useModalLayer(style);
-  const popupStyle = useModalLayerStyle(style, layer.modalZIndex);
   return (
-    <AlertDialogPortal container={container}>
-      <AlertDialogOverlay style={{ zIndex: layer.modalZIndex - 1 }} />
+    <AlertDialogPortal>
+      <AlertDialogOverlay />
       <AlertDialogPrimitive.Popup
         data-slot="alert-dialog-content"
         data-size={size}
@@ -53,11 +45,8 @@ function AlertDialogContent({
           "group/alert-dialog-content fixed top-1/2 left-1/2 z-50 grid w-full -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl bg-popover p-4 text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none data-[size=default]:max-w-xs data-[size=sm]:max-w-xs data-[size=default]:sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
           className,
         )}
-        style={popupStyle}
         {...props}
-      >
-        <ModalLayerProvider layer={layer}>{children}</ModalLayerProvider>
-      </AlertDialogPrimitive.Popup>
+      />
     </AlertDialogPortal>
   );
 }

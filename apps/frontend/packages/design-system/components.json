@@ -13,7 +13,7 @@
     "components": "@repo/design-system",
     "utils": "@repo/shared",
     "ui": "@repo/design-system/shadcn",
-    "lib": "@repo/shared",
+    "lib": "@repo/design-system",
     "hooks": "@repo/design-system"
   },
   "iconLibrary": "lucide",

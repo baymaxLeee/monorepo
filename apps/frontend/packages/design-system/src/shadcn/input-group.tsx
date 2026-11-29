@@ -1,5 +1,3 @@
-"use client";
-
 import { Button } from "@repo/design-system/shadcn/button";
 import { Input } from "@repo/design-system/shadcn/input";
 import { Textarea } from "@repo/design-system/shadcn/textarea";

@@ -6,7 +6,7 @@ import { useRef } from "react";
 
 import { useDocumentBlobUrl } from "../hooks/useDocumentSource";
 import { useInView } from "../hooks/useInView";
-import { conversationFileIdFromFilePart, documentIdFromFilePart } from "../lib/file-parts";
+import { conversationFileIdFromFilePart, documentIdFromFilePart, inlineFileUrl } from "../lib/file-parts";
 
 const IMAGE_THUMB_MAX_DIM = 192;
 
@@ -35,6 +35,7 @@ export function ChatMessageFilePart({
 }) {
   const documentId = documentIdFromFilePart(part);
   const fileId = conversationFileIdFromFilePart(part);
+  const inlineUrl = inlineFileUrl(part);
   const isImage = part.mediaType.startsWith("image/");
   const canOpen = fileId ? Boolean(onOpenFile) : isImage ? Boolean(onOpenImage) : Boolean(onOpenArtifact);
   const thumbRef = useRef<HTMLSpanElement>(null);
@@ -46,7 +47,7 @@ export function ChatMessageFilePart({
     { maxDim: IMAGE_THUMB_MAX_DIM, kind: fileId ? "file" : "document" },
   );
 
-  if (!documentId && !fileId) {
+  if (!documentId && !fileId && !inlineUrl) {
     return <span className="rounded-full border border-dashed px-2 py-0.5 text-[11px] opacity-70">附件无效</span>;
   }
 
@@ -56,7 +57,7 @@ export function ChatMessageFilePart({
     url: part.url,
     filename: "filename" in part ? part.filename : undefined,
     providerMetadata: part.providerMetadata,
-    id: documentId ?? fileId!,
+    id: documentId ?? fileId ?? `inline-${partIndex}`,
   };
   const Icon = CATEGORY_ICON[getMediaCategory(item)] ?? FileIcon;
 
@@ -64,20 +65,29 @@ export function ChatMessageFilePart({
     <Attachment
       data={item}
       render={
-        <button
-          type="button"
-          disabled={!canOpen}
-          title={`预览 ${"filename" in part ? part.filename || part.mediaType : part.mediaType}`}
-          className={cn(
-            "max-w-[min(100%,20rem)] transition-colors hover:bg-muted/60",
-            variant === "user" && "bg-background/90 shadow-sm",
-          )}
-          onClick={() => {
-            if (fileId) onOpenFile?.(fileId);
-            else if (isImage) onOpenImage?.(partIndex);
-            else onOpenArtifact?.(documentId!);
-          }}
-        />
+        inlineUrl && !isImage ? (
+          <a
+            href={inlineUrl}
+            download={item.filename || "attachment"}
+            title={`下载 ${item.filename || part.mediaType}`}
+            className="max-w-[min(100%,20rem)] hover:bg-muted/60"
+          />
+        ) : (
+          <button
+            type="button"
+            disabled={!canOpen}
+            title={`预览 ${"filename" in part ? part.filename || part.mediaType : part.mediaType}`}
+            className={cn(
+              "max-w-[min(100%,20rem)] transition-colors hover:bg-muted/60",
+              variant === "user" && "bg-background/90 shadow-sm",
+            )}
+            onClick={() => {
+              if (fileId) onOpenFile?.(fileId);
+              else if (isImage) onOpenImage?.(partIndex);
+              else onOpenArtifact?.(documentId!);
+            }}
+          />
+        )
       }
     >
       <span
@@ -87,9 +97,9 @@ export function ChatMessageFilePart({
           isImage ? "size-12" : "size-8",
         )}
       >
-        {isImage && blobUrl ? (
+        {isImage && (inlineUrl || blobUrl) ? (
           <img
-            src={blobUrl}
+            src={inlineUrl || blobUrl || undefined}
             alt={("filename" in part && part.filename) || part.mediaType}
             className="size-full object-cover"
           />

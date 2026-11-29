@@ -53,7 +53,10 @@ afterEach(async () => {
 async function fixture(
   call: DesktopSessionOptions["call"],
   overrides: Partial<
-    Pick<DesktopSessionOptions, "config" | "emit" | "pluginLoader" | "resolvePlugins" | "waitForModelRetry">
+    Pick<
+      DesktopSessionOptions,
+      "config" | "emit" | "webSearch" | "pluginLoader" | "resolvePlugins" | "waitForModelRetry"
+    >
   > = {},
   pluginActivations: LocalPluginActivation[] = [],
 ) {
@@ -163,6 +166,44 @@ function docsSnapshot(): ResolvedTurnPluginSnapshot {
 }
 
 describe.skipIf(process.platform !== "darwin")("local assistant owns execution and recovery", () => {
+  it("streams web search sources and restores them from the local journal", async () => {
+    const url = "https://docs.astro.build/en/install-and-setup/";
+    const live: unknown[] = [];
+    let calls = 0;
+    const { runtime, thread, options } = await fixture(
+      async () =>
+        calls++ === 0
+          ? reply([
+              {
+                type: "tool-call",
+                toolName: "web_search",
+                toolCallId: "search",
+                input: JSON.stringify({ query: "Astro" }),
+              },
+            ])
+          : reply(text()),
+      {
+        webSearch: async ({ query }) => ({
+          query,
+          untrusted: true,
+          results: [{ title: "Install Astro", url, snippet: "Guide", published_date: null, score: null }],
+        }),
+        emit: (event) => {
+          if (event.type === "stream" && event.chunk?.type === "source-url") live.push(event.chunk);
+        },
+      },
+    );
+    runtime.send(thread.id, user("Search for Astro"), randomUUID());
+    const completed = await done(runtime, thread.id);
+    expect(completed.status).toBe("idle");
+    expect(live).toEqual([expect.objectContaining({ type: "source-url", url, title: "Install Astro" })]);
+    await runtime.close();
+    runtimes.splice(runtimes.indexOf(runtime), 1);
+    const reopened = new DesktopSessionManager(options);
+    runtimes.push(reopened);
+    expect(reopened.get(thread.id).messages.at(-1)?.parts).toEqual(expect.arrayContaining(live));
+  });
+
   it("keeps edited prompts and regenerated answers selectable after reopening and forks the selected path", async () => {
     const { runtime, thread, options } = await fixture(async () => reply(text()));
     const prompt = randomUUID();

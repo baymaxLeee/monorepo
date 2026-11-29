@@ -7,13 +7,14 @@ import {
   TraceCollapsibleTrigger,
   TraceDescription,
   TraceIcon,
-  TraceLine,
   TraceTitle,
 } from "@repo/design-system/shadcn/trace";
 import { cn } from "@repo/shared";
 import type { DynamicToolUIPart, ToolUIPart } from "ai";
 import { CheckCircleIcon, CircleIcon, ClockIcon, WrenchIcon, XCircleIcon } from "lucide-react";
 import { isValidElement, type ComponentProps, type ReactNode, useState } from "react";
+
+import { SessionTraceLine } from "./session-trace-line";
 
 export type ToolState =
   | "approval-requested"
@@ -126,14 +127,14 @@ export function ToolHeader({
   return (
     <TraceCollapsibleTrigger className={className} {...props}>
       {children ?? (
-        <TraceLine status={status}>
+        <SessionTraceLine status={status}>
           <TraceIcon>{icon ?? <WrenchIcon />}</TraceIcon>
           <TraceTitle title={title}>{title ?? derivedName}</TraceTitle>
           <TraceDescription>
             {preliminary ? "执行中" : (STATUS_LABELS[state] ?? state)}
             {statusDetail}
           </TraceDescription>
-        </TraceLine>
+        </SessionTraceLine>
       )}
     </TraceCollapsibleTrigger>
   );

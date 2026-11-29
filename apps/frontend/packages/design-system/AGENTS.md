@@ -7,15 +7,22 @@ implementation.
 - `src/styles.css` is the single Tailwind v4 theme and global style entry loaded by
   Platform. Keep app/capability selectors and component-owned CSS out of it. Add a
   new UI package to its `@source` inputs when required.
-- `src/shadcn/` keeps flat kebab-case Base Nova primitives with named exports.
-  Business code imports public `@repo/design-system` entries, never private source.
-- Use root `just ui-add <component...> --overwrite -y`; inspect `--dry-run`,
-  `--diff` or `--view` first. Review the complete generated diff and restore the
-  package's theme, export and portal integrations. Do not recreate registry source
-  from memory or introduce a second primitive system.
-- Base UI composition uses `render={<Element />}` rather than new Radix `asChild`
-  patterns. Keep the official registry baseline; repository extensions stay
-  narrow and centralized.
+- Align the TSX files in `src/shadcn/` with the official Base Nova component
+  structure, default props, Tailwind classes, and interaction behavior. Apply the
+  repository's normal lint and formatting rules when importing or updating them.
+  Keep local controls in `src/controls/` and shared portal integration in
+  `src/overlays/`. Business code imports public `@repo/design-system` entries.
+- Use root `just ui-add <component...>` to add Base Nova components with the
+  [official shadcn CLI](https://ui.shadcn.com/docs/cli#add). Use `--dry-run`
+  to list affected files and dependencies. For an existing component, run
+  `just ui-add accordion --view accordion.tsx` to see the source generated for
+  this package, or `just ui-add accordion --diff accordion.tsx` to compare it
+  with the local file. Use `--overwrite` when applying a reviewed update.
+  Check the corresponding public export and its integration tests after updating.
+- Keep Base Nova defaults and the Base UI `render={<Element />}` contract.
+  Compose repository-wide accessibility and portal behavior through the package's
+  public exports. Product layout, state presentation and interaction defaults
+  belong to the consuming app or capability package and its tests.
 - Modal and popup primitives use the existing portal-layer implementation and the
   overlay contract in `DESIGN.md`. Do not expose business z-index tables or pass
   numeric layering through component trees.

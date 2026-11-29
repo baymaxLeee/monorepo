@@ -1,5 +1,3 @@
-"use client";
-
 import { Button, buttonVariants } from "@repo/design-system/shadcn/button";
 import { cn } from "cn";
 import { ChevronLeftIcon, ChevronRightIcon, ChevronDownIcon } from "lucide-react";
@@ -148,7 +146,6 @@ function CalendarDayButton({
 
   return (
     <Button
-      ref={ref}
       variant="ghost"
       size="icon"
       data-day={day.date.toLocaleDateString(locale?.code)}

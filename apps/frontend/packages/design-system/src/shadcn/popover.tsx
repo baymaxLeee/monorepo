@@ -2,8 +2,6 @@ import { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import { cn } from "cn";
 import * as React from "react";
 
-import { usePortalLayerStyle } from "./portal-layer";
-
 function Popover({ ...props }: PopoverPrimitive.Root.Props) {
   return <PopoverPrimitive.Root data-slot="popover" {...props} />;
 }
@@ -16,29 +14,19 @@ function PopoverContent({
   className,
   align = "center",
   alignOffset = 0,
-  anchor,
-  container,
-  positionerStyle,
   side = "bottom",
   sideOffset = 4,
-  style,
   ...props
 }: PopoverPrimitive.Popup.Props &
-  Pick<PopoverPrimitive.Positioner.Props, "align" | "alignOffset" | "anchor" | "side" | "sideOffset"> & {
-    container?: PopoverPrimitive.Portal.Props["container"];
-    positionerStyle?: PopoverPrimitive.Positioner.Props["style"];
-  }) {
-  const layerStyle = usePortalLayerStyle<PopoverPrimitive.Positioner.State>(positionerStyle);
+  Pick<PopoverPrimitive.Positioner.Props, "align" | "alignOffset" | "side" | "sideOffset">) {
   return (
-    <PopoverPrimitive.Portal container={container}>
+    <PopoverPrimitive.Portal>
       <PopoverPrimitive.Positioner
         align={align}
         alignOffset={alignOffset}
         side={side}
         sideOffset={sideOffset}
-        anchor={anchor}
         className="isolate z-50"
-        style={layerStyle}
       >
         <PopoverPrimitive.Popup
           data-slot="popover-content"
@@ -46,7 +34,6 @@ function PopoverContent({
             "z-50 flex w-72 origin-(--transform-origin) flex-col gap-2.5 rounded-lg bg-popover p-2.5 text-sm text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-hidden duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=inline-end]:slide-in-from-left-2 data-[side=inline-start]:slide-in-from-right-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
             className,
           )}
-          style={style}
           {...props}
         />
       </PopoverPrimitive.Positioner>

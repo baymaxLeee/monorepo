@@ -12,7 +12,7 @@ export type ArtifactPreviewState = {
   token: number;
 };
 
-export type ImagePreviewRef = { documentId: string; filename?: string };
+export type ImagePreviewRef = { documentId?: string; inlineUrl?: string; filename?: string };
 
 export type ImagePreviewState = {
   open: boolean;

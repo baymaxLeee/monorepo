@@ -3,6 +3,7 @@ import {
   useMessageScroller,
   useMessageScrollerScrollable,
 } from "@repo/design-system/shadcn/message-scroller";
+import { cn } from "@repo/shared";
 import { useRef, type ReactNode } from "react";
 
 export function ConversationViewport({ className, children }: { className?: string; children: ReactNode }) {
@@ -20,7 +21,10 @@ export function ConversationViewport({ className, children }: { className?: stri
 
   return (
     <MessageScrollerViewport
-      className={className}
+      className={cn(
+        "scrollbar-none scrollbar-gutter-auto [overflow-anchor:none] outline-none forced-colors:focus-visible:outline-2 forced-colors:focus-visible:-outline-offset-2",
+        className,
+      )}
       onWheel={(event) => {
         if (event.defaultPrevented) return;
         // Preserve following for downward, horizontal and zero-delta trackpad tails.

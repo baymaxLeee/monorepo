@@ -1,4 +1,3 @@
-import { MessageScrollerItem } from "@repo/design-system/shadcn/message-scroller";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { createRef } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -6,6 +5,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   Conversation,
   ConversationContent,
+  ConversationItem,
   ConversationScrollButton,
   type ConversationScrollHandle,
 } from "./conversation";
@@ -64,16 +64,16 @@ async function setupConversation() {
   const content = () => (
     <Conversation scrollRef={scrollRef}>
       <ConversationContent>
-        <MessageScrollerItem messageId="question" scrollAnchor>
+        <ConversationItem messageId="question" scrollAnchor>
           问题
-        </MessageScrollerItem>
-        <MessageScrollerItem messageId="reply">
+        </ConversationItem>
+        <ConversationItem messageId="reply">
           <Reasoning isStreaming>
             <ReasoningTrigger />
             <ReasoningContent>{`推理 ${height}`}</ReasoningContent>
           </Reasoning>
           <div>正文 {height}</div>
-        </MessageScrollerItem>
+        </ConversationItem>
       </ConversationContent>
       <ConversationScrollButton />
     </Conversation>
@@ -148,9 +148,20 @@ function expectAtBottom(viewport: HTMLElement) {
   expect(viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop).toBeLessThanOrEqual(1);
 }
 
+test("the conversation viewport keeps keyboard focus without a left-edge shadow", async () => {
+  const { viewport } = await setupConversation();
+  viewport.focus();
+  for (const key of ["Shift", "Meta", "Escape", "ArrowDown"]) {
+    fireEvent.keyDown(viewport, { key, shiftKey: key === "Shift", metaKey: key === "Meta" });
+    expect(document.activeElement).toBe(viewport);
+    expect(viewport.className).not.toContain("focus-visible:shadow-");
+  }
+  expect(viewport.classList.contains("forced-colors:focus-visible:outline-2")).toBe(true);
+});
+
 test("reasoning and body share one viewport and follow streamed output", async () => {
   const { viewport, transcript, append } = await setupConversation();
-  expect(viewport.classList.contains("scrollbar-hide")).toBe(true);
+  expect(viewport.classList.contains("scrollbar-none")).toBe(true);
   expect(viewport.classList.contains("scrollbar-thin")).toBe(false);
   expect(viewport.classList.contains("scrollbar-gutter-stable")).toBe(false);
   expect(viewport.classList.contains("[overflow-anchor:none]")).toBe(true);

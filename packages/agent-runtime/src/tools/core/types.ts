@@ -18,7 +18,10 @@ export type ToolExposure =
   | "code-mode-only"
   | "hidden";
 
-export type ToolSourceProjection = { kind: "url-results" } | { kind: "document-results"; resolver: string };
+export type ToolSourceProjection =
+  | { kind: "fetched-page" }
+  | { kind: "url-results" }
+  | { kind: "document-results"; resolver: string };
 
 export interface AgentToolPolicy {
   capability: ToolCapability;

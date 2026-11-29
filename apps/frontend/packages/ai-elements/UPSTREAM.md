@@ -27,7 +27,8 @@ workspace's public imports, theme, AI SDK parts and product callbacks.
 | Test Results | `src/AiChat/test-results.tsx` |
 | Tool | `src/AiChat/tool.tsx` |
 
-Trace and Code Block come from `@repo/design-system`. Terminal and highlighted
+Trace and Code Block come from `@repo/design-system`. The AI Elements TraceLine
+adds completed and cancelled session states and colors the status icon. Terminal and highlighted
 code use `@repo/ai-elements/terminal` and `/code-block` subpaths. The composer
 remains under `/prompt-input` so its editor is loaded only when needed.
 
@@ -51,7 +52,9 @@ transport with real SDK hooks, including approval denial and history hydration.
 
 Conversation follows the current [shadcn Chat composition and migration guide](https://ui.shadcn.com/docs/ai-elements/base/chat),
 using Message Scroller from `@shadcn/react`. Every transcript row, including
-placeholders, is a MessageScrollerItem; user messages anchor new turns.
+placeholders, uses `ConversationItem` to render a MessageScrollerItem at its
+measured height. The conversation viewport hides its scrollbar and disables
+native scroll anchoring. User messages anchor new turns.
 The provider owns resize observation, position and following. Explicit jumps use
 `behavior="auto"` to avoid extra motion during streaming.
 Reasoning follows the [shadcn Trace disclosure pattern](https://ui.shadcn.com/docs/ai-elements/base/reasoning):

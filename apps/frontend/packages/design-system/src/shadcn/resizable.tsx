@@ -1,5 +1,3 @@
-"use client";
-
 import { cn } from "cn";
 import * as ResizablePrimitive from "react-resizable-panels";
 
@@ -39,4 +37,3 @@ function ResizableHandle({
 }
 
 export { ResizableHandle, ResizablePanel, ResizablePanelGroup };
-export { useDefaultLayout, usePanelRef } from "react-resizable-panels";

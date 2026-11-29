@@ -73,7 +73,7 @@ function checkMenuGroups(file, source) {
 }
 
 function checkSource(file, source) {
-  if (file.endsWith("/packages/design-system/src/shadcn/toast.tsx")) {
+  if (file.endsWith("/packages/design-system/src/overlays/toast.tsx")) {
     const viewport = source.match(/function ToastViewport[\s\S]*?^}/m)?.[0] ?? "";
     if (!viewport.includes("top-4") || viewport.includes("bottom-4")) {
       report(
@@ -85,7 +85,7 @@ function checkSource(file, source) {
     }
   }
 
-  const isRegistryForm = file.endsWith("/packages/design-system/src/shadcn/form.tsx");
+  const isRegistryForm = file.endsWith("/packages/design-system/src/controls/form.tsx");
   const simpleRules = [
     [
       /from\s+["'](?:@radix-ui\/|radix-ui(?:["'/]))/g,

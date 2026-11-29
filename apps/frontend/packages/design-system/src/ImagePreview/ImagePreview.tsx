@@ -3,7 +3,7 @@ import { cn } from "@repo/shared";
 import { ChevronLeftIcon, ChevronRightIcon, DownloadIcon, Loader2Icon, XIcon } from "lucide-react";
 import { useCallback, useEffect } from "react";
 
-import { ModalLayerProvider, useModalLayer } from "../shadcn/portal-layer";
+import { ModalLayerProvider, useModalLayer } from "../overlays/portal-layer";
 import type { ImagePreviewProps } from "./interface";
 
 const ICON_BUTTON =

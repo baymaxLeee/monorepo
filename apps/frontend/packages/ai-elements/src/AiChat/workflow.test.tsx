@@ -3,7 +3,7 @@ import { expect, test } from "vitest";
 
 import { Task } from "./workflow";
 
-test("workflow tasks delegate their semantic state to Trace", () => {
+test("workflow tasks retain session status and icon colors", () => {
   const { container } = render(
     <>
       <Task status="running">运行中</Task>
@@ -15,6 +15,9 @@ test("workflow tasks delegate their semantic state to Trace", () => {
   );
   const lines = container.querySelectorAll("[data-slot='trace-line']");
 
+  expect(lines[0]?.className).toContain("*:data-[slot=trace-icon]:text-primary");
+  expect(lines[1]?.className).toContain("*:data-[slot=trace-icon]:text-green-600");
+  expect(lines[3]?.className).toContain("*:data-[slot=trace-icon]:text-orange-600");
   expect([...lines].map((line) => line.getAttribute("data-status"))).toEqual([
     "running",
     "completed",
