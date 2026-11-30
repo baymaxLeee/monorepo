@@ -12,6 +12,7 @@ import {
   threadTurns,
   type PersistedThreadItemContent,
 } from "../infrastructure/persistence/schema.js";
+import { completedTurnTiming } from "../infrastructure/persistence/turn-timing.js";
 import type { ReasoningEffort } from "../infrastructure/provider/provider-model.js";
 import { coordinateCloudWorkspaceUserEdit } from "./cloud-workspace-edit.js";
 import { ConflictError, NotFoundError } from "./errors.js";
@@ -148,17 +149,18 @@ function toSession(row: typeof threads.$inferSelect): Session {
 
 function toMessage(
   row: typeof threadItems.$inferSelect,
-  timing?: { startedAt: Date | null; completedAt: Date | null },
+  timing?: { startedAt: Date | null; completedAt: Date | null; durationMs: number | null },
 ): Message {
   const metadata = row.content.metadata;
   const content =
-    row.role === "assistant" && timing?.startedAt && metadata && typeof metadata === "object"
+    row.role === "assistant" && timing?.startedAt && timing.completedAt && metadata && typeof metadata === "object"
       ? {
           ...row.content,
           metadata: {
             ...metadata,
             startedAt: iso(timing.startedAt),
-            finishedAt: timing.completedAt ? iso(timing.completedAt) : null,
+            completedAt: iso(timing.completedAt),
+            ...(timing.durationMs !== null && { durationMs: timing.durationMs }),
           },
         }
       : row.content;
@@ -298,15 +300,31 @@ export async function getFeedbackTarget(sessionId: string, messageId: string) {
   return { turn_id: target.turn_id, model: target.model, provider_id: target.provider_id };
 }
 
-export async function getSession(sessionId: string): Promise<SessionDetail> {
-  const row = await getSessionRow(sessionId);
-  const db = getDb();
-  const messageRows = await db
-    .select({ item: threadItems, turnStartedAt: threadTurns.startedAt, turnCompletedAt: threadTurns.completedAt })
+async function readSessionMessages(db: ReturnType<typeof getDb> | SessionTransaction, sessionId: string) {
+  const rows = await db
+    .select({
+      item: threadItems,
+      turnStartedAt: threadTurns.startedAt,
+      turnCompletedAt: threadTurns.completedAt,
+      durationMs: threadTurns.durationMs,
+    })
     .from(threadItems)
     .leftJoin(threadTurns, eq(threadTurns.id, threadItems.turnId))
     .where(eq(threadItems.threadId, sessionId))
     .orderBy(asc(threadItems.ordinal));
+  return rows.map((message) =>
+    toMessage(message.item, {
+      startedAt: message.turnStartedAt,
+      completedAt: message.turnCompletedAt,
+      durationMs: message.durationMs,
+    }),
+  );
+}
+
+export async function getSession(sessionId: string): Promise<SessionDetail> {
+  const row = await getSessionRow(sessionId);
+  const db = getDb();
+  const allMessages = await readSessionMessages(db, sessionId);
   const [latestRun] = await db
     .select({ id: threadTurns.id })
     .from(threadTurns)
@@ -314,9 +332,6 @@ export async function getSession(sessionId: string): Promise<SessionDetail> {
     .orderBy(desc(threadTurns.ordinal))
     .limit(1);
   const files = await listSessionFiles({ sessionId });
-  const allMessages = messageRows.map((message) =>
-    toMessage(message.item, { startedAt: message.turnStartedAt, completedAt: message.turnCompletedAt }),
-  );
   const selectedMessages = selectMessagePath(allMessages, row.selectedItemId);
   return {
     ...toSession(row),
@@ -399,7 +414,7 @@ export async function selectSessionHistory(
       if (leasedRun && ["running", "cancel_requested"].includes(leasedRun.status)) {
         await tx
           .update(threadTurns)
-          .set({ status: "interrupted", completedAt: now, error: "turn lease expired" })
+          .set({ status: "interrupted", ...completedTurnTiming(now), error: "turn lease expired" })
           .where(eq(threadTurns.id, lease.turnId));
       }
     }
@@ -442,7 +457,7 @@ export async function deleteSession(sessionId: string): Promise<void> {
     if (lease && leasedRun && ["running", "cancel_requested"].includes(leasedRun.status)) {
       await tx
         .update(threadTurns)
-        .set({ status: "interrupted", completedAt: now, error: "turn lease expired" })
+        .set({ status: "interrupted", ...completedTurnTiming(now), error: "turn lease expired" })
         .where(eq(threadTurns.id, lease.turnId));
     }
     if (lease) await tx.delete(turnLeases).where(eq(turnLeases.turnId, lease.turnId));
@@ -474,16 +489,9 @@ export async function listMessages(sessionId: string, leafMessageId?: string | n
       .select({ selectedItemId: threads.selectedItemId })
       .from(threads)
       .where(eq(threads.id, sessionId));
-    const rows = await tx
-      .select()
-      .from(threadItems)
-      .where(eq(threadItems.threadId, sessionId))
-      .orderBy(asc(threadItems.ordinal));
+    const messages = await readSessionMessages(tx, sessionId);
     const selectedLeaf = leafMessageId === undefined ? (session?.selectedItemId ?? null) : leafMessageId;
-    return selectMessagePath(
-      rows.map((message) => toMessage(message)),
-      selectedLeaf,
-    );
+    return selectMessagePath(messages, selectedLeaf);
   });
 }
 

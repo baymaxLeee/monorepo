@@ -31,6 +31,7 @@ import type {
   PersistedThreadItemContent,
   PersistedTurnResumeSnapshot,
 } from "../../../infrastructure/persistence/schema.js";
+import { completedTurnTiming } from "../../../infrastructure/persistence/turn-timing.js";
 import { ConflictError, RequestError } from "../../errors.js";
 import { parseSessionContextSnapshot, type SessionContextSnapshot } from "../context/context-snapshot.js";
 import {
@@ -211,7 +212,6 @@ export async function createAgentRun(input: {
       model: input.model,
       status: "running",
       inputItemId: input.inputMessageId ?? null,
-      createdAt: now,
       startedAt: now,
     });
     await tx.update(threads).set({ turnSequence: ordinal, updatedAt: now }).where(eq(threads.id, input.sessionId));
@@ -427,7 +427,7 @@ export async function claimAgentRunOperation(input: {
       await tx.delete(turnLeases).where(eq(turnLeases.turnId, activeLease.turnId));
       await tx
         .update(threadTurns)
-        .set({ status: "interrupted", completedAt: now, error: "turn lease expired" })
+        .set({ status: "interrupted", ...completedTurnTiming(now), error: "turn lease expired" })
         .where(
           and(eq(threadTurns.id, activeLease.turnId), inArray(threadTurns.status, ["running", "cancel_requested"])),
         );
@@ -562,6 +562,7 @@ export async function claimAgentRunOperation(input: {
 
     const historyRevision = input.expectedRevision + 1;
     let runId: string;
+    let turnStartedAt = now;
     let attemptEpoch: bigint;
     let turnOrdinal = session.turnSequence;
     if (input.operation === "tool-continuation") {
@@ -612,10 +613,11 @@ export async function claimAgentRunOperation(input: {
         );
       }
       runId = source.run.id;
+      turnStartedAt = source.run.startedAt;
       attemptEpoch = previousAttempt.attemptEpoch + 1n;
       await tx
         .update(threadTurns)
-        .set({ status: "running", error: null, completedAt: null })
+        .set({ status: "running", error: null, completedAt: null, durationMs: null })
         .where(eq(threadTurns.id, runId));
     } else {
       runId = id(16);
@@ -629,7 +631,6 @@ export async function claimAgentRunOperation(input: {
         model: input.model,
         status: "running",
         inputItemId: inputMessageId,
-        createdAt: now,
         startedAt: now,
       });
     }
@@ -663,15 +664,10 @@ export async function claimAgentRunOperation(input: {
         updatedAt: now,
       })
       .where(eq(threads.id, input.sessionId));
-    const [claimedRun] = await tx
-      .select({ startedAt: threadTurns.startedAt })
-      .from(threadTurns)
-      .where(eq(threadTurns.id, runId));
-    if (!claimedRun) throw new Error(`logical Turn ${runId} disappeared while being claimed`);
     return {
       runId,
       attemptEpoch,
-      startedAt: claimedRun.startedAt.toISOString(),
+      startedAt: turnStartedAt.toISOString(),
       duplicate: false,
       historyRevision,
       historyMessageId,
@@ -757,6 +753,7 @@ async function finalizeTerminalToolEffects(
 }
 
 export async function finishAgentRun(input: {
+  durationMs?: number;
   runId: string;
   attemptEpoch: bigint;
   status: AgentRunStatus;
@@ -798,8 +795,6 @@ export async function finishAgentRun(input: {
           ? {
               ...item.content.metadata,
               status: status === "cancelled" ? "cancelled" : "failed",
-              startedAt: run.startedAt.toISOString(),
-              finishedAt: now.toISOString(),
             }
           : item.content.metadata;
       await tx
@@ -861,7 +856,7 @@ export async function finishAgentRun(input: {
         cachedInputTokens: input.cachedInputTokens ?? undefined,
         reasoningTokens: input.reasoningTokens ?? undefined,
         totalTokens: input.totalTokens ?? undefined,
-        completedAt: now,
+        ...completedTurnTiming(now, input.durationMs),
       })
       .where(eq(threadTurns.id, input.runId));
     await tx
@@ -987,7 +982,8 @@ export async function finalizeAgentRunJournal(input: {
   cachedInputTokens?: number | null;
   reasoningTokens?: number | null;
   totalTokens?: number | null;
-  finishedAt?: Date;
+  completedAt?: Date;
+  durationMs?: number;
 }): Promise<{ outputMessageId: string | null; historyRevision: number; status: AgentRunStatus }> {
   return getDb().transaction(async (tx) => {
     const [binding] = await tx
@@ -1021,7 +1017,7 @@ export async function finalizeAgentRunJournal(input: {
       throw new ConflictError("run history binding is no longer current", "run_history_conflict");
     }
 
-    const now = input.finishedAt ?? new Date();
+    const now = input.completedAt ?? new Date();
     const aborted = input.aborted || run.status === "cancel_requested" || input.status === "cancelled";
     const status: AgentRunStatus = aborted
       ? "cancelled"
@@ -1052,8 +1048,6 @@ export async function finalizeAgentRunJournal(input: {
                   : status === "cancelled"
                     ? "cancelled"
                     : "failed",
-              startedAt: run.startedAt.toISOString(),
-              finishedAt: status === "waiting" ? null : now.toISOString(),
             },
           },
         }
@@ -1133,7 +1127,9 @@ export async function finalizeAgentRunJournal(input: {
         cachedInputTokens: input.cachedInputTokens ?? undefined,
         reasoningTokens: input.reasoningTokens ?? undefined,
         totalTokens: input.totalTokens ?? undefined,
-        completedAt: status === "waiting" ? null : now,
+        ...(status === "waiting"
+          ? { completedAt: null, durationMs: null }
+          : completedTurnTiming(now, input.durationMs)),
       })
       .where(eq(threadTurns.id, input.runId));
     await tx
@@ -1199,8 +1195,6 @@ export async function cancelWaitingAgentRun(
         ? {
             ...item.content.metadata,
             status: "cancelled",
-            startedAt: run.startedAt.toISOString(),
-            finishedAt: now.toISOString(),
           }
         : item.content.metadata;
     await tx
@@ -1222,7 +1216,7 @@ export async function cancelWaitingAgentRun(
       .where(and(eq(turnAttempts.turnId, runId), eq(turnAttempts.attemptEpoch, attempt.attemptEpoch)));
     await tx
       .update(threadTurns)
-      .set({ status: "cancelled", error: "用户停止了待审批轮次", completedAt: now })
+      .set({ status: "cancelled", error: "用户停止了待审批轮次", ...completedTurnTiming(now) })
       .where(eq(threadTurns.id, runId));
     await tx.delete(turnLeases).where(eq(turnLeases.turnId, runId));
     await tx
@@ -1329,7 +1323,7 @@ export async function claimOrphanedTurnRecovery(runId: string, now = new Date())
         );
       await tx
         .update(threadTurns)
-        .set({ status: "interrupted", completedAt: now, error })
+        .set({ status: "interrupted", ...completedTurnTiming(now), error })
         .where(and(eq(threadTurns.id, runId), inArray(threadTurns.status, ["running", "cancel_requested"])));
       if (lease) await tx.delete(turnLeases).where(eq(turnLeases.turnId, runId));
       return { state: "interrupted", decision };
@@ -1380,7 +1374,7 @@ export async function claimOrphanedTurnRecovery(runId: string, now = new Date())
     });
     await tx
       .update(threadTurns)
-      .set({ status: "running", error: null, completedAt: null })
+      .set({ status: "running", error: null, completedAt: null, durationMs: null })
       .where(eq(threadTurns.id, runId));
     return {
       state: "claimed",
@@ -1420,7 +1414,7 @@ export async function interruptRuns(runIds: string[]): Promise<Array<{ id: strin
     const now = new Date();
     const interrupted = await tx
       .update(threadTurns)
-      .set({ status: "interrupted", completedAt: now })
+      .set({ status: "interrupted", ...completedTurnTiming(now) })
       .where(
         and(
           inArray(threadTurns.id, runIds),
@@ -1624,7 +1618,7 @@ export async function getLatestSessionContextRecord(sessionId: string): Promise<
       model: threadTurns.model,
       metadata: turnSteps.metadata,
       inputTokens: turnSteps.inputTokens,
-      runCreatedAt: threadTurns.createdAt,
+      runStartedAt: threadTurns.startedAt,
       finishedAt: turnSteps.completedAt,
     })
     .from(turnSteps)
@@ -1665,7 +1659,7 @@ export async function getLatestSessionContextRecord(sessionId: string): Promise<
     model: row.model,
     cachedInputTokens: typeof cachedInputTokens === "number" ? cachedInputTokens : null,
     totalEstimated: !(row.inputTokens != null && row.inputTokens > 0),
-    updatedAt: isoOrNull(row.finishedAt) ?? isoOrNull(row.runCreatedAt) ?? "",
+    updatedAt: isoOrNull(row.finishedAt) ?? isoOrNull(row.runStartedAt) ?? "",
     snapshot,
   };
 }

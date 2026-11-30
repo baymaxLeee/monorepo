@@ -19,13 +19,30 @@ const approvalPolicies = new Set(["never", "on-request", "unless-trusted", "gran
 const permissionProfiles = new Set([":read-only", ":workspace", ":danger-full-access"]);
 const contextUsageCategoryIds = new Set(["system", "tools", "rules", "skills", "mcp", "memory", "conversation"]);
 
-export interface LocalTurnProjection {
+interface LocalTurnProjection {
   turnId: string;
   providerId: string;
   model: string;
   status: string;
   startedAt: string;
-  finishedAt: string | null;
+  completedAt: string | null;
+  durationMs: number | null;
+}
+
+function projectTurnMessage(message: UIMessage, turn: LocalTurnProjection): UIMessage {
+  return {
+    ...message,
+    metadata: {
+      ...(message.metadata && typeof message.metadata === "object" ? message.metadata : {}),
+      runId: turn.turnId,
+      providerId: turn.providerId,
+      model: turn.model,
+      status: localMessageStatus(turn.status),
+      historyRevision: 0,
+      ...(turn.completedAt && { startedAt: turn.startedAt, completedAt: turn.completedAt }),
+      ...(turn.durationMs !== null && { durationMs: turn.durationMs }),
+    },
+  };
 }
 
 function parseContextUsage(value: unknown): LocalThread["contextUsage"] {
@@ -93,7 +110,7 @@ export class LocalJournal {
     this.db = new DatabaseSync(join(directory, "runtime-v2.sqlite"));
     this.db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;");
     const version = Number(this.db.prepare("PRAGMA user_version").get()?.user_version ?? 0);
-    if (![0, 2, 3].includes(version)) {
+    if (![0, 2, 3, 4, 5].includes(version)) {
       this.db.close();
       throw new Error("本地 runtime 数据版本不兼容，请升级桌面应用");
     }
@@ -151,17 +168,50 @@ export class LocalJournal {
         PRAGMA user_version=3;
         COMMIT;`);
     }
-    // Additive to v3 so existing desktop releases can still open the journal.
-    this.db.exec(`CREATE TABLE IF NOT EXISTS turn_models (
-      turn_id TEXT PRIMARY KEY REFERENCES thread_turns(id) ON DELETE CASCADE,
-      provider_id TEXT NOT NULL, model TEXT NOT NULL
-    )`);
+    if (version < 4) {
+      this.db.exec(`BEGIN IMMEDIATE;
+        CREATE TABLE IF NOT EXISTS turn_models (
+          turn_id TEXT PRIMARY KEY REFERENCES thread_turns(id) ON DELETE CASCADE,
+          provider_id TEXT NOT NULL, model TEXT NOT NULL
+        );
+        ALTER TABLE thread_turns RENAME COLUMN created_at TO started_at;
+        ALTER TABLE thread_turns RENAME COLUMN finished_at TO completed_at;
+        DROP INDEX thread_turns_thread_created;
+        UPDATE items SET value=json_remove(value,'$.metadata.startedAt','$.metadata.finishedAt')
+          WHERE turn_id IS NOT NULL AND
+            (json_type(value,'$.metadata.startedAt') IS NOT NULL OR json_type(value,'$.metadata.finishedAt') IS NOT NULL);
+        UPDATE items SET value=json_remove(json_set(value,'$.metadata.completedAt',
+          json_extract(value,'$.metadata.finishedAt')),'$.metadata.finishedAt')
+          WHERE turn_id IS NULL AND json_type(value,'$.metadata.finishedAt')='text';
+        UPDATE items SET value=json_remove(value,'$.metadata.startedAt','$.metadata.finishedAt')
+          WHERE turn_id IS NULL AND json_type(value,'$.metadata.finishedAt')='null';
+        PRAGMA user_version=4;
+        COMMIT;`);
+    }
+    if (version < 5) {
+      this.db.exec(`BEGIN IMMEDIATE;
+        ALTER TABLE thread_turns ADD COLUMN duration_ms INTEGER CHECK (duration_ms >= 0);
+        UPDATE thread_turns
+          SET duration_ms=max(0, round((julianday(completed_at) - julianday(started_at)) * 86400000))
+          WHERE completed_at IS NOT NULL;
+        UPDATE items SET value=json_set(value,'$.metadata.durationMs',cast(max(0, round((
+          julianday(json_extract(value,'$.metadata.completedAt')) -
+          julianday(json_extract(value,'$.metadata.startedAt'))) * 86400000)) as integer))
+          WHERE turn_id IS NULL AND json_type(value,'$.metadata.completedAt')='text'
+            AND json_type(value,'$.metadata.startedAt')='text';
+        PRAGMA user_version=5;
+        COMMIT;`);
+    }
   }
 
   recordTurnModel(turnId: string, providerId: string, model: string) {
-    this.db
+    const inserted = this.db
       .prepare("INSERT INTO turn_models(turn_id,provider_id,model) VALUES(?,?,?) ON CONFLICT(turn_id) DO NOTHING")
       .run(turnId, providerId, model);
+    if (inserted.changes) return { turnId, providerId, model };
+    const frozen = this.db.prepare("SELECT provider_id,model FROM turn_models WHERE turn_id=?").get(turnId);
+    if (!frozen) throw new Error("本地轮次缺少持久化执行归因");
+    return { turnId, providerId: String(frozen.provider_id), model: String(frozen.model) };
   }
 
   getFeedbackTarget(threadId: string, messageId: string) {
@@ -185,19 +235,21 @@ export class LocalJournal {
     };
   }
 
-  getTurnProjection(turnId: string): LocalTurnProjection | null {
+  private getTurnProjection(turnId: string, messageId: string): LocalTurnProjection | null {
     const row = this.db
-      .prepare(`SELECT t.id,t.status,t.created_at,t.finished_at,m.provider_id,m.model
-      FROM thread_turns t JOIN turn_models m ON m.turn_id=t.id WHERE t.id=?`)
-      .get(turnId);
+      .prepare(`SELECT t.id,t.status,t.started_at,t.completed_at,t.duration_ms,m.provider_id,m.model
+      FROM thread_turns t JOIN turn_models m ON m.turn_id=t.id WHERE t.id=$turn
+        AND EXISTS (SELECT 1 FROM items WHERE thread_id=t.thread_id AND id=$message AND turn_id=t.id)`)
+      .get({ turn: turnId, message: messageId });
     if (!row) return null;
     return {
       turnId: String(row.id),
       providerId: String(row.provider_id),
       model: String(row.model),
       status: String(row.status),
-      startedAt: String(row.created_at),
-      finishedAt: typeof row.finished_at === "string" ? row.finished_at : null,
+      startedAt: String(row.started_at),
+      completedAt: typeof row.completed_at === "string" ? row.completed_at : null,
+      durationMs: typeof row.duration_ms === "number" ? row.duration_ms : null,
     };
   }
 
@@ -214,7 +266,7 @@ export class LocalJournal {
       .prepare(`WITH RECURSIVE path AS (
       SELECT * FROM items WHERE thread_id=$thread AND id=$leaf UNION ALL
       SELECT i.* FROM items i JOIN path p ON i.thread_id=p.thread_id AND i.id=p.parent_id
-    ) SELECT p.id,p.value,p.turn_id,t.status,t.created_at,t.finished_at,m.provider_id,m.model
+    ) SELECT p.id,p.value,p.turn_id,t.status,t.started_at,t.completed_at,t.duration_ms,m.provider_id,m.model
       FROM path p
       LEFT JOIN thread_turns t ON t.id=p.turn_id
       LEFT JOIN turn_models m ON m.turn_id=p.turn_id
@@ -231,24 +283,20 @@ export class LocalJournal {
       if (
         message.role !== "assistant" ||
         typeof item.turn_id !== "string" ||
-        typeof item.created_at !== "string" ||
+        typeof item.started_at !== "string" ||
         typeof item.provider_id !== "string" ||
         typeof item.model !== "string"
       )
         return message;
-      return {
-        ...message,
-        metadata: {
-          ...(message.metadata && typeof message.metadata === "object" ? message.metadata : {}),
-          runId: item.turn_id,
-          providerId: item.provider_id,
-          model: item.model,
-          status: localMessageStatus(String(item.status)),
-          historyRevision: 0,
-          startedAt: item.created_at,
-          finishedAt: typeof item.finished_at === "string" ? item.finished_at : null,
-        },
-      };
+      return projectTurnMessage(message, {
+        turnId: item.turn_id,
+        providerId: item.provider_id,
+        model: item.model,
+        status: String(item.status),
+        startedAt: item.started_at,
+        completedAt: typeof item.completed_at === "string" ? item.completed_at : null,
+        durationMs: typeof item.duration_ms === "number" ? item.duration_ms : null,
+      });
     });
     return { ...metadata, messages, branches: this.branches(id, messages) };
   }
@@ -285,7 +333,7 @@ export class LocalJournal {
     });
   }
 
-  save(thread: LocalThread, changePath = false): void {
+  save(thread: LocalThread, changePath = false, durationMs?: number): string | null {
     const { messages, branches: _branches, ...metadata } = thread;
     this.db.exec("BEGIN IMMEDIATE");
     try {
@@ -294,25 +342,31 @@ export class LocalJournal {
           "INSERT INTO threads(id,metadata) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET metadata=excluded.metadata",
         )
         .run(thread.id, JSON.stringify(metadata));
+      let startedAt: string | null = null;
       if (thread.turnId) {
         const terminal = !["running", "waiting"].includes(thread.status);
-        this.db
+        const row = this.db
           .prepare(
-            `INSERT INTO thread_turns(id,thread_id,status,created_at,finished_at,error)
-             VALUES(?,?,?,?,?,?)
+            `INSERT INTO thread_turns(id,thread_id,status,started_at,completed_at,duration_ms,error)
+             VALUES($turn,$thread,$status,$now,$end,CASE WHEN $end IS NOT NULL THEN coalesce($duration,0) END,$error)
              ON CONFLICT(id) DO UPDATE SET
                status=excluded.status,
-               finished_at=COALESCE(thread_turns.finished_at, excluded.finished_at),
-               error=excluded.error`,
+               completed_at=COALESCE(thread_turns.completed_at, excluded.completed_at),
+               duration_ms=COALESCE(thread_turns.duration_ms, CASE WHEN $end IS NOT NULL THEN
+                 COALESCE($duration,max(0,round((julianday($end)-julianday(thread_turns.started_at))*86400000))) END),
+               error=excluded.error
+             RETURNING started_at`,
           )
-          .run(
-            thread.turnId,
-            thread.id,
-            thread.status,
-            thread.updatedAt,
-            terminal ? thread.updatedAt : null,
-            thread.error,
-          );
+          .get({
+            turn: thread.turnId,
+            thread: thread.id,
+            status: thread.status,
+            now: thread.updatedAt,
+            end: terminal ? thread.updatedAt : null,
+            duration: durationMs ?? null,
+            error: thread.error,
+          });
+        startedAt = String(row!.started_at);
       }
       const oldLeaf = this.db.prepare("SELECT leaf_id FROM threads WHERE id=?").get(thread.id)?.leaf_id as
         | string
@@ -320,31 +374,43 @@ export class LocalJournal {
       if (!changePath && oldLeaf && !messages.some((message) => message.id === oldLeaf)) {
         throw new Error("local rollout history is not append-only");
       }
+      // A detached fork owns its snapshot. For existing items the original Turn binding wins on every save.
+      const turnMessage =
+        "json_remove($message, '$.metadata.startedAt', '$.metadata.completedAt', '$.metadata.durationMs')";
       const insert = this.db.prepare(
-        `INSERT INTO items(thread_id,id,sequence,turn_id,value,parent_id,created_at) VALUES(?,?,?,?,?,?,?)
-         ON CONFLICT(thread_id,id) DO UPDATE SET value=excluded.value WHERE items.parent_id IS excluded.parent_id`,
+        `INSERT INTO items(thread_id,id,sequence,turn_id,value,parent_id,created_at)
+         VALUES($thread,$id,$sequence,$turn,CASE WHEN $turn IS NULL THEN $message ELSE ${turnMessage} END,$parent,$created)
+         ON CONFLICT(thread_id,id) DO UPDATE SET
+           value=CASE WHEN items.turn_id IS NULL THEN $message ELSE ${turnMessage} END
+         WHERE items.parent_id IS excluded.parent_id`,
       );
       let seq = Number(
         this.db.prepare("SELECT COALESCE(MAX(sequence),-1) AS seq FROM items WHERE thread_id=?").get(thread.id)?.seq,
       );
       for (const [index, message] of messages.entries()) {
         if (
-          !insert.run(
-            thread.id,
-            message.id,
-            ++seq,
-            thread.turnId,
-            JSON.stringify(message),
-            messages[index - 1]?.id ?? null,
-            thread.updatedAt,
-          ).changes
+          !insert.run({
+            thread: thread.id,
+            id: message.id,
+            sequence: ++seq,
+            turn: thread.turnId,
+            message: JSON.stringify(message),
+            parent: messages[index - 1]?.id ?? null,
+            created: thread.updatedAt,
+          }).changes
         )
           throw new Error("local rollout history is not append-only");
       }
       this.db.prepare("UPDATE threads SET leaf_id=? WHERE id=?").run(messages.at(-1)?.id ?? null, thread.id);
       if (changePath) this.db.prepare("DELETE FROM context_checkpoints WHERE thread_id=?").run(thread.id);
       thread.branches = this.branches(thread.id, messages);
+      const last = messages.at(-1);
+      if (thread.turnId && thread.status !== "running" && last?.role === "assistant") {
+        const turn = this.getTurnProjection(thread.turnId, last.id);
+        if (turn) messages[messages.length - 1] = projectTurnMessage(last, turn);
+      }
       this.db.exec("COMMIT");
+      return startedAt;
     } catch (error) {
       this.db.exec("ROLLBACK");
       throw error;

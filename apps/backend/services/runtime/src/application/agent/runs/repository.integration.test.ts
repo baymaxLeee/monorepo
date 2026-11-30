@@ -803,8 +803,9 @@ test("client continuation validation and journal merge share the claim transacti
     const [message] = await getDb().select().from(threadItems).where(eq(threadItems.id, assistantId));
     assert.equal(unchanged?.historyRevision, 1n);
     assert.deepEqual(message?.content.parts, [awaiting]);
-    assert.equal(message?.content.metadata?.startedAt, claim.startedAt);
-    assert.equal(message?.content.metadata?.finishedAt, null);
+    assert.equal(message?.content.metadata?.startedAt, undefined);
+    assert.equal(message?.content.metadata?.completedAt, undefined);
+    assert.deepEqual((await listMessages(sessionId)).at(-1)?.content.metadata, message?.content.metadata);
     assert.equal((await getDb().select().from(threadTurns).where(eq(threadTurns.threadId, sessionId))).length, 1);
     assert.equal((await getDb().select().from(turnLeases).where(eq(turnLeases.threadId, sessionId))).length, 0);
 
@@ -849,6 +850,7 @@ test("client continuation validation and journal merge share the claim transacti
     const valid = { ...operation, continuationMessage: response("a") };
     const continued = await claimAgentRunOperation(valid);
     assert.equal(continued.runId, claim.runId, "tool continuation must retain the logical Turn identity");
+    assert.equal(continued.startedAt, claim.startedAt);
     assert.equal(continued.attemptEpoch, claim.attemptEpoch + 1n);
     assert.equal((await getDb().select().from(threadTurns).where(eq(threadTurns.threadId, sessionId))).length, 1);
     const attempts = await getDb()
@@ -1351,7 +1353,7 @@ test("a trace completion gap cannot override the SDK outcome or leave a running 
         createdAt: new Date(),
       });
     const messageId = identifier("msg");
-    const finishedAt = new Date(Date.now() + 1_000);
+    const completedAt = new Date(Date.now() + 1_000);
     await finalizeAgentRunJournal({
       ...lease(claim),
       parts: [{ type: "text", text: "partial" }],
@@ -1362,7 +1364,8 @@ test("a trace completion gap cannot override the SDK outcome or leave a running 
         status: "ok",
         content: { version: 2, parts: [{ type: "text", text: "partial" }], metadata: { status: "completed" } },
       },
-      finishedAt,
+      completedAt,
+      durationMs: 4321,
     });
     const [run] = await getDb().select().from(threadTurns).where(eq(threadTurns.id, claim.runId));
     const [message] = await getDb().select().from(threadItems).where(eq(threadItems.id, messageId));
@@ -1370,9 +1373,15 @@ test("a trace completion gap cannot override the SDK outcome or leave a running 
     assert.equal(run?.status, "completed");
     assert.equal(message?.status, "ok");
     assert.equal(message?.content.metadata?.status, "completed");
-    assert.equal(message?.content.metadata?.startedAt, claim.startedAt);
-    assert.equal(message?.content.metadata?.finishedAt, finishedAt.toISOString());
-    assert.equal(run?.completedAt?.toISOString(), finishedAt.toISOString());
+    assert.equal(message?.content.metadata?.startedAt, undefined);
+    assert.equal(message?.content.metadata?.completedAt, undefined);
+    const projected = (await listMessages(sessionId)).at(-1)?.content.metadata;
+    assert.equal(projected?.startedAt, claim.startedAt);
+    assert.equal(projected?.completedAt, completedAt.toISOString());
+    assert.equal(projected?.durationMs, 4321);
+    assert.equal(run?.durationMs, 4321);
+    assert.equal(message?.content.metadata?.durationMs, undefined);
+    assert.equal(run?.completedAt?.toISOString(), completedAt.toISOString());
     assert.equal(step?.status, "failed");
     assert.match(step?.summary ?? "", /trace/);
     assert.deepEqual(message?.content.parts, [{ type: "text", text: "partial" }]);
@@ -1418,8 +1427,12 @@ test("cancellation committed after the stream snapshot wins in journal finalizat
     assert.equal(run?.status, "cancelled");
     assert.equal(message?.status, "failed");
     assert.equal(message?.content.metadata?.status, "cancelled");
-    assert.equal(message?.content.metadata?.startedAt, claim.startedAt);
-    assert.equal(typeof message?.content.metadata?.finishedAt, "string");
+    assert.equal(message?.content.metadata?.startedAt, undefined);
+    assert.equal(message?.content.metadata?.completedAt, undefined);
+    const projected = (await listMessages(sessionId)).at(-1)?.content.metadata;
+    assert.equal(projected?.startedAt, claim.startedAt);
+    assert.equal(projected?.completedAt, run?.completedAt?.toISOString());
+    assert.equal(projected?.durationMs, run!.completedAt!.getTime() - run!.startedAt.getTime());
     assert.ok(message);
     assert.equal((message.content.parts[0] as { state: string }).state, "output-error");
     assert.equal(toolCall?.status, "failed");

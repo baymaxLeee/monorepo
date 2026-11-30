@@ -99,7 +99,7 @@ export const threadTurns = pgTable(
     cachedInputTokens: integer("cached_input_tokens"),
     reasoningTokens: integer("reasoning_tokens"),
     totalTokens: integer("total_tokens"),
-    createdAt: timestamp("created_at", { mode: "date", withTimezone: true, precision: 6 }).notNull(),
+    durationMs: bigint("duration_ms", { mode: "number" }),
     startedAt: timestamp("started_at", { mode: "date", withTimezone: true, precision: 6 }).notNull(),
     completedAt: timestamp("completed_at", { mode: "date", withTimezone: true, precision: 6 }),
   },
@@ -108,7 +108,6 @@ export const threadTurns = pgTable(
     uniqueIndex("ux_thread_turns_one_active")
       .on(t.threadId)
       .where(sql`${t.status} IN ('running', 'cancel_requested', 'waiting')`),
-    index("ix_thread_turns_thread_created").on(t.threadId, t.createdAt),
   ],
 );
 

@@ -111,7 +111,14 @@ test("fork snapshots immutable feedback attribution from the original Turn", () 
   const content = {
     version: 2,
     parts: [{ type: "text", text: "reply" }],
-    metadata: { runId: "turn", providerId: "provider", model: "model" },
+    metadata: {
+      runId: "turn",
+      providerId: "provider",
+      model: "model",
+      startedAt: "2026-01-01T00:00:00Z",
+      completedAt: "2026-01-01T00:00:05Z",
+      durationMs: 4321,
+    },
   };
   assert.deepEqual(
     forkMessageContent(content, {
@@ -121,6 +128,9 @@ test("fork snapshots immutable feedback attribution from the original Turn", () 
       fileIds: {},
     }).metadata,
     {
+      startedAt: "2026-01-01T00:00:00Z",
+      completedAt: "2026-01-01T00:00:05Z",
+      durationMs: 4321,
       fork: {
         conversationId: "source",
         messageId: "reply",

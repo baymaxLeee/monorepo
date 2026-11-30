@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { DynamicToolUIPart } from "ai";
 import { expect, test, vi } from "vitest";
 
@@ -613,59 +613,72 @@ test("feedback persistence does not put regeneration into its busy state", async
   await waitFor(() => expect(save).toHaveBeenCalledWith("assistant", "up"));
 });
 
-test("Turn duration uses persisted timestamps while running and after reopening", () => {
-  vi.useFakeTimers();
-  try {
-    vi.setSystemTime("2026-01-01T00:00:03.500Z");
-    const live = render(
-      <ChatMessageView
-        {...props}
-        message={{
-          id: "assistant",
-          role: "assistant",
-          parts: [{ type: "text", text: "答复" }],
-          metadata: {
-            runId: "turn",
-            providerId: "provider",
-            model: "model",
-            status: "streaming",
-            historyRevision: 0,
-            startedAt: "2026-01-01T00:00:00.000Z",
-            finishedAt: null,
-          },
-        }}
-      />,
-    );
-    expect(screen.getByLabelText("Turn 已执行 3 秒")).toBeTruthy();
-    act(() => vi.advanceTimersByTime(2000));
-    expect(screen.getByLabelText("Turn 已执行 5 秒")).toBeTruthy();
-    live.unmount();
-    expect(vi.getTimerCount()).toBe(0);
+test("Turn duration appears once before the reply on finish and after reopening", () => {
+  const reply: ChatMessageViewProps["message"] = {
+    id: "assistant",
+    role: "assistant",
+    parts: [{ type: "text", text: "答复" }],
+    metadata: { status: "streaming" },
+  };
+  const live = render(<ChatMessageView {...props} message={reply} />);
+  expect(screen.queryByText(/已执行|用时|耗时/)).toBeNull();
 
-    render(
-      <ChatMessageView
-        {...props}
-        streaming={false}
-        message={{
-          id: "assistant",
-          role: "assistant",
-          parts: [{ type: "text", text: "答复" }],
-          metadata: {
-            runId: "turn",
-            providerId: "provider",
-            model: "model",
-            status: "completed",
-            historyRevision: 0,
-            startedAt: "2026-01-01T00:00:00.000Z",
-            finishedAt: "2026-01-01T00:01:05.000Z",
-          },
-        }}
-      />,
-    );
-    expect(screen.getByLabelText("Turn 耗时 1 分 5 秒")).toBeTruthy();
-  } finally {
-    vi.useRealTimers();
-  }
+  const completed = (
+    <ChatMessageView
+      {...props}
+      streaming={false}
+      message={{
+        ...reply,
+        metadata: {
+          startedAt: "2026-01-01T00:00:00.000Z",
+          completedAt: "2026-01-01T00:00:02.000Z",
+          durationMs: 65_000,
+          status: "completed",
+        },
+      }}
+    />
+  );
+  live.rerender(completed);
+  const duration = screen.getByText("用时 1 分 5 秒");
+  expect(duration.compareDocumentPosition(screen.getByText("答复")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  live.unmount();
+
+  render(completed);
+  expect(screen.getByText("用时 1 分 5 秒")).toBeTruthy();
+});
+
+test.each([
+  {},
+  { startedAt: "2026-01-01T00:00:00Z" },
+  { startedAt: "2026-01-01T00:00:00Z", completedAt: "2026-01-01T00:00:05Z" },
+  { durationMs: -1 },
+])("a historical reply with incomplete or invalid timing omits the duration (%j)", (metadata) => {
+  render(
+    <ChatMessageView
+      {...props}
+      streaming={false}
+      message={{ id: "assistant", role: "assistant", parts: [{ type: "text", text: "答复" }], metadata }}
+    />,
+  );
+  expect(screen.getByText("答复")).toBeTruthy();
+  expect(screen.queryByText(/用时/)).toBeNull();
+});
+
+test.each(["failed", "cancelled"] as const)("a %s Turn keeps its duration alongside the outcome", (status) => {
+  render(
+    <ChatMessageView
+      {...props}
+      streaming={false}
+      message={{
+        id: "assistant",
+        role: "assistant",
+        parts: [],
+        metadata: { status, durationMs: 25_000 },
+      }}
+    />,
+  );
+  expect(screen.getByText("用时 25 秒")).toBeTruthy();
+  expect(screen.getByText(status === "failed" ? /本次生成失败/ : /本次生成已停止/)).toBeTruthy();
 });
 
 test.each([

@@ -179,6 +179,7 @@ export function ChatMessageView({
         <MessageContent
           className={cn(isUser ? "flex flex-wrap items-center gap-x-1 gap-y-2 leading-relaxed" : "w-full space-y-3")}
         >
+          {message.role === "assistant" && <TurnDuration durationMs={message.metadata?.durationMs} />}
           {visibleParts.map(
             (part, index) =>
               part && (
@@ -219,9 +220,6 @@ export function ChatMessageView({
           ) : null}
           {!isUser && message.metadata?.status === "cancelled" ? (
             <div className="rounded-md border px-3 py-2 text-sm text-muted-foreground">本次生成已停止。</div>
-          ) : null}
-          {!isUser ? (
-            <TurnDuration startedAt={message.metadata?.startedAt} finishedAt={message.metadata?.finishedAt} />
           ) : null}
         </MessageContent>
         {editing ? (
@@ -383,25 +381,9 @@ export function ChatMessageView({
   );
 }
 
-function TurnDuration({ startedAt, finishedAt }: { startedAt?: string; finishedAt?: string | null }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!startedAt || finishedAt !== null) return undefined;
-    setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [startedAt, finishedAt]);
-  if (!startedAt) return null;
-  const start = Date.parse(startedAt);
-  const end = finishedAt === null ? now : finishedAt ? Date.parse(finishedAt) : null;
-  if (!Number.isFinite(start) || end === null || !Number.isFinite(end)) return null;
-  const duration = formatTurnDuration(Math.max(0, end - start));
-  const label = finishedAt === null ? `已执行 ${duration}` : `耗时 ${duration}`;
-  return (
-    <span aria-label={`Turn ${label}`} className="text-xs text-muted-foreground">
-      {label}
-    </span>
-  );
+function TurnDuration({ durationMs }: { durationMs?: number }) {
+  if (durationMs === undefined || !Number.isSafeInteger(durationMs) || durationMs < 0) return null;
+  return <p className="text-sm text-muted-foreground">用时 {formatTurnDuration(durationMs)}</p>;
 }
 
 function formatTurnDuration(durationMs: number): string {

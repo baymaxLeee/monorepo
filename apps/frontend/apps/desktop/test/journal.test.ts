@@ -77,7 +77,7 @@ it("persists one append-only thread rollout in the kernel database", async () =>
     .map((row) => String(row.name));
   expect(tables).toContain("thread_turns");
   expect(tables).not.toContain("turns");
-  expect(database.prepare("PRAGMA user_version").get()?.user_version).toBe(3);
+  expect(database.prepare("PRAGMA user_version").get()?.user_version).toBe(5);
   database.close();
   value.messages.push({ id: `${id}-assistant`, role: "assistant", parts: [{ type: "text", text: "done" }] });
   journal.save(value);
@@ -108,7 +108,7 @@ it("hydrates authoritative Turn timing and preserves feedback attribution in a f
   value.messages.push({ id: "assistant", role: "assistant", parts: [{ type: "text", text: "done" }] });
   value.status = "idle";
   value.updatedAt = "2026-01-01T00:00:05.000Z";
-  journal.save(value);
+  journal.save(value, false, 4321);
   value.updatedAt = "2026-01-01T00:01:00.000Z";
   journal.save(value);
 
@@ -119,7 +119,8 @@ it("hydrates authoritative Turn timing and preserves feedback attribution in a f
     model: "m".repeat(200),
     status: "completed",
     startedAt: "2026-01-01T00:00:00.000Z",
-    finishedAt: "2026-01-01T00:00:05.000Z",
+    completedAt: "2026-01-01T00:00:05.000Z",
+    durationMs: 4321,
   });
   expect(journal.getFeedbackTarget(sourceId, "assistant")).toEqual({
     turn_id: value.turnId,
@@ -134,7 +135,55 @@ it("hydrates authoritative Turn timing and preserves feedback attribution in a f
     provider_id: "provider",
     model: "m".repeat(200),
   });
+  value.messages = hydrated.messages;
+  journal.save(value);
+  const database = new DatabaseSync(join(directory, "runtime-v2.sqlite"));
+  const stored = database.prepare("SELECT value FROM items WHERE thread_id=? AND id=?").get(sourceId, "assistant");
+  expect(JSON.parse(String(stored?.value)).metadata).not.toHaveProperty("startedAt");
+  expect(JSON.parse(String(stored?.value)).metadata).not.toHaveProperty("completedAt");
+  expect(JSON.parse(String(stored?.value)).metadata).not.toHaveProperty("durationMs");
+  database.close();
+  journal.remove(sourceId);
+  expect(journal.get(fork.id).messages.at(-1)?.metadata).toEqual(hydrated.messages.at(-1)?.metadata);
   journal.close();
+});
+
+it("migrates version three timing to the Turn and keeps a detached fork readable", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "runtime-timing-migration-"));
+  directories.push(directory);
+  const value = thread("original", "timing");
+  value.status = "running";
+  const journal = new LocalJournal(directory);
+  journal.save(value);
+  journal.recordTurnModel(value.turnId!, "provider", "model");
+  value.status = "idle";
+  value.updatedAt = "2026-01-01T00:00:09.000Z";
+  value.messages.push({ id: "reply", role: "assistant", parts: [{ type: "text", text: "done" }] });
+  journal.save(value);
+  journal.save({ ...value, id: "fork", turnId: null });
+  journal.close();
+
+  const db = new DatabaseSync(join(directory, "runtime-v2.sqlite"));
+  db.exec(`ALTER TABLE thread_turns DROP COLUMN duration_ms; ALTER TABLE thread_turns RENAME COLUMN started_at TO created_at;
+    ALTER TABLE thread_turns RENAME COLUMN completed_at TO finished_at;
+    CREATE INDEX thread_turns_thread_created ON thread_turns(thread_id, created_at);
+    UPDATE items SET value=json_set(json_remove(value,'$.metadata.completedAt','$.metadata.durationMs'),
+      '$.metadata.startedAt','2026-01-01T00:00:00.000Z','$.metadata.finishedAt','2026-01-01T00:00:09.000Z')
+      WHERE id='reply';
+    PRAGMA user_version=3`);
+  db.close();
+
+  const migrated = new LocalJournal(directory);
+  try {
+    const expected = { startedAt: "2026-01-01T00:00:00.000Z", completedAt: value.updatedAt, durationMs: 9000 };
+    expect(migrated.get(value.id).messages.at(-1)?.metadata).toMatchObject(expected);
+    migrated.remove(value.id);
+    const snapshot = migrated.get("fork").messages.at(-1)?.metadata;
+    expect(snapshot).toMatchObject(expected);
+    expect(snapshot).not.toHaveProperty("finishedAt");
+  } finally {
+    migrated.close();
+  }
 });
 
 it("preserves a version two transcript when migrating it to selectable history", async () => {
@@ -148,7 +197,7 @@ it("preserves a version two transcript when migrating it to selectable history",
 
   const db = new DatabaseSync(join(directory, "runtime-v2.sqlite"));
   db.exec(
-    "ALTER TABLE items DROP COLUMN parent_id; ALTER TABLE items DROP COLUMN created_at; ALTER TABLE threads DROP COLUMN leaf_id; PRAGMA user_version=2",
+    "ALTER TABLE thread_turns DROP COLUMN duration_ms; ALTER TABLE thread_turns RENAME COLUMN started_at TO created_at; ALTER TABLE thread_turns RENAME COLUMN completed_at TO finished_at; CREATE INDEX thread_turns_thread_created ON thread_turns(thread_id, created_at); ALTER TABLE items DROP COLUMN parent_id; ALTER TABLE items DROP COLUMN created_at; ALTER TABLE threads DROP COLUMN leaf_id; PRAGMA user_version=2",
   );
   db.close();
   const migrated = new LocalJournal(directory);

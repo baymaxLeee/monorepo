@@ -40,12 +40,14 @@ The assistant message metadata contract is:
 | `providerId`, `model` | Exact model snapshot used for the run. Text providers use the single Responses protocol. |
 | `responseId`, `parentResponseId` | Provider response lineage. Null before the first response is accepted. |
 | `status` | `streaming`, `completed`, `failed`, or `cancelled`. |
+| `startedAt`, `completedAt` | ISO timestamps for the logical Turn. The terminal response and history project the same pair from the Turn lifecycle. Running and waiting replies omit the pair. Detached forks retain a snapshot. |
+| `durationMs` | Elapsed milliseconds for the logical Turn, including waits. The runtime records this once at termination. History and forks return the recorded value, and the UI formats it directly. When a measuring process is unavailable, the runtime uses the persisted start and completion timestamps. |
 | `finishReason` | AI SDK unified finish reason when available. |
 | `usage` | Input/output/cache/reasoning/total token counters. |
 | `historyRevision` | Conversation journal revision claimed by this logical operation. |
 | `fork` | Persisted branch-history provenance `{conversationId, messageId}`. Copied history replaces old execution metadata with this field; it is not streamed as a new run and never resumes the source provider chain. |
 
-Metadata streams through the official `messageMetadata` callback and is stored beside `parts` in the local message journal. It is observability and continuation state, not the source of conversation semantics; `parts` remain replayable when a provider chain expires or the selected provider/model changes.
+Metadata streams through the official `messageMetadata` callback and is restored alongside `parts` from the journal. It is observability and continuation state, not the source of conversation semantics; `parts` remain replayable when a provider chain expires or the selected provider/model changes.
 
 ### 1c. `data-*` parts (the escape hatch) — two flavors
 

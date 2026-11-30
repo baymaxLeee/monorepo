@@ -35,7 +35,8 @@ test("hydration preserves authoritative Turn timing and the Desktop model identi
         status: "completed",
         historyRevision: 1,
         startedAt: "2026-01-01T00:00:00.000Z",
-        finishedAt: "2026-01-01T00:00:05.000Z",
+        completedAt: "2026-01-01T00:00:05.000Z",
+        durationMs: 4321,
       },
     },
   } as unknown as ConversationMessage;
@@ -46,7 +47,8 @@ test("hydration preserves authoritative Turn timing and the Desktop model identi
       metadata: {
         model: "m".repeat(200),
         startedAt: "2026-01-01T00:00:00.000Z",
-        finishedAt: "2026-01-01T00:00:05.000Z",
+        completedAt: "2026-01-01T00:00:05.000Z",
+        durationMs: 4321,
       },
     },
   ]);

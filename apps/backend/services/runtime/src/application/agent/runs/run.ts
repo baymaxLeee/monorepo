@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 
 import {
   RuntimeTurn,
+  startTurnTimer,
   resolveContextWindow,
   shouldResetStoredResponseLineage,
   resolveTurnPluginSnapshot,
@@ -193,12 +194,13 @@ function partsFromPersistedContent(content: PersistedThreadItemContent): AnyUIMe
 }
 
 function persistedMessageToUiMessage(message: Message): AnyUIMessage {
-  const parts = partsFromPersistedContent(message.content);
+  // Turn duration is display data and must not change the frozen model-history digest on backfill.
+  const { durationMs: _durationMs, ...metadata } = message.content.metadata ?? {};
   return {
     id: message.id,
     role: message.role,
-    parts: parts ?? [],
-    ...(message.content.metadata ? { metadata: message.content.metadata } : {}),
+    parts: partsFromPersistedContent(message.content) ?? [],
+    ...(message.content.metadata && { metadata }),
   } as AnyUIMessage;
 }
 
@@ -365,6 +367,7 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
   const { session, provider, claim, operation, input, toolCatalog, approvalPolicy, permissionProfile, resume } =
     execution;
   const startedAt = performance.now();
+  const elapsedMs = startTurnTimer(claim.startedAt);
   const runId = claim.runId;
   const leaseToken: RunLeaseToken = { runId, attemptEpoch: claim.attemptEpoch };
   const liveStream = registerActiveRunStream(session.id, runId, claim.attemptEpoch);
@@ -644,12 +647,7 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
     });
 
     let stepJournalError: Error | undefined;
-    let terminalFinishedAt: string | undefined;
-    const projectFinishedAt = (waiting: boolean) => {
-      if (waiting) return null;
-      terminalFinishedAt ??= new Date().toISOString();
-      return terminalFinishedAt;
-    };
+    let completion: { completedAt: Date; durationMs: number } | undefined;
     const uiStream = createUIMessageStream<AnyUIMessage>({
       originalMessages: modelUiMessages,
       generateId: () => assistantMessageId,
@@ -665,8 +663,6 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
             responseId: initialLineage.responseId,
             parentResponseId: initialLineage.parentResponseId,
             status: "streaming",
-            startedAt: claim.startedAt,
-            finishedAt: null,
             historyRevision: claim.historyRevision,
           } satisfies ChatMessageMetadata,
         });
@@ -701,6 +697,9 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
         const usage = await Promise.resolve(result.totalUsage).catch(() => null);
         const tokens = addUsage(extractUsageTokens(usage), contextUsage);
         const lineage = turn.host.responseLineage();
+        if (aborted || failed || !awaitsClientContinuation(end.responseMessage.parts)) {
+          completion = { completedAt: new Date(), durationMs: elapsedMs() };
+        }
         const metadata: ChatMessageMetadata = {
           runId,
           providerId: provider.id,
@@ -708,8 +707,11 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
           responseId: lineage.responseId,
           parentResponseId: lineage.parentResponseId,
           status: aborted ? "cancelled" : failed ? "failed" : "completed",
-          startedAt: claim.startedAt,
-          finishedAt: projectFinishedAt(!aborted && !failed && awaitsClientContinuation(end.responseMessage.parts)),
+          ...(completion && {
+            startedAt: claim.startedAt,
+            completedAt: completion.completedAt.toISOString(),
+            durationMs: completion.durationMs,
+          }),
           finishReason: end.finishReason,
           usage: tokens,
           historyRevision: claim.historyRevision,
@@ -760,8 +762,6 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
                 responseId: lineage.responseId,
                 parentResponseId: lineage.parentResponseId,
                 status: terminalStatus,
-                startedAt: claim.startedAt,
-                finishedAt: projectFinishedAt(terminalStatus === "completed" && awaitsClientContinuation(parts)),
                 finishReason,
                 usage: tokens,
                 historyRevision: claim.historyRevision,
@@ -786,7 +786,8 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
                 cachedInputTokens: tokens.cachedInputTokens,
                 reasoningTokens: tokens.reasoningTokens,
                 totalTokens: tokens.totalTokens,
-                ...(terminalFinishedAt ? { finishedAt: new Date(terminalFinishedAt) } : {}),
+                completedAt: completion?.completedAt,
+                durationMs: completion?.durationMs ?? elapsedMs(),
               });
             },
           });
@@ -795,7 +796,7 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
           if (settled.disposalError) throw settled.disposalError;
         } catch (error) {
           logger.error({ err: error }, "stream completion persistence failed");
-          await failAgentRun({ ...leaseToken, error }).catch((finishError) =>
+          await failAgentRun({ ...leaseToken, error, durationMs: elapsedMs() }).catch((finishError) =>
             logger.error({ err: finishError }, "failed to mark run failed"),
           );
           await releaseRun(leaseToken).catch(() => undefined);
@@ -819,7 +820,7 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
           ? new AggregateError([error, disposalError], "run setup and cleanup failed")
           : error;
         try {
-          await failAgentRun({ ...leaseToken, error: failure, usage: contextUsage });
+          await failAgentRun({ ...leaseToken, error: failure, usage: contextUsage, durationMs: elapsedMs() });
         } finally {
           await releaseRun(leaseToken).catch((err) => logger.error({ err, runId }, "lease release failed"));
         }

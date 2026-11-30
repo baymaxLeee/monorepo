@@ -7,6 +7,7 @@ import type { LanguageModelV4Middleware } from "@ai-sdk/provider";
 import {
   toAgentUIMessageStream,
   RuntimeTurn,
+  startTurnTimer,
   approvalRequestIdentity,
   findAppCallback,
   callMcpAppTool,
@@ -71,7 +72,7 @@ import type { InferenceConfig, ReasoningEffort } from "../../contracts/inference
 import { localUserMessagePreview } from "../local-user-message";
 import { attachmentDirectory, selectedWorkspacePath, storeAttachment } from "./attachments";
 import { localExecutionTools } from "./execution-tools";
-import { LocalJournal, type LocalTurnProjection } from "./journal";
+import { LocalJournal } from "./journal";
 import { resolveDesktopPlugins } from "./local-plugins";
 import { relayModel, type RelayCall } from "./relay-model";
 import { LocalWorkspaces } from "./workspace";
@@ -219,40 +220,6 @@ function mergeClientContinuation(persisted: AnyUIMessage, client: AnyUIMessage, 
   return { ...persisted, parts };
 }
 
-function projectLocalTurnMetadata(thread: LocalThread, turn: LocalTurnProjection, savedAt: string): void {
-  let target = thread.messages.findIndex(
-    (message) =>
-      message.role === "assistant" &&
-      message.metadata &&
-      typeof message.metadata === "object" &&
-      (message.metadata as Record<string, unknown>).runId === turn.turnId,
-  );
-  if (target < 0 && thread.messages.at(-1)?.role === "assistant") target = thread.messages.length - 1;
-  const message = thread.messages[target];
-  if (!message || message.role !== "assistant") return;
-  const status =
-    thread.status === "running"
-      ? "streaming"
-      : thread.status === "cancelled"
-        ? "cancelled"
-        : thread.status === "error" || thread.status === "interrupted"
-          ? "failed"
-          : "completed";
-  thread.messages[target] = {
-    ...message,
-    metadata: {
-      ...(message.metadata && typeof message.metadata === "object" ? message.metadata : {}),
-      runId: turn.turnId,
-      providerId: turn.providerId,
-      model: turn.model,
-      status,
-      historyRevision: 0,
-      startedAt: turn.startedAt,
-      finishedAt: thread.status === "running" || thread.status === "waiting" ? null : (turn.finishedAt ?? savedAt),
-    },
-  };
-}
-
 export class DesktopSessionManager {
   readonly journal: LocalJournal;
   private readonly plugins: NonNullable<DesktopSessionOptions["pluginLoader"]>;
@@ -297,8 +264,6 @@ export class DesktopSessionManager {
         );
         thread.messages = finalizeInterruptedMessages(thread.messages, thread.error);
         thread.updatedAt = new Date().toISOString();
-        const turn = thread.turnId ? this.journal.getTurnProjection(thread.turnId) : null;
-        if (turn) projectLocalTurnMetadata(thread, turn, thread.updatedAt);
         this.journal.save(thread);
       }
   }
@@ -311,12 +276,11 @@ export class DesktopSessionManager {
   get(id: string) {
     return this.current.get(id) ?? this.journal.get(id);
   }
-  private save(thread: LocalThread, changePath = false) {
+  private save(thread: LocalThread, changePath = false, durationMs?: number) {
     thread.updatedAt = new Date().toISOString();
-    const turn = thread.turnId ? this.journal.getTurnProjection(thread.turnId) : null;
-    if (turn) projectLocalTurnMetadata(thread, turn, thread.updatedAt);
-    this.journal.save(thread, changePath);
+    const startedAt = this.journal.save(thread, changePath, durationMs);
     this.options.emit({ type: "thread", thread: structuredClone(thread) });
+    return startedAt;
   }
   private emitStreamChunk(threadId: string, chunk: UIMessageChunk) {
     const segment = this.segments.get(threadId);
@@ -561,7 +525,9 @@ export class DesktopSessionManager {
     if (this.closed) throw new Error("本地运行时正在关闭");
     thread.status = "running";
     thread.error = null;
-    this.save(thread, changePath);
+    const startedAt = this.save(thread, changePath);
+    if (!startedAt) throw new Error("本地轮次缺少开始时间");
+    const elapsedMs = startTurnTimer(startedAt);
     this.segments.set(thread.id, {
       id: randomUUID(),
       messages: structuredClone(thread.messages),
@@ -573,7 +539,7 @@ export class DesktopSessionManager {
     const turnId = thread.turnId;
     if (!turnId) throw new Error("本地轮次缺少标识");
     const settlements = new Set<Promise<void>>();
-    const done = Promise.resolve().then(() => this.run(thread, turn, settlements));
+    const done = Promise.resolve().then(() => this.run(thread, turn, settlements, elapsedMs));
     this.active.set(thread.id, { turn, done, settlements, turnId });
     void done
       .finally(() => {
@@ -608,9 +574,7 @@ export class DesktopSessionManager {
       throw new Error("本地执行尚未配置插件 Skill asset loader");
     }
     const config = await this.options.config(thread.providerId, thread.reasoningEffort, signal);
-    this.journal.recordTurnModel(turnId, config.providerId, config.model);
-    const turnProjection = this.journal.getTurnProjection(turnId);
-    if (!turnProjection) throw new Error("本地轮次缺少持久化执行归因");
+    const turnModel = this.journal.recordTurnModel(turnId, config.providerId, config.model);
     const model = relayModel(config, this.options.call);
     const modelRetry = createModelStreamRetryPolicy({
       signal,
@@ -755,16 +719,16 @@ export class DesktopSessionManager {
           return changes.length > 0 ? { messages: appendWorkspaceChangeEvent(messages, changes) } : {};
         },
       } satisfies RuntimeTurnSettings<Record<string, unknown>>,
-      host: { original, assistantId, turnProjection },
+      host: { original, assistantId, turnModel },
     };
   }
-  private async run(thread: LocalThread, turn: RuntimeTurn, settlements: Set<Promise<void>>) {
+  private async run(thread: LocalThread, turn: RuntimeTurn, settlements: Set<Promise<void>>, elapsedMs: () => number) {
     let persistenceError: Error | undefined;
     try {
       const {
         result,
         tools,
-        host: { original, assistantId, turnProjection },
+        host: { original, assistantId, turnModel },
       } = await turn.start((scope) => this.prepare(thread, scope));
       const stream = toAgentUIMessageStream({
         stream: result.stream,
@@ -772,13 +736,11 @@ export class DesktopSessionManager {
         originalMessages: original,
         generateMessageId: () => assistantId,
         messageMetadata: ({ part }) => ({
-          runId: turnProjection.turnId,
-          providerId: turnProjection.providerId,
-          model: turnProjection.model,
+          runId: turnModel.turnId,
+          providerId: turnModel.providerId,
+          model: turnModel.model,
           status: part.type === "start" ? "streaming" : "completed",
           historyRevision: 0,
-          startedAt: turnProjection.startedAt,
-          finishedAt: null,
         }),
         onError: (error) => failureMessage(error, "本地执行失败"),
       });
@@ -848,7 +810,7 @@ export class DesktopSessionManager {
       await Promise.allSettled(settlements);
       thread.pendingInputs = thread.pendingInputs.filter((input) => input.state !== "delivered");
       try {
-        this.save(thread);
+        this.save(thread, false, elapsedMs());
       } catch {
         this.closed = true;
         for (const call of this.appCalls.values()) call.controller.abort();

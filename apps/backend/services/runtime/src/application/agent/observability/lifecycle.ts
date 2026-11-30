@@ -208,12 +208,14 @@ export async function recordRejectedToolCall(input: {
 }
 
 export async function failAgentRun(input: {
+  durationMs?: number;
   runId: string;
   attemptEpoch: bigint;
   error: unknown;
   usage?: UsageTokens;
 }): Promise<void> {
   await finishAgentRun({
+    durationMs: input.durationMs,
     runId: input.runId,
     attemptEpoch: input.attemptEpoch,
     status: "failed",

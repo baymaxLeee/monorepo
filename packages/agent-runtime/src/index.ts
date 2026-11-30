@@ -194,3 +194,5 @@ export type * from "./plugins/types.js";
 export { escapeXmlText } from "./context/instructions/xml.js";
 
 export type { Experimental_SteeringOutcome as RuntimeInputOutcome } from "ai";
+
+export { startTurnTimer } from "./turn/timing.js";

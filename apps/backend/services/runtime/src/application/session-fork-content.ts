@@ -72,6 +72,12 @@ export function forkMessageContent(
     version: content.version,
     parts,
     metadata: {
+      ...(typeof sourceMetadata.startedAt === "string" &&
+        typeof sourceMetadata.completedAt === "string" && {
+          startedAt: sourceMetadata.startedAt,
+          completedAt: sourceMetadata.completedAt,
+        }),
+      ...(typeof sourceMetadata.durationMs === "number" && { durationMs: sourceMetadata.durationMs }),
       fork: {
         conversationId: sourceId,
         messageId: input.messageId,

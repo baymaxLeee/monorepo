@@ -245,7 +245,6 @@ test("session file save CAS, idempotency, no-op, and Claim switch", { timeout: 2
       threadId: seeded.sessionId,
       ordinal: 1n,
       status: "running",
-      createdAt: new Date(),
       startedAt: new Date(),
     });
     await getDb().insert(sessionRunAttempts).values({
