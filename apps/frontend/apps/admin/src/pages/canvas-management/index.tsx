@@ -66,6 +66,7 @@ export function Component() {
       active = false;
     };
   }, [activeWorkspaceId, attempt]);
+  const projectItems = (projects ?? []).map((item) => ({ value: item.project_id, label: item.name }));
   return (
     <Page>
       <PageHeader>
@@ -81,14 +82,18 @@ export function Component() {
       ) : (
         <div className="space-y-6">
           <div className="flex items-center gap-3">
-            <Select value={projectId} onValueChange={(value) => value !== null && setProjectId(value)}>
+            <Select
+              items={projectItems}
+              value={projectId || null}
+              onValueChange={(value) => value !== null && setProjectId(value)}
+            >
               <SelectTrigger aria-label="当前创作项目" className="w-80">
                 <SelectValue placeholder="选择项目" />
               </SelectTrigger>
               <SelectContent>
-                {projects.map((project) => (
-                  <SelectItem key={project.project_id} value={project.project_id}>
-                    {project.name}
+                {projectItems.map(({ value, label }) => (
+                  <SelectItem key={value} value={value}>
+                    {label}
                   </SelectItem>
                 ))}
               </SelectContent>

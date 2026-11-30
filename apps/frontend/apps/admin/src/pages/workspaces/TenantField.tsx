@@ -60,17 +60,23 @@ export function TenantField({
       form.reset();
     } catch {}
   }
+  const tenantItems = tenants.map((item) => ({ value: item.id, label: item.name }));
   return (
     <>
       <div className="flex gap-2">
-        <Select name={id} value={value} onValueChange={(value) => value !== null && onChange(value)}>
+        <Select
+          items={tenantItems}
+          name={id}
+          value={value || null}
+          onValueChange={(value) => value !== null && onChange(value)}
+        >
           <SelectTrigger id={id} aria-invalid={invalid} className="flex-1">
             <SelectValue placeholder="选择公司" />
           </SelectTrigger>
           <SelectContent>
-            {tenants.map((tenant) => (
-              <SelectItem key={tenant.id} value={tenant.id}>
-                {tenant.name}
+            {tenantItems.map(({ value, label }) => (
+              <SelectItem key={value} value={value}>
+                {label}
               </SelectItem>
             ))}
           </SelectContent>

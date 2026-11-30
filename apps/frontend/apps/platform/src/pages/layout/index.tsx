@@ -11,12 +11,12 @@ import { PlatformAppRail } from "./PlatformAppRail";
 
 function Layout() {
   return (
-    <div className="flex h-svh min-h-0 gap-1 overflow-hidden bg-muted p-2">
+    <div className="flex h-svh min-h-0 overflow-hidden bg-sidebar">
       <PlatformObservability />
       <PlatformAppRail />
-      <main className="min-h-0 min-w-0 flex-1 overflow-hidden rounded-xl bg-background">
+      <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
         <Outlet />
-      </main>
+      </div>
     </div>
   );
 }

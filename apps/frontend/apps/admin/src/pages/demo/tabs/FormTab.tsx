@@ -15,6 +15,12 @@ import { useState } from "react";
 
 import { DemoCard } from "../DemoCard";
 
+const roleItems = [
+  { value: "viewer", label: "只读" },
+  { value: "editor", label: "编辑" },
+  { value: "admin", label: "管理员" },
+] as const;
+
 export function FormTab() {
   const [notify, setNotify] = useState(true);
   const [marketing, setMarketing] = useState(false);
@@ -30,14 +36,16 @@ export function FormTab() {
           </div>
           <div className="grid gap-2">
             <Label htmlFor="demo-role">角色</Label>
-            <Select value={role} onValueChange={(value) => value !== null && setRole(value)}>
+            <Select items={roleItems} value={role} onValueChange={(value) => value !== null && setRole(value)}>
               <SelectTrigger id="demo-role">
                 <SelectValue placeholder="选择角色" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="viewer">只读</SelectItem>
-                <SelectItem value="editor">编辑</SelectItem>
-                <SelectItem value="admin">管理员</SelectItem>
+                {roleItems.map(({ value, label }) => (
+                  <SelectItem key={value} value={value}>
+                    {label}
+                  </SelectItem>
+                ))}
               </SelectContent>
             </Select>
           </div>

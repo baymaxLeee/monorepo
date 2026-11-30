@@ -12,6 +12,7 @@ import { createWriteFileTool, type FileWriteResult } from "../tools/files/write-
 import type { ProcessIO } from "./command-sessions.js";
 import type { FileToolAuthority } from "./file-access.js";
 import type { SandboxAttempt, SandboxAttemptResult, ToolOrchestrator } from "./orchestrator.js";
+import { createRequestPermissionsTool } from "./request-permissions.js";
 import { commandForPolicy, createBashTool } from "./shell-tools.js";
 
 export interface ExecutionHostFileSystem<CONTEXT extends Record<string, unknown>> {
@@ -64,6 +65,7 @@ export function createExecutionHostManifests<CONTEXT extends Record<string, unkn
         ),
       );
     }),
+    createRequestPermissionsTool(host.orchestrator),
     createReadFileTool((input, execution) =>
       host.orchestrator.runFileTool(execution.toolCallId, "read_file", input, async (authority) => {
         const path = authority.accesses[0]?.path;

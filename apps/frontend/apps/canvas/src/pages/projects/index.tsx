@@ -20,6 +20,7 @@ import {
   EllipsisText,
   ContentSkeleton,
   OperationMenu,
+  Result,
   openDeleteConfirmDialog,
   UserLabel,
   formatDateByCurrentYear,
@@ -203,7 +204,7 @@ export default function ProjectsPage() {
   const debouncedKeyword = useDebounce(keyword, { wait: 300 });
   const canManageProjects = useCanManageProjects();
 
-  const { data, loading, loadingMore } = useInfiniteScroll<ProjectPage>(
+  const { data, error, loading, loadingMore } = useInfiniteScroll<ProjectPage>(
     async (currentPage) => {
       const pageNum = (currentPage?.pageNum ?? 0) + 1;
       const response = await listProjectPage(debouncedKeyword, ascending, pageNum);
@@ -255,9 +256,9 @@ export default function ProjectsPage() {
   };
 
   return (
-    <main className="flex h-full min-h-0 flex-col overflow-hidden bg-background">
+    <section className="flex h-full min-h-0 flex-col overflow-hidden bg-background">
       <header className="shrink-0 px-5 pb-3 pt-4">
-        <h1 className="m-0 text-[28px] font-semibold leading-10 text-foreground">{t("下午好，导演！")}</h1>
+        <h1 className="m-0 text-[28px] font-semibold leading-10 text-foreground">{t("画布项目")}</h1>
 
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
@@ -309,6 +310,16 @@ export default function ProjectsPage() {
               <ProjectCardSkeleton key={index} />
             ))}
           </section>
+        ) : error && projects.length === 0 ? (
+          <Result
+            status="error"
+            title={t("项目加载失败")}
+            extra={
+              <Button variant="outline" onClick={handleRefresh}>
+                {t("重新加载")}
+              </Button>
+            }
+          />
         ) : projects.length > 0 ? (
           <section aria-label={t("项目列表")} className={`grid ${styles.projectGrid}`}>
             {projects.map((project) => (
@@ -330,9 +341,9 @@ export default function ProjectsPage() {
             <p className="mb-0 mt-1 text-sm text-muted-foreground">{t("换个关键词再试试")}</p>
           </section>
         ) : (
-          <section className="mt-[110px] flex flex-col items-center gap-[10px]">
-            <img alt={t("暂无项目")} className="h-[320px] w-[320px] object-contain" src={emptyIllustration} />
-            <p className="m-0 text-xl font-medium leading-8 text-foreground">{t("方寸之间，万物生长")}</p>
+          <section className="flex min-h-full flex-col items-center justify-center gap-3 py-6">
+            <img alt="" className="aspect-square w-48 max-w-full object-contain md:w-64" src={emptyIllustration} />
+            <p className="m-0 text-xl font-medium leading-8 text-foreground">{t("暂无项目")}</p>
           </section>
         )}
         {projects.length > 0 && loadingMore ? (
@@ -347,6 +358,6 @@ export default function ProjectsPage() {
         onClose={() => setDialogState(undefined)}
         onSuccess={handleRefresh}
       />
-    </main>
+    </section>
   );
 }

@@ -14,14 +14,14 @@ export function ThemeToggle() {
             type="button"
             variant="ghost"
             size="icon"
-            className="size-10 rounded-xl pointer-coarse:size-11"
+            className="size-9 rounded-lg pointer-coarse:size-11"
             aria-label="深色模式"
             aria-pressed={dark}
             onClick={() => setTheme(dark ? "light" : "dark")}
           />
         }
       >
-        <ContrastIcon aria-hidden="true" className="size-5" />
+        <ContrastIcon aria-hidden="true" className="size-4.5" />
       </TooltipTrigger>
       <TooltipContent side="right">{dark ? "切换到浅色模式" : "切换到深色模式"}</TooltipContent>
     </Tooltip>

@@ -4,6 +4,13 @@ import type { InferToolSetContext } from "@ai-sdk/provider-utils";
 import type { GenericToolApprovalFunction, ToolSet, UIMessage } from "ai";
 
 import { toolPolicyFromMetadata } from "../tools/core/manifest.js";
+import {
+  compileApprovalPolicy,
+  type ApprovalPolicySource,
+  type ApprovalPromptDisposition,
+  type ApprovalPromptKind,
+  type CompiledApprovalPolicy,
+} from "./approval-policy.js";
 import { type ExecApprovalRequirement, ExecPolicy } from "./exec-policy.js";
 import {
   fileToolAccesses,
@@ -17,14 +24,16 @@ import {
 } from "./file-access.js";
 import {
   applyAdditionalPermissions,
+  clonePermissionProfile,
   permissionProfileForEscalatedCommand,
   permissionProfileHasDeniedReads,
+  validateAdditionalPermissions,
   type AdditionalPermissionProfile,
-  type ApprovalPolicy,
   type PermissionProfile,
   type SandboxPermissions,
 } from "./permissions.js";
 import type { ProcessIdentity } from "./process-manager.js";
+import { permissionsFromRequest, requestPermissionsArgs, type RequestPermissionsInput } from "./request-permissions.js";
 import { pendingBashRetries } from "./retries.js";
 import { SessionServices } from "./session-services.js";
 import { bashArgs, commandForPolicy } from "./shell-tools.js";
@@ -40,12 +49,11 @@ export interface BashExecutionInput {
   additional_permissions?: AdditionalPermissionProfile;
   retry_of?: string;
   justification?: string;
-  prefix_rule?: string[];
 }
 
 export type SandboxViolation =
   | { type: "file-system"; operation: "read" | "write"; path: string }
-  | { type: "network"; host: string; port: number; protocol: "http" | "https" | "tcp" };
+  | { type: "network"; host: string; port: number; protocol: "http" | "https" };
 
 export interface CommandOutputStreamMetadata {
   totalBytes: number;
@@ -95,11 +103,12 @@ export interface OrchestratedCommandResult {
 }
 
 interface Admission {
-  kind: "bash" | "file";
+  kind: "bash" | "file" | "permissions";
   identity: string;
   requirement: ExecApprovalRequirement;
   retryId?: string;
   accesses?: FileAccess[];
+  grantedProfile?: PermissionProfile;
 }
 
 interface RetryRecord {
@@ -138,14 +147,21 @@ function executionIdentity(input: BashExecutionInput, includeAuthority: boolean)
     .digest("hex");
 }
 
-function fileExecutionIdentity(toolName: FileToolName, input: unknown): string {
+function toolExecutionIdentity(toolName: string, input: unknown): string {
   return createHash("sha256")
     .update(JSON.stringify(stableValue({ toolName, input })))
     .digest("hex");
 }
 
 function permissionCoversViolation(additional: AdditionalPermissionProfile | undefined, violation: SandboxViolation) {
-  if (violation.type === "network") return additional?.network?.enabled === true;
+  if (violation.type === "network") {
+    return additional?.network?.targets.some(
+      (target) =>
+        target.host.toLowerCase().replace(/\.$/u, "") === violation.host.toLowerCase().replace(/\.$/u, "") &&
+        target.port === violation.port &&
+        target.protocol === violation.protocol,
+    );
+  }
   const write = additional?.file_system?.write ?? [];
   const grants = violation.operation === "read" ? [...write, ...(additional?.file_system?.read ?? [])] : write;
   return grants.some((path) => {
@@ -189,11 +205,27 @@ function approvalStatus(requirement: ExecApprovalRequirement) {
   }
 }
 
+function promptRequirement(
+  policy: CompiledApprovalPolicy,
+  kind: ApprovalPromptKind,
+  reason: string,
+  options: { humanOnly?: boolean } = {},
+): ExecApprovalRequirement {
+  const disposition: ApprovalPromptDisposition = policy.prompt(kind, options);
+  if (disposition === "deny") return { type: "forbidden", reason };
+  return disposition === "prompt-user" ? { type: "needs-human-approval", reason } : { type: "needs-approval", reason };
+}
+
 export class ToolOrchestrator {
   readonly services: SessionServices;
+  private readonly approvalPolicy: CompiledApprovalPolicy;
+  private permissionProfile: PermissionProfile;
 
   get commandSessions() {
     return this.services.commands;
+  }
+  get networkPermissionRequests() {
+    return this.settings.networkPermissionRequests ?? "exact";
   }
   private readonly admissions = new Map<string, Admission>();
   private readonly retries = new Map<string, RetryRecord>();
@@ -203,18 +235,38 @@ export class ToolOrchestrator {
 
   constructor(
     private readonly settings: {
-      approvalPolicy: ApprovalPolicy;
+      approvalPolicy: ApprovalPolicySource;
       permissionProfile: PermissionProfile;
       execPolicy?: ExecPolicy;
       retryId?: () => string;
       sessionServices?: SessionServices;
       continuation?: UIMessage;
       fileSystemPolicy?: FileSystemPolicy;
+      networkPermissionRequests?: "exact" | "unsupported";
     },
   ) {
+    this.approvalPolicy = compileApprovalPolicy(settings.approvalPolicy);
+    this.permissionProfile = clonePermissionProfile(settings.permissionProfile);
     this.retryId = settings.retryId ?? randomUUID;
     this.services = settings.sessionServices ?? new SessionServices();
     if (settings.continuation) {
+      for (const part of settings.continuation.parts) {
+        if (part.type !== "tool-request_permissions" || part.state !== "output-available") continue;
+        const output = part.output as {
+          status?: unknown;
+          data?: { scope?: unknown; permissions?: unknown };
+        };
+        if (output.status !== "completed" || output.data?.scope !== "turn") continue;
+        const parsed = requestPermissionsArgs.safeParse(output.data.permissions);
+        if (!parsed.success) throw new Error("persisted permission grant is invalid");
+        if (parsed.data.network && this.networkPermissionRequests === "unsupported") {
+          throw new Error("persisted permission grant requires an unavailable exact network broker");
+        }
+        this.permissionProfile = applyAdditionalPermissions(
+          this.permissionProfile,
+          permissionsFromRequest(parsed.data),
+        );
+      }
       for (const retry of pendingBashRetries(settings.continuation)) {
         this.retries.set(retry.retryId, {
           identity: executionIdentity(retry.original, false),
@@ -238,7 +290,22 @@ export class ToolOrchestrator {
     }
 
     let requirement: ExecApprovalRequirement;
-    if (input.retry_of) {
+    let additionalPermissionsError: string | undefined;
+    try {
+      validateAdditionalPermissions(this.permissionProfile, input.additional_permissions, {
+        immutableWriteRoots: this.settings.fileSystemPolicy?.immutableWriteRoots,
+      });
+    } catch (error) {
+      additionalPermissionsError = error instanceof Error ? error.message : "additional permissions are invalid";
+    }
+    if (additionalPermissionsError) {
+      requirement = { type: "forbidden", reason: additionalPermissionsError };
+    } else if (
+      input.additional_permissions?.network?.targets.length &&
+      this.networkPermissionRequests === "unsupported"
+    ) {
+      requirement = { type: "forbidden", reason: "this execution host cannot enforce exact network grants" };
+    } else if (input.retry_of) {
       const retry = this.retries.get(input.retry_of);
       if (!retry) {
         requirement = { type: "forbidden", reason: "sandbox retry does not reference a current denial" };
@@ -262,23 +329,33 @@ export class ToolOrchestrator {
           type: "forbidden",
           reason: "additional permissions do not cover the reported sandbox violation",
         };
-      } else if (this.settings.approvalPolicy === "never") {
-        requirement = { type: "forbidden", reason: "approval policy forbids sandbox denial retries" };
+      } else if (retry.violation.type === "network" && input.sandbox_permissions === "require_escalated") {
+        requirement = {
+          type: "forbidden",
+          reason: "network denial retries must request only the denied network target",
+        };
       } else {
-        requirement = { type: "needs-approval", reason: "retry expands authority after a sandbox denial" };
+        requirement = promptRequirement(
+          this.approvalPolicy,
+          "sandbox-escalation",
+          "approval policy forbids sandbox denial retries",
+        );
+        if (requirement.type !== "forbidden") {
+          requirement = { ...requirement, reason: "retry expands authority after a sandbox denial" };
+        }
       }
     } else {
       requirement = (this.settings.execPolicy ?? new ExecPolicy()).requirement({
         command: input.command,
         approvalPolicy: this.settings.approvalPolicy,
-        permissionProfile: this.settings.permissionProfile,
+        permissionProfile: this.permissionProfile,
         sandboxPermissions: input.sandbox_permissions,
         additionalPermissions: input.additional_permissions,
       });
     }
     if ((input.shell || input.login) && requirement.type === "skip") {
       requirement =
-        this.settings.approvalPolicy === "never"
+        this.approvalPolicy.mode === "never"
           ? { type: "forbidden", reason: "custom shell startup requires approval" }
           : { type: "needs-approval", reason: "custom shell startup may execute shell initialization code" };
     }
@@ -291,9 +368,70 @@ export class ToolOrchestrator {
     return requirement;
   }
 
+  reviewPermissionRequest(toolCallId: string, input: RequestPermissionsInput): ExecApprovalRequirement {
+    if (this.closed) throw new Error("tool orchestrator is closed");
+    const identity = toolExecutionIdentity("request_permissions", input);
+    const existing = this.admissions.get(toolCallId);
+    if (existing) {
+      if (existing.kind !== "permissions" || existing.identity !== identity) {
+        throw new Error(`tool call ${toolCallId} changed after admission`);
+      }
+      return existing.requirement;
+    }
+
+    let requirement: ExecApprovalRequirement;
+    let grantedProfile: PermissionProfile | undefined;
+    try {
+      if (input.network && this.networkPermissionRequests === "unsupported") {
+        requirement = { type: "forbidden", reason: "this execution host cannot enforce exact network grants" };
+      } else if (this.permissionProfile.type === "external") {
+        requirement = { type: "forbidden", reason: "external sandbox enforcement cannot grant turn permissions" };
+      } else if (this.permissionProfile.type === "disabled") {
+        requirement = { type: "skip", bypassSandbox: false, reason: null };
+        grantedProfile = clonePermissionProfile(this.permissionProfile);
+      } else {
+        validateAdditionalPermissions(this.permissionProfile, permissionsFromRequest(input), {
+          immutableWriteRoots: this.settings.fileSystemPolicy?.immutableWriteRoots,
+        });
+        grantedProfile = applyAdditionalPermissions(this.permissionProfile, permissionsFromRequest(input));
+        if (JSON.stringify(grantedProfile) === JSON.stringify(this.permissionProfile)) {
+          requirement = { type: "skip", bypassSandbox: false, reason: null };
+        } else {
+          requirement = promptRequirement(
+            this.approvalPolicy,
+            "permission-request",
+            "approval policy forbids turn-scoped permission requests",
+          );
+          if (requirement.type !== "forbidden") {
+            requirement = { ...requirement, reason: input.justification };
+          }
+        }
+      }
+    } catch (error) {
+      requirement = { type: "forbidden", reason: error instanceof Error ? error.message : "permission request failed" };
+    }
+    this.admissions.set(toolCallId, { kind: "permissions", identity, requirement, grantedProfile });
+    return requirement;
+  }
+
+  grantPermissions(toolCallId: string, input: RequestPermissionsInput) {
+    if (this.closed) throw new Error("tool orchestrator is closed");
+    const identity = toolExecutionIdentity("request_permissions", input);
+    const admission = this.admissions.get(toolCallId);
+    if (!admission) throw new Error(`tool call ${toolCallId} was not admitted`);
+    if (admission.kind !== "permissions" || admission.identity !== identity) {
+      throw new Error(`tool call ${toolCallId} changed after admission`);
+    }
+    this.admissions.delete(toolCallId);
+    if (admission.requirement.type === "forbidden") throw new Error(admission.requirement.reason);
+    if (!admission.grantedProfile) throw new Error("permission request did not produce an enforceable grant");
+    this.permissionProfile = clonePermissionProfile(admission.grantedProfile);
+    return { scope: "turn" as const, permissions: input };
+  }
+
   reviewFileTool(toolCallId: string, toolName: FileToolName, input: unknown): ExecApprovalRequirement {
     if (this.closed) throw new Error("tool orchestrator is closed");
-    const identity = fileExecutionIdentity(toolName, input);
+    const identity = toolExecutionIdentity(toolName, input);
     const existing = this.admissions.get(toolCallId);
     if (existing) {
       if (existing.kind !== "file" || existing.identity !== identity) {
@@ -308,19 +446,24 @@ export class ToolOrchestrator {
     let requirement: ExecApprovalRequirement;
     try {
       accesses = fileToolAccesses(toolName, input, policy);
-      const decisions = accesses.map((access) => permissionProfileFileAccess(this.settings.permissionProfile, access));
+      const decisions = accesses.map((access) => permissionProfileFileAccess(this.permissionProfile, access));
       if (decisions.includes("denied")) {
         throw new FilePolicyError("file access is denied by the active permission profile");
       }
       const needsAuthority = decisions.includes("missing");
       const mutates = accesses.some((access) => access.access === "write");
-      if (needsAuthority && this.settings.permissionProfile.type === "external") {
+      if (needsAuthority && this.permissionProfile.type === "external") {
         requirement = { type: "forbidden", reason: "external sandbox enforcement cannot grant host file access" };
-      } else if (needsAuthority && this.settings.approvalPolicy === "never") {
-        requirement = { type: "forbidden", reason: "approval policy forbids additional file authority" };
       } else if (needsAuthority) {
-        requirement = { type: "needs-approval", reason: "file operation requires additional exact-path authority" };
-      } else if (mutates && this.settings.approvalPolicy === "unless-trusted") {
+        requirement = promptRequirement(
+          this.approvalPolicy,
+          "file-authority",
+          "approval policy forbids additional file authority",
+        );
+        if (requirement.type !== "forbidden") {
+          requirement = { ...requirement, reason: "file operation requires additional exact-path authority" };
+        }
+      } else if (mutates && this.approvalPolicy.mode === "unless-trusted") {
         requirement = { type: "needs-human-approval", reason: "project is not trusted" };
       } else {
         requirement = { type: "skip", bypassSandbox: false, reason: null };
@@ -348,12 +491,12 @@ export class ToolOrchestrator {
           const args = bashArgs.parse(toolCall.input);
           if (args.session_id !== undefined) {
             const elevated = this.commandSessions.requiresInputReview(args.session_id);
-            if (!args.stdin || (!elevated && this.settings.approvalPolicy !== "unless-trusted")) {
+            if (!args.stdin || (!elevated && this.approvalPolicy.mode !== "unless-trusted")) {
               return "not-applicable";
             }
-            return this.settings.approvalPolicy === "never"
-              ? { type: "denied", reason: "terminal input requires approval" }
-              : { type: "user-approval", reason: "Review input to this terminal" };
+            return approvalStatus(
+              promptRequirement(this.approvalPolicy, "terminal-input", "terminal input requires approval"),
+            );
           }
           return approvalStatus(this.reviewBash(toolCall.toolCallId, commandForPolicy(args)));
         } catch (error) {
@@ -373,25 +516,58 @@ export class ToolOrchestrator {
           return { type: "denied", reason: error instanceof Error ? error.message : "file admission failed" };
         }
       }
+      if (toolCall.toolName === "request_permissions") {
+        try {
+          return approvalStatus(
+            this.reviewPermissionRequest(toolCall.toolCallId, requestPermissionsArgs.parse(toolCall.input)),
+          );
+        } catch (error) {
+          return { type: "denied", reason: error instanceof Error ? error.message : "permission request failed" };
+        }
+      }
       const policy = toolPolicyFromMetadata(toolCall.toolMetadata);
       if (
         policy?.source === "mcp" &&
-        this.settings.approvalPolicy === "never" &&
-        this.settings.permissionProfile.type === "disabled"
+        this.approvalPolicy.mode === "never" &&
+        this.permissionProfile.type === "disabled"
       ) {
         return "not-applicable";
       }
-      if (!policy || policy.effect === "unknown" || policy.effect === "destructive" || policy.source === "mcp") {
-        return this.settings.approvalPolicy === "never"
-          ? { type: "denied", reason: "approval policy forbids unclassified or external side effects" }
-          : { type: "user-approval", reason: "tool may cause an external side effect" };
+      if (!policy) {
+        return approvalStatus(
+          promptRequirement(
+            this.approvalPolicy,
+            "external-side-effect",
+            "approval policy forbids unclassified or external side effects",
+          ),
+        );
       }
       if (policy.execution === "client" || policy.capability === "interaction") return "not-applicable";
-      if (this.settings.approvalPolicy === "unless-trusted" && policy.effect !== "read") {
-        return { type: "user-approval", reason: "project is not trusted" };
+      if (policy.source === "mcp") {
+        if (this.approvalPolicy.mode === "never") {
+          return { type: "denied", reason: "approval policy forbids MCP tool execution in a restricted sandbox" };
+        }
+        if (policy.effect === "read" && policy.trust !== "unknown") return "not-applicable";
+        return approvalStatus(
+          promptRequirement(this.approvalPolicy, "mcp-tool", "tool may cause an external side effect"),
+        );
       }
-      if (this.settings.approvalPolicy === "on-request" && policy.trust === "open-world" && policy.effect !== "read") {
-        return { type: "user-approval", reason: "tool acts on an open-world target" };
+      if (policy.effect === "unknown" || policy.effect === "destructive") {
+        return approvalStatus(
+          promptRequirement(
+            this.approvalPolicy,
+            "external-side-effect",
+            "approval policy forbids unclassified or external side effects",
+          ),
+        );
+      }
+      if (this.approvalPolicy.mode === "unless-trusted" && !["none", "read"].includes(policy.effect)) {
+        return approvalStatus(promptRequirement(this.approvalPolicy, "external-side-effect", "project is not trusted"));
+      }
+      if (policy.trust === "open-world" && !["none", "read"].includes(policy.effect)) {
+        return approvalStatus(
+          promptRequirement(this.approvalPolicy, "external-side-effect", "tool acts on an open-world target"),
+        );
       }
       return "not-applicable";
     };
@@ -415,7 +591,7 @@ export class ToolOrchestrator {
     if (retry) retry.consumed = true;
     this.admissions.delete(toolCallId);
 
-    let permissionProfile = this.settings.permissionProfile;
+    let permissionProfile = clonePermissionProfile(this.permissionProfile);
     let sandboxed = permissionProfile.type !== "disabled";
     if (admission.requirement.type === "skip" && admission.requirement.bypassSandbox) sandboxed = false;
     if (input.sandbox_permissions === "with_additional_permissions") {
@@ -439,7 +615,7 @@ export class ToolOrchestrator {
         process,
         abortSignal,
       });
-      if (result.type !== "sandbox-violation" || retry || this.settings.approvalPolicy === "never") {
+      if (result.type !== "sandbox-violation" || retry || this.approvalPolicy.mode === "never") {
         return resultFromAttempt(result);
       }
       const retryId = this.retryId();
@@ -461,13 +637,13 @@ export class ToolOrchestrator {
     if (this.closed) throw new Error("tool orchestrator is closed");
     const admission = this.admissions.get(toolCallId);
     if (!admission) throw new Error(`tool call ${toolCallId} was not admitted`);
-    if (admission.kind !== "file" || admission.identity !== fileExecutionIdentity(toolName, input)) {
+    if (admission.kind !== "file" || admission.identity !== toolExecutionIdentity(toolName, input)) {
       throw new Error(`tool call ${toolCallId} changed after admission`);
     }
     this.admissions.delete(toolCallId);
     if (admission.requirement.type === "forbidden") throw new Error(admission.requirement.reason);
     const accesses = admission.accesses ?? [];
-    const permissionProfile = permissionProfileForFileAccesses(this.settings.permissionProfile, accesses);
+    const permissionProfile = permissionProfileForFileAccesses(this.permissionProfile, accesses);
     return this.services.processes.run((process, abortSignal) =>
       execute({ accesses, permissionProfile, process, abortSignal }),
     );

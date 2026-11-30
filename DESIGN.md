@@ -149,6 +149,8 @@ Vercel 的 Title Case、英文文案使用 `&` 等品牌规则不直接套用到
 | 侧栏分组、小标签 | `type-caption` | 12 / 16 | 500 | muted-foreground |
 | 行内标识符和文件名代码 | `type-code` | 13 / 20，等宽 | 400，正文中继承强调 | muted / foreground |
 
+桌面应用栏宽 52px，常驻图标按钮为 36px，账号头像为 24px。指针较粗的设备使用至少 44px 的命中区。导航行使用正文角色和 32px 桌面行高，选中项通过 sidebar-accent 表面区分；会话顶栏标题使用操作标签角色，为消息保留阅读空间。
+
 字号刻度采用 `--text-xs/sm/base/lg/xl/2xl`，密集控件和行内标识符共用 `--text-compact`（13px）。字重引用 `--font-weight-normal/medium/semibold`，分别为 400/500/600。正文使用默认字距；长标识符支持换行。移动端可编辑输入使用至少 16px。Markdown 文档层级在内容区内独立，H1–H3 分别使用 20、18、16px，H4–H6 使用正文字号并加重。消息正文中的 Markdown 列表项上下内边距为零，换行沿用正文行高。
 
 | 颜色用途 | shadcn CSS 变量 | 浅色 Tailwind 色号 | 深色 Tailwind 色号 |
@@ -173,6 +175,7 @@ Vercel 的 Title Case、英文文案使用 `&` 等品牌规则不直接套用到
 
 ## Layout、spacing 与响应式
 
+- Platform 的应用栏与各 MFE 的二级导航共用 sidebar 表面。Chat、Admin 和 Canvas 分别使用 design-system 的 Main 承载主内容地标、背景与桌面边界；Platform 只分配可用空间。设置详情使用限宽的阅读列，列表与编辑器按可用宽度展开。
 - 页面骨架使用 `Page` / `PageHeader` 或所属 MFE 的既有 shell，不重复创建顶栏、侧栏和全局容器。
 - 使用 flex/grid 与 Tailwind spacing scale。相关元素距离更近，不相关分组通过更大间距或分隔建立层级。
 - 可伸缩区域必须检查 `min-w-0` / `min-h-0`；用户内容必须处理 `truncate`、`break-words` 或受控滚动。

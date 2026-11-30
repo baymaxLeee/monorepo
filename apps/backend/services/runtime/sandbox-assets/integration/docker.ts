@@ -45,7 +45,7 @@ test(
       workspace_generation: "1",
     };
     let processId = 0;
-    const sandbox = (allowedHosts: string[] = []) => ({
+    const sandbox = (allowedTargets: Array<{ host: string; port: number; protocol: "http" | "https" }> = []) => ({
       attempt: 1 as const,
       sandboxed: true,
       permission_profile: {
@@ -60,7 +60,7 @@ test(
             { path: "/run/egress", access: "deny" as const },
           ],
         },
-        network: { type: "restricted" as const, allowed_hosts: allowedHosts },
+        network: { type: "restricted" as const, allowed_targets: allowedTargets },
       },
       process: { process_id: ++processId, entry_id: randomUUID() },
     });
@@ -193,7 +193,7 @@ test(
           tty: false,
           yield_time_ms: 10_000,
           timeout_ms: 10_000,
-          sandbox: sandbox(["example.com"]),
+          sandbox: sandbox([{ host: "example.com", port: 443, protocol: "https" }]),
         });
         assert.equal(exitCode(allow), 0, allow.stderr);
         assert.ok(allow.stdout.length > 0, allow.stderr);

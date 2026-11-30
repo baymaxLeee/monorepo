@@ -9,18 +9,18 @@ test("Bash approval fields are rejected by the input schema before admission", (
     {
       command: "curl https://example.com",
       sandbox_permissions: "with_additional_permissions",
-      additional_permissions: { network: { enabled: true } },
+      additional_permissions: { network: { targets: [{ host: "api.example.com", port: 443, protocol: "https" }] } },
       justification: "Fetch the resource.",
     },
     {
       command: "curl https://example.com",
       sandbox_permissions: "use_default",
-      additional_permissions: { network: { enabled: true } },
+      additional_permissions: { network: { targets: [{ host: "api.example.com", port: 443, protocol: "https" }] } },
     },
     {
       command: "curl https://example.com",
       sandbox_permissions: "require_escalated",
-      additional_permissions: { network: { enabled: true } },
+      additional_permissions: { network: { targets: [{ host: "api.example.com", port: 443, protocol: "https" }] } },
     },
   ]) {
     const parsed = bashArgs.safeParse(input);
@@ -33,7 +33,6 @@ test("Bash approval fields are rejected by the input schema before admission", (
         command: "curl https://example.com",
         sandbox_permissions: "require_escalated",
         justification: "Fetch the resource.",
-        prefix_rule: ["curl"],
       }),
     ),
   );

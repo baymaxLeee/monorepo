@@ -46,7 +46,7 @@ export default function ProjectLayout() {
   }, [projectId]);
 
   return (
-    <main className={`flex h-full min-h-0 flex-col overflow-hidden ${styles.projectLayout}`}>
+    <section className={`flex h-full min-h-0 flex-col overflow-hidden ${styles.projectLayout}`}>
       <header className="flex shrink-0 items-center gap-3 p-5">
         <Button
           aria-label={t("返回项目")}
@@ -63,6 +63,6 @@ export default function ProjectLayout() {
       <ProjectLayoutContext.Provider value={contextValue}>
         <Outlet />
       </ProjectLayoutContext.Provider>
-    </main>
+    </section>
   );
 }

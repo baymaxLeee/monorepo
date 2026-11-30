@@ -45,13 +45,13 @@ export function MessageContent({ children, className, ...props }: MessageContent
   return role === "user" ? (
     <MessageBody>
       <Bubble align="end" variant="muted" className="max-w-full">
-        <BubbleContent className={className} {...props}>
+        <BubbleContent className={cn("type-copy", className)} {...props}>
           {children}
         </BubbleContent>
       </Bubble>
     </MessageBody>
   ) : (
-    <MessageBody className={cn("min-w-0 gap-0 text-sm leading-relaxed", className)} {...props}>
+    <MessageBody className={cn("min-w-0 gap-0 type-copy", className)} {...props}>
       {children}
     </MessageBody>
   );

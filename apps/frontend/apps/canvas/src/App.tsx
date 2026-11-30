@@ -1,4 +1,4 @@
-import { buttonVariants, Toaster, TooltipProvider } from "@repo/design-system";
+import { buttonVariants, Main, Toaster, TooltipProvider } from "@repo/design-system";
 import { cn } from "@repo/shared";
 import { ClapperboardIcon, FolderKanbanIcon, LibraryBigIcon } from "lucide-react";
 import { Link, Outlet, useLocation } from "react-router-dom";
@@ -33,8 +33,8 @@ function CanvasMenu() {
       : []),
   ];
   return (
-    <aside className="flex w-52 shrink-0 flex-col border-r bg-sidebar p-2" aria-label="Canvas 菜单">
-      <h1 className="px-2 py-2 text-base font-semibold">Canvas</h1>
+    <aside className="flex w-auto shrink-0 md:w-60 flex-col bg-sidebar p-2" aria-label="Canvas 菜单">
+      <p className="hidden px-2 py-2 text-base font-semibold md:block">画布</p>
       <nav className="grid gap-1" aria-label="Canvas 导航">
         {items.map((item) => {
           const Icon = item.icon;
@@ -42,13 +42,15 @@ function CanvasMenu() {
             <Link
               key={item.href}
               to={item.href}
+              aria-current={item.active ? "page" : undefined}
+              title={item.title}
               className={cn(
                 buttonVariants({ variant: item.active ? "secondary" : "ghost", size: "sm" }),
-                "justify-start gap-2",
+                "size-11 justify-center gap-2 md:h-8 md:w-full md:justify-start",
               )}
             >
               <Icon className="size-4" aria-hidden="true" />
-              {item.title}
+              <span className="sr-only md:not-sr-only">{item.title}</span>
             </Link>
           );
         })}
@@ -60,12 +62,12 @@ function CanvasMenu() {
 export function App() {
   return (
     <TooltipProvider>
-      <div className="canvas-web flex h-full min-h-0">
+      <div className="canvas-web flex h-full min-h-0 bg-sidebar">
         <CanvasMenu />
-        <main className="min-h-0 min-w-0 flex-1 overflow-hidden">
+        <Main>
           <Outlet />
           <ConfirmDialogHost />
-        </main>
+        </Main>
       </div>
       <Toaster />
     </TooltipProvider>

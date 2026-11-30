@@ -704,7 +704,12 @@ export interface components {
                 | {
                     /** @constant */
                     type: "restricted";
-                    allowed_hosts: string[];
+                    allowed_targets: {
+                      host: string;
+                      port: number;
+                      /** @enum {string} */
+                      protocol: "http" | "https";
+                    }[];
                   }
                 | {
                     /** @constant */
@@ -722,7 +727,12 @@ export interface components {
                 | {
                     /** @constant */
                     type: "restricted";
-                    allowed_hosts: string[];
+                    allowed_targets: {
+                      host: string;
+                      port: number;
+                      /** @enum {string} */
+                      protocol: "http" | "https";
+                    }[];
                   }
                 | {
                     /** @constant */
@@ -748,7 +758,7 @@ export interface components {
             host: string;
             port: number;
             /** @enum {string} */
-            protocol: "http" | "https" | "tcp";
+            protocol: "http" | "https";
           };
       command: string;
       /** @default /workspace/work */
@@ -828,7 +838,7 @@ export interface components {
                       host: string;
                       port: number;
                       /** @enum {string} */
-                      protocol: "http" | "https" | "tcp";
+                      protocol: "http" | "https";
                     };
               }
           )

@@ -9,7 +9,7 @@ import {
   useSidebar,
 } from "@repo/design-system";
 import { getDesktopBridge } from "@repo/runtime/desktop";
-import { MessageCircleIcon, MessageSquareIcon, PanelLeftCloseIcon, SquarePenIcon } from "lucide-react";
+import { PanelLeftCloseIcon, SquarePenIcon } from "lucide-react";
 import { memo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
@@ -39,7 +39,6 @@ export const ChatConversationSidebar = memo(function ChatConversationSidebar() {
       active: history.pathname === href,
       workspace: thread.workspace,
       updatedAt: thread.updatedAt,
-      icon: null,
       actions: (
         <ChatConversationActions
           conversation={thread}
@@ -58,7 +57,6 @@ export const ChatConversationSidebar = memo(function ChatConversationSidebar() {
       title: item.title,
       active: history.pathname === href,
       updatedAt: item.updated_at,
-      icon: desktop ? null : <MessageSquareIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />,
       actions: (
         <ChatConversationActions
           conversation={item}
@@ -85,10 +83,7 @@ export const ChatConversationSidebar = memo(function ChatConversationSidebar() {
           className="flex min-w-0 items-center gap-2 rounded-lg px-1 py-1 type-panel-title"
           onClick={closeMobile}
         >
-          <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-sidebar-accent text-sidebar-foreground">
-            <MessageCircleIcon className="size-4" aria-hidden="true" />
-          </span>
-          <span className="truncate">Chat</span>
+          对话
         </Link>
         <Button
           variant="ghost"
@@ -139,7 +134,6 @@ export const ChatConversationSidebar = memo(function ChatConversationSidebar() {
           )
         ) : (
           <ConversationHistoryList
-            desktop={Boolean(desktop)}
             label="会话列表"
             onSelect={closeMobile}
             items={recent.slice(0, visible)}

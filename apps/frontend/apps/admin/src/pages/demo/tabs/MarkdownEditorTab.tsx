@@ -19,6 +19,17 @@ import { useCallback, useState } from "react";
 import { DemoCard } from "../DemoCard";
 import { demoAiPolish, markdownEditorDemo, serializeEditorForDemo } from "./markdownEditorDemo";
 
+const contentTypeItems = [
+  { value: "markdown", label: "Markdown" },
+  { value: "html", label: "HTML" },
+  { value: "json", label: "JSON" },
+] as const;
+
+const toolbarModeItems = [
+  { value: "bubble", label: "气泡" },
+  { value: "fixed", label: "固定" },
+] as const;
+
 type EditorInstance = NonNullable<MarkdownEditorRef["editor"]>;
 
 interface DemoSwitchProps {
@@ -87,17 +98,20 @@ export function MarkdownEditorTab() {
             内容格式
           </Label>
           <Select
+            items={contentTypeItems}
             value={contentType}
             disabled={!editor}
-            onValueChange={(nextType) => nextType && changeContentType(nextType as ContentType)}
+            onValueChange={(nextType) => nextType && changeContentType(nextType)}
           >
             <SelectTrigger id="markdown-demo-content-type" className="h-8 w-28 text-xs">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="markdown">Markdown</SelectItem>
-              <SelectItem value="html">HTML</SelectItem>
-              <SelectItem value="json">JSON</SelectItem>
+              {contentTypeItems.map(({ value, label }) => (
+                <SelectItem key={value} value={value}>
+                  {label}
+                </SelectItem>
+              ))}
             </SelectContent>
           </Select>
         </div>
@@ -105,13 +119,16 @@ export function MarkdownEditorTab() {
           <Label htmlFor="markdown-demo-toolbar-mode" className="text-xs">
             工具栏
           </Label>
-          <Select value={toolbarMode} onValueChange={(mode) => mode && setToolbarMode(mode as ToolbarMode)}>
+          <Select items={toolbarModeItems} value={toolbarMode} onValueChange={(mode) => mode && setToolbarMode(mode)}>
             <SelectTrigger id="markdown-demo-toolbar-mode" className="h-8 w-28 text-xs">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="bubble">气泡</SelectItem>
-              <SelectItem value="fixed">固定</SelectItem>
+              {toolbarModeItems.map(({ value, label }) => (
+                <SelectItem key={value} value={value}>
+                  {label}
+                </SelectItem>
+              ))}
             </SelectContent>
           </Select>
         </div>

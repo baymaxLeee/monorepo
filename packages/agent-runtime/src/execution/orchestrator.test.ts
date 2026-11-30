@@ -88,18 +88,44 @@ test("a typed denial binds one fresh approved retry to the same command and viol
   assert.equal(denied.termination.type, "sandbox-violation");
   if (denied.termination.type !== "sandbox-violation") throw new Error("expected denial");
 
+  assert.deepEqual(
+    runtime.reviewBash("wrong-target", {
+      ...initial,
+      retry_of: denied.termination.retryId,
+      sandbox_permissions: "with_additional_permissions",
+      additional_permissions: {
+        network: { targets: [{ host: "other.example.com", port: 443, protocol: "https" }] },
+      },
+    }),
+    { type: "forbidden", reason: "additional permissions do not cover the reported sandbox violation" },
+  );
+  assert.deepEqual(
+    runtime.reviewBash("global-network", {
+      ...initial,
+      retry_of: denied.termination.retryId,
+      sandbox_permissions: "require_escalated",
+    }),
+    {
+      type: "forbidden",
+      reason: "network denial retries must request only the denied network target",
+    },
+  );
+
   const retry = {
     ...initial,
     retry_of: denied.termination.retryId,
     sandbox_permissions: "with_additional_permissions" as const,
-    additional_permissions: { network: { enabled: true } },
+    additional_permissions: {
+      network: { targets: [{ host: "api.example.com", port: 443, protocol: "https" as const }] },
+    },
   };
   assert.equal(runtime.reviewBash("retry", retry).type, "needs-approval");
   const completed = await runtime.runBash("retry", retry, async (attempt) => {
     assert.equal(attempt.attempt, 2);
     assert.equal(attempt.sandboxed, true);
     assert.deepEqual(attempt.permissionProfile.type === "managed" && attempt.permissionProfile.network, {
-      type: "enabled",
+      type: "restricted",
+      allowedTargets: [{ host: "api.example.com", port: 443, protocol: "https" }],
     });
     return { type: "exit", exitCode: 0, stdout: "ok", stderr: "" };
   });
@@ -117,7 +143,9 @@ test("a malformed persisted retry consumes its claimed denial lineage", () => {
     ...original,
     retry_of: "retry-1",
     sandbox_permissions: "with_additional_permissions" as const,
-    additional_permissions: { network: { enabled: true } },
+    additional_permissions: {
+      network: { targets: [{ host: "api.example.com", port: 443, protocol: "https" as const }] },
+    },
   };
   const runtime = new ToolOrchestrator({
     approvalPolicy: "on-request",
@@ -178,7 +206,7 @@ test("retry keeps the sandbox when the base profile contains denied reads", asyn
         { path: "/private", access: "deny" },
       ],
     },
-    network: { type: "restricted", allowedHosts: [] },
+    network: { type: "restricted", allowedTargets: [] },
   };
   const runtime = orchestrator(base);
   const first = { command: "tool", timeout_ms: 10_000, sandbox_permissions: "use_default" as const };
@@ -263,12 +291,224 @@ test("file approval can add one exact write without weakening a denied read", as
         { path: "/workspace/private", access: "deny" },
       ],
     },
-    network: { type: "restricted", allowedHosts: [] },
+    network: { type: "restricted", allowedTargets: [] },
   });
   assert.deepEqual(denied.reviewFileTool("read-1", "read_file", { path: "/workspace/private/secret" }), {
     type: "forbidden",
     reason: "file access is denied by the active permission profile",
   });
+});
+
+test("an approved permission request grants exact authority only for the logical turn", async () => {
+  const readOnly = compilePermissionProfile(":read-only", { workspaceRoot: "/workspace" }).profile;
+  const runtime = orchestrator(readOnly);
+  const request = {
+    file_system: { write: ["/workspace/work/notes.txt"] },
+    network: { targets: [{ host: "api.example.com", port: 443, protocol: "https" as const }] },
+    justification: "Write the requested note and fetch the approved API.",
+    scope: "turn" as const,
+  };
+
+  assert.equal(runtime.reviewPermissionRequest("grant", request).type, "needs-approval");
+  assert.deepEqual(runtime.grantPermissions("grant", request), { scope: "turn", permissions: request });
+  assert.equal(
+    runtime.reviewFileTool("write", "write_file", {
+      path: "notes.txt",
+      content: "approved",
+      mode: "create",
+    }).type,
+    "skip",
+  );
+  const command = {
+    command: "curl https://api.example.com",
+    sandbox_permissions: "use_default" as const,
+  };
+  assert.equal(runtime.reviewBash("curl", command).type, "skip");
+  await runtime.runBash("curl", command, async (attempt) => {
+    assert.deepEqual(attempt.permissionProfile.type === "managed" && attempt.permissionProfile.network, {
+      type: "restricted",
+      allowedTargets: [{ host: "api.example.com", port: 443, protocol: "https" }],
+    });
+    return { type: "exit", exitCode: 0, stdout: "", stderr: "" };
+  });
+
+  const fresh = orchestrator(readOnly);
+  assert.equal(fresh.reviewBash("fresh", command).type, "skip");
+  await fresh.runBash("fresh", command, async (attempt) => {
+    assert.deepEqual(attempt.permissionProfile.type === "managed" && attempt.permissionProfile.network, {
+      type: "restricted",
+      allowedTargets: [],
+    });
+    return { type: "exit", exitCode: 0, stdout: "", stderr: "" };
+  });
+});
+
+test("a redundant turn permission request is a no-op instead of an approval prompt", () => {
+  const runtime = orchestrator();
+  const request = {
+    file_system: { read: ["/workspace"] },
+    justification: "Read the existing workspace.",
+    scope: "turn" as const,
+  };
+  assert.deepEqual(runtime.reviewPermissionRequest("redundant", request), {
+    type: "skip",
+    bypassSandbox: false,
+    reason: null,
+  });
+  assert.deepEqual(runtime.grantPermissions("redundant", request), { scope: "turn", permissions: request });
+});
+
+test("permission grants restore from the committed assistant journal and fail closed when malformed", () => {
+  const readOnly = compilePermissionProfile(":read-only", { workspaceRoot: "/workspace" }).profile;
+  const request = {
+    network: { targets: [{ host: "api.example.com", port: 443, protocol: "https" as const }] },
+    justification: "Use the approved API.",
+    scope: "turn" as const,
+  };
+  const continuation = {
+    id: "assistant",
+    role: "assistant" as const,
+    parts: [
+      {
+        type: "tool-request_permissions" as const,
+        toolCallId: "grant",
+        state: "output-available" as const,
+        input: request,
+        output: { ok: true, status: "completed", data: { scope: "turn", permissions: request } },
+      },
+    ],
+  };
+  const restored = new ToolOrchestrator({
+    approvalPolicy: "on-request",
+    permissionProfile: readOnly,
+    continuation,
+  });
+  const command = { command: "curl https://api.example.com", sandbox_permissions: "use_default" as const };
+  assert.equal(restored.reviewBash("curl", command).type, "skip");
+
+  assert.throws(
+    () =>
+      new ToolOrchestrator({
+        approvalPolicy: "on-request",
+        permissionProfile: readOnly,
+        continuation: {
+          ...continuation,
+          parts: [
+            {
+              ...continuation.parts[0],
+              output: { ok: true, status: "completed", data: { scope: "turn", permissions: { scope: "turn" } } },
+            },
+          ],
+        },
+      }),
+    /persisted permission grant is invalid/,
+  );
+});
+
+test("granular policy can reject permission requests without changing the active profile", () => {
+  const runtime = new ToolOrchestrator({
+    approvalPolicy: { mode: "granular", granular: { permissionRequest: false } },
+    permissionProfile: workspace,
+  });
+  assert.deepEqual(
+    runtime.reviewPermissionRequest("grant", {
+      network: { targets: [{ host: "api.example.com", port: 443, protocol: "https" }] },
+      justification: "Use the API.",
+      scope: "turn",
+    }),
+    { type: "forbidden", reason: "approval policy forbids turn-scoped permission requests" },
+  );
+});
+
+test("hosts without an exact network broker reject network grants but keep file grants available", () => {
+  const runtime = new ToolOrchestrator({
+    approvalPolicy: "on-request",
+    permissionProfile: workspace,
+    networkPermissionRequests: "unsupported",
+  });
+  const network = {
+    network: { targets: [{ host: "api.example.com", port: 443, protocol: "https" as const }] },
+    justification: "Use the API.",
+    scope: "turn" as const,
+  };
+  assert.deepEqual(runtime.reviewPermissionRequest("network", network), {
+    type: "forbidden",
+    reason: "this execution host cannot enforce exact network grants",
+  });
+  assert.deepEqual(
+    runtime.reviewBash("network-command", {
+      command: "curl https://api.example.com",
+      sandbox_permissions: "with_additional_permissions",
+      additional_permissions: network,
+    }),
+    { type: "forbidden", reason: "this execution host cannot enforce exact network grants" },
+  );
+  assert.equal(
+    runtime.reviewPermissionRequest("file", {
+      file_system: { read: ["/tmp/input.txt"] },
+      justification: "Read the selected input.",
+      scope: "turn",
+    }).type,
+    "needs-approval",
+  );
+});
+
+test("turn permission requests cannot weaken protected or immutable file roots", () => {
+  const protectedProfile: PermissionProfile = {
+    type: "managed",
+    fileSystem: {
+      type: "restricted",
+      entries: [
+        { path: "/", access: "read" },
+        { path: "/workspace", access: "write" },
+        { path: "/workspace/sources", access: "read" },
+        { path: "/workspace/.control", access: "deny" },
+      ],
+    },
+    network: { type: "restricted", allowedTargets: [] },
+  };
+  const runtime = new ToolOrchestrator({
+    approvalPolicy: "on-request",
+    permissionProfile: protectedProfile,
+    fileSystemPolicy: {
+      workspaceRoot: "/workspace",
+      workingDirectory: "/workspace",
+      immutableWriteRoots: ["/workspace/sources"],
+    },
+  });
+  assert.deepEqual(
+    runtime.reviewPermissionRequest("source-write", {
+      file_system: { write: ["/workspace/sources/new.txt"] },
+      justification: "Change an imported source.",
+      scope: "turn",
+    }),
+    {
+      type: "forbidden",
+      reason: "additional write permission overlaps an immutable path: /workspace/sources/new.txt",
+    },
+  );
+  assert.deepEqual(
+    runtime.reviewPermissionRequest("control-read", {
+      file_system: { read: ["/workspace/.control/token"] },
+      justification: "Inspect runtime control data.",
+      scope: "turn",
+    }),
+    {
+      type: "forbidden",
+      reason: "additional permissions overlap a protected path: /workspace/.control/token",
+    },
+  );
+  assert.deepEqual(
+    runtime.reviewBash("source-command", {
+      command: "touch /workspace/sources/new.txt",
+      sandbox_permissions: "with_additional_permissions",
+      additional_permissions: { file_system: { write: ["/workspace/sources/new.txt"] } },
+    }),
+    {
+      type: "forbidden",
+      reason: "additional write permission overlaps an immutable path: /workspace/sources/new.txt",
+    },
+  );
 });
 
 test("file admission uses the most specific path rule like the platform sandboxes", () => {
@@ -282,7 +522,7 @@ test("file admission uses the most specific path rule like the platform sandboxe
         { path: "/workspace/private/public", access: "write" },
       ],
     },
-    network: { type: "restricted", allowedHosts: [] },
+    network: { type: "restricted", allowedTargets: [] },
   });
 
   assert.equal(
@@ -380,6 +620,32 @@ test("on-request approval does not interrupt public reads but still guards exter
   );
 });
 
+test("granular approval never silently grants an open-world write", async () => {
+  const runtime = new ToolOrchestrator({
+    approvalPolicy: "granular",
+    permissionProfile: workspace,
+  });
+  const decision = await runtime.toolApproval({
+    toolCall: {
+      toolCallId: "external-write",
+      toolName: "external_write",
+      input: {},
+      toolMetadata: {
+        agent: {
+          capability: "external",
+          effect: "write",
+          trust: "open-world",
+          execution: "inline",
+          source: "builtin",
+        },
+      },
+    },
+    messages: [],
+  } as never);
+
+  assert.deepEqual(decision, { type: "user-approval", reason: "tool acts on an open-world target" });
+});
+
 test("only full access skips MCP review, including for plugins with unknown effects", async () => {
   const full = compilePermissionProfile(":danger-full-access", { workspaceRoot: "/workspace" }).profile;
   const mcp = { capability: "external", trust: "open-world", execution: "inline", source: "mcp", effect: "unknown" };
@@ -403,6 +669,20 @@ test("only full access skips MCP review, including for plugins with unknown effe
     const decision = await runtime.toolApproval({ ...context, toolCall: call });
     assert.equal(typeof decision === "object" ? decision.type : decision, expected);
   }
+
+  const readCall = {
+    ...call,
+    toolCallId: "plugin-read",
+    toolMetadata: { agent: { ...mcp, effect: "read", trust: "private-untrusted" } },
+  } as const;
+  const interactive = new ToolOrchestrator({ approvalPolicy: "on-request", permissionProfile: workspace });
+  assert.equal(await interactive.toolApproval({ ...context, toolCall: readCall }), "not-applicable");
+  const mcpDisabled = new ToolOrchestrator({
+    approvalPolicy: { mode: "granular", granular: { mcpTool: false } },
+    permissionProfile: workspace,
+  });
+  const disabledDecision = await mcpDisabled.toolApproval({ ...context, toolCall: call });
+  assert.equal(typeof disabledDecision === "object" ? disabledDecision.type : disabledDecision, "denied");
   const runtime = new ToolOrchestrator({ approvalPolicy: "never", permissionProfile: full });
   for (const toolMetadata of [undefined, { agent: { ...mcp, source: "builtin" } }]) {
     const decision = await runtime.toolApproval({ ...context, toolCall: { ...call, toolMetadata } });

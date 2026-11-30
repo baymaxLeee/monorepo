@@ -1979,7 +1979,7 @@ function StudioContent() {
   const showModelAvailabilityWarning = !modelsLoading && (!hasVideoModels || !hasStoryboardModels);
 
   return (
-    <main
+    <section
       className="relative flex h-full min-w-[1440px] min-h-0 flex-col overflow-hidden bg-background"
       onPointerDownCapture={(event) => {
         const target = event.target;
@@ -2425,6 +2425,6 @@ function StudioContent() {
         ) : null}
       </div>
       <AgentUIPermissionDialog bridge={page} />
-    </main>
+    </section>
   );
 }

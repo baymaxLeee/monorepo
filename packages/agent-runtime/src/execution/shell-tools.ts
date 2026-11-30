@@ -8,9 +8,14 @@ import type { OrchestratedCommandResult } from "./orchestrator.js";
 import type { AdditionalPermissionProfile } from "./permissions.js";
 
 const paths = z.array(z.string().min(1));
+const networkTarget = z.strictObject({
+  host: z.string().min(1).max(253),
+  port: z.number().int().min(1).max(65535),
+  protocol: z.enum(["http", "https"]),
+});
 const additionalPermissionsSchema: z.ZodType<AdditionalPermissionProfile> = z.strictObject({
   file_system: z.strictObject({ read: paths.optional(), write: paths.optional() }).optional(),
-  network: z.strictObject({ enabled: z.boolean().optional() }).optional(),
+  network: z.strictObject({ targets: z.array(networkTarget).min(1).max(32) }).optional(),
 });
 
 export const bashArgs = z
@@ -27,7 +32,6 @@ export const bashArgs = z
     sandbox_permissions: z.enum(["use_default", "with_additional_permissions", "require_escalated"]).optional(),
     additional_permissions: additionalPermissionsSchema.optional(),
     justification: z.string().trim().min(1).optional(),
-    prefix_rule: z.array(z.string().min(1)).min(1).optional(),
     retry_of: z.string().min(1).optional(),
   })
   .superRefine((input, context) => {
@@ -50,15 +54,11 @@ export const bashArgs = z
         message: "additional_permissions requires with_additional_permissions",
       });
     }
-    if (
-      startsCommand &&
-      (input.justification !== undefined || input.prefix_rule !== undefined) &&
-      input.sandbox_permissions !== "require_escalated"
-    ) {
+    if (startsCommand && input.justification !== undefined && input.sandbox_permissions !== "require_escalated") {
       context.addIssue({
         code: "custom",
-        path: [input.justification !== undefined ? "justification" : "prefix_rule"],
-        message: "justification and prefix_rule require require_escalated",
+        path: ["justification"],
+        message: "justification requires require_escalated",
       });
     }
     if (continuesSession) {
@@ -70,7 +70,6 @@ export const bashArgs = z
         "sandbox_permissions",
         "additional_permissions",
         "justification",
-        "prefix_rule",
         "retry_of",
       ] as const) {
         if (input[field] !== undefined) {
@@ -96,11 +95,8 @@ export function commandForPolicy(input: BashArgs) {
   if (Boolean(command.additional_permissions) !== (command.sandbox_permissions === "with_additional_permissions")) {
     throw new Error("additional_permissions requires with_additional_permissions");
   }
-  if (
-    (command.justification !== undefined || command.prefix_rule !== undefined) &&
-    command.sandbox_permissions !== "require_escalated"
-  ) {
-    throw new Error("justification and prefix_rule require require_escalated");
+  if (command.justification !== undefined && command.sandbox_permissions !== "require_escalated") {
+    throw new Error("justification requires require_escalated");
   }
   return {
     ...command,

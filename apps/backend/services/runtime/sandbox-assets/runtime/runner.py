@@ -174,6 +174,28 @@ def normalized_host(value):
     return value
 
 
+def normalized_network_target(value):
+    if not isinstance(value, dict):
+        raise ValueError("invalid sandbox network target")
+    host = normalized_host(value.get("host", ""))
+    port = value.get("port")
+    protocol = value.get("protocol")
+    if not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535:
+        raise ValueError("invalid sandbox network port")
+    if protocol not in ("http", "https"):
+        raise ValueError("invalid sandbox network protocol")
+    return {"host": host, "port": port, "protocol": protocol}
+
+
+def network_target_allowed(policy, host, port, protocol):
+    if policy["type"] == "enabled":
+        return True
+    return any(
+        target["host"] == host and target["port"] == port and target["protocol"] == protocol
+        for target in policy.get("allowed_targets", [])
+    )
+
+
 class CommandProxy:
     def __init__(self, policy, upstream):
         self.policy = policy
@@ -240,7 +262,7 @@ class CommandProxy:
             except ValueError:
                 self.deny(connection, host_text.lower().rstrip(".") or "invalid", port, protocol)
                 return
-            allowed = self.policy["type"] == "enabled" or host in self.policy.get("allowed_hosts", [])
+            allowed = network_target_allowed(self.policy, host, port, protocol)
             if not allowed or not 1 <= port <= 65535:
                 self.deny(connection, host, port, protocol)
                 return
@@ -356,7 +378,7 @@ def bwrap_argv(request, root, uid, gid, pids):
             else:
                 argv.extend(["--ro-bind", "/dev/null", str(normalized)])
     network = profile["network"]
-    network_mode = "proxy" if network["type"] == "enabled" or network["allowed_hosts"] else "restricted"
+    network_mode = "proxy" if network["type"] == "enabled" or network["allowed_targets"] else "restricted"
     if network_mode == "restricted":
         argv.append("--unshare-net")
     argv.extend(
@@ -539,14 +561,21 @@ class Process:
         if not isinstance(profile, dict):
             raise ValueError("permission profile is required")
         network = profile.get("network") if profile.get("type") in ("managed", "external") else None
-        if sandbox.get("sandboxed") and network and (network.get("type") == "enabled" or network.get("allowed_hosts")):
+        if (
+            sandbox.get("sandboxed")
+            and network
+            and (network.get("type") == "enabled" or network.get("allowed_targets"))
+        ):
             upstream = os.environ.get("SANDBOX_PROXY_SOCKET")
             if not upstream:
                 self.finish_start_error("sandbox-unavailable", "sandbox network broker is unavailable")
                 return
             try:
                 if network.get("type") == "restricted":
-                    network = {**network, "allowed_hosts": [normalized_host(host) for host in network["allowed_hosts"]]}
+                    network = {
+                        **network,
+                        "allowed_targets": [normalized_network_target(target) for target in network["allowed_targets"]],
+                    }
                 self.proxy = CommandProxy(network, upstream)
                 for key in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
                     env[key] = self.proxy.url

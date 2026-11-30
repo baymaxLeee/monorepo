@@ -19,7 +19,7 @@ import { listProviders, type ModelProvider } from "@repo/api/admin";
 import { getLocalInferenceConfig, type GetLocalInferenceConfig200 } from "@repo/api/chat";
 import type { DesktopBridge, LocalThread } from "@repo/runtime/desktop";
 import { getErrorMessage, randomId } from "@repo/shared";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { selectLocalArtifact, useLocalArtifact } from "../../stores/useLocalArtifact";
 import { localSessionState } from "./local-session-state";
@@ -30,6 +30,7 @@ import type { LocalChatTransport } from "./transport";
 export function LocalSession({
   bridge,
   initial,
+  headerAction,
   transport,
   clientToolExecutor,
   preparePageContext,
@@ -37,6 +38,7 @@ export function LocalSession({
 }: {
   bridge: DesktopBridge;
   initial: LocalThread;
+  headerAction?: ReactNode;
   transport: LocalChatTransport;
   clientToolExecutor?: ClientToolExecutor;
   preparePageContext?: PreparePageContext;
@@ -294,6 +296,7 @@ export function LocalSession({
       verifyFeedbackReply={verifyFeedbackReply}
       promptRef={promptRef}
       appContext={appContext}
+      headerAction={headerAction}
       title={state.title}
       chat={chat}
       resume

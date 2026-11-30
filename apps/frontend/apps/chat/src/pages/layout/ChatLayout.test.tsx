@@ -157,6 +157,7 @@ test("narrow layouts use a modal inspector without remounting the conversation",
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 600 });
     mediaListeners.forEach((notify) => notify());
   });
+  expect(screen.getByRole("button", { name: "展开会话记录" })).toBeTruthy();
   expect((screen.getByRole("textbox") as HTMLInputElement).value).toBe("draft");
   await act(async () => useChatStore.getState().openFilePreview("one", "new.md"));
   expect(await screen.findByRole("dialog", { name: "Artifact 预览" })).toBeTruthy();

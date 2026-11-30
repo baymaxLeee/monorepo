@@ -1,7 +1,7 @@
+import { compileApprovalPolicy, type ApprovalPolicySource, type CompiledApprovalPolicy } from "./approval-policy.js";
 import {
   permissionProfileHasDeniedReads,
   type AdditionalPermissionProfile,
-  type ApprovalPolicy,
   type PermissionProfile,
   type SandboxPermissions,
 } from "./permissions.js";
@@ -272,11 +272,17 @@ function dangerousReason(command: readonly string[]): string | null {
 
 function fallbackDecision(
   command: readonly string[],
-  approvalPolicy: ApprovalPolicy,
+  approvalPolicy: CompiledApprovalPolicy,
 ): { decision: ExecPolicyDecision; reason: string | null } {
   const reason = dangerousReason(command);
-  if (reason) return { decision: approvalPolicy === "never" ? "forbidden" : "prompt", reason };
-  if (approvalPolicy === "unless-trusted") return { decision: "prompt", reason: "project is not trusted" };
+  if (reason) {
+    const disposition = approvalPolicy.prompt("dangerous-command", { humanOnly: true });
+    return {
+      decision: disposition === "deny" ? "forbidden" : disposition === "prompt-user" ? "prompt-user" : "prompt",
+      reason,
+    };
+  }
+  if (approvalPolicy.mode === "unless-trusted") return { decision: "prompt", reason: "project is not trusted" };
   return { decision: "allow", reason: null };
 }
 
@@ -303,7 +309,7 @@ export class ExecPolicy {
 
   requirement(input: {
     command: string;
-    approvalPolicy: ApprovalPolicy;
+    approvalPolicy: ApprovalPolicySource;
     permissionProfile: PermissionProfile;
     sandboxPermissions: SandboxPermissions;
     additionalPermissions?: AdditionalPermissionProfile;
@@ -314,8 +320,9 @@ export class ExecPolicy {
     if (input.sandboxPermissions !== "with_additional_permissions" && input.additionalPermissions) {
       return { type: "forbidden", reason: "additional_permissions requires with_additional_permissions" };
     }
+    const approvalPolicy = compileApprovalPolicy(input.approvalPolicy);
     if (input.sandboxPermissions !== "use_default" && input.permissionProfile.type !== "disabled") {
-      return input.approvalPolicy === "never"
+      return approvalPolicy.prompt("sandbox-escalation") === "deny"
         ? { type: "forbidden", reason: "approval policy forbids sandbox permission escalation" }
         : { type: "needs-approval", reason: "command requests additional sandbox authority" };
     }
@@ -330,7 +337,7 @@ export class ExecPolicy {
     let everyCommandExplicitlyAllowed = canonical.analyzable;
     for (const command of commands) {
       const evaluation = this.evaluateCommand(command);
-      const fallback = fallbackDecision(command, input.approvalPolicy);
+      const fallback = fallbackDecision(command, approvalPolicy);
       const candidate = evaluation.matchedRule
         ? { decision: evaluation.decision, reason: evaluation.matchedRule.reason ?? null, rule: evaluation.matchedRule }
         : { ...fallback, rule: null };
@@ -342,9 +349,12 @@ export class ExecPolicy {
       case "forbidden":
         return { type: "forbidden", reason: selected.reason ?? "command is forbidden by exec policy" };
       case "prompt-user":
-        return { type: "needs-human-approval", reason: selected.reason };
+        return approvalPolicy.prompt(selected.rule ? "exec-policy-rule" : "dangerous-command", { humanOnly: true }) ===
+          "deny"
+          ? { type: "forbidden", reason: selected.reason ?? "approval policy forbids this exec policy prompt" }
+          : { type: "needs-human-approval", reason: selected.reason };
       case "prompt":
-        return input.approvalPolicy === "never"
+        return approvalPolicy.prompt(selected.rule ? "exec-policy-rule" : "dangerous-command") === "deny"
           ? { type: "forbidden", reason: selected.reason ?? "approval policy forbids this command" }
           : { type: "needs-approval", reason: selected.reason };
       case "allow": {

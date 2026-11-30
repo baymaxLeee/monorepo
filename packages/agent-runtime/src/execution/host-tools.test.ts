@@ -53,7 +53,7 @@ function executable(manifests: ReturnType<typeof createExecutionHostManifests>, 
   return (input: unknown, options: ToolExecutionOptions<unknown>) => definition.execute!(input, options);
 }
 
-test("execution hosts expose only sandbox-backed shell and file manifests", () => {
+test("execution hosts expose one authority request beside sandbox-backed shell and file manifests", () => {
   const manifests = createExecutionHostManifests({
     environment,
     orchestrator: orchestrator(),
@@ -62,7 +62,7 @@ test("execution hosts expose only sandbox-backed shell and file manifests", () =
   });
   assert.deepEqual(
     manifests.map((manifest) => manifest.name),
-    ["bash", "read_file", "apply_patch", "write_file"],
+    ["bash", "request_permissions", "read_file", "apply_patch", "write_file"],
   );
   assert.equal(manifests.find((manifest) => manifest.name === "read_file")?.planning.parallelizable, true);
   assert.equal(manifests.find((manifest) => manifest.name === "apply_patch")?.planning.parallelizable, undefined);
@@ -88,7 +88,7 @@ test("source refresh is an optional host capability", () => {
   });
   assert.deepEqual(
     manifests.map((manifest) => manifest.name),
-    ["bash", "read_file", "apply_patch", "write_file", "refresh_session_sources"],
+    ["bash", "request_permissions", "read_file", "apply_patch", "write_file", "refresh_session_sources"],
   );
 });
 

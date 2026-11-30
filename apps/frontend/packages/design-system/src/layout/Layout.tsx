@@ -33,7 +33,15 @@ const Aside = forwardRef<ElementRef<"aside">, ComponentPropsWithoutRef<"aside">>
 Aside.displayName = "Aside";
 
 const Main = forwardRef<ElementRef<"main">, ComponentPropsWithoutRef<"main">>(({ className, ...props }, ref) => (
-  <main ref={ref} data-slot="layout-main" className={cn("min-h-0 flex-1", className)} {...props} />
+  <main
+    ref={ref}
+    data-slot="layout-main"
+    className={cn(
+      "min-h-0 min-w-0 flex-1 overflow-hidden bg-background md:rounded-l-xl md:border md:border-r-0 md:border-border",
+      className,
+    )}
+    {...props}
+  />
 ));
 Main.displayName = "Main";
 

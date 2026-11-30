@@ -42,7 +42,6 @@ function ProjectGroup({
       {expanded && (
         <div className="mb-2 pl-6">
           <ConversationHistoryList
-            desktop
             label={`${name} 的本地会话`}
             onSelect={onSelect}
             items={threads.slice(0, limit)}

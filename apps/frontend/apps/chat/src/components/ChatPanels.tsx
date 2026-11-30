@@ -1,5 +1,6 @@
 import { useChatStore } from "@repo/ai-elements/conversation/store/useChatStore";
 import {
+  Main,
   ResizableHandle,
   ResizablePanel,
   ResizablePanelGroup,
@@ -27,10 +28,10 @@ import { ChatConversationSidebar } from "./ChatConversationSidebar";
 import { ChatInspector } from "./ChatInspector";
 
 const ChatContent = memo(function ChatContent() {
-  const { open } = useSidebar();
+  const { open, isMobile } = useSidebar();
   return (
-    <main aria-label="会话" className="relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
-      {!open ? (
+    <Main aria-label="会话" className="relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
+      {isMobile || !open ? (
         <Tooltip>
           <TooltipTrigger
             render={<SidebarTrigger className="absolute left-3 top-2 z-10" aria-label="展开会话记录" />}
@@ -45,7 +46,7 @@ const ChatContent = memo(function ChatContent() {
         </Tooltip>
       ) : null}
       <Outlet />
-    </main>
+    </Main>
   );
 });
 

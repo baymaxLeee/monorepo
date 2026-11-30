@@ -95,7 +95,7 @@ test("never with full access ignores redundant sandbox escalation for non-danger
       sandboxPermissions: "with_additional_permissions",
       additionalPermissions: {
         file_system: { write: ["/tmp/generated"] },
-        network: { enabled: true },
+        network: { targets: [{ host: "api.example.com", port: 443, protocol: "https" }] },
       },
     }),
     { type: "skip", bypassSandbox: false, reason: null },
@@ -140,7 +140,7 @@ test("explicit allow cannot bypass sandbox while the profile contains denied rea
         { path: "/private", access: "deny" },
       ],
     },
-    network: { type: "restricted", allowedHosts: [] },
+    network: { type: "restricted", allowedTargets: [] },
   };
   const requirement = new ExecPolicy([
     { prefix: ["tool", "inspect"], decision: "allow", bypassSandbox: true },
@@ -163,5 +163,35 @@ test("allow rules keep the sandbox unless bypass is explicit", () => {
       sandboxPermissions: "use_default",
     }),
     { type: "skip", bypassSandbox: false, reason: null },
+  );
+});
+
+test("granular policy independently rejects rule and sandbox approval categories", () => {
+  const policy = new ExecPolicy([{ prefix: ["deploy", "prod"], decision: "prompt" }]);
+  const approvalPolicy = {
+    mode: "granular" as const,
+    granular: { execPolicyRule: false, sandboxEscalation: true },
+  };
+
+  assert.equal(
+    policy.requirement({
+      command: "deploy prod",
+      approvalPolicy,
+      permissionProfile: workspace,
+      sandboxPermissions: "use_default",
+    }).type,
+    "forbidden",
+  );
+  assert.equal(
+    policy.requirement({
+      command: "curl https://api.example.com",
+      approvalPolicy,
+      permissionProfile: workspace,
+      sandboxPermissions: "with_additional_permissions",
+      additionalPermissions: {
+        network: { targets: [{ host: "api.example.com", port: 443, protocol: "https" }] },
+      },
+    }).type,
+    "needs-approval",
   );
 });

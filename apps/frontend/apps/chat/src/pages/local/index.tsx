@@ -1,10 +1,10 @@
-import { buttonVariants, Skeleton } from "@repo/design-system";
+import { Skeleton } from "@repo/design-system";
 import { getDesktopBridge, type LocalThread } from "@repo/runtime/desktop";
-import { cn, getErrorMessage } from "@repo/shared";
-import { SparklesIcon } from "lucide-react";
+import { getErrorMessage } from "@repo/shared";
 import { type ReactNode, useEffect, useState } from "react";
-import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
+import { Navigate, useNavigate, useParams } from "react-router-dom";
 
+import { AgentUILink } from "../../components/AgentUILink";
 import { LocalSession } from "./LocalSession";
 import { LocalChatTransport } from "./transport";
 
@@ -16,19 +16,14 @@ interface LocalSessionRenderProps {
 }
 
 const renderDefaultSession = ({ bridge, thread, transport, onOpenFork }: LocalSessionRenderProps) => (
-  <div className="relative h-full min-h-0">
-    <Link
-      to={`/platform/chat/local/${thread.id}/agent-ui`}
-      className={cn(
-        buttonVariants({ size: "sm", variant: "outline" }),
-        "absolute right-3 top-3 z-20 gap-2 bg-background/90 backdrop-blur",
-      )}
-    >
-      <SparklesIcon className="size-4" aria-hidden="true" />
-      Agent UI
-    </Link>
-    <LocalSession key={thread.id} bridge={bridge} initial={thread} transport={transport} onOpenFork={onOpenFork} />
-  </div>
+  <LocalSession
+    key={thread.id}
+    headerAction={<AgentUILink />}
+    bridge={bridge}
+    initial={thread}
+    transport={transport}
+    onOpenFork={onOpenFork}
+  />
 );
 
 export function LocalSessionRoute({

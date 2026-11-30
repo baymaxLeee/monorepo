@@ -44,15 +44,18 @@ export function PlatformAppRail() {
     : [];
 
   return (
-    <aside aria-label="应用切换" className="flex w-12 shrink-0 flex-col items-center py-1">
+    <aside
+      aria-label="应用切换"
+      className="flex w-12 shrink-0 flex-col items-center gap-2 border-r border-sidebar-border bg-sidebar py-2 md:w-13"
+    >
       <Link
         to="/platform/chat"
         aria-label="Monorepo 首页"
-        className="mb-5 flex size-10 items-center justify-center rounded-xl bg-foreground text-background shadow-sm"
+        className="flex size-9 pointer-coarse:size-11 items-center justify-center rounded-xl text-sidebar-foreground hover:bg-sidebar-accent"
       >
-        <BoxesIcon className="size-5" aria-hidden="true" />
+        <BoxesIcon className="size-4.5" aria-hidden="true" />
       </Link>
-      <nav aria-label="应用" className="flex flex-col gap-2">
+      <nav aria-label="应用" className="flex flex-col gap-1">
         {accessibleApps.map((app) => {
           const slug = appSlug(app);
           const Icon = appIcons[slug] ?? Grid2X2Icon;
@@ -67,13 +70,13 @@ export function PlatformAppRail() {
                     aria-current={active ? "page" : undefined}
                     className={cn(
                       buttonVariants({ variant: "ghost", size: "icon" }),
-                      "size-10 rounded-xl text-muted-foreground",
-                      active && "bg-background text-foreground hover:bg-background",
+                      "size-9 pointer-coarse:size-11 rounded-lg text-muted-foreground",
+                      active && "bg-sidebar-accent text-sidebar-accent-foreground hover:bg-sidebar-accent",
                     )}
                   />
                 }
               >
-                <Icon className="size-5" aria-hidden="true" />
+                <Icon className="size-4.5" aria-hidden="true" />
               </TooltipTrigger>
               <TooltipContent side="right">{app.title}</TooltipContent>
             </Tooltip>

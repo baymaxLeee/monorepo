@@ -44,6 +44,13 @@ import { useCallback, useEffect, useState } from "react";
 
 import { useAdminIdentity } from "../../identity";
 
+const statusItems = [
+  { value: "pending", label: "待审批" },
+  { value: "active", label: "已通过" },
+  { value: "rejected", label: "已拒绝" },
+  { value: "", label: "全部" },
+] as const;
+
 type StatusFilter = "" | "pending" | "active" | "rejected";
 
 const ROLE_LABEL: Record<WorkspaceMemberView["role"], string> = {
@@ -171,6 +178,7 @@ export function MembersPage() {
     );
   }
 
+  const workspaceItems = workspaceOptions.map((item) => ({ value: item.id, label: item.name }));
   return (
     <Page>
       <PageHeader>
@@ -187,14 +195,14 @@ export function MembersPage() {
 
       <div className="flex flex-wrap items-center gap-3">
         {isSuperAdmin ? (
-          <Select value={workspaceId ?? ""} onValueChange={(v) => setPickedWorkspaceId(v)}>
+          <Select items={workspaceItems} value={workspaceId} onValueChange={(v) => setPickedWorkspaceId(v)}>
             <SelectTrigger aria-label="要管理的工作空间" className="w-64">
               <SelectValue placeholder="选择要管理的工作空间" />
             </SelectTrigger>
             <SelectContent>
-              {workspaceOptions.map((o) => (
-                <SelectItem key={o.id} value={o.id}>
-                  {o.name}
+              {workspaceItems.map(({ value, label }) => (
+                <SelectItem key={value} value={value}>
+                  {label}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -202,15 +210,16 @@ export function MembersPage() {
         ) : (
           <Badge variant="outline">团队：{activeWorkspaceName ?? "—"}</Badge>
         )}
-        <Select value={status} onValueChange={(v) => setStatus(v as StatusFilter)}>
+        <Select items={statusItems} value={status} onValueChange={(v) => setStatus(v as StatusFilter)}>
           <SelectTrigger aria-label="成员状态" className="w-40">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="pending">待审批</SelectItem>
-            <SelectItem value="active">已通过</SelectItem>
-            <SelectItem value="rejected">已拒绝</SelectItem>
-            <SelectItem value="">全部</SelectItem>
+            {statusItems.map(({ value, label }) => (
+              <SelectItem key={value} value={value}>
+                {label}
+              </SelectItem>
+            ))}
           </SelectContent>
         </Select>
       </div>

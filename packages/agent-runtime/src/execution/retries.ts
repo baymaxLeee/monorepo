@@ -15,7 +15,7 @@ const denialSchema = z.object({
         type: z.literal("network"),
         host: z.string(),
         port: z.number().int(),
-        protocol: z.enum(["http", "https", "tcp"]),
+        protocol: z.enum(["http", "https"]),
       }),
     ]),
   }),

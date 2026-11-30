@@ -5,7 +5,7 @@ import { composerControlClassName } from "../../composer-control-styles";
 
 export type ApprovalPolicyValue = "never" | "on-request" | "unless-trusted" | "granular";
 export type PermissionProfileValue = ":read-only" | ":workspace" | ":danger-full-access";
-export type AuthorizationMode = "ask-for-approval" | "approve-for-me" | "full-access";
+export type AuthorizationMode = "ask-for-approval" | "risk-based-approval" | "full-access";
 
 export interface ExecutionPolicyValue {
   approvalPolicy: ApprovalPolicyValue;
@@ -14,13 +14,13 @@ export interface ExecutionPolicyValue {
 
 const authorizationModeLabels: Record<AuthorizationMode, string> = {
   "ask-for-approval": "请求批准",
-  "approve-for-me": "帮我批准",
+  "risk-based-approval": "风险审批",
   "full-access": "完全访问",
 };
 
 const authorizationModePolicies: Record<AuthorizationMode, ExecutionPolicyValue> = {
   "ask-for-approval": { approvalPolicy: "on-request", permissionProfile: ":workspace" },
-  "approve-for-me": { approvalPolicy: "granular", permissionProfile: ":workspace" },
+  "risk-based-approval": { approvalPolicy: "granular", permissionProfile: ":workspace" },
   "full-access": { approvalPolicy: "never", permissionProfile: ":danger-full-access" },
 };
 
@@ -29,7 +29,7 @@ export function authorizationModeFromExecutionPolicy(value: ExecutionPolicyValue
     return "full-access";
   }
   if (value.approvalPolicy === "granular" && value.permissionProfile === ":workspace") {
-    return "approve-for-me";
+    return "risk-based-approval";
   }
   return "ask-for-approval";
 }
@@ -55,7 +55,7 @@ export function ExecutionPolicy({
     <Select
       value={mode}
       onValueChange={(next) => {
-        if (next === "ask-for-approval" || next === "approve-for-me" || next === "full-access") {
+        if (next === "ask-for-approval" || next === "risk-based-approval" || next === "full-access") {
           onChange?.(executionPolicyForAuthorizationMode(next));
         }
       }}
@@ -76,10 +76,10 @@ export function ExecutionPolicy({
             <span className="text-xs text-muted-foreground">编辑工作区外文件和使用互联网时始终询问</span>
           </span>
         </SelectItem>
-        <SelectItem value="approve-for-me">
+        <SelectItem value="risk-based-approval">
           <span className="flex flex-col">
-            <span>帮我批准</span>
-            <span className="text-xs text-muted-foreground">仅对检测到的风险操作请求批准</span>
+            <span>风险审批</span>
+            <span className="text-xs text-muted-foreground">按风险类别询问或拒绝，不自动放行受限操作</span>
           </span>
         </SelectItem>
         <SelectItem value="full-access">

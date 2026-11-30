@@ -57,12 +57,12 @@ export function PlatformUserMenu() {
             type="button"
             variant="ghost"
             size="icon"
-            className="size-10 rounded-xl"
+            className="size-9 rounded-lg pointer-coarse:size-11"
             aria-label={`账号：${user.displayName}`}
           />
         }
       >
-        <Avatar className="size-8">
+        <Avatar className="size-6">
           <AvatarImage src={user.avatarUrl} alt={user.displayName} />
           <AvatarFallback className="text-xs">{getUserInitials(user.displayName)}</AvatarFallback>
         </Avatar>

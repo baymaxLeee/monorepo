@@ -36,9 +36,17 @@ test("cloud adapters expose only cloud workspace capabilities", async () => {
   const runtime = await createCloudToolAdapters();
   assert.deepEqual(
     runtime.manifests.map((manifest) => manifest.name),
-    ["bash", "read_file", "apply_patch", "write_file", "refresh_session_sources", "upload_artifacts"],
+    [
+      "bash",
+      "request_permissions",
+      "read_file",
+      "apply_patch",
+      "write_file",
+      "refresh_session_sources",
+      "upload_artifacts",
+    ],
   );
-  for (const name of ["bash", "read_file", "apply_patch", "write_file", "upload_artifacts"]) {
+  for (const name of ["bash", "request_permissions", "read_file", "apply_patch", "write_file", "upload_artifacts"]) {
     assert.equal(runtime.manifests.find((manifest) => manifest.name === name)?.exposure, "direct");
   }
   assert.equal(runtime.manifests.find((manifest) => manifest.name === "refresh_session_sources")?.exposure, "deferred");
@@ -116,7 +124,9 @@ test("a replacement cloud execution resumes only the approved retry in its assis
     ...input,
     retry_of: "denial",
     sandbox_permissions: "with_additional_permissions",
-    additional_permissions: { network: { enabled: true } },
+    additional_permissions: {
+      network: { targets: [{ host: "test.invalid", port: 443, protocol: "https" as const }] },
+    },
   };
   const continuation = {
     id: "assistant",
@@ -191,7 +201,6 @@ test("approval continuation ignores unrelated automatically denied Bash input", 
     command: "curl https://example.com",
     sandbox_permissions: "require_escalated" as const,
     justification: "Fetch the approved external resource.",
-    prefix_rule: ["curl"],
   };
   const continuation = {
     id: "assistant",
@@ -204,14 +213,16 @@ test("approval continuation ignores unrelated automatically denied Bash input", 
         input: {
           command: "curl https://example.invalid",
           sandbox_permissions: "with_additional_permissions" as const,
-          additional_permissions: { network: { enabled: true } },
+          additional_permissions: {
+            network: { targets: [{ host: "example.invalid", port: 443, protocol: "https" as const }] },
+          },
           justification: "This invalid combination was rejected before execution.",
         },
         approval: {
           id: "automatic-approval",
           approved: false as const,
           isAutomatic: true as const,
-          reason: "justification and prefix_rule require require_escalated",
+          reason: "justification requires require_escalated",
         },
       },
       {

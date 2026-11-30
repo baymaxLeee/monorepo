@@ -119,6 +119,15 @@ export {
 } from "./tools/interaction/ui-agent.js";
 
 export {
+  compileApprovalPolicy,
+  CompiledApprovalPolicy,
+  type ApprovalPolicy,
+  type ApprovalPolicyConfig,
+  type ApprovalPolicySource,
+  type ApprovalPromptKind,
+  type GranularApprovalConfig,
+} from "./execution/approval-policy.js";
+export {
   applyAdditionalPermissions,
   clonePermissionProfile,
   compilePermissionProfile,
@@ -130,15 +139,21 @@ export {
   BUILT_IN_PERMISSION_PROFILE_WORKSPACE,
   type ActivePermissionProfile,
   type AdditionalPermissionProfile,
-  type ApprovalPolicy,
   type BuiltInPermissionProfileId,
   type FileSystemPermissionEntry,
+  type NetworkPermissionTarget,
   type NetworkSandboxPolicy,
   type PermissionProfile,
   type PermissionProfileId,
   type SandboxPermissions,
 } from "./execution/permissions.js";
 export { canonicalizeShellCommand, ExecPolicy, type ExecApprovalRequirement } from "./execution/exec-policy.js";
+export {
+  createRequestPermissionsTool,
+  permissionsFromRequest,
+  requestPermissionsArgs,
+  type RequestPermissionsInput,
+} from "./execution/request-permissions.js";
 export {
   fileToolAccesses,
   permissionProfileFileAccess,

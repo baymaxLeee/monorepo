@@ -5,7 +5,7 @@ import { authorizationModeFromExecutionPolicy, executionPolicyForAuthorizationMo
 describe("authorization mode presets", () => {
   it.each([
     ["ask-for-approval", "on-request", ":workspace"],
-    ["approve-for-me", "granular", ":workspace"],
+    ["risk-based-approval", "granular", ":workspace"],
     ["full-access", "never", ":danger-full-access"],
   ] as const)("maps %s to one runtime policy pair", (mode, approvalPolicy, permissionProfile) => {
     const policy = executionPolicyForAuthorizationMode(mode);

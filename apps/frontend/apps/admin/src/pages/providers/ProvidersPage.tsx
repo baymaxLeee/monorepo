@@ -63,6 +63,14 @@ import { z } from "zod";
 
 import { resolveChatTokenBudget } from "./provider-token-budgets";
 
+const providerKindItems = [
+  { value: "chat", label: "对话 (chat)" },
+  { value: "image", label: "图片生成 (Seedream)" },
+  { value: "video", label: "视频生成 (Seedance)" },
+  { value: "embedding", label: "向量嵌入 (Embedding · RAG)" },
+  { value: "rerank", label: "重排 (Rerank · RAG)" },
+] as const;
+
 const providerSchema = z
   .object({
     provider_kind: z.enum(["chat", "image", "video", "embedding", "rerank"]),
@@ -534,6 +542,7 @@ function ProviderFormDialog({
                   <Field data-invalid={fieldState.invalid}>
                     <FieldLabel htmlFor={field.name}>类型</FieldLabel>
                     <Select
+                      items={providerKindItems}
                       name={field.name}
                       value={field.value}
                       onValueChange={(value) => {
@@ -554,11 +563,11 @@ function ProviderFormDialog({
                         <SelectValue placeholder="选择 Provider 类型" />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="chat">对话 (chat)</SelectItem>
-                        <SelectItem value="image">图片生成 (Seedream)</SelectItem>
-                        <SelectItem value="video">视频生成 (Seedance)</SelectItem>
-                        <SelectItem value="embedding">向量嵌入 (Embedding · RAG)</SelectItem>
-                        <SelectItem value="rerank">重排 (Rerank · RAG)</SelectItem>
+                        {providerKindItems.map(({ value, label }) => (
+                          <SelectItem key={value} value={value}>
+                            {label}
+                          </SelectItem>
+                        ))}
                       </SelectContent>
                     </Select>
                     <FieldError errors={[form.formState.errors.provider_kind]} />

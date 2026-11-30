@@ -25,6 +25,17 @@ import {
 import { Controller, type FieldPath, type FieldValues, type UseFormReturn, useForm } from "react-hook-form";
 import { z } from "zod";
 
+const installPolicyItems = [
+  { value: "available", label: "可安装" },
+  { value: "installed-by-default", label: "默认安装" },
+  { value: "not-available", label: "不可安装" },
+] as const;
+
+const availabilityItems = [
+  { value: "available", label: "可用" },
+  { value: "unavailable", label: "不可用" },
+] as const;
+
 function isJsonObject(raw: string) {
   try {
     const value: unknown = JSON.parse(raw);
@@ -173,14 +184,21 @@ export function PublishDialog({
               render={({ field }) => (
                 <Field>
                   <FieldLabel>安装策略</FieldLabel>
-                  <Select name={field.name} value={field.value} onValueChange={field.onChange}>
+                  <Select
+                    items={installPolicyItems}
+                    name={field.name}
+                    value={field.value}
+                    onValueChange={field.onChange}
+                  >
                     <SelectTrigger>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="available">可安装</SelectItem>
-                      <SelectItem value="installed-by-default">默认安装</SelectItem>
-                      <SelectItem value="not-available">不可安装</SelectItem>
+                      {installPolicyItems.map(({ value, label }) => (
+                        <SelectItem key={value} value={value}>
+                          {label}
+                        </SelectItem>
+                      ))}
                     </SelectContent>
                   </Select>
                 </Field>
@@ -192,13 +210,21 @@ export function PublishDialog({
               render={({ field }) => (
                 <Field>
                   <FieldLabel>可用状态</FieldLabel>
-                  <Select name={field.name} value={field.value} onValueChange={field.onChange}>
+                  <Select
+                    items={availabilityItems}
+                    name={field.name}
+                    value={field.value}
+                    onValueChange={field.onChange}
+                  >
                     <SelectTrigger>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="available">可用</SelectItem>
-                      <SelectItem value="unavailable">不可用</SelectItem>
+                      {availabilityItems.map(({ value, label }) => (
+                        <SelectItem key={value} value={value}>
+                          {label}
+                        </SelectItem>
+                      ))}
                     </SelectContent>
                   </Select>
                 </Field>

@@ -431,7 +431,7 @@ export function ResourceAssetsPageContent({
   };
 
   return (
-    <main className="relative flex h-full min-h-0 flex-col overflow-hidden bg-background">
+    <section className="relative flex h-full min-h-0 flex-col overflow-hidden bg-background">
       <header className="flex shrink-0 items-center gap-3 p-5">
         <Button
           aria-label={t("返回资产库")}
@@ -783,6 +783,6 @@ export function ResourceAssetsPageContent({
           }
         />
       ) : null}
-    </main>
+    </section>
   );
 }

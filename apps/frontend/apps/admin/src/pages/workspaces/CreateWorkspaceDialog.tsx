@@ -26,6 +26,11 @@ import { z } from "zod";
 import { NewWorkspaceOwnerFields } from "./NewWorkspaceOwnerFields";
 import { TenantField } from "./TenantField";
 
+const ownerModeItems = [
+  { value: "new", label: "新建账号作为负责人" },
+  { value: "existing", label: "使用已有用户 ID" },
+] as const;
+
 const createWorkspaceSchema = z.object({
   tenantId: z.string().min(1, "请选择所属公司"),
   name: z.string().trim().min(1, "请输入工作空间名称").max(100),
@@ -174,6 +179,7 @@ export function CreateWorkspaceDialog({
                   <Field data-invalid={fieldState.invalid}>
                     <FieldLabel htmlFor={field.name}>负责人</FieldLabel>
                     <Select
+                      items={ownerModeItems}
                       name={field.name}
                       value={field.value}
                       onValueChange={(value) => value !== null && field.onChange(value)}
@@ -182,8 +188,11 @@ export function CreateWorkspaceDialog({
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="new">新建账号作为负责人</SelectItem>
-                        <SelectItem value="existing">使用已有用户 ID</SelectItem>
+                        {ownerModeItems.map(({ value, label }) => (
+                          <SelectItem key={value} value={value}>
+                            {label}
+                          </SelectItem>
+                        ))}
                       </SelectContent>
                     </Select>
                   </Field>

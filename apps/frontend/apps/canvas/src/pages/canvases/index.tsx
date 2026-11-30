@@ -305,7 +305,7 @@ export default function CanvasesPage() {
                 item={item}
                 key={item.CanvasID}
                 onDelete={handleDelete}
-                onMake={(canvasItem) => navigate(getCanvasPath(projectId, canvasItem.CanvasID))}
+                onMake={(canvasItem) => void navigate(getCanvasPath(projectId, canvasItem.CanvasID))}
                 onEdit={(canvasItem) => setDialogState({ mode: "edit", canvas: canvasItem })}
                 projectId={projectId}
               />
@@ -314,9 +314,9 @@ export default function CanvasesPage() {
         ) : keyword.trim() ? (
           <Result status="404" title={t("没有找到相关视频")} subTitle={t("请尝试其他关键词")} />
         ) : (
-          <div className="mt-[110px] flex flex-col items-center gap-[10px]">
-            <img alt={t("项目暂无视频")} className="h-[320px] w-[320px] object-contain" src={emptyIllustration} />
-            <p className="m-0 text-xl font-medium leading-8 text-foreground">{t("方寸之间，万物生长")}</p>
+          <div className="flex min-h-full flex-col items-center justify-center gap-3 py-6">
+            <img alt="" className="aspect-square w-48 max-w-full object-contain md:w-64" src={emptyIllustration} />
+            <p className="m-0 text-xl font-medium leading-8 text-foreground">{t("暂无符合条件的视频")}</p>
           </div>
         )}
         {canvases.length > 0 && loadingMore ? (

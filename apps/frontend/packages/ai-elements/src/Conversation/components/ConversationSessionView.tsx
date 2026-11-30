@@ -29,6 +29,7 @@ export function ConversationSessionView({
   feedbackMode,
   verifyFeedbackReply,
   title,
+  headerAction,
   issue,
   composer,
   overlay,
@@ -41,6 +42,7 @@ export function ConversationSessionView({
   feedbackMode: "local" | "cloud";
   verifyFeedbackReply?: Parameters<typeof useMessageFeedback>[2];
   title: string;
+  headerAction?: ReactNode;
   issue?: ReactNode;
   composer: (activePlan: ActiveTodoList | null) => ReactNode;
   overlay?: ReactNode;
@@ -67,7 +69,16 @@ export function ConversationSessionView({
   const continuation = useClientToolContinuation(stream.chat, clientToolContinuation);
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden" onClick={openDesktopLink}>
-      <h1 className="sr-only">{title}</h1>
+      {headerAction ? (
+        <header className="flex h-11 shrink-0 items-center gap-3 bg-background px-3 pl-12">
+          <h1 title={title} className="min-w-0 flex-1 truncate type-label text-foreground">
+            {title}
+          </h1>
+          {headerAction}
+        </header>
+      ) : (
+        <h1 className="sr-only">{title}</h1>
+      )}
       <MCPAppContext.Provider value={appContext}>
         <MCPAppComposer.Provider value={promptRef}>
           <ChatStream

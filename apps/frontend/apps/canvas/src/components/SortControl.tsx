@@ -46,7 +46,7 @@ export function SortControl({
         </Select>
       )}
       <Button
-        aria-label={t("切换排序方向")}
+        aria-label={ascending ? t("当前升序，切换为降序") : t("当前降序，切换为升序")}
         className={styles.sortDirectionButton}
         onClick={() => onAscendingChange(!ascending)}
         size="default"

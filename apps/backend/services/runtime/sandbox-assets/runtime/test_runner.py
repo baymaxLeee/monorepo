@@ -16,6 +16,7 @@ from runner import (
     Runtime,
     bwrap_argv,
     command_seccomp_rules,
+    network_target_allowed,
     reset_directory,
     safe_open,
     safe_unlink,
@@ -102,7 +103,7 @@ class RuntimeTests(unittest.TestCase):
                             {"path": str(sources), "access": "read"},
                         ],
                     },
-                    "network": {"type": "restricted", "allowed_hosts": []},
+                    "network": {"type": "restricted", "allowed_targets": []},
                 },
             },
         }
@@ -170,7 +171,7 @@ class RuntimeTests(unittest.TestCase):
                             {"path": str(self.root / "missing-secret"), "access": "deny"},
                         ],
                     },
-                    "network": {"type": "restricted", "allowed_hosts": []},
+                    "network": {"type": "restricted", "allowed_targets": []},
                 },
             },
         }
@@ -190,6 +191,16 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(proxy_rules["socketpair"], ((0, SCMP_CMP_NE, socket.AF_UNIX),))
         for syscall in ("ptrace", "process_vm_readv", "request_key", "io_uring_setup"):
             self.assertIn(syscall, proxy_rules)
+
+    def test_network_authority_matches_the_exact_host_port_and_protocol(self):
+        policy = {
+            "type": "restricted",
+            "allowed_targets": [{"host": "api.example.com", "port": 443, "protocol": "https"}],
+        }
+        self.assertTrue(network_target_allowed(policy, "api.example.com", 443, "https"))
+        self.assertFalse(network_target_allowed(policy, "other.example.com", 443, "https"))
+        self.assertFalse(network_target_allowed(policy, "api.example.com", 8443, "https"))
+        self.assertFalse(network_target_allowed(policy, "api.example.com", 443, "tcp"))
 
         restricted_rules = dict(command_seccomp_rules("restricted"))
         self.assertEqual(restricted_rules["socket"], ((0, SCMP_CMP_NE, socket.AF_UNIX),))

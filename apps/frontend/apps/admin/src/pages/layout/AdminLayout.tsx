@@ -1,4 +1,4 @@
-import { Aside, buttonVariants, Layout, Main, Section } from "@repo/design-system";
+import { Aside, buttonVariants, Layout, Main, Input } from "@repo/design-system";
 import { cn } from "@repo/shared";
 import {
   AppWindowIcon,
@@ -11,12 +11,14 @@ import {
   LibraryBigIcon,
   type LucideIcon,
   RadarIcon,
+  SearchIcon,
   ShieldCheckIcon,
   SparklesIcon,
   UserIcon,
   UsersIcon,
 } from "lucide-react";
-import { Link, Outlet, useLocation } from "react-router-dom";
+import { useState } from "react";
+import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 
 import { useAdminIdentity } from "../../identity";
 
@@ -66,11 +68,12 @@ const utilityMenus: AdminMenuItem[] = [
   { title: "组件演示", href: "/platform/admin/demo", icon: ComponentIcon },
 ];
 
-function MenuList({ items }: { items: AdminMenuItem[] }) {
+function MenuList({ items, label }: { items: AdminMenuItem[]; label: string }) {
   const location = useLocation();
 
   return (
-    <nav className="grid gap-0.5" aria-label="后台管理菜单">
+    <nav className="grid gap-0.5" aria-label={label}>
+      <p className="px-2 pb-1 type-caption text-muted-foreground">{label}</p>
       {items.map((item) => {
         const Icon = item.icon;
         const active = location.pathname === item.href || location.pathname.startsWith(`${item.href}/`);
@@ -79,7 +82,12 @@ function MenuList({ items }: { items: AdminMenuItem[] }) {
           <Link
             key={item.href}
             to={item.href}
-            className={cn(buttonVariants({ variant: active ? "secondary" : "ghost" }), "h-8 justify-start gap-2 px-2")}
+            aria-current={active ? "page" : undefined}
+            title={item.title}
+            className={cn(
+              buttonVariants({ variant: active ? "secondary" : "ghost" }),
+              "h-8 w-full justify-start gap-2 px-2 type-body font-normal pointer-coarse:h-11",
+            )}
           >
             <Icon aria-hidden="true" className="size-4" />
             {item.title}
@@ -91,6 +99,9 @@ function MenuList({ items }: { items: AdminMenuItem[] }) {
 }
 
 export function AdminLayout() {
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const [query, setQuery] = useState("");
   const { isSuperAdmin, canViewMembers } = useAdminIdentity();
 
   const governanceMenus: AdminMenuItem[] = [];
@@ -121,30 +132,68 @@ export function AdminLayout() {
     });
   }
 
+  const groups = [
+    { label: "个人", items: personalMenus },
+    { label: "管理配置", items: adminMenus },
+    { label: "工作空间与权限", items: governanceMenus },
+    { label: "开发", items: utilityMenus },
+  ];
+  const keyword = query.trim().toLowerCase();
+  const visibleGroups = groups
+    .map(({ label, items }) => ({
+      label,
+      items: items.filter((item) => (label + item.title).toLowerCase().includes(keyword)),
+    }))
+    .filter(({ items }) => items.length);
+  const currentMenu = groups
+    .flatMap(({ items }) => items)
+    .find((item) => pathname === item.href || pathname.startsWith(item.href + "/"));
   return (
-    <Layout className="h-full min-h-0 flex-row overflow-hidden">
-      <Aside className="w-52 shrink-0 gap-2 overflow-y-auto p-2">
-        <h1 className="px-2 py-2 text-base font-semibold">设置</h1>
-        <Section>
-          <div className="px-2 pt-1.5 pb-1 text-xs font-medium text-muted-foreground">个人</div>
-          <MenuList items={personalMenus} />
-        </Section>
-        <Section>
-          <div className="px-2 pt-1.5 pb-1 text-xs font-medium text-muted-foreground">管理配置</div>
-          <MenuList items={adminMenus} />
-        </Section>
-        {governanceMenus.length > 0 && (
-          <Section>
-            <div className="px-2 pt-1.5 pb-1 text-xs font-medium text-muted-foreground">工作空间与权限</div>
-            <MenuList items={governanceMenus} />
-          </Section>
+    <Layout className="h-full min-h-0 flex-col overflow-hidden bg-sidebar md:flex-row">
+      <select
+        aria-label="设置导航"
+        value={currentMenu?.href ?? ""}
+        onChange={(event) => void navigate(event.target.value)}
+        className="m-2 min-h-11 rounded-lg border bg-background px-3 text-base md:hidden"
+      >
+        {groups
+          .filter(({ items }) => items.length)
+          .map(({ label, items }) => (
+            <optgroup key={label} label={label}>
+              {items.map(({ href, title }) => (
+                <option key={href} value={href}>
+                  {title}
+                </option>
+              ))}
+            </optgroup>
+          ))}
+      </select>
+      <Aside className="hidden md:flex shrink-0 gap-4 overflow-y-auto border-0 p-2 md:w-60 md:px-3 md:py-5">
+        <p className="px-2 type-section-title">设置</p>
+        <label className="relative block">
+          <SearchIcon
+            aria-hidden="true"
+            className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+          />
+          <Input
+            aria-label="搜索设置"
+            placeholder="搜索设置"
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            className="rounded-full pl-9"
+          />
+        </label>
+        {visibleGroups.map(({ label, items }) => (
+          <MenuList key={label} items={items} label={label} />
+        ))}
+        {!visibleGroups.length && (
+          <p role="status" className="px-2 text-sm text-muted-foreground">
+            没有匹配的设置
+          </p>
         )}
-        <Section>
-          <div className="px-2 pt-1.5 pb-1 text-xs font-medium text-muted-foreground">开发</div>
-          <MenuList items={utilityMenus} />
-        </Section>
       </Aside>
-      <Main className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <Main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <Outlet />
       </Main>
     </Layout>
