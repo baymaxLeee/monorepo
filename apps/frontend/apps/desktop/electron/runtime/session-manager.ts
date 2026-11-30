@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { cp, realpath, rm, stat } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
@@ -18,6 +18,7 @@ import {
   projectRuntimeContext,
   estimateSessionContext,
   finalizeSessionContext,
+  rebaseSessionContextSnapshot,
   type ContextEstimate,
   PluginManager,
   type AgentPluginContext,
@@ -33,6 +34,7 @@ import {
   type WebSearchOutput,
   ToolOrchestrator,
   createPortableToolRegistry,
+  createMediaToolManifests,
   buildAgentToolRouter,
   ExecPolicy,
   compilePermissionProfile,
@@ -74,6 +76,12 @@ import { attachmentDirectory, selectedWorkspacePath, storeAttachment } from "./a
 import { localExecutionTools } from "./execution-tools";
 import { LocalJournal } from "./journal";
 import { resolveDesktopPlugins } from "./local-plugins";
+import {
+  persistRemoteMedia,
+  resolveLocalMediaReferences,
+  type RemoteMediaRequest,
+  type RemoteMediaResult,
+} from "./media-tools";
 import { relayModel, type RelayCall } from "./relay-model";
 import { LocalWorkspaces } from "./workspace";
 
@@ -86,6 +94,7 @@ export interface DesktopSessionOptions {
   config(providerId: string, reasoningEffort: ReasoningEffort, signal: AbortSignal): Promise<InferenceConfig>;
   resolvePlugins(activations: readonly PluginActivation[], signal: AbortSignal): Promise<ResolvedTurnPluginSnapshot>;
   webSearch(input: WebSearchInput, signal?: AbortSignal): Promise<WebSearchOutput>;
+  media(input: RemoteMediaRequest, signal?: AbortSignal): Promise<RemoteMediaResult>;
   call: RelayCall;
   emit(event: DesktopEvent): void;
   waitForModelRetry?(attempt: number, signal: AbortSignal): Promise<void>;
@@ -591,6 +600,7 @@ export class DesktopSessionManager {
     const config = await this.options.config(thread.providerId, thread.reasoningEffort, signal);
     const turnModel = this.journal.recordTurnModel(turnId, config.providerId, config.model);
     const model = relayModel(config, this.options.call);
+    const compactionModel = relayModel(config, this.options.call);
     const modelRetry = createModelStreamRetryPolicy({
       signal,
       emit: (event) => this.emitStreamChunk(thread.id, { type: "data-model-retry", data: event, transient: true }),
@@ -619,6 +629,24 @@ export class DesktopSessionManager {
       this.emitStreamChunk(thread.id, { type: "data-context-usage", data: value, transient: true });
       return value;
     };
+    let latestContextSnapshot = thread.contextUsage
+      ? {
+          version: 1 as const,
+          usedTokens: thread.contextUsage.usedTokens,
+          inputTokens: thread.contextUsage.usedTokens,
+          retainedOutputTokens: 0,
+          breakdownEstimated: true as const,
+          categories: thread.contextUsage.categories.map((category) => ({
+            id: category.id === "conversation" ? ("session" as const) : category.id,
+            tokens: category.tokens,
+          })),
+        }
+      : undefined;
+    const publishActiveContextUsage = (activeContextTokens: number) => {
+      const snapshot = rebaseSessionContextSnapshot(latestContextSnapshot, activeContextTokens);
+      latestContextSnapshot = snapshot;
+      thread.contextUsage = publishContextUsage(snapshot, true);
+    };
     const portableTools = createPortableToolRegistry({
       model: {
         name: config.model,
@@ -629,6 +657,45 @@ export class DesktopSessionManager {
       uiAgent: thread.clientCapabilities?.uiAgent === "ui-sdk",
       skillSource: { skills: [...bodies.values()], activeSkillName: continuedSkillName(thread.messages.at(-1)) },
     });
+    const mediaOwnerRef = (toolCallId: string) =>
+      createHash("sha256")
+        .update(JSON.stringify([thread.id, turnId, toolCallId]))
+        .digest("hex");
+    const attachmentRoot = attachmentDirectory(this.options.directory, thread.id);
+    const mediaTools = createMediaToolManifests({
+      generateImages: async (input, options) => {
+        const ownerRef = mediaOwnerRef(options.toolCallId);
+        const references = await resolveLocalMediaReferences(
+          thread,
+          input.reference_file_ids,
+          ["image/"],
+          attachmentRoot,
+        );
+        const remote = await this.options.media(
+          { tool: "generate_images", ownerRef, input, references },
+          options.abortSignal,
+        );
+        const output = await persistRemoteMedia(thread, ownerRef, remote, input, options.abortSignal);
+        if (output.kind !== "image") throw new Error("图片生成返回了错误的媒体类型");
+        return output;
+      },
+      generateVideo: async (input, options) => {
+        const ownerRef = mediaOwnerRef(options.toolCallId);
+        const references = await resolveLocalMediaReferences(
+          thread,
+          input.reference_file_ids,
+          ["image/", "video/", "audio/"],
+          attachmentRoot,
+        );
+        const remote = await this.options.media(
+          { tool: "generate_video", ownerRef, input, references },
+          options.abortSignal,
+        );
+        const output = await persistRemoteMedia(thread, ownerRef, remote, input, options.abortSignal);
+        if (output.kind !== "video") throw new Error("视频生成返回了错误的媒体类型");
+        return output;
+      },
+    });
     const activePermission = compilePermissionProfile(thread.permissionProfile, { workspaceRoot: thread.workspace });
     const policy = JSON.stringify([activePermission.profile, thread.approvalPolicy]);
     let session = this.sessions.get(thread.id);
@@ -637,7 +704,6 @@ export class DesktopSessionManager {
       session = { policy, services: new SessionServices() };
       this.sessions.set(thread.id, session);
     }
-    const attachmentRoot = attachmentDirectory(this.options.directory, thread.id);
     const orchestrator = new ToolOrchestrator({
       continuation: thread.messages.at(-1),
       permissionHistory: thread.messages,
@@ -661,7 +727,7 @@ export class DesktopSessionManager {
       attachmentRoot,
     );
     const { tools, activeTools, toolCallers, toolOrder, toolSources } = buildAgentToolRouter(
-      [...portableTools.manifests, ...executionManifests],
+      [...portableTools.manifests, ...mediaTools, ...executionManifests],
       pluginSet.manifests,
       { loadedTools: restoreToolLoadout(thread.messages) },
     );
@@ -671,7 +737,10 @@ export class DesktopSessionManager {
       transformParams: async ({ params }) => {
         contextEstimate = estimateSessionContext({ prompt: params.prompt, tools: params.tools, toolSources });
         const snapshot = finalizeSessionContext(contextEstimate, EMPTY_RUNTIME_TOKEN_USAGE);
-        if (snapshot) publishContextUsage(snapshot, true);
+        if (snapshot) {
+          latestContextSnapshot = snapshot;
+          publishContextUsage(snapshot, true);
+        }
         return params;
       },
     };
@@ -691,7 +760,7 @@ export class DesktopSessionManager {
     const projected = await projectRuntimeContext({
       messages: original,
       tools,
-      model,
+      model: compactionModel,
       limits: config,
       previousUsage:
         measuredContextTokens != null && priorModel
@@ -700,6 +769,7 @@ export class DesktopSessionManager {
       checkpoint,
       signal,
       compactionRetry: modelRetry,
+      onContextUsage: publishActiveContextUsage,
       onCompaction: publishContextCompaction,
       saveCheckpoint: async (checkpoint) => this.journal.saveCheckpoint(thread.id, checkpoint),
     });
@@ -708,8 +778,10 @@ export class DesktopSessionManager {
       messages: projected.messages,
       settings: {
         model,
+        compactionModel,
         contextLimits: config,
         compactionRetry: modelRetry,
+        onContextUsage: publishActiveContextUsage,
         onCompaction: publishContextCompaction,
         stepCheckpoint: { assistantId, save: projected.saveStepCheckpoint },
         middleware: [retryableModelStreamMiddleware, contextCaptureMiddleware],
@@ -732,6 +804,7 @@ export class DesktopSessionManager {
           const snapshot = finalizeSessionContext(contextEstimate, usage);
           contextEstimate = undefined;
           if (!snapshot) return;
+          latestContextSnapshot = snapshot;
           thread.contextUsage = publishContextUsage(snapshot, !(usage.inputTokens != null && usage.inputTokens > 0));
           this.save(thread);
         },

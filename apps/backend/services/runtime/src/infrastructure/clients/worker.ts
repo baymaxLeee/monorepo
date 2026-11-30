@@ -48,6 +48,14 @@ export async function getTask(id: string, ownerRef: string): Promise<Task> {
   return workerClient().getTask(id, { owner_service: "runtime", owner_ref: ownerRef });
 }
 
+export async function cancelTaskByOwner(input: StartTaskInput): Promise<Task> {
+  return workerClient().cancelTaskByOwner({
+    type: input.type,
+    owner_service: "runtime",
+    owner_ref: input.ownerRef,
+  });
+}
+
 export function watchTask(id: string, ownerRef: string, signal?: AbortSignal) {
   return workerClient().watchTask(id, { owner_service: "runtime", owner_ref: ownerRef }, signal);
 }

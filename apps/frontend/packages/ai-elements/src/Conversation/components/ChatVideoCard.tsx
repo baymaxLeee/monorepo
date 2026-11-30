@@ -8,6 +8,7 @@ export type GenerateVideoOutput = {
   status: string;
   prompt?: string;
   fileId?: string;
+  workspacePath?: string;
   error?: string;
 };
 
@@ -27,6 +28,7 @@ export function parseGenerateVideoOutput(output: unknown): GenerateVideoOutput |
     status: outcome.status === "partial" ? "partial" : typeof raw.status === "string" ? raw.status : outcome.status,
     prompt: typeof raw.prompt === "string" ? raw.prompt : undefined,
     fileId: typeof file.file_id === "string" ? file.file_id : undefined,
+    workspacePath: typeof file.workspace_path === "string" ? file.workspace_path : undefined,
     error: outcome.ok === false ? outcome.error.message : undefined,
   };
 }
@@ -35,12 +37,14 @@ export function ChatVideoCard({
   output,
   state,
   errorText,
-  onOpen,
+  onOpenFile,
+  onOpenWorkspaceFile,
 }: {
   output: unknown;
   state: string;
   errorText?: string;
-  onOpen: (fileId: string) => void;
+  onOpenFile?: (fileId: string) => void;
+  onOpenWorkspaceFile?: (path: string) => void;
 }) {
   const parsed = parseGenerateVideoOutput(output);
   const failed = state === "output-error" || parsed?.ok === false;
@@ -52,9 +56,16 @@ export function ChatVideoCard({
   }
 
   if (completed && fileId) {
-    return (
-      <ChatMediaCard icon={PlaySquareIcon} title="视频" description="点击在侧栏预览" onOpen={() => onOpen(fileId)} />
-    );
+    const open =
+      parsed?.workspacePath && onOpenWorkspaceFile
+        ? () => onOpenWorkspaceFile(parsed.workspacePath!)
+        : onOpenFile
+          ? () => onOpenFile(fileId)
+          : undefined;
+    if (!open) {
+      return null;
+    }
+    return <ChatMediaCard icon={PlaySquareIcon} title="视频" description="点击在侧栏预览" onOpen={open} />;
   }
 
   return (

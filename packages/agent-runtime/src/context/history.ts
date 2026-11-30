@@ -181,6 +181,7 @@ export async function projectRuntimeContext(input: {
   remoteCompaction?: RemoteCompactionAdapter;
   instructions?: string;
   compactionRetry?: ModelStreamRetryPolicy;
+  onContextUsage?: (activeContextTokens: number) => void | Promise<void>;
   onCompaction?: (event: ContextCompactionEvent) => void;
 }) {
   const journal = input.messages.map(modelVisibleMessage);
@@ -234,6 +235,7 @@ export async function projectRuntimeContext(input: {
       ? { confirmedTokens: previousUsage.activeContextTokens, unreportedTokens }
       : {}),
   });
+  await input.onContextUsage?.(activeContextTokens);
   let splitAt = 0;
   const tokenStatus = contextWindowTokenStatus(activeContextTokens, input.limits);
   if (tokenStatus.tokenLimitReached) {

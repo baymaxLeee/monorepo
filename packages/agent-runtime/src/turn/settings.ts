@@ -17,6 +17,9 @@ export type RuntimeTurnSettings<C extends Record<string, unknown>> = Omit<
   "model" | "prepareStep"
 > & {
   model: LanguageModelV4;
+  /** Stateless host binding for local history summaries. It preserves the
+   * active turn's provider, model, and reasoning effort. */
+  compactionModel?: LanguageModelV4;
   contextLimits?: ModelContextLimits;
   remoteCompaction?: RemoteCompactionAdapter;
   stepCheckpoint?: {
@@ -25,6 +28,7 @@ export type RuntimeTurnSettings<C extends Record<string, unknown>> = Omit<
   };
   onHistoryReplacement?: () => void;
   onCompactionUsage?: (usage: RuntimeTokenUsage) => void;
+  onContextUsage?: (activeContextTokens: number) => void | Promise<void>;
   onCompaction?: (event: ContextCompactionEvent) => void;
   compactionRetry?: ModelStreamRetryPolicy;
   middleware?: LanguageModelV4Middleware[];

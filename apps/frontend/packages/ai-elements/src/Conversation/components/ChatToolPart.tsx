@@ -30,11 +30,13 @@ import { useToolDisclosure } from "./useToolDisclosure";
 export function ChatToolPart({
   part,
   onOpenFile,
+  onOpenWorkspaceFile,
   onAnswerClientTool,
   onToolApproval,
 }: {
   part: Extract<UIMessage["parts"][number], { toolCallId: string }>;
   onOpenFile?: (fileId: string) => void;
+  onOpenWorkspaceFile?: (path: string) => void;
   onAnswerClientTool?: (toolName: string, toolCallId: string, output: unknown) => void;
   onToolApproval?: (approvalId: string, approved: boolean) => void;
 }) {
@@ -110,12 +112,28 @@ export function ChatToolPart({
   const searchKind = searchResultKind(part.toolMetadata?.agent);
   if (searchKind) return <ChatSearchResults part={part} kind={searchKind} />;
 
-  if (kind === "image-gallery" && onOpenFile) {
-    return <ChatImageCard output={output} state={part.state} errorText={errorText} onOpen={onOpenFile} />;
+  if (kind === "image-gallery" && (onOpenFile || onOpenWorkspaceFile)) {
+    return (
+      <ChatImageCard
+        output={output}
+        state={part.state}
+        errorText={errorText}
+        onOpenFile={onOpenFile}
+        onOpenWorkspaceFile={onOpenWorkspaceFile}
+      />
+    );
   }
 
-  if (kind === "video" && onOpenFile) {
-    return <ChatVideoCard output={output} state={part.state} errorText={errorText} onOpen={onOpenFile} />;
+  if (kind === "video" && (onOpenFile || onOpenWorkspaceFile)) {
+    return (
+      <ChatVideoCard
+        output={output}
+        state={part.state}
+        errorText={errorText}
+        onOpenFile={onOpenFile}
+        onOpenWorkspaceFile={onOpenWorkspaceFile}
+      />
+    );
   }
 
   if (kind === "terminal") {

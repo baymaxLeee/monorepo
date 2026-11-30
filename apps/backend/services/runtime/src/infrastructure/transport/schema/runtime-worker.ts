@@ -311,6 +311,7 @@ export interface components {
       assetId: string;
       /** Format: uuid */
       revisionId: string;
+      mediaType: string;
     };
     ImageGenerationTaskPayload: {
       sessionId?: string;

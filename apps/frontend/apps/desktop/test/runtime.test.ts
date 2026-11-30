@@ -55,7 +55,7 @@ async function fixture(
   overrides: Partial<
     Pick<
       DesktopSessionOptions,
-      "config" | "emit" | "webSearch" | "pluginLoader" | "resolvePlugins" | "waitForModelRetry"
+      "config" | "emit" | "webSearch" | "media" | "pluginLoader" | "resolvePlugins" | "waitForModelRetry"
     >
   > = {},
   pluginActivations: LocalPluginActivation[] = [],
@@ -87,6 +87,9 @@ async function fixture(
       connectionGrants: [],
     }),
     webSearch: async (input) => ({ query: input.query, untrusted: true, results: [] }),
+    media: async () => {
+      throw new Error("media generation was not expected");
+    },
     call,
     emit() {},
     ...overrides,
@@ -386,11 +389,13 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     });
     let samples = 0;
     let compactionCalls = 0;
+    const compactionEfforts: string[] = [];
     const events: DesktopEvent[] = [];
     const f = await fixture(
       async (request) => {
         if (JSON.stringify(request.options.prompt).includes("Compress the older transcript prefix")) {
           compactionCalls++;
+          compactionEfforts.push(request.reasoningEffort);
           if (compactionCalls === 1) {
             return new ReadableStream<LanguageModelV4StreamPart>({
               start(controller) {
@@ -453,6 +458,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     }
     expect((await done(f.runtime, f.thread.id)).status).toBe("idle");
     expect(compactionCalls).toBe(2);
+    expect(compactionEfforts).toEqual(["medium", "medium"]);
     expect(
       events.flatMap((event) =>
         event.type === "stream" && event.chunk?.type === "data-model-retry" ? [event.chunk.data] : [],
@@ -470,6 +476,21 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       { state: "completed", phase: "step" },
     ]);
     expect(events.some((event) => event.type === "stream" && event.chunk?.type === "data-context-usage")).toBe(true);
+    const orderedContextEvents = events.reduce<
+      Array<{ type: "usage"; usedTokens: number } | { type: "started" | "completed" }>
+    >((ordered, event) => {
+      if (event.type !== "stream") return ordered;
+      if (event.chunk?.type === "data-context-usage")
+        ordered.push({ type: "usage", usedTokens: (event.chunk.data as { usedTokens: number }).usedTokens });
+      if (event.chunk?.type === "data-context-compaction")
+        ordered.push({ type: (event.chunk.data as { state: "started" | "completed" }).state });
+      return ordered;
+    }, []);
+    const compactionStarted = orderedContextEvents.findIndex((event) => event.type === "started");
+    const usageBeforeCompaction = orderedContextEvents.findLastIndex(
+      (event, index) => index < compactionStarted && event.type === "usage" && event.usedTokens >= 2_000,
+    );
+    expect(usageBeforeCompaction).toBeGreaterThanOrEqual(0);
   });
 
   it("persists model binding updates and freezes them for the active turn", async () => {
@@ -624,7 +645,141 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     expect(initialTools).toContain("ask_user");
     expect(initialTools).toContain("subagents");
     expect(initialTools).toContain("code_mode");
+    expect(initialTools).not.toContain("generate_images");
+    expect(initialTools).not.toContain("generate_video");
+    const toolSearch = requests[0].options.tools?.find((candidate) => candidate.name === "tool_search");
+    const toolSearchDescription = toolSearch && "description" in toolSearch ? toolSearch.description : undefined;
+    expect(toolSearchDescription).toContain("generate_images");
+    expect(toolSearchDescription).toContain("generate_video");
     expect(JSON.stringify(requests[0].options.prompt)).not.toContain("工作区内容已变化");
+  });
+
+  it("discovers the same deferred media tools in a local turn", async () => {
+    const requests: InferenceRequest[] = [];
+    const f = await fixture(async (request) => {
+      requests.push(request);
+      return reply(
+        requests.length === 1
+          ? [
+              {
+                type: "tool-call",
+                toolCallId: "discover-media",
+                toolName: "tool_search",
+                input: JSON.stringify({ query: "生图和视频生成" }),
+              },
+            ]
+          : text(),
+      );
+    });
+    f.runtime.send(f.thread.id, user("你支持生图和视频吗？"), randomUUID());
+    expect((await done(f.runtime, f.thread.id)).status).toBe("idle");
+    expect(requests).toHaveLength(2);
+    expect(requests[0].options.tools?.map((candidate) => candidate.name)).not.toContain("generate_images");
+    expect(requests[1].options.tools?.map((candidate) => candidate.name)).toEqual(
+      expect.arrayContaining(["generate_images", "generate_video"]),
+    );
+  });
+
+  it("runs a discovered media tool through the injected host port and persists its verified file", async () => {
+    const bytes = new TextEncoder().encode("png");
+    const referenceBytes = new TextEncoder().encode("reference");
+    const referenceBase64 = Buffer.from(referenceBytes).toString("base64");
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(bytes));
+    const requests: InferenceRequest[] = [];
+    const media = vi.fn<DesktopSessionOptions["media"]>().mockResolvedValue({
+      kind: "image",
+      files: [
+        {
+          filename: "sunset.png",
+          mediaType: "image/png",
+          sizeBytes: bytes.byteLength,
+          sha256,
+          url: "https://storage.example/signed-image",
+          expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        },
+      ],
+      count: 1,
+      failed: 0,
+    });
+    const f = await fixture(
+      async (request) => {
+        requests.push(request);
+        if (requests.length === 1) {
+          return reply([
+            {
+              type: "tool-call",
+              toolCallId: "discover-media",
+              toolName: "tool_search",
+              input: JSON.stringify({ query: "generate_images" }),
+            },
+          ]);
+        }
+        if (requests.length === 2) {
+          return reply([
+            {
+              type: "tool-call",
+              toolCallId: "generate-sunset",
+              toolName: "generate_images",
+              input: JSON.stringify({
+                prompts: ["sunset"],
+                resolution: "2K",
+                aspect_ratio: "16:9",
+                reference_file_ids: ["reference.png"],
+              }),
+            },
+          ]);
+        }
+        return reply(text());
+      },
+      { media },
+    );
+
+    f.runtime.send(
+      f.thread.id,
+      [
+        ...user("生成一张夕阳图片"),
+        {
+          type: "file" as const,
+          filename: "reference.png",
+          mediaType: "image/png",
+          url: `data:image/png;base64,${referenceBase64}`,
+        },
+      ],
+      randomUUID(),
+    );
+    const completed = await done(f.runtime, f.thread.id);
+    expect(completed.status).toBe("idle");
+    expect(media).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tool: "generate_images",
+        ownerRef: expect.stringMatching(/^[a-f0-9]{64}$/),
+        references: [
+          {
+            fileId: "reference.png",
+            filename: "reference.png",
+            mediaType: "image/png",
+            bytesBase64: referenceBase64,
+          },
+        ],
+      }),
+      expect.any(AbortSignal),
+    );
+    const ownerRef = createHash("sha256")
+      .update(JSON.stringify([completed.id, completed.turnId, "generate-sunset"]))
+      .digest("hex");
+    const generated = join(
+      completed.workspace,
+      "generated-media",
+      completed.turnId!,
+      ownerRef.slice(0, 16),
+      "sunset.png",
+    );
+    expect(await readFile(generated)).toEqual(Buffer.from(bytes));
+    expect(JSON.stringify(completed.messages)).toContain("generated-media");
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe("https://storage.example/signed-image");
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ redirect: "error" });
+    expect(fetchMock.mock.calls[0]?.[1]?.signal).toBeDefined();
   });
 
   it("exposes ask_user on every turn and resumes from a validated answer", async () => {

@@ -63,6 +63,8 @@ export {
   CONTEXT_CATEGORY_IDS,
   estimateSessionContext,
   finalizeSessionContext,
+  activeContextTokensFromUsage,
+  rebaseSessionContextSnapshot,
   parseSessionContextSnapshot,
   runtimeTokenUsage,
   type ContextCategoryId,
@@ -125,6 +127,23 @@ export {
   type WebSearchOutput,
 } from "./tools/research/web.js";
 export { askUserInputSchema, askUserResponseSchema } from "./tools/interaction/ask-user.js";
+export {
+  createMediaToolManifests,
+  generateImagesInputSchema,
+  generateVideoInputSchema,
+  generatedImagesOutputSchema,
+  generatedMediaFileSchema,
+  generatedVideoOutputSchema,
+  imageAspectRatioSchema,
+  imageResolutionSchema,
+  videoAspectRatioSchema,
+  videoResolutionSchema,
+  type GenerateImagesInput,
+  type GenerateVideoInput,
+  type GeneratedImagesOutput,
+  type GeneratedVideoOutput,
+  type MediaToolPort,
+} from "./tools/media/media.js";
 export {
   createUIAgentToolManifests,
   uiAgentActInputSchema,

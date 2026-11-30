@@ -97,6 +97,44 @@ test("accepts the compactor's plain-text summary without requiring structured ou
   assert.equal(result.state.summary, "durable plain-text summary");
 });
 
+test("gives reasoning and summary text the provider output budget while bounding the installed summary separately", async () => {
+  let requestedMaxOutputTokens: number | undefined;
+  const model: LanguageModelV4 = {
+    specificationVersion: "v4",
+    provider: "test",
+    modelId: "compactor",
+    supportedUrls: {},
+    doGenerate: async () => {
+      throw new Error("stream only");
+    },
+    doStream: async (options) => {
+      requestedMaxOutputTokens = options.maxOutputTokens;
+      return {
+        stream: new ReadableStream({
+          start(controller) {
+            controller.enqueue({ type: "stream-start", warnings: [] });
+            controller.enqueue({ type: "text-start", id: "summary" });
+            controller.enqueue({ type: "text-delta", id: "summary", delta: "bounded summary" });
+            controller.enqueue({ type: "text-end", id: "summary" });
+            controller.enqueue(finish);
+            controller.close();
+          },
+        }),
+      };
+    },
+  };
+
+  const result = await compactRuntimeHistory({
+    model,
+    limits: { contextWindow: 128_000, maxOutputTokens: 32_000 },
+    messages: [{ id: "old", role: "user", parts: [{ type: "text", text: "important history" }] }],
+    previous: null,
+  });
+
+  assert.equal(requestedMaxOutputTokens, 32_000);
+  assert.equal(result.state.summary, "bounded summary");
+});
+
 test("retries only the interrupted compaction model call", async () => {
   let calls = 0;
   const model: LanguageModelV4 = {

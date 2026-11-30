@@ -27,6 +27,7 @@ export async function compactBeforeSampling(input: {
   onReplacement?: (retainedUser: ModelMessage | undefined) => Promise<void>;
   previousActiveContextTokens?: number;
   unreportedTokens?: number;
+  activeContextTokens?: number;
   compactRemote?: (prefix: ModelMessage[]) => Promise<ModelMessage>;
   summarize: (prefix: string[]) => Promise<string>;
   onCompaction?: (event: ContextCompactionEvent) => void;
@@ -35,11 +36,13 @@ export async function compactBeforeSampling(input: {
   const window = resolveContextWindow(limits);
   const sizes = messages.map((message) => estimateModelContextTokens([message]));
   const estimated = sizes.reduce((total, size) => total + size, 0);
-  const activeContextTokens = resolveActiveContextTokens({
-    projectedTokens: estimated,
-    confirmedTokens: input.previousActiveContextTokens,
-    unreportedTokens: input.unreportedTokens,
-  });
+  const activeContextTokens =
+    input.activeContextTokens ??
+    resolveActiveContextTokens({
+      projectedTokens: estimated,
+      confirmedTokens: input.previousActiveContextTokens,
+      unreportedTokens: input.unreportedTokens,
+    });
   if (!contextWindowTokenStatus(activeContextTokens, limits).tokenLimitReached) return messages;
   let keep = messages.length;
   let tokens = 0;

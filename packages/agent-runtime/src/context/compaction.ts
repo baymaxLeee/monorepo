@@ -20,7 +20,6 @@ export interface ContextCompactionEvent {
 }
 
 export const COMPACTION_STATE_VERSION = "runtime-context-v1" as const;
-const COMPACTION_MAX_OUTPUT_TOKENS = 4_096;
 const COMPACTION_PROMPT_OVERHEAD_TOKENS = 1_000;
 const BATCH_TOKEN_RESERVE = 256;
 
@@ -192,7 +191,7 @@ export async function compactTranscript(input: {
   const model = wrapLanguageModel({ model: input.model, middleware: retryableModelStreamMiddleware });
   const maxOutputTokens = Math.max(
     1,
-    Math.min(COMPACTION_MAX_OUTPUT_TOKENS, input.limits.maxOutputTokens, Math.floor(input.limits.contextWindow / 4)),
+    Math.min(input.limits.maxOutputTokens, Math.floor(input.limits.contextWindow / 4)),
   );
   const inputBudget = Math.max(512, input.limits.contextWindow - maxOutputTokens - COMPACTION_PROMPT_OVERHEAD_TOKENS);
   let state = input.previous;

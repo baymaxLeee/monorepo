@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 
+import type { LanguageModelV4 } from "@ai-sdk/provider";
 import {
   projectRuntimeContext,
   parseCheckpointState,
@@ -9,7 +10,7 @@ import {
 import type { ToolSet, UIMessage } from "ai";
 import { and, asc, eq } from "drizzle-orm";
 
-import { createProviderModel, type LanguageProviderSnapshot } from "#runtime/provider-model";
+import type { LanguageProviderSnapshot } from "#runtime/provider-model";
 
 import { getDb } from "../../../infrastructure/persistence/index.js";
 import { contextCheckpoints, threadFiles } from "../../../infrastructure/persistence/schema.js";
@@ -132,6 +133,7 @@ export async function projectModelContext(input: {
   owner: RunLeaseToken;
   sessionId: string;
   provider: LanguageProviderSnapshot & { supportsImageInput: boolean };
+  compactionModel: LanguageModelV4;
   historyRevision: number;
   historyDigest: string;
   instructionDigest: string;
@@ -144,6 +146,7 @@ export async function projectModelContext(input: {
   tools: ToolSet;
   onCompactionUsage?: (usage: RuntimeTokenUsage) => void;
   compactionRetry?: Parameters<typeof projectRuntimeContext>[0]["compactionRetry"];
+  onContextUsage?: Parameters<typeof projectRuntimeContext>[0]["onContextUsage"];
   onCompaction?: Parameters<typeof projectRuntimeContext>[0]["onCompaction"];
   expectedGeneration?: ExpectedContextGeneration;
 }) {
@@ -207,7 +210,7 @@ export async function projectModelContext(input: {
   const projected = await projectRuntimeContext({
     messages: input.messages,
     tools: input.tools,
-    model: createProviderModel(input.provider),
+    model: input.compactionModel,
     limits: input.provider,
     previousUsage: input.previousUsage,
     remoteCompaction: input.remoteCompaction,
@@ -216,6 +219,7 @@ export async function projectModelContext(input: {
     signal: input.abortSignal,
     onCompactionUsage: input.onCompactionUsage,
     compactionRetry: input.compactionRetry,
+    onContextUsage: input.onContextUsage,
     onCompaction: input.onCompaction,
     saveCheckpoint: (next) => {
       const coveredIndex = input.messages.findIndex((message) => message.id === next.coveredThroughMessageId);

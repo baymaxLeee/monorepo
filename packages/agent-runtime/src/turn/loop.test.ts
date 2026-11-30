@@ -764,6 +764,7 @@ test("next-turn arriving during sampling does not preempt the active task", asyn
 
 test("SDK sampling after compaction keeps the initial request and correction but drops synthetic user input", async () => {
   let samples = 0;
+  let compactions = 0;
   let finalPrompt = "";
   const agent = createAgentLoop({
     tools: {
@@ -776,8 +777,11 @@ test("SDK sampling after compaction keeps the initial request and correction but
             messages: appendWorkspaceChangeEvent(messages, ["temporary-event.txt"]),
           }
         : {},
+    compactionModel: model(() => {
+      compactions++;
+      return text;
+    }),
     model: model((options) => {
-      if (!options.tools?.length) return text;
       if (++samples === 1) return [{ type: "tool-call", toolCallId: "r", toolName: "read", input: "{}" }];
       finalPrompt = JSON.stringify(options.prompt);
       return text;
@@ -788,6 +792,7 @@ test("SDK sampling after compaction keeps the initial request and correction but
     { id: "correction", role: "user", parts: [{ type: "text", text: "Use the second directory now." }] },
   ]);
   assert.equal(samples, 2);
+  assert.equal(compactions, 1);
   assert.match(finalPrompt, /Only edit the first directory\..*compacted_history.*Use the second directory now\./s);
   assert.doesNotMatch(finalPrompt, /temporary-event\.txt|large result/);
 });

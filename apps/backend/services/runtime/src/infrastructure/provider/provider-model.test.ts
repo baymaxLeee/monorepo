@@ -79,6 +79,9 @@ test("uses the Ark Responses contract", async () => {
 
     await createProviderModel(provider, { store: false }).doGenerate({ prompt });
     assert.equal(requestBody.store, false);
+
+    await createProviderModel(provider, { reasoningEffort: "high", store: false }).doGenerate({ prompt });
+    assert.equal((requestBody.reasoning as { effort?: unknown } | undefined)?.effort, "high");
   } finally {
     globalThis.fetch = originalFetch;
   }

@@ -169,5 +169,6 @@ type TurnCapabilities struct {
 type TurnCapabilityResolver interface {
 	ResolveTurn(context.Context, AuthContext, *string, []ConversationPluginSelection) (TurnCapabilities, error)
 	ResolveProvider(context.Context, AuthContext, *string) (RuntimeProviderCapability, error)
+	ResolveMedia(context.Context, AuthContext) (RuntimeMediaCapabilities, error)
 	ResolvePlugins(context.Context, AuthContext, []ConversationPluginSelection) (map[string]any, error)
 }

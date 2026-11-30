@@ -54,6 +54,16 @@ export class RuntimeWorkerClient {
     throw toTransportError(response, error);
   }
 
+  async cancelTaskByOwner(input: {
+    owner_service: string;
+    owner_ref: string;
+    type: "image-generation" | "video-generation";
+  }): Promise<Task> {
+    const { data, error, response } = await this.client.POST("/tasks/cancel-by-owner", { body: input });
+    if (data) return data;
+    throw toTransportError(response, error);
+  }
+
   async getTask(id: string, owner: { owner_service: string; owner_ref: string }): Promise<Task> {
     const { data, error, response } = await this.client.GET("/tasks/{id}", {
       params: {

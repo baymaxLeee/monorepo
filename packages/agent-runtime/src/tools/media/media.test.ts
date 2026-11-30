@@ -1,0 +1,87 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { asSchema, type ToolExecutionOptions } from "ai";
+
+import { createMediaToolManifests } from "./media.js";
+
+const options = { toolCallId: "media-test", messages: [], context: {} } as ToolExecutionOptions<
+  Record<string, unknown>
+>;
+
+test("media manifests share deferred-host contract and retain streaming admission", async () => {
+  const manifests = createMediaToolManifests({
+    generateImages: async () => ({
+      kind: "image",
+      images: [
+        {
+          file_id: "generated.png",
+          filename: "generated.png",
+          media_type: "image/png",
+          size_bytes: 3,
+          workspace_path: "generated-media/generated.png",
+        },
+      ],
+      count: 1,
+      failed: 0,
+    }),
+    generateVideo: async () => assert.fail("video adapter must not be called"),
+  });
+
+  assert.deepEqual(
+    manifests.map(({ name, availability, exposure, policy }) => ({ name, availability, exposure, policy })),
+    [
+      {
+        name: "generate_images",
+        availability: "available",
+        exposure: "deferred",
+        policy: {
+          capability: "media",
+          effect: "add",
+          trust: "closed",
+          execution: "durable",
+          source: "builtin",
+          streaming: true,
+          uiKind: "image-gallery",
+        },
+      },
+      {
+        name: "generate_video",
+        availability: "available",
+        exposure: "deferred",
+        policy: {
+          capability: "media",
+          effect: "add",
+          trust: "closed",
+          execution: "durable",
+          source: "builtin",
+          streaming: true,
+          uiKind: "video",
+        },
+      },
+    ],
+  );
+
+  const imageSchema = await asSchema(manifests[0]!.tool!.inputSchema).jsonSchema;
+  const videoSchema = await asSchema(manifests[1]!.tool!.inputSchema).jsonSchema;
+  const imageReferences = imageSchema.properties?.reference_file_ids as { maxItems?: number; description?: string };
+  const videoReferences = videoSchema.properties?.reference_file_ids as { maxItems?: number; description?: string };
+  assert.equal(imageReferences.maxItems, 5);
+  assert.match(imageReferences.description ?? "", /Image file handles/);
+  assert.equal(videoReferences.maxItems, 50);
+  assert.match(videoReferences.description ?? "", /Image, video, or audio/);
+
+  const execute = manifests[0]!.tool?.execute;
+  assert.ok(execute);
+  const result = execute(
+    { prompts: ["sunset"], resolution: "2K", aspect_ratio: "16:9", reference_file_ids: [] },
+    options,
+  );
+  assert.ok(result && typeof result === "object" && Symbol.asyncIterator in result);
+  const outcomes = [];
+  for await (const outcome of result as AsyncIterable<unknown>) outcomes.push(outcome);
+  assert.deepEqual(
+    outcomes.map((outcome) => (outcome as { status: string }).status),
+    ["running", "completed"],
+  );
+});

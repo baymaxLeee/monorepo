@@ -124,6 +124,10 @@ func (capabilityResolverStub) ResolveProvider(context.Context, application.AuthC
 	return application.RuntimeProviderCapability{ID: "provider-1", Model: "model-1"}, nil
 }
 
+func (capabilityResolverStub) ResolveMedia(context.Context, application.AuthContext) (application.RuntimeMediaCapabilities, error) {
+	return application.RuntimeMediaCapabilities{Providers: []application.RuntimeMediaProviderCapability{}}, nil
+}
+
 func (capabilityResolverStub) ResolvePlugins(context.Context, application.AuthContext, []application.ConversationPluginSelection) (map[string]any, error) {
 	return map[string]any{"snapshotId": "snapshot-1", "plugins": []any{}}, nil
 }
@@ -355,5 +359,39 @@ func TestLocalInferenceDeliversFirstRecordBeforeStreamEnds(t *testing.T) {
 	want := `{"provider":{"id":"provider-1","model":"model-1","baseUrl":"","apiKey":"","contextWindow":0,"maxOutputTokens":0,"supportsImageInput":false},"request":{"messages":[],"providerId":"provider-1"}}`
 	if string(forwarded) != want {
 		t.Fatalf("runtime request body = %s", forwarded)
+	}
+}
+
+func TestLocalMediaInjectsTheAuthorizedCapabilitySnapshot(t *testing.T) {
+	handler, runtime := testRouter(&http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(`{"kind":"image","files":[]}`)),
+	})
+	request := scopedRequest(
+		http.MethodPost,
+		"/local-inference/media",
+		strings.NewReader(`{"tool":"generate_images","ownerRef":"owner","input":{"prompts":["sunset"]}}`),
+	)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
+	}
+	if runtime.request.Path != "/local-inference/media" {
+		t.Fatalf("runtime path = %s", runtime.request.Path)
+	}
+	var forwarded struct {
+		Media   application.RuntimeMediaCapabilities `json:"media"`
+		Request map[string]any                       `json:"request"`
+	}
+	if err := json.NewDecoder(runtime.request.Body).Decode(&forwarded); err != nil {
+		t.Fatal(err)
+	}
+	if forwarded.Media.Providers == nil {
+		t.Fatal("resolved media capability was not injected")
+	}
+	if forwarded.Request["tool"] != "generate_images" || forwarded.Request["ownerRef"] != "owner" {
+		t.Fatalf("forwarded request = %#v", forwarded.Request)
 	}
 }

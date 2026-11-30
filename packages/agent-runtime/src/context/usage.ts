@@ -40,6 +40,13 @@ export function runtimeTokenUsage(value: unknown): RuntimeTokenUsage {
   };
 }
 
+/** Tokens retained in the next model context after a completed sample.
+ * Provider totals can include hidden reasoning that is not replayed. */
+export function activeContextTokensFromUsage(usage: RuntimeTokenUsage): number | null {
+  if (usage.inputTokens == null) return null;
+  return usage.inputTokens + Math.max(0, (usage.outputTokens ?? 0) - (usage.reasoningTokens ?? 0));
+}
+
 export function addRuntimeTokenUsage(left: RuntimeTokenUsage, right: RuntimeTokenUsage): RuntimeTokenUsage {
   return {
     inputTokens: addToken(left.inputTokens, right.inputTokens),
@@ -216,6 +223,19 @@ export function finalizeSessionContext(
     breakdownEstimated: true,
     categories: scaled.filter((category) => category.tokens > 0),
   };
+}
+
+/** Rebases the last category split onto the active-context count used by the
+ * compaction decision. This is an estimated transient snapshot: newly returned
+ * tool content is attributed to the session category. */
+export function rebaseSessionContextSnapshot(
+  previous: SessionContextSnapshot | undefined,
+  activeContextTokens: number,
+): SessionContextSnapshot {
+  return finalizeSessionContext(
+    { categories: previous?.categories ?? [{ id: "session", tokens: 0 }] },
+    { ...EMPTY_RUNTIME_TOKEN_USAGE, inputTokens: Math.max(0, activeContextTokens) },
+  )!;
 }
 
 /** Validates a persisted model-context snapshot at its journal boundary. */

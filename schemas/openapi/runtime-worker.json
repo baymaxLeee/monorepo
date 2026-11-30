@@ -347,7 +347,8 @@
         "additionalProperties": false,
         "required": [
           "assetId",
-          "revisionId"
+          "revisionId",
+          "mediaType"
         ],
         "properties": {
           "assetId": {
@@ -357,6 +358,10 @@
           "revisionId": {
             "type": "string",
             "format": "uuid"
+          },
+          "mediaType": {
+            "type": "string",
+            "pattern": "^(image|video|audio)/"
           }
         }
       },
@@ -432,7 +437,7 @@
           },
           "references": {
             "type": "array",
-            "maxItems": 5,
+            "maxItems": 50,
             "items": {
               "$ref": "#/components/schemas/VideoReference"
             }

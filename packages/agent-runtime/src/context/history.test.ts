@@ -59,6 +59,9 @@ test("compacts the old prefix, installs its checkpoint, and preserves the recent
     saveCheckpoint: async (checkpoint) => {
       saved = checkpoint;
     },
+    onContextUsage: (activeContextTokens) => {
+      events.push({ activeContextTokens });
+    },
     onCompaction: (event) => events.push(event),
   });
 
@@ -71,6 +74,7 @@ test("compacts the old prefix, installs its checkpoint, and preserves the recent
   assert.match(JSON.stringify(result.messages[0]), /a{10,}.*truncated.*a{10,}/s);
   assert.match(JSON.stringify(result.messages[2]), /continue here/);
   assert.deepEqual(events, [
+    { activeContextTokens: 1188 },
     { state: "started", phase: "history" },
     { state: "completed", phase: "history" },
   ]);

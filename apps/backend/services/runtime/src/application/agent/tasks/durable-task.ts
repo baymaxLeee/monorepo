@@ -1,4 +1,4 @@
-import { getTask, startTask, watchTask, type Task } from "../../../infrastructure/clients/worker.js";
+import { cancelTaskByOwner, getTask, startTask, watchTask, type Task } from "../../../infrastructure/clients/worker.js";
 
 type StartTaskInput = Parameters<typeof startTask>[0];
 
@@ -6,6 +6,7 @@ interface DurableTaskClient {
   start(input: StartTaskInput): Promise<Task>;
   get(id: string, ownerRef: string): Promise<Task>;
   watch(id: string, ownerRef: string, signal?: AbortSignal): AsyncIterable<{ task: Task }>;
+  cancel(input: StartTaskInput): Promise<Task>;
   waitBeforeReconnect(signal?: AbortSignal): Promise<void>;
 }
 
@@ -13,6 +14,7 @@ const client: DurableTaskClient = {
   start: startTask,
   get: getTask,
   watch: watchTask,
+  cancel: cancelTaskByOwner,
   waitBeforeReconnect: (signal) =>
     new Promise((resolve, reject) => {
       const finish = () => {
@@ -50,21 +52,30 @@ export async function runDurableTask(
   taskClient: DurableTaskClient = client,
 ): Promise<Task> {
   signal?.throwIfAborted();
-  let task = await taskClient.start(input);
-  if (terminal(task)) return completed(task);
-
-  while (true) {
-    signal?.throwIfAborted();
-    for await (const frame of taskClient.watch(task.id, input.ownerRef, signal)) {
-      task = frame.task;
-      if (terminal(task)) return completed(task);
-    }
-
-    // A stream may end while admission is still queued and has no Workflow run
-    // linked yet. Re-read committed state, then reconnect without resubmitting.
-    signal?.throwIfAborted();
-    task = await taskClient.get(task.id, input.ownerRef);
+  let admitted = false;
+  try {
+    let task = await taskClient.start(input);
+    admitted = true;
     if (terminal(task)) return completed(task);
-    await taskClient.waitBeforeReconnect(signal);
+
+    while (true) {
+      signal?.throwIfAborted();
+      for await (const frame of taskClient.watch(task.id, input.ownerRef, signal)) {
+        task = frame.task;
+        if (terminal(task)) return completed(task);
+      }
+
+      // A stream may end while admission is still queued and has no Workflow run
+      // linked yet. Re-read committed state, then reconnect without resubmitting.
+      signal?.throwIfAborted();
+      task = await taskClient.get(task.id, input.ownerRef);
+      if (terminal(task)) return completed(task);
+      await taskClient.waitBeforeReconnect(signal);
+    }
+  } catch (error) {
+    if (admitted && (signal?.aborted || (error instanceof Error && error.name === "AbortError"))) {
+      await taskClient.cancel(input).catch(() => undefined);
+    }
+    throw error;
   }
 }

@@ -102,7 +102,7 @@ export class DesktopAuth {
   }
   async fetch(path: string, init?: RequestInit) {
     if (
-      !/^\/api\/chat-server\/local-inference\/(config\?provider_id=[^&]+&reasoning_effort=(?:none|minimal|low|medium|high|xhigh|max)|stream|web-search|plugins\/resolve)$/.test(
+      !/^\/api\/chat-server\/local-inference\/(config\?provider_id=[^&]+&reasoning_effort=(?:none|minimal|low|medium|high|xhigh|max)|stream|media|web-search|plugins\/resolve)$/.test(
         path,
       )
     )
@@ -113,7 +113,7 @@ export class DesktopAuth {
     if (this.scope !== scope || !this.token) throw new Error("登录身份已改变");
     init?.signal?.throwIfAborted();
     const signal =
-      path === "/api/chat-server/local-inference/stream"
+      path === "/api/chat-server/local-inference/stream" || path === "/api/chat-server/local-inference/media"
         ? init?.signal
         : AbortSignal.any([AbortSignal.timeout(5 * 60_000), ...(init?.signal ? [init.signal] : [])]);
     const response = await net.fetch(`${this.origin}${path}`, {

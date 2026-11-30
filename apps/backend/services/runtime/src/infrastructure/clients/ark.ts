@@ -7,29 +7,51 @@ const VIDEO_TASKS_PATH = "/contents/generations/tasks";
 export interface SeedanceCaps {
   maxClipSeconds: number;
   durationField: "duration" | "seconds";
-  multiImageReference: boolean;
+  maxReferenceImages: number;
+  maxReferenceVideos: number;
+  maxReferenceAudios: number;
+  audioOnlyReference: boolean;
 }
 
 export function seedanceCaps(model: string): SeedanceCaps {
   const m = (model ?? "").toLowerCase();
+  if (/seedance[-_ ]?2[-_. ]?5.*flash/.test(m)) {
+    return {
+      maxClipSeconds: 30,
+      durationField: "duration",
+      maxReferenceImages: 10,
+      maxReferenceVideos: 5,
+      maxReferenceAudios: 5,
+      audioOnlyReference: true,
+    };
+  }
   if (/seedance[-_ ]?2[-_. ]?5([-_.]|$)/.test(m)) {
     return {
       maxClipSeconds: 30,
       durationField: "duration",
-      multiImageReference: true,
+      maxReferenceImages: 30,
+      maxReferenceVideos: 10,
+      maxReferenceAudios: 10,
+      audioOnlyReference: true,
     };
   }
   if (/seedance[-_ ]?2([-_.]|$)/.test(m)) {
     return {
       maxClipSeconds: 15,
       durationField: "duration",
-      multiImageReference: true,
+      maxReferenceImages: 9,
+      maxReferenceVideos: 3,
+      maxReferenceAudios: 3,
+      audioOnlyReference: false,
     };
   }
   return {
     maxClipSeconds: 10,
     durationField: "seconds",
-    multiImageReference: false,
+    maxReferenceImages: 1,
+    maxReferenceVideos: 0,
+    maxReferenceAudios: 0,
+    audioOnlyReference: false,
   };
 }
 
@@ -52,10 +74,49 @@ export interface ArkVideoSnapshot {
   error?: string;
 }
 
-export type ArkImageRole = "reference_image";
-export interface ArkImageRef {
+export type ArkMediaType = "image" | "video" | "audio";
+export interface ArkMediaRef {
   url: string;
-  role: ArkImageRole;
+  type: ArkMediaType;
+}
+
+const SEEDANCE_REFERENCE_MEDIA_TYPES = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "video/mp4",
+  "video/quicktime",
+  "audio/mpeg",
+  "audio/wav",
+  "audio/x-wav",
+]);
+
+export function supportsSeedanceReferenceMediaType(mediaType: string): boolean {
+  return SEEDANCE_REFERENCE_MEDIA_TYPES.has(mediaType.toLowerCase());
+}
+
+export function validateSeedanceReferences(model: string, mediaTypes: readonly string[]): void {
+  const caps = seedanceCaps(model);
+  const counts = { image: 0, video: 0, audio: 0 };
+  for (const mediaType of mediaTypes) {
+    if (!supportsSeedanceReferenceMediaType(mediaType)) {
+      throw new Error(`video model ${model} does not support reference media type ${mediaType}`);
+    }
+    const type = mediaType.split("/", 1)[0] as keyof typeof counts;
+    counts[type] += 1;
+  }
+  if (
+    counts.image > caps.maxReferenceImages ||
+    counts.video > caps.maxReferenceVideos ||
+    counts.audio > caps.maxReferenceAudios
+  ) {
+    throw new Error(
+      `video model ${model} supports at most ${caps.maxReferenceImages} image, ${caps.maxReferenceVideos} video, and ${caps.maxReferenceAudios} audio references`,
+    );
+  }
+  if (mediaTypes.length > 0 && counts.audio === mediaTypes.length && !caps.audioOnlyReference) {
+    throw new Error(`video model ${model} does not support audio-only references`);
+  }
 }
 
 export function arkApiRoot(baseUrl: string): string {
@@ -71,14 +132,26 @@ export function arkApiRoot(baseUrl: string): string {
 
 type ArkContentItem =
   | { type: "text"; text: string }
-  | { type: "image_url"; image_url: { url: string }; role: ArkImageRole };
+  | { type: "image_url"; image_url: { url: string }; role: "reference_image" }
+  | { type: "video_url"; video_url: { url: string }; role: "reference_video" }
+  | { type: "audio_url"; audio_url: { url: string }; role: "reference_audio" };
+
+function arkReferenceContent(reference: ArkMediaRef): ArkContentItem {
+  if (reference.type === "image") {
+    return { type: "image_url", image_url: { url: reference.url }, role: "reference_image" };
+  }
+  if (reference.type === "video") {
+    return { type: "video_url", video_url: { url: reference.url }, role: "reference_video" };
+  }
+  return { type: "audio_url", audio_url: { url: reference.url }, role: "reference_audio" };
+}
 
 export async function createArkVideoTask(input: {
   baseUrl: string;
   apiKey: string;
   model: string;
   prompt: string;
-  images: ArkImageRef[];
+  references: ArkMediaRef[];
   seconds: number;
   seed?: number;
   ratio: string;
@@ -88,13 +161,12 @@ export async function createArkVideoTask(input: {
   const caps = seedanceCaps(input.model);
   const url = `${arkApiRoot(input.baseUrl)}${VIDEO_TASKS_PATH}`;
 
-  const images = input.images;
   const content: ArkContentItem[] = [{ type: "text", text: input.prompt }];
-  for (const image of images) {
-    content.push({ type: "image_url", image_url: { url: image.url }, role: image.role });
+  for (const reference of input.references) {
+    content.push(arkReferenceContent(reference));
   }
 
-  const inReferenceMode = images.some((image) => image.role === "reference_image");
+  const inReferenceMode = input.references.length > 0;
   const durationSeconds = clampArkDuration(input.seconds);
   const durationValue = caps.durationField === "duration" ? durationSeconds : String(durationSeconds);
 
@@ -128,7 +200,9 @@ export async function createArkVideoTask(input: {
     taskId: data.id,
     requestedSeconds: input.seconds,
     durationSent: durationValue,
-    referenceImages: images.filter((i) => i.role === "reference_image").length,
+    referenceImages: input.references.filter((reference) => reference.type === "image").length,
+    referenceVideos: input.references.filter((reference) => reference.type === "video").length,
+    referenceAudios: input.references.filter((reference) => reference.type === "audio").length,
     mode: inReferenceMode ? "reference" : "text",
   });
   return data.id;

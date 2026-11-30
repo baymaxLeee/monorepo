@@ -52,3 +52,56 @@ test("Runtime no longer exposes product plugin resolution", async () => {
   });
   assert.equal(response.status, 404);
 });
+
+test("local media rejects reference bytes that do not match the requested handles before provider execution", async () => {
+  markBootReady();
+  const response = await createApp().request("/local-inference/media", {
+    method: "POST",
+    headers: workloadHeaders,
+    body: JSON.stringify({
+      media: { providers: [] },
+      request: {
+        tool: "generate_images",
+        ownerRef: "a".repeat(64),
+        input: {
+          prompts: ["edit the image"],
+          resolution: "2K",
+          aspect_ratio: "1:1",
+          reference_file_ids: ["reference.png"],
+        },
+        references: [],
+      },
+    }),
+  });
+  assert.equal(response.status, 400);
+});
+
+test("local image generation rejects an uploaded audio reference before Storage or provider execution", async () => {
+  markBootReady();
+  const response = await createApp().request("/local-inference/media", {
+    method: "POST",
+    headers: workloadHeaders,
+    body: JSON.stringify({
+      media: { providers: [] },
+      request: {
+        tool: "generate_images",
+        ownerRef: "b".repeat(64),
+        input: {
+          prompts: ["edit the image"],
+          resolution: "2K",
+          aspect_ratio: "1:1",
+          reference_file_ids: ["reference.wav"],
+        },
+        references: [
+          {
+            fileId: "reference.wav",
+            filename: "reference.wav",
+            mediaType: "audio/wav",
+            bytesBase64: Buffer.from("RIFF").toString("base64"),
+          },
+        ],
+      },
+    }),
+  });
+  assert.equal(response.status, 400);
+});

@@ -3,7 +3,13 @@ import test from "node:test";
 
 import type { LanguageModelV4Prompt } from "@ai-sdk/provider";
 
-import { estimateSessionContext, finalizeSessionContext, parseSessionContextSnapshot } from "./usage.js";
+import {
+  activeContextTokensFromUsage,
+  estimateSessionContext,
+  finalizeSessionContext,
+  parseSessionContextSnapshot,
+  rebaseSessionContextSnapshot,
+} from "./usage.js";
 
 const prompt = [
   {
@@ -49,6 +55,42 @@ test("falls back to the portable estimate before a provider reports usage", () =
   assert.equal(
     snapshot.usedTokens,
     estimate.categories.reduce((sum, category) => sum + category.tokens, 0),
+  );
+});
+
+test("excludes hidden reasoning from the context retained for the next sample", () => {
+  assert.equal(
+    activeContextTokensFromUsage({
+      inputTokens: 146_400,
+      outputTokens: 131_000,
+      cachedInputTokens: 0,
+      reasoningTokens: 130_000,
+      totalTokens: 277_400,
+    }),
+    147_400,
+  );
+});
+
+test("rebases the visible usage before compaction and attributes new tool output to conversation", () => {
+  const previous = finalizeSessionContext(estimateSessionContext({ prompt, toolSources: new Map() }), {
+    inputTokens: 100,
+    outputTokens: 20,
+    cachedInputTokens: 0,
+    reasoningTokens: 8,
+    totalTokens: 120,
+  });
+  assert.ok(previous);
+
+  const current = rebaseSessionContextSnapshot(previous, 250);
+  assert.ok(current);
+  assert.equal(current.usedTokens, 250);
+  assert.equal(
+    current.categories.reduce((sum, category) => sum + category.tokens, 0),
+    250,
+  );
+  assert.ok(
+    current.categories.find((category) => category.id === "session")!.tokens >
+      previous.categories.find((category) => category.id === "session")!.tokens,
   );
 });
 

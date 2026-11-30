@@ -7,7 +7,6 @@ import {
   type ResolvedPluginSet,
   type ResolvedTurnPluginSnapshot,
   type SkillSource,
-  withToolExposure,
   createPortableToolRegistry,
   buildAgentToolRouter,
   type AgentToolManifest,
@@ -60,7 +59,7 @@ function catalogDigest(manifests: AgentToolManifest[]): string {
 }
 
 function domainManifests(): AgentToolManifest[] {
-  return createMediaToolManifests().map((manifest) => withToolExposure(manifest, "deferred"));
+  return createMediaToolManifests();
 }
 
 /** Runtime-owned assembly of core tools plus an already authorized Turn plugin snapshot. */

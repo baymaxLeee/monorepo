@@ -12,6 +12,7 @@ import {
   retryableModelStreamMiddleware,
   EMPTY_RUNTIME_TOKEN_USAGE,
   finalizeSessionContext,
+  rebaseSessionContextSnapshot,
   StoredResponseChain,
 } from "@repo/agent-runtime";
 import { InvalidToolInputError } from "ai";
@@ -188,6 +189,7 @@ export async function prepareCloudTurn(input: CloudTurnInput, toolCatalog: ToolC
   }).render();
   const providerBinding = createInferenceModel(provider, input.reasoningEffort);
   const providerModel = providerBinding.model;
+  const compactionModel = createInferenceModel(provider, input.reasoningEffort, "stateless").model;
   const responseChain = new StoredResponseChain(providerBinding.continuation, {
     previousResponseId: input.previousResponseId,
     resetReason: input.previousResponseResetReason,
@@ -197,6 +199,12 @@ export async function prepareCloudTurn(input: CloudTurnInput, toolCatalog: ToolC
     emit: (event) => input.onModelRetry?.(event),
   });
   const { toolOrder, toolSources } = resolvedTools;
+  let latestContextSnapshot: ReturnType<typeof finalizeSessionContext> | undefined;
+  const publishContextSnapshot = (snapshot: ReturnType<typeof finalizeSessionContext>, estimated: boolean) => {
+    if (!snapshot) return;
+    latestContextSnapshot = snapshot;
+    input.onContextUsage?.({ snapshot, estimated });
+  };
   const contextCaptureMiddleware: LanguageModelV4Middleware = {
     specificationVersion: "v4",
     transformParams: async ({ params }) => {
@@ -207,7 +215,7 @@ export async function prepareCloudTurn(input: CloudTurnInput, toolCatalog: ToolC
       });
       contextEstimates.set(currentStepNumber, contextEstimate);
       const contextSnapshot = finalizeSessionContext(contextEstimate, EMPTY_RUNTIME_TOKEN_USAGE);
-      if (contextSnapshot) input.onContextUsage?.({ snapshot: contextSnapshot, estimated: true });
+      publishContextSnapshot(contextSnapshot, true);
       await observe(
         "capture model context",
         captureModelStepContext({
@@ -226,6 +234,7 @@ export async function prepareCloudTurn(input: CloudTurnInput, toolCatalog: ToolC
   const settings: RuntimeTurnSettings<AgentRuntimeContext> & { tools: ToolSet; instructions: string } = {
     id: "chat-agent",
     model: providerModel,
+    compactionModel,
     telemetry: agentModelTelemetry(),
     middleware: [retryableModelStreamMiddleware, contextCaptureMiddleware],
     instructions,
@@ -259,6 +268,12 @@ export async function prepareCloudTurn(input: CloudTurnInput, toolCatalog: ToolC
     compactionRetry: modelRetry,
     remoteCompaction: providerBinding.remoteCompaction,
     onCompactionUsage: input.onCompactionUsage,
+    onContextUsage: (activeContextTokens) => {
+      publishContextSnapshot(
+        rebaseSessionContextSnapshot(latestContextSnapshot ?? undefined, activeContextTokens),
+        true,
+      );
+    },
     onCompaction: input.onCompaction,
     onHistoryReplacement: () => {
       responseChain.reset("history_replaced");
@@ -301,11 +316,7 @@ export async function prepareCloudTurn(input: CloudTurnInput, toolCatalog: ToolC
       const contextUsage = extractUsageTokens(event.usage);
       const completedResponse = responseChain.complete(event);
       const contextSnapshot = finalizeSessionContext(contextEstimate, contextUsage);
-      if (contextSnapshot)
-        input.onContextUsage?.({
-          snapshot: contextSnapshot,
-          estimated: !(contextUsage.inputTokens != null && contextUsage.inputTokens > 0),
-        });
+      publishContextSnapshot(contextSnapshot, !(contextUsage.inputTokens != null && contextUsage.inputTokens > 0));
       const span = modelStepSpans.get(currentStepNumber);
       if (span) {
         modelStepSpans.delete(currentStepNumber);

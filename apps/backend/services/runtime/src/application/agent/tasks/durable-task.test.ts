@@ -63,6 +63,7 @@ test("durable tool waits for the admitted task result", async () => {
         yield { task: snapshot("running") };
         yield { task: snapshot("completed", { images: [{ file: "image.png" }] }) };
       },
+      cancel: async () => assert.fail("completed task must not cancel"),
       waitBeforeReconnect: async () => assert.fail("completed stream must not reconnect"),
     },
   );
@@ -108,6 +109,7 @@ test("durable tool reattaches when the first stream ends before Workflow linkage
         watches += 1;
         if (watches > 1) yield { task: snapshot("completed", { ok: true }) };
       },
+      cancel: async () => assert.fail("completed task must not cancel"),
       waitBeforeReconnect: async () => undefined,
     },
   );
@@ -148,6 +150,7 @@ test("durable tool reports a terminal task failure", async () => {
         async *watch() {
           assert.fail("terminal task must not stream");
         },
+        cancel: async () => assert.fail("failed task must not cancel"),
         waitBeforeReconnect: async () => assert.fail("terminal task must not reconnect"),
       },
     ),
@@ -193,10 +196,55 @@ test("durable task helper does not submit an already-aborted tool call", async (
         async *watch() {
           yield { task };
         },
+        cancel: async () => assert.fail("unadmitted task must not cancel"),
         waitBeforeReconnect: async () => undefined,
       },
     ),
     { name: "AbortError" },
   );
   assert.equal(called, false);
+});
+
+test("aborting an admitted durable tool cancels the owner task", async () => {
+  const controller = new AbortController();
+  let cancellations = 0;
+  const input = {
+    type: "image-generation" as const,
+    ownerRef: "tool-call",
+    payload: {
+      provider: {
+        id: "provider",
+        model: "image-model",
+        baseUrl: "https://provider.example/v1",
+        apiKey: "secret",
+        contextWindow: 0,
+        maxOutputTokens: 0,
+        pricing: null,
+        providerKind: "image" as const,
+        isDefault: true,
+      },
+      prompts: ["image"],
+      size: "2048x2048",
+      references: [],
+      idempotencyKey: "tool-call",
+    },
+  };
+
+  await assert.rejects(
+    runDurableTask(input, controller.signal, {
+      start: async () => task,
+      get: async () => task,
+      async *watch() {
+        controller.abort(new DOMException("stopped", "AbortError"));
+        controller.signal.throwIfAborted();
+      },
+      cancel: async () => {
+        cancellations += 1;
+        return snapshot("cancelled");
+      },
+      waitBeforeReconnect: async () => undefined,
+    }),
+    { name: "AbortError" },
+  );
+  assert.equal(cancellations, 1);
 });

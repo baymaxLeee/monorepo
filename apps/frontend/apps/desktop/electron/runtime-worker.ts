@@ -9,6 +9,7 @@ import { inferenceConfigSchema } from "../contracts/inference.generated";
 import { appToolCall, cancelAppCall } from "./local-app-call";
 import { historyRequest, parseLocalUserMessageParts } from "./local-user-message";
 import { importAttachmentRequest, workspaceFileRequest } from "./runtime/attachments";
+import { remoteMediaResultSchema } from "./runtime/media-tools";
 import { DesktopSessionManager } from "./runtime/session-manager";
 
 const port = process.parentPort;
@@ -68,6 +69,7 @@ async function dispatch(method: string, payload: unknown) {
       resolvePlugins: async (activations, signal) =>
         (await request("plugins", { activations }, signal)) as ResolvedTurnPluginSnapshot,
       webSearch: async (input, signal) => webSearchOutputSchema.parse(await request("web-search", input, signal)),
+      media: async (input, signal) => remoteMediaResultSchema.parse(await request("media", input, signal)),
       call: async (body, signal) => {
         signal?.throwIfAborted();
         const id = body.requestId;

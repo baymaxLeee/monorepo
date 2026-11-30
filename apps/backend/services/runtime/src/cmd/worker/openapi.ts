@@ -62,10 +62,11 @@ const imageReferenceSchema = {
 const videoReferenceSchema = {
   type: "object",
   additionalProperties: false,
-  required: ["assetId", "revisionId"],
+  required: ["assetId", "revisionId", "mediaType"],
   properties: {
     assetId: { type: "string", format: "uuid" },
     revisionId: { type: "string", format: "uuid" },
+    mediaType: { type: "string", pattern: "^(image|video|audio)/" },
   },
 };
 
@@ -105,7 +106,7 @@ const videoGenerationTaskPayloadSchema = {
     sessionId: { type: "string" },
     provider: ref("ProviderCapability"),
     prompt: { type: "string", minLength: 1, maxLength: 4_000 },
-    references: { type: "array", maxItems: 5, items: ref("VideoReference") },
+    references: { type: "array", maxItems: 50, items: ref("VideoReference") },
     ratio: { type: "string" },
     resolution: { type: "string" },
     durationSeconds: { type: "integer", minimum: 4, maximum: 30 },

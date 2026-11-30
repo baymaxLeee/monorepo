@@ -75,6 +75,9 @@ func (titleCapabilityResolverStub) ResolveTurn(context.Context, AuthContext, *st
 func (titleCapabilityResolverStub) ResolveProvider(context.Context, AuthContext, *string) (RuntimeProviderCapability, error) {
 	return RuntimeProviderCapability{}, nil
 }
+func (titleCapabilityResolverStub) ResolveMedia(context.Context, AuthContext) (RuntimeMediaCapabilities, error) {
+	return RuntimeMediaCapabilities{}, nil
+}
 func (titleCapabilityResolverStub) ResolvePlugins(context.Context, AuthContext, []ConversationPluginSelection) (map[string]any, error) {
 	return map[string]any{}, nil
 }

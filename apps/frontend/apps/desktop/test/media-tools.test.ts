@@ -1,0 +1,42 @@
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterEach, describe, expect, it } from "vitest";
+
+import type { LocalThread } from "../contracts/bridge.generated";
+import { resolveLocalMediaReferences } from "../electron/runtime/media-tools";
+
+const temporaryDirectories: string[] = [];
+
+afterEach(async () => {
+  await Promise.all(temporaryDirectories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })));
+});
+
+describe("local media references", () => {
+  it("resolves an uploaded audio attachment for video generation and rejects it for image generation", async () => {
+    const root = await mkdtemp(join(tmpdir(), "desktop-media-reference-"));
+    temporaryDirectories.push(root);
+    const workspace = join(root, "workspace");
+    const attachmentRoot = join(root, "attachments");
+    await Promise.all([mkdir(workspace), mkdir(attachmentRoot)]);
+    const path = join(attachmentRoot, "reference.wav");
+    const bytes = Buffer.from("RIFF-reference-audio");
+    await writeFile(path, bytes);
+    const thread = { workspace, messages: [] } as unknown as LocalThread;
+
+    await expect(
+      resolveLocalMediaReferences(thread, [path], ["image/", "video/", "audio/"], attachmentRoot),
+    ).resolves.toEqual([
+      {
+        fileId: path,
+        filename: "reference.wav",
+        mediaType: "audio/wav",
+        bytesBase64: bytes.toString("base64"),
+      },
+    ]);
+    await expect(resolveLocalMediaReferences(thread, [path], ["image/"], attachmentRoot)).rejects.toThrow(
+      "不适用于当前工具",
+    );
+  });
+});

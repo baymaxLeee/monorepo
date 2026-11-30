@@ -71,6 +71,7 @@ function providerOptions(options: {
   return {
     parallelToolCalls: options.parallelToolCalls ?? undefined,
     reasoningEffort: options.reasoningEffort ?? undefined,
+    forceReasoning: options.reasoningEffort != null ? true : undefined,
     store: options.store ?? true,
   };
 }

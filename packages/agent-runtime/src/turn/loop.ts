@@ -8,10 +8,11 @@ import {
   type UserModelMessage,
 } from "ai";
 
-import { estimateModelContextTokens } from "../context/active-context.js";
+import { estimateModelContextTokens, resolveActiveContextTokens } from "../context/active-context.js";
 import { compactTranscript, type RuntimeCompactionState } from "../context/compaction.js";
 import type { RemoteCheckpoint } from "../context/remote-compaction.js";
 import { compactBeforeSampling } from "../context/step-compaction.js";
+import { activeContextTokensFromUsage, runtimeTokenUsage } from "../context/usage.js";
 import { isUserInput } from "../context/user-retention.js";
 import type { RuntimeTurnSettings } from "./settings.js";
 
@@ -42,9 +43,11 @@ export function createAgentLoop<C extends Record<string, unknown>>(
   const {
     middleware = [],
     prepareStep,
+    compactionModel,
     contextLimits,
     remoteCompaction,
     onCompactionUsage,
+    onContextUsage,
     onCompaction,
     compactionRetry,
     onHistoryReplacement,
@@ -67,13 +70,20 @@ export function createAgentLoop<C extends Record<string, unknown>>(
       while (lastModelOutput >= 0 && local[lastModelOutput]?.role !== "assistant") lastModelOutput--;
       let state: RuntimeCompactionState | RemoteCheckpoint | undefined;
       let toolCallIds: string[] = [];
+      const previousActiveContextTokens = activeContextTokensFromUsage(runtimeTokenUsage(latest.usage)) ?? undefined;
+      const unreportedTokens =
+        lastModelOutput >= 0 ? estimateModelContextTokens(local.slice(lastModelOutput + 1)) : undefined;
+      const activeContextTokens = resolveActiveContextTokens({
+        projectedTokens: estimateModelContextTokens(local),
+        confirmedTokens: previousActiveContextTokens,
+        unreportedTokens,
+      });
+      await onContextUsage?.(activeContextTokens);
       const bounded = await compactBeforeSampling({
         messages: local,
         userInputs,
         limits: contextLimits,
-        previousActiveContextTokens: latest.usage.totalTokens,
-        unreportedTokens:
-          lastModelOutput >= 0 ? estimateModelContextTokens(local.slice(lastModelOutput + 1)) : undefined,
+        activeContextTokens,
         stepBoundary:
           stepCheckpoint &&
           ((messages, keep) => {
@@ -112,7 +122,7 @@ export function createAgentLoop<C extends Record<string, unknown>>(
         summarize: async (transcript) => {
           state = (
             await compactTranscript({
-              model: options.model,
+              model: compactionModel ?? options.model,
               limits: contextLimits,
               transcript,
               signal: ownerSignal,

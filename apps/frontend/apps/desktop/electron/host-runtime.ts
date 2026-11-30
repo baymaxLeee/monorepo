@@ -129,11 +129,13 @@ export class RuntimeHost {
                 `/api/chat-server/local-inference/config?provider_id=${encodeURIComponent((message.payload as { providerId: string }).providerId)}&reasoning_effort=${encodeURIComponent((message.payload as { reasoningEffort: string }).reasoningEffort)}`,
                 { signal: AbortSignal.any([abort.signal, AbortSignal.timeout(15_000)]) },
               )
-            : method === "web-search" || method === "plugins"
+            : method === "web-search" || method === "plugins" || method === "media"
               ? this.fetchApi(
                   method === "plugins"
                     ? "/api/chat-server/local-inference/plugins/resolve"
-                    : "/api/chat-server/local-inference/web-search",
+                    : method === "media"
+                      ? "/api/chat-server/local-inference/media"
+                      : "/api/chat-server/local-inference/web-search",
                   {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },

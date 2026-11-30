@@ -399,6 +399,21 @@ func (service *Service) ProxyRuntime(ctx context.Context, scope AuthContext, hea
 			return nil, BadRequest("system plugins require cloud Runtime execution")
 		}
 		return jsonResponse(http.StatusOK, plugins)
+	case "/local-inference/media":
+		if method != http.MethodPost {
+			return nil, BadRequest("local media generation requires POST")
+		}
+		var request map[string]any
+		decoder := json.NewDecoder(body)
+		decoder.UseNumber()
+		if err := decoder.Decode(&request); err != nil {
+			return nil, BadRequest("invalid local media generation request")
+		}
+		media, err := service.capabilities.ResolveMedia(ctx, scope)
+		if err != nil {
+			return nil, err
+		}
+		return service.runtimeJSON(ctx, headers, path, map[string]any{"media": media, "request": request})
 	case "/local-inference/stream":
 		if method != http.MethodPost {
 			return nil, BadRequest("local inference stream requires POST")

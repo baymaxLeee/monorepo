@@ -7,6 +7,7 @@ export type GeneratedImageRef = {
   fileId: string;
   filename: string;
   mediaType: string;
+  workspacePath?: string;
 };
 
 export type GenerateImageOutput = {
@@ -42,6 +43,7 @@ export function parseGenerateImageOutput(output: unknown): GenerateImageOutput |
             fileId: row.file_id,
             filename: typeof row.filename === "string" ? row.filename : "image",
             mediaType: typeof row.media_type === "string" ? row.media_type : "image/png",
+            workspacePath: typeof row.workspace_path === "string" ? row.workspace_path : undefined,
           },
         ];
       })
@@ -67,12 +69,14 @@ export function ChatImageCard({
   output,
   state,
   errorText,
-  onOpen,
+  onOpenFile,
+  onOpenWorkspaceFile,
 }: {
   output: unknown;
   state: string;
   errorText?: string;
-  onOpen: (fileId: string) => void;
+  onOpenFile?: (fileId: string) => void;
+  onOpenWorkspaceFile?: (path: string) => void;
 }) {
   const parsed = parseGenerateImageOutput(output);
   const failed = state === "output-error" || parsed?.ok === false;
@@ -80,13 +84,23 @@ export function ChatImageCard({
   const images = parsed?.images ?? [];
   if ((parsed?.status === "completed" || parsed?.status === "partial") && images.length > 0) {
     const skipped = parsed.failed ?? 0;
+    const firstImage = images[0]!;
+    const open =
+      firstImage.workspacePath && onOpenWorkspaceFile
+        ? () => onOpenWorkspaceFile(firstImage.workspacePath!)
+        : onOpenFile
+          ? () => onOpenFile(firstImage.fileId)
+          : undefined;
+    if (!open) {
+      return null;
+    }
     return (
       <ChatMediaCard
         icon={ImageIcon}
         title={images.length > 1 ? "图片组" : "图片"}
         description={`共 ${images.length} 张`}
         note={skipped > 0 ? `${skipped} 张生成失败${parsed.error ? `：${parsed.error}` : ""}` : undefined}
-        onOpen={() => onOpen(images[0].fileId)}
+        onOpen={open}
       />
     );
   }

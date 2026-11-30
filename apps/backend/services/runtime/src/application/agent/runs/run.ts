@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 
 import {
   RuntimeTurn,
+  rebaseSessionContextSnapshot,
   startTurnTimer,
   resolveContextWindow,
   shouldResetStoredResponseLineage,
@@ -568,6 +569,7 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
         owner: leaseToken,
         sessionId: session.id,
         provider,
+        compactionModel: prepared.settings.compactionModel ?? prepared.settings.model,
         historyRevision: claim.historyRevision,
         historyDigest: stableDigest(modelUiMessages),
         instructionDigest: stableDigest(prepared.settings.instructions ?? null),
@@ -595,6 +597,12 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
           contextUsage = addUsage(contextUsage, usage);
         },
         compactionRetry: prepared.settings.compactionRetry,
+        onContextUsage: (activeContextTokens) => {
+          publishContextUsage({
+            snapshot: rebaseSessionContextSnapshot(previousContext?.snapshot, activeContextTokens),
+            estimated: true,
+          });
+        },
         onCompaction: publishCompaction,
         ...(resume
           ? {

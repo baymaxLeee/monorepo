@@ -11,7 +11,14 @@ test("parses terminal generated Session files", () => {
       kind: "image",
       count: 1,
       failed: 0,
-      images: [{ file_id: "file-id", filename: "image.png", media_type: "image/png" }],
+      images: [
+        {
+          file_id: "file-id",
+          filename: "image.png",
+          media_type: "image/png",
+          workspace_path: "generated-media/image.png",
+        },
+      ],
     },
   });
 
@@ -19,7 +26,14 @@ test("parses terminal generated Session files", () => {
     ok: true,
     status: "completed",
     count: 1,
-    images: [{ fileId: "file-id", filename: "image.png", mediaType: "image/png" }],
+    images: [
+      {
+        fileId: "file-id",
+        filename: "image.png",
+        mediaType: "image/png",
+        workspacePath: "generated-media/image.png",
+      },
+    ],
   });
 });
 
@@ -30,7 +44,12 @@ test("parses a terminal generated video Session file", () => {
     data: {
       kind: "video",
       prompt: "a quiet ocean",
-      file: { file_id: "video-file", filename: "ocean.mp4", media_type: "video/mp4" },
+      file: {
+        file_id: "video-file",
+        filename: "ocean.mp4",
+        media_type: "video/mp4",
+        workspace_path: "generated-media/ocean.mp4",
+      },
     },
   });
 
@@ -39,5 +58,6 @@ test("parses a terminal generated video Session file", () => {
     status: "completed",
     prompt: "a quiet ocean",
     fileId: "video-file",
+    workspacePath: "generated-media/ocean.mp4",
   });
 });

@@ -72,7 +72,13 @@ test("video generation validates a frozen provider capability without business i
     },
     filename: "demo.mp4",
     prompt: "Create a short demo in a clean studio with a moving light.",
-    references: [],
+    references: [
+      {
+        assetId: "00000000-0000-4000-8000-000000000001",
+        revisionId: "00000000-0000-4000-8000-000000000002",
+        mediaType: "audio/mpeg",
+      },
+    ],
     ratio: "16:9",
     resolution: "720p",
     durationSeconds: 4,

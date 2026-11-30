@@ -10,8 +10,23 @@ portable package is consumed by Runtime server and the Electron utility process.
 - Hosts inject model, sandbox, persistence, process and observation capabilities
   plus only their real domain manifests. Duplicate tool names fail closed; hosts
   do not enumerate shared manifests independently.
+- Cloud and Desktop are one product surface. A product tool has one shared name,
+  input/output schema, exposure, discovery text, policy, UI metadata and visible
+  lifecycle here; each host injects only its implementation port. A host must not
+  omit or independently redefine a tool available in the other host. Long-running
+  media tools are deferred on both hosts and become callable only after
+  `tool_search` discovery. Cover every product-tool change with cross-host catalog
+  and interaction tests.
+- Reference media is part of that shared product contract: both hosts accept
+  conversation uploads for reference-guided generation. Image generation accepts
+  image references; video generation accepts image, video and audio references.
+  Keep handles and MIME types host-neutral here, and enforce provider-specific
+  formats/counts only in the injected implementation capability.
 - Keep host concerns out: no service source, database, Electron API, credentials,
-  cloud Storage or host filesystem implementation.
+  Admin/provider lookup, cloud Storage or host filesystem implementation. The
+  package must never resolve product configuration itself or depend upward on an
+  owning service; resolved capabilities and concrete adapters enter through host
+  injection.
 - Preserve AI SDK native message, stream, approval and cancellation protocols.
   Codex/Pi references in the ADR guide semantics and exposure, not package layout
   or a replacement runtime.

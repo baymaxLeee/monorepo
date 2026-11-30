@@ -15,6 +15,7 @@ const REQUEST_TIMEOUT_MS = 60_000;
 const videoReferenceSchema = z.object({
   assetId: z.string().uuid(),
   revisionId: z.string().uuid(),
+  mediaType: z.string().regex(/^(?:image|video|audio)\//),
 });
 
 export const videoGenerationInputSchema = z.object({
@@ -23,7 +24,7 @@ export const videoGenerationInputSchema = z.object({
     message: "video provider capability is required",
   }),
   prompt: z.string().min(1).max(4_000),
-  references: z.array(videoReferenceSchema).max(5),
+  references: z.array(videoReferenceSchema).max(50),
   ratio: z.string().min(1),
   resolution: z.string().min(1),
   durationSeconds: z.number().int().min(ARK_DURATION_MIN).max(ARK_DURATION_MAX),
@@ -51,21 +52,28 @@ async function createVideoStep(input: VideoGenerationInput): Promise<string> {
   ]);
   const { observeTaskCancellation } = cancellationModule;
   const { isTaskCancelled, recordExternalTask } = taskModule;
-  const { createArkVideoTask, deleteArkVideoTask, seedanceCaps } = arkModule;
+  const { createArkVideoTask, deleteArkVideoTask, seedanceCaps, validateSeedanceReferences } = arkModule;
   const { mintAssetDelivery } = storageModule;
   const cancellation = observeTaskCancellation(workflowRunId);
   try {
     const { validateMediaProviderCapability } = await import("../src/infrastructure/provider/capability-validation.js");
     const provider = await validateMediaProviderCapability(input.provider, "video");
-    const referenceLimit = seedanceCaps(provider.model).multiImageReference ? input.references.length : 1;
-    const images = await Promise.all(
-      input.references.slice(0, referenceLimit).map(async (reference) => ({
-        role: "reference_image" as const,
+    const caps = seedanceCaps(provider.model);
+    if (input.durationSeconds > caps.maxClipSeconds) {
+      throw new Error(`video model ${provider.model} supports at most ${caps.maxClipSeconds} seconds`);
+    }
+    validateSeedanceReferences(
+      provider.model,
+      input.references.map((reference) => reference.mediaType),
+    );
+    const references = await Promise.all(
+      input.references.map(async (reference) => ({
+        type: reference.mediaType.split("/", 1)[0] as "image" | "video" | "audio",
         url: (
           await mintAssetDelivery({
             assetId: reference.assetId,
             revisionId: reference.revisionId,
-            maxDim: 1536,
+            ...(reference.mediaType.startsWith("image/") ? { maxDim: 1536 } : {}),
           })
         ).url,
       })),
@@ -75,7 +83,7 @@ async function createVideoStep(input: VideoGenerationInput): Promise<string> {
       apiKey: provider.apiKey,
       model: provider.model,
       prompt: input.prompt,
-      images,
+      references,
       seconds: input.durationSeconds,
       ratio: input.ratio,
       resolution: input.resolution,

@@ -13,6 +13,18 @@ Federation remote. Browser product UI remains in Platform/Chat.
   `electron/runtime/` supplies only local journal, workspace, relay, plugin and
   sandbox adapters; it must not define a second loop, input queue, prompt/tool
   protocol or approval policy.
+- Reuse the shared product tool manifests and Chat components used by Cloud.
+  Desktop assembles its own implementation port (including cloud-backed media
+  execution and local verified-file persistence) but must preserve the same tool
+  names, schemas, deferred `tool_search` exposure, approvals, progress, terminal
+  outcomes and user interaction. Adding a Cloud product tool requires the Desktop
+  adapter and a parity regression test in the same change; do not ship a silent
+  local omission or a Desktop-only substitute contract.
+- Local reference-guided generation must accept the same uploaded image, video
+  and audio media as Cloud. Resolve handles only inside the selected workspace or
+  thread attachment root, validate regular files and MIME types, then pass bytes
+  through the injected media port; never teach the shared Runtime about Electron
+  paths or platform configuration.
 - Only an authorized native directory selection may import a plugin. Resolve
   personal installs under authenticated identity scope and pass platform choices
   to Admin.

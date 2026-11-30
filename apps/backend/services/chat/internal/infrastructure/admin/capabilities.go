@@ -97,7 +97,7 @@ func (resolver *CapabilityResolver) ResolveTurn(
 	if err != nil {
 		return application.TurnCapabilities{}, err
 	}
-	media, err := resolver.resolveMedia(ctx, scope)
+	media, err := resolver.ResolveMedia(ctx, scope)
 	if err != nil {
 		return application.TurnCapabilities{}, err
 	}
@@ -143,7 +143,7 @@ func (resolver *CapabilityResolver) ResolveProvider(
 	}, nil
 }
 
-func (resolver *CapabilityResolver) resolveMedia(
+func (resolver *CapabilityResolver) ResolveMedia(
 	ctx context.Context,
 	scope application.AuthContext,
 ) (application.RuntimeMediaCapabilities, error) {
