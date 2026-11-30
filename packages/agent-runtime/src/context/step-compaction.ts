@@ -23,6 +23,7 @@ export async function compactBeforeSampling(input: {
   messages: ModelMessage[];
   limits: ModelContextLimits;
   userInputs: WeakSet<ModelMessage>;
+  protectedTailLength?: number;
   stepBoundary?: (messages: ModelMessage[], keep: number) => number;
   onReplacement?: (retainedUser: ModelMessage | undefined) => Promise<void>;
   previousActiveContextTokens?: number;
@@ -58,6 +59,11 @@ export async function compactBeforeSampling(input: {
   while (messages[keep]?.role === "tool") keep++;
   if (!keep) return messages;
   keep = input.stepBoundary?.(messages, keep) ?? keep;
+  keep = Math.min(keep, messages.length - (input.protectedTailLength ?? 0));
+  if (!keep) {
+    if (estimated > window.inputCapacity) throw new Error("steering messages exceed model input window");
+    return messages;
+  }
   input.onCompaction?.({ state: "started", phase: "step" });
   const prefix = messages.slice(0, keep);
   const tail = messages.slice(keep);

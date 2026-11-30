@@ -2,6 +2,7 @@ import type { PersistedTurnPluginSnapshot } from "@repo/agent-runtime";
 import { sql } from "drizzle-orm";
 import {
   bigint,
+  boolean,
   foreignKey,
   index,
   integer,
@@ -280,6 +281,7 @@ export const turnLeases = pgTable(
       .notNull()
       .references(() => threadTurns.id, { onDelete: "cascade" }),
     attemptEpoch: bigint("attempt_epoch", { mode: "bigint" }).notNull(),
+    inputBoundaryClosed: boolean("input_boundary_closed").notNull().default(false),
     heartbeatAt: timestamp("heartbeat_at", { mode: "date", withTimezone: true, precision: 6 }).notNull(),
     expiresAt: timestamp("expires_at", { mode: "date", withTimezone: true, precision: 6 }).notNull(),
   },

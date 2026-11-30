@@ -66,20 +66,6 @@ test("owns the input queue before sampling and finalizes host resources once", a
   );
 });
 
-test("preparation failure settles admitted inputs before a host drains its inbox", { timeout: 1000 }, async () => {
-  const turn = new RuntimeTurn();
-  const admission = turn.input.submit("follow up", { id: "one", mode: "follow-up" });
-  await assert.rejects(
-    turn.start(async () => {
-      throw new Error("setup failed");
-    }),
-    /setup failed/,
-  );
-  const result = await admission;
-  assert.equal(result.type, "not-delivered");
-  if (result.type === "not-delivered") assert.equal(result.reason, "error");
-});
-
 test("closing during preparation releases acquired resources without starting the model", async () => {
   let releasePreparation!: () => void;
   const preparing = new Promise<void>((resolve) => {
@@ -122,4 +108,59 @@ test("startup rollback releases resources in reverse acquisition order even when
   );
   await turn.dispose();
   assert.deepEqual(released, ["sandbox", "catalog"]);
+});
+
+test("a supplement admitted as the final answer finishes drives another SDK step", async () => {
+  const turn = new RuntimeTurn();
+  const queued: { id: string; text: string; mode: "follow-up" }[] = [];
+  const prompts: string[] = [];
+  const receipts: string[] = [];
+  const provider = model();
+  const started = await turn.start(async () => ({
+    messages: [{ role: "user", content: "work" }],
+    settings: {
+      model: {
+        ...provider,
+        async doStream(options: Parameters<typeof provider.doStream>[0]) {
+          prompts.push(JSON.stringify(options.prompt));
+          if (prompts.length === 1) queued.push({ id: "late", text: "also check the log", mode: "follow-up" });
+          return provider.doStream(options);
+        },
+      },
+      tools: {},
+    },
+    inputs: {
+      take: () => queued.splice(0),
+      open: () => {},
+      settle: (receipt: { id: string; type: string }) => {
+        receipts.push(receipt.id + "/" + receipt.type);
+      },
+    },
+    host: null,
+  }));
+  await started.result.consumeStream();
+  await turn.dispose();
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[1]!, /also check the log/);
+  assert.deepEqual(receipts, ["late/delivered"]);
+});
+
+test("a failed durable step drain aborts the SDK and surfaces at disposal", async () => {
+  const turn = new RuntimeTurn();
+  const started = await turn.start(async () => ({
+    settings: { model: model(), tools: {} },
+    messages: [{ role: "user", content: "work" }],
+    host: null,
+    inputs: {
+      take(boundary) {
+        if (boundary === "step-end") throw new Error("inbox unavailable");
+        return [];
+      },
+      open() {},
+      settle() {},
+    },
+  }));
+  await started.result.consumeStream();
+  await assert.rejects(turn.dispose(), /inbox unavailable/);
+  assert.equal(turn.cancelled, false);
 });

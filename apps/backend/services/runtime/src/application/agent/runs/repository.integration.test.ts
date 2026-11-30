@@ -51,7 +51,7 @@ import {
 } from "./repository.js";
 import { persistedMessagesToModelUiMessages } from "./run.js";
 import { sandboxExecutionLifecycle } from "./sandbox-executions.js";
-import { acceptAgentRunInput, listAgentRunInputs } from "./steering.js";
+import { acceptAgentRunInput, listAgentRunInputs, agentRunInputStore } from "./steering.js";
 
 const enabled = process.env.RUNTIME_POSTGRES_INTEGRATION === "1";
 
@@ -764,6 +764,24 @@ test("client continuation validation and journal merge share the claim transacti
       },
       toolMetadata: { agent: { execution: "client" } },
     };
+    const supplement = {
+      sessionId,
+      runId: claim.runId,
+      clientMessageId: identifier("input"),
+      mode: "follow-up" as const,
+      text: "keep this context",
+    };
+    await acceptAgentRunInput(supplement);
+    const inbox = agentRunInputStore(lease(claim));
+    assert.deepEqual(await inbox.take("step-end"), [
+      { id: supplement.clientMessageId, text: supplement.text, mode: supplement.mode },
+    ]);
+    await inbox.settle({
+      type: "not-delivered",
+      id: supplement.clientMessageId,
+      message: { role: "user", content: supplement.text },
+      reason: "waiting-for-tool-results",
+    });
     const waiting = await finalizeAgentRunJournal({
       ...lease(claim),
       parts: [awaiting],
@@ -772,6 +790,7 @@ test("client continuation validation and journal merge share the claim transacti
       message: { id: assistantId, status: "ok", content: { version: 2, parts: [awaiting] } },
     });
     assert.equal(waiting.status, "waiting");
+    assert.equal((await listAgentRunInputs(supplement))[0]?.state, "accepted");
     const [waitingMessage] = await getDb().select().from(threadItems).where(eq(threadItems.id, assistantId));
     assert.ok(waitingMessage);
     const operation = {
@@ -850,6 +869,17 @@ test("client continuation validation and journal merge share the claim transacti
     const valid = { ...operation, continuationMessage: response("a") };
     const continued = await claimAgentRunOperation(valid);
     assert.equal(continued.runId, claim.runId, "tool continuation must retain the logical Turn identity");
+    const resumedInbox = agentRunInputStore(lease(continued));
+    assert.deepEqual(await resumedInbox.take("start"), [
+      { id: supplement.clientMessageId, text: supplement.text, mode: supplement.mode },
+    ]);
+    await resumedInbox.settle({
+      type: "delivered",
+      id: supplement.clientMessageId,
+      message: { role: "user", content: supplement.text },
+      stepNumber: 0,
+    });
+    assert.equal((await listAgentRunInputs(supplement))[0]?.state, "delivered");
     assert.equal(continued.startedAt, claim.startedAt);
     assert.equal(continued.attemptEpoch, claim.attemptEpoch + 1n);
     assert.equal((await getDb().select().from(threadTurns).where(eq(threadTurns.threadId, sessionId))).length, 1);
@@ -1034,6 +1064,14 @@ test(
         input: { command: "echo hello" },
         approval: { id: "approval-once" },
       };
+      const pending = {
+        sessionId,
+        runId: claim.runId,
+        clientMessageId: identifier("input"),
+        text: "queued before approval",
+        mode: "follow-up" as const,
+      };
+      await acceptAgentRunInput(pending);
       const waiting = await finalizeAgentRunJournal({
         ...lease(claim),
         parts: [approvalRequest],
@@ -1046,6 +1084,10 @@ test(
 
       assert.equal(await cancelRun(sessionId, claim.runId), true);
       assert.equal(await cancelRun(sessionId, claim.runId), true, "repeated cancellation must be idempotent");
+      assert.deepEqual(
+        (await listAgentRunInputs(pending)).map(({ state, reason }) => [state, reason]),
+        [["not_delivered", "aborted"]],
+      );
       assert.equal(await unfinishedSessionTurnId(sessionId), null);
 
       const [run] = await getDb().select().from(threadTurns).where(eq(threadTurns.id, claim.runId));
@@ -1732,6 +1774,72 @@ test("missing envelopes and unconfirmed effects interrupt instead of guessing", 
 });
 
 test(
+  "input admission serializes with the step decision, reopening or finishing the same Turn",
+  { skip: !enabled, timeout: 5000 },
+  async () => {
+    const { sessionId } = await createSession();
+    try {
+      const claim = await claimSubmit(sessionId);
+      const store = agentRunInputStore(lease(claim));
+      const input = {
+        sessionId,
+        runId: claim.runId,
+        clientMessageId: identifier("input"),
+        mode: "follow-up" as const,
+        text: "during handoff",
+      };
+      assert.deepEqual(await store.take("step-end"), []);
+      const handoff = acceptAgentRunInput(input);
+      const waiting = Symbol();
+      assert.equal(await Promise.race([handoff, delay(60, waiting)]), waiting);
+      await store.open();
+      assert.equal((await handoff).state, "accepted");
+      assert.deepEqual(await store.take("step-end"), [
+        { id: input.clientMessageId, text: input.text, mode: input.mode },
+      ]);
+      assert.equal((await acceptAgentRunInput(input)).state, "dispatching");
+      const late = acceptAgentRunInput({ ...input, clientMessageId: identifier("late") });
+      const rejected = assert.rejects(
+        late,
+        (error: unknown) => error instanceof ConflictError && error.code === "agent_run_not_accepting_input",
+      );
+      await finishAgentRun({ ...lease(claim), status: "completed" });
+      await rejected;
+      assert.equal((await listAgentRunInputs(input)).length, 1);
+    } finally {
+      await cleanup(sessionId);
+    }
+  },
+);
+
+test("recovery restores only confirmed inputs missing from its committed prefix", { skip: !enabled }, async () => {
+  const { sessionId } = await createSession();
+  try {
+    const claim = await claimSubmit(sessionId);
+    const token = lease(claim);
+    const initial = agentRunInputStore(token);
+    const input = { sessionId, runId: claim.runId, mode: "next-turn" as const, text: "same text" };
+    const ids = ["committed", "missing", "uncertain"];
+    for (const id of ids) await acceptAgentRunInput({ ...input, clientMessageId: id });
+    await initial.take("step-end");
+    await initial.settle({
+      type: "delivered",
+      id: "missing",
+      message: { role: "user", content: input.text },
+      stepNumber: 1,
+    });
+    const recovered = agentRunInputStore(token, new Set(["committed"]));
+    assert.deepEqual(await recovered.take("start"), [{ id: "missing", mode: "follow-up", text: input.text }]);
+    assert.deepEqual(await recovered.take("step-end"), []);
+    const receipts = await listAgentRunInputs(input);
+    assert.equal(receipts.find((row) => row.clientMessageId === "committed")?.state, "delivered");
+    assert.equal(receipts.find((row) => row.clientMessageId === "uncertain")?.state, "dispatching");
+  } finally {
+    await cleanup(sessionId);
+  }
+});
+
+test(
   "run input admission is idempotent, payload-bound, recoverable, and terminalized",
   { skip: !enabled },
   async () => {
@@ -1762,6 +1870,15 @@ test(
       const retried = await acceptAgentRunInput(input);
       assert.equal(retried.state, "not_delivered");
       assert.equal(retried.reason, "finished");
+      // Rows written before terminal stream finalization settled the inbox.
+      for (const [stored, reported] of [
+        ["accepted", "not_delivered"],
+        ["dispatching", "unconfirmed"],
+      ] as const) {
+        await getDb().update(turnInputs).set({ state: stored, reason: null }).where(eq(turnInputs.id, clientMessageId));
+        assert.equal((await listAgentRunInputs(input))[0]?.state, reported);
+        assert.equal((await acceptAgentRunInput(input)).state, reported);
+      }
     } finally {
       await cleanup(sessionId);
     }

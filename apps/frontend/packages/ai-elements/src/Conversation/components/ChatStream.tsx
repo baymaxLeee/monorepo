@@ -13,6 +13,7 @@ import { toolUiKind } from "../lib/conversation-messages";
 import { createSnapshotTailProjection } from "./chat-render-cache";
 import { projectMessageActiveTodoList, type ActiveTodoList } from "./ChatPlanState";
 import { ChatTranscript } from "./ChatTranscript";
+import type { PendingAgentInput } from "./PendingInputStack";
 
 type ChatStreamProps = Omit<ComponentProps<typeof ChatTranscript>, "messages" | "status"> & {
   chat: Chat<ChatUIMessage>;
@@ -155,11 +156,28 @@ export const ChatStreamContent = memo(function ChatStreamContent({
   return <ChatTranscript {...props} messages={transcript.messages} status={transcript.status} />;
 });
 
-export const ChatStream = memo(function ChatStream({ scrollRef, ...content }: ChatStreamProps) {
+export const ChatStream = memo(function ChatStream({
+  scrollRef,
+  inputReceipts,
+  ...content
+}: ChatStreamProps & { inputReceipts?: readonly PendingAgentInput[] }) {
   return (
     <Conversation className="min-h-0 flex-1 basis-0" scrollRef={scrollRef}>
       <ConversationContent className="mx-auto w-full max-w-3xl gap-8 px-4 py-6">
         <ChatStreamContent {...content} />
+        {!!inputReceipts?.length && (
+          <details className="text-sm text-muted-foreground">
+            <summary className="cursor-pointer">补充消息投递记录（{inputReceipts.length}）</summary>
+            <ul className="mt-2 space-y-2">
+              {inputReceipts.map((input) => (
+                <li key={input.id}>
+                  <span className="whitespace-pre-wrap break-words">{input.text}</span>
+                  <span className="ml-2">{input.state === "unconfirmed" ? "发送状态待确认" : "未加入当前任务"}</span>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
       </ConversationContent>
       <ConversationScrollButton />
     </Conversation>

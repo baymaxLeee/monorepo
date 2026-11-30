@@ -563,7 +563,25 @@ test("a running submission clears only after durable admission and renders in th
   expect(screen.queryByLabelText("待发送消息")).toBeNull();
 });
 
-test("a recovered not-delivered supplement stays visible and never starts another turn automatically", async () => {
+test("keeps checking an unchanged pending receipt until delivery is confirmed", async () => {
+  const pending = {
+    clientMessageId: "queued",
+    runId: "run",
+    text: "仍在等待",
+    mode: "follow-up",
+    state: "accepted",
+    stepNumber: null,
+    reason: null,
+  };
+  state.listInputs.mockResolvedValue([pending]);
+  state.getInput.mockResolvedValueOnce(pending).mockResolvedValue({ ...pending, state: "delivered", stepNumber: 1 });
+  await mount();
+  await screen.findByLabelText("待发送消息");
+  await waitFor(() => expect(screen.queryByLabelText("待发送消息")).toBeNull(), { timeout: 3000 });
+  expect(state.getInput).toHaveBeenCalledTimes(2);
+});
+
+test("a recovered failed supplement is available in history without pinning a pending bubble", async () => {
   state.status = "ready";
   state.serverActiveRunId = null;
   state.listInputs.mockResolvedValue([
@@ -578,8 +596,10 @@ test("a recovered not-delivered supplement stays visible and never starts anothe
     },
   ]);
   await mount();
-  await waitFor(() => expect(screen.getByLabelText("待发送消息").textContent).toContain("恢复后的补充"));
-  expect(screen.getByLabelText("待发送消息").textContent).toContain("未加入当前任务");
+  const receipt = await screen.findByText("恢复后的补充");
+  expect(receipt.closest("details")?.open).toBe(false);
+  expect(receipt.closest("details")?.textContent).toContain("未加入当前任务");
+  expect(screen.queryByLabelText("待发送消息")).toBeNull();
   expect(state.sendMessage).not.toHaveBeenCalled();
 });
 

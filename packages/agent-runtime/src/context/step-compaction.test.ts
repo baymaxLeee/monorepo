@@ -124,3 +124,21 @@ test("adds tool-tail growth after the latest confirmed model usage", async () =>
   });
   assert.equal(summarized, true);
 });
+
+test("step compaction keeps all currently delivered supplements as the final unmodified suffix", async () => {
+  const supplements: ModelMessage[] = ["first", "first", "second"].map((content) => ({ role: "user", content }));
+  const messages: ModelMessage[] = [{ role: "assistant", content: "large output ".repeat(2000) }, ...supplements];
+  const replacement = await compactBeforeSampling({
+    messages,
+    userInputs: new WeakSet(supplements),
+    limits: { contextWindow: 18_000, maxOutputTokens: 1500, autoCompactTokenLimit: 3_000 },
+    protectedTailLength: supplements.length,
+    stepBoundary: () => messages.length,
+    summarize: async (prefix) => {
+      assert.equal(prefix.length, 1);
+      return "previous work";
+    },
+  });
+  assert.notEqual(replacement, messages);
+  assert.deepEqual(replacement.slice(1), supplements);
+});

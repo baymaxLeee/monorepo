@@ -208,13 +208,16 @@ export function createAgentsRoutes(dependencies: { toolCatalog: ToolCatalog }) {
     const runId = c.req.param("runId");
     const payload = c.req.valid("json");
     if (payload.expected_run_id !== runId) throw new RequestError("expected agent run does not match route");
-    const input = await acceptAgentRunInput({
-      sessionId,
-      runId,
-      clientMessageId: payload.client_message_id,
-      mode: payload.mode,
-      text: payload.text,
-    });
+    const input = await acceptAgentRunInput(
+      {
+        sessionId,
+        runId,
+        clientMessageId: payload.client_message_id,
+        mode: payload.mode,
+        text: payload.text,
+      },
+      c.req.raw.signal,
+    );
     return c.json(input, 202);
   });
 

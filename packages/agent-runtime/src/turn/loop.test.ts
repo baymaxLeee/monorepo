@@ -375,6 +375,31 @@ test("SDK steering is delivered, streamed as an official part, and replayed into
   assert.equal(JSON.stringify(await convertToModelMessages([...request, answer])).includes("改成巴黎德州。"), true);
 });
 
+test("an older identical message cannot acknowledge a newly omitted steering message", async () => {
+  const inbox = createRuntimeInputQueue();
+  const receipt = inbox.submit("same text", { id: "fresh", mode: "follow-up" });
+  const prompts: string[][] = [];
+  const agent = createAgentLoop({
+    tools: {},
+    model: model((options) => {
+      prompts.push(options.prompt.map((m) => JSON.stringify(m.content)));
+      return text;
+    }),
+    prepareStep: ({ initialMessages }) => ({ messages: [...initialMessages] }),
+  });
+  const result = await agent.stream({
+    messages: [
+      { role: "user", content: "same text" },
+      { role: "assistant", content: "old answer" },
+    ],
+    experimental_steering: inbox.steering,
+  });
+  await result.consumeStream();
+  assert.equal((await receipt).type, "delivered");
+  assert.equal(prompts[0]?.filter((content) => content.includes("same text")).length, 2);
+  assert.match(prompts[0]!.at(-1)!, /same text/);
+});
+
 test("next-turn waits for the active task's final answer before entering model history", async () => {
   const inputChannel = createRuntimeInputQueue();
   const outcomePromise = inputChannel.submit("完成后再总结风险。", {

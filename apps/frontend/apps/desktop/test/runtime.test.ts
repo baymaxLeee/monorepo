@@ -1393,7 +1393,13 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     expect(active.turnId).toBeTruthy();
     const messageId = randomUUID();
     expect(
-      f.runtime.submitRunInput(f.thread.id, active.turnId!, "use the updated requirement", messageId, "follow-up"),
+      await f.runtime.submitRunInput(
+        f.thread.id,
+        active.turnId!,
+        "use the updated requirement",
+        messageId,
+        "follow-up",
+      ),
     ).toEqual({
       admission: "accepted",
       turnId: active.turnId,
@@ -1411,6 +1417,62 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     expect(completed.pendingInputs).toEqual([]);
   });
 
+  it.each(["resume", "restart", "stop"])("keeps supplements across a tool wait (%s)", async (action) => {
+    const reviewed = reviewedBashCall();
+    const prompts: InferenceRequest[] = [];
+    const supplementId = randomUUID();
+    const f = await fixture(async (request, signal) => {
+      prompts.push(request);
+      if (prompts.length === 1) {
+        await f.runtime.submitRunInput(
+          f.thread.id,
+          f.runtime.get(f.thread.id).turnId!,
+          "include the new detail",
+          supplementId,
+          "follow-up",
+        );
+      }
+      return reviewed(request, signal);
+    });
+    const id = f.thread.id;
+    f.runtime.send(id, user("review the command"), randomUUID());
+    const waiting = await done(f.runtime, id);
+    expect(waiting.status).toBe("waiting");
+    expect(waiting.pendingInputs).toMatchObject([{ id: supplementId, state: "accepted" }]);
+    let runtime = f.runtime;
+    if (action === "restart") {
+      await runtime.close();
+      runtimes.splice(runtimes.indexOf(runtime), 1);
+      runtime = new DesktopSessionManager(f.options);
+      runtimes.push(runtime);
+    }
+    if (action === "stop") {
+      await runtime.stop(id);
+      expect(runtime.get(id).pendingInputs).toMatchObject([
+        { id: supplementId, state: "not_delivered", reason: "aborted" },
+      ]);
+      expect(prompts).toHaveLength(1);
+      runtime.send(id, user("start a different task"), randomUUID());
+      const next = await done(runtime, id);
+      expect(next.pendingInputs).toEqual([]);
+      expect(JSON.stringify(prompts.at(-1)?.options.prompt)).not.toContain("include the new detail");
+      return;
+    }
+    const response = applyToolApprovalResponse(waiting.messages, {
+      approvalId: pendingApproval(waiting),
+      approved: true,
+    }).at(-1)!;
+    runtime.continueClientTool(id, waiting.turnId!, response);
+    const completed = await done(runtime, id);
+    expect(completed.status).toBe("idle");
+    expect(completed.turnId).toBe(waiting.turnId);
+    expect(JSON.stringify(prompts[1]?.options.prompt)).toContain("include the new detail");
+    expect(completed.messages.flatMap((m) => m.parts).filter((part) => part.type === "steering-message")).toMatchObject(
+      [{ id: supplementId }],
+    );
+    expect(completed.pendingInputs).toEqual([]);
+  });
+
   it("stops a pending inference and reopens interrupted history without replaying tools", async () => {
     const f = await fixture(
       async (_request, signal) =>
@@ -1424,7 +1486,13 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     await expect.poll(() => f.runtime.openStream(f.thread.id).segment).not.toBe(null);
     const active = f.runtime.get(f.thread.id);
     const supplementId = randomUUID();
-    f.runtime.submitRunInput(f.thread.id, active.turnId!, "do not replay me as a new turn", supplementId, "follow-up");
+    await f.runtime.submitRunInput(
+      f.thread.id,
+      active.turnId!,
+      "do not replay me as a new turn",
+      supplementId,
+      "follow-up",
+    );
     await f.runtime.stop(f.thread.id);
     expect(f.runtime.get(f.thread.id).status).toBe("cancelled");
     const interrupted = f.runtime.get(f.thread.id);

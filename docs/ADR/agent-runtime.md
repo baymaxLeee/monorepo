@@ -85,7 +85,7 @@ shared kernel 只拥有产品工具的 model-facing contract 和窄 implementati
 | Turn           | 一次用户任务；可包含多个 model step 和 tool call                             |
 | Item/rollout   | journal 中可恢复的原生 UIMessage/工具状态与 runtime fact                     |
 | TurnContext    | turn 开始时冻结的 model、tools、instructions、environment 和 host capability |
-| InputQueue     | `RuntimeInputQueue` 对 AI SDK `steer()`/`queue()` 的唯一映射                 |
+| InputQueue     | 宿主持久化逻辑 Turn 的输入，内核在 SDK 步骤边界取队                 |
 | tool runtime   | manifest 元数据、approval policy 与公平、可取消的执行 admission              |
 
 `new RuntimeTurn(parentSignal?)` 在任何异步准备前同步创建 input queue，因此 run-input admission 不依赖 sandbox/provider 初始化是否已经完成。一个 `RuntimeTurn` 只能 `start()` 一次；prepare 之后由 kernel 创建唯一 AI SDK loop，宿主消费其原生 stream；turn 结束、失败或取消后，宿主必须调用 `dispose()`，而 kernel 保证已取得的 host resource 只释放一次。Session lease、stream journal finalizer 和进程级 recovery 仍由宿主拥有。前端 transport 持有自己的流订阅，页面切换或重新连接会释放此前已交给 renderer 的订阅。显式 Stop 才向宿主请求取消执行。
@@ -124,9 +124,11 @@ Cloud 与 Desktop 共用当前采样恢复语义。主 Turn 和独立 child Turn
 - `next-turn` 调用 `queue()`，等待当前任务终答后创建下一 turn；
 - Stop/interrupt 使用宿主的 AbortSignal，取消当前执行，不伪装成一条输入。
 
-每个 turn 只有一个 `RuntimeInputQueue`。SDK 在 model step 接收消息时确认投递，按 id 返回 `steering-message`。准备阶段也允许接收输入，因此 kernel 持有尚未结算的输入；准备失败或 turn 关闭时，尚未投递的输入以 `not-delivered` 结算，宿主随后可以结束 journal 写入。 `prepareStep` 改写 messages 时必须保留已接收的 steering message。 `not_delivered` 和 `unconfirmed` 都向用户可见，由用户决定是否重新提交。
+宿主以逻辑 Turn 和消息 id 持久化输入。内核在准备完成后及 SDK 的 `onStepEnd` 读取队列。后一次读取与关闭本次 admission 边界原子执行，发生在 SDK 判断是否继续之前。并发发送等待下一次 `prepareStep` 或宿主结算，再按原 Turn 和 id 核验。等待工具期间可接收和保留补充。终态拒绝新入队，输入框保留草稿。投递只依赖 SDK 回执或 journal 中相同 id 的官方 part。允许重放的云端故障恢复会补回已确认投递但晚于恢复检查点的消息。结果不明的输入保留供用户核对。历史投影和压缩保留本步新增输入的原始顺序和重复正文。
 
-普通用户 follow-up 不抢占正在采样的 response，也不抑制该 response 已生成的 tool call；AI SDK 在当前 step 及其工具完成后的安全 boundary 注入 steering message。补充输入改变后续决策，但不会被解释成对原任务的停止。只有显式 Stop 使用 run AbortSignal。前端在 admission 成功后立即把补充投影到正文，并在官方 `steering-message` 以同一 id 到达时去重；该乐观投影不是 journal authority，刷新后仍以持久 input 状态和 stream 为准。
+本地 Codex `1145028ae4` 的 `session/turn_input.rs` 校验目标 Turn，`session/turn.rs` 在采样前取队，`tasks/mod.rs::on_task_finished` 在释放 active Turn 前持锁复查待处理输入。pi `edfe6b2ef` 的 `agent.ts` 区分 steer 与 follow-up 队列，`agent-loop.ts` 在准备、工具完成和结束判断处读取队列。本仓库沿用 SDK 的采样和工具循环，由宿主协调跨进程 admission、审批续接和持久化回执。
+
+普通用户 follow-up 不抢占正在采样的 response，也不抑制该 response 已生成的 tool call；AI SDK 在当前 step 及其工具完成后的安全 boundary 注入 steering message。补充输入改变后续决策，但不会被解释成对原任务的停止。只有显式 Stop 使用 run AbortSignal。前端在 admission 成功后展示待投递补充，并在官方 `steering-message` 以同一 id 到达时去重；该乐观投影不是 journal authority，刷新后仍以持久 input 状态和 stream 为准。
 
 ## Journal、模型上下文与压缩
 

@@ -1,6 +1,6 @@
 export { toAgentUIMessageStream } from "./tools/research/source-stream.js";
 export { RuntimeTurn, type TurnScope } from "./turn/turn.js";
-export { createRuntimeInputQueue, type RuntimeInputQueue, type RuntimeInputMode } from "./turn/input-queue.js";
+export type { RuntimeQueuedInput, RuntimeTurnInputStore, RuntimeInputMode } from "./turn/input-queue.js";
 export type { RuntimeTurnSettings } from "./turn/settings.js";
 export {
   StoredResponseChain,

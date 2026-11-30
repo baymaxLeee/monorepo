@@ -58,8 +58,8 @@ export function useAgentRunInputs({
   const [pending, setPending] = useState<PendingInput[]>([]);
 
   useEffect(() => {
-    setPending([]);
-  }, [conversationId]);
+    setPending((current) => current.filter((input) => input.runId === recoveryRunId));
+  }, [conversationId, recoveryRunId]);
 
   useEffect(() => {
     if (!recoveryRunId) return;
@@ -68,15 +68,12 @@ export function useAgentRunInputs({
       .then((inputs) => {
         if (!active) return;
         setPending((current) => {
-          const recovered = new Map(
-            inputs
-              .filter((input) => input.state !== "delivered")
-              .map((input) => [input.clientMessageId, input] as const),
-          );
+          const recovered = new Map(inputs.map((input) => [input.clientMessageId, input] as const));
           for (const input of current) {
-            if (!recovered.has(input.clientMessageId)) recovered.set(input.clientMessageId, input);
+            if (input.runId === recoveryRunId && !recovered.has(input.clientMessageId))
+              recovered.set(input.clientMessageId, input);
           }
-          return [...recovered.values()];
+          return [...recovered.values()].filter((input) => input.state !== "delivered");
         });
       })
       .catch(() => {});
@@ -113,34 +110,35 @@ export function useAgentRunInputs({
   }, []);
 
   useEffect(() => {
-    const pollable = pending.filter((input) => input.state === "accepted" || input.state === "dispatching");
+    const pollable = pending.filter(
+      (input) => input.runId === recoveryRunId && (input.state === "accepted" || input.state === "dispatching"),
+    );
     if (pollable.length === 0) return;
     let cancelled = false;
-    const timer = window.setTimeout(() => {
-      void Promise.all(
+    let timer: number;
+    const poll = async () => {
+      const results = await Promise.all(
         pollable.map((input) =>
           getConversationAgentRunInput(conversationId, input.runId, input.clientMessageId, {
             skipErrorNotify: true,
           }).catch(() => null),
         ),
-      ).then((results) => {
-        if (cancelled) return;
-        setPending((current) => reconcilePendingInputs(current, results));
-      });
-    }, 250);
+      );
+      if (cancelled) return;
+      setPending((current) => reconcilePendingInputs(current, results));
+      timer = window.setTimeout(poll, 250);
+    };
+    timer = window.setTimeout(poll, 250);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [conversationId, pending]);
+  }, [conversationId, recoveryRunId, pending]);
 
   const visible = useMemo<PendingAgentInput[]>(
     () =>
       pending.flatMap((input) =>
-        input.state === "accepted" ||
-        input.state === "dispatching" ||
-        input.state === "not_delivered" ||
-        input.state === "unconfirmed"
+        input.runId === recoveryRunId && input.state !== "delivered"
           ? [
               {
                 id: input.clientMessageId,
@@ -151,7 +149,7 @@ export function useAgentRunInputs({
             ]
           : [],
       ),
-    [pending],
+    [pending, recoveryRunId],
   );
 
   return { acknowledgeDelivered, admit, pendingInputs: visible };

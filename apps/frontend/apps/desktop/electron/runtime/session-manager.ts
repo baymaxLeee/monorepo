@@ -83,6 +83,7 @@ import {
   type RemoteMediaResult,
 } from "./media-tools";
 import { relayModel, type RelayCall } from "./relay-model";
+import { LocalTurnInputs } from "./turn-inputs";
 import { LocalWorkspaces } from "./workspace";
 
 export interface DesktopSessionOptions {
@@ -105,8 +106,7 @@ export interface DesktopSessionOptions {
 interface ActiveRun {
   turn: RuntimeTurn;
   done: Promise<void>;
-  settlements: Set<Promise<void>>;
-  turnId: string;
+  inputs: LocalTurnInputs;
 }
 
 function failureMessage(error: unknown, fallback: string) {
@@ -279,11 +279,24 @@ export class DesktopSessionManager {
         const thread = this.journal.get(metadata.id);
         thread.status = "interrupted";
         thread.error = "应用上次异常退出；未完成的工具不会自动重放";
-        thread.pendingInputs = thread.pendingInputs.map((input) =>
-          input.state === "accepted"
-            ? { ...input, state: "unconfirmed", reason: "应用退出前未确认模型是否收到这条补充" }
-            : input,
+        const committed = new Set(
+          thread.messages
+            .filter(
+              (message) =>
+                message.role === "assistant" &&
+                (message.metadata as { runId?: string } | undefined)?.runId === thread.turnId,
+            )
+            .flatMap((message) => message.parts.flatMap((part) => (part.type === "steering-message" ? [part.id] : []))),
         );
+        for (const input of thread.pendingInputs) {
+          if (input.turnId !== thread.turnId || (input.state !== "accepted" && input.state !== "delivered")) continue;
+          if (committed.has(input.id)) input.state = "delivered";
+          else if (input.reason) input.state = "not_delivered";
+          else {
+            input.state = "unconfirmed";
+            input.reason = "应用退出前未能保存完整的投递记录";
+          }
+        }
         thread.messages = finalizeInterruptedMessages(thread.messages, thread.error);
         thread.updatedAt = new Date().toISOString();
         this.journal.save(thread);
@@ -450,6 +463,7 @@ export class DesktopSessionManager {
     const thread = this.get(id);
     if (thread.status === "waiting") throw new Error("请先处理等待中的工具，或停止当前轮次");
     thread.turnId = randomUUID();
+    thread.pendingInputs = [];
     thread.clientCapabilities = structuredClone(clientCapabilities);
     thread.error = null;
     if (thread.messages.length === 0) thread.title = localUserMessagePreview(parts).slice(0, 80);
@@ -473,7 +487,13 @@ export class DesktopSessionManager {
     this.save(thread);
     if (!hasPendingClientTools(thread.messages) && !hasPendingToolApprovals(thread.messages)) this.start(thread);
   }
-  submitRunInput(id: string, expectedTurnId: string, text: string, messageId: string, mode: LocalPendingInput["mode"]) {
+  async submitRunInput(
+    id: string,
+    expectedTurnId: string,
+    text: string,
+    messageId: string,
+    mode: LocalPendingInput["mode"],
+  ): ReturnType<DesktopBridge["submitRunInput"]> {
     if (this.closed) throw new Error("本地运行时正在关闭");
     const thread = this.get(id);
     const existing = thread.pendingInputs.find((input) => input.id === messageId);
@@ -484,10 +504,13 @@ export class DesktopSessionManager {
       return { admission: "duplicate" as const, turnId: existing.turnId };
     }
     const active = this.active.get(id);
-    if (!active || thread.status !== "running") throw new Error("当前轮次已经结束，请作为新消息发送");
-    if (active.turnId !== expectedTurnId || thread.turnId !== expectedTurnId) {
-      throw new Error("当前轮次已经变化，请刷新后重试");
+    if (thread.turnId !== expectedTurnId) throw new Error("当前轮次已经变化，请刷新后重试");
+    if (active?.inputs.boundary) {
+      await active.inputs.boundary;
+      return this.submitRunInput(id, expectedTurnId, text, messageId, mode);
     }
+    if (thread.status !== "waiting" && (!active || thread.status !== "running" || active.turn.signal.aborted))
+      throw new Error("当前轮次已经结束，请作为新消息发送");
     const pending: LocalPendingInput = {
       id: messageId,
       turnId: expectedTurnId,
@@ -497,24 +520,7 @@ export class DesktopSessionManager {
     };
     thread.pendingInputs.push(pending);
     this.save(thread);
-    const outcome = active.turn.input
-      .submit(text, { id: messageId, mode })
-      .then((result) => {
-        const current = thread.pendingInputs.find((input) => input.id === result.id);
-        if (!current) return;
-        if (result.type === "delivered") {
-          current.state = "delivered";
-          current.stepNumber = result.stepNumber;
-          current.reason = undefined;
-        } else {
-          current.state = "not_delivered";
-          current.reason = result.reason;
-        }
-        this.save(thread);
-      })
-      .finally(() => active.settlements.delete(outcome));
-    active.settlements.add(outcome);
-    return { admission: "accepted" as const, turnId: expectedTurnId };
+    return { admission: "accepted", turnId: expectedTurnId };
   }
   async setExecutionPolicy(
     id: string,
@@ -560,15 +566,15 @@ export class DesktopSessionManager {
     });
     this.current.set(thread.id, thread);
     const turn = new RuntimeTurn();
-    const turnId = thread.turnId;
-    if (!turnId) throw new Error("本地轮次缺少标识");
-    const settlements = new Set<Promise<void>>();
-    const done = Promise.resolve().then(() => this.run(thread, turn, settlements, elapsedMs));
-    this.active.set(thread.id, { turn, done, settlements, turnId });
+    if (!thread.turnId) throw new Error("本地轮次缺少标识");
+    const inputs = new LocalTurnInputs(thread, () => this.save(thread));
+    const done = Promise.resolve().then(() => this.run(thread, turn, inputs, elapsedMs));
+    this.active.set(thread.id, { turn, done, inputs });
     void done
       .finally(() => {
         this.active.delete(thread.id);
         this.current.delete(thread.id);
+        inputs.open();
       })
       .catch(() => undefined);
   }
@@ -824,14 +830,14 @@ export class DesktopSessionManager {
       host: { original, assistantId, turnModel },
     };
   }
-  private async run(thread: LocalThread, turn: RuntimeTurn, settlements: Set<Promise<void>>, elapsedMs: () => number) {
+  private async run(thread: LocalThread, turn: RuntimeTurn, inputs: LocalTurnInputs, elapsedMs: () => number) {
     let persistenceError: Error | undefined;
     try {
       const {
         result,
         tools,
         host: { original, assistantId, turnModel },
-      } = await turn.start((scope) => this.prepare(thread, scope));
+      } = await turn.start(async (scope) => ({ ...(await this.prepare(thread, scope)), inputs }));
       const stream = toAgentUIMessageStream({
         stream: result.stream,
         tools,
@@ -909,8 +915,9 @@ export class DesktopSessionManager {
         thread.error = error instanceof Error ? error.message : "本地运行资源释放失败";
         thread.messages = finalizeInterruptedMessages(thread.messages, thread.error);
       }
-      await Promise.allSettled(settlements);
-      thread.pendingInputs = thread.pendingInputs.filter((input) => input.state !== "delivered");
+      if (thread.status !== "waiting") {
+        this.finishPendingInputs(thread, turn.cancelled);
+      }
       try {
         this.save(thread, false, elapsedMs());
       } catch {
@@ -931,6 +938,15 @@ export class DesktopSessionManager {
       }
     }
   }
+  private finishPendingInputs(thread: LocalThread, cancelled: boolean) {
+    thread.pendingInputs = thread.pendingInputs.filter((input) => input.state !== "delivered");
+    for (const input of thread.pendingInputs) {
+      if (input.state === "accepted") {
+        input.state = "not_delivered";
+        input.reason = cancelled ? "aborted" : (input.reason ?? "finished");
+      }
+    }
+  }
   async stop(id: string) {
     const session = this.sessions.get(id);
     this.sessions.delete(id);
@@ -947,6 +963,7 @@ export class DesktopSessionManager {
     if (thread.status === "waiting") {
       thread.status = "cancelled";
       thread.error = "用户停止了等待工具响应的轮次";
+      this.finishPendingInputs(thread, true);
       thread.messages = finalizeInterruptedMessages(thread.messages, thread.error);
       this.save(thread);
     }

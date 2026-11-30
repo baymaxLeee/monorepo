@@ -82,6 +82,9 @@ export function ConversationSessionView({
       <MCPAppContext.Provider value={appContext}>
         <MCPAppComposer.Provider value={promptRef}>
           <ChatStream
+            inputReceipts={pendingInputs?.filter(
+              (input) => input.state === "not_delivered" || input.state === "unconfirmed",
+            )}
             resolveSourceAction={resolveSourceAction}
             {...stream}
             ratings={feedback.query.data?.ratings}
@@ -91,7 +94,9 @@ export function ConversationSessionView({
           />
         </MCPAppComposer.Provider>
       </MCPAppContext.Provider>
-      <PendingInputStack inputs={pendingInputs ?? []} />
+      <PendingInputStack
+        inputs={pendingInputs?.filter((input) => input.state === "accepted" || input.state === "dispatching") ?? []}
+      />
       {feedback.query.isError && (
         <div role="alert" className="mx-auto flex items-center gap-2 text-sm">
           读取评价失败

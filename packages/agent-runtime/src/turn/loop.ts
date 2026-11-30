@@ -5,7 +5,6 @@ import {
   wrapLanguageModel,
   type ModelMessage,
   type ToolSet,
-  type UserModelMessage,
 } from "ai";
 
 import { estimateModelContextTokens, resolveActiveContextTokens } from "../context/active-context.js";
@@ -18,27 +17,11 @@ import type { RuntimeTurnSettings } from "./settings.js";
 
 type AgentLoopSettings<C extends Record<string, unknown>> = RuntimeTurnSettings<C>;
 
-function preserveSteeringMessages(messages: ModelMessage[], steeringMessages: UserModelMessage[]): ModelMessage[] {
-  const available = new Map<string, number>();
-  for (const message of messages) {
-    if (message.role !== "user") continue;
-    const key = JSON.stringify(message.content);
-    available.set(key, (available.get(key) ?? 0) + 1);
-  }
-  const missing = steeringMessages.filter((message) => {
-    const key = JSON.stringify(message.content);
-    const count = available.get(key) ?? 0;
-    if (count === 0) return true;
-    available.set(key, count - 1);
-    return false;
-  });
-  return missing.length > 0 ? [...messages, ...missing] : messages;
-}
-
 /** Internal AI SDK adapter. Session and turn lifecycle belong to RuntimeTurn. */
 export function createAgentLoop<C extends Record<string, unknown>>(
   options: AgentLoopSettings<C>,
   ownerSignal?: AbortSignal,
+  openInputs?: () => Promise<void>,
 ) {
   const {
     middleware = [],
@@ -58,14 +41,22 @@ export function createAgentLoop<C extends Record<string, unknown>>(
   // Only the original transcript and delivered steering are user input.
   const userInputs = new WeakSet<ModelMessage>();
   const prepareNextStep = async (step: Parameters<NonNullable<RuntimeTurnSettings<C>["prepareStep"]>>[0]) => {
+    if (openInputs) await openInputs();
     if (step.stepNumber === 0) {
       for (const message of step.initialMessages) if (isUserInput(message)) userInputs.add(message);
     }
     for (const message of step.experimental_steeringMessages ?? []) userInputs.add(message);
-    const prepared = await prepareStep?.(step);
+    // The SDK appends this step's steering as its final input suffix. Project
+    // only prior history, then attach the actual messages in admission order.
+    const steering = step.experimental_steeringMessages ?? [];
+    const history = steering.length ? step.messages.slice(0, -steering.length) : step.messages;
+    const prepared = await prepareStep?.(
+      steering.length ? { ...step, messages: history, experimental_steeringMessages: undefined } : step,
+    );
+    const projected = prepared?.messages ?? history;
+    const local = steering.length ? [...projected, ...steering] : projected;
     const latest = step.steps.at(-1);
     if (contextLimits && latest) {
-      const local = prepared?.messages ?? step.messages;
       let lastModelOutput = local.length - 1;
       while (lastModelOutput >= 0 && local[lastModelOutput]?.role !== "assistant") lastModelOutput--;
       let state: RuntimeCompactionState | RemoteCheckpoint | undefined;
@@ -81,6 +72,7 @@ export function createAgentLoop<C extends Record<string, unknown>>(
       await onContextUsage?.(activeContextTokens);
       const bounded = await compactBeforeSampling({
         messages: local,
+        protectedTailLength: steering.length,
         userInputs,
         limits: contextLimits,
         activeContextTokens,
@@ -146,21 +138,10 @@ export function createAgentLoop<C extends Record<string, unknown>>(
       });
       if (bounded !== local) {
         onHistoryReplacement?.();
-        return { ...prepared, messages: preserveSteeringMessages(bounded, step.experimental_steeringMessages ?? []) };
+        return { ...prepared, messages: bounded };
       }
     }
-    const steeringMessages = step.experimental_steeringMessages ?? [];
-    return {
-      ...prepared,
-      ...(prepared?.messages
-        ? {
-            messages:
-              steeringMessages.length > 0
-                ? preserveSteeringMessages(prepared.messages, steeringMessages)
-                : prepared.messages,
-          }
-        : {}),
-    };
+    return { ...prepared, ...(prepared?.messages && { messages: local }) };
   };
   return new ToolLoopAgent<never, ToolSet, C>({
     stopWhen: isLoopFinished(),

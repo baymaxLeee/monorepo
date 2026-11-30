@@ -1,6 +1,6 @@
 import type { Experimental_SandboxSession, ModelMessage } from "ai";
 
-import { createRuntimeInputQueue, type RuntimeInputQueue } from "./input-queue.js";
+import { bindTurnInputs, type RuntimeTurnInputStore } from "./input-queue.js";
 import { createAgentLoop } from "./loop.js";
 import type { RuntimeTurnSettings } from "./settings.js";
 
@@ -14,12 +14,11 @@ interface PreparedTurn<C extends Record<string, unknown>, H> {
   messages: ModelMessage[];
   settings: RuntimeTurnSettings<C>;
   host: H;
+  inputs?: RuntimeTurnInputStore;
   sandbox?: Experimental_SandboxSession;
 }
 
 export class RuntimeTurn {
-  private readonly inbox = createRuntimeInputQueue();
-  readonly input: RuntimeInputQueue = this.inbox;
   private readonly controller = new AbortController();
   private readonly resources = new AsyncDisposableStack();
   private started?: Promise<void>;
@@ -39,21 +38,29 @@ export class RuntimeTurn {
   start<C extends Record<string, unknown>, H>(prepare: (scope: TurnScope) => Promise<PreparedTurn<C, H>>) {
     if (this.disposal) throw new Error("runtime turn already disposed");
     if (this.started) throw new Error("runtime turn already started");
+    let setupFailed = false;
     const start = Promise.resolve().then(async () => {
       try {
         this.signal.throwIfAborted();
         const prepared = await prepare({ signal: this.signal, defer: (release) => this.resources.defer(release) });
         this.signal.throwIfAborted();
-        const agent = createAgentLoop(prepared.settings, this.signal);
+        const delivery = prepared.inputs && bindTurnInputs(prepared.inputs, (error) => this.controller.abort(error));
+        if (delivery) {
+          this.resources.defer(() => delivery.close(this.cancelled ? "aborted" : setupFailed ? "error" : "finished"));
+          await delivery.take("start");
+          this.signal.throwIfAborted();
+        }
+        const agent = createAgentLoop(prepared.settings, this.signal, delivery && (() => delivery.open()));
         const result = await agent.stream({
           messages: prepared.messages,
           abortSignal: this.signal,
-          experimental_steering: this.inbox.steering,
+          experimental_steering: delivery?.steering,
+          onStepEnd: delivery && (() => delivery.take("step-end")),
           experimental_sandbox: prepared.sandbox,
         });
         return { tools: agent.tools, result, host: prepared.host };
       } catch (error) {
-        this.inbox.close(this.signal.aborted ? "aborted" : "error");
+        setupFailed = true;
         this.controller.abort(error);
         try {
           await this.resources.disposeAsync();
@@ -77,7 +84,6 @@ export class RuntimeTurn {
 
   dispose(): Promise<void> {
     if (this.disposal) return this.disposal;
-    this.inbox.close(this.signal.aborted ? "aborted" : "finished");
     this.disposal = Promise.resolve(this.started).then(() => this.resources.disposeAsync());
     this.controller.abort(new Error("runtime turn already disposed"));
     return this.disposal;

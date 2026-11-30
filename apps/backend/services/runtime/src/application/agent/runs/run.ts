@@ -84,7 +84,7 @@ import {
   type RunLeaseToken,
   type TurnResumeEnvelope,
 } from "./repository.js";
-import { startAgentRunInputInbox } from "./steering.js";
+import { agentRunInputStore } from "./steering.js";
 import { terminalStreamError } from "./stream-outcome.js";
 
 export interface RunAgentInput {
@@ -459,8 +459,6 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
       else pendingContextUsageEvents.push(event);
     };
     const turn = await runtimeTurn.start(async (scope) => {
-      const inbox = startAgentRunInputInbox(leaseToken, runtimeTurn.input);
-      scope.defer(() => inbox.close());
       const resolvedPlugins = await resolveTurnPluginSnapshot(
         await readAgentRunPluginSnapshot(leaseToken),
         input.capabilities.plugins.plugins.map(({ activation }) => activation),
@@ -664,6 +662,16 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
 
       return {
         ...prepared,
+        inputs: agentRunInputStore(
+          leaseToken,
+          resume
+            ? new Set(
+                modelUiMessages
+                  .find((message) => message.id === assistantMessageId)
+                  ?.parts.flatMap((part) => (part.type === "steering-message" ? [part.id] : [])),
+              )
+            : undefined,
+        ),
         settings: {
           ...prepared.settings,
           stepCheckpoint: { assistantId: assistantMessageId, save: projected.saveStepCheckpoint },

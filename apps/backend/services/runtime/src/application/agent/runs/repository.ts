@@ -12,7 +12,7 @@ import {
   type StoredResponseContinuationResetReason,
 } from "@repo/agent-runtime";
 import type { UIMessage } from "ai";
-import { and, asc, desc, eq, gt, inArray, isNull, lte, ne, notExists, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lte, ne, notExists, or, sql } from "drizzle-orm";
 
 import { getDb } from "../../../infrastructure/persistence/index.js";
 import {
@@ -868,18 +868,30 @@ export async function finishAgentRun(input: {
         completedAt: now,
       })
       .where(and(eq(turnAttempts.turnId, input.runId), eq(turnAttempts.attemptEpoch, input.attemptEpoch)));
-    await tx
-      .update(turnInputs)
-      .set({ state: "not_delivered", reason: "finished", updatedAt: now })
-      .where(and(eq(turnInputs.turnId, input.runId), eq(turnInputs.state, "accepted")));
-    await tx
-      .update(turnInputs)
-      .set({ state: "unconfirmed", reason: "run ended before delivery was confirmed", updatedAt: now })
-      .where(and(eq(turnInputs.turnId, input.runId), eq(turnInputs.state, "dispatching")));
+    await settleOutstandingInputs(tx, [input.runId], status, now);
     await tx
       .delete(turnLeases)
       .where(and(eq(turnLeases.turnId, input.runId), eq(turnLeases.attemptEpoch, input.attemptEpoch)));
   });
+}
+
+async function settleOutstandingInputs(tx: RuntimeTransaction, runIds: string[], status: AgentRunStatus, now: Date) {
+  const resumable = status === "waiting" || status === "running";
+  await tx
+    .update(turnInputs)
+    .set(resumable ? { state: "accepted", reason: null, updatedAt: now } : { state: "not_delivered", updatedAt: now })
+    .where(and(inArray(turnInputs.turnId, runIds), eq(turnInputs.state, "dispatching"), isNotNull(turnInputs.reason)));
+  if (!resumable) {
+    await tx
+      .update(turnInputs)
+      .set({ state: "not_delivered", reason: status === "cancelled" ? "aborted" : "finished", updatedAt: now })
+      .where(and(inArray(turnInputs.turnId, runIds), eq(turnInputs.state, "accepted")));
+  }
+  // Without an SDK receipt the previous attempt may already have delivered this input.
+  await tx
+    .update(turnInputs)
+    .set({ state: "unconfirmed", reason: "run ended before delivery was confirmed", updatedAt: now })
+    .where(and(inArray(turnInputs.turnId, runIds), eq(turnInputs.state, "dispatching")));
 }
 
 type JournalMessage = { id: string; content: PersistedThreadItemContent; status: "ok" | "failed" };
@@ -1141,6 +1153,7 @@ export async function finalizeAgentRunJournal(input: {
         completedAt: now,
       })
       .where(and(eq(turnAttempts.turnId, input.runId), eq(turnAttempts.attemptEpoch, input.attemptEpoch)));
+    await settleOutstandingInputs(tx, [input.runId], status, now);
     await tx
       .delete(turnLeases)
       .where(and(eq(turnLeases.turnId, input.runId), eq(turnLeases.attemptEpoch, input.attemptEpoch)));
@@ -1219,6 +1232,7 @@ export async function cancelWaitingAgentRun(
       .update(threadTurns)
       .set({ status: "cancelled", error: "用户停止了待审批轮次", ...completedTurnTiming(now) })
       .where(eq(threadTurns.id, runId));
+    await settleOutstandingInputs(tx, [runId], "cancelled", now);
     await tx.delete(turnLeases).where(eq(turnLeases.turnId, runId));
     await tx
       .update(threads)
@@ -1326,6 +1340,7 @@ export async function claimOrphanedTurnRecovery(runId: string, now = new Date())
         .update(threadTurns)
         .set({ status: "interrupted", ...completedTurnTiming(now), error })
         .where(and(eq(threadTurns.id, runId), inArray(threadTurns.status, ["running", "cancel_requested"])));
+      await settleOutstandingInputs(tx, [runId], "interrupted", now);
       if (lease) await tx.delete(turnLeases).where(eq(turnLeases.turnId, runId));
       return { state: "interrupted", decision };
     }
@@ -1333,6 +1348,7 @@ export async function claimOrphanedTurnRecovery(runId: string, now = new Date())
     if (!envelope || !attempt.historyItemId || attempt.historyRevision == null) {
       throw new Error(`logical Turn ${runId} lost its recovery binding after classification`);
     }
+    await settleOutstandingInputs(tx, [runId], "running", now);
     const attemptEpoch = attempt.attemptEpoch + 1n;
     await tx
       .update(turnAttempts)
@@ -1431,14 +1447,7 @@ export async function interruptRuns(runIds: string[]): Promise<Array<{ id: strin
       .returning({ id: threadTurns.id, sessionId: threadTurns.threadId });
     const interruptedIds = interrupted.map((run) => run.id);
     if (interruptedIds.length === 0) return interrupted;
-    await tx
-      .update(turnInputs)
-      .set({ state: "not_delivered", reason: "finished", updatedAt: now })
-      .where(and(inArray(turnInputs.turnId, interruptedIds), eq(turnInputs.state, "accepted")));
-    await tx
-      .update(turnInputs)
-      .set({ state: "unconfirmed", reason: "run ownership was lost before delivery was confirmed", updatedAt: now })
-      .where(and(inArray(turnInputs.turnId, interruptedIds), eq(turnInputs.state, "dispatching")));
+    await settleOutstandingInputs(tx, interruptedIds, "interrupted", now);
     await tx
       .update(turnAttempts)
       .set({ status: "interrupted", error: "turn ownership was lost", completedAt: now })

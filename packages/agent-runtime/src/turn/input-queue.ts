@@ -7,6 +7,20 @@ import {
 
 export type RuntimeInputMode = "follow-up" | "next-turn";
 
+/** Persistence owned by the logical Turn. A step-end take also pauses admission
+ * atomically until the SDK begins another step or the host finalizes this attempt. */
+export interface RuntimeTurnInputStore {
+  take(boundary: "start" | "step-end"): readonly RuntimeQueuedInput[] | Promise<readonly RuntimeQueuedInput[]>;
+  open(): void | Promise<void>;
+  settle(receipt: Experimental_SteeringOutcome): void | Promise<void>;
+}
+
+export interface RuntimeQueuedInput {
+  id: string;
+  text: string;
+  mode: RuntimeInputMode;
+}
+
 export interface RuntimeInputQueue {
   submit(text: string, options: { id: string; mode: RuntimeInputMode }): Promise<Experimental_SteeringOutcome>;
 }
@@ -56,3 +70,47 @@ export function createRuntimeInputQueue() {
 
 export type RuntimeInputOutcome = Experimental_SteeringOutcome;
 export type RuntimeInputNotDeliveredReason = Experimental_SteeringNotDeliveredReason;
+
+/** Bridge one SDK invocation to the logical Turn's durable inbox. SDK delivery
+ * promises may span multiple steps (queue mode), so only disposal awaits them. */
+export function bindTurnInputs(store: RuntimeTurnInputStore, fail: (error: unknown) => void) {
+  const queue = createRuntimeInputQueue();
+  const receipts = new Set<Promise<void>>();
+  let sealed = false;
+  let failure: { error: unknown } | undefined;
+  function failed(error: unknown) {
+    failure ??= { error };
+    fail(error);
+  }
+  return {
+    steering: queue.steering,
+    async take(boundary: "start" | "step-end") {
+      try {
+        const inputs = await store.take(boundary);
+        sealed = boundary === "step-end";
+        for (const input of inputs) {
+          const receipt = queue
+            .submit(input.text, input)
+            .then((outcome) => store.settle(outcome))
+            .catch(failed)
+            .finally(() => receipts.delete(receipt));
+          receipts.add(receipt);
+        }
+      } catch (error) {
+        // The SDK treats onStepEnd as an observer and swallows callback errors.
+        failed(error);
+        throw error;
+      }
+    },
+    async open() {
+      if (!sealed) return;
+      await store.open();
+      sealed = false;
+    },
+    async close(reason: Experimental_SteeringNotDeliveredReason) {
+      queue.close(reason);
+      await Promise.all(receipts);
+      if (failure) throw failure.error;
+    },
+  };
+}
