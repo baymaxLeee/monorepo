@@ -156,7 +156,7 @@ test("invalid Bash approval fields become model-visible input errors instead of 
               command: "curl https://example.com",
               sandbox_permissions: "with_additional_permissions",
               additional_permissions: {
-                network: { targets: [{ host: "api.example.com", port: 443, protocol: "https" }] },
+                network: { enabled: true as const },
               },
               justification: "Fetch the resource.",
             }),

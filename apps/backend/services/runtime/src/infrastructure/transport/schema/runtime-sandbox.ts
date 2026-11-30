@@ -704,12 +704,6 @@ export interface components {
                 | {
                     /** @constant */
                     type: "restricted";
-                    allowed_targets: {
-                      host: string;
-                      port: number;
-                      /** @enum {string} */
-                      protocol: "http" | "https";
-                    }[];
                   }
                 | {
                     /** @constant */
@@ -727,12 +721,6 @@ export interface components {
                 | {
                     /** @constant */
                     type: "restricted";
-                    allowed_targets: {
-                      host: string;
-                      port: number;
-                      /** @enum {string} */
-                      protocol: "http" | "https";
-                    }[];
                   }
                 | {
                     /** @constant */

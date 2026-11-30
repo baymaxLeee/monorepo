@@ -85,7 +85,7 @@ export async function createCloudToolAdapters(
   const orchestrator = new ToolOrchestrator({
     approvalPolicy: settings.approvalPolicy,
     permissionProfile,
-    networkPermissionRequests: "exact",
+    networkPermissionRequests: "enabled",
     continuation,
     fileSystemPolicy: {
       workspaceRoot: "/workspace",

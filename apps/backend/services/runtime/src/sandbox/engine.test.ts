@@ -22,7 +22,7 @@ test("local Docker example selects runc explicitly without permitting production
   const env = parseEnv(readFileSync(new URL("../../.env.sandbox.example", import.meta.url), "utf8"));
   const local = { ...env, INTERNAL_SERVICE_TOKENS: JSON.stringify({ runtime: "dev-runtime-internal-token" }) };
   assert.equal(getSandboxSettings(local).runtime, "runc");
-  assert.equal(getSandboxSettings(local).proxy, "http://127.0.0.1:3128");
+  assert.equal(getSandboxSettings(local).egressGatewayUrl, "unix:///run/egress/proxy.sock");
   assert.throws(
     () =>
       getSandboxSettings({
@@ -102,7 +102,18 @@ test("API refuses missing or foreign caller credentials, including session creat
 });
 
 test("Pod spec bounds compute, warm retention and finalization grace", () => {
-  const pod = new Engine(config).pod("sandbox-test", {}, {});
+  const kubernetes = getSandboxSettings({
+    ENVIRONMENT: "development",
+    SANDBOX_BACKEND: "kubernetes",
+    SANDBOX_EGRESS_GATEWAY_URL: "http://sandbox-proxy:3128",
+  });
+  const pod = new Engine(kubernetes).pod(
+    "sandbox-test",
+    {},
+    {
+      SANDBOX_EGRESS_GATEWAY: kubernetes.egressGatewayUrl,
+    },
+  );
   assert.equal(pod.spec.automountServiceAccountToken, false);
   assert.equal(pod.spec.runtimeClassName, "runsc");
   assert.equal(pod.spec.containers[0].securityContext.readOnlyRootFilesystem, true);
@@ -119,6 +130,10 @@ test("Pod spec bounds compute, warm retention and finalization grace", () => {
   assert.ok(pod.spec.volumes.every((v) => "emptyDir" in v));
   assert.ok(pod.spec.containers[0].volumeMounts.some((mount) => mount.mountPath === "/run/output"));
   assert.ok(pod.spec.volumes.some((volume) => volume.name === "output"));
+  assert.deepEqual(
+    pod.spec.containers[0].env.find((entry) => entry.name === "SANDBOX_EGRESS_GATEWAY"),
+    { name: "SANDBOX_EGRESS_GATEWAY", value: "http://sandbox-proxy:3128" },
+  );
 });
 
 test("configuration fails closed for production runtime downgrade and malformed limits", () => {
@@ -133,6 +148,24 @@ test("configuration fails closed for production runtime downgrade and malformed 
   );
   assert.throws(() => getSandboxSettings({ ENVIRONMENT: "development", SANDBOX_MEMORY_MIB: "0" }), /positive/);
   assert.throws(() => getSandboxSettings({ SANDBOX_BACKEND: "host" }), /invalid/);
+  assert.throws(
+    () =>
+      getSandboxSettings({
+        ENVIRONMENT: "development",
+        SANDBOX_BACKEND: "docker",
+        SANDBOX_EGRESS_GATEWAY_URL: "http://sandbox-proxy:3128",
+      }),
+    /Unix socket gateway/,
+  );
+  assert.throws(
+    () =>
+      getSandboxSettings({
+        ENVIRONMENT: "development",
+        SANDBOX_BACKEND: "kubernetes",
+        SANDBOX_EGRESS_GATEWAY_URL: "http://sandbox-proxy:65536",
+      }),
+    /invalid SANDBOX_EGRESS_GATEWAY_URL/,
+  );
 });
 
 test("transfer paths cannot select host or parent paths", () => {

@@ -48,7 +48,7 @@ patches:
         path: /data/SANDBOX_NAMESPACE
         value: monorepo-sandboxes-dev
       - op: replace
-        path: /data/SANDBOX_PROXY_URL
+        path: /data/SANDBOX_EGRESS_GATEWAY_URL
         value: http://sandbox-proxy.monorepo-sandboxes-dev.svc.cluster.local:3128
   - target: { kind: Secret, name: runtime-sandbox-secrets }
     patch: |-

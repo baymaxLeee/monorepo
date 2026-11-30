@@ -8,14 +8,9 @@ import type { OrchestratedCommandResult } from "./orchestrator.js";
 import type { AdditionalPermissionProfile } from "./permissions.js";
 
 const paths = z.array(z.string().min(1));
-const networkTarget = z.strictObject({
-  host: z.string().min(1).max(253),
-  port: z.number().int().min(1).max(65535),
-  protocol: z.enum(["http", "https"]),
-});
 const additionalPermissionsSchema: z.ZodType<AdditionalPermissionProfile> = z.strictObject({
   file_system: z.strictObject({ read: paths.optional(), write: paths.optional() }).optional(),
-  network: z.strictObject({ targets: z.array(networkTarget).min(1).max(32) }).optional(),
+  network: z.strictObject({ enabled: z.literal(true) }).optional(),
 });
 
 export const bashArgs = z

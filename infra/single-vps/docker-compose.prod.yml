@@ -455,8 +455,8 @@ services:
       SANDBOX_BACKEND: docker
       SANDBOX_RUNTIME: runsc
       SANDBOX_IMAGE: ${IMAGE_REGISTRY:?IMAGE_REGISTRY is required}/sandbox-runtime:${IMAGE_TAG:-main}
-      SANDBOX_PROXY_URL: http://127.0.0.1:3128
-      SANDBOX_PROXY_VOLUME: monorepo-sandbox-egress
+      SANDBOX_EGRESS_GATEWAY_URL: unix:///run/egress/proxy.sock
+      SANDBOX_EGRESS_SOCKET_VOLUME: monorepo-sandbox-egress
       SANDBOX_MAX_SANDBOXES: "8"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock

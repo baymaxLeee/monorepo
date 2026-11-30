@@ -627,7 +627,7 @@ export class DesktopSessionManager {
       continuation: thread.messages.at(-1),
       approvalPolicy: thread.approvalPolicy,
       permissionProfile: activePermission.profile,
-      networkPermissionRequests: "unsupported",
+      networkPermissionRequests: "enabled",
       fileSystemPolicy: {
         workspaceRoot: thread.workspace,
         workingDirectory: thread.workspace,

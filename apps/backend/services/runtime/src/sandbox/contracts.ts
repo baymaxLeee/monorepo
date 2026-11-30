@@ -4,15 +4,8 @@ const identity = z.string().min(1).max(128);
 const fileSystemEntrySchema = z
   .object({ path: z.string().min(1).max(4096), access: z.enum(["read", "write", "deny"]) })
   .strict();
-const networkTargetSchema = z
-  .object({
-    host: z.string().min(1).max(253),
-    port: z.number().int().min(1).max(65535),
-    protocol: z.enum(["http", "https"]),
-  })
-  .strict();
 const networkPolicySchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("restricted"), allowed_targets: z.array(networkTargetSchema).max(32) }).strict(),
+  z.object({ type: z.literal("restricted") }).strict(),
   z.object({ type: z.literal("enabled") }).strict(),
 ]);
 export const permissionProfileSchema = z.discriminatedUnion("type", [

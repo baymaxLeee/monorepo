@@ -125,7 +125,7 @@ test("a replacement cloud execution resumes only the approved retry in its assis
     retry_of: "denial",
     sandbox_permissions: "with_additional_permissions",
     additional_permissions: {
-      network: { targets: [{ host: "test.invalid", port: 443, protocol: "https" as const }] },
+      network: { enabled: true as const },
     },
   };
   const continuation = {
@@ -214,7 +214,7 @@ test("approval continuation ignores unrelated automatically denied Bash input", 
           command: "curl https://example.invalid",
           sandbox_permissions: "with_additional_permissions" as const,
           additional_permissions: {
-            network: { targets: [{ host: "example.invalid", port: 443, protocol: "https" as const }] },
+            network: { enabled: true as const },
           },
           justification: "This invalid combination was rejected before execution.",
         },

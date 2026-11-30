@@ -16,15 +16,7 @@ export interface FileSystemPermissionEntry {
   access: "read" | "write" | "deny";
 }
 
-export interface NetworkPermissionTarget {
-  host: string;
-  port: number;
-  protocol: "http" | "https";
-}
-
-export type NetworkSandboxPolicy =
-  | { type: "restricted"; allowedTargets: NetworkPermissionTarget[] }
-  | { type: "enabled" };
+export type NetworkSandboxPolicy = { type: "restricted" } | { type: "enabled" };
 
 export type PermissionProfile =
   | {
@@ -37,7 +29,7 @@ export type PermissionProfile =
 
 export interface AdditionalPermissionProfile {
   file_system?: { read?: string[]; write?: string[] };
-  network?: { targets: NetworkPermissionTarget[] };
+  network?: { enabled: true };
 }
 
 export interface ActivePermissionProfile {
@@ -52,32 +44,8 @@ function normalizedAbsolutePath(path: string): string {
   return normalized;
 }
 
-export function normalizedNetworkTarget(target: NetworkPermissionTarget): NetworkPermissionTarget {
-  const host = target.host;
-  const normalized = host.trim().toLowerCase().replace(/\.$/u, "");
-  if (!normalized || normalized.length > 253 || normalized.includes(":") || !/^[a-z0-9.-]+$/u.test(normalized)) {
-    throw new Error(`invalid network permission host: ${host}`);
-  }
-  if (!Number.isInteger(target.port) || target.port < 1 || target.port > 65535) {
-    throw new Error(`invalid network permission port: ${target.port}`);
-  }
-  return { host: normalized, port: target.port, protocol: target.protocol };
-}
-
 function cloneNetwork(policy: NetworkSandboxPolicy): NetworkSandboxPolicy {
-  if (policy.type === "enabled") return { type: "enabled" };
-  const targets = new Map<string, NetworkPermissionTarget>();
-  for (const candidate of policy.allowedTargets) {
-    const target = normalizedNetworkTarget(candidate);
-    targets.set(`${target.protocol}\u0000${target.host}\u0000${target.port}`, target);
-  }
-  return {
-    type: "restricted",
-    allowedTargets: [...targets.values()].sort(
-      (left, right) =>
-        left.host.localeCompare(right.host) || left.port - right.port || left.protocol.localeCompare(right.protocol),
-    ),
-  };
+  return { type: policy.type };
 }
 
 const FILE_SYSTEM_ACCESS_PRIORITY = { read: 0, write: 1, deny: 2 } as const;
@@ -122,7 +90,7 @@ export function compilePermissionProfile(
         profile: {
           type: "managed",
           fileSystem: { type: "restricted", entries: [{ path: "/", access: "read" }] },
-          network: { type: "restricted", allowedTargets: [] },
+          network: { type: "restricted" },
         },
       };
     case BUILT_IN_PERMISSION_PROFILE_WORKSPACE:
@@ -137,7 +105,7 @@ export function compilePermissionProfile(
               { path: workspaceRoot, access: "write" },
             ],
           },
-          network: { type: "restricted", allowedTargets: [] },
+          network: { type: "restricted" },
         },
       };
     case BUILT_IN_PERMISSION_PROFILE_DANGER_FULL_ACCESS:
@@ -174,7 +142,7 @@ export function permissionProfileForEscalatedCommand(profile: PermissionProfile)
   return clonePermissionProfile({
     type: "managed",
     fileSystem: { type: "restricted", entries },
-    network: { type: "enabled" },
+    network: cloneNetwork(profile.network),
   });
 }
 
@@ -192,6 +160,10 @@ export function validateAdditionalPermissions(
   options: { immutableWriteRoots?: readonly string[] } = {},
 ): void {
   if (!additional || base.type === "disabled") return;
+  if (base.type === "external") {
+    if (additional.file_system) throw new Error("additional filesystem permissions require managed enforcement");
+    if (additional.network) throw new Error("additional network permissions require managed enforcement");
+  }
   const deniedRoots =
     base.type === "managed" && base.fileSystem.type === "restricted"
       ? base.fileSystem.entries.filter((entry) => entry.access === "deny").map((entry) => entry.path)
@@ -223,9 +195,7 @@ export function applyAdditionalPermissions(
     ...(additional.file_system?.write ?? []).map((path) => ({ path, access: "write" as const })),
   ];
   if (grants.length) {
-    if (result.type !== "managed") {
-      throw new Error("additional filesystem permissions require managed enforcement");
-    }
+    if (result.type !== "managed") throw new Error("additional filesystem permissions require managed enforcement");
     if (result.fileSystem.type === "restricted") {
       const denied = result.fileSystem.entries.filter((entry) => entry.access === "deny");
       for (const candidate of grants) {
@@ -240,12 +210,10 @@ export function applyAdditionalPermissions(
     }
   }
 
-  if (additional.network?.targets.length) {
-    if (result.type === "external") {
-      throw new Error("additional network permissions require managed enforcement");
-    }
-    if (result.type === "managed" && result.network.type === "restricted") {
-      result.network.allowedTargets.push(...additional.network.targets.map(normalizedNetworkTarget));
+  if (additional.network) {
+    if (result.type === "external") throw new Error("additional network permissions require managed enforcement");
+    if (result.type === "managed") {
+      result.network = { type: "enabled" };
     }
   }
   return clonePermissionProfile(result);

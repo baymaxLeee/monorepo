@@ -8,7 +8,7 @@ data:
   SANDBOX_BACKEND: kubernetes
   SANDBOX_RUNTIME: runsc
   SANDBOX_NAMESPACE: monorepo-sandboxes-prod
-  SANDBOX_PROXY_URL: http://sandbox-proxy.monorepo-sandboxes-prod.svc.cluster.local:3128
+  SANDBOX_EGRESS_GATEWAY_URL: http://sandbox-proxy.monorepo-sandboxes-prod.svc.cluster.local:3128
   SANDBOX_IMAGE: ghcr.io/example/sandbox-runtime:latest
   SANDBOX_CPUS: "1"
   SANDBOX_MEMORY_MIB: "512"

@@ -108,10 +108,7 @@ function transportSandboxAttempt(attempt: SandboxAttempt) {
             network:
               attempt.permissionProfile.network.type === "enabled"
                 ? { type: "enabled" as const }
-                : {
-                    type: "restricted" as const,
-                    allowed_targets: attempt.permissionProfile.network.allowedTargets.map((target) => ({ ...target })),
-                  },
+                : { type: "restricted" as const },
           }
         : attempt.permissionProfile.type === "external"
           ? {
@@ -119,12 +116,7 @@ function transportSandboxAttempt(attempt: SandboxAttempt) {
               network:
                 attempt.permissionProfile.network.type === "enabled"
                   ? { type: "enabled" as const }
-                  : {
-                      type: "restricted" as const,
-                      allowed_targets: attempt.permissionProfile.network.allowedTargets.map((target) => ({
-                        ...target,
-                      })),
-                    },
+                  : { type: "restricted" as const },
             }
           : { type: "disabled" as const },
     process: { process_id: attempt.process.processId, entry_id: attempt.process.entryId },

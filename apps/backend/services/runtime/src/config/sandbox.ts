@@ -5,8 +5,8 @@ export interface SandboxSettings {
   image: string;
   runtime: string;
   namespace: string;
-  proxyVolume: string;
-  proxy: string;
+  egressSocketVolume: string;
+  egressGatewayUrl: string;
   cpu: number;
   memoryMiB: number;
   diskMiB: number;
@@ -44,10 +44,34 @@ export function getSandboxSettings(env: NodeJS.ProcessEnv = process.env): Sandbo
     throw new Error("strong Runtime credential required");
   const runtime = env.SANDBOX_RUNTIME ?? "runsc";
   if (runtime !== "runsc" && env.ENVIRONMENT !== "development") throw new Error("production sandboxes require runsc");
-  const proxy = env.SANDBOX_PROXY_URL ?? "";
-  if (proxy && !/^http:\/\/[^/@\s]+:\d+$/.test(proxy)) throw new Error("invalid SANDBOX_PROXY_URL");
-  if (backend === "docker" && proxy && proxy !== "http://127.0.0.1:3128")
-    throw new Error("Docker egress must use the isolated Unix socket proxy");
+  const egressGatewayUrl = env.SANDBOX_EGRESS_GATEWAY_URL ?? "";
+  if (backend === "docker") {
+    if (egressGatewayUrl && egressGatewayUrl !== "unix:///run/egress/proxy.sock") {
+      throw new Error("Docker egress must use the isolated Unix socket gateway");
+    }
+  } else if (egressGatewayUrl) {
+    try {
+      const parsed = new URL(egressGatewayUrl);
+      const explicitPort = /:([0-9]{1,5})$/.exec(egressGatewayUrl)?.[1];
+      if (
+        parsed.protocol !== "http:" ||
+        !parsed.hostname ||
+        parsed.username ||
+        parsed.password ||
+        parsed.pathname !== "/" ||
+        parsed.search ||
+        parsed.hash ||
+        !explicitPort ||
+        Number(explicitPort) < 1 ||
+        Number(explicitPort) > 65535
+      ) {
+        throw new Error("invalid gateway URL");
+      }
+    } catch {
+      throw new Error("invalid SANDBOX_EGRESS_GATEWAY_URL");
+    }
+  }
+  if (env.ENVIRONMENT !== "development" && !egressGatewayUrl) throw new Error("sandbox egress gateway is required");
   return {
     port: positive("PORT", 8014),
     backend,
@@ -55,8 +79,8 @@ export function getSandboxSettings(env: NodeJS.ProcessEnv = process.env): Sandbo
     image: env.SANDBOX_IMAGE ?? "local/sandbox-runtime:latest",
     runtime,
     namespace: env.SANDBOX_NAMESPACE ?? "monorepo-sandboxes",
-    proxyVolume: env.SANDBOX_PROXY_VOLUME ?? "monorepo-sandbox-egress",
-    proxy,
+    egressSocketVolume: env.SANDBOX_EGRESS_SOCKET_VOLUME ?? "monorepo-sandbox-egress",
+    egressGatewayUrl,
     cpu: positive("SANDBOX_CPUS", 1),
     memoryMiB: positive("SANDBOX_MEMORY_MIB", 512),
     diskMiB: positive("SANDBOX_DISK_MIB", 512),

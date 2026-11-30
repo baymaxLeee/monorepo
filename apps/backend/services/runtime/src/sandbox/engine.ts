@@ -135,7 +135,7 @@ export class Engine {
       const runtimes = JSON.parse(await this.call(["info", "--format", "{{json .Runtimes}}"]));
       if (!(this.config.runtime in runtimes)) throw new Error("configured sandbox runtime unavailable");
       await this.call(["image", "inspect", this.config.image]);
-      if (this.config.proxy) await this.call(["volume", "inspect", this.config.proxyVolume]);
+      if (this.config.egressGatewayUrl) await this.call(["volume", "inspect", this.config.egressSocketVolume]);
     } else {
       await this.call(["get", "networkpolicy", "default-deny"]);
       await this.call(["get", "ciliumnetworkpolicy", "sandbox-guest-boundary"]);
@@ -215,15 +215,13 @@ export class Engine {
       SANDBOX_TTL_SECONDS: String(
         this.config.ttlSeconds + this.config.warmRetentionSeconds + this.config.finalizationGraceSeconds,
       ),
-      ...(this.config.backend === "docker" && this.config.proxy
-        ? { SANDBOX_PROXY_SOCKET: "/run/egress/proxy.sock" }
-        : {}),
+      ...(this.config.egressGatewayUrl ? { SANDBOX_EGRESS_GATEWAY: this.config.egressGatewayUrl } : {}),
     };
     // A run has one lazy, single-flight create in Chat. A colliding resource must
     // never be replaced or adopted following an ambiguous provisioning response.
     try {
       if (this.config.backend === "docker") {
-        if (this.config.proxy) await this.call(["volume", "inspect", this.config.proxyVolume]);
+        if (this.config.egressGatewayUrl) await this.call(["volume", "inspect", this.config.egressSocketVolume]);
         await this.call([
           "create",
           "--name",
@@ -236,8 +234,8 @@ export class Engine {
           "--network",
           "none",
           "--read-only",
-          ...(this.config.proxy
-            ? ["--mount", `type=volume,src=${this.config.proxyVolume},dst=/run/egress,readonly`]
+          ...(this.config.egressGatewayUrl
+            ? ["--mount", `type=volume,src=${this.config.egressSocketVolume},dst=/run/egress,readonly`]
             : []),
           "--security-opt",
           "no-new-privileges",

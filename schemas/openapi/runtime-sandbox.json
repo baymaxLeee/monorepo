@@ -982,43 +982,10 @@
                               "type": {
                                 "type": "string",
                                 "const": "restricted"
-                              },
-                              "allowed_targets": {
-                                "maxItems": 32,
-                                "type": "array",
-                                "items": {
-                                  "type": "object",
-                                  "properties": {
-                                    "host": {
-                                      "type": "string",
-                                      "minLength": 1,
-                                      "maxLength": 253
-                                    },
-                                    "port": {
-                                      "type": "integer",
-                                      "minimum": 1,
-                                      "maximum": 65535
-                                    },
-                                    "protocol": {
-                                      "type": "string",
-                                      "enum": [
-                                        "http",
-                                        "https"
-                                      ]
-                                    }
-                                  },
-                                  "required": [
-                                    "host",
-                                    "port",
-                                    "protocol"
-                                  ],
-                                  "additionalProperties": false
-                                }
                               }
                             },
                             "required": [
-                              "type",
-                              "allowed_targets"
+                              "type"
                             ],
                             "additionalProperties": false
                           },
@@ -1073,43 +1040,10 @@
                               "type": {
                                 "type": "string",
                                 "const": "restricted"
-                              },
-                              "allowed_targets": {
-                                "maxItems": 32,
-                                "type": "array",
-                                "items": {
-                                  "type": "object",
-                                  "properties": {
-                                    "host": {
-                                      "type": "string",
-                                      "minLength": 1,
-                                      "maxLength": 253
-                                    },
-                                    "port": {
-                                      "type": "integer",
-                                      "minimum": 1,
-                                      "maximum": 65535
-                                    },
-                                    "protocol": {
-                                      "type": "string",
-                                      "enum": [
-                                        "http",
-                                        "https"
-                                      ]
-                                    }
-                                  },
-                                  "required": [
-                                    "host",
-                                    "port",
-                                    "protocol"
-                                  ],
-                                  "additionalProperties": false
-                                }
                               }
                             },
                             "required": [
-                              "type",
-                              "allowed_targets"
+                              "type"
                             ],
                             "additionalProperties": false
                           },

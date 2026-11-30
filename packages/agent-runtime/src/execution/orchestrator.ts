@@ -153,21 +153,29 @@ function toolExecutionIdentity(toolName: string, input: unknown): string {
     .digest("hex");
 }
 
-function permissionCoversViolation(additional: AdditionalPermissionProfile | undefined, violation: SandboxViolation) {
+function networkRequestError(
+  additional: AdditionalPermissionProfile | undefined,
+  supported: "enabled" | "unsupported",
+) {
+  return additional?.network && supported === "unsupported"
+    ? "this execution host cannot grant network access"
+    : undefined;
+}
+
+function retryAuthorityExactlyMatches(
+  additional: AdditionalPermissionProfile | undefined,
+  violation: SandboxViolation,
+  supported: "enabled" | "unsupported",
+) {
   if (violation.type === "network") {
-    return additional?.network?.targets.some(
-      (target) =>
-        target.host.toLowerCase().replace(/\.$/u, "") === violation.host.toLowerCase().replace(/\.$/u, "") &&
-        target.port === violation.port &&
-        target.protocol === violation.protocol,
-    );
+    return supported === "enabled" && additional?.network?.enabled === true && !additional.file_system;
   }
-  const write = additional?.file_system?.write ?? [];
-  const grants = violation.operation === "read" ? [...write, ...(additional?.file_system?.read ?? [])] : write;
-  return grants.some((path) => {
-    const root = path.replace(/\/+$/u, "") || "/";
-    return root === "/" || violation.path === root || violation.path.startsWith(`${root}/`);
-  });
+  if (!additional?.file_system || additional.network) return false;
+  const grants =
+    violation.operation === "read"
+      ? [...(additional.file_system.read ?? []), ...(additional.file_system.write ?? [])]
+      : (additional.file_system.write ?? []);
+  return grants.length === 1 && grants[0].replace(/\/+$/u, "") === violation.path.replace(/\/+$/u, "");
 }
 
 function resultFromAttempt(result: SandboxAttemptResult, retryId?: string): OrchestratedCommandResult {
@@ -225,7 +233,7 @@ export class ToolOrchestrator {
     return this.services.commands;
   }
   get networkPermissionRequests() {
-    return this.settings.networkPermissionRequests ?? "exact";
+    return this.settings.networkPermissionRequests ?? "enabled";
   }
   private readonly admissions = new Map<string, Admission>();
   private readonly retries = new Map<string, RetryRecord>();
@@ -242,7 +250,7 @@ export class ToolOrchestrator {
       sessionServices?: SessionServices;
       continuation?: UIMessage;
       fileSystemPolicy?: FileSystemPolicy;
-      networkPermissionRequests?: "exact" | "unsupported";
+      networkPermissionRequests?: "enabled" | "unsupported";
     },
   ) {
     this.approvalPolicy = compileApprovalPolicy(settings.approvalPolicy);
@@ -259,8 +267,9 @@ export class ToolOrchestrator {
         if (output.status !== "completed" || output.data?.scope !== "turn") continue;
         const parsed = requestPermissionsArgs.safeParse(output.data.permissions);
         if (!parsed.success) throw new Error("persisted permission grant is invalid");
-        if (parsed.data.network && this.networkPermissionRequests === "unsupported") {
-          throw new Error("persisted permission grant requires an unavailable exact network broker");
+        const networkError = networkRequestError(permissionsFromRequest(parsed.data), this.networkPermissionRequests);
+        if (networkError) {
+          throw new Error(`persisted permission grant is unavailable: ${networkError}`);
         }
         this.permissionProfile = applyAdditionalPermissions(
           this.permissionProfile,
@@ -298,13 +307,11 @@ export class ToolOrchestrator {
     } catch (error) {
       additionalPermissionsError = error instanceof Error ? error.message : "additional permissions are invalid";
     }
+    const unsupportedNetwork = networkRequestError(input.additional_permissions, this.networkPermissionRequests);
     if (additionalPermissionsError) {
       requirement = { type: "forbidden", reason: additionalPermissionsError };
-    } else if (
-      input.additional_permissions?.network?.targets.length &&
-      this.networkPermissionRequests === "unsupported"
-    ) {
-      requirement = { type: "forbidden", reason: "this execution host cannot enforce exact network grants" };
+    } else if (unsupportedNetwork) {
+      requirement = { type: "forbidden", reason: unsupportedNetwork };
     } else if (input.retry_of) {
       const retry = this.retries.get(input.retry_of);
       if (!retry) {
@@ -323,16 +330,16 @@ export class ToolOrchestrator {
         };
       } else if (
         input.sandbox_permissions === "with_additional_permissions" &&
-        !permissionCoversViolation(input.additional_permissions, retry.violation)
+        !retryAuthorityExactlyMatches(input.additional_permissions, retry.violation, this.networkPermissionRequests)
       ) {
         requirement = {
           type: "forbidden",
-          reason: "additional permissions do not cover the reported sandbox violation",
+          reason: "sandbox retry must request only the authority reported by the denial",
         };
       } else if (retry.violation.type === "network" && input.sandbox_permissions === "require_escalated") {
         requirement = {
           type: "forbidden",
-          reason: "network denial retries must request only the denied network target",
+          reason: "network denial retries must retain filesystem isolation",
         };
       } else {
         requirement = promptRequirement(
@@ -382,8 +389,9 @@ export class ToolOrchestrator {
     let requirement: ExecApprovalRequirement;
     let grantedProfile: PermissionProfile | undefined;
     try {
-      if (input.network && this.networkPermissionRequests === "unsupported") {
-        requirement = { type: "forbidden", reason: "this execution host cannot enforce exact network grants" };
+      const networkError = networkRequestError(permissionsFromRequest(input), this.networkPermissionRequests);
+      if (networkError) {
+        requirement = { type: "forbidden", reason: networkError };
       } else if (this.permissionProfile.type === "external") {
         requirement = { type: "forbidden", reason: "external sandbox enforcement cannot grant turn permissions" };
       } else if (this.permissionProfile.type === "disabled") {

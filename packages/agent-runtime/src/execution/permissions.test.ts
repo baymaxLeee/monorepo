@@ -23,7 +23,7 @@ test("built-in permission profiles compile to runtime enforcement variants", () 
     { path: "/", access: "read" },
     { path: "/workspace", access: "write" },
   ]);
-  assert.deepEqual(workspace.profile.network, { type: "restricted", allowedTargets: [] });
+  assert.deepEqual(workspace.profile.network, { type: "restricted" });
 });
 
 test("additional permissions never weaken an existing denied read", () => {
@@ -37,13 +37,13 @@ test("additional permissions never weaken an existing denied read", () => {
         { path: "/workspace/secrets", access: "deny" },
       ],
     },
-    network: { type: "restricted", allowedTargets: [] },
+    network: { type: "restricted" },
   };
 
   assert.equal(permissionProfileHasDeniedReads(profile), true);
   const expanded = applyAdditionalPermissions(profile, {
     file_system: { write: ["/workspace/secrets"] },
-    network: { targets: [{ host: "API.EXAMPLE.COM.", port: 443, protocol: "https" }] },
+    network: { enabled: true },
   });
   assert.equal(permissionProfileHasDeniedReads(expanded), true);
   assert.deepEqual(expanded, {
@@ -56,10 +56,7 @@ test("additional permissions never weaken an existing denied read", () => {
         { path: "/workspace/secrets", access: "deny" },
       ],
     },
-    network: {
-      type: "restricted",
-      allowedTargets: [{ host: "api.example.com", port: 443, protocol: "https" }],
-    },
+    network: { type: "enabled" },
   });
 });
 
@@ -68,21 +65,18 @@ test("network additions survive an already-unrestricted filesystem", () => {
     {
       type: "managed",
       fileSystem: { type: "unrestricted" },
-      network: { type: "restricted", allowedTargets: [] },
+      network: { type: "restricted" },
     },
     {
       file_system: { write: ["/workspace"] },
-      network: { targets: [{ host: "api.example.com", port: 8443, protocol: "https" }] },
+      network: { enabled: true as const },
     },
   );
 
   assert.deepEqual(expanded, {
     type: "managed",
     fileSystem: { type: "unrestricted" },
-    network: {
-      type: "restricted",
-      allowedTargets: [{ host: "api.example.com", port: 8443, protocol: "https" }],
-    },
+    network: { type: "enabled" },
   });
 });
 
@@ -92,14 +86,14 @@ test("additional permissions are redundant when sandbox enforcement is disabled"
       { type: "disabled" },
       {
         file_system: { write: ["/tmp/generated"] },
-        network: { targets: [{ host: "api.example.com", port: 443, protocol: "https" }] },
+        network: { enabled: true as const },
       },
     ),
     { type: "disabled" },
   );
 });
 
-test("permission profiles normalize conflicts and reject invalid authorities", () => {
+test("permission profiles normalize filesystem conflicts and reject invalid paths", () => {
   const profile = compilePermissionProfile("custom", {
     workspaceRoot: "/workspace",
     profiles: {
@@ -113,13 +107,7 @@ test("permission profiles normalize conflicts and reject invalid authorities", (
             { path: "/workspace/secret", access: "deny" },
           ],
         },
-        network: {
-          type: "restricted",
-          allowedTargets: [
-            { host: "API.EXAMPLE.COM.", port: 443, protocol: "https" },
-            { host: "api.example.com", port: 443, protocol: "https" },
-          ],
-        },
+        network: { type: "restricted" },
       },
     },
   }).profile;
@@ -132,10 +120,7 @@ test("permission profiles normalize conflicts and reject invalid authorities", (
         { path: "/workspace/secret", access: "deny" },
       ],
     },
-    network: {
-      type: "restricted",
-      allowedTargets: [{ host: "api.example.com", port: 443, protocol: "https" }],
-    },
+    network: { type: "restricted" },
   });
   assert.throws(
     () =>
@@ -145,7 +130,7 @@ test("permission profiles normalize conflicts and reject invalid authorities", (
           invalid: {
             type: "managed",
             fileSystem: { type: "restricted", entries: [{ path: "relative", access: "read" }] },
-            network: { type: "restricted", allowedTargets: [] },
+            network: { type: "restricted" },
           },
         },
       }),

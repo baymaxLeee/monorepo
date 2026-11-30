@@ -95,7 +95,7 @@ test("never with full access ignores redundant sandbox escalation for non-danger
       sandboxPermissions: "with_additional_permissions",
       additionalPermissions: {
         file_system: { write: ["/tmp/generated"] },
-        network: { targets: [{ host: "api.example.com", port: 443, protocol: "https" }] },
+        network: { enabled: true as const },
       },
     }),
     { type: "skip", bypassSandbox: false, reason: null },
@@ -140,7 +140,7 @@ test("explicit allow cannot bypass sandbox while the profile contains denied rea
         { path: "/private", access: "deny" },
       ],
     },
-    network: { type: "restricted", allowedTargets: [] },
+    network: { type: "restricted" },
   };
   const requirement = new ExecPolicy([
     { prefix: ["tool", "inspect"], decision: "allow", bypassSandbox: true },
@@ -189,7 +189,7 @@ test("granular policy independently rejects rule and sandbox approval categories
       permissionProfile: workspace,
       sandboxPermissions: "with_additional_permissions",
       additionalPermissions: {
-        network: { targets: [{ host: "api.example.com", port: 443, protocol: "https" }] },
+        network: { enabled: true as const },
       },
     }).type,
     "needs-approval",

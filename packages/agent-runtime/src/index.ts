@@ -141,7 +141,6 @@ export {
   type AdditionalPermissionProfile,
   type BuiltInPermissionProfileId,
   type FileSystemPermissionEntry,
-  type NetworkPermissionTarget,
   type NetworkSandboxPolicy,
   type PermissionProfile,
   type PermissionProfileId,

@@ -18,7 +18,7 @@ const config = getSandboxSettings({
   ENVIRONMENT: "development",
   SANDBOX_RUNTIME: process.env.SANDBOX_RUNTIME ?? "runc",
   SANDBOX_BACKEND: "docker",
-  SANDBOX_PROXY_URL: "http://127.0.0.1:3128",
+  SANDBOX_EGRESS_GATEWAY_URL: "unix:///run/egress/proxy.sock",
   SANDBOX_TTL_SECONDS: "120",
 });
 test(
@@ -45,7 +45,7 @@ test(
       workspace_generation: "1",
     };
     let processId = 0;
-    const sandbox = (allowedTargets: Array<{ host: string; port: number; protocol: "http" | "https" }> = []) => ({
+    const sandbox = (network = false) => ({
       attempt: 1 as const,
       sandboxed: true,
       permission_profile: {
@@ -60,7 +60,7 @@ test(
             { path: "/run/egress", access: "deny" as const },
           ],
         },
-        network: { type: "restricted" as const, allowed_targets: allowedTargets },
+        network: network ? ({ type: "enabled" } as const) : ({ type: "restricted" } as const),
       },
       process: { process_id: ++processId, entry_id: randomUUID() },
     });
@@ -193,7 +193,7 @@ test(
           tty: false,
           yield_time_ms: 10_000,
           timeout_ms: 10_000,
-          sandbox: sandbox([{ host: "example.com", port: 443, protocol: "https" }]),
+          sandbox: sandbox(true),
         });
         assert.equal(exitCode(allow), 0, allow.stderr);
         assert.ok(allow.stdout.length > 0, allow.stderr);
@@ -247,7 +247,7 @@ test(
 );
 
 test("deployed egress modes apply to environment HTTP clients and always protect metadata", async (t) => {
-  const image = process.env.SANDBOX_PROXY_IMAGE ?? "local/sandbox-proxy:latest";
+  const image = process.env.SANDBOX_EGRESS_GATEWAY_IMAGE ?? "local/sandbox-proxy:latest";
   for (const mode of ["disabled", "allowlist", "public"]) {
     await t.test(mode, async () => {
       const name = `sandbox-policy-test-${randomUUID()}`;

@@ -174,40 +174,37 @@ def normalized_host(value):
     return value
 
 
-def normalized_network_target(value):
-    if not isinstance(value, dict):
-        raise ValueError("invalid sandbox network target")
-    host = normalized_host(value.get("host", ""))
-    port = value.get("port")
-    protocol = value.get("protocol")
-    if not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535:
-        raise ValueError("invalid sandbox network port")
-    if protocol not in ("http", "https"):
-        raise ValueError("invalid sandbox network protocol")
-    return {"host": host, "port": port, "protocol": protocol}
+def parse_egress_gateway(value):
+    parsed = urlsplit(value)
+    if parsed.scheme == "unix" and not parsed.netloc and parsed.path.startswith("/"):
+        return ("unix", parsed.path)
+    if (
+        parsed.scheme == "http"
+        and parsed.hostname
+        and parsed.port
+        and not parsed.username
+        and not parsed.password
+        and parsed.path in ("", "/")
+        and not parsed.query
+        and not parsed.fragment
+    ):
+        return ("tcp", (parsed.hostname, parsed.port))
+    raise ValueError("invalid sandbox egress gateway")
 
 
-def network_target_allowed(policy, host, port, protocol):
-    if policy["type"] == "enabled":
-        return True
-    return any(
-        target["host"] == host and target["port"] == port and target["protocol"] == protocol
-        for target in policy.get("allowed_targets", [])
-    )
-
-
-class CommandProxy:
-    def __init__(self, policy, upstream):
-        self.policy = policy
-        self.upstream = upstream
+class CommandEgressBroker:
+    def __init__(self, upstream, on_denied):
+        self.upstream = parse_egress_gateway(upstream)
+        self.on_denied = on_denied
         self.token = uuid.uuid4().hex
         self.violation = None
         self.lock = threading.Lock()
+        self.connections = set()
         owner = self
 
         class Handler(socketserver.BaseRequestHandler):
             def handle(self):
-                owner.handle(self.request)
+                owner.registered_handle(self.request)
 
         self.server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler, bind_and_activate=True)
         self.server.daemon_threads = True
@@ -220,8 +217,38 @@ class CommandProxy:
 
     def deny(self, connection, host, port, protocol):
         with self.lock:
-            self.violation = {"type": "network", "host": host, "port": port, "protocol": protocol}
-        connection.sendall(b"HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+            if self.violation is None:
+                self.violation = {"type": "network", "host": host, "port": port, "protocol": protocol}
+        with suppress(OSError):
+            connection.sendall(b"HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+        self.on_denied()
+
+    @staticmethod
+    def reject_unauthorized(connection):
+        with suppress(OSError):
+            connection.sendall(
+                b"HTTP/1.1 407 Proxy Authentication Required\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+            )
+
+    def connect_upstream(self):
+        kind, address = self.upstream
+        if kind == "unix":
+            upstream = socket.socket(socket.AF_UNIX)
+            upstream.settimeout(10)
+            upstream.connect(address)
+            return upstream
+        return socket.create_connection(address, timeout=10)
+
+    def registered_handle(self, connection):
+        with self.lock:
+            self.connections.add(connection)
+        try:
+            self.handle(connection)
+        finally:
+            with self.lock:
+                self.connections.discard(connection)
+            with suppress(OSError):
+                connection.shutdown(socket.SHUT_RDWR)
 
     def handle(self, connection):
         connection.settimeout(10)
@@ -247,7 +274,7 @@ class CommandProxy:
                     forwarded.append(line)
             expected = "Basic " + base64.b64encode(f"sandbox:{self.token}".encode()).decode()
             if headers.get("proxy-authorization") != expected:
-                self.deny(connection, "unauthorized.invalid", 80, "http")
+                self.reject_unauthorized(connection)
                 return
             if method.upper() == "CONNECT":
                 host_text, port_text = target.rsplit(":", 1)
@@ -262,13 +289,10 @@ class CommandProxy:
             except ValueError:
                 self.deny(connection, host_text.lower().rstrip(".") or "invalid", port, protocol)
                 return
-            allowed = network_target_allowed(self.policy, host, port, protocol)
-            if not allowed or not 1 <= port <= 65535:
+            if not 1 <= port <= 65535:
                 self.deny(connection, host, port, protocol)
                 return
-            with socket.socket(socket.AF_UNIX) as upstream:
-                upstream.settimeout(10)
-                upstream.connect(self.upstream)
+            with self.connect_upstream() as upstream:
                 upstream.sendall(
                     b"\r\n".join([f"{method} {target} {version}".encode(), *forwarded]) + b"\r\n\r\n" + tail
                 )
@@ -287,6 +311,13 @@ class CommandProxy:
                 connection.sendall(b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
 
     def close(self):
+        with self.lock:
+            connections = list(self.connections)
+        for connection in connections:
+            with suppress(OSError):
+                connection.shutdown(socket.SHUT_RDWR)
+            with suppress(OSError):
+                connection.close()
         self.server.shutdown()
         self.server.server_close()
         self.thread.join(timeout=2)
@@ -378,7 +409,7 @@ def bwrap_argv(request, root, uid, gid, pids):
             else:
                 argv.extend(["--ro-bind", "/dev/null", str(normalized)])
     network = profile["network"]
-    network_mode = "proxy" if network["type"] == "enabled" or network["allowed_targets"] else "restricted"
+    network_mode = "proxy" if network["type"] == "enabled" else "restricted"
     if network_mode == "restricted":
         argv.append("--unshare-net")
     argv.extend(
@@ -511,7 +542,7 @@ class Process:
         self.expire = expire
         self.pty_fd = None
         self.process = None
-        self.proxy = None
+        self.egress_broker = None
         self.retention_error = None
         self.retained_output = None
         self.retained_output_path = None
@@ -564,31 +595,26 @@ class Process:
         if (
             sandbox.get("sandboxed")
             and network
-            and (network.get("type") == "enabled" or network.get("allowed_targets"))
+            and network.get("type") == "enabled"
         ):
-            upstream = os.environ.get("SANDBOX_PROXY_SOCKET")
+            upstream = os.environ.get("SANDBOX_EGRESS_GATEWAY")
             if not upstream:
-                self.finish_start_error("sandbox-unavailable", "sandbox network broker is unavailable")
+                self.finish_start_error("sandbox-unavailable", "sandbox egress gateway is unavailable")
                 return
             try:
-                if network.get("type") == "restricted":
-                    network = {
-                        **network,
-                        "allowed_targets": [normalized_network_target(target) for target in network["allowed_targets"]],
-                    }
-                self.proxy = CommandProxy(network, upstream)
+                self.egress_broker = CommandEgressBroker(upstream, self.kill)
                 for key in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
-                    env[key] = self.proxy.url
+                    env[key] = self.egress_broker.url
                 env["NO_PROXY"] = env["no_proxy"] = ""
             except (OSError, ValueError) as error:
-                self.finish_start_error("sandbox-unavailable", f"sandbox network broker failed: {error}")
+                self.finish_start_error("sandbox-unavailable", f"sandbox egress broker failed: {error}")
                 return
         options = {"cwd": cwd, "env": env, "start_new_session": True}
         try:
             argv = bwrap_argv(request, root, uid, gid, pids)
         except RuntimeError as error:
-            if self.proxy:
-                self.proxy.close()
+            if self.egress_broker:
+                self.egress_broker.close()
             self.finish_start_error("sandbox-unavailable", str(error))
             return
         # Enter bubblewrap as the workspace owner so its user namespace maps
@@ -603,8 +629,8 @@ class Process:
                 self.process = subprocess.Popen(argv, stdin=slave, stdout=slave, stderr=slave, **options)
             except BaseException as error:
                 os.close(master)
-                if self.proxy:
-                    self.proxy.close()
+                if self.egress_broker:
+                    self.egress_broker.close()
                 self.finish_start_error("start-error", str(error))
                 return
             finally:
@@ -621,11 +647,16 @@ class Process:
                     **options,
                 )
             except BaseException as error:
-                if self.proxy:
-                    self.proxy.close()
+                if self.egress_broker:
+                    self.egress_broker.close()
                 self.finish_start_error("start-error", str(error))
                 return
             readers = [(self.process.stdout.fileno(), self.stdout), (self.process.stderr.fileno(), self.stderr)]
+        # The broker thread can reject a request after the child starts but
+        # before Popen is stored above. Recheck after assignment so that the
+        # command-scoped grant is revoked immediately in either interleaving.
+        if self.egress_broker and self.egress_broker.violation:
+            self.kill()
         self.readers = [threading.Thread(target=self.collect, args=pair, daemon=True) for pair in readers]
         for thread in self.readers:
             thread.start()
@@ -716,7 +747,7 @@ class Process:
                     "message": bytes(self.stderr.data).decode("utf-8", errors="replace")[:4096] or "bubblewrap failed",
                 }
             else:
-                violation = self.proxy.violation if self.proxy else None
+                violation = self.egress_broker.violation if self.egress_broker else None
                 hint = self.request.get("violation_hint")
                 network_error = any(
                     signature in stderr
@@ -750,8 +781,8 @@ class Process:
                     if violation
                     else {"type": "exit", "exit_code": code}
                 )
-        if self.proxy:
-            self.proxy.close()
+        if self.egress_broker:
+            self.egress_broker.close()
         with self.condition:
             self.termination = termination
             self.condition.notify_all()

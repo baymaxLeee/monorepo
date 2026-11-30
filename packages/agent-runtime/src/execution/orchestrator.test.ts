@@ -89,15 +89,19 @@ test("a typed denial binds one fresh approved retry to the same command and viol
   if (denied.termination.type !== "sandbox-violation") throw new Error("expected denial");
 
   assert.deepEqual(
-    runtime.reviewBash("wrong-target", {
+    runtime.reviewBash("overbroad-retry", {
       ...initial,
       retry_of: denied.termination.retryId,
       sandbox_permissions: "with_additional_permissions",
       additional_permissions: {
-        network: { targets: [{ host: "other.example.com", port: 443, protocol: "https" }] },
+        network: { enabled: true as const },
+        file_system: { read: ["/tmp/unrelated"] },
       },
     }),
-    { type: "forbidden", reason: "additional permissions do not cover the reported sandbox violation" },
+    {
+      type: "forbidden",
+      reason: "sandbox retry must request only the authority reported by the denial",
+    },
   );
   assert.deepEqual(
     runtime.reviewBash("global-network", {
@@ -107,7 +111,7 @@ test("a typed denial binds one fresh approved retry to the same command and viol
     }),
     {
       type: "forbidden",
-      reason: "network denial retries must request only the denied network target",
+      reason: "network denial retries must retain filesystem isolation",
     },
   );
 
@@ -116,7 +120,7 @@ test("a typed denial binds one fresh approved retry to the same command and viol
     retry_of: denied.termination.retryId,
     sandbox_permissions: "with_additional_permissions" as const,
     additional_permissions: {
-      network: { targets: [{ host: "api.example.com", port: 443, protocol: "https" as const }] },
+      network: { enabled: true as const },
     },
   };
   assert.equal(runtime.reviewBash("retry", retry).type, "needs-approval");
@@ -124,8 +128,7 @@ test("a typed denial binds one fresh approved retry to the same command and viol
     assert.equal(attempt.attempt, 2);
     assert.equal(attempt.sandboxed, true);
     assert.deepEqual(attempt.permissionProfile.type === "managed" && attempt.permissionProfile.network, {
-      type: "restricted",
-      allowedTargets: [{ host: "api.example.com", port: 443, protocol: "https" }],
+      type: "enabled",
     });
     return { type: "exit", exitCode: 0, stdout: "ok", stderr: "" };
   });
@@ -144,7 +147,7 @@ test("a malformed persisted retry consumes its claimed denial lineage", () => {
     retry_of: "retry-1",
     sandbox_permissions: "with_additional_permissions" as const,
     additional_permissions: {
-      network: { targets: [{ host: "api.example.com", port: 443, protocol: "https" as const }] },
+      network: { enabled: true as const },
     },
   };
   const runtime = new ToolOrchestrator({
@@ -206,7 +209,7 @@ test("retry keeps the sandbox when the base profile contains denied reads", asyn
         { path: "/private", access: "deny" },
       ],
     },
-    network: { type: "restricted", allowedTargets: [] },
+    network: { type: "restricted" },
   };
   const runtime = orchestrator(base);
   const first = { command: "tool", timeout_ms: 10_000, sandbox_permissions: "use_default" as const };
@@ -223,6 +226,21 @@ test("retry keeps the sandbox when the base profile contains denied reads", asyn
     retry_of: denied.termination.retryId,
     sandbox_permissions: "require_escalated" as const,
   };
+  assert.deepEqual(
+    runtime.reviewBash("mixed-authority", {
+      ...first,
+      retry_of: denied.termination.retryId,
+      sandbox_permissions: "with_additional_permissions",
+      additional_permissions: {
+        file_system: { write: ["/workspace/out"] },
+        network: { enabled: true },
+      },
+    }),
+    {
+      type: "forbidden",
+      reason: "sandbox retry must request only the authority reported by the denial",
+    },
+  );
   runtime.reviewBash("retry", retry);
   await runtime.runBash("retry", retry, async (attempt) => {
     assert.equal(attempt.sandboxed, true);
@@ -235,7 +253,7 @@ test("retry keeps the sandbox when the base profile contains denied reads", asyn
           { path: "/private", access: "deny" },
         ],
       },
-      network: { type: "enabled" },
+      network: { type: "restricted" },
     });
     return { type: "exit", exitCode: 0, stdout: "", stderr: "" };
   });
@@ -291,7 +309,7 @@ test("file approval can add one exact write without weakening a denied read", as
         { path: "/workspace/private", access: "deny" },
       ],
     },
-    network: { type: "restricted", allowedTargets: [] },
+    network: { type: "restricted" },
   });
   assert.deepEqual(denied.reviewFileTool("read-1", "read_file", { path: "/workspace/private/secret" }), {
     type: "forbidden",
@@ -299,12 +317,12 @@ test("file approval can add one exact write without weakening a denied read", as
   });
 });
 
-test("an approved permission request grants exact authority only for the logical turn", async () => {
+test("an approved permission request grants filesystem and network authority only for the logical turn", async () => {
   const readOnly = compilePermissionProfile(":read-only", { workspaceRoot: "/workspace" }).profile;
   const runtime = orchestrator(readOnly);
   const request = {
     file_system: { write: ["/workspace/work/notes.txt"] },
-    network: { targets: [{ host: "api.example.com", port: 443, protocol: "https" as const }] },
+    network: { enabled: true as const },
     justification: "Write the requested note and fetch the approved API.",
     scope: "turn" as const,
   };
@@ -326,8 +344,7 @@ test("an approved permission request grants exact authority only for the logical
   assert.equal(runtime.reviewBash("curl", command).type, "skip");
   await runtime.runBash("curl", command, async (attempt) => {
     assert.deepEqual(attempt.permissionProfile.type === "managed" && attempt.permissionProfile.network, {
-      type: "restricted",
-      allowedTargets: [{ host: "api.example.com", port: 443, protocol: "https" }],
+      type: "enabled",
     });
     return { type: "exit", exitCode: 0, stdout: "", stderr: "" };
   });
@@ -337,7 +354,6 @@ test("an approved permission request grants exact authority only for the logical
   await fresh.runBash("fresh", command, async (attempt) => {
     assert.deepEqual(attempt.permissionProfile.type === "managed" && attempt.permissionProfile.network, {
       type: "restricted",
-      allowedTargets: [],
     });
     return { type: "exit", exitCode: 0, stdout: "", stderr: "" };
   });
@@ -361,7 +377,7 @@ test("a redundant turn permission request is a no-op instead of an approval prom
 test("permission grants restore from the committed assistant journal and fail closed when malformed", () => {
   const readOnly = compilePermissionProfile(":read-only", { workspaceRoot: "/workspace" }).profile;
   const request = {
-    network: { targets: [{ host: "api.example.com", port: 443, protocol: "https" as const }] },
+    network: { enabled: true as const },
     justification: "Use the approved API.",
     scope: "turn" as const,
   };
@@ -412,7 +428,7 @@ test("granular policy can reject permission requests without changing the active
   });
   assert.deepEqual(
     runtime.reviewPermissionRequest("grant", {
-      network: { targets: [{ host: "api.example.com", port: 443, protocol: "https" }] },
+      network: { enabled: true as const },
       justification: "Use the API.",
       scope: "turn",
     }),
@@ -420,20 +436,20 @@ test("granular policy can reject permission requests without changing the active
   );
 });
 
-test("hosts without an exact network broker reject network grants but keep file grants available", () => {
+test("hosts without a network capability reject network grants but keep file grants available", () => {
   const runtime = new ToolOrchestrator({
     approvalPolicy: "on-request",
     permissionProfile: workspace,
     networkPermissionRequests: "unsupported",
   });
   const network = {
-    network: { targets: [{ host: "api.example.com", port: 443, protocol: "https" as const }] },
+    network: { enabled: true as const },
     justification: "Use the API.",
     scope: "turn" as const,
   };
   assert.deepEqual(runtime.reviewPermissionRequest("network", network), {
     type: "forbidden",
-    reason: "this execution host cannot enforce exact network grants",
+    reason: "this execution host cannot grant network access",
   });
   assert.deepEqual(
     runtime.reviewBash("network-command", {
@@ -441,7 +457,7 @@ test("hosts without an exact network broker reject network grants but keep file 
       sandbox_permissions: "with_additional_permissions",
       additional_permissions: network,
     }),
-    { type: "forbidden", reason: "this execution host cannot enforce exact network grants" },
+    { type: "forbidden", reason: "this execution host cannot grant network access" },
   );
   assert.equal(
     runtime.reviewPermissionRequest("file", {
@@ -465,7 +481,7 @@ test("turn permission requests cannot weaken protected or immutable file roots",
         { path: "/workspace/.control", access: "deny" },
       ],
     },
-    network: { type: "restricted", allowedTargets: [] },
+    network: { type: "restricted" },
   };
   const runtime = new ToolOrchestrator({
     approvalPolicy: "on-request",
@@ -522,7 +538,7 @@ test("file admission uses the most specific path rule like the platform sandboxe
         { path: "/workspace/private/public", access: "write" },
       ],
     },
-    network: { type: "restricted", allowedTargets: [] },
+    network: { type: "restricted" },
   });
 
   assert.equal(

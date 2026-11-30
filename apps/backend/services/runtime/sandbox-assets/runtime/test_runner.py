@@ -13,10 +13,11 @@ from unittest import mock
 from runner import (
     SCMP_CMP_EQ,
     SCMP_CMP_NE,
+    CommandEgressBroker,
     Runtime,
     bwrap_argv,
     command_seccomp_rules,
-    network_target_allowed,
+    parse_egress_gateway,
     reset_directory,
     safe_open,
     safe_unlink,
@@ -103,7 +104,7 @@ class RuntimeTests(unittest.TestCase):
                             {"path": str(sources), "access": "read"},
                         ],
                     },
-                    "network": {"type": "restricted", "allowed_targets": []},
+                    "network": {"type": "restricted"},
                 },
             },
         }
@@ -171,7 +172,7 @@ class RuntimeTests(unittest.TestCase):
                             {"path": str(self.root / "missing-secret"), "access": "deny"},
                         ],
                     },
-                    "network": {"type": "restricted", "allowed_targets": []},
+                    "network": {"type": "restricted"},
                 },
             },
         }
@@ -192,19 +193,41 @@ class RuntimeTests(unittest.TestCase):
         for syscall in ("ptrace", "process_vm_readv", "request_key", "io_uring_setup"):
             self.assertIn(syscall, proxy_rules)
 
-    def test_network_authority_matches_the_exact_host_port_and_protocol(self):
-        policy = {
-            "type": "restricted",
-            "allowed_targets": [{"host": "api.example.com", "port": 443, "protocol": "https"}],
-        }
-        self.assertTrue(network_target_allowed(policy, "api.example.com", 443, "https"))
-        self.assertFalse(network_target_allowed(policy, "other.example.com", 443, "https"))
-        self.assertFalse(network_target_allowed(policy, "api.example.com", 8443, "https"))
-        self.assertFalse(network_target_allowed(policy, "api.example.com", 443, "tcp"))
-
+    def test_restricted_network_denies_inet_while_enabled_commands_use_the_local_broker(self):
         restricted_rules = dict(command_seccomp_rules("restricted"))
         self.assertEqual(restricted_rules["socket"], ((0, SCMP_CMP_NE, socket.AF_UNIX),))
         self.assertIn("connect", restricted_rules)
+
+        self.assertEqual(parse_egress_gateway("unix:///run/egress/proxy.sock"), ("unix", "/run/egress/proxy.sock"))
+        self.assertEqual(parse_egress_gateway("http://sandbox-proxy:3128"), ("tcp", ("sandbox-proxy", 3128)))
+        with self.assertRaisesRegex(ValueError, "invalid sandbox egress gateway"):
+            parse_egress_gateway("https://sandbox-proxy:3128")
+
+    def test_command_broker_denial_revokes_the_command_scope(self):
+        revoked = threading.Event()
+        broker = CommandEgressBroker("unix:///missing/proxy.sock", revoked.set)
+        try:
+            with socket.create_connection(broker.server.server_address, timeout=1) as client:
+                client.sendall(b"GET http://example.com/ HTTP/1.1\r\nHost: example.com\r\n\r\n")
+                self.assertIn(b"407 Proxy Authentication Required", client.recv(4096))
+            self.assertFalse(revoked.wait(0.05))
+            self.assertIsNone(broker.violation)
+
+            credential = base64.b64encode(f"sandbox:{broker.token}".encode()).decode()
+            with socket.create_connection(broker.server.server_address, timeout=1) as client:
+                client.sendall(
+                    f"GET http://169.254.169.254/ HTTP/1.1\r\n"
+                    f"Host: 169.254.169.254\r\n"
+                    f"Proxy-Authorization: Basic {credential}\r\n\r\n".encode()
+                )
+                self.assertIn(b"403 Forbidden", client.recv(4096))
+            self.assertTrue(revoked.wait(1))
+            self.assertEqual(
+                broker.violation,
+                {"type": "network", "host": "169.254.169.254", "port": 80, "protocol": "http"},
+            )
+        finally:
+            broker.close()
 
     def test_live_process_stdin_and_offsets(self):
         first = self.start("read line; printf '%s' \"$line\"", yield_time_ms=0)

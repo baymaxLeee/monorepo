@@ -7,6 +7,7 @@ import { dirname, join, resolve } from "node:path";
 import {
   type SandboxAttempt,
   type SandboxAttemptResult,
+  applyAdditionalPermissions,
   compilePermissionProfile,
   type PermissionProfile,
 } from "@repo/agent-runtime";
@@ -198,6 +199,19 @@ describe.skipIf(process.platform !== "darwin")("macOS OS boundary and process ow
       expect(result.exitCode).not.toBe(0);
       expect(result.stdout).not.toContain("reachable");
       expect(hits).toBe(1);
+
+      const enabled = applyAdditionalPermissions(profile, { network: { enabled: true } });
+      const granted = await sandbox.execute({ ...attempt(), permissionProfile: enabled }, "/usr/bin/curl", [
+        "--max-time",
+        "2",
+        url,
+      ]);
+      expect(granted).toMatchObject({ type: "exit", exitCode: 0, stdout: "reachable" });
+      expect(hits).toBe(2);
+      const fileEscape = await sandbox.execute({ ...attempt(), permissionProfile: enabled }, "/bin/cat", [
+        join(directory, "secret"),
+      ]);
+      expect(fileEscape).toMatchObject({ type: "exit", exitCode: 1, stdout: "" });
     } finally {
       await new Promise<void>((resolve) => {
         server.close(() => resolve());
