@@ -147,6 +147,76 @@ describe.skipIf(process.platform !== "darwin")("macOS OS boundary and process ow
     expect(await readFile(secret, "utf8")).toBe("must stay outside tools");
   });
 
+  it("uses the effective profile for working directories outside the selected workspace", async () => {
+    const external = await realpath(await mkdir(join(directory, "external")).then(() => join(directory, "external")));
+    const granted = applyAdditionalPermissions(profile, { file_system: { write: [external] } });
+    const restricted = await sandbox.execute(
+      attempt(),
+      "/bin/sh",
+      ["-c", "pwd; printf denied > result.txt"],
+      undefined,
+      undefined,
+      5000,
+      undefined,
+      undefined,
+      external,
+    );
+    expect(restricted.type === "exit" && restricted.exitCode !== 0).toBe(true);
+    expect(await readFile(join(external, "result.txt"), "utf8").catch(() => null)).toBeNull();
+
+    const approved = await sandbox.execute(
+      { ...attempt(), permissionProfile: granted },
+      "/bin/sh",
+      ["-c", "pwd; printf approved > result.txt"],
+      undefined,
+      undefined,
+      5000,
+      undefined,
+      undefined,
+      external,
+    );
+    expect(approved).toMatchObject({ type: "exit", exitCode: 0, stdout: `${external}\n` });
+    expect(await readFile(join(external, "result.txt"), "utf8")).toBe("approved");
+
+    const unrestricted = await sandbox.execute(
+      { ...attempt(), sandboxed: false },
+      "/bin/pwd",
+      [],
+      undefined,
+      undefined,
+      5000,
+      undefined,
+      undefined,
+      external,
+    );
+    expect(unrestricted).toMatchObject({ type: "exit", exitCode: 0, stdout: `${external}\n` });
+  });
+
+  it("uses the inherited command PATH while keeping the isolated home", async () => {
+    const result = await run("/bin/sh", ["-c", 'printf "%s\\n%s" "$PATH" "$HOME"']);
+    expect(result).toMatchObject({ type: "exit", exitCode: 0 });
+    if (result.type !== "exit") throw new Error("expected exit");
+    expect(result.stdout.split("\n")[0]).toContain(process.env.PATH?.split(":")[0]);
+    expect(result.stdout.split("\n")[1]).toBe(sandbox.options.scratch);
+  });
+
+  it("runs file helpers outside the selected workspace under the effective profile", async () => {
+    const external = await realpath(
+      await mkdir(join(directory, "external-files")).then(() => join(directory, "external-files")),
+    );
+    const target = join(external, "result.txt");
+    const granted = applyAdditionalPermissions(profile, { file_system: { write: [external] } });
+    const written = await sandbox.file(
+      granted,
+      { operation: "write", path: target, content: "approved", expectedHash: null },
+      undefined,
+      undefined,
+      "/",
+    );
+    expect(written).toMatchObject({ hash: expect.stringMatching(/^[a-f0-9]{64}$/u) });
+    expect(await readFile(target, "utf8")).toBe("approved");
+  });
+
   it("executes file helpers under the same OS policy and rejects stale saves and deletes", async () => {
     const first = (await sandbox.file(profile, {
       operation: "write",

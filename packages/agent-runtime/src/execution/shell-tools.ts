@@ -8,10 +8,23 @@ import type { OrchestratedCommandResult } from "./orchestrator.js";
 import type { AdditionalPermissionProfile } from "./permissions.js";
 
 const paths = z.array(z.string().min(1));
-const additionalPermissionsSchema: z.ZodType<AdditionalPermissionProfile> = z.strictObject({
-  file_system: z.strictObject({ read: paths.optional(), write: paths.optional() }).optional(),
-  network: z.strictObject({ enabled: z.literal(true) }).optional(),
-});
+const additionalPermissionsSchema = z
+  .strictObject({
+    file_system: z.strictObject({ read: paths.optional(), write: paths.optional() }).optional(),
+    network: z
+      .strictObject({ enabled: z.boolean() })
+      .transform((network) => (network.enabled ? { enabled: true as const } : undefined))
+      .optional(),
+  })
+  .transform(
+    ({ file_system, network }): AdditionalPermissionProfile => ({
+      ...(file_system ? { file_system } : {}),
+      ...(network ? { network } : {}),
+    }),
+  )
+  .refine((permissions) => Boolean(permissions.file_system || permissions.network), {
+    message: "request at least one additional permission",
+  });
 
 export const bashArgs = z
   .strictObject({
@@ -49,11 +62,11 @@ export const bashArgs = z
         message: "additional_permissions requires with_additional_permissions",
       });
     }
-    if (startsCommand && input.justification !== undefined && input.sandbox_permissions !== "require_escalated") {
+    if (startsCommand && input.justification !== undefined && input.sandbox_permissions === undefined) {
       context.addIssue({
         code: "custom",
         path: ["justification"],
-        message: "justification requires require_escalated",
+        message: "justification requires explicit sandbox_permissions",
       });
     }
     if (continuesSession) {
@@ -90,8 +103,8 @@ export function commandForPolicy(input: BashArgs) {
   if (Boolean(command.additional_permissions) !== (command.sandbox_permissions === "with_additional_permissions")) {
     throw new Error("additional_permissions requires with_additional_permissions");
   }
-  if (command.justification !== undefined && command.sandbox_permissions !== "require_escalated") {
-    throw new Error("justification requires require_escalated");
+  if (command.justification !== undefined && command.sandbox_permissions === undefined) {
+    throw new Error("justification requires explicit sandbox_permissions");
   }
   return {
     ...command,
@@ -164,7 +177,7 @@ export function createBashTool(
     "bash",
     tool({
       description:
-        "Run a Bash command in the authorized workspace. If it returns a session_id, call bash again with that session_id and optional stdin to interact with or poll the same process. Truncated output includes a host-owned full-output path that can be read with ordinary Bash tools.",
+        "Run a Bash command under the active permission profile. workdir may be any directory granted by that profile. If it returns a session_id, call bash again with that session_id and optional stdin to interact with or poll the same process. Truncated output includes a host-owned full-output path that can be read with ordinary Bash tools.",
       inputSchema: bashArgs,
       toModelOutput,
       execute: async (input, options) =>

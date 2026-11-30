@@ -4,6 +4,7 @@ import test from "node:test";
 import { ExecPolicy } from "./exec-policy.js";
 import { ToolOrchestrator, type SandboxAttemptResult } from "./orchestrator.js";
 import { compilePermissionProfile, type PermissionProfile } from "./permissions.js";
+import { SessionServices } from "./session-services.js";
 
 const workspace = compilePermissionProfile(":workspace", { workspaceRoot: "/workspace" }).profile;
 
@@ -374,6 +375,71 @@ test("a redundant turn permission request is a no-op instead of an approval prom
   assert.deepEqual(runtime.grantPermissions("redundant", request), { scope: "turn", permissions: request });
 });
 
+test("session permission grants are reused by later turns without another approval", async () => {
+  const readOnly = compilePermissionProfile(":read-only", { workspaceRoot: "/workspace" }).profile;
+  const services = new SessionServices();
+  const first = new ToolOrchestrator({
+    approvalPolicy: "on-request",
+    permissionProfile: readOnly,
+    sessionServices: services,
+    fileSystemPolicy: { workspaceRoot: "/", workingDirectory: "/workspace" },
+  });
+  const request = {
+    file_system: { write: ["/private/tmp/run-002"] },
+    justification: "Use the evaluation directory for this session.",
+    scope: "session" as const,
+  };
+  assert.equal(first.reviewPermissionRequest("grant", request).type, "needs-approval");
+  assert.deepEqual(first.grantPermissions("grant", request), { scope: "session", permissions: request });
+
+  const later = new ToolOrchestrator({
+    approvalPolicy: "on-request",
+    permissionProfile: readOnly,
+    sessionServices: services,
+    fileSystemPolicy: { workspaceRoot: "/", workingDirectory: "/workspace" },
+  });
+  assert.equal(
+    later.reviewFileTool("write", "write_file", {
+      path: "/private/tmp/run-002/result.txt",
+      content: "done",
+      mode: "create",
+    }).type,
+    "skip",
+  );
+  await services.close();
+
+  const restored = new ToolOrchestrator({
+    approvalPolicy: "on-request",
+    permissionProfile: readOnly,
+    permissionHistory: [
+      {
+        id: "assistant-grant",
+        role: "assistant",
+        parts: [
+          {
+            type: "tool-request_permissions",
+            toolCallId: "grant",
+            state: "output-available",
+            input: request,
+            approval: { id: "permission-approval", approved: true },
+            output: { ok: true, status: "completed", data: { scope: "session", permissions: request } },
+          },
+        ],
+      },
+    ],
+    fileSystemPolicy: { workspaceRoot: "/", workingDirectory: "/workspace" },
+  });
+  assert.equal(
+    restored.reviewFileTool("restored-write", "write_file", {
+      path: "/private/tmp/run-002/restored.txt",
+      content: "done",
+      mode: "create",
+    }).type,
+    "skip",
+  );
+  await restored.close();
+});
+
 test("permission grants restore from the committed assistant journal and fail closed when malformed", () => {
   const readOnly = compilePermissionProfile(":read-only", { workspaceRoot: "/workspace" }).profile;
   const request = {
@@ -432,7 +498,7 @@ test("granular policy can reject permission requests without changing the active
       justification: "Use the API.",
       scope: "turn",
     }),
-    { type: "forbidden", reason: "approval policy forbids turn-scoped permission requests" },
+    { type: "forbidden", reason: "approval policy forbids permission requests" },
   );
 });
 
@@ -555,12 +621,12 @@ test("file admission uses the most specific path rule like the platform sandboxe
   });
 });
 
-test("file tools cannot request approval for immutable host paths or escape the workspace", () => {
+test("file tools preserve immutable host paths while allowing profile-governed paths outside the cwd", () => {
   const runtime = new ToolOrchestrator({
     approvalPolicy: "on-request",
     permissionProfile: workspace,
     fileSystemPolicy: {
-      workspaceRoot: "/workspace",
+      workspaceRoot: "/",
       workingDirectory: "/workspace/work",
       immutableWriteRoots: ["/workspace/sources"],
     },
@@ -573,9 +639,10 @@ test("file tools cannot request approval for immutable host paths or escape the 
     }),
     { type: "forbidden", reason: "file mutations cannot target a host-protected path" },
   );
-  assert.deepEqual(runtime.reviewFileTool("escape", "read_file", { path: "../../etc/passwd" }), {
-    type: "forbidden",
-    reason: "file tools are limited to the authorized workspace",
+  assert.deepEqual(runtime.reviewFileTool("outside", "read_file", { path: "../../etc/passwd" }), {
+    type: "skip",
+    bypassSandbox: false,
+    reason: null,
   });
 });
 

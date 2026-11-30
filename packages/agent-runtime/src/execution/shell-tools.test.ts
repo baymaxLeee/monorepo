@@ -4,14 +4,18 @@ import test from "node:test";
 import { CommandSessions } from "./command-sessions.js";
 import { bashArgs, commandForPolicy, formatExecOutput } from "./shell-tools.js";
 
-test("Bash approval fields are rejected by the input schema before admission", () => {
+test("Bash approval fields follow the selected sandbox permission mode", () => {
+  assert.doesNotThrow(() =>
+    commandForPolicy(
+      bashArgs.parse({
+        command: "curl https://example.com",
+        sandbox_permissions: "with_additional_permissions",
+        additional_permissions: { network: { enabled: true as const } },
+        justification: "Fetch the resource.",
+      }),
+    ),
+  );
   for (const input of [
-    {
-      command: "curl https://example.com",
-      sandbox_permissions: "with_additional_permissions",
-      additional_permissions: { network: { enabled: true as const } },
-      justification: "Fetch the resource.",
-    },
     {
       command: "curl https://example.com",
       sandbox_permissions: "use_default",
@@ -36,6 +40,21 @@ test("Bash approval fields are rejected by the input schema before admission", (
       }),
     ),
   );
+});
+
+test("false network flags are ignored when exact filesystem permissions are requested", () => {
+  const parsed = bashArgs.parse({
+    command: "python3 run_public.py",
+    sandbox_permissions: "with_additional_permissions",
+    additional_permissions: {
+      file_system: { write: ["/private/tmp/run-002"] },
+      network: { enabled: false },
+    },
+    justification: "Run the approved local evaluation.",
+  });
+  assert.deepEqual(parsed.additional_permissions, {
+    file_system: { write: ["/private/tmp/run-002"] },
+  });
 });
 
 test("Bash commands do not acquire a runtime deadline", () => {

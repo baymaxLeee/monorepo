@@ -9,6 +9,7 @@ import {
   type ModelRetryEvent,
   type ContextCompactionEvent,
   type SessionContextSnapshot,
+  type StoredResponseContinuationResetReason,
 } from "@repo/agent-runtime";
 import type { UIMessage } from "ai";
 
@@ -61,11 +62,13 @@ export interface CloudTurnInput {
   approvalPolicy: ApprovalPolicy;
   permissionProfile: BuiltInPermissionProfileId;
   continuation?: UIMessage;
+  permissionHistory?: readonly UIMessage[];
   onCompactionUsage?: (usage: RuntimeTokenUsage) => void;
   onCompaction?: (event: ContextCompactionEvent) => void;
   onContextUsage?: (update: { snapshot: SessionContextSnapshot; estimated: boolean }) => void;
   onModelRetry?: (event: ModelRetryEvent) => void;
   previousResponseId?: string | null;
+  previousResponseResetReason?: StoredResponseContinuationResetReason | null;
   instructionInput: InstructionInput;
   /** Skill already active in the logical turn, including client-tool continuations. */
   activeSkillName?: string | null;

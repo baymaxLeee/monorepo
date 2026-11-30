@@ -72,6 +72,7 @@ export async function createCloudToolAdapters(
     permissionProfile: BuiltInPermissionProfileId;
   } = { approvalPolicy: "on-request", permissionProfile: ":workspace" },
   continuation?: UIMessage,
+  permissionHistory?: readonly UIMessage[],
 ) {
   const permissionProfile = cloudPermissionProfile(settings.permissionProfile);
   const environment: ExecutionEnvironment = {
@@ -87,6 +88,7 @@ export async function createCloudToolAdapters(
     permissionProfile,
     networkPermissionRequests: "enabled",
     continuation,
+    permissionHistory,
     fileSystemPolicy: {
       workspaceRoot: "/workspace",
       workingDirectory: "/workspace/work",

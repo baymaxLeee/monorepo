@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-import { isToolOutcome } from "@repo/agent-runtime";
+import { isToolOutcome, type StoredResponseContinuationObservation } from "@repo/agent-runtime";
 
 import { finalizeSessionContext, type ContextEstimate } from "../context/context-snapshot.js";
 import {
@@ -109,6 +109,8 @@ export async function finishModelStep(input: {
   providerMetadata?: unknown;
   responseId?: string | null;
   parentResponseId?: string | null;
+  responseBinding?: string | null;
+  continuation?: StoredResponseContinuationObservation;
   contextEstimate?: ContextEstimate;
 }): Promise<void> {
   const tokens = extractUsageTokens(input.usage);
@@ -130,6 +132,9 @@ export async function finishModelStep(input: {
       provider_metadata: input.providerMetadata,
       response_id: input.responseId,
       parent_response_id: input.parentResponseId,
+      response_binding: input.responseBinding,
+      continuation_mode: input.continuation?.mode,
+      continuation_reset_reason: input.continuation?.resetReason,
       ...(contextSnapshot ? { context_snapshot: contextSnapshot } : {}),
     },
     inputTokens: tokens.inputTokens,

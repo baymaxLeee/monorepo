@@ -87,10 +87,10 @@ export class ToolCatalog {
     },
     continuation?: UIMessage,
     clientCapabilities: { uiAgent?: boolean } = {},
-    routing: { loadedTools?: readonly string[] } = {},
+    routing: { loadedTools?: readonly string[]; permissionHistory?: readonly UIMessage[] } = {},
   ) {
     await using acquired = new AsyncDisposableStack();
-    const cloudAdapters = await createCloudToolAdapters(executionPolicy, continuation);
+    const cloudAdapters = await createCloudToolAdapters(executionPolicy, continuation, routing.permissionHistory);
     acquired.defer(cloudAdapters.dispose);
     const pluginSet = await this.#plugins.load(pluginSnapshot, context);
     acquired.defer(pluginSet.dispose);

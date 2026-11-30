@@ -237,35 +237,13 @@ function validateRule(rule: ExecPolicyRule): ExecPolicyRule {
 function dangerousReason(command: readonly string[]): string | null {
   const program = command[0]?.split("/").at(-1);
   if (!program) return null;
-  if (["sudo", "su", "dd", "mkfs", "diskutil", "launchctl", "chown"].includes(program)) {
-    return `${program} requires explicit review`;
-  }
-  if (["kill", "pkill", "killall"].includes(program)) return "process termination requires explicit review";
-  if (program === "chmod") return "permission changes require explicit review";
+  if (program === "sudo") return dangerousReason(command.slice(1));
   if (program === "rm") {
     const flags = command
       .slice(1)
       .filter((part) => part.startsWith("-"))
       .join("");
-    if (flags.includes("r") || flags.includes("R") || command.includes("--recursive")) {
-      return "recursive deletion requires explicit review";
-    }
-  }
-  if (program === "git" && command[1] === "reset" && command.includes("--hard"))
-    return "git reset --hard requires explicit review";
-  if (
-    program === "git" &&
-    command[1] === "clean" &&
-    command.slice(2).some((part) => part.startsWith("-") && /[fdxX]/u.test(part))
-  ) {
-    return "git clean requires explicit review";
-  }
-  if (
-    program === "git" &&
-    command[1] === "push" &&
-    command.slice(2).some((part) => part === "--force" || part === "-f" || part.startsWith("--force-with-lease"))
-  ) {
-    return "forced git push requires explicit review";
+    if (flags.includes("f") || command.includes("--force")) return "forced deletion requires explicit review";
   }
   return null;
 }

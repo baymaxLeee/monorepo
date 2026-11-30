@@ -173,8 +173,6 @@ export class LocalSandbox {
     const workingDirectory = cwd
       ? await realpath(isAbsolute(cwd) ? cwd : resolve(this.options.root, cwd))
       : this.options.root;
-    if (!within(this.options.root, workingDirectory))
-      throw new Error("workdir must stay inside the authorized workspace");
     const marker = `com.monorepo.desktop.run.${randomUUID()}`;
     const profile = seatbeltProfile(
       this.options.root,
@@ -212,7 +210,9 @@ export class LocalSandbox {
         cwd: workingDirectory,
         stdio: ["pipe", "pipe", "pipe"],
         env: {
-          PATH: `${this.options.scratch}/bin:/usr/bin:/bin:/usr/sbin:/sbin`,
+          PATH: [join(this.options.scratch, "bin"), process.env.PATH, "/usr/bin:/bin:/usr/sbin:/sbin"]
+            .filter(Boolean)
+            .join(":"),
           HOME: this.options.scratch,
           TMPDIR: this.options.scratch,
           LANG: "en_US.UTF-8",
@@ -327,6 +327,7 @@ export class LocalSandbox {
     operation: Record<string, unknown>,
     signal?: AbortSignal,
     attachmentRoot?: string,
+    root = this.options.root,
   ): Promise<unknown> {
     const result = await this.processes.run((process, abortSignal) =>
       this.execute(
@@ -340,7 +341,7 @@ export class LocalSandbox {
         },
         this.options.executable,
         [this.options.fileWorker],
-        JSON.stringify({ ...operation, root: this.options.root, attachmentRoot }),
+        JSON.stringify({ ...operation, root, attachmentRoot }),
         signal,
         30_000,
       ),

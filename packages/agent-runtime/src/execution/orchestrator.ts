@@ -249,14 +249,36 @@ export class ToolOrchestrator {
       retryId?: () => string;
       sessionServices?: SessionServices;
       continuation?: UIMessage;
+      permissionHistory?: readonly UIMessage[];
       fileSystemPolicy?: FileSystemPolicy;
       networkPermissionRequests?: "enabled" | "unsupported";
     },
   ) {
     this.approvalPolicy = compileApprovalPolicy(settings.approvalPolicy);
-    this.permissionProfile = clonePermissionProfile(settings.permissionProfile);
     this.retryId = settings.retryId ?? randomUUID;
     this.services = settings.sessionServices ?? new SessionServices();
+    for (const message of settings.permissionHistory ?? []) {
+      for (const part of message.parts) {
+        if (
+          part.type !== "tool-request_permissions" ||
+          part.state !== "output-available" ||
+          part.approval?.approved !== true
+        )
+          continue;
+        const output = part.output as { status?: unknown; data?: { scope?: unknown; permissions?: unknown } };
+        if (output.status !== "completed" || output.data?.scope !== "session") continue;
+        const parsed = requestPermissionsArgs.safeParse(output.data.permissions);
+        if (!parsed.success) throw new Error("persisted session permission grant is invalid");
+        const permissions = permissionsFromRequest(parsed.data);
+        const networkError = networkRequestError(permissions, this.networkPermissionRequests);
+        if (networkError) throw new Error(`persisted session permission grant is unavailable: ${networkError}`);
+        validateAdditionalPermissions(settings.permissionProfile, permissions, {
+          immutableWriteRoots: settings.fileSystemPolicy?.immutableWriteRoots,
+        });
+        this.services.grantPermissions(permissions);
+      }
+    }
+    this.permissionProfile = this.services.applyPermissionGrants(clonePermissionProfile(settings.permissionProfile));
     if (settings.continuation) {
       for (const part of settings.continuation.parts) {
         if (part.type !== "tool-request_permissions" || part.state !== "output-available") continue;
@@ -264,8 +286,9 @@ export class ToolOrchestrator {
           status?: unknown;
           data?: { scope?: unknown; permissions?: unknown };
         };
-        if (output.status !== "completed" || output.data?.scope !== "turn") continue;
-        const parsed = requestPermissionsArgs.safeParse(output.data.permissions);
+        const data = output.data;
+        if (output.status !== "completed" || !data || !["turn", "session"].includes(String(data.scope))) continue;
+        const parsed = requestPermissionsArgs.safeParse(data.permissions);
         if (!parsed.success) throw new Error("persisted permission grant is invalid");
         const networkError = networkRequestError(permissionsFromRequest(parsed.data), this.networkPermissionRequests);
         if (networkError) {
@@ -360,12 +383,6 @@ export class ToolOrchestrator {
         additionalPermissions: input.additional_permissions,
       });
     }
-    if ((input.shell || input.login) && requirement.type === "skip") {
-      requirement =
-        this.approvalPolicy.mode === "never"
-          ? { type: "forbidden", reason: "custom shell startup requires approval" }
-          : { type: "needs-approval", reason: "custom shell startup may execute shell initialization code" };
-    }
     this.admissions.set(toolCallId, {
       kind: "bash",
       identity,
@@ -408,7 +425,7 @@ export class ToolOrchestrator {
           requirement = promptRequirement(
             this.approvalPolicy,
             "permission-request",
-            "approval policy forbids turn-scoped permission requests",
+            "approval policy forbids permission requests",
           );
           if (requirement.type !== "forbidden") {
             requirement = { ...requirement, reason: input.justification };
@@ -434,7 +451,13 @@ export class ToolOrchestrator {
     if (admission.requirement.type === "forbidden") throw new Error(admission.requirement.reason);
     if (!admission.grantedProfile) throw new Error("permission request did not produce an enforceable grant");
     this.permissionProfile = clonePermissionProfile(admission.grantedProfile);
-    return { scope: "turn" as const, permissions: input };
+    if (
+      input.scope === "session" &&
+      (admission.requirement.type === "needs-approval" || admission.requirement.type === "needs-human-approval")
+    ) {
+      this.services.grantPermissions(permissionsFromRequest(input));
+    }
+    return { scope: input.scope, permissions: input };
   }
 
   reviewFileTool(toolCallId: string, toolName: FileToolName, input: unknown): ExecApprovalRequirement {

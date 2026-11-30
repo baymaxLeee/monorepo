@@ -28,7 +28,7 @@ test("oversized tool output is summarized together with its call before the next
   const replacement = await compactBeforeSampling({
     messages,
     userInputs: new WeakSet(messages.filter((message) => message.role === "user")),
-    limits: { contextWindow: 10_000, maxOutputTokens: 1000 },
+    limits: { contextWindow: 10_000, maxOutputTokens: 1000, autoCompactTokenLimit: 2_000 },
     summarize: async (prefix) => {
       assert.match(prefix.join(""), /tool-call/);
       assert.match(prefix.join(""), /tool-result/);
@@ -45,7 +45,7 @@ test("oversized tool output is summarized together with its call before the next
 });
 
 test("bounds an oversized summary before installing the compacted history", async () => {
-  const limits = { contextWindow: 15_000, maxOutputTokens: 12_000 };
+  const limits = { contextWindow: 15_000, maxOutputTokens: 12_000, autoCompactTokenLimit: 3_000 };
   const events: unknown[] = [];
   const messages: ModelMessage[] = Array.from({ length: 8 }, (_, index) => ({
     role: "user",
@@ -79,7 +79,7 @@ test("repeated tool steps retain user corrections and never promote runtime even
     compactBeforeSampling({
       messages,
       userInputs,
-      limits: { contextWindow: 18_000, maxOutputTokens: 1500 },
+      limits: { contextWindow: 18_000, maxOutputTokens: 1500, autoCompactTokenLimit: 3_000 },
       summarize: async () => summary,
     });
   const once = await compact([...appendWorkspaceChangeEvent(users, ["outside.txt"]), work], "previous summary");
@@ -89,4 +89,38 @@ test("repeated tool steps retain user corrections and never promote runtime even
     users,
   );
   assert.doesNotMatch(JSON.stringify(twice), /outside.txt|previous summary/);
+});
+
+test("adds tool-tail growth after the latest confirmed model usage", async () => {
+  const messages: ModelMessage[] = [
+    { role: "user", content: "small request" },
+    {
+      role: "assistant",
+      content: [{ type: "tool-call", toolCallId: "tail", toolName: "read", input: {} }],
+    },
+    {
+      role: "tool",
+      content: [
+        {
+          type: "tool-result",
+          toolCallId: "tail",
+          toolName: "read",
+          output: { type: "text", value: "new evidence" },
+        },
+      ],
+    },
+  ];
+  let summarized = false;
+  await compactBeforeSampling({
+    messages,
+    userInputs: new WeakSet(messages.filter((message) => message.role === "user")),
+    limits: { contextWindow: 10_000, maxOutputTokens: 1_000, autoCompactTokenLimit: 1_000 },
+    previousActiveContextTokens: 950,
+    unreportedTokens: 100,
+    summarize: async () => {
+      summarized = true;
+      return "summary";
+    },
+  });
+  assert.equal(summarized, true);
 });

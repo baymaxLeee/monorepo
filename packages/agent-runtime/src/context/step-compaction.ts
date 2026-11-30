@@ -1,9 +1,10 @@
 import type { ModelMessage } from "ai";
 
-import { resolveContextWindow, type ModelContextLimits } from "./budget.js";
+import { estimateModelContextTokens, resolveActiveContextTokens } from "./active-context.js";
+import { contextWindowTokenStatus, resolveContextWindow, type ModelContextLimits } from "./budget.js";
 import type { ContextCompactionEvent } from "./compaction.js";
 import { escapeXmlText } from "./instructions/xml.js";
-import { estimateTextTokens, truncateTextToTokenBudget } from "./token-estimate.js";
+import { truncateTextToTokenBudget } from "./token-estimate.js";
 import { retainUserText, runtimeContextMessage, userTextBudget } from "./user-retention.js";
 
 function serialize(message: ModelMessage) {
@@ -24,16 +25,22 @@ export async function compactBeforeSampling(input: {
   userInputs: WeakSet<ModelMessage>;
   stepBoundary?: (messages: ModelMessage[], keep: number) => number;
   onReplacement?: (retainedUser: ModelMessage | undefined) => Promise<void>;
-  previousInputTokens?: number;
+  previousActiveContextTokens?: number;
+  unreportedTokens?: number;
   compactRemote?: (prefix: ModelMessage[]) => Promise<ModelMessage>;
   summarize: (prefix: string[]) => Promise<string>;
   onCompaction?: (event: ContextCompactionEvent) => void;
 }): Promise<ModelMessage[]> {
   const { messages, limits } = input;
   const window = resolveContextWindow(limits);
-  const sizes = messages.map((message) => estimateTextTokens(serialize(message)) + 64);
+  const sizes = messages.map((message) => estimateModelContextTokens([message]));
   const estimated = sizes.reduce((total, size) => total + size, 0);
-  if (Math.max(estimated, input.previousInputTokens ?? 0) < window.compactAt) return messages;
+  const activeContextTokens = resolveActiveContextTokens({
+    projectedTokens: estimated,
+    confirmedTokens: input.previousActiveContextTokens,
+    unreportedTokens: input.unreportedTokens,
+  });
+  if (!contextWindowTokenStatus(activeContextTokens, limits).tokenLimitReached) return messages;
   let keep = messages.length;
   let tokens = 0;
   const retentionBudget = userTextBudget(window.recentTailTokens);
@@ -41,6 +48,9 @@ export async function compactBeforeSampling(input: {
   const reserve = retainUserText(userInputs, userInputs.length, retentionBudget).tokens;
   const budget = window.recentTailTokens - reserve;
   while (keep > 0 && tokens + sizes[keep - 1]! <= budget) tokens += sizes[--keep]!;
+  // A confirmed provider sample can reveal context that the portable projection
+  // cannot attribute. Roll at least one old item while keeping the newest live.
+  if (!keep && messages.length > 1) keep = 1;
   // A tool result cannot be replayed without its assistant invocation.
   while (messages[keep]?.role === "tool") keep++;
   if (!keep) return messages;
@@ -48,11 +58,11 @@ export async function compactBeforeSampling(input: {
   input.onCompaction?.({ state: "started", phase: "step" });
   const prefix = messages.slice(0, keep);
   const tail = messages.slice(keep);
-  tokens = tail.reduce((total, message) => total + estimateTextTokens(serialize(message)) + 64, 0);
+  tokens = estimateModelContextTokens(tail);
   const latestUser = userInputs.at(-1);
   let retainedUser: ModelMessage | undefined;
   let room = Math.min(retentionBudget, window.recentTailTokens - tokens);
-  const latestUserTokens = latestUser ? estimateTextTokens(serialize(latestUser)) + 64 : 0;
+  const latestUserTokens = latestUser ? estimateModelContextTokens([latestUser]) : 0;
   if (latestUser && !tail.includes(latestUser) && latestUserTokens <= room) {
     retainedUser = latestUser;
     room -= latestUserTokens;
@@ -67,10 +77,7 @@ export async function compactBeforeSampling(input: {
         )}\n</compacted_history>`,
       );
   const replacement = [...retained.selected, compacted, ...tail];
-  if (
-    replacement.reduce((count, message) => count + estimateTextTokens(serialize(message)) + 64, 0) >
-    window.inputCapacity
-  ) {
+  if (estimateModelContextTokens(replacement) > window.inputCapacity) {
     throw new Error("compacted history exceeds model input window");
   }
   await input.onReplacement?.(retainedUser);

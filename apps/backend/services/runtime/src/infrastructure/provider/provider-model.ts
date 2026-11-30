@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { createOpenAI, type OpenAIResponsesProviderOptions } from "@ai-sdk/openai";
 import type {
   ImageModelV4,
@@ -7,7 +9,6 @@ import type {
 } from "@ai-sdk/provider";
 import {
   MODEL_STREAM_RETRIES,
-  newMessagesForStoredResponse,
   remoteCheckpointSchema,
   retryableModelStreamMiddleware,
   runtimeTokenUsage,
@@ -274,43 +275,58 @@ function storedContinuationPrompt(
   return [...prompt.filter((message) => message.role === "system"), ...suffix];
 }
 
-export const arkStoredContinuation: StoredModelContinuation = {
-  prepareStatelessCall(params) {
-    return {
-      ...params,
-      providerOptions: {
-        ...params.providerOptions,
-        openai: { ...params.providerOptions?.openai, store: false },
-      },
-    };
-  },
-  prepareCall(params, previousResponseId) {
-    const prompt = storedContinuationPrompt(params.prompt);
-    if (!prompt) return null;
-    return {
-      ...params,
-      prompt,
-      providerOptions: {
-        ...params.providerOptions,
-        openai: { ...params.providerOptions?.openai, previousResponseId },
-      },
-    };
-  },
-  prepareStep(messages, previousResponseId) {
-    return {
-      messages: newMessagesForStoredResponse(messages),
-      providerOptions: { openai: { previousResponseId } },
-    };
-  },
-  responseId(event) {
-    const metadata = event.providerMetadata as { openai?: { responseId?: unknown } } | undefined;
-    return typeof metadata?.openai?.responseId === "string"
-      ? metadata.openai.responseId
-      : typeof event.response.id === "string"
-        ? event.response.id
-        : null;
-  },
-};
+const STORED_RESPONSES_PROTOCOL_REVISION = "stored-responses-v2";
+
+export function storedResponseContinuationBinding(provider: LanguageProviderSnapshot): string {
+  return createHash("sha256")
+    .update(
+      JSON.stringify([
+        STORED_RESPONSES_PROTOCOL_REVISION,
+        provider.id,
+        provider.model,
+        normalizeOpenAIBaseUrl(provider.baseUrl),
+      ]),
+    )
+    .digest("hex");
+}
+
+function createArkStoredContinuation(provider: LanguageProviderSnapshot): StoredModelContinuation {
+  return {
+    binding: storedResponseContinuationBinding(provider),
+    prepareStatelessCall(params) {
+      return {
+        ...params,
+        providerOptions: {
+          ...params.providerOptions,
+          openai: { ...params.providerOptions?.openai, store: false },
+        },
+      };
+    },
+    prepareCall(params, previousResponseId) {
+      const prompt = storedContinuationPrompt(params.prompt);
+      if (!prompt) return { mode: "full", reason: "input_not_incremental" };
+      return {
+        mode: "incremental",
+        params: {
+          ...params,
+          prompt,
+          providerOptions: {
+            ...params.providerOptions,
+            openai: { ...params.providerOptions?.openai, previousResponseId },
+          },
+        },
+      };
+    },
+    responseId(event) {
+      const metadata = event.providerMetadata as { openai?: { responseId?: unknown } } | undefined;
+      return typeof metadata?.openai?.responseId === "string"
+        ? metadata.openai.responseId
+        : typeof event.response.id === "string"
+          ? event.response.id
+          : null;
+    },
+  };
+}
 
 export function isArkStoredResponseReference(part: unknown): boolean {
   if (!part || typeof part !== "object") return false;
@@ -441,12 +457,13 @@ export function createProviderModelBinding(
   options: { parallelToolCalls?: boolean | null; reasoningEffort?: ReasoningEffort | null; store?: boolean } = {},
 ) {
   const model = createProviderModel(provider, options);
+  const continuation = createArkStoredContinuation(provider);
   return {
     model,
-    continuation: arkStoredContinuation,
+    continuation,
     remoteCompaction:
       new URL(provider.baseUrl).origin === "https://api.openai.com"
-        ? createOpenAICompaction(model, JSON.stringify([provider.id, provider.model]))
+        ? createOpenAICompaction(model, JSON.stringify([continuation.binding, "responses-compaction-v2"]))
         : undefined,
   };
 }

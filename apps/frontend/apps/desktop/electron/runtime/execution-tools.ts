@@ -72,6 +72,7 @@ export function localExecutionTools(
             { operation: "readOptional", path },
             signal,
             attachmentRoot,
+            "/",
           ),
         );
         if (result === null) return null;
@@ -102,6 +103,8 @@ export function localExecutionTools(
               expectedHash: mode === "create" ? null : expectedSha256,
             },
             signal,
+            undefined,
+            "/",
           );
           await new Promise<void>((resolve) => {
             setImmediate(resolve);
@@ -134,6 +137,8 @@ export function localExecutionTools(
             authority.permissionProfile,
             { operation: "delete", path, expectedHash: expectedSha256 },
             signal,
+            undefined,
+            "/",
           );
           await new Promise<void>((resolve) => {
             setImmediate(resolve);

@@ -6,15 +6,18 @@ import type { ToolOrchestrator } from "./orchestrator.js";
 import type { AdditionalPermissionProfile } from "./permissions.js";
 
 const paths = z.array(z.string().min(1)).min(1).max(32);
-const networkPermission = z.strictObject({ enabled: z.literal(true) });
+const networkPermission = z
+  .strictObject({ enabled: z.boolean() })
+  .transform((network) => (network.enabled ? { enabled: true as const } : undefined));
 
 export const requestPermissionsArgs = z
   .strictObject({
     file_system: z.strictObject({ read: paths.optional(), write: paths.optional() }).optional(),
     network: networkPermission.optional(),
     justification: z.string().trim().min(1).max(2000),
-    scope: z.literal("turn").default("turn"),
+    scope: z.enum(["turn", "session"]).default("session"),
   })
+  .transform(({ network, ...input }) => ({ ...input, ...(network ? { network } : {}) }))
   .refine((input) => Boolean(input.file_system || input.network), {
     message: "request at least one file or network permission",
   });
@@ -36,7 +39,7 @@ export function createRequestPermissionsTool(orchestrator: ToolOrchestrator) {
   return defineAgentTool(
     "request_permissions",
     tool({
-      description: `Request additional file authority${networkDescription} for the current logical turn. Grants never persist to another turn. Use absolute file paths.`,
+      description: `Request additional file authority${networkDescription}. Session grants are reused by later turns in this session; use scope \"turn\" only for one-off authority. Use absolute file paths.`,
       inputSchema: requestPermissionsArgs,
       execute: (input, options) => orchestrator.grantPermissions(options.toolCallId, input),
     }),
@@ -47,8 +50,8 @@ export function createRequestPermissionsTool(orchestrator: ToolOrchestrator) {
       execution: "inline",
     },
     {
-      summary: `Request turn-scoped ${supportsNetwork ? "file or network" : "file"} authority before an operation needs it.`,
-      constraints: ["Authority is limited to this logical turn and cannot weaken protected-path denies."],
+      summary: `Request reusable ${supportsNetwork ? "file or network" : "file"} authority before an operation needs it.`,
+      constraints: ["Authority cannot weaken protected-path denies. Use turn scope for one-off access."],
     },
   );
 }

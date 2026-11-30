@@ -433,6 +433,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
           model: "test",
           contextWindow: 10_000,
           maxOutputTokens: 1_000,
+          autoCompactTokenLimit: 2_000,
           instructions: "",
         }),
         emit: (event) => events.push(event),
@@ -474,9 +475,21 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
   it("persists model binding updates and freezes them for the active turn", async () => {
     const f = await fixture(async () => reply(text()));
 
+    f.runtime.send(f.thread.id, user("first run"), randomUUID());
+    await done(f.runtime, f.thread.id);
+    expect(f.runtime.get(f.thread.id).contextUsage).toMatchObject({ estimated: false });
+
     f.runtime.setModelBinding(f.thread.id, "provider-2", "high");
-    expect(f.runtime.get(f.thread.id)).toMatchObject({ providerId: "provider-2", reasoningEffort: "high" });
-    expect(f.runtime.journal.get(f.thread.id)).toMatchObject({ providerId: "provider-2", reasoningEffort: "high" });
+    expect(f.runtime.get(f.thread.id)).toMatchObject({
+      providerId: "provider-2",
+      reasoningEffort: "high",
+      contextUsage: null,
+    });
+    expect(f.runtime.journal.get(f.thread.id)).toMatchObject({
+      providerId: "provider-2",
+      reasoningEffort: "high",
+      contextUsage: null,
+    });
 
     f.runtime.send(f.thread.id, user("run"), randomUUID());
     expect(() => f.runtime.setModelBinding(f.thread.id, "provider", "low")).toThrow("当前轮次的模型与推理深度已冻结");

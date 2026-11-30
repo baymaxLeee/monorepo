@@ -141,6 +141,64 @@ test("compacts at the same automatic watermark used to reset stored lineage", as
   assert.equal(saved?.coveredThroughMessageId, "older");
 });
 
+test("does not compact journal detail that the active model context prunes", async () => {
+  const result = await projectRuntimeContext({
+    messages: [
+      message("question", "inspect the workspace"),
+      {
+        id: "old-response",
+        role: "assistant",
+        parts: [
+          { type: "reasoning", text: "private reasoning ".repeat(300) },
+          { type: "text", text: "inspection complete" },
+        ],
+      },
+      message("latest", "continue"),
+    ],
+    model: compactionModel("unexpected"),
+    limits: compactLimits,
+    checkpoint: null,
+    saveCheckpoint: async () => assert.fail("pruned journal detail must not trigger compaction"),
+  });
+
+  const projected = JSON.stringify(result.messages);
+  assert.equal(result.checkpointAdvanced, false);
+  assert.doesNotMatch(projected, /private reasoning/);
+  assert.match(projected, /inspection complete/);
+});
+
+test("uses measured active-context usage when the portable projection is smaller", async () => {
+  let saved: RuntimeContextCheckpointWrite | undefined;
+  await projectRuntimeContext({
+    messages: [message("older", "small prior request"), message("latest", "continue ".repeat(100))],
+    model: compactionModel("measured context facts"),
+    limits: compactLimits,
+    previousUsage: {
+      activeContextTokens: compactLimits.autoCompactTokenLimit - 100,
+      throughMessageId: "older",
+    },
+    checkpoint: null,
+    saveCheckpoint: async (checkpoint) => {
+      saved = checkpoint;
+    },
+  });
+
+  assert.equal(saved?.coveredThroughMessageId, "older");
+});
+
+test("ignores a confirmed usage sample whose journal boundary is no longer selected", async () => {
+  const result = await projectRuntimeContext({
+    messages: [message("current", "small request")],
+    model: compactionModel("unused"),
+    limits: compactLimits,
+    previousUsage: { activeContextTokens: 50_000, throughMessageId: "different-branch" },
+    checkpoint: null,
+    saveCheckpoint: async () => assert.fail("stale usage must not trigger compaction"),
+  });
+
+  assert.equal(result.checkpointAdvanced, false);
+});
+
 test("escapes checkpoint identifiers and summaries before projecting them as historical data", async () => {
   const result = await projectRuntimeContext({
     messages: [message('covered\" onmouseover=\"evil', "old ".repeat(600)), message("recent", "continue")],
@@ -159,7 +217,7 @@ test("escapes checkpoint identifiers and summaries before projecting them as his
 test("rejects a newest message that alone exceeds the safe model input window", async () => {
   await assert.rejects(
     projectRuntimeContext({
-      messages: [message("oversized", "x".repeat(4_000))],
+      messages: [message("oversized", "x".repeat(40_000))],
       model: compactionModel("unused"),
       limits: { contextWindow: 10_000, maxOutputTokens: 1_000 },
       checkpoint: null,

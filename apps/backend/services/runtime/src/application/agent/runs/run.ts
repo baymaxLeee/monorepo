@@ -15,7 +15,11 @@ import {
 } from "@repo/agent-runtime";
 import { createUIMessageStream, createUIMessageStreamResponse, type UIMessage, validateUIMessages } from "ai";
 
-import { isArkStoredResponseReference, type ReasoningEffort } from "#runtime/provider-model";
+import {
+  isArkStoredResponseReference,
+  storedResponseContinuationBinding,
+  type ReasoningEffort,
+} from "#runtime/provider-model";
 
 import { getServerSettings } from "../../../config/server.js";
 import {
@@ -230,8 +234,11 @@ export function removeStoredResponseReferences(
 }
 
 export function isStoredResponseLineageCurrent(messages: AnyUIMessage[], outputMessageId: string): boolean {
-  const predecessor = messages.at(-1)?.role === "user" ? messages.at(-2) : messages.at(-1);
-  return predecessor?.id === outputMessageId;
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index];
+    if (message?.role === "assistant") return message.id === outputMessageId;
+  }
+  return false;
 }
 
 export async function finalizeAfterAgentDisposal<T>(input: {
@@ -463,27 +470,46 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
         leaseToken,
       );
       await persistAgentRunPluginSnapshot(leaseToken, pluginSnapshot);
-      const lineage = await getLatestResponseLineage({
-        runId,
-        attemptEpoch: claim.attemptEpoch,
-        sessionId: session.id,
-        providerId: provider.id,
-        model: provider.model,
-      });
+      const responseBinding = storedResponseContinuationBinding(provider);
+      const [lineageLookup, previousContext] = await Promise.all([
+        getLatestResponseLineage({
+          runId,
+          attemptEpoch: claim.attemptEpoch,
+          sessionId: session.id,
+          providerId: provider.id,
+          model: provider.model,
+          responseBinding,
+        }),
+        getLatestSessionContextRecord(session.id),
+      ]);
+      const lineage = lineageLookup.status === "available" ? lineageLookup : null;
       const lineageIsCurrent =
         lineage !== null && isStoredResponseLineageCurrent(modelUiMessages, lineage.outputMessageId);
       const lineageNeedsCompaction =
-        lineageIsCurrent && shouldResetStoredResponseLineage(lineage.inputTokens, provider);
+        lineageIsCurrent && shouldResetStoredResponseLineage(lineage.activeContextTokens, provider);
       const continueStoredLineage = lineageIsCurrent && !lineageNeedsCompaction;
+      const previousResponseResetReason =
+        lineageLookup.status === "unavailable"
+          ? lineageLookup.reason
+          : !lineageIsCurrent
+            ? "history_mismatch"
+            : lineageNeedsCompaction
+              ? "context_limit"
+              : null;
       if (lineageNeedsCompaction) {
         logger.info(
           {
             sessionId: session.id,
             runId,
             providerId: provider.id,
-            inputTokens: lineage.inputTokens,
+            activeContextTokens: lineage.activeContextTokens,
           },
           "stored response lineage requires compaction or lacks reliable usage; rebuilding from the local journal",
+        );
+      } else if (!continueStoredLineage) {
+        logger.debug(
+          { sessionId: session.id, runId, reason: previousResponseResetReason },
+          "stored response lineage unavailable; rebuilding from the local journal",
         );
       }
       const projectionUiMessages = removeStoredResponseReferences(
@@ -504,6 +530,7 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
           signal: scope.signal,
           pluginSnapshot,
           continuation: persistedContinuation,
+          permissionHistory: modelUiMessages,
           provider,
           media: input.capabilities.media,
           client: input.capabilities.client,
@@ -517,6 +544,7 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
           onContextUsage: publishContextUsage,
           onModelRetry: publishModelRetry,
           previousResponseId: continueStoredLineage ? lineage.responseId : null,
+          previousResponseResetReason,
           instructionInput,
           activeSkillName: currentSkillName,
           skills,
@@ -548,7 +576,16 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
         tools: prepared.settings.tools,
         remoteCompaction: prepared.settings.remoteCompaction,
         instructions: prepared.settings.instructions,
-        previousInputTokens: lineageIsCurrent ? (lineage.inputTokens ?? undefined) : undefined,
+        previousUsage:
+          previousContext &&
+          previousContext.providerId === provider.id &&
+          previousContext.model === provider.model &&
+          previousContext.outputMessageId
+            ? {
+                activeContextTokens: previousContext.snapshot.usedTokens,
+                throughMessageId: previousContext.outputMessageId,
+              }
+            : undefined,
         messages: await validateUIMessages<AnyUIMessage>({
           messages: projectionUiMessages,
           metadataSchema: chatMessageMetadataSchema.optional(),

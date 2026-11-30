@@ -148,6 +148,16 @@ test("uses Ark stored continuation semantics for every configured chat model", a
   }
 });
 
+test("stored response continuation is fenced by endpoint, model, and protocol revision", () => {
+  const binding = createProviderModelBinding(provider).continuation.binding;
+  assert.equal(createProviderModelBinding({ ...provider }).continuation.binding, binding);
+  assert.notEqual(
+    createProviderModelBinding({ ...provider, baseUrl: "https://1.1.1.1/responses" }).continuation.binding,
+    binding,
+  );
+  assert.notEqual(createProviderModelBinding({ ...provider, model: "gpt-next" }).continuation.binding, binding);
+});
+
 test("materializes Ark prompt content when no stored response lineage is available", async () => {
   const originalFetch = globalThis.fetch;
   let requestBody: Record<string, unknown> = {};
@@ -487,7 +497,7 @@ test("Responses compaction checkpoints round-trip through the installed SDK and 
   assert.ok(saved);
   assert.deepEqual(saved.state, {
     version: "responses-compaction-v2",
-    binding: JSON.stringify([provider.id, provider.model]),
+    binding: binding.remoteCompaction!.binding,
     itemId: "cmp_1",
     encryptedContent: "sealed",
   });

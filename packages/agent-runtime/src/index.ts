@@ -2,7 +2,15 @@ export { toAgentUIMessageStream } from "./tools/research/source-stream.js";
 export { RuntimeTurn, type TurnScope } from "./turn/turn.js";
 export { createRuntimeInputQueue, type RuntimeInputQueue, type RuntimeInputMode } from "./turn/input-queue.js";
 export type { RuntimeTurnSettings } from "./turn/settings.js";
-export type { ModelStepResult, StoredModelContinuation } from "./turn/model-capabilities.js";
+export {
+  StoredResponseChain,
+  type ModelStepResult,
+  type StoredModelContinuation,
+  type StoredResponseContinuationDecision,
+  type StoredResponseContinuationMode,
+  type StoredResponseContinuationObservation,
+  type StoredResponseContinuationResetReason,
+} from "./turn/model-capabilities.js";
 export type { RemoteCheckpoint, RemoteCompactionAdapter, RemoteCompactionInput } from "./context/remote-compaction.js";
 export { remoteCheckpointSchema } from "./context/remote-compaction.js";
 export { classifyTurnRecovery, type TurnRecoveryBoundary, type TurnRecoveryDecision } from "./turn/recovery.js";
@@ -28,7 +36,18 @@ export {
   hasPendingToolApprovals,
 } from "./turn/message-lifecycle.js";
 
-export { resolveContextWindow, shouldResetStoredResponseLineage, type ModelContextLimits } from "./context/budget.js";
+export {
+  contextWindowTokenStatus,
+  resolveContextWindow,
+  shouldResetStoredResponseLineage,
+  type ContextWindowTokenStatus,
+  type ModelContextLimits,
+} from "./context/budget.js";
+export {
+  estimateModelContextTokens,
+  resolveActiveContextTokens,
+  type ActiveContextUsageBoundary,
+} from "./context/active-context.js";
 
 export type { ContextCompactionEvent } from "./context/compaction.js";
 export { COMPACTION_STATE_VERSION } from "./context/compaction.js";
@@ -53,7 +72,6 @@ export {
   type SessionContextSnapshot,
 } from "./context/usage.js";
 export { estimateTextTokens } from "./context/token-estimate.js";
-export { newMessagesForStoredResponse } from "./context/response-continuation.js";
 export {
   appendWorkspaceChangeEvent,
   assertEnvironment,

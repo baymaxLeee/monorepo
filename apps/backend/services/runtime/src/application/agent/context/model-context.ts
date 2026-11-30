@@ -137,7 +137,7 @@ export async function projectModelContext(input: {
   instructionDigest: string;
   toolCatalogDigest: string;
   abortSignal: AbortSignal;
-  previousInputTokens?: number;
+  previousUsage?: Parameters<typeof projectRuntimeContext>[0]["previousUsage"];
   remoteCompaction?: Parameters<typeof projectRuntimeContext>[0]["remoteCompaction"];
   instructions?: Parameters<typeof projectRuntimeContext>[0]["instructions"];
   messages: AnyUIMessage[];
@@ -209,7 +209,7 @@ export async function projectModelContext(input: {
     tools: input.tools,
     model: createProviderModel(input.provider),
     limits: input.provider,
-    previousInputTokens: input.previousInputTokens,
+    previousUsage: input.previousUsage,
     remoteCompaction: input.remoteCompaction,
     instructions: input.instructions,
     checkpoint,

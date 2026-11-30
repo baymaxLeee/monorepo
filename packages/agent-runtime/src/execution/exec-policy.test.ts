@@ -78,9 +78,18 @@ test("never with full access ignores redundant sandbox escalation for non-danger
     }),
     { type: "skip", bypassSandbox: false, reason: null },
   );
-  assert.deepEqual(
+  assert.equal(
     policy.requirement({
       command: "rm -f tests/test_ttl_cache.py.new",
+      approvalPolicy: "never",
+      permissionProfile: fullAccess,
+      sandboxPermissions: "use_default",
+    }).type,
+    "forbidden",
+  );
+  assert.deepEqual(
+    policy.requirement({
+      command: "rm -r build",
       approvalPolicy: "never",
       permissionProfile: fullAccess,
       sandboxPermissions: "use_default",

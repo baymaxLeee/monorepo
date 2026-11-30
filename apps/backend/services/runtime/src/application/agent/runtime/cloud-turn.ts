@@ -12,6 +12,7 @@ import {
   retryableModelStreamMiddleware,
   EMPTY_RUNTIME_TOKEN_USAGE,
   finalizeSessionContext,
+  StoredResponseChain,
 } from "@repo/agent-runtime";
 import { InvalidToolInputError } from "ai";
 import type { ToolSet } from "ai";
@@ -114,10 +115,6 @@ function withActiveToolSpans(
 
 export async function prepareCloudTurn(input: CloudTurnInput, toolCatalog: ToolCatalog, scope: TurnScope) {
   const provider = input.provider;
-  let previousResponseId = input.previousResponseId ?? null;
-  let responseId: string | null = null;
-  let parentResponseId = previousResponseId;
-  let statelessReplay = false;
   const loadSkillBody = input.loadSkillBody;
   const loadSkillFile = input.loadSkillFile;
   const skillSource = {
@@ -145,7 +142,7 @@ export async function prepareCloudTurn(input: CloudTurnInput, toolCatalog: ToolC
     { approvalPolicy: input.approvalPolicy, permissionProfile: input.permissionProfile },
     input.continuation,
     { uiAgent: input.client?.uiAgent === "ui-sdk" },
-    { loadedTools: input.loadedToolNames },
+    { loadedTools: input.loadedToolNames, permissionHistory: input.permissionHistory },
   );
   scope.defer(resolvedTools.dispose);
   const { tools } = resolvedTools;
@@ -191,6 +188,10 @@ export async function prepareCloudTurn(input: CloudTurnInput, toolCatalog: ToolC
   }).render();
   const providerBinding = createInferenceModel(provider, input.reasoningEffort);
   const providerModel = providerBinding.model;
+  const responseChain = new StoredResponseChain(providerBinding.continuation, {
+    previousResponseId: input.previousResponseId,
+    resetReason: input.previousResponseResetReason,
+  });
   const modelRetry = createModelStreamRetryPolicy({
     signal: input.signal,
     emit: (event) => input.onModelRetry?.(event),
@@ -216,18 +217,9 @@ export async function prepareCloudTurn(input: CloudTurnInput, toolCatalog: ToolC
           contextEstimate,
         }),
       );
-      statelessReplay = params.prompt.some((message) => providerBinding.remoteCompaction?.isMessage(message) ?? false);
-      if (statelessReplay) {
-        previousResponseId = null;
-        return providerBinding.continuation.prepareStatelessCall(params);
-      }
-      if (previousResponseId) {
-        // The retained SDK messages stay complete, even when the wire request is incremental.
-        const continued = providerBinding.continuation.prepareCall(params, previousResponseId);
-        if (continued) return continued;
-        previousResponseId = null;
-      }
-      return params;
+      const stateless = params.prompt.some((message) => providerBinding.remoteCompaction?.isMessage(message) ?? false);
+      // The retained SDK messages stay complete, even when the wire request is incremental.
+      return responseChain.prepareCall(params, { stateless });
     },
   };
   const toolApprovalSecret = getServerSettings().toolApprovalSecret;
@@ -269,7 +261,7 @@ export async function prepareCloudTurn(input: CloudTurnInput, toolCatalog: ToolC
     onCompactionUsage: input.onCompactionUsage,
     onCompaction: input.onCompaction,
     onHistoryReplacement: () => {
-      previousResponseId = null;
+      responseChain.reset("history_replaced");
     },
     prepareStep: async ({ messages }) => {
       const changes = (await sandbox.consumeExternalFileChanges()).map((change) => change.path);
@@ -307,6 +299,7 @@ export async function prepareCloudTurn(input: CloudTurnInput, toolCatalog: ToolC
       const contextEstimate = contextEstimates.get(currentStepNumber);
       contextEstimates.delete(currentStepNumber);
       const contextUsage = extractUsageTokens(event.usage);
+      const completedResponse = responseChain.complete(event);
       const contextSnapshot = finalizeSessionContext(contextEstimate, contextUsage);
       if (contextSnapshot)
         input.onContextUsage?.({
@@ -328,18 +321,10 @@ export async function prepareCloudTurn(input: CloudTurnInput, toolCatalog: ToolC
           "gen_ai.usage.total_tokens": tokens.totalTokens,
           "agent.tool_call_count": event.toolCalls.length,
           "agent.model_step.duration_ms": performance.totalDurationMs,
+          "agent.response_continuation.mode": completedResponse.continuation.mode,
+          "agent.response_continuation.reset_reason": completedResponse.continuation.resetReason,
         });
       }
-      parentResponseId = previousResponseId;
-      const providerResponseId = providerBinding.continuation.responseId(event);
-      responseId = statelessReplay
-        ? null
-        : typeof providerResponseId === "string"
-          ? providerResponseId
-          : typeof event.response.id === "string"
-            ? event.response.id
-            : null;
-      previousResponseId = !statelessReplay && typeof providerResponseId === "string" ? providerResponseId : null;
       return observe(
         "finish model step",
         finishModelStep({
@@ -352,8 +337,10 @@ export async function prepareCloudTurn(input: CloudTurnInput, toolCatalog: ToolC
           performance: event.performance,
           response: event.response,
           providerMetadata: event.providerMetadata,
-          responseId,
-          parentResponseId,
+          responseId: completedResponse.responseId,
+          parentResponseId: completedResponse.parentResponseId,
+          responseBinding: providerBinding.continuation.binding,
+          continuation: completedResponse.continuation,
           contextEstimate,
         }),
       );
@@ -410,7 +397,7 @@ export async function prepareCloudTurn(input: CloudTurnInput, toolCatalog: ToolC
     host: {
       sandbox,
       catalogDigest: resolvedTools.catalogDigest,
-      responseLineage: () => ({ responseId, parentResponseId }),
+      responseLineage: () => responseChain.lineage(),
     },
   };
 }

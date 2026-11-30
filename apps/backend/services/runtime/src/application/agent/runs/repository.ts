@@ -9,6 +9,7 @@ import {
   type PersistedTurnPluginSnapshot,
   type ResolvedTurnPluginSnapshot,
   isToolOutcome,
+  type StoredResponseContinuationResetReason,
 } from "@repo/agent-runtime";
 import type { UIMessage } from "ai";
 import { and, asc, desc, eq, gt, inArray, isNull, lte, ne, notExists, or, sql } from "drizzle-orm";
@@ -1487,6 +1488,7 @@ export interface AgentRunTrace {
 export interface LatestSessionContextRecord {
   runId: string;
   stepId: string;
+  outputMessageId: string | null;
   providerId: string;
   model: string;
   cachedInputTokens: number | null;
@@ -1501,7 +1503,17 @@ export async function getLatestResponseLineage(input: {
   sessionId: string;
   providerId: string;
   model: string;
-}): Promise<{ responseId: string; outputMessageId: string; inputTokens: number | null } | null> {
+  responseBinding: string;
+}): Promise<
+  | {
+      status: "available";
+      responseId: string;
+      outputMessageId: string;
+      inputTokens: number | null;
+      activeContextTokens: number | null;
+    }
+  | { status: "unavailable"; reason: StoredResponseContinuationResetReason }
+> {
   const [latestRun] = await getDb()
     .select({
       id: threadTurns.id,
@@ -1521,9 +1533,9 @@ export async function getLatestResponseLineage(input: {
     )
     .orderBy(desc(threadTurns.ordinal), desc(turnAttempts.attemptEpoch))
     .limit(1);
-  if (!latestRun?.outputMessageId || latestRun.providerId !== input.providerId || latestRun.model !== input.model) {
-    return null;
-  }
+  if (!latestRun?.outputMessageId) return { status: "unavailable", reason: "no_previous_response" };
+  if (latestRun.providerId !== input.providerId) return { status: "unavailable", reason: "provider_changed" };
+  if (latestRun.model !== input.model) return { status: "unavailable", reason: "model_changed" };
   const [[row], [outputMessage]] = await Promise.all([
     getDb()
       .select({ metadata: turnSteps.metadata, inputTokens: turnSteps.inputTokens, status: turnSteps.status })
@@ -1543,15 +1555,22 @@ export async function getLatestResponseLineage(input: {
       .where(eq(threadItems.id, latestRun.outputMessageId))
       .limit(1),
   ]);
-  if (row?.status !== "completed") {
-    return null;
+  if (row?.status !== "completed") return { status: "unavailable", reason: "response_incomplete" };
+  if (row.metadata?.response_binding !== input.responseBinding) {
+    return { status: "unavailable", reason: "binding_changed" };
   }
   const responseId = row?.metadata?.response_id;
   const journalResponseId = outputMessage?.content.metadata?.responseId;
-  if (typeof responseId !== "string" || responseId !== journalResponseId) {
-    return null;
-  }
-  return { responseId, outputMessageId: latestRun.outputMessageId, inputTokens: row.inputTokens ?? null };
+  if (typeof responseId !== "string" || responseId.length === 0 || responseId !== journalResponseId)
+    return { status: "unavailable", reason: "response_id_mismatch" };
+  const snapshot = parseSessionContextSnapshot(row.metadata?.context_snapshot);
+  return {
+    status: "available",
+    responseId,
+    outputMessageId: latestRun.outputMessageId,
+    inputTokens: row.inputTokens ?? null,
+    activeContextTokens: snapshot?.usedTokens ?? row.inputTokens ?? null,
+  };
 }
 
 function isoOrNull(d: Date | null): string | null {
@@ -1612,6 +1631,7 @@ export async function getLatestSessionContextRecord(sessionId: string): Promise<
   const [row] = await getDb()
     .select({
       runId: threadTurns.id,
+      outputMessageId: threadTurns.outputItemId,
       attemptEpoch: turnSteps.attemptEpoch,
       stepId: turnSteps.id,
       providerId: threadTurns.providerId,
@@ -1655,6 +1675,7 @@ export async function getLatestSessionContextRecord(sessionId: string): Promise<
   return {
     runId: row.runId,
     stepId: row.stepId,
+    outputMessageId: row.outputMessageId,
     providerId: row.providerId,
     model: row.model,
     cachedInputTokens: typeof cachedInputTokens === "number" ? cachedInputTokens : null,

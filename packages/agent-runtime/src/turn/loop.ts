@@ -8,6 +8,7 @@ import {
   type UserModelMessage,
 } from "ai";
 
+import { estimateModelContextTokens } from "../context/active-context.js";
 import { compactTranscript, type RuntimeCompactionState } from "../context/compaction.js";
 import type { RemoteCheckpoint } from "../context/remote-compaction.js";
 import { compactBeforeSampling } from "../context/step-compaction.js";
@@ -62,13 +63,17 @@ export function createAgentLoop<C extends Record<string, unknown>>(
     const latest = step.steps.at(-1);
     if (contextLimits && latest) {
       const local = prepared?.messages ?? step.messages;
+      let lastModelOutput = local.length - 1;
+      while (lastModelOutput >= 0 && local[lastModelOutput]?.role !== "assistant") lastModelOutput--;
       let state: RuntimeCompactionState | RemoteCheckpoint | undefined;
       let toolCallIds: string[] = [];
       const bounded = await compactBeforeSampling({
         messages: local,
         userInputs,
         limits: contextLimits,
-        previousInputTokens: latest.usage.inputTokens,
+        previousActiveContextTokens: latest.usage.totalTokens,
+        unreportedTokens:
+          lastModelOutput >= 0 ? estimateModelContextTokens(local.slice(lastModelOutput + 1)) : undefined,
         stepBoundary:
           stepCheckpoint &&
           ((messages, keep) => {

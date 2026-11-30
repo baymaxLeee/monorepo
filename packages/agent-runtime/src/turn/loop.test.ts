@@ -154,7 +154,7 @@ test("invalid Bash approval fields become model-visible input errors instead of 
             toolName: "bash",
             input: JSON.stringify({
               command: "curl https://example.com",
-              sandbox_permissions: "with_additional_permissions",
+              sandbox_permissions: "require_escalated",
               additional_permissions: {
                 network: { enabled: true as const },
               },
@@ -163,7 +163,7 @@ test("invalid Bash approval fields become model-visible input errors instead of 
           },
         ];
       }
-      assert.match(JSON.stringify(options.prompt), /require_escalated/);
+      assert.match(JSON.stringify(options.prompt), /additional_permissions requires with_additional_permissions/);
       return text;
     }),
   });
@@ -769,7 +769,7 @@ test("SDK sampling after compaction keeps the initial request and correction but
     tools: {
       read: tool({ inputSchema: z.object({}), execute: async () => "large result ".repeat(1500) }),
     },
-    contextLimits: { contextWindow: 18_000, maxOutputTokens: 1000 },
+    contextLimits: { contextWindow: 18_000, maxOutputTokens: 1000, autoCompactTokenLimit: 3_000 },
     prepareStep: ({ messages, stepNumber }) =>
       stepNumber === 0
         ? {

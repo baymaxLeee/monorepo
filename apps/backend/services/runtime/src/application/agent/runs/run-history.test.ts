@@ -94,4 +94,11 @@ test("stored response lineage must be the immediate journal predecessor", () => 
   assert.equal(isStoredResponseLineageCurrent([...messages], "assistant-a"), false);
   assert.equal(isStoredResponseLineageCurrent([...messages], "assistant-b"), true);
   assert.equal(isStoredResponseLineageCurrent(messages.slice(0, -1), "assistant-b"), true);
+  assert.equal(
+    isStoredResponseLineageCurrent(
+      [...messages, { id: "user-d", role: "user", parts: [{ type: "text", text: "d" }] }],
+      "assistant-b",
+    ),
+    true,
+  );
 });

@@ -10,7 +10,12 @@ import {
 import { z } from "zod";
 
 import type { ModelStreamRetryPolicy } from "../turn/model-retry.js";
-import { resolveContextWindow, type ModelContextLimits } from "./budget.js";
+import {
+  estimateModelContextTokens,
+  resolveActiveContextTokens,
+  type ActiveContextUsageBoundary,
+} from "./active-context.js";
+import { contextWindowTokenStatus, resolveContextWindow, type ModelContextLimits } from "./budget.js";
 import {
   compactRuntimeHistory,
   parseRuntimeCompactionState,
@@ -96,14 +101,6 @@ export function parseCheckpointState(value: unknown) {
   );
 }
 
-function estimateMessageTokens(message: AnyUIMessage): number {
-  try {
-    return estimateTextTokens(JSON.stringify(message.parts)) + 64;
-  } catch {
-    return 256;
-  }
-}
-
 function renderCompaction(state: RuntimeCompactionState, coveredThroughMessageId: string): string {
   return [
     `<compacted_history covered_through_message_id="${escapeXmlAttr(coveredThroughMessageId)}">`,
@@ -113,20 +110,41 @@ function renderCompaction(state: RuntimeCompactionState, coveredThroughMessageId
   ].join("\n");
 }
 
-function projectedTokenCount(messages: ModelMessage[]): number {
-  return messages.reduce((sum, message) => {
-    try {
-      return (
-        sum +
-        estimateTextTokens(
-          JSON.stringify(message, (key, value: unknown) => (key === "providerOptions" ? undefined : value)),
-        ) +
-        64
-      );
-    } catch {
-      return sum + 256;
+async function projectModelVisibleMessages(messages: AnyUIMessage[], tools?: ToolSet): Promise<ModelMessage[]> {
+  const converted = await convertToModelMessages(messages, { tools, convertDataPart: () => undefined });
+  return pruneMessages({
+    messages: converted,
+    reasoning: "before-last-message",
+    emptyMessages: "remove",
+  });
+}
+
+async function chooseRecentTailStart(messages: AnyUIMessage[], tools: ToolSet | undefined, budget: number) {
+  if (messages.length < 2) return 0;
+  const cached = new Map<number, number>();
+  const tokensFrom = async (start: number) => {
+    const known = cached.get(start);
+    if (known !== undefined) return known;
+    const tokens = estimateModelContextTokens(await projectModelVisibleMessages(messages.slice(start), tools));
+    cached.set(start, tokens);
+    return tokens;
+  };
+
+  // Model-visible suffix size is monotonic as older messages are prepended. Find
+  // the oldest suffix that fits, while always leaving the newest journal item live.
+  let low = 0;
+  let high = messages.length - 1;
+  let firstFit = messages.length - 1;
+  while (low <= high) {
+    const middle = Math.floor((low + high) / 2);
+    if ((await tokensFrom(middle)) <= budget) {
+      firstFit = middle;
+      high = middle - 1;
+    } else {
+      low = middle + 1;
     }
-  }, 0);
+  }
+  return firstFit;
 }
 
 // MCP _meta is host-only, including captured ui:// resources. Strip it even
@@ -159,7 +177,7 @@ export async function projectRuntimeContext(input: {
   prepareRecent?: (messages: AnyUIMessage[]) => Promise<AnyUIMessage[]>;
   signal?: AbortSignal;
   onCompactionUsage?: (usage: RuntimeTokenUsage) => void;
-  previousInputTokens?: number;
+  previousUsage?: ActiveContextUsageBoundary;
   remoteCompaction?: RemoteCompactionAdapter;
   instructions?: string;
   compactionRetry?: ModelStreamRetryPolicy;
@@ -185,24 +203,47 @@ export async function projectRuntimeContext(input: {
   let state = tail ? stored : null;
   let coveredThroughMessageId = tail ? checkpoint!.coveredThroughMessageId : null;
   const pending = tail ?? journal;
-  const sizes = pending.map(estimateMessageTokens);
   const retentionBudget = userTextBudget(window.recentTailTokens);
-  const alreadyCovered = tail ? retainUserText(journal, covered + 1, retentionBudget, new Set(tail)).tokens : 0;
-  const estimated =
-    alreadyCovered +
-    sizes.reduce((sum, size) => sum + size, state && "summary" in state ? estimateTextTokens(state.summary) + 64 : 0);
+  const visiblePending = await projectModelVisibleMessages(pending, input.tools);
+  let projectedTokensBeforeCompaction = estimateModelContextTokens(visiblePending);
+  if (state && coveredThroughMessageId) {
+    const checkpointMessage =
+      state.version === "responses-compaction-v2"
+        ? input.remoteCompaction!.message(state)
+        : runtimeContextMessage(renderCompaction(state, coveredThroughMessageId));
+    projectedTokensBeforeCompaction += estimateModelContextTokens([checkpointMessage]);
+    const retained = retainUserText(
+      journal,
+      covered + 1,
+      Math.max(0, Math.min(retentionBudget, window.compactAt - projectedTokensBeforeCompaction)),
+      new Set(tail!),
+    );
+    projectedTokensBeforeCompaction += retained.tokens;
+  }
+  const previousUsage = input.previousUsage;
+  const usageBoundary = previousUsage
+    ? journal.findIndex((message) => message.id === previousUsage.throughMessageId)
+    : -1;
+  const unreportedTokens =
+    usageBoundary >= 0
+      ? estimateModelContextTokens(await projectModelVisibleMessages(journal.slice(usageBoundary + 1), input.tools))
+      : 0;
+  const activeContextTokens = resolveActiveContextTokens({
+    projectedTokens: projectedTokensBeforeCompaction,
+    ...(usageBoundary >= 0 && previousUsage
+      ? { confirmedTokens: previousUsage.activeContextTokens, unreportedTokens }
+      : {}),
+  });
   let splitAt = 0;
-  if (Math.max(estimated, input.previousInputTokens ?? 0) >= window.compactAt) {
+  const tokenStatus = contextWindowTokenStatus(activeContextTokens, input.limits);
+  if (tokenStatus.tokenLimitReached) {
     const reserve = retainUserText(journal, journal.length - 1, retentionBudget).tokens;
     const budget = window.recentTailTokens - reserve;
-    splitAt = pending.length;
-    let tailTokens = 0;
-    while (splitAt > 0) {
-      const next = sizes[splitAt - 1]!;
-      if (tailTokens + next > budget && splitAt < pending.length) break;
-      tailTokens += next;
-      splitAt--;
-    }
+    splitAt = await chooseRecentTailStart(pending, input.tools, budget);
+    // Provider usage can reveal tokens that the portable estimator cannot
+    // attribute (for example media). Make progress without compacting the
+    // newest input when the measured context crossed the watermark.
+    if (splitAt === 0 && pending.length > 1) splitAt = 1;
   }
   // Summarizing only the reinserted user would move coverage backwards past the tool step.
   if (
@@ -252,21 +293,16 @@ export async function projectRuntimeContext(input: {
   }
   const recent = pending.slice(splitAt);
   const prepared = input.prepareRecent ? await input.prepareRecent(recent) : recent;
-  const converted = await convertToModelMessages(prepared, { tools: input.tools, convertDataPart: () => undefined });
-  const pruned = pruneMessages({
-    messages: converted,
-    reasoning: "before-last-message",
-    emptyMessages: "remove",
-  });
+  const pruned = await projectModelVisibleMessages(prepared, input.tools);
   const projected = [...pruned];
-  let projectedTokens = projectedTokenCount(pruned);
+  let projectedTokens = estimateModelContextTokens(pruned);
   if (state && coveredThroughMessageId) {
     const checkpointMessage =
       state.version === "responses-compaction-v2"
         ? input.remoteCompaction!.message(state)
         : runtimeContextMessage(renderCompaction(state, coveredThroughMessageId));
     const end = journal.findIndex((message) => message.id === coveredThroughMessageId) + 1;
-    projectedTokens += projectedTokenCount([checkpointMessage]);
+    projectedTokens += estimateModelContextTokens([checkpointMessage]);
     const room = window.compactAt - projectedTokens;
     const retained = retainUserText(journal, end, Math.min(retentionBudget, room), new Set(recent));
     projected.unshift(...retained.selected, checkpointMessage);

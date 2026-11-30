@@ -124,6 +124,19 @@ function hasPendingClientTools(messages: UIMessage[]) {
   return latest?.role === "assistant" && latest.parts.some(isPendingClientTool);
 }
 
+function latestRecordedModel(messages: AnyUIMessage[]) {
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index];
+    const metadata = message?.role === "assistant" ? message.metadata : undefined;
+    if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) continue;
+    const record = metadata as Record<string, unknown>;
+    if (record.status === "completed" && typeof record.providerId === "string" && typeof record.model === "string") {
+      return { messageId: message.id, providerId: record.providerId, model: record.model };
+    }
+  }
+  return null;
+}
+
 function immutableToolIdentity(part: ReturnType<typeof asToolPart>) {
   return Object.fromEntries(
     Object.entries(part).filter(
@@ -517,8 +530,10 @@ export class DesktopSessionManager {
     if (this.active.has(id) || thread.status === "waiting") {
       throw new Error("当前轮次的模型与推理深度已冻结");
     }
+    if (thread.providerId === providerId && thread.reasoningEffort === reasoningEffort) return;
     thread.providerId = providerId;
     thread.reasoningEffort = reasoningEffort;
+    thread.contextUsage = null;
     this.save(thread);
   }
   private start(thread: LocalThread, changePath = false) {
@@ -625,14 +640,14 @@ export class DesktopSessionManager {
     const attachmentRoot = attachmentDirectory(this.options.directory, thread.id);
     const orchestrator = new ToolOrchestrator({
       continuation: thread.messages.at(-1),
+      permissionHistory: thread.messages,
       approvalPolicy: thread.approvalPolicy,
       permissionProfile: activePermission.profile,
       networkPermissionRequests: "enabled",
       fileSystemPolicy: {
-        workspaceRoot: thread.workspace,
+        workspaceRoot: "/",
         workingDirectory: thread.workspace,
         immutableWriteRoots: this.options.controlDirectories,
-        additionalReadRoots: [attachmentRoot],
       },
       execPolicy: new ExecPolicy(),
       sessionServices: session.services,
@@ -664,11 +679,24 @@ export class DesktopSessionManager {
     const reserved = original.at(-1);
     const reservedId = reserved?.role === "assistant" && reserved.parts.length === 0 ? original.pop()?.id : undefined;
     const checkpoint = this.journal.getCheckpoint(thread.id);
+    const priorModel = latestRecordedModel(original);
+    const measuredContextTokens =
+      thread.contextUsage &&
+      !thread.contextUsage.estimated &&
+      thread.contextUsage.contextWindow === config.contextWindow &&
+      priorModel?.providerId === turnModel.providerId &&
+      priorModel.model === turnModel.model
+        ? thread.contextUsage.usedTokens
+        : undefined;
     const projected = await projectRuntimeContext({
       messages: original,
       tools,
       model,
       limits: config,
+      previousUsage:
+        measuredContextTokens != null && priorModel
+          ? { activeContextTokens: measuredContextTokens, throughMessageId: priorModel.messageId }
+          : undefined,
       checkpoint,
       signal,
       compactionRetry: modelRetry,
