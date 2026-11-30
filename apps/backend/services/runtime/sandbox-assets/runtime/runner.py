@@ -592,11 +592,7 @@ class Process:
         if not isinstance(profile, dict):
             raise ValueError("permission profile is required")
         network = profile.get("network") if profile.get("type") in ("managed", "external") else None
-        if (
-            sandbox.get("sandboxed")
-            and network
-            and network.get("type") == "enabled"
-        ):
+        if sandbox.get("sandboxed") and network and network.get("type") == "enabled":
             upstream = os.environ.get("SANDBOX_EGRESS_GATEWAY")
             if not upstream:
                 self.finish_start_error("sandbox-unavailable", "sandbox egress gateway is unavailable")
