@@ -980,6 +980,42 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     expect(JSON.stringify(completed.messages)).toContain('"type":"tool-apply_patch"');
   });
 
+  it("accepts an approval from the live waiting event after an earlier tool completed", async () => {
+    let live: Extract<DesktopEvent, { type: "thread" }> | undefined;
+    const reviewed = reviewedBashCall();
+    const call = vi
+      .fn<DesktopSessionOptions["call"]>()
+      .mockImplementationOnce(async () =>
+        reply([
+          { type: "tool-call", toolName: "bash", toolCallId: "previous", input: JSON.stringify({ command: "pwd" }) },
+        ]),
+      )
+      .mockImplementation(reviewed);
+    const { runtime, thread } = await fixture(call, {
+      emit(event) {
+        if (event.type === "thread" && event.thread.status === "waiting") live = event;
+      },
+    });
+    runtime.send(thread.id, user("check and clean up"), randomUUID());
+    await done(runtime, thread.id);
+    const turnId = live?.thread.turnId;
+    if (!live || !turnId) throw new Error("missing live approval");
+    const response = applyToolApprovalResponse(live.thread.messages, {
+      approvalId: pendingApproval(live.thread),
+      approved: true,
+    }).at(-1)!;
+    const forged = structuredClone(response);
+    const previous = forged.parts.find((part) => isToolUIPart(part) && part.toolCallId === "previous");
+    if (!previous || !isToolUIPart(previous) || previous.state !== "output-available")
+      throw new Error("missing completed Bash");
+    previous.output = "changed";
+    expect(() => runtime.continueClientTool(thread.id, turnId, forged)).toThrow("工具 previous 不等待客户端结果");
+    runtime.continueClientTool(thread.id, turnId, response);
+    expect((await done(runtime, thread.id)).status).toBe("idle");
+    expect(() => runtime.continueClientTool(thread.id, turnId, response)).toThrow("轮次已经变化");
+    expect(await readFile(join(thread.workspace, "marker.txt"), "utf8")).toBe("x");
+  });
+
   it.each([false, true])("resumes the approved call with its frozen snapshot (restart=%s)", async (restart) => {
     const f = await fixture(reviewedBashCall());
     const id = f.thread.id;

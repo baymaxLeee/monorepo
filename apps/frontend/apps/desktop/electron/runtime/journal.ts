@@ -19,28 +19,27 @@ const approvalPolicies = new Set(["never", "on-request", "unless-trusted", "gran
 const permissionProfiles = new Set([":read-only", ":workspace", ":danger-full-access"]);
 const contextUsageCategoryIds = new Set(["system", "tools", "rules", "skills", "mcp", "memory", "conversation"]);
 
-interface LocalTurnProjection {
-  turnId: string;
-  providerId: string;
-  model: string;
-  status: string;
-  startedAt: string;
-  completedAt: string | null;
-  durationMs: number | null;
-}
-
-function projectTurnMessage(message: UIMessage, turn: LocalTurnProjection): UIMessage {
+function readJournalMessage(item: Record<string, unknown>): UIMessage {
+  const message = JSON.parse(String(item.value)) as UIMessage;
+  if (
+    message.role !== "assistant" ||
+    typeof item.turn_id !== "string" ||
+    typeof item.started_at !== "string" ||
+    typeof item.provider_id !== "string" ||
+    typeof item.model !== "string"
+  )
+    return message;
   return {
     ...message,
     metadata: {
       ...(message.metadata && typeof message.metadata === "object" ? message.metadata : {}),
-      runId: turn.turnId,
-      providerId: turn.providerId,
-      model: turn.model,
-      status: localMessageStatus(turn.status),
+      runId: item.turn_id,
+      providerId: item.provider_id,
+      model: item.model,
+      status: localMessageStatus(String(item.status)),
       historyRevision: 0,
-      ...(turn.completedAt && { startedAt: turn.startedAt, completedAt: turn.completedAt }),
-      ...(turn.durationMs !== null && { durationMs: turn.durationMs }),
+      ...(typeof item.completed_at === "string" && { startedAt: item.started_at, completedAt: item.completed_at }),
+      ...(typeof item.duration_ms === "number" && { durationMs: item.duration_ms }),
     },
   };
 }
@@ -235,24 +234,6 @@ export class LocalJournal {
     };
   }
 
-  private getTurnProjection(turnId: string, messageId: string): LocalTurnProjection | null {
-    const row = this.db
-      .prepare(`SELECT t.id,t.status,t.started_at,t.completed_at,t.duration_ms,m.provider_id,m.model
-      FROM thread_turns t JOIN turn_models m ON m.turn_id=t.id WHERE t.id=$turn
-        AND EXISTS (SELECT 1 FROM items WHERE thread_id=t.thread_id AND id=$message AND turn_id=t.id)`)
-      .get({ turn: turnId, message: messageId });
-    if (!row) return null;
-    return {
-      turnId: String(row.id),
-      providerId: String(row.provider_id),
-      model: String(row.model),
-      status: String(row.status),
-      startedAt: String(row.started_at),
-      completedAt: typeof row.completed_at === "string" ? row.completed_at : null,
-      durationMs: typeof row.duration_ms === "number" ? row.duration_ms : null,
-    };
-  }
-
   list(): LocalThread[] {
     return this.db
       .prepare("SELECT metadata FROM threads ORDER BY json_extract(metadata,'$.updatedAt') DESC")
@@ -278,26 +259,7 @@ export class LocalJournal {
     const row = this.db.prepare("SELECT metadata,leaf_id FROM threads WHERE id=?").get(id);
     if (!row) throw new Error("本地会话不存在");
     const metadata = parseThreadMetadata(String(row.metadata));
-    const messages = this.path(id, selectedLeaf ?? (row.leaf_id as string | null)).map((item) => {
-      const message = JSON.parse(String(item.value)) as UIMessage;
-      if (
-        message.role !== "assistant" ||
-        typeof item.turn_id !== "string" ||
-        typeof item.started_at !== "string" ||
-        typeof item.provider_id !== "string" ||
-        typeof item.model !== "string"
-      )
-        return message;
-      return projectTurnMessage(message, {
-        turnId: item.turn_id,
-        providerId: item.provider_id,
-        model: item.model,
-        status: String(item.status),
-        startedAt: item.started_at,
-        completedAt: typeof item.completed_at === "string" ? item.completed_at : null,
-        durationMs: typeof item.duration_ms === "number" ? item.duration_ms : null,
-      });
-    });
+    const messages = this.path(id, selectedLeaf ?? (row.leaf_id as string | null)).map(readJournalMessage);
     return { ...metadata, messages, branches: this.branches(id, messages) };
   }
 
@@ -406,8 +368,13 @@ export class LocalJournal {
       thread.branches = this.branches(thread.id, messages);
       const last = messages.at(-1);
       if (thread.turnId && thread.status !== "running" && last?.role === "assistant") {
-        const turn = this.getTurnProjection(thread.turnId, last.id);
-        if (turn) messages[messages.length - 1] = projectTurnMessage(last, turn);
+        // Publish the same committed assistant message that a reopened thread uses for continuation.
+        const item = this.db
+          .prepare(`SELECT i.value,i.turn_id,t.status,t.started_at,t.completed_at,t.duration_ms,m.provider_id,m.model
+            FROM items i JOIN thread_turns t ON t.id=i.turn_id JOIN turn_models m ON m.turn_id=t.id
+            WHERE i.thread_id=? AND i.id=? AND i.turn_id=?`)
+          .get(thread.id, last.id, thread.turnId);
+        if (item) messages[messages.length - 1] = readJournalMessage(item);
       }
       this.db.exec("COMMIT");
       return startedAt;
