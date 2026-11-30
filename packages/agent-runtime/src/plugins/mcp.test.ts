@@ -4,7 +4,12 @@ import test from "node:test";
 
 import { mcpAppClientCapabilities, type createMCPClient, type MCPClient } from "@ai-sdk/mcp";
 import type { JSONSchema7 } from "@ai-sdk/provider";
+import { generateText } from "ai";
+import { MockLanguageModelV4 } from "ai/test";
 
+import { ToolOrchestrator } from "../execution/orchestrator.js";
+import { compilePermissionProfile } from "../execution/permissions.js";
+import { manifestsToTools } from "../tools/core/manifest.js";
 import { findAppCallback } from "./app-call.js";
 import { loadMcpServer } from "./mcp.js";
 import type { AgentPluginContext, AgentPluginManifest, PluginRuntimeEvent } from "./types.js";
@@ -91,7 +96,7 @@ function resolved() {
   };
 }
 
-void test("MCP connections are lazy and use immutable manifest policy", async () => {
+void test("full access executes a frozen MCP search through the lazy connection", async (t) => {
   let connects = 0;
   let closes = 0;
   const calls: unknown[] = [];
@@ -120,10 +125,30 @@ void test("MCP connections are lazy and use immutable manifest policy", async ()
     kind: "document-results",
     resolver: "knowledge-document",
   });
-  const executable = manifestTool.tool as {
-    execute(input: unknown, options: { abortSignal?: AbortSignal }): Promise<unknown>;
-  };
-  const result = await executable.execute({ query: "runtime" }, {});
+  const orchestrator = new ToolOrchestrator({
+    approvalPolicy: "never",
+    permissionProfile: compilePermissionProfile(":danger-full-access", { workspaceRoot: "/workspace" }).profile,
+  });
+  t.after(() => orchestrator.close());
+  t.after(() => loaded.dispose?.());
+  const result = await generateText({
+    model: new MockLanguageModelV4({
+      doGenerate: async () => ({
+        content: [
+          { type: "tool-call", toolCallId: "search", toolName: manifestTool.name, input: '{"query":"runtime"}' },
+        ],
+        finishReason: { unified: "tool-calls", raw: undefined },
+        usage: {
+          inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
+          outputTokens: { total: 1, text: 1, reasoning: 0 },
+        },
+        warnings: [],
+      }),
+    }),
+    tools: manifestsToTools([manifestTool]),
+    toolApproval: orchestrator.toolApproval,
+    prompt: "Search for runtime",
+  });
   assert.equal(connects, 1);
   assert.equal((transport as { fetch?: unknown } | undefined)?.fetch, undefined);
   assert.equal(calls.length, 1);
@@ -134,7 +159,7 @@ void test("MCP connections are lazy and use immutable manifest policy", async ()
     arguments: { query: "runtime" },
     options: { signal: call.options.signal },
   });
-  assert.deepEqual(result, {
+  assert.deepEqual(result.toolResults[0]?.output, {
     ok: true,
     status: "completed",
     data: { content: [{ type: "text", text: "found" }] },

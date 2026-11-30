@@ -379,3 +379,33 @@ test("on-request approval does not interrupt public reads but still guards exter
     { type: "user-approval", reason: "tool acts on an open-world target" },
   );
 });
+
+test("only full access skips MCP review, including for plugins with unknown effects", async () => {
+  const full = compilePermissionProfile(":danger-full-access", { workspaceRoot: "/workspace" }).profile;
+  const mcp = { capability: "external", trust: "open-world", execution: "inline", source: "mcp", effect: "unknown" };
+  const call = {
+    type: "tool-call",
+    dynamic: true,
+    toolCallId: "plugin-call",
+    toolName: "mcp__plugin__action",
+    toolMetadata: { agent: mcp },
+    input: {},
+  } as const;
+  const context = { messages: [], tools: undefined, toolsContext: {}, runtimeContext: {} };
+  for (const [approvalPolicy, permissionProfile, expected] of [
+    ["never", full, "not-applicable"],
+    ["never", workspace, "denied"],
+    ["on-request", full, "user-approval"],
+    ["granular", workspace, "user-approval"],
+    ["unless-trusted", workspace, "user-approval"],
+  ] as const) {
+    const runtime = new ToolOrchestrator({ approvalPolicy, permissionProfile });
+    const decision = await runtime.toolApproval({ ...context, toolCall: call });
+    assert.equal(typeof decision === "object" ? decision.type : decision, expected);
+  }
+  const runtime = new ToolOrchestrator({ approvalPolicy: "never", permissionProfile: full });
+  for (const toolMetadata of [undefined, { agent: { ...mcp, source: "builtin" } }]) {
+    const decision = await runtime.toolApproval({ ...context, toolCall: { ...call, toolMetadata } });
+    assert.equal(typeof decision === "object" ? decision.type : decision, "denied");
+  }
+});

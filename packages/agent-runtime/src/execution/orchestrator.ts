@@ -374,6 +374,13 @@ export class ToolOrchestrator {
         }
       }
       const policy = toolPolicyFromMetadata(toolCall.toolMetadata);
+      if (
+        policy?.source === "mcp" &&
+        this.settings.approvalPolicy === "never" &&
+        this.settings.permissionProfile.type === "disabled"
+      ) {
+        return "not-applicable";
+      }
       if (!policy || policy.effect === "unknown" || policy.effect === "destructive" || policy.source === "mcp") {
         return this.settings.approvalPolicy === "never"
           ? { type: "denied", reason: "approval policy forbids unclassified or external side effects" }

@@ -51,7 +51,7 @@ Admin 随发行包提供 `knowledge@platform` 与 `canvas@platform` 两个系统
 1. 云端 Chat BFF 校验当前产品会话访问权，从 workspace 配置缓存合成无绑定插件和宿主资源插件的 activation。缓存未命中或 revision 冲突才重新读取配置投影。Desktop utility 读取个人本地插件，通过 Electron main 和 Chat BFF 解析所选平台插件。系统 release 的执行凭据仅交给云 Runtime。
 2. Chat 每个新 Turn 按缓存 revision 向 Admin resolve 已知 activation。Admin 按 actor 的租户、工作区和角色再次检查 installation、enabled release 与资源绑定。对于 Knowledge 和 Canvas，Admin 以目标服务的 workload 密钥派生独立 Fernet key，将身份和资源绑定封存在有效期 30 分钟的 `X-MCP-Resource-Grant` 中。Runtime 校验固定 endpoint 和系统信任，仅在内存中追加 workload token 及执行签名。资源服务校验签名、解封授权并执行本域授权。普通执行绑定真实 Turn ID 和 epoch，受支持的 MCP App 卡片调用绑定独立请求 ID；历史记录只保留无凭据的调用来源。资源服务兼容已有在途的 v1 Turn 签名。卡片调用单独记录请求 ID、会话、插件、工具及结果状态。
 3. 宿主先持久化去除 grants 的 immutable snapshot，再让 shared `PluginManager` 校验 release、tool policy 与每个 server 恰好一个 grant；workspace 归属已由宿主在投影前校验。
-4. MCP tool 以 `mcp__<server>__<tool>` 进入同一个 AI SDK `ToolLoopAgent`。定义默认 `deferLoading: true`，首个 model step 只看见原生 `tool_search`，命中后下一 step 才暴露完整 schema。
+4. MCP tool 以 `mcp__<server>__<tool>` 进入同一个 AI SDK `ToolLoopAgent`。定义默认 `deferLoading: true`，首个 model step 只看见原生 `tool_search`，命中后下一 step 才暴露完整 schema。用户选择「完全访问」（`never` 和 `:danger-full-access`）时，共享 Runtime 直接执行本轮已激活的 MCP 工具。受限 profile 配合 `never` 会拒绝此类调用，交互式策略则请求审批。审批依据是宿主注册的工具元数据。
 5. 首次实际调用时用官方 `@ai-sdk/mcp` Streamable HTTP client 懒连接；远端 inventory、名称和 schema 必须与 immutable release 一致，否则 fail closed。连接与 inventory 握手上限为 10 秒，`maxRetries: 0`。`external-mcp` 的 HTTP transport 注入 `guarded-fetch` 并拒绝 redirect，阻断私网/loopback/link-local、DNS rebinding 与 redirect SSRF；平台 system 和本机受信 endpoint 不经过该公网限制。关闭时先关闭 MCP client，再关闭 guarded transport。工具执行不使用共享硬超时，只服从 Turn cancellation 和 lease ownership，具体工具若有业务 deadline 必须由其 contract 显式声明。
 6. Turn 完成、失败或取消后按逆序 dispose；部分加载失败也释放此前已取得的 client。普通 MCP `isError` 作为统一 `ToolOutcome` 回到唯一 loop，取消和协议损坏不伪装成业务结果。
 
@@ -74,8 +74,9 @@ Desktop bridge 暴露原生安装与列表能力，返回 ID 和显示名。创�
 - `codex-rs/plugin/src/load_outcome.rs` 只有 enabled 且无 load error 的插件为 active；`codex-rs/core/src/config/mod.rs::to_mcp_config_with_plugin_registrations` 将 active plugin 的 MCP registration 装配进有效 catalog，不要求每个 Thread 再做产品选择。
 - `codex-rs/core-plugins/src/manager.rs::plugins_for_config` 缓存 effective plugin load outcome；安装元数据变更清空 loaded cache，remote installation cache 另有明确刷新窗口。
 - `codex-rs/core/src/session/mcp_refresh.rs` 与 session MCP 路径把配置变化标记为 dirty，在安全边界串行刷新现存 session 的 MCP runtime，而不是在每个 model step 重扫安装目录。
+- Codex 的 `prepare_mcp_tool_approval` 在分发前调用 `mcp_permission_prompt_is_auto_approved`，对 `Never + Disabled` 跳过提示。本仓库采用这一组合作为产品「完全访问」的边界，插件授权仍归安装、Turn grant 与资源服务。
 
-本地 Pi checkout `edfe6b2ef322` 也做了聚焦追踪：`packages/coding-agent/src/extensions/mcp/config.ts` 在 session 边界合并 global/project MCP 配置；`extensions/mcp/index.ts` 的 `session_start` 只为 enabled servers 建连接并把工具注册到 session registry；`extensions/mcp/runtime.ts` 在连接后缓存 inventory，只在 `notifications/tools/list_changed` 或显式 reconnect 时刷新。Pi 没有本仓库的 Admin/workspace 安装 authority，因此这里只采用其“有效配置先解析、执行 loop 消费已注册工具”的生命周期证据，不把本地配置文件模型误称为分布式产品方案。
+本地 Pi checkout `edfe6b2ef322` 也做了聚焦追踪：`packages/coding-agent/src/extensions/mcp/config.ts` 在 session 边界合并 global/project MCP 配置；`extensions/mcp/index.ts` 的 `session_start` 只为 enabled servers 建连接并把工具注册到 session registry；`extensions/mcp/runtime.ts` 在连接后缓存 inventory，只在 `notifications/tools/list_changed` 或显式 reconnect 时刷新。`packages/agent/src/agent-loop.ts` 在执行工具前运行 `beforeToolCall`，宿主可以在 MCP 请求发出前拦截调用。本仓库由 AI SDK 的 `toolApproval` 承担这一判断。Pi 没有本仓库的 Admin/workspace 安装 authority，因此这里只采用其“有效配置先解析、执行 loop 消费已注册工具”的生命周期证据，不把本地配置文件模型误称为分布式产品方案。
 
 由这些事实推导出的产品原则是“安装与启用属于配置，运行时消费 effective capability catalog”。本仓库是 Admin、Chat、Runtime 分布式服务，不能照搬 Codex 进程内回调和长生命周期 MCP session。这里有意采用 Chat workspace 配置缓存加 Admin revision compare-and-refresh；Runtime 仍按 Turn 持有并清理 MCP client，因为 lease、审批恢复和 crash recovery 都以 Turn 为权威。这一段是本仓库差异，不声称是 Codex 原实现。
 
