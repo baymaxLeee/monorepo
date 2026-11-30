@@ -294,6 +294,8 @@ AI 界面不是普通聊天气泡加一个 loading spinner。优先使用 Vercel
 | 文档、代码、媒体等持续产物       | `Artifact*`                              |
 | 多模态输入和 composer            | `@repo/ai-elements/prompt-input`         |
 
+网页与知识库检索共用可折叠的工具行，展开查看查询与命中片段。回答末尾的来源列表统一打开公开网页或授权文档；行内引用沿用 SDK 提供的引用关系。
+
 AI Elements 采用 [shadcn/ui 官方组合模式](https://ui.shadcn.com/docs/ai-elements)。基础组件由 CLI 生成，组合组件在 `@repo/ai-elements` 维护；映射见该包 `UPSTREAM.md`。Agent 步骤统一使用 `Trace*`，代码和工具输出使用 `CodeBlock*`；终端通过 `/terminal` 子路径按需加载。
 
 Chat 工作台与 Canvas 创作页使用 UI SDK 给现有设计系统组件声明可读状态与动作。Canvas 切换视图、分镜改名都沿用人工操作的业务校验与保存路径。可信 React 页面可在顶层注册 `snapshot` / `query` / `act` 和 WebMCP，权限提示必须放在 `data-agent-hidden` 区域。会话内的 MCP App 使用独立的双层 sandbox iframe 展示工具随结果提供的 HTML。模型生成的 HTML 使用 Artifact iframe。页面工具注册权属于顶层应用。

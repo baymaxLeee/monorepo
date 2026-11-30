@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 
 import type { LanguageModelV4Source as Source } from "@ai-sdk/provider";
-import { getToolName, isToolUIPart, toUIMessageStream, type ToolSet, type UIMessage, type TextStreamPart } from "ai";
+import { toUIMessageStream, type ToolSet, type UIMessage, type TextStreamPart } from "ai";
 
 import { isToolOutcome } from "../core/outcome.js";
 import type { ToolSourceProjection } from "../core/types.js";
@@ -24,7 +24,12 @@ function toolSources(projection: ToolSourceProjection, output: unknown): Source[
   const outcome = isToolOutcome(output) ? output : null;
   if (!outcome || outcome.status !== "completed" || !outcome.data || typeof outcome.data !== "object") return [];
   const projected: Source[] = [];
-  const results = "results" in outcome.data && Array.isArray(outcome.data.results) ? outcome.data.results : [];
+  const payload =
+    projection.kind === "document-results" ? (Reflect.get(outcome.data, "structuredContent") as unknown) : outcome.data;
+  const results =
+    payload && typeof payload === "object" && "results" in payload && Array.isArray(payload.results)
+      ? payload.results
+      : [];
 
   if (projection.kind !== "document-results") {
     let pages = results;
@@ -73,48 +78,6 @@ function toolSources(projection: ToolSourceProjection, output: unknown): Source[
   }
 
   return projected;
-}
-
-// Earlier Desktop journals contain the completed tool outcome, but no source parts.
-export function restoreToolSources(message: UIMessage): UIMessage {
-  if (message.role !== "assistant") return message;
-  const ids = new Set(
-    message.parts.flatMap((part) =>
-      part.type === "source-url" || part.type === "source-document" ? [part.sourceId] : [],
-    ),
-  );
-  const restored: UIMessage["parts"] = [];
-  for (const part of message.parts) {
-    if (!isToolUIPart(part) || part.state !== "output-available" || part.preliminary) continue;
-    const agent = part.toolMetadata?.agent;
-    // web_fetch did not declare its projection before source parts were journaled.
-    const oldFetch =
-      getToolName(part) === "web_fetch" &&
-      agent &&
-      typeof agent === "object" &&
-      !Array.isArray(agent) &&
-      "source" in agent &&
-      agent.source === "builtin";
-    const projection = sourceProjection(part) ?? (oldFetch ? { kind: "fetched-page" as const } : null);
-    if (!projection) continue;
-    for (const source of toolSources(projection, part.output)) {
-      if (ids.has(source.id)) continue;
-      ids.add(source.id);
-      if (source.sourceType === "url") {
-        restored.push({ type: "source-url", sourceId: source.id, url: source.url, title: source.title });
-      } else {
-        restored.push({
-          type: "source-document",
-          sourceId: source.id,
-          title: source.title,
-          filename: source.filename,
-          mediaType: source.mediaType,
-          providerMetadata: source.providerMetadata,
-        });
-      }
-    }
-  }
-  return restored.length ? { ...message, parts: [...message.parts, ...restored] } : message;
 }
 
 export function toAgentUIMessageStream<T extends ToolSet, M extends UIMessage = UIMessage>(

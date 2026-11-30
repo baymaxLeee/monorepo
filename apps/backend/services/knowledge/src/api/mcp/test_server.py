@@ -13,8 +13,10 @@ import httpx
 import pytest
 from api.mcp import server
 from application.contracts.retrieval import RetrievedChunk, RetrieveResult
+from cryptography.fernet import Fernet
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
+from starlette.datastructures import Headers
 
 _TRUSTED_HEADERS = {
     "X-Caller-Service": "runtime",
@@ -102,10 +104,7 @@ async def test_runtime_can_initialize_list_and_call_the_tool(monkeypatch: pytest
     ):
         initialized = await client.initialize()
         inventory = await client.list_tools()
-        resource_uri = (inventory.tools[0].meta or {})["ui"]["resourceUri"]
-        resource = await client.read_resource(resource_uri)
-        assert str(resource.contents[0].uri) == resource_uri
-        assert resource.contents[0].mimeType == "text/html;profile=mcp-app"
+        assert "ui" not in (inventory.tools[0].meta or {})
         result = await client.call_tool(
             "knowledge_search",
             {"query": "incident response", "top_k": 3},
@@ -166,3 +165,30 @@ async def test_untrusted_requests_are_rejected_before_mcp_dispatch(headers: dict
         "code": "forbidden",
         "message": "trusted Runtime identity required",
     }
+
+
+@pytest.mark.parametrize("kind", ["turn", "app"])
+def test_resource_grant_only_authorizes_turn_search(kind: str) -> None:
+    key = hmac.digest(
+        server.settings.internal_api_token.encode(), b"platform/mcp/resource-grant/v1/knowledge", "sha256"
+    )
+    claims = {"user": "u", "tenant": "t", "workspace": "w", "role": "member"}
+    token = Fernet(base64.urlsafe_b64encode(key)).encrypt(json.dumps(claims).encode()).decode()
+    epoch = "1" if kind == "turn" else ""
+    fields = ["v2", "knowledge", kind, "request", epoch, token]
+    proof = hmac.digest(server.settings.runtime_caller_token.encode(), "\n".join(fields).encode(), "sha256")
+    execution = (
+        {"X-Runtime-Turn-ID": "request", "X-Runtime-Attempt-Epoch": epoch}
+        if kind == "turn"
+        else {"X-MCP-App-Call-ID": "request"}
+    )
+    headers = Headers(
+        {
+            "X-Caller-Service": "runtime",
+            "X-Internal-Token": server.settings.runtime_caller_token,
+            "X-MCP-Resource-Grant": token,
+            "X-Runtime-Scope-Credential": "v2." + base64.urlsafe_b64encode(proof).decode().rstrip("="),
+            **execution,
+        }
+    )
+    assert server._identity(headers) == (("u", "t", "w", "member") if kind == "turn" else None)

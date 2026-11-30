@@ -3,7 +3,6 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import {
-  restoreToolSources,
   parseCheckpointState,
   normalizePersistedTurnPluginSnapshot,
   type RuntimeContextCheckpoint,
@@ -228,7 +227,7 @@ export class LocalJournal {
     if (!row) throw new Error("本地会话不存在");
     const metadata = parseThreadMetadata(String(row.metadata));
     const messages = this.path(id, selectedLeaf ?? (row.leaf_id as string | null)).map((item) => {
-      const message = restoreToolSources(JSON.parse(String(item.value)) as UIMessage);
+      const message = JSON.parse(String(item.value)) as UIMessage;
       if (
         message.role !== "assistant" ||
         typeof item.turn_id !== "string" ||

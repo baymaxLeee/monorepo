@@ -71,7 +71,7 @@ test("text deltas do not update an unchanged source list", async () => {
   });
 
   const view = render(<ChatMessageView {...props} message={message("first")} />);
-  await screen.findByText("使用了 1 个来源");
+  await screen.findByText("查看 1 个来源");
   renders.sources.mockClear();
   view.rerender(<ChatMessageView {...props} message={message("next")} />);
 

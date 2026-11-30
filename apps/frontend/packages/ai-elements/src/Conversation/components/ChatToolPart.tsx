@@ -20,6 +20,7 @@ import { parseToolOutcome } from "../lib/tool-outcome";
 import { AskUserAnsweredCard } from "./AskUserAnsweredCard";
 import { AskUserToolCard } from "./AskUserToolCard";
 import { ChatImageCard } from "./ChatImageCard";
+import { ChatSearchResults, searchResultKind } from "./ChatSearchResults";
 import { ChatSubagents } from "./ChatSubagents";
 import { ChatTerminalTool } from "./ChatTerminalTool";
 import { ChatVideoCard } from "./ChatVideoCard";
@@ -105,6 +106,9 @@ export function ChatToolPart({
       </ChatToolDisclosure>
     );
   }
+
+  const searchKind = searchResultKind(part.toolMetadata?.agent);
+  if (searchKind) return <ChatSearchResults part={part} kind={searchKind} />;
 
   if (kind === "image-gallery" && onOpenFile) {
     return <ChatImageCard output={output} state={part.state} errorText={errorText} onOpen={onOpenFile} />;

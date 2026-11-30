@@ -3,11 +3,10 @@ import test from "node:test";
 
 import { experimental_getToolCaller as getToolCaller } from "@ai-sdk/provider-utils";
 import { experimental_createWebFetchTool as createWebFetchTool } from "@ai-sdk/tool-web-fetch";
-import type { Tool, ToolExecutionOptions, UIMessage } from "ai";
+import type { Tool, ToolExecutionOptions } from "ai";
 
 import { isToolOutcome } from "../core/outcome.js";
 import { createCodeModeManifest } from "./code-mode.js";
-import { restoreToolSources } from "./source-stream.js";
 import { createWebFetchManifest, createWebSearchManifest, webFetchIssue } from "./web.js";
 
 function executable(definition: Tool<unknown, unknown> | undefined) {
@@ -105,51 +104,4 @@ test("Code Mode failures explain how to recover from unavailable globals", async
   assert.ok(isToolOutcome(result) && result.status === "failed");
   assert.equal(result.error.code, "CODE_MODE_UNAVAILABLE_GLOBAL");
   assert.match(result.error.message, /string operations or regular expressions/i);
-});
-
-test("legacy Desktop fetch history restores only completed built-in web pages, once", () => {
-  const output = {
-    ok: true,
-    status: "completed",
-    data: { type: "document", finalUrl: "https://example.com/article", title: "Guide" },
-  };
-  const fetch = {
-    type: "tool-web_fetch",
-    toolCallId: "one",
-    state: "output-available",
-    input: {},
-    output,
-    toolMetadata: { agent: { source: "builtin" } },
-  } as const;
-  const message: UIMessage = {
-    id: "previous",
-    role: "assistant",
-    parts: [
-      fetch,
-      { ...fetch, toolCallId: "two" },
-      {
-        ...fetch,
-        toolCallId: "partial",
-        preliminary: true,
-        output: { ...output, data: { ...output.data, finalUrl: "https://example.com/partial" } },
-      },
-      {
-        ...fetch,
-        toolCallId: "failed",
-        output: { ok: false, status: "failed", error: { code: "FETCH", message: "failed", retryable: false } },
-      },
-      {
-        ...fetch,
-        toolCallId: "other",
-        toolMetadata: { agent: { source: "mcp" } },
-        output: { ...output, data: { ...output.data, finalUrl: "https://example.com/other" } },
-      },
-    ],
-  };
-  const restored = restoreToolSources(message);
-  const sources = restored.parts.filter((part) => part.type === "source-url");
-  assert.equal(sources.length, 1);
-  assert.equal(sources[0]?.url, output.data.finalUrl);
-  assert.equal(restoreToolSources(restored), restored);
-  assert.equal(message.parts.length, 5);
 });

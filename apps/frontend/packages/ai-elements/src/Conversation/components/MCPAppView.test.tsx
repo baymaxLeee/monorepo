@@ -15,7 +15,7 @@ vi.mock("@ai-sdk/react", () => ({
 }));
 afterEach(cleanup);
 
-const resource = { uri: "ui://knowledge/search", mimeType: "text/html;profile=mcp-app", html: "<main>results</main>" };
+const resource = { uri: "ui://docs/search", mimeType: "text/html;profile=mcp-app", html: "<main>results</main>" };
 const part: MCPAppRendererProps["part"] = {
   type: "dynamic-tool",
   toolName: "search",

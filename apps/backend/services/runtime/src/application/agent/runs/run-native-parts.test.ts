@@ -223,14 +223,17 @@ test("namespaced MCP document search projects sources from manifest metadata", a
     ok: true as const,
     status: "completed" as const,
     data: {
-      results: [
-        {
-          document_id: "document",
-          title: "Runtime architecture",
-          filename: "runtime.pdf",
-          media_type: "application/pdf",
-        },
-      ],
+      content: [],
+      structuredContent: {
+        results: [
+          {
+            document_id: "document",
+            title: "Runtime architecture",
+            filename: "runtime.pdf",
+            media_type: "application/pdf",
+          },
+        ],
+      },
     },
   };
   const metadata = {

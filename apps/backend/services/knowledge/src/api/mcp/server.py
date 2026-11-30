@@ -6,7 +6,6 @@ import base64
 import hashlib
 import hmac
 import json
-from pathlib import Path
 from typing import Annotated, Any, Literal, cast
 
 from application.contracts.retrieval import RetrieveResult
@@ -64,14 +63,15 @@ def _identity(headers: Headers) -> tuple[str, str, str, str] | None:
     if token := headers.get("x-mcp-resource-grant"):
         turn = headers.get("x-runtime-turn-id", "")
         epoch = headers.get("x-runtime-attempt-epoch", "")
-        app = headers.get("x-mcp-app-call-id", "")
-        if app and not turn and not epoch:
-            kind, identifier = "app", app
-        elif turn and not app and epoch.isascii() and epoch.isdecimal() and not epoch.startswith("0"):
-            kind, identifier = "turn", turn
-        else:
+        if (
+            headers.get("x-mcp-app-call-id")
+            or not turn
+            or not epoch.isascii()
+            or not epoch.isdecimal()
+            or epoch.startswith("0")
+        ):
             return None
-        values = ["v2", "knowledge", kind, identifier, epoch, token]
+        values = ["v2", "knowledge", "turn", turn, epoch, token]
         proof = hmac.digest(settings.runtime_caller_token.encode(), "\n".join(values).encode(), "sha256")
         if not hmac.compare_digest(
             headers.get("x-runtime-scope-credential", ""), "v2." + base64.urlsafe_b64encode(proof).decode().rstrip("=")
@@ -200,17 +200,8 @@ mcp = FastMCP(
         allowed_origins=[],
     ),
 )
-_SEARCH_APP_URI = "ui://knowledge/search-results.html"
-
-
-@mcp.resource(_SEARCH_APP_URI, mime_type="text/html;profile=mcp-app")
-def search_results_view() -> str:
-    return Path(__file__).with_name("search-results.html").read_text(encoding="utf-8")
-
-
 mcp.tool(
     name="knowledge_search",
-    meta={"ui": {"resourceUri": _SEARCH_APP_URI, "visibility": ["model", "app"]}},
     description=(
         "Search the workspace's private knowledge base for uploaded documents, incident write-ups, "
         "runbooks, internal policies and workspace-specific facts."

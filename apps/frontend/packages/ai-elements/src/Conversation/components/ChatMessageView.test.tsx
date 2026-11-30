@@ -529,7 +529,9 @@ test("sources open with one row per URL and use the hostname for untitled pages"
       }}
     />,
   );
-  const trigger = screen.getByRole("button", { name: "使用了 2 个来源" });
+  const trigger = screen.getByRole("button", { name: "查看 2 个来源" });
+  expect(trigger.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(trigger);
   expect(trigger.getAttribute("aria-expanded")).toBe("true");
   expect(screen.getAllByRole("link")).toHaveLength(2);
   expect(screen.getByRole("link", { name: /Guide \| example.com/ }).getAttribute("target")).toBe("_blank");
@@ -664,4 +666,23 @@ test("Turn duration uses persisted timestamps while running and after reopening"
   } finally {
     vi.useRealTimers();
   }
+});
+
+test.each([
+  ["document-results", "知识库检索", { structuredContent: { results: [{ title: "员工手册", content: "考勤说明" }] } }],
+  ["url-results", "网页检索", { results: [{ title: "员工手册", snippet: "考勤说明" }] }],
+] as const)("renders %s as one collapsed search with readable passages", (kind, label, data) => {
+  render(
+    message({
+      ...running,
+      state: "output-available",
+      toolMetadata: { agent: { sourceProjection: { kind } } },
+      output: { ok: true, status: "completed", data },
+    }),
+  );
+  const trigger = screen.getByRole("button", { name: new RegExp(label) });
+  expect(trigger.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(trigger);
+  expect(screen.getByText("员工手册")).toBeTruthy();
+  expect(screen.getByText("考勤说明")).toBeTruthy();
 });

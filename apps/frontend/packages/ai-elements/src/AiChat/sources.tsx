@@ -10,7 +10,7 @@ import {
 } from "@repo/design-system/shadcn/trace";
 import { cn, getErrorMessage, isPublicHttpUrl } from "@repo/shared";
 import type { Citation, SourceDocumentUIPart, SourceUrlUIPart } from "ai";
-import { ArrowUpRightIcon, GlobeIcon } from "lucide-react";
+import { ArrowUpRightIcon, LibraryIcon } from "lucide-react";
 import { useState, type ComponentProps, type ReactNode } from "react";
 
 export type SourceItem =
@@ -46,7 +46,7 @@ export function Sources({
   }
   return (
     <Trace className={cn("not-prose", className)}>
-      <TraceCollapsible defaultOpen {...props}>
+      <TraceCollapsible {...props}>
         {children ?? (
           <>
             <SourcesTrigger count={sources?.length ?? 0} />
@@ -76,9 +76,9 @@ export function SourcesTrigger({ className, count, children, ...props }: Sources
         <>
           <TraceLine>
             <TraceIcon>
-              <GlobeIcon />
+              <LibraryIcon />
             </TraceIcon>
-            <TraceTitle>使用了 {count} 个来源</TraceTitle>
+            <TraceTitle>查看 {count} 个来源</TraceTitle>
           </TraceLine>
         </>
       )}
