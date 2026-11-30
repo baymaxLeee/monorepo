@@ -7,6 +7,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  ErrorBoundary,
   Input,
   Skeleton,
   toast,
@@ -79,43 +80,59 @@ export function KnowledgeDocumentDialog({ documentId, onOpenChange, onSaved }: K
 
   return (
     <Dialog open={Boolean(documentId)} onOpenChange={onOpenChange}>
-      <DialogContent className="flex h-[85vh] max-w-[80%] flex-col">
+      <DialogContent className="flex h-[85vh] w-fit min-w-[60vw] max-w-[80vw] flex-col sm:max-w-[80vw]">
         <DialogHeader>
           <DialogTitle>阅览 / 编辑文档</DialogTitle>
           <DialogDescription>正文以 Markdown 呈现与编辑；保存后知识库会自动重建检索索引（时效性）。</DialogDescription>
         </DialogHeader>
-        {loading ? (
-          <div className="flex-1 space-y-3">
-            <Skeleton className="h-9 w-1/2" />
-            <Skeleton className="h-full w-full" />
-          </div>
-        ) : (
-          <div className="flex min-h-0 flex-1 flex-col gap-3">
-            <Input
-              aria-label="文档标题"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="文档标题"
-            />
-            <div className="flex min-h-0 flex-1 overflow-hidden rounded-md border">
-              <MarkdownEditor
-                value={content}
-                contentType="markdown"
-                editable
-                onChange={setContent}
-                className="h-full w-full"
-              />
+        <ErrorBoundary
+          key={documentId}
+          fallback={
+            <>
+              <p role="alert" className="flex-1 text-muted-foreground">
+                文档预览失败
+              </p>
+              <DialogFooter>
+                <Button variant="outline" onClick={() => onOpenChange(false)}>
+                  关闭
+                </Button>
+              </DialogFooter>
+            </>
+          }
+        >
+          {loading ? (
+            <div className="flex-1 space-y-3">
+              <Skeleton className="h-9 w-1/2" />
+              <Skeleton className="h-full w-full" />
             </div>
-          </div>
-        )}
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
-            关闭
-          </Button>
-          <Button onClick={save} disabled={loading || saving}>
-            {saving ? "保存中…" : "保存"}
-          </Button>
-        </DialogFooter>
+          ) : (
+            <div className="flex min-h-0 flex-1 flex-col gap-3">
+              <Input
+                aria-label="文档标题"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="文档标题"
+              />
+              <div className="flex min-h-0 flex-1 overflow-hidden rounded-md border">
+                <MarkdownEditor
+                  value={content}
+                  contentType="markdown"
+                  editable
+                  onChange={setContent}
+                  className="h-full w-full"
+                />
+              </div>
+            </div>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => onOpenChange(false)}>
+              关闭
+            </Button>
+            <Button onClick={save} disabled={loading || saving}>
+              {saving ? "保存中…" : "保存"}
+            </Button>
+          </DialogFooter>
+        </ErrorBoundary>
       </DialogContent>
     </Dialog>
   );

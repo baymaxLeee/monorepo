@@ -10,6 +10,7 @@ import (
 	"github.com/example/monorepo/admin/internal/domain"
 	"github.com/example/monorepo/admin/internal/infrastructure/persistence/sqlc"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -104,6 +105,18 @@ func (r AgentPluginRepository) UpsertCatalogEntry(ctx context.Context, value dom
 		Availability: value.Availability, LatestReleaseDigest: value.LatestReleaseDigest, Listed: value.Listed,
 		CreatedAt: value.CreatedAt, UpdatedAt: value.UpdatedAt,
 	})
+}
+
+func (r AgentPluginRepository) CatalogGeneration(ctx context.Context, lock bool) (int64, error) {
+	queries := sqlc.New(r.db())
+	if lock {
+		return queries.LockAgentPluginCatalogGeneration(ctx)
+	}
+	return queries.GetAgentPluginCatalogGeneration(ctx)
+}
+
+func (r AgentPluginRepository) BumpCatalogGeneration(ctx context.Context, now time.Time) (int64, error) {
+	return sqlc.New(r.db()).BumpAgentPluginCatalogGeneration(ctx, pgtype.Timestamptz{Time: now, Valid: true})
 }
 
 func (r AgentPluginRepository) GetRelease(ctx context.Context, pluginID, digest string) (domain.AgentPluginManifest, error) {

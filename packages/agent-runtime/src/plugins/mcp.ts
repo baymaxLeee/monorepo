@@ -14,6 +14,7 @@ import {
 import type { JSONSchema7, JSONValue } from "@ai-sdk/provider";
 import { jsonSchema, type ToolResultOutput } from "@ai-sdk/provider-utils";
 import { dynamicTool, type ToolSet } from "ai";
+import { createGuardedFetch, type GuardedFetch } from "guarded-fetch";
 import { z } from "zod";
 
 import { defineAgentTool } from "../tools/core/manifest.js";
@@ -126,6 +127,7 @@ function connectHttpMcp(
   signal: AbortSignal,
   createClient: McpPluginDependencies["createClient"],
   options: PluginRuntimeOptions = {},
+  transportFetch?: GuardedFetch,
 ) {
   return createClient({
     clientName: "monorepo-agent-runtime",
@@ -134,7 +136,14 @@ function connectHttpMcp(
     maxRetries: 0,
     initializationOptions: { signal, timeout: MCP_HANDSHAKE_TIMEOUT_MS },
     ...(options.onUncaughtError ? { onUncaughtError: options.onUncaughtError } : {}),
-    transport: { type: "http", url, headers: { ...headers }, redirect: "error", terminateSessionOnClose: true },
+    transport: {
+      type: "http",
+      url,
+      headers: { ...headers },
+      redirect: "error",
+      terminateSessionOnClose: true,
+      ...(transportFetch ? { fetch: transportFetch } : {}),
+    },
   });
 }
 
@@ -197,6 +206,7 @@ export function loadMcpServer(
   const appTools = new Set<string>();
   const appUris = new Map<string, string>();
   let clientPromise: Promise<MCPClient> | undefined;
+  let guardedFetch: GuardedFetch | undefined;
   const lifetime = new AbortController();
   const signal = context.signal ? AbortSignal.any([context.signal, lifetime.signal]) : lifetime.signal;
   let closing: Promise<void> | undefined;
@@ -235,7 +245,15 @@ export function loadMcpServer(
       });
       try {
         signal.throwIfAborted();
-        const client = await connectHttpMcp(server.url, grant.headers, signal, dependencies.createClient, options);
+        if (plugin.source === "external-mcp") guardedFetch ??= createGuardedFetch();
+        const client = await connectHttpMcp(
+          server.url,
+          grant.headers,
+          signal,
+          dependencies.createClient,
+          options,
+          guardedFetch,
+        );
         try {
           const { modelVisible, appVisible } = splitMCPAppTools({ tools: await listAllTools(client, signal) });
           for (const tool of appVisible.tools) appTools.add(tool.name);
@@ -412,14 +430,18 @@ export function loadMcpServer(
       lifetime.abort();
       resources.clear();
       closing = (async () => {
-        const client = await clientPromise?.catch(() => undefined);
-        await client?.close();
-        await observe(options, {
-          type: "mcp-connection",
-          pluginId: plugin.id,
-          serverName: server.name,
-          status: "closed",
-        });
+        try {
+          const client = await clientPromise?.catch(() => undefined);
+          await client?.close();
+        } finally {
+          await guardedFetch?.close();
+          await observe(options, {
+            type: "mcp-connection",
+            pluginId: plugin.id,
+            serverName: server.name,
+            status: "closed",
+          });
+        }
       })();
       return closing;
     },

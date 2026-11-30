@@ -339,9 +339,24 @@ func (router *Router) deleteMemory(c *gin.Context) {
 }
 
 func decodeCreateInput(request *http.Request) (application.CreateConversationInput, error) {
-	var input application.CreateConversationInput
-	if err := decodeJSON(request, &input); err != nil {
-		return input, invalidRequestError()
+	// Ordinary cloud conversations inherit the workspace plugin configuration.
+	// Product resource bindings enter through dedicated trusted host endpoints
+	// such as CreateCanvas; the public request must not manufacture them.
+	var body struct {
+		RequestID         string  `json:"request_id"`
+		Title             *string `json:"title,omitempty"`
+		ProviderID        *string `json:"provider_id,omitempty"`
+		ReasoningEffort   *string `json:"reasoning_effort,omitempty"`
+		ApprovalPolicy    *string `json:"approval_policy,omitempty"`
+		PermissionProfile *string `json:"permission_profile,omitempty"`
+	}
+	if err := decodeJSON(request, &body); err != nil {
+		return application.CreateConversationInput{}, invalidRequestError()
+	}
+	input := application.CreateConversationInput{
+		RequestID: body.RequestID, Title: body.Title, ProviderID: body.ProviderID,
+		ReasoningEffort: body.ReasoningEffort, ApprovalPolicy: body.ApprovalPolicy,
+		PermissionProfile: body.PermissionProfile,
 	}
 	if err := validateCreateFields(
 		input.RequestID,

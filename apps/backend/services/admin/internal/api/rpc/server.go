@@ -41,14 +41,15 @@ func Register(server *grpc.Server, providers application.ProviderService, canvas
 func Authorizer() innerruntime.Authorizer {
 	methods := map[string]map[string]bool{
 		"chat": {
-			adminv1.ProviderService_GetProvider_FullMethodName:            true,
-			adminv1.ProviderService_GetDefaultProvider_FullMethodName:     true,
-			adminv1.ProviderService_GetTaskProvider_FullMethodName:        true,
-			adminv1.ProviderService_ListProviderCatalog_FullMethodName:    true,
-			adminv1.ConfigurationService_ListSkills_FullMethodName:        true,
-			adminv1.ConfigurationService_GetSkill_FullMethodName:          true,
-			adminv1.ConfigurationService_GetSkillFile_FullMethodName:      true,
-			adminv1.AgentPluginService_ResolveAgentPlugins_FullMethodName: true,
+			adminv1.ProviderService_GetProvider_FullMethodName:                           true,
+			adminv1.ProviderService_GetDefaultProvider_FullMethodName:                    true,
+			adminv1.ProviderService_GetTaskProvider_FullMethodName:                       true,
+			adminv1.ProviderService_ListProviderCatalog_FullMethodName:                   true,
+			adminv1.ConfigurationService_ListSkills_FullMethodName:                       true,
+			adminv1.ConfigurationService_GetSkill_FullMethodName:                         true,
+			adminv1.ConfigurationService_GetSkillFile_FullMethodName:                     true,
+			adminv1.AgentPluginService_GetAgentPluginRuntimeConfiguration_FullMethodName: true,
+			adminv1.AgentPluginService_ResolveAgentPlugins_FullMethodName:                true,
 		},
 		"knowledge": {
 			adminv1.ProviderService_GetProvider_FullMethodName:        true,
@@ -181,7 +182,7 @@ func (s *Server) ResolveAgentPlugins(ctx context.Context, request *adminv1.Resol
 	}
 	requestActor := actor(request.GetActor())
 	requestActor.WorkspaceRole = request.GetWorkspaceRole()
-	value, err := s.Plugins.Resolve(ctx, requestActor, activations)
+	value, err := s.Plugins.ResolveAtRevision(ctx, requestActor, activations, request.GetExpectedWorkspaceRevision(), request.GetExpectedCatalogGeneration())
 	if err != nil {
 		return nil, rpcError(err)
 	}
@@ -207,8 +208,27 @@ func (s *Server) ResolveAgentPlugins(ctx context.Context, request *adminv1.Resol
 	return &adminv1.ResolveAgentPluginsResponse{Snapshot: &adminv1.ResolvedAgentPluginSnapshot{
 		SchemaVersion: int32(value.SchemaVersion), SnapshotId: value.SnapshotID, SnapshotDigest: value.SnapshotDigest,
 		WorkspaceRevision: value.WorkspaceRevision, TenantId: value.TenantID, WorkspaceId: value.WorkspaceID,
-		ResolvedAt: timestamppb.New(value.ResolvedAt), Plugins: plugins, ConnectionGrants: grants,
+		CatalogGeneration: value.CatalogGeneration,
+		ResolvedAt:        timestamppb.New(value.ResolvedAt), Plugins: plugins, ConnectionGrants: grants,
 	}}, nil
+}
+
+func (s *Server) GetAgentPluginRuntimeConfiguration(ctx context.Context, request *adminv1.GetAgentPluginRuntimeConfigurationRequest) (*adminv1.GetAgentPluginRuntimeConfigurationResponse, error) {
+	configuration, err := s.Plugins.RuntimeConfiguration(ctx, actor(request.GetActor()))
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	plugins := make([]*adminv1.AgentPluginRuntimeConfigurationEntry, 0, len(configuration.Plugins))
+	for _, plugin := range configuration.Plugins {
+		plugins = append(plugins, &adminv1.AgentPluginRuntimeConfigurationEntry{
+			PluginId: plugin.PluginID, RequiresBindings: plugin.RequiresBindings,
+		})
+	}
+	return &adminv1.GetAgentPluginRuntimeConfigurationResponse{
+		WorkspaceRevision: configuration.WorkspaceRevision,
+		CatalogGeneration: configuration.CatalogGeneration,
+		Plugins:           plugins,
+	}, nil
 }
 
 func agentPluginManifest(value domain.AgentPluginManifest) (*adminv1.AgentPluginManifest, error) {
@@ -440,6 +460,9 @@ func rpcError(err error) error {
 	var appError *application.Error
 	if !errors.As(err, &appError) {
 		return status.Error(codes.Internal, "internal server error")
+	}
+	if appError.Code == "plugin_configuration_changed" {
+		return status.Error(codes.Aborted, appError.Message)
 	}
 	code := codes.Internal
 	switch appError.Status {

@@ -348,15 +348,43 @@ class AgentPluginActivation(_message.Message):
     bindings: _containers.ScalarMap[str, str]
     def __init__(self, plugin_id: _Optional[str] = ..., bindings: _Optional[_Mapping[str, str]] = ...) -> None: ...
 
+class GetAgentPluginRuntimeConfigurationRequest(_message.Message):
+    __slots__ = ("actor",)
+    ACTOR_FIELD_NUMBER: _ClassVar[int]
+    actor: _context_pb2.ActorContext
+    def __init__(self, actor: _Optional[_Union[_context_pb2.ActorContext, _Mapping]] = ...) -> None: ...
+
+class AgentPluginRuntimeConfigurationEntry(_message.Message):
+    __slots__ = ("plugin_id", "requires_bindings")
+    PLUGIN_ID_FIELD_NUMBER: _ClassVar[int]
+    REQUIRES_BINDINGS_FIELD_NUMBER: _ClassVar[int]
+    plugin_id: str
+    requires_bindings: bool
+    def __init__(self, plugin_id: _Optional[str] = ..., requires_bindings: _Optional[bool] = ...) -> None: ...
+
+class GetAgentPluginRuntimeConfigurationResponse(_message.Message):
+    __slots__ = ("workspace_revision", "plugins", "catalog_generation")
+    WORKSPACE_REVISION_FIELD_NUMBER: _ClassVar[int]
+    PLUGINS_FIELD_NUMBER: _ClassVar[int]
+    CATALOG_GENERATION_FIELD_NUMBER: _ClassVar[int]
+    workspace_revision: int
+    plugins: _containers.RepeatedCompositeFieldContainer[AgentPluginRuntimeConfigurationEntry]
+    catalog_generation: int
+    def __init__(self, workspace_revision: _Optional[int] = ..., plugins: _Optional[_Iterable[_Union[AgentPluginRuntimeConfigurationEntry, _Mapping]]] = ..., catalog_generation: _Optional[int] = ...) -> None: ...
+
 class ResolveAgentPluginsRequest(_message.Message):
-    __slots__ = ("actor", "activations", "workspace_role")
+    __slots__ = ("actor", "activations", "workspace_role", "expected_workspace_revision", "expected_catalog_generation")
     ACTOR_FIELD_NUMBER: _ClassVar[int]
     ACTIVATIONS_FIELD_NUMBER: _ClassVar[int]
     WORKSPACE_ROLE_FIELD_NUMBER: _ClassVar[int]
+    EXPECTED_WORKSPACE_REVISION_FIELD_NUMBER: _ClassVar[int]
+    EXPECTED_CATALOG_GENERATION_FIELD_NUMBER: _ClassVar[int]
     actor: _context_pb2.ActorContext
     activations: _containers.RepeatedCompositeFieldContainer[AgentPluginActivation]
     workspace_role: str
-    def __init__(self, actor: _Optional[_Union[_context_pb2.ActorContext, _Mapping]] = ..., activations: _Optional[_Iterable[_Union[AgentPluginActivation, _Mapping]]] = ..., workspace_role: _Optional[str] = ...) -> None: ...
+    expected_workspace_revision: int
+    expected_catalog_generation: int
+    def __init__(self, actor: _Optional[_Union[_context_pb2.ActorContext, _Mapping]] = ..., activations: _Optional[_Iterable[_Union[AgentPluginActivation, _Mapping]]] = ..., workspace_role: _Optional[str] = ..., expected_workspace_revision: _Optional[int] = ..., expected_catalog_generation: _Optional[int] = ...) -> None: ...
 
 class AgentPluginToolPolicy(_message.Message):
     __slots__ = ("capability", "callable_by_code_mode", "effect", "trust", "execution", "source_projection", "streaming", "ui_kind")
@@ -488,7 +516,7 @@ class AgentPluginConnectionGrant(_message.Message):
     def __init__(self, plugin_id: _Optional[str] = ..., server_name: _Optional[str] = ..., headers: _Optional[_Mapping[str, str]] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
 
 class ResolvedAgentPluginSnapshot(_message.Message):
-    __slots__ = ("schema_version", "snapshot_id", "snapshot_digest", "workspace_revision", "tenant_id", "workspace_id", "resolved_at", "plugins", "connection_grants")
+    __slots__ = ("schema_version", "snapshot_id", "snapshot_digest", "workspace_revision", "tenant_id", "workspace_id", "resolved_at", "plugins", "connection_grants", "catalog_generation")
     SCHEMA_VERSION_FIELD_NUMBER: _ClassVar[int]
     SNAPSHOT_ID_FIELD_NUMBER: _ClassVar[int]
     SNAPSHOT_DIGEST_FIELD_NUMBER: _ClassVar[int]
@@ -498,6 +526,7 @@ class ResolvedAgentPluginSnapshot(_message.Message):
     RESOLVED_AT_FIELD_NUMBER: _ClassVar[int]
     PLUGINS_FIELD_NUMBER: _ClassVar[int]
     CONNECTION_GRANTS_FIELD_NUMBER: _ClassVar[int]
+    CATALOG_GENERATION_FIELD_NUMBER: _ClassVar[int]
     schema_version: int
     snapshot_id: str
     snapshot_digest: str
@@ -507,7 +536,8 @@ class ResolvedAgentPluginSnapshot(_message.Message):
     resolved_at: _timestamp_pb2.Timestamp
     plugins: _containers.RepeatedCompositeFieldContainer[ResolvedAgentPlugin]
     connection_grants: _containers.RepeatedCompositeFieldContainer[AgentPluginConnectionGrant]
-    def __init__(self, schema_version: _Optional[int] = ..., snapshot_id: _Optional[str] = ..., snapshot_digest: _Optional[str] = ..., workspace_revision: _Optional[int] = ..., tenant_id: _Optional[str] = ..., workspace_id: _Optional[str] = ..., resolved_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., plugins: _Optional[_Iterable[_Union[ResolvedAgentPlugin, _Mapping]]] = ..., connection_grants: _Optional[_Iterable[_Union[AgentPluginConnectionGrant, _Mapping]]] = ...) -> None: ...
+    catalog_generation: int
+    def __init__(self, schema_version: _Optional[int] = ..., snapshot_id: _Optional[str] = ..., snapshot_digest: _Optional[str] = ..., workspace_revision: _Optional[int] = ..., tenant_id: _Optional[str] = ..., workspace_id: _Optional[str] = ..., resolved_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., plugins: _Optional[_Iterable[_Union[ResolvedAgentPlugin, _Mapping]]] = ..., connection_grants: _Optional[_Iterable[_Union[AgentPluginConnectionGrant, _Mapping]]] = ..., catalog_generation: _Optional[int] = ...) -> None: ...
 
 class ResolveAgentPluginsResponse(_message.Message):
     __slots__ = ("snapshot",)

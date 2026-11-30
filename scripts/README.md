@@ -283,10 +283,11 @@ Repository commands enforce pass/fail; the agent diagnoses and repairs failures.
   databases. Run it through `just reset-application-data`.
 - `dev-preflight.sh`: checks that local infra and frontend dependencies exist
   before starting the dev stack, including caller/receiver service credentials.
-- `sync-dev-service-identities.py`: safely migrates the retired shared local
-  token and exact pre-Runtime default caller maps, and validates per-caller
-  credentials without overwriting custom values. `just install` invokes `--fix`;
-  custom or unrecognized maps remain errors requiring explicit reconciliation.
+- `sync-dev-service-identities.py`: safely migrates retired shared local caller
+  tokens and validates the full Admin/Canvas/Chat/Knowledge/Runtime/Storage
+  identity graph. `--fix` preserves custom caller credentials and synchronizes
+  their exact values into receiver maps; `Procfile.dev` never overrides those
+  service-local env files. `just install` invokes `--fix`.
 - `dev-orchestrator.sh`: starts `Procfile.dev` with an installed process
   manager, falling back to `dev-stack.sh`.
 - `dev-stack.sh`: shell fallback for starting the local demo stack.

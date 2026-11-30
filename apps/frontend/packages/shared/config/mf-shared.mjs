@@ -168,6 +168,9 @@ const TIER4 = {
   "@tiptap/extension-text-style": {
     ...EDITOR_SINGLETON_SPEC,
   },
+  "prosemirror-gapcursor": {
+    ...PROSEMIRROR_SINGLETON_SPEC,
+  },
   "prosemirror-model": {
     ...PROSEMIRROR_SINGLETON_SPEC,
   },

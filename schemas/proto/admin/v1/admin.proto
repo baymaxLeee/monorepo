@@ -36,6 +36,7 @@ service BenefitPackageService {
 
 service AgentPluginService {
   rpc ListAgentPlugins(ListAgentPluginsRequest) returns (ListAgentPluginsResponse);
+  rpc GetAgentPluginRuntimeConfiguration(GetAgentPluginRuntimeConfigurationRequest) returns (GetAgentPluginRuntimeConfigurationResponse);
   rpc ResolveAgentPlugins(ResolveAgentPluginsRequest) returns (ResolveAgentPluginsResponse);
 }
 
@@ -246,10 +247,33 @@ message AgentPluginActivation {
   map<string, string> bindings = 2;
 }
 
+// Workspace plugin configuration is cacheable host input. It deliberately
+// excludes manifests, endpoints, secrets and short-lived connection grants.
+message GetAgentPluginRuntimeConfigurationRequest {
+  common.v1.ActorContext actor = 1;
+}
+
+message AgentPluginRuntimeConfigurationEntry {
+  string plugin_id = 1;
+  bool requires_bindings = 2;
+}
+
+message GetAgentPluginRuntimeConfigurationResponse {
+  int64 workspace_revision = 1;
+  repeated AgentPluginRuntimeConfigurationEntry plugins = 2;
+  int64 catalog_generation = 3;
+}
+
 message ResolveAgentPluginsRequest {
   common.v1.ActorContext actor = 1;
   repeated AgentPluginActivation activations = 2;
   string workspace_role = 3;
+  // Reject resolution when Chat's cached workspace configuration is stale.
+  // Zero preserves callers that do not cache the configuration projection.
+  int64 expected_workspace_revision = 4;
+  // Catalog availability is global and advances independently from workspace
+  // installation state. Cached hosts must compare both generations.
+  int64 expected_catalog_generation = 5;
 }
 
 message AgentPluginToolPolicy {
@@ -331,6 +355,7 @@ message ResolvedAgentPluginSnapshot {
   google.protobuf.Timestamp resolved_at = 7;
   repeated ResolvedAgentPlugin plugins = 8;
   repeated AgentPluginConnectionGrant connection_grants = 9;
+  int64 catalog_generation = 10;
 }
 
 message ResolveAgentPluginsResponse {

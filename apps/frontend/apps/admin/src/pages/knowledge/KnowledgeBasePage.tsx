@@ -37,7 +37,7 @@ import {
   toast,
 } from "@repo/design-system";
 import { getErrorMessage, randomId } from "@repo/shared";
-import { DownloadIcon, PencilIcon, Trash2Icon, UploadIcon } from "lucide-react";
+import { Trash2Icon, UploadIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { KnowledgeDocumentDialog } from "./KnowledgeDocumentDialog";
@@ -55,29 +55,23 @@ function formatBytes(size: number): string {
   return `${(size / 1024 / 1024).toFixed(1)} MB`;
 }
 
-function statusBadge(doc: Document) {
-  const status = doc.ingest_status ?? "ready";
-  if (status === "failed") {
-    return <Badge variant="destructive">失败</Badge>;
-  }
-  if (status === "ready") {
-    return <Badge variant="outline">就绪</Badge>;
-  }
-  return <Badge variant="secondary">处理中</Badge>;
-}
+function documentStatus(doc: Document) {
+  let label = "就绪";
+  if (doc.ingest_status === "failed") label = "解析失败";
+  else if (doc.index_status === "failed") label = "索引失败";
+  else if (doc.ingest_status && doc.ingest_status !== "ready") label = "处理中";
+  else if (isIndexInFlight(doc)) label = "索引中";
+  else if (doc.index_status === "indexed") label = "可检索";
 
-function indexBadge(doc: Document) {
-  const status = doc.index_status ?? "skipped";
-  if (status === "pending" || status === "indexing") {
-    return <Badge variant="secondary">索引中</Badge>;
-  }
-  if (status === "failed") {
-    return <Badge variant="destructive">索引失败</Badge>;
-  }
-  if (status === "indexed") {
-    return <Badge variant="outline">可检索</Badge>;
-  }
-  return null;
+  const failed = doc.ingest_status === "failed" || doc.index_status === "failed";
+  return (
+    <Badge
+      variant="secondary"
+      className={failed ? "font-normal text-destructive" : "font-normal text-muted-foreground"}
+    >
+      {label}
+    </Badge>
+  );
 }
 
 function isIndexInFlight(doc: Document): boolean {
@@ -320,12 +314,7 @@ export function KnowledgeBasePage() {
                     <TableCell className="font-medium">{doc.title}</TableCell>
                     <TableCell className="font-mono text-xs text-muted-foreground">{doc.filename}</TableCell>
                     <TableCell className="text-muted-foreground">{formatBytes(doc.source_size ?? 0)}</TableCell>
-                    <TableCell>
-                      <div className="flex flex-wrap items-center gap-1">
-                        {statusBadge(doc)}
-                        {indexBadge(doc)}
-                      </div>
-                    </TableCell>
+                    <TableCell>{documentStatus(doc)}</TableCell>
                     <TableCell className="text-muted-foreground">{new Date(doc.updated_at).toLocaleString()}</TableCell>
                     <TableCell className="space-x-1 text-right">
                       {(doc.index_status === "failed" || doc.index_status === "skipped") && (
@@ -334,11 +323,9 @@ export function KnowledgeBasePage() {
                         </Button>
                       )}
                       <Button variant="link" size="sm" onClick={() => setEditingId(doc.id)}>
-                        <PencilIcon className="size-3.5" />
-                        阅览/编辑
+                        编辑
                       </Button>
                       <Button variant="link" size="sm" onClick={() => download(doc)}>
-                        <DownloadIcon className="size-3.5" />
                         下载
                       </Button>
                       <Button variant="link" size="sm" onClick={() => remove(doc)}>

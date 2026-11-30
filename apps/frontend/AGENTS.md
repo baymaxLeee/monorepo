@@ -53,6 +53,22 @@ architecture. Use root `just` commands and start with `just context <path>`.
   AI Elements compositions. Custom Chat stream parts follow
   [`schemas/streaming/chat-uimessage-stream.md`](../../schemas/streaming/chat-uimessage-stream.md).
 
+## Error boundaries
+
+- Place a boundary around a feature the user can recover from independently,
+  such as a document preview or editor. Use the shared `ErrorBoundary` from
+  `@repo/design-system`. Keep navigation and dismissal controls usable when
+  the feature fails. [React guidance](https://react.dev/reference/react/Component#catching-rendering-errors-with-an-error-boundary)
+- Use a route error boundary when the whole route needs a fallback. Let the
+  Platform boundary handle failures that escape these narrower scopes.
+  [React Router guidance](https://reactrouter.com/how-to/error-boundary)
+- Name the failed operation in the fallback and offer a meaningful action,
+  such as closing a preview. Reset the boundary when the resource changes.
+  Handle rejected requests and event-handler errors in the operation that
+  owns them.
+- Test the failure path by making a child throw. Verify the fallback and
+  exercise a control the user still needs after the failure.
+
 ## Generated clients
 
 Generated API modules are read-only. Change the backend contract and run root

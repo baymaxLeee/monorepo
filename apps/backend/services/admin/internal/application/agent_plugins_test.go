@@ -30,16 +30,17 @@ type pluginTestErrors struct{}
 func (pluginTestErrors) IsNotFound(err error) bool { return errors.Is(err, errPluginRowNotFound) }
 
 type pluginTestRepository struct {
-	catalog       map[string]domain.AgentPluginCatalogEntry
-	releases      map[string]domain.AgentPluginManifest
-	installations map[string]domain.AgentPluginInstallation
-	revisions     map[string]int64
+	catalog           map[string]domain.AgentPluginCatalogEntry
+	releases          map[string]domain.AgentPluginManifest
+	installations     map[string]domain.AgentPluginInstallation
+	revisions         map[string]int64
+	catalogGeneration int64
 }
 
 func newPluginTestRepository() *pluginTestRepository {
 	return &pluginTestRepository{
 		catalog: map[string]domain.AgentPluginCatalogEntry{}, releases: map[string]domain.AgentPluginManifest{},
-		installations: map[string]domain.AgentPluginInstallation{}, revisions: map[string]int64{},
+		installations: map[string]domain.AgentPluginInstallation{}, revisions: map[string]int64{}, catalogGeneration: 1,
 	}
 }
 
@@ -103,6 +104,15 @@ func (r *pluginTestRepository) ListPluginSelectionCandidates(_ context.Context, 
 func (r *pluginTestRepository) UpsertCatalogEntry(_ context.Context, value domain.AgentPluginCatalogEntry) error {
 	r.catalog[value.ID] = value
 	return nil
+}
+
+func (r *pluginTestRepository) CatalogGeneration(_ context.Context, _ bool) (int64, error) {
+	return r.catalogGeneration, nil
+}
+
+func (r *pluginTestRepository) BumpCatalogGeneration(_ context.Context, _ time.Time) (int64, error) {
+	r.catalogGeneration++
+	return r.catalogGeneration, nil
 }
 
 func (r *pluginTestRepository) GetRelease(_ context.Context, pluginID, digest string) (domain.AgentPluginManifest, error) {
@@ -303,6 +313,23 @@ func TestAgentPluginSelectionOptionsUseInstalledReleaseAndExposeOnlySelectionPol
 		t.Fatal(err)
 	}
 
+	configuration, err := service.RuntimeConfiguration(t.Context(), actor)
+	if err != nil || configuration.WorkspaceRevision < 1 || configuration.CatalogGeneration < 1 || len(configuration.Plugins) != 1 {
+		t.Fatalf("workspace Runtime configuration = %#v, %v", configuration, err)
+	}
+	snapshot, err := service.ResolveAtRevision(t.Context(), actor, []domain.AgentPluginActivation{{PluginID: installedRelease.ID}}, configuration.WorkspaceRevision, configuration.CatalogGeneration)
+	if err != nil || len(snapshot.Plugins) != 1 || snapshot.Plugins[0].Manifest.Digest != installedRelease.Digest {
+		t.Fatalf("revisioned resolve did not receive installed release: %v", err)
+	}
+	if snapshot.CatalogGeneration != configuration.CatalogGeneration {
+		t.Fatalf("resolved catalog generation = %d, want %d", snapshot.CatalogGeneration, configuration.CatalogGeneration)
+	}
+	if _, err = service.ResolveAtRevision(t.Context(), actor, []domain.AgentPluginActivation{{PluginID: installedRelease.ID}}, configuration.WorkspaceRevision+1, configuration.CatalogGeneration); err == nil {
+		t.Fatal("stale workspace plugin revision was accepted")
+	}
+	if _, err = service.ResolveAtRevision(t.Context(), actor, []domain.AgentPluginActivation{{PluginID: installedRelease.ID}}, configuration.WorkspaceRevision, configuration.CatalogGeneration+1); err == nil {
+		t.Fatal("stale agent plugin catalog generation was accepted")
+	}
 	options, err := service.ListSelectionOptions(context.Background(), actor)
 	if err != nil {
 		t.Fatal(err)
@@ -313,6 +340,28 @@ func TestAgentPluginSelectionOptionsUseInstalledReleaseAndExposeOnlySelectionPol
 	}}
 	if !reflect.DeepEqual(options, want) {
 		t.Fatalf("selection options = %#v, want %#v", options, want)
+	}
+}
+
+func TestReconcileSystemReleaseAdvancesCatalogGenerationForExistingReleaseMetadata(t *testing.T) {
+	service, repository, manifest := testAgentPluginService(t)
+	previousGeneration := repository.catalogGeneration
+	seed := AgentPluginReleaseSeed{
+		Catalog: domain.AgentPluginCatalogEntry{
+			ID: manifest.ID, DisplayName: manifest.DisplayName, Description: manifest.Description,
+			Source: manifest.Source, Trust: manifest.Trust, InstallPolicy: domain.AgentPluginNotAvailable,
+			Availability: "unavailable", Listed: false,
+		},
+		Manifest: manifest,
+	}
+	if err := service.ReconcileSystemReleases(t.Context(), []AgentPluginReleaseSeed{seed}); err != nil {
+		t.Fatal(err)
+	}
+	if repository.catalogGeneration != previousGeneration+1 {
+		t.Fatalf("catalog generation = %d, want %d", repository.catalogGeneration, previousGeneration+1)
+	}
+	if catalog := repository.catalog[manifest.ID]; catalog.Listed || catalog.Availability != "unavailable" || catalog.InstallPolicy != domain.AgentPluginNotAvailable {
+		t.Fatalf("catalog metadata was not reconciled: %#v", catalog)
 	}
 }
 

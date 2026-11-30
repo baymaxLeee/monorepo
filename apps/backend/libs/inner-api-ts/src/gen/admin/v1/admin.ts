@@ -362,10 +362,39 @@ export interface AgentPluginActivation_BindingsEntry {
   value: string;
 }
 
+/**
+ * Workspace plugin configuration is cacheable host input. It deliberately
+ * excludes manifests, endpoints, secrets and short-lived connection grants.
+ */
+export interface GetAgentPluginRuntimeConfigurationRequest {
+  actor?: ActorContext | undefined;
+}
+
+export interface AgentPluginRuntimeConfigurationEntry {
+  pluginId: string;
+  requiresBindings: boolean;
+}
+
+export interface GetAgentPluginRuntimeConfigurationResponse {
+  workspaceRevision: number;
+  plugins: AgentPluginRuntimeConfigurationEntry[];
+  catalogGeneration: number;
+}
+
 export interface ResolveAgentPluginsRequest {
   actor?: ActorContext | undefined;
   activations: AgentPluginActivation[];
   workspaceRole: string;
+  /**
+   * Reject resolution when Chat's cached workspace configuration is stale.
+   * Zero preserves callers that do not cache the configuration projection.
+   */
+  expectedWorkspaceRevision: number;
+  /**
+   * Catalog availability is global and advances independently from workspace
+   * installation state. Cached hosts must compare both generations.
+   */
+  expectedCatalogGeneration: number;
 }
 
 export interface AgentPluginToolPolicy {
@@ -452,6 +481,7 @@ export interface ResolvedAgentPluginSnapshot {
   resolvedAt?: string | undefined;
   plugins: ResolvedAgentPlugin[];
   connectionGrants: AgentPluginConnectionGrant[];
+  catalogGeneration: number;
 }
 
 export interface ResolveAgentPluginsResponse {
@@ -3869,8 +3899,290 @@ export const AgentPluginActivation_BindingsEntry: MessageFns<AgentPluginActivati
   },
 };
 
+function createBaseGetAgentPluginRuntimeConfigurationRequest(): GetAgentPluginRuntimeConfigurationRequest {
+  return { actor: undefined };
+}
+
+export const GetAgentPluginRuntimeConfigurationRequest: MessageFns<GetAgentPluginRuntimeConfigurationRequest> = {
+  encode(message: GetAgentPluginRuntimeConfigurationRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.actor !== undefined) {
+      ActorContext.encode(message.actor, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GetAgentPluginRuntimeConfigurationRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseGetAgentPluginRuntimeConfigurationRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.actor = ActorContext.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): GetAgentPluginRuntimeConfigurationRequest {
+    return { actor: isSet(object.actor) ? ActorContext.fromJSON(object.actor) : undefined };
+  },
+
+  toJSON(message: GetAgentPluginRuntimeConfigurationRequest): unknown {
+    const obj: any = {};
+    if (message.actor !== undefined) {
+      obj.actor = ActorContext.toJSON(message.actor);
+    }
+    return obj;
+  },
+
+  create(base?: DeepPartial<GetAgentPluginRuntimeConfigurationRequest>): GetAgentPluginRuntimeConfigurationRequest {
+    return GetAgentPluginRuntimeConfigurationRequest.fromPartial(base ?? {});
+  },
+  fromPartial(
+    object: DeepPartial<GetAgentPluginRuntimeConfigurationRequest>,
+  ): GetAgentPluginRuntimeConfigurationRequest {
+    const message = createBaseGetAgentPluginRuntimeConfigurationRequest();
+    message.actor =
+      object.actor !== undefined && object.actor !== null ? ActorContext.fromPartial(object.actor) : undefined;
+    return message;
+  },
+};
+
+function createBaseAgentPluginRuntimeConfigurationEntry(): AgentPluginRuntimeConfigurationEntry {
+  return { pluginId: "", requiresBindings: false };
+}
+
+export const AgentPluginRuntimeConfigurationEntry: MessageFns<AgentPluginRuntimeConfigurationEntry> = {
+  encode(message: AgentPluginRuntimeConfigurationEntry, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.pluginId !== "") {
+      writer.uint32(10).string(message.pluginId);
+    }
+    if (message.requiresBindings !== false) {
+      writer.uint32(16).bool(message.requiresBindings);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): AgentPluginRuntimeConfigurationEntry {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseAgentPluginRuntimeConfigurationEntry();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.pluginId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.requiresBindings = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): AgentPluginRuntimeConfigurationEntry {
+    return {
+      pluginId: isSet(object.pluginId)
+        ? globalThis.String(object.pluginId)
+        : isSet(object.plugin_id)
+          ? globalThis.String(object.plugin_id)
+          : "",
+      requiresBindings: isSet(object.requiresBindings)
+        ? globalThis.Boolean(object.requiresBindings)
+        : isSet(object.requires_bindings)
+          ? globalThis.Boolean(object.requires_bindings)
+          : false,
+    };
+  },
+
+  toJSON(message: AgentPluginRuntimeConfigurationEntry): unknown {
+    const obj: any = {};
+    if (message.pluginId !== "") {
+      obj.pluginId = message.pluginId;
+    }
+    if (message.requiresBindings !== false) {
+      obj.requiresBindings = message.requiresBindings;
+    }
+    return obj;
+  },
+
+  create(base?: DeepPartial<AgentPluginRuntimeConfigurationEntry>): AgentPluginRuntimeConfigurationEntry {
+    return AgentPluginRuntimeConfigurationEntry.fromPartial(base ?? {});
+  },
+  fromPartial(object: DeepPartial<AgentPluginRuntimeConfigurationEntry>): AgentPluginRuntimeConfigurationEntry {
+    const message = createBaseAgentPluginRuntimeConfigurationEntry();
+    message.pluginId = object.pluginId ?? "";
+    message.requiresBindings = object.requiresBindings ?? false;
+    return message;
+  },
+};
+
+function createBaseGetAgentPluginRuntimeConfigurationResponse(): GetAgentPluginRuntimeConfigurationResponse {
+  return { workspaceRevision: 0, plugins: [], catalogGeneration: 0 };
+}
+
+export const GetAgentPluginRuntimeConfigurationResponse: MessageFns<GetAgentPluginRuntimeConfigurationResponse> = {
+  encode(message: GetAgentPluginRuntimeConfigurationResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.workspaceRevision !== 0) {
+      writer.uint32(8).int64(message.workspaceRevision);
+    }
+    for (const v of message.plugins) {
+      AgentPluginRuntimeConfigurationEntry.encode(v!, writer.uint32(18).fork()).join();
+    }
+    if (message.catalogGeneration !== 0) {
+      writer.uint32(24).int64(message.catalogGeneration);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GetAgentPluginRuntimeConfigurationResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseGetAgentPluginRuntimeConfigurationResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.workspaceRevision = longToNumber(reader.int64());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.plugins.push(AgentPluginRuntimeConfigurationEntry.decode(reader, reader.uint32()));
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.catalogGeneration = longToNumber(reader.int64());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): GetAgentPluginRuntimeConfigurationResponse {
+    return {
+      workspaceRevision: isSet(object.workspaceRevision)
+        ? globalThis.Number(object.workspaceRevision)
+        : isSet(object.workspace_revision)
+          ? globalThis.Number(object.workspace_revision)
+          : 0,
+      plugins: globalThis.Array.isArray(object?.plugins)
+        ? object.plugins.map((e: any) => AgentPluginRuntimeConfigurationEntry.fromJSON(e))
+        : [],
+      catalogGeneration: isSet(object.catalogGeneration)
+        ? globalThis.Number(object.catalogGeneration)
+        : isSet(object.catalog_generation)
+          ? globalThis.Number(object.catalog_generation)
+          : 0,
+    };
+  },
+
+  toJSON(message: GetAgentPluginRuntimeConfigurationResponse): unknown {
+    const obj: any = {};
+    if (message.workspaceRevision !== 0) {
+      obj.workspaceRevision = Math.round(message.workspaceRevision);
+    }
+    if (message.plugins?.length) {
+      obj.plugins = message.plugins.map((e) => AgentPluginRuntimeConfigurationEntry.toJSON(e));
+    }
+    if (message.catalogGeneration !== 0) {
+      obj.catalogGeneration = Math.round(message.catalogGeneration);
+    }
+    return obj;
+  },
+
+  create(base?: DeepPartial<GetAgentPluginRuntimeConfigurationResponse>): GetAgentPluginRuntimeConfigurationResponse {
+    return GetAgentPluginRuntimeConfigurationResponse.fromPartial(base ?? {});
+  },
+  fromPartial(
+    object: DeepPartial<GetAgentPluginRuntimeConfigurationResponse>,
+  ): GetAgentPluginRuntimeConfigurationResponse {
+    const message = createBaseGetAgentPluginRuntimeConfigurationResponse();
+    message.workspaceRevision = object.workspaceRevision ?? 0;
+    message.plugins = object.plugins?.map((e) => AgentPluginRuntimeConfigurationEntry.fromPartial(e)) || [];
+    message.catalogGeneration = object.catalogGeneration ?? 0;
+    return message;
+  },
+};
+
 function createBaseResolveAgentPluginsRequest(): ResolveAgentPluginsRequest {
-  return { actor: undefined, activations: [], workspaceRole: "" };
+  return {
+    actor: undefined,
+    activations: [],
+    workspaceRole: "",
+    expectedWorkspaceRevision: 0,
+    expectedCatalogGeneration: 0,
+  };
 }
 
 export const ResolveAgentPluginsRequest: MessageFns<ResolveAgentPluginsRequest> = {
@@ -3883,6 +4195,12 @@ export const ResolveAgentPluginsRequest: MessageFns<ResolveAgentPluginsRequest> 
     }
     if (message.workspaceRole !== "") {
       writer.uint32(26).string(message.workspaceRole);
+    }
+    if (message.expectedWorkspaceRevision !== 0) {
+      writer.uint32(32).int64(message.expectedWorkspaceRevision);
+    }
+    if (message.expectedCatalogGeneration !== 0) {
+      writer.uint32(40).int64(message.expectedCatalogGeneration);
     }
     return writer;
   },
@@ -3924,6 +4242,22 @@ export const ResolveAgentPluginsRequest: MessageFns<ResolveAgentPluginsRequest> 
             message.workspaceRole = reader.string();
             continue;
           }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.expectedWorkspaceRevision = longToNumber(reader.int64());
+            continue;
+          }
+          case 5: {
+            if (tag !== 40) {
+              break;
+            }
+
+            message.expectedCatalogGeneration = longToNumber(reader.int64());
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -3947,6 +4281,16 @@ export const ResolveAgentPluginsRequest: MessageFns<ResolveAgentPluginsRequest> 
         : isSet(object.workspace_role)
           ? globalThis.String(object.workspace_role)
           : "",
+      expectedWorkspaceRevision: isSet(object.expectedWorkspaceRevision)
+        ? globalThis.Number(object.expectedWorkspaceRevision)
+        : isSet(object.expected_workspace_revision)
+          ? globalThis.Number(object.expected_workspace_revision)
+          : 0,
+      expectedCatalogGeneration: isSet(object.expectedCatalogGeneration)
+        ? globalThis.Number(object.expectedCatalogGeneration)
+        : isSet(object.expected_catalog_generation)
+          ? globalThis.Number(object.expected_catalog_generation)
+          : 0,
     };
   },
 
@@ -3961,6 +4305,12 @@ export const ResolveAgentPluginsRequest: MessageFns<ResolveAgentPluginsRequest> 
     if (message.workspaceRole !== "") {
       obj.workspaceRole = message.workspaceRole;
     }
+    if (message.expectedWorkspaceRevision !== 0) {
+      obj.expectedWorkspaceRevision = Math.round(message.expectedWorkspaceRevision);
+    }
+    if (message.expectedCatalogGeneration !== 0) {
+      obj.expectedCatalogGeneration = Math.round(message.expectedCatalogGeneration);
+    }
     return obj;
   },
 
@@ -3973,6 +4323,8 @@ export const ResolveAgentPluginsRequest: MessageFns<ResolveAgentPluginsRequest> 
       object.actor !== undefined && object.actor !== null ? ActorContext.fromPartial(object.actor) : undefined;
     message.activations = object.activations?.map((e) => AgentPluginActivation.fromPartial(e)) || [];
     message.workspaceRole = object.workspaceRole ?? "";
+    message.expectedWorkspaceRevision = object.expectedWorkspaceRevision ?? 0;
+    message.expectedCatalogGeneration = object.expectedCatalogGeneration ?? 0;
     return message;
   },
 };
@@ -5358,6 +5710,7 @@ function createBaseResolvedAgentPluginSnapshot(): ResolvedAgentPluginSnapshot {
     resolvedAt: undefined,
     plugins: [],
     connectionGrants: [],
+    catalogGeneration: 0,
   };
 }
 
@@ -5389,6 +5742,9 @@ export const ResolvedAgentPluginSnapshot: MessageFns<ResolvedAgentPluginSnapshot
     }
     for (const v of message.connectionGrants) {
       AgentPluginConnectionGrant.encode(v!, writer.uint32(74).fork()).join();
+    }
+    if (message.catalogGeneration !== 0) {
+      writer.uint32(80).int64(message.catalogGeneration);
     }
     return writer;
   },
@@ -5478,6 +5834,14 @@ export const ResolvedAgentPluginSnapshot: MessageFns<ResolvedAgentPluginSnapshot
             message.connectionGrants.push(AgentPluginConnectionGrant.decode(reader, reader.uint32()));
             continue;
           }
+          case 10: {
+            if (tag !== 80) {
+              break;
+            }
+
+            message.catalogGeneration = longToNumber(reader.int64());
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -5535,6 +5899,11 @@ export const ResolvedAgentPluginSnapshot: MessageFns<ResolvedAgentPluginSnapshot
         : globalThis.Array.isArray(object?.connection_grants)
           ? object.connection_grants.map((e: any) => AgentPluginConnectionGrant.fromJSON(e))
           : [],
+      catalogGeneration: isSet(object.catalogGeneration)
+        ? globalThis.Number(object.catalogGeneration)
+        : isSet(object.catalog_generation)
+          ? globalThis.Number(object.catalog_generation)
+          : 0,
     };
   },
 
@@ -5567,6 +5936,9 @@ export const ResolvedAgentPluginSnapshot: MessageFns<ResolvedAgentPluginSnapshot
     if (message.connectionGrants?.length) {
       obj.connectionGrants = message.connectionGrants.map((e) => AgentPluginConnectionGrant.toJSON(e));
     }
+    if (message.catalogGeneration !== 0) {
+      obj.catalogGeneration = Math.round(message.catalogGeneration);
+    }
     return obj;
   },
 
@@ -5584,6 +5956,7 @@ export const ResolvedAgentPluginSnapshot: MessageFns<ResolvedAgentPluginSnapshot
     message.resolvedAt = object.resolvedAt ?? undefined;
     message.plugins = object.plugins?.map((e) => ResolvedAgentPlugin.fromPartial(e)) || [];
     message.connectionGrants = object.connectionGrants?.map((e) => AgentPluginConnectionGrant.fromPartial(e)) || [];
+    message.catalogGeneration = object.catalogGeneration ?? 0;
     return message;
   },
 };
@@ -8358,6 +8731,19 @@ export const AgentPluginServiceService = {
       Buffer.from(ListAgentPluginsResponse.encode(value).finish()),
     responseDeserialize: (value: Buffer): ListAgentPluginsResponse => ListAgentPluginsResponse.decode(value),
   },
+  getAgentPluginRuntimeConfiguration: {
+    path: "/admin.v1.AgentPluginService/GetAgentPluginRuntimeConfiguration" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: GetAgentPluginRuntimeConfigurationRequest): Buffer =>
+      Buffer.from(GetAgentPluginRuntimeConfigurationRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): GetAgentPluginRuntimeConfigurationRequest =>
+      GetAgentPluginRuntimeConfigurationRequest.decode(value),
+    responseSerialize: (value: GetAgentPluginRuntimeConfigurationResponse): Buffer =>
+      Buffer.from(GetAgentPluginRuntimeConfigurationResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): GetAgentPluginRuntimeConfigurationResponse =>
+      GetAgentPluginRuntimeConfigurationResponse.decode(value),
+  },
   resolveAgentPlugins: {
     path: "/admin.v1.AgentPluginService/ResolveAgentPlugins" as const,
     requestStream: false as const,
@@ -8373,6 +8759,10 @@ export const AgentPluginServiceService = {
 
 export interface AgentPluginServiceServer extends UntypedServiceImplementation {
   listAgentPlugins: handleUnaryCall<ListAgentPluginsRequest, ListAgentPluginsResponse>;
+  getAgentPluginRuntimeConfiguration: handleUnaryCall<
+    GetAgentPluginRuntimeConfigurationRequest,
+    GetAgentPluginRuntimeConfigurationResponse
+  >;
   resolveAgentPlugins: handleUnaryCall<ResolveAgentPluginsRequest, ResolveAgentPluginsResponse>;
 }
 
@@ -8391,6 +8781,21 @@ export interface AgentPluginServiceClient extends Client {
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: ListAgentPluginsResponse) => void,
+  ): ClientUnaryCall;
+  getAgentPluginRuntimeConfiguration(
+    request: GetAgentPluginRuntimeConfigurationRequest,
+    callback: (error: ServiceError | null, response: GetAgentPluginRuntimeConfigurationResponse) => void,
+  ): ClientUnaryCall;
+  getAgentPluginRuntimeConfiguration(
+    request: GetAgentPluginRuntimeConfigurationRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: GetAgentPluginRuntimeConfigurationResponse) => void,
+  ): ClientUnaryCall;
+  getAgentPluginRuntimeConfiguration(
+    request: GetAgentPluginRuntimeConfigurationRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: GetAgentPluginRuntimeConfigurationResponse) => void,
   ): ClientUnaryCall;
   resolveAgentPlugins(
     request: ResolveAgentPluginsRequest,

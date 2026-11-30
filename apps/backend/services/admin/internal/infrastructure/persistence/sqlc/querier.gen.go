@@ -6,11 +6,14 @@ package sqlc
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 type Querier interface {
 	AddBenefitPackageModel(ctx context.Context, arg AddBenefitPackageModelParams) error
 	BulkDeleteSkills(ctx context.Context, arg BulkDeleteSkillsParams) (int64, error)
+	BumpAgentPluginCatalogGeneration(ctx context.Context, updatedAt pgtype.Timestamptz) (int64, error)
 	BumpAgentPluginWorkspaceRevision(ctx context.Context, arg BumpAgentPluginWorkspaceRevisionParams) (int64, error)
 	ClaimDueAssetClaims(ctx context.Context, arg ClaimDueAssetClaimsParams) ([]ClaimDueAssetClaimsRow, error)
 	ClearBenefitPackageModels(ctx context.Context, packageID string) error
@@ -39,6 +42,7 @@ type Querier interface {
 	GetActiveReviewReservation(ctx context.Context, arg GetActiveReviewReservationParams) (GetActiveReviewReservationRow, error)
 	GetActiveReviewReservationForUpdate(ctx context.Context, arg GetActiveReviewReservationForUpdateParams) (GetActiveReviewReservationForUpdateRow, error)
 	GetAgentPluginCatalogEntry(ctx context.Context, id string) (AgentPluginCatalog, error)
+	GetAgentPluginCatalogGeneration(ctx context.Context) (int64, error)
 	GetAgentPluginInstallation(ctx context.Context, arg GetAgentPluginInstallationParams) (AgentPluginInstallation, error)
 	GetAgentPluginRelease(ctx context.Context, arg GetAgentPluginReleaseParams) (AgentPluginRelease, error)
 	GetAgentPluginWorkspaceRevision(ctx context.Context, arg GetAgentPluginWorkspaceRevisionParams) (int64, error)
@@ -71,6 +75,7 @@ type Querier interface {
 	ListSkillNodes(ctx context.Context, skillID string) ([]ListSkillNodesRow, error)
 	ListSkills(ctx context.Context, arg ListSkillsParams) ([]ListSkillsRow, error)
 	ListSkillsByIDs(ctx context.Context, arg ListSkillsByIDsParams) ([]ListSkillsByIDsRow, error)
+	LockAgentPluginCatalogGeneration(ctx context.Context) (int64, error)
 	LockAgentPluginWorkspaceRevision(ctx context.Context, arg LockAgentPluginWorkspaceRevisionParams) (int64, error)
 	LockProvider(ctx context.Context, arg LockProviderParams) (LockProviderRow, error)
 	LockProviderDefaults(ctx context.Context, lockKey string) error

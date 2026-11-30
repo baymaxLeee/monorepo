@@ -9,7 +9,7 @@ import (
 func TestAuthorizerUsesExactCallerMethodMatrix(t *testing.T) {
 	authorizer := Authorizer()
 	allowed := map[string][]string{
-		"chat":      {adminv1.ProviderService_GetProvider_FullMethodName, adminv1.ProviderService_GetTaskProvider_FullMethodName, adminv1.ConfigurationService_ListSkills_FullMethodName, adminv1.AgentPluginService_ResolveAgentPlugins_FullMethodName},
+		"chat":      {adminv1.ProviderService_GetProvider_FullMethodName, adminv1.ProviderService_GetTaskProvider_FullMethodName, adminv1.ConfigurationService_ListSkills_FullMethodName, adminv1.AgentPluginService_GetAgentPluginRuntimeConfiguration_FullMethodName, adminv1.AgentPluginService_ResolveAgentPlugins_FullMethodName},
 		"knowledge": {adminv1.ProviderService_GetProviderByKind_FullMethodName},
 		"canvas":    {adminv1.ConfigurationService_GetCanvasSettings_FullMethodName, adminv1.BenefitPackageService_ReserveReview_FullMethodName},
 	}

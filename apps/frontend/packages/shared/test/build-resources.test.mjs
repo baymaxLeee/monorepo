@@ -19,3 +19,7 @@ test("module federation consumers still share the runtime package root", () => {
   });
   assert.equal(buildShared("remote")["@repo/shared"].import, false);
 });
+
+test("editor remotes share the module that registers the gap cursor selection", () => {
+  assert.equal(buildShared("remote")["prosemirror-gapcursor"]?.singleton, true);
+});

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Migrate and validate local development service identity credentials.
 
-Only known retired development placeholders and topology maps are rewritten automatically.
-Explicit custom credentials are preserved and must already agree across caller
-and receiver .env files.
+Known retired development caller credentials are migrated automatically. Explicit
+custom caller credentials are preserved and, with ``--fix``, synchronized into
+receiver maps so every local process uses the same identity graph.
 """
 
 from __future__ import annotations
@@ -18,17 +18,27 @@ ROOT = Path(__file__).resolve().parent.parent
 SERVICE_ROOT = ROOT / "apps" / "backend" / "services"
 LEGACY_SHARED_TOKEN = "dev-internal-token"
 DEFAULT_CALLER_TOKENS = {
+    "admin": "dev-admin-internal-token",
+    "canvas": "dev-canvas-internal-token",
     "chat": "dev-chat-internal-token",
+    "knowledge": "dev-knowledge-internal-token",
     "runtime": "dev-runtime-internal-token",
 }
+LEGACY_CALLER_TOKENS = {
+    "admin": {LEGACY_SHARED_TOKEN},
+    "canvas": {LEGACY_SHARED_TOKEN},
+    "chat": {LEGACY_SHARED_TOKEN},
+    "knowledge": {LEGACY_SHARED_TOKEN},
+    "runtime": {LEGACY_SHARED_TOKEN, "dev-chat-internal-token"},
+}
 RECEIVER_CALLERS = {
+    "admin": ("canvas", "chat", "knowledge"),
+    "canvas": ("runtime",),
+    "knowledge": ("runtime",),
     "runtime": ("chat",),
     "runtime-worker": ("runtime",),
     "runtime-sandbox": ("runtime",),
-}
-# Exact pre-Runtime defaults, not a general permission to rewrite caller maps.
-LEGACY_RECEIVER_CALLERS = {
-    "runtime": ("chat",),
+    "storage": ("admin", "canvas", "knowledge", "runtime"),
 }
 ASSIGNMENT = re.compile(r"^([A-Z][A-Z0-9_]*)=(.*)$")
 
@@ -70,7 +80,7 @@ def migrate_legacy_tokens(paths: dict[str, Path]) -> None:
         lines, values = read_env(path)
         if values.get("ENVIRONMENT", "development") != "development":
             continue
-        if values.get("INTERNAL_API_TOKEN") != LEGACY_SHARED_TOKEN:
+        if values.get("INTERNAL_API_TOKEN") not in LEGACY_CALLER_TOKENS[service]:
             continue
         set_value(lines, "INTERNAL_API_TOKEN", expected)
         path.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -92,10 +102,23 @@ def current_caller_tokens(paths: dict[str, Path]) -> tuple[dict[str, str], list[
         if not token:
             errors.append(f"{path.relative_to(ROOT)} has an empty INTERNAL_API_TOKEN")
             continue
-        if token == LEGACY_SHARED_TOKEN:
-            errors.append(f"{path.relative_to(ROOT)} still uses the retired shared development token")
+        if token in LEGACY_CALLER_TOKENS[service]:
+            errors.append(f"{path.relative_to(ROOT)} still uses a retired development credential")
         tokens[service] = token
     return tokens, errors
+
+
+def migrate_runtime_worker_token(path: Path, expected: str) -> None:
+    if not path.is_file():
+        return
+    lines, values = read_env(path)
+    if values.get("ENVIRONMENT", "development") != "development":
+        return
+    if values.get("INTERNAL_API_TOKEN") != "dev-chat-internal-token":
+        return
+    set_value(lines, "INTERNAL_API_TOKEN", expected)
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"  migrated {path.relative_to(ROOT)} to the Runtime workload credential")
 
 
 def sync_receiver_maps(paths: dict[str, Path], caller_tokens: dict[str, str], fix: bool) -> list[str]:
@@ -127,11 +150,10 @@ def sync_receiver_maps(paths: dict[str, Path], caller_tokens: dict[str, str], fi
             errors.append(f"{path.relative_to(ROOT)} has invalid INTERNAL_SERVICE_TOKENS JSON")
             continue
         if actual != expected:
-            legacy = {caller: f"dev-{caller}-internal-token" for caller in LEGACY_RECEIVER_CALLERS.get(receiver, ())}
-            if fix and legacy and actual == legacy:
+            if fix:
                 set_value(lines, "INTERNAL_SERVICE_TOKENS", json.dumps(expected, separators=(",", ":")))
                 path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-                print(f"  migrated Runtime caller map in {path.relative_to(ROOT)}")
+                print(f"  synchronized caller map in {path.relative_to(ROOT)}")
                 continue
             errors.append(f"{path.relative_to(ROOT)} INTERNAL_SERVICE_TOKENS does not match current caller credentials")
     return errors
@@ -142,7 +164,7 @@ def main() -> int:
     parser.add_argument(
         "--fix",
         action="store_true",
-        help="migrate only known legacy development placeholders",
+        help="migrate legacy caller credentials and synchronize local receiver maps",
     )
     args = parser.parse_args()
     paths = local_envs()
@@ -150,6 +172,8 @@ def main() -> int:
         migrate_legacy_tokens(paths)
     caller_tokens, errors = current_caller_tokens(paths)
     worker = paths["runtime-worker"]
+    if args.fix:
+        migrate_runtime_worker_token(worker, caller_tokens["runtime"])
     if worker.is_file():
         _, values = read_env(worker)
         if values.get("ENVIRONMENT", "development") == "development" and values.get(

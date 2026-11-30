@@ -30,6 +30,7 @@ type Conversation struct {
 	WorkspaceID          string
 	Title                string
 	PluginSelections     []ConversationPluginSelection
+	PluginBindingsSource PluginBindingsSource
 	AttemptCount         int
 	NextAttemptAt        time.Time
 	LastError            *string
@@ -53,13 +54,14 @@ const (
 )
 
 type CreateConversationInput struct {
-	RequestID         string                        `json:"request_id"`
-	Title             *string                       `json:"title,omitempty"`
-	ProviderID        *string                       `json:"provider_id,omitempty"`
-	ReasoningEffort   *string                       `json:"reasoning_effort,omitempty"`
-	ApprovalPolicy    *string                       `json:"approval_policy,omitempty"`
-	PermissionProfile *string                       `json:"permission_profile,omitempty"`
-	PluginSelections  []ConversationPluginSelection `json:"plugin_selections,omitempty"`
+	RequestID            string                        `json:"request_id"`
+	Title                *string                       `json:"title,omitempty"`
+	ProviderID           *string                       `json:"provider_id,omitempty"`
+	ReasoningEffort      *string                       `json:"reasoning_effort,omitempty"`
+	ApprovalPolicy       *string                       `json:"approval_policy,omitempty"`
+	PermissionProfile    *string                       `json:"permission_profile,omitempty"`
+	PluginSelections     []ConversationPluginSelection `json:"plugin_selections,omitempty"`
+	PluginBindingsSource PluginBindingsSource          `json:"-"`
 }
 
 type CreateCanvasConversationInput struct {
@@ -71,20 +73,30 @@ type CreateCanvasConversationInput struct {
 	CanvasID        string  `json:"canvas_id"`
 }
 
-// ConversationPluginSelection is the only product-owned plugin state. Endpoint,
-// header, credential, release and tool policy data never enter Chat persistence.
+// ConversationPluginSelection stores only trusted product-host resource
+// bindings. Endpoint, header, credential, release and tool policy data never
+// enter Chat persistence.
 type ConversationPluginSelection struct {
 	PluginID string            `json:"plugin_id"`
 	Bindings map[string]string `json:"bindings,omitempty"`
 }
 
+type PluginBindingsSource string
+
+const (
+	PluginBindingsNone          PluginBindingsSource = "none"
+	PluginBindingsTrustedCanvas PluginBindingsSource = "trusted-canvas-host"
+	PluginBindingsLegacy        PluginBindingsSource = "legacy-untrusted"
+)
+
 type ConversationIntent struct {
-	Operation            ConversationOperation
-	Input                CreateConversationInput
-	CreateFingerprint    string
-	RuntimeRequest       json.RawMessage
-	SourceConversationID *string
-	SourceMessageID      *string
+	Operation               ConversationOperation
+	Input                   CreateConversationInput
+	CreateFingerprint       string
+	LegacyCreateFingerprint string
+	RuntimeRequest          json.RawMessage
+	SourceConversationID    *string
+	SourceMessageID         *string
 }
 
 type Repository interface {

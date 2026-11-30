@@ -8,7 +8,23 @@ package sqlc
 import (
 	"context"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
+
+const bumpAgentPluginCatalogGeneration = `-- name: BumpAgentPluginCatalogGeneration :one
+UPDATE agent_plugin_catalog_state
+SET generation = generation + 1, updated_at = $1
+WHERE singleton = true
+RETURNING generation
+`
+
+func (q *Queries) BumpAgentPluginCatalogGeneration(ctx context.Context, updatedAt pgtype.Timestamptz) (int64, error) {
+	row := q.db.QueryRow(ctx, bumpAgentPluginCatalogGeneration, updatedAt)
+	var generation int64
+	err := row.Scan(&generation)
+	return generation, err
+}
 
 const bumpAgentPluginWorkspaceRevision = `-- name: BumpAgentPluginWorkspaceRevision :one
 UPDATE agent_plugin_workspace_states
@@ -113,6 +129,19 @@ func (q *Queries) GetAgentPluginCatalogEntry(ctx context.Context, id string) (Ag
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const getAgentPluginCatalogGeneration = `-- name: GetAgentPluginCatalogGeneration :one
+SELECT generation
+FROM agent_plugin_catalog_state
+WHERE singleton = true
+`
+
+func (q *Queries) GetAgentPluginCatalogGeneration(ctx context.Context) (int64, error) {
+	row := q.db.QueryRow(ctx, getAgentPluginCatalogGeneration)
+	var generation int64
+	err := row.Scan(&generation)
+	return generation, err
 }
 
 const getAgentPluginInstallation = `-- name: GetAgentPluginInstallation :one
@@ -339,6 +368,20 @@ func (q *Queries) ListPluginSelectionCandidates(ctx context.Context, arg ListPlu
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockAgentPluginCatalogGeneration = `-- name: LockAgentPluginCatalogGeneration :one
+SELECT generation
+FROM agent_plugin_catalog_state
+WHERE singleton = true
+FOR SHARE
+`
+
+func (q *Queries) LockAgentPluginCatalogGeneration(ctx context.Context) (int64, error) {
+	row := q.db.QueryRow(ctx, lockAgentPluginCatalogGeneration)
+	var generation int64
+	err := row.Scan(&generation)
+	return generation, err
 }
 
 const lockAgentPluginWorkspaceRevision = `-- name: LockAgentPluginWorkspaceRevision :one

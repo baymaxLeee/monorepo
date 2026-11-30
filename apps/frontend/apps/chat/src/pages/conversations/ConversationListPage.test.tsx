@@ -179,7 +179,6 @@ test("new conversation renders the shared cloud composer and submits its request
     reasoning_effort: "medium",
     approval_policy: "on-request",
     permission_profile: ":workspace",
-    plugin_selections: [],
   });
 });
 

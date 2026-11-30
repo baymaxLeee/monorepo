@@ -10,7 +10,7 @@ function fixture(t) {
   t.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(join(root, "scripts"));
   cpSync(resolve("scripts/sync-dev-service-identities.py"), join(root, "scripts/sync-dev-service-identities.py"));
-  for (const service of ["chat", "runtime"]) {
+  for (const service of ["admin", "canvas", "chat", "knowledge", "runtime", "storage"]) {
     const dir = join(root, "apps/backend/services", service);
     mkdirSync(dir, { recursive: true });
     cpSync(resolve("apps/backend/services", service, ".env.example"), join(dir, ".env"));
@@ -38,6 +38,72 @@ test("custom Chat credential must match Runtime's inbound map", (t) => {
   const before = readFileSync(env("runtime"), "utf8");
   assert.notEqual(run().status, 0);
   assert.equal(readFileSync(env("runtime"), "utf8"), before);
+  const fixed = run("--fix");
+  assert.equal(fixed.status, 0, fixed.stdout + fixed.stderr);
+  assert.match(readFileSync(env("chat"), "utf8"), /INTERNAL_API_TOKEN=custom-chat-token/);
+  assert.match(readFileSync(env("runtime"), "utf8"), /INTERNAL_SERVICE_TOKENS=\{"chat":"custom-chat-token"\}/);
+});
+
+test("custom caller credentials pass when every receiver map agrees", (t) => {
+  const { env, set, run } = fixture(t);
+  const tokens = {
+    admin: "custom-admin-token",
+    canvas: "custom-canvas-token",
+    chat: "custom-chat-token",
+    knowledge: "custom-knowledge-token",
+    runtime: "custom-runtime-token",
+  };
+  for (const [service, token] of Object.entries(tokens)) set(service, "INTERNAL_API_TOKEN", token);
+  set(
+    "admin",
+    "INTERNAL_SERVICE_TOKENS",
+    JSON.stringify({ canvas: tokens.canvas, chat: tokens.chat, knowledge: tokens.knowledge }),
+  );
+  set("canvas", "INTERNAL_SERVICE_TOKENS", JSON.stringify({ runtime: tokens.runtime }));
+  set("knowledge", "INTERNAL_SERVICE_TOKENS", JSON.stringify({ runtime: tokens.runtime }));
+  set("runtime", "INTERNAL_SERVICE_TOKENS", JSON.stringify({ chat: tokens.chat }));
+  set(
+    "storage",
+    "INTERNAL_SERVICE_TOKENS",
+    JSON.stringify({
+      admin: tokens.admin,
+      canvas: tokens.canvas,
+      knowledge: tokens.knowledge,
+      runtime: tokens.runtime,
+    }),
+  );
+  for (const role of ["worker", "sandbox"]) {
+    const workerToken = role === "worker" ? "INTERNAL_API_TOKEN=custom-runtime-token\n" : "";
+    writeFileSync(
+      `${env("runtime")}.${role}`,
+      `ENVIRONMENT=development\n${workerToken}INTERNAL_SERVICE_TOKENS={"runtime":"custom-runtime-token"}\n`,
+    );
+  }
+  const result = run();
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+});
+
+test("Procfile does not override credentials loaded from service env files", () => {
+  const procfile = readFileSync("Procfile.dev", "utf8");
+  assert.doesNotMatch(procfile, /INTERNAL_API_TOKEN=/);
+  assert.doesNotMatch(procfile, /INTERNAL_SERVICE_TOKENS=/);
+});
+
+test("known system MCP receiver drift is repaired while preserving caller credentials", (t) => {
+  const { env, set, run } = fixture(t);
+  set("runtime", "INTERNAL_API_TOKEN", "dev-chat-internal-token");
+  for (const service of ["canvas", "knowledge"]) {
+    set(service, "INTERNAL_SERVICE_TOKENS", '{"runtime":"dev-chat-internal-token"}');
+  }
+  assert.notEqual(run().status, 0);
+  const fixed = run("--fix");
+  assert.equal(fixed.status, 0, fixed.stdout + fixed.stderr);
+  for (const service of ["canvas", "knowledge"]) {
+    assert.match(
+      readFileSync(env(service), "utf8"),
+      /INTERNAL_SERVICE_TOKENS=\{"runtime":"dev-runtime-internal-token"\}/,
+    );
+  }
 });
 
 for (const role of ["worker", "sandbox"]) {

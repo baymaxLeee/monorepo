@@ -107,7 +107,6 @@ export function ConversationListPage() {
         reasoning_effort: reasoningEffort,
         approval_policy: approvalPolicy,
         permission_profile: permissionProfile,
-        plugin_selections: [],
       });
       const parts = await prepareCloudConversationRequest({
         conversationId: conversation.id,

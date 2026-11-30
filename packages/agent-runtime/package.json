@@ -19,6 +19,7 @@
     "@ai-sdk/tool-web-fetch": "catalog:",
     "@ui-sdk/core": "catalog:",
     "ai": "catalog:",
+    "guarded-fetch": "catalog:",
     "zod": "^4.6.5"
   },
   "devDependencies": {

@@ -857,8 +857,9 @@ var BenefitPackageService_ServiceDesc = grpc.ServiceDesc{
 }
 
 const (
-	AgentPluginService_ListAgentPlugins_FullMethodName    = "/admin.v1.AgentPluginService/ListAgentPlugins"
-	AgentPluginService_ResolveAgentPlugins_FullMethodName = "/admin.v1.AgentPluginService/ResolveAgentPlugins"
+	AgentPluginService_ListAgentPlugins_FullMethodName                   = "/admin.v1.AgentPluginService/ListAgentPlugins"
+	AgentPluginService_GetAgentPluginRuntimeConfiguration_FullMethodName = "/admin.v1.AgentPluginService/GetAgentPluginRuntimeConfiguration"
+	AgentPluginService_ResolveAgentPlugins_FullMethodName                = "/admin.v1.AgentPluginService/ResolveAgentPlugins"
 )
 
 // AgentPluginServiceClient is the client API for AgentPluginService service.
@@ -866,6 +867,7 @@ const (
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type AgentPluginServiceClient interface {
 	ListAgentPlugins(ctx context.Context, in *ListAgentPluginsRequest, opts ...grpc.CallOption) (*ListAgentPluginsResponse, error)
+	GetAgentPluginRuntimeConfiguration(ctx context.Context, in *GetAgentPluginRuntimeConfigurationRequest, opts ...grpc.CallOption) (*GetAgentPluginRuntimeConfigurationResponse, error)
 	ResolveAgentPlugins(ctx context.Context, in *ResolveAgentPluginsRequest, opts ...grpc.CallOption) (*ResolveAgentPluginsResponse, error)
 }
 
@@ -887,6 +889,16 @@ func (c *agentPluginServiceClient) ListAgentPlugins(ctx context.Context, in *Lis
 	return out, nil
 }
 
+func (c *agentPluginServiceClient) GetAgentPluginRuntimeConfiguration(ctx context.Context, in *GetAgentPluginRuntimeConfigurationRequest, opts ...grpc.CallOption) (*GetAgentPluginRuntimeConfigurationResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetAgentPluginRuntimeConfigurationResponse)
+	err := c.cc.Invoke(ctx, AgentPluginService_GetAgentPluginRuntimeConfiguration_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *agentPluginServiceClient) ResolveAgentPlugins(ctx context.Context, in *ResolveAgentPluginsRequest, opts ...grpc.CallOption) (*ResolveAgentPluginsResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ResolveAgentPluginsResponse)
@@ -902,6 +914,7 @@ func (c *agentPluginServiceClient) ResolveAgentPlugins(ctx context.Context, in *
 // for forward compatibility.
 type AgentPluginServiceServer interface {
 	ListAgentPlugins(context.Context, *ListAgentPluginsRequest) (*ListAgentPluginsResponse, error)
+	GetAgentPluginRuntimeConfiguration(context.Context, *GetAgentPluginRuntimeConfigurationRequest) (*GetAgentPluginRuntimeConfigurationResponse, error)
 	ResolveAgentPlugins(context.Context, *ResolveAgentPluginsRequest) (*ResolveAgentPluginsResponse, error)
 	mustEmbedUnimplementedAgentPluginServiceServer()
 }
@@ -915,6 +928,9 @@ type UnimplementedAgentPluginServiceServer struct{}
 
 func (UnimplementedAgentPluginServiceServer) ListAgentPlugins(context.Context, *ListAgentPluginsRequest) (*ListAgentPluginsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListAgentPlugins not implemented")
+}
+func (UnimplementedAgentPluginServiceServer) GetAgentPluginRuntimeConfiguration(context.Context, *GetAgentPluginRuntimeConfigurationRequest) (*GetAgentPluginRuntimeConfigurationResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetAgentPluginRuntimeConfiguration not implemented")
 }
 func (UnimplementedAgentPluginServiceServer) ResolveAgentPlugins(context.Context, *ResolveAgentPluginsRequest) (*ResolveAgentPluginsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ResolveAgentPlugins not implemented")
@@ -958,6 +974,24 @@ func _AgentPluginService_ListAgentPlugins_Handler(srv interface{}, ctx context.C
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AgentPluginService_GetAgentPluginRuntimeConfiguration_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetAgentPluginRuntimeConfigurationRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentPluginServiceServer).GetAgentPluginRuntimeConfiguration(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentPluginService_GetAgentPluginRuntimeConfiguration_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentPluginServiceServer).GetAgentPluginRuntimeConfiguration(ctx, req.(*GetAgentPluginRuntimeConfigurationRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _AgentPluginService_ResolveAgentPlugins_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ResolveAgentPluginsRequest)
 	if err := dec(in); err != nil {
@@ -986,6 +1020,10 @@ var AgentPluginService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListAgentPlugins",
 			Handler:    _AgentPluginService_ListAgentPlugins_Handler,
+		},
+		{
+			MethodName: "GetAgentPluginRuntimeConfiguration",
+			Handler:    _AgentPluginService_GetAgentPluginRuntimeConfiguration_Handler,
 		},
 		{
 			MethodName: "ResolveAgentPlugins",

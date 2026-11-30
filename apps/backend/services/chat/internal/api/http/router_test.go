@@ -306,14 +306,14 @@ func TestActiveTurnConflictStatusHeadersAndBodyArePreserved(t *testing.T) {
 	}
 }
 
-func TestCreateInputRejectsSecretBearingOrEndpointPluginFields(t *testing.T) {
+func TestCreateInputRejectsClientPluginSelection(t *testing.T) {
 	request := httptest.NewRequest(http.MethodPost, "/conversations", strings.NewReader(`{
 		"request_id":"request-1234",
-		"plugin_selections":[{"plugin_id":"external@marketplace","url":"https://example.com/mcp"}]
+		"plugin_selections":[{"plugin_id":"canvas@platform","bindings":{"project_id":"forged"}}]
 	}`))
 	request.Header.Set("Content-Type", "application/json")
 	if _, err := decodeCreateInput(request); err == nil {
-		t.Fatal("plugin endpoint field was accepted from the renderer")
+		t.Fatal("plugin selection was accepted from the public conversation request")
 	}
 }
 

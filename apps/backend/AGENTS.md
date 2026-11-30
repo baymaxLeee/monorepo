@@ -46,6 +46,18 @@ Follow the [migration contract](../../docs/开发规范/database-migrations.md).
 - Applied migration source, checksum history and persistent developer databases
   are immutable history. Never edit migration tables or reset data to pass an
   upgrade.
+- Before editing an existing migration step or its checksum manifest, inspect
+  every reachable persistent development database for that service's
+  `migration_history`/`migration_sources` head. A step recorded by any reachable
+  database is immutable even when its file is untracked, unstaged or was created
+  earlier in the same task; Git state does not prove that a migration is
+  unapplied.
+- If an applied step needs correction, restore its exact applied source and
+  checksum, then append the next contiguous forward migration. Never "fix" an
+  unknown-head or checksum-mismatch error by recomputing the applied step's
+  checksum. Before handoff, run `just migrate-up <service>` against the reachable
+  persistent development database and prove it upgrades without reset or history
+  edits.
 - Unless the user opens a new release, append the next contiguous step to the
   service's latest existing three-part release. Inspect repository releases and
   any reachable database head before assigning the ID.

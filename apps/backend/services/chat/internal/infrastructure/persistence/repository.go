@@ -70,6 +70,7 @@ func (repository *Repository) Reserve(
 			WorkspaceID:          scope.WorkspaceID,
 			Title:                title,
 			PluginSelectionsJson: pluginSelectionsJSON,
+			PluginBindingsSource: string(intent.Input.PluginBindingsSource),
 			NextAttemptAt:        timestamp(now),
 		})
 		if err == nil {
@@ -101,7 +102,7 @@ func (repository *Repository) Reserve(
 				"conversation_deleting", "conversation is being deleted",
 			)
 		}
-		if existing.Operation != intent.Operation || existing.CreateFingerprint != intent.CreateFingerprint {
+		if !conversationIntentMatches(existing, intent) {
 			return application.Conversation{}, application.Conflict(
 				"request_id_conflict", "conversation request is already bound to different input",
 			)
@@ -109,6 +110,14 @@ func (repository *Repository) Reserve(
 		return existing, nil
 	}
 	return application.Conversation{}, errors.New("failed to allocate a conversation id")
+}
+
+func conversationIntentMatches(existing application.Conversation, intent application.ConversationIntent) bool {
+	if existing.Operation != intent.Operation {
+		return false
+	}
+	return existing.CreateFingerprint == intent.CreateFingerprint ||
+		(intent.LegacyCreateFingerprint != "" && existing.CreateFingerprint == intent.LegacyCreateFingerprint)
 }
 
 func (repository *Repository) BindRuntimeThread(
@@ -300,6 +309,7 @@ func conversationFromRow(row sqlc.Conversation) (application.Conversation, error
 		WorkspaceID:          row.WorkspaceID,
 		Title:                row.Title,
 		PluginSelections:     pluginSelections,
+		PluginBindingsSource: application.PluginBindingsSource(row.PluginBindingsSource),
 		AttemptCount:         int(row.AttemptCount),
 		NextAttemptAt:        row.NextAttemptAt.Time,
 		LastError:            row.LastError,

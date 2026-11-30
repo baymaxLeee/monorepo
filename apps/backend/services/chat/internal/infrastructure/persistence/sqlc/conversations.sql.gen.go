@@ -16,7 +16,7 @@ UPDATE conversations
 SET state = 'deleting', next_attempt_at = $1, last_error = NULL, updated_at = $1
 WHERE id = $2 AND user_id = $3 AND tenant_id = $4 AND workspace_id = $5
     AND state IN ('ready', 'deleting') AND runtime_thread_id IS NOT NULL
-RETURNING id, state, operation, runtime_thread_id, create_request_id, create_fingerprint, runtime_request, source_conversation_id, source_message_id, user_id, tenant_id, workspace_id, title, plugin_selections_json, attempt_count, next_attempt_at, last_error, created_at, updated_at
+RETURNING id, state, operation, runtime_thread_id, create_request_id, create_fingerprint, runtime_request, source_conversation_id, source_message_id, user_id, tenant_id, workspace_id, title, plugin_selections_json, attempt_count, next_attempt_at, last_error, created_at, updated_at, plugin_bindings_source
 `
 
 type BeginConversationDeleteParams struct {
@@ -56,6 +56,7 @@ func (q *Queries) BeginConversationDelete(ctx context.Context, arg BeginConversa
 		&i.LastError,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.PluginBindingsSource,
 	)
 	return i, err
 }
@@ -73,7 +74,7 @@ WHERE id = $3 AND user_id = $4 AND tenant_id = $5 AND workspace_id = $6
         (state = 'creating' AND (runtime_thread_id IS NULL OR runtime_thread_id = $1))
         OR (state = 'ready' AND runtime_thread_id = $1)
     )
-RETURNING id, state, operation, runtime_thread_id, create_request_id, create_fingerprint, runtime_request, source_conversation_id, source_message_id, user_id, tenant_id, workspace_id, title, plugin_selections_json, attempt_count, next_attempt_at, last_error, created_at, updated_at
+RETURNING id, state, operation, runtime_thread_id, create_request_id, create_fingerprint, runtime_request, source_conversation_id, source_message_id, user_id, tenant_id, workspace_id, title, plugin_selections_json, attempt_count, next_attempt_at, last_error, created_at, updated_at, plugin_bindings_source
 `
 
 type BindConversationRuntimeThreadParams struct {
@@ -115,6 +116,7 @@ func (q *Queries) BindConversationRuntimeThread(ctx context.Context, arg BindCon
 		&i.LastError,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.PluginBindingsSource,
 	)
 	return i, err
 }
@@ -123,7 +125,7 @@ const completeConversationDelete = `-- name: CompleteConversationDelete :one
 DELETE FROM conversations
 WHERE id = $1 AND user_id = $2 AND tenant_id = $3 AND workspace_id = $4
     AND state = 'deleting' AND runtime_thread_id = $5
-RETURNING id, state, operation, runtime_thread_id, create_request_id, create_fingerprint, runtime_request, source_conversation_id, source_message_id, user_id, tenant_id, workspace_id, title, plugin_selections_json, attempt_count, next_attempt_at, last_error, created_at, updated_at
+RETURNING id, state, operation, runtime_thread_id, create_request_id, create_fingerprint, runtime_request, source_conversation_id, source_message_id, user_id, tenant_id, workspace_id, title, plugin_selections_json, attempt_count, next_attempt_at, last_error, created_at, updated_at, plugin_bindings_source
 `
 
 type CompleteConversationDeleteParams struct {
@@ -163,12 +165,13 @@ func (q *Queries) CompleteConversationDelete(ctx context.Context, arg CompleteCo
 		&i.LastError,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.PluginBindingsSource,
 	)
 	return i, err
 }
 
 const findConversationByIdempotency = `-- name: FindConversationByIdempotency :one
-SELECT id, state, operation, runtime_thread_id, create_request_id, create_fingerprint, runtime_request, source_conversation_id, source_message_id, user_id, tenant_id, workspace_id, title, plugin_selections_json, attempt_count, next_attempt_at, last_error, created_at, updated_at
+SELECT id, state, operation, runtime_thread_id, create_request_id, create_fingerprint, runtime_request, source_conversation_id, source_message_id, user_id, tenant_id, workspace_id, title, plugin_selections_json, attempt_count, next_attempt_at, last_error, created_at, updated_at, plugin_bindings_source
 FROM conversations
 WHERE tenant_id = $1 AND workspace_id = $2 AND user_id = $3
     AND create_request_id = $4
@@ -210,12 +213,13 @@ func (q *Queries) FindConversationByIdempotency(ctx context.Context, arg FindCon
 		&i.LastError,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.PluginBindingsSource,
 	)
 	return i, err
 }
 
 const getConversation = `-- name: GetConversation :one
-SELECT id, state, operation, runtime_thread_id, create_request_id, create_fingerprint, runtime_request, source_conversation_id, source_message_id, user_id, tenant_id, workspace_id, title, plugin_selections_json, attempt_count, next_attempt_at, last_error, created_at, updated_at
+SELECT id, state, operation, runtime_thread_id, create_request_id, create_fingerprint, runtime_request, source_conversation_id, source_message_id, user_id, tenant_id, workspace_id, title, plugin_selections_json, attempt_count, next_attempt_at, last_error, created_at, updated_at, plugin_bindings_source
 FROM conversations
 WHERE id = $1 AND user_id = $2 AND tenant_id = $3 AND workspace_id = $4
 `
@@ -255,12 +259,13 @@ func (q *Queries) GetConversation(ctx context.Context, arg GetConversationParams
 		&i.LastError,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.PluginBindingsSource,
 	)
 	return i, err
 }
 
 const listConversations = `-- name: ListConversations :many
-SELECT id, state, operation, runtime_thread_id, create_request_id, create_fingerprint, runtime_request, source_conversation_id, source_message_id, user_id, tenant_id, workspace_id, title, plugin_selections_json, attempt_count, next_attempt_at, last_error, created_at, updated_at
+SELECT id, state, operation, runtime_thread_id, create_request_id, create_fingerprint, runtime_request, source_conversation_id, source_message_id, user_id, tenant_id, workspace_id, title, plugin_selections_json, attempt_count, next_attempt_at, last_error, created_at, updated_at, plugin_bindings_source
 FROM conversations
 WHERE user_id = $1 AND tenant_id = $2 AND workspace_id = $3 AND state = 'ready'
 ORDER BY updated_at DESC
@@ -301,6 +306,7 @@ func (q *Queries) ListConversations(ctx context.Context, arg ListConversationsPa
 			&i.LastError,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.PluginBindingsSource,
 		); err != nil {
 			return nil, err
 		}
@@ -322,7 +328,7 @@ SET attempt_count = attempt_count + 1,
     updated_at = $1
 WHERE id = $3 AND user_id = $4 AND tenant_id = $5 AND workspace_id = $6
     AND state = $7
-RETURNING id, state, operation, runtime_thread_id, create_request_id, create_fingerprint, runtime_request, source_conversation_id, source_message_id, user_id, tenant_id, workspace_id, title, plugin_selections_json, attempt_count, next_attempt_at, last_error, created_at, updated_at
+RETURNING id, state, operation, runtime_thread_id, create_request_id, create_fingerprint, runtime_request, source_conversation_id, source_message_id, user_id, tenant_id, workspace_id, title, plugin_selections_json, attempt_count, next_attempt_at, last_error, created_at, updated_at, plugin_bindings_source
 `
 
 type RecordConversationSagaFailureParams struct {
@@ -366,6 +372,7 @@ func (q *Queries) RecordConversationSagaFailure(ctx context.Context, arg RecordC
 		&i.LastError,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.PluginBindingsSource,
 	)
 	return i, err
 }
@@ -374,14 +381,14 @@ const reserveConversation = `-- name: ReserveConversation :one
 INSERT INTO conversations (
     id, state, operation, runtime_thread_id, create_request_id, create_fingerprint,
     runtime_request, source_conversation_id, source_message_id,
-    user_id, tenant_id, workspace_id, title, plugin_selections_json,
+    user_id, tenant_id, workspace_id, title, plugin_selections_json, plugin_bindings_source,
     attempt_count, next_attempt_at, last_error, created_at, updated_at
 ) VALUES (
     $1, 'creating', $2, NULL, $3, $4, $5, $6, $7,
-    $8, $9, $10, $11, $12, 0, $13, NULL, $13, $13
+    $8, $9, $10, $11, $12, $13, 0, $14, NULL, $14, $14
 )
 ON CONFLICT DO NOTHING
-RETURNING id, state, operation, runtime_thread_id, create_request_id, create_fingerprint, runtime_request, source_conversation_id, source_message_id, user_id, tenant_id, workspace_id, title, plugin_selections_json, attempt_count, next_attempt_at, last_error, created_at, updated_at
+RETURNING id, state, operation, runtime_thread_id, create_request_id, create_fingerprint, runtime_request, source_conversation_id, source_message_id, user_id, tenant_id, workspace_id, title, plugin_selections_json, attempt_count, next_attempt_at, last_error, created_at, updated_at, plugin_bindings_source
 `
 
 type ReserveConversationParams struct {
@@ -397,6 +404,7 @@ type ReserveConversationParams struct {
 	WorkspaceID          string
 	Title                string
 	PluginSelectionsJson []byte
+	PluginBindingsSource string
 	NextAttemptAt        pgtype.Timestamptz
 }
 
@@ -414,6 +422,7 @@ func (q *Queries) ReserveConversation(ctx context.Context, arg ReserveConversati
 		arg.WorkspaceID,
 		arg.Title,
 		arg.PluginSelectionsJson,
+		arg.PluginBindingsSource,
 		arg.NextAttemptAt,
 	)
 	var i Conversation
@@ -437,6 +446,7 @@ func (q *Queries) ReserveConversation(ctx context.Context, arg ReserveConversati
 		&i.LastError,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.PluginBindingsSource,
 	)
 	return i, err
 }
@@ -444,7 +454,7 @@ func (q *Queries) ReserveConversation(ctx context.Context, arg ReserveConversati
 const updateConversationTitle = `-- name: UpdateConversationTitle :one
 UPDATE conversations SET title = $1, updated_at = NOW()
 WHERE id = $2 AND user_id = $3 AND tenant_id = $4 AND workspace_id = $5 AND state = 'ready'
-RETURNING id, state, operation, runtime_thread_id, create_request_id, create_fingerprint, runtime_request, source_conversation_id, source_message_id, user_id, tenant_id, workspace_id, title, plugin_selections_json, attempt_count, next_attempt_at, last_error, created_at, updated_at
+RETURNING id, state, operation, runtime_thread_id, create_request_id, create_fingerprint, runtime_request, source_conversation_id, source_message_id, user_id, tenant_id, workspace_id, title, plugin_selections_json, attempt_count, next_attempt_at, last_error, created_at, updated_at, plugin_bindings_source
 `
 
 type UpdateConversationTitleParams struct {
@@ -484,6 +494,7 @@ func (q *Queries) UpdateConversationTitle(ctx context.Context, arg UpdateConvers
 		&i.LastError,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.PluginBindingsSource,
 	)
 	return i, err
 }
@@ -492,7 +503,7 @@ const updateConversationTitleIfDefault = `-- name: UpdateConversationTitleIfDefa
 UPDATE conversations SET title = $1, updated_at = NOW()
 WHERE id = $2 AND user_id = $3 AND tenant_id = $4 AND workspace_id = $5
     AND state = 'ready' AND (btrim(title) = '' OR title = '新对话')
-RETURNING id, state, operation, runtime_thread_id, create_request_id, create_fingerprint, runtime_request, source_conversation_id, source_message_id, user_id, tenant_id, workspace_id, title, plugin_selections_json, attempt_count, next_attempt_at, last_error, created_at, updated_at
+RETURNING id, state, operation, runtime_thread_id, create_request_id, create_fingerprint, runtime_request, source_conversation_id, source_message_id, user_id, tenant_id, workspace_id, title, plugin_selections_json, attempt_count, next_attempt_at, last_error, created_at, updated_at, plugin_bindings_source
 `
 
 type UpdateConversationTitleIfDefaultParams struct {
@@ -532,6 +543,7 @@ func (q *Queries) UpdateConversationTitleIfDefault(ctx context.Context, arg Upda
 		&i.LastError,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.PluginBindingsSource,
 	)
 	return i, err
 }

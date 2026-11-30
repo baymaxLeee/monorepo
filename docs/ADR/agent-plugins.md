@@ -14,11 +14,11 @@
 | Release | Admin | 规范化 manifest、语义版本、内容 digest、固定 MCP endpoint、允许的 tools/schema/policy、Skill revision | 可变同 digest 内容、用户输入的临时 endpoint |
 | Installation | Admin workspace | 选定 release digest、enabled、普通 config、加密 secrets、单调 revision | 明文 secret 回显、Runtime 私有副本表 |
 | Personal installation | Desktop native | 当前登录身份的插件包副本、`name@local` ID | 云端分发、自动激活 |
-| Activation | Chat/产品宿主 | `pluginId` 与 manifest 声明的非秘密 resource bindings | URL、header、credential、tool policy |
+| Host binding | Chat/产品宿主 | 只有产品资源插件需要的非秘密 resource bindings | 普通插件开关、URL、header、credential、tool policy |
 | Turn snapshot | Runtime/Desktop | 不可变 release、activation 与 snapshot digest | tenant/workspace scope、workspace revision、connection grant、Authorization/token |
 | Connection | 执行宿主内存 | Admin 解析出的短生命周期 headers/grant、MCP client | Chat、renderer、日志、PostgreSQL/SQLite snapshot |
 
-Catalog 是全局可治理资源；installation 是 tenant/workspace 授权状态；activation 是某个会话选择；snapshot 是某个 Turn 的冻结执行事实。安装、启停或换 release 只影响后续 Turn，不能在执行中替换当前 tool schema。Admin revision 让 resolve 得到一致视图；Runtime 与 Desktop 都不复制 owner 表。
+Catalog 是全局可治理资源；installation 是 tenant/workspace 授权状态，也是云端 Chat 的默认运行配置；activation 由宿主把当前 installation 与必要的产品资源绑定合成；snapshot 是某个 Turn 的冻结执行事实。安装、启停或换 release 只影响后续 Turn，不能在执行中替换当前 tool schema。Admin 的 workspace revision 与全局 catalog generation 共同组成 CAS：前者覆盖工作区安装状态，后者覆盖 `listed`、`availability`、`install_policy` 和最新 release 等全局目录变化。缓存投影与授权 resolve 必须同时匹配两者；Runtime 与 Desktop 都不复制 owner 表。
 
 tenant/workspace 只存在于 Admin 与宿主 resolver 的授权输入和返回校验中，不进入 shared agent runtime。宿主确认返回 scope 与当前认证上下文一致后，投影为 tenant-neutral 的冻结 snapshot；shared plugin manager 只验证 snapshot identity、manifest、activation、grant 与 live MCP inventory。恢复时重新经过同一宿主 resolver，并以规范化后的插件内容投影拒绝配置漂移。宿主生成的 snapshot digest 是不透明审计标识，不作为核心层的业务作用域或恢复策略。
 
@@ -30,9 +30,11 @@ Release digest 覆盖 endpoint、贡献与策略。配置和 secret 属于 insta
 
 Super admin 通过 Admin 管理面发布规范化 immutable release；workspace admin 安装、启停或卸载并提供 manifest 声明的精确 config/secret 集合。Admin API 从不回显安装 secret。外部 MCP 不能声明 `system` trust，插件也不能把自己的 tool 提升为 closed trust；系统 release 必须同时是 `system` source 与 `system` trust。
 
-Admin 随发行包提供 `knowledge@platform` 与 `canvas@platform` 两个系统 release。其工具与权限清单见 [系统插件契约](../../schemas/mcp/system-plugins.json)。开发环境 bootstrap、Single-VPS one-shot 和 Kubernetes 发布 Job 在迁移后运行 Admin 的 `seed-plugins`，用当前部署的 MCP 地址计算 release digest 并发布到目录。发布新 release 或重跑同一版本都保留管理员的可见性、安装策略和工作区已选版本。工作区管理员选择是否安装和启用。普通用户在允许的会话范围内选择使用，画布宿主提供受信资源绑定。
+Admin 随发行包提供 `knowledge@platform` 与 `canvas@platform` 两个系统 release。其工具与权限清单见 [系统插件契约](../../schemas/mcp/system-plugins.json)。开发环境 bootstrap、Single-VPS one-shot 和 Kubernetes 发布 Job 在迁移后运行 Admin 的 `seed-plugins`，用当前部署的 MCP 地址计算 release digest 并发布到目录。发布新 release 或重跑同一版本都保留管理员的可见性、安装策略和工作区已选版本。工作区管理员选择是否安装和启用。普通云端 Chat 按工作区启用状态使用，画布宿主提供受信资源绑定。
 
-普通 Chat 的创建会话页从 Admin 投影读取当前 workspace 已安装且 enabled 的插件，按默认策略勾选，用户可调整。Admin 以 `cloudOnly` 标记系统插件及含 Skill 的 release；本地模式禁选这些项，宿主 resolve 时独立执行同一限制。需要 required bindings 的插件不能由普通会话凭空启用；产品宿主负责提供并验证资源上下文。Canvas 会话由 Chat 注入 `canvas@platform` 及 `project_id`/`canvas_id`，客户端提交不能覆盖该选择。Chat 数据库只保存选择和非秘密 bindings，并在创建 Runtime Session 时投影为 `plugin_activations`。
+云端 Chat 以 tenant/workspace 为键缓存 Admin 的 revisioned runtime configuration。该投影只有已安装且 enabled 的 plugin ID 与 `requiresBindings`，不含 manifest、endpoint、secret 或 grant。缓存未命中时读取一次；普通 Turn 直接从缓存生成 activation，再向 Admin 按已知 ID 申请短期授权，不重新枚举可用插件。Admin 在同一事务里比较 `expected_workspace_revision` 与 `expected_catalog_generation`，任一变化都返回冲突；Chat 丢弃缓存、重新读取一次并重试。若刷新后再次冲突，Chat 在返回可重试错误前只失效仍与本次 generation 相同的缓存项，不能删除其他并发请求已经刷新的更新版本。共享加载使用独立的有界 context，单个请求取消只停止该等待者，不取消同 workspace 的其他等待者。缓存同时采用 TTL 与容量上限的 LRU 淘汰，避免失联通知造成无限陈旧或多租户进程内存单调增长。这样已有会话在下一 Turn 使用新配置，同时多实例 Chat 或漏失通知也不会继续执行陈旧授权。
+
+工作区安装启用即对云端 Runtime 可见，不存在普通会话的手动插件选择。需要 required bindings 的插件只有在产品宿主提供资源上下文时才进入 activation。Canvas 会话由受信 Chat 产品入口保存并注入 `canvas@platform` 的 `project_id`/`canvas_id`，同时持久化不可由公开 API 伪造的 binding provenance；客户端不能覆盖该绑定。迁移前含非空 `plugin_selections_json` 的历史记录标记为 `legacy-untrusted`，在 Turn、fork 与 MCP App callback 前 fail closed，不能自动升级为受信 host binding。滚动发布或回滚期间，旧 Chat binary 省略 provenance 的新写入由数据库按 bindings 是否为空归类为 `none` 或 `legacy-untrusted`；新版只对已存在的旧 fingerprint 接受升级前幂等编码，新建记录继续写入包含 provenance 的 fingerprint。Admin 在每次 grant resolve 时再次校验 installation、enabled release、角色和绑定，因此 Chat 缓存不是授权来源。Desktop 的个人本地插件仍由本机用户显式选择，平台 system 插件继续限制为云端执行。
 
 当前内置验证面严格限制为：
 
@@ -46,11 +48,11 @@ Admin 随发行包提供 `knowledge@platform` 与 `canvas@platform` 两个系统
 
 每个 Turn 在模型调用前执行以下顺序：
 
-1. 云端 Chat BFF 校验当前产品会话的访问权并向 Admin 解析所选插件。Desktop utility 读取个人本地插件，通过 Electron main 和 Chat BFF 解析所选平台插件。系统 release 的执行凭据仅交给云 Runtime。
-2. Admin 按 actor 的租户、工作区和角色检查 installation、enabled release 与资源绑定。对于 Knowledge 和 Canvas，Admin 以目标服务的 workload 密钥派生独立 Fernet key，将身份和资源绑定封存在有效期 30 分钟的 `X-MCP-Resource-Grant` 中。Runtime 校验固定 endpoint 和系统信任，仅在内存中追加 workload token 及执行签名。资源服务校验签名、解封授权并执行本域授权。普通执行绑定真实 Turn ID 和 epoch，Knowledge 卡片读取绑定独立请求 ID；历史记录只保留无凭据的调用来源。资源服务兼容已有在途的 v1 Turn 签名。卡片调用单独记录请求 ID、会话、插件、工具及结果状态。
+1. 云端 Chat BFF 校验当前产品会话访问权，从 workspace 配置缓存合成无绑定插件和宿主资源插件的 activation。缓存未命中或 revision 冲突才重新读取配置投影。Desktop utility 读取个人本地插件，通过 Electron main 和 Chat BFF 解析所选平台插件。系统 release 的执行凭据仅交给云 Runtime。
+2. Chat 每个新 Turn 按缓存 revision 向 Admin resolve 已知 activation。Admin 按 actor 的租户、工作区和角色再次检查 installation、enabled release 与资源绑定。对于 Knowledge 和 Canvas，Admin 以目标服务的 workload 密钥派生独立 Fernet key，将身份和资源绑定封存在有效期 30 分钟的 `X-MCP-Resource-Grant` 中。Runtime 校验固定 endpoint 和系统信任，仅在内存中追加 workload token 及执行签名。资源服务校验签名、解封授权并执行本域授权。普通执行绑定真实 Turn ID 和 epoch，Knowledge 卡片读取绑定独立请求 ID；历史记录只保留无凭据的调用来源。资源服务兼容已有在途的 v1 Turn 签名。卡片调用单独记录请求 ID、会话、插件、工具及结果状态。
 3. 宿主先持久化去除 grants 的 immutable snapshot，再让 shared `PluginManager` 校验 release、tool policy 与每个 server 恰好一个 grant；workspace 归属已由宿主在投影前校验。
 4. MCP tool 以 `mcp__<server>__<tool>` 进入同一个 AI SDK `ToolLoopAgent`。定义默认 `deferLoading: true`，首个 model step 只看见原生 `tool_search`，命中后下一 step 才暴露完整 schema。
-5. 首次实际调用时用官方 `@ai-sdk/mcp` Streamable HTTP client 懒连接；远端 inventory、名称和 schema 必须与 immutable release 一致，否则 fail closed。连接与 inventory 握手上限为 10 秒，`maxRetries: 0`；工具执行不使用共享硬超时，只服从 Turn cancellation 和 lease ownership，具体工具若有业务 deadline 必须由其 contract 显式声明。
+5. 首次实际调用时用官方 `@ai-sdk/mcp` Streamable HTTP client 懒连接；远端 inventory、名称和 schema 必须与 immutable release 一致，否则 fail closed。连接与 inventory 握手上限为 10 秒，`maxRetries: 0`。`external-mcp` 的 HTTP transport 注入 `guarded-fetch` 并拒绝 redirect，阻断私网/loopback/link-local、DNS rebinding 与 redirect SSRF；平台 system 和本机受信 endpoint 不经过该公网限制。关闭时先关闭 MCP client，再关闭 guarded transport。工具执行不使用共享硬超时，只服从 Turn cancellation 和 lease ownership，具体工具若有业务 deadline 必须由其 contract 显式声明。
 6. Turn 完成、失败或取消后按逆序 dispose；部分加载失败也释放此前已取得的 client。普通 MCP `isError` 作为统一 `ToolOutcome` 回到唯一 loop，取消和协议损坏不伪装成业务结果。
 
 外部 MCP 返回的 annotations 或 `_meta` 不是授权来源，不能提升 trust、effect、execution 或 Code Mode 可见性。只有显式发布为 `read + inline + open-world` 的工具可声明 `callableByCodeMode`。tool name、schema 或 inventory 漂移必须发布新 release，不能运行时静默接受。
@@ -67,9 +69,21 @@ Desktop bridge 暴露原生安装与列表能力，返回 ID 和显示名。创�
 
 ## 取舍与一手依据
 
-插件限定名与能力投影对照 [Codex plugin render](https://github.com/openai/codex/blob/d1d1ba0b837d34f314b7f469896e8babbc91f949/codex-rs/core/src/plugins/render.rs)。本仓库用完整市场 ID 作命名空间，Admin 发布不可变版本，执行宿主按 Turn 获取连接。
+本次决策按本地 Codex checkout `1145028ae4` 做了聚焦源码追踪。以下是已验证的源码事实：
 
-Codex 的公共插件目录和个人/仓库 marketplace 可以并存。本产品把用户选择放在新会话编辑器，直接导入插件包目录。[官方插件打包与 marketplace 指南](https://developers.openai.com/plugins/build/plugins)
+- `codex-rs/plugin/src/load_outcome.rs` 只有 enabled 且无 load error 的插件为 active；`codex-rs/core/src/config/mod.rs::to_mcp_config_with_plugin_registrations` 将 active plugin 的 MCP registration 装配进有效 catalog，不要求每个 Thread 再做产品选择。
+- `codex-rs/core-plugins/src/manager.rs::plugins_for_config` 缓存 effective plugin load outcome；安装元数据变更清空 loaded cache，remote installation cache 另有明确刷新窗口。
+- `codex-rs/core/src/session/mcp_refresh.rs` 与 session MCP 路径把配置变化标记为 dirty，在安全边界串行刷新现存 session 的 MCP runtime，而不是在每个 model step 重扫安装目录。
+
+本地 Pi checkout `edfe6b2ef322` 也做了聚焦追踪：`packages/coding-agent/src/extensions/mcp/config.ts` 在 session 边界合并 global/project MCP 配置；`extensions/mcp/index.ts` 的 `session_start` 只为 enabled servers 建连接并把工具注册到 session registry；`extensions/mcp/runtime.ts` 在连接后缓存 inventory，只在 `notifications/tools/list_changed` 或显式 reconnect 时刷新。Pi 没有本仓库的 Admin/workspace 安装 authority，因此这里只采用其“有效配置先解析、执行 loop 消费已注册工具”的生命周期证据，不把本地配置文件模型误称为分布式产品方案。
+
+由这些事实推导出的产品原则是“安装与启用属于配置，运行时消费 effective capability catalog”。本仓库是 Admin、Chat、Runtime 分布式服务，不能照搬 Codex 进程内回调和长生命周期 MCP session。这里有意采用 Chat workspace 配置缓存加 Admin revision compare-and-refresh；Runtime 仍按 Turn 持有并清理 MCP client，因为 lease、审批恢复和 crash recovery 都以 Turn 为权威。这一段是本仓库差异，不声称是 Codex 原实现。
+
+Vercel AI SDK 的官方 `ToolLoopAgent`/`generateText` 接口把 `tools`、`activeTools`、`prepareStep` 和 `toolSearch` 作为执行时装配原语，不提供 Admin installation 或 workspace configuration 的产品状态管理。本仓库因此在进入唯一 AI SDK loop 前完成配置缓存、授权和冻结 snapshot；loop 内继续使用官方 deferred tool search 与 `@ai-sdk/mcp` Streamable HTTP client。外部配置 URL 按官方 MCP 安全指南通过 `transport.fetch` 使用 guarded transport，而不把 `redirect: "error"` 误当成 DNS/私网防护。参考 [AI SDK ToolLoopAgent](https://ai-sdk.dev/docs/reference/ai-sdk-core/tool-loop-agent) 与 [AI SDK MCP tools](https://ai-sdk.dev/docs/ai-sdk-core/mcp-tools#securing-remote-server-urls)。
+
+插件限定名与能力投影同时对照 [Codex plugin render](https://github.com/openai/codex/blob/d1d1ba0b837d34f314b7f469896e8babbc91f949/codex-rs/core/src/plugins/render.rs)。本仓库用完整市场 ID 作命名空间，Admin 发布不可变版本，执行宿主按 Turn 获取连接。
+
+Codex 的公共插件目录和个人/仓库 marketplace 可以并存。云端插件由管理员在工作区管理；个人插件可在本机导入。[官方插件打包与 marketplace 指南](https://developers.openai.com/plugins/build/plugins)
 
 本设计采用本地及当前 upstream Codex 中 stable plugin identity、manifest/load outcome、capability projection、MCP binding 与 Turn-owned cleanup 的职责形态，并保持 Codex Thread/Turn/Item 的冻结上下文原则；参考 [Codex app server](https://developers.openai.com/codex/app-server/) 和 [Codex harness](https://openai.com/index/unlocking-the-codex-harness/)。Anthropic 的 [plugin model](https://code.claude.com/docs/en/plugins/overview) 用于交叉检查“一个可安装包贡献 Skills与 MCP”的产品边界；实际协议与执行使用官方 [MCP SDK](https://modelcontextprotocol.io/docs/sdk) 和 AI SDK，不复制供应商私有 prompt、wire format、marketplace 实现或许可证受限代码。
 
@@ -82,4 +96,4 @@ Codex 的公共插件目录和个人/仓库 marketplace 可以并存。本产品
 - selection/resolve：[Chat projection](../../apps/backend/services/chat/internal/application/projection.go)、 [Runtime run](../../apps/backend/services/runtime/src/application/agent/runs/run.ts)、 [Desktop session manager](../../apps/frontend/apps/desktop/electron/runtime/session-manager.ts)
 - system MCP surfaces：[Knowledge server](../../apps/backend/services/knowledge/src/api/mcp/server.py)、 [Canvas server](../../apps/backend/services/canvas/internal/api/mcp/server.go)
 
-最低验证包括 manifest/trust/binding 拒绝、immutable release、workspace scope、secret 不回显与不落库、inventory/schema drift、lazy discovery、timeout/cancel、部分失败 cleanup、Turn snapshot 幂等、Chat 产品 binding 防覆盖，以及真实 Electron main/preload/utility smoke。生产环境部署执行、真实外部 MCP 可用性和 Desktop 平台 Skill asset loader 仍是独立后续边界，不能由 mock 单测表述为已完成。
+最低验证包括 manifest/trust/binding 拒绝、immutable release、workspace/catalog 双 generation CAS、bounded cache 与取消隔离、历史 binding provenance fail-closed、secret 不回显与不落库、external MCP SSRF transport、inventory/schema drift、lazy discovery、timeout/cancel、部分失败 cleanup、Turn snapshot 幂等、Chat 产品 binding 防覆盖，以及真实 Electron main/preload/utility smoke。生产环境部署执行、真实外部 MCP 可用性和 Desktop 平台 Skill asset loader 仍是独立后续边界，不能由 mock 单测表述为已完成。

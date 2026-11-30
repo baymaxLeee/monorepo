@@ -71,10 +71,6 @@ func Project(runtimeDocument []byte) ([]byte, error) {
 			"reasoning_effort":   map[string]any{"$ref": "#/components/schemas/ReasoningEffort", "nullable": true},
 			"approval_policy":    map[string]any{"$ref": "#/components/schemas/ApprovalPolicy", "nullable": true},
 			"permission_profile": map[string]any{"$ref": "#/components/schemas/PermissionProfile", "nullable": true},
-			"plugin_selections": map[string]any{
-				"type": "array", "maxItems": float64(16),
-				"items": map[string]any{"$ref": "#/components/schemas/ConversationPluginSelection"},
-			},
 		},
 	}
 	schemas["CreateCanvasConversationInput"] = map[string]any{

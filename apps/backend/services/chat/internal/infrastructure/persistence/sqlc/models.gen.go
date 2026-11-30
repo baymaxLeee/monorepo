@@ -28,6 +28,7 @@ type Conversation struct {
 	LastError            *string
 	CreatedAt            pgtype.Timestamptz
 	UpdatedAt            pgtype.Timestamptz
+	PluginBindingsSource string
 }
 
 type UserMemory struct {

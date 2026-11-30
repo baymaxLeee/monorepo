@@ -591,8 +591,6 @@ export interface CreateCanvasConversationInput {
 export interface CreateConversationInput {
   approval_policy?: ApprovalPolicy | null;
   permission_profile?: PermissionProfile | null;
-  /** @maxItems 16 */
-  plugin_selections?: ConversationPluginSelection[];
   /**
    * @maxLength 32
    * @nullable

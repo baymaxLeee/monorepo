@@ -224,12 +224,14 @@ class AgentPluginServiceStub:
     @_typing.overload
     def __new__(cls, channel: _aio.Channel) -> AgentPluginServiceAsyncStub: ...
     ListAgentPlugins: _grpc.UnaryUnaryMultiCallable[_admin_pb2.ListAgentPluginsRequest, _admin_pb2.ListAgentPluginsResponse]
+    GetAgentPluginRuntimeConfiguration: _grpc.UnaryUnaryMultiCallable[_admin_pb2.GetAgentPluginRuntimeConfigurationRequest, _admin_pb2.GetAgentPluginRuntimeConfigurationResponse]
     ResolveAgentPlugins: _grpc.UnaryUnaryMultiCallable[_admin_pb2.ResolveAgentPluginsRequest, _admin_pb2.ResolveAgentPluginsResponse]
 
 @_typing.type_check_only
 class AgentPluginServiceAsyncStub(AgentPluginServiceStub):
     def __init__(self, channel: _aio.Channel) -> None: ...
     ListAgentPlugins: _aio.UnaryUnaryMultiCallable[_admin_pb2.ListAgentPluginsRequest, _admin_pb2.ListAgentPluginsResponse]  # type: ignore[assignment]
+    GetAgentPluginRuntimeConfiguration: _aio.UnaryUnaryMultiCallable[_admin_pb2.GetAgentPluginRuntimeConfigurationRequest, _admin_pb2.GetAgentPluginRuntimeConfigurationResponse]  # type: ignore[assignment]
     ResolveAgentPlugins: _aio.UnaryUnaryMultiCallable[_admin_pb2.ResolveAgentPluginsRequest, _admin_pb2.ResolveAgentPluginsResponse]  # type: ignore[assignment]
 
 class AgentPluginServiceServicer(metaclass=_abc_1.ABCMeta):
@@ -239,6 +241,13 @@ class AgentPluginServiceServicer(metaclass=_abc_1.ABCMeta):
         request: _admin_pb2.ListAgentPluginsRequest,
         context: _ServicerContext,
     ) -> _typing.Union[_admin_pb2.ListAgentPluginsResponse, _abc.Awaitable[_admin_pb2.ListAgentPluginsResponse]]: ...
+
+    @_abc_1.abstractmethod
+    def GetAgentPluginRuntimeConfiguration(
+        self,
+        request: _admin_pb2.GetAgentPluginRuntimeConfigurationRequest,
+        context: _ServicerContext,
+    ) -> _typing.Union[_admin_pb2.GetAgentPluginRuntimeConfigurationResponse, _abc.Awaitable[_admin_pb2.GetAgentPluginRuntimeConfigurationResponse]]: ...
 
     @_abc_1.abstractmethod
     def ResolveAgentPlugins(

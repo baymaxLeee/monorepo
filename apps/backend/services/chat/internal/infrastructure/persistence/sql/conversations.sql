@@ -2,11 +2,11 @@
 INSERT INTO conversations (
     id, state, operation, runtime_thread_id, create_request_id, create_fingerprint,
     runtime_request, source_conversation_id, source_message_id,
-    user_id, tenant_id, workspace_id, title, plugin_selections_json,
+    user_id, tenant_id, workspace_id, title, plugin_selections_json, plugin_bindings_source,
     attempt_count, next_attempt_at, last_error, created_at, updated_at
 ) VALUES (
     $1, 'creating', $2, NULL, $3, $4, $5, $6, $7,
-    $8, $9, $10, $11, $12, 0, $13, NULL, $13, $13
+    $8, $9, $10, $11, $12, $13, 0, $14, NULL, $14, $14
 )
 ON CONFLICT DO NOTHING
 RETURNING *;

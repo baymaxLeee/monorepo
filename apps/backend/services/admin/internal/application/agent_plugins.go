@@ -137,15 +137,24 @@ func (s AgentPluginService) ReconcileSystemReleases(ctx context.Context, seeds [
 				if existing.Digest != seed.Manifest.Digest {
 					return fmt.Errorf("unexpected stored release identity for %s", seed.Manifest.ID)
 				}
-				return ValidateAgentPluginManifest(existing)
-			}
-			if !s.isNotFound(err) {
+				if err = ValidateAgentPluginManifest(existing); err != nil {
+					return err
+				}
+			} else if !s.isNotFound(err) {
 				return err
 			}
 			if err := repository.UpsertCatalogEntry(ctx, seed.Catalog); err != nil {
 				return err
 			}
-			return repository.CreateRelease(ctx, seed.Manifest)
+			if s.isNotFound(err) {
+				if err := repository.CreateRelease(ctx, seed.Manifest); err != nil {
+					return err
+				}
+			}
+			if _, err := repository.BumpCatalogGeneration(ctx, s.now()); err != nil {
+				return err
+			}
+			return nil
 		}); err != nil {
 			return err
 		}
@@ -184,9 +193,11 @@ func (s AgentPluginService) PublishRelease(ctx context.Context, actor Actor, inp
 			if existing.Digest != manifest.Digest || ValidateAgentPluginManifest(existing) != nil {
 				return fmt.Errorf("immutable agent plugin release %s/%s changed", manifest.ID, manifest.Digest)
 			}
-			return nil
+		} else if err := repository.CreateRelease(ctx, manifest); err != nil {
+			return err
 		}
-		return repository.CreateRelease(ctx, manifest)
+		_, err = repository.BumpCatalogGeneration(ctx, s.now())
+		return err
 	})
 	if err != nil {
 		return domain.AgentPluginCatalogEntry{}, domain.AgentPluginManifest{}, err
@@ -209,15 +220,13 @@ func (s AgentPluginService) ListSelectionOptions(ctx context.Context, actor Acto
 	if err != nil {
 		return nil, err
 	}
+	return pluginSelectionOptions(candidates), nil
+}
+
+func pluginSelectionOptions(candidates []domain.AgentPluginSelectionCandidate) []domain.AgentPluginSelectionOption {
 	result := make([]domain.AgentPluginSelectionOption, 0, len(candidates))
 	for _, candidate := range candidates {
-		requiresBindings := false
-		for _, server := range candidate.Manifest.MCPServers {
-			if len(server.RequiredBindings) > 0 {
-				requiresBindings = true
-				break
-			}
-		}
+		requiresBindings := requiresResourceBindings(candidate.Manifest)
 		result = append(result, domain.AgentPluginSelectionOption{
 			PluginID: candidate.PluginID, DisplayName: candidate.DisplayName, Description: candidate.Description,
 			SelectedByDefault: candidate.InstallPolicy == domain.AgentPluginInstalledByDefault && !requiresBindings,
@@ -225,7 +234,38 @@ func (s AgentPluginService) ListSelectionOptions(ctx context.Context, actor Acto
 			CloudOnly:         candidate.Manifest.Source == domain.AgentPluginSourceSystem || candidate.Manifest.Trust == domain.AgentPluginTrustSystem || len(candidate.Manifest.Skills) > 0,
 		})
 	}
-	return result, nil
+	return result
+}
+
+// RuntimeConfiguration returns the installed and enabled plugin IDs that a
+// capability host may cache. The workspace-state row is locked while the
+// candidates are read so the revision describes exactly this projection.
+func (s AgentPluginService) RuntimeConfiguration(ctx context.Context, actor Actor) (domain.AgentPluginRuntimeConfiguration, error) {
+	if err := requireAgentPluginScope(actor, false); err != nil {
+		return domain.AgentPluginRuntimeConfiguration{}, err
+	}
+	var configuration domain.AgentPluginRuntimeConfiguration
+	err := s.Repository.Transaction(ctx, func(repository AgentPluginRepository) error {
+		revision, err := repository.WorkspaceRevision(ctx, actor.TenantID, actor.WorkspaceID, true)
+		if err != nil {
+			return err
+		}
+		catalogGeneration, err := repository.CatalogGeneration(ctx, true)
+		if err != nil {
+			return err
+		}
+		candidates, err := repository.ListPluginSelectionCandidates(ctx, actor.TenantID, actor.WorkspaceID)
+		if err != nil {
+			return err
+		}
+		configuration = domain.AgentPluginRuntimeConfiguration{
+			WorkspaceRevision: revision,
+			CatalogGeneration: catalogGeneration,
+			Plugins:           pluginSelectionOptions(candidates),
+		}
+		return nil
+	})
+	return configuration, err
 }
 
 func (s AgentPluginService) Install(ctx context.Context, actor Actor, input InstallAgentPluginInput) (domain.AgentPluginInstallation, error) {
@@ -356,7 +396,20 @@ func (s AgentPluginService) Uninstall(ctx context.Context, actor Actor, pluginID
 	})
 }
 
+func requiresResourceBindings(manifest domain.AgentPluginManifest) bool {
+	for _, server := range manifest.MCPServers {
+		if len(server.RequiredBindings) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 func (s AgentPluginService) Resolve(ctx context.Context, actor Actor, activations []domain.AgentPluginActivation) (domain.ResolvedAgentPluginSnapshot, error) {
+	return s.ResolveAtRevision(ctx, actor, activations, 0, 0)
+}
+
+func (s AgentPluginService) ResolveAtRevision(ctx context.Context, actor Actor, activations []domain.AgentPluginActivation, expectedWorkspaceRevision, expectedCatalogGeneration int64) (domain.ResolvedAgentPluginSnapshot, error) {
 	if err := requireAgentPluginScope(actor, true); err != nil {
 		return domain.ResolvedAgentPluginSnapshot{}, err
 	}
@@ -371,11 +424,22 @@ func (s AgentPluginService) Resolve(ctx context.Context, actor Actor, activation
 	resolved := make([]domain.ResolvedAgentPlugin, 0, len(activations))
 	grants := make([]domain.AgentPluginConnectionGrant, 0, len(activations))
 	var workspaceRevision int64
+	var catalogGeneration int64
 	err := s.Repository.Transaction(ctx, func(repository AgentPluginRepository) error {
 		var err error
 		workspaceRevision, err = repository.WorkspaceRevision(ctx, actor.TenantID, actor.WorkspaceID, true)
 		if err != nil {
 			return err
+		}
+		if expectedWorkspaceRevision > 0 && workspaceRevision != expectedWorkspaceRevision {
+			return NewError(409, "plugin_configuration_changed", "workspace plugin configuration changed")
+		}
+		catalogGeneration, err = repository.CatalogGeneration(ctx, true)
+		if err != nil {
+			return err
+		}
+		if expectedCatalogGeneration > 0 && catalogGeneration != expectedCatalogGeneration {
+			return NewError(409, "plugin_configuration_changed", "agent plugin catalog changed")
 		}
 		for _, activation := range activations {
 			if seen[activation.PluginID] {
@@ -452,7 +516,7 @@ func (s AgentPluginService) Resolve(ctx context.Context, actor Actor, activation
 	}
 	resolvedAt := s.now()
 	snapshot := domain.ResolvedAgentPluginSnapshot{
-		SchemaVersion: 1, SnapshotID: s.newID(), WorkspaceRevision: workspaceRevision,
+		SchemaVersion: 1, SnapshotID: s.newID(), WorkspaceRevision: workspaceRevision, CatalogGeneration: catalogGeneration,
 		TenantID: actor.TenantID, WorkspaceID: actor.WorkspaceID, ResolvedAt: resolvedAt,
 		Plugins: resolved, ConnectionGrants: grants,
 	}
@@ -723,11 +787,16 @@ func snapshotDigest(snapshot domain.ResolvedAgentPluginSnapshot) (string, error)
 		SchemaVersion     int                          `json:"schemaVersion"`
 		SnapshotID        string                       `json:"snapshotId"`
 		WorkspaceRevision int64                        `json:"workspaceRevision"`
+		CatalogGeneration int64                        `json:"catalogGeneration"`
 		TenantID          string                       `json:"tenantId"`
 		WorkspaceID       string                       `json:"workspaceId"`
 		ResolvedAt        time.Time                    `json:"resolvedAt"`
 		Plugins           []domain.ResolvedAgentPlugin `json:"plugins"`
-	}{snapshot.SchemaVersion, snapshot.SnapshotID, snapshot.WorkspaceRevision, snapshot.TenantID, snapshot.WorkspaceID, snapshot.ResolvedAt, snapshot.Plugins}
+	}{
+		SchemaVersion: snapshot.SchemaVersion, SnapshotID: snapshot.SnapshotID,
+		WorkspaceRevision: snapshot.WorkspaceRevision, CatalogGeneration: snapshot.CatalogGeneration,
+		TenantID: snapshot.TenantID, WorkspaceID: snapshot.WorkspaceID, ResolvedAt: snapshot.ResolvedAt, Plugins: snapshot.Plugins,
+	}
 	raw, err := json.Marshal(persisted)
 	if err != nil {
 		return "", fmt.Errorf("marshal resolved agent plugin snapshot: %w", err)

@@ -79,6 +79,23 @@ ON CONFLICT (id) DO UPDATE SET
     listed = EXCLUDED.listed,
     updated_at = EXCLUDED.updated_at;
 
+-- name: GetAgentPluginCatalogGeneration :one
+SELECT generation
+FROM agent_plugin_catalog_state
+WHERE singleton = true;
+
+-- name: LockAgentPluginCatalogGeneration :one
+SELECT generation
+FROM agent_plugin_catalog_state
+WHERE singleton = true
+FOR SHARE;
+
+-- name: BumpAgentPluginCatalogGeneration :one
+UPDATE agent_plugin_catalog_state
+SET generation = generation + 1, updated_at = $1
+WHERE singleton = true
+RETURNING generation;
+
 -- name: GetAgentPluginRelease :one
 SELECT *
 FROM agent_plugin_releases

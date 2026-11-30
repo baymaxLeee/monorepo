@@ -149,6 +149,14 @@ type AgentPluginSelectionOption struct {
 	CloudOnly         bool
 }
 
+// AgentPluginRuntimeConfiguration is the revisioned, non-secret projection
+// cached by capability hosts. Runtime never receives this configuration.
+type AgentPluginRuntimeConfiguration struct {
+	WorkspaceRevision int64
+	CatalogGeneration int64
+	Plugins           []AgentPluginSelectionOption
+}
+
 // AgentPluginActivation is the only plugin input accepted from Chat/the renderer.
 type AgentPluginActivation struct {
 	PluginID string            `json:"pluginId"`
@@ -174,6 +182,7 @@ type ResolvedAgentPluginSnapshot struct {
 	SnapshotID        string                       `json:"snapshotId"`
 	SnapshotDigest    string                       `json:"snapshotDigest"`
 	WorkspaceRevision int64                        `json:"workspaceRevision"`
+	CatalogGeneration int64                        `json:"catalogGeneration"`
 	TenantID          string                       `json:"tenantId"`
 	WorkspaceID       string                       `json:"workspaceId"`
 	ResolvedAt        time.Time                    `json:"resolvedAt"`

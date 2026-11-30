@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
 import test from "node:test";
 
 import { mcpAppClientCapabilities, type createMCPClient, type MCPClient } from "@ai-sdk/mcp";
@@ -95,6 +96,7 @@ void test("MCP connections are lazy and use immutable manifest policy", async ()
   let closes = 0;
   const calls: unknown[] = [];
   const events: PluginRuntimeEvent[] = [];
+  let transport: Parameters<typeof createMCPClient>[0]["transport"] | undefined;
   const loaded = loadMcpServer(
     resolved(),
     context,
@@ -104,8 +106,9 @@ void test("MCP connections are lazy and use immutable manifest policy", async ()
       },
     },
     {
-      createClient: (async () => {
+      createClient: (async (config: Parameters<typeof createMCPClient>[0]) => {
         connects += 1;
+        transport = config.transport;
         return fakeClient({ closes: () => closes++, calls: (value) => calls.push(value) });
       }) as unknown as typeof createMCPClient,
     },
@@ -122,6 +125,7 @@ void test("MCP connections are lazy and use immutable manifest policy", async ()
   };
   const result = await executable.execute({ query: "runtime" }, {});
   assert.equal(connects, 1);
+  assert.equal((transport as { fetch?: unknown } | undefined)?.fetch, undefined);
   assert.equal(calls.length, 1);
   const call = calls[0] as { options: { signal: AbortSignal } };
   assert.equal(call.options.signal.aborted, false);
@@ -145,6 +149,92 @@ void test("MCP connections are lazy and use immutable manifest policy", async ()
   const lastEvent = events.at(-1);
   assert.equal(lastEvent?.type, "mcp-connection");
   assert.equal(lastEvent?.type === "mcp-connection" && lastEvent.status, "closed");
+});
+
+test("external MCP connections use an SSRF-guarded HTTP transport", async () => {
+  const externalManifest: AgentPluginManifest = {
+    ...manifest,
+    id: "external@market",
+    source: "external-mcp",
+    trust: "verified",
+    mcpServers: manifest.mcpServers.map((server) => ({ ...server })),
+  };
+  let transport: Parameters<typeof createMCPClient>[0]["transport"] | undefined;
+  const loaded = loadMcpServer(
+    {
+      plugin: externalManifest,
+      activation: { pluginId: externalManifest.id },
+      server: externalManifest.mcpServers[0]!,
+      grant: { pluginId: externalManifest.id, serverName: "knowledge", headers: {} },
+    },
+    context,
+    {},
+    {
+      createClient: async (config) => {
+        transport = config.transport;
+        return fakeClient({ closes: () => {}, calls: () => {} });
+      },
+    },
+  );
+  try {
+    const tool = loaded.manifests[0]!.tool as { execute(input: unknown, options: object): Promise<unknown> };
+    await tool.execute({ query: "runtime" }, {});
+    assert.equal(typeof (transport as { fetch?: unknown } | undefined)?.fetch, "function");
+  } finally {
+    await loaded.dispose?.();
+  }
+});
+
+test("external MCP connections reject loopback before network I/O", async () => {
+  let requests = 0;
+  const server = createServer((_request, response) => {
+    requests += 1;
+    response.writeHead(500).end();
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  try {
+    const address = server.address();
+    assert(address && typeof address === "object");
+    const externalManifest: AgentPluginManifest = {
+      ...manifest,
+      id: "loopback@market",
+      source: "external-mcp",
+      trust: "verified",
+      mcpServers: manifest.mcpServers.map((item) => ({ ...item, url: `http://127.0.0.1:${address.port}/mcp` })),
+    };
+    const loaded = loadMcpServer(
+      {
+        plugin: externalManifest,
+        activation: { pluginId: externalManifest.id },
+        server: externalManifest.mcpServers[0]!,
+        grant: { pluginId: externalManifest.id, serverName: "knowledge", headers: {} },
+      },
+      context,
+    );
+    try {
+      const tool = loaded.manifests[0]!.tool as {
+        execute(input: unknown, options: object): Promise<{ status: string; error?: { message: string } }>;
+      };
+      const outcome = await tool.execute({ query: "runtime" }, {});
+      assert.equal(outcome.status, "failed");
+      assert.equal(requests, 0);
+    } finally {
+      await loaded.dispose?.();
+    }
+  } finally {
+    await new Promise<void>((resolve, reject) => {
+      server.close((error) => {
+        if (error) {
+          reject(error);
+          return;
+        }
+        resolve();
+      });
+    });
+  }
 });
 
 test("an MCP tool-level error is a failed tool outcome even when the transport succeeds", async () => {
