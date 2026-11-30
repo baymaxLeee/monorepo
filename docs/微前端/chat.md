@@ -6,6 +6,7 @@
 
 - 消息流使用 AI SDK v7 `useChat` + `DefaultChatTransport`，直接消费原生UIMessage SSE parts。
 - 交互只有 Send/Stop：持久化消息加载并确认 `active_run_id` 后才调用 `resumeStream()`；空闲会话不做探针。`GET /conversations/{id}/stream` 先完整 replay 当前 active message 的语义投影，再接同一 Run 的 live tail；`204 active-detached` 只以 2 秒起步、最长 30 秒退避重试轻量 GET，不轮询完整会话，`204 idle` 才一次性回退 PostgreSQL completed-step journal。重复 POST 遇到 `409 active_run_detached` 时转入同一 GET resume 流程。
+- 云端和本地输入框在执行中及等待工具响应时均可修改模型、推理深度与授权策略。菜单显示已保存的选择。同一 Turn 下一次调用模型时读取最新选择，也接收已送达的补充输入。当前模型请求及其待审批工具调用沿用发起时的设置。
 - Stop 同时调用 `useChat.stop()` 与 run cancel API；前者断开本地 subscriber，后者才终止服务端 Agent。浏览器断连本身不再等价于 Stop。
 - cancel API 返回后重新读取持久化消息；未完成的 HTML/image/video/tool 卡片使用 `output-error`，todo 使用 `cancelled`，不得从历史消息继续渲染 loading。
 - 会话路由按 conversation id 隔离 `useChat` 实例；切出会话时只 abort 旧实例的 subscriber，防止多个 running 会话占满浏览器连接池，切回后从 journal 补读已提交 step 并继续跟踪 active run。

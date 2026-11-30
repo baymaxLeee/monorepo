@@ -16,25 +16,12 @@ import type { TurnCapabilities } from "../../../application/agent/runtime/types.
 import type { ToolCatalog } from "../../../application/agent/tools/catalog.js";
 import { RequestError } from "../../../application/errors.js";
 import { callSessionAppTool } from "../../../application/mcp-app-call.js";
-import { getSessionRow, updateSessionModel } from "../../../application/sessions.js";
 import { logger } from "../../../infrastructure/observability/logger.js";
-import { mediaCapabilitiesSchema } from "../../../infrastructure/provider/capability.js";
+import { mediaCapabilitiesSchema, providerCapabilitySchema } from "../../../infrastructure/provider/capability.js";
 
 export function createAgentsRoutes(dependencies: { toolCatalog: ToolCatalog }) {
   const agentsRoutes = new Hono();
 
-  const providerCapabilitySchema = z
-    .object({
-      id: z.string().min(1).max(32),
-      model: z.string().min(1).max(128),
-      baseUrl: z.url().max(2_048),
-      apiKey: z.string().min(1).max(16_384),
-      contextWindow: z.number().int().positive(),
-      maxOutputTokens: z.number().int().nonnegative(),
-      supportsImageInput: z.boolean(),
-      providerKind: z.string().max(64).optional(),
-    })
-    .strict();
   const skillFileSchema = z.discriminatedUnion("storageKind", [
     z.object({ storageKind: z.literal("inline"), mimeType: z.string().nullable(), content: z.string() }).strict(),
     z
@@ -165,25 +152,14 @@ export function createAgentsRoutes(dependencies: { toolCatalog: ToolCatalog }) {
         throw new RequestError("chat request id does not match the route session");
       }
 
-      const session = await getSessionRow(sessionId);
       const capabilities = {
         ...payload.capabilities,
         ...(payload.client_capabilities?.ui_agent ? { client: { uiAgent: payload.client_capabilities.ui_agent } } : {}),
       } satisfies TurnCapabilities;
-      const textProvider = capabilities.provider;
-      const reasoningEffort = session.reasoningEffort as Parameters<typeof updateSessionModel>[1]["reasoningEffort"];
-      if (session.providerId !== textProvider.id || session.model !== textProvider.model) {
-        await updateSessionModel(sessionId, {
-          providerId: textProvider.id,
-          model: textProvider.model,
-          reasoningEffort,
-        });
-      }
       return createAgentRunResponse(
         sessionId,
         [payload.message],
         {
-          reasoningEffort,
           capabilities,
           trigger: payload.trigger,
           messageId: payload.messageId,

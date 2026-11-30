@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -52,6 +53,12 @@ func (recorder *heartbeatRecorder) Write(value []byte) (int, error) {
 	return len(value), nil
 }
 
+func (r repositoryStub) StepProviderOwner(_ context.Context, sessionID string) (application.AuthContext, error) {
+	if sessionID != r.conversation.RuntimeThreadID {
+		return application.AuthContext{}, errors.New("unknown session")
+	}
+	return application.AuthContext{UserID: r.conversation.UserID, TenantID: r.conversation.TenantID, WorkspaceID: r.conversation.WorkspaceID}, nil
+}
 func (repositoryStub) Ping(context.Context) error { return nil }
 func (repositoryStub) Close()                     {}
 func (repositoryStub) Reserve(context.Context, application.AuthContext, application.ConversationIntent) (application.Conversation, error) {
@@ -139,7 +146,7 @@ func testRouter(runtimeResponse *http.Response) (http.Handler, *runtimeStub) {
 		CreatedAt: time.Now(), UpdatedAt: time.Now(),
 	}
 	runtime := &runtimeStub{response: runtimeResponse}
-	handler := New(application.NewService(repositoryStub{conversation: conversation}, runtime, capabilityResolverStub{}))
+	handler := New(application.NewService(repositoryStub{conversation: conversation}, runtime, capabilityResolverStub{}), "runtime-test")
 	for index := 0; index < 100; index++ {
 		request := httptest.NewRequest(http.MethodGet, "/readyz", nil)
 		response := httptest.NewRecorder()
@@ -172,7 +179,7 @@ func TestMissingGatewayScopeIsRejected(t *testing.T) {
 
 func TestLocalFeedbackAcceptsAdminModelIdentifierLimit(t *testing.T) {
 	feedback := &feedbackRepositoryStub{}
-	handler := New(application.NewService(repositoryStub{FeedbackRepository: feedback}, &runtimeStub{}, capabilityResolverStub{}))
+	handler := New(application.NewService(repositoryStub{FeedbackRepository: feedback}, &runtimeStub{}, capabilityResolverStub{}), "runtime-test")
 	for index := 0; index < 100; index++ {
 		ready := httptest.NewRecorder()
 		handler.ServeHTTP(ready, httptest.NewRequest(http.MethodGet, "/readyz", nil))
@@ -202,7 +209,7 @@ func TestProductMemoryIsOwnedByChatAndScopedBeforeRuntimeProjection(t *testing.T
 	repository := repositoryStub{conversation: conversation, memories: []application.UserMemory{{
 		ID: "memory", Category: application.MemoryPreference, Content: "Prefer concise answers.", Confidence: 100,
 	}}}
-	handler := New(application.NewService(repository, &runtimeStub{}, capabilityResolverStub{}))
+	handler := New(application.NewService(repository, &runtimeStub{}, capabilityResolverStub{}), "runtime-test")
 	for index := 0; index < 100; index++ {
 		ready := httptest.NewRecorder()
 		handler.ServeHTTP(ready, httptest.NewRequest(http.MethodGet, "/readyz", nil))
@@ -393,5 +400,27 @@ func TestLocalMediaInjectsTheAuthorizedCapabilitySnapshot(t *testing.T) {
 	}
 	if forwarded.Request["tool"] != "generate_images" || forwarded.Request["ownerRef"] != "owner" {
 		t.Fatalf("forwarded request = %#v", forwarded.Request)
+	}
+}
+
+func TestStepProviderRequiresRuntimeIdentityAndMappedSession(t *testing.T) {
+	handler, _ := testRouter(nil)
+	for _, tc := range []struct {
+		caller, token, session string
+		status                 int
+	}{
+		{"chat", "runtime-test", "runtime-thread", 401}, {"runtime", "invalid", "runtime-thread", 401}, {"runtime", "runtime-test", "unknown", 500}, {"runtime", "runtime-test", "runtime-thread", 200},
+	} {
+		request := httptest.NewRequest(http.MethodPost, "/internal/sessions/"+tc.session+"/providers/provider-1", nil)
+		request.Header.Set("X-Caller-Service", tc.caller)
+		request.Header.Set("X-Internal-Token", tc.token)
+		result := httptest.NewRecorder()
+		handler.ServeHTTP(result, request)
+		if result.Code != tc.status {
+			t.Fatalf("%s/%s: got %d, want %d", tc.caller, tc.session, result.Code, tc.status)
+		}
+		if result.Code == 200 && (result.Header().Get("Cache-Control") != "no-store" || !strings.Contains(result.Body.String(), "provider-1")) {
+			t.Fatal("expected uncached provider capability")
+		}
 	}
 }

@@ -65,6 +65,7 @@ services:
     port: 8015
     publicRoutes: []
     bindings:
+      chat: [http]
       knowledge: [http]
       canvas: [http]
       storage: [rpc]

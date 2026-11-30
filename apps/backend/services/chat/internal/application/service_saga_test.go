@@ -36,6 +36,9 @@ type sagaRepositoryStub struct {
 	complete      func(string, string) error
 }
 
+func (*sagaRepositoryStub) StepProviderOwner(context.Context, string) (AuthContext, error) {
+	panic("unexpected step provider lookup")
+}
 func (*sagaRepositoryStub) Ping(context.Context) error { return nil }
 func (*sagaRepositoryStub) Close()                     {}
 func (stub *sagaRepositoryStub) Reserve(_ context.Context, _ AuthContext, intent ConversationIntent) (Conversation, error) {

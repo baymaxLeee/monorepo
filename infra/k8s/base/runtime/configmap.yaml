@@ -10,6 +10,7 @@ data:
   REDIS_PORT: "6379"
   REDIS_DB: "2"
   KNOWLEDGE_SERVICE_URL: "http://knowledge:8010"
+  CHAT_SERVICE_URL: "http://chat:8009"
   CANVAS_SERVICE_URL: "http://canvas:8012"
   STORAGE_RPC_TARGET: "storage:9013"
   RUNTIME_WORKER_URL: "http://runtime-worker:8011"

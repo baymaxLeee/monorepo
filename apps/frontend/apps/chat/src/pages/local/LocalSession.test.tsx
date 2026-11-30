@@ -137,26 +137,37 @@ vi.mock("@repo/ai-elements/conversation", async (importOriginal) => ({
     );
   },
   ChatComposerControls: ({
+    disabled,
     models,
     onSelectModel,
     onReasoningEffortChange,
   }: {
+    disabled?: boolean;
     models: Array<{ model: string }>;
     onSelectModel?: (providerId: string) => void;
     onReasoningEffortChange?: (effort: "high") => void;
   }) => (
     <span>
       模型 {models.map((model) => model.model).join(" / ") || "推理模型"}
-      <button onClick={() => onSelectModel?.("provider-2")}>切换模型</button>
-      <button onClick={() => onReasoningEffortChange?.("high")}>切换推理</button>
+      <button disabled={disabled} onClick={() => onSelectModel?.("provider-2")}>
+        切换模型
+      </button>
+      <button disabled={disabled} onClick={() => onReasoningEffortChange?.("high")}>
+        切换推理
+      </button>
     </span>
   ),
   ExecutionPolicy: ({
+    disabled,
     onChange,
   }: {
+    disabled?: boolean;
     onChange?: (value: { approvalPolicy: "never"; permissionProfile: ":danger-full-access" }) => void;
   }) => (
-    <button onClick={() => onChange?.({ approvalPolicy: "never", permissionProfile: ":danger-full-access" })}>
+    <button
+      disabled={disabled}
+      onClick={() => onChange?.({ approvalPolicy: "never", permissionProfile: ":danger-full-access" })}
+    >
       切换权限
     </button>
   ),
@@ -405,20 +416,23 @@ test("running input is admitted as a follow-up without creating another turn", a
   expect(f.bridge.send).not.toHaveBeenCalled();
 });
 
-test("updates the local model, reasoning and execution policy through the bridge", async () => {
-  const f = fixture();
-  render(<LocalSession bridge={f.bridge} initial={f.thread} transport={f.transport} />);
-  await screen.findByText(/模型 test-model/);
+test.each(["idle", "running", "waiting"] as const)(
+  "updates local settings through the bridge while %s",
+  async (status) => {
+    const f = fixture(status);
+    render(<LocalSession bridge={f.bridge} initial={f.thread} transport={f.transport} />);
+    await screen.findByText(/模型 test-model/);
 
-  fireEvent.click(screen.getByText("切换模型"));
-  await waitFor(() => expect(f.bridge.setModelBinding).toHaveBeenCalledWith("local", "provider-2", "medium"));
-  fireEvent.click(screen.getByText("切换推理"));
-  await waitFor(() => expect(f.bridge.setModelBinding).toHaveBeenCalledWith("local", "provider-2", "high"));
-  fireEvent.click(screen.getByText("切换权限"));
-  await waitFor(() =>
-    expect(f.bridge.setExecutionPolicy).toHaveBeenCalledWith("local", "never", ":danger-full-access"),
-  );
-});
+    fireEvent.click(screen.getByText("切换模型"));
+    await waitFor(() => expect(f.bridge.setModelBinding).toHaveBeenCalledWith("local", "provider-2", "medium"));
+    fireEvent.click(screen.getByText("切换推理"));
+    await waitFor(() => expect(f.bridge.setModelBinding).toHaveBeenCalledWith("local", "provider-2", "high"));
+    fireEvent.click(screen.getByText("切换权限"));
+    await waitFor(() =>
+      expect(f.bridge.setExecutionPolicy).toHaveBeenCalledWith("local", "never", ":danger-full-access"),
+    );
+  },
+);
 
 test("shared tool approval uses the common assistant-message continuation", async () => {
   const f = fixture("waiting");

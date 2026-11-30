@@ -16,6 +16,7 @@ export interface ServerSettings {
   redisDb: number;
   storageRpcTarget: string;
   knowledgeServiceUrl: string;
+  chatServiceUrl: string;
   canvasServiceUrl: string;
   workerServiceUrl: string;
   sandboxRoleUrl: string;
@@ -90,6 +91,7 @@ export function parseServerSettings(env: NodeJS.ProcessEnv): ServerSettings {
     redisDb: nonNegativeInt(env, "REDIS_DB", 2),
     storageRpcTarget: envOr(env, "STORAGE_RPC_TARGET", "localhost:9013"),
     knowledgeServiceUrl: serviceUrl(env, "KNOWLEDGE_SERVICE_URL", "http://localhost:8010"),
+    chatServiceUrl: serviceUrl(env, "CHAT_SERVICE_URL", "http://localhost:8009"),
     canvasServiceUrl: serviceUrl(env, "CANVAS_SERVICE_URL", "http://localhost:8012"),
     workerServiceUrl: envOr(env, "RUNTIME_WORKER_URL", "http://localhost:8011"),
     sandboxRoleUrl: envOr(env, "RUNTIME_SANDBOX_URL", "http://localhost:8014"),

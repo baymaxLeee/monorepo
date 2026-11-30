@@ -216,7 +216,7 @@
         },
         "responses": {
           "200": {
-            "description": "updated conversation model binding",
+            "description": "model and reasoning settings for the next model step",
             "content": {
               "application/json": {
                 "schema": {
@@ -224,9 +224,6 @@
                 }
               }
             }
-          },
-          "409": {
-            "description": "conversation has an active run"
           }
         }
       }
@@ -256,7 +253,7 @@
         },
         "responses": {
           "200": {
-            "description": "updated conversation execution policy",
+            "description": "execution policy settings for the next model step",
             "content": {
               "application/json": {
                 "schema": {
@@ -264,9 +261,6 @@
                 }
               }
             }
-          },
-          "409": {
-            "description": "conversation has an active run"
           }
         }
       }

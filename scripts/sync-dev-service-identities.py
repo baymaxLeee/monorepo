@@ -32,6 +32,7 @@ LEGACY_CALLER_TOKENS = {
     "runtime": {LEGACY_SHARED_TOKEN, "dev-chat-internal-token"},
 }
 RECEIVER_CALLERS = {
+    "chat": ("runtime",),
     "admin": ("canvas", "chat", "knowledge"),
     "canvas": ("runtime",),
     "knowledge": ("runtime",),

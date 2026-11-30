@@ -173,6 +173,8 @@ export async function projectRuntimeContext(input: {
   model: LanguageModelV4;
   limits: ModelContextLimits;
   checkpoint: RuntimeContextCheckpoint | null;
+  /** CAS fence when an incompatible checkpoint must be replaced. */
+  checkpointRevision?: number;
   saveCheckpoint(checkpoint: RuntimeContextCheckpointWrite): Promise<void>;
   prepareRecent?: (messages: AnyUIMessage[]) => Promise<AnyUIMessage[]>;
   signal?: AbortSignal;
@@ -187,6 +189,7 @@ export async function projectRuntimeContext(input: {
   const journal = input.messages.map(modelVisibleMessage);
   const window = resolveContextWindow(input.limits);
   const checkpoint = input.checkpoint;
+  const initialRevision = checkpoint?.revision ?? input.checkpointRevision ?? null;
   const candidate = parseCheckpointState(checkpoint?.state);
   const compacted = candidate?.version === "step-compaction-v1" ? candidate.compacted : candidate;
   const stored =
@@ -318,16 +321,18 @@ export async function projectRuntimeContext(input: {
   input.signal?.throwIfAborted();
   if (splitAt > 0 && state && coveredThroughMessageId) {
     await input.saveCheckpoint({
-      expectedRevision: checkpoint?.revision ?? null,
+      expectedRevision: initialRevision,
       coveredThroughMessageId,
       state,
       estimatedTokens: "summary" in state ? estimateTextTokens(state.summary) : 0,
     });
     input.onCompaction?.({ state: "completed", phase: "history" });
   }
-  let revision = splitAt > 0 ? (checkpoint?.revision ?? 0) + 1 : (checkpoint?.revision ?? null);
+  let revision = splitAt > 0 ? (initialRevision ?? 0) + 1 : initialRevision;
   const inputItem = journal.at(-1);
   return {
+    replayInitialMessages: async (prepare = input.prepareRecent) =>
+      projectModelVisibleMessages(prepare ? await prepare(journal) : journal, input.tools),
     saveStepCheckpoint: async (step: Omit<StepCheckpoint, "version">) => {
       if (!inputItem) throw new Error("step checkpoint has no journal input");
       input.signal?.throwIfAborted();

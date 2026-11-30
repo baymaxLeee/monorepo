@@ -15,6 +15,9 @@ type titleRepositoryStub struct {
 	updates      []string
 }
 
+func (*titleRepositoryStub) StepProviderOwner(context.Context, string) (AuthContext, error) {
+	panic("unexpected step provider lookup")
+}
 func (*titleRepositoryStub) Ping(context.Context) error { return nil }
 func (*titleRepositoryStub) Close()                     {}
 func (*titleRepositoryStub) Reserve(context.Context, AuthContext, ConversationIntent) (Conversation, error) {

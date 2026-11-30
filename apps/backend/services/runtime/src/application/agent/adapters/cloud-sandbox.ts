@@ -175,7 +175,7 @@ export class RunSandbox implements Experimental_SandboxSession {
     private readonly context: ArtifactToolContext & { attemptEpoch: string },
     private readonly deps: SandboxDependencies = defaults,
     ownerSignal?: AbortSignal,
-    private readonly helperPermissionProfile: PermissionProfile = compilePermissionProfile(":workspace", {
+    private helperPermissionProfile: PermissionProfile = compilePermissionProfile(":workspace", {
       workspaceRoot: "/workspace",
     }).profile,
     private readonly helperProcesses: ProcessManager = new ProcessManager(),
@@ -195,6 +195,10 @@ export class RunSandbox implements Experimental_SandboxSession {
       stopProcesses: () => this.helperProcesses.closeAll(),
       owner: ownerSignal,
     });
+  }
+
+  setHelperPermissionProfile(profile: PermissionProfile) {
+    this.helperPermissionProfile = profile;
   }
 
   private operationSignal(signal?: AbortSignal) {

@@ -528,28 +528,23 @@ export class DesktopSessionManager {
     permissionProfile: LocalPermissionProfileId,
   ) {
     const thread = this.get(id);
-    if (this.active.has(id) || thread.status === "waiting") {
-      throw new Error("当前轮次的权限与审批策略已冻结");
-    }
     if (thread.approvalPolicy === approvalPolicy && thread.permissionProfile === permissionProfile) return;
-    const session = this.sessions.get(id);
-    this.sessions.delete(id);
-    const drained = session?.services.close();
-    thread.approvalPolicy = approvalPolicy;
-    thread.permissionProfile = permissionProfile;
-    this.save(thread);
-    await drained;
+    const session = this.active.has(id) || thread.status === "waiting" ? undefined : this.sessions.get(id);
+    const updated = { ...thread, approvalPolicy, permissionProfile };
+    this.save(updated);
+    Object.assign(thread, updated);
+    if (session) {
+      this.sessions.delete(id);
+      await session.services.close();
+    }
   }
   setModelBinding(id: string, providerId: string, reasoningEffort: ReasoningEffort) {
     const thread = this.get(id);
-    if (this.active.has(id) || thread.status === "waiting") {
-      throw new Error("当前轮次的模型与推理深度已冻结");
-    }
     if (thread.providerId === providerId && thread.reasoningEffort === reasoningEffort) return;
-    thread.providerId = providerId;
-    thread.reasoningEffort = reasoningEffort;
-    thread.contextUsage = null;
-    this.save(thread);
+    const updated = { ...thread, providerId, reasoningEffort };
+    if (!this.active.has(id) && thread.status !== "waiting") updated.contextUsage = null;
+    this.save(updated);
+    Object.assign(thread, updated);
   }
   private start(thread: LocalThread, changePath = false) {
     if (this.closed) throw new Error("本地运行时正在关闭");
@@ -603,9 +598,10 @@ export class DesktopSessionManager {
     if (pluginSet.skills.some((skill) => !bodies.has(`${skill.pluginId}:${skill.name}`))) {
       throw new Error("本地执行尚未配置插件 Skill asset loader");
     }
-    const config = await this.options.config(thread.providerId, thread.reasoningEffort, signal);
+    let settings = this.journal.turnSettings(turnId);
+    let config = await this.options.config(settings.providerId, settings.reasoningEffort, signal);
     const turnModel = this.journal.recordTurnModel(turnId, config.providerId, config.model);
-    const model = relayModel(config, this.options.call);
+    let model = relayModel(config, this.options.call);
     const compactionModel = relayModel(config, this.options.call);
     const modelRetry = createModelStreamRetryPolicy({
       signal,
@@ -702,8 +698,8 @@ export class DesktopSessionManager {
         return output;
       },
     });
-    const activePermission = compilePermissionProfile(thread.permissionProfile, { workspaceRoot: thread.workspace });
-    const policy = JSON.stringify([activePermission.profile, thread.approvalPolicy]);
+    const activePermission = compilePermissionProfile(settings.permissionProfile, { workspaceRoot: thread.workspace });
+    const policy = JSON.stringify([settings.permissionProfile, settings.approvalPolicy]);
     let session = this.sessions.get(thread.id);
     if (session?.policy !== policy) {
       await session?.services.close();
@@ -713,7 +709,7 @@ export class DesktopSessionManager {
     const orchestrator = new ToolOrchestrator({
       continuation: thread.messages.at(-1),
       permissionHistory: thread.messages,
-      approvalPolicy: thread.approvalPolicy,
+      approvalPolicy: settings.approvalPolicy,
       permissionProfile: activePermission.profile,
       networkPermissionRequests: "enabled",
       fileSystemPolicy: {
@@ -726,7 +722,7 @@ export class DesktopSessionManager {
     });
     scope.defer(() => orchestrator.close());
     const { environment, executionManifests } = localExecutionTools(
-      thread,
+      { workspace: thread.workspace, approvalPolicy: settings.approvalPolicy },
       this.workspaces,
       activePermission,
       orchestrator,
@@ -780,6 +776,13 @@ export class DesktopSessionManager {
       saveCheckpoint: async (checkpoint) => this.journal.saveCheckpoint(thread.id, checkpoint),
     });
     const assistantId = reservedId ?? (original.at(-1)?.role === "assistant" ? original.at(-1)!.id : randomUUID());
+    const instructions = () =>
+      buildInstructionPlan({
+        modelInstructions: config.instructions,
+        input: { memories: [] },
+        contributions: { skills: portableTools.skills },
+        environment,
+      }).render();
     return {
       messages: projected.messages,
       settings: {
@@ -799,12 +802,39 @@ export class DesktopSessionManager {
         maxOutputTokens: config.maxOutputTokens,
         maxRetries: 0,
         streamRetries: MODEL_STREAM_RETRIES,
-        instructions: buildInstructionPlan({
-          modelInstructions: config.instructions,
-          input: { memories: [] },
-          contributions: { skills: portableTools.skills },
-          environment,
-        }).render(),
+        instructions: instructions(),
+        captureStep: async () => {
+          const { providerId, reasoningEffort, approvalPolicy, permissionProfile } = thread;
+          const next = { providerId, reasoningEffort, approvalPolicy, permissionProfile };
+          const policyChanged =
+            settings.approvalPolicy !== approvalPolicy || settings.permissionProfile !== permissionProfile;
+          const modelChanged = settings.providerId !== providerId || settings.reasoningEffort !== reasoningEffort;
+          if (modelChanged) {
+            config = await this.options.config(providerId, reasoningEffort, signal);
+            model = relayModel(config, this.options.call);
+            portableTools.setModel({ name: config.model, model, contextLimits: config });
+          }
+          if (policyChanged) {
+            const permission = compilePermissionProfile(permissionProfile, { workspaceRoot: thread.workspace });
+            await orchestrator.activateStepPolicy(approvalPolicy, permission.profile);
+            session.policy = JSON.stringify([permissionProfile, approvalPolicy]);
+            Object.assign(environment.permissions, {
+              profileId: permissionProfile,
+              enforcement: permission.profile.type,
+              approvalPolicy,
+            });
+            Object.assign(environment.network, {
+              access: permission.profile.type === "disabled" ? "public" : "restricted",
+            });
+          }
+          if (policyChanged || modelChanged) {
+            signal.throwIfAborted();
+            this.journal.captureStep(turnId, next, config.model);
+            Object.assign(turnModel, { providerId: config.providerId, model: config.model });
+            settings = next;
+          }
+          return { model, compactionModel: model, contextLimits: config, instructions: instructions() };
+        },
         onStepEnd: (event) => {
           const usage = runtimeTokenUsage(event.usage);
           const snapshot = finalizeSessionContext(contextEstimate, usage);
@@ -910,6 +940,16 @@ export class DesktopSessionManager {
     } finally {
       try {
         await turn.dispose();
+        if (thread.status !== "waiting") {
+          const session = this.sessions.get(thread.id);
+          if (session && session.policy !== JSON.stringify([thread.permissionProfile, thread.approvalPolicy])) {
+            this.sessions.delete(thread.id);
+            await session.services.close();
+          }
+          const settings = this.journal.turnSettings(thread.turnId!);
+          if (settings.providerId !== thread.providerId || settings.reasoningEffort !== thread.reasoningEffort)
+            thread.contextUsage = null;
+        }
       } catch (error) {
         thread.status = "error";
         thread.error = error instanceof Error ? error.message : "本地运行资源释放失败";

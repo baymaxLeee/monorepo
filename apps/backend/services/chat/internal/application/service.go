@@ -229,7 +229,7 @@ func (service *Service) ProxyConversation(ctx context.Context, scope AuthContext
 		if err != nil {
 			return nil, err
 		}
-		providerID, err := service.runtimeProviderSelection(ctx, headers, *product)
+		providerID, err := service.runtimeProviderSelection(ctx, headers, *product, input)
 		if err != nil {
 			return nil, err
 		}
@@ -329,7 +329,7 @@ func (service *Service) ProxyConversation(ctx context.Context, scope AuthContext
 	return projected, nil
 }
 
-func (service *Service) runtimeProviderSelection(ctx context.Context, headers http.Header, product Conversation) (*string, error) {
+func (service *Service) runtimeProviderSelection(ctx context.Context, headers http.Header, product Conversation, input map[string]any) (*string, error) {
 	response, err := service.runtime.Do(ctx, RuntimeRequest{Method: http.MethodGet, Path: runtimePath(product, ""), Headers: headers})
 	if err != nil {
 		return nil, err
@@ -337,6 +337,25 @@ func (service *Service) runtimeProviderSelection(ctx context.Context, headers ht
 	value, err := requireRuntimeJSON(response)
 	if err != nil {
 		return nil, err
+	}
+	// Renew the capability for the provider which issued the waiting tool call.
+	// Only persisted message metadata belongs to Runtime's execution boundary.
+	message, _ := input["message"].(map[string]any)
+	if input["trigger"] == "submit-message" && message["role"] == "assistant" {
+		target, _ := input["messageId"].(string)
+		items, _ := value["messages"].([]any)
+		for _, item := range items {
+			row, _ := item.(map[string]any)
+			if row["id"] != target || row["role"] != "assistant" {
+				continue
+			}
+			content, _ := row["content"].(map[string]any)
+			metadata, _ := content["metadata"].(map[string]any)
+			if providerID, _ := metadata["providerId"].(string); providerID != "" {
+				return &providerID, nil
+			}
+		}
+		return nil, BadRequest("tool continuation has no recorded model binding")
 	}
 	providerID, _ := value["provider_id"].(string)
 	if providerID == "" {
@@ -779,4 +798,17 @@ func querySuffix(rawQuery string) string {
 
 func isoMilliseconds(value time.Time) string {
 	return value.UTC().Format("2006-01-02T15:04:05.000Z")
+}
+
+// ResolveStepProvider renews the selected model for an authenticated Runtime caller.
+// The Chat-owned mapping supplies the product scope, including on another replica.
+func (service *Service) ResolveStepProvider(ctx context.Context, sessionID, providerID string) (RuntimeProviderCapability, error) {
+	if service.capabilities == nil {
+		return RuntimeProviderCapability{}, errors.New("step provider resolver unavailable")
+	}
+	scope, err := service.repository.StepProviderOwner(ctx, sessionID)
+	if err != nil {
+		return RuntimeProviderCapability{}, err
+	}
+	return service.capabilities.ResolveProvider(ctx, scope, &providerID)
 }

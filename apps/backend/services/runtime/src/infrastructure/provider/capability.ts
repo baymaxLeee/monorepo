@@ -33,3 +33,16 @@ export const mediaCapabilitiesSchema = z
 
 export type MediaProviderCapability = z.infer<typeof mediaProviderCapabilitySchema>;
 export type MediaCapabilities = z.infer<typeof mediaCapabilitiesSchema>;
+
+export const providerCapabilitySchema = z
+  .object({
+    id: z.string().min(1).max(32),
+    model: z.string().min(1).max(128),
+    baseUrl: z.url().max(2_048),
+    apiKey: z.string().min(1).max(16_384),
+    contextWindow: z.number().int().positive(),
+    maxOutputTokens: z.number().int().nonnegative(),
+    supportsImageInput: z.boolean(),
+    providerKind: z.string().max(64).optional(),
+  })
+  .strict();

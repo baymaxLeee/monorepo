@@ -297,7 +297,11 @@ export async function getFeedbackTarget(sessionId: string, messageId: string) {
     if (!source) break;
     target = source;
   }
-  return { turn_id: target.turn_id, model: target.model, provider_id: target.provider_id };
+  return {
+    turn_id: target.turn_id,
+    model: target.content.metadata?.model ?? target.model,
+    provider_id: target.content.metadata?.providerId ?? target.provider_id,
+  };
 }
 
 async function readSessionMessages(db: ReturnType<typeof getDb> | SessionTransaction, sessionId: string) {
@@ -583,61 +587,30 @@ export async function unfinishedSessionTurnId(
   return run?.id ?? null;
 }
 
-async function requireIdleSession(tx: SessionTransaction, sessionId: string, setting: string): Promise<void> {
-  const [session] = await tx.select({ id: threads.id }).from(threads).where(eq(threads.id, sessionId)).for("update");
-  if (!session) throw new NotFoundError("session not found");
-  const [run] = await tx
-    .select({ id: threadTurns.id })
-    .from(threadTurns)
-    .where(and(eq(threadTurns.threadId, sessionId), inArray(threadTurns.status, [...UNFINISHED_TURN_STATUSES])))
-    .limit(1);
-  if (run) {
-    throw new ConflictError(`${setting} cannot change while a Turn is active`, "active_run_exists", {
-      run_id: run.id,
-    });
-  }
-}
-
 export async function updateSessionModel(
   sessionId: string,
   input: { providerId: string; model: string; reasoningEffort: ReasoningEffort },
 ): Promise<Session> {
-  const db = getDb();
-  return db.transaction(async (tx) => {
-    await requireIdleSession(tx, sessionId, "session model");
-    const [row] = await tx
-      .update(threads)
-      .set({
-        providerId: input.providerId,
-        model: input.model,
-        reasoningEffort: input.reasoningEffort,
-        updatedAt: new Date(),
-      })
-      .where(eq(threads.id, sessionId))
-      .returning();
-    if (!row) throw new NotFoundError("session not found");
-    return toSession(row);
-  });
+  const [row] = await getDb()
+    .update(threads)
+    .set({ ...input, updatedAt: new Date() })
+    .where(eq(threads.id, sessionId))
+    .returning();
+  if (!row) throw new NotFoundError("session not found");
+  return toSession(row);
 }
 
 export async function updateSessionExecutionPolicy(
   sessionId: string,
   input: { approvalPolicy: ApprovalPolicy; permissionProfile: BuiltInPermissionProfileId },
 ): Promise<Session> {
-  return getDb().transaction(async (tx) => {
-    await requireIdleSession(tx, sessionId, "session execution policy");
-    const [row] = await tx
-      .update(threads)
-      .set({
-        approvalPolicy: input.approvalPolicy,
-        permissionProfile: input.permissionProfile,
-        updatedAt: new Date(),
-      })
-      .where(eq(threads.id, sessionId))
-      .returning();
-    if (!row) throw new NotFoundError("session not found");
-    return toSession(row);
-  });
+  const [row] = await getDb()
+    .update(threads)
+    .set({ ...input, updatedAt: new Date() })
+    .where(eq(threads.id, sessionId))
+    .returning();
+  if (!row) throw new NotFoundError("session not found");
+  return toSession(row);
 }
 
 function isKnowledgeSourcePart(part: unknown, sourceId: string): boolean {

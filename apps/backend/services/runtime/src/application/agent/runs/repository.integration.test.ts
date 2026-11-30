@@ -845,27 +845,12 @@ test("client continuation validation and journal merge share the claim transacti
       .set({ status: "waiting", completedAt: null })
       .where(eq(threadTurns.id, claim.runId));
 
-    await getDb().update(threads).set({ approvalPolicy: "never" }).where(eq(threads.id, sessionId));
+    await updateSessionExecutionPolicy(sessionId, { approvalPolicy: "never", permissionProfile: ":read-only" });
+    await updateSessionModel(sessionId, { providerId: "new-provider", model: "new-model", reasoningEffort: "high" });
     await assert.rejects(
-      claimAgentRunOperation({
-        ...operation,
-        requestId: identifier("req"),
-        continuationMessage: response("policy-drift"),
-      }),
+      claimAgentRunOperation({ ...operation, providerId: "new-provider", continuationMessage: response("a") }),
       (error: unknown) => error instanceof ConflictError && error.code === "turn_snapshot_conflict",
     );
-    await getDb().update(threads).set({ approvalPolicy: "on-request" }).where(eq(threads.id, sessionId));
-    await getDb().update(threads).set({ permissionProfile: ":read-only" }).where(eq(threads.id, sessionId));
-    await assert.rejects(
-      claimAgentRunOperation({
-        ...operation,
-        requestId: identifier("req"),
-        continuationMessage: response("permission-drift"),
-      }),
-      (error: unknown) => error instanceof ConflictError && error.code === "turn_snapshot_conflict",
-    );
-    await getDb().update(threads).set({ permissionProfile: ":workspace" }).where(eq(threads.id, sessionId));
-
     const valid = { ...operation, continuationMessage: response("a") };
     const continued = await claimAgentRunOperation(valid);
     assert.equal(continued.runId, claim.runId, "tool continuation must retain the logical Turn identity");
@@ -880,6 +865,12 @@ test("client continuation validation and journal merge share the claim transacti
       stepNumber: 0,
     });
     assert.equal((await listAgentRunInputs(supplement))[0]?.state, "delivered");
+    assert.ok(!continued.duplicate);
+    assert.deepEqual(continued.settings, {
+      reasoningEffort: "medium",
+      approvalPolicy: "on-request",
+      permissionProfile: ":workspace",
+    });
     assert.equal(continued.startedAt, claim.startedAt);
     assert.equal(continued.attemptEpoch, claim.attemptEpoch + 1n);
     assert.equal((await getDb().select().from(threadTurns).where(eq(threadTurns.threadId, sessionId))).length, 1);
@@ -938,22 +929,6 @@ test("a waiting logical Turn blocks admission of a second Turn", { skip: !enable
     });
 
     assert.equal(await unfinishedSessionTurnId(sessionId), claim.runId);
-    await assert.rejects(
-      updateSessionModel(sessionId, {
-        providerId: "other-provider",
-        model: "other-model",
-        reasoningEffort: "high",
-      }),
-      (error: unknown) => error instanceof ConflictError && error.code === "active_run_exists",
-    );
-    await assert.rejects(
-      updateSessionExecutionPolicy(sessionId, {
-        approvalPolicy: "never",
-        permissionProfile: ":read-only",
-      }),
-      (error: unknown) => error instanceof ConflictError && error.code === "active_run_exists",
-    );
-
     await assert.rejects(
       claimAgentRunOperation({
         sessionId,

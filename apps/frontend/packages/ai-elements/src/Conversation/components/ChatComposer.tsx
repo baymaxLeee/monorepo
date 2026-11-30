@@ -27,6 +27,8 @@ type ChatComposerProps = {
     approvalPolicy: ApprovalPolicyValue;
     permissionProfile: PermissionProfileValue;
   }) => Promise<void>;
+  settingsDisabled: boolean;
+  nextStep: boolean;
   busy: boolean;
   runActive: boolean;
   activatedSkillName: string | null;
@@ -50,6 +52,8 @@ export const ChatComposer = memo(function ChatComposer({
   initialPermissionProfile,
   onUpdateExecutionPolicy,
   busy,
+  settingsDisabled,
+  nextStep,
   runActive,
   activatedSkillName,
   setActivatedSkillName,
@@ -65,6 +69,9 @@ export const ChatComposer = memo(function ChatComposer({
   const [reasoningEffort, setReasoningEffort] = useState(initialReasoningEffort);
   const [approvalPolicy, setApprovalPolicy] = useState(initialApprovalPolicy);
   const [permissionProfile, setPermissionProfile] = useState(initialPermissionProfile);
+
+  const [savingModel, setSavingModel] = useState(false);
+  const [savingPolicy, setSavingPolicy] = useState(false);
 
   useEffect(() => {
     setSelectedModelId(initialModelId);
@@ -83,6 +90,18 @@ export const ChatComposer = memo(function ChatComposer({
     return () => controller.abort();
   }, []);
 
+  async function updateModel(providerId: string, effort: ReasoningEffort) {
+    setSavingModel(true);
+    try {
+      await onUpdateModelBinding(providerId, effort);
+      setSelectedModelId(providerId);
+      setReasoningEffort(effort);
+    } catch {
+      // The API transport reports the failed update.
+    } finally {
+      setSavingModel(false);
+    }
+  }
   return (
     <ChatPrompt
       ref={promptRef}
@@ -164,12 +183,17 @@ export const ChatComposer = memo(function ChatComposer({
             approvalPolicy={approvalPolicy}
             permissionProfile={permissionProfile}
             onChange={(value) => {
-              void onUpdateExecutionPolicy(value).then(() => {
-                setApprovalPolicy(value.approvalPolicy);
-                setPermissionProfile(value.permissionProfile);
-              });
+              setSavingPolicy(true);
+              void onUpdateExecutionPolicy(value)
+                .then(() => {
+                  setApprovalPolicy(value.approvalPolicy);
+                  setPermissionProfile(value.permissionProfile);
+                })
+                .catch(() => {})
+                .finally(() => setSavingPolicy(false));
             }}
-            disabled={busy}
+            nextStep={nextStep}
+            disabled={settingsDisabled || savingPolicy}
           />
           <ChatContextUsage conversationId={id ?? ""} refreshKey={traceRefreshKey} running={busy} live={contextUsage} />
         </>
@@ -179,14 +203,15 @@ export const ChatComposer = memo(function ChatComposer({
           models={models}
           selectedModelId={selectedModelId}
           onSelectModel={(providerId) => {
-            void onUpdateModelBinding(providerId, reasoningEffort).then(() => setSelectedModelId(providerId));
+            void updateModel(providerId, reasoningEffort);
           }}
           reasoningEffort={reasoningEffort}
           onReasoningEffortChange={(effort) => {
             if (!selectedModelId) return;
-            void onUpdateModelBinding(selectedModelId, effort).then(() => setReasoningEffort(effort));
+            void updateModel(selectedModelId, effort);
           }}
-          disabled={busy}
+          nextStep={nextStep}
+          disabled={settingsDisabled || savingModel}
         />
       )}
     />

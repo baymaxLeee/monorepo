@@ -192,9 +192,19 @@ export class CommandSessions {
   close() {
     if (this.closed) return this.closed;
     this.closed = Promise.all(this.pending).then(() => undefined);
+    this.abortEntries();
+    return this.closed;
+  }
+
+  revoke() {
+    const drained = Promise.all(this.pending).then(() => undefined);
+    this.abortEntries();
+    return drained;
+  }
+
+  private abortEntries() {
     const entries = [...this.entries.values()];
     this.entries.clear();
     for (const entry of entries) entry.controller.abort(new Error("Process store closed"));
-    return this.closed;
   }
 }

@@ -37,6 +37,7 @@ import type { ContextCategoryId } from "../context/context-snapshot.js";
 import { activatedSkillNameFromParts, sessionFileIdFromUrl } from "../context/file-parts.js";
 import { loadInstructionContext } from "../context/instruction-loader.js";
 import { CONTEXT_COMPACTOR_VERSION, projectModelContext } from "../context/model-context.js";
+import { transformFilePartsForModel } from "../context/model-files.js";
 import {
   addUsage,
   EMPTY_USAGE,
@@ -158,7 +159,10 @@ function textFromUiMessage(message: AnyUIMessage): string {
     .trim();
 }
 
-function requestedOperation(input: RunAgentInput, latestMessage: AnyUIMessage): AgentRunOperation {
+function requestedOperation(
+  input: Pick<RunAgentInput, "trigger" | "messageId">,
+  latestMessage: AnyUIMessage,
+): AgentRunOperation {
   if (input.trigger === "regenerate-message") {
     if (!input.messageId) throw new RequestError("regeneration requires a target message id");
     return "regenerate-message";
@@ -258,7 +262,7 @@ export async function finalizeAfterAgentDisposal<T>(input: {
 export async function createAgentRunResponse(
   sessionId: string,
   uiMessagesInput: unknown[],
-  input: RunAgentInput,
+  input: Omit<RunAgentInput, "reasoningEffort">,
   toolCatalog: ToolCatalog,
 ): Promise<Response> {
   const provider = input.capabilities.provider;
@@ -312,8 +316,9 @@ export async function createAgentRunResponse(
     expectedRevision: input.expectedRevision,
     operation,
     targetMessageId: input.messageId ?? null,
+    clientCapabilities: input.capabilities.client,
     requestContext: {
-      reasoningEffort: input.reasoningEffort,
+      reasoningEffort: session.reasoningEffort,
       capabilitiesDigest: stableDigest({
         provider: providerResumeBinding(provider),
         media: input.capabilities.media,
@@ -348,10 +353,10 @@ export async function createAgentRunResponse(
     provider,
     claim,
     operation,
-    input,
+    input: { ...input, reasoningEffort: claim.settings.reasoningEffort as ReasoningEffort },
     toolCatalog,
-    approvalPolicy: session.approvalPolicy as ApprovalPolicy,
-    permissionProfile: session.permissionProfile as BuiltInPermissionProfileId,
+    approvalPolicy: claim.settings.approvalPolicy as ApprovalPolicy,
+    permissionProfile: claim.settings.permissionProfile as BuiltInPermissionProfileId,
   });
 }
 
@@ -443,10 +448,11 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
     };
     const pendingContextUsageEvents: ChatUIDataTypes["context-usage"][] = [];
     let contextUsageSink: ((event: ChatUIDataTypes["context-usage"]) => void) | null = null;
+    let contextProvider = () => provider;
     const publishContextUsage = (update: { snapshot: SessionContextSnapshot; estimated: boolean }) => {
       const event: ChatUIDataTypes["context-usage"] = {
-        contextWindow: provider.contextWindow,
-        autoCompactAt: resolveContextWindow(provider).compactAt,
+        contextWindow: contextProvider().contextWindow,
+        autoCompactAt: resolveContextWindow(contextProvider()).compactAt,
         usedTokens: update.snapshot.usedTokens,
         estimated: update.estimated,
         compacted: contextCompacted,
@@ -531,6 +537,14 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
           continuation: persistedContinuation,
           permissionHistory: modelUiMessages,
           provider,
+          replayInitialMessages: (destination) =>
+            projected.replayInitialMessages((messages) =>
+              transformFilePartsForModel(messages, {
+                sessionId: session.id,
+                signal: scope.signal,
+                supportsImageInput: destination.supportsImageInput,
+              }),
+            ),
           media: input.capabilities.media,
           client: input.capabilities.client,
           reasoningEffort: input.reasoningEffort,
@@ -563,7 +577,8 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
         toolCatalog,
         scope,
       );
-      const projected = await projectModelContext({
+      contextProvider = prepared.host.activeProvider;
+      const projected: Awaited<ReturnType<typeof projectModelContext>> = await projectModelContext({
         owner: leaseToken,
         sessionId: session.id,
         provider,
@@ -571,6 +586,7 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
         historyRevision: claim.historyRevision,
         historyDigest: stableDigest(modelUiMessages),
         instructionDigest: stableDigest(prepared.settings.instructions ?? null),
+        currentInstructionDigest: () => stableDigest(prepared.host.activeInstructions()),
         toolCatalogDigest: prepared.host.catalogDigest,
         abortSignal: scope.signal,
         tools: prepared.settings.tools,
@@ -711,8 +727,8 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
           messageId: assistantMessageId,
           messageMetadata: {
             runId,
-            providerId: provider.id,
-            model: provider.model,
+            providerId: turn.host.activeProvider().id,
+            model: turn.host.activeProvider().model,
             responseId: initialLineage.responseId,
             parentResponseId: initialLineage.parentResponseId,
             status: "streaming",
@@ -755,8 +771,8 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
         }
         const metadata: ChatMessageMetadata = {
           runId,
-          providerId: provider.id,
-          model: provider.model,
+          providerId: turn.host.activeProvider().id,
+          model: turn.host.activeProvider().model,
           responseId: lineage.responseId,
           parentResponseId: lineage.parentResponseId,
           status: aborted ? "cancelled" : failed ? "failed" : "completed",
@@ -810,8 +826,8 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
               const terminalStatus = aborted ? "cancelled" : terminalError ? "failed" : "completed";
               const metadata: ChatMessageMetadata = {
                 runId,
-                providerId: provider.id,
-                model: provider.model,
+                providerId: turn.host.activeProvider().id,
+                model: turn.host.activeProvider().model,
                 responseId: lineage.responseId,
                 parentResponseId: lineage.parentResponseId,
                 status: terminalStatus,

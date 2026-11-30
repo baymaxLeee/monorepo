@@ -43,11 +43,13 @@ export function ExecutionPolicy({
   permissionProfile,
   onChange,
   disabled,
+  nextStep,
 }: {
   approvalPolicy: ApprovalPolicyValue;
   permissionProfile: PermissionProfileValue;
   onChange?: (value: ExecutionPolicyValue) => void;
   disabled?: boolean;
+  nextStep?: boolean;
 }) {
   const locked = disabled || !onChange;
   const mode = authorizationModeFromExecutionPolicy({ approvalPolicy, permissionProfile });
@@ -70,6 +72,7 @@ export function ExecutionPolicy({
         <SelectValue>{authorizationModeLabels[mode]}</SelectValue>
       </SelectTrigger>
       <SelectContent className="min-w-80">
+        {nextStep && <div className="px-2 py-1 text-xs text-muted-foreground">授权策略 · 下次模型调用生效</div>}
         <SelectItem value="ask-for-approval">
           <span className="flex flex-col">
             <span>请求批准</span>

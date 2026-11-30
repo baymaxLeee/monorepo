@@ -79,3 +79,7 @@ DELETE FROM conversations
 WHERE id = $1 AND user_id = $2 AND tenant_id = $3 AND workspace_id = $4
     AND state = 'deleting' AND runtime_thread_id = $5
 RETURNING *;
+
+-- name: GetStepProviderOwner :one
+SELECT user_id, tenant_id, workspace_id FROM conversations
+WHERE runtime_thread_id = $1 AND state = 'ready';

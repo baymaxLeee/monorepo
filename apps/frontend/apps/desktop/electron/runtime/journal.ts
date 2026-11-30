@@ -109,7 +109,7 @@ export class LocalJournal {
     this.db = new DatabaseSync(join(directory, "runtime-v2.sqlite"));
     this.db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;");
     const version = Number(this.db.prepare("PRAGMA user_version").get()?.user_version ?? 0);
-    if (![0, 2, 3, 4, 5].includes(version)) {
+    if (![0, 2, 3, 4, 5, 6].includes(version)) {
       this.db.close();
       throw new Error("本地 runtime 数据版本不兼容，请升级桌面应用");
     }
@@ -200,6 +200,44 @@ export class LocalJournal {
             AND json_type(value,'$.metadata.startedAt')='text';
         PRAGMA user_version=5;
         COMMIT;`);
+    }
+    if (version < 6) {
+      this.db.exec(`BEGIN IMMEDIATE;
+        ALTER TABLE thread_turns ADD COLUMN settings TEXT CHECK(json_valid(settings));
+        UPDATE thread_turns SET settings=(
+          SELECT json_object('providerId',json_extract(metadata,'$.providerId'),
+            'reasoningEffort',json_extract(metadata,'$.reasoningEffort'),
+            'approvalPolicy',json_extract(metadata,'$.approvalPolicy'),
+            'permissionProfile',json_extract(metadata,'$.permissionProfile'))
+          FROM threads WHERE threads.id=thread_turns.thread_id)
+          WHERE status IN ('running','waiting');
+        PRAGMA user_version=6;
+        COMMIT;`);
+    }
+  }
+
+  turnSettings(turnId: string) {
+    const row = this.db.prepare("SELECT settings FROM thread_turns WHERE id=?").get(turnId);
+    if (typeof row?.settings !== "string") throw new Error("本地轮次缺少执行设置");
+    return JSON.parse(row.settings) as Pick<
+      LocalThread,
+      "providerId" | "reasoningEffort" | "approvalPolicy" | "permissionProfile"
+    >;
+  }
+
+  captureStep(turnId: string, settings: ReturnType<LocalJournal["turnSettings"]>, model: string) {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.db.prepare("UPDATE thread_turns SET settings=? WHERE id=?").run(JSON.stringify(settings), turnId);
+      this.db
+        .prepare(
+          "INSERT INTO turn_models(turn_id,provider_id,model) VALUES(?,?,?) ON CONFLICT(turn_id) DO UPDATE SET provider_id=excluded.provider_id,model=excluded.model",
+        )
+        .run(turnId, settings.providerId, model);
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
     }
   }
 
@@ -309,8 +347,8 @@ export class LocalJournal {
         const terminal = !["running", "waiting"].includes(thread.status);
         const row = this.db
           .prepare(
-            `INSERT INTO thread_turns(id,thread_id,status,started_at,completed_at,duration_ms,error)
-             VALUES($turn,$thread,$status,$now,$end,CASE WHEN $end IS NOT NULL THEN coalesce($duration,0) END,$error)
+            `INSERT INTO thread_turns(id,thread_id,status,started_at,completed_at,duration_ms,error,settings)
+             VALUES($turn,$thread,$status,$now,$end,CASE WHEN $end IS NOT NULL THEN coalesce($duration,0) END,$error,$settings)
              ON CONFLICT(id) DO UPDATE SET
                status=excluded.status,
                completed_at=COALESCE(thread_turns.completed_at, excluded.completed_at),
@@ -327,6 +365,12 @@ export class LocalJournal {
             end: terminal ? thread.updatedAt : null,
             duration: durationMs ?? null,
             error: thread.error,
+            settings: JSON.stringify({
+              providerId: thread.providerId,
+              reasoningEffort: thread.reasoningEffort,
+              approvalPolicy: thread.approvalPolicy,
+              permissionProfile: thread.permissionProfile,
+            }),
           });
         startedAt = String(row!.started_at);
       }

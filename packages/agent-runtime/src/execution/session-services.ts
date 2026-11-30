@@ -1,5 +1,10 @@
 import { CommandSessions } from "./command-sessions.js";
-import { applyAdditionalPermissions, type AdditionalPermissionProfile, type PermissionProfile } from "./permissions.js";
+import {
+  applyAdditionalPermissions,
+  type AdditionalPermissionProfile,
+  type PermissionProfile,
+  validateAdditionalPermissions,
+} from "./permissions.js";
 import { ProcessManager } from "./process-manager.js";
 
 /** Services with session lifetime, independent of the current model Turn. */
@@ -8,7 +13,8 @@ export class SessionServices {
   readonly processes = new ProcessManager();
   private permissionGrants: AdditionalPermissionProfile = {};
 
-  applyPermissionGrants(profile: PermissionProfile) {
+  applyPermissionGrants(profile: PermissionProfile, immutableWriteRoots?: readonly string[]) {
+    validateAdditionalPermissions(profile, this.permissionGrants, { immutableWriteRoots });
     return applyAdditionalPermissions(profile, this.permissionGrants);
   }
 
@@ -27,6 +33,12 @@ export class SessionServices {
         : {}),
       ...(this.permissionGrants.network || permissions.network ? { network: { enabled: true } } : {}),
     };
+  }
+
+  async stopProcesses() {
+    const drained = this.commands.revoke();
+    this.processes.closeAll();
+    await drained;
   }
 
   async close() {

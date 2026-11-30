@@ -100,6 +100,7 @@ type ConversationIntent struct {
 }
 
 type Repository interface {
+	StepProviderOwner(context.Context, string) (AuthContext, error)
 	FeedbackRepository
 	Ping(context.Context) error
 	Reserve(context.Context, AuthContext, ConversationIntent) (Conversation, error)

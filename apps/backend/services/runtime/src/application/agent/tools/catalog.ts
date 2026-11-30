@@ -130,6 +130,8 @@ export class ToolCatalog {
       activatedSkill,
       contributions: { skills: [...portableTools.skills] },
       environment: cloudAdapters.environment,
+      activatePolicy: cloudAdapters.activatePolicy,
+      setModel: portableTools.setModel,
       permissionProfile: cloudAdapters.permissionProfile,
       processManager: cloudAdapters.processManager,
       toolApproval: cloudAdapters.toolApproval,

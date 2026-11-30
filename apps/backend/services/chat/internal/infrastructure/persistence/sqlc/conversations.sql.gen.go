@@ -264,6 +264,24 @@ func (q *Queries) GetConversation(ctx context.Context, arg GetConversationParams
 	return i, err
 }
 
+const getStepProviderOwner = `-- name: GetStepProviderOwner :one
+SELECT user_id, tenant_id, workspace_id FROM conversations
+WHERE runtime_thread_id = $1 AND state = 'ready'
+`
+
+type GetStepProviderOwnerRow struct {
+	UserID      string
+	TenantID    string
+	WorkspaceID string
+}
+
+func (q *Queries) GetStepProviderOwner(ctx context.Context, runtimeThreadID *string) (GetStepProviderOwnerRow, error) {
+	row := q.db.QueryRow(ctx, getStepProviderOwner, runtimeThreadID)
+	var i GetStepProviderOwnerRow
+	err := row.Scan(&i.UserID, &i.TenantID, &i.WorkspaceID)
+	return i, err
+}
+
 const listConversations = `-- name: ListConversations :many
 SELECT id, state, operation, runtime_thread_id, create_request_id, create_fingerprint, runtime_request, source_conversation_id, source_message_id, user_id, tenant_id, workspace_id, title, plugin_selections_json, attempt_count, next_attempt_at, last_error, created_at, updated_at, plugin_bindings_source
 FROM conversations

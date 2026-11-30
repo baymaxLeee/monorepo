@@ -84,7 +84,7 @@ func Run(ctx context.Context) error {
 
 	server := &http.Server{
 		Addr:              fmt.Sprintf(":%d", config.Port),
-		Handler:           httpapi.New(service),
+		Handler:           httpapi.New(service, config.RuntimeCallerToken),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	serverErrors := make(chan error, 1)

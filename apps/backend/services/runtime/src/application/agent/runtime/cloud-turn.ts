@@ -21,9 +21,12 @@ import type { ToolSet } from "ai";
 import { agentModelTelemetry, finishSpan, runWithActiveSpan, startSpan } from "#runtime/foundation";
 
 import { getServerSettings } from "../../../config/server.js";
+import { resolveStepProvider } from "../../../infrastructure/clients/step-provider.js";
 import { logger } from "../../../infrastructure/observability/logger.js";
 import { createInferenceModel } from "../../inference/provider.js";
+import { getSessionRow } from "../../sessions.js";
 import { RunSandbox } from "../adapters/cloud-sandbox.js";
+import { createRuntimePortableToolModel } from "../adapters/core-tools.js";
 import { estimateSessionContext, type ContextEstimate } from "../context/context-snapshot.js";
 import {
   captureModelStepContext,
@@ -115,7 +118,8 @@ function withActiveToolSpans(
 }
 
 export async function prepareCloudTurn(input: CloudTurnInput, toolCatalog: ToolCatalog, scope: TurnScope) {
-  const provider = input.provider;
+  let provider = input.provider;
+  let { reasoningEffort, approvalPolicy, permissionProfile } = input;
   const loadSkillBody = input.loadSkillBody;
   const loadSkillFile = input.loadSkillFile;
   const skillSource = {
@@ -182,15 +186,17 @@ export async function prepareCloudTurn(input: CloudTurnInput, toolCatalog: ToolC
     sessionId: input.sessionId,
     media: input.media,
   };
-  const instructions = buildInstructionPlan({
-    input: { ...input.instructionInput, activatedSkill: resolvedTools.activatedSkill },
-    contributions: resolvedTools.contributions,
-    environment: resolvedTools.environment,
-  }).render();
-  const providerBinding = createInferenceModel(provider, input.reasoningEffort);
+  const renderInstructions = () =>
+    buildInstructionPlan({
+      input: { ...input.instructionInput, activatedSkill: resolvedTools.activatedSkill },
+      contributions: resolvedTools.contributions,
+      environment: resolvedTools.environment,
+    }).render();
+  let instructions = renderInstructions();
+  let providerBinding = createInferenceModel(provider, input.reasoningEffort);
   const providerModel = providerBinding.model;
-  const compactionModel = createInferenceModel(provider, input.reasoningEffort, "stateless").model;
-  const responseChain = new StoredResponseChain(providerBinding.continuation, {
+  let compactionModel = createInferenceModel(provider, input.reasoningEffort, "stateless").model;
+  let responseChain = new StoredResponseChain(providerBinding.continuation, {
     previousResponseId: input.previousResponseId,
     resetReason: input.previousResponseResetReason,
   });
@@ -278,6 +284,38 @@ export async function prepareCloudTurn(input: CloudTurnInput, toolCatalog: ToolC
     onHistoryReplacement: () => {
       responseChain.reset("history_replaced");
     },
+    captureStep: async () => {
+      const next = await getSessionRow(input.sessionId);
+      const changedProvider = next.providerId !== provider.id || next.model !== provider.model;
+      const changedModel = changedProvider || next.reasoningEffort !== reasoningEffort;
+      if (changedProvider) {
+        provider = await resolveStepProvider(input.sessionId, next.providerId, scope.signal);
+        if (provider.model !== next.model) throw new Error("Selected model changed before step authorization");
+      }
+      if (changedModel) {
+        reasoningEffort = next.reasoningEffort as typeof reasoningEffort;
+        resolvedTools.setModel(createRuntimePortableToolModel(provider, reasoningEffort));
+        providerBinding = createInferenceModel(provider, reasoningEffort);
+        compactionModel = createInferenceModel(provider, reasoningEffort, "stateless").model;
+        if (changedProvider)
+          responseChain = new StoredResponseChain(providerBinding.continuation, { resetReason: "model_changed" });
+      }
+      if (next.approvalPolicy !== approvalPolicy || next.permissionProfile !== permissionProfile) {
+        approvalPolicy = next.approvalPolicy as typeof approvalPolicy;
+        permissionProfile = next.permissionProfile as typeof permissionProfile;
+        sandbox.setHelperPermissionProfile(await resolvedTools.activatePolicy(approvalPolicy, permissionProfile));
+        instructions = renderInstructions();
+      }
+      scope.signal.throwIfAborted();
+      return {
+        model: providerBinding.model,
+        contextLimits: provider,
+        compactionModel,
+        remoteCompaction: providerBinding.remoteCompaction,
+        instructions,
+        replayInitialMessages: changedProvider ? await input.replayInitialMessages?.(provider) : undefined,
+      };
+    },
     prepareStep: async ({ messages }) => {
       const changes = (await sandbox.consumeExternalFileChanges()).map((change) => change.path);
       return { messages: appendWorkspaceChangeEvent(messages, changes) };
@@ -298,15 +336,19 @@ export async function prepareCloudTurn(input: CloudTurnInput, toolCatalog: ToolC
           "gen_ai.request.model": provider.model,
         }),
       );
-      return observe(
-        "start model step",
-        startModelStep({
-          runId: input.runId,
-          attemptEpoch: input.attemptEpoch,
-          stepNumber: currentStepNumber,
+      return startModelStep({
+        runId: input.runId,
+        attemptEpoch: input.attemptEpoch,
+        stepNumber: currentStepNumber,
+        model: provider.model,
+        stepSettings: {
+          providerId: provider.id,
           model: provider.model,
-        }),
-      );
+          reasoningEffort,
+          approvalPolicy,
+          permissionProfile,
+        },
+      });
     },
     onChunk: modelRetry.onChunk,
     onError: modelRetry.onError,
@@ -407,6 +449,8 @@ export async function prepareCloudTurn(input: CloudTurnInput, toolCatalog: ToolC
     sandbox,
     host: {
       sandbox,
+      activeProvider: () => provider,
+      activeInstructions: () => instructions,
       catalogDigest: resolvedTools.catalogDigest,
       responseLineage: () => responseChain.lineage(),
     },

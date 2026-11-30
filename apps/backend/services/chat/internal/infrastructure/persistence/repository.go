@@ -329,3 +329,11 @@ func conversationID() (string, error) {
 	}
 	return hex.EncodeToString(value), nil
 }
+
+func (repository *Repository) StepProviderOwner(ctx context.Context, sessionID string) (application.AuthContext, error) {
+	row, err := repository.queries.GetStepProviderOwner(ctx, &sessionID)
+	if err != nil {
+		return application.AuthContext{}, err
+	}
+	return application.AuthContext{UserID: row.UserID, TenantID: row.TenantID, WorkspaceID: row.WorkspaceID}, nil
+}

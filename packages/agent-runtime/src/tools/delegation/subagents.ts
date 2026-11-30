@@ -318,19 +318,17 @@ function modelReport(payload: z.infer<typeof subagentsPayloadSchema>): string {
     .join("\n\n");
 }
 
-export function createSubagentsManifest<CONTEXT extends Record<string, unknown> = Record<string, never>>({
-  runner,
-  contextSchema,
-  observer,
-}: {
+export function createSubagentsManifest<CONTEXT extends Record<string, unknown> = Record<string, never>>(binding: {
   runner: SubagentTurnRunner;
   contextSchema?: FlexibleSchema<CONTEXT>;
   observer?: SubagentObserver<CONTEXT>;
 }) {
+  const { contextSchema, observer } = binding;
   const execute = async function* (
     { tasks }: z.infer<typeof subagentsInputSchema>,
     options: ToolExecutionOptions<CONTEXT>,
   ) {
+    const runner = binding.runner;
     options.abortSignal?.throwIfAborted();
     const states: SubagentState[] = tasks.map((task) => ({ id: task.id, task: task.task, status: "running" }));
     const queue = createEventQueue<SubagentEvent>();

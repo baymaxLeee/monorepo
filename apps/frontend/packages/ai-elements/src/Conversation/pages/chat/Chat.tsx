@@ -415,6 +415,8 @@ export function ChatSession({
           initialPermissionProfile={(detail?.permission_profile as PermissionProfileValue | undefined) ?? ":workspace"}
           onUpdateExecutionPolicy={updateExecutionPolicy}
           busy={busy}
+          nextStep={Boolean(activeRunId) || runActive || pageToolWaiting}
+          settingsDisabled={!historyReady || historyMutationPending || detail?.id !== id}
           runActive={runActive && !pageToolWaiting}
           activatedSkillName={activatedSkillName}
           setActivatedSkillName={setActivatedSkillName}

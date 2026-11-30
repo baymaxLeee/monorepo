@@ -22,9 +22,9 @@ export function LocalComposerStartControls({
   return (
     <>
       <ExecutionPolicy
+        nextStep={busy || state.status === "waiting"}
         approvalPolicy={state.approvalPolicy}
         permissionProfile={state.permissionProfile}
-        disabled={busy || state.status === "waiting"}
         onChange={({ approvalPolicy, permissionProfile }) => onExecutionPolicyChange(approvalPolicy, permissionProfile)}
       />
       <ContextUsage value={state.contextUsage} loading={busy} />
@@ -36,25 +36,23 @@ export function LocalComposerEndControls({
   models,
   fallbackModel,
   state,
-  busy,
   onModelChange,
   onReasoningChange,
 }: {
   models: ReadonlyArray<{ id: string; model: string }>;
   fallbackModel: { id: string; model: string };
   state: LocalComposerState;
-  busy: boolean;
   onModelChange: (providerId: string) => void;
   onReasoningChange: (reasoningEffort: LocalThread["reasoningEffort"]) => void;
 }) {
   return (
     <ChatComposerControls
       models={models.length > 0 ? models : [fallbackModel]}
+      nextStep={state.status === "running" || state.status === "waiting"}
       selectedModelId={state.providerId}
       onSelectModel={onModelChange}
       reasoningEffort={state.reasoningEffort}
       onReasoningEffortChange={onReasoningChange}
-      disabled={busy || state.status === "waiting"}
     />
   );
 }

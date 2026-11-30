@@ -31,7 +31,7 @@ function networkViolationHint(command: string): SandboxViolation | undefined {
 }
 
 export function localExecutionTools(
-  thread: LocalThread,
+  thread: Pick<LocalThread, "workspace" | "approvalPolicy">,
   workspaces: LocalWorkspaces,
   activePermission: ReturnType<typeof compilePermissionProfile>,
   orchestrator: ToolOrchestrator,

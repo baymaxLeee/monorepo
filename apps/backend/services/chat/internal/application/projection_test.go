@@ -126,3 +126,25 @@ func TestRuntimeRunBodyResolvesUserAttachmentInMappedSession(t *testing.T) {
 		}
 	}
 }
+
+func TestContinuationResolvesRecordedProviderAfterDefaultsChange(t *testing.T) {
+	runtime := &sagaRuntimeStub{do: func(RuntimeRequest) (*http.Response, error) {
+		return runtimeJSON(http.StatusOK, `{"provider_id":"new","messages":[{"id":"answer","role":"assistant","content":{"metadata":{"providerId":"original"}}}]}`), nil
+	}}
+	service := NewService(&titleRepositoryStub{}, runtime, titleCapabilityResolverStub{})
+	product := Conversation{RuntimeThreadID: "thread"}
+	input := map[string]any{"trigger": "submit-message", "messageId": "answer", "message": map[string]any{"role": "assistant", "metadata": map[string]any{"providerId": "forged"}}}
+	selected, err := service.runtimeProviderSelection(t.Context(), http.Header{}, product, input)
+	if err != nil || selected == nil || *selected != "original" {
+		t.Fatalf("continuation selected %v: %v", selected, err)
+	}
+	input["messageId"] = "missing"
+	if _, err := service.runtimeProviderSelection(t.Context(), http.Header{}, product, input); err == nil {
+		t.Fatal("accepted an unknown continuation target")
+	}
+	input["trigger"] = "regenerate-message"
+	selected, err = service.runtimeProviderSelection(t.Context(), http.Header{}, product, input)
+	if err != nil || selected == nil || *selected != "new" {
+		t.Fatalf("new Turn selected %v: %v", selected, err)
+	}
+}

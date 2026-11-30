@@ -12,20 +12,7 @@ import { inferenceResponse } from "../../../application/inference/policy.js";
 import { resolveInferenceProvider } from "../../../application/inference/service.js";
 import { workspaceFilename } from "../../../application/workspace-paths.js";
 import { storageClient, uploadAsset } from "../../../infrastructure/clients/storage.js";
-import { mediaCapabilitiesSchema } from "../../../infrastructure/provider/capability.js";
-
-const providerCapabilitySchema = z
-  .object({
-    id: z.string().min(1).max(32),
-    model: z.string().min(1).max(128),
-    baseUrl: z.url().max(2_048),
-    apiKey: z.string().min(1).max(16_384),
-    contextWindow: z.number().int().positive(),
-    maxOutputTokens: z.number().int().nonnegative(),
-    supportsImageInput: z.boolean(),
-    providerKind: z.string().max(64).optional(),
-  })
-  .strict();
+import { mediaCapabilitiesSchema, providerCapabilitySchema } from "../../../infrastructure/provider/capability.js";
 
 export const localInferenceRoutes = new Hono();
 const regularBodyLimit = bodyLimit({ maxSize: 2 * 1024 * 1024 });

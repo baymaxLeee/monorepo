@@ -113,8 +113,7 @@ const openapi = {
         parameters: [pathParam],
         requestBody: { required: true, content: { "application/json": { schema: ref("UpdateSessionModelInput") } } },
         responses: {
-          "200": jsonResponse("updated conversation model binding", ref("Session")),
-          "409": { description: "conversation has an active run" },
+          "200": jsonResponse("model and reasoning settings for the next model step", ref("Session")),
         },
       },
     },
@@ -127,8 +126,7 @@ const openapi = {
           content: { "application/json": { schema: ref("UpdateSessionExecutionPolicyInput") } },
         },
         responses: {
-          "200": jsonResponse("updated conversation execution policy", ref("Session")),
-          "409": { description: "conversation has an active run" },
+          "200": jsonResponse("execution policy settings for the next model step", ref("Session")),
         },
       },
     },

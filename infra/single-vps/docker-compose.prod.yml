@@ -407,6 +407,7 @@ services:
       RUNTIME_SERVICE_URL: http://runtime:8015
       ADMIN_RPC_TARGET: admin:9001
       INTERNAL_API_TOKEN: ${CHAT_INTERNAL_API_TOKEN:?CHAT_INTERNAL_API_TOKEN is required}
+      INTERNAL_SERVICE_TOKENS: '{"runtime":"${RUNTIME_INTERNAL_API_TOKEN:?RUNTIME_INTERNAL_API_TOKEN is required}"}'
     <<: *restart_policy
 
   runtime:
@@ -429,6 +430,7 @@ services:
       REDIS_HOST: redis
       REDIS_PORT: "6379"
       REDIS_DB: "2"
+      CHAT_SERVICE_URL: http://chat:8009
       KNOWLEDGE_SERVICE_URL: http://knowledge:8010
       CANVAS_SERVICE_URL: http://canvas:8012
       STORAGE_RPC_TARGET: storage:9013

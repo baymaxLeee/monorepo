@@ -396,6 +396,9 @@ def validate_service_identities(services: dict[str, dict[str, Any]]) -> None:
         target: {source for source, config in services.items() if "rpc" in config["bindings"].get(target, [])}
         for target in services
     }
+    # The two authenticated HTTP edges reuse the same workload identities as RPC.
+    rpc_consumers["chat"].add("runtime")
+    rpc_consumers["runtime"].add("chat")
     surfaces = {
         ".env.example": {service_id: env_from_example(service_id) for service_id in services},
         "K8s Secret": {

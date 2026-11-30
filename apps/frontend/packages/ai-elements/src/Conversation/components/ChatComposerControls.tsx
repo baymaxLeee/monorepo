@@ -23,6 +23,7 @@ export interface ChatComposerControlsProps {
   reasoningEffort?: ReasoningEffort;
   onReasoningEffortChange?: (effort: ReasoningEffort) => void;
   disabled?: boolean;
+  nextStep?: boolean;
 }
 
 export type ReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
@@ -44,6 +45,7 @@ export function ChatComposerControls({
   reasoningEffort,
   onReasoningEffortChange,
   disabled,
+  nextStep,
 }: ChatComposerControlsProps) {
   const [open, setOpen] = useState(false);
   const selectedModel = models.find((model) => model.id === selectedModelId);
@@ -78,7 +80,9 @@ export function ChatComposerControls({
         {triggerContent}
       </PopoverTrigger>
       <PopoverContent side="top" sideOffset={8} align="end" className="w-80 p-2">
-        <div className="px-2 pt-1 pb-2 text-xs font-medium text-muted-foreground">模型</div>
+        <div className="px-2 pt-1 pb-2 text-xs font-medium text-muted-foreground">
+          {nextStep ? "模型 · 下次模型调用生效" : "模型"}
+        </div>
         <Command>
           <CommandInput placeholder="搜索模型…" />
           <CommandList className="max-h-48">
@@ -89,7 +93,7 @@ export function ChatComposerControls({
                   key={model.id}
                   value={`${model.model} ${model.id}`}
                   aria-label={model.model}
-                  disabled={!onSelectModel}
+                  disabled={disabled || !onSelectModel}
                   onSelect={() => onSelectModel?.(model.id)}
                 >
                   <span className="min-w-0 flex-1 truncate">{model.model}</span>
@@ -112,7 +116,7 @@ export function ChatComposerControls({
                   size="sm"
                   className="h-7 flex-1 px-2 text-xs"
                   aria-label={option.label}
-                  disabled={!onReasoningEffortChange}
+                  disabled={disabled || !onReasoningEffortChange}
                   onClick={() => onReasoningEffortChange?.(option.id)}
                 >
                   {option.label}

@@ -60,6 +60,7 @@ test("custom caller credentials pass when every receiver map agrees", (t) => {
     JSON.stringify({ canvas: tokens.canvas, chat: tokens.chat, knowledge: tokens.knowledge }),
   );
   set("canvas", "INTERNAL_SERVICE_TOKENS", JSON.stringify({ runtime: tokens.runtime }));
+  set("chat", "INTERNAL_SERVICE_TOKENS", JSON.stringify({ runtime: tokens.runtime }));
   set("knowledge", "INTERNAL_SERVICE_TOKENS", JSON.stringify({ runtime: tokens.runtime }));
   set("runtime", "INTERNAL_SERVICE_TOKENS", JSON.stringify({ chat: tokens.chat }));
   set(

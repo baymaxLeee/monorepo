@@ -1,7 +1,7 @@
 import { type SubagentObserver, type PortableToolModel } from "@repo/agent-runtime";
 
 import { finishSpan, startSpan } from "#runtime/foundation";
-import type { LanguageProviderSnapshot } from "#runtime/provider-model";
+import type { LanguageProviderSnapshot, ReasoningEffort } from "#runtime/provider-model";
 import { createProviderModelBinding } from "#runtime/provider-model";
 
 import { subagentToolContextSchema, type SubagentToolContext } from "../tools/context.js";
@@ -35,8 +35,9 @@ function runtimeSubagentObserver(): SubagentObserver<SubagentToolContext> {
 
 export function createRuntimePortableToolModel(
   provider: LanguageProviderSnapshot,
+  reasoningEffort?: ReasoningEffort,
 ): PortableToolModel<SubagentToolContext> {
-  const binding = createProviderModelBinding(provider, { parallelToolCalls: true });
+  const binding = createProviderModelBinding(provider, { parallelToolCalls: true, reasoningEffort });
   return {
     name: provider.model,
     model: binding.model,

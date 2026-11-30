@@ -52,20 +52,25 @@ export function createPortableToolRegistry<CONTEXT extends Record<string, unknow
   if (!researchTools.web_search || !researchTools.web_fetch) {
     throw new Error("portable research tools are unavailable");
   }
-  const subagentRunner = createSubagentTurnRunner({
-    modelName: model.name,
-    model: model.model,
-    instructions: DEFAULT_SUBAGENT_INSTRUCTIONS,
-    contextLimits: model.contextLimits,
-    maxOutputTokens: model.contextLimits.maxOutputTokens,
-    tools: {
-      web_search: researchTools.web_search,
-      web_fetch: researchTools.web_fetch,
-    },
-    toolsContext: {},
-  });
+  const buildRunner = (model: PortableToolModel<CONTEXT>) =>
+    createSubagentTurnRunner({
+      modelName: model.name,
+      model: model.model,
+      instructions: DEFAULT_SUBAGENT_INSTRUCTIONS,
+      contextLimits: model.contextLimits,
+      maxOutputTokens: model.contextLimits.maxOutputTokens,
+      tools: {
+        web_search: researchTools.web_search,
+        web_fetch: researchTools.web_fetch,
+      },
+      toolsContext: {},
+    });
 
+  let runner = buildRunner(model);
   return {
+    setModel(next: PortableToolModel<CONTEXT>) {
+      runner = buildRunner(next);
+    },
     manifests: [
       webSearchManifest,
       webFetchManifest,
@@ -73,7 +78,9 @@ export function createPortableToolRegistry<CONTEXT extends Record<string, unknow
       ...createPlanningToolManifests(),
       ...(uiAgent ? createUIAgentToolManifests() : []),
       createSubagentsManifest({
-        runner: subagentRunner,
+        get runner() {
+          return runner;
+        },
         ...(model.contextSchema ? { contextSchema: model.contextSchema } : {}),
         ...(model.observer ? { observer: model.observer } : {}),
       }),

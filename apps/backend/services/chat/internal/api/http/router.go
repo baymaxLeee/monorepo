@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"io"
@@ -26,13 +27,23 @@ type Router struct {
 	readiness *readiness
 }
 
-func New(service *application.Service) http.Handler {
+func New(service *application.Service, runtimeToken string) http.Handler {
 	transport := &Router{service: service, readiness: newReadiness()}
 	transport.readiness.ready()
 	router := httpserver.New("chat")
 	router.GET("/healthz", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"status": "ok"}) })
 	router.GET("/livez", transport.liveness)
 	router.GET("/readyz", transport.ready)
+
+	router.POST("/internal/sessions/:sessionID/providers/:providerID", func(c *gin.Context) {
+		if runtimeToken == "" || c.GetHeader("X-Caller-Service") != "runtime" || subtle.ConstantTimeCompare([]byte(c.GetHeader("X-Internal-Token")), []byte(runtimeToken)) != 1 {
+			c.AbortWithStatus(http.StatusUnauthorized)
+			return
+		}
+		capability, err := service.ResolveStepProvider(c.Request.Context(), c.Param("sessionID"), c.Param("providerID"))
+		c.Header("Cache-Control", "no-store")
+		writeResult(c.Writer, c.Request, http.StatusOK, capability, err)
+	})
 
 	api := router.Group("")
 	api.Use(transport.requireReady, requireAuth)

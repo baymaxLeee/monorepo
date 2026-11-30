@@ -3265,10 +3265,7 @@
                 }
               }
             },
-            "description": "updated conversation execution policy"
-          },
-          "409": {
-            "description": "conversation has an active run"
+            "description": "execution policy settings for the next model step"
           }
         }
       }
@@ -3651,10 +3648,7 @@
                 }
               }
             },
-            "description": "updated conversation model binding"
-          },
-          "409": {
-            "description": "conversation has an active run"
+            "description": "model and reasoning settings for the next model step"
           }
         }
       }

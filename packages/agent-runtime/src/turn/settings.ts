@@ -1,5 +1,5 @@
 import type { LanguageModelV4, LanguageModelV4Middleware } from "@ai-sdk/provider";
-import type { StreamTextOnChunkCallback, ToolLoopAgentSettings, ToolSet } from "ai";
+import type { ModelMessage, StreamTextOnChunkCallback, ToolLoopAgentSettings, ToolSet } from "ai";
 
 import type { ModelContextLimits } from "../context/budget.js";
 import type { ContextCompactionEvent } from "../context/compaction.js";
@@ -31,6 +31,15 @@ export type RuntimeTurnSettings<C extends Record<string, unknown>> = Omit<
   onContextUsage?: (activeContextTokens: number) => void | Promise<void>;
   onCompaction?: (event: ContextCompactionEvent) => void;
   compactionRetry?: ModelStreamRetryPolicy;
+  /** Capture once per SDK step, including after steering. Retries reuse the captured binding. */
+  captureStep?: () => Promise<{
+    model: LanguageModelV4;
+    contextLimits: ModelContextLimits;
+    compactionModel: LanguageModelV4;
+    remoteCompaction?: RemoteCompactionAdapter;
+    instructions?: SdkLoopSettings<C>["instructions"];
+    replayInitialMessages?: ModelMessage[];
+  }>;
   middleware?: LanguageModelV4Middleware[];
   /** AI SDK current-step provider stream retries. Hosts must classify safe
    * retry boundaries before surfacing an error part to the loop. */

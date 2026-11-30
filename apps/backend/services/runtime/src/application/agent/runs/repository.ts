@@ -343,6 +343,24 @@ export async function persistTurnResumeEnvelope(
   });
 }
 
+export interface CapturedStepSettings {
+  providerId: string;
+  model: string;
+  reasoningEffort: string;
+  approvalPolicy: string;
+  permissionProfile: string;
+}
+
+async function latestStepSettings(tx: RuntimeTransaction, runId: string, epoch: bigint) {
+  const [step] = await tx
+    .select({ metadata: turnSteps.metadata })
+    .from(turnSteps)
+    .where(and(eq(turnSteps.turnId, runId), eq(turnSteps.attemptEpoch, epoch), eq(turnSteps.kind, "model")))
+    .orderBy(desc(turnSteps.stepIndex))
+    .limit(1);
+  return step?.metadata?.step_settings as CapturedStepSettings | undefined;
+}
+
 export async function claimAgentRunOperation(input: {
   sessionId: string;
   providerId: string;
@@ -352,13 +370,14 @@ export async function claimAgentRunOperation(input: {
   operation: AgentRunOperation;
   targetMessageId?: string | null;
   continuationMessage?: UIMessage<unknown, any, any>;
+  clientCapabilities?: { uiAgent?: "ui-sdk" };
   requestContext?: { reasoningEffort?: string; capabilitiesDigest?: string };
   inputMessage?: {
     id: string;
     role: "user";
     content: PersistedThreadItemContent;
   };
-}): Promise<ClaimedAgentRun> {
+}) {
   const db = getDb();
   const canonical = (value: unknown): unknown =>
     Array.isArray(value)
@@ -371,9 +390,14 @@ export async function claimAgentRunOperation(input: {
               .map(([key, child]) => [key, canonical(child)]),
           )
         : value;
-  const requestFingerprint = createHash("sha256")
-    .update(JSON.stringify(canonical(input)))
-    .digest("hex");
+  // Only caller-supplied intent identifies a retry. The host can renew credentials
+  // or change the session selection between admission and replay.
+  const { providerId: _provider, model: _model, requestContext: _resolved, clientCapabilities, ...intent } = input;
+  const digest = (value: unknown) =>
+    createHash("sha256")
+      .update(JSON.stringify(canonical(value)))
+      .digest("hex");
+  const requestFingerprint = digest({ ...intent, clientCapabilities });
   return db.transaction(async (tx) => {
     const findExisting = async () => {
       const [existing] = await tx
@@ -384,7 +408,8 @@ export async function claimAgentRunOperation(input: {
         .limit(1);
       if (!existing) return null;
       if (
-        existing.attempt.requestFingerprint !== requestFingerprint ||
+        (existing.attempt.requestFingerprint !== requestFingerprint &&
+          existing.attempt.requestFingerprint !== digest({ ...input, clientCapabilities: undefined })) ||
         existing.attempt.operation !== input.operation ||
         (existing.attempt.targetItemId ?? null) !== (input.targetMessageId ?? null)
       ) {
@@ -562,6 +587,7 @@ export async function claimAgentRunOperation(input: {
     }
 
     const historyRevision = input.expectedRevision + 1;
+    let { reasoningEffort, approvalPolicy, permissionProfile } = session;
     let runId: string;
     let turnStartedAt = now;
     let attemptEpoch: bigint;
@@ -581,9 +607,6 @@ export async function claimAgentRunOperation(input: {
       if (source.run.status !== "waiting") {
         throw new ConflictError("tool continuation is not waiting for client input", "turn_not_waiting");
       }
-      if (source.run.providerId !== input.providerId || source.run.model !== input.model) {
-        throw new ConflictError("tool continuation cannot change the frozen model", "turn_snapshot_conflict");
-      }
       const [previousAttempt] = await tx
         .select({ attemptEpoch: turnAttempts.attemptEpoch, status: turnAttempts.status })
         .from(turnAttempts)
@@ -600,19 +623,20 @@ export async function claimAgentRunOperation(input: {
             eq(turnResumeEnvelopes.attemptEpoch, previousAttempt.attemptEpoch),
           ),
         );
-      const frozen = previousEnvelope?.snapshot.execution;
+      const step = await latestStepSettings(tx, source.run.id, previousAttempt.attemptEpoch);
       if (
-        previousAttempt.status !== "waiting" ||
-        !frozen ||
-        frozen.assistantMessageId !== historyMessageId ||
-        frozen.approvalPolicy !== session.approvalPolicy ||
-        frozen.permissionProfile !== session.permissionProfile
-      ) {
+        (step?.providerId ?? source.run.providerId) !== input.providerId ||
+        (step?.model ?? source.run.model) !== input.model
+      )
+        throw new ConflictError("tool continuation must use the issuing step's model", "turn_snapshot_conflict");
+      const frozen = previousEnvelope?.snapshot.execution;
+      if (previousAttempt.status !== "waiting" || !frozen || frozen.assistantMessageId !== historyMessageId) {
         throw new ConflictError(
           "tool continuation does not match the frozen Turn approval boundary",
           "turn_snapshot_conflict",
         );
       }
+      ({ reasoningEffort, approvalPolicy, permissionProfile } = step ?? frozen);
       runId = source.run.id;
       turnStartedAt = source.run.startedAt;
       attemptEpoch = previousAttempt.attemptEpoch + 1n;
@@ -621,6 +645,9 @@ export async function claimAgentRunOperation(input: {
         .set({ status: "running", error: null, completedAt: null, durationMs: null })
         .where(eq(threadTurns.id, runId));
     } else {
+      if (session.providerId && session.providerId !== input.providerId) {
+        throw new ConflictError("session model changed during admission", "session_model_changed");
+      }
       runId = id(16);
       attemptEpoch = 1n;
       turnOrdinal += 1n;
@@ -658,7 +685,9 @@ export async function claimAgentRunOperation(input: {
     await tx
       .update(threads)
       .set({
-        ...(input.operation === "tool-continuation" ? {} : { turnSequence: turnOrdinal }),
+        ...(input.operation === "tool-continuation"
+          ? {}
+          : { turnSequence: turnOrdinal, providerId: input.providerId, model: input.model }),
         itemSequence: inputMessageId ? session.itemSequence + 1n : session.itemSequence,
         historyRevision: BigInt(historyRevision),
         selectedItemId: selectedMessageId,
@@ -669,7 +698,8 @@ export async function claimAgentRunOperation(input: {
       runId,
       attemptEpoch,
       startedAt: turnStartedAt.toISOString(),
-      duplicate: false,
+      duplicate: false as const,
+      settings: { reasoningEffort, approvalPolicy, permissionProfile },
       historyRevision,
       historyMessageId,
       inputMessageId,
@@ -1297,6 +1327,10 @@ export async function claimOrphanedTurnRecovery(runId: string, now = new Date())
       : effects.some((effect) => effect.status === "completed")
         ? "committed"
         : "none";
+    const issuingStep =
+      attempt.operation === "tool-continuation"
+        ? await latestStepSettings(tx, run.id, attempt.attemptEpoch - 1n)
+        : undefined;
     const hasResumeEnvelope =
       envelope !== undefined &&
       thread !== undefined &&
@@ -1305,8 +1339,8 @@ export async function claimOrphanedTurnRecovery(runId: string, now = new Date())
       envelope.historyRevision === attempt.historyRevision &&
       envelope.compactorVersion !== "" &&
       envelope.snapshot.schemaVersion === 2 &&
-      envelope.snapshot.execution.providerBinding.id === run.providerId &&
-      envelope.snapshot.execution.providerBinding.model === run.model &&
+      envelope.snapshot.execution.providerBinding.id === (issuingStep?.providerId ?? run.providerId) &&
+      envelope.snapshot.execution.providerBinding.model === (issuingStep?.model ?? run.model) &&
       (run.outputItemId === null || envelope.snapshot.execution.assistantMessageId === run.outputItemId);
     const decision = classifyTurnRecovery({
       hasResumeEnvelope,
@@ -1543,8 +1577,6 @@ export async function getLatestResponseLineage(input: {
     .orderBy(desc(threadTurns.ordinal), desc(turnAttempts.attemptEpoch))
     .limit(1);
   if (!latestRun?.outputMessageId) return { status: "unavailable", reason: "no_previous_response" };
-  if (latestRun.providerId !== input.providerId) return { status: "unavailable", reason: "provider_changed" };
-  if (latestRun.model !== input.model) return { status: "unavailable", reason: "model_changed" };
   const [[row], [outputMessage]] = await Promise.all([
     getDb()
       .select({ metadata: turnSteps.metadata, inputTokens: turnSteps.inputTokens, status: turnSteps.status })
@@ -1564,6 +1596,10 @@ export async function getLatestResponseLineage(input: {
       .where(eq(threadItems.id, latestRun.outputMessageId))
       .limit(1),
   ]);
+  const captured = row?.metadata?.step_settings as CapturedStepSettings | undefined;
+  if ((captured?.providerId ?? latestRun.providerId) !== input.providerId)
+    return { status: "unavailable", reason: "provider_changed" };
+  if ((captured?.model ?? latestRun.model) !== input.model) return { status: "unavailable", reason: "model_changed" };
   if (row?.status !== "completed") return { status: "unavailable", reason: "response_incomplete" };
   if (row.metadata?.response_binding !== input.responseBinding) {
     return { status: "unavailable", reason: "binding_changed" };
@@ -1685,8 +1721,8 @@ export async function getLatestSessionContextRecord(sessionId: string): Promise<
     runId: row.runId,
     stepId: row.stepId,
     outputMessageId: row.outputMessageId,
-    providerId: row.providerId,
-    model: row.model,
+    providerId: (row.metadata?.step_settings as CapturedStepSettings | undefined)?.providerId ?? row.providerId,
+    model: (row.metadata?.step_settings as CapturedStepSettings | undefined)?.model ?? row.model,
     cachedInputTokens: typeof cachedInputTokens === "number" ? cachedInputTokens : null,
     totalEstimated: !(row.inputTokens != null && row.inputTokens > 0),
     updatedAt: isoOrNull(row.finishedAt) ?? isoOrNull(row.runStartedAt) ?? "",
@@ -1781,7 +1817,9 @@ export async function finishAgentStep(input: {
       .set({
         status: input.status,
         summary: input.summary ?? undefined,
-        metadata: input.metadata ?? undefined,
+        metadata: input.metadata
+          ? sql`coalesce(${turnSteps.metadata}, '{}'::jsonb) || ${JSON.stringify(input.metadata)}::jsonb`
+          : undefined,
         inputTokens: input.inputTokens ?? undefined,
         outputTokens: input.outputTokens ?? undefined,
         totalTokens: input.totalTokens ?? undefined,

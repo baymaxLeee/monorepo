@@ -151,6 +151,12 @@ export async function createCloudToolAdapters(
   );
   return {
     environment,
+    activatePolicy: async (approvalPolicy: ApprovalPolicy, profileId: BuiltInPermissionProfileId) => {
+      const profile = cloudPermissionProfile(profileId);
+      await orchestrator.activateStepPolicy(approvalPolicy, profile);
+      environment.permissions = { profileId, enforcement: permissionProfileSummary(profile), approvalPolicy };
+      return profile;
+    },
     manifests,
     permissionProfile,
     processManager: orchestrator.services.processes,

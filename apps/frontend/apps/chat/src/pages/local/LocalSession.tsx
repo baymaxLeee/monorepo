@@ -377,7 +377,6 @@ export function LocalSession({
                 model: inferenceConfig?.model ?? "推理模型",
               }}
               state={state}
-              busy={busy}
               onModelChange={(providerId) => void updateModelBinding(providerId, state.reasoningEffort)}
               onReasoningChange={(reasoningEffort) => void updateModelBinding(state.providerId, reasoningEffort)}
             />

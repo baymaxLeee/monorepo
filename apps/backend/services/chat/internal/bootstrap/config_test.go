@@ -13,6 +13,7 @@ func TestLoadConfigRequiresStrongWorkloadCredentialOutsideDevelopment(t *testing
 	}
 
 	t.Setenv("INTERNAL_API_TOKEN", "strong-chat-internal-token-value-123")
+	t.Setenv("INTERNAL_SERVICE_TOKENS", `{"runtime":"runtime-test-workload-token-0123456789"}`)
 	config, err := LoadConfig()
 	if err != nil {
 		t.Fatal(err)

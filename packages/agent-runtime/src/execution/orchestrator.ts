@@ -226,7 +226,7 @@ function promptRequirement(
 
 export class ToolOrchestrator {
   readonly services: SessionServices;
-  private readonly approvalPolicy: CompiledApprovalPolicy;
+  private approvalPolicy: CompiledApprovalPolicy;
   private permissionProfile: PermissionProfile;
 
   get commandSessions() {
@@ -278,7 +278,10 @@ export class ToolOrchestrator {
         this.services.grantPermissions(permissions);
       }
     }
-    this.permissionProfile = this.services.applyPermissionGrants(clonePermissionProfile(settings.permissionProfile));
+    this.permissionProfile = this.services.applyPermissionGrants(
+      clonePermissionProfile(settings.permissionProfile),
+      settings.fileSystemPolicy?.immutableWriteRoots,
+    );
     if (settings.continuation) {
       for (const part of settings.continuation.parts) {
         if (part.type !== "tool-request_permissions" || part.state !== "output-available") continue;
@@ -308,6 +311,20 @@ export class ToolOrchestrator {
         });
       }
     }
+  }
+
+  async activateStepPolicy(approvalPolicy: ApprovalPolicySource, permissionProfile: PermissionProfile) {
+    if (this.closed) throw new Error("tool orchestrator is closed");
+    await this.services.stopProcesses();
+    this.admissions.clear();
+    this.retries.clear();
+    this.settings.approvalPolicy = approvalPolicy;
+    this.settings.permissionProfile = permissionProfile;
+    this.approvalPolicy = compileApprovalPolicy(approvalPolicy);
+    this.permissionProfile = this.services.applyPermissionGrants(
+      clonePermissionProfile(permissionProfile),
+      this.settings.fileSystemPolicy?.immutableWriteRoots,
+    );
   }
 
   reviewBash(toolCallId: string, input: BashExecutionInput): ExecApprovalRequirement {

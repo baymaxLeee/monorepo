@@ -20,6 +20,7 @@ type Querier interface {
 	FindConversationByIdempotency(ctx context.Context, arg FindConversationByIdempotencyParams) (Conversation, error)
 	GetConversation(ctx context.Context, arg GetConversationParams) (Conversation, error)
 	GetMemoryForUpdate(ctx context.Context, arg GetMemoryForUpdateParams) (UserMemory, error)
+	GetStepProviderOwner(ctx context.Context, runtimeThreadID *string) (GetStepProviderOwnerRow, error)
 	ListActiveMemories(ctx context.Context, arg ListActiveMemoriesParams) ([]UserMemory, error)
 	ListConversations(ctx context.Context, arg ListConversationsParams) ([]Conversation, error)
 	ListMessageFeedback(ctx context.Context, arg ListMessageFeedbackParams) ([]ListMessageFeedbackRow, error)

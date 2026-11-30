@@ -11,7 +11,7 @@ import {
   type SessionContextSnapshot,
   type StoredResponseContinuationResetReason,
 } from "@repo/agent-runtime";
-import type { UIMessage } from "ai";
+import type { ModelMessage, UIMessage } from "ai";
 
 import type { LanguageProviderSnapshot, ReasoningEffort } from "#runtime/provider-model";
 
@@ -74,6 +74,7 @@ export interface CloudTurnInput {
   activeSkillName?: string | null;
   /** Enabled published workspace skills advertised to the model (L1). */
   skills?: Array<Pick<FrozenSkillSnapshot, "id" | "name" | "description">>;
+  replayInitialMessages?: (provider: RuntimeProviderCapability) => Promise<ModelMessage[]>;
   /** Pulls a skill's full body by id, for the shared `load_skill` tool. */
   loadSkillBody?: (skillId: string) => Promise<string>;
   loadSkillFile?: (skillId: string, path: string) => Promise<SkillFileResource>;

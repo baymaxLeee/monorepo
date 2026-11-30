@@ -9,6 +9,7 @@ import {
   recordAgentStepContextSnapshot,
   recordToolCallFinish,
   recordToolCallStart,
+  type CapturedStepSettings,
   startAgentStep,
 } from "../runs/repository.js";
 
@@ -22,6 +23,7 @@ export async function startModelStep(input: {
   attemptEpoch: bigint;
   stepNumber: number;
   model: string;
+  stepSettings?: CapturedStepSettings;
 }): Promise<void> {
   await startAgentStep({
     stepId: stepId(input.runId, input.attemptEpoch, input.stepNumber),
@@ -30,7 +32,7 @@ export async function startModelStep(input: {
     stepIndex: input.stepNumber,
     kind: "model",
     summary: "model step started",
-    metadata: { model: input.model },
+    metadata: { model: input.model, step_settings: input.stepSettings },
   });
 }
 

@@ -9,6 +9,7 @@ import { flushSync } from "react-dom";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
+import type { ChatComposerControlsProps } from "../../components/ChatComposerControls";
 import type { ChatMessageViewProps } from "../../components/ChatMessageView";
 import type * as ConversationModule from "../../hooks/useConversationChat";
 import { ChatSession } from "./Chat";
@@ -189,10 +190,34 @@ vi.mock("../../components/ChatMessageView", () => ({
 }));
 vi.mock("../../components/ChatImagePreview", () => ({ ChatImagePreview: () => null }));
 vi.mock("../../components/ChatComposerControls", () => ({
-  ChatComposerControls: () => null,
+  ChatComposerControls: ({ disabled, onSelectModel, onReasoningEffortChange }: ChatComposerControlsProps) => (
+    <>
+      <button disabled={disabled} onClick={() => onSelectModel?.("new-provider")}>
+        选择模型
+      </button>
+      <button disabled={disabled} onClick={() => onReasoningEffortChange?.("high")}>
+        选择推理
+      </button>
+    </>
+  ),
 }));
 vi.mock("../../components/ChatContextUsage", () => ({ ChatContextUsage: () => null }));
-vi.mock("../../components/ExecutionPolicy", () => ({ ExecutionPolicy: () => null }));
+vi.mock("../../components/ExecutionPolicy", () => ({
+  ExecutionPolicy: ({
+    disabled,
+    onChange,
+  }: {
+    disabled?: boolean;
+    onChange: (v: { approvalPolicy: "granular"; permissionProfile: ":workspace" }) => void;
+  }) => (
+    <button
+      disabled={disabled}
+      onClick={() => onChange({ approvalPolicy: "granular", permissionProfile: ":workspace" })}
+    >
+      选择授权
+    </button>
+  ),
+}));
 vi.mock("@repo/ai-elements/prompt-input", () => ({
   PromptInput: ({
     ref,
@@ -684,4 +709,32 @@ test("history is revealed incrementally and appending a turn retains the reading
   await publish();
   expect(screen.getByTestId("history-20")).toBeTruthy();
   expect(screen.getByTestId("new-turn")).toBeTruthy();
+});
+
+test("updates the next model step while the current conversation is streaming", async () => {
+  state.updateModel.mockResolvedValue(undefined);
+  state.updatePolicy.mockResolvedValue(undefined);
+  await mount();
+  await waitFor(() => expect((screen.getByText("选择模型") as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(screen.getByText("选择模型"));
+  await waitFor(() =>
+    expect(state.updateModel).toHaveBeenCalledWith("conversation", {
+      provider_id: "new-provider",
+      reasoning_effort: "medium",
+    }),
+  );
+  await waitFor(() => expect((screen.getByText("选择推理") as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(screen.getByText("选择推理"));
+  fireEvent.click(screen.getByText("选择授权"));
+  await waitFor(() =>
+    expect(state.updateModel).toHaveBeenCalledWith("conversation", {
+      provider_id: "new-provider",
+      reasoning_effort: "high",
+    }),
+  );
+  expect(state.updatePolicy).toHaveBeenCalledWith("conversation", {
+    approval_policy: "granular",
+    permission_profile: ":workspace",
+  });
+  expect(state.sendMessage).not.toHaveBeenCalled();
 });

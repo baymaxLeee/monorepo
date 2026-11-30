@@ -149,6 +149,7 @@ export async function projectModelContext(input: {
   onContextUsage?: Parameters<typeof projectRuntimeContext>[0]["onContextUsage"];
   onCompaction?: Parameters<typeof projectRuntimeContext>[0]["onCompaction"];
   expectedGeneration?: ExpectedContextGeneration;
+  currentInstructionDigest?: () => string;
 }) {
   const workspaceRows = await getDb()
     .select({
@@ -216,6 +217,7 @@ export async function projectModelContext(input: {
     remoteCompaction: input.remoteCompaction,
     instructions: input.instructions,
     checkpoint,
+    checkpointRevision: stored ? Number(stored.revision) : undefined,
     signal: input.abortSignal,
     onCompactionUsage: input.onCompactionUsage,
     compactionRetry: input.compactionRetry,
@@ -224,11 +226,17 @@ export async function projectModelContext(input: {
     saveCheckpoint: (next) => {
       const coveredIndex = input.messages.findIndex((message) => message.id === next.coveredThroughMessageId);
       if (coveredIndex < 0) throw new Error("context checkpoint is outside the selected journal history");
+      const compacted = next.state.version === "step-compaction-v1" ? next.state.compacted : next.state;
       return withRunLease(input.owner, (tx) =>
         saveCheckpoint(
           tx,
           input.sessionId,
-          { ...binding, historyDigest: messageDigest(input.messages.slice(0, coveredIndex + 1)) },
+          {
+            ...binding,
+            instructionDigest: input.currentInstructionDigest?.() ?? binding.instructionDigest,
+            remoteBinding: "binding" in compacted ? compacted.binding : null,
+            historyDigest: messageDigest(input.messages.slice(0, coveredIndex + 1)),
+          },
           next,
         ),
       );

@@ -70,15 +70,15 @@ async function fixture(
     supervisor: resolve(import.meta.dirname, "../dist/supervisor"),
     executable: process.execPath,
     fileWorker: resolve(import.meta.dirname, "../dist/file-worker.cjs"),
-    config: async () => ({
-      providerId: "provider",
+    config: vi.fn<DesktopSessionOptions["config"]>(async (providerId, reasoningEffort) => ({
+      providerId,
       providerName: "test",
-      reasoningEffort: "medium",
-      model: "test",
+      reasoningEffort,
+      model: providerId === "provider" ? "test" : providerId,
       contextWindow: 100_000,
       maxOutputTokens: 4000,
       instructions: "",
-    }),
+    })),
     resolvePlugins: async () => ({
       schemaVersion: 1,
       snapshotId: randomUUID(),
@@ -493,28 +493,70 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     expect(usageBeforeCompaction).toBeGreaterThanOrEqual(0);
   });
 
-  it("persists model binding updates and freezes them for the active turn", async () => {
-    const f = await fixture(async () => reply(text()));
-
-    f.runtime.send(f.thread.id, user("first run"), randomUUID());
-    await done(f.runtime, f.thread.id);
-    expect(f.runtime.get(f.thread.id).contextUsage).toMatchObject({ estimated: false });
-
-    f.runtime.setModelBinding(f.thread.id, "provider-2", "high");
-    expect(f.runtime.get(f.thread.id)).toMatchObject({
-      providerId: "provider-2",
-      reasoningEffort: "high",
-      contextUsage: null,
+  it("switches the actual model, effort and tool policy at the next sample of the same Turn", async () => {
+    const requests: InferenceRequest[] = [];
+    let markEntered!: () => void;
+    let release!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      markEntered = resolve;
     });
-    expect(f.runtime.journal.get(f.thread.id)).toMatchObject({
-      providerId: "provider-2",
-      reasoningEffort: "high",
-      contextUsage: null,
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
     });
-
-    f.runtime.send(f.thread.id, user("run"), randomUUID());
-    expect(() => f.runtime.setModelBinding(f.thread.id, "provider", "low")).toThrow("当前轮次的模型与推理深度已冻结");
-    await done(f.runtime, f.thread.id);
+    const f = await fixture(async (request) => {
+      requests.push(request);
+      if (requests.length === 1) {
+        markEntered();
+        await gate;
+        return reply([
+          {
+            type: "tool-call",
+            toolCallId: "first",
+            toolName: "read_file",
+            input: JSON.stringify({ path: "notes.txt" }),
+          },
+        ]);
+      }
+      if (requests.length === 2)
+        return reply([
+          {
+            type: "tool-call",
+            toolCallId: "second",
+            toolName: "write_file",
+            input: JSON.stringify({ path: "blocked.txt", content: "blocked" }),
+          },
+        ]);
+      return reply(text());
+    });
+    const { id, workspace } = f.thread;
+    await writeFile(join(workspace, "notes.txt"), "original");
+    f.runtime.send(id, user("inspect"), randomUUID());
+    await entered;
+    const turnId = f.runtime.get(id).turnId;
+    try {
+      f.runtime.setModelBinding(id, "provider-2", "high");
+      await f.runtime.setExecutionPolicy(id, "never", ":read-only");
+      expect(requests).toHaveLength(1);
+    } finally {
+      release();
+    }
+    const completed = await done(f.runtime, id);
+    expect(completed).toMatchObject({ turnId, status: "idle" });
+    expect(
+      requests.slice(0, 2).map(({ providerId, model, reasoningEffort }) => [providerId, model, reasoningEffort]),
+    ).toEqual([
+      ["provider", "test", "medium"],
+      ["provider-2", "provider-2", "high"],
+    ]);
+    expect(JSON.stringify(requests[1]?.options.prompt)).toContain("original");
+    await expect(readFile(join(workspace, "blocked.txt"), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+    expect(JSON.stringify(requests[2]?.options.prompt.filter((message) => message.role === "tool"))).toMatch(
+      /denied|read.only|not permitted|not allowed/i,
+    );
+    expect(f.runtime.journal.get(id).messages.at(-1)?.metadata).toMatchObject({
+      providerId: "provider-2",
+      model: "provider-2",
+    });
   });
 
   it("loads an installed portable local skill alongside the Admin selection in one frozen turn", async () => {
@@ -1191,6 +1233,9 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     const waiting = await done(f.runtime, id);
     expect(waiting.status).toBe("waiting");
     const approvalId = pendingApproval(waiting);
+    await f.runtime.setExecutionPolicy(id, "never", ":read-only");
+    f.runtime.setModelBinding(id, "provider-2", "high");
+    const config = f.options.config;
     const snapshot = f.runtime.journal.getPluginSnapshot(waiting.turnId!);
     let runtime = f.runtime;
     if (restart) {
@@ -1219,6 +1264,8 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     const completed = await done(runtime, id);
     expect(completed.error).toBeNull();
     expect(completed.status).toBe("idle");
+    expect(config).toHaveBeenLastCalledWith("provider-2", "high", expect.any(AbortSignal));
+    expect(runtime.get(id)).toMatchObject({ providerId: "provider-2", permissionProfile: ":read-only" });
     expect(runtime.journal.getPluginSnapshot(waiting.turnId!)).toEqual(snapshot);
     expect(await readFile(join(f.thread.workspace, "marker.txt"), "utf8")).toBe("x");
   });

@@ -77,7 +77,7 @@ it("persists one append-only thread rollout in the kernel database", async () =>
     .map((row) => String(row.name));
   expect(tables).toContain("thread_turns");
   expect(tables).not.toContain("turns");
-  expect(database.prepare("PRAGMA user_version").get()?.user_version).toBe(5);
+  expect(database.prepare("PRAGMA user_version").get()?.user_version).toBe(6);
   database.close();
   value.messages.push({ id: `${id}-assistant`, role: "assistant", parts: [{ type: "text", text: "done" }] });
   journal.save(value);
@@ -148,6 +148,32 @@ it("hydrates authoritative Turn timing and preserves feedback attribution in a f
   journal.close();
 });
 
+it("preserves the settings of a waiting version five Turn before its thread defaults change", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "runtime-settings-migration-"));
+  directories.push(directory);
+  const value = thread("old-thread", "approval");
+  value.status = "waiting";
+  const journal = new LocalJournal(directory);
+  journal.save(value);
+  journal.close();
+  const db = new DatabaseSync(join(directory, "runtime-v2.sqlite"));
+  db.exec("ALTER TABLE thread_turns DROP COLUMN settings; PRAGMA user_version=5");
+  db.close();
+
+  const migrated = new LocalJournal(directory);
+  try {
+    migrated.save({ ...value, approvalPolicy: "never", providerId: "new" });
+    expect(migrated.turnSettings(value.turnId!)).toEqual({
+      providerId: "provider",
+      reasoningEffort: "medium",
+      approvalPolicy: "on-request",
+      permissionProfile: ":workspace",
+    });
+  } finally {
+    migrated.close();
+  }
+});
+
 it("migrates version three timing to the Turn and keeps a detached fork readable", async () => {
   const directory = await mkdtemp(join(tmpdir(), "runtime-timing-migration-"));
   directories.push(directory);
@@ -164,7 +190,7 @@ it("migrates version three timing to the Turn and keeps a detached fork readable
   journal.close();
 
   const db = new DatabaseSync(join(directory, "runtime-v2.sqlite"));
-  db.exec(`ALTER TABLE thread_turns DROP COLUMN duration_ms; ALTER TABLE thread_turns RENAME COLUMN started_at TO created_at;
+  db.exec(`ALTER TABLE thread_turns DROP COLUMN settings; ALTER TABLE thread_turns DROP COLUMN duration_ms; ALTER TABLE thread_turns RENAME COLUMN started_at TO created_at;
     ALTER TABLE thread_turns RENAME COLUMN completed_at TO finished_at;
     CREATE INDEX thread_turns_thread_created ON thread_turns(thread_id, created_at);
     UPDATE items SET value=json_set(json_remove(value,'$.metadata.completedAt','$.metadata.durationMs'),
@@ -197,7 +223,7 @@ it("preserves a version two transcript when migrating it to selectable history",
 
   const db = new DatabaseSync(join(directory, "runtime-v2.sqlite"));
   db.exec(
-    "ALTER TABLE thread_turns DROP COLUMN duration_ms; ALTER TABLE thread_turns RENAME COLUMN started_at TO created_at; ALTER TABLE thread_turns RENAME COLUMN completed_at TO finished_at; CREATE INDEX thread_turns_thread_created ON thread_turns(thread_id, created_at); ALTER TABLE items DROP COLUMN parent_id; ALTER TABLE items DROP COLUMN created_at; ALTER TABLE threads DROP COLUMN leaf_id; PRAGMA user_version=2",
+    "ALTER TABLE thread_turns DROP COLUMN settings; ALTER TABLE thread_turns DROP COLUMN duration_ms; ALTER TABLE thread_turns RENAME COLUMN started_at TO created_at; ALTER TABLE thread_turns RENAME COLUMN completed_at TO finished_at; CREATE INDEX thread_turns_thread_created ON thread_turns(thread_id, created_at); ALTER TABLE items DROP COLUMN parent_id; ALTER TABLE items DROP COLUMN created_at; ALTER TABLE threads DROP COLUMN leaf_id; PRAGMA user_version=2",
   );
   db.close();
   const migrated = new LocalJournal(directory);

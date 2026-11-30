@@ -26,9 +26,10 @@ export function createAgentLoop<C extends Record<string, unknown>>(
   const {
     middleware = [],
     prepareStep,
-    compactionModel,
-    contextLimits,
-    remoteCompaction,
+    compactionModel: initialCompactor,
+    contextLimits: initialLimits,
+    remoteCompaction: initialRemote,
+    captureStep,
     onCompactionUsage,
     onContextUsage,
     onCompaction,
@@ -40,28 +41,71 @@ export function createAgentLoop<C extends Record<string, unknown>>(
   // SDK tool callers and workspace notifications also use the user role.
   // Only the original transcript and delivered steering are user input.
   const userInputs = new WeakSet<ModelMessage>();
+  let capturedNumber = -1;
+  let captured: Awaited<ReturnType<NonNullable<typeof captureStep>>> | undefined;
+  let previousModel = options.model;
+  const wrap = (model: typeof options.model) =>
+    wrapLanguageModel({ model, middleware: [addToolInputExamplesMiddleware(), ...middleware] });
   const prepareNextStep = async (step: Parameters<NonNullable<RuntimeTurnSettings<C>["prepareStep"]>>[0]) => {
     if (openInputs) await openInputs();
     if (step.stepNumber === 0) {
       for (const message of step.initialMessages) if (isUserInput(message)) userInputs.add(message);
     }
     for (const message of step.experimental_steeringMessages ?? []) userInputs.add(message);
+    const newStep = capturedNumber !== step.stepNumber;
+    if (captureStep && newStep) {
+      previousModel = captured?.model ?? options.model;
+      captured = await captureStep();
+      capturedNumber = step.stepNumber;
+    }
+    if (captured?.replayInitialMessages) {
+      const initial = captured.replayInitialMessages;
+      for (const message of initial) if (isUserInput(message)) userInputs.add(message);
+      const recordedResponses = step.steps.reduce((count, previous) => count + previous.response.messages.length, 0);
+      const continuationResults = step.responseMessages.slice(0, step.responseMessages.length - recordedResponses);
+      step = {
+        ...step,
+        messages: [
+          ...initial,
+          ...continuationResults,
+          ...step.steps.flatMap((previous) => [
+            ...(previous.experimental_steeringMessages ?? []),
+            ...previous.response.messages,
+          ]),
+          ...(step.experimental_steeringMessages ?? []),
+        ],
+      };
+    }
     // The SDK appends this step's steering as its final input suffix. Project
     // only prior history, then attach the actual messages in admission order.
     const steering = step.experimental_steeringMessages ?? [];
     const history = steering.length ? step.messages.slice(0, -steering.length) : step.messages;
-    const prepared = await prepareStep?.(
+    const hostPrepared = await prepareStep?.(
       steering.length ? { ...step, messages: history, experimental_steeringMessages: undefined } : step,
     );
-    const projected = prepared?.messages ?? history;
+    const projected = hostPrepared?.messages ?? history;
     const local = steering.length ? [...projected, ...steering] : projected;
+    const prepared = captured
+      ? {
+          ...hostPrepared,
+          model: wrap(captured.model),
+          instructions: captured.instructions,
+          maxOutputTokens: captured.contextLimits.maxOutputTokens,
+        }
+      : hostPrepared;
+    const contextLimits = captured?.contextLimits ?? initialLimits;
+    const compactionModel = captured?.compactionModel ?? initialCompactor;
+    const remoteCompaction = captured ? captured.remoteCompaction : initialRemote;
     const latest = step.steps.at(-1);
-    if (contextLimits && latest) {
+    if (contextLimits && (latest || (captured && captured.model !== previousModel))) {
       let lastModelOutput = local.length - 1;
       while (lastModelOutput >= 0 && local[lastModelOutput]?.role !== "assistant") lastModelOutput--;
       let state: RuntimeCompactionState | RemoteCheckpoint | undefined;
       let toolCallIds: string[] = [];
-      const previousActiveContextTokens = activeContextTokensFromUsage(runtimeTokenUsage(latest.usage)) ?? undefined;
+      const previousActiveContextTokens =
+        captured && captured.model !== previousModel
+          ? undefined
+          : (activeContextTokensFromUsage(runtimeTokenUsage(latest?.usage)) ?? undefined);
       const unreportedTokens =
         lastModelOutput >= 0 ? estimateModelContextTokens(local.slice(lastModelOutput + 1)) : undefined;
       const activeContextTokens = resolveActiveContextTokens({
@@ -102,7 +146,7 @@ export function createAgentLoop<C extends Record<string, unknown>>(
                 await remoteCompaction.compact({
                   messages,
                   tools: options.tools,
-                  instructions: options.instructions,
+                  instructions: captured?.instructions ?? options.instructions,
                   signal: ownerSignal,
                   onUsage: onCompactionUsage,
                   retry: compactionRetry,
@@ -130,7 +174,8 @@ export function createAgentLoop<C extends Record<string, unknown>>(
             await stepCheckpoint.save({
               assistantId: stepCheckpoint.assistantId,
               toolCallIds,
-              retainUser: !!retainedUser && step.initialMessages.includes(retainedUser),
+              retainUser:
+                !!retainedUser && (captured?.replayInitialMessages ?? step.initialMessages).includes(retainedUser),
               compacted: state,
             });
         },
@@ -141,16 +186,13 @@ export function createAgentLoop<C extends Record<string, unknown>>(
         return { ...prepared, messages: bounded };
       }
     }
-    return { ...prepared, ...(prepared?.messages && { messages: local }) };
+    return { ...prepared, messages: local };
   };
   return new ToolLoopAgent<never, ToolSet, C>({
     stopWhen: isLoopFinished(),
     ...settings,
     id: settings.id ?? "runtime-agent",
-    model: wrapLanguageModel({
-      model: options.model,
-      middleware: [addToolInputExamplesMiddleware(), ...middleware],
-    }),
+    model: wrap(options.model),
     toolOrder: settings.toolOrder ?? Object.keys(settings.tools ?? {}).sort(),
     prepareStep: prepareNextStep,
   });

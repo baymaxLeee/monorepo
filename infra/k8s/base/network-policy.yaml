@@ -110,7 +110,7 @@ spec:
     matchExpressions:
       - key: app
         operator: In
-        values: [knowledge, canvas]
+        values: [knowledge, canvas, chat]
   policyTypes:
     - Ingress
   ingress:
