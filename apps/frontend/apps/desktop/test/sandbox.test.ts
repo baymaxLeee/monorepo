@@ -1,6 +1,6 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, mkdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { copyFile, mkdtemp, mkdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -60,6 +60,35 @@ describe.skipIf(process.platform !== "darwin")("macOS OS boundary and process ow
   afterAll(async () => {
     sandbox?.cancel();
     if (directory) await rm(directory, { recursive: true, force: true });
+  });
+
+  it("accepts desktop runtime resources inside the selected workspace", async () => {
+    const nestedRoot = join(directory, "self-hosted-workspace");
+    const runtimeDirectory = join(nestedRoot, "desktop-runtime");
+    const scratch = join(directory, "self-hosted-scratch");
+    await mkdir(runtimeDirectory, { recursive: true });
+    await mkdir(scratch);
+    const executable = join(runtimeDirectory, "node");
+    const supervisor = join(runtimeDirectory, "supervisor");
+    const fileWorker = join(runtimeDirectory, "file-worker.cjs");
+    await Promise.all([
+      copyFile(process.execPath, executable),
+      copyFile(resolve(import.meta.dirname, "../dist/supervisor"), supervisor),
+      copyFile(resolve(import.meta.dirname, "../dist/file-worker.cjs"), fileWorker),
+    ]);
+    const selfHosted = new LocalSandbox({
+      root: await realpath(nestedRoot),
+      scratch: await realpath(scratch),
+      executable,
+      supervisor,
+      fileWorker,
+      protectedPaths: [],
+    });
+    try {
+      await selfHosted.initialize();
+    } finally {
+      selfHosted.cancel();
+    }
   });
 
   it("returns a complete preview for a binary file at the preview limit", async () => {

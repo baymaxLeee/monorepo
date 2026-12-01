@@ -159,9 +159,6 @@ export class LocalSandbox {
     if (process.platform !== "darwin") throw new Error("本地执行目前仅支持 macOS + Seatbelt");
     const root = await realpath(this.options.root);
     if (root !== this.options.root) throw new Error("工作目录授权已变化，请重新选择目录");
-    for (const resource of [this.options.supervisor, this.options.fileWorker, this.options.executable]) {
-      if (within(root, await realpath(resource))) throw new Error("工作目录不能包含桌面运行程序");
-    }
     this.identity = await stat(root);
     const profile = compilePermissionProfile(":workspace", { workspaceRoot: this.options.root }).profile;
     const result = await this.processes.run((process, abortSignal) =>
