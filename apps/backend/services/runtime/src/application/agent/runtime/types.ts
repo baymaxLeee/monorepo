@@ -16,6 +16,7 @@ import type { ModelMessage, UIMessage } from "ai";
 import type { LanguageProviderSnapshot, ReasoningEffort } from "#runtime/provider-model";
 
 import type { MediaCapabilities } from "../../../infrastructure/provider/capability.js";
+import type { SessionStepSettingsReader } from "../../session-step-settings.js";
 
 export interface RuntimeProviderCapability extends LanguageProviderSnapshot {
   supportsImageInput: boolean;
@@ -61,6 +62,7 @@ export interface CloudTurnInput {
   reasoningEffort: ReasoningEffort;
   approvalPolicy: ApprovalPolicy;
   permissionProfile: BuiltInPermissionProfileId;
+  stepSettings: SessionStepSettingsReader;
   continuation?: UIMessage;
   permissionHistory?: readonly UIMessage[];
   onCompactionUsage?: (usage: RuntimeTokenUsage) => void;

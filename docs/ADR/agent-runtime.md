@@ -88,7 +88,7 @@ shared kernel 只拥有产品工具的 model-facing contract 和窄 implementati
 | InputQueue     | 宿主持久化逻辑 Turn 的输入，内核在 SDK 步骤边界取队                 |
 | tool runtime   | manifest 元数据、approval policy 与公平、可取消的执行 admission              |
 
-用户随时可修改模型、推理深度与执行权限。Desktop 在 SQLite 保存选择，Cloud 在 Session 保存选择。AI SDK 在同一逻辑 Turn 的下一次 `prepareStep` 捕获当时的选择，并把它与该 step 的输入一起交给模型。已发出的请求、该请求产生的工具调用、待审批动作，以及同一 step 的传输重试沿用签发时的设置。修改设置本身不会创建消息、启动采样或中断当前请求。Cloud 按 step 记录实际模型和策略，切换 provider 时通过 Chat 按会话归属重新授权并重建模型上下文。Desktop 为审批重启续接保存最近签发 step 的设置。
+用户随时可修改模型、推理深度与执行权限。Desktop 在 SQLite 保存选择，并让活动 Turn 直接读取同一个进程内 Thread 对象；Cloud 在 Session 保存选择，由事务内 `NOTIFY` 把带单调版本的完整设置快照推送到各 Runtime 进程的活动 Turn。物理 attempt 启动以及监听连接恢复时只对活动 Session 做一次权威数据库对账，正常 step boundary 只读取进程内快照，不查询 PostgreSQL、SQLite、Redis 或产品服务。AI SDK 在同一逻辑 Turn 的下一次 `prepareStep` 捕获当时的选择，并把它与该 step 的输入一起交给模型。已发出的请求、该请求产生的工具调用、待审批动作，以及同一 step 的传输重试沿用签发时的设置。修改设置本身不会创建消息、启动采样或中断当前请求。Cloud 按 step 记录实际模型和策略，切换 provider 时通过 Chat 按会话归属重新授权并重建模型上下文。Desktop 为审批重启续接保存最近签发 step 的设置。
 
 本地 Codex `1145028ae4` 的 `app-server/src/request_processors/turn_processor.rs::turn_settings_update` 提交带 Turn ID 的更新。`core/src/session/step_activation.rs` 校验活动任务后写入 `next_step_settings`，`core/src/session/turn.rs` 的采样循环在处理待注入输入时捕获 step context。`core/tests/suite/step_settings.rs::settings_updates_preserve_turn_identity_and_target` 比较同轮下一次请求与下一 Turn 的实际请求。TUI 的 `thread/settings/update` 单独更新线程默认值。pi `edfe6b2ef` 在 `packages/coding-agent/src/core/agent-session.ts::_installAgentNextTurnRefresh` 注册刷新，在 `packages/agent/src/agent-loop.ts` 的下一次 assistant 采样前读取模型与思考深度。本仓库将会话选择持续保存，并采用活动 Turn 的 step 边界；Codex 该实验接口接受的 `approvalsReviewer` 指定审批者，本仓库在相同边界切换自己的 approval policy 与 permission profile。
 

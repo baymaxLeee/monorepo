@@ -557,6 +557,32 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       providerId: "provider-2",
       model: "provider-2",
     });
+    expect(f.options.config).toHaveBeenCalledTimes(2);
+  });
+
+  it("reuses the in-memory model configuration across unchanged steps", async () => {
+    const requests: InferenceRequest[] = [];
+    const f = await fixture(async (request) => {
+      requests.push(request);
+      return reply(
+        requests.length === 1
+          ? [
+              {
+                type: "tool-call",
+                toolCallId: "read",
+                toolName: "read_file",
+                input: JSON.stringify({ path: "notes.txt" }),
+              },
+            ]
+          : text(),
+      );
+    });
+    await writeFile(join(f.thread.workspace, "notes.txt"), "original");
+    f.runtime.send(f.thread.id, user("inspect"), randomUUID());
+    await done(f.runtime, f.thread.id);
+
+    expect(requests).toHaveLength(2);
+    expect(f.options.config).toHaveBeenCalledTimes(1);
   });
 
   it("loads an installed portable local skill alongside the Admin selection in one frozen turn", async () => {

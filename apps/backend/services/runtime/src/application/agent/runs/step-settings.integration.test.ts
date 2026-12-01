@@ -1,11 +1,19 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 
 import { getDb, getSql } from "../../../infrastructure/persistence/index.js";
 import { threads, threadTurns, turnSteps } from "../../../infrastructure/persistence/schema.js";
+import { startSessionStepSettingsListener } from "../../../infrastructure/persistence/session-step-settings.js";
+import {
+  serializeSessionStepSettings,
+  SESSION_STEP_SETTINGS_CHANNEL,
+  trackSessionStepSettings,
+  type SessionStepSettings,
+} from "../../session-step-settings.js";
 import { updateSessionModel, updateSessionExecutionPolicy } from "../../sessions.js";
 import { ToolCatalog } from "../tools/catalog.js";
 import { createAgentRunResponse } from "./run.js";
@@ -196,3 +204,50 @@ for (const authorized of [true, false])
       }
     },
   );
+
+test("a remote settings commit updates the active Turn snapshot without step polling", { skip: !enabled }, async () => {
+  const sessionId = identifier("notify");
+  const initial: SessionStepSettings = {
+    sessionId,
+    revision: 0n,
+    providerId: "test-provider",
+    model: "test-model",
+    reasoningEffort: "medium",
+    approvalPolicy: "on-request",
+    permissionProfile: ":workspace",
+  };
+  await getDb()
+    .insert(threads)
+    .values({
+      id: sessionId,
+      createRequestId: identifier("create"),
+      model: initial.model,
+      providerId: initial.providerId,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+  const tracker = trackSessionStepSettings(initial);
+  const listener = await startSessionStepSettingsListener();
+  try {
+    const next: SessionStepSettings = {
+      ...initial,
+      revision: 1n,
+      model: "remote-model",
+      reasoningEffort: "high",
+    };
+    await getDb().transaction(async (tx) => {
+      await tx
+        .update(threads)
+        .set({ model: next.model, reasoningEffort: next.reasoningEffort, settingsRevision: next.revision })
+        .where(eq(threads.id, sessionId));
+      await tx.execute(sql`SELECT pg_notify(${SESSION_STEP_SETTINGS_CHANNEL}, ${serializeSessionStepSettings(next)})`);
+    });
+
+    for (let attempt = 0; attempt < 100 && tracker.snapshot().revision !== next.revision; attempt++) await delay(10);
+    assert.deepEqual(tracker.snapshot(), next);
+  } finally {
+    await listener.unlisten();
+    tracker.close();
+    await getDb().delete(threads).where(eq(threads.id, sessionId));
+  }
+});

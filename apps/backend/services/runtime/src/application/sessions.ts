@@ -23,6 +23,12 @@ import {
   saveSessionFile,
   type SessionFile,
 } from "./session-files.js";
+import {
+  publishSessionStepSettings,
+  serializeSessionStepSettings,
+  SESSION_STEP_SETTINGS_CHANNEL,
+  type SessionStepSettings,
+} from "./session-step-settings.js";
 import { ATTACHMENT_ROOT } from "./workspace-paths.js";
 
 export { getSessionFile } from "./session-files.js";
@@ -486,6 +492,40 @@ export async function getSessionRow(sessionId: string): Promise<typeof threads.$
   return row;
 }
 
+export function sessionStepSettingsFromRow(
+  row: Pick<
+    typeof threads.$inferSelect,
+    "id" | "settingsRevision" | "providerId" | "model" | "reasoningEffort" | "approvalPolicy" | "permissionProfile"
+  >,
+): SessionStepSettings {
+  return {
+    sessionId: row.id,
+    revision: row.settingsRevision,
+    providerId: row.providerId,
+    model: row.model,
+    reasoningEffort: row.reasoningEffort as ReasoningEffort,
+    approvalPolicy: row.approvalPolicy as ApprovalPolicy,
+    permissionProfile: row.permissionProfile as BuiltInPermissionProfileId,
+  };
+}
+
+export async function getSessionStepSettings(sessionId: string): Promise<SessionStepSettings> {
+  const [row] = await getDb()
+    .select({
+      id: threads.id,
+      settingsRevision: threads.settingsRevision,
+      providerId: threads.providerId,
+      model: threads.model,
+      reasoningEffort: threads.reasoningEffort,
+      approvalPolicy: threads.approvalPolicy,
+      permissionProfile: threads.permissionProfile,
+    })
+    .from(threads)
+    .where(eq(threads.id, sessionId));
+  if (!row) throw new NotFoundError(`session ${sessionId} not found`);
+  return sessionStepSettingsFromRow(row);
+}
+
 export async function listMessages(sessionId: string, leafMessageId?: string | null): Promise<Message[]> {
   const db = getDb();
   return db.transaction(async (tx) => {
@@ -591,12 +631,19 @@ export async function updateSessionModel(
   sessionId: string,
   input: { providerId: string; model: string; reasoningEffort: ReasoningEffort },
 ): Promise<Session> {
-  const [row] = await getDb()
-    .update(threads)
-    .set({ ...input, updatedAt: new Date() })
-    .where(eq(threads.id, sessionId))
-    .returning();
-  if (!row) throw new NotFoundError("session not found");
+  const row = await getDb().transaction(async (tx) => {
+    const [updated] = await tx
+      .update(threads)
+      .set({ ...input, settingsRevision: sql`${threads.settingsRevision} + 1`, updatedAt: new Date() })
+      .where(eq(threads.id, sessionId))
+      .returning();
+    if (!updated) throw new NotFoundError("session not found");
+    await tx.execute(
+      sql`SELECT pg_notify(${SESSION_STEP_SETTINGS_CHANNEL}, ${serializeSessionStepSettings(sessionStepSettingsFromRow(updated))})`,
+    );
+    return updated;
+  });
+  publishSessionStepSettings(sessionStepSettingsFromRow(row));
   return toSession(row);
 }
 
@@ -604,12 +651,19 @@ export async function updateSessionExecutionPolicy(
   sessionId: string,
   input: { approvalPolicy: ApprovalPolicy; permissionProfile: BuiltInPermissionProfileId },
 ): Promise<Session> {
-  const [row] = await getDb()
-    .update(threads)
-    .set({ ...input, updatedAt: new Date() })
-    .where(eq(threads.id, sessionId))
-    .returning();
-  if (!row) throw new NotFoundError("session not found");
+  const row = await getDb().transaction(async (tx) => {
+    const [updated] = await tx
+      .update(threads)
+      .set({ ...input, settingsRevision: sql`${threads.settingsRevision} + 1`, updatedAt: new Date() })
+      .where(eq(threads.id, sessionId))
+      .returning();
+    if (!updated) throw new NotFoundError("session not found");
+    await tx.execute(
+      sql`SELECT pg_notify(${SESSION_STEP_SETTINGS_CHANNEL}, ${serializeSessionStepSettings(sessionStepSettingsFromRow(updated))})`,
+    );
+    return updated;
+  });
+  publishSessionStepSettings(sessionStepSettingsFromRow(row));
   return toSession(row);
 }
 

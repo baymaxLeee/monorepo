@@ -71,6 +71,7 @@ export const threads = pgTable(
     turnSequence: bigint("turn_sequence", { mode: "bigint" }).notNull().default(0n),
     itemSequence: bigint("item_sequence", { mode: "bigint" }).notNull().default(0n),
     historyRevision: bigint("history_revision", { mode: "bigint" }).notNull().default(0n),
+    settingsRevision: bigint("settings_revision", { mode: "bigint" }).notNull().default(0n),
     sandboxGeneration: bigint("sandbox_generation", { mode: "bigint" }).notNull().default(0n),
     selectedItemId: varchar("selected_item_id", { length: 32 }),
     createRequestId: varchar("create_request_id", { length: 64 }).notNull(),

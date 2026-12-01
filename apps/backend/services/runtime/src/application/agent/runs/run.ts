@@ -31,7 +31,15 @@ import { logger } from "../../../infrastructure/observability/logger.js";
 import type { PersistedThreadItemContent } from "../../../infrastructure/persistence/schema.js";
 import { NotFoundError, RequestError } from "../../errors.js";
 import { getSessionAttachment } from "../../session-files.js";
-import { getSessionRow, listMessages, unfinishedSessionTurnId, type Message } from "../../sessions.js";
+import { publishSessionStepSettings, trackSessionStepSettings } from "../../session-step-settings.js";
+import {
+  getSessionRow,
+  getSessionStepSettings,
+  listMessages,
+  sessionStepSettingsFromRow,
+  unfinishedSessionTurnId,
+  type Message,
+} from "../../sessions.js";
 import { chatDataSchemas, chatMessageMetadataSchema, type ChatUIDataTypes } from "../chat-ui-schema.js";
 import type { ContextCategoryId } from "../context/context-snapshot.js";
 import { activatedSkillNameFromParts, sessionFileIdFromUrl } from "../context/file-parts.js";
@@ -465,6 +473,11 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
       else pendingContextUsageEvents.push(event);
     };
     const turn = await runtimeTurn.start(async (scope) => {
+      const stepSettings = trackSessionStepSettings(sessionStepSettingsFromRow(session));
+      scope.defer(() => stepSettings.close());
+      // Register before the authoritative read so a concurrent notification wins
+      // by revision even when the query started from an older MVCC snapshot.
+      publishSessionStepSettings(await getSessionStepSettings(session.id));
       const resolvedPlugins = await resolveTurnPluginSnapshot(
         await readAgentRunPluginSnapshot(leaseToken),
         input.capabilities.plugins.plugins.map(({ activation }) => activation),
@@ -550,6 +563,7 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
           reasoningEffort: input.reasoningEffort,
           approvalPolicy,
           permissionProfile,
+          stepSettings,
           onCompactionUsage: (usage) => {
             contextUsage = addUsage(contextUsage, usage);
           },

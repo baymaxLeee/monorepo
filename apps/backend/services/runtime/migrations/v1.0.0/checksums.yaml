@@ -29,3 +29,7 @@ steps:
       checksum: ab2f61c69aef0f3d106b03e7521554b19029a929d68ffd514c1c1d5af7811e96
       files:
         v1.0.0.6.up.sql: e1de16a97ddf50545993fd3c2f5545dcaefe40ab1426a16eafd5097ae74f2d8f
+    - version: v1.0.0.7
+      checksum: 7222d12d480806d26fb2078f2ec4ca6875610fcfa6a2e891a4e0aea964e22c47
+      files:
+        v1.0.0.7.up.sql: ac72d3b50a389891e90dd1d17b656ebe0d903a701e0f1407aca23fd855416266

@@ -783,6 +783,7 @@ export class DesktopSessionManager {
         contributions: { skills: portableTools.skills },
         environment,
       }).render();
+    let currentInstructions = instructions();
     return {
       messages: projected.messages,
       settings: {
@@ -802,7 +803,7 @@ export class DesktopSessionManager {
         maxOutputTokens: config.maxOutputTokens,
         maxRetries: 0,
         streamRetries: MODEL_STREAM_RETRIES,
-        instructions: instructions(),
+        instructions: currentInstructions,
         captureStep: async () => {
           const { providerId, reasoningEffort, approvalPolicy, permissionProfile } = thread;
           const next = { providerId, reasoningEffort, approvalPolicy, permissionProfile };
@@ -832,8 +833,9 @@ export class DesktopSessionManager {
             this.journal.captureStep(turnId, next, config.model);
             Object.assign(turnModel, { providerId: config.providerId, model: config.model });
             settings = next;
+            currentInstructions = instructions();
           }
-          return { model, compactionModel: model, contextLimits: config, instructions: instructions() };
+          return { model, compactionModel: model, contextLimits: config, instructions: currentInstructions };
         },
         onStepEnd: (event) => {
           const usage = runtimeTokenUsage(event.usage);

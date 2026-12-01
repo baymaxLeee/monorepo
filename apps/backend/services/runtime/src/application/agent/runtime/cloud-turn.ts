@@ -24,7 +24,6 @@ import { getServerSettings } from "../../../config/server.js";
 import { resolveStepProvider } from "../../../infrastructure/clients/step-provider.js";
 import { logger } from "../../../infrastructure/observability/logger.js";
 import { createInferenceModel } from "../../inference/provider.js";
-import { getSessionRow } from "../../sessions.js";
 import { RunSandbox } from "../adapters/cloud-sandbox.js";
 import { createRuntimePortableToolModel } from "../adapters/core-tools.js";
 import { estimateSessionContext, type ContextEstimate } from "../context/context-snapshot.js";
@@ -285,7 +284,7 @@ export async function prepareCloudTurn(input: CloudTurnInput, toolCatalog: ToolC
       responseChain.reset("history_replaced");
     },
     captureStep: async () => {
-      const next = await getSessionRow(input.sessionId);
+      const next = input.stepSettings.snapshot();
       const changedProvider = next.providerId !== provider.id || next.model !== provider.model;
       const changedModel = changedProvider || next.reasoningEffort !== reasoningEffort;
       if (changedProvider) {
