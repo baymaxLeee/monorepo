@@ -696,12 +696,7 @@ export class DesktopSessionManager {
     const mediaTools = createMediaToolManifests({
       generateImages: async (input, options) => {
         const ownerRef = mediaOwnerRef(options.toolCallId);
-        const references = await resolveLocalMediaReferences(
-          thread,
-          input.reference_file_ids,
-          ["image/"],
-          attachmentRoot,
-        );
+        const references = await resolveLocalMediaReferences(thread, input.reference_paths, ["image/"], attachmentRoot);
         const remote = await this.options.media(
           { tool: "generate_images", ownerRef, input, references },
           options.abortSignal,
@@ -712,7 +707,7 @@ export class DesktopSessionManager {
         const ownerRef = mediaOwnerRef(options.toolCallId);
         const references = await resolveLocalMediaReferences(
           thread,
-          input.reference_file_ids,
+          input.reference_paths,
           ["image/", "video/", "audio/"],
           attachmentRoot,
         );
@@ -757,7 +752,7 @@ export class DesktopSessionManager {
       orchestrator,
       attachmentRoot,
     );
-    const { tools, activeTools, terminalTools, toolCallers, toolOrder, toolSources } = buildAgentToolRouter(
+    const { tools, activeTools, toolCallers, toolOrder, toolSources } = buildAgentToolRouter(
       [...portableTools.manifests, ...mediaTools, ...executionManifests],
       pluginSet.manifests,
       { loadedTools: restoreToolLoadout(thread.messages) },
@@ -827,7 +822,6 @@ export class DesktopSessionManager {
         tools,
         toolApproval: orchestrator.toolApproval,
         activeTools,
-        terminalTools,
         toolOrder,
         experimental_toolCallers: toolCallers as never,
         maxOutputTokens: config.maxOutputTokens,

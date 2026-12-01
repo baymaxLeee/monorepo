@@ -23,6 +23,7 @@ function execTool(launch: (args: BashCommandArgs) => Promise<OrchestratedCommand
 }
 import { defineAgentTool, manifestsToTools } from "../tools/core/manifest.js";
 import { isToolOutcome } from "../tools/core/outcome.js";
+import { createMediaToolManifests } from "../tools/media/media.js";
 import { createRuntimeInputQueue } from "./input-queue.js";
 import { createAgentLoop } from "./loop.js";
 
@@ -208,37 +209,86 @@ test("preserves every tool call emitted by one model response", async () => {
   assert.deepEqual(executed.sort(), ["load_skill", "web_fetch"]);
 });
 
-test("a successful terminal tool result ends the loop without another model sampling step", async () => {
+test("a published image feeds the next video step before the model finishes", async () => {
+  const executions: string[] = [];
+  const file = {
+    file_id: "image-id",
+    size_bytes: 3,
+    filename: "image.png",
+    title: "image.png",
+    media_type: "image/png",
+    etag: '"abc"',
+    updated: false,
+    workspace_path: "generated-media/image.png",
+  };
+  const manifests = createMediaToolManifests({
+    generateImages: async () => {
+      executions.push("image");
+      return { files: [file] };
+    },
+    generateVideo: async (input) => {
+      assert.deepEqual(input.reference_paths, [file.workspace_path]);
+      executions.push("video");
+      return {
+        files: [
+          {
+            ...file,
+            file_id: "video-id",
+            filename: "video.mp4",
+            media_type: "video/mp4",
+            workspace_path: "generated-media/video.mp4",
+          },
+        ],
+      };
+    },
+  });
   let calls = 0;
-  let executions = 0;
-  const manifest = defineAgentTool(
-    "generate_images",
-    tool({
-      inputSchema: z.object({}),
-      execute: async () => {
-        executions++;
-        return { files: ["image.png"] };
-      },
-    }),
-    { capability: "media", effect: "add", execution: "durable", trust: "closed", terminal: true },
-    { summary: "Generate images." },
-  );
   const agent = createAgentLoop({
-    tools: manifestsToTools([manifest]),
-    terminalTools: [manifest.name],
-    model: model(() => {
+    tools: manifestsToTools(manifests),
+    model: model((options) => {
       calls++;
-      return [{ type: "tool-call", toolCallId: "image", toolName: "generate_images", input: "{}" }];
+      if (calls === 1)
+        return [
+          {
+            type: "tool-call",
+            toolCallId: "image",
+            toolName: "generate_images",
+            input: JSON.stringify({
+              prompts: ["sunset"],
+              resolution: "2K",
+              aspect_ratio: "16:9",
+              reference_paths: [],
+            }),
+          },
+        ];
+      if (calls === 2) {
+        assert.match(JSON.stringify(options.prompt), /image-id/);
+        return [
+          {
+            type: "tool-call",
+            toolCallId: "video",
+            toolName: "generate_video",
+            input: JSON.stringify({
+              prompt: "sunset",
+              reference_paths: [file.workspace_path],
+              duration_seconds: 5,
+              resolution: "720p",
+              ratio: "16:9",
+              generate_audio: true,
+            }),
+          },
+        ];
+      }
+      assert.match(JSON.stringify(options.prompt), /video-id/);
+      return text;
     }),
   });
-
-  const answer = await consume(agent);
-  assert.equal(calls, 1);
-  assert.equal(executions, 1);
-  assert.equal(answer.parts.filter(isToolUIPart).length, 1);
+  await consume(agent);
+  assert.deepEqual(executions, ["image", "video"]);
+  assert.equal(calls, 3);
 });
 
-test("a failed terminal tool remains model-visible and does not terminate recovery", async () => {
+test("a failed media tool remains model-visible and does not terminate recovery", async () => {
   let calls = 0;
   const manifest = defineAgentTool(
     "generate_images",
@@ -248,12 +298,11 @@ test("a failed terminal tool remains model-visible and does not terminate recove
         throw new Error("provider unavailable");
       },
     }),
-    { capability: "media", effect: "add", execution: "durable", trust: "closed", terminal: true },
+    { capability: "media", effect: "add", execution: "durable", trust: "closed" },
     { summary: "Generate images." },
   );
   const agent = createAgentLoop({
     tools: manifestsToTools([manifest]),
-    terminalTools: [manifest.name],
     model: model((options) => {
       calls++;
       if (calls === 1) {

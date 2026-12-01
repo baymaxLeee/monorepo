@@ -67,19 +67,19 @@ test("media tools expose fixed-model durable generation with explicit user-confi
     if (typeof description !== "string") throw new Error(`${name} must have a static description`);
     assert.match(description, /returns only after/i);
     assert.match(manifest?.planning.prerequisites?.join("\n") ?? "", /ask_user/i);
-    assert.match(manifest?.planning.prerequisites?.join("\n") ?? "", /final work-producing tool/i);
+    assert.match(manifest?.planning.prerequisites?.join("\n") ?? "", /Run this tool separately/i);
     assert.doesNotMatch(JSON.stringify(manifest), /production_id|confirmation_id/i);
   }
 
   const imageSchema = await asSchema(manifests[0]!.tool!.inputSchema).jsonSchema;
   const videoSchema = await asSchema(manifests[1]!.tool!.inputSchema).jsonSchema;
-  assert.deepEqual(imageSchema.required?.sort(), ["aspect_ratio", "prompts", "reference_file_ids", "resolution"]);
+  assert.deepEqual(imageSchema.required?.sort(), ["aspect_ratio", "prompts", "reference_paths", "resolution"]);
   assert.deepEqual(videoSchema.required?.sort(), [
     "duration_seconds",
     "generate_audio",
     "prompt",
     "ratio",
-    "reference_file_ids",
+    "reference_paths",
     "resolution",
   ]);
   assert.equal(JSON.stringify([imageSchema, videoSchema]).includes("provider_id"), false);

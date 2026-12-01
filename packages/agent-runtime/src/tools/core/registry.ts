@@ -60,7 +60,6 @@ export class AgentToolRouter {
   readonly manifests: AgentToolManifest[];
   readonly tools: ToolSet;
   readonly activeTools: string[];
-  readonly terminalTools: string[];
   readonly toolOrder: string[];
   readonly toolSources: Map<string, AgentToolManifest["policy"]["source"]>;
   readonly toolCallers: Record<string, (string | typeof DIRECT_TOOL_CALL)[]>;
@@ -87,7 +86,6 @@ export class AgentToolRouter {
     this.manifests = withSearch.map(exposeDefinition);
     this.tools = manifestsToTools(this.manifests);
     this.activeTools = this.manifests.filter(({ exposure }) => exposure !== "hidden").map(({ name }) => name);
-    this.terminalTools = this.manifests.filter(({ policy }) => policy.terminal === true).map(({ name }) => name);
     const loadedActive = loadedOrder.filter((name) => this.activeTools.includes(name));
     this.toolOrder = [...this.activeTools.filter((name) => !loaded.has(name)), ...loadedActive];
     this.toolSources = new Map(this.manifests.map(({ name, policy }) => [name, policy.source]));

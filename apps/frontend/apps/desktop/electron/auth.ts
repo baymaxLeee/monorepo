@@ -102,9 +102,10 @@ export class DesktopAuth {
   }
   async fetch(path: string, init?: RequestInit) {
     if (
-      !/^\/api\/chat-server\/local-inference\/(config\?provider_id=[^&]+&reasoning_effort=(?:none|minimal|low|medium|high|xhigh|max)|stream|media|web-search|plugins\/resolve)$/.test(
+      !/^\/api\/chat-server\/local-inference\/(config\?provider_id=[^&]+&reasoning_effort=(?:none|minimal|low|medium|high|xhigh|max)|stream|media(?:\/references)?|web-search|plugins\/resolve)$/.test(
         path,
-      )
+      ) &&
+      !/^\/api\/storage-server\/upload-sessions\/[0-9a-f-]+\/content\?expires=\d+&signature=[A-Za-z0-9_-]+$/.test(path)
     )
       throw new Error("未授权的模型地址");
     if (!this.token || !this.scope) throw new Error("请先登录并选择工作区");

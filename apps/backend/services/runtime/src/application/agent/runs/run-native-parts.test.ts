@@ -380,7 +380,7 @@ test("real SDK stream projects generated media into the same persistent file dat
     workspace_path: "/workspace/generated-media/sunset.png",
     size_bytes: 3,
   };
-  const input = { prompts: ["sunset"], resolution: "1K", aspect_ratio: "1:1", reference_file_ids: [] };
+  const input = { prompts: ["sunset"], resolution: "1K", aspect_ratio: "1:1", reference_paths: [] };
   const parts = createPublishedAgentPartStream({
     modelStream: modelStream([
       { type: "start" },

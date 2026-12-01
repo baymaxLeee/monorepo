@@ -90,6 +90,19 @@ it("lets the caller own long-running media cancellation", async () => {
 
   expect(fetch.mock.calls[1]?.[1]?.signal).toBe(abort.signal);
 });
+it("allows only signed Storage upload-session paths for local media bytes", async () => {
+  const auth = new DesktopAuth("https://platform.test", async () => {});
+  fetch.mockResolvedValueOnce(Response.json(user)).mockResolvedValueOnce(new Response(null, { status: 201 }));
+  await auth.bind("token", expires);
+  const path =
+    "/api/storage-server/upload-sessions/019b1234-1234-7123-8123-123456789abc/content?expires=1&signature=test";
+
+  await expect(auth.fetch(path, { method: "PUT", body: "bytes" })).resolves.toMatchObject({ status: 201 });
+  expect(fetch.mock.calls[1]?.[0]).toBe(`https://platform.test${path}`);
+  await expect(
+    auth.fetch("/api/storage-server/upload-sessions/019b1234-1234-7123-8123-123456789abc/content"),
+  ).rejects.toThrow("未授权");
+});
 it("pins a root Platform origin and explicitly opts in to remote HTTP", () => {
   expect(platformUrl("http://localhost:3000").origin).toBe("http://localhost:3000");
   expect(platformUrl("https://platform.test").origin).toBe("https://platform.test");

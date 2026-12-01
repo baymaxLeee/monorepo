@@ -338,6 +338,8 @@ export class StorageClient {
   }
 }
 
+const STORAGE_CHUNK_BYTES = 64 * 1024;
+
 async function* bodyChunks(body: StorageUploadBody): AsyncGenerator<Uint8Array> {
   const stream = body instanceof Uint8Array ? new Blob([body]).stream() : body instanceof Blob ? body.stream() : body;
   const reader = stream.getReader();
@@ -345,7 +347,10 @@ async function* bodyChunks(body: StorageUploadBody): AsyncGenerator<Uint8Array> 
     for (;;) {
       const value = await reader.read();
       if (value.done) break;
-      yield value.value;
+      const chunk = value.value;
+      for (let offset = 0; offset < chunk.byteLength; offset += STORAGE_CHUNK_BYTES) {
+        yield chunk.subarray(offset, offset + STORAGE_CHUNK_BYTES);
+      }
     }
   } finally {
     reader.releaseLock();

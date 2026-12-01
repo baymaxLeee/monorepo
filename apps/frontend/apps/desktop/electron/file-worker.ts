@@ -150,13 +150,13 @@ async function run(input: {
 const lines = createInterface({ input: process.stdin });
 lines.once("line", (line) => {
   lines.close();
+  process.stdin.destroy();
   void run(JSON.parse(line))
     .then((result) => {
       process.stdout.write(JSON.stringify(result));
-      process.exit(0);
     })
     .catch((error: unknown) => {
       process.stderr.write(error instanceof Error ? error.message : "文件操作失败");
-      process.exit(1);
+      process.exitCode = 1;
     });
 });

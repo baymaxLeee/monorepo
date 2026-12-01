@@ -204,7 +204,6 @@ export function defineAgentTool(
     ...(resolvedPolicy.pluginId ? { pluginId: resolvedPolicy.pluginId } : {}),
     ...(resolvedPolicy.sourceProjection ? { sourceProjection: resolvedPolicy.sourceProjection } : {}),
     ...(resolvedPolicy.streaming ? { streaming: true } : {}),
-    ...(resolvedPolicy.terminal ? { terminal: true } : {}),
     ...(resolvedPolicy.uiKind ? { uiKind: resolvedPolicy.uiKind } : {}),
   } satisfies JSONObject;
 

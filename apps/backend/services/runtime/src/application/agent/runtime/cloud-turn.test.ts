@@ -38,12 +38,12 @@ const imageInput: GenerateImagesInput = {
   prompts: ["a red circle"],
   resolution: "1K",
   aspect_ratio: "1:1",
-  reference_file_ids: [],
+  reference_paths: [],
 };
 
 const videoInput: GenerateVideoInput = {
   prompt: "a red circle rolls across a white table",
-  reference_file_ids: [],
+  reference_paths: [],
   duration_seconds: 4,
   resolution: "480p",
   ratio: "16:9",

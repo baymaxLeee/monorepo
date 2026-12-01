@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 
+import { UploadSessionState } from "@backend/inner-api/gen/storage/v1/storage";
 import { generateImagesInputSchema, generateVideoInputSchema, webSearchInputSchema } from "@repo/agent-runtime";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -11,16 +12,13 @@ import { MediaGenerationError, RequestError } from "../../../application/errors.
 import { inferenceResponse } from "../../../application/inference/policy.js";
 import { resolveInferenceProvider } from "../../../application/inference/service.js";
 import { workspaceFilename } from "../../../application/workspace-paths.js";
-import { uploadAsset } from "../../../infrastructure/clients/storage.js";
+import { storageClient } from "../../../infrastructure/clients/storage.js";
 import { cancelTaskByOwner } from "../../../infrastructure/clients/worker.js";
 import { mediaCapabilitiesSchema, providerCapabilitySchema } from "../../../infrastructure/provider/capability.js";
 
 export const localInferenceRoutes = new Hono();
 const regularBodyLimit = bodyLimit({ maxSize: 2 * 1024 * 1024 });
-const mediaBodyLimit = bodyLimit({ maxSize: 88 * 1024 * 1024 });
-localInferenceRoutes.use("*", (c, next) =>
-  c.req.path.endsWith("/media") ? mediaBodyLimit(c, next) : regularBodyLimit(c, next),
-);
+localInferenceRoutes.use("*", (c, next) => regularBodyLimit(c, next));
 localInferenceRoutes.post("/config", async (c) => {
   const parsed = z
     .object({
@@ -61,13 +59,32 @@ localInferenceRoutes.post("/web-search", async (c) => {
 
 const localMediaReferenceSchema = z
   .object({
-    fileId: z.string().min(1).max(4_096),
+    path: z.string().min(1).max(4_096),
+    uploadId: z.uuid(),
     filename: z.string().min(1).max(1_024),
     mediaType: z.string().regex(/^(?:image|video|audio)\/[\w.+-]+$/),
-    bytesBase64: z
-      .string()
-      .max(14_100_000)
-      .regex(/^[A-Za-z0-9+/]*={0,2}$/),
+    sizeBytes: z
+      .number()
+      .int()
+      .positive()
+      .max(10 * 1024 * 1024),
+    sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  })
+  .strict();
+
+const localMediaReferencePrepareSchema = z
+  .object({
+    ownerRef: z.string().regex(/^[a-f0-9]{64}$/),
+    index: z.number().int().min(0).max(49),
+    path: z.string().min(1).max(4_096),
+    filename: z.string().min(1).max(1_024),
+    mediaType: z.string().regex(/^(?:image|video|audio)\/[\w.+-]+$/),
+    sizeBytes: z
+      .number()
+      .int()
+      .positive()
+      .max(10 * 1024 * 1024),
+    sha256: z.string().regex(/^[a-f0-9]{64}$/),
   })
   .strict();
 
@@ -121,45 +138,73 @@ function localMediaFilename(prompt: string, extension: string): string {
   return `${slug}.${extension}`;
 }
 
-async function publishLocalReferences(input: z.infer<typeof localMediaRequestSchema>["request"], signal: AbortSignal) {
-  const requested = [...new Set(input.input.reference_file_ids)];
+function localReferenceIntent(input: z.infer<typeof localMediaReferencePrepareSchema>) {
+  return createHash("sha256")
+    .update(JSON.stringify(["local-media-reference", input.ownerRef, input.index, input.path, input.sha256]))
+    .digest("hex");
+}
+
+localInferenceRoutes.post("/media/references", async (c) => {
+  const input = localMediaReferencePrepareSchema.safeParse(await c.req.json().catch(() => null));
+  if (!input.success) throw new RequestError("Invalid local media reference");
+  const upload = await storageClient().createUploadSession({
+    intentId: localReferenceIntent(input.data),
+    filename: input.data.filename,
+    mediaType: input.data.mediaType,
+    sizeBytes: input.data.sizeBytes,
+  });
+  c.header("Cache-Control", "no-store");
+  return c.json({
+    uploadId: upload.uploadSessionId,
+    uploadUrl: upload.uploadUrl,
+    completed: upload.state === UploadSessionState.UPLOAD_SESSION_STATE_COMPLETED,
+  });
+});
+
+async function resolveLocalReferences(input: z.infer<typeof localMediaRequestSchema>["request"]) {
+  const requested = [...new Set(input.input.reference_paths)];
   if (
     input.references.length !== requested.length ||
-    input.references.some((reference, index) => reference.fileId !== requested[index])
+    input.references.some((reference, index) => reference.path !== requested[index])
   ) {
-    throw new RequestError("Local media references do not match the requested file handles");
+    throw new RequestError("Local media references do not match the requested workspace paths");
   }
-  if (
-    input.tool === "generate_images" &&
-    input.references.some((reference) => !reference.mediaType.startsWith("image/"))
-  ) {
-    throw new RequestError("Image generation references must be images");
-  }
-  let totalBytes = 0;
-  const decoded = input.references.map((reference) => {
-    const bytes = Buffer.from(reference.bytesBase64, "base64");
-    totalBytes += bytes.byteLength;
-    if (
-      bytes.byteLength > 10 * 1024 * 1024 ||
-      totalBytes > 64 * 1024 * 1024 ||
-      bytes.toString("base64") !== reference.bytesBase64
-    ) {
-      throw new RequestError("Invalid local media reference bytes");
-    }
-    return { reference, bytes };
-  });
   return Promise.all(
-    decoded.map(async ({ reference, bytes }, index) => {
-      const sha256 = createHash("sha256").update(bytes).digest("hex");
-      const uploaded = await uploadAsset({
+    input.references.map(async (reference, index) => {
+      const upload = await storageClient().describeUploadSession({ uploadSessionId: reference.uploadId });
+      const prepared = localMediaReferencePrepareSchema.parse({
+        ownerRef: input.ownerRef,
+        index,
+        path: reference.path,
         filename: reference.filename,
         mediaType: reference.mediaType,
-        category: "runtime-local-media-reference",
-        bytes,
-        idempotencyKey: `${input.ownerRef}:reference:${index}:${sha256}`,
-        signal,
+        sizeBytes: reference.sizeBytes,
+        sha256: reference.sha256,
       });
-      return { assetId: uploaded.assetId, revisionId: uploaded.revisionId, mediaType: uploaded.mediaType };
+      if (upload.intentId !== localReferenceIntent(prepared)) {
+        throw new RequestError("Local media reference owner mismatch");
+      }
+      if (
+        upload.filename !== reference.filename ||
+        upload.mediaType !== reference.mediaType ||
+        upload.sizeBytes !== reference.sizeBytes
+      ) {
+        throw new RequestError("Local media reference metadata mismatch");
+      }
+      if (upload.state !== UploadSessionState.UPLOAD_SESSION_STATE_COMPLETED || !upload.assetId || !upload.revisionId) {
+        throw new RequestError("Local media reference upload is incomplete");
+      }
+      const revision = await storageClient().describeRevision({
+        assetId: upload.assetId,
+        revisionId: upload.revisionId,
+      });
+      if (revision.sha256 !== reference.sha256 || revision.sizeBytes !== reference.sizeBytes) {
+        throw new RequestError("Local media reference content changed during upload");
+      }
+      if (input.tool === "generate_images" && !upload.mediaType.startsWith("image/")) {
+        throw new RequestError("Image generation references must be images");
+      }
+      return { assetId: upload.assetId, revisionId: upload.revisionId, mediaType: upload.mediaType };
     }),
   );
 }
@@ -168,7 +213,7 @@ localInferenceRoutes.post("/media", async (c) => {
   const parsed = localMediaRequestSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) throw new RequestError("Invalid local media generation capability");
   const { media, request } = parsed.data;
-  const references = await publishLocalReferences(request, c.req.raw.signal);
+  const references = await resolveLocalReferences(request);
   c.req.raw.signal.throwIfAborted();
   c.header("Cache-Control", "no-store");
   try {

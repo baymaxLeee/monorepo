@@ -1,4 +1,5 @@
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -29,10 +30,11 @@ describe("local media references", () => {
       resolveLocalMediaReferences(thread, [path], ["image/", "video/", "audio/"], attachmentRoot),
     ).resolves.toEqual([
       {
-        fileId: path,
+        path: await realpath(path),
         filename: "reference.wav",
         mediaType: "audio/wav",
-        bytesBase64: bytes.toString("base64"),
+        sizeBytes: bytes.byteLength,
+        sha256: createHash("sha256").update(bytes).digest("hex"),
       },
     ]);
     await expect(resolveLocalMediaReferences(thread, [path], ["image/"], attachmentRoot)).rejects.toThrow(

@@ -41,7 +41,6 @@ test("media manifests share one deferred durable contract and return one termina
           trust: "closed",
           execution: "durable",
           source: "builtin",
-          terminal: true,
           uiKind: "artifact",
         },
       },
@@ -55,7 +54,6 @@ test("media manifests share one deferred durable contract and return one termina
           trust: "closed",
           execution: "durable",
           source: "builtin",
-          terminal: true,
           uiKind: "artifact",
         },
       },
@@ -72,14 +70,14 @@ test("media manifests share one deferred durable contract and return one termina
         prompts: ["A cinematic sunset over the ocean"],
         resolution: "2K",
         aspect_ratio: "16:9",
-        reference_file_ids: [],
+        reference_paths: [],
       },
     },
   ]);
-  const imageReferences = imageSchema.properties?.reference_file_ids as { maxItems?: number; description?: string };
-  const videoReferences = videoSchema.properties?.reference_file_ids as { maxItems?: number; description?: string };
+  const imageReferences = imageSchema.properties?.reference_paths as { maxItems?: number; description?: string };
+  const videoReferences = videoSchema.properties?.reference_paths as { maxItems?: number; description?: string };
   assert.equal(imageReferences.maxItems, 10);
-  assert.match(imageReferences.description ?? "", /user-designated image file handle/);
+  assert.match(imageReferences.description ?? "", /user-designated image workspace path/);
   assert.equal(videoReferences.maxItems, 50);
   assert.match(videoReferences.description ?? "", /user-designated image, video, or audio/);
   assert.equal(
@@ -87,7 +85,7 @@ test("media manifests share one deferred durable contract and return one termina
       prompt: "legacy singular prompt",
       resolution: "2K",
       aspect_ratio: "16:9",
-      reference_file_ids: [],
+      reference_paths: [],
     }).success,
     false,
   );
@@ -97,17 +95,14 @@ test("media manifests share one deferred durable contract and return one termina
       duration_seconds: 5,
       resolution: "720p",
       ratio: "16:9",
-      reference_file_ids: [],
+      reference_paths: [],
     }).success,
     false,
   );
 
   const execute = manifests[0]!.tool?.execute;
   assert.ok(execute);
-  const result = execute(
-    { prompts: ["sunset"], resolution: "2K", aspect_ratio: "16:9", reference_file_ids: [] },
-    options,
-  );
+  const result = execute({ prompts: ["sunset"], resolution: "2K", aspect_ratio: "16:9", reference_paths: [] }, options);
   assert.equal(Boolean(result && typeof result === "object" && Symbol.asyncIterator in result), false);
   assert.equal(((await result) as { status: string }).status, "completed");
 });

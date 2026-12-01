@@ -775,7 +775,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       strict: true,
       inputSchema: {
         type: "object",
-        required: ["prompts", "resolution", "aspect_ratio", "reference_file_ids"],
+        required: ["prompts", "resolution", "aspect_ratio", "reference_paths"],
         properties: {
           prompts: { type: "array", items: { type: "string" } },
         },
@@ -783,13 +783,12 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     });
   });
 
-  it("runs a discovered media tool through the injected host port and persists its verified file", async () => {
+  it("uses the published image in the same turn to generate a video and previews its bytes", async () => {
     const bytes = new TextEncoder().encode("png");
     const referenceBytes = new TextEncoder().encode("reference");
-    const referenceBase64 = Buffer.from(referenceBytes).toString("base64");
-    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(bytes));
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(bytes));
     const requests: InferenceRequest[] = [];
-    const media = vi.fn<DesktopSessionOptions["media"]>().mockResolvedValue({
+    const media = vi.fn<DesktopSessionOptions["media"]>().mockResolvedValueOnce({
       kind: "image",
       files: [
         {
@@ -801,6 +800,11 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       count: 1,
       failed: 0,
     });
+    media.mockResolvedValueOnce({
+      kind: "video",
+      durationSeconds: 5,
+      files: [{ filename: "sunset.mp4", mediaType: "video/mp4", url: "https://ark.example/generated-video" }],
+    });
     const f = await fixture(
       async (request) => {
         requests.push(request);
@@ -810,7 +814,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
               type: "tool-call",
               toolCallId: "discover-media",
               toolName: "tool_search",
-              input: JSON.stringify({ query: "generate_images" }),
+              input: JSON.stringify({ query: "generate_images generate_video" }),
             },
           ]);
         }
@@ -824,7 +828,27 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
                 prompts: ["sunset"],
                 resolution: "2K",
                 aspect_ratio: "16:9",
-                reference_file_ids: ["reference.png"],
+                reference_paths: ["reference.png"],
+              }),
+            },
+          ]);
+        }
+        if (requests.length === 3) {
+          const prompt = JSON.stringify(request.options.prompt);
+          const workspacePath = prompt.match(/"workspace_path":"([^"]*sunset\.png)"/)?.[1];
+          expect(workspacePath).toBeDefined();
+          return reply([
+            {
+              type: "tool-call",
+              toolCallId: "video",
+              toolName: "generate_video",
+              input: JSON.stringify({
+                prompt: "sunset",
+                reference_paths: [workspacePath],
+                duration_seconds: 5,
+                resolution: "720p",
+                ratio: "16:9",
+                generate_audio: true,
               }),
             },
           ]);
@@ -833,20 +857,10 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       },
       { media },
     );
+    const referencePath = join(f.thread.workspace, "reference.png");
+    await writeFile(referencePath, referenceBytes);
 
-    f.runtime.send(
-      f.thread.id,
-      [
-        ...user("生成一张夕阳图片"),
-        {
-          type: "file" as const,
-          filename: "reference.png",
-          mediaType: "image/png",
-          url: `data:image/png;base64,${referenceBase64}`,
-        },
-      ],
-      randomUUID(),
-    );
+    f.runtime.send(f.thread.id, user("生成一张夕阳图片，然后用它生成视频；参考图在 reference.png"), randomUUID());
     const completed = await done(f.runtime, f.thread.id);
     expect(completed.status).toBe("idle");
     expect(media).toHaveBeenCalledWith(
@@ -855,10 +869,11 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
         ownerRef: expect.stringMatching(/^[a-f0-9]{64}$/),
         references: [
           {
-            fileId: "reference.png",
+            path: referencePath,
             filename: "reference.png",
             mediaType: "image/png",
-            bytesBase64: referenceBase64,
+            sizeBytes: referenceBytes.byteLength,
+            sha256: createHash("sha256").update(referenceBytes).digest("hex"),
           },
         ],
       }),
@@ -879,7 +894,20 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     const generatedFileParts = completed.messages
       .flatMap((message) => message.parts)
       .filter((part) => part.type === "data-file");
-    expect(generatedFileParts).toHaveLength(1);
+    expect(media).toHaveBeenCalledTimes(2);
+    expect(media.mock.calls[1]?.[0]).toMatchObject({
+      tool: "generate_video",
+      references: [
+        {
+          path: generated,
+          filename: "sunset.png",
+          mediaType: "image/png",
+          sizeBytes: bytes.byteLength,
+          sha256: createHash("sha256").update(bytes).digest("hex"),
+        },
+      ],
+    });
+    expect(generatedFileParts).toHaveLength(2);
     expect(generatedFileParts[0]).toMatchObject({
       data: {
         filename: "sunset.png",

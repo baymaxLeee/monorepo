@@ -67,7 +67,7 @@ test("local media rejects reference bytes that do not match the requested handle
           prompts: ["edit the image"],
           resolution: "2K",
           aspect_ratio: "1:1",
-          reference_file_ids: ["reference.png"],
+          reference_paths: ["reference.png"],
         },
         references: [],
       },
@@ -76,31 +76,19 @@ test("local media rejects reference bytes that do not match the requested handle
   assert.equal(response.status, 400);
 });
 
-test("local image generation rejects an uploaded audio reference before Storage or provider execution", async () => {
+test("local media reference preparation rejects incomplete content identity", async () => {
   markBootReady();
-  const response = await createApp().request("/local-inference/media", {
+  const response = await createApp().request("/local-inference/media/references", {
     method: "POST",
     headers: workloadHeaders,
     body: JSON.stringify({
-      media: { providers: [] },
-      request: {
-        tool: "generate_images",
-        ownerRef: "b".repeat(64),
-        input: {
-          prompts: ["edit the image"],
-          resolution: "2K",
-          aspect_ratio: "1:1",
-          reference_file_ids: ["reference.wav"],
-        },
-        references: [
-          {
-            fileId: "reference.wav",
-            filename: "reference.wav",
-            mediaType: "audio/wav",
-            bytesBase64: Buffer.from("RIFF").toString("base64"),
-          },
-        ],
-      },
+      ownerRef: "b".repeat(64),
+      index: 0,
+      path: "reference.wav",
+      filename: "reference.wav",
+      mediaType: "audio/wav",
+      sizeBytes: 4,
+      sha256: "not-a-content-hash",
     }),
   });
   assert.equal(response.status, 400);

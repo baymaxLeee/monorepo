@@ -1,8 +1,15 @@
 import { createHash, randomUUID } from "node:crypto";
-import { lstat, mkdir, open, readFile, realpath, rename, rm } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, mkdir, open, realpath, rename, rm } from "node:fs/promises";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 
-import { type GenerateImagesInput, type GenerateVideoInput, type GeneratedMediaOutput } from "@repo/agent-runtime";
+import {
+  generateImagesInputSchema,
+  generateVideoInputSchema,
+  type GenerateImagesInput,
+  type GenerateVideoInput,
+  type GeneratedMediaOutput,
+} from "@repo/agent-runtime";
 import { z } from "zod";
 
 import type { LocalThread } from "../../contracts/bridge.generated";
@@ -34,63 +41,42 @@ export const remoteMediaResultSchema = z.discriminatedUnion("kind", [
 
 export type RemoteMediaResult = z.infer<typeof remoteMediaResultSchema>;
 export type RemoteMediaReference = {
-  fileId: string;
+  path: string;
   filename: string;
   mediaType: string;
-  bytesBase64: string;
+  sizeBytes: number;
+  sha256: string;
 };
 export type RemoteMediaRequest =
   | { tool: "generate_images"; ownerRef: string; input: GenerateImagesInput; references: RemoteMediaReference[] }
   | { tool: "generate_video"; ownerRef: string; input: GenerateVideoInput; references: RemoteMediaReference[] };
 
-function localOutputReference(value: unknown, fileId: string): Record<string, unknown> | null {
-  if (!value || typeof value !== "object") return null;
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      const found = localOutputReference(item, fileId);
-      if (found) return found;
-    }
-    return null;
-  }
-  const row = value as Record<string, unknown>;
-  if (row.file_id === fileId && typeof row.workspace_path === "string") return row;
-  for (const item of Object.values(row)) {
-    const found = localOutputReference(item, fileId);
-    if (found) return found;
-  }
-  return null;
-}
+const remoteMediaReferenceSchema = z.object({
+  path: z.string().min(1).max(4096),
+  filename: z.string().min(1).max(1024),
+  mediaType: z.string().regex(/^(?:image|video|audio)\/[\w.+-]+$/),
+  sizeBytes: z.number().int().positive().max(MAX_FILE_BYTES),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+});
 
-function inlineImageReference(thread: LocalThread, fileId: string) {
-  for (const message of thread.messages.toReversed()) {
-    const parts = message.parts.flatMap((part) => (part.type === "steering-message" ? part.parts : [part]));
-    for (const part of parts.toReversed()) {
-      if (
-        part.type === "file" &&
-        part.filename === fileId &&
-        part.mediaType.startsWith("image/") &&
-        part.url.startsWith("data:")
-      ) {
-        const match = /^data:([^;,]+);base64,([A-Za-z0-9+/]*={0,2})$/.exec(part.url);
-        if (!match || match[1]?.toLowerCase() !== part.mediaType.toLowerCase()) {
-          throw new Error(`本地参考图片 ${fileId} 编码无效`);
-        }
-        return { filename: part.filename, mediaType: part.mediaType, bytesBase64: match[2]! };
-      }
-    }
-  }
-  return null;
-}
+export const remoteMediaRequestSchema = z.discriminatedUnion("tool", [
+  z.object({
+    tool: z.literal("generate_images"),
+    ownerRef: z.string().regex(/^[a-f0-9]{64}$/),
+    input: generateImagesInputSchema,
+    references: z.array(remoteMediaReferenceSchema).max(10),
+  }),
+  z.object({
+    tool: z.literal("generate_video"),
+    ownerRef: z.string().regex(/^[a-f0-9]{64}$/),
+    input: generateVideoInputSchema,
+    references: z.array(remoteMediaReferenceSchema).max(50),
+  }),
+]);
 
-async function fileReference(thread: LocalThread, fileId: string, attachmentRoot: string) {
-  const row = localOutputReference(thread.messages, fileId);
+async function fileReference(thread: LocalThread, candidate: string, attachmentRoot: string) {
   const workspace = await realpath(thread.workspace);
-  const requestedPath =
-    row && typeof row.workspace_path === "string"
-      ? join(workspace, row.workspace_path)
-      : isAbsolute(fileId)
-        ? fileId
-        : resolve(workspace, fileId);
+  const requestedPath = isAbsolute(candidate) ? candidate : resolve(workspace, candidate);
   let path: string;
   try {
     path = await realpath(requestedPath);
@@ -103,38 +89,44 @@ async function fileReference(thread: LocalThread, fileId: string, attachmentRoot
   } catch {
     // The attachment directory is created lazily; a missing root cannot authorize a path.
   }
-  if (!allowed) throw new Error(`本地参考媒体 ${fileId} 超出工作区或会话附件目录`);
+  if (!allowed) throw new Error(`本地参考媒体 ${candidate} 超出工作区或会话附件目录`);
   const info = await lstat(path);
   if (!info.isFile() || info.nlink !== 1 || info.size > MAX_FILE_BYTES) {
-    throw new Error(`本地参考媒体 ${fileId} 不是可用的普通文件或超过 10 MiB`);
+    throw new Error(`本地参考媒体 ${candidate} 不是可用的普通文件或超过 10 MiB`);
   }
-  const mediaType = row && typeof row.media_type === "string" ? row.media_type : localFileMediaType(path, true);
-  if (mediaType === "application/octet-stream") throw new Error(`无法识别本地参考媒体 ${fileId} 的类型`);
-  return {
-    filename: row && typeof row.filename === "string" ? row.filename : basename(path),
-    mediaType,
-    bytesBase64: (await readFile(path)).toString("base64"),
-  };
+  const mediaType = localFileMediaType(path, true);
+  if (mediaType === "application/octet-stream") throw new Error(`无法识别本地参考媒体 ${candidate} 的类型`);
+  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const digest = createHash("sha256");
+    const buffer = Buffer.allocUnsafe(64 * 1024);
+    let position = 0;
+    for (;;) {
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, position);
+      if (bytesRead === 0) break;
+      digest.update(buffer.subarray(0, bytesRead));
+      position += bytesRead;
+    }
+    return { path, filename: basename(path), mediaType, sizeBytes: info.size, sha256: digest.digest("hex") };
+  } finally {
+    await handle.close();
+  }
 }
 
 export async function resolveLocalMediaReferences(
   thread: LocalThread,
-  fileIds: string[],
+  paths: string[],
   acceptedMediaPrefixes: readonly string[],
   attachmentRoot: string,
 ) {
   return Promise.all(
-    [...new Set(fileIds)].map(async (fileId): Promise<RemoteMediaReference> => {
-      const reference = inlineImageReference(thread, fileId) ?? (await fileReference(thread, fileId, attachmentRoot));
-      if (!reference) throw new Error(`找不到本地参考媒体 ${fileId}`);
+    [...new Set(paths)].map(async (path): Promise<RemoteMediaReference> => {
+      const reference = await fileReference(thread, path, attachmentRoot);
+      if (!reference) throw new Error(`找不到本地参考媒体 ${path}`);
       if (!acceptedMediaPrefixes.some((prefix) => reference.mediaType.startsWith(prefix))) {
-        throw new Error(`本地参考媒体 ${fileId} 的类型 ${reference.mediaType} 不适用于当前工具`);
+        throw new Error(`本地参考媒体 ${path} 的类型 ${reference.mediaType} 不适用于当前工具`);
       }
-      const bytes = Buffer.from(reference.bytesBase64, "base64");
-      if (bytes.byteLength > MAX_FILE_BYTES || bytes.toString("base64") !== reference.bytesBase64) {
-        throw new Error(`本地参考媒体 ${fileId} 编码无效或超过 10 MiB`);
-      }
-      return { fileId, ...reference };
+      return reference;
     }),
   );
 }

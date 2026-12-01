@@ -339,6 +339,45 @@ test("a file published after checkout cannot re-enter artifact publication", asy
   await run.dispose();
 });
 
+test("media reference paths resolve to the published immutable Storage revision", async () => {
+  const f = fixture();
+  const digest = createHash("sha256").update(bytes).digest("hex");
+  const reference = sessionFile({
+    id: "reference-image",
+    filename: "reference.png",
+    workspace_path: "/workspace/sources/attachments/input/reference.png",
+    mime_type: "image/png",
+    size: bytes.byteLength,
+    sha256: digest,
+    asset_id: "reference-asset",
+    revision_id: "reference-revision",
+  });
+  f.deps.files = async () => [reference];
+  const run = new RunSandbox(context, f.deps);
+
+  assert.deepEqual(await run.resolveMediaReferences([reference.workspace_path], ["image/"]), [
+    { assetId: "reference-asset", revisionId: "reference-revision", mediaType: "image/png" },
+  ]);
+  await run.dispose();
+});
+
+test("media reference paths fail closed when sandbox bytes differ from the published revision", async () => {
+  const f = fixture();
+  const reference = sessionFile({
+    id: "reference-image",
+    filename: "reference.png",
+    workspace_path: "/workspace/reference.png",
+    mime_type: "image/png",
+    size: bytes.byteLength,
+    sha256: "0".repeat(64),
+  });
+  f.deps.files = async () => [reference];
+  const run = new RunSandbox(context, f.deps);
+
+  await assert.rejects(run.resolveMediaReferences([reference.workspace_path], ["image/"]), /changed after publication/);
+  await run.dispose();
+});
+
 test("warm workspace attach reuses matching bytes and removes paths absent from Storage", async () => {
   const f = fixture();
   const digest = createHash("sha256").update(bytes).digest("hex");

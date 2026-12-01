@@ -10,7 +10,6 @@ import type { ToolExecutionOptions } from "ai";
 
 import { logger } from "../../../../infrastructure/observability/logger.js";
 import { secureProviderFetch } from "../../../../infrastructure/provider/provider-url.js";
-import { getSessionAttachment } from "../../../session-files.js";
 import { workspaceFilename } from "../../../workspace-paths.js";
 import { RunSandbox } from "../../adapters/cloud-sandbox.js";
 import { runImageMediaTask, runVideoMediaTask, type GeneratedTaskFile } from "../../tasks/media-task.js";
@@ -34,18 +33,14 @@ function durableOwnerRef(sessionId: string, toolCallId: string): string {
 }
 
 async function resolveReferences(
-  fileIds: string[],
-  context: MediaToolContext,
+  paths: string[],
+  options: ToolExecutionOptions<MediaToolContext>,
   accepts: (mediaType: string) => boolean,
 ) {
-  return Promise.all(
-    [...new Set(fileIds)].map(async (fileId) => {
-      const file = await getSessionAttachment(context.sessionId, fileId);
-      if (!accepts(file.mime_type))
-        throw new Error(`session file ${fileId} has unsupported media type ${file.mime_type}`);
-      return { assetId: file.asset_id, revisionId: file.revision_id, mediaType: file.mime_type };
-    }),
-  );
+  const sandbox = options.experimental_sandbox;
+  if (!(sandbox instanceof RunSandbox)) throw new Error("media references require the active Cloud run sandbox");
+  const prefixes = ["image/", "video/", "audio/"].filter(accepts);
+  return sandbox.resolveMediaReferences(paths, prefixes, options.abortSignal);
 }
 
 async function publishGeneratedFile(input: {
@@ -111,7 +106,7 @@ async function generateImages(
   const { context, toolCallId, abortSignal } = options;
   try {
     const ownerRef = durableOwnerRef(context.sessionId, toolCallId);
-    const references = await resolveReferences(input.reference_file_ids, context, (mediaType) =>
+    const references = await resolveReferences(input.reference_paths, options, (mediaType) =>
       mediaType.startsWith("image/"),
     );
     const { task, result } = await runImageMediaTask({
@@ -140,7 +135,7 @@ async function generateVideo(
   const { context, toolCallId, abortSignal } = options;
   try {
     const ownerRef = durableOwnerRef(context.sessionId, toolCallId);
-    const references = await resolveReferences(input.reference_file_ids, context, (mediaType) =>
+    const references = await resolveReferences(input.reference_paths, options, (mediaType) =>
       ["image/", "video/", "audio/"].some((prefix) => mediaType.startsWith(prefix)),
     );
     const filename = workspaceFilename(input.filename ?? mediaFilename(input.prompt, "mp4")) ?? "generated-video.mp4";

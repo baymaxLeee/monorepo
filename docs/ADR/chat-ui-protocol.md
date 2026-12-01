@@ -251,7 +251,7 @@ Provider 提供的来源由 `sendSources: true` 进入原生 parts；原生 cita
 | `generate_images` / `generate_video` 发布媒体 | 一个普通 `tool-*` 终态 `files[]` output + 每文件一个 `data-file` | 与其他产物使用同一文件结果；工具结果保留生命周期和诊断，预览只由 MIME 决定 |
 | 云端 `upload_artifacts` 发布产物 | 一个批量 `tool-*` 终态 output + 每文件一个 `data-file` | 工具结果保留调用、审批、失败与执行记录；成功文件在正文显示紧凑 file tag |
 
-`generate_images|generate_video|upload_artifacts → { files[] } → data-file → ChatFileTag → ArtifactPanel` 是持久化工具文件的唯一生成式 UI。Runtime 只有 file 这一种产物类型；图片、视频、音频、文档和代码的预览差异只由 `PublishedWorkspaceFile.media_type` 在 ArtifactPanel 内决定。工具 part 按通用规则始终可观测，展示调用、审批、进度、成功或错误，但不渲染图片/视频/上传专用预览卡；`data-file` 另行表达可访问的正文文件终态。这里的 `data-file` 是持久、有类型的 AI SDK data part，不是模型生成的 HTML/XML 标记，也不冒充原生附件 `file` part。媒体 Workflow 返回的 Ark 临时 URL 只存在于内部 task result：Cloud 将它写入 active sandbox 后走一次统一 artifact publication，Desktop 将它原子写入 workspace；URL 本身不进入消息、UI 或 `data-file`。媒体工具 adapter 完成这次唯一持久化后，成功 terminal batch 在工具结果处结束 Agent loop，因此不存在后续模型调用 `upload_artifacts` 的阶段。Desktop 不制造上传 tool part；只有生成媒体投影 `data-file`，其他文件仍由本地 workspace 直接承载并通过标准 Markdown 相对链接打开同一面板。
+`generate_images|generate_video|upload_artifacts → { files[] } → data-file → ChatFileTag → ArtifactPanel` 是持久化工具文件的唯一生成式 UI。Runtime 只有 file 这一种产物类型；图片、视频、音频、文档和代码的预览差异只由 `PublishedWorkspaceFile.media_type` 在 ArtifactPanel 内决定。工具 part 按通用规则始终可观测，展示调用、审批、进度、成功或错误，但不渲染图片/视频/上传专用预览卡；`data-file` 另行表达可访问的正文文件终态。这里的 `data-file` 是持久、有类型的 AI SDK data part，不是模型生成的 HTML/XML 标记，也不冒充原生附件 `file` part。媒体 Workflow 返回的 Ark 临时 URL 只存在于内部 task result：Cloud 将它写入 active sandbox 后走一次统一 artifact publication，Desktop 将它原子写入 workspace；URL 本身不进入消息、UI 或 `data-file`。媒体工具完成发布后返回文件引用，模型可继续处理同一请求中的后续任务。Desktop 不制造上传 tool part；只有生成媒体投影 `data-file`，其他文件仍由本地 workspace 直接承载并通过标准 Markdown 相对链接打开同一面板。
 
 ### 9.2 文件发布与访问
 

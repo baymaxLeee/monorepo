@@ -1,5 +1,8 @@
 import { randomUUID } from "node:crypto";
+import { constants } from "node:fs";
+import { open } from "node:fs/promises";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 
 import { classifyModelNetworkFailure, type ModelNetworkFailureReason } from "@repo/agent-runtime";
 import { utilityProcess, type UtilityProcess } from "electron";
@@ -7,6 +10,7 @@ import { z } from "zod";
 
 import type { DesktopEvent } from "../contracts/bridge.generated";
 import type { InferenceRelayError } from "../contracts/inference.generated";
+import { remoteMediaRequestSchema } from "./runtime/media-tools";
 
 class IncompleteRelayStreamError extends Error {}
 
@@ -231,6 +235,46 @@ export class RuntimeHost {
     });
   }
   private async fetchMedia(payload: unknown, signal: AbortSignal): Promise<Response> {
+    const request = remoteMediaRequestSchema.parse(payload);
+    const requestedPaths = [...new Set(request.input.reference_paths)];
+    if (requestedPaths.length !== request.references.length) {
+      throw new Error("本地媒体引用与模型请求不一致");
+    }
+    const references: Array<(typeof request.references)[number] & { uploadId: string }> = [];
+    for (const [index, reference] of request.references.entries()) {
+      const requestedPath = requestedPaths[index]!;
+      const planned = await this.fetchApi("/api/chat-server/local-inference/media/references", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ownerRef: request.ownerRef, index, ...reference, path: requestedPath }),
+        signal,
+      });
+      if (!planned.ok) throw new Error(await rejectedResponseMessage(planned));
+      const plan = z
+        .object({ uploadId: z.uuid(), uploadUrl: z.string().min(1), completed: z.boolean() })
+        .parse(await planned.json());
+      if (!plan.completed) {
+        const handle = await open(reference.path, constants.O_RDONLY | constants.O_NOFOLLOW);
+        try {
+          const stat = await handle.stat();
+          if (!stat.isFile() || stat.size !== reference.sizeBytes) {
+            throw new Error(`本地参考媒体 ${reference.path} 在上传前发生变化`);
+          }
+          const stream = Readable.toWeb(handle.createReadStream({ autoClose: false })) as ReadableStream<Uint8Array>;
+          const uploaded = await this.fetchApi(plan.uploadUrl, {
+            method: "PUT",
+            headers: { "Content-Type": reference.mediaType },
+            body: stream,
+            signal,
+          });
+          if (!uploaded.ok) throw new Error(await rejectedResponseMessage(uploaded));
+        } finally {
+          await handle.close().catch(() => undefined);
+        }
+      }
+      references.push({ ...reference, path: requestedPath, uploadId: plan.uploadId });
+    }
+    const body = JSON.stringify({ ...request, references });
     let delayMs = 250;
     for (;;) {
       signal.throwIfAborted();
@@ -238,7 +282,7 @@ export class RuntimeHost {
         const response = await this.fetchApi("/api/chat-server/local-inference/media", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
+          body,
           signal,
         });
         if (!(await isRetryableMediaResponse(response))) return response;

@@ -138,7 +138,10 @@ test("model image input reads the authorized attachment revision and retains the
     undefined,
     async () => ({ ...file, mime_type: "image/png" }),
   );
-  assert.deepEqual(result[0]?.parts[0], { type: "file", url: "data:image/jpeg;base64,AQID", mediaType: "image/jpeg" });
+  const [reference, projectedImage] = result[0]?.parts ?? [];
+  assert.ok(reference?.type === "text");
+  assert.match(reference.text, /sources\/attachments\/transfer\/note.txt/);
+  assert.deepEqual(projectedImage, { type: "file", url: "data:image/jpeg;base64,AQID", mediaType: "image/jpeg" });
   const original = messages[0]?.parts[0];
   assert.ok(original?.type === "file");
   assert.equal(original.url, fileUrl);

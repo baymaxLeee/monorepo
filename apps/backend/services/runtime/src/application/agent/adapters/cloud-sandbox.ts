@@ -737,6 +737,34 @@ rm -- ${shellQuote(absolute)}`,
     return hash.digest("hex");
   }
 
+  async resolveMediaReferences(
+    paths: readonly string[],
+    acceptedMediaPrefixes: readonly string[],
+    signal?: AbortSignal,
+  ) {
+    const session = await this.ensure(signal);
+    const files = await this.deps.files({ sessionId: this.context.sessionId });
+    const byPath = new Map(
+      files.filter((file) => file.workspace_state === "live").map((file) => [file.workspace_path, file]),
+    );
+    return Promise.all(
+      [...new Set(paths)].map(async (candidate) => {
+        const relative = sandboxRelativePath(candidate);
+        const workspacePath = `/workspace/${relative}`;
+        const file = byPath.get(workspacePath);
+        if (!file) throw new Error(`Media reference is not a published workspace file: ${workspacePath}`);
+        if (!acceptedMediaPrefixes.some((prefix) => file.mime_type.startsWith(prefix))) {
+          throw new Error(`Media reference ${workspacePath} has unsupported type ${file.mime_type}`);
+        }
+        const digest = await this.fileDigest(session.id, relative, this.operationSignal(signal));
+        if (digest !== file.sha256) {
+          throw new Error(`Media reference changed after publication: ${workspacePath}`);
+        }
+        return { assetId: file.asset_id, revisionId: file.revision_id, mediaType: file.mime_type };
+      }),
+    );
+  }
+
   spawn(options: SpawnOptions & { stdin: true }): Promise<WritableProcess>;
   spawn(options: SpawnOptions): Promise<Experimental_SandboxProcess>;
   async spawn(options: SpawnOptions): Promise<Experimental_SandboxProcess | WritableProcess> {

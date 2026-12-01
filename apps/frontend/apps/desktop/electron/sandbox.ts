@@ -17,6 +17,8 @@ import {
   type PermissionProfile,
 } from "@repo/agent-runtime";
 
+import { MAX_FILE_BYTES } from "./local-user-message";
+
 export function within(root: string, target: string): boolean {
   const path = relative(root, target);
   return path === "" || (path !== ".." && !path.startsWith("../") && !isAbsolute(path));
@@ -196,7 +198,7 @@ export class LocalSandbox {
   }
 
   async execute(
-    attempt: SandboxAttempt & { attachmentRoot?: string },
+    attempt: SandboxAttempt & { attachmentRoot?: string; maxOutputBytes?: number },
     command: string,
     args: string[],
     input?: string,
@@ -312,8 +314,8 @@ export class LocalSandbox {
           return;
         }
         bytes += chunk.byteLength;
-        if (bytes > 8 * 1024 * 1024) {
-          stop(new Error("命令输出超过 8 MiB，请将结果写入工作文件"));
+        if (bytes > (attempt.maxOutputBytes ?? 8 * 1024 * 1024)) {
+          stop(new Error("输出超过允许大小，请将结果写入工作文件"));
           return;
         }
         if (channel === "stdout") stdout += decoders.stdout.write(chunk);
@@ -376,6 +378,8 @@ export class LocalSandbox {
           sandboxed: permissionProfile.type !== "disabled",
           permissionProfile,
           attachmentRoot,
+          // Base64-encoded file plus the JSON envelope.
+          maxOutputBytes: 4 * Math.ceil(MAX_FILE_BYTES / 3) + 1024,
           process,
           abortSignal,
         },

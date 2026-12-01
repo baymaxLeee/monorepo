@@ -21,7 +21,7 @@ test("local prompt preserves text order and gives ordinary files to the sandbox 
     ),
   ).resolves.toEqual([
     { type: "text", text: "检查 " },
-    { type: "text", text: '"design/brief.txt"' },
+    { type: "text", text: '{"workspace_path":"design/brief.txt"}' },
   ]);
   expect(referenceFile).toHaveBeenCalledWith(file);
 });
@@ -41,19 +41,20 @@ test("attachment-only local prompts include an explicit instruction", async () =
   expect(parts.at(-1)).toEqual({ type: "text", text: "请阅读并处理我附加的文件。" });
 });
 
-test("an image stays inline for vision without requesting a workspace path", async () => {
+test("an image stays inline for vision and exposes its workspace path", async () => {
   const image = new File(["png"], "photo.png", { type: "image/png" });
   const token = { id: "p", kind: "image", label: image.name };
-  const referenceFile = vi.fn();
+  const referenceFile = vi.fn().mockResolvedValue("/private/attachments/photo.png");
   const parts = await localPromptMessageParts(
     { text: "[[p]]", segments: [{ type: "token", token }], tokens: [token], files: { p: image } },
     referenceFile,
   );
-  expect(parts[0]).toEqual({
+  expect(parts[0]).toEqual({ type: "text", text: '{"workspace_path":"/private/attachments/photo.png"}' });
+  expect(parts[1]).toEqual({
     type: "file",
     filename: "photo.png",
     mediaType: "image/png",
     url: "data:image/png;base64,cG5n",
   });
-  expect(referenceFile).not.toHaveBeenCalled();
+  expect(referenceFile).toHaveBeenCalledWith(image);
 });

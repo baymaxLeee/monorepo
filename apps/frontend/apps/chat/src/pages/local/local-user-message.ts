@@ -21,21 +21,26 @@ export async function localPromptMessageParts(
   value: PromptInputValue,
   referenceFile: (file: File) => Promise<string>,
 ): Promise<LocalUserMessagePart[]> {
-  const parts = await Promise.all(
-    value.segments.map(async (segment): Promise<LocalUserMessagePart | null> => {
-      if (segment.type === "text") return segment.text ? { type: "text", text: segment.text } : null;
+  const grouped = await Promise.all(
+    value.segments.map(async (segment): Promise<LocalUserMessagePart[]> => {
+      if (segment.type === "text") return segment.text ? [{ type: "text", text: segment.text }] : [];
       const file = value.files[segment.token.id];
       if (!file) throw new Error(`附件不存在：${segment.token.label}`);
-      if (!file.type.startsWith("image/")) return { type: "text", text: JSON.stringify(await referenceFile(file)) };
-      return {
-        type: "file",
-        mediaType: file.type || "application/octet-stream",
-        filename: file.name,
-        url: await readDataUrl(file),
-      };
+      const workspacePath = await referenceFile(file);
+      const pathPart = { type: "text" as const, text: JSON.stringify({ workspace_path: workspacePath }) };
+      if (!file.type.startsWith("image/")) return [pathPart];
+      return [
+        pathPart,
+        {
+          type: "file",
+          mediaType: file.type || "application/octet-stream",
+          filename: file.name,
+          url: await readDataUrl(file),
+        },
+      ];
     }),
   );
-  const messageParts = parts.filter((part): part is LocalUserMessagePart => part !== null);
+  const messageParts = grouped.flat();
   if (!value.segments.some((segment) => segment.type === "text" && segment.text.trim())) {
     messageParts.push({ type: "text", text: "请阅读并处理我附加的文件。" });
   }

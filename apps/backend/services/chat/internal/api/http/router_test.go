@@ -435,6 +435,31 @@ func TestLocalMediaInjectsTheAuthorizedCapabilitySnapshot(t *testing.T) {
 	}
 }
 
+func TestLocalMediaReferencePreparationPassesSmallMetadataWithoutResolvingCapabilities(t *testing.T) {
+	handler, runtime := testRouter(&http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(`{"uploadId":"upload"}`)),
+	})
+	body := `{"ownerRef":"` + strings.Repeat("a", 64) + `","index":0,"path":"reference.png","filename":"reference.png","mediaType":"image/png","sizeBytes":4,"sha256":"` + strings.Repeat("b", 64) + `"}`
+	request := scopedRequest(http.MethodPost, "/local-inference/media/references", strings.NewReader(body))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
+	}
+	if runtime.request.Method != http.MethodPost || runtime.request.Path != "/local-inference/media/references" {
+		t.Fatalf("runtime request = %s %s", runtime.request.Method, runtime.request.Path)
+	}
+	var forwarded map[string]any
+	if err := json.NewDecoder(runtime.request.Body).Decode(&forwarded); err != nil {
+		t.Fatal(err)
+	}
+	if _, injected := forwarded["media"]; injected || forwarded["path"] != "reference.png" || forwarded["ownerRef"] != strings.Repeat("a", 64) {
+		t.Fatalf("forwarded request = %#v", forwarded)
+	}
+}
+
 func TestLocalMediaCancellationPassesThroughWithoutResolvingCapabilities(t *testing.T) {
 	handler, runtime := testRouter(&http.Response{
 		StatusCode: http.StatusOK,

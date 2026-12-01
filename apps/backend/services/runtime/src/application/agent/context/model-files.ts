@@ -59,7 +59,7 @@ export async function transformFilePartsForModel(
       if (role === "user") {
         throw new RequestError("user file attachments cannot include a provider reference");
       }
-      return part;
+      return [part];
     }
     const documentId = documentIdFromFilePart(part);
     const fileId = sessionFileIdFromUrl(part.url, context.sessionId);
@@ -71,7 +71,7 @@ export async function transformFilePartsForModel(
     const file = await (role === "user" ? resolveAttachment : resolveFile)(context.sessionId, fileId);
     const mediaType = file.mime_type;
     if (role === "user" && (!isImageMediaType(mediaType) || !context.supportsImageInput)) {
-      return workspaceFileReference(file);
+      return [workspaceFileReference(file)];
     }
     context.signal.throwIfAborted();
     const maxDim = isImageMediaType(mediaType) ? 1536 : undefined;
@@ -85,31 +85,34 @@ export async function transformFilePartsForModel(
     try {
       const { bytes, mimeType: resolvedMimeType } = await source;
       context.signal.throwIfAborted();
-      return {
+      const projected = {
         ...part,
         mediaType: resolvedMimeType,
         url: `data:${resolvedMimeType};base64,${Buffer.from(bytes).toString("base64")}`,
       };
+      return role === "user" ? [workspaceFileReference(file), projected] : [projected];
     } catch (error) {
       context.signal.throwIfAborted();
       if (role === "user" && maxDim && error instanceof InnerApiError && error.code === 3) {
-        return workspaceFileReference(file);
+        return [workspaceFileReference(file)];
       }
       throw error;
     }
   }
-  const projectUserParts = (parts: Experimental_SteeringMessageUIPart["parts"]) =>
-    Promise.all(parts.map((part) => (part.type === "file" ? projectFile(part, "user") : part)));
+  const projectUserParts = async (parts: Experimental_SteeringMessageUIPart["parts"]) =>
+    (await Promise.all(parts.map((part) => (part.type === "file" ? projectFile(part, "user") : [part])))).flat();
   return Promise.all(
     messages.map(async (message) => ({
       ...message,
-      parts: await Promise.all(
-        message.parts.map(async (part) => {
-          if (part.type === "steering-message") return { ...part, parts: await projectUserParts(part.parts) };
-          if (isFileUIPart(part) || isReasoningFileUIPart(part)) return projectFile(part, message.role);
-          return part;
-        }),
-      ),
+      parts: (
+        await Promise.all(
+          message.parts.map(async (part) => {
+            if (part.type === "steering-message") return [{ ...part, parts: await projectUserParts(part.parts) }];
+            if (isFileUIPart(part) || isReasoningFileUIPart(part)) return projectFile(part, message.role);
+            return [part];
+          }),
+        )
+      ).flat(),
     })),
   );
 }

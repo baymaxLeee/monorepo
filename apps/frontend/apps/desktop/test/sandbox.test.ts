@@ -62,6 +62,15 @@ describe.skipIf(process.platform !== "darwin")("macOS OS boundary and process ow
     if (directory) await rm(directory, { recursive: true, force: true });
   });
 
+  it("returns a complete preview for a binary file at the preview limit", async () => {
+    const bytes = Buffer.alloc(10 * 1024 * 1024, 0xaa);
+    await writeFile(join(sandbox.options.root, "preview.png"), bytes);
+    const result = (await sandbox.file(profile, { operation: "read", path: "preview.png" })) as {
+      contentBase64: string;
+    };
+    expect(Buffer.from(result.contentBase64, "base64").equals(bytes)).toBe(true);
+  });
+
   it("runs terminal input and output through a real sandboxed PTY", async () => {
     let text = "";
     const result = await sandbox.execute(

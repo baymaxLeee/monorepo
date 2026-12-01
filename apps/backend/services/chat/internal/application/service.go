@@ -447,6 +447,17 @@ func (service *Service) ProxyRuntime(ctx context.Context, scope AuthContext, hea
 			return nil, err
 		}
 		return service.runtimeJSON(ctx, headers, path, map[string]any{"media": media, "request": request})
+	case "/local-inference/media/references":
+		if method != http.MethodPost {
+			return nil, BadRequest("local media reference preparation requires POST")
+		}
+		var request map[string]any
+		decoder := json.NewDecoder(body)
+		decoder.UseNumber()
+		if err := decoder.Decode(&request); err != nil {
+			return nil, BadRequest("invalid local media reference request")
+		}
+		return service.runtimeJSON(ctx, headers, path, request)
 	case "/local-inference/stream":
 		if method != http.MethodPost {
 			return nil, BadRequest("local inference stream requires POST")

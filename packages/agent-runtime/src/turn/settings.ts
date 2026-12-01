@@ -18,9 +18,6 @@ export type RuntimeTurnSettings<C extends Record<string, unknown>> = Omit<
 > & {
   model: LanguageModelV4;
   stopWhen?: SdkLoopSettings<C>["stopWhen"];
-  /** Successful batches made exclusively of these tools end at their tool
-   * results, without another model sampling step. */
-  terminalTools?: readonly string[];
   /** Stateless host binding for local history summaries. It preserves the
    * active turn's provider, model, and reasoning effort. */
   compactionModel?: LanguageModelV4;

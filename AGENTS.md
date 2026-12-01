@@ -19,13 +19,12 @@ unification or architecture change. These rules are non-optional. A closer
   or approving a decision about Turns, messages, tool schema or execution,
   approvals, blocking user input, suspension and resumption, streaming,
   artifacts, cancellation, compaction or recovery, read the corresponding local
-  Codex and pi source paths end to end. Trace the lifecycle through its entry
-  point, state transitions, side effects, failure and cleanup paths, and tests;
-  do not rely on memory, summaries or secondary documentation. Record the exact
-  files and symbols reviewed, separate verified behavior from inference, and
-  state every intentional repository deviation. This source trace is a blocking
-  prerequisite: if it is incomplete or unavailable, report the design as
-  unverified and do not fill the gap with a local invention or firm conclusion.
+  Codex and pi modules that own the relevant lifecycle chain end to end--not
+  either repository wholesale. Use them to verify ownership, state machines and
+  invariants, not to copy implementation structure. Trace entry, transitions,
+  side effects, failure, cleanup and tests; record the exact files and symbols,
+  verified behavior, inference and intentional deviations. If that focused trace
+  is incomplete or unavailable, report the design as unverified.
 - **Replace in place; never layer by default.** Modify the owning path, migrate
   every in-scope producer, consumer, fixture, test, generated contract and
   current specification in the same change, then delete the superseded path.

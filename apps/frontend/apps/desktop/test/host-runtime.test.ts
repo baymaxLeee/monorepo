@@ -1,4 +1,8 @@
+import { createHash, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import { beforeEach, expect, it, vi } from "vitest";
 
@@ -23,6 +27,33 @@ class FakeUtilityProcess extends EventEmitter {
 }
 
 beforeEach(() => electron.fork.mockReset());
+
+const imageMediaRequest = (ownerRef: string) => ({
+  tool: "generate_images" as const,
+  ownerRef,
+  input: { prompts: ["sunset"], resolution: "2K" as const, aspect_ratio: "16:9" as const, reference_paths: [] },
+  references: [] as Array<{
+    path: string;
+    filename: string;
+    mediaType: string;
+    sizeBytes: number;
+    sha256: string;
+  }>,
+});
+
+const videoMediaRequest = (ownerRef: string) => ({
+  tool: "generate_video" as const,
+  ownerRef,
+  input: {
+    prompt: "sunset",
+    reference_paths: [],
+    duration_seconds: 5,
+    resolution: "1080p" as const,
+    ratio: "16:9" as const,
+    generate_audio: true,
+  },
+  references: [],
+});
 
 it("restarts an exited worker and reopens the persisted local runtime", async () => {
   const first = new FakeUtilityProcess();
@@ -165,7 +196,7 @@ it("does not impose the short control-plane timeout on media generation", async 
       type: "request",
       id: "request-media",
       method: "media",
-      payload: { tool: "generate_images", ownerRef: "a".repeat(64) },
+      payload: imageMediaRequest("a".repeat(64)),
     });
     await Promise.resolve();
     expect(requestSignals[0]?.aborted).toBe(false);
@@ -182,7 +213,7 @@ it("does not impose the short control-plane timeout on media generation", async 
 it("reconnects an attached media task with the same stable owner identity", async () => {
   const child = new FakeUtilityProcess();
   electron.fork.mockReturnValue(child);
-  const payload = { tool: "generate_video", ownerRef: "b".repeat(64) };
+  const payload = videoMediaRequest("b".repeat(64));
   const fetchApi = vi
     .fn()
     .mockResolvedValueOnce(new Response("gateway unavailable", { status: 503 }))
@@ -206,10 +237,53 @@ it("reconnects an attached media task with the same stable owner identity", asyn
   );
 });
 
+it("streams local reference bytes through the signed Storage upload before media submission", async () => {
+  const child = new FakeUtilityProcess();
+  electron.fork.mockReturnValue(child);
+  const directory = await mkdtemp(join(tmpdir(), "desktop-media-upload-"));
+  const path = join(directory, "reference.png");
+  const bytes = Buffer.from("reference-image");
+  await writeFile(path, bytes);
+  const uploadUrl = `/api/storage-server/upload-sessions/${randomUUID()}/content?expires=1&signature=test`;
+  const request = imageMediaRequest("e".repeat(64));
+  request.input.reference_paths.push(path);
+  request.references.push({
+    path,
+    filename: "reference.png",
+    mediaType: "image/png",
+    sizeBytes: bytes.byteLength,
+    sha256: createHash("sha256").update(bytes).digest("hex"),
+  });
+  const fetchApi = vi.fn(async (target: string, init?: RequestInit) => {
+    if (target.endsWith("/media/references")) {
+      return Response.json({ uploadId: randomUUID(), uploadUrl, completed: false });
+    }
+    if (target === uploadUrl) {
+      expect(Buffer.from(await new Response(init?.body).arrayBuffer())).toEqual(bytes);
+      return Response.json({}, { status: 201 });
+    }
+    return Response.json({ kind: "image", files: [], count: 1, failed: 0 });
+  });
+  new RuntimeHost("/app", fetchApi, vi.fn());
+
+  child.emit("message", { type: "request", id: "request-media-upload", method: "media", payload: request });
+
+  await vi.waitFor(() => expect(fetchApi).toHaveBeenCalledTimes(3));
+  expect(fetchApi.mock.calls.map((call) => call[0])).toEqual([
+    "/api/chat-server/local-inference/media/references",
+    uploadUrl,
+    "/api/chat-server/local-inference/media",
+  ]);
+  const finalBody = String(fetchApi.mock.calls[2]?.[1]?.body);
+  expect(finalBody).not.toContain(bytes.toString("base64"));
+  expect(finalBody).toContain('"uploadId"');
+  await rm(directory, { recursive: true, force: true });
+});
+
 it("uses the explicit media cancellation command for a semantic tool abort", async () => {
   const child = new FakeUtilityProcess();
   electron.fork.mockReturnValue(child);
-  const identity = { tool: "generate_images", ownerRef: "c".repeat(64) };
+  const identity = imageMediaRequest("c".repeat(64));
   const fetchApi = vi.fn((path: string, init?: RequestInit) => {
     if (path.endsWith("/cancel")) return Promise.resolve(Response.json({ status: "cancelled" }));
     return new Promise<Response>((_resolve, reject) => {
@@ -225,7 +299,7 @@ it("uses the explicit media cancellation command for a semantic tool abort", asy
 
   await vi.waitFor(() => expect(fetchApi).toHaveBeenCalledTimes(2));
   expect(fetchApi.mock.calls[1]?.[0]).toBe("/api/chat-server/local-inference/media/cancel");
-  expect(fetchApi.mock.calls[1]?.[1]?.body).toBe(JSON.stringify(identity));
+  expect(fetchApi.mock.calls[1]?.[1]?.body).toBe(JSON.stringify({ tool: identity.tool, ownerRef: identity.ownerRef }));
 });
 
 it("returns a terminal media generation failure without reconnecting", async () => {
@@ -245,7 +319,7 @@ it("returns a terminal media generation failure without reconnecting", async () 
     type: "request",
     id: "request-media-failed",
     method: "media",
-    payload: { tool: "generate_images", ownerRef: "d".repeat(64) },
+    payload: imageMediaRequest("d".repeat(64)),
   });
 
   await vi.waitFor(() => expect(child.messages).toHaveLength(1));
