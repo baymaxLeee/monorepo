@@ -8,13 +8,15 @@ export function AskUserAnsweredCard({ input, output }: { input: AskUserInput; ou
     return <ToolJsonBlock value={output} />;
   }
   return (
-    <div className="space-y-3 rounded-md border bg-muted/30 p-3">
+    <div className="max-w-2xl space-y-3 rounded-xl border bg-card px-4 py-3 text-card-foreground">
       {input.questions.map((question) => {
         const answer = parsed.answers[question.id];
         return answer ? (
           <div key={question.id} className="space-y-1">
-            <div className="text-xs text-muted-foreground">{question.question}</div>
-            <div className="whitespace-pre-wrap break-words text-sm">{answer.answers.join("、")}</div>
+            <div className="text-xs leading-5 wrap-anywhere text-muted-foreground">{question.question}</div>
+            <div className="text-sm leading-5 font-medium wrap-anywhere whitespace-pre-wrap">
+              {answer.answers.join("、")}
+            </div>
           </div>
         ) : null;
       })}
