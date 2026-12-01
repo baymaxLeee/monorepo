@@ -46,7 +46,10 @@ test("desktop groups local conversations by project above recent history", async
       .slice(0, 2)
       .map((link) => link.textContent),
   ).toEqual(["会话 0", "云端"]);
-  expect(recent.getByRole("link", { name: "云端" }).getAttribute("aria-current")).toBeNull();
+  const cloudConversation = recent.getByRole("link", { name: "云端，云端会话" });
+  expect(cloudConversation.getAttribute("aria-current")).toBeNull();
+  expect(within(cloudConversation).getByTitle("云端会话").querySelector("svg")).toBeTruthy();
+  expect(within(recent.getByRole("link", { name: "会话 0" })).queryByTitle("云端会话")).toBeNull();
   const group = within(screen.getByRole("region", { name: "项目 monorepo" }));
   expect(group.getByRole("button", { name: "会话 0 更多操作" })).toBeTruthy();
   expect(group.getByRole("link", { name: "会话 0" }).getAttribute("aria-current")).toBe("page");
@@ -67,6 +70,7 @@ test("web renders recent history without the desktop projects section", () => {
   renderSidebar();
   expect(screen.getByText("最近")).toBeTruthy();
   expect(screen.queryByText("项目")).toBeNull();
+  expect(screen.getByRole("link", { name: "云端，云端会话" })).toBeTruthy();
 });
 
 test.each([false, true])(
@@ -94,6 +98,6 @@ test.each([false, true])(
     await waitFor(() => expect(listThreads).toHaveBeenCalledTimes(2));
     expect(removeThread).toHaveBeenCalledExactlyOnceWith("0");
     expect(screen.queryAllByRole("link", { name: "本地测试" })).toHaveLength(confirmed ? 0 : 2);
-    expect(screen.getByRole("link", { name: "云端" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "云端，云端会话" })).toBeTruthy();
   },
 );

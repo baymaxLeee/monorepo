@@ -9,7 +9,7 @@ import {
   useSidebar,
 } from "@repo/design-system";
 import { getDesktopBridge } from "@repo/runtime/desktop";
-import { PanelLeftCloseIcon, SquarePenIcon } from "lucide-react";
+import { CloudIcon, PanelLeftCloseIcon, SquarePenIcon } from "lucide-react";
 import { memo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
@@ -55,8 +55,14 @@ export const ChatConversationSidebar = memo(function ChatConversationSidebar() {
       key: href,
       href,
       title: item.title,
+      ariaLabel: `${item.title}，云端会话`,
       active: history.pathname === href,
       updatedAt: item.updated_at,
+      marker: (
+        <span title="云端会话" className="shrink-0 text-muted-foreground">
+          <CloudIcon className="size-3.5" strokeWidth={1.6} aria-hidden="true" />
+        </span>
+      ),
       actions: (
         <ChatConversationActions
           conversation={item}

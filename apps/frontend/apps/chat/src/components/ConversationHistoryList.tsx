@@ -8,6 +8,8 @@ export interface ConversationHistoryItem {
   href: string;
   title: string;
   active: boolean;
+  ariaLabel?: string;
+  marker?: ReactNode;
   actions?: ReactNode;
 }
 
@@ -31,6 +33,7 @@ export function ConversationHistoryList({
           <Link
             to={item.href}
             title={item.title}
+            aria-label={item.ariaLabel}
             aria-current={item.active ? "page" : undefined}
             onClick={onSelect}
             className={cn(
@@ -40,7 +43,8 @@ export function ConversationHistoryList({
               item.actions && "pr-9",
             )}
           >
-            <span className="truncate">{item.title}</span>
+            <span className="min-w-0 flex-1 truncate">{item.title}</span>
+            {item.marker}
           </Link>
           {item.actions}
         </SidebarMenuItem>
