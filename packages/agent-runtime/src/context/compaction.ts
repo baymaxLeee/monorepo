@@ -65,6 +65,13 @@ function jsonPayload(value: unknown, maxBytes: number): string {
 function compactPart(part: AnyUIMessage["parts"][number]): unknown | null {
   if (part.type === "text") return { type: "text", text: part.text };
   if (part.type === "file") return { type: "file", filename: part.filename, mediaType: part.mediaType };
+  if (part.type === "steering-message") {
+    return {
+      type: "steering-message",
+      id: part.id,
+      parts: part.parts.map(compactPart).filter(Boolean),
+    };
+  }
   if (part.type === "source-url") return { type: "source", title: part.title, url: part.url };
   if (part.type === "source-document") {
     return { type: "source-document", title: part.title, filename: part.filename, mediaType: part.mediaType };

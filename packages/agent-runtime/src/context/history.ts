@@ -3,6 +3,7 @@ import {
   convertToModelMessages,
   isToolUIPart,
   pruneMessages,
+  type Experimental_SteeringMessageUIPart,
   type ModelMessage,
   type ToolSet,
   type UIMessage,
@@ -119,13 +120,50 @@ async function projectModelVisibleMessages(messages: AnyUIMessage[], tools?: Too
   });
 }
 
+function estimateUserPart(
+  part: Experimental_SteeringMessageUIPart["parts"][number],
+): Experimental_SteeringMessageUIPart["parts"][number] {
+  if (part.type !== "file") return part;
+  try {
+    new URL(part.url);
+    return part;
+  } catch {
+    // Journal file URLs are host-owned references until prepareRecent expands
+    // the selected tail. The SDK only requires an absolute URL while building
+    // this token-estimation projection; file bytes remain out of this pass.
+    return { ...part, url: "file:runtime-attachment" };
+  }
+}
+
+function estimateModelVisibleMessage(message: AnyUIMessage): AnyUIMessage {
+  if (message.role !== "user" && message.role !== "assistant") return message;
+  let changed = false;
+  const parts = message.parts.map((part) => {
+    if (part.type === "file") {
+      const projected = estimateUserPart(part);
+      changed ||= projected !== part;
+      return projected;
+    }
+    if (part.type !== "steering-message") return part;
+    const nested = part.parts.map(estimateUserPart);
+    if (nested.every((item, index) => item === part.parts[index])) return part;
+    changed = true;
+    return { ...part, parts: nested };
+  });
+  return changed ? { ...message, parts } : message;
+}
+
+async function projectEstimatedModelVisibleMessages(messages: AnyUIMessage[], tools?: ToolSet) {
+  return projectModelVisibleMessages(messages.map(estimateModelVisibleMessage), tools);
+}
+
 async function chooseRecentTailStart(messages: AnyUIMessage[], tools: ToolSet | undefined, budget: number) {
   if (messages.length < 2) return 0;
   const cached = new Map<number, number>();
   const tokensFrom = async (start: number) => {
     const known = cached.get(start);
     if (known !== undefined) return known;
-    const tokens = estimateModelContextTokens(await projectModelVisibleMessages(messages.slice(start), tools));
+    const tokens = estimateModelContextTokens(await projectEstimatedModelVisibleMessages(messages.slice(start), tools));
     cached.set(start, tokens);
     return tokens;
   };
@@ -208,7 +246,7 @@ export async function projectRuntimeContext(input: {
   let coveredThroughMessageId = tail ? checkpoint!.coveredThroughMessageId : null;
   const pending = tail ?? journal;
   const retentionBudget = userTextBudget(window.recentTailTokens);
-  const visiblePending = await projectModelVisibleMessages(pending, input.tools);
+  const visiblePending = await projectEstimatedModelVisibleMessages(pending, input.tools);
   let projectedTokensBeforeCompaction = estimateModelContextTokens(visiblePending);
   if (state && coveredThroughMessageId) {
     const checkpointMessage =
@@ -230,7 +268,9 @@ export async function projectRuntimeContext(input: {
     : -1;
   const unreportedTokens =
     usageBoundary >= 0
-      ? estimateModelContextTokens(await projectModelVisibleMessages(journal.slice(usageBoundary + 1), input.tools))
+      ? estimateModelContextTokens(
+          await projectEstimatedModelVisibleMessages(journal.slice(usageBoundary + 1), input.tools),
+        )
       : 0;
   const activeContextTokens = resolveActiveContextTokens({
     projectedTokens: projectedTokensBeforeCompaction,

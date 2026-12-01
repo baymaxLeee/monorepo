@@ -48,6 +48,52 @@ function message(id: string, text: string): UIMessage {
   return { id, role: "user", parts: [{ type: "text", text }] };
 }
 
+test("estimates nested steering attachments before recent files are prepared", async () => {
+  const history = {
+    id: "assistant",
+    role: "assistant",
+    parts: [
+      {
+        type: "steering-message",
+        id: "supplement",
+        parts: [
+          { type: "text", text: "use the attachment" },
+          {
+            type: "file",
+            filename: "notes.txt",
+            mediaType: "text/plain",
+            url: "/api/chat-server/sessions/session/files/file/content",
+          },
+        ],
+      },
+    ],
+  } as UIMessage;
+
+  const result = await projectRuntimeContext({
+    messages: [history],
+    model: compactionModel("summary"),
+    limits: compactLimits,
+    checkpoint: null,
+    saveCheckpoint: async () => {},
+    prepareRecent: async (messages) =>
+      messages.map((item) => ({
+        ...item,
+        parts: item.parts.map((part) =>
+          part.type === "steering-message"
+            ? {
+                ...part,
+                parts: part.parts.map((nested) =>
+                  nested.type === "file" ? { ...nested, url: "file:prepared-attachment" } : nested,
+                ),
+              }
+            : part,
+        ),
+      })),
+  });
+
+  assert.match(JSON.stringify(result.messages), /prepared-attachment/);
+});
+
 test("compacts the old prefix, installs its checkpoint, and preserves the recent tail", async () => {
   let saved: RuntimeContextCheckpointWrite | undefined;
   const events: unknown[] = [];

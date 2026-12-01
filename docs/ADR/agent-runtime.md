@@ -130,7 +130,7 @@ Cloud 与 Desktop 共用当前采样恢复语义。主 Turn 和独立 child Turn
 - `next-turn` 调用 `queue()`，等待当前任务终答后创建下一 turn；
 - Stop/interrupt 使用宿主的 AbortSignal，取消当前执行，不伪装成一条输入。
 
-宿主以逻辑 Turn 和消息 id 持久化输入。内核在准备完成后及 SDK 的 `onStepEnd` 读取队列。后一次读取与关闭本次 admission 边界原子执行，发生在 SDK 判断是否继续之前。并发发送等待下一次 `prepareStep` 或宿主结算，再按原 Turn 和 id 核验。等待工具期间可接收和保留补充。终态拒绝新入队，输入框保留草稿。投递只依赖 SDK 回执或 journal 中相同 id 的官方 part。允许重放的云端故障恢复会补回已确认投递但晚于恢复检查点的消息。结果不明的输入保留供用户核对。历史投影和压缩保留本步新增输入的原始顺序和重复正文。
+宿主以逻辑 Turn 和消息 id 持久化输入。内核在准备完成后及 SDK 的 `onStepEnd` 读取队列。后一次读取与关闭本次 admission 边界原子执行，发生在 SDK 判断是否继续之前。携带 expected Turn 的并发发送若撞上已关闭的 step decision boundary，立即返回可重试的 `agent_run_input_boundary_closed`，不得轮询数据库等待边界重开；客户端保留同一草稿和消息 id，在下一次权威 run 状态到达后重试。该语义对应 Codex explicit steer 对 finishing/no-active target 的立即拒绝；普通新消息的 start-or-steer 降级由上层会话 admission 决定，不能在 Runtime 的定向 `/inputs` 请求里暗中换 Turn。等待工具期间可接收和保留补充。终态拒绝新入队，输入框保留草稿。投递只依赖 SDK 回执或 journal 中相同 id 的官方 part。允许重放的云端故障恢复会补回已确认投递但晚于恢复检查点的消息。结果不明的输入保留供用户核对。历史投影和压缩保留本步新增输入的原始顺序和重复正文。
 
 本地 Codex `1145028ae4` 的 `session/turn_input.rs` 校验目标 Turn，`session/turn.rs` 在采样前取队，`tasks/mod.rs::on_task_finished` 在释放 active Turn 前持锁复查待处理输入。pi `edfe6b2ef` 的 `agent.ts` 区分 steer 与 follow-up 队列，`agent-loop.ts` 在准备、工具完成和结束判断处读取队列。Codex 的 `turn_processor.rs::turn_steer_inner` 按顺序转换输入项，绑定 expected Turn 和客户端消息 ID。`resolved_user_input.rs::into_message` 将文本和图片投影到模型消息。pi 的 `AgentSession._queueSteer` 将正文和图片组装为同一条 user message，`agent-session-queued-images.test.ts` 同时断言采样内容和历史内容。本仓库采用相同的多段输入语义，宿主负责持久接收、授权与文件解析。活动 Turn 的 composer 保留附件和配置入口，待上传文件可在上传完成后发送。
 
@@ -143,6 +143,9 @@ Cloud 与 Desktop 共用当前采样恢复语义。主 Turn 和独立 child Turn
 PostgreSQL/SQLite journal 是唯一可重建的会话事实源。provider response id 只是同 provider/model 且与 journal 直接相邻时可用的优化；切换模型、分支、cursor 缺失、lineage 不匹配或到达水位后都从 journal 重建。不能把 provider cursor、Redis replay 或内存中的 `ToolLoopAgent` 当作历史。
 
 shared context manager 将完整 UIMessage journal 投影为 bounded ModelMessage：
+
+- token estimation 可把尚未展开的宿主相对文件引用替换为不含文件内容的绝对占位 URL；只有最终选中的 recent tail 和需要发送给 provider 的 replay 才通过宿主 `prepareRecent` 解析授权文件。占位只服务于 AI SDK 的结构转换，不能进入最终模型请求；
+- `steering-message` 中的有序 text/file parts 与普通 user parts 同样参与估算、recent projection 和 compaction，不能因其嵌套在 assistant journal item 中被丢弃；
 
 1. `contextWindow` 是 provider 的完整窗口，`maxOutputTokens` 是独立输出上限，二者不得相减。shared runtime 直接采用 Codex 的 Total-scope window status：默认 `fullContextWindowLimit = floor(contextWindow * 95%)`，`autoCompactScopeLimit = min(显式模型水位, floor(contextWindow * 90%))`，任一限制到达即压缩；`inputCapacity` 是 effective full limit，UI `autoCompactAt` 展示两者较小值。活动 token 采用 Codex 的 usage-boundary 语义：同一 provider/model/window 的最近 provider-confirmed 活动上下文只覆盖到一个明确 journal message，边界之后新增的 user/tool tail 继续本地估算，并与完整 ModelMessage 投影取较大值。当前 journal 投影必须先完成正式 UIMessage -> ModelMessage 转换和 reasoning/data pruning；原始 UIMessage JSON、历史 reasoning、`step-start` 和 host-only data 不得直接触发压缩。stored lineage 到达同一 status 水位时从 journal 重建。UI、history projection 和轮内 step compaction 必须调用同一套 status/usage 函数，不能各自维护公式。
 2. 近期 tail 保留原生消息，并在 `compactAt` 内最多为 compacted prefix 预留 6000 tokens；planner 同时给出 `summaryMaxTokens` 和 `recentTailTokens`。只压缩旧前缀，tail 边界也按同一 ModelMessage 投影计算，不能用 journal 序列化体积代替模型可见体积；生成的摘要在安装 replacement/checkpoint 前必须截断到摘要预算。历史投影和轮内压缩从 tail 预算中为旧用户原文最多预留一半，上限为 20,000 个估算 token（含消息封装）。优先选择较新的用户文本，边界消息保留首尾并标记省略，已覆盖的原文按原顺序置于摘要之前，近期消息置于摘要之后。恢复时从当前分支 journal 重选已覆盖的用户文本，排除已在 tail 的同一条消息。保留旧用户文本时跳过附件，轮内已有的最近用户消息在预算允许时可整体保留。用户原文的上限按 tail 大小缩放并在两个宿主和压缩路径共用。单条超长 prefix 消息按连续 chunk 全量送给 compactor；工具与 `data-*` 的大 payload 可以有界截断，保留调用 ID、首尾内容和截断标记。最终 ModelMessage 投影若仍超过 `inputCapacity` 就拒绝调用，不能依赖 provider 隐式截断。

@@ -1,4 +1,3 @@
-import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 
 import type { RuntimeInputMode, RuntimeQueuedInput, RuntimeTurnInputStore } from "@repo/agent-runtime";
@@ -63,81 +62,79 @@ export async function acceptAgentRunInput(
   },
   signal?: AbortSignal,
 ): Promise<AgentRunInputView> {
-  const admit = () =>
-    getDb().transaction(async (tx) => {
-      const [session] = await tx
-        .select({ id: threads.id })
-        .from(threads)
-        .where(eq(threads.id, input.sessionId))
-        .for("update");
-      if (!session) throw new NotFoundError("session not found");
-      const [run] = await tx.select().from(threadTurns).where(eq(threadTurns.id, input.runId)).for("update");
-      if (!run || run.threadId !== input.sessionId) {
-        throw new NotFoundError("agent run not found");
+  signal?.throwIfAborted();
+  return getDb().transaction(async (tx) => {
+    const [session] = await tx
+      .select({ id: threads.id })
+      .from(threads)
+      .where(eq(threads.id, input.sessionId))
+      .for("update");
+    if (!session) throw new NotFoundError("session not found");
+    const [run] = await tx.select().from(threadTurns).where(eq(threadTurns.id, input.runId)).for("update");
+    if (!run || run.threadId !== input.sessionId) {
+      throw new NotFoundError("agent run not found");
+    }
+    const [existing] = await tx
+      .select()
+      .from(turnInputs)
+      .where(and(eq(turnInputs.turnId, input.runId), eq(turnInputs.id, input.clientMessageId)));
+    if (existing) {
+      if (
+        existing.threadId !== input.sessionId ||
+        existing.mode !== input.mode ||
+        !isDeepStrictEqual(
+          inputIdentity(existing.parts ?? [{ type: "text", text: existing.text }]),
+          inputIdentity(input.parts),
+        )
+      ) {
+        throw new ConflictError("run input id is already bound to different content", "run_input_id_conflict");
       }
-      const [existing] = await tx
-        .select()
-        .from(turnInputs)
-        .where(and(eq(turnInputs.turnId, input.runId), eq(turnInputs.id, input.clientMessageId)));
-      if (existing) {
-        if (
-          existing.threadId !== input.sessionId ||
-          existing.mode !== input.mode ||
-          !isDeepStrictEqual(
-            inputIdentity(existing.parts ?? [{ type: "text", text: existing.text }]),
-            inputIdentity(input.parts),
-          )
-        ) {
-          throw new ConflictError("run input id is already bound to different content", "run_input_id_conflict");
-        }
-        return view(existing, run.status);
-      }
-      const [lease] = await tx
-        .select({ turnId: turnLeases.turnId, closed: turnLeases.inputBoundaryClosed })
-        .from(turnLeases)
-        .where(and(eq(turnLeases.threadId, input.sessionId), gt(turnLeases.expiresAt, new Date())))
-        .for("update");
-      if (run.status !== "waiting" && (run.status !== "running" || lease?.turnId !== input.runId)) {
-        throw new ConflictError("agent run no longer accepts input", "agent_run_not_accepting_input");
-      }
-      if (run.status === "running" && lease?.closed) return null;
-      const parts = await Promise.all(
-        input.parts.map((part) =>
-          part.type === "file"
-            ? authorizedUserFilePart(input.sessionId, part, (sessionId, fileId) =>
-                getSessionAttachment(sessionId, fileId, tx),
-              )
-            : part,
-        ),
-      );
-      const preview = parts.map((part) => (part.type === "text" ? part.text : part.filename)).join(" ");
-      const now = new Date();
-      await tx.insert(turnInputs).values({
-        turnId: input.runId,
-        id: input.clientMessageId,
-        threadId: input.sessionId,
-        mode: input.mode,
-        text: preview,
-        parts,
-        state: "accepted",
-        createdAt: sql`clock_timestamp()`,
-        updatedAt: now,
+      return view(existing, run.status);
+    }
+    const [lease] = await tx
+      .select({
+        turnId: turnLeases.turnId,
+        closed: turnLeases.inputBoundaryClosed,
+      })
+      .from(turnLeases)
+      .where(and(eq(turnLeases.threadId, input.sessionId), gt(turnLeases.expiresAt, new Date())))
+      .for("update");
+    if (run.status !== "waiting" && (run.status !== "running" || lease?.turnId !== input.runId)) {
+      throw new ConflictError("agent run no longer accepts input", "agent_run_not_accepting_input");
+    }
+    if (run.status === "running" && lease?.closed)
+      throw new ConflictError("agent run is deciding whether to finish", "agent_run_input_boundary_closed", {
+        run_id: input.runId,
       });
-      const [row] = await tx
-        .select()
-        .from(turnInputs)
-        .where(and(eq(turnInputs.turnId, input.runId), eq(turnInputs.id, input.clientMessageId)));
-      if (!row) throw new Error("run input admission was not persisted");
-      return view(row, run.status);
+    const parts = await Promise.all(
+      input.parts.map((part) =>
+        part.type === "file"
+          ? authorizedUserFilePart(input.sessionId, part, (sessionId, fileId) =>
+              getSessionAttachment(sessionId, fileId, tx),
+            )
+          : part,
+      ),
+    );
+    const preview = parts.map((part) => (part.type === "text" ? part.text : part.filename)).join(" ");
+    const now = new Date();
+    await tx.insert(turnInputs).values({
+      turnId: input.runId,
+      id: input.clientMessageId,
+      threadId: input.sessionId,
+      mode: input.mode,
+      text: preview,
+      parts,
+      state: "accepted",
+      createdAt: sql`clock_timestamp()`,
+      updatedAt: now,
     });
-  // Only requests racing the SDK's handoff wait. Each retry uses a fresh
-  // transaction and the same expected Turn and message id.
-  for (;;) {
-    signal?.throwIfAborted();
-    const receipt = await admit();
-    if (receipt) return receipt;
-    await delay(25, undefined, { signal });
-  }
+    const [row] = await tx
+      .select()
+      .from(turnInputs)
+      .where(and(eq(turnInputs.turnId, input.runId), eq(turnInputs.id, input.clientMessageId)));
+    if (!row) throw new Error("run input admission was not persisted");
+    return view(row, run.status);
+  });
 }
 
 export async function getAgentRunInput(input: {

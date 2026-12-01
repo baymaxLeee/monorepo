@@ -1802,7 +1802,7 @@ test("missing envelopes and unconfirmed effects interrupt instead of guessing", 
 });
 
 test(
-  "input admission serializes with the step decision, reopening or finishing the same Turn",
+  "input admission rejects the closed step decision and retries against the same Turn id",
   { skip: !enabled, timeout: 5000 },
   async () => {
     const { sessionId } = await createSession();
@@ -1817,22 +1817,21 @@ test(
         parts: textParts("during handoff"),
       };
       assert.deepEqual(await store.take("step-end"), []);
-      const handoff = acceptAgentRunInput(input);
-      const waiting = Symbol();
-      assert.equal(await Promise.race([handoff, delay(60, waiting)]), waiting);
+      await assert.rejects(
+        acceptAgentRunInput(input),
+        (error: unknown) => error instanceof ConflictError && error.code === "agent_run_input_boundary_closed",
+      );
       await store.open();
-      assert.equal((await handoff).state, "accepted");
+      assert.equal((await acceptAgentRunInput(input)).state, "accepted");
       assert.deepEqual(await store.take("step-end"), [
         { id: input.clientMessageId, parts: input.parts, mode: input.mode },
       ]);
       assert.equal((await acceptAgentRunInput(input)).state, "dispatching");
-      const late = acceptAgentRunInput({ ...input, clientMessageId: identifier("late") });
-      const rejected = assert.rejects(
-        late,
+      await finishAgentRun({ ...lease(claim), status: "completed" });
+      await assert.rejects(
+        acceptAgentRunInput({ ...input, clientMessageId: identifier("late") }),
         (error: unknown) => error instanceof ConflictError && error.code === "agent_run_not_accepting_input",
       );
-      await finishAgentRun({ ...lease(claim), status: "completed" });
-      await rejected;
       assert.equal((await listAgentRunInputs(input)).length, 1);
     } finally {
       await cleanup(sessionId);

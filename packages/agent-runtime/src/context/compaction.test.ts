@@ -15,6 +15,60 @@ const finish: LanguageModelV4StreamPart = {
   },
 };
 
+test("preserves nested steering text and file metadata in compaction input", async () => {
+  let prompt = "";
+  const model: LanguageModelV4 = {
+    specificationVersion: "v4",
+    provider: "test",
+    modelId: "compactor",
+    supportedUrls: {},
+    doGenerate: async () => {
+      throw new Error("stream only");
+    },
+    doStream: async (options) => {
+      prompt = JSON.stringify(options.prompt);
+      return {
+        stream: new ReadableStream({
+          start(controller) {
+            controller.enqueue({ type: "stream-start", warnings: [] });
+            controller.enqueue({ type: "text-start", id: "summary" });
+            controller.enqueue({ type: "text-delta", id: "summary", delta: "supplement retained" });
+            controller.enqueue({ type: "text-end", id: "summary" });
+            controller.enqueue(finish);
+            controller.close();
+          },
+        }),
+      };
+    },
+  };
+
+  await compactRuntimeHistory({
+    model,
+    limits: { contextWindow: 2_000, maxOutputTokens: 512 },
+    messages: [
+      {
+        id: "assistant",
+        role: "assistant",
+        parts: [
+          {
+            type: "steering-message",
+            id: "supplement",
+            parts: [
+              { type: "text", text: "use the attached constraints" },
+              { type: "file", filename: "constraints.txt", mediaType: "text/plain", url: "/host/file" },
+            ],
+          },
+        ],
+      },
+    ] as UIMessage[],
+    previous: null,
+  });
+
+  assert.match(prompt, /use the attached constraints/);
+  assert.match(prompt, /constraints\.txt/);
+  assert.doesNotMatch(prompt, /\/host\/file/);
+});
+
 test("feeds every chunk of an oversized single message to the compactor", async () => {
   const prompts: string[] = [];
   const model: LanguageModelV4 = {
