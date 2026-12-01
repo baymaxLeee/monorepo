@@ -114,7 +114,7 @@ vi.mock("./DesktopNewConversationPrompt", () => ({
         {location === "local" ? "此计算机" : "云端"}
       </button>
       <button aria-label="选择项目">{project?.split("/").at(-1) ?? "选择项目"}</button>
-      <button onClick={() => onLocationChange("cloud")}>切换云端</button>
+      <button onClick={() => onLocationChange("local")}>切换到此计算机</button>
       {footerStartRender?.()}
       {footerEndRender?.()}
       <button
@@ -182,14 +182,15 @@ test("new conversation renders the shared cloud composer and submits its request
   });
 });
 
-test("Desktop uses the local context editor and starts in the selected project", async () => {
+test("Desktop starts in the selected project after switching to this computer", async () => {
   mocks.desktop = true;
   render(
     <MemoryRouter>
       <ConversationListPage />
     </MemoryRouter>,
   );
-  expect((await screen.findByRole("combobox", { name: "执行位置" })).textContent).toContain("此计算机");
+  fireEvent.click(screen.getByText("切换到此计算机"));
+  expect(screen.getByRole("combobox", { name: "执行位置" }).textContent).toContain("此计算机");
   await waitFor(() => expect(screen.getByRole("button", { name: "选择项目" }).textContent).toContain("monorepo"));
   expect(screen.queryByRole("button", { name: "选择插件" })).toBeNull();
   expect(screen.getByRole("heading").textContent).toContain("你想让我们在 monorepo 中构建什么？");
@@ -219,6 +220,7 @@ test("Desktop removes a newly created local thread when its first message is rej
     </MemoryRouter>,
   );
   await screen.findByText("ark-model");
+  fireEvent.click(screen.getByText("切换到此计算机"));
   await waitFor(() => expect(screen.getByRole("button", { name: "选择项目" }).textContent).toContain("monorepo"));
   fireEvent.click(screen.getByText("发送测试"));
 
@@ -227,7 +229,7 @@ test("Desktop removes a newly created local thread when its first message is rej
   expect(mocks.navigate).not.toHaveBeenCalled();
 });
 
-test("Desktop can switch its new conversation to the shared cloud creation path", async () => {
+test("Desktop defaults to cloud even when local execution is available", async () => {
   mocks.desktop = true;
   render(
     <MemoryRouter>
@@ -235,7 +237,8 @@ test("Desktop can switch its new conversation to the shared cloud creation path"
     </MemoryRouter>,
   );
   await screen.findByText("ark-model");
-  fireEvent.click(screen.getByText("切换云端"));
+  expect(screen.getByRole("combobox", { name: "执行位置" }).textContent).toContain("云端");
+  expect(screen.getByRole("heading").textContent).toContain("云端");
   fireEvent.click(screen.getByText("发送测试"));
 
   await waitFor(() => expect(mocks.create).toHaveBeenCalledOnce());

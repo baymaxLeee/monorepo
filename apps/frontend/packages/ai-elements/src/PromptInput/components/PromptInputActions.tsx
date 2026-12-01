@@ -2,7 +2,7 @@ import { Button } from "@repo/design-system/shadcn/button";
 import { InputGroupAddon } from "@repo/design-system/shadcn/input-group";
 import { ArrowUp, Loader2, Plus, Square } from "lucide-react";
 
-import { composerControlClassName } from "../../composer-control-styles";
+import { composerControlClassName, composerPillClassName } from "../../composer-control-styles";
 import type { PromptInputApi, PromptInputProps } from "../interface";
 
 export function PromptInputActions({
@@ -37,7 +37,7 @@ export function PromptInputActions({
             type="button"
             variant="ghost"
             size="icon-sm"
-            className={`rounded-full ${composerControlClassName}`}
+            className={composerPillClassName}
             disabled={disabled}
             onClick={onAttach}
             aria-label="添加附件"

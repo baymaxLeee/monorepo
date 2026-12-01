@@ -17,7 +17,7 @@ import { useDesktopProjects } from "./useDesktopProjects";
 export function ConversationListPage() {
   const bridge = getDesktopBridge();
   const navigate = useNavigate();
-  const [location, setLocation] = useState<"cloud" | "local">(() => (bridge ? "local" : "cloud"));
+  const [location, setLocation] = useState<"cloud" | "local">("cloud");
   const [approvalPolicy, setApprovalPolicy] = useState<ApprovalPolicyValue>("on-request");
   const [permissionProfile, setPermissionProfile] = useState<PermissionProfileValue>(":workspace");
   const [busy, setBusy] = useState(false);

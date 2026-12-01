@@ -19,7 +19,7 @@ import {
 import { useIsMobile } from "@repo/design-system/use-mobile";
 import { AtomIcon, BoxIcon, ChevronRightIcon } from "lucide-react";
 
-import { composerControlClassName } from "../../composer-control-styles";
+import { composerPillClassName } from "../../composer-control-styles";
 
 export interface ChatComposerControlsProps {
   models: ReadonlyArray<{ id: string; model: string }>;
@@ -76,7 +76,7 @@ export function ChatComposerControls({
             variant="ghost"
             size="sm"
             aria-label="模型与推理强度"
-            className={`h-8 max-w-80 gap-2 rounded-full px-2.5 text-xs ${composerControlClassName}`}
+            className={`max-w-80 gap-2 px-2.5 text-xs ${composerPillClassName}`}
             disabled={disabled}
           />
         }

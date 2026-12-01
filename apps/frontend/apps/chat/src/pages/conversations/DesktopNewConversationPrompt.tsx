@@ -1,4 +1,4 @@
-import { PromptInput, type PromptInputProps } from "@repo/ai-elements/prompt-input";
+import { composerPillClassName, PromptInput, type PromptInputProps } from "@repo/ai-elements/prompt-input";
 import {
   Button,
   Combobox,
@@ -11,15 +11,36 @@ import {
   InputGroupAddon,
 } from "@repo/design-system";
 import { cn } from "@repo/shared";
-import { CloudIcon, FolderIcon, LaptopIcon, PlusIcon, SearchIcon } from "lucide-react";
+import { CloudIcon, FolderIcon, LaptopIcon, type LucideIcon, PlusIcon, SearchIcon } from "lucide-react";
 import { useState } from "react";
-
-const contextButtonClass =
-  "h-7 min-w-0 max-w-72 gap-1.5 rounded-full px-2.5 text-sm font-normal hover:bg-foreground/10 aria-expanded:bg-foreground/10 [&>svg:last-child]:hidden";
 
 const popupClass = "flex w-[16.25rem] min-w-0 flex-col rounded-2xl p-1 shadow-lg";
 const itemClass = "min-h-7 gap-2 rounded-xl pl-2.5";
 const locations = ["local", "cloud"] as const;
+
+function ComposerContextTrigger({
+  label,
+  icon: Icon,
+  children,
+}: {
+  label: string;
+  icon: LucideIcon;
+  children: string;
+}) {
+  return (
+    <ComboboxTrigger
+      aria-label={label}
+      className={cn(
+        composerPillClassName,
+        "min-w-0 max-w-72 gap-1.5 px-2.5 text-compact font-normal text-sidebar-foreground [&>svg:last-child]:hidden",
+      )}
+      render={<Button type="button" variant="ghost" size="sm" />}
+    >
+      <Icon />
+      <span className="truncate">{children}</span>
+    </ComboboxTrigger>
+  );
+}
 
 function ContextSearch({ placeholder }: { placeholder: string }) {
   return (
@@ -74,10 +95,7 @@ export function DesktopNewConversationPrompt({
   return (
     <footer className="relative z-10 mx-auto w-full max-w-3xl shrink-0 bg-gradient-to-t from-background from-70% to-transparent px-4 pt-4 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
       <div className="relative">
-        <div
-          data-testid="desktop-new-conversation-context"
-          className="mx-4 h-14 rounded-t-[1.25rem] bg-muted/70 px-1.5"
-        >
+        <div data-testid="desktop-new-conversation-context" className="mx-3.5 h-14 rounded-t-3xl bg-sidebar/90 px-1.5">
           <div className="flex h-10 min-w-0 items-center gap-1 text-xs">
             <Combobox
               items={locations}
@@ -88,14 +106,9 @@ export function DesktopNewConversationPrompt({
               }}
               disabled={promptProps.disabled || contextDisabled}
             >
-              <ComboboxTrigger
-                aria-label="执行位置"
-                className={contextButtonClass}
-                render={<Button type="button" variant="ghost" size="sm" />}
-              >
-                <LocationIcon />
-                {location === "local" ? "此计算机" : "云端"}
-              </ComboboxTrigger>
+              <ComposerContextTrigger label="执行位置" icon={LocationIcon}>
+                {locationLabel(location)}
+              </ComposerContextTrigger>
               <ComboboxContent side="top" sideOffset={4} className={popupClass}>
                 <ContextSearch placeholder="工作位置" />
                 <ComboboxEmpty>没有匹配的位置</ComboboxEmpty>
@@ -127,14 +140,9 @@ export function DesktopNewConversationPrompt({
                 }}
                 disabled={promptProps.disabled || contextDisabled || selectingProject}
               >
-                <ComboboxTrigger
-                  aria-label="选择项目"
-                  className={contextButtonClass}
-                  render={<Button type="button" variant="ghost" size="sm" />}
-                >
-                  <FolderIcon />
-                  <span className="truncate">{selectingProject ? "正在选择…" : projectLabel}</span>
-                </ComboboxTrigger>
+                <ComposerContextTrigger label="选择项目" icon={FolderIcon}>
+                  {selectingProject ? "正在选择…" : projectLabel}
+                </ComposerContextTrigger>
                 <ComboboxContent side="top" sideOffset={4} className={popupClass}>
                   <ContextSearch placeholder="搜索项目" />
                   <ComboboxEmpty>没有匹配的项目</ComboboxEmpty>
@@ -167,14 +175,20 @@ export function DesktopNewConversationPrompt({
           </div>
         </div>
 
-        <div data-testid="desktop-new-conversation-editor" className="relative z-10 -mt-4">
+        <div
+          data-testid="desktop-new-conversation-editor"
+          className="relative z-10 -mt-4 rounded-4xl shadow-lg shadow-foreground/5"
+        >
           <PromptInput
             {...promptProps}
             className={cn(
               "desktop-new-conversation-prompt",
-              "[&_[data-slot=input-group]]:min-h-24! [&_[data-slot=input-group]]:rounded-[1.375rem]! [&_[data-slot=input-group]]:border-foreground/10 [&_[data-slot=input-group]]:bg-background! [&_[data-slot=input-group]]:shadow-[0_18px_45px_-28px_rgb(0_0_0/0.35)]",
-              "[&_.prompt-input-content]:px-5 [&_.prompt-input-content]:pt-4 [&_.prompt-input-prosemirror]:min-h-10 [&_.prompt-input-prosemirror]:text-base",
-              "[&_.prompt-input-footer]:mt-auto [&_.prompt-input-footer]:px-4 [&_.prompt-input-footer]:pt-1 [&_.prompt-input-footer]:pb-1 [&_.prompt-input-tools]:flex-1",
+              "[&>[data-slot=input-group]]:min-h-25 [&>[data-slot=input-group]]:rounded-4xl [&>[data-slot=input-group]]:border-foreground/8 [&>[data-slot=input-group]]:bg-background",
+              "[&_.prompt-input-content]:px-3! [&_.prompt-input-content]:pt-3.5! [&_.prompt-input-prosemirror]:min-h-10!",
+              "[&_.prompt-input-footer]:mt-auto [&_.prompt-input-footer]:px-2! [&_.prompt-input-footer]:pt-1! [&_.prompt-input-footer]:pb-2! [&_.prompt-input-footer]:text-foreground",
+              "[&_.prompt-input-tools]:shrink-0 [&_.prompt-input-tools]:gap-0! [&_.prompt-input-actions]:mr-0! [&_.prompt-input-actions]:justify-end",
+              "[&_button[aria-haspopup]]:text-compact [&_button[aria-haspopup]]:font-normal [&_.prompt-input-actions_button[aria-haspopup]]:min-w-0 [&_.prompt-input-actions_button[aria-haspopup]]:shrink",
+              "[&_button[type=submit]]:size-7 [&_button[type=submit]]:bg-blue-600 [&_button[type=submit]]:text-white [&_button[type=submit]:hover]:bg-blue-700 [&_button[type=submit]>svg]:size-4",
               className,
             )}
           />

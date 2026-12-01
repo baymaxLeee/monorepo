@@ -32,18 +32,18 @@ test("Desktop new conversation keeps the context bar separate from the editor", 
 
   const contextBar = screen.getByTestId("desktop-new-conversation-context");
   const editor = screen.getByTestId("desktop-new-conversation-editor");
-  expect(contextBar.className).toContain("mx-4");
+  expect(contextBar.className).toContain("mx-3.5");
   expect(contextBar.className).toContain("h-14");
-  expect(contextBar.className).toContain("rounded-t-[1.25rem]");
+  expect(contextBar.className).toContain("rounded-t-3xl");
   expect(contextBar.firstElementChild?.classList.contains("h-10")).toBe(true);
   expect(contextBar.contains(editor)).toBe(false);
   expect(contextBar.parentElement).toBe(editor.parentElement);
   const prompt = editor.querySelector(".prompt-input");
-  expect(prompt?.className).toContain("[&_[data-slot=input-group]]:min-h-24!");
-  expect(prompt?.className).toContain("[&_[data-slot=input-group]]:rounded-[1.375rem]!");
-  expect(prompt?.className).toContain("[&_.prompt-input-prosemirror]:min-h-10");
+  expect(prompt?.className).toContain("[&>[data-slot=input-group]]:min-h-25");
+  expect(prompt?.className).toContain("[&>[data-slot=input-group]]:rounded-4xl");
+  expect(prompt?.className).toContain("[&_.prompt-input-prosemirror]:min-h-10!");
   expect(prompt?.className).toContain("[&_.prompt-input-footer]:mt-auto");
-  expect(prompt?.className).toContain("[&_.prompt-input-footer]:pb-1");
+  expect(prompt?.className).toContain("[&_.prompt-input-footer]:pb-2!");
   const locationTrigger = screen.getByRole("combobox", { name: "执行位置" });
   expect(locationTrigger.textContent).toContain("此计算机");
   const projectTrigger = screen.getByRole("combobox", { name: "选择项目" });
@@ -52,6 +52,7 @@ test("Desktop new conversation keeps the context bar separate from the editor", 
 
   fireEvent.click(locationTrigger);
   const cloudOption = await screen.findByRole("option", { name: /云端/ });
+  expect(cloudOption.textContent).toContain("默认环境");
   expect(cloudOption.closest('[data-side="top"]')).toBeTruthy();
   fireEvent.pointerDown(cloudOption, { pointerType: "mouse" });
   fireEvent.click(cloudOption, { pointerType: "mouse" });
@@ -106,7 +107,9 @@ test("marks local execution unavailable when the native host cannot provide it",
     />,
   );
 
-  fireEvent.click(screen.getByRole("combobox", { name: "执行位置" }));
+  const trigger = screen.getByRole("combobox", { name: "执行位置" });
+  expect(trigger.textContent).toBe("云端");
+  fireEvent.click(trigger);
   const localOption = await screen.findByRole("option", { name: "此计算机（不可用）" });
   expect(localOption.getAttribute("aria-disabled")).toBe("true");
 });

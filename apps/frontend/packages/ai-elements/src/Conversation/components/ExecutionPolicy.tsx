@@ -22,7 +22,7 @@ import {
 } from "lucide-react";
 import { useRef, useState, type ComponentType, type SVGProps } from "react";
 
-import { composerControlClassName } from "../../composer-control-styles";
+import { composerPillClassName } from "../../composer-control-styles";
 
 export type ApprovalPolicyValue = "never" | "on-request" | "unless-trusted" | "granular";
 export type PermissionProfileValue = ":read-only" | ":workspace" | ":danger-full-access";
@@ -139,7 +139,7 @@ export function ExecutionPolicy({
           aria-label={nextStep ? "授权策略，下次模型调用生效" : "授权策略"}
           title={nextStep ? "下次模型调用生效" : undefined}
           size="sm"
-          className={`h-7 rounded-full border-0 bg-transparent px-2.5 text-xs shadow-none hover:bg-muted aria-expanded:bg-muted data-[size=sm]:rounded-full ${triggerColor} ${composerControlClassName}`}
+          className={`border-0 px-2.5 text-xs shadow-none data-[size=sm]:rounded-full ${triggerColor} ${composerPillClassName}`}
         >
           <ActiveIcon className="size-4" />
           <SelectValue>{authorizationModeLabels[mode]}</SelectValue>

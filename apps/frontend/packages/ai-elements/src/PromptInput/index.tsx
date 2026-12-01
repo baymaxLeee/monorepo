@@ -24,6 +24,7 @@ const PromptInput = forwardRef<PromptInputRef, PromptInputProps>(function Prompt
   );
 });
 
+export { composerPillClassName } from "../composer-control-styles";
 export { PromptInput };
 export default PromptInput;
 

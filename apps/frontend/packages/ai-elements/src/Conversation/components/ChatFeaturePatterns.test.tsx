@@ -52,8 +52,9 @@ test("composer filters models and opens the reasoning levels in a second menu", 
 test("composer authorization control has visible hover and expanded feedback", () => {
   render(<ExecutionPolicy approvalPolicy="on-request" permissionProfile=":workspace" onChange={vi.fn()} />);
   const trigger = screen.getByRole("combobox", { name: "授权策略" });
-  expect(trigger.classList.contains("hover:bg-muted")).toBe(true);
-  expect(trigger.classList.contains("aria-expanded:bg-muted")).toBe(true);
+  expect(trigger.classList.contains("bg-transparent")).toBe(true);
+  expect(trigger.classList.contains("hover:bg-sidebar-accent/50")).toBe(true);
+  expect(trigger.classList.contains("aria-expanded:bg-sidebar-accent/50")).toBe(true);
   expect(trigger.classList.contains("h-7")).toBe(true);
   expect(trigger.classList.contains("data-[size=sm]:rounded-full")).toBe(true);
 });

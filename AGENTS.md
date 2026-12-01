@@ -3,6 +3,68 @@
 Python, TypeScript and Go services live in `apps/backend/`; React/Rspack
 micro-frontends live in `apps/frontend/`. Run repository commands from the root.
 
+## Mandatory terminal-architecture gate -- read before routing
+
+Every agent must apply this gate before implementing a bug fix, refactor,
+unification or architecture change. These rules are non-optional. A closer
+`AGENTS.md` may add constraints but must not weaken, bypass or contradict them.
+
+- **Define the terminal state before editing.** Trace entry point -> owner ->
+  persisted state or transport -> consumers -> tests. State the one intended
+  owner, source of truth and execution path, and list the paths, fields,
+  adapters and state that become obsolete. Existing code proves current
+  behavior; it does not justify preserving that design. If the terminal state
+  is unclear, investigate it before writing implementation code.
+- **Core Runtime architecture is source-gated.** Before proposing, implementing
+  or approving a decision about Turns, messages, tool schema or execution,
+  approvals, blocking user input, suspension and resumption, streaming,
+  artifacts, cancellation, compaction or recovery, read the corresponding local
+  Codex and pi source paths end to end. Trace the lifecycle through its entry
+  point, state transitions, side effects, failure and cleanup paths, and tests;
+  do not rely on memory, summaries or secondary documentation. Record the exact
+  files and symbols reviewed, separate verified behavior from inference, and
+  state every intentional repository deviation. This source trace is a blocking
+  prerequisite: if it is incomplete or unavailable, report the design as
+  unverified and do not fill the gap with a local invention or firm conclusion.
+- **Replace in place; never layer by default.** Modify the owning path, migrate
+  every in-scope producer, consumer, fixture, test, generated contract and
+  current specification in the same change, then delete the superseded path.
+  Do not add a second implementation and defer removal of the first.
+- **Internal compatibility is forbidden unless proven necessary.** Do not keep
+  dual reads, dual writes, fallback branches, parallel protocols, legacy-field
+  parsing, translation shims, hidden feature flags or old UI, storage or
+  publication paths merely to reduce the diff or risk. Do not use
+  deduplication, idempotency skips or retry handling to mask a workflow that
+  should have exactly one producer or side effect; enforce the single flow at
+  its earliest owning boundary.
+- **A transition requires evidence and an exit.** Simultaneous old and new
+  behavior is allowed only for a concrete external consumer, persisted-data
+  migration or rolling-deployment boundary. Before coding it, identify that
+  boundary and define the transition owner, one-way migration, observability,
+  removal trigger and final deletion step. Without all of these, do not build a
+  compatibility layer. If live data is the only boundary, use the authorized
+  greenfield reconstruction below. If an external deployed contract outside
+  that reset scope requires coexistence, present its exact impact and obtain
+  explicit authorization instead of silently preserving both designs.
+- **Accept a greenfield reconstruction when it is the cleanest path to the
+  correct terminal design.** Historical schema or data is not a reason to keep
+  a structurally wrong architecture. When necessary, replace the in-scope
+  migration history with a fresh `1.0.0.0` baseline and delete and recreate the
+  scoped database. In that greenfield scope, data preservation and upgrade
+  compatibility are explicitly not acceptance criteria, and this rule
+  overrides the append-only migration default below. State the reset boundary,
+  exact targets and deterministic rebuild path before execution; never touch a
+  database or environment outside the task's declared scope.
+- **Optimize for the maintained system, not the smallest patch.** Reject a
+  locally convenient workaround when it creates another source of truth,
+  lifecycle, persistence route or rendering contract. Prefer the abstraction
+  that makes the valid state unavoidable and future changes local.
+- **Prove removal before completion.** Search for superseded identifiers and
+  paths, inspect the full diff for parallel models, and test the canonical flow
+  and its protected invariant--including one producer and one side effect where
+  relevant. Tests must not bless old and new behavior together. Any surviving
+  transition is unfinished work and must be reported as such.
+
 ## Locate and route the task
 
 Start with `just context <path-or-target>` to find the owner, applicable AGENTS
@@ -51,26 +113,10 @@ closer AGENTS file. See the
 - Reuse official AI SDK message, stream, tool and artifact primitives. Verify
   unfamiliar APIs against installed types/source; do not invent limits or
   orchestration policy.
-- Solve systemic problems toward the long-term terminal architecture. Prefer an
-  in-place greenfield refactor of the owning module over a temporary patch,
-  compatibility shim, parallel protocol, fallback branch or duplicated state;
-  remove superseded paths and migrate every in-scope producer, consumer, test
-  and generated contract to one authoritative model.
-- Before deciding core Runtime architecture--including Turns, tool execution,
-  approvals, blocking user input, suspension/resumption, cancellation,
-  compaction and recovery--trace the corresponding local Codex and pi source
-  paths end to end. Record which behavior is verified source evidence, which is
-  an inference and where this repository intentionally differs; never claim a
-  broader upstream review than was actually performed.
-- Preserve stored data and deployment compatibility. Database changes follow the
-  [migration contract](docs/开发规范/database-migrations.md): append versioned
+- Outside a greenfield reconstruction authorized by the mandatory gate above,
+  preserve stored data and deployment compatibility. Database changes follow
+  the [migration contract](docs/开发规范/database-migrations.md): append versioned
   migrations, never rewrite applied history or reset data to make an upgrade pass.
-- Do not retain obsolete internal compatibility merely to avoid a refactor. If
-  the terminal design conflicts materially with persisted data, database models,
-  schemas or deployed-version compatibility, first present the exact impact and
-  greenfield migration/reset boundary and obtain explicit authorization for that
-  destructive scope; once authorized, implement the terminal design directly
-  without keeping the superseded architecture alive.
 - Put narrower rules in the closest AGENTS file. Do not copy owner-specific
   inventories or runbooks into this repository entry point.
 
