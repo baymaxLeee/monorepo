@@ -706,9 +706,7 @@ export class DesktopSessionManager {
           { tool: "generate_images", ownerRef, input, references },
           options.abortSignal,
         );
-        const output = await persistRemoteMedia(thread, ownerRef, remote, input, options.abortSignal);
-        if (output.kind !== "image") throw new Error("图片生成返回了错误的媒体类型");
-        return output;
+        return persistRemoteMedia(thread, ownerRef, remote, input, options.abortSignal);
       },
       generateVideo: async (input, options) => {
         const ownerRef = mediaOwnerRef(options.toolCallId);
@@ -722,9 +720,7 @@ export class DesktopSessionManager {
           { tool: "generate_video", ownerRef, input, references },
           options.abortSignal,
         );
-        const output = await persistRemoteMedia(thread, ownerRef, remote, input, options.abortSignal);
-        if (output.kind !== "video") throw new Error("视频生成返回了错误的媒体类型");
-        return output;
+        return persistRemoteMedia(thread, ownerRef, remote, input, options.abortSignal);
       },
     });
     const activePermission = compilePermissionProfile(settings.permissionProfile, { workspaceRoot: thread.workspace });

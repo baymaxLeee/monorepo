@@ -160,8 +160,9 @@ Vercel 的 Title Case、英文文案使用 `&` 等品牌规则不直接套用到
 | 主操作及文字 | `--primary / --primary-foreground` | neutral-900 / neutral-50 | neutral-200 / neutral-900 |
 | 链接与可点击文件 | `--link` | blue-700 | blue-400 |
 | 卡片、浮层及文字 | `--card / --card-foreground`、`--popover / --popover-foreground` | white / neutral-950 | neutral-900 / neutral-50 |
-| 侧栏及文字 | `--sidebar / --sidebar-foreground` | neutral-50 / neutral-950 | neutral-900 / neutral-50 |
-| 弱化与选中表面 | `--muted`、`--accent`、`--sidebar-accent` | neutral-100 | neutral-800 |
+| 侧栏及文字 | `--sidebar / --sidebar-foreground` | zinc-100 / zinc-700 | neutral-900 / neutral-50 |
+| 侧栏悬停与选中表面 | `--sidebar-accent` | zinc-200 | neutral-800 |
+| 弱化与选中表面 | `--muted`、`--accent` | neutral-100 | neutral-800 |
 | 分隔线、输入边界 | `--border / --input` | neutral-200 / neutral-200 | white 10% / white 15% |
 | 焦点、危险状态 | `--ring / --destructive` | neutral-400 / red-600 | neutral-500 / red-400 |
 

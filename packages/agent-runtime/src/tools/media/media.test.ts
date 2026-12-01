@@ -12,22 +12,18 @@ const options = { toolCallId: "media-test", messages: [], context: {} } as ToolE
 test("media manifests share one deferred durable contract and return one terminal outcome", async () => {
   const manifests = createMediaToolManifests({
     generateImages: async () => ({
-      kind: "image",
-      images: [
+      files: [
         {
           file_id: "generated.png",
           filename: "generated.png",
           title: "generated.png",
           media_type: "image/png",
-          kind: "artifact",
           etag: `"${"a".repeat(32)}"`,
           updated: false,
           size_bytes: 3,
           workspace_path: "generated-media/generated.png",
         },
       ],
-      count: 1,
-      failed: 0,
     }),
     generateVideo: async () => assert.fail("video adapter must not be called"),
   });
@@ -46,7 +42,7 @@ test("media manifests share one deferred durable contract and return one termina
           execution: "durable",
           source: "builtin",
           terminal: true,
-          uiKind: "image-gallery",
+          uiKind: "artifact",
         },
       },
       {
@@ -60,7 +56,7 @@ test("media manifests share one deferred durable contract and return one termina
           execution: "durable",
           source: "builtin",
           terminal: true,
-          uiKind: "video",
+          uiKind: "artifact",
         },
       },
     ],

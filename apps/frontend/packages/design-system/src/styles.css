@@ -107,11 +107,11 @@
   --chart-3: var(--color-cyan-900);
   --chart-4: var(--color-amber-400);
   --chart-5: var(--color-amber-500);
-  --sidebar: var(--color-neutral-50);
-  --sidebar-foreground: var(--color-neutral-950);
+  --sidebar: var(--color-zinc-100);
+  --sidebar-foreground: var(--color-zinc-700);
   --sidebar-primary: var(--color-neutral-900);
   --sidebar-primary-foreground: var(--color-neutral-50);
-  --sidebar-accent: var(--color-neutral-100);
+  --sidebar-accent: var(--color-zinc-200);
   --sidebar-accent-foreground: var(--color-neutral-900);
   --sidebar-border: var(--color-neutral-200);
   --sidebar-ring: var(--color-neutral-400);
@@ -209,7 +209,7 @@
     [role="radio"],
     [role="switch"],
     [role="tab"]
-  ):not(:disabled):not([aria-disabled="true"]):not([data-disabled]) {
+  ):not(:disabled):not([aria-disabled="true"]):not([data-disabled]:not([data-disabled="false"])) {
     cursor: pointer;
   }
 
@@ -225,7 +225,7 @@
     [role="radio"],
     [role="switch"],
     [role="tab"]
-  ):is(:disabled, [aria-disabled="true"], [data-disabled]) {
+  ):is(:disabled, [aria-disabled="true"], [data-disabled]:not([data-disabled="false"])) {
     cursor: not-allowed;
   }
 }

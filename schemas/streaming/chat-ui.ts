@@ -94,7 +94,6 @@ export const chatDataPartSchemas = {
       filename: z.string().min(1).max(255),
       title: z.string().min(1).max(255),
       media_type: z.string().min(1).max(255),
-      kind: z.string().min(1).max(32),
       etag: z.string().regex(/^"[a-f0-9]{32}"$/),
       updated: z.boolean(),
       workspace_path: z.string().min(1).max(4096).optional(),

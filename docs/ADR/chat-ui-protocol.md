@@ -196,7 +196,7 @@ Chat 的存储层保留消息父子关系和当前选中路径；客户端仍只
 
 应用 ToolOutcome 继续承载 domain data、partial/blocked/failed 等业务事实； `toModelOutput` 控制给模型的表示。不能用 ToolOutcome 吞掉 Abort、审批拒绝或原生输入错误，也不能把 SDK `toolSearch` 的原生协议结果套入业务 envelope。
 
-内联 `subagents` 遵循同一规则：外层仍是一个官方 `tool-subagents` part；preliminary ToolOutcome 的 `subagents[]` 携带 1–3 条 child 的紧凑有界进度，终态才为每条 child 保留完整 message、结果、usage 或结构化失败。这样保留官方 preliminary/final tool 语义，同时禁止逐 token 重复累计全文造成 O(n²) SSE；具体更新边界归 [Chat 活跃流恢复决策](chat-stream-resumption.md)。前端用 `uiKind: subagent` 分别展示委派任务；主模型通过 `toModelOutput` 只接收压缩后的各任务结果。普通文件由主 Agent 在 run sandbox 中生成，云端 `upload_artifacts` 保留一个 `uiKind: artifact` 批量工具结果；两端 `image-gallery` / `video` 终态和 Cloud `artifact` 终态都由共享投影生成逐文件 `data-file`，没有另一条 Runtime worker 文件批次或媒体卡 UI 语义。
+内联 `subagents` 遵循同一规则：外层仍是一个官方 `tool-subagents` part；preliminary ToolOutcome 的 `subagents[]` 携带 1–3 条 child 的紧凑有界进度，终态才为每条 child 保留完整 message、结果、usage 或结构化失败。这样保留官方 preliminary/final tool 语义，同时禁止逐 token 重复累计全文造成 O(n²) SSE；具体更新边界归 [Chat 活跃流恢复决策](chat-stream-resumption.md)。前端用 `uiKind: subagent` 分别展示委派任务；主模型通过 `toModelOutput` 只接收压缩后的各任务结果。普通文件由主 Agent 在 run sandbox 中生成；Cloud `upload_artifacts` 与两端 `generate_images` / `generate_video` 都保留一个 `uiKind: artifact` 工具结果，并统一返回 `files[]`。共享投影只从这一种结果生成逐文件 `data-file`，没有另一条 Runtime worker 文件批次、媒体产物类型或媒体卡 UI 语义；预览器只根据文件 MIME 选择。
 
 ### 7.2 客户端工具
 
@@ -248,10 +248,10 @@ Provider 提供的来源由 `sendSources: true` 进入原生 parts；原生 cita
 | --- | --- | --- |
 | 用户上传附件 | user `file` part | 上传/授权成功后发送稳定引用，由 context host adapter 决定模型读取方式 |
 | 模型直接输出图片/文件 | assistant `file` part | 文件发布后展示预览/下载卡，保留 MIME、filename 和原生 metadata |
-| `generate_images` / `generate_video` 发布媒体 | 一个普通 `tool-*` 终态 output + 每文件一个 `data-file` | 工具结果保留生命周期和诊断；成功文件只在正文显示紧凑 file tag，进入统一 ArtifactPanel |
+| `generate_images` / `generate_video` 发布媒体 | 一个普通 `tool-*` 终态 `files[]` output + 每文件一个 `data-file` | 与其他产物使用同一文件结果；工具结果保留生命周期和诊断，预览只由 MIME 决定 |
 | 云端 `upload_artifacts` 发布产物 | 一个批量 `tool-*` 终态 output + 每文件一个 `data-file` | 工具结果保留调用、审批、失败与执行记录；成功文件在正文显示紧凑 file tag |
 
-`generate_images|generate_video|upload_artifacts → terminal tool output → data-file → ChatFileTag → ArtifactPanel` 是持久化工具文件的唯一生成式 UI。工具 part 按通用规则始终可观测，展示调用、审批、进度、成功或错误，但不渲染图片/视频/上传专用预览卡；`data-file` 另行表达可访问的正文文件终态。这里的 `data-file` 是持久、有类型的 AI SDK data part，不是模型生成的 HTML/XML 标记，也不冒充原生附件 `file` part。媒体 Workflow 返回的 Ark 临时 URL 只存在于内部 task result：Cloud 将它写入 active sandbox 后走一次统一 artifact publication，Desktop 将它原子写入 workspace；URL 本身不进入消息、UI 或 `data-file`。媒体工具 adapter 完成这次唯一持久化后，成功 terminal batch 在工具结果处结束 Agent loop，因此不存在后续模型调用 `upload_artifacts` 的阶段。Desktop 不制造上传 tool part；只有生成媒体投影 `data-file`，其他文件仍由本地 workspace 直接承载并通过标准 Markdown 相对链接打开同一面板。
+`generate_images|generate_video|upload_artifacts → { files[] } → data-file → ChatFileTag → ArtifactPanel` 是持久化工具文件的唯一生成式 UI。Runtime 只有 file 这一种产物类型；图片、视频、音频、文档和代码的预览差异只由 `PublishedWorkspaceFile.media_type` 在 ArtifactPanel 内决定。工具 part 按通用规则始终可观测，展示调用、审批、进度、成功或错误，但不渲染图片/视频/上传专用预览卡；`data-file` 另行表达可访问的正文文件终态。这里的 `data-file` 是持久、有类型的 AI SDK data part，不是模型生成的 HTML/XML 标记，也不冒充原生附件 `file` part。媒体 Workflow 返回的 Ark 临时 URL 只存在于内部 task result：Cloud 将它写入 active sandbox 后走一次统一 artifact publication，Desktop 将它原子写入 workspace；URL 本身不进入消息、UI 或 `data-file`。媒体工具 adapter 完成这次唯一持久化后，成功 terminal batch 在工具结果处结束 Agent loop，因此不存在后续模型调用 `upload_artifacts` 的阶段。Desktop 不制造上传 tool part；只有生成媒体投影 `data-file`，其他文件仍由本地 workspace 直接承载并通过标准 Markdown 相对链接打开同一面板。
 
 ### 9.2 文件发布与访问
 
@@ -295,14 +295,14 @@ Runtime 不保存 active run 的累计原生 SSE。`GET /conversations/{id}/stre
 
 前端使用 SDK `error`、`isAbort`、`isDisconnect`、`isError`、finishReason 与服务端 run 状态区分失败；不用错误字符串是否含有 `abort` 作为唯一依据。
 
-| 情况                   | UI 与后续操作                                                     |
-| ---------------------- | ----------------------------------------------------------------- |
-| 正常完成               | 保留当前消息；读取权威元数据/资源变化，防止覆盖较新的交互         |
-| 等待客户端工具/审批    | 保留 SDK 内存中的 parts 和未提交选择，不整体替换消息              |
+| 情况                   | UI 与后续操作                                                           |
+| ---------------------- | ----------------------------------------------------------------------- |
+| 正常完成               | 保留当前消息；读取权威元数据/资源变化，防止覆盖较新的交互               |
+| 等待客户端工具/审批    | 保留 SDK 内存中的 parts 和未提交选择，不整体替换消息                    |
 | 网络断线               | 保留部分内容，从 journal 补读 completed step 到终态；禁止自动创建新 run |
-| 显式取消               | 显示权威取消结果，后续新请求由用户明确发起                        |
-| provider/协议/存储失败 | 保留已产生内容和失败事实；根据 run 状态提供恢复、重新生成或新请求 |
-| schema 校验失败        | 显示可识别错误，保留原历史和诊断信息；不清空消息继续执行          |
+| 显式取消               | 显示权威取消结果，后续新请求由用户明确发起                              |
+| provider/协议/存储失败 | 保留已产生内容和失败事实；根据 run 状态提供恢复、重新生成或新请求       |
+| schema 校验失败        | 显示可识别错误，保留原历史和诊断信息；不清空消息继续执行                |
 
 错误采用持久可见的消息级反馈和明确动作，toast 不能是唯一恢复入口。`clearError` 只清理客户端错误显示，不等于执行已经恢复。SDK onError/onFinish 的通知避免重复。
 

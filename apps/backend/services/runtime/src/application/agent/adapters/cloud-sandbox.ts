@@ -141,7 +141,6 @@ function publishedFileResult(file: SessionFile, updated: boolean) {
     filename: file.filename,
     title: file.title,
     media_type: file.mime_type,
-    kind: "artifact",
     etag: file.etag,
     updated,
   };

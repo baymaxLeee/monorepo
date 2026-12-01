@@ -13,7 +13,6 @@ test("generated media downloads into the active sandbox and enters the artifact 
     filename: "generated.png",
     title: "generated.png",
     media_type: "image/png",
-    kind: "artifact" as const,
     etag: '"etag"',
     updated: false,
     workspace_path: "/workspace/generated-media/task/generated.png",

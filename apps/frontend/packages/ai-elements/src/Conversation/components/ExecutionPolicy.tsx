@@ -12,12 +12,12 @@ import {
   SelectValue,
 } from "@repo/design-system";
 import {
-  FolderIcon,
+  FolderClosedIcon,
   GlobeIcon,
   HandIcon,
   ShieldAlertIcon,
   ShieldCheckIcon,
-  SquareTerminalIcon,
+  TerminalIcon,
   TriangleAlertIcon,
 } from "lucide-react";
 import { useRef, useState, type ComponentType, type SVGProps } from "react";
@@ -61,9 +61,24 @@ const authorizationModeOptions: Record<
 };
 
 const fullAccessCapabilities = [
-  { icon: FolderIcon, label: "文件和文件夹", detail: "读取、创建、修改或删除运行环境中有权访问的文件。" },
-  { icon: SquareTerminalIcon, label: "终端命令", detail: "运行命令和脚本，安装软件或更改设置。" },
-  { icon: GlobeIcon, label: "互联网", detail: "访问网站和外部服务，也可以向它们发送数据。" },
+  {
+    icon: FolderClosedIcon,
+    iconClassName: "size-5.5 fill-sky-300 text-sky-500 dark:fill-sky-400 dark:text-sky-300",
+    label: "文件和文件夹",
+    detail: "读取、创建、修改、上传或删除当前环境中可访问的文件",
+  },
+  {
+    icon: TerminalIcon,
+    iconClassName: "size-4.5 rounded-sm bg-neutral-700 p-0.5 stroke-3 text-neutral-50 dark:bg-neutral-600",
+    label: "终端命令",
+    detail: "运行命令、安装软件和更改系统设置",
+  },
+  {
+    icon: GlobeIcon,
+    iconClassName: "size-5.5 text-cyan-500 dark:text-cyan-400",
+    label: "互联网和已连接的应用",
+    detail: "访问网站、发送数据并使用已启用的插件",
+  },
 ];
 
 const authorizationModePolicies: Record<AuthorizationMode, ExecutionPolicyValue> = {
@@ -166,43 +181,45 @@ export function ExecutionPolicy({
           finalFocus={triggerRef}
           className="max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] gap-3 overflow-y-auto rounded-3xl p-5 shadow-xl data-[size=default]:max-w-lg data-[size=default]:sm:max-w-lg"
         >
-          <AlertDialogTitle className="flex items-center gap-2 text-lg font-semibold">
-            <TriangleAlertIcon aria-hidden="true" className="size-5 shrink-0" />
-            要开启完全访问权限吗？
+          <AlertDialogTitle className="flex items-center gap-2 text-xl font-semibold">
+            <TriangleAlertIcon aria-hidden="true" className="size-4 shrink-0" />
+            要开启完整访问权限吗？
           </AlertDialogTitle>
           <AlertDialogDescription className="leading-5">
-            开启后，助手可以在当前运行环境中直接执行以下操作，无需逐项请求批准。
+            开启后，助手可以在当前运行环境中运行命令、使用互联网，以及创建和编辑文件，无需逐项请求批准。
           </AlertDialogDescription>
-          <ul className="divide-y divide-border/60 rounded-2xl bg-muted/70 px-4">
-            {fullAccessCapabilities.map(({ icon: Icon, label, detail }) => (
-              <li key={label} className="flex items-center gap-3 py-2.5">
-                <Icon aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" />
+          <ul className="divide-y divide-border rounded-2xl bg-muted px-4 py-1">
+            {fullAccessCapabilities.map(({ icon: Icon, iconClassName, label, detail }) => (
+              <li key={label} className="flex items-center gap-3 py-2">
+                <span className="grid size-6 shrink-0 place-items-center">
+                  <Icon aria-hidden="true" className={iconClassName} />
+                </span>
                 <div>
-                  <p className="text-sm font-medium">{label}</p>
-                  <p className="text-xs leading-5 text-muted-foreground">{detail}</p>
+                  <p className="text-compact leading-5 font-medium">{label}</p>
+                  <p className="text-xs leading-4 text-foreground/65">{detail}</p>
                 </div>
               </li>
             ))}
           </ul>
           <p className="text-sm leading-5 text-muted-foreground">
-            敏感数据可能被修改、删除或发送到外部。你可以随时在授权菜单中切回其他模式。
+            这会带来敏感数据丢失或泄露、提示注入等风险。你可以随时在授权菜单中关闭完全访问。
             {nextStep && "此更改将在下次模型调用时生效。"}
           </p>
-          <div className="flex justify-end gap-2">
-            <AlertDialogCancel variant="secondary" className="h-9 rounded-full px-4 pointer-coarse:min-h-11">
+          <div className="flex justify-end gap-3">
+            <AlertDialogCancel variant="secondary" className="h-9 rounded-full px-5 pointer-coarse:min-h-11">
               取消
             </AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"
               disabled={locked}
-              className="h-9 rounded-full px-4 pointer-coarse:min-h-11"
+              className="h-9 rounded-full bg-red-100 px-5 hover:bg-red-200 pointer-coarse:min-h-11"
               onClick={() => {
                 setConfirmingFullAccess(false);
                 onChange?.(executionPolicyForAuthorizationMode("full-access"));
               }}
             >
-              <TriangleAlertIcon aria-hidden="true" />
-              确认开启
+              <TriangleAlertIcon aria-hidden="true" className="size-3.5" />
+              确认
             </AlertDialogAction>
           </div>
         </AlertDialogContent>

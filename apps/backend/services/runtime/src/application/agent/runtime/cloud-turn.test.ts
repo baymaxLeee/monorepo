@@ -56,41 +56,35 @@ test("active tool instrumentation awaits image and video as one terminal result"
     generateImages: async () => {
       calls.push("image");
       return {
-        kind: "image",
-        images: [
+        files: [
           {
             file_id: "a".repeat(32),
             filename: "image.png",
             title: "image.png",
             media_type: "image/png",
-            kind: "artifact",
             etag: `"${"b".repeat(32)}"`,
             updated: false,
             size_bytes: 3,
             workspace_path: "/workspace/image.png",
           },
         ],
-        count: 1,
-        failed: 0,
       };
     },
     generateVideo: async () => {
       calls.push("video");
       return {
-        kind: "video",
-        file: {
-          file_id: "c".repeat(32),
-          filename: "video.mp4",
-          title: "video.mp4",
-          media_type: "video/mp4",
-          kind: "artifact",
-          etag: `"${"d".repeat(32)}"`,
-          updated: false,
-          size_bytes: 4,
-          workspace_path: "/workspace/video.mp4",
-        },
-        prompt: videoInput.prompt,
-        duration_seconds: 4,
+        files: [
+          {
+            file_id: "c".repeat(32),
+            filename: "video.mp4",
+            title: "video.mp4",
+            media_type: "video/mp4",
+            etag: `"${"d".repeat(32)}"`,
+            updated: false,
+            size_bytes: 4,
+            workspace_path: "/workspace/video.mp4",
+          },
+        ],
       };
     },
   };
@@ -118,7 +112,7 @@ test("active tool instrumentation awaits image and video as one terminal result"
 });
 
 test("a completed media tool effect replays without entering the media host", async () => {
-  const output = { ok: true, status: "completed", data: { kind: "image" } };
+  const output = { ok: true, status: "completed", data: { files: [] } };
   let hostCalls = 0;
   const port: MediaToolPort = {
     generateImages: async () => {

@@ -77,19 +77,19 @@ async function chooseAuthorizationOption(name: RegExp) {
   fireEvent.click(option);
 }
 
-test.each(["取消", "Escape", "确认开启"])("full access requires confirmation (%s)", async (action) => {
+test.each(["取消", "Escape", "确认"])("full access requires confirmation (%s)", async (action) => {
   const onChange = vi.fn();
   render(<ExecutionPolicy approvalPolicy="granular" permissionProfile=":workspace" onChange={onChange} />);
   await chooseAuthorizationOption(/^完全访问权限/);
   expect(onChange).not.toHaveBeenCalled();
-  const dialog = await screen.findByRole("alertdialog", { name: "要开启完全访问权限吗？" });
+  const dialog = await screen.findByRole("alertdialog", { name: "要开启完整访问权限吗？" });
   if (action === "Escape") {
     fireEvent.keyDown(dialog, { key: "Escape" });
   } else {
     fireEvent.click(screen.getByRole("button", { name: action }));
   }
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-  if (action === "确认开启") {
+  if (action === "确认") {
     expect(onChange).toHaveBeenCalledExactlyOnceWith({
       approvalPolicy: "never",
       permissionProfile: ":danger-full-access",
@@ -120,7 +120,7 @@ test("invalid model-generated tool input does not expose internal validation dia
         state: "output-error",
         input: { prompt: "sunset" },
         errorText: diagnostic,
-        toolMetadata: { agent: { uiKind: "image-gallery" } },
+        toolMetadata: { agent: { uiKind: "artifact" } },
       }}
     />,
   );

@@ -4,8 +4,7 @@ import {
   createMediaToolManifests as createSharedMediaToolManifests,
   type GenerateImagesInput,
   type GenerateVideoInput,
-  type GeneratedImagesOutput,
-  type GeneratedVideoOutput,
+  type GeneratedMediaOutput,
 } from "@repo/agent-runtime";
 import type { ToolExecutionOptions } from "ai";
 
@@ -108,7 +107,7 @@ export async function persistGeneratedMediaFile(input: {
 async function generateImages(
   input: GenerateImagesInput,
   options: ToolExecutionOptions<MediaToolContext>,
-): Promise<GeneratedImagesOutput> {
+): Promise<GeneratedMediaOutput> {
   const { context, toolCallId, abortSignal } = options;
   try {
     const ownerRef = durableOwnerRef(context.sessionId, toolCallId);
@@ -126,7 +125,7 @@ async function generateImages(
     const images = await Promise.all(
       result.images.map((file, index) => publishGeneratedFile({ options, taskId: task.id, index, file })),
     );
-    return { kind: "image", images, count: result.count, failed: result.failed };
+    return { files: images };
   } catch (error) {
     if (abortSignal?.aborted || (error instanceof Error && error.name === "AbortError")) throw error;
     logger.error({ toolCallId, err: error }, "generate_images failed");
@@ -137,7 +136,7 @@ async function generateImages(
 async function generateVideo(
   input: GenerateVideoInput,
   options: ToolExecutionOptions<MediaToolContext>,
-): Promise<GeneratedVideoOutput> {
+): Promise<GeneratedMediaOutput> {
   const { context, toolCallId, abortSignal } = options;
   try {
     const ownerRef = durableOwnerRef(context.sessionId, toolCallId);
@@ -155,7 +154,7 @@ async function generateVideo(
       signal: abortSignal,
     });
     const file = await publishGeneratedFile({ options, taskId: task.id, index: 0, file: result.video });
-    return { kind: "video", file, prompt: input.prompt, duration_seconds: result.durationSeconds };
+    return { files: [file] };
   } catch (error) {
     if (abortSignal?.aborted || (error instanceof Error && error.name === "AbortError")) throw error;
     logger.error({ toolCallId, err: error }, "generate_video failed");

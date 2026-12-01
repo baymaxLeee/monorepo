@@ -1,9 +1,8 @@
-import { isToolUIPart, type UIMessage } from "ai";
+import { getToolName, isToolUIPart, type UIMessage } from "ai";
 
-import { parseArtifactOutput } from "../lib/artifact-output";
+import { parseArtifactOutputs } from "../lib/artifact-output";
 import type { ChatUIMessage } from "../lib/chat-message";
 import { toolUiKind } from "../lib/conversation-messages";
-import { parseGenerateImageOutput, parseGenerateVideoOutput } from "../lib/generated-media-output";
 import { parseToolOutcome } from "../lib/tool-outcome";
 import type { DeliverableCompletion, DeliverableKind, TodoItem } from "./ChatTodoListCard";
 import { parseTodoListOutput } from "./ChatTodoListCard";
@@ -17,14 +16,15 @@ export type ActiveTodoList = {
   deliverableCompletion: DeliverableCompletion;
 };
 
-const DELIVERABLE_BY_UI_KIND = new Map<string, DeliverableKind>([
-  ["image-gallery", "image"],
-  ["video", "video"],
-  ["artifact", "artifact"],
-]);
-
 function emptyDeliverableCompletion(): DeliverableCompletion {
   return { artifact: [], image: [], video: [] };
+}
+
+function deliverableKind(part: ToolPart): DeliverableKind | null {
+  const toolName = getToolName(part);
+  if (toolName === "generate_images") return "image";
+  if (toolName === "generate_video") return "video";
+  return toolUiKind(part) === "artifact" ? "artifact" : null;
 }
 
 function deliverablePartStatus(part: ToolPart): DeliverablePartStatus {
@@ -32,30 +32,10 @@ function deliverablePartStatus(part: ToolPart): DeliverablePartStatus {
     return "errorText" in part && /取消|cancel/i.test(part.errorText) ? "cancelled" : "error";
   }
   const output = "output" in part ? part.output : undefined;
-  switch (toolUiKind(part)) {
-    case "image-gallery": {
-      const parsed = parseGenerateImageOutput(output);
-      if (parsed?.status === "partial" && parsed.images.length > 0) return "completed";
-      if (parsed?.ok === false || parsed?.status === "failed") return "error";
-      if (parsed?.status === "cancelled") return "cancelled";
-      return parsed?.status === "completed" ? "completed" : "running";
-    }
-    case "video": {
-      const parsed = parseGenerateVideoOutput(output);
-      if (parsed?.ok === false || parsed?.status === "failed") return "error";
-      if (parsed?.status === "cancelled") return "cancelled";
-      return parsed?.status === "completed" && parsed.fileId ? "completed" : "running";
-    }
-    case "artifact": {
-      const outcome = parseToolOutcome(output);
-      if (outcome?.ok === false) return "error";
-      const artifact = parseArtifactOutput(output);
-      if (artifact?.documentId || artifact?.fileId) return "completed";
-      return "running";
-    }
-    default:
-      return "running";
-  }
+  const outcome = parseToolOutcome(output);
+  if (outcome?.ok === false) return "error";
+  if (parseArtifactOutputs(output).length > 0) return "completed";
+  return "running";
 }
 
 // The persisted UIMessage tool parts remain authoritative. This projection gives
@@ -70,8 +50,7 @@ export function projectMessageActiveTodoList(message: ChatUIMessage): ActiveTodo
     const deliverableCompletion = emptyDeliverableCompletion();
     for (const candidate of message.parts.slice(partIndex + 1)) {
       if (!isToolUIPart(candidate)) continue;
-      const kind = toolUiKind(candidate);
-      const deliverable = kind && DELIVERABLE_BY_UI_KIND.get(kind);
+      const deliverable = deliverableKind(candidate);
       if (deliverable) deliverableCompletion[deliverable].push(deliverablePartStatus(candidate));
     }
     return {

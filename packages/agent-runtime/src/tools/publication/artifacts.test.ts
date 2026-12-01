@@ -11,7 +11,6 @@ const published = {
   filename: "demo.js",
   title: "demo.js",
   media_type: "text/javascript",
-  kind: "artifact",
   etag: `"${"b".repeat(32)}"`,
   updated: false,
   workspace_path: "demo.js",
@@ -76,7 +75,7 @@ test("terminal artifact tool output becomes an ordered persistent data part", ()
   );
 });
 
-test("terminal media tool outputs become ordered persistent data parts", () => {
+test("all artifact-producing tools project the same files output into persistent data parts", () => {
   const image = { ...published, filename: "image.png", title: "image.png", media_type: "image/png" };
   const video = {
     ...published,
@@ -90,8 +89,8 @@ test("terminal media tool outputs become ordered persistent data parts", () => {
     fileDataChunks({
       type: "tool-output-available",
       toolCallId: "image",
-      output: { ok: true, status: "completed", data: { kind: "image", images: [image] } },
-      toolMetadata: { agent: { uiKind: "image-gallery" } },
+      output: { ok: true, status: "completed", data: { files: [image] } },
+      toolMetadata: { agent: { uiKind: "artifact" } },
     }),
     [{ type: "data-file", id: image.file_id, data: image }],
   );
@@ -99,8 +98,8 @@ test("terminal media tool outputs become ordered persistent data parts", () => {
     fileDataChunks({
       type: "tool-output-available",
       toolCallId: "video",
-      output: { ok: true, status: "completed", data: { kind: "video", file: video } },
-      toolMetadata: { agent: { uiKind: "video" } },
+      output: { ok: true, status: "completed", data: { files: [video] } },
+      toolMetadata: { agent: { uiKind: "artifact" } },
     }),
     [{ type: "data-file", id: video.file_id, data: video }],
   );

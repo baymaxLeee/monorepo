@@ -2,12 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, open, readFile, realpath, rename, rm } from "node:fs/promises";
 import { basename, extname, isAbsolute, join, relative, resolve } from "node:path";
 
-import {
-  type GenerateImagesInput,
-  type GenerateVideoInput,
-  type GeneratedImagesOutput,
-  type GeneratedVideoOutput,
-} from "@repo/agent-runtime";
+import { type GenerateImagesInput, type GenerateVideoInput, type GeneratedMediaOutput } from "@repo/agent-runtime";
 import { z } from "zod";
 
 import type { LocalThread } from "../../contracts/bridge.generated";
@@ -226,7 +221,6 @@ async function persistRemoteFile(
       filename,
       title: filename,
       media_type: file.mediaType,
-      kind: "artifact" as const,
       etag: `"${sha256.slice(0, 32)}"`,
       updated: false,
       size_bytes: size,
@@ -246,7 +240,7 @@ export async function persistRemoteMedia(
   remote: RemoteMediaResult,
   input: GenerateImagesInput | GenerateVideoInput,
   signal?: AbortSignal,
-): Promise<GeneratedImagesOutput | GeneratedVideoOutput> {
+): Promise<GeneratedMediaOutput> {
   const used = new Set<string>();
   const filenames = remote.files.map((file, index) => {
     const original = safeFilename(file.filename, index);
@@ -266,10 +260,9 @@ export async function persistRemoteMedia(
   const files = await Promise.all(
     remote.files.map((file, index) => persistRemoteFile(thread, operationRef, file, filenames[index]!, signal)),
   );
-  if (remote.kind === "image") {
-    return { kind: "image", images: files, count: remote.count, failed: remote.failed };
+  const expectsImages = "prompts" in input;
+  if ((expectsImages && remote.kind !== "image") || (!expectsImages && remote.kind !== "video")) {
+    throw new Error("媒体生成返回了错误的媒体类型");
   }
-  const file = files[0];
-  if (!file || !("prompt" in input)) throw new Error("视频生成结果无效");
-  return { kind: "video", file, prompt: input.prompt, duration_seconds: remote.durationSeconds };
+  return { files };
 }

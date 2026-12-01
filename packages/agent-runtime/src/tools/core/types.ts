@@ -37,7 +37,7 @@ export interface AgentToolPolicy {
    * the tool result. The published result is the user-visible completion; no
    * follow-up model sampling is allowed. */
   terminal?: boolean;
-  uiKind?: "artifact" | "ask-user" | "image-gallery" | "todo-list" | "video" | "terminal" | "subagent" | "agent-ui";
+  uiKind?: "artifact" | "ask-user" | "todo-list" | "terminal" | "subagent" | "agent-ui";
 }
 
 export interface AgentToolPlanning {

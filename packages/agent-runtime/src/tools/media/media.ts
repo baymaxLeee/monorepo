@@ -49,28 +49,17 @@ export const generatedMediaFileSchema = publishedWorkspaceFileSchema.extend({
   workspace_path: z.string().min(1).max(4096),
 });
 
-export const generatedImagesOutputSchema = z.object({
-  kind: z.literal("image"),
-  images: z.array(generatedMediaFileSchema).min(1),
-  count: z.number().int().positive(),
-  failed: z.number().int().nonnegative(),
-});
-
-export const generatedVideoOutputSchema = z.object({
-  kind: z.literal("video"),
-  file: generatedMediaFileSchema,
-  prompt: z.string(),
-  duration_seconds: z.number().int().nullable(),
+export const generatedMediaOutputSchema = z.object({
+  files: z.array(generatedMediaFileSchema).min(1),
 });
 
 export type GenerateImagesInput = z.infer<typeof generateImagesInputSchema>;
 export type GenerateVideoInput = z.infer<typeof generateVideoInputSchema>;
-export type GeneratedImagesOutput = z.infer<typeof generatedImagesOutputSchema>;
-export type GeneratedVideoOutput = z.infer<typeof generatedVideoOutputSchema>;
+export type GeneratedMediaOutput = z.infer<typeof generatedMediaOutputSchema>;
 
 export interface MediaToolPort<CONTEXT extends Record<string, unknown> = Record<string, unknown>> {
-  generateImages(input: GenerateImagesInput, options: ToolExecutionOptions<CONTEXT>): Promise<GeneratedImagesOutput>;
-  generateVideo(input: GenerateVideoInput, options: ToolExecutionOptions<CONTEXT>): Promise<GeneratedVideoOutput>;
+  generateImages(input: GenerateImagesInput, options: ToolExecutionOptions<CONTEXT>): Promise<GeneratedMediaOutput>;
+  generateVideo(input: GenerateVideoInput, options: ToolExecutionOptions<CONTEXT>): Promise<GeneratedMediaOutput>;
 }
 
 /** One model-facing media contract shared by every host. Hosts provide only the
@@ -81,7 +70,7 @@ export function createMediaToolManifests<CONTEXT extends Record<string, unknown>
 ) {
   const imageManifest = defineAgentTool(
     "generate_images",
-    tool<GenerateImagesInput, GeneratedImagesOutput, CONTEXT>({
+    tool<GenerateImagesInput, GeneratedMediaOutput, CONTEXT>({
       description:
         "Generate images with the configured Seedream capability from complete prompts and optional conversation image references. Include every image attachment the user asks to use in reference_file_ids; video and audio are not valid Seedream image inputs. This call can take several minutes and returns only after durable generation and file publication finish. Its successful result is the terminal user-visible deliverable and ends the Agent loop automatically.",
       inputSchema: generateImagesInputSchema,
@@ -96,7 +85,7 @@ export function createMediaToolManifests<CONTEXT extends Record<string, unknown>
         },
       ],
       strict: true,
-      outputSchema: generatedImagesOutputSchema,
+      outputSchema: generatedMediaOutputSchema,
       ...(options.contextSchema ? { contextSchema: options.contextSchema } : {}),
       execute: (input, options) => port.generateImages(input, options),
     }),
@@ -106,7 +95,7 @@ export function createMediaToolManifests<CONTEXT extends Record<string, unknown>
       trust: "closed",
       execution: "durable",
       terminal: true,
-      uiKind: "image-gallery",
+      uiKind: "artifact",
     },
     {
       summary:
@@ -125,7 +114,7 @@ export function createMediaToolManifests<CONTEXT extends Record<string, unknown>
 
   const videoManifest = defineAgentTool(
     "generate_video",
-    tool<GenerateVideoInput, GeneratedVideoOutput, CONTEXT>({
+    tool<GenerateVideoInput, GeneratedMediaOutput, CONTEXT>({
       description:
         "Generate one new video clip with Seedance 2.5 from a complete prompt and optional conversation image, video, and audio references. Include every attachment the user asks to use in reference_file_ids. This call can take many minutes and returns only after the durable provider task completes and the video is published. Its successful result is the terminal user-visible deliverable and ends the Agent loop automatically.",
       inputSchema: generateVideoInputSchema,
@@ -142,7 +131,7 @@ export function createMediaToolManifests<CONTEXT extends Record<string, unknown>
         },
       ],
       strict: true,
-      outputSchema: generatedVideoOutputSchema,
+      outputSchema: generatedMediaOutputSchema,
       ...(options.contextSchema ? { contextSchema: options.contextSchema } : {}),
       execute: (input, options) => port.generateVideo(input, options),
     }),
@@ -152,7 +141,7 @@ export function createMediaToolManifests<CONTEXT extends Record<string, unknown>
       trust: "closed",
       execution: "durable",
       terminal: true,
-      uiKind: "video",
+      uiKind: "artifact",
     },
     {
       summary: "Generate a video clip and wait for its durable file. Search aliases: 视频生成, 生成视频.",

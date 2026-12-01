@@ -16,7 +16,6 @@ export const publishedWorkspaceFileSchema = z.object({
   filename: z.string().min(1).max(255),
   title: z.string().min(1).max(255),
   media_type: z.string().min(1).max(255),
-  kind: z.string().min(1).max(32),
   etag: z.string().regex(/^"[a-f0-9]{32}"$/),
   updated: z.boolean(),
   workspace_path: z.string().min(1).max(4096).optional(),
@@ -119,8 +118,6 @@ function projectedFiles(uiKind: unknown, outcome: unknown): unknown[] {
   if (!outcome || typeof outcome !== "object" || Array.isArray(outcome)) return [];
   const data = outcome as Record<string, unknown>;
   if (uiKind === "artifact") return Array.isArray(data.files) ? data.files : [];
-  if (uiKind === "image-gallery") return Array.isArray(data.images) ? data.images : [];
-  if (uiKind === "video") return data.file ? [data.file] : [];
   return [];
 }
 
