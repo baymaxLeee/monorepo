@@ -336,6 +336,33 @@ test("shows automatic context compaction until the shared runtime completes it",
   await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
 });
 
+test("shows that live thread settings apply at the next model step", async () => {
+  const f = fixture("running", {
+    id: "segment",
+    messages: [],
+    chunks: [
+      {
+        type: "data-thread-settings",
+        data: {
+          providerId: "provider-2",
+          reasoningEffort: "high",
+          approvalPolicy: "never",
+          permissionProfile: ":read-only",
+          effectiveAt: "next-step",
+        },
+        transient: true,
+      },
+    ],
+    done: false,
+  });
+  render(<LocalSession bridge={f.bridge} initial={f.thread} transport={f.transport} />);
+
+  act(() => {
+    void sessionViewApi.chat?.resumeStream();
+  });
+  expect((await screen.findByRole("status")).textContent).toContain("当前模型步骤不受影响");
+});
+
 test("updates context usage from each live model-step snapshot", async () => {
   const f = fixture("running", {
     id: "segment",

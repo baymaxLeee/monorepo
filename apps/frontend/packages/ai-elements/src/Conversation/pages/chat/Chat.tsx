@@ -25,7 +25,7 @@ import type { ChatUIMessage } from "../../lib/chat-message";
 import { buildUserFilePart } from "../../lib/file-parts";
 import { createMCPAppContext } from "../../lib/mcp-app-context";
 import type { ClientToolExecutor, PreparePageContext } from "../../lib/page-tools";
-import { contextCompactionStatusText, modelRetryStatusText } from "../../lib/runtime-status";
+import { contextCompactionStatusText, modelRetryStatusText, threadSettingsStatusText } from "../../lib/runtime-status";
 import { useChatStore } from "../../store/useChatStore";
 
 const EMPTY_ATTACHMENTS: ConversationFile[] = [];
@@ -149,6 +149,7 @@ export function ChatSession({
     modelRetry,
     contextCompaction,
     contextUsage,
+    threadSettingsNotice,
     canRetry,
     canStartHistoryMutation,
     recover,
@@ -400,6 +401,10 @@ export function ChatSession({
         ) : contextCompaction ? (
           <p role="status" className="mx-auto w-full max-w-3xl px-4 text-sm text-muted-foreground">
             {contextCompactionStatusText(contextCompaction)}
+          </p>
+        ) : threadSettingsNotice ? (
+          <p role="status" className="mx-auto w-full max-w-3xl px-4 text-sm text-muted-foreground">
+            {threadSettingsStatusText(threadSettingsNotice)}
           </p>
         ) : null
       }

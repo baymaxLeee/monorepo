@@ -18,11 +18,17 @@ export interface SessionStepSettingsReader {
   snapshot(): SessionStepSettings;
 }
 
+export interface SessionStepSettingsSubscription extends SessionStepSettingsReader {
+  subscribe(listener: (settings: SessionStepSettings) => void): () => void;
+  close(): void;
+}
+
 const active = new Map<string, Set<SessionStepSettingsTracker>>();
 
-class SessionStepSettingsTracker implements SessionStepSettingsReader {
+class SessionStepSettingsTracker implements SessionStepSettingsSubscription {
   #current: SessionStepSettings;
   #closed = false;
+  #listeners = new Set<(settings: SessionStepSettings) => void>();
 
   constructor(initial: SessionStepSettings) {
     this.#current = initial;
@@ -32,22 +38,45 @@ class SessionStepSettingsTracker implements SessionStepSettingsReader {
     return this.#current;
   }
 
+  subscribe(listener: (settings: SessionStepSettings) => void): () => void {
+    if (this.#closed) return () => undefined;
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  }
+
   update(next: SessionStepSettings): void {
-    if (!this.#closed && next.sessionId === this.#current.sessionId && next.revision > this.#current.revision) {
-      this.#current = next;
+    if (this.#closed || next.sessionId !== this.#current.sessionId || next.revision <= this.#current.revision) return;
+    const previous = this.#current;
+    this.#current = next;
+    if (
+      previous.providerId === next.providerId &&
+      previous.model === next.model &&
+      previous.reasoningEffort === next.reasoningEffort &&
+      previous.approvalPolicy === next.approvalPolicy &&
+      previous.permissionProfile === next.permissionProfile
+    )
+      return;
+    for (const listener of this.#listeners) {
+      try {
+        listener(next);
+      } catch {
+        // A best-effort UI notification cannot roll back or make a committed
+        // settings update look failed to its caller. The next detail read remains authoritative.
+      }
     }
   }
 
   close(): void {
     if (this.#closed) return;
     this.#closed = true;
+    this.#listeners.clear();
     const trackers = active.get(this.#current.sessionId);
     trackers?.delete(this);
     if (trackers?.size === 0) active.delete(this.#current.sessionId);
   }
 }
 
-export function trackSessionStepSettings(initial: SessionStepSettings): SessionStepSettingsReader & { close(): void } {
+export function trackSessionStepSettings(initial: SessionStepSettings): SessionStepSettingsSubscription {
   const tracker = new SessionStepSettingsTracker(initial);
   const trackers = active.get(initial.sessionId) ?? new Set<SessionStepSettingsTracker>();
   trackers.add(tracker);

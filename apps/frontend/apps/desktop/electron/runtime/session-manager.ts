@@ -533,6 +533,17 @@ export class DesktopSessionManager {
     const updated = { ...thread, approvalPolicy, permissionProfile };
     this.save(updated);
     Object.assign(thread, updated);
+    this.emitStreamChunk(id, {
+      type: "data-thread-settings",
+      data: {
+        providerId: updated.providerId,
+        reasoningEffort: updated.reasoningEffort,
+        approvalPolicy: updated.approvalPolicy,
+        permissionProfile: updated.permissionProfile,
+        effectiveAt: "next-step",
+      },
+      transient: true,
+    });
     if (session) {
       this.sessions.delete(id);
       await session.services.close();
@@ -545,6 +556,17 @@ export class DesktopSessionManager {
     if (!this.active.has(id) && thread.status !== "waiting") updated.contextUsage = null;
     this.save(updated);
     Object.assign(thread, updated);
+    this.emitStreamChunk(id, {
+      type: "data-thread-settings",
+      data: {
+        providerId: updated.providerId,
+        reasoningEffort: updated.reasoningEffort,
+        approvalPolicy: updated.approvalPolicy,
+        permissionProfile: updated.permissionProfile,
+        effectiveAt: "next-step",
+      },
+      transient: true,
+    });
   }
   private start(thread: LocalThread, changePath = false) {
     if (this.closed) throw new Error("本地运行时正在关闭");

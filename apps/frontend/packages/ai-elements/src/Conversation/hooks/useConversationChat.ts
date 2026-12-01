@@ -44,6 +44,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor, r
   const [modelRetry, setModelRetry] = useState<ChatUIDataTypes["model-retry"] | null>(null);
   const [contextCompaction, setContextCompaction] = useState<ChatUIDataTypes["context-compaction"] | null>(null);
   const [contextUsage, setContextUsage] = useState<ChatUIDataTypes["context-usage"] | null>(null);
+  const [threadSettingsNotice, setThreadSettingsNotice] = useState<ChatUIDataTypes["thread-settings"] | null>(null);
   const [streamProbe, setStreamProbe] = useState<{ runId: string | null; sequence: number } | null>(null);
   const streamProbeSequenceRef = useRef(0);
   const probeDelayRef = useRef(2000);
@@ -67,6 +68,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor, r
     setModelRetry(null);
     setContextCompaction(null);
     setContextUsage(null);
+    setThreadSettingsNotice(null);
     setStreamProbe(null);
     streamProbeSequenceRef.current = 0;
     probeDelayRef.current = 2000;
@@ -168,6 +170,21 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor, r
             setContextUsage(dataPart.data);
             return;
           }
+          if (dataPart.type === "data-thread-settings") {
+            setDetail((current) =>
+              current?.id === id
+                ? {
+                    ...current,
+                    provider_id: dataPart.data.providerId,
+                    reasoning_effort: dataPart.data.reasoningEffort,
+                    approval_policy: dataPart.data.approvalPolicy,
+                    permission_profile: dataPart.data.permissionProfile,
+                  }
+                : current,
+            );
+            setThreadSettingsNotice(dataPart.data);
+            return;
+          }
           if (dataPart.type !== "data-conversation-title") {
             return;
           }
@@ -181,6 +198,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor, r
           if (connectedChatRef.current !== chat) return;
           setModelRetry(null);
           setContextCompaction(null);
+          setThreadSettingsNotice(null);
           bumpTraceRefresh();
           const streamedRevision = chat.messages.at(-1)?.metadata?.historyRevision;
           if (streamedRevision !== undefined)
@@ -260,6 +278,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor, r
     setDetail(null);
     setIssue(null);
     setModelRetry(null);
+    setThreadSettingsNotice(null);
     historyRevisionRef.current = undefined;
     historySelectionRef.current++;
     historySelectionPendingRef.current = false;
@@ -477,6 +496,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor, r
     modelRetry,
     contextCompaction,
     contextUsage,
+    threadSettingsNotice,
     canRetry: transport.getPendingRequest?.() != null && !retryRequestPendingRef.current,
     canStartHistoryMutation,
     recover,

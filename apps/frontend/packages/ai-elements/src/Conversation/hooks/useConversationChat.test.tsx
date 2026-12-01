@@ -175,6 +175,33 @@ test("compaction is visible and context usage updates at the model-step boundary
   expect(view.result.current.contextCompaction).toBeNull();
 });
 
+test("thread settings events update live controls and explain next-step effect", async () => {
+  const view = await mount();
+  await act(async () => {
+    void view.result.current.chat.sendMessage({ text: "hello" });
+  });
+  await chunk({
+    type: "data-thread-settings",
+    data: {
+      providerId: "provider-2",
+      reasoningEffort: "high",
+      approvalPolicy: "never",
+      permissionProfile: ":read-only",
+      effectiveAt: "next-step",
+    },
+    transient: true,
+  });
+  expect(view.result.current.detail).toMatchObject({
+    provider_id: "provider-2",
+    reasoning_effort: "high",
+    approval_policy: "never",
+    permission_profile: ":read-only",
+  });
+  expect(view.result.current.threadSettingsNotice).toEqual(
+    expect.objectContaining({ providerId: "provider-2", effectiveAt: "next-step" }),
+  );
+});
+
 test("client-tool pauses keep the live tool part instead of reloading stored messages", async () => {
   const view = await mount();
   let sent: Promise<void>;

@@ -157,6 +157,11 @@ for (const authorized of [true, false])
           return;
         }
         assert.match(stream, /finished/, stream.slice(-1200));
+        assert.match(stream, /"type":"data-thread-settings"/);
+        assert.match(
+          stream,
+          /"providerId":"second-provider","reasoningEffort":"high","approvalPolicy":"never","permissionProfile":":read-only","effectiveAt":"next-step"/,
+        );
         assert.equal(renewals, 1);
         assert.deepEqual(
           requests.map((request) => [request.url, request.body.model]),

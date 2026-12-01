@@ -472,9 +472,23 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
       if (contextUsageSink) contextUsageSink(event);
       else pendingContextUsageEvents.push(event);
     };
+    const pendingThreadSettingsEvents: ChatUIDataTypes["thread-settings"][] = [];
+    let threadSettingsSink: ((event: ChatUIDataTypes["thread-settings"]) => void) | null = null;
+    const publishThreadSettings = (settings: ReturnType<typeof sessionStepSettingsFromRow>) => {
+      const event: ChatUIDataTypes["thread-settings"] = {
+        providerId: settings.providerId,
+        reasoningEffort: settings.reasoningEffort,
+        approvalPolicy: settings.approvalPolicy,
+        permissionProfile: settings.permissionProfile,
+        effectiveAt: "next-step",
+      };
+      if (threadSettingsSink) threadSettingsSink(event);
+      else pendingThreadSettingsEvents.push(event);
+    };
     const turn = await runtimeTurn.start(async (scope) => {
       const stepSettings = trackSessionStepSettings(sessionStepSettingsFromRow(session));
       scope.defer(() => stepSettings.close());
+      stepSettings.subscribe(publishThreadSettings);
       // Register before the authoritative read so a concurrent notification wins
       // by revision even when the query started from an older MVCC snapshot.
       publishSessionStepSettings(await getSessionStepSettings(session.id));
@@ -755,6 +769,8 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
         for (const event of pendingCompactionEvents.splice(0)) compactionSink(event);
         contextUsageSink = (event) => writer.write({ type: "data-context-usage", data: event, transient: true });
         for (const event of pendingContextUsageEvents.splice(0)) contextUsageSink(event);
+        threadSettingsSink = (event) => writer.write({ type: "data-thread-settings", data: event, transient: true });
+        for (const event of pendingThreadSettingsEvents.splice(0)) threadSettingsSink(event);
         const titlePromise = shouldGenerateTitle
           ? generateConversationTitlePart({ provider, userText: titleSourceText, signal: runSignal })
               .then((part) => {
@@ -767,6 +783,7 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
         modelRetrySink = null;
         compactionSink = null;
         contextUsageSink = null;
+        threadSettingsSink = null;
         await titlePromise;
         const currentRun = await getAgentRunById(runId).catch(() => null);
         const aborted = runSignal.aborted || currentRun?.status === "cancel_requested";

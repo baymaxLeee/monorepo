@@ -495,6 +495,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
 
   it("switches the actual model, effort and tool policy at the next sample of the same Turn", async () => {
     const requests: InferenceRequest[] = [];
+    const events: DesktopEvent[] = [];
     let markEntered!: () => void;
     let release!: () => void;
     const entered = new Promise<void>((resolve) => {
@@ -503,31 +504,34 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
-    const f = await fixture(async (request) => {
-      requests.push(request);
-      if (requests.length === 1) {
-        markEntered();
-        await gate;
-        return reply([
-          {
-            type: "tool-call",
-            toolCallId: "first",
-            toolName: "read_file",
-            input: JSON.stringify({ path: "notes.txt" }),
-          },
-        ]);
-      }
-      if (requests.length === 2)
-        return reply([
-          {
-            type: "tool-call",
-            toolCallId: "second",
-            toolName: "write_file",
-            input: JSON.stringify({ path: "blocked.txt", content: "blocked" }),
-          },
-        ]);
-      return reply(text());
-    });
+    const f = await fixture(
+      async (request) => {
+        requests.push(request);
+        if (requests.length === 1) {
+          markEntered();
+          await gate;
+          return reply([
+            {
+              type: "tool-call",
+              toolCallId: "first",
+              toolName: "read_file",
+              input: JSON.stringify({ path: "notes.txt" }),
+            },
+          ]);
+        }
+        if (requests.length === 2)
+          return reply([
+            {
+              type: "tool-call",
+              toolCallId: "second",
+              toolName: "write_file",
+              input: JSON.stringify({ path: "blocked.txt", content: "blocked" }),
+            },
+          ]);
+        return reply(text());
+      },
+      { emit: (event) => events.push(event) },
+    );
     const { id, workspace } = f.thread;
     await writeFile(join(workspace, "notes.txt"), "original");
     f.runtime.send(id, user("inspect"), randomUUID());
@@ -537,6 +541,26 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       f.runtime.setModelBinding(id, "provider-2", "high");
       await f.runtime.setExecutionPolicy(id, "never", ":read-only");
       expect(requests).toHaveLength(1);
+      expect(
+        events.flatMap((event) =>
+          event.type === "stream" && event.chunk?.type === "data-thread-settings" ? [event.chunk.data] : [],
+        ),
+      ).toEqual([
+        {
+          providerId: "provider-2",
+          reasoningEffort: "high",
+          approvalPolicy: "on-request",
+          permissionProfile: ":workspace",
+          effectiveAt: "next-step",
+        },
+        {
+          providerId: "provider-2",
+          reasoningEffort: "high",
+          approvalPolicy: "never",
+          permissionProfile: ":read-only",
+          effectiveAt: "next-step",
+        },
+      ]);
     } finally {
       release();
     }

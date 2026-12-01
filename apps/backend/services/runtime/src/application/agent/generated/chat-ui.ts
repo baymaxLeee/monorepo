@@ -79,6 +79,15 @@ export const chatDataPartSchemas = {
       reason: z.enum(["dns", "timeout", "connection_reset", "incomplete_stream", "provider_unavailable"]),
     })
     .strict(),
+  "thread-settings": z
+    .object({
+      providerId: z.string().min(1).max(32),
+      reasoningEffort: z.enum(["none", "minimal", "low", "medium", "high", "xhigh", "max"]),
+      approvalPolicy: z.enum(["never", "on-request", "unless-trusted", "granular"]),
+      permissionProfile: z.enum([":read-only", ":workspace", ":danger-full-access"]),
+      effectiveAt: z.literal("next-step"),
+    })
+    .strict(),
   "skill-activation": z.object({ name: z.string().min(1).max(120) }).strict(),
   file: z
     .object({

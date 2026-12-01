@@ -18,3 +18,7 @@ export function modelRetryStatusText(event: ChatUIDataTypes["model-retry"]): str
 export function contextCompactionStatusText(event: ChatUIDataTypes["context-compaction"]): string {
   return event.phase === "history" ? "正在压缩较早的会话历史，完成后继续当前任务…" : "上下文接近上限，正在压缩后继续…";
 }
+
+export function threadSettingsStatusText(_event: ChatUIDataTypes["thread-settings"]): string {
+  return "会话设置已更新；当前模型步骤不受影响，后续模型步骤使用新设置。";
+}

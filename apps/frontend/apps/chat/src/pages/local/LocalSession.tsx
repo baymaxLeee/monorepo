@@ -9,6 +9,7 @@ import {
   hasCompletedClientContinuation,
   PageToolSession,
   modelRetryStatusText,
+  threadSettingsStatusText,
   type ClientToolExecutor,
   type PreparePageContext,
   type ChatUIDataTypes,
@@ -47,6 +48,7 @@ export function LocalSession({
   const [error, setError] = useState<string | null>(null);
   const [modelRetry, setModelRetry] = useState<ChatUIDataTypes["model-retry"] | null>(null);
   const [contextCompaction, setContextCompaction] = useState<ChatUIDataTypes["context-compaction"] | null>(null);
+  const [threadSettingsNotice, setThreadSettingsNotice] = useState<ChatUIDataTypes["thread-settings"] | null>(null);
   const [inferenceConfig, setInferenceConfig] = useState<GetLocalInferenceConfig200 | null>(null);
   const [models, setModels] = useState<ModelProvider[]>([]);
   const appContext = useMemo(
@@ -98,6 +100,17 @@ export function LocalSession({
           }
           if (part.type === "data-context-compaction")
             setContextCompaction(part.data.state === "completed" ? null : part.data);
+          if (part.type === "data-thread-settings") {
+            setState((current) => ({
+              ...current,
+              providerId: part.data.providerId,
+              reasoningEffort: part.data.reasoningEffort,
+              approvalPolicy: part.data.approvalPolicy,
+              permissionProfile: part.data.permissionProfile,
+            }));
+            setThreadSettingsNotice(part.data);
+            return;
+          }
           if (
             part.type === "data-context-usage" &&
             part.data.contextWindow !== null &&
@@ -155,6 +168,7 @@ export function LocalSession({
       if (thread.status !== "running") {
         setModelRetry(null);
         setContextCompaction(null);
+        setThreadSettingsNotice(null);
       }
     };
     const off = bridge.subscribe((event) => {
@@ -227,6 +241,7 @@ export function LocalSession({
       setError(null);
       setModelRetry(null);
       setContextCompaction(null);
+      setThreadSettingsNotice(null);
       chat.clearError();
       if (busy) {
         if (value.tokens.length > 0) {
@@ -342,6 +357,10 @@ export function LocalSession({
         ) : contextCompaction ? (
           <p role="status" className="mx-auto w-full max-w-3xl px-4 text-sm text-muted-foreground">
             {contextCompactionStatusText(contextCompaction)}
+          </p>
+        ) : threadSettingsNotice ? (
+          <p role="status" className="mx-auto w-full max-w-3xl px-4 text-sm text-muted-foreground">
+            {threadSettingsStatusText(threadSettingsNotice)}
           </p>
         ) : null
       }

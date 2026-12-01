@@ -26,6 +26,11 @@ function settings(revision: bigint): SessionStepSettings {
 test("active step settings use a synchronous versioned in-memory snapshot", () => {
   const initial = settings(1n);
   const tracker = trackSessionStepSettings(initial);
+  const observed: SessionStepSettings[] = [];
+  tracker.subscribe(() => {
+    throw new Error("closed stream");
+  });
+  const unsubscribe = tracker.subscribe((next) => observed.push(next));
   try {
     assert.equal(tracker.snapshot(), initial);
     assert.ok(activeSessionStepSettingsIds().includes(initial.sessionId));
@@ -33,9 +38,16 @@ test("active step settings use a synchronous versioned in-memory snapshot", () =
     const next = { ...initial, revision: 2n, model: "next-model", reasoningEffort: "high" as const };
     publishSessionStepSettings(next);
     assert.equal(tracker.snapshot(), next);
+    assert.deepEqual(observed, [next]);
 
     publishSessionStepSettings({ ...initial, model: "stale-model" });
     assert.equal(tracker.snapshot(), next);
+    publishSessionStepSettings({ ...next, revision: 3n });
+    assert.equal(tracker.snapshot().revision, 3n);
+    assert.deepEqual(observed, [next], "revision-only updates do not create duplicate UI notifications");
+    unsubscribe();
+    publishSessionStepSettings({ ...next, revision: 4n, reasoningEffort: "max" });
+    assert.deepEqual(observed, [next]);
   } finally {
     tracker.close();
   }
