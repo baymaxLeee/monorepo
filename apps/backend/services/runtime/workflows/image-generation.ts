@@ -162,13 +162,6 @@ async function generateOneImageStep(
 // step automatically because the provider API has no idempotency contract.
 generateOneImageStep.maxRetries = 0;
 
-async function reportProgressStep(done: number, total: number): Promise<void> {
-  "use step";
-  const { workflowRunId } = getWorkflowMetadata();
-  const { reportTaskProgress } = await import("../src/application/tasks/notify.js");
-  await reportTaskProgress(workflowRunId, { done, total });
-}
-
 async function claimTask(taskId: string): Promise<void> {
   "use step";
   const { claimTaskStep } = await import("../src/application/tasks/binding.js");
@@ -180,12 +173,10 @@ export async function imageGenerationWorkflow(input: ImageGenerationInput, taskI
   await claimTask(taskId);
   const images: GeneratedImage[] = [];
   const failedItems: FailedImage[] = [];
-  await reportProgressStep(0, input.prompts.length);
   for (const [index, prompt] of input.prompts.entries()) {
     const result = await generateOneImageStep({ ...input, taskId, prompt, index });
     if (result.ok) images.push(result.image);
     else failedItems.push(result.failure);
-    await reportProgressStep(index + 1, input.prompts.length);
   }
   if (images.length === 0) {
     throw new Error(failedItems[0]?.message ?? "image generation failed");

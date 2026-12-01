@@ -200,17 +200,9 @@ async function claimTask(taskId: string): Promise<void> {
   await claimTaskStep(taskId);
 }
 
-async function reportProgressStep(done: number, total: number): Promise<void> {
-  "use step";
-  const { workflowRunId } = getWorkflowMetadata();
-  const { reportTaskProgress } = await import("../src/application/tasks/notify.js");
-  await reportTaskProgress(workflowRunId, { done, total });
-}
-
 export async function videoGenerationWorkflow(input: VideoGenerationInput, taskId: string) {
   "use workflow";
   await claimTask(taskId);
-  await reportProgressStep(0, 1);
   const providerTaskId = await createVideoStep(input);
   const snapshot = await waitForVideoStep({ provider: input.provider, providerTaskId });
   if (snapshot.status !== "succeeded" || !snapshot.videoUrl) {
@@ -222,7 +214,6 @@ export async function videoGenerationWorkflow(input: VideoGenerationInput, taskI
     idempotencyKey: input.idempotencyKey,
     videoUrl: snapshot.videoUrl,
   });
-  await reportProgressStep(1, 1);
   return {
     video: {
       assetId: video.assetId,

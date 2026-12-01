@@ -40,6 +40,15 @@ export interface NativeFilePublicationContext {
   stageWorkspaceFile?: (file: SessionFile, content: Uint8Array, signal: AbortSignal) => Promise<void>;
 }
 
+function assertWireSafeChunk(chunk: UIMessageChunk): void {
+  try {
+    structuredClone(chunk);
+    JSON.stringify(chunk);
+  } catch (cause) {
+    throw new TypeError(`UI message chunk ${chunk.type} is not wire-safe`, { cause });
+  }
+}
+
 /**
  * Keep the AI SDK as the only model-stream reducer while replacing ephemeral
  * model file data URLs with stable, session-authorized resources. The
@@ -98,13 +107,17 @@ export function createPublishedAgentPartStream<TOOLS extends ToolSet>(input: {
     async pull(controller) {
       if (closed) return;
       try {
+        const enqueue = (chunk: UIMessageChunk) => {
+          assertWireSafeChunk(chunk);
+          controller.enqueue(chunk);
+        };
         while (true) {
           const next = await reader.read();
           if (!next.done) {
             const chunk = next.value;
             if (chunk.type === "finish") continue;
             if (chunk.type === "steering-message") {
-              controller.enqueue({ ...chunk, parts: input.steeringParts?.get(chunk.id) ?? chunk.parts });
+              enqueue({ ...chunk, parts: input.steeringParts?.get(chunk.id) ?? chunk.parts });
             } else if (chunk.type === "file" || chunk.type === "reasoning-file") {
               const [published] = await publishNativeFileParts(
                 [chunk],
@@ -112,10 +125,10 @@ export function createPublishedAgentPartStream<TOOLS extends ToolSet>(input: {
                 dependencies,
                 fileIndex++,
               );
-              controller.enqueue(published);
+              enqueue(published);
             } else {
-              controller.enqueue(chunk);
-              for (const file of fileDataChunks(chunk)) controller.enqueue(file);
+              enqueue(chunk);
+              for (const file of fileDataChunks(chunk)) enqueue(file);
             }
             return;
           }

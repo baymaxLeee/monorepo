@@ -2,7 +2,6 @@ import { tool, type FlexibleSchema, type ToolExecutionOptions } from "ai";
 import { z } from "zod";
 
 import { defineAgentTool, withToolExposure } from "../core/manifest.js";
-import { toolCompleted, toolRunning, type ToolEmission } from "../core/outcome.js";
 
 export const imageResolutionSchema = z.enum(["1K", "1.5K", "2K"]);
 export const imageAspectRatioSchema = z.enum(["1:1", "4:3", "3:4", "16:9", "9:16", "3:2", "2:3", "21:9"]);
@@ -73,12 +72,6 @@ export interface MediaToolPort<CONTEXT extends Record<string, unknown> = Record<
   generateVideo(input: GenerateVideoInput, options: ToolExecutionOptions<CONTEXT>): Promise<GeneratedVideoOutput>;
 }
 
-// defineAgentTool unwraps ToolEmission values and validates their completed data
-// with this runtime schema. The cast only adapts AI SDK's pre-wrapper execute type.
-function emittedDataSchema<T>(schema: z.ZodType<T>): z.ZodType<ToolEmission<T>> {
-  return schema as unknown as z.ZodType<ToolEmission<T>>;
-}
-
 /** One model-facing media contract shared by every host. Hosts provide only the
  * execution and persistence adapter behind this port. */
 export function createMediaToolManifests<CONTEXT extends Record<string, unknown> = Record<string, unknown>>(
@@ -87,23 +80,19 @@ export function createMediaToolManifests<CONTEXT extends Record<string, unknown>
 ) {
   const imageManifest = defineAgentTool(
     "generate_images",
-    tool<GenerateImagesInput, ToolEmission<GeneratedImagesOutput>, CONTEXT>({
+    tool<GenerateImagesInput, GeneratedImagesOutput, CONTEXT>({
       description:
         "Generate or edit images with the configured Seedream capability from complete prompts and optional conversation image references. This call can take several minutes and returns only after durable generation and file publication finish. The generated images are already displayed to the user; do not add Markdown image links.",
       inputSchema: generateImagesInputSchema,
-      outputSchema: emittedDataSchema(generatedImagesOutputSchema),
+      outputSchema: generatedImagesOutputSchema,
       ...(options.contextSchema ? { contextSchema: options.contextSchema } : {}),
-      async *execute(input, options) {
-        yield toolRunning({ kind: "image" as const, count: input.prompts.length, completed: 0 });
-        yield toolCompleted(await port.generateImages(input, options));
-      },
+      execute: (input, options) => port.generateImages(input, options),
     }),
     {
       capability: "media",
       effect: "add",
       trust: "closed",
       execution: "durable",
-      streaming: true,
       uiKind: "image-gallery",
     },
     {
@@ -119,23 +108,19 @@ export function createMediaToolManifests<CONTEXT extends Record<string, unknown>
 
   const videoManifest = defineAgentTool(
     "generate_video",
-    tool<GenerateVideoInput, ToolEmission<GeneratedVideoOutput>, CONTEXT>({
+    tool<GenerateVideoInput, GeneratedVideoOutput, CONTEXT>({
       description:
         "Generate or edit one video clip with Seedance 2.5 from a complete prompt and optional conversation image, video, and audio references. This call can take many minutes and returns only after the durable provider task completes and the video is published. The video is already displayed to the user; do not add a duplicate Markdown link.",
       inputSchema: generateVideoInputSchema,
-      outputSchema: emittedDataSchema(generatedVideoOutputSchema),
+      outputSchema: generatedVideoOutputSchema,
       ...(options.contextSchema ? { contextSchema: options.contextSchema } : {}),
-      async *execute(input, options) {
-        yield toolRunning({ kind: "video" as const, prompt: input.prompt });
-        yield toolCompleted(await port.generateVideo(input, options));
-      },
+      execute: (input, options) => port.generateVideo(input, options),
     }),
     {
       capability: "media",
       effect: "add",
       trust: "closed",
       execution: "durable",
-      streaming: true,
       uiKind: "video",
     },
     {

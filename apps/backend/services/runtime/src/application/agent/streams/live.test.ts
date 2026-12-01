@@ -174,6 +174,36 @@ test("disconnecting one subscriber never cancels the active Run stream", async (
   active.close();
 });
 
+test("projection failure finalizes the owner before cancelling its producer", async () => {
+  const events: string[] = [];
+  const output = (async function* () {
+    yield "invalid";
+  })();
+  const source = new ReadableStream<UIMessageChunk>({
+    start(controller) {
+      controller.enqueue({ type: "start", messageId: "assistant" });
+      controller.enqueue({ type: "tool-output-available", toolCallId: "tool", output } as UIMessageChunk);
+    },
+    cancel() {
+      events.push("cancel");
+    },
+  });
+  const active = new ActiveRunStream("session", "run", 1n);
+
+  await assert.rejects(
+    active.consume(source, async () => {
+      events.push("finalize");
+    }),
+    /could not be cloned/,
+  );
+  assert.deepEqual(events, ["finalize", "cancel"]);
+
+  const replay = active.subscribe().getReader();
+  assert.deepEqual((await replay.read()).value, { type: "start", messageId: "assistant" });
+  assert.deepEqual((await replay.read()).value, { type: "error", errorText: "模型调用失败，请稍后重试。" });
+  assert.equal((await replay.read()).done, true);
+});
+
 test("the official SDK consumer rebuilds the snapshot and continues the live text part", async () => {
   const active = new ActiveRunStream("session", "run", 1n);
   active.publish({ type: "start", messageId: "assistant", messageMetadata: { status: "streaming" } });

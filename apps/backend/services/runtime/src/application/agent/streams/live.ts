@@ -297,7 +297,10 @@ export class ActiveRunStream {
     });
   }
 
-  async consume(stream: ReadableStream<UIMessageChunk>): Promise<void> {
+  async consume(
+    stream: ReadableStream<UIMessageChunk>,
+    onFailure?: (error: unknown) => void | Promise<void>,
+  ): Promise<void> {
     const reader = stream.getReader();
     try {
       while (true) {
@@ -309,7 +312,22 @@ export class ActiveRunStream {
     } catch (error) {
       this.publish({ type: "error", errorText: "模型调用失败，请稍后重试。" });
       this.close();
-      throw error;
+      let failure = error;
+      try {
+        await onFailure?.(error);
+      } catch (finalizeError) {
+        failure = new AggregateError([error, finalizeError], "stream projection and failure finalization failed", {
+          cause: error,
+        });
+      }
+      try {
+        await reader.cancel(failure);
+      } catch (cancelError) {
+        failure = new AggregateError([failure, cancelError], "stream projection failure cleanup failed", {
+          cause: failure,
+        });
+      }
+      throw failure;
     } finally {
       reader.releaseLock();
     }

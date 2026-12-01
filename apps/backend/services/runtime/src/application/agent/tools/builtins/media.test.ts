@@ -23,7 +23,7 @@ test("media tools expose fixed-model durable generation with explicit user-confi
   for (const name of ["generate_images", "generate_video"]) {
     const manifest = manifests.find((candidate) => candidate.name === name);
     assert.equal(manifest?.policy.execution, "durable");
-    assert.equal(manifest?.policy.streaming, true);
+    assert.equal(manifest?.policy.streaming, undefined);
     assert.equal(manifest?.planning.parallelizable, false);
     const description = manifest?.tool?.description;
     assert.equal(typeof description, "string");

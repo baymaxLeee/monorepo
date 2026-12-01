@@ -7,6 +7,7 @@ import {
   type RuntimeTurnSettings,
   transformToolPreservingCaller,
   isToolOutcome,
+  toolPolicyFromMetadata,
   MODEL_STREAM_RETRIES,
   createModelStreamRetryPolicy,
   retryableModelStreamMiddleware,
@@ -36,7 +37,7 @@ import {
   sanitizeToolInput,
   startModelStep,
 } from "../observability/lifecycle.js";
-import { assertRunLease, claimToolEffect } from "../runs/repository.js";
+import { assertRunLease, claimToolEffect, type ToolEffectClaim } from "../runs/repository.js";
 import type { ToolCatalog } from "../tools/catalog.js";
 import type { AgentRuntimeContext, CloudTurnInput } from "./types.js";
 
@@ -49,6 +50,10 @@ function observe(label: string, operation: Promise<void>): Promise<void> {
 type ExecutableTool = ToolSet[string] & {
   execute: (...args: unknown[]) => unknown;
 };
+
+function isAsyncIterable(value: unknown): value is AsyncIterable<unknown> {
+  return value != null && typeof value === "object" && Symbol.asyncIterator in value;
+}
 
 function toolCallIdFromOptions(options: unknown): string | undefined {
   if (!options || typeof options !== "object") {
@@ -67,12 +72,23 @@ function toolCallIdFromOptions(options: unknown): string | undefined {
   return undefined;
 }
 
-function withActiveToolSpans(
+export interface ActiveToolWrapperDependencies {
+  assertRunLease: typeof assertRunLease;
+  claimToolEffect: (input: Parameters<typeof claimToolEffect>[0]) => Promise<ToolEffectClaim>;
+}
+
+const activeToolWrapperDependencies: ActiveToolWrapperDependencies = {
+  assertRunLease,
+  claimToolEffect,
+};
+
+export function withActiveToolSpans(
   tools: ToolSet,
   toolSpans: Map<string, ReturnType<typeof startSpan>>,
   ownedToolEffects: Set<string>,
-  input: CloudTurnInput,
+  input: Pick<CloudTurnInput, "signal" | "runId" | "attemptEpoch">,
   stepNumber: () => number,
+  dependencies: ActiveToolWrapperDependencies = activeToolWrapperDependencies,
 ): ToolSet {
   return Object.fromEntries(
     Object.entries(tools).map(([name, definition]) => {
@@ -83,32 +99,50 @@ function withActiveToolSpans(
         name,
         transformToolPreservingCaller(definition, (candidate) => {
           const execute = (candidate as ExecutableTool).execute;
+          const prepareExecution = async (args: unknown[]) => {
+            input.signal?.throwIfAborted();
+            await dependencies.assertRunLease({ runId: input.runId, attemptEpoch: input.attemptEpoch });
+            input.signal?.throwIfAborted();
+            const toolCallId = toolCallIdFromOptions(args[1]);
+            if (!toolCallId) return { toolCallId };
+            const effect = await dependencies.claimToolEffect({
+              runId: input.runId,
+              attemptEpoch: input.attemptEpoch,
+              toolCallId,
+              toolName: name,
+              toolInput: args[0],
+              observedToolInput: sanitizeToolInput(name, args[0]),
+              stepIndex: stepNumber(),
+            });
+            if (effect.state === "execute") ownedToolEffects.add(toolCallId);
+            return { toolCallId, effect };
+          };
+          const invoke = (args: unknown[], toolCallId?: string) => {
+            const span = toolCallId ? toolSpans.get(toolCallId) : undefined;
+            return span ? runWithActiveSpan(span, () => execute(...args)) : execute(...args);
+          };
+          const streaming = toolPolicyFromMetadata(candidate.metadata)?.streaming === true;
           return {
             ...candidate,
-            execute: async (...args: unknown[]) => {
-              input.signal?.throwIfAborted();
-              await assertRunLease({ runId: input.runId, attemptEpoch: input.attemptEpoch });
-              input.signal?.throwIfAborted();
-              const toolCallId = toolCallIdFromOptions(args[1]);
-              if (toolCallId) {
-                const effect = await claimToolEffect({
-                  runId: input.runId,
-                  attemptEpoch: input.attemptEpoch,
-                  toolCallId,
-                  toolName: name,
-                  toolInput: args[0],
-                  observedToolInput: sanitizeToolInput(name, args[0]),
-                  stepIndex: stepNumber(),
-                });
-                if (effect.state === "replay") return effect.output;
-                ownedToolEffects.add(toolCallId);
-              }
-              const span = toolCallId ? toolSpans.get(toolCallId) : undefined;
-              if (!span) {
-                return await execute(...args);
-              }
-              return await runWithActiveSpan(span, () => execute(...args));
-            },
+            execute: streaming
+              ? (...args: unknown[]) =>
+                  (async function* () {
+                    const { toolCallId, effect } = await prepareExecution(args);
+                    if (effect?.state === "replay") {
+                      yield effect.output;
+                      return;
+                    }
+                    const result = invoke(args, toolCallId);
+                    if (!isAsyncIterable(result)) {
+                      throw new Error(`streaming tool ${name} did not synchronously return an AsyncIterable`);
+                    }
+                    yield* result;
+                  })()
+              : async (...args: unknown[]) => {
+                  const { toolCallId, effect } = await prepareExecution(args);
+                  if (effect?.state === "replay") return effect.output;
+                  return await invoke(args, toolCallId);
+                },
           } satisfies ExecutableTool;
         }),
       ];

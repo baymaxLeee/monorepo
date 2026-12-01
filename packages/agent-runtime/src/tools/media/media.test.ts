@@ -9,7 +9,7 @@ const options = { toolCallId: "media-test", messages: [], context: {} } as ToolE
   Record<string, unknown>
 >;
 
-test("media manifests share deferred-host contract and retain streaming admission", async () => {
+test("media manifests share one deferred durable contract and return one terminal outcome", async () => {
   const manifests = createMediaToolManifests({
     generateImages: async () => ({
       kind: "image",
@@ -41,7 +41,6 @@ test("media manifests share deferred-host contract and retain streaming admissio
           trust: "closed",
           execution: "durable",
           source: "builtin",
-          streaming: true,
           uiKind: "image-gallery",
         },
       },
@@ -55,7 +54,6 @@ test("media manifests share deferred-host contract and retain streaming admissio
           trust: "closed",
           execution: "durable",
           source: "builtin",
-          streaming: true,
           uiKind: "video",
         },
       },
@@ -77,11 +75,6 @@ test("media manifests share deferred-host contract and retain streaming admissio
     { prompts: ["sunset"], resolution: "2K", aspect_ratio: "16:9", reference_file_ids: [] },
     options,
   );
-  assert.ok(result && typeof result === "object" && Symbol.asyncIterator in result);
-  const outcomes = [];
-  for await (const outcome of result as AsyncIterable<unknown>) outcomes.push(outcome);
-  assert.deepEqual(
-    outcomes.map((outcome) => (outcome as { status: string }).status),
-    ["running", "completed"],
-  );
+  assert.equal(Boolean(result && typeof result === "object" && Symbol.asyncIterator in result), false);
+  assert.equal(((await result) as { status: string }).status, "completed");
 });

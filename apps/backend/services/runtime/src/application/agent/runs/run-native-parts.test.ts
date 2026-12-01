@@ -178,6 +178,46 @@ test("real SDK stream projects completed search results and keeps the native too
   assert.deepEqual(tool.output, outcome);
 });
 
+test("non-wire-safe tool output fails the owning stream before active replay projection", async () => {
+  const output = (async function* () {
+    yield { status: "running" };
+  })();
+  const parts = createPublishedAgentPartStream({
+    modelStream: modelStream([
+      { type: "start" },
+      {
+        type: "tool-call",
+        toolCallId: "media",
+        toolName: "generate_images",
+        input: {},
+        dynamic: true,
+      },
+      {
+        type: "tool-result",
+        toolCallId: "media",
+        toolName: "generate_images",
+        input: {},
+        output,
+        dynamic: true,
+      },
+      finishPart(),
+    ]),
+    tools: {},
+    originalMessages: [userMessage],
+    assistantMessageId: "assistant",
+    publicationContext,
+    onError: () => "failed",
+    dependencies: dependencies(),
+  });
+
+  const chunks = await collect(parts.stream);
+  assert.equal(
+    chunks.some((chunk) => chunk.type === "tool-output-available"),
+    false,
+  );
+  await assert.rejects(parts.end, /UI message chunk tool-output-available is not wire-safe/);
+});
+
 test("completed fetch publishes the final page once in both the live stream and saved SDK message", async () => {
   const url = "https://example.com/guide";
   const input = { url: "https://example.com/redirect" };

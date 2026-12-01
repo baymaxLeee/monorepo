@@ -927,8 +927,26 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
     });
 
     const response = activeRunStreamResponse(liveStream);
+    const failLiveStream = async (error: unknown) => {
+      await finalizeAfterAgentDisposal({
+        dispose: () => runtimeTurn.dispose(),
+        finalize: async (disposalError) => {
+          const failure = disposalError
+            ? new AggregateError([error, disposalError], "stream projection and cleanup failed", { cause: error })
+            : error;
+          try {
+            await failAgentRun({ ...leaseToken, error: failure, usage: contextUsage, durationMs: elapsedMs() });
+          } finally {
+            await releaseRun(leaseToken).catch((releaseError) =>
+              logger.error({ err: releaseError, runId }, "lease release after stream projection failure failed"),
+            );
+          }
+          return failure;
+        },
+      });
+    };
     void liveStream
-      .consume(uiStream)
+      .consume(uiStream, failLiveStream)
       .catch((error) => logger.error({ err: error }, "agent stream consumption failed"))
       .finally(() => releaseActiveRunStream(liveStream));
     return response;
