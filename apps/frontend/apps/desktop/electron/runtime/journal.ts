@@ -109,7 +109,7 @@ export class LocalJournal {
     this.db = new DatabaseSync(join(directory, "runtime-v2.sqlite"));
     this.db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;");
     const version = Number(this.db.prepare("PRAGMA user_version").get()?.user_version ?? 0);
-    if (![0, 2, 3, 4, 5, 6].includes(version)) {
+    if (![0, 2, 3, 4, 5, 6, 7].includes(version)) {
       this.db.close();
       throw new Error("本地 runtime 数据版本不兼容，请升级桌面应用");
     }
@@ -212,6 +212,14 @@ export class LocalJournal {
           FROM threads WHERE threads.id=thread_turns.thread_id)
           WHERE status IN ('running','waiting');
         PRAGMA user_version=6;
+        COMMIT;`);
+    }
+    if (version < 7) {
+      // Context checkpoints are derived from the canonical journal. The v7
+      // replacement contract deliberately discards every partial-tail checkpoint.
+      this.db.exec(`BEGIN IMMEDIATE;
+        DELETE FROM context_checkpoints;
+        PRAGMA user_version=7;
         COMMIT;`);
     }
   }

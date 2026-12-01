@@ -14,7 +14,7 @@ const binding: ContextProjectionBinding = {
   instructionDigest: "instructions",
   toolCatalogDigest: "tools",
   workspaceDigest: "workspace",
-  compactorVersion: "runtime-context-projection-v1",
+  compactorVersion: "runtime-context-projection-v2",
   remoteBinding: "remote",
 };
 

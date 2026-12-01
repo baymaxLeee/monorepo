@@ -19,6 +19,17 @@ export function contextCompactionStatusText(event: ChatUIDataTypes["context-comp
   return event.phase === "history" ? "正在压缩较早的会话历史，完成后继续当前任务…" : "上下文接近上限，正在压缩后继续…";
 }
 
-export function threadSettingsStatusText(_event: ChatUIDataTypes["thread-settings"]): string {
-  return "会话设置已更新；当前模型步骤不受影响，后续模型步骤使用新设置。";
+export function nextThreadSettingsNotice(
+  current: ChatUIDataTypes["thread-settings"] | null,
+  event: ChatUIDataTypes["thread-settings"],
+): ChatUIDataTypes["thread-settings"] | null {
+  if (event.effectiveAt === "next-step") return event;
+  if (!current) return null;
+  return current.settingsRevision === event.settingsRevision &&
+    current.providerId === event.providerId &&
+    current.reasoningEffort === event.reasoningEffort &&
+    current.approvalPolicy === event.approvalPolicy &&
+    current.permissionProfile === event.permissionProfile
+    ? null
+    : current;
 }

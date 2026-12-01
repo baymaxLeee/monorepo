@@ -104,6 +104,36 @@ test("projection replay preserves SDK metadata merge and latest provider metadat
   });
 });
 
+test("transient settings lifecycle reaches every live subscriber without entering replay", async () => {
+  const active = new ActiveRunStream("session", "run", 1n);
+  active.publish({ type: "start", messageId: "assistant" });
+  const first = active.subscribe().getReader();
+  const second = active.subscribe().getReader();
+  assert.deepEqual((await first.read()).value, { type: "start", messageId: "assistant" });
+  assert.deepEqual((await second.read()).value, { type: "start", messageId: "assistant" });
+
+  const pending = {
+    type: "data-thread-settings" as const,
+    data: { providerId: "provider-2", settingsRevision: "7", effectiveAt: "next-step" },
+    transient: true as const,
+  };
+  active.publish(pending);
+  assert.deepEqual((await first.read()).value, pending);
+  assert.deepEqual((await second.read()).value, pending);
+
+  const reconnected = active.subscribe().getReader();
+  assert.deepEqual((await reconnected.read()).value, { type: "start", messageId: "assistant" });
+  const applied = {
+    type: "data-thread-settings" as const,
+    data: { providerId: "provider-2", settingsRevision: "7", effectiveAt: "current-step" },
+    transient: true as const,
+  };
+  active.publish(applied);
+  assert.deepEqual((await first.read()).value, applied);
+  assert.deepEqual((await second.read()).value, applied);
+  assert.deepEqual((await reconnected.read()).value, applied);
+});
+
 test("a stalled subscriber is disconnected without delaying the Run or another subscriber", async () => {
   const active = new ActiveRunStream("session", "run", 1n);
   active.publish({ type: "start", messageId: "assistant" });

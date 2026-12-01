@@ -16,7 +16,7 @@ import type { ModelMessage, UIMessage } from "ai";
 import type { LanguageProviderSnapshot, ReasoningEffort } from "#runtime/provider-model";
 
 import type { MediaCapabilities } from "../../../infrastructure/provider/capability.js";
-import type { SessionStepSettingsReader } from "../../session-step-settings.js";
+import type { SessionStepSettings, SessionStepSettingsReader } from "../../session-step-settings.js";
 
 export interface RuntimeProviderCapability extends LanguageProviderSnapshot {
   supportsImageInput: boolean;
@@ -69,6 +69,7 @@ export interface CloudTurnInput {
   onCompaction?: (event: ContextCompactionEvent) => void;
   onContextUsage?: (update: { snapshot: SessionContextSnapshot; estimated: boolean }) => void;
   onModelRetry?: (event: ModelRetryEvent) => void;
+  onThreadSettingsApplied?: (settings: SessionStepSettings) => void;
   previousResponseId?: string | null;
   previousResponseResetReason?: StoredResponseContinuationResetReason | null;
   instructionInput: InstructionInput;

@@ -94,7 +94,7 @@ test("estimates nested steering attachments before recent files are prepared", a
   assert.match(JSON.stringify(result.messages), /prepared-attachment/);
 });
 
-test("compacts the old prefix, installs its checkpoint, and preserves the recent tail", async () => {
+test("compacts completed history, installs its checkpoint, and preserves the current input", async () => {
   let saved: RuntimeContextCheckpointWrite | undefined;
   const events: unknown[] = [];
   const result = await projectRuntimeContext({
@@ -117,13 +117,52 @@ test("compacts the old prefix, installs its checkpoint, and preserves the recent
   assert.equal(result.messages.length, 3);
   assert.equal(result.messages[0]?.role, "user");
   assert.match(JSON.stringify(result.messages[1]), /goal and completed work/);
-  assert.match(JSON.stringify(result.messages[0]), /a{10,}.*truncated.*a{10,}/s);
+  assert.match(JSON.stringify(result.messages[0]), /a{1000,}/);
   assert.match(JSON.stringify(result.messages[2]), /continue here/);
-  assert.deepEqual(events, [
-    { activeContextTokens: 1188 },
-    { state: "started", phase: "history" },
-    { state: "completed", phase: "history" },
-  ]);
+  assert.deepEqual(events.slice(0, 2), [{ activeContextTokens: 1188 }, { state: "started", phase: "history" }]);
+  assert.ok("activeContextTokens" in (events[2] as object));
+  assert.equal(
+    (events[2] as { activeContextTokens: number }).activeContextTokens,
+    result.messages.reduce((total, item) => total + estimateTextTokens(JSON.stringify(item)) + 64, 0),
+  );
+  assert.deepEqual(events[3], { state: "completed", phase: "history" });
+});
+
+// End-to-end port of Codex compact.rs replacement + recompute_token_usage:
+// the saturated history is replaced, then usage is recomputed from that result.
+test("a roughly 260k Codex-style window compacts to at most ten percent", async () => {
+  const limits = { contextWindow: 288_000, maxOutputTokens: 32_000 };
+  const messages = Array.from({ length: 124 }, (_, index) =>
+    message(`message-${index}`, `request-${index}-${"x".repeat(4_000)}`),
+  );
+  const usage: number[] = [];
+
+  const result = await projectRuntimeContext({
+    messages,
+    model: compactionModel("durable summary"),
+    limits,
+    checkpoint: null,
+    saveCheckpoint: async () => {},
+    onContextUsage: (tokens) => {
+      usage.push(tokens);
+    },
+  });
+
+  const projectedTokens = result.messages.reduce(
+    (total, item) => total + estimateTextTokens(JSON.stringify(item)) + 64,
+    0,
+  );
+  assert.ok(
+    usage[0]! >= 259_200 && usage[0]! <= 270_000,
+    `expected a roughly 260k pre-compaction window, got ${usage[0]}`,
+  );
+  assert.ok(
+    projectedTokens / limits.contextWindow <= 0.1,
+    `expected at most 10% after compaction, got ${((projectedTokens / limits.contextWindow) * 100).toFixed(1)}%`,
+  );
+  assert.equal(usage.at(-1), projectedTokens);
+  assert.match(JSON.stringify(result.messages.at(-1)), /request-123/);
+  assert.equal(result.checkpointAdvanced, true);
 });
 
 test("fails closed when a new compaction checkpoint cannot be installed", async () => {
@@ -447,10 +486,9 @@ test("restoring a step checkpoint keeps later steps and falls back on a differen
         revision: 1,
         coveredThroughMessageId: "question",
         state: {
-          version: "step-compaction-v1",
+          version: "step-compaction-v2",
           assistantId: "assistant",
           toolCallIds: ["covered-tool"],
-          retainUser: true,
           compacted: { version: COMPACTION_STATE_VERSION, summary: "durable evidence" },
         },
       },
@@ -504,7 +542,7 @@ test("replays exact user requests in order after successive compactions and chec
   assert.ok(output.indexOf(first) < output.indexOf(correction));
 });
 
-test("remote checkpoint replay spends the 20k carryover budget newest first on this branch's text", async () => {
+test("remote checkpoint replay uses the provider replacement without parallel plaintext history", async () => {
   const recent = message("recent", "重复。");
   const other = message("other", "重复。");
   const result = await projectRuntimeContext({
@@ -546,20 +584,11 @@ test("remote checkpoint replay spends the 20k carryover budget newest first on t
     saveCheckpoint: async () => assert.fail("unexpected compaction"),
   });
   const output = JSON.stringify(result.messages);
-  assert.doesNotMatch(output, /outside budget|file:private|\\u[dD][89a-fA-F][0-9a-fA-F]{2}/);
-  assert.match(output, /首句.*truncated.*最后一句/);
-  assert.equal(output.split("重复。").length, 3);
-  assert.deepEqual(result.messages[2], {
-    role: "user",
-    content: [
-      { type: "text", text: "first part" },
-      { type: "text", text: "second part" },
-    ],
-  });
-  assert.equal(result.messages[3]?.role, "assistant");
-  const retained = result.messages.slice(0, 3);
-  const cost = retained.reduce((n, item) => n + estimateTextTokens(JSON.stringify(item)) + 64, 0);
-  assert.ok(cost <= 20_000 && cost >= 19_990);
+  assert.doesNotMatch(output, /outside budget|file:private|首句|最后一句/);
+  assert.equal(output.split("重复。").length, 2);
+  assert.equal(result.messages.length, 2);
+  assert.equal(result.messages[0]?.role, "assistant");
+  assert.deepEqual(result.messages[1], { role: "user", content: [{ type: "text", text: "重复。" }] });
 });
 
 test("replayed MCP results keep host metadata out of the model after deselecting the plugin", async () => {

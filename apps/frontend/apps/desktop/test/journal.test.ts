@@ -77,7 +77,7 @@ it("persists one append-only thread rollout in the kernel database", async () =>
     .map((row) => String(row.name));
   expect(tables).toContain("thread_turns");
   expect(tables).not.toContain("turns");
-  expect(database.prepare("PRAGMA user_version").get()?.user_version).toBe(6);
+  expect(database.prepare("PRAGMA user_version").get()?.user_version).toBe(7);
   database.close();
   value.messages.push({ id: `${id}-assistant`, role: "assistant", parts: [{ type: "text", text: "done" }] });
   journal.save(value);
@@ -257,10 +257,9 @@ it("installs context checkpoints with revision fencing", async () => {
     }),
   ).toThrow("revision conflict");
   const step = {
-    version: "step-compaction-v1" as const,
+    version: "step-compaction-v2" as const,
     assistantId: "assistant",
     toolCallIds: ["read-1"],
-    retainUser: true,
     compacted: { version: COMPACTION_STATE_VERSION, summary: "step evidence" },
   };
   journal.saveCheckpoint(id, {
@@ -275,6 +274,39 @@ it("installs context checkpoints with revision fencing", async () => {
     expect(reopened.getCheckpoint(id)).toMatchObject({ revision: 2, state: step });
   } finally {
     reopened.close();
+  }
+});
+
+it("deletes partial-tail checkpoints when installing the replacement-only context contract", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "runtime-checkpoint-reset-"));
+  directories.push(directory);
+  const id = "33333333-3333-4333-8333-333333333333";
+  const journal = new LocalJournal(directory);
+  journal.save(thread(id, "context-reset"));
+  journal.saveCheckpoint(id, {
+    expectedRevision: null,
+    coveredThroughMessageId: `${id}-message`,
+    state: { version: COMPACTION_STATE_VERSION, summary: "old replacement" },
+    estimatedTokens: 4,
+  });
+  journal.close();
+
+  const database = new DatabaseSync(join(directory, "runtime-v2.sqlite"));
+  database.exec("PRAGMA user_version=6");
+  database.close();
+
+  const rebuilt = new LocalJournal(directory);
+  try {
+    expect(rebuilt.getCheckpoint(id)).toBeNull();
+    rebuilt.saveCheckpoint(id, {
+      expectedRevision: null,
+      coveredThroughMessageId: `${id}-message`,
+      state: { version: COMPACTION_STATE_VERSION, summary: "new replacement" },
+      estimatedTokens: 4,
+    });
+    expect(rebuilt.getCheckpoint(id)?.revision).toBe(1);
+  } finally {
+    rebuilt.close();
   }
 });
 

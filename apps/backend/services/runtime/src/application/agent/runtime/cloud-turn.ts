@@ -340,6 +340,7 @@ export async function prepareCloudTurn(input: CloudTurnInput, toolCatalog: ToolC
         instructions = renderInstructions();
       }
       scope.signal.throwIfAborted();
+      input.onThreadSettingsApplied?.(next);
       return {
         model: providerBinding.model,
         contextLimits: provider,

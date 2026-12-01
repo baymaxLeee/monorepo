@@ -49,6 +49,21 @@ test("composer filters models and opens the reasoning levels in a second menu", 
   expect(screen.getByDisplayValue("next")).toBe(search);
 });
 
+test("composer model menu shows the pending settings tip only until the next step captures them", async () => {
+  const props = {
+    models: [{ id: "local", model: "baymax" }],
+    selectedModelId: "local",
+    onSelectModel: vi.fn(),
+  };
+  const { rerender } = render(<ChatComposerControls {...props} nextStep />);
+
+  fireEvent.click(screen.getByRole("button", { name: "模型与推理强度" }));
+  expect(await screen.findByText("下次模型调用生效")).toBeTruthy();
+
+  rerender(<ChatComposerControls {...props} nextStep={false} />);
+  await waitFor(() => expect(screen.queryByText("下次模型调用生效")).toBeNull());
+});
+
 test("composer authorization control has visible hover and expanded feedback", () => {
   render(<ExecutionPolicy approvalPolicy="on-request" permissionProfile=":workspace" onChange={vi.fn()} />);
   const trigger = screen.getByRole("combobox", { name: "授权策略" });

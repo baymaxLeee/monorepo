@@ -26,7 +26,7 @@ const envelope: TurnResumeEnvelope = {
   instructionDigest: "2".repeat(64),
   toolCatalogDigest: "3".repeat(64),
   workspaceDigest: "4".repeat(64),
-  compactorVersion: "runtime-context-projection-v1",
+  compactorVersion: "runtime-context-projection-v2",
   remoteBinding: "remote",
   snapshot: {
     schemaVersion: 2,

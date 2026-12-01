@@ -134,6 +134,42 @@ test("an interactive turn continues through the twentieth tool step until the mo
   assert.ok(answer.parts.some((part) => part.type === "text" && part.text.includes("处理文件")));
 });
 
+test("a settings update during sampling is captured only by the following model step", async () => {
+  const captured: string[] = [];
+  const sampled: string[] = [];
+  let selected: "a" | "b" = "a";
+  const models = {
+    a: model(() => {
+      sampled.push("a");
+      selected = "b";
+      return [{ type: "tool-call", toolCallId: "continue", toolName: "continue", input: "{}" }];
+    }),
+    b: model(() => {
+      sampled.push("b");
+      return text;
+    }),
+  };
+  const agent = createAgentLoop({
+    tools: { continue: tool({ inputSchema: z.object({}), execute: async () => "continue" }) },
+    model: models.a,
+    captureStep: async () => {
+      const snapshot = selected;
+      captured.push(snapshot);
+      return {
+        model: models[snapshot],
+        compactionModel: models[snapshot],
+        contextLimits: { contextWindow: 128_000, maxOutputTokens: 4_096, autoCompactTokenLimit: 100_000 },
+        instructions: `settings-${snapshot}`,
+      };
+    },
+  });
+
+  await consume(agent);
+
+  assert.deepEqual(captured, ["a", "b"]);
+  assert.deepEqual(sampled, ["a", "b"]);
+});
+
 test("invalid Bash approval fields become model-visible input errors instead of failing the Turn", async () => {
   let calls = 0;
   let executions = 0;
@@ -927,6 +963,6 @@ test("SDK sampling after compaction keeps the initial request and correction but
   ]);
   assert.equal(samples, 2);
   assert.equal(compactions, 1);
-  assert.match(finalPrompt, /Only edit the first directory\..*compacted_history.*Use the second directory now\./s);
+  assert.match(finalPrompt, /Only edit the first directory\..*Use the second directory now\..*compacted_history/s);
   assert.doesNotMatch(finalPrompt, /temporary-event\.txt|large result/);
 });

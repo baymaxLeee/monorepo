@@ -175,7 +175,7 @@ test("compaction is visible and context usage updates at the model-step boundary
   expect(view.result.current.contextCompaction).toBeNull();
 });
 
-test("thread settings events update live controls and explain next-step effect", async () => {
+test("thread settings notice clears only after the selected settings are captured by a model step", async () => {
   const view = await mount();
   await act(async () => {
     void view.result.current.chat.sendMessage({ text: "hello" });
@@ -187,6 +187,7 @@ test("thread settings events update live controls and explain next-step effect",
       reasoningEffort: "high",
       approvalPolicy: "never",
       permissionProfile: ":read-only",
+      settingsRevision: "2",
       effectiveAt: "next-step",
     },
     transient: true,
@@ -200,6 +201,64 @@ test("thread settings events update live controls and explain next-step effect",
   expect(view.result.current.threadSettingsNotice).toEqual(
     expect.objectContaining({ providerId: "provider-2", effectiveAt: "next-step" }),
   );
+  await chunk({ type: "finish" });
+  expect(view.result.current.threadSettingsNotice).toEqual(
+    expect.objectContaining({ providerId: "provider-2", effectiveAt: "next-step" }),
+  );
+  await chunk({
+    type: "data-thread-settings",
+    data: {
+      providerId: "provider-2",
+      reasoningEffort: "high",
+      approvalPolicy: "never",
+      permissionProfile: ":read-only",
+      settingsRevision: "2",
+      effectiveAt: "current-step",
+    },
+    transient: true,
+  } as UIMessageChunk);
+  expect(view.result.current.threadSettingsNotice).toBeNull();
+
+  await chunk({
+    type: "data-thread-settings",
+    data: {
+      providerId: "provider-3",
+      reasoningEffort: "max",
+      approvalPolicy: "on-request",
+      permissionProfile: ":workspace",
+      settingsRevision: "3",
+      effectiveAt: "next-step",
+    },
+    transient: true,
+  });
+  await chunk({
+    type: "data-thread-settings",
+    data: {
+      providerId: "provider-3",
+      reasoningEffort: "max",
+      approvalPolicy: "on-request",
+      permissionProfile: ":workspace",
+      settingsRevision: "2",
+      effectiveAt: "current-step",
+    },
+    transient: true,
+  });
+  expect(view.result.current.threadSettingsNotice).toEqual(
+    expect.objectContaining({ providerId: "provider-3", effectiveAt: "next-step" }),
+  );
+  await chunk({
+    type: "data-thread-settings",
+    data: {
+      providerId: "provider-3",
+      reasoningEffort: "max",
+      approvalPolicy: "on-request",
+      permissionProfile: ":workspace",
+      settingsRevision: "3",
+      effectiveAt: "current-step",
+    },
+    transient: true,
+  });
+  expect(view.result.current.threadSettingsNotice).toBeNull();
 });
 
 test("client-tool pauses keep the live tool part instead of reloading stored messages", async () => {

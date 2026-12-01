@@ -13,7 +13,6 @@ export interface ContextWindowPlan {
   inputCapacity: number;
   compactAt: number;
   summaryMaxTokens: number;
-  recentTailTokens: number;
 }
 
 export interface ContextWindowTokenStatus {
@@ -54,7 +53,6 @@ export function resolveContextWindow(limits: ModelContextLimits): ContextWindowP
     inputCapacity,
     compactAt,
     summaryMaxTokens: Math.max(1, summaryReserve - COMPACTION_SUMMARY_FRAMING_TOKENS),
-    recentTailTokens: compactAt - summaryReserve,
   };
 }
 

@@ -9,7 +9,7 @@ import {
   hasCompletedClientContinuation,
   PageToolSession,
   modelRetryStatusText,
-  threadSettingsStatusText,
+  nextThreadSettingsNotice,
   type ClientToolExecutor,
   type PreparePageContext,
   type ChatUIDataTypes,
@@ -50,6 +50,7 @@ export function LocalSession({
   const [modelRetry, setModelRetry] = useState<ChatUIDataTypes["model-retry"] | null>(null);
   const [contextCompaction, setContextCompaction] = useState<ChatUIDataTypes["context-compaction"] | null>(null);
   const [threadSettingsNotice, setThreadSettingsNotice] = useState<ChatUIDataTypes["thread-settings"] | null>(null);
+  const threadSettingsNoticeRef = useRef<ChatUIDataTypes["thread-settings"] | null>(null);
   const [inferenceConfig, setInferenceConfig] = useState<GetLocalInferenceConfig200 | null>(null);
   const [models, setModels] = useState<ModelProvider[]>([]);
   const appContext = useMemo(
@@ -102,14 +103,19 @@ export function LocalSession({
           if (part.type === "data-context-compaction")
             setContextCompaction(part.data.state === "completed" ? null : part.data);
           if (part.type === "data-thread-settings") {
-            setState((current) => ({
-              ...current,
-              providerId: part.data.providerId,
-              reasoningEffort: part.data.reasoningEffort,
-              approvalPolicy: part.data.approvalPolicy,
-              permissionProfile: part.data.permissionProfile,
-            }));
-            setThreadSettingsNotice(part.data);
+            if (part.data.effectiveAt === "next-step") {
+              setState((current) => ({
+                ...current,
+                providerId: part.data.providerId,
+                reasoningEffort: part.data.reasoningEffort,
+                approvalPolicy: part.data.approvalPolicy,
+                permissionProfile: part.data.permissionProfile,
+              }));
+            }
+            const current = threadSettingsNoticeRef.current;
+            const next = nextThreadSettingsNotice(current, part.data);
+            threadSettingsNoticeRef.current = next;
+            setThreadSettingsNotice(next);
             return;
           }
           if (
@@ -169,7 +175,6 @@ export function LocalSession({
       if (thread.status !== "running") {
         setModelRetry(null);
         setContextCompaction(null);
-        setThreadSettingsNotice(null);
       }
     };
     const off = bridge.subscribe((event) => {
@@ -243,7 +248,6 @@ export function LocalSession({
       setError(null);
       setModelRetry(null);
       setContextCompaction(null);
-      setThreadSettingsNotice(null);
       chat.clearError();
       if (busy || state.status === "waiting") {
         if (!state.turnId) {
@@ -359,10 +363,6 @@ export function LocalSession({
           <p role="status" className="mx-auto w-full max-w-3xl px-4 text-sm text-muted-foreground">
             {contextCompactionStatusText(contextCompaction)}
           </p>
-        ) : threadSettingsNotice ? (
-          <p role="status" className="mx-auto w-full max-w-3xl px-4 text-sm text-muted-foreground">
-            {threadSettingsStatusText(threadSettingsNotice)}
-          </p>
         ) : null
       }
       composer={(activePlan) => (
@@ -384,6 +384,7 @@ export function LocalSession({
             <LocalComposerStartControls
               state={state}
               busy={busy}
+              settingsPending={threadSettingsNotice !== null}
               onExecutionPolicyChange={(approvalPolicy, permissionProfile) =>
                 void updateExecutionPolicy(approvalPolicy, permissionProfile)
               }
@@ -397,6 +398,7 @@ export function LocalSession({
                 model: inferenceConfig?.model ?? "推理模型",
               }}
               state={state}
+              settingsPending={threadSettingsNotice !== null}
               onModelChange={(providerId) => void updateModelBinding(providerId, state.reasoningEffort)}
               onReasoningChange={(reasoningEffort) => void updateModelBinding(state.providerId, reasoningEffort)}
             />

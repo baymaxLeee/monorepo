@@ -449,7 +449,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     f.runtime.send(f.thread.id, user("read evidence"), randomUUID());
     const reader = new LocalJournal(f.options.directory);
     try {
-      await expect.poll(() => reader.getCheckpoint(f.thread.id)?.state.version).toBe("step-compaction-v1");
+      await expect.poll(() => reader.getCheckpoint(f.thread.id)?.state.version).toBe("step-compaction-v2");
       await expect.poll(() => JSON.stringify(reader.get(f.thread.id).messages)).toContain('"state":"output-available"');
       expect(reader.get(f.thread.id).status).toBe("running");
     } finally {
@@ -496,6 +496,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
   it("switches the actual model, effort and tool policy at the next sample of the same Turn", async () => {
     const requests: InferenceRequest[] = [];
     const events: DesktopEvent[] = [];
+    let settingsAppliedBeforeSecondRequest = false;
     let markEntered!: () => void;
     let release!: () => void;
     const entered = new Promise<void>((resolve) => {
@@ -519,7 +520,13 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
             },
           ]);
         }
-        if (requests.length === 2)
+        if (requests.length === 2) {
+          settingsAppliedBeforeSecondRequest = events.some(
+            (event) =>
+              event.type === "stream" &&
+              event.chunk?.type === "data-thread-settings" &&
+              (event.chunk.data as { effectiveAt?: string }).effectiveAt === "current-step",
+          );
           return reply([
             {
               type: "tool-call",
@@ -528,6 +535,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
               input: JSON.stringify({ path: "blocked.txt", content: "blocked" }),
             },
           ]);
+        }
         return reply(text());
       },
       { emit: (event) => events.push(event) },
@@ -543,7 +551,11 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       expect(requests).toHaveLength(1);
       expect(
         events.flatMap((event) =>
-          event.type === "stream" && event.chunk?.type === "data-thread-settings" ? [event.chunk.data] : [],
+          event.type === "stream" &&
+          event.chunk?.type === "data-thread-settings" &&
+          (event.chunk.data as { effectiveAt?: string }).effectiveAt === "next-step"
+            ? [event.chunk.data]
+            : [],
         ),
       ).toEqual([
         {
@@ -551,6 +563,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
           reasoningEffort: "high",
           approvalPolicy: "on-request",
           permissionProfile: ":workspace",
+          settingsRevision: "1",
           effectiveAt: "next-step",
         },
         {
@@ -558,6 +571,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
           reasoningEffort: "high",
           approvalPolicy: "never",
           permissionProfile: ":read-only",
+          settingsRevision: "2",
           effectiveAt: "next-step",
         },
       ]);
@@ -572,6 +586,19 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       ["provider", "test", "medium"],
       ["provider-2", "provider-2", "high"],
     ]);
+    expect(settingsAppliedBeforeSecondRequest).toBe(true);
+    expect(
+      events.flatMap((event) =>
+        event.type === "stream" && event.chunk?.type === "data-thread-settings" ? [event.chunk.data] : [],
+      ),
+    ).toContainEqual({
+      providerId: "provider-2",
+      reasoningEffort: "high",
+      approvalPolicy: "never",
+      permissionProfile: ":read-only",
+      settingsRevision: "2",
+      effectiveAt: "current-step",
+    });
     expect(JSON.stringify(requests[1]?.options.prompt)).toContain("original");
     await expect(readFile(join(workspace, "blocked.txt"), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
     expect(JSON.stringify(requests[2]?.options.prompt.filter((message) => message.role === "tool"))).toMatch(

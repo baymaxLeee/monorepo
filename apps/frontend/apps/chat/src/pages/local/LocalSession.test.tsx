@@ -144,11 +144,13 @@ vi.mock("@repo/ai-elements/conversation", async (importOriginal) => ({
     models,
     onSelectModel,
     onReasoningEffortChange,
+    nextStep,
   }: {
     disabled?: boolean;
     models: Array<{ model: string }>;
     onSelectModel?: (providerId: string) => void;
     onReasoningEffortChange?: (effort: "high") => void;
+    nextStep?: boolean;
   }) => (
     <span>
       模型 {models.map((model) => model.model).join(" / ") || "推理模型"}
@@ -158,6 +160,7 @@ vi.mock("@repo/ai-elements/conversation", async (importOriginal) => ({
       <button disabled={disabled} onClick={() => onReasoningEffortChange?.("high")}>
         切换推理
       </button>
+      {nextStep && <span role="status">下次模型调用生效</span>}
     </span>
   ),
   ExecutionPolicy: ({
@@ -339,7 +342,7 @@ test("shows automatic context compaction until the shared runtime completes it",
   await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
 });
 
-test("shows that live thread settings apply at the next model step", async () => {
+test("hides the live thread settings notice once the next model step captures them", async () => {
   const f = fixture("running", {
     id: "segment",
     messages: [],
@@ -351,6 +354,7 @@ test("shows that live thread settings apply at the next model step", async () =>
           reasoningEffort: "high",
           approvalPolicy: "never",
           permissionProfile: ":read-only",
+          settingsRevision: "2",
           effectiveAt: "next-step",
         },
         transient: true,
@@ -363,7 +367,29 @@ test("shows that live thread settings apply at the next model step", async () =>
   act(() => {
     void sessionViewApi.chat?.resumeStream();
   });
-  expect((await screen.findByRole("status")).textContent).toContain("当前模型步骤不受影响");
+  expect((await screen.findByRole("status")).textContent).toContain("下次模型调用生效");
+
+  act(() => {
+    f.emit({
+      type: "stream",
+      threadId: "local",
+      segmentId: "segment",
+      index: 1,
+      chunk: {
+        type: "data-thread-settings",
+        data: {
+          providerId: "provider-2",
+          reasoningEffort: "high",
+          approvalPolicy: "never",
+          permissionProfile: ":read-only",
+          settingsRevision: "2",
+          effectiveAt: "current-step",
+        },
+        transient: true,
+      },
+    });
+  });
+  await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
 });
 
 test("updates context usage from each live model-step snapshot", async () => {

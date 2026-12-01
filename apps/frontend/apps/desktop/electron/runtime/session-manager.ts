@@ -255,6 +255,7 @@ export class DesktopSessionManager {
   private segments = new Map<string, { id: string; messages: UIMessage[]; chunks: UIMessageChunk[]; done: boolean }>();
   private current = new Map<string, LocalThread>();
   private observedWorkspaceEpochs = new Map<string, number>();
+  private settingsRevisions = new Map<string, number>();
   constructor(private readonly options: DesktopSessionOptions) {
     this.journal = new LocalJournal(options.directory);
     this.options = {
@@ -540,17 +541,8 @@ export class DesktopSessionManager {
     const updated = { ...thread, approvalPolicy, permissionProfile };
     this.save(updated);
     Object.assign(thread, updated);
-    this.emitStreamChunk(id, {
-      type: "data-thread-settings",
-      data: {
-        providerId: updated.providerId,
-        reasoningEffort: updated.reasoningEffort,
-        approvalPolicy: updated.approvalPolicy,
-        permissionProfile: updated.permissionProfile,
-        effectiveAt: "next-step",
-      },
-      transient: true,
-    });
+    const settingsRevision = this.bumpSettingsRevision(id);
+    this.emitThreadSettings(updated, "next-step", settingsRevision);
     if (session) {
       this.sessions.delete(id);
       await session.services.close();
@@ -563,14 +555,28 @@ export class DesktopSessionManager {
     if (!this.active.has(id) && thread.status !== "waiting") updated.contextUsage = null;
     this.save(updated);
     Object.assign(thread, updated);
-    this.emitStreamChunk(id, {
+    const settingsRevision = this.bumpSettingsRevision(id);
+    this.emitThreadSettings(updated, "next-step", settingsRevision);
+  }
+  private bumpSettingsRevision(threadId: string) {
+    const revision = (this.settingsRevisions.get(threadId) ?? 0) + 1;
+    this.settingsRevisions.set(threadId, revision);
+    return revision.toString();
+  }
+  private emitThreadSettings(
+    thread: Pick<LocalThread, "id" | "providerId" | "reasoningEffort" | "approvalPolicy" | "permissionProfile">,
+    effectiveAt: "next-step" | "current-step",
+    settingsRevision: string,
+  ) {
+    this.emitStreamChunk(thread.id, {
       type: "data-thread-settings",
       data: {
-        providerId: updated.providerId,
-        reasoningEffort: updated.reasoningEffort,
-        approvalPolicy: updated.approvalPolicy,
-        permissionProfile: updated.permissionProfile,
-        effectiveAt: "next-step",
+        providerId: thread.providerId,
+        reasoningEffort: thread.reasoningEffort,
+        approvalPolicy: thread.approvalPolicy,
+        permissionProfile: thread.permissionProfile,
+        settingsRevision,
+        effectiveAt,
       },
       transient: true,
     });
@@ -831,6 +837,7 @@ export class DesktopSessionManager {
         captureStep: async () => {
           const { providerId, reasoningEffort, approvalPolicy, permissionProfile } = thread;
           const next = { providerId, reasoningEffort, approvalPolicy, permissionProfile };
+          const settingsRevision = (this.settingsRevisions.get(thread.id) ?? 0).toString();
           const policyChanged =
             settings.approvalPolicy !== approvalPolicy || settings.permissionProfile !== permissionProfile;
           const modelChanged = settings.providerId !== providerId || settings.reasoningEffort !== reasoningEffort;
@@ -859,6 +866,8 @@ export class DesktopSessionManager {
             settings = next;
             currentInstructions = instructions();
           }
+          signal.throwIfAborted();
+          this.emitThreadSettings({ id: thread.id, ...next }, "current-step", settingsRevision);
           return { model, compactionModel: model, contextLimits: config, instructions: currentInstructions };
         },
         onStepEnd: (event) => {

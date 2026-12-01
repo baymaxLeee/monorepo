@@ -474,13 +474,17 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
     };
     const pendingThreadSettingsEvents: ChatUIDataTypes["thread-settings"][] = [];
     let threadSettingsSink: ((event: ChatUIDataTypes["thread-settings"]) => void) | null = null;
-    const publishThreadSettings = (settings: ReturnType<typeof sessionStepSettingsFromRow>) => {
+    const publishThreadSettings = (
+      settings: ReturnType<typeof sessionStepSettingsFromRow>,
+      effectiveAt: ChatUIDataTypes["thread-settings"]["effectiveAt"] = "next-step",
+    ) => {
       const event: ChatUIDataTypes["thread-settings"] = {
         providerId: settings.providerId,
         reasoningEffort: settings.reasoningEffort,
         approvalPolicy: settings.approvalPolicy,
         permissionProfile: settings.permissionProfile,
-        effectiveAt: "next-step",
+        settingsRevision: settings.revision.toString(),
+        effectiveAt,
       };
       if (threadSettingsSink) threadSettingsSink(event);
       else pendingThreadSettingsEvents.push(event);
@@ -585,6 +589,7 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
           onCompaction: publishCompaction,
           onContextUsage: publishContextUsage,
           onModelRetry: publishModelRetry,
+          onThreadSettingsApplied: (settings) => publishThreadSettings(settings, "current-step"),
           previousResponseId: continueStoredLineage ? lineage.responseId : null,
           previousResponseResetReason,
           instructionInput,

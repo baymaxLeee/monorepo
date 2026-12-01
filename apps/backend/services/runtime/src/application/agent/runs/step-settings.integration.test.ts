@@ -196,7 +196,11 @@ for (const authorized of [true, false])
         assert.match(stream, /"type":"data-thread-settings"/);
         assert.match(
           stream,
-          /"providerId":"second-provider","reasoningEffort":"high","approvalPolicy":"never","permissionProfile":":read-only","effectiveAt":"next-step"/,
+          /"providerId":"second-provider","reasoningEffort":"high","approvalPolicy":"never","permissionProfile":":read-only","settingsRevision":"\d+","effectiveAt":"next-step"/,
+        );
+        assert.match(
+          stream,
+          /"providerId":"second-provider","reasoningEffort":"high","approvalPolicy":"never","permissionProfile":":read-only","settingsRevision":"\d+","effectiveAt":"current-step"/,
         );
         assert.equal(renewals, 1);
         assert.deepEqual(

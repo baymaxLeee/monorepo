@@ -1,6 +1,9 @@
 import type { ModelMessage, UIMessage, UserModelMessage } from "ai";
 
+import { estimateModelContextTokens } from "./active-context.js";
 import { estimateTextTokens } from "./token-estimate.js";
+
+const COMPACTION_USER_MESSAGE_MAX_TOKENS = 20_000;
 
 // These items use the SDK user role for transport. A copied user prompt may
 // contain identical text, so provenance must never be inferred from its body.
@@ -16,8 +19,8 @@ export function isUserInput(message: ModelMessage): message is UserModelMessage 
   return message.role === "user" && !runtimeMessages.has(message);
 }
 
-export function userTextBudget(recentTailTokens: number): number {
-  return Math.min(20_000, Math.floor(recentTailTokens / 2));
+export function userTextBudget(): number {
+  return COMPACTION_USER_MESSAGE_MAX_TOKENS;
 }
 
 type TranscriptMessage = ModelMessage | UIMessage;
@@ -80,4 +83,31 @@ export function retainUserText<T extends TranscriptMessage>(
     if (content !== text) break;
   }
   return { selected: selected.reverse(), tokens: budget - remaining };
+}
+
+/** Builds the only post-compaction model-history shape.
+ *
+ * Local summaries retain bounded user-authored text before the replacement,
+ * matching Codex's rebuilt history. Provider-native compaction is already a
+ * complete replacement and therefore receives no parallel plaintext history.
+ */
+export function buildCompactionReplacement<T extends TranscriptMessage>(input: {
+  history: readonly T[];
+  coveredThrough: number;
+  compacted: ModelMessage;
+  recent: ModelMessage[];
+  inputCapacity: number;
+  retainUsers: boolean;
+}) {
+  const base = [input.compacted, ...input.recent];
+  const baseTokens = estimateModelContextTokens(base);
+  const retained = input.retainUsers
+    ? retainUserText(
+        input.history,
+        input.coveredThrough,
+        Math.min(userTextBudget(), Math.max(0, input.inputCapacity - baseTokens)),
+      )
+    : { selected: [], tokens: 0 };
+  const messages = [...retained.selected, ...base];
+  return { messages, retained, tokens: baseTokens + retained.tokens };
 }

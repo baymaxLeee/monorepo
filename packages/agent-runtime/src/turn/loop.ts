@@ -123,19 +123,23 @@ export function createAgentLoop<C extends Record<string, unknown>>(
         activeContextTokens,
         stepBoundary:
           stepCheckpoint &&
-          ((messages, keep) => {
+          ((messages, maximumPrefixLength) => {
             const completed = new Set(
               step.steps.flatMap((completed) => completed.toolResults.map((result) => result.toolCallId)),
             );
-            // End on a complete SDK tool response. The journal can then replay every later step.
-            const boundary = messages.findIndex(
-              (message, i) =>
-                i + 1 >= keep &&
-                message.role === "tool" &&
+            // Cover the newest complete SDK tool response before protected
+            // steering. The journal can then replay only genuinely later work.
+            let boundary = -1;
+            for (let index = 0; index < maximumPrefixLength; index++) {
+              const message = messages[index];
+              if (
+                message?.role === "tool" &&
                 message.content.length > 0 &&
-                message.content.every((part) => part.type === "tool-result" && completed.has(part.toolCallId)),
-            );
-            if (boundary < 0) return keep;
+                message.content.every((part) => part.type === "tool-result" && completed.has(part.toolCallId))
+              )
+                boundary = index;
+            }
+            if (boundary < 0) return maximumPrefixLength;
             const end = messages[boundary]!;
             if (end.role === "tool")
               toolCallIds = end.content.flatMap((part) => (part.type === "tool-result" ? [part.toolCallId] : []));
@@ -169,17 +173,16 @@ export function createAgentLoop<C extends Record<string, unknown>>(
           ).state;
           return state.summary;
         },
-        onReplacement: async (retainedUser) => {
+        onReplacement: async () => {
           ownerSignal?.throwIfAborted();
           if (stepCheckpoint && state && toolCallIds.length)
             await stepCheckpoint.save({
               assistantId: stepCheckpoint.assistantId,
               toolCallIds,
-              retainUser:
-                !!retainedUser && (captured?.replayInitialMessages ?? step.initialMessages).includes(retainedUser),
               compacted: state,
             });
         },
+        onContextUsage,
         onCompaction,
       });
       if (bounded !== local) {

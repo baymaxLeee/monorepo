@@ -20,7 +20,7 @@ import { transformFilePartsForModel } from "./model-files.js";
 
 type AnyUIMessage = UIMessage<unknown, any, any>;
 
-export const CONTEXT_COMPACTOR_VERSION = "runtime-context-projection-v1";
+export const CONTEXT_COMPACTOR_VERSION = "runtime-context-projection-v2";
 
 export interface ContextProjectionBinding {
   historyRevision: number;
@@ -226,7 +226,7 @@ export async function projectModelContext(input: {
     saveCheckpoint: (next) => {
       const coveredIndex = input.messages.findIndex((message) => message.id === next.coveredThroughMessageId);
       if (coveredIndex < 0) throw new Error("context checkpoint is outside the selected journal history");
-      const compacted = next.state.version === "step-compaction-v1" ? next.state.compacted : next.state;
+      const compacted = next.state.version === "step-compaction-v2" ? next.state.compacted : next.state;
       return withRunLease(input.owner, (tx) =>
         saveCheckpoint(
           tx,

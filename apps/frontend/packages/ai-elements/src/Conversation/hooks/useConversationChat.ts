@@ -22,6 +22,7 @@ import {
   validateConversationMessages,
 } from "../lib/conversation-messages";
 import { PageToolSession, type ClientToolExecutor } from "../lib/page-tools";
+import { nextThreadSettingsNotice } from "../lib/runtime-status";
 import { createConversationTransport } from "../lib/transport";
 import { useChatStore } from "../store/useChatStore";
 
@@ -45,6 +46,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor, r
   const [contextCompaction, setContextCompaction] = useState<ChatUIDataTypes["context-compaction"] | null>(null);
   const [contextUsage, setContextUsage] = useState<ChatUIDataTypes["context-usage"] | null>(null);
   const [threadSettingsNotice, setThreadSettingsNotice] = useState<ChatUIDataTypes["thread-settings"] | null>(null);
+  const threadSettingsNoticeRef = useRef<ChatUIDataTypes["thread-settings"] | null>(null);
   const [streamProbe, setStreamProbe] = useState<{ runId: string | null; sequence: number } | null>(null);
   const streamProbeSequenceRef = useRef(0);
   const probeDelayRef = useRef(2000);
@@ -68,6 +70,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor, r
     setModelRetry(null);
     setContextCompaction(null);
     setContextUsage(null);
+    threadSettingsNoticeRef.current = null;
     setThreadSettingsNotice(null);
     setStreamProbe(null);
     streamProbeSequenceRef.current = 0;
@@ -171,18 +174,23 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor, r
             return;
           }
           if (dataPart.type === "data-thread-settings") {
-            setDetail((current) =>
-              current?.id === id
-                ? {
-                    ...current,
-                    provider_id: dataPart.data.providerId,
-                    reasoning_effort: dataPart.data.reasoningEffort,
-                    approval_policy: dataPart.data.approvalPolicy,
-                    permission_profile: dataPart.data.permissionProfile,
-                  }
-                : current,
-            );
-            setThreadSettingsNotice(dataPart.data);
+            if (dataPart.data.effectiveAt === "next-step") {
+              setDetail((current) =>
+                current?.id === id
+                  ? {
+                      ...current,
+                      provider_id: dataPart.data.providerId,
+                      reasoning_effort: dataPart.data.reasoningEffort,
+                      approval_policy: dataPart.data.approvalPolicy,
+                      permission_profile: dataPart.data.permissionProfile,
+                    }
+                  : current,
+              );
+            }
+            const current = threadSettingsNoticeRef.current;
+            const next = nextThreadSettingsNotice(current, dataPart.data);
+            threadSettingsNoticeRef.current = next;
+            setThreadSettingsNotice(next);
             return;
           }
           if (dataPart.type !== "data-conversation-title") {
@@ -198,7 +206,6 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor, r
           if (connectedChatRef.current !== chat) return;
           setModelRetry(null);
           setContextCompaction(null);
-          setThreadSettingsNotice(null);
           bumpTraceRefresh();
           const streamedRevision = chat.messages.at(-1)?.metadata?.historyRevision;
           if (streamedRevision !== undefined)
@@ -278,6 +285,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor, r
     setDetail(null);
     setIssue(null);
     setModelRetry(null);
+    threadSettingsNoticeRef.current = null;
     setThreadSettingsNotice(null);
     historyRevisionRef.current = undefined;
     historySelectionRef.current++;

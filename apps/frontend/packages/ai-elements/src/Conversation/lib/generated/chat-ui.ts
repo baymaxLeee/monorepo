@@ -85,7 +85,8 @@ export const chatDataPartSchemas = {
       reasoningEffort: z.enum(["none", "minimal", "low", "medium", "high", "xhigh", "max"]),
       approvalPolicy: z.enum(["never", "on-request", "unless-trusted", "granular"]),
       permissionProfile: z.enum([":read-only", ":workspace", ":danger-full-access"]),
-      effectiveAt: z.literal("next-step"),
+      settingsRevision: z.string().min(1).max(40),
+      effectiveAt: z.enum(["next-step", "current-step"]),
     })
     .strict(),
   "skill-activation": z.object({ name: z.string().min(1).max(120) }).strict(),
