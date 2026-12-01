@@ -195,7 +195,6 @@ export const ChatTranscript = memo(function ChatTranscript({
     followOnAppend: "instant",
     scrollEndThreshold: 80,
     paddingStart: 24,
-    paddingEnd: 24,
     overscan: 6,
     directDomUpdates: true,
     onChange: (instance) => setAtEnd((current) => (current === instance.isAtEnd() ? current : instance.isAtEnd())),
@@ -297,7 +296,7 @@ export const ChatTranscript = memo(function ChatTranscript({
           type="button"
           size="sm"
           variant="secondary"
-          className="absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full"
+          className="absolute bottom-1 left-1/2 -translate-x-1/2 rounded-full"
           aria-label="回到底部"
           onClick={() => virtualizer.scrollToEnd({ behavior: "smooth" })}
         >

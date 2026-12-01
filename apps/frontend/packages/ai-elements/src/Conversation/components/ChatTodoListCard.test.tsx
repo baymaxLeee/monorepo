@@ -15,6 +15,8 @@ test("active plan summarizes the current step and progress and remains collapsib
   );
 
   const trigger = screen.getByRole("button", { name: /计划：替换组件导入.*1\/3 已完成/ });
+  expect(trigger.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(trigger);
   expect(trigger.getAttribute("aria-expanded")).toBe("true");
   expect(screen.getByText("安装 Base UI")).toBeTruthy();
   expect(screen.getByText("运行类型检查")).toBeTruthy();

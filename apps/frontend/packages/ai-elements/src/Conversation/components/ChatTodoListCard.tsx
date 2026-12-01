@@ -170,9 +170,9 @@ export function ChatTodoListCard({
     .filter(Boolean)
     .join(" · ");
   return (
-    <Plan>
+    <Plan defaultOpen={false}>
       <PlanHeader
-        className="min-h-6 pointer-coarse:min-h-11"
+        className="min-h-9 pointer-coarse:min-h-11"
         title={`计划：${summary}`}
         description={progress}
         status={status}

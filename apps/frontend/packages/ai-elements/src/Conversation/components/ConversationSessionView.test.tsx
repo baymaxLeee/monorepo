@@ -85,7 +85,7 @@ test("steering, settings, compaction and the collapsed todo survive transcript u
   const pendingRow = screen.getByLabelText("待发送消息");
   fireEvent.click(screen.getByRole("button", { name: "发布计划" }));
   const todo = screen.getByRole("button", { name: /计划：核对结果/ });
-  fireEvent.click(todo);
+  expect(todo.getAttribute("aria-expanded")).toBe("false");
   const runtimeStatus = screen.getByRole("status");
   expect(pendingRow.closest('[data-slot="conversation-virtual-viewport"]')).toBeNull();
   expect(runtimeStatus.textContent).toContain("配置已更新，将在下次模型调用时生效");
