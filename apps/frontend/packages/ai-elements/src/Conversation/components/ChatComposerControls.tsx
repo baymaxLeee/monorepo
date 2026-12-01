@@ -6,13 +6,18 @@ import {
   CommandInput,
   CommandItem,
   CommandList,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
   Popover,
   PopoverContent,
   PopoverTrigger,
   Separator,
 } from "@repo/design-system";
-import { CheckIcon, ZapIcon } from "lucide-react";
-import { useState } from "react";
+import { useIsMobile } from "@repo/design-system/use-mobile";
+import { AtomIcon, BoxIcon, ChevronRightIcon } from "lucide-react";
 
 import { composerControlClassName } from "../../composer-control-styles";
 
@@ -47,13 +52,12 @@ export function ChatComposerControls({
   disabled,
   nextStep,
 }: ChatComposerControlsProps) {
-  const [open, setOpen] = useState(false);
+  const isMobile = useIsMobile();
   const selectedModel = models.find((model) => model.id === selectedModelId);
   const selectedModelLabel = selectedModel?.model ?? "选择模型";
   const reasoningLabel = REASONING_OPTIONS.find((option) => option.id === reasoningEffort)?.label;
   const triggerContent = (
     <>
-      <ZapIcon className="size-3.5 shrink-0 fill-current" aria-hidden="true" />
       <span className="min-w-0 truncate text-foreground">{selectedModelLabel}</span>
       {reasoningLabel ? <span className="shrink-0 text-muted-foreground">{reasoningLabel}</span> : null}
     </>
@@ -64,7 +68,7 @@ export function ChatComposerControls({
   }
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover>
       <PopoverTrigger
         render={
           <Button
@@ -78,26 +82,34 @@ export function ChatComposerControls({
         }
       >
         {triggerContent}
+        <ChevronRightIcon className="size-3.5 text-muted-foreground" aria-hidden="true" />
       </PopoverTrigger>
-      <PopoverContent side="top" sideOffset={8} align="end" className="w-80 p-2">
-        <div className="px-2 pt-1 pb-2 text-xs font-medium text-muted-foreground">
-          {nextStep ? "模型 · 下次模型调用生效" : "模型"}
-        </div>
-        <Command>
+      <PopoverContent
+        side="top"
+        sideOffset={8}
+        align="end"
+        className="w-72 max-w-(--available-width) gap-0 rounded-2xl p-1 shadow-lg"
+      >
+        {nextStep && <p className="px-2.5 py-1 text-xs text-muted-foreground">下次模型调用生效</p>}
+        <Command label="搜索模型" className="h-auto p-0">
           <CommandInput placeholder="搜索模型…" />
-          <CommandList className="max-h-48">
-            <CommandEmpty>没有可用的推理模型</CommandEmpty>
-            <CommandGroup>
+          <CommandList className="max-h-[min(15rem,40dvh)]">
+            <CommandEmpty>没有匹配的模型</CommandEmpty>
+            <CommandGroup className="px-0 pt-1 pb-0">
               {models.map((model) => (
                 <CommandItem
                   key={model.id}
                   value={`${model.model} ${model.id}`}
                   aria-label={model.model}
+                  data-checked={model.id === selectedModelId}
+                  className="min-h-9 rounded-lg px-2.5 pointer-coarse:min-h-11"
                   disabled={disabled || !onSelectModel}
                   onSelect={() => onSelectModel?.(model.id)}
                 >
-                  <span className="min-w-0 flex-1 truncate">{model.model}</span>
-                  {model.id === selectedModelId ? <CheckIcon className="size-4 shrink-0" aria-hidden="true" /> : null}
+                  <BoxIcon className="size-4 text-muted-foreground" aria-hidden="true" />
+                  <span title={model.model} className="min-w-0 flex-1 truncate">
+                    {model.model}
+                  </span>
                 </CommandItem>
               ))}
             </CommandGroup>
@@ -105,24 +117,48 @@ export function ChatComposerControls({
         </Command>
         {reasoningEffort ? (
           <>
-            <Separator className="my-2" />
-            <div className="px-2 pt-1 pb-2 text-xs font-medium text-muted-foreground">推理强度</div>
-            <div className="flex flex-wrap gap-1 px-1 pb-1">
-              {REASONING_OPTIONS.map((option) => (
-                <Button
-                  key={option.id}
-                  type="button"
-                  variant={option.id === reasoningEffort ? "secondary" : "ghost"}
-                  size="sm"
-                  className="h-7 flex-1 px-2 text-xs"
-                  aria-label={option.label}
-                  disabled={disabled || !onReasoningEffortChange}
-                  onClick={() => onReasoningEffortChange?.(option.id)}
+            <Separator className="my-1" />
+            <DropdownMenu modal={false}>
+              <DropdownMenuTrigger
+                openOnHover={!isMobile}
+                disabled={disabled || !onReasoningEffortChange}
+                render={
+                  <Button
+                    variant="ghost"
+                    className="h-9 w-full justify-start gap-2 rounded-lg px-2.5 font-normal pointer-coarse:min-h-11"
+                  />
+                }
+              >
+                <AtomIcon aria-hidden="true" />
+                推理强度
+                <span className="ml-auto text-muted-foreground">{reasoningLabel}</span>
+                <ChevronRightIcon aria-hidden="true" className="size-3.5 text-muted-foreground" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                side="right"
+                collisionAvoidance={{ side: "flip", fallbackAxisSide: "start" }}
+                align="end"
+                sideOffset={6}
+                className="w-32 rounded-2xl shadow-lg"
+              >
+                <DropdownMenuRadioGroup
+                  aria-label="推理强度"
+                  value={reasoningEffort}
+                  onValueChange={(value: ReasoningEffort) => onReasoningEffortChange?.(value)}
                 >
-                  {option.label}
-                </Button>
-              ))}
-            </div>
+                  {REASONING_OPTIONS.map((option) => (
+                    <DropdownMenuRadioItem
+                      key={option.id}
+                      value={option.id}
+                      closeOnClick
+                      className="min-h-9 rounded-lg pl-2.5 pointer-coarse:min-h-11"
+                    >
+                      {option.label}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </>
         ) : null}
       </PopoverContent>

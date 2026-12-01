@@ -1,4 +1,3 @@
-import { generateImage, NoImageGeneratedError } from "ai";
 import { getWorkflowMetadata } from "workflow";
 import { z } from "zod";
 
@@ -19,19 +18,16 @@ export const imageGenerationInputSchema = z.object({
         mediaType: z.string().regex(/^image\//),
       }),
     )
-    .max(5),
+    .max(10),
   idempotencyKey: z.string().min(1).max(120),
 });
 
 export type ImageGenerationInput = z.infer<typeof imageGenerationInputSchema>;
 
 type GeneratedImage = {
-  assetId: string;
-  revisionId: string;
+  url: string;
   filename: string;
   mediaType: string;
-  sizeBytes: number;
-  sha256: string;
 };
 type FailedImage = { index: number; message: string };
 
@@ -43,27 +39,6 @@ const IMAGE_EXTENSIONS: Record<string, string> = {
   "image/bmp": "bmp",
   "image/svg+xml": "svg",
 };
-
-function mediaType(value: string | undefined, bytes: Uint8Array): string {
-  if (value?.startsWith("image/")) return value;
-  if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return "image/png";
-  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
-  if (bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46) return "image/gif";
-  if (
-    bytes.length >= 12 &&
-    bytes[0] === 0x52 &&
-    bytes[1] === 0x49 &&
-    bytes[2] === 0x46 &&
-    bytes[3] === 0x46 &&
-    bytes[8] === 0x57 &&
-    bytes[9] === 0x45 &&
-    bytes[10] === 0x42 &&
-    bytes[11] === 0x50
-  ) {
-    return "image/webp";
-  }
-  return "image/png";
-}
 
 function filename(prompt: string, extension: string, index: number): string {
   const slug =
@@ -77,77 +52,49 @@ function filename(prompt: string, extension: string, index: number): string {
 }
 
 function errorMessage(error: unknown): string {
-  if (NoImageGeneratedError.isInstance(error)) {
-    const detail = error.cause instanceof Error ? error.cause.message : String(error.cause ?? "");
-    return `image provider returned no image${detail ? `: ${detail.slice(0, 200)}` : ""}`;
-  }
   return error instanceof Error ? error.message.slice(0, 300) : String(error).slice(0, 300);
 }
 
 async function generateOneImageStep(
-  input: ImageGenerationInput & { taskId: string; prompt: string; index: number },
+  input: ImageGenerationInput & { prompt: string; index: number },
 ): Promise<{ ok: true; image: GeneratedImage } | { ok: false; failure: FailedImage }> {
   "use step";
   const { workflowRunId } = getWorkflowMetadata();
-  const [cancellationModule, taskModule, storageModule] = await Promise.all([
+  const [cancellationModule, arkModule, storageModule] = await Promise.all([
     import("../src/application/tasks/cancellation.js"),
-    import("../src/application/tasks/notify.js"),
+    import("../src/infrastructure/clients/ark.js"),
     import("../src/infrastructure/clients/storage-media.js"),
   ]);
   const { observeTaskCancellation } = cancellationModule;
-  const { recordExternalTask } = taskModule;
-  const { claimTaskAsset, readAsset, uploadAsset } = storageModule;
+  const { generateArkImageUrl } = arkModule;
+  const { mintAssetDelivery } = storageModule;
   const cancellation = observeTaskCancellation(workflowRunId);
   try {
-    const [{ validateMediaProviderCapability }, { createProviderImageModel }] = await Promise.all([
-      import("../src/infrastructure/provider/capability-validation.js"),
-      import("../src/infrastructure/provider/provider-model.js"),
-    ]);
+    const { validateMediaProviderCapability } = await import("../src/infrastructure/provider/capability-validation.js");
     const provider = await validateMediaProviderCapability(input.provider, "image");
-    const configured = createProviderImageModel(provider);
     const referenceImages = await Promise.all(
       input.references.map((reference) =>
-        readAsset({ assetId: reference.assetId, revisionId: reference.revisionId, signal: cancellation.signal }),
+        mintAssetDelivery({ assetId: reference.assetId, revisionId: reference.revisionId, maxDim: 4096 }).then(
+          (delivery) => delivery.url,
+        ),
       ),
     );
-    const generated = await generateImage({
-      model: configured.model,
-      prompt: referenceImages.length > 0 ? { text: input.prompt, images: referenceImages } : input.prompt,
-      n: 1,
-      abortSignal: cancellation.signal,
-      providerOptions: {
-        [configured.providerOptionsKey]: { size: input.size },
-      },
-    });
-    const file = generated.images[0] ?? generated.image;
-    const contentType = mediaType(file.mediaType, file.uint8Array);
-    const outputFilename = filename(input.prompt, IMAGE_EXTENSIONS[contentType] ?? "png", input.index);
-    const asset = await uploadAsset({
-      filename: outputFilename,
-      mediaType: contentType,
-      category: "generated-image",
-      body: file.uint8Array,
-      contentLength: file.uint8Array.byteLength,
-      idempotencyKey: `${input.idempotencyKey}-${input.index}`,
+    const generated = await generateArkImageUrl({
+      baseUrl: provider.baseUrl,
+      apiKey: provider.apiKey,
+      model: provider.model,
+      prompt: input.prompt,
+      references: referenceImages,
+      size: input.size,
       signal: cancellation.signal,
     });
-    const slot = `image:${input.index}`;
-    await claimTaskAsset({
-      taskId: input.taskId,
-      slot,
-      assetId: asset.assetId,
-      revisionId: asset.revisionId,
-    });
-    await recordExternalTask(workflowRunId, slot);
+    const contentType = generated.outputFormat === "jpeg" ? "image/jpeg" : "image/png";
     return {
       ok: true,
       image: {
-        assetId: asset.assetId,
-        revisionId: asset.revisionId,
-        filename: asset.filename,
+        url: generated.url,
+        filename: filename(input.prompt, IMAGE_EXTENSIONS[contentType] ?? "png", input.index),
         mediaType: contentType,
-        sizeBytes: asset.sizeBytes,
-        sha256: asset.sha256,
       },
     };
   } catch (error) {
@@ -174,7 +121,7 @@ export async function imageGenerationWorkflow(input: ImageGenerationInput, taskI
   const images: GeneratedImage[] = [];
   const failedItems: FailedImage[] = [];
   for (const [index, prompt] of input.prompts.entries()) {
-    const result = await generateOneImageStep({ ...input, taskId, prompt, index });
+    const result = await generateOneImageStep({ ...input, prompt, index });
     if (result.ok) images.push(result.image);
     else failedItems.push(result.failure);
   }

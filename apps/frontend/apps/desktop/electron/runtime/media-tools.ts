@@ -19,10 +19,7 @@ const MAX_LOCAL_MEDIA_BYTES = 512 * 1024 * 1024;
 const remoteFileSchema = z.object({
   filename: z.string().min(1).max(255),
   mediaType: z.string().min(1).max(255),
-  sizeBytes: z.number().int().nonnegative().max(MAX_LOCAL_MEDIA_BYTES),
-  sha256: z.string().regex(/^[a-f0-9]{64}$/),
   url: z.url().max(8192),
-  expiresAt: z.iso.datetime({ offset: true }),
 });
 
 export const remoteMediaResultSchema = z.discriminatedUnion("kind", [
@@ -94,6 +91,12 @@ const REFERENCE_MEDIA_TYPES: Record<string, string> = {
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
   ".webp": "image/webp",
+  ".bmp": "image/bmp",
+  ".tif": "image/tiff",
+  ".tiff": "image/tiff",
+  ".gif": "image/gif",
+  ".heic": "image/heic",
+  ".heif": "image/heif",
   ".mp4": "video/mp4",
   ".mov": "video/quicktime",
   ".mp3": "audio/mpeg",
@@ -202,7 +205,7 @@ async function persistRemoteFile(
         if (chunk.done) break;
         signal?.throwIfAborted();
         size += chunk.value.byteLength;
-        if (size > MAX_LOCAL_MEDIA_BYTES || size > file.sizeBytes) throw new Error("媒体文件超过允许大小");
+        if (size > MAX_LOCAL_MEDIA_BYTES) throw new Error("媒体文件超过允许大小");
         hash.update(chunk.value);
         await handle.write(chunk.value);
       }
@@ -211,30 +214,30 @@ async function persistRemoteFile(
       reader.releaseLock();
     }
     await handle.sync();
-    if (size !== file.sizeBytes || hash.digest("hex") !== file.sha256) throw new Error("媒体文件完整性校验失败");
+    const sha256 = hash.digest("hex");
     await handle.close();
     await rename(temporary, target);
+    const workspacePath = relative(workspace, target);
+    return {
+      file_id: createHash("sha256")
+        .update(JSON.stringify([turnId, operationRef, workspacePath]))
+        .digest("hex")
+        .slice(0, 32),
+      filename,
+      title: filename,
+      media_type: file.mediaType,
+      kind: "artifact" as const,
+      etag: `"${sha256.slice(0, 32)}"`,
+      updated: false,
+      size_bytes: size,
+      workspace_path: workspacePath,
+    };
   } catch (error) {
     await handle.close().catch(() => undefined);
     throw error;
   } finally {
     await rm(temporary, { force: true });
   }
-  const workspacePath = relative(workspace, target);
-  return {
-    file_id: createHash("sha256")
-      .update(JSON.stringify([turnId, operationRef, workspacePath]))
-      .digest("hex")
-      .slice(0, 32),
-    filename,
-    title: filename,
-    media_type: file.mediaType,
-    kind: "artifact",
-    etag: `"${file.sha256.slice(0, 32)}"`,
-    updated: false,
-    size_bytes: file.sizeBytes,
-    workspace_path: workspacePath,
-  };
 }
 
 export async function persistRemoteMedia(

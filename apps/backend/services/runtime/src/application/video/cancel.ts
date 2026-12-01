@@ -1,18 +1,14 @@
 import type { VideoGenerationInput } from "../../../workflows/video-generation.js";
 import { deleteArkVideoTask } from "../../infrastructure/clients/ark.js";
-import { releaseTaskAsset } from "../../infrastructure/clients/storage-media.js";
 import type { TaskProgress } from "../tasks/types.js";
 
 export async function cancelVideoGeneration(
   input: VideoGenerationInput,
   progress: TaskProgress | null,
-  context: { taskId: string },
+  _context: { taskId: string },
 ): Promise<void> {
   const externalIds = progress?.externalTaskIds ?? [];
   const cleanup: Array<Promise<unknown>> = [];
-  if (externalIds.includes("asset:video:final")) {
-    cleanup.push(releaseTaskAsset(context.taskId, "video:final"));
-  }
   const providerTaskIds = externalIds.flatMap((value) => (value.startsWith("provider:") ? [value.slice(9)] : []));
   if (providerTaskIds.length > 0) {
     cleanup.push(

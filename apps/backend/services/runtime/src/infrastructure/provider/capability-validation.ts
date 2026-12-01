@@ -1,7 +1,6 @@
-import { assertPublicProviderUrl } from "#runtime/provider-url";
-
 import { RequestError } from "../../application/errors.js";
 import { mediaProviderCapabilitySchema, type MediaProviderCapability } from "./capability.js";
+import { assertPublicProviderUrl } from "./provider-url.js";
 
 export async function validateMediaProviderCapability(
   rawCapability: unknown,

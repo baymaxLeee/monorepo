@@ -5,12 +5,9 @@ import type { MediaCapabilities } from "../../../infrastructure/provider/capabil
 import { runDurableTask } from "./durable-task.js";
 
 export const generatedTaskFileSchema = z.object({
-  assetId: z.string().uuid(),
-  revisionId: z.string().uuid(),
+  url: z.url().max(8192),
   filename: z.string().min(1),
   mediaType: z.string().min(1),
-  sizeBytes: z.number().int().nonnegative(),
-  sha256: z.string().regex(/^[a-f0-9]{64}$/),
 });
 export type GeneratedTaskFile = z.infer<typeof generatedTaskFileSchema>;
 
@@ -121,6 +118,7 @@ export async function runVideoMediaTask(input: {
         ratio: input.request.ratio,
         resolution: input.request.resolution,
         durationSeconds: input.request.duration_seconds,
+        generateAudio: input.request.generate_audio,
         filename: input.filename,
         idempotencyKey: input.ownerRef,
         ...(input.sessionId ? { sessionId: input.sessionId } : {}),

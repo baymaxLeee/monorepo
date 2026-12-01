@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { asSchema, type ToolExecutionOptions } from "ai";
 
-import { createMediaToolManifests } from "./media.js";
+import { createMediaToolManifests, generateImagesInputSchema, generateVideoInputSchema } from "./media.js";
 
 const options = { toolCallId: "media-test", messages: [], context: {} } as ToolExecutionOptions<
   Record<string, unknown>
@@ -45,6 +45,7 @@ test("media manifests share one deferred durable contract and return one termina
           trust: "closed",
           execution: "durable",
           source: "builtin",
+          terminal: true,
           uiKind: "image-gallery",
         },
       },
@@ -58,6 +59,7 @@ test("media manifests share one deferred durable contract and return one termina
           trust: "closed",
           execution: "durable",
           source: "builtin",
+          terminal: true,
           uiKind: "video",
         },
       },
@@ -80,10 +82,29 @@ test("media manifests share one deferred durable contract and return one termina
   ]);
   const imageReferences = imageSchema.properties?.reference_file_ids as { maxItems?: number; description?: string };
   const videoReferences = videoSchema.properties?.reference_file_ids as { maxItems?: number; description?: string };
-  assert.equal(imageReferences.maxItems, 5);
-  assert.match(imageReferences.description ?? "", /Image file handles/);
+  assert.equal(imageReferences.maxItems, 10);
+  assert.match(imageReferences.description ?? "", /user-designated image file handle/);
   assert.equal(videoReferences.maxItems, 50);
-  assert.match(videoReferences.description ?? "", /Image, video, or audio/);
+  assert.match(videoReferences.description ?? "", /user-designated image, video, or audio/);
+  assert.equal(
+    generateImagesInputSchema.safeParse({
+      prompt: "legacy singular prompt",
+      resolution: "2K",
+      aspect_ratio: "16:9",
+      reference_file_ids: [],
+    }).success,
+    false,
+  );
+  assert.equal(
+    generateVideoInputSchema.safeParse({
+      prompt: "missing explicit audio choice",
+      duration_seconds: 5,
+      resolution: "720p",
+      ratio: "16:9",
+      reference_file_ids: [],
+    }).success,
+    false,
+  );
 
   const execute = manifests[0]!.tool?.execute;
   assert.ok(execute);

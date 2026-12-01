@@ -9,7 +9,7 @@ import { projectActiveTodoList } from "./ChatPlanState";
 import { ChatToolPart } from "./ChatToolPart";
 import { ExecutionPolicy } from "./ExecutionPolicy";
 
-test("shared composer controls combine model and reasoning selection in one popover", async () => {
+test("composer filters models and opens the reasoning levels in a second menu", async () => {
   vi.stubGlobal(
     "ResizeObserver",
     class ResizeObserver {
@@ -35,12 +35,18 @@ test("shared composer controls combine model and reasoning selection in one popo
   );
 
   fireEvent.click(screen.getByRole("button", { name: "模型与推理强度" }));
-  expect(await screen.findByText("模型")).toBeTruthy();
-  expect(screen.getByText("推理强度")).toBeTruthy();
+  const search = await screen.findByPlaceholderText("搜索模型…");
+  fireEvent.change(search, { target: { value: "next" } });
+  expect(screen.queryByRole("option", { name: "baymax" })).toBeNull();
+  expect(screen.queryByRole("menuitemradio")).toBeNull();
   fireEvent.click(screen.getByRole("option", { name: "next-model" }));
   expect(selectModel).toHaveBeenCalledWith("next");
-  fireEvent.click(screen.getByRole("button", { name: "极高" }));
-  expect(selectReasoning).toHaveBeenCalledWith("xhigh");
+  fireEvent.click(screen.getByRole("button", { name: /推理强度.*极高/ }));
+  expect(await screen.findByRole("menuitemradio", { name: "极高", checked: true })).toBeTruthy();
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "高" }));
+  expect(selectReasoning).toHaveBeenCalledWith("high");
+  await waitFor(() => expect(screen.queryByRole("menuitemradio")).toBeNull());
+  expect(screen.getByDisplayValue("next")).toBe(search);
 });
 
 test("composer authorization control has visible hover and expanded feedback", () => {
@@ -62,6 +68,44 @@ test("composer authorization menu presents the three approval experiences withou
   expect(screen.getByText("仅对检测到的风险操作请求批准")).toBeTruthy();
   expect(screen.queryByText(/应如何批准/)).toBeNull();
   expect(screen.queryByText("了解更多")).toBeNull();
+});
+
+async function chooseAuthorizationOption(name: RegExp) {
+  fireEvent.click(screen.getByRole("combobox", { name: /授权策略/ }));
+  const option = await screen.findByRole("option", { name });
+  fireEvent.pointerDown(option);
+  fireEvent.click(option);
+}
+
+test.each(["取消", "Escape", "确认开启"])("full access requires confirmation (%s)", async (action) => {
+  const onChange = vi.fn();
+  render(<ExecutionPolicy approvalPolicy="granular" permissionProfile=":workspace" onChange={onChange} />);
+  await chooseAuthorizationOption(/^完全访问权限/);
+  expect(onChange).not.toHaveBeenCalled();
+  const dialog = await screen.findByRole("alertdialog", { name: "要开启完全访问权限吗？" });
+  if (action === "Escape") {
+    fireEvent.keyDown(dialog, { key: "Escape" });
+  } else {
+    fireEvent.click(screen.getByRole("button", { name: action }));
+  }
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  if (action === "确认开启") {
+    expect(onChange).toHaveBeenCalledExactlyOnceWith({
+      approvalPolicy: "never",
+      permissionProfile: ":danger-full-access",
+    });
+  } else {
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.getByRole("combobox", { name: "授权策略" }).textContent).toContain("帮我批准");
+  }
+});
+
+test("leaving full access applies the restricted policy immediately", async () => {
+  const onChange = vi.fn();
+  render(<ExecutionPolicy approvalPolicy="never" permissionProfile=":danger-full-access" onChange={onChange} />);
+  await chooseAuthorizationOption(/^请求批准/);
+  expect(onChange).toHaveBeenCalledExactlyOnceWith({ approvalPolicy: "on-request", permissionProfile: ":workspace" });
+  expect(screen.queryByRole("alertdialog")).toBeNull();
 });
 
 test("invalid model-generated tool input does not expose internal validation diagnostics", () => {

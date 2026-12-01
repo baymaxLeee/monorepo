@@ -10,8 +10,10 @@ import {
 import type { ToolExecutionOptions } from "ai";
 
 import { logger } from "../../../../infrastructure/observability/logger.js";
-import { getSessionAttachment, publishSessionFile } from "../../../session-files.js";
+import { secureProviderFetch } from "../../../../infrastructure/provider/provider-url.js";
+import { getSessionAttachment } from "../../../session-files.js";
 import { workspaceFilename } from "../../../workspace-paths.js";
+import { RunSandbox } from "../../adapters/cloud-sandbox.js";
 import { runImageMediaTask, runVideoMediaTask, type GeneratedTaskFile } from "../../tasks/media-task.js";
 import { mediaToolContextSchema, type MediaToolContext } from "../context.js";
 
@@ -48,37 +50,58 @@ async function resolveReferences(
 }
 
 async function publishGeneratedFile(input: {
-  context: MediaToolContext;
-  toolCallId: string;
+  options: ToolExecutionOptions<MediaToolContext>;
   taskId: string;
   index: number;
   file: GeneratedTaskFile;
 }) {
   const filename = workspaceFilename(input.file.filename) ?? `generated-${input.index + 1}`;
-  const published = await publishSessionFile({
-    sessionId: input.context.sessionId,
-    assetId: input.file.assetId,
-    revisionId: input.file.revisionId,
-    title: filename,
-    filename,
-    mediaType: input.file.mediaType,
-    sizeBytes: input.file.sizeBytes,
-    sha256: input.file.sha256,
-    idempotencyKey: `media:${input.taskId}:${input.index}`,
-    workspacePath: `/workspace/generated-media/${input.taskId}/${filename}`,
-    writerType: "agent",
-    writerId: input.toolCallId,
+  const sandbox = input.options.experimental_sandbox;
+  if (!(sandbox instanceof RunSandbox)) throw new Error("generated media requires the active Cloud run sandbox");
+  const path = `/workspace/generated-media/${input.taskId}/${filename}`;
+  return persistGeneratedMediaFile({
+    sandbox,
+    file: input.file,
+    path,
+    toolCallId: input.options.toolCallId,
+    artifactIndex: input.index,
+    abortSignal: input.options.abortSignal,
   });
+}
+
+export async function persistGeneratedMediaFile(input: {
+  sandbox: Pick<RunSandbox, "writeFile" | "save">;
+  file: GeneratedTaskFile;
+  path: string;
+  toolCallId: string;
+  artifactIndex: number;
+  abortSignal?: AbortSignal;
+  download?: typeof secureProviderFetch;
+}) {
+  const response = await (input.download ?? secureProviderFetch)(input.file.url, {
+    redirect: "error",
+    signal: input.abortSignal,
+  });
+  if (!response.ok || !response.body) throw new Error(`generated media download failed: ${response.status}`);
+  let bytes = 0;
+  const bounded = response.body.pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        bytes += chunk.byteLength;
+        if (bytes > 512 * 1024 * 1024) throw new Error("generated media exceeds the 512 MiB limit");
+        controller.enqueue(chunk);
+      },
+    }),
+  );
+  await input.sandbox.writeFile({ path: input.path, content: bounded, abortSignal: input.abortSignal });
+  const published = await input.sandbox.save(
+    input.path,
+    { toolCallId: input.toolCallId, artifactIndex: input.artifactIndex },
+    input.abortSignal,
+  );
   return {
-    file_id: published.id,
-    filename: published.filename,
-    title: published.title,
-    media_type: published.mime_type,
-    kind: "artifact",
-    etag: published.etag,
-    updated: false,
-    size_bytes: published.size,
-    workspace_path: published.workspace_path,
+    ...published,
+    size_bytes: bytes,
   };
 }
 
@@ -101,7 +124,7 @@ async function generateImages(
       signal: abortSignal,
     });
     const images = await Promise.all(
-      result.images.map((file, index) => publishGeneratedFile({ context, toolCallId, taskId: task.id, index, file })),
+      result.images.map((file, index) => publishGeneratedFile({ options, taskId: task.id, index, file })),
     );
     return { kind: "image", images, count: result.count, failed: result.failed };
   } catch (error) {
@@ -131,7 +154,7 @@ async function generateVideo(
       sessionId: context.sessionId,
       signal: abortSignal,
     });
-    const file = await publishGeneratedFile({ context, toolCallId, taskId: task.id, index: 0, file: result.video });
+    const file = await publishGeneratedFile({ options, taskId: task.id, index: 0, file: result.video });
     return { kind: "video", file, prompt: input.prompt, duration_seconds: result.durationSeconds };
   } catch (error) {
     if (abortSignal?.aborted || (error instanceof Error && error.name === "AbortError")) throw error;

@@ -787,7 +787,6 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     const bytes = new TextEncoder().encode("png");
     const referenceBytes = new TextEncoder().encode("reference");
     const referenceBase64 = Buffer.from(referenceBytes).toString("base64");
-    const sha256 = createHash("sha256").update(bytes).digest("hex");
     const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(bytes));
     const requests: InferenceRequest[] = [];
     const media = vi.fn<DesktopSessionOptions["media"]>().mockResolvedValue({
@@ -796,10 +795,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
         {
           filename: "sunset.png",
           mediaType: "image/png",
-          sizeBytes: bytes.byteLength,
-          sha256,
-          url: "https://storage.example/signed-image",
-          expiresAt: new Date(Date.now() + 60_000).toISOString(),
+          url: "https://ark.example/generated-image",
         },
       ],
       count: 1,
@@ -891,7 +887,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
         workspace_path: expect.stringContaining("generated-media"),
       },
     });
-    expect(String(fetchMock.mock.calls[0]?.[0])).toBe("https://storage.example/signed-image");
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe("https://ark.example/generated-image");
     expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ redirect: "error" });
     expect(fetchMock.mock.calls[0]?.[1]?.signal).toBeDefined();
   });

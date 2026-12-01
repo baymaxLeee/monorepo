@@ -284,6 +284,7 @@ export async function prepareCloudTurn(input: CloudTurnInput, toolCatalog: ToolC
     // The catalog is dynamic, so its string-keyed ToolSet cannot retain the caller-name literal type.
     experimental_toolCallers: resolvedTools.toolCallers as never,
     activeTools: resolvedTools.activeTools,
+    terminalTools: resolvedTools.terminalTools,
     toolOrder,
     toolApproval: resolvedTools.toolApproval,
     repairToolCall: async ({ toolCall, error }) => {

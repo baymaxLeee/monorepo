@@ -10,12 +10,13 @@ export function DropdownMenuContent({
   side = "bottom",
   sideOffset = 4,
   className,
+  collisionAvoidance,
   container,
   positionerStyle,
   style,
   ...props
 }: MenuPrimitive.Popup.Props &
-  Pick<MenuPrimitive.Positioner.Props, "align" | "alignOffset" | "side" | "sideOffset"> & {
+  Pick<MenuPrimitive.Positioner.Props, "align" | "alignOffset" | "side" | "sideOffset" | "collisionAvoidance"> & {
     container?: MenuPrimitive.Portal.Props["container"];
     positionerStyle?: MenuPrimitive.Positioner.Props["style"];
   }) {
@@ -28,6 +29,7 @@ export function DropdownMenuContent({
         alignOffset={alignOffset}
         side={side}
         sideOffset={sideOffset}
+        collisionAvoidance={collisionAvoidance}
         style={layerStyle}
       >
         <MenuPrimitive.Popup

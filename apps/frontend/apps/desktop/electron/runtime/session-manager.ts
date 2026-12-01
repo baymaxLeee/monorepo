@@ -761,7 +761,7 @@ export class DesktopSessionManager {
       orchestrator,
       attachmentRoot,
     );
-    const { tools, activeTools, toolCallers, toolOrder, toolSources } = buildAgentToolRouter(
+    const { tools, activeTools, terminalTools, toolCallers, toolOrder, toolSources } = buildAgentToolRouter(
       [...portableTools.manifests, ...mediaTools, ...executionManifests],
       pluginSet.manifests,
       { loadedTools: restoreToolLoadout(thread.messages) },
@@ -831,6 +831,7 @@ export class DesktopSessionManager {
         tools,
         toolApproval: orchestrator.toolApproval,
         activeTools,
+        terminalTools,
         toolOrder,
         experimental_toolCallers: toolCallers as never,
         maxOutputTokens: config.maxOutputTokens,

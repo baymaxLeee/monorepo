@@ -21,7 +21,7 @@ import { createBashTool } from "../execution/shell-tools.js";
 function execTool(launch: (args: BashCommandArgs) => Promise<OrchestratedCommandResult>) {
   return createBashTool(new CommandSessions(), launch);
 }
-import { manifestsToTools } from "../tools/core/manifest.js";
+import { defineAgentTool, manifestsToTools } from "../tools/core/manifest.js";
 import { isToolOutcome } from "../tools/core/outcome.js";
 import { createRuntimeInputQueue } from "./input-queue.js";
 import { createAgentLoop } from "./loop.js";
@@ -206,6 +206,66 @@ test("preserves every tool call emitted by one model response", async () => {
 
   await consume(agent);
   assert.deepEqual(executed.sort(), ["load_skill", "web_fetch"]);
+});
+
+test("a successful terminal tool result ends the loop without another model sampling step", async () => {
+  let calls = 0;
+  let executions = 0;
+  const manifest = defineAgentTool(
+    "generate_images",
+    tool({
+      inputSchema: z.object({}),
+      execute: async () => {
+        executions++;
+        return { files: ["image.png"] };
+      },
+    }),
+    { capability: "media", effect: "add", execution: "durable", trust: "closed", terminal: true },
+    { summary: "Generate images." },
+  );
+  const agent = createAgentLoop({
+    tools: manifestsToTools([manifest]),
+    terminalTools: [manifest.name],
+    model: model(() => {
+      calls++;
+      return [{ type: "tool-call", toolCallId: "image", toolName: "generate_images", input: "{}" }];
+    }),
+  });
+
+  const answer = await consume(agent);
+  assert.equal(calls, 1);
+  assert.equal(executions, 1);
+  assert.equal(answer.parts.filter(isToolUIPart).length, 1);
+});
+
+test("a failed terminal tool remains model-visible and does not terminate recovery", async () => {
+  let calls = 0;
+  const manifest = defineAgentTool(
+    "generate_images",
+    tool({
+      inputSchema: z.object({}),
+      execute: async (): Promise<{ files: string[] }> => {
+        throw new Error("provider unavailable");
+      },
+    }),
+    { capability: "media", effect: "add", execution: "durable", trust: "closed", terminal: true },
+    { summary: "Generate images." },
+  );
+  const agent = createAgentLoop({
+    tools: manifestsToTools([manifest]),
+    terminalTools: [manifest.name],
+    model: model((options) => {
+      calls++;
+      if (calls === 1) {
+        return [{ type: "tool-call", toolCallId: "image", toolName: "generate_images", input: "{}" }];
+      }
+      assert.match(JSON.stringify(options.prompt), /provider unavailable/);
+      return text;
+    }),
+  });
+
+  await consume(agent);
+  assert.equal(calls, 2);
 });
 for (const storage of ["cloud", "local"] as const) {
   test(`${storage}: capability question finishes without sandbox calls or synthetic user messages`, async () => {

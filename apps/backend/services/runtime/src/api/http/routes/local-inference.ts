@@ -11,7 +11,7 @@ import { MediaGenerationError, RequestError } from "../../../application/errors.
 import { inferenceResponse } from "../../../application/inference/policy.js";
 import { resolveInferenceProvider } from "../../../application/inference/service.js";
 import { workspaceFilename } from "../../../application/workspace-paths.js";
-import { storageClient, uploadAsset } from "../../../infrastructure/clients/storage.js";
+import { uploadAsset } from "../../../infrastructure/clients/storage.js";
 import { cancelTaskByOwner } from "../../../infrastructure/clients/worker.js";
 import { mediaCapabilitiesSchema, providerCapabilitySchema } from "../../../infrastructure/provider/capability.js";
 
@@ -79,7 +79,7 @@ const localMediaRequestSchema = z
         tool: z.literal("generate_images"),
         ownerRef: z.string().regex(/^[a-f0-9]{64}$/),
         input: generateImagesInputSchema,
-        references: z.array(localMediaReferenceSchema).max(5),
+        references: z.array(localMediaReferenceSchema).max(10),
       }),
       z.object({
         tool: z.literal("generate_video"),
@@ -119,25 +119,6 @@ function localMediaFilename(prompt: string, extension: string): string {
       .replace(/^-+|-+$/g, "")
       .slice(0, 40) || "media";
   return `${slug}.${extension}`;
-}
-
-async function delivery(file: {
-  assetId: string;
-  revisionId: string;
-  filename: string;
-  mediaType: string;
-  sizeBytes: number;
-  sha256: string;
-}) {
-  const capability = await storageClient().mintDelivery({ assetId: file.assetId, revisionId: file.revisionId });
-  return {
-    filename: file.filename,
-    mediaType: file.mediaType,
-    sizeBytes: file.sizeBytes,
-    sha256: file.sha256,
-    url: capability.url,
-    expiresAt: capability.expires_at,
-  };
 }
 
 async function publishLocalReferences(input: z.infer<typeof localMediaRequestSchema>["request"], signal: AbortSignal) {
@@ -200,7 +181,7 @@ localInferenceRoutes.post("/media", async (c) => {
       });
       return c.json({
         kind: "image" as const,
-        files: await Promise.all(result.images.map(delivery)),
+        files: result.images,
         count: result.count,
         failed: result.failed,
       });
@@ -217,7 +198,7 @@ localInferenceRoutes.post("/media", async (c) => {
     });
     return c.json({
       kind: "video" as const,
-      files: [await delivery(result.video)],
+      files: [result.video],
       durationSeconds: result.durationSeconds,
     });
   } catch (error) {

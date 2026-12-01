@@ -1,6 +1,5 @@
-import { secureProviderFetch } from "#runtime/provider-url";
-
 import { clampArkDuration } from "../../application/video/limits.js";
+import { secureProviderFetch } from "../provider/provider-url.js";
 
 const VIDEO_TASKS_PATH = "/contents/generations/tasks";
 
@@ -84,6 +83,11 @@ const SEEDANCE_REFERENCE_MEDIA_TYPES = new Set([
   "image/jpeg",
   "image/png",
   "image/webp",
+  "image/bmp",
+  "image/tiff",
+  "image/gif",
+  "image/heic",
+  "image/heif",
   "video/mp4",
   "video/quicktime",
   "audio/mpeg",
@@ -156,6 +160,7 @@ export async function createArkVideoTask(input: {
   seed?: number;
   ratio: string;
   resolution: string;
+  generateAudio: boolean;
   signal?: AbortSignal;
 }): Promise<string> {
   const caps = seedanceCaps(input.model);
@@ -175,6 +180,9 @@ export async function createArkVideoTask(input: {
     content,
     ratio: input.ratio,
     resolution: input.resolution,
+    generate_audio: input.generateAudio,
+    output_format: "mp4",
+    ...(inReferenceMode ? { omni_reference_task_type: "reference" } : {}),
     ...(input.seed != null ? { seed: input.seed } : {}),
     [caps.durationField]: durationValue,
   };
@@ -213,8 +221,10 @@ export async function generateArkImageUrl(input: {
   apiKey: string;
   model: string;
   prompt: string;
+  references?: string[];
+  size: string;
   signal?: AbortSignal;
-}): Promise<string> {
+}): Promise<{ url: string; outputFormat: string }> {
   const url = `${arkApiRoot(input.baseUrl)}/images/generations`;
   const response = await secureProviderFetch(url, {
     method: "POST",
@@ -225,6 +235,11 @@ export async function generateArkImageUrl(input: {
     body: JSON.stringify({
       model: input.model,
       prompt: input.prompt,
+      ...(input.references?.length
+        ? { image: input.references.length === 1 ? input.references[0] : input.references }
+        : {}),
+      size: input.size,
+      output_format: "png",
       response_format: "url",
     }),
     signal: input.signal,
@@ -233,12 +248,13 @@ export async function generateArkImageUrl(input: {
     const detail = (await response.text().catch(() => "")).slice(0, 300);
     throw new Error(`ark image generation failed: ${response.status} ${detail}`);
   }
-  const data = (await response.json()) as { data?: Array<{ url?: string }> };
-  const imageUrl = data.data?.[0]?.url;
+  const data = (await response.json()) as { data?: Array<{ url?: string; output_format?: string }> };
+  const generated = data.data?.[0];
+  const imageUrl = generated?.url;
   if (!imageUrl) {
     throw new Error("ark image generation returned no url");
   }
-  return imageUrl;
+  return { url: imageUrl, outputFormat: generated.output_format ?? "png" };
 }
 
 export async function getArkVideoTask(input: {

@@ -329,6 +329,8 @@ export interface components {
       ratio: string;
       resolution: string;
       durationSeconds: number;
+      /** @default true */
+      generateAudio: boolean;
       filename: string;
       idempotencyKey: string;
     };

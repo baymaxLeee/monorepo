@@ -13,6 +13,7 @@ import type { RemoteCheckpoint } from "../context/remote-compaction.js";
 import { compactBeforeSampling } from "../context/step-compaction.js";
 import { activeContextTokensFromUsage, runtimeTokenUsage } from "../context/usage.js";
 import { isUserInput } from "../context/user-retention.js";
+import { isToolOutcome } from "../tools/core/outcome.js";
 import type { RuntimeTurnSettings } from "./settings.js";
 
 type AgentLoopSettings<C extends Record<string, unknown>> = RuntimeTurnSettings<C>;
@@ -36,6 +37,8 @@ export function createAgentLoop<C extends Record<string, unknown>>(
     compactionRetry,
     onHistoryReplacement,
     stepCheckpoint,
+    terminalTools = [],
+    stopWhen,
     ...settings
   } = options;
   // SDK tool callers and workspace notifications also use the user role.
@@ -46,6 +49,22 @@ export function createAgentLoop<C extends Record<string, unknown>>(
   let previousModel = options.model;
   const wrap = (model: typeof options.model) =>
     wrapLanguageModel({ model, middleware: [addToolInputExamplesMiddleware(), ...middleware] });
+  const terminal = new Set(terminalTools);
+  const configuredStopConditions = Array.isArray(stopWhen) ? stopWhen : stopWhen ? [stopWhen] : [isLoopFinished()];
+  const successfulTerminalBatch = ({
+    steps,
+  }: {
+    steps: Array<{ toolResults: Array<{ toolName: string; output: unknown }> }>;
+  }) => {
+    const results = steps.at(-1)?.toolResults ?? [];
+    return (
+      results.length > 0 &&
+      results.every(
+        (result) =>
+          terminal.has(result.toolName) && isToolOutcome(result.output) && result.output.status === "completed",
+      )
+    );
+  };
   const prepareNextStep = async (step: Parameters<NonNullable<RuntimeTurnSettings<C>["prepareStep"]>>[0]) => {
     if (openInputs) await openInputs();
     if (step.stepNumber === 0) {
@@ -189,7 +208,7 @@ export function createAgentLoop<C extends Record<string, unknown>>(
     return { ...prepared, messages: local };
   };
   return new ToolLoopAgent<never, ToolSet, C>({
-    stopWhen: isLoopFinished(),
+    stopWhen: terminal.size > 0 ? [...configuredStopConditions, successfulTerminalBatch] : configuredStopConditions,
     ...settings,
     id: settings.id ?? "runtime-agent",
     model: wrap(options.model),

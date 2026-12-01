@@ -114,6 +114,19 @@ test("router finalization keeps direct, deferred, model-only, code-mode-only and
   assert.ok(router.activeTools.includes("code_only"));
   assert.ok(!router.activeTools.includes("hidden"));
   assert.ok(router.activeTools.includes("tool_search"));
+  assert.deepEqual(router.terminalTools, []);
+});
+
+test("router exposes terminal tools as an immutable loop policy", () => {
+  const terminal = defineAgentTool(
+    "generate_images",
+    tool({ description: "generate", inputSchema: z.object({}), execute: async () => ({ file: "done" }) }),
+    { capability: "media", effect: "add", execution: "durable", trust: "closed", terminal: true },
+    { summary: "Generate an image." },
+  );
+  const router = buildAgentToolRouter([terminal], []);
+
+  assert.deepEqual(router.terminalTools, ["generate_images"]);
 });
 
 test("restored discoveries load once and append their schemas after the hot surface", () => {

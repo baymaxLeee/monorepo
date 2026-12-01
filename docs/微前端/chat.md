@@ -16,6 +16,6 @@
 - Cloud Plan 由 `tool-upload_artifacts` 批量结果投影成 `data-file`，携带稳定的运行时文件引用；后续 run 从服务端会话历史和 conversation-file registry 恢复。后端把该不可变 Plan 导入 `/workspace/sources/saved/<file_id>/`，runtime contract 要求先用 Bash 完整读取。Desktop Plan 直接保存在用户选择的本地 workspace，不经过上传或 `data-file`。执行结束后按钮变为“再次执行”而不是永久禁用，后续点击仍携带稳定 id，不依赖长对话里的旧计划内容。
 - `generate_images`、`generate_video` 和 Cloud `upload_artifacts` 的官方 tool output 保持普通工具生命周期；流层把其中已持久化的文件逐个投影为 `data-file` 正文 file tag，不再渲染图片/视频专用预览卡，也不复制成原生 `file` part。点击 tag 后统一由 Cloud 或本地 ArtifactPanel 预览、下载及在支持时编辑。Desktop 不注册上传工具；其他本地成果仍用 `./` 工作区相对 Markdown 链接打开同一面板。
 - HTML artifact 使用独立右侧普通 iframe，按浏览器原生语义开放脚本、模块、表单、存储、导航、Canvas/WebGL、Worker、媒体和交互能力，不维护 sandbox allow-list。完整正文经 Chat 的鉴权 file delivery facade 按需加载，不进入聊天消息。Markdown/Plan file id 在同一面板只读渲染。
-- 图片和视频生成工具等待生成并持久化文件；终态直接投影为统一文件引用，模型不得再调用 `upload_artifacts` 重复发布。
+- 图片和视频 Workflow 只返回内部 Ark 临时 URL；Cloud 在生成工具内写入 active sandbox 并走一次统一 artifact publication，Desktop 原子写入 workspace。URL 不进入会话，成功 terminal batch 在唯一持久化完成后直接结束 Agent loop 并投影统一文件引用，不再存在后续 Bash 或 `upload_artifacts` step。
 
 普通 CRUD 使用 `@repo/api`；禁止跨 MFE import，跨域通信使用 `@repo/runtime` 事件总线。

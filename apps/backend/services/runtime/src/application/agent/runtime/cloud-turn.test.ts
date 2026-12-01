@@ -47,6 +47,7 @@ const videoInput: GenerateVideoInput = {
   duration_seconds: 4,
   resolution: "480p",
   ratio: "16:9",
+  generate_audio: true,
 };
 
 test("active tool instrumentation awaits image and video as one terminal result", async () => {

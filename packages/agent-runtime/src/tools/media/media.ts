@@ -11,14 +11,16 @@ export const videoAspectRatioSchema = z.enum(["adaptive", "16:9", "4:3", "1:1", 
 
 const imageReferenceFileIdsSchema = z
   .array(z.string().min(1).max(4096))
-  .max(5)
-  .describe("Image file handles from this conversation to use as generation or editing references.");
+  .max(10)
+  .describe(
+    "Every user-designated image file handle from this conversation, in the user's intended order. Ark Seedream receives these exact files as its image string or string[] input.",
+  );
 
 const videoReferenceFileIdsSchema = z
   .array(z.string().min(1).max(4096))
   .max(50)
   .describe(
-    "Image, video, or audio file handles from this conversation to use as multimodal generation or editing references. Supported types and counts follow the configured video model capability.",
+    "Every user-designated image, video, or audio file handle from this conversation, preserving order within each media type. Ark Seedance receives them as reference_image, reference_video, or reference_audio content; the prompt should refer to same-type items as 图片1/视频1/音频1, etc. Supported counts follow the configured model capability.",
   );
 
 export const generateImagesInputSchema = z.object({
@@ -38,6 +40,7 @@ export const generateVideoInputSchema = z.object({
   duration_seconds: z.number().int().min(4).max(30).describe("Confirmed clip duration in seconds."),
   resolution: videoResolutionSchema.describe("Confirmed video resolution."),
   ratio: videoAspectRatioSchema.describe("Confirmed video aspect ratio, or adaptive for reference-guided generation."),
+  generate_audio: z.boolean().describe("Whether the generated video must contain synchronized audio."),
   filename: z.string().min(1).max(160).optional(),
 });
 
@@ -80,7 +83,7 @@ export function createMediaToolManifests<CONTEXT extends Record<string, unknown>
     "generate_images",
     tool<GenerateImagesInput, GeneratedImagesOutput, CONTEXT>({
       description:
-        "Generate or edit images with the configured Seedream capability from complete prompts and optional conversation image references. This call can take several minutes and returns only after durable generation and file publication finish. The generated files are automatically presented to the user; do not call upload_artifacts or add Markdown image links for them.",
+        "Generate images with the configured Seedream capability from complete prompts and optional conversation image references. Include every image attachment the user asks to use in reference_file_ids; video and audio are not valid Seedream image inputs. This call can take several minutes and returns only after durable generation and file publication finish. Its successful result is the terminal user-visible deliverable and ends the Agent loop automatically.",
       inputSchema: generateImagesInputSchema,
       inputExamples: [
         {
@@ -102,6 +105,7 @@ export function createMediaToolManifests<CONTEXT extends Record<string, unknown>
       effect: "add",
       trust: "closed",
       execution: "durable",
+      terminal: true,
       uiKind: "image-gallery",
     },
     {
@@ -111,8 +115,9 @@ export function createMediaToolManifests<CONTEXT extends Record<string, unknown>
         "Immediately before every call, use ask_user once to confirm resolution, aspect ratio, and image count. Then call this as the final work-producing tool; do not run it in parallel with other tools.",
       ],
       constraints: [
+        "Preserve the user's prompt details and pass every user-designated image attachment in reference_file_ids in the intended order.",
         "Wait for the terminal tool result before answering.",
-        "Do not republish returned files with upload_artifacts.",
+        "The host presents the returned files automatically; no later tool call or Markdown image link is needed.",
       ],
       parallelizable: false,
     },
@@ -122,7 +127,7 @@ export function createMediaToolManifests<CONTEXT extends Record<string, unknown>
     "generate_video",
     tool<GenerateVideoInput, GeneratedVideoOutput, CONTEXT>({
       description:
-        "Generate or edit one video clip with Seedance 2.5 from a complete prompt and optional conversation image, video, and audio references. This call can take many minutes and returns only after the durable provider task completes and the video is published. The generated file is automatically presented to the user; do not call upload_artifacts or add a duplicate Markdown link for it.",
+        "Generate one new video clip with Seedance 2.5 from a complete prompt and optional conversation image, video, and audio references. Include every attachment the user asks to use in reference_file_ids. This call can take many minutes and returns only after the durable provider task completes and the video is published. Its successful result is the terminal user-visible deliverable and ends the Agent loop automatically.",
       inputSchema: generateVideoInputSchema,
       inputExamples: [
         {
@@ -132,6 +137,7 @@ export function createMediaToolManifests<CONTEXT extends Record<string, unknown>
             duration_seconds: 5,
             resolution: "1080p",
             ratio: "16:9",
+            generate_audio: true,
           },
         },
       ],
@@ -145,16 +151,18 @@ export function createMediaToolManifests<CONTEXT extends Record<string, unknown>
       effect: "add",
       trust: "closed",
       execution: "durable",
+      terminal: true,
       uiKind: "video",
     },
     {
       summary: "Generate a video clip and wait for its durable file. Search aliases: 视频生成, 生成视频.",
       prerequisites: [
-        "Immediately before every call, use ask_user once to confirm resolution, aspect ratio, and duration. Then call this as the final work-producing tool; do not run it in parallel with other tools.",
+        "Immediately before every call, use ask_user once to confirm resolution, aspect ratio, duration, and whether the output includes audio. Then call this as the final work-producing tool; do not run it in parallel with other tools.",
       ],
       constraints: [
+        "Preserve the user's prompt details and pass every user-designated image, video, and audio attachment in reference_file_ids. Keep order within each media type and reference them in the prompt as 图片1/视频1/音频1, etc.",
         "Do not create a storyboard approval workflow. Wait for the terminal tool result before answering.",
-        "Do not republish the returned file with upload_artifacts.",
+        "The host presents the returned file automatically; no later tool call or duplicate Markdown link is needed.",
       ],
       parallelizable: false,
     },

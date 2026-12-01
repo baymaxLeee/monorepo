@@ -82,6 +82,7 @@ test("video generation validates a frozen provider capability without business i
     ratio: "16:9",
     resolution: "720p",
     durationSeconds: 4,
+    generateAudio: true,
     idempotencyKey: "tool-call",
   };
   const valid = definition.inputSchema.safeParse(input);

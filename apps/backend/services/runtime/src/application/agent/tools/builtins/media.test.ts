@@ -3,7 +3,45 @@ import test from "node:test";
 
 import { asSchema } from "ai";
 
-import { createMediaToolManifests } from "./media.js";
+import { createMediaToolManifests, persistGeneratedMediaFile } from "./media.js";
+
+test("generated media downloads into the active sandbox and enters the artifact publisher exactly once", async () => {
+  const calls: string[] = [];
+  let written = Buffer.alloc(0);
+  const published = {
+    file_id: "file-id",
+    filename: "generated.png",
+    title: "generated.png",
+    media_type: "image/png",
+    kind: "artifact" as const,
+    etag: '"etag"',
+    updated: false,
+    workspace_path: "/workspace/generated-media/task/generated.png",
+  };
+  const sandbox = {
+    writeFile: async ({ content }: { content: ReadableStream<Uint8Array> }) => {
+      calls.push("writeFile");
+      written = Buffer.from(await new Response(content).arrayBuffer());
+    },
+    save: async (path: string, publication: { toolCallId: string; artifactIndex: number }) => {
+      calls.push(`save:${path}:${publication.toolCallId}:${publication.artifactIndex}`);
+      return published;
+    },
+  } as unknown as Parameters<typeof persistGeneratedMediaFile>[0]["sandbox"];
+
+  const result = await persistGeneratedMediaFile({
+    sandbox,
+    file: { url: "https://ark.example/generated.png", filename: "generated.png", mediaType: "image/png" },
+    path: "/workspace/generated-media/task/generated.png",
+    toolCallId: "tool-call",
+    artifactIndex: 0,
+    download: async () => new Response(new Uint8Array([1, 2, 3])),
+  });
+
+  assert.deepEqual(calls, ["writeFile", "save:/workspace/generated-media/task/generated.png:tool-call:0"]);
+  assert.deepEqual(written, Buffer.from([1, 2, 3]));
+  assert.deepEqual(result, { ...published, size_bytes: 3 });
+});
 
 test("media tools expose fixed-model durable generation with explicit user-confirmed parameters", async () => {
   const manifests = createMediaToolManifests();
@@ -39,6 +77,7 @@ test("media tools expose fixed-model durable generation with explicit user-confi
   assert.deepEqual(imageSchema.required?.sort(), ["aspect_ratio", "prompts", "reference_file_ids", "resolution"]);
   assert.deepEqual(videoSchema.required?.sort(), [
     "duration_seconds",
+    "generate_audio",
     "prompt",
     "ratio",
     "reference_file_ids",

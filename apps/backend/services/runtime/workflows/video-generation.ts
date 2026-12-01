@@ -1,4 +1,4 @@
-import { getStepMetadata, getWorkflowMetadata } from "workflow";
+import { getWorkflowMetadata } from "workflow";
 import { z } from "zod";
 
 import { ARK_DURATION_MAX, ARK_DURATION_MIN } from "../src/application/video/limits.js";
@@ -28,6 +28,7 @@ export const videoGenerationInputSchema = z.object({
   ratio: z.string().min(1),
   resolution: z.string().min(1),
   durationSeconds: z.number().int().min(ARK_DURATION_MIN).max(ARK_DURATION_MAX),
+  generateAudio: z.boolean().default(true),
   filename: z.string().min(1).max(160),
   idempotencyKey: z.string().min(1).max(120),
 });
@@ -87,6 +88,7 @@ async function createVideoStep(input: VideoGenerationInput): Promise<string> {
       seconds: input.durationSeconds,
       ratio: input.ratio,
       resolution: input.resolution,
+      generateAudio: input.generateAudio,
       signal: AbortSignal.any([cancellation.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]),
     });
     await recordExternalTask(workflowRunId, `provider:${providerTaskId}`);
@@ -151,49 +153,6 @@ async function waitForVideoStep(input: {
   }
 }
 
-async function persistVideoStep(input: { taskId: string; filename: string; idempotencyKey: string; videoUrl: string }) {
-  "use step";
-  const [{ secureProviderFetch }, { observeTaskCancellation }, { recordExternalTask }, storageModule] =
-    await Promise.all([
-      import("#runtime/provider-url"),
-      import("../src/application/tasks/cancellation.js"),
-      import("../src/application/tasks/notify.js"),
-      import("../src/infrastructure/clients/storage-media.js"),
-    ]);
-  const { claimTaskAsset, uploadAsset } = storageModule;
-  const { stepId } = getStepMetadata();
-  const { workflowRunId } = getWorkflowMetadata();
-  const cancellation = observeTaskCancellation(workflowRunId);
-  try {
-    const response = await secureProviderFetch(input.videoUrl, { signal: cancellation.signal });
-    if (!response.ok || !response.body) throw new Error(`video download failed: ${response.status}`);
-    const rawLength = response.headers.get("content-length");
-    const contentLength = rawLength == null ? undefined : Number(rawLength);
-    const asset = await uploadAsset({
-      filename: input.filename,
-      mediaType: "video/mp4",
-      category: "generated-video",
-      body: response.body,
-      contentLength:
-        contentLength !== undefined && Number.isSafeInteger(contentLength) && contentLength >= 0
-          ? contentLength
-          : undefined,
-      idempotencyKey: input.idempotencyKey || stepId,
-      signal: cancellation.signal,
-    });
-    await claimTaskAsset({
-      taskId: input.taskId,
-      slot: "video:final",
-      assetId: asset.assetId,
-      revisionId: asset.revisionId,
-    });
-    await recordExternalTask(workflowRunId, "asset:video:final");
-    return asset;
-  } finally {
-    cancellation.dispose();
-  }
-}
-
 async function claimTask(taskId: string): Promise<void> {
   "use step";
   const { claimTaskStep } = await import("../src/application/tasks/binding.js");
@@ -208,20 +167,11 @@ export async function videoGenerationWorkflow(input: VideoGenerationInput, taskI
   if (snapshot.status !== "succeeded" || !snapshot.videoUrl) {
     throw new Error(snapshot.error || `video provider ended with status ${snapshot.status}`);
   }
-  const video = await persistVideoStep({
-    taskId,
-    filename: input.filename,
-    idempotencyKey: input.idempotencyKey,
-    videoUrl: snapshot.videoUrl,
-  });
   return {
     video: {
-      assetId: video.assetId,
-      revisionId: video.revisionId,
-      filename: video.filename,
-      mediaType: video.mediaType,
-      sizeBytes: video.sizeBytes,
-      sha256: video.sha256,
+      url: snapshot.videoUrl,
+      filename: input.filename,
+      mediaType: "video/mp4",
     },
     durationSeconds: input.durationSeconds ?? null,
   };

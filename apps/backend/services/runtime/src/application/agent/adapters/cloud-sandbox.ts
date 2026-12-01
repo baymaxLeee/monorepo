@@ -908,20 +908,16 @@ rm -- ${shellQuote(absolute)}`,
     const path = writableSandboxPath(candidate);
     const workspacePath = `/workspace/${path}`;
     if (!isValidWorkspacePath(workspacePath)) throw new Error("Invalid workspace file path.");
-    const session = await this.ensure(signal);
     const baseline = (await this.deps.checkout(this.context)).find((file) => file.workspace_path === workspacePath);
     if (!baseline) {
       const published = (await this.deps.files({ sessionId: this.context.sessionId })).find(
         (file) => file.workspace_state === "live" && file.workspace_path === workspacePath,
       );
       if (published) {
-        const digest = await this.fileDigest(session.id, path, this.operationSignal(signal));
-        if (digest !== published.sha256) {
-          throw new Error("Workspace file conflicts with a file published after this sandbox checkout.");
-        }
-        return publishedFileResult(published, false);
+        throw new Error("Workspace path is already a published Session file and cannot be uploaded again.");
       }
     }
+    const session = await this.ensure(signal);
     const filename = path.split("/").at(-1)!;
     const occurrenceId = createHash("sha256")
       .update(

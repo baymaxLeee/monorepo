@@ -84,7 +84,7 @@ const imageGenerationTaskPayloadSchema = {
       items: { type: "string", minLength: 1, maxLength: 4_000 },
     },
     size: { type: "string", pattern: "^\\d+x\\d+$" },
-    references: { type: "array", maxItems: 5, items: ref("ImageReference") },
+    references: { type: "array", maxItems: 10, items: ref("ImageReference") },
     idempotencyKey: { type: "string", minLength: 1, maxLength: 120 },
   },
 };
@@ -110,6 +110,7 @@ const videoGenerationTaskPayloadSchema = {
     ratio: { type: "string" },
     resolution: { type: "string" },
     durationSeconds: { type: "integer", minimum: 4, maximum: 30 },
+    generateAudio: { type: "boolean", default: true },
     filename: { type: "string", minLength: 1, maxLength: 160 },
     idempotencyKey: { type: "string", minLength: 1, maxLength: 120 },
   },

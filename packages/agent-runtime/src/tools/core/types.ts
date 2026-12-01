@@ -33,6 +33,10 @@ export interface AgentToolPolicy {
   pluginId?: string;
   sourceProjection?: ToolSourceProjection;
   streaming?: boolean;
+  /** A successful batch containing only terminal tools ends the Agent loop at
+   * the tool result. The published result is the user-visible completion; no
+   * follow-up model sampling is allowed. */
+  terminal?: boolean;
   uiKind?: "artifact" | "ask-user" | "image-gallery" | "todo-list" | "video" | "terminal" | "subagent" | "agent-ui";
 }
 
