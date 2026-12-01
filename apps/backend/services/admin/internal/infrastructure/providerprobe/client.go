@@ -134,22 +134,43 @@ func thinkingToolChoiceUnsupported(err error) bool {
 }
 
 func (c Client) probeImage(ctx context.Context, request application.ProviderProbeRequest) (string, error) {
-	if err := c.probeArkDataPlane(ctx, request); err != nil {
+	status, err := c.probeArkModel(ctx, request)
+	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("Ark API authenticated; image model %s was not invoked", request.Model), nil
+	return fmt.Sprintf("Ark API authenticated; image model %s is %s and was not invoked", request.Model, status), nil
 }
 
 func (c Client) probeVideo(ctx context.Context, request application.ProviderProbeRequest) (string, error) {
-	if err := c.probeArkDataPlane(ctx, request); err != nil {
+	status, err := c.probeArkModel(ctx, request)
+	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("Ark video API authenticated; model %s was not invoked", request.Model), nil
+	return fmt.Sprintf("Ark video API authenticated; model %s is %s and was not invoked", request.Model, status), nil
 }
 
-func (c Client) probeArkDataPlane(ctx context.Context, request application.ProviderProbeRequest) error {
-	_, err := c.doJSON(ctx, http.MethodGet, apiRoot(request.BaseURL)+"/contents/generations/tasks?page_num=1&page_size=1", request.APIKey, nil)
-	return err
+func (c Client) probeArkModel(ctx context.Context, request application.ProviderProbeRequest) (string, error) {
+	response, err := c.doJSON(ctx, http.MethodGet, apiRoot(request.BaseURL)+"/models", request.APIKey, nil)
+	if err != nil {
+		return "", err
+	}
+	models, _ := response["data"].([]any)
+	for _, value := range models {
+		model, _ := value.(map[string]any)
+		id, _ := model["id"].(string)
+		if id != request.Model {
+			continue
+		}
+		status, _ := model["status"].(string)
+		if status == "" {
+			return "", fmt.Errorf("api: model %s has no availability status", request.Model)
+		}
+		if !strings.EqualFold(status, "Published") {
+			return "", fmt.Errorf("api: model %s is %s, not Published", request.Model, status)
+		}
+		return status, nil
+	}
+	return "", fmt.Errorf("api: model %s is not available to this API key", request.Model)
 }
 
 func (c Client) probeEmbedding(ctx context.Context, request application.ProviderProbeRequest) (string, error) {

@@ -58,9 +58,13 @@ test("active tool instrumentation awaits image and video as one terminal result"
         kind: "image",
         images: [
           {
-            file_id: "image-file",
+            file_id: "a".repeat(32),
             filename: "image.png",
+            title: "image.png",
             media_type: "image/png",
+            kind: "artifact",
+            etag: `"${"b".repeat(32)}"`,
+            updated: false,
             size_bytes: 3,
             workspace_path: "/workspace/image.png",
           },
@@ -74,9 +78,13 @@ test("active tool instrumentation awaits image and video as one terminal result"
       return {
         kind: "video",
         file: {
-          file_id: "video-file",
+          file_id: "c".repeat(32),
           filename: "video.mp4",
+          title: "video.mp4",
           media_type: "video/mp4",
+          kind: "artifact",
+          etag: `"${"d".repeat(32)}"`,
+          updated: false,
           size_bytes: 4,
           workspace_path: "/workspace/video.mp4",
         },

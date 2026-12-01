@@ -102,6 +102,12 @@ export function createPublishedAgentPartStream<TOOLS extends ToolSet>(input: {
   const reader = sdkStream.getReader();
   let closed = false;
   let fileIndex = 0;
+  const projectedFileIds = new Set(
+    input.originalMessages
+      .filter((message) => message.role === "assistant" && message.id === input.assistantMessageId)
+      .flatMap((message) => message.parts)
+      .flatMap((part) => (part.type === "data-file" ? [part.id] : [])),
+  );
 
   const stream = new ReadableStream<UIMessageChunk>({
     async pull(controller) {
@@ -128,7 +134,11 @@ export function createPublishedAgentPartStream<TOOLS extends ToolSet>(input: {
               enqueue(published);
             } else {
               enqueue(chunk);
-              for (const file of fileDataChunks(chunk)) enqueue(file);
+              for (const file of fileDataChunks(chunk)) {
+                if (file.type !== "data-file" || projectedFileIds.has(file.id)) continue;
+                projectedFileIds.add(file.id);
+                enqueue(file);
+              }
             }
             return;
           }

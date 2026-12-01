@@ -1,12 +1,33 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import type { ApprovalReviewDecision, ApprovalReviewer } from "./approval-reviewer.js";
 import { ExecPolicy } from "./exec-policy.js";
 import { ToolOrchestrator, type SandboxAttemptResult } from "./orchestrator.js";
 import { compilePermissionProfile, type PermissionProfile } from "./permissions.js";
 import { SessionServices } from "./session-services.js";
 
 const workspace = compilePermissionProfile(":workspace", { workspaceRoot: "/workspace" }).profile;
+
+function reviewer(
+  decision: ApprovalReviewDecision | Error,
+  requests: Parameters<ApprovalReviewer["review"]>[0][] = [],
+): ApprovalReviewer {
+  return {
+    async review(request) {
+      requests.push(request);
+      if (decision instanceof Error) throw decision;
+      return decision;
+    },
+  };
+}
+
+const approved: ApprovalReviewDecision = {
+  outcome: "approve",
+  riskLevel: "low",
+  userAuthorization: "high",
+  reason: "the user explicitly requested this external update",
+};
 
 function orchestrator(permissionProfile: PermissionProfile = workspace) {
   return new ToolOrchestrator({
@@ -703,10 +724,89 @@ test("on-request approval does not interrupt public reads but still guards exter
   );
 });
 
-test("granular approval never silently grants an open-world write", async () => {
+test("granular approval delegates reviewable actions to one independent reviewer decision", async () => {
+  const requests: Parameters<ApprovalReviewer["review"]>[0][] = [];
   const runtime = new ToolOrchestrator({
     approvalPolicy: "granular",
     permissionProfile: workspace,
+    approvalReviewer: reviewer(approved, requests),
+  });
+  const call = {
+    toolCall: {
+      toolCallId: "external-write",
+      toolName: "external_write",
+      input: { target: "issue-123" },
+      toolMetadata: {
+        agent: {
+          capability: "external",
+          effect: "write",
+          trust: "open-world",
+          execution: "inline",
+          source: "builtin",
+        },
+      },
+    },
+    messages: [{ role: "user", content: "Update issue 123" }],
+  } as never;
+  const first = await runtime.toolApproval(call);
+  const repeated = await runtime.toolApproval(call);
+
+  assert.deepEqual(first, { type: "approved", reason: approved.reason });
+  assert.deepEqual(repeated, first);
+  assert.equal(requests.length, 1);
+  assert.deepEqual(requests[0], {
+    toolCallId: "external-write",
+    category: "external-side-effect",
+    reason: "tool acts on an open-world target",
+    action: { toolName: "external_write", input: { target: "issue-123" } },
+    messages: [{ role: "user", content: "Update issue 123" }],
+  });
+  assert.equal(Object.isFrozen(requests[0]?.action), true);
+  assert.equal(Object.isFrozen(requests[0]?.action.input), true);
+});
+
+test("granular reviewer can deny or escalate a reviewable action", async () => {
+  const call = {
+    toolCall: {
+      toolCallId: "external-write",
+      toolName: "external_write",
+      input: {},
+      toolMetadata: {
+        agent: {
+          capability: "external",
+          effect: "write",
+          trust: "open-world",
+          execution: "inline",
+          source: "builtin",
+        },
+      },
+    },
+    messages: [],
+  } as never;
+  for (const [outcome, expected] of [
+    ["deny", "denied"],
+    ["escalate", "user-approval"],
+  ] as const) {
+    const runtime = new ToolOrchestrator({
+      approvalPolicy: "granular",
+      permissionProfile: workspace,
+      approvalReviewer: reviewer({
+        outcome,
+        riskLevel: "high",
+        userAuthorization: "low",
+        reason: `${outcome} this action`,
+      }),
+    });
+    const decision = await runtime.toolApproval(call);
+    assert.deepEqual(decision, { type: expected, reason: `${outcome} this action` });
+  }
+});
+
+test("granular reviewer failure is denied closed", async () => {
+  const runtime = new ToolOrchestrator({
+    approvalPolicy: "granular",
+    permissionProfile: workspace,
+    approvalReviewer: reviewer(new Error("review service unavailable")),
   });
   const decision = await runtime.toolApproval({
     toolCall: {
@@ -726,7 +826,31 @@ test("granular approval never silently grants an open-world write", async () => 
     messages: [],
   } as never);
 
-  assert.deepEqual(decision, { type: "user-approval", reason: "tool acts on an open-world target" });
+  assert.deepEqual(decision, {
+    type: "denied",
+    reason: "automatic risk review failed: reviewer unavailable",
+  });
+});
+
+test("human-only dangerous command admission bypasses the automatic reviewer", async () => {
+  const requests: Parameters<ApprovalReviewer["review"]>[0][] = [];
+  const runtime = new ToolOrchestrator({
+    approvalPolicy: "granular",
+    permissionProfile: workspace,
+    approvalReviewer: reviewer(approved, requests),
+    execPolicy: new ExecPolicy(),
+  });
+  const decision = await runtime.toolApproval({
+    toolCall: {
+      toolCallId: "forced-delete",
+      toolName: "bash",
+      input: { command: "rm -rf ./build", sandbox_permissions: "use_default" },
+    },
+    messages: [{ role: "user", content: "Clean generated output" }],
+  } as never);
+
+  assert.deepEqual(decision, { type: "user-approval", reason: "forced deletion requires explicit review" });
+  assert.equal(requests.length, 0);
 });
 
 test("only full access skips MCP review, including for plugins with unknown effects", async () => {

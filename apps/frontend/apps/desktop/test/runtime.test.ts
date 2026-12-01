@@ -770,6 +770,17 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     expect(requests[1].options.tools?.map((candidate) => candidate.name)).toEqual(
       expect.arrayContaining(["generate_images", "generate_video"]),
     );
+    const generateImages = requests[1].options.tools?.find((candidate) => candidate.name === "generate_images");
+    expect(generateImages).toMatchObject({
+      strict: true,
+      inputSchema: {
+        type: "object",
+        required: ["prompts", "resolution", "aspect_ratio", "reference_file_ids"],
+        properties: {
+          prompts: { type: "array", items: { type: "string" } },
+        },
+      },
+    });
   });
 
   it("runs a discovered media tool through the injected host port and persists its verified file", async () => {
@@ -869,6 +880,17 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     );
     expect(await readFile(generated)).toEqual(Buffer.from(bytes));
     expect(JSON.stringify(completed.messages)).toContain("generated-media");
+    const generatedFileParts = completed.messages
+      .flatMap((message) => message.parts)
+      .filter((part) => part.type === "data-file");
+    expect(generatedFileParts).toHaveLength(1);
+    expect(generatedFileParts[0]).toMatchObject({
+      data: {
+        filename: "sunset.png",
+        media_type: "image/png",
+        workspace_path: expect.stringContaining("generated-media"),
+      },
+    });
     expect(String(fetchMock.mock.calls[0]?.[0])).toBe("https://storage.example/signed-image");
     expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ redirect: "error" });
     expect(fetchMock.mock.calls[0]?.[1]?.signal).toBeDefined();

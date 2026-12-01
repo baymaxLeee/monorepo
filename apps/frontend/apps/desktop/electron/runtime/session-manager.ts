@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { LanguageModelV4Middleware } from "@ai-sdk/provider";
 import {
   toAgentUIMessageStream,
+  fileDataChunks,
   RuntimeTurn,
   startTurnTimer,
   approvalRequestIdentity,
@@ -43,6 +44,7 @@ import {
   restoreToolLoadout,
   MODEL_STREAM_RETRIES,
   createModelStreamRetryPolicy,
+  createModelApprovalReviewer,
   retryableModelStreamMiddleware,
   toolOutcomeSchema,
   askUserInputSchema,
@@ -745,6 +747,10 @@ export class DesktopSessionManager {
         immutableWriteRoots: this.options.controlDirectories,
       },
       execPolicy: new ExecPolicy(),
+      approvalReviewer: createModelApprovalReviewer(
+        () => model,
+        () => signal,
+      ),
       sessionServices: session.services,
     });
     scope.defer(() => orchestrator.close());
@@ -911,6 +917,12 @@ export class DesktopSessionManager {
         }),
         onError: (error) => failureMessage(error, "本地执行失败"),
       });
+      const projectedFileIds = new Set(
+        original
+          .filter((message) => message.role === "assistant" && message.id === assistantId)
+          .flatMap((message) => message.parts)
+          .flatMap((part) => (part.type === "data-file" ? [part.id] : [])),
+      );
       let bytes = 0;
       const observed = stream.pipeThrough(
         new TransformStream<UIMessageChunk, UIMessageChunk>({
@@ -919,6 +931,14 @@ export class DesktopSessionManager {
             if (bytes > 16 * 1024 * 1024) throw new Error("当前轮次输出过大，请分步执行");
             this.emitStreamChunk(thread.id, incoming);
             controller.enqueue(incoming);
+            for (const file of fileDataChunks(incoming)) {
+              if (file.type !== "data-file" || projectedFileIds.has(file.id)) continue;
+              projectedFileIds.add(file.id);
+              bytes += Buffer.byteLength(JSON.stringify(file));
+              if (bytes > 16 * 1024 * 1024) throw new Error("当前轮次输出过大，请分步执行");
+              this.emitStreamChunk(thread.id, file);
+              controller.enqueue(file);
+            }
           },
         }),
       );

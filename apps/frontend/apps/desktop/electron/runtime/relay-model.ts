@@ -52,15 +52,18 @@ function normalizedRelayStream(stream: ReadableStream<LanguageModelV4StreamPart>
   );
 }
 function transportOptions(options: LanguageModelV4CallOptions) {
-  const { prompt, tools, toolChoice, temperature, topP, reasoning, maxOutputTokens } = options;
+  const { prompt, tools, toolChoice, temperature, topP, reasoning, responseFormat, maxOutputTokens } = options;
   // SDK provider metadata can contain response identifiers. The local journal
   // supplies the complete context; do not turn a local thread into remote state.
   return JSON.parse(
-    JSON.stringify({ prompt, tools, toolChoice, temperature, topP, reasoning, maxOutputTokens }, (key, value) => {
-      if (key === "providerOptions") return undefined;
-      if (value instanceof Uint8Array) return Buffer.from(value).toString("base64");
-      return value;
-    }),
+    JSON.stringify(
+      { prompt, tools, toolChoice, temperature, topP, reasoning, responseFormat, maxOutputTokens },
+      (key, value) => {
+        if (key === "providerOptions") return undefined;
+        if (value instanceof Uint8Array) return Buffer.from(value).toString("base64");
+        return value;
+      },
+    ),
   );
 }
 export function relayModel(config: InferenceConfig, call: RelayCall): LanguageModelV4 {

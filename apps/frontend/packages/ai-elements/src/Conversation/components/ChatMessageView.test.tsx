@@ -309,6 +309,50 @@ test("cloud upload stays observable beside the persistent local file tag", () =>
   expect(props.onOpenWorkspaceFile).toHaveBeenCalledWith("src/demo.js");
 });
 
+test("generated media stays observable beside one persistent file tag without a preview card", () => {
+  const fileId = "e".repeat(32);
+  const file = {
+    file_id: fileId,
+    filename: "sunset.png",
+    title: "sunset.png",
+    media_type: "image/png",
+    kind: "artifact",
+    etag: `"${"f".repeat(32)}"`,
+    updated: false,
+    workspace_path: "/workspace/generated-media/sunset.png",
+  };
+  render(
+    <ChatMessageView
+      {...props}
+      message={{
+        id: "message",
+        role: "assistant",
+        parts: [
+          {
+            type: "tool-generate_images",
+            toolCallId: "image",
+            state: "output-available",
+            input: { prompts: ["sunset"] },
+            toolMetadata: { agent: { uiKind: "image-gallery" } },
+            output: {
+              ok: true,
+              status: "completed",
+              data: { kind: "image", images: [{ ...file, size_bytes: 3 }], count: 1, failed: 0 },
+            },
+          },
+          { type: "data-file", id: fileId, data: file },
+        ],
+      }}
+    />,
+  );
+
+  expect(screen.getByRole("button", { name: /generate_images\s*已完成/ })).toBeTruthy();
+  expect(screen.getAllByText("sunset.png")).toHaveLength(1);
+  expect(screen.queryByRole("button", { name: "预览" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "打开文件 sunset.png" }));
+  expect(props.onOpenWorkspaceFile).toHaveBeenCalledWith("/workspace/generated-media/sunset.png");
+});
+
 test("artifact metadata never replaces the observable tool shell with a preview card", () => {
   render(
     message({

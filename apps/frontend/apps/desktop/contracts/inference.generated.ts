@@ -62,6 +62,21 @@ export const inferenceRequestSchema = z.strictObject({
     temperature: z.number().min(0).max(2).optional(),
     topP: z.number().min(0).max(1).optional(),
     reasoning: z.enum(["provider-default", "none", "minimal", "low", "medium", "high", "xhigh", "max"]).optional(),
+    responseFormat: z
+      .union([
+        z.strictObject({ type: z.literal("text") }),
+        z.strictObject({
+          type: z.literal("json"),
+          schema: z.record(z.string(), z.json()).optional(),
+          name: z
+            .string()
+            .regex(/^[a-zA-Z0-9_-]+$/)
+            .max(128)
+            .optional(),
+          description: z.string().max(1_000).optional(),
+        }),
+      ])
+      .optional(),
     tools: z
       .array(
         z.union([

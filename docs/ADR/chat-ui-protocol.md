@@ -53,7 +53,7 @@ SDK API 与协议机制属于官方能力。下文的权限校验、文件发布
 | 权威历史与分支 | PostgreSQL 保存 UIMessage journal、父子分支、selected leaf 与单调 history revision；编辑、重新生成、工具续跑和历史选择是不同操作。 |
 | schema 与续跑权限 | [共享 metadata/data schema](../../schemas/streaming/chat-ui.ts) 经 `just sync` 生成双端校验器，与 SDK `validateUIMessages` 校验结构；[continuation](../../apps/backend/services/runtime/src/application/agent/runs/continuation.ts) 只允许等待中的客户端结果或审批决定，调用身份不可变。 |
 | 来源与引用 | 搜索 ToolOutcome 保留给模型并投影原生 source part；正文消费原生 citations。文档来源只通过 workspace ACL resolver 和 journal 关系生成可打开链接。 |
-| 文件与产物 | 原生 `file`/`reasoning-file` 发布为受权会话资源；云端 `upload_artifacts` 批量结果逐文件投影为持久 `data-file`。Desktop 文件直接保留在用户选择的本地 workspace，终答中的 `./` 相对 Markdown 链接由本地 workspace opener 打开预览。任意远程 URL 不由 Chat 代取。 |
+| 文件与产物 | 原生 `file`/`reasoning-file` 发布为受权会话资源；两端生成媒体和云端 `upload_artifacts` 结果逐文件投影为持久 `data-file`，点击后进入对应 ArtifactPanel。Desktop 其他文件直接保留在用户选择的本地 workspace，终答中的 `./` 相对 Markdown 链接由本地 workspace opener 打开。任意远程 URL 不由 Chat 代取。 |
 | 工具生命周期 | static/dynamic、preliminary、provider-executed、审批和 client tool 使用 SDK 原生状态；业务 ToolOutcome 只承载业务成功/失败数据。内联 `subagents` 的 1–3 条紧凑有界 nested progress 作为 preliminary payload，完整 message 只进入 final tool payload，不增加平行 data part。 |
 | 并发与持久化 | `(conversation_id, request_id)` 和完整请求指纹绑定逻辑操作；claim 锁定 revision。工具终态、assistant 消息、run、selected leaf 和 lease 由同一个幂等 finalizer 事务提交。 |
 | 恢复与取消 | active hub 在 subscriber 断开后继续驱动 Run；前端先 replay materialized active snapshot 并接 live tail。hub 缺失且 Turn 正在执行或取消 时轻量探测 GET，idle 后一次性从 PostgreSQL journal 补读终态。传输或缓存故障不取消 run，显式 Stop 才传播用户取消并由同一 finalizer 收口。 |
@@ -196,7 +196,7 @@ Chat 的存储层保留消息父子关系和当前选中路径；客户端仍只
 
 应用 ToolOutcome 继续承载 domain data、partial/blocked/failed 等业务事实； `toModelOutput` 控制给模型的表示。不能用 ToolOutcome 吞掉 Abort、审批拒绝或原生输入错误，也不能把 SDK `toolSearch` 的原生协议结果套入业务 envelope。
 
-内联 `subagents` 遵循同一规则：外层仍是一个官方 `tool-subagents` part；preliminary ToolOutcome 的 `subagents[]` 携带 1–3 条 child 的紧凑有界进度，终态才为每条 child 保留完整 message、结果、usage 或结构化失败。这样保留官方 preliminary/final tool 语义，同时禁止逐 token 重复累计全文造成 O(n²) SSE；具体更新边界归 [Chat 活跃流恢复决策](chat-stream-resumption.md)。前端用 `uiKind: subagent` 分别展示委派任务；主模型通过 `toModelOutput` 只接收压缩后的各任务结果。普通文件由主 Agent 在 run sandbox 中生成，云端 `upload_artifacts` 保留一个 `uiKind: artifact` 批量工具结果并投影为逐文件 `data-file`；没有另一条 Runtime worker 文件批次 UI 语义。
+内联 `subagents` 遵循同一规则：外层仍是一个官方 `tool-subagents` part；preliminary ToolOutcome 的 `subagents[]` 携带 1–3 条 child 的紧凑有界进度，终态才为每条 child 保留完整 message、结果、usage 或结构化失败。这样保留官方 preliminary/final tool 语义，同时禁止逐 token 重复累计全文造成 O(n²) SSE；具体更新边界归 [Chat 活跃流恢复决策](chat-stream-resumption.md)。前端用 `uiKind: subagent` 分别展示委派任务；主模型通过 `toModelOutput` 只接收压缩后的各任务结果。普通文件由主 Agent 在 run sandbox 中生成，云端 `upload_artifacts` 保留一个 `uiKind: artifact` 批量工具结果；两端 `image-gallery` / `video` 终态和 Cloud `artifact` 终态都由共享投影生成逐文件 `data-file`，没有另一条 Runtime worker 文件批次或媒体卡 UI 语义。
 
 ### 7.2 客户端工具
 
@@ -248,9 +248,10 @@ Provider 提供的来源由 `sendSources: true` 进入原生 parts；原生 cita
 | --- | --- | --- |
 | 用户上传附件 | user `file` part | 上传/授权成功后发送稳定引用，由 context host adapter 决定模型读取方式 |
 | 模型直接输出图片/文件 | assistant `file` part | 文件发布后展示预览/下载卡，保留 MIME、filename 和原生 metadata |
+| `generate_images` / `generate_video` 发布媒体 | 一个普通 `tool-*` 终态 output + 每文件一个 `data-file` | 工具结果保留生命周期和诊断；成功文件只在正文显示紧凑 file tag，进入统一 ArtifactPanel |
 | 云端 `upload_artifacts` 发布产物 | 一个批量 `tool-*` 终态 output + 每文件一个 `data-file` | 工具结果保留调用、审批、失败与执行记录；成功文件在正文显示紧凑 file tag |
 
-`upload_artifacts → tool-upload_artifacts.output.files[] → data-file → ChatFileTag` 是 Cloud 文件发布的生成式 UI。工具 part 按通用规则始终可观测，展示调用、审批、进度、成功或错误，但不再渲染专用预览卡；`data-file` 另行表达可访问的正文文件终态。这里的 `data-file` 是持久、有类型的 AI SDK data part，不是模型生成的 HTML/XML 标记，也不冒充原生附件 `file` part。Desktop 不制造上传 tool part 或 `data-file`，文件由本地 workspace 直接承载；模型输出标准 Markdown 相对链接，Chat 仅在注入本地 workspace opener 时将它解析为文件预览动作。
+`generate_images|generate_video|upload_artifacts → terminal tool output → data-file → ChatFileTag → ArtifactPanel` 是持久化工具文件的唯一生成式 UI。工具 part 按通用规则始终可观测，展示调用、审批、进度、成功或错误，但不渲染图片/视频/上传专用预览卡；`data-file` 另行表达可访问的正文文件终态。这里的 `data-file` 是持久、有类型的 AI SDK data part，不是模型生成的 HTML/XML 标记，也不冒充原生附件 `file` part。媒体工具 adapter 已完成文件持久化，模型不得再调用 `upload_artifacts`。Desktop 不制造上传 tool part；只有生成媒体投影 `data-file`，其他文件仍由本地 workspace 直接承载并通过标准 Markdown 相对链接打开同一面板。
 
 ### 9.2 文件发布与访问
 

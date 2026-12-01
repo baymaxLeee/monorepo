@@ -75,3 +75,33 @@ test("terminal artifact tool output becomes an ordered persistent data part", ()
     [],
   );
 });
+
+test("terminal media tool outputs become ordered persistent data parts", () => {
+  const image = { ...published, filename: "image.png", title: "image.png", media_type: "image/png" };
+  const video = {
+    ...published,
+    file_id: "c".repeat(32),
+    filename: "video.mp4",
+    title: "video.mp4",
+    media_type: "video/mp4",
+  };
+
+  assert.deepEqual(
+    fileDataChunks({
+      type: "tool-output-available",
+      toolCallId: "image",
+      output: { ok: true, status: "completed", data: { kind: "image", images: [image] } },
+      toolMetadata: { agent: { uiKind: "image-gallery" } },
+    }),
+    [{ type: "data-file", id: image.file_id, data: image }],
+  );
+  assert.deepEqual(
+    fileDataChunks({
+      type: "tool-output-available",
+      toolCallId: "video",
+      output: { ok: true, status: "completed", data: { kind: "video", file: video } },
+      toolMetadata: { agent: { uiKind: "video" } },
+    }),
+    [{ type: "data-file", id: video.file_id, data: video }],
+  );
+});

@@ -1799,6 +1799,55 @@
                     ],
                     "type": "string"
                   },
+                  "responseFormat": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "type": {
+                            "enum": [
+                              "text"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "type"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "description": {
+                            "maxLength": 1000,
+                            "type": "string"
+                          },
+                          "name": {
+                            "maxLength": 128,
+                            "pattern": "^[a-zA-Z0-9_-]+$",
+                            "type": "string"
+                          },
+                          "schema": {
+                            "additionalProperties": {
+                              "$ref": "#/components/schemas/LocalInference__schema2"
+                            },
+                            "type": "object"
+                          },
+                          "type": {
+                            "enum": [
+                              "json"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "type"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
                   "temperature": {
                     "maximum": 2,
                     "minimum": 0,
@@ -1859,7 +1908,7 @@
                                 "properties": {
                                   "input": {
                                     "additionalProperties": {
-                                      "$ref": "#/components/schemas/LocalInference__schema3"
+                                      "$ref": "#/components/schemas/LocalInference__schema4"
                                     },
                                     "type": "object"
                                   }
@@ -1873,7 +1922,7 @@
                             },
                             "inputSchema": {
                               "additionalProperties": {
-                                "$ref": "#/components/schemas/LocalInference__schema2"
+                                "$ref": "#/components/schemas/LocalInference__schema3"
                               },
                               "type": "object"
                             },
@@ -2136,6 +2185,35 @@
           {
             "additionalProperties": {
               "$ref": "#/components/schemas/LocalInference__schema3"
+            },
+            "type": "object"
+          }
+        ]
+      },
+      "LocalInference__schema4": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "number"
+          },
+          {
+            "type": "boolean"
+          },
+          {
+            "nullable": true,
+            "type": "string"
+          },
+          {
+            "items": {
+              "$ref": "#/components/schemas/LocalInference__schema4"
+            },
+            "type": "array"
+          },
+          {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/LocalInference__schema4"
             },
             "type": "object"
           }
@@ -4829,6 +4907,55 @@
                         ],
                         "type": "string"
                       },
+                      "responseFormat": {
+                        "anyOf": [
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "type": {
+                                "enum": [
+                                  "text"
+                                ],
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "type"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "description": {
+                                "maxLength": 1000,
+                                "type": "string"
+                              },
+                              "name": {
+                                "maxLength": 128,
+                                "pattern": "^[a-zA-Z0-9_-]+$",
+                                "type": "string"
+                              },
+                              "schema": {
+                                "additionalProperties": {
+                                  "$ref": "#/components/schemas/LocalInference__schema2"
+                                },
+                                "type": "object"
+                              },
+                              "type": {
+                                "enum": [
+                                  "json"
+                                ],
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "type"
+                            ],
+                            "type": "object"
+                          }
+                        ]
+                      },
                       "temperature": {
                         "maximum": 2,
                         "minimum": 0,
@@ -4889,7 +5016,7 @@
                                     "properties": {
                                       "input": {
                                         "additionalProperties": {
-                                          "$ref": "#/components/schemas/LocalInference__schema3"
+                                          "$ref": "#/components/schemas/LocalInference__schema4"
                                         },
                                         "type": "object"
                                       }
@@ -4903,7 +5030,7 @@
                                 },
                                 "inputSchema": {
                                   "additionalProperties": {
-                                    "$ref": "#/components/schemas/LocalInference__schema2"
+                                    "$ref": "#/components/schemas/LocalInference__schema3"
                                   },
                                   "type": "object"
                                 },

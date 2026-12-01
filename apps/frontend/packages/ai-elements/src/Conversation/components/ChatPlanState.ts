@@ -3,11 +3,10 @@ import { isToolUIPart, type UIMessage } from "ai";
 import { parseArtifactOutput } from "../lib/artifact-output";
 import type { ChatUIMessage } from "../lib/chat-message";
 import { toolUiKind } from "../lib/conversation-messages";
+import { parseGenerateImageOutput, parseGenerateVideoOutput } from "../lib/generated-media-output";
 import { parseToolOutcome } from "../lib/tool-outcome";
-import { parseGenerateImageOutput } from "./ChatImageCard";
 import type { DeliverableCompletion, DeliverableKind, TodoItem } from "./ChatTodoListCard";
 import { parseTodoListOutput } from "./ChatTodoListCard";
-import { parseGenerateVideoOutput } from "./ChatVideoCard";
 
 type ToolPart = Extract<UIMessage["parts"][number], { toolCallId: string }>;
 type DeliverablePartStatus = DeliverableCompletion[DeliverableKind][number];

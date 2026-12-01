@@ -2,6 +2,7 @@ import { tool, type FlexibleSchema, type ToolExecutionOptions } from "ai";
 import { z } from "zod";
 
 import { defineAgentTool, withToolExposure } from "../core/manifest.js";
+import { publishedWorkspaceFileSchema } from "../publication/artifacts.js";
 
 export const imageResolutionSchema = z.enum(["1K", "1.5K", "2K"]);
 export const imageAspectRatioSchema = z.enum(["1:1", "4:3", "3:4", "16:9", "9:16", "3:2", "2:3", "21:9"]);
@@ -40,12 +41,9 @@ export const generateVideoInputSchema = z.object({
   filename: z.string().min(1).max(160).optional(),
 });
 
-export const generatedMediaFileSchema = z.object({
-  file_id: z.string().min(1),
-  filename: z.string().min(1),
-  media_type: z.string().min(1),
+export const generatedMediaFileSchema = publishedWorkspaceFileSchema.extend({
   size_bytes: z.number().int().nonnegative(),
-  workspace_path: z.string().min(1),
+  workspace_path: z.string().min(1).max(4096),
 });
 
 export const generatedImagesOutputSchema = z.object({
@@ -82,8 +80,19 @@ export function createMediaToolManifests<CONTEXT extends Record<string, unknown>
     "generate_images",
     tool<GenerateImagesInput, GeneratedImagesOutput, CONTEXT>({
       description:
-        "Generate or edit images with the configured Seedream capability from complete prompts and optional conversation image references. This call can take several minutes and returns only after durable generation and file publication finish. The generated images are already displayed to the user; do not add Markdown image links.",
+        "Generate or edit images with the configured Seedream capability from complete prompts and optional conversation image references. This call can take several minutes and returns only after durable generation and file publication finish. The generated files are automatically presented to the user; do not call upload_artifacts or add Markdown image links for them.",
       inputSchema: generateImagesInputSchema,
+      inputExamples: [
+        {
+          input: {
+            prompts: ["A cinematic sunset over the ocean"],
+            resolution: "2K",
+            aspect_ratio: "16:9",
+            reference_file_ids: [],
+          },
+        },
+      ],
+      strict: true,
       outputSchema: generatedImagesOutputSchema,
       ...(options.contextSchema ? { contextSchema: options.contextSchema } : {}),
       execute: (input, options) => port.generateImages(input, options),
@@ -101,7 +110,10 @@ export function createMediaToolManifests<CONTEXT extends Record<string, unknown>
       prerequisites: [
         "Immediately before every call, use ask_user once to confirm resolution, aspect ratio, and image count. Then call this as the final work-producing tool; do not run it in parallel with other tools.",
       ],
-      constraints: ["Wait for the terminal tool result before answering."],
+      constraints: [
+        "Wait for the terminal tool result before answering.",
+        "Do not republish returned files with upload_artifacts.",
+      ],
       parallelizable: false,
     },
   );
@@ -110,8 +122,20 @@ export function createMediaToolManifests<CONTEXT extends Record<string, unknown>
     "generate_video",
     tool<GenerateVideoInput, GeneratedVideoOutput, CONTEXT>({
       description:
-        "Generate or edit one video clip with Seedance 2.5 from a complete prompt and optional conversation image, video, and audio references. This call can take many minutes and returns only after the durable provider task completes and the video is published. The video is already displayed to the user; do not add a duplicate Markdown link.",
+        "Generate or edit one video clip with Seedance 2.5 from a complete prompt and optional conversation image, video, and audio references. This call can take many minutes and returns only after the durable provider task completes and the video is published. The generated file is automatically presented to the user; do not call upload_artifacts or add a duplicate Markdown link for it.",
       inputSchema: generateVideoInputSchema,
+      inputExamples: [
+        {
+          input: {
+            prompt: "A slow aerial push over a misty mountain lake at sunrise",
+            reference_file_ids: [],
+            duration_seconds: 5,
+            resolution: "1080p",
+            ratio: "16:9",
+          },
+        },
+      ],
+      strict: true,
       outputSchema: generatedVideoOutputSchema,
       ...(options.contextSchema ? { contextSchema: options.contextSchema } : {}),
       execute: (input, options) => port.generateVideo(input, options),
@@ -130,6 +154,7 @@ export function createMediaToolManifests<CONTEXT extends Record<string, unknown>
       ],
       constraints: [
         "Do not create a storyboard approval workflow. Wait for the terminal tool result before answering.",
+        "Do not republish the returned file with upload_artifacts.",
       ],
       parallelizable: false,
     },

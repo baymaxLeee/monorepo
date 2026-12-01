@@ -177,13 +177,7 @@ export const ChatMessagePart = memo(function ChatMessagePart({
           </span>
         }
       >
-        <ToolPartView
-          part={part}
-          onOpenFile={onOpenFile}
-          onOpenWorkspaceFile={onOpenWorkspaceFile}
-          onAnswerClientTool={onAnswerClientTool}
-          onToolApproval={onToolApproval}
-        />
+        <ToolPartView part={part} onAnswerClientTool={onAnswerClientTool} onToolApproval={onToolApproval} />
       </Suspense>
     );
   }

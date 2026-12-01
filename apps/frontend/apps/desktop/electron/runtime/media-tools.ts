@@ -222,9 +222,16 @@ async function persistRemoteFile(
   }
   const workspacePath = relative(workspace, target);
   return {
-    file_id: workspacePath,
+    file_id: createHash("sha256")
+      .update(JSON.stringify([turnId, operationRef, workspacePath]))
+      .digest("hex")
+      .slice(0, 32),
     filename,
+    title: filename,
     media_type: file.mediaType,
+    kind: "artifact",
+    etag: `"${file.sha256.slice(0, 32)}"`,
+    updated: false,
     size_bytes: file.sizeBytes,
     workspace_path: workspacePath,
   };

@@ -17,7 +17,11 @@ test("media manifests share one deferred durable contract and return one termina
         {
           file_id: "generated.png",
           filename: "generated.png",
+          title: "generated.png",
           media_type: "image/png",
+          kind: "artifact",
+          etag: `"${"a".repeat(32)}"`,
+          updated: false,
           size_bytes: 3,
           workspace_path: "generated-media/generated.png",
         },
@@ -62,6 +66,18 @@ test("media manifests share one deferred durable contract and return one termina
 
   const imageSchema = await asSchema(manifests[0]!.tool!.inputSchema).jsonSchema;
   const videoSchema = await asSchema(manifests[1]!.tool!.inputSchema).jsonSchema;
+  assert.equal(manifests[0]!.tool!.strict, true);
+  assert.equal(manifests[1]!.tool!.strict, true);
+  assert.deepEqual(manifests[0]!.tool!.inputExamples, [
+    {
+      input: {
+        prompts: ["A cinematic sunset over the ocean"],
+        resolution: "2K",
+        aspect_ratio: "16:9",
+        reference_file_ids: [],
+      },
+    },
+  ]);
   const imageReferences = imageSchema.properties?.reference_file_ids as { maxItems?: number; description?: string };
   const videoReferences = videoSchema.properties?.reference_file_ids as { maxItems?: number; description?: string };
   assert.equal(imageReferences.maxItems, 5);

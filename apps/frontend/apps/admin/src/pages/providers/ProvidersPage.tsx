@@ -114,7 +114,7 @@ const kindPresets: Record<ModelProviderProviderKind, Pick<ProviderValues, "base_
   },
   image: {
     base_url: ARK_BASE_URL,
-    model: "doubao-seedream-5-0-260128",
+    model: "doubao-seedream-5-5-261028",
   },
   video: {
     base_url: ARK_BASE_URL,
@@ -592,7 +592,7 @@ function ProviderFormDialog({
                       }}
                       placeholder={
                         providerKind === "image"
-                          ? "doubao-seedream-5-0-260128"
+                          ? "doubao-seedream-5-5-261028"
                           : providerKind === "video"
                             ? "doubao-seedance-2-5-260628"
                             : "deepseek-v4-pro-260425 / glm-5-2-260617 / doubao-seed-2-1-pro-260628"

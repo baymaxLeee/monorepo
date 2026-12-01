@@ -134,6 +134,19 @@ function sandboxRelativePath(path: string) {
   return relative;
 }
 
+function publishedFileResult(file: SessionFile, updated: boolean) {
+  return {
+    file_id: file.id,
+    workspace_path: file.workspace_path,
+    filename: file.filename,
+    title: file.title,
+    media_type: file.mime_type,
+    kind: "artifact",
+    etag: file.etag,
+    updated,
+  };
+}
+
 function writableSandboxPath(path: string) {
   const relative = sandboxRelativePath(path);
   if (
@@ -897,6 +910,18 @@ rm -- ${shellQuote(absolute)}`,
     if (!isValidWorkspacePath(workspacePath)) throw new Error("Invalid workspace file path.");
     const session = await this.ensure(signal);
     const baseline = (await this.deps.checkout(this.context)).find((file) => file.workspace_path === workspacePath);
+    if (!baseline) {
+      const published = (await this.deps.files({ sessionId: this.context.sessionId })).find(
+        (file) => file.workspace_state === "live" && file.workspace_path === workspacePath,
+      );
+      if (published) {
+        const digest = await this.fileDigest(session.id, path, this.operationSignal(signal));
+        if (digest !== published.sha256) {
+          throw new Error("Workspace file conflicts with a file published after this sandbox checkout.");
+        }
+        return publishedFileResult(published, false);
+      }
+    }
     const filename = path.split("/").at(-1)!;
     const occurrenceId = createHash("sha256")
       .update(
@@ -968,16 +993,7 @@ rm -- ${shellQuote(absolute)}`,
         },
       );
       await this.deps.occurrence(occurrence, file);
-      return {
-        file_id: file.id,
-        workspace_path: workspacePath,
-        filename: file.filename,
-        title: file.title,
-        media_type: file.mime_type,
-        kind: "artifact",
-        etag: file.etag,
-        updated: true,
-      };
+      return publishedFileResult(file, true);
     }
     const body = await this.deps.sandbox().download(session.id, this.scope, path, this.operationSignal(signal));
     try {
@@ -1008,16 +1024,7 @@ rm -- ${shellQuote(absolute)}`,
         workspaceEffect,
       });
       await this.deps.occurrence(occurrence, file);
-      return {
-        file_id: file.id,
-        workspace_path: workspacePath,
-        filename: file.filename,
-        title: file.title,
-        media_type: file.mime_type,
-        kind: "artifact",
-        etag: file.etag,
-        updated: false,
-      };
+      return publishedFileResult(file, false);
     } finally {
       if (!body.locked) await body.cancel().catch(() => {});
     }

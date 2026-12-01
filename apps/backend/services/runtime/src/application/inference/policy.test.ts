@@ -106,6 +106,28 @@ test("relay emits native provider parts and strips provider persistence/diagnost
   assert.equal(f.calls[0]?.providerOptions, undefined);
   assert.equal(f.calls[0]?.includeRawChunks, false);
 });
+test("relay forwards a constrained structured response format", async () => {
+  const f = fixture();
+  const payload = request();
+  const responseFormat = {
+    type: "json" as const,
+    name: "approval_review",
+    schema: {
+      type: "object",
+      properties: { outcome: { type: "string", enum: ["approve", "deny", "escalate"] } },
+      required: ["outcome"],
+      additionalProperties: false,
+    },
+  };
+  Object.assign(payload.options, {
+    responseFormat,
+  });
+
+  const response = await inferenceResponse(f.provider, payload, new AbortController().signal);
+  await response.text();
+
+  assert.deepEqual(f.calls[0]?.responseFormat, responseFormat);
+});
 test("relay explicitly keeps the HTTP response in chunked streaming mode", async () => {
   const f = fixture([{ type: "stream-start", warnings: [] }, finish]);
 

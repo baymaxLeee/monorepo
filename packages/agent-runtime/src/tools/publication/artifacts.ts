@@ -11,16 +11,18 @@ import {
   type ToolEmission,
 } from "../core/outcome.js";
 
-export interface PublishedWorkspaceFile {
-  file_id: string;
-  filename: string;
-  title: string;
-  media_type: string;
-  kind: string;
-  etag: string;
-  updated: boolean;
-  workspace_path?: string;
-}
+export const publishedWorkspaceFileSchema = z.object({
+  file_id: z.string().length(32),
+  filename: z.string().min(1).max(255),
+  title: z.string().min(1).max(255),
+  media_type: z.string().min(1).max(255),
+  kind: z.string().min(1).max(32),
+  etag: z.string().regex(/^"[a-f0-9]{32}"$/),
+  updated: z.boolean(),
+  workspace_path: z.string().min(1).max(4096).optional(),
+});
+
+export type PublishedWorkspaceFile = z.infer<typeof publishedWorkspaceFileSchema>;
 
 export type ArtifactPublicationOptions<CONTEXT extends Record<string, unknown>> = ToolExecutionOptions<CONTEXT> & {
   artifactIndex: number;
@@ -109,49 +111,27 @@ export function createUploadArtifactsTool<CONTEXT extends Record<string, unknown
 }
 
 function publishedWorkspaceFile(value: unknown): PublishedWorkspaceFile | null {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const item = value as Record<string, unknown>;
-  if (
-    typeof item.file_id !== "string" ||
-    item.file_id.length !== 32 ||
-    typeof item.filename !== "string" ||
-    typeof item.title !== "string" ||
-    typeof item.media_type !== "string" ||
-    typeof item.kind !== "string" ||
-    typeof item.etag !== "string" ||
-    typeof item.updated !== "boolean"
-  ) {
-    return null;
-  }
-  return {
-    file_id: item.file_id,
-    filename: item.filename,
-    title: item.title,
-    media_type: item.media_type,
-    kind: item.kind,
-    etag: item.etag,
-    updated: item.updated,
-    ...(typeof item.workspace_path === "string" ? { workspace_path: item.workspace_path } : {}),
-  };
+  const parsed = publishedWorkspaceFileSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
+}
+
+function projectedFiles(uiKind: unknown, outcome: unknown): unknown[] {
+  if (!outcome || typeof outcome !== "object" || Array.isArray(outcome)) return [];
+  const data = outcome as Record<string, unknown>;
+  if (uiKind === "artifact") return Array.isArray(data.files) ? data.files : [];
+  if (uiKind === "image-gallery") return Array.isArray(data.images) ? data.images : [];
+  if (uiKind === "video") return data.file ? [data.file] : [];
+  return [];
 }
 
 /** Project the trusted terminal tool result into an ordered, persistent UI data part. */
 export function fileDataChunks(chunk: UIMessageChunk): UIMessageChunk[] {
   if (chunk.type !== "tool-output-available" || chunk.preliminary) return [];
   const agent = chunk.toolMetadata?.agent;
-  if (
-    !agent ||
-    typeof agent !== "object" ||
-    Array.isArray(agent) ||
-    (agent as Record<string, unknown>).uiKind !== "artifact"
-  ) {
-    return [];
-  }
+  if (!agent || typeof agent !== "object" || Array.isArray(agent)) return [];
+  const uiKind = (agent as Record<string, unknown>).uiKind;
   const outcome = toolOutcomeData(chunk.output);
-  if (!outcome || typeof outcome !== "object" || Array.isArray(outcome)) return [];
-  const files = (outcome as Record<string, unknown>).files;
-  if (!Array.isArray(files)) return [];
-  return files.flatMap((value) => {
+  return projectedFiles(uiKind, outcome).flatMap((value) => {
     const data = publishedWorkspaceFile(value);
     return data ? ([{ type: "data-file", id: data.file_id, data } as UIMessageChunk] as UIMessageChunk[]) : [];
   });

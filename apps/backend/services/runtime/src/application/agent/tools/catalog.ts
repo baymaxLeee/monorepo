@@ -12,6 +12,7 @@ import {
   type AgentToolManifest,
   type ApprovalPolicy,
   type BuiltInPermissionProfileId,
+  createModelApprovalReviewer,
 } from "@repo/agent-runtime";
 import type { UIMessage } from "ai";
 
@@ -89,7 +90,16 @@ export class ToolCatalog {
     routing: { loadedTools?: readonly string[]; permissionHistory?: readonly UIMessage[] } = {},
   ) {
     await using acquired = new AsyncDisposableStack();
-    const cloudAdapters = await createCloudToolAdapters(executionPolicy, continuation, routing.permissionHistory);
+    let portableModel = createRuntimePortableToolModel(providers.textProvider);
+    const cloudAdapters = await createCloudToolAdapters(
+      executionPolicy,
+      continuation,
+      routing.permissionHistory,
+      createModelApprovalReviewer(
+        () => portableModel.model,
+        () => context.signal,
+      ),
+    );
     acquired.defer(cloudAdapters.dispose);
     const pluginSet = await this.#plugins.load(pluginSnapshot, context);
     acquired.defer(pluginSet.dispose);
@@ -104,7 +114,7 @@ export class ToolCatalog {
     ];
     const activeSkillName = skillSource?.activeSkillName;
     const portableTools = createPortableToolRegistry({
-      model: createRuntimePortableToolModel(providers.textProvider),
+      model: portableModel,
       webSearch,
       skillSource: { activeSkillName, skills },
       uiAgent: clientCapabilities.uiAgent === true,
@@ -131,7 +141,10 @@ export class ToolCatalog {
       contributions: { skills: [...portableTools.skills] },
       environment: cloudAdapters.environment,
       activatePolicy: cloudAdapters.activatePolicy,
-      setModel: portableTools.setModel,
+      setModel: (model: typeof portableModel) => {
+        portableModel = model;
+        portableTools.setModel(model);
+      },
       permissionProfile: cloudAdapters.permissionProfile,
       processManager: cloudAdapters.processManager,
       toolApproval: cloudAdapters.toolApproval,

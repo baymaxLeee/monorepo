@@ -280,6 +280,43 @@ test("lazy run allocation is single-flight; session files hydrate before executi
   assert.deepEqual(f.executionStates, ["restoring", "active", "finalizing", "released"]);
 });
 
+test("publishing an unchanged file created after checkout reuses its durable file without another Storage write", async () => {
+  const f = fixture();
+  const run = new RunSandbox(context, f.deps);
+  await run.refresh();
+  const digest = createHash("sha256").update(bytes).digest("hex");
+  const generated = sessionFile({
+    id: "generated-media-file",
+    filename: "sunset.png",
+    title: "sunset.png",
+    workspace_path: "/workspace/generated-media/sunset.png",
+    mime_type: "image/png",
+    size: bytes.byteLength,
+    sha256: digest,
+  });
+  f.deps.files = async () => [generated];
+
+  const before = [...f.calls];
+  assert.deepEqual(await run.save(generated.workspace_path, { toolCallId: "redundant-upload", artifactIndex: 0 }), {
+    file_id: generated.id,
+    workspace_path: generated.workspace_path,
+    filename: generated.filename,
+    title: generated.title,
+    media_type: generated.mime_type,
+    kind: "artifact",
+    etag: generated.etag,
+    updated: false,
+  });
+  assert.deepEqual(f.calls, before);
+  f.client.download = async () => new Blob([new TextEncoder().encode("changed")]).stream();
+  await assert.rejects(
+    run.save(generated.workspace_path, { toolCallId: "conflicting-upload", artifactIndex: 0 }),
+    /conflicts with a file published after this sandbox checkout/,
+  );
+  assert.deepEqual(f.calls, before);
+  await run.dispose();
+});
+
 test("warm workspace attach reuses matching bytes and removes paths absent from Storage", async () => {
   const f = fixture();
   const digest = createHash("sha256").update(bytes).digest("hex");

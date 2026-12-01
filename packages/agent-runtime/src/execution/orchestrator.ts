@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 
 import type { InferToolSetContext } from "@ai-sdk/provider-utils";
-import type { GenericToolApprovalFunction, ToolSet, UIMessage } from "ai";
+import type { GenericToolApprovalFunction, ModelMessage, ToolSet, UIMessage } from "ai";
 
 import { toolPolicyFromMetadata } from "../tools/core/manifest.js";
 import {
@@ -11,6 +11,7 @@ import {
   type ApprovalPromptKind,
   type CompiledApprovalPolicy,
 } from "./approval-policy.js";
+import type { ApprovalReviewDecision, ApprovalReviewer } from "./approval-reviewer.js";
 import { type ExecApprovalRequirement, ExecPolicy } from "./exec-policy.js";
 import {
   fileToolAccesses,
@@ -111,6 +112,11 @@ interface Admission {
   grantedProfile?: PermissionProfile;
 }
 
+interface CachedReview {
+  identity: string;
+  decision: Promise<ApprovalReviewDecision | { outcome: "error"; reason: string }>;
+}
+
 interface RetryRecord {
   approvedCall?: { id: string; identity: string };
   identity: string;
@@ -129,6 +135,12 @@ function stableValue(value: unknown): unknown {
     );
   }
   return value;
+}
+
+function freezeValue(value: unknown): unknown {
+  if (!value || typeof value !== "object") return value;
+  for (const item of Object.values(value)) freezeValue(item);
+  return Object.freeze(value);
 }
 
 function executionIdentity(input: BashExecutionInput, includeAuthority: boolean): string {
@@ -236,6 +248,7 @@ export class ToolOrchestrator {
     return this.settings.networkPermissionRequests ?? "enabled";
   }
   private readonly admissions = new Map<string, Admission>();
+  private readonly reviews = new Map<string, CachedReview>();
   private readonly retries = new Map<string, RetryRecord>();
   private readonly retryId: () => string;
   private closed = false;
@@ -252,6 +265,7 @@ export class ToolOrchestrator {
       permissionHistory?: readonly UIMessage[];
       fileSystemPolicy?: FileSystemPolicy;
       networkPermissionRequests?: "enabled" | "unsupported";
+      approvalReviewer?: ApprovalReviewer;
     },
   ) {
     this.approvalPolicy = compileApprovalPolicy(settings.approvalPolicy);
@@ -317,6 +331,7 @@ export class ToolOrchestrator {
     if (this.closed) throw new Error("tool orchestrator is closed");
     await this.services.stopProcesses();
     this.admissions.clear();
+    this.reviews.clear();
     this.retries.clear();
     this.settings.approvalPolicy = approvalPolicy;
     this.settings.permissionProfile = permissionProfile;
@@ -325,6 +340,51 @@ export class ToolOrchestrator {
       clonePermissionProfile(permissionProfile),
       this.settings.fileSystemPolicy?.immutableWriteRoots,
     );
+  }
+
+  private async reviewApproval(
+    toolCall: { toolCallId: string; toolName: string; input: unknown },
+    messages: ModelMessage[],
+    category: ApprovalPromptKind,
+    requirement: ExecApprovalRequirement,
+  ) {
+    const status = approvalStatus(requirement);
+    if (requirement.type !== "needs-approval" || this.approvalPolicy.mode !== "granular") return status;
+    const reviewer = this.settings.approvalReviewer;
+    if (!reviewer) return status;
+
+    const identity = toolExecutionIdentity(toolCall.toolName, toolCall.input);
+    const existing = this.reviews.get(toolCall.toolCallId);
+    if (existing && existing.identity !== identity) {
+      return { type: "denied" as const, reason: `tool call ${toolCall.toolCallId} changed after review` };
+    }
+    const decision =
+      existing?.decision ??
+      reviewer
+        .review({
+          toolCallId: toolCall.toolCallId,
+          category,
+          reason: requirement.reason ?? "operation requires approval",
+          action: Object.freeze({ toolName: toolCall.toolName, input: freezeValue(stableValue(toolCall.input)) }),
+          messages,
+        })
+        .catch(() => ({
+          outcome: "error" as const,
+          reason: "reviewer unavailable",
+        }));
+    if (!existing) this.reviews.set(toolCall.toolCallId, { identity, decision });
+
+    const reviewed = await decision;
+    switch (reviewed.outcome) {
+      case "approve":
+        return { type: "approved" as const, reason: reviewed.reason };
+      case "deny":
+        return { type: "denied" as const, reason: reviewed.reason };
+      case "escalate":
+        return { type: "user-approval" as const, reason: reviewed.reason };
+      case "error":
+        return { type: "denied" as const, reason: `automatic risk review failed: ${reviewed.reason}` };
+    }
   }
 
   reviewBash(toolCallId: string, input: BashExecutionInput): ExecApprovalRequirement {
@@ -533,7 +593,7 @@ export class ToolOrchestrator {
   }
 
   readonly toolApproval: GenericToolApprovalFunction<ToolSet, InferToolSetContext<ToolSet>, Record<string, unknown>> =
-    ({ toolCall }) => {
+    async ({ toolCall, messages }) => {
       if (toolCall.toolName === "bash") {
         try {
           const args = bashArgs.parse(toolCall.input);
@@ -542,11 +602,21 @@ export class ToolOrchestrator {
             if (!args.stdin || (!elevated && this.approvalPolicy.mode !== "unless-trusted")) {
               return "not-applicable";
             }
-            return approvalStatus(
+            return this.reviewApproval(
+              toolCall,
+              messages,
+              "terminal-input",
               promptRequirement(this.approvalPolicy, "terminal-input", "terminal input requires approval"),
             );
           }
-          return approvalStatus(this.reviewBash(toolCall.toolCallId, commandForPolicy(args)));
+          const requirement = this.reviewBash(toolCall.toolCallId, commandForPolicy(args));
+          const category =
+            args.sandbox_permissions === "use_default"
+              ? requirement.type === "needs-human-approval"
+                ? "dangerous-command"
+                : "exec-policy-rule"
+              : "sandbox-escalation";
+          return this.reviewApproval(toolCall, messages, category, requirement);
         } catch (error) {
           return { type: "denied", reason: error instanceof Error ? error.message : "bash admission failed" };
         }
@@ -557,7 +627,10 @@ export class ToolOrchestrator {
         toolCall.toolName === "write_file"
       ) {
         try {
-          return approvalStatus(
+          return this.reviewApproval(
+            toolCall,
+            messages,
+            "file-authority",
             this.reviewFileTool(toolCall.toolCallId, toolCall.toolName as FileToolName, toolCall.input),
           );
         } catch (error) {
@@ -566,7 +639,10 @@ export class ToolOrchestrator {
       }
       if (toolCall.toolName === "request_permissions") {
         try {
-          return approvalStatus(
+          return this.reviewApproval(
+            toolCall,
+            messages,
+            "permission-request",
             this.reviewPermissionRequest(toolCall.toolCallId, requestPermissionsArgs.parse(toolCall.input)),
           );
         } catch (error) {
@@ -582,7 +658,10 @@ export class ToolOrchestrator {
         return "not-applicable";
       }
       if (!policy) {
-        return approvalStatus(
+        return this.reviewApproval(
+          toolCall,
+          messages,
+          "external-side-effect",
           promptRequirement(
             this.approvalPolicy,
             "external-side-effect",
@@ -596,12 +675,18 @@ export class ToolOrchestrator {
           return { type: "denied", reason: "approval policy forbids MCP tool execution in a restricted sandbox" };
         }
         if (policy.effect === "read" && policy.trust !== "unknown") return "not-applicable";
-        return approvalStatus(
+        return this.reviewApproval(
+          toolCall,
+          messages,
+          "mcp-tool",
           promptRequirement(this.approvalPolicy, "mcp-tool", "tool may cause an external side effect"),
         );
       }
       if (policy.effect === "unknown" || policy.effect === "destructive") {
-        return approvalStatus(
+        return this.reviewApproval(
+          toolCall,
+          messages,
+          "external-side-effect",
           promptRequirement(
             this.approvalPolicy,
             "external-side-effect",
@@ -610,10 +695,18 @@ export class ToolOrchestrator {
         );
       }
       if (this.approvalPolicy.mode === "unless-trusted" && !["none", "read"].includes(policy.effect)) {
-        return approvalStatus(promptRequirement(this.approvalPolicy, "external-side-effect", "project is not trusted"));
+        return this.reviewApproval(
+          toolCall,
+          messages,
+          "external-side-effect",
+          promptRequirement(this.approvalPolicy, "external-side-effect", "project is not trusted"),
+        );
       }
       if (policy.trust === "open-world" && !["none", "read"].includes(policy.effect)) {
-        return approvalStatus(
+        return this.reviewApproval(
+          toolCall,
+          messages,
+          "external-side-effect",
           promptRequirement(this.approvalPolicy, "external-side-effect", "tool acts on an open-world target"),
         );
       }
@@ -704,6 +797,7 @@ export class ToolOrchestrator {
       this.draining = this.services.close();
     }
     this.admissions.clear();
+    this.reviews.clear();
     this.retries.clear();
     return this.draining;
   }

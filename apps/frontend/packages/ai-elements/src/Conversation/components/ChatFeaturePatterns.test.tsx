@@ -6,6 +6,7 @@ import { ChatCheckpoint } from "./ChatCheckpoint";
 import { ChatCitedResponse } from "./ChatCitedResponse";
 import { ChatComposerControls } from "./ChatComposerControls";
 import { projectActiveTodoList } from "./ChatPlanState";
+import { ChatToolPart } from "./ChatToolPart";
 import { ExecutionPolicy } from "./ExecutionPolicy";
 
 test("shared composer controls combine model and reasoning selection in one popover", async () => {
@@ -49,6 +50,40 @@ test("composer authorization control has visible hover and expanded feedback", (
   expect(trigger.classList.contains("aria-expanded:bg-muted")).toBe(true);
   expect(trigger.classList.contains("h-7")).toBe(true);
   expect(trigger.classList.contains("data-[size=sm]:rounded-full")).toBe(true);
+});
+
+test("composer authorization menu presents the three approval experiences without a header", async () => {
+  render(<ExecutionPolicy approvalPolicy="granular" permissionProfile=":workspace" onChange={vi.fn()} />);
+  fireEvent.click(screen.getByRole("combobox", { name: "授权策略" }));
+
+  expect(await screen.findByRole("option", { name: /^请求批准/ })).toBeTruthy();
+  expect(screen.getByRole("option", { name: /^帮我批准/ })).toBeTruthy();
+  expect(screen.getByRole("option", { name: /^完全访问权限/ })).toBeTruthy();
+  expect(screen.getByText("仅对检测到的风险操作请求批准")).toBeTruthy();
+  expect(screen.queryByText(/应如何批准/)).toBeNull();
+  expect(screen.queryByText("了解更多")).toBeNull();
+});
+
+test("invalid model-generated tool input does not expose internal validation diagnostics", () => {
+  const diagnostic =
+    'Invalid input for tool generate_images: AI_TypeValidationError: Type validation failed: expected array at ["prompts"]';
+  render(
+    <ChatToolPart
+      part={{
+        type: "dynamic-tool",
+        toolName: "generate_images",
+        toolCallId: "invalid-image-call",
+        state: "output-error",
+        input: { prompt: "sunset" },
+        errorText: diagnostic,
+        toolMetadata: { agent: { uiKind: "image-gallery" } },
+      }}
+    />,
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: /generate_images\s*失败/ }));
+  expect(screen.getByText("工具参数不符合约定，已阻止执行；模型会收到校验结果并可重新提交。")).toBeTruthy();
+  expect(screen.queryByText(diagnostic)).toBeNull();
 });
 
 for (const [text, startIndex, endIndex] of [

@@ -826,6 +826,30 @@ export const LocalInferenceStreamRequestRequestOptionsReasoning = {
   max: "max",
 } as const;
 
+export type LocalInferenceSchema2 =
+  | string
+  | number
+  | boolean
+  | null
+  | (LocalInferenceSchema2 | null)[]
+  | { [key: string]: LocalInferenceSchema2 | null };
+
+export type LocalInferenceStreamRequestRequestOptionsResponseFormat =
+  | {
+      type: "text";
+    }
+  | {
+      /** @maxLength 1000 */
+      description?: string;
+      /**
+       * @maxLength 128
+       * @pattern ^[a-zA-Z0-9_-]+$
+       */
+      name?: string;
+      schema?: { [key: string]: LocalInferenceSchema2 | null };
+      type: "json";
+    };
+
 export type LocalInferenceStreamRequestRequestOptionsToolChoice =
   | {
       type: "auto" | "none" | "required";
@@ -835,6 +859,14 @@ export type LocalInferenceStreamRequestRequestOptionsToolChoice =
       type: "tool";
     };
 
+export type LocalInferenceSchema4 =
+  | string
+  | number
+  | boolean
+  | null
+  | (LocalInferenceSchema4 | null)[]
+  | { [key: string]: LocalInferenceSchema4 | null };
+
 export type LocalInferenceSchema3 =
   | string
   | number
@@ -843,21 +875,13 @@ export type LocalInferenceSchema3 =
   | (LocalInferenceSchema3 | null)[]
   | { [key: string]: LocalInferenceSchema3 | null };
 
-export type LocalInferenceSchema2 =
-  | string
-  | number
-  | boolean
-  | null
-  | (LocalInferenceSchema2 | null)[]
-  | { [key: string]: LocalInferenceSchema2 | null };
-
 export type LocalInferenceStreamRequestRequestOptionsToolsItem =
   | {
       description?: string;
       inputExamples?: {
-        input: { [key: string]: LocalInferenceSchema3 | null };
+        input: { [key: string]: LocalInferenceSchema4 | null };
       }[];
-      inputSchema: { [key: string]: LocalInferenceSchema2 | null };
+      inputSchema: { [key: string]: LocalInferenceSchema3 | null };
       /**
        * @maxLength 128
        * @pattern ^[a-zA-Z0-9_-]+$
@@ -890,6 +914,7 @@ export type LocalInferenceStreamRequestRequestOptions = {
   /** @minItems 1 */
   prompt: LocalInferenceStreamRequestRequestOptionsPromptItem[];
   reasoning?: LocalInferenceStreamRequestRequestOptionsReasoning;
+  responseFormat?: LocalInferenceStreamRequestRequestOptionsResponseFormat;
   /**
    * @minimum 0
    * @maximum 2
@@ -1383,6 +1408,22 @@ export const StreamLocalInferenceBodyOptionsReasoning = {
   max: "max",
 } as const;
 
+export type StreamLocalInferenceBodyOptionsResponseFormat =
+  | {
+      type: "text";
+    }
+  | {
+      /** @maxLength 1000 */
+      description?: string;
+      /**
+       * @maxLength 128
+       * @pattern ^[a-zA-Z0-9_-]+$
+       */
+      name?: string;
+      schema?: { [key: string]: LocalInferenceSchema2 | null };
+      type: "json";
+    };
+
 export type StreamLocalInferenceBodyOptionsToolChoice =
   | {
       type: "auto" | "none" | "required";
@@ -1396,9 +1437,9 @@ export type StreamLocalInferenceBodyOptionsToolsItem =
   | {
       description?: string;
       inputExamples?: {
-        input: { [key: string]: LocalInferenceSchema3 | null };
+        input: { [key: string]: LocalInferenceSchema4 | null };
       }[];
-      inputSchema: { [key: string]: LocalInferenceSchema2 | null };
+      inputSchema: { [key: string]: LocalInferenceSchema3 | null };
       /**
        * @maxLength 128
        * @pattern ^[a-zA-Z0-9_-]+$
@@ -1431,6 +1472,7 @@ export type StreamLocalInferenceBodyOptions = {
   /** @minItems 1 */
   prompt: StreamLocalInferenceBodyOptionsPromptItem[];
   reasoning?: StreamLocalInferenceBodyOptionsReasoning;
+  responseFormat?: StreamLocalInferenceBodyOptionsResponseFormat;
   /**
    * @minimum 0
    * @maximum 2

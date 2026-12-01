@@ -72,7 +72,11 @@ async function publishGeneratedFile(input: {
   return {
     file_id: published.id,
     filename: published.filename,
+    title: published.title,
     media_type: published.mime_type,
+    kind: "artifact",
+    etag: published.etag,
+    updated: false,
     size_bytes: published.size,
     workspace_path: published.workspace_path,
   };

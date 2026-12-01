@@ -370,6 +370,79 @@ test("real SDK stream projects a published file result into a persistent artifac
   );
 });
 
+test("real SDK stream projects generated media into the same persistent file data part", async () => {
+  const file = {
+    file_id: "c".repeat(32),
+    filename: "sunset.png",
+    title: "sunset.png",
+    media_type: "image/png",
+    kind: "artifact",
+    etag: `"${"d".repeat(32)}"`,
+    updated: false,
+    workspace_path: "/workspace/generated-media/sunset.png",
+    size_bytes: 3,
+  };
+  const input = { prompts: ["sunset"], resolution: "1K", aspect_ratio: "1:1", reference_file_ids: [] };
+  const parts = createPublishedAgentPartStream({
+    modelStream: modelStream([
+      { type: "start" },
+      { type: "tool-call", toolCallId: "image", toolName: "generate_images", input, dynamic: true },
+      {
+        type: "tool-result",
+        toolCallId: "image",
+        toolName: "generate_images",
+        input,
+        output: {
+          ok: true,
+          status: "completed",
+          data: { kind: "image", images: [file], count: 1, failed: 0 },
+        },
+        toolMetadata: { agent: { uiKind: "image-gallery" } },
+        dynamic: true,
+      },
+      { type: "tool-call", toolCallId: "upload", toolName: "upload_artifacts", input: {}, dynamic: true },
+      {
+        type: "tool-result",
+        toolCallId: "upload",
+        toolName: "upload_artifacts",
+        input: {},
+        output: { ok: true, status: "completed", data: { files: [file] } },
+        toolMetadata: { agent: { uiKind: "artifact" } },
+        dynamic: true,
+      },
+      finishPart(),
+    ]),
+    tools: {},
+    originalMessages: [userMessage],
+    assistantMessageId: "assistant",
+    publicationContext,
+    onError: () => "failed",
+    dependencies: dependencies(),
+  });
+
+  const chunks = await collect(parts.stream);
+  await parts.end;
+  assert.deepEqual(
+    chunks.filter((chunk) => chunk.type === "data-file"),
+    [
+      {
+        type: "data-file",
+        id: file.file_id,
+        data: {
+          file_id: file.file_id,
+          filename: file.filename,
+          title: file.title,
+          media_type: file.media_type,
+          kind: file.kind,
+          etag: file.etag,
+          updated: file.updated,
+          workspace_path: file.workspace_path,
+        },
+      },
+    ],
+  );
+});
+
 test("real SDK file and reasoning-file parts are published before persistence", async () => {
   const uploads: Array<{ category: string; bytes: number[] }> = [];
   const deps = dependencies({

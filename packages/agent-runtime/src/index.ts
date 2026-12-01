@@ -105,6 +105,7 @@ export * from "./tools/core/outcome.js";
 export {
   createUploadArtifactsTool,
   fileDataChunks,
+  publishedWorkspaceFileSchema,
   workspaceMediaType,
   type PublishedWorkspaceFile,
   type UploadedArtifacts,
@@ -155,6 +156,15 @@ export {
   uiAgentSnapshotOutputSchema,
 } from "./tools/interaction/ui-agent.js";
 
+export {
+  createModelApprovalReviewer,
+  type ApprovalReviewDecision,
+  type ApprovalReviewOutcome,
+  type ApprovalReviewRequest,
+  type ApprovalReviewer,
+  type ApprovalRiskLevel,
+  type UserAuthorization,
+} from "./execution/approval-reviewer.js";
 export {
   compileApprovalPolicy,
   CompiledApprovalPolicy,

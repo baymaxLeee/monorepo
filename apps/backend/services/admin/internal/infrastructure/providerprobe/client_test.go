@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/example/monorepo/admin/internal/application"
@@ -136,20 +137,37 @@ func TestProbeImageChecksArkConnectivityWithoutGeneratingImage(t *testing.T) {
 	t.Parallel()
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != "/contents/generations/tasks" {
+		if r.Method != http.MethodGet || r.URL.Path != "/models" {
 			t.Errorf("request = %s %s", r.Method, r.URL.String())
 		}
-		if r.URL.Query().Get("page_num") != "1" || r.URL.Query().Get("page_size") != "1" {
-			t.Errorf("query = %s", r.URL.RawQuery)
-		}
-		writeProbeJSON(t, w, map[string]any{})
+		writeProbeJSON(t, w, map[string]any{"data": []any{
+			map[string]any{"id": "seedream-model", "status": "Published"},
+		}})
 	}))
 	defer server.Close()
 
 	result := New().Probe(context.Background(), application.ProviderProbeRequest{
 		Kind: "image", BaseURL: server.URL, APIKey: "test-key", Model: "seedream-model",
 	})
-	if !result.OK || result.Sample == nil || *result.Sample != "Ark API authenticated; image model seedream-model was not invoked" {
+	if !result.OK || result.Sample == nil || *result.Sample != "Ark API authenticated; image model seedream-model is Published and was not invoked" {
+		t.Fatalf("probe result = %#v", result)
+	}
+}
+
+func TestProbeImageRejectsRetiringModel(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeProbeJSON(t, w, map[string]any{"data": []any{
+			map[string]any{"id": "seedream-model", "status": "Retiring"},
+		}})
+	}))
+	defer server.Close()
+
+	result := New().Probe(context.Background(), application.ProviderProbeRequest{
+		Kind: "image", BaseURL: server.URL, APIKey: "test-key", Model: "seedream-model",
+	})
+	if result.OK || result.Error == nil || !strings.Contains(*result.Error, "Retiring") {
 		t.Fatalf("probe result = %#v", result)
 	}
 }
@@ -158,20 +176,19 @@ func TestProbeVideoChecksArkConnectivityWithoutCreatingTask(t *testing.T) {
 	t.Parallel()
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != "/contents/generations/tasks" {
+		if r.Method != http.MethodGet || r.URL.Path != "/models" {
 			t.Errorf("request = %s %s", r.Method, r.URL.String())
 		}
-		if r.URL.Query().Get("page_num") != "1" || r.URL.Query().Get("page_size") != "1" {
-			t.Errorf("query = %s", r.URL.RawQuery)
-		}
-		writeProbeJSON(t, w, map[string]any{})
+		writeProbeJSON(t, w, map[string]any{"data": []any{
+			map[string]any{"id": "seedance-model", "status": "Published"},
+		}})
 	}))
 	defer server.Close()
 
 	result := New().Probe(context.Background(), application.ProviderProbeRequest{
 		Kind: "video", BaseURL: server.URL, APIKey: "test-key", Model: "seedance-model",
 	})
-	if !result.OK || result.Sample == nil || *result.Sample != "Ark video API authenticated; model seedance-model was not invoked" {
+	if !result.OK || result.Sample == nil || *result.Sample != "Ark video API authenticated; model seedance-model is Published and was not invoked" {
 		t.Fatalf("probe result = %#v", result)
 	}
 }

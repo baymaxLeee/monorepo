@@ -23,12 +23,7 @@ MONOREPO_AGENT_HOME=/absolute/path/to/agent-home just app
 
 Chat 侧栏在“最近”上方按项目分组展示本地会话，“最近”按更新时间合并本地与云端会话。同一本地会话在两处共用路由、操作菜单和删除结果。会话通过 `/local/:id` controller 打开，但复用 `ConversationSessionView`、`ChatStream`、`ChatPrompt` 与 composer controls；不恢复工作区/文件侧栏、第二套会话 UI 或 Desktop inspector。此前旧 schema 的本地 SQLite 会话不迁移、不列出、不暴露兼容入口。
 
-本地 journal 不归属于某个 Electron 应用名。默认 runtime home 是 `~/.monorepo-agent`，新
-Thread/Turn/Item 数据库位于 `sessions/<identity-scope>/runtime.sqlite`；可通过绝对路径环境变量
-`MONOREPO_AGENT_HOME` 覆盖，供同机 Desktop 与未来 CLI 指向同一 authority。这个 schema 是零兼容
-切换：旧 `runtime-v1.sqlite`、`sessions.sqlite` 与旧 Electron `userData/local/<scope>` 不读取、
-不导入，也不由应用自动覆盖或删除。日常 Agent 操作不得进入 runtime home 或 Electron `userData`；
-用户明确要求重置本地 Desktop 数据时，可以在解析并校验精确目录后清理这两个目录。
+本地 journal 不归属于某个 Electron 应用名。默认 runtime home 是 `~/.monorepo-agent`，新 Thread/Turn/Item 数据库位于 `sessions/<identity-scope>/runtime.sqlite`；可通过绝对路径环境变量 `MONOREPO_AGENT_HOME` 覆盖，供同机 Desktop 与未来 CLI 指向同一 authority。这个 schema 是零兼容切换：旧 `runtime-v1.sqlite`、`sessions.sqlite` 与旧 Electron `userData/local/<scope>` 不读取、不导入，也不由应用自动覆盖或删除。日常 Agent 操作不得进入 runtime home 或 Electron `userData`；用户明确要求重置本地 Desktop 数据时，可以在解析并校验精确目录后清理这两个目录。
 
 在“此计算机 → 插件 → 导入本地插件…”选择带 `plugin.json`（Agent Plugins v1）或 `.codex-plugin/plugin.json` 的目录。导入会创建当前账号和工作区的本机副本。新会话可同时勾选该插件和 Admin 已开放的本机可用插件。个人插件默认未勾选，支持 Skill 正文、`references/` 文本资源和 HTTP MCP。平台系统插件及含平台 Skill 的 release 仍在云端运行。
 
@@ -38,7 +33,9 @@ Chat 部署需应用新增版本化迁移。本地和云端共用 IAM 身份与 
 
 模型流在开始响应后中断时，Runtime relay 发送脱敏的 AI SDK 原生 `error` part 并完整结束 NDJSON；Desktop 遇到本机 HTTP body 截断时使用同一终态语义，不把 `ERR_INCOMPLETE_CHUNKED_ENCODING` 等 Chromium 传输细节暴露给会话。如果中断发生在任何正文、推理或工具协议输出之前，本地 ToolLoopAgent 最多自动重连 3 次，使用约 200/400/800 ms 的指数退避并加入小幅抖动；界面显示当前次数，恢复后清除。第 4 次调用仍失败才终止本轮并提示用户。任何语义输出开始后都不自动重放，未知结果仍保留预留用量。
 
-只支持 macOS 本地执行。managed 命令和文件 helper 使用 Seatbelt；`:workspace` 可修改所选项目的全部普通内容，包括 `.git`、`.agents`、源码、构建产物和工具配置，但不能读写 Desktop 控制目录，命令网络默认关闭。`:danger-full-access` 仍经过共享 `ExecPolicy` 与危险命令审批，然后以当前 macOS 用户的登录 shell、真实 `HOME`、Keychain、网络和文件权限执行；安装到用户目录或 Homebrew 的 CLI 会对用户后续终端真实生效。后台子进程在命令完成、取消或父进程退出后清理。文件保存使用内容 hash 检查冲突，不静默覆盖外部编辑；外部编辑器不参与本应用队列，因此这不是对所有本机进程的文件系统事务。
+只支持 macOS 本地执行。managed 命令和文件 helper 使用 Seatbelt；`:workspace` 可修改所选项目的全部普通内容，包括 `.git`、`.agents`、源码、构建产物和工具配置，但不能读写 Desktop 控制目录，命令网络默认关闭。`:danger-full-access` 仍经过共享 `ExecPolicy` 与危险命令 admission，然后以当前 macOS 用户的登录 shell、真实 `HOME`、Keychain、网络和文件权限执行；安装到用户目录或 Homebrew 的 CLI 会对用户后续终端真实生效。后台子进程在命令完成、取消或父进程退出后清理。文件保存使用内容 hash 检查冲突，不静默覆盖外部编辑；外部编辑器不参与本应用队列，因此这不是对所有本机进程的文件系统事务。
+
+“请求批准”把 reviewable action 交给用户；“帮我批准”使用无工具、不可改变执行 authority 的独立 reviewer 自动批准或拒绝，并把不确定动作转给用户；forced deletion 等人工专属规则始终由用户确认。reviewer 故障不会放行动作。“完全访问权限”解除 managed 文件与网络隔离，但仍执行最终危险命令 admission。
 
 关闭/重载页面只断开订阅；“停止”会取消执行；退出应用会清理任务。异常退出后终止未完成工具，不自动重放副作用。目录监听提示 Agent 重读变更；文件每次读写仍受 OS 边界和内容 hash 保护。既有本地会话不迁移到云端；当前新会话流程创建的本地 thread 只在创建后直接打开，不进入共享云端历史列表。
 
@@ -46,8 +43,7 @@ utility runtime 意外退出时，main 只启动一次替代进程并重新打�
 
 Agent 核心与云端共用 `@repo/agent-runtime` 的 `RuntimeTurn`、input queue、context manager、tool scheduler 和 AI SDK loop adapter。`electron/runtime/session-manager.ts` 只管理本地 journal、工作区、relay、sandbox 和流订阅；文件操作使用同一个 Bash manifest、ToolOutcome 与终端 UI，不维护本地专属文件工具。审批响应、待审批判断及取消/异常退出后的工具终态复用共享 lifecycle；本地 IPC 与云端 SSE 只是 transport adapter，不产生第二套 Agent 协议。
 
-插件 catalog/release/installation/activation 与凭据边界见
-[Agent plugin ADR](../../../../docs/ADR/agent-plugins.md)。
+插件 catalog/release/installation/activation 与凭据边界见 [Agent plugin ADR](../../../../docs/ADR/agent-plugins.md)。
 
 ## 发行验收 TODO
 

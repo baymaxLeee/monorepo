@@ -19,24 +19,18 @@ import { isClientTool, toolUiKind } from "../lib/conversation-messages";
 import { parseToolOutcome } from "../lib/tool-outcome";
 import { AskUserAnsweredCard } from "./AskUserAnsweredCard";
 import { AskUserToolCard } from "./AskUserToolCard";
-import { ChatImageCard } from "./ChatImageCard";
 import { ChatSearchResults, searchResultKind } from "./ChatSearchResults";
 import { ChatSubagents } from "./ChatSubagents";
 import { ChatTerminalTool } from "./ChatTerminalTool";
-import { ChatVideoCard } from "./ChatVideoCard";
 import { MCPAppView, readMCPAppView } from "./MCPAppView";
 import { useToolDisclosure } from "./useToolDisclosure";
 
 export function ChatToolPart({
   part,
-  onOpenFile,
-  onOpenWorkspaceFile,
   onAnswerClientTool,
   onToolApproval,
 }: {
   part: Extract<UIMessage["parts"][number], { toolCallId: string }>;
-  onOpenFile?: (fileId: string) => void;
-  onOpenWorkspaceFile?: (path: string) => void;
   onAnswerClientTool?: (toolName: string, toolCallId: string, output: unknown) => void;
   onToolApproval?: (approvalId: string, approved: boolean) => void;
 }) {
@@ -45,7 +39,9 @@ export function ChatToolPart({
   const input = "input" in part ? part.input : undefined;
   const rawInput = "rawInput" in part ? compactRawInput(part.rawInput) : undefined;
   const output = "output" in part ? part.output : undefined;
-  const errorText = "errorText" in part && typeof part.errorText === "string" ? part.errorText : undefined;
+  const errorText = userFacingToolError(
+    "errorText" in part && typeof part.errorText === "string" ? part.errorText : undefined,
+  );
 
   if (part.state === "approval-requested") {
     return (
@@ -111,30 +107,6 @@ export function ChatToolPart({
 
   const searchKind = searchResultKind(part.toolMetadata?.agent);
   if (searchKind) return <ChatSearchResults part={part} kind={searchKind} />;
-
-  if (kind === "image-gallery" && (onOpenFile || onOpenWorkspaceFile)) {
-    return (
-      <ChatImageCard
-        output={output}
-        state={part.state}
-        errorText={errorText}
-        onOpenFile={onOpenFile}
-        onOpenWorkspaceFile={onOpenWorkspaceFile}
-      />
-    );
-  }
-
-  if (kind === "video" && (onOpenFile || onOpenWorkspaceFile)) {
-    return (
-      <ChatVideoCard
-        output={output}
-        state={part.state}
-        errorText={errorText}
-        onOpenFile={onOpenFile}
-        onOpenWorkspaceFile={onOpenWorkspaceFile}
-      />
-    );
-  }
 
   if (kind === "terminal") {
     return (
@@ -205,6 +177,14 @@ export function ChatToolPart({
       </ChatToolDisclosure>
     </>
   );
+}
+
+function userFacingToolError(errorText: string | undefined) {
+  if (!errorText) return undefined;
+  if (/AI_TypeValidationError|Invalid input for tool|Type validation failed/iu.test(errorText)) {
+    return "工具参数不符合约定，已阻止执行；模型会收到校验结果并可重新提交。";
+  }
+  return errorText;
 }
 
 type ChatToolPartValue = Extract<UIMessage["parts"][number], { toolCallId: string }>;

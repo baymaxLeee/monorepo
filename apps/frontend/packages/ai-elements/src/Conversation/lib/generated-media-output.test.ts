@@ -1,7 +1,6 @@
 import { expect, test } from "vitest";
 
-import { parseGenerateImageOutput } from "./ChatImageCard";
-import { parseGenerateVideoOutput } from "./ChatVideoCard";
+import { parseGenerateImageOutput, parseGenerateVideoOutput } from "./generated-media-output";
 
 test("parses terminal generated Session files", () => {
   const parsed = parseGenerateImageOutput({

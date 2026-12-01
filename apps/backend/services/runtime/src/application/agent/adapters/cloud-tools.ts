@@ -9,6 +9,7 @@ import {
   compilePermissionProfile,
   permissionProfileSummary,
   type ApprovalPolicy,
+  type ApprovalReviewer,
   type BuiltInPermissionProfileId,
   type PermissionProfile,
 } from "@repo/agent-runtime";
@@ -73,6 +74,7 @@ export async function createCloudToolAdapters(
   } = { approvalPolicy: "on-request", permissionProfile: ":workspace" },
   continuation?: UIMessage,
   permissionHistory?: readonly UIMessage[],
+  approvalReviewer?: ApprovalReviewer,
 ) {
   const permissionProfile = cloudPermissionProfile(settings.permissionProfile);
   const environment: ExecutionEnvironment = {
@@ -89,6 +91,7 @@ export async function createCloudToolAdapters(
     networkPermissionRequests: "enabled",
     continuation,
     permissionHistory,
+    approvalReviewer,
     fileSystemPolicy: {
       workspaceRoot: "/workspace",
       workingDirectory: "/workspace/work",

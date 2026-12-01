@@ -1,5 +1,6 @@
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@repo/design-system";
-import { ShieldCheckIcon } from "lucide-react";
+import { CircleAlertIcon, HandIcon, ShieldCheckIcon } from "lucide-react";
+import type { ComponentType, SVGProps } from "react";
 
 import { composerControlClassName } from "../../composer-control-styles";
 
@@ -14,8 +15,29 @@ export interface ExecutionPolicyValue {
 
 const authorizationModeLabels: Record<AuthorizationMode, string> = {
   "ask-for-approval": "请求批准",
-  "risk-based-approval": "风险审批",
+  "risk-based-approval": "帮我批准",
   "full-access": "完全访问",
+};
+
+const authorizationModeOptions: Record<
+  AuthorizationMode,
+  { title: string; description: string; icon: ComponentType<SVGProps<SVGSVGElement>> }
+> = {
+  "ask-for-approval": {
+    title: "请求批准",
+    description: "编辑外部文件和使用互联网时始终询问",
+    icon: HandIcon,
+  },
+  "risk-based-approval": {
+    title: "帮我批准",
+    description: "仅对检测到的风险操作请求批准",
+    icon: ShieldCheckIcon,
+  },
+  "full-access": {
+    title: "完全访问权限",
+    description: "可不受限制地访问互联网和你电脑上的任何文件",
+    icon: CircleAlertIcon,
+  },
 };
 
 const authorizationModePolicies: Record<AuthorizationMode, ExecutionPolicyValue> = {
@@ -53,6 +75,7 @@ export function ExecutionPolicy({
 }) {
   const locked = disabled || !onChange;
   const mode = authorizationModeFromExecutionPolicy({ approvalPolicy, permissionProfile });
+  const ActiveIcon = authorizationModeOptions[mode].icon;
   return (
     <Select
       value={mode}
@@ -64,33 +87,36 @@ export function ExecutionPolicy({
       disabled={locked}
     >
       <SelectTrigger
-        aria-label="授权策略"
+        aria-label={nextStep ? "授权策略，下次模型调用生效" : "授权策略"}
+        title={nextStep ? "下次模型调用生效" : undefined}
         size="sm"
         className={`h-7 rounded-full border-0 bg-transparent px-2.5 text-xs text-muted-foreground shadow-none hover:bg-muted hover:text-foreground aria-expanded:bg-muted data-[size=sm]:rounded-full ${composerControlClassName}`}
       >
-        <ShieldCheckIcon className="size-4" />
+        <ActiveIcon className="size-4" />
         <SelectValue>{authorizationModeLabels[mode]}</SelectValue>
       </SelectTrigger>
-      <SelectContent className="min-w-80">
-        {nextStep && <div className="px-2 py-1 text-xs text-muted-foreground">授权策略 · 下次模型调用生效</div>}
-        <SelectItem value="ask-for-approval">
-          <span className="flex flex-col">
-            <span>请求批准</span>
-            <span className="text-xs text-muted-foreground">编辑工作区外文件和使用互联网时始终询问</span>
-          </span>
-        </SelectItem>
-        <SelectItem value="risk-based-approval">
-          <span className="flex flex-col">
-            <span>风险审批</span>
-            <span className="text-xs text-muted-foreground">按风险类别询问或拒绝，不自动放行受限操作</span>
-          </span>
-        </SelectItem>
-        <SelectItem value="full-access">
-          <span className="flex flex-col">
-            <span>完全访问</span>
-            <span className="text-xs text-muted-foreground">可不受限制地访问互联网和运行环境中的任何文件</span>
-          </span>
-        </SelectItem>
+      <SelectContent className="min-w-80 p-1">
+        {(
+          Object.entries(authorizationModeOptions) as [
+            AuthorizationMode,
+            (typeof authorizationModeOptions)[AuthorizationMode],
+          ][]
+        ).map(([value, option]) => {
+          const Icon = option.icon;
+          return (
+            <SelectItem
+              key={value}
+              value={value}
+              className="items-start gap-3 px-3 py-2.5 pr-10 data-selected:bg-accent"
+            >
+              <Icon className="mt-0.5 size-5 text-muted-foreground" />
+              <span className="flex min-w-0 flex-col items-start gap-0.5 whitespace-normal">
+                <span className="font-medium text-foreground">{option.title}</span>
+                <span className="text-xs leading-4 text-muted-foreground">{option.description}</span>
+              </span>
+            </SelectItem>
+          );
+        })}
       </SelectContent>
     </Select>
   );

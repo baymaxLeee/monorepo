@@ -25,7 +25,7 @@ const videoTaskResultSchema = z.object({
   durationSeconds: z.number().int().nullable(),
 });
 
-const DEFAULT_SEEDREAM_MODEL = "doubao-seedream-5-0-260128";
+const DEFAULT_SEEDREAM_MODEL = "doubao-seedream-5-5-261028";
 const DEFAULT_SEEDANCE_MODEL = "doubao-seedance-2-5-260628";
 
 const imageSizes: Record<GenerateImagesInput["resolution"], Record<GenerateImagesInput["aspect_ratio"], string>> = {
@@ -61,7 +61,7 @@ const imageSizes: Record<GenerateImagesInput["resolution"], Record<GenerateImage
   },
 };
 
-function mediaProvider(media: MediaCapabilities, kind: "image" | "video") {
+export function selectMediaProvider(media: MediaCapabilities, kind: "image" | "video") {
   const candidates = media.providers.filter((candidate) => candidate.providerKind === kind);
   const expected = kind === "video" ? DEFAULT_SEEDANCE_MODEL : DEFAULT_SEEDREAM_MODEL;
   const provider =
@@ -88,7 +88,7 @@ export async function runImageMediaTask(input: {
       type: "image-generation",
       ownerRef: input.ownerRef,
       payload: {
-        provider: mediaProvider(input.media, "image"),
+        provider: selectMediaProvider(input.media, "image"),
         prompts: input.request.prompts,
         references: input.references,
         size: imageSizes[input.request.resolution][input.request.aspect_ratio],
@@ -115,7 +115,7 @@ export async function runVideoMediaTask(input: {
       type: "video-generation",
       ownerRef: input.ownerRef,
       payload: {
-        provider: mediaProvider(input.media, "video"),
+        provider: selectMediaProvider(input.media, "video"),
         prompt: input.request.prompt,
         references: input.references,
         ratio: input.request.ratio,
