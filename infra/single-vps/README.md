@@ -275,6 +275,11 @@ Done. Now every `git push origin main`:
 3. `deploy-single-vps.yml` reads the exact commit and tag from the release artifact, then SSH's to the VPS and deploys only after publication succeeds.
 4. After the health check succeeds, the deploy removes images not referenced by any container.
 
+Cleanup includes tagged images from superseded `sha-*` releases, not only
+dangling layers. The current on-demand `sandbox-runtime` image is temporarily
+pinned during pruning because it may not have created a sandbox container yet.
+Images referenced by any running or stopped container remain protected by Docker.
+
 Every component receives the same `sha-<short>` release tag even when its digest
 was reused, so Compose keeps one atomic `IMAGE_TAG`. The registry remains the
 rollback source of truth; the VPS keeps only images used by its current containers.

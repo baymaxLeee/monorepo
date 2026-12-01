@@ -87,6 +87,7 @@ ssh "${REMOTE}" "for f in otel-collector.yaml clickhouse-low-memory.xml clickhou
 rsync -avz --delete \
     --include='docker-compose.prod.yml' \
     --include='render-env.sh' \
+    --include='prune-images.sh' \
     --include='reset-application-data.sh' \
     --include='feedback-analytics.sql' \
     --include='clickhouse-feedback-user.xml' \
@@ -138,8 +139,8 @@ echo "→ waiting for http://${REMOTE_HOST}:${PUBLIC_PORT}/healthz to return 200
 deadline=$((SECONDS + 120))
 while [ ${SECONDS} -lt ${deadline} ]; do
     if curl -fsS --max-time 3 "http://${REMOTE_HOST}:${PUBLIC_PORT}/healthz" >/dev/null 2>&1; then
-        echo "→ pruning superseded images"
-        ssh "${REMOTE}" "docker image prune -f"
+        echo "→ pruning images not used by the current deployment"
+        ssh "${REMOTE}" "cd ${DEPLOY_DIR} && bash prune-images.sh '${IMAGE_REGISTRY}/sandbox-runtime:${IMAGE_TAG}'"
         echo ""
         echo "─────────────────────────────────────────────────────────"
         echo "✓ deploy ok"
