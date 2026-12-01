@@ -17,9 +17,8 @@ import {
   type UploadResponse,
 } from "@backend/inner-api/gen/storage/v1/storage";
 
-import { propagationHeaders } from "#runtime/foundation";
-
 import { getServerSettings } from "../../config/server.js";
+import { propagationHeaders } from "../foundation/index.js";
 
 export interface StorageRevision {
   assetId: string;
