@@ -1,5 +1,11 @@
 import { getErrorMessage } from "@repo/shared";
-import { type InfiniteData, type QueryKey, useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  type InfiniteData,
+  type QueryClient,
+  type QueryKey,
+  useInfiniteQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useCallback, useRef } from "react";
 
 type CursorPage<T, C> = { items: T[]; next: C | null };
@@ -14,6 +20,23 @@ function projectItems<T extends { id: string }, C>(data: InfiniteData<CursorPage
       seen.add(item.id);
       return true;
     }),
+  );
+}
+
+export async function mutateCursorListQueries<T extends { id: string }>(
+  client: QueryClient,
+  queryKey: QueryKey,
+  apply: (current: T[]) => T[],
+) {
+  await client.cancelQueries({ queryKey });
+  client.setQueriesData<InfiniteData<CursorPage<T, unknown>, unknown | null>>(
+    { queryKey },
+    (existing) =>
+      existing && {
+        ...existing,
+        pages: [{ items: apply(projectItems(existing) ?? []), next: existing.pages.at(-1)?.next ?? null }],
+        pageParams: [null],
+      },
   );
 }
 

@@ -114,7 +114,6 @@ export const ChatConversationSidebar = memo(function ChatConversationSidebar() {
       <SidebarContent className="px-2 py-4">
         {desktop ? (
           <LocalProjectHistory
-            key={local.generation}
             projects={local.projects}
             initialWorkspace={localItems.find((row) => row.active)?.workspace ?? local.projects[0]}
             bridge={desktop}

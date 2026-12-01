@@ -1,14 +1,16 @@
 import { downloadConversationMarkdown } from "@repo/ai-elements/conversation/lib/download-conversation";
 import type { DesktopBridge, ThreadListQuery } from "@repo/runtime/desktop";
 import { getErrorMessage } from "@repo/shared";
+import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
-import { useCursorList } from "./useCursorList";
+import { localThreadQueries } from "./localHistoryQueries";
+import { mutateCursorListQueries, useCursorList } from "./useCursorList";
 type Cursor = NonNullable<ThreadListQuery["cursor"]>;
-const LOCAL_THREADS_QUERY = ["local-threads"] as const;
 
 export function useLocalHistory(bridge: DesktopBridge | null) {
+  const client = useQueryClient();
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const currentPath = useRef(pathname);
@@ -16,7 +18,6 @@ export function useLocalHistory(bridge: DesktopBridge | null) {
   const [projects, setProjects] = useState<string[]>([]);
   const [enabled, setEnabled] = useState(false);
   const [projectError, setProjectError] = useState<string | null>(null);
-  const [generation, setGeneration] = useState(0);
   const read = useCallback(
     async (cursor: Cursor | null, signal: AbortSignal) => {
       signal.throwIfAborted();
@@ -26,8 +27,8 @@ export function useLocalHistory(bridge: DesktopBridge | null) {
     },
     [bridge],
   );
-  const page = useCursorList(LOCAL_THREADS_QUERY, read, enabled && !!bridge);
-  const { mutate, refresh } = page;
+  const page = useCursorList(localThreadQueries.list, read, enabled && !!bridge);
+  const { mutate } = page;
   useEffect(() => {
     let live = true;
     if (!bridge) return;
@@ -48,11 +49,16 @@ export function useLocalHistory(bridge: DesktopBridge | null) {
     const off = bridge.subscribe((event) => {
       if (event.type === "runtime-ready") {
         void load();
-        void refresh();
+        void client.resetQueries({ queryKey: localThreadQueries.root });
       }
       if (event.type === "thread") {
         const { id, workspace, title, updatedAt } = event.thread;
-        mutate((rows) => [{ id, workspace, title, updatedAt }, ...(rows ?? []).filter((t) => t.id !== id)]);
+        const summary = { id, workspace, title, updatedAt };
+        mutate((rows) => [summary, ...(rows ?? []).filter((thread) => thread.id !== id)]);
+        void mutateCursorListQueries(client, localThreadQueries.project(workspace), (rows) => [
+          summary,
+          ...rows.filter((thread) => thread.id !== id),
+        ]);
         setProjects((names) =>
           names[0] === workspace ? names : [workspace, ...names.filter((name) => name !== workspace)],
         );
@@ -62,13 +68,18 @@ export function useLocalHistory(bridge: DesktopBridge | null) {
       live = false;
       off();
     };
-  }, [bridge, refresh, mutate, generation]);
+  }, [bridge, client, mutate]);
   async function remove(id: string) {
     if (!bridge) throw new Error("本地会话不可用");
     if (!(await bridge.removeThread(id))) return;
-    page.mutate((rows) => rows?.filter((row) => row.id !== id) ?? null);
-    setGeneration((n) => n + 1);
+    await mutateCursorListQueries(client, localThreadQueries.root, (rows) => rows.filter((thread) => thread.id !== id));
     if (currentPath.current === `/platform/chat/local/${id}`) void navigate("/platform/chat/conversations");
+    try {
+      setProjects(await bridge.listProjects());
+      setProjectError(null);
+    } catch (cause) {
+      setProjectError(getErrorMessage(cause));
+    }
   }
   async function download(id: string) {
     if (!bridge) throw new Error("本地会话不可用");
@@ -86,14 +97,19 @@ export function useLocalHistory(bridge: DesktopBridge | null) {
     projects,
     remove,
     download,
-    generation,
     hasMore: page.hasMore,
     loadMore: page.loadMore,
     loading: page.loading,
     error: projectError ?? page.error,
     retry: () => {
-      setGeneration((n) => n + 1);
-      void page.retry();
+      void bridge?.listProjects().then(
+        (names) => {
+          setProjects(names);
+          setProjectError(null);
+        },
+        (cause: unknown) => setProjectError(getErrorMessage(cause)),
+      );
+      void client.resetQueries({ queryKey: localThreadQueries.root });
     },
   };
 }

@@ -1,8 +1,9 @@
 import { Button } from "@repo/design-system";
 import type { DesktopBridge, LocalThreadSummary, ThreadListQuery } from "@repo/runtime/desktop";
 import { ChevronDownIcon, FolderClosedIcon, FolderOpenIcon } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 
+import { localThreadQueries } from "../hooks/localHistoryQueries";
 import { useCursorList } from "../hooks/useCursorList";
 import { ConversationHistoryList, type ConversationHistoryItem } from "./ConversationHistoryList";
 
@@ -35,17 +36,8 @@ function ProjectGroup({
     },
     [bridge, workspace],
   );
-  const queryKey = useMemo(() => ["local-project-threads", workspace] as const, [workspace]);
-  const { items, hasMore, loadMore, mutate, error, retry } = useCursorList(queryKey, read, expanded);
-  useEffect(() => {
-    if (!expanded) return;
-    return bridge.subscribe((event) => {
-      if (event.type === "thread" && event.thread.workspace === workspace) {
-        const { id, workspace, title, updatedAt } = event.thread;
-        mutate((rows) => [{ id, workspace, title, updatedAt }, ...(rows ?? []).filter((t) => t.id !== id)]);
-      }
-    });
-  }, [expanded, bridge, workspace, mutate]);
+  const queryKey = useMemo(() => localThreadQueries.project(workspace), [workspace]);
+  const { items, hasMore, loadMore, error, retry } = useCursorList(queryKey, read, expanded);
   const name = workspace.split(/[\\/]/).filter(Boolean).at(-1) || workspace;
   const Folder = expanded ? FolderOpenIcon : FolderClosedIcon;
   return (

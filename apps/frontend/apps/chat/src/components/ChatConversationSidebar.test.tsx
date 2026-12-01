@@ -1,6 +1,6 @@
 import { SidebarProvider } from "@repo/design-system";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 
@@ -33,12 +33,17 @@ function renderSidebar() {
 }
 
 test("desktop groups local conversations by project above recent history", async () => {
+  const listeners = new Set<(event: { type: "thread"; thread: (typeof threads)[number] }) => void>();
   const threads = Array.from({ length: 7 }, (_, i) => ({
     id: String(i),
     title: `会话 ${i}`,
     updatedAt: i === 0 ? "2026-01-03T00:00:00Z" : "2026-01-01T00:00:00Z",
     workspace: i < 6 ? "/projects/monorepo" : "/projects/magico",
   }));
+  const subscribe = vi.fn((listener: (event: { type: "thread"; thread: (typeof threads)[number] }) => void) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  });
   vi.stubGlobal("desktop", {
     version: 12,
     info: async () => ({ localAvailable: true }),
@@ -49,7 +54,7 @@ test("desktop groups local conversations by project above recent history", async
         : threads,
       nextCursor: workspace && !cursor ? { updatedAt: threads[4]!.updatedAt, id: "4" } : null,
     }),
-    subscribe: () => () => {},
+    subscribe,
   });
   renderSidebar();
   const project = await screen.findByRole("button", { name: "monorepo" });
@@ -77,6 +82,20 @@ test("desktop groups local conversations by project above recent history", async
   const group = within(screen.getByRole("region", { name: "项目 monorepo" }));
   expect(group.getByRole("button", { name: "会话 0 更多操作" })).toBeTruthy();
   expect(group.getByRole("link", { name: "会话 0" }).getAttribute("aria-current")).toBe("page");
+  expect(subscribe).toHaveBeenCalledTimes(1);
+  act(() => {
+    for (const listener of listeners)
+      listener({
+        type: "thread",
+        thread: {
+          id: "8",
+          title: "会话 8",
+          updatedAt: "2026-01-04T00:00:00Z",
+          workspace: "/projects/monorepo",
+        },
+      });
+  });
+  await waitFor(() => expect(screen.getAllByRole("link", { name: "会话 8" })).toHaveLength(2));
   expect(screen.getByRole("button", { name: "magico" }).getAttribute("aria-expanded")).toBe("false");
   expect(group.queryByText("会话 6")).toBeNull();
   expect(group.queryByText("会话 5")).toBeNull();
@@ -101,16 +120,17 @@ test.each([false, true])(
   "native deletion updates both views only after confirmation (confirmed=%s)",
   async (confirmed) => {
     const thread = { id: "0", title: "本地测试", workspace: "/project", updatedAt: "2026-01-03T00:00:00Z" };
-    let threads = [thread];
+    const retained = { id: "1", title: "保留会话", workspace: "/project", updatedAt: "2026-01-02T00:00:00Z" };
+    let threads = [thread, retained];
     const removeThread = vi.fn(async () => {
-      if (confirmed) threads = [];
+      if (confirmed) threads = [retained];
       return confirmed;
     });
     const listThreads = vi.fn(async () => ({ items: threads, nextCursor: null }));
     vi.stubGlobal("desktop", {
       version: 12,
       info: async () => ({ localAvailable: true }),
-      listProjects: async () => threads.map((t) => t.workspace),
+      listProjects: async () => [...new Set(threads.map((t) => t.workspace))],
       listThreads,
       removeThread,
       subscribe: () => () => {},
@@ -124,6 +144,7 @@ test.each([false, true])(
     await waitFor(() => expect(screen.queryAllByRole("link", { name: "本地测试" })).toHaveLength(confirmed ? 0 : 2));
     expect(removeThread).toHaveBeenCalledExactlyOnceWith("0");
     expect(screen.queryAllByRole("link", { name: "本地测试" })).toHaveLength(confirmed ? 0 : 2);
+    expect(screen.getAllByRole("link", { name: "保留会话" })).toHaveLength(2);
     expect(screen.getByRole("link", { name: "云端，云端会话" })).toBeTruthy();
   },
 );
