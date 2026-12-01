@@ -1,9 +1,17 @@
-import { Conversation, ConversationContent } from "@repo/ai-elements";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { expect, test } from "vitest";
+import type { ReactElement } from "react";
+import { expect, test, vi } from "vitest";
 
 import type { ChatUIMessage } from "../lib/chat-message";
 import { ChatTranscript } from "./ChatTranscript";
+
+function renderTranscript(element: ReactElement) {
+  const client = new QueryClient();
+  const wrap = (value: ReactElement) => <QueryClientProvider client={client}>{value}</QueryClientProvider>;
+  const view = render(wrap(element));
+  return { ...view, rerender: (value: ReactElement) => view.rerender(wrap(value)) };
+}
 
 test("plan snapshots stay out of the transcript while plan failures remain visible", async () => {
   const todo = {
@@ -27,15 +35,9 @@ test("plan snapshots stay out of the transcript while plan failures remain visib
     state: "input-streaming",
   } as const;
   function transcript(messages: ChatUIMessage[], status: "streaming" | "ready") {
-    return (
-      <Conversation>
-        <ConversationContent>
-          <ChatTranscript conversationId="chat" loading={false} branches={[]} messages={messages} status={status} />
-        </ConversationContent>
-      </Conversation>
-    );
+    return <ChatTranscript conversationId="chat" loading={false} branches={[]} messages={messages} status={status} />;
   }
-  const view = render(transcript([first], "streaming"));
+  const view = renderTranscript(transcript([first], "streaming"));
   expect(await screen.findByText("需求已记录")).toBeTruthy();
   expect(screen.queryByText("核对需求")).toBeNull();
   expect(screen.queryByRole("button", { name: /update_plan/ })).toBeNull();
@@ -59,22 +61,18 @@ test("an empty streaming assistant uses one stable message row for its pending s
       parts: [{ type: "text", text: "", state: "streaming" }],
     },
   ];
-  const view = render(
-    <Conversation>
-      <ConversationContent>
-        <ChatTranscript
-          conversationId="conversation"
-          messages={messages}
-          status="streaming"
-          loading={false}
-          branches={[]}
-        />
-      </ConversationContent>
-    </Conversation>,
+  const view = renderTranscript(
+    <ChatTranscript
+      conversationId="conversation"
+      messages={messages}
+      status="streaming"
+      loading={false}
+      branches={[]}
+    />,
   );
 
   expect(screen.getByRole("status").textContent).toContain("正在思考");
-  expect(view.container.querySelectorAll('[data-slot="message-scroller-item"]')).toHaveLength(1);
+  expect(view.container.querySelectorAll("[data-index]")).toHaveLength(1);
   expect(view.container.querySelector('[data-message-id="assistant"]')?.contains(screen.getByRole("status"))).toBe(
     true,
   );
@@ -82,19 +80,15 @@ test("an empty streaming assistant uses one stable message row for its pending s
 
 test("an active host run keeps the pending row visible while the transport is ready", () => {
   const user: ChatUIMessage = { id: "user", role: "user", parts: [{ type: "text", text: "hello" }] };
-  render(
-    <Conversation>
-      <ConversationContent>
-        <ChatTranscript
-          conversationId="conversation"
-          messages={[user]}
-          status="ready"
-          runActive
-          loading={false}
-          branches={[]}
-        />
-      </ConversationContent>
-    </Conversation>,
+  renderTranscript(
+    <ChatTranscript
+      conversationId="conversation"
+      messages={[user]}
+      status="ready"
+      runActive
+      loading={false}
+      branches={[]}
+    />,
   );
 
   expect(screen.getByRole("status").textContent).toContain("正在思考");
@@ -115,19 +109,15 @@ test("an approval remains open while the transport is ready", async () => {
       },
     ],
   };
-  render(
-    <Conversation>
-      <ConversationContent>
-        <ChatTranscript
-          conversationId="conversation"
-          messages={[assistant]}
-          status="ready"
-          loading={false}
-          branches={[]}
-          onToolApproval={() => {}}
-        />
-      </ConversationContent>
-    </Conversation>,
+  renderTranscript(
+    <ChatTranscript
+      conversationId="conversation"
+      messages={[assistant]}
+      status="ready"
+      loading={false}
+      branches={[]}
+      onToolApproval={() => {}}
+    />,
   );
 
   expect((await screen.findByRole("button", { name: /write_file.*等待授权/ })).getAttribute("aria-expanded")).toBe(
@@ -144,17 +134,11 @@ test("submission keeps the same pending indicator until assistant content arrive
     parts: [{ type: "reasoning", text: "", state: "streaming" }],
   };
   function transcript(messages: ChatUIMessage[], status: "submitted" | "streaming") {
-    return (
-      <Conversation>
-        <ConversationContent>
-          <ChatTranscript conversationId="chat" loading={false} branches={[]} messages={messages} status={status} />
-        </ConversationContent>
-      </Conversation>
-    );
+    return <ChatTranscript conversationId="chat" loading={false} branches={[]} messages={messages} status={status} />;
   }
-  const view = render(transcript([user], "submitted"));
+  const view = renderTranscript(transcript([user], "submitted"));
   const pending = screen.getByRole("status");
-  const replyRow = pending.closest('[data-slot="message-scroller-item"]');
+  const replyRow = pending.closest("[data-index]");
   view.rerender(transcript([user, assistant], "streaming"));
   expect(screen.getByRole("status")).toBe(pending);
   expect(screen.queryByText(/^思考中/)).toBeNull();
@@ -166,4 +150,105 @@ test("submission keeps the same pending indicator until assistant content arrive
   );
   expect(screen.queryByRole("status")).toBeNull();
   expect(replyRow?.contains(screen.getByText("first delta"))).toBe(true);
+});
+
+test("loads every older page on upward scroll while keeping the live page in the shared virtual transcript", async () => {
+  const msg = (id: string): ChatUIMessage => ({ id, role: "user", parts: [{ type: "text", text: id }] });
+  const read = vi.fn(async (cursor: string) => ({
+    messages: [msg(cursor)],
+    branches: [],
+    historyCursor: cursor === "yesterday" ? "monday" : null,
+  }));
+  const view = renderTranscript(
+    <ChatTranscript
+      conversationId="thread"
+      loading={false}
+      branches={[]}
+      messages={[msg("latest")]}
+      historyCursor="yesterday"
+      readHistory={read}
+      status="ready"
+    />,
+  );
+  expect(read).not.toHaveBeenCalled();
+  const viewport = view.container.querySelector<HTMLElement>('[data-slot="conversation-virtual-viewport"]')!;
+  viewport.scrollTop = 140;
+  fireEvent.scroll(viewport);
+  viewport.scrollTop = 40;
+  fireEvent.scroll(viewport);
+  expect(await screen.findByText("yesterday")).toBeTruthy();
+  expect(screen.getByText("latest")).toBeTruthy();
+  viewport.scrollTop = 140;
+  fireEvent.scroll(viewport);
+  viewport.scrollTop = 40;
+  fireEvent.scroll(viewport);
+  expect(await screen.findByText("monday")).toBeTruthy();
+  expect(await screen.findByText("latest")).toBeTruthy();
+  expect(read.mock.calls.map((args) => args[0])).toEqual(["yesterday", "monday"]);
+});
+
+test("switching conversations does not inherit lazy history admission and failed history can be retried", async () => {
+  const msg = (id: string): ChatUIMessage => ({ id, role: "user", parts: [{ type: "text", text: id }] });
+  const read = vi
+    .fn<(cursor: string) => Promise<{ messages: ChatUIMessage[]; branches: []; historyCursor: null }>>()
+    .mockResolvedValueOnce({ messages: [msg("first-old")], branches: [], historyCursor: null })
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce({ messages: [msg("second-old")], branches: [], historyCursor: null });
+  const transcript = (conversationId: string, cursor: string) => (
+    <ChatTranscript
+      conversationId={conversationId}
+      loading={false}
+      branches={[]}
+      messages={[msg(`${conversationId}-latest`)]}
+      historyCursor={cursor}
+      readHistory={read}
+      status="ready"
+    />
+  );
+  const view = renderTranscript(transcript("first", "first-cursor"));
+  const scrollUp = () => {
+    const viewport = view.container.querySelector<HTMLElement>('[data-slot="conversation-virtual-viewport"]')!;
+    viewport.scrollTop = 140;
+    fireEvent.scroll(viewport);
+    viewport.scrollTop = 40;
+    fireEvent.scroll(viewport);
+  };
+  scrollUp();
+  expect(await screen.findByText("first-old")).toBeTruthy();
+
+  view.rerender(transcript("second", "second-cursor"));
+  expect(read).toHaveBeenCalledTimes(1);
+  scrollUp();
+  expect((await screen.findByRole("alert")).textContent).toContain("offline");
+  fireEvent.click(screen.getByRole("button", { name: "重试读取历史" }));
+  expect(await screen.findByText("second-old")).toBeTruthy();
+  expect(read.mock.calls.map((args) => args[0])).toEqual(["first-cursor", "second-cursor", "second-cursor"]);
+});
+
+test("a tool-heavy reply mounts only the visible virtual rows", async () => {
+  const assistant: ChatUIMessage = {
+    id: "tool-heavy",
+    role: "assistant",
+    parts: Array.from({ length: 100 }, (_, index) => ({
+      type: "dynamic-tool" as const,
+      toolName: `read_${index}`,
+      toolCallId: `tool-${index}`,
+      state: "output-available" as const,
+      input: {},
+      output: { ok: true },
+    })),
+  };
+  const view = renderTranscript(
+    <ChatTranscript
+      conversationId="conversation"
+      messages={[assistant]}
+      status="ready"
+      loading={false}
+      branches={[]}
+    />,
+  );
+
+  expect(await screen.findByRole("button", { name: /read_0/ })).toBeTruthy();
+  expect(view.container.querySelectorAll("[data-index]").length).toBeLessThan(20);
+  expect(screen.queryByRole("button", { name: /read_99/ })).toBeNull();
 });

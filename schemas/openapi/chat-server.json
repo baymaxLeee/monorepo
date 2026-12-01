@@ -607,6 +607,10 @@
             "format": "date-time",
             "type": "string"
           },
+          "history_cursor": {
+            "nullable": true,
+            "type": "string"
+          },
           "id": {
             "type": "string"
           },
@@ -665,6 +669,7 @@
           "updated_at",
           "revision",
           "selected_message_id",
+          "history_cursor",
           "messages",
           "branches",
           "attachments",
@@ -816,6 +821,25 @@
         ],
         "type": "object"
       },
+      "ConversationPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ConversationSummary"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "type": "object"
+      },
       "ConversationPluginSelection": {
         "additionalProperties": false,
         "properties": {
@@ -836,6 +860,26 @@
         },
         "required": [
           "plugin_id"
+        ],
+        "type": "object"
+      },
+      "ConversationSummary": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "updated_at"
         ],
         "type": "object"
       },
@@ -1034,6 +1078,32 @@
           "description",
           "body",
           "files"
+        ],
+        "type": "object"
+      },
+      "HistoryPage": {
+        "properties": {
+          "branches": {
+            "items": {
+              "$ref": "#/components/schemas/MessageBranchGroup"
+            },
+            "type": "array"
+          },
+          "history_cursor": {
+            "nullable": true,
+            "type": "string"
+          },
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/ConversationMessage"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "history_cursor",
+          "messages",
+          "branches"
         ],
         "type": "object"
       },
@@ -2853,19 +2923,29 @@
     "/conversations": {
       "get": {
         "operationId": "listConversations",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "maxLength": 256,
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/Conversation"
-                  },
-                  "type": "array"
+                  "$ref": "#/components/schemas/ConversationPage"
                 }
               }
             },
-            "description": "conversations visible in the authenticated product scope"
+            "description": "Up to 40 recent conversations in the authenticated scope"
+          },
+          "400": {
+            "description": "Invalid cursor"
           }
         }
       },
@@ -3673,6 +3753,46 @@
         }
       }
     },
+    "/conversations/{conversation_id}/history": {
+      "get": {
+        "operationId": "getConversationHistory",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "conversation_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": true,
+            "schema": {
+              "maxLength": 32,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HistoryPage"
+                }
+              }
+            },
+            "description": "Older messages, in chronological order"
+          },
+          "404": {
+            "description": "Unknown history cursor"
+          }
+        }
+      }
+    },
     "/conversations/{conversation_id}/history/select": {
       "post": {
         "operationId": "selectConversationHistory",
@@ -3705,7 +3825,7 @@
                 }
               }
             },
-            "description": "selected root-to-leaf history"
+            "description": "Latest page of the selected history"
           },
           "404": {
             "description": "leaf is not part of this session"

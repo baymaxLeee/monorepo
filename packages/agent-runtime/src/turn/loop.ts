@@ -36,7 +36,6 @@ export function createAgentLoop<C extends Record<string, unknown>>(
     compactionRetry,
     onHistoryReplacement,
     stepCheckpoint,
-    stopWhen,
     ...settings
   } = options;
   // SDK tool callers and workspace notifications also use the user role.
@@ -193,8 +192,8 @@ export function createAgentLoop<C extends Record<string, unknown>>(
     return { ...prepared, messages: local };
   };
   return new ToolLoopAgent<never, ToolSet, C>({
-    stopWhen: stopWhen ?? isLoopFinished(),
     ...settings,
+    stopWhen: isLoopFinished(),
     id: settings.id ?? "runtime-agent",
     model: wrap(options.model),
     toolOrder: settings.toolOrder ?? Object.keys(settings.tools ?? {}).sort(),

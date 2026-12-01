@@ -2,145 +2,54 @@
 
 状态：当前。React + Rspack + Module Federation，按真实 workspace 包名消费能力。
 
-Platform 是唯一用户入口、RouterProvider 和身份/应用准入边界。Remotes 暴露
-相对 `RouteObject[]`，页面 lazy module 导出 Component，不另建 Router。
-Admin 应用注册中心提供 base path、remote name、expose key 和 manifest entry；
-Platform 按导航发现/挂载路由，不静态导入 remote 业务代码。
+Platform 是唯一用户入口、RouterProvider 和身份/应用准入边界。Remotes 暴露相对 `RouteObject[]`，页面 lazy module 导出 Component，不另建 Router。Admin 应用注册中心提供 base path、remote name、expose key 和 manifest entry；Platform 按导航发现/挂载路由，不静态导入 remote 业务代码。
 
-认证和 workspace/app 策略在 host router 执行，可见页面外壳由各 remote 自己
-拥有。拓扑按页面生命周期缓存；scope 切换重新判断访问权，不重复注册 remote。
-新增应用和可见性扩大在刷新后生效。
+认证和 workspace/app 策略在 host router 执行，可见页面外壳由各 remote 自己拥有。拓扑按页面生命周期缓存；scope 切换重新判断访问权，不重复注册 remote。新增应用和可见性扩大在刷新后生效。
 
 ## 包与运行时
 
-`app`、`feature`、`ui`、`data`、`runtime`、`util` 的允许依赖由
-[turbo.json](../../turbo.json) 管理，每包声明标签；应用无源码
-消费者。共享包使用 package exports，不从另包的 src 深入导入。
+`app`、`feature`、`ui`、`data`、`runtime`、`util` 的允许依赖由 [turbo.json](../../turbo.json) 管理，每包声明标签；应用无源码消费者。共享包使用 package exports，不从另包的 src 深入导入。
 
-前端通用资源统一由 `@repo/shared` 发布：根入口只包含浏览器安全的运行时工具；
-`/typescript-config` 发布 TS7 基线；`/rspack` 与 `/mf-shared` 仅供 Node 构建配置
-使用。物理合包不改变这些入口的运行环境，浏览器源码不得导入构建期子路径。
+前端通用资源统一由 `@repo/shared` 发布：根入口只包含浏览器安全的运行时工具； `/typescript-config` 发布 TS7 基线；`/rspack` 与 `/mf-shared` 仅供 Node 构建配置使用。物理合包不改变这些入口的运行环境，浏览器源码不得导入构建期子路径。
 
-Host 提供 React、Router 与需要跨 MFE 身份一致的运行时单例；remote 不打包这些
-依赖的 fallback。UI/API 能力包保持普通 workspace 依赖，按需 tree-shake。
-重型编辑器/预览/终端通过子路径懒加载。共享清单以
-[mf-shared](../../apps/frontend/packages/shared/config/mf-shared.mjs) 为准。
+Host 提供 React、Router 与需要跨 MFE 身份一致的运行时单例；remote 不打包这些依赖的 fallback。UI/API 能力包保持普通 workspace 依赖，按需 tree-shake。重型编辑器/预览/终端通过子路径懒加载。共享清单以 [mf-shared](../../apps/frontend/packages/shared/config/mf-shared.mjs) 为准。
 
-普通 API 经 `@repo/api` 的 axios 单例执行认证、refresh/retry 和错误通知；流式
-请求经 authFetch。根 `just sync` 从各服务 OpenAPI 直接生成
-`packages/api/src/<service>-server.ts`（每服务一个文件，包含 operation、interface 和
-enum）以及根入口，不经过模板或手写 facade。应用从 `@repo/api/<service>` 消费生成
-API；只有认证刷新、SSE、blob、redirect/signed URL 等 OpenAPI 客户端不能替代的传输
-行为保留显式运行时代码。业务层不重复全局错误 toast。UI primitives 不反向依赖
-API 或 runtime，业务 orchestration 放 feature/app。
+普通 API 经 `@repo/api` 的 axios 单例执行认证、refresh/retry 和错误通知；流式请求经 authFetch。根 `just sync` 从各服务 OpenAPI 直接生成 `packages/api/src/<service>-server.ts`（每服务一个文件，包含 operation、interface 和 enum）以及根入口，不经过模板或手写 facade。应用从 `@repo/api/<service>` 消费生成 API；只有认证刷新、SSE、blob、redirect/signed URL 等 OpenAPI 客户端不能替代的传输行为保留显式运行时代码。业务层不重复全局错误 toast。UI primitives 不反向依赖 API 或 runtime，业务 orchestration 放 feature/app。
 
 ## 设计与 AI UI
 
-[DESIGN.md](../../DESIGN.md) 是唯一完整 UI 规范。Base UI/shadcn 原语、theme 和
-Tailwind 全局 CSS 由 design-system/host 负责；不混入第二套 primitive。remote
-可在 owner 或 lazy 入口加载组件自己的 CSS Modules、生成 DOM 样式与第三方 CSS，
-但不另建 Tailwind 全局构建。所有层级 Tailwind-first；原生 CSS 保留为复杂组件的
-正式表达能力，样式必须跟随 owner。design-system 全局入口不持有 Editor、Viewer、
-AI Elements、Chat 或 app 选择器。仓库不保留 Less 语言、依赖或 app 私有 loader。
+[DESIGN.md](../../DESIGN.md) 是唯一完整 UI 规范。Base UI/shadcn 原语、theme 和 Tailwind 全局 CSS 由 design-system/host 负责；不混入第二套 primitive。remote 可在 owner 或 lazy 入口加载组件自己的 CSS Modules、生成 DOM 样式与第三方 CSS，但不另建 Tailwind 全局构建。所有层级 Tailwind-first；原生 CSS 保留为复杂组件的正式表达能力，样式必须跟随 owner。design-system 全局入口不持有 Editor、Viewer、AI Elements、Chat 或 app 选择器。仓库不保留 Less 语言、依赖或 app 私有 loader。
 
 浏览器主题偏好归 Platform。微前端通过文档根节点消费实际外观，可跨 Federation 边界继承 CSS 变量或订阅明暗变化，无需共享 UI 包的 React Context 实例。见 [主题契约](../../DESIGN.md#主题从浏览器到微前端)。
 
-Overlay 层级按 React 所有权和 portal-layer 管理，不维护业务 z-index 表。
-AI UI 消费原生消息/工具/审批/来源/文件部分，依据 metadata 选择展示，不靠
-工具名称硬编码另一套协议。AI Elements 保持源码组合和重型子路径边界。
+Overlay 层级按 React 所有权和 portal-layer 管理，不维护业务 z-index 表。AI UI 消费原生消息/工具/审批/来源/文件部分，依据 metadata 选择展示，不靠工具名称硬编码另一套协议。AI Elements 保持源码组合和重型子路径边界。
 
-Chat 的 Agent-native UI 实验使用同一 MFE 内的懒加载会话子路由，而不是新 MFE、
-第二套会话或 Artifact iframe。`@repo/ai-elements/agent-ui` 在可信顶层页面创建
-UI SDK Agent Bridge，复用会话组件，并把官方 `snapshot`、`query`、`act` 作为
-AI SDK 客户端执行工具返回现有 `addToolOutput` 续跑链路。Cloud 路由通过请求中的
-`client_capabilities.ui_agent = "ui-sdk"` opt-in；Desktop Local 路由通过受限 IPC
-把已校验的工具结果续接到同一 `turnId`。Canvas 创作页同时为内嵌会话和浏览器注册这套工具，开放创作视图、分镜数量与当前分镜名称。已确认的视图切换和改名沿用编辑器现有的保存、并发和失败处理。
+Chat 的 Agent-native UI 实验使用同一 MFE 内的懒加载会话子路由，而不是新 MFE、第二套会话或 Artifact iframe。`@repo/ai-elements/agent-ui` 在可信顶层页面创建UI SDK Agent Bridge，复用会话组件，并把官方 `snapshot`、`query`、`act` 作为 AI SDK 客户端执行工具返回现有 `addToolOutput` 续跑链路。Cloud 路由通过请求中的 `client_capabilities.ui_agent = "ui-sdk"` opt-in；Desktop Local 路由通过受限 IPC 把已校验的工具结果续接到同一 `turnId`。Canvas 创作页同时为内嵌会话和浏览器注册这套工具，开放创作视图、分镜数量与当前分镜名称。已确认的视图切换和改名沿用编辑器现有的保存、并发和失败处理。
 
 项目列表的搜索表单采用 WebMCP 声明式 API。浏览器可以按关键词查询当前身份可见的项目，复用项目列表 API 的权限和分页，以结构化数据返回结果。[Chrome 声明式表单](https://developer.chrome.com/docs/ai/webmcp/declarative-api)。
 
-创作页和工作台的浏览器 Agent 通过同一个 bridge 调用 WebMCP。页面挂载时检测 `document.modelContext.registerTool`，
-注册三个官方工具，离开时注销。两端的应用内会话只在发起请求的页面消费实时 `onToolCall`；
-重连与历史回放展示执行状态。Stop 和路由卸载会取消本页待确认的操作。执行状态不明时由用户核对并停止等待。
-UI SDK 在文档内保留已离开控件的最后状态，工作台会话或画布标识变化时，跨 MFE 路由加载新文档，隔离已离开页面的字段。
+创作页和工作台的浏览器 Agent 通过同一个 bridge 调用 WebMCP。页面挂载时检测 `document.modelContext.registerTool`，注册三个官方工具，离开时注销。两端的应用内会话只在发起请求的页面消费实时 `onToolCall`；重连与历史回放展示执行状态。Stop 和路由卸载会取消本页待确认的操作。执行状态不明时由用户核对并停止等待。UI SDK 在文档内保留已离开控件的最后状态，工作台会话或画布标识变化时，跨 MFE 路由加载新文档，隔离已离开页面的字段。
 
 Cloud、Canvas 和 Desktop 共用会话中的 MCP App renderer。宿主从已完成的 MCP 调用取出验证过的 HTML，将结果通过官方 JSON-RPC bridge 传入两层 opaque sandbox。内嵌应用可以读取本次调用的资源，也可提出文字追问。用户在宿主确认后文字追加至原草稿，随后由现有输入框提交。应用还可请求共享选中片段作为下一条用户消息的上下文；宿主展示内容，用户同意后按调用保存最新取值，发送成功后消费。宿主不向 iframe 提供连接凭据。参见 [AI SDK MCP Apps](https://ai-sdk.dev/docs/ai-sdk-core/mcp-apps)。
 
-字段历史仅覆盖工作台，可按来源撤销、重做和预览可还原的值。工作台用户可以选择将此后修改的字段附入下一条新消息。
-私密字段由 SDK 遮盖。页面工具返回的标签和字段值按 `private-untrusted` 数据处理。
-自定义控件通过 `definePrimitive` 的 `agent` 声明动作，保存回执只读，暴露版本与保存时间。
-前端 `allow` 负责用户确认，业务服务负责授权与保存。模型生成的 HTML 在 sandboxed Artifact iframe 中运行。
-参见 [UI SDK Agent 指南](https://ui-sdk.dev/docs/agents/connect-an-agent/guide)、
-[WebMCP 注册与工具标注](https://ui-sdk.dev/docs/agents/connect-an-agent/webmcp)
-及[历史与撤销](https://ui-sdk.dev/docs/agents/connect-an-agent/history-and-undo)。
+字段历史仅覆盖工作台，可按来源撤销、重做和预览可还原的值。工作台用户可以选择将此后修改的字段附入下一条新消息。私密字段由 SDK 遮盖。页面工具返回的标签和字段值按 `private-untrusted` 数据处理。自定义控件通过 `definePrimitive` 的 `agent` 声明动作，保存回执只读，暴露版本与保存时间。前端 `allow` 负责用户确认，业务服务负责授权与保存。模型生成的 HTML 在 sandboxed Artifact iframe 中运行。参见 [UI SDK Agent 指南](https://ui-sdk.dev/docs/agents/connect-an-agent/guide)、 [WebMCP 注册与工具标注](https://ui-sdk.dev/docs/agents/connect-an-agent/webmcp) 及[历史与撤销](https://ui-sdk.dev/docs/agents/connect-an-agent/history-and-undo)。
 
-原生 part 全量处理、消息操作与恢复遵守当前
-[Chat UI 协议](chat-ui-protocol.md)。
+原生 part 全量处理、消息操作与恢复遵守当前 [Chat UI 协议](chat-ui-protocol.md)。
 
-Chat 使用当前 shadcn/ui Chat 的 `MessageScroller` 组合，正文、展开的推理
-和工具详情共享一个滚动视口；Reasoning 与工具沿用 shadcn Trace 折叠结构。
-消息与占位行使用 `MessageScrollerItem`，用户消息作为新轮次锚点。
-上游组件负责尺寸变化、位置和跟随状态；触底后继续向下操作时，通过公开
-`scrollToEnd` 命令补齐 0.3.1 在没有原生 scroll 事件时停止跟随的边界，
-不增加第二套跟随状态或滚动观察器。消息视口关闭浏览器原生 scroll anchoring，
-由 `MessageScroller` 独占位置恢复；当前最多渲染 40 条消息，行高使用真实布局，
-不再用 `content-visibility` 的估算高度与滚动组件的尺寸测量竞争。
-触控板向下、横向或零位移尾部事件保留上游已报告的触底状态，不能把内容
-已增高但尺寸回调尚未执行误当成用户离开底部；向上操作仍停止跟随，阅读
-历史时继续保持位置。
-普通工具的原始输入输出、Bash 完整命令与日志默认折叠，摘要保留执行状态；
-授权、待回答问题和错误反馈保持可见，手动展开选择不被流式更新覆盖。
-展开内容以及消息代码块、表格随会话纵向增长，宽内容仍可横向滚动。
-Chat 以“左侧会话记录—中间会话流—右侧 Artifact 检查器”组织工作区，采用
-[桌面 sidebar/detail/inspector 模式](https://learn.chatgpt.com/use-cases/macos-sidebar-detail-inspector)，
-不声称复制 Codex 的内部像素规范。外壳只订阅面板可见性，不持有会话列表、消息或预览内容。
-左栏自行管理 CRUD、标题事件与分批展示；右栏自行订阅当前产物，按需加载文档/代码编辑器
-和视频工作区。辅助的记忆、轨迹是按需挂载的 Sheet，不进入主工作区的高频更新路径。
-布局使用已有 shadcn Base `Sidebar`、`Resizable`，收起后的左栏不可获得焦点；窄屏通过
-Base UI Sheet 展示侧栏和预览，正文保持挂载。列宽、键盘缩放与尺寸保存交给官方组件，
-不保留旧的像素宽度键、自制 pointer/RAF 拖拽状态机或列宽动画。侧栏切换提供 Ctrl/⌘ B
-和可见按钮。全局 Toaster 仍由 platform 唯一挂载。
+Cloud 与 Desktop Local 共用 `@repo/ai-elements` 的 `ChatTranscript`。宿主只提供 `readHistory(cursor, signal)` transport adapter；AI SDK `Chat.messages` 只持有最新页和实时增量，TanStack Query `useInfiniteQuery` 是较早历史页的唯一前端缓存，后端 journal/database 仍是持久化事实源。向上接近视口顶部时按 cursor 读取全部可达历史页，不保留手写双页窗口、新旧页槽位或 scrollTop 补偿。会话侧栏的 Cloud、Local 与 Local Project cursor 列表同样由 TanStack Query 管理分页、取消、错误和短期缓存。Platform 仅在 user/tenant/workspace 数据作用域变化时清空共享 QueryClient；同作用域 token 刷新保留缓存。
 
-`useConversationChat` 拥有 AI SDK `Chat` 实例与加载、恢复、停止和结束持久化流程，
-不订阅消息；高频 `useChat` 订阅下沉到 `ChatStream` 的 transcript 内容叶子，保留 SDK
-消息更新节流。文本增量不重新执行 `Conversation` / `MessageScroller` 壳层或未变化的历史
-消息行；生成状态变化才通知输入区，不触发会话容器或编辑器重渲染。
-`ConversationSessionView` 统一把待回答客户端工具和人工审批规范化为官方 `addToolOutput` /
-`addToolApprovalResponse` 调用；Cloud 和 Desktop 控制器只提供当前是否允许续接、共用的
-pending ref 与各自 transport options，不得在页面控制器重复包装 `ask_user` 输出、直连原生审批
-IPC 或另建续接协议。两类等待点都结束当前物理 stream，并通过同一条 assistant-message
-continuation 恢复同一逻辑 Turn；Desktop 的 segment replay 与 Cloud 的持久化 journal 负责覆盖订阅间隙。
-正文通过 AI SDK 的消息更新 throttle 与 React `useDeferredValue` 消费消息和状态的一致快照；正在生成的
-tool input 必须直接消费已 throttle 的实时 snapshot，不能进入 deferred 路径，否则连续 delta 会反复中断
-后台渲染，使用户只能在参数结束后看到结果。异步工具和重型内容在各自消息内部收口，不能用一个
-`Suspense` fallback 替换完整 transcript；停止、授权和客户端工具续跑直接读取实时 SDK 状态，Canvas
-完成通知在实时订阅内处理。历史消息按 SDK 引用、操作回调与小型任务/计划上下文复用，
-不深比较正文和工具载荷；真实文档、任务或回调变化仍更新消息。历史分批展示并以消息 id
-固定阅读起点，追加轮次不移除正在阅读的行；存储及模型上下文中的完整历史不被裁剪。
-消息直接组合 AI Elements Message/Content/Response、Reasoning 和 Tool，去掉多余的
-逐消息包装；工具卡实现按需加载。错误、授权和待回答问题仍可见，手动展开状态继续保留。
+`ChatTranscript` 使用 TanStack Virtual 的动态测量、稳定 key、end anchor 和 append follow，独占滚动视口、位置恢复和 DOM 挂载窗口。用户消息是一行；assistant 的可见 text、reasoning、tool 与 durable data part 分成独立虚拟行，因此单条超大 tool-use 回复也只挂载视口和 overscan 范围内的节点。不存在固定 40 条消息的截断上限；已加载数据可完整访问，DOM 数量由虚拟窗口约束。正文、展开的推理和工具详情仍共享这一个视口；Reasoning 与工具沿用 shadcn Trace 折叠结构。浏览器原生 scroll anchoring 关闭，显式发送和“回到底部”只调用 virtualizer 的 `scrollToEnd`，不维护第二套滚动状态。普通工具的原始输入输出、Bash 完整命令与日志默认折叠，摘要保留执行状态；授权、待回答问题和错误反馈保持可见，手动展开选择不被流式更新覆盖。展开内容以及消息代码块、表格随会话纵向增长，宽内容仍可横向滚动。Chat 以“左侧会话记录—中间会话流—右侧 Artifact 检查器”组织工作区，采用 [桌面 sidebar/detail/inspector 模式](https://learn.chatgpt.com/use-cases/macos-sidebar-detail-inspector)，不声称复制 Codex 的内部像素规范。外壳只订阅面板可见性，不持有会话列表、消息或预览内容。左栏自行管理 CRUD、标题事件与分批展示；右栏自行订阅当前产物，按需加载文档/代码编辑器和视频工作区。辅助的记忆、轨迹是按需挂载的 Sheet，不进入主工作区的高频更新路径。布局使用已有 shadcn Base `Sidebar`、`Resizable`，收起后的左栏不可获得焦点；窄屏通过 Base UI Sheet 展示侧栏和预览，正文保持挂载。列宽、键盘缩放与尺寸保存交给官方组件，不保留旧的像素宽度键、自制 pointer/RAF 拖拽状态机或列宽动画。侧栏切换提供 Ctrl/⌘ B 和可见按钮。全局 Toaster 仍由 platform 唯一挂载。
 
-输入区的 mention/slash 菜单使用所属 React 树的 Base UI Popover，避免独立 React root
-丢失 modal 层级和焦点边界。附件状态由 UI 的 generic token 表达，文件服务字段由
-`@repo/ai-elements/conversation` 映射。草稿恢复不改变 token 的 inline 位置和空行。Base UI 的 Meter、
-NumberField、Toolbar 补齐容量、数值配置和检查器键盘操作；Toast 继续使用已有
-Base UI 命令式入口，不引入第二套 Sonner 通知。输入区懒加载占位保持与最终编辑器
-相同的静态高度；新会话自动聚焦只移动焦点，不请求浏览器滚动外层页面。
+`useConversationChat` 拥有 AI SDK `Chat` 实例与加载、恢复、停止和结束持久化流程，不订阅消息；高频 `useChat` 订阅下沉到 `ChatStream` 的 transcript 内容叶子，保留 SDK 消息更新节流。文本增量只更新共享虚拟 transcript 中变化的 part 行，不重新渲染未变化的历史行；生成状态变化才通知输入区，不触发会话容器或编辑器重渲染。 `ConversationSessionView` 统一把待回答客户端工具和人工审批规范化为官方 `addToolOutput` / `addToolApprovalResponse` 调用；Cloud 和 Desktop 控制器只提供当前是否允许续接、共用的 pending ref 与各自 transport options，不得在页面控制器重复包装 `ask_user` 输出、直连原生审批 IPC 或另建续接协议。两类等待点都结束当前物理 stream，并通过同一条 assistant-message continuation 恢复同一逻辑 Turn；Desktop 的 segment replay 与 Cloud 的持久化 journal 负责覆盖订阅间隙。正文通过 AI SDK 的消息更新 throttle 与 React `useDeferredValue` 消费消息和状态的一致快照；正在生成的 tool input 必须直接消费已 throttle 的实时 snapshot，不能进入 deferred 路径，否则连续 delta 会反复中断后台渲染，使用户只能在参数结束后看到结果。异步工具和重型内容在各自消息内部收口，不能用一个 `Suspense` fallback 替换完整 transcript；停止、授权和客户端工具续跑直接读取实时 SDK 状态，Canvas 完成通知在实时订阅内处理。历史消息按 SDK 引用、操作回调与小型任务/计划上下文复用，不深比较正文和工具载荷；真实文档、任务或回调变化仍更新消息。已加载历史由 virtualizer 的稳定 row key 维持阅读锚点；追加轮次不裁剪数据，只更新 DOM 虚拟窗口，存储及模型上下文中的完整历史同样不被裁剪。消息直接组合 AI Elements Message/Content/Response、Reasoning 和 Tool，去掉多余的逐消息包装；工具卡实现按需加载。错误、授权和待回答问题仍可见，手动展开状态继续保留。
 
-Streamdown 使用 sanitize + harden，禁止模型 Markdown 图片自动发起网络请求；
-真正媒体走已有受权文件预览。原生 sources 只在明确 URL 匹配时生成行内引用。
-宿主 Tailwind 同时扫描 Streamdown/plugin 分发文件，保持上游控件样式。
-`@shadcn/helpers/ai-sdk` 仅用于确定性测试传输，测试真实 `useChat` 的授权拒绝和
-历史加载；生产传输仍由 feature 层持有。
+输入区的 mention/slash 菜单使用所属 React 树的 Base UI Popover，避免独立 React root 丢失 modal 层级和焦点边界。附件状态由 UI 的 generic token 表达，文件服务字段由 `@repo/ai-elements/conversation` 映射。草稿恢复不改变 token 的 inline 位置和空行。Base UI 的 Meter、NumberField、Toolbar 补齐容量、数值配置和检查器键盘操作；Toast 继续使用已有 Base UI 命令式入口，不引入第二套 Sonner 通知。输入区懒加载占位保持与最终编辑器相同的静态高度；新会话自动聚焦只移动焦点，不请求浏览器滚动外层页面。
 
-创建会话分支时，Chat 校验产品权限并映射新会话，Runtime 执行 Session fork。见 [Chat 分支用例](../../apps/backend/services/chat/internal/application/service.go)。
-UI 组合不创建运行时：Subagent 依赖实际工具 outcome，FileTree 打开受权资源，
-TestResults 只识别完整 TAP 13 标准输出。
+Streamdown 使用 sanitize + harden，禁止模型 Markdown 图片自动发起网络请求；真正媒体走已有受权文件预览。原生 sources 只在明确 URL 匹配时生成行内引用。宿主 Tailwind 同时扫描 Streamdown/plugin 分发文件，保持上游控件样式。 `@shadcn/helpers/ai-sdk` 仅用于确定性测试传输，测试真实 `useChat` 的授权拒绝和历史加载；生产传输仍由 feature 层持有。
+
+创建会话分支时，Chat 校验产品权限并映射新会话，Runtime 执行 Session fork。见 [Chat 分支用例](../../apps/backend/services/chat/internal/application/service.go)。UI 组合不创建运行时：Subagent 依赖实际工具 outcome，FileTree 打开受权资源，TestResults 只识别完整 TAP 13 标准输出。
 
 ## 取舍与验证
 
-独立 remote 构建/部署带来 host 单例和路由契约的协调成本；统一准入、依赖标签、
-公共 API 与设计原语使 AI 能在有限上下文里确定修改位置。
-React Compiler、原生 TypeScript checker 和依赖版本以已安装配置为准。
+独立 remote 构建/部署带来 host 单例和路由契约的协调成本；统一准入、依赖标签、公共 API 与设计原语使 AI 能在有限上下文里确定修改位置。React Compiler、原生 TypeScript checker 和依赖版本以已安装配置为准。
 
-验证 `just test frontend/<package>`、UI contracts、typecheck、`turbo boundaries`
-及受影响 Rspack build。单元测试不能证明 federation、CSS 或真实 overlay 交互。
+验证 `just test frontend/<package>`、UI contracts、typecheck、`turbo boundaries` 及受影响 Rspack build。单元测试不能证明 federation、CSS 或真实 overlay 交互。

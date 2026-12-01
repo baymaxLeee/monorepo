@@ -20,17 +20,31 @@ const thread = {
   pendingInputs: [],
   contextUsage: null,
   messages: [],
+  branches: [],
+  historyCursor: null,
 } satisfies LocalThread;
 
 function snapshot(): LocalStream {
   return {
     thread,
-    segment: { id: "segment", messages: [], chunks: [{ type: "start", messageId: "assistant" }], done: false },
+    segment: {
+      id: "segment",
+      chunks: [{ type: "start", messageId: "assistant" }],
+      nextIndex: 1,
+    },
   };
 }
 
 function fixture(value: LocalStream) {
   const listeners = new Set<(event: DesktopEvent) => void>();
+  async function admit() {
+    const chunks = value.segment?.chunks ?? [];
+    for (const [index, chunk] of [...chunks, null].entries()) {
+      for (const notify of listeners)
+        notify({ type: "stream", threadId: thread.id, segmentId: "admitted", index, chunk });
+    }
+    return "admitted";
+  }
   const bridge = {
     subscribe: (listener: (event: DesktopEvent) => void) => {
       listeners.add(listener);
@@ -38,8 +52,8 @@ function fixture(value: LocalStream) {
     },
     openStream: vi.fn(async () => value),
     getThread: vi.fn(async () => value.thread),
-    send: vi.fn(async () => {}),
-    continueClientTool: vi.fn(async () => {}),
+    send: vi.fn(admit),
+    continueClientTool: vi.fn(admit),
     stop: vi.fn(async () => {}),
   } as unknown as DesktopBridge;
   return {
@@ -52,6 +66,37 @@ function fixture(value: LocalStream) {
 }
 
 describe("native UIMessage IPC transport", () => {
+  test("delivers the admitted segment even when it finishes before send returns", async () => {
+    const value = snapshot();
+    value.segment = null;
+    const f = fixture(value);
+    const transport = new LocalChatTransport(f.bridge, thread.id);
+    vi.mocked(f.bridge.send).mockImplementation(async () => {
+      f.emit({ type: "stream", threadId: thread.id, segmentId: "old", index: 0, chunk: null });
+      f.emit({
+        type: "stream",
+        threadId: thread.id,
+        segmentId: "new",
+        index: 0,
+        chunk: { type: "start", messageId: "answer" },
+      });
+      f.emit({ type: "stream", threadId: thread.id, segmentId: "new", index: 1, chunk: null });
+      return "new";
+    });
+    const stream = await transport.sendMessages({
+      trigger: "submit-message",
+      chatId: thread.id,
+      messageId: "message",
+      abortSignal: undefined,
+      messages: [{ id: "message", role: "user", parts: [{ type: "text", text: "fast" }] }],
+    });
+    const reader = stream.getReader();
+    expect((await reader.read()).value).toEqual({ type: "start", messageId: "answer" });
+    expect((await reader.read()).done).toBe(true);
+    expect(f.bridge.openStream).not.toHaveBeenCalled();
+    expect(f.listeners.size).toBe(0);
+  });
+
   test("sends native text and file parts through the Desktop bridge", async () => {
     const value = snapshot();
     value.segment = null;
@@ -162,7 +207,7 @@ describe("native UIMessage IPC transport", () => {
 
   test("continues a tool approval through the same assistant-message transport", async () => {
     const value = snapshot();
-    value.segment!.done = true;
+
     const f = fixture(value);
     const transport = new LocalChatTransport(f.bridge, thread.id);
     const assistant = {
@@ -211,14 +256,15 @@ describe("native UIMessage IPC transport", () => {
 
   test("deduplicates events racing with replay and preserves native chunk order", async () => {
     const value = snapshot();
+    value.segment!.nextIndex = 8;
     const f = fixture(value);
     vi.mocked(f.bridge.openStream).mockImplementation(async () => {
-      f.emit({ type: "stream", threadId: thread.id, segmentId: "segment", index: 0, chunk: value.segment!.chunks[0]! });
+      f.emit({ type: "stream", threadId: thread.id, segmentId: "segment", index: 7, chunk: value.segment!.chunks[0]! });
       f.emit({
         type: "stream",
         threadId: thread.id,
         segmentId: "segment",
-        index: 1,
+        index: 8,
         chunk: { type: "text-start", id: "text" },
       });
       return value;
@@ -228,10 +274,10 @@ describe("native UIMessage IPC transport", () => {
       type: "stream",
       threadId: thread.id,
       segmentId: "segment",
-      index: 2,
+      index: 9,
       chunk: { type: "text-delta", id: "text", delta: "你好" },
     });
-    f.emit({ type: "stream", threadId: thread.id, segmentId: "segment", index: 3, chunk: null });
+    f.emit({ type: "stream", threadId: thread.id, segmentId: "segment", index: 10, chunk: null });
     const reader = connection.stream!.getReader();
     const chunks = [];
     for (;;) {
@@ -279,7 +325,7 @@ describe("native UIMessage IPC transport", () => {
 
   test("loads completed native history without replaying a finished turn", async () => {
     const value = snapshot();
-    value.segment!.done = true;
+    value.segment = null;
     const f = fixture(value);
     const transport = new LocalChatTransport(f.bridge, thread.id);
     expect(await transport.load()).toEqual(thread);

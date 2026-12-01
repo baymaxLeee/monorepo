@@ -1,6 +1,9 @@
 import type { LanguageModelV4CallOptions } from "@ai-sdk/provider";
 import { z } from "zod";
 
+/** Maximum UTF-8 bytes in one NDJSON record, including the newline. */
+export const inferenceRecordMaxBytes = 8 * 1024 * 1024;
+
 export const reasoningEffortSchema = z.enum(["none", "minimal", "low", "medium", "high", "xhigh", "max"]);
 export type ReasoningEffort = z.infer<typeof reasoningEffortSchema>;
 

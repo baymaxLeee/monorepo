@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   select: vi.fn(),
   controller: null as ReadableStreamDefaultController<UIMessageChunk> | null,
   action: vi.fn(),
+  activity: vi.fn(),
   send: vi.fn(),
   traceRunId: "run" as string | null,
   pending: null as { body: Record<string, unknown>; messages: ChatUIMessage[] } | null,
@@ -46,7 +47,7 @@ vi.mock("../store/useChatStore", () => {
     setTraceRun: mocks.action,
     clearTraceRun: mocks.action,
     bumpTraceRefresh: mocks.action,
-    applyConversationTitle: mocks.action,
+    applyConversationSummary: mocks.activity,
   };
   return {
     useChatStore: Object.assign((select: (s: typeof store) => unknown) => select(store), {
@@ -69,6 +70,7 @@ beforeEach(() => {
   );
   mocks.retry.mockReset();
   mocks.auth.mockReset();
+  mocks.activity.mockReset();
   mocks.transportFetch = null;
   mocks.fetch.mockReset();
   mocks.reconnect.mockReset();
@@ -354,6 +356,23 @@ test("a duplicate POST detached from its owner resumes instead of accepting an e
   await act(async () => vi.advanceTimersByTimeAsync(2_000));
   expect(mocks.reconnect).toHaveBeenCalledOnce();
   expect(mocks.fetch).toHaveBeenCalledTimes(historyReads);
+});
+
+test("an admitted logical turn publishes conversation activity but a tool continuation does not", async () => {
+  await mount();
+  mocks.auth.mockResolvedValue(new Response(null, { status: 200 }));
+  await act(async () => {
+    await mocks.transportFetch!("/stream", {
+      method: "POST",
+      body: JSON.stringify({ trigger: "submit-message", message: { role: "user" } }),
+    });
+    await mocks.transportFetch!("/stream", {
+      method: "POST",
+      body: JSON.stringify({ trigger: "submit-message", message: { role: "assistant" } }),
+    });
+  });
+  expect(mocks.activity).toHaveBeenCalledOnce();
+  expect(mocks.activity).toHaveBeenCalledWith("one", { updatedAt: expect.any(String) });
 });
 
 test("a duplicate POST for a settled run reads its journal without attaching to another run", async () => {

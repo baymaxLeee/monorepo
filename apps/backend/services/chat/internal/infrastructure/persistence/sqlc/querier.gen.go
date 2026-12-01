@@ -22,9 +22,10 @@ type Querier interface {
 	GetMemoryForUpdate(ctx context.Context, arg GetMemoryForUpdateParams) (UserMemory, error)
 	GetStepProviderOwner(ctx context.Context, runtimeThreadID *string) (GetStepProviderOwnerRow, error)
 	ListActiveMemories(ctx context.Context, arg ListActiveMemoriesParams) ([]UserMemory, error)
-	ListConversations(ctx context.Context, arg ListConversationsParams) ([]Conversation, error)
+	ListConversations(ctx context.Context, arg ListConversationsParams) ([]ListConversationsRow, error)
 	ListMessageFeedback(ctx context.Context, arg ListMessageFeedbackParams) ([]ListMessageFeedbackRow, error)
 	ListPendingMemoryCandidates(ctx context.Context, arg ListPendingMemoryCandidatesParams) ([]UserMemory, error)
+	RecordConversationActivity(ctx context.Context, arg RecordConversationActivityParams) error
 	RecordConversationSagaFailure(ctx context.Context, arg RecordConversationSagaFailureParams) (Conversation, error)
 	RejectMemoryCandidate(ctx context.Context, arg RejectMemoryCandidateParams) (string, error)
 	ReserveConversation(ctx context.Context, arg ReserveConversationParams) (Conversation, error)

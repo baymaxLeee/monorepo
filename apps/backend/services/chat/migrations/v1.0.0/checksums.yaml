@@ -33,3 +33,7 @@ steps:
       checksum: 3cab45e5c434dfa7807bd1b8da4019c713a3a65e1c639d80b6cc91b3a37f4d25
       files:
         v1.0.0.7.up.sql: 150618adb12effbc2d1498d1059d39f5be060dd4f44393dbace43e69ec5c9f76
+    - version: v1.0.0.8
+      checksum: a27496dee773c85d7af698db965dfd97f73ad3bbef03293138e9de5f0c5faca5
+      files:
+        v1.0.0.8.up.sql: 6b55a74220bb944188dcd6c1880269844ef1592cb23b92d62dbe2b5b67ed6f4a

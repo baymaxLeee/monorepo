@@ -169,6 +169,52 @@ function docsSnapshot(): ResolvedTurnPluginSnapshot {
 }
 
 describe.skipIf(process.platform !== "darwin")("local assistant owns execution and recovery", () => {
+  it("finishes and journals a response after more than 16 MiB of live UI chunks", async () => {
+    const delta = "x".repeat(1024 * 1024);
+    let liveDeltas = 0;
+    let lastLiveIndex = -1;
+    let endIndex: number | undefined;
+    let projectedDeltas = 0;
+    const call = vi.fn<DesktopSessionOptions["call"]>(async () =>
+      reply([
+        { type: "text-start", id: "long" },
+        ...Array.from({ length: 17 }, () => ({ type: "text-delta" as const, id: "long", delta })),
+        { type: "text-end", id: "long" },
+      ]),
+    );
+    const { runtime, thread, options } = await fixture(call, {
+      emit(event) {
+        if (event.type !== "stream") return;
+        if (event.chunk?.type === "text-delta") liveDeltas++;
+        if (event.chunk === null) endIndex = event.index;
+        else lastLiveIndex = event.index;
+        if (event.chunk?.type === "text-end") {
+          const segment = runtime.openStream(thread.id).segment!;
+          projectedDeltas = segment.chunks.filter((chunk) => chunk.type === "text-delta").length;
+          expect(segment.nextIndex).toBe(event.index + 1);
+        }
+      },
+    });
+    runtime.send(thread.id, user("long response"), randomUUID());
+    const completed = await done(runtime, thread.id);
+    expect(completed.error).toBeNull();
+    expect(completed.status).toBe("idle");
+    expect(call).toHaveBeenCalledTimes(1);
+    expect(liveDeltas).toBe(17);
+    expect(projectedDeltas).toBe(1);
+    expect(endIndex).toBe(lastLiveIndex + 1);
+    expect(runtime.openStream(thread.id).segment).toBeNull();
+    await runtime.close();
+    runtimes.splice(runtimes.indexOf(runtime), 1);
+    const reopened = new DesktopSessionManager(options);
+    runtimes.push(reopened);
+    const part = reopened
+      .get(thread.id)
+      .messages.at(-1)
+      ?.parts.find((part) => part.type === "text");
+    expect(part?.text.length).toBe(17 * delta.length);
+  });
+
   it("streams web search sources and restores them from the local journal", async () => {
     const url = "https://docs.astro.build/en/install-and-setup/";
     const live: unknown[] = [];
@@ -217,7 +263,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     const regenerated = await done(runtime, thread.id);
     const second = regenerated.messages.at(-1)!.id;
     expect(regenerated.messages.map((m) => m.id)).toEqual([prompt, second]);
-    expect(regenerated.branches?.[0]?.candidates.map((c) => c.message_id)).toEqual([first, second]);
+    expect(regenerated.branches[0]?.candidates.map((c) => c.message_id)).toEqual([first, second]);
     expect(() => runtime.changeHistory(thread.id, first, { type: "select", target: first })).toThrow("历史已变化");
     runtime.changeHistory(thread.id, second, { type: "edit", target: prompt, parts: user("新问题") });
     const edited = await done(runtime, thread.id);

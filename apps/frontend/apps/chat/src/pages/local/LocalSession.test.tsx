@@ -194,6 +194,8 @@ function fixture(status: LocalThread["status"] = "idle", segment: LocalStream["s
     pendingInputs: [],
     contextUsage: null,
     messages: [],
+    branches: [],
+    historyCursor: null,
   };
   const off = vi.fn();
   const listeners = new Set<(event: DesktopEvent) => void>();
@@ -206,9 +208,16 @@ function fixture(status: LocalThread["status"] = "idle", segment: LocalStream["s
       };
     }),
     stop: vi.fn(async () => {}),
-    send: vi.fn(async () => {}),
+    send: vi.fn(async () => {
+      thread.turnId = "turn";
+      for (const [index, chunk] of [...(segment?.chunks ?? []), null].entries()) {
+        for (const listener of listeners)
+          listener({ type: "stream", threadId: thread.id, segmentId: "admitted", index, chunk });
+      }
+      return "admitted";
+    }),
     getThread: vi.fn(async () => thread),
-    continueClientTool: vi.fn(async () => {}),
+    continueClientTool: vi.fn(async () => null),
     submitRunInput: vi.fn(async () => ({ admission: "accepted", turnId: "turn" })),
     setModelBinding: vi.fn(async () => {}),
     setExecutionPolicy: vi.fn(async () => {}),
@@ -236,7 +245,7 @@ test("keeps the transcript pending while the native runtime is active", () => {
 test("executes an Agent UI client tool and continues the waiting native turn", async () => {
   const f = fixture("idle", {
     id: "segment",
-    messages: [],
+    nextIndex: 3,
     chunks: [
       { type: "start", messageId: "assistant" },
       {
@@ -248,10 +257,6 @@ test("executes an Agent UI client tool and continues the waiting native turn", a
       },
       { type: "finish" },
     ],
-    done: true,
-  });
-  vi.mocked(f.bridge.send).mockImplementation(async () => {
-    f.thread.turnId = "turn";
   });
   const transport = new LocalChatTransport(f.bridge, f.thread.id, true);
   const execute = vi.fn(async () => []);
@@ -269,7 +274,7 @@ test("executes an Agent UI client tool and continues the waiting native turn", a
 test("shows each model reconnect attempt and clears the hint after recovery", async () => {
   const f = fixture("running", {
     id: "segment",
-    messages: [],
+    nextIndex: 1,
     chunks: [
       {
         type: "data-model-retry",
@@ -277,7 +282,6 @@ test("shows each model reconnect attempt and clears the hint after recovery", as
         transient: true,
       },
     ],
-    done: false,
   });
   render(<LocalSession bridge={f.bridge} initial={f.thread} transport={f.transport} />);
 
@@ -306,7 +310,7 @@ test("shows each model reconnect attempt and clears the hint after recovery", as
 test("shows automatic context compaction until the shared runtime completes it", async () => {
   const f = fixture("running", {
     id: "segment",
-    messages: [],
+    nextIndex: 1,
     chunks: [
       {
         type: "data-context-compaction",
@@ -314,7 +318,6 @@ test("shows automatic context compaction until the shared runtime completes it",
         transient: true,
       },
     ],
-    done: false,
   });
   render(<LocalSession bridge={f.bridge} initial={f.thread} transport={f.transport} />);
 
@@ -342,7 +345,7 @@ test("shows automatic context compaction until the shared runtime completes it",
 test("hides the live thread settings notice once the next model step captures them", async () => {
   const f = fixture("running", {
     id: "segment",
-    messages: [],
+    nextIndex: 1,
     chunks: [
       {
         type: "data-thread-settings",
@@ -357,7 +360,6 @@ test("hides the live thread settings notice once the next model step captures th
         transient: true,
       },
     ],
-    done: false,
   });
   render(<LocalSession bridge={f.bridge} initial={f.thread} transport={f.transport} />);
 
@@ -392,7 +394,7 @@ test("hides the live thread settings notice once the next model step captures th
 test("stacks pending settings and context compaction in the shared runtime status region", async () => {
   const f = fixture("running", {
     id: "segment",
-    messages: [],
+    nextIndex: 2,
     chunks: [
       {
         type: "data-thread-settings",
@@ -412,7 +414,6 @@ test("stacks pending settings and context compaction in the shared runtime statu
         transient: true,
       },
     ],
-    done: false,
   });
   render(<LocalSession bridge={f.bridge} initial={f.thread} transport={f.transport} />);
 
@@ -432,7 +433,7 @@ test("stacks pending settings and context compaction in the shared runtime statu
 test("updates context usage from each live model-step snapshot", async () => {
   const f = fixture("running", {
     id: "segment",
-    messages: [],
+    nextIndex: 1,
     chunks: [
       {
         type: "data-context-usage",
@@ -447,7 +448,6 @@ test("updates context usage from each live model-step snapshot", async () => {
         transient: true,
       },
     ],
-    done: false,
   });
   render(<LocalSession bridge={f.bridge} initial={f.thread} transport={f.transport} />);
 
@@ -591,8 +591,7 @@ test("enables published workspace files in a local session", async () => {
 test("stopping the native turn also aborts its page permission and suppresses continuation", async () => {
   const f = fixture("idle", {
     id: "segment",
-    messages: [],
-    done: true,
+    nextIndex: 3,
     chunks: [
       { type: "start", messageId: "assistant" },
       {

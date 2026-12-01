@@ -1,4 +1,5 @@
 import { SidebarProvider } from "@repo/design-system";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
@@ -12,14 +13,21 @@ vi.mock("../hooks/useConversationHistory", () => ({
   }),
 }));
 
-afterEach(() => vi.unstubAllGlobals());
+const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+afterEach(() => {
+  queryClient.clear();
+  vi.unstubAllGlobals();
+});
 
 function renderSidebar() {
   return render(
     <MemoryRouter initialEntries={["/platform/chat/local/0"]}>
-      <SidebarProvider>
-        <ChatConversationSidebar />
-      </SidebarProvider>
+      <QueryClientProvider client={queryClient}>
+        <SidebarProvider>
+          <ChatConversationSidebar />
+        </SidebarProvider>
+      </QueryClientProvider>
     </MemoryRouter>,
   );
 }
@@ -32,13 +40,20 @@ test("desktop groups local conversations by project above recent history", async
     workspace: i < 6 ? "/projects/monorepo" : "/projects/magico",
   }));
   vi.stubGlobal("desktop", {
-    version: 11,
+    version: 12,
     info: async () => ({ localAvailable: true }),
-    listThreads: async () => threads,
+    listProjects: async () => ["/projects/monorepo", "/projects/magico"],
+    listThreads: async ({ workspace, cursor }: { workspace?: string; cursor?: unknown } = {}) => ({
+      items: workspace
+        ? threads.filter((t) => t.workspace === workspace).slice(cursor ? 5 : 0, cursor ? 10 : 5)
+        : threads,
+      nextCursor: workspace && !cursor ? { updatedAt: threads[4]!.updatedAt, id: "4" } : null,
+    }),
     subscribe: () => () => {},
   });
   renderSidebar();
   const project = await screen.findByRole("button", { name: "monorepo" });
+  await screen.findAllByRole("link", { name: "会话 0" });
   const recent = within(screen.getByRole("list", { name: "会话列表" }));
   expect(
     recent
@@ -66,7 +81,7 @@ test("desktop groups local conversations by project above recent history", async
   expect(group.queryByText("会话 6")).toBeNull();
   expect(group.queryByText("会话 5")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "展开显示" }));
-  expect(group.getByRole("link", { name: "会话 5" }).getAttribute("href")).toBe("/platform/chat/local/5");
+  expect((await group.findByRole("link", { name: "会话 5" })).getAttribute("href")).toBe("/platform/chat/local/5");
   fireEvent.click(project);
   expect(group.queryByText("会话 0")).toBeNull();
   expect(screen.getByRole("button", { name: "magico" })).toBeTruthy();
@@ -89,22 +104,24 @@ test.each([false, true])(
     let threads = [thread];
     const removeThread = vi.fn(async () => {
       if (confirmed) threads = [];
+      return confirmed;
     });
-    const listThreads = vi.fn(async () => threads);
+    const listThreads = vi.fn(async () => ({ items: threads, nextCursor: null }));
     vi.stubGlobal("desktop", {
-      version: 11,
+      version: 12,
       info: async () => ({ localAvailable: true }),
+      listProjects: async () => threads.map((t) => t.workspace),
       listThreads,
       removeThread,
       subscribe: () => () => {},
     });
     renderSidebar();
     const region = await screen.findByRole("region", { name: "项目 project" });
-    fireEvent.click(within(region).getByRole("button", { name: "本地测试 更多操作" }));
+    fireEvent.click(await within(region).findByRole("button", { name: "本地测试 更多操作" }));
     expect(await screen.findByRole("menuitem", { name: "导出 Markdown" })).toBeTruthy();
     expect(screen.queryByRole("menuitem", { name: "执行轨迹" })).toBeNull();
     fireEvent.click(screen.getByRole("menuitem", { name: "删除会话" }));
-    await waitFor(() => expect(listThreads).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryAllByRole("link", { name: "本地测试" })).toHaveLength(confirmed ? 0 : 2));
     expect(removeThread).toHaveBeenCalledExactlyOnceWith("0");
     expect(screen.queryAllByRole("link", { name: "本地测试" })).toHaveLength(confirmed ? 0 : 2);
     expect(screen.getByRole("link", { name: "云端，云端会话" })).toBeTruthy();

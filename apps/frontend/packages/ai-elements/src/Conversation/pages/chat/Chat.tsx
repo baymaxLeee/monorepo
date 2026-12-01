@@ -1,8 +1,8 @@
-import { type ConversationScrollHandle } from "@repo/ai-elements";
 import { type PromptInputRef, type PromptInputValue, type PromptSlashCommand } from "@repo/ai-elements/prompt-input";
 import { listSkills } from "@repo/api/admin";
 import {
   callConversationAppTool,
+  getConversationHistory,
   type ConversationFile,
   type ReasoningEffort,
   updateConversationExecutionPolicy,
@@ -18,12 +18,14 @@ import { ChatComposer } from "../../components/ChatComposer";
 import type { ReasoningEffort as ComposerReasoningEffort } from "../../components/ChatComposerControls";
 import { ChatRuntimeStatus } from "../../components/ChatRuntimeStatus";
 import { ChatSessionIssue } from "../../components/ChatSessionIssue";
+import type { ChatTranscriptHandle } from "../../components/ChatTranscript";
 import { ConversationSessionView } from "../../components/ConversationSessionView";
 import type { ApprovalPolicyValue, PermissionProfileValue } from "../../components/ExecutionPolicy";
 import { useAgentRunInputs } from "../../hooks/useAgentRunInputs";
 import { useConversationChat } from "../../hooks/useConversationChat";
 import { useForkConversation } from "../../hooks/useForkConversation";
 import type { ChatUIMessage } from "../../lib/chat-message";
+import { validateConversationMessages } from "../../lib/conversation-messages";
 import { buildUserFilePart } from "../../lib/file-parts";
 import { createMCPAppContext } from "../../lib/mcp-app-context";
 import type { ClientToolExecutor, PreparePageContext } from "../../lib/page-tools";
@@ -68,7 +70,7 @@ export function ChatSession({
     [id],
   );
   const promptRef = useRef<PromptInputRef>(null);
-  const conversationScrollRef = useRef<ConversationScrollHandle | null>(null);
+  const conversationScrollRef = useRef<ChatTranscriptHandle | null>(null);
   const skillCommandsCacheRef = useRef<PromptSlashCommand[] | null>(null);
   const skillRequestRef = useRef<{
     controller: AbortController;
@@ -290,8 +292,7 @@ export function ChatSession({
         const context = appContext.prepare(preparePageContext);
         if (context) parts.push({ type: "text", text: context.text });
         const sent = sendMessage({ parts }, { body: requestBody });
-        // Sending returns to the live conversation; the new user row then becomes
-        // MessageScroller's turn anchor, even when the user was reading history.
+        // Sending returns to the live edge even when the user was reading paged history.
         conversationScrollRef.current?.scrollToEnd();
         await sent;
         if (chat.status !== "error") context?.acknowledge();
@@ -335,23 +336,50 @@ export function ChatSession({
     [id, openFilePreview],
   );
 
+  const readHistory = useCallback(
+    async (cursor: string, signal?: AbortSignal) => {
+      const page = await getConversationHistory(id, { cursor }, { signal, skipErrorNotify: true });
+      return {
+        messages: await validateConversationMessages(page.messages),
+        branches: page.branches,
+        historyCursor: page.history_cursor,
+      };
+    },
+    [id],
+  );
+  // The SDK edits its in-memory prefix. Hydrate a historical target only when the user acts on it.
+  const prepareTarget = useCallback(
+    async (target: string, needsParent: boolean) => {
+      const current = chat.messages;
+      const index = current.findIndex((m) => m.id === target);
+      if (index >= 0 && (!needsParent || index > 0 || !detail?.history_cursor)) return true;
+      const page = await readHistory(target);
+      let prefix = page.messages;
+      if (needsParent && prefix.length === 1 && page.historyCursor)
+        prefix = [...(await readHistory(page.historyCursor)).messages, ...prefix];
+      if (!canStartHistoryMutation() || chat.messages.at(-1)?.id !== current.at(-1)?.id) return false;
+      chat.messages = prefix;
+      return true;
+    },
+    [chat, canStartHistoryMutation, readHistory, detail?.history_cursor],
+  );
   const editMessage = useCallback(
     async (messageId: string, parts: ChatUIMessage["parts"]) => {
-      if (!canStartHistoryMutation()) return;
+      if (!canStartHistoryMutation() || !(await prepareTarget(messageId, false))) return;
       pendingClientContinuationRef.current = false;
       conversationScrollRef.current?.scrollToEnd();
       await sendMessage({ id: randomId().replaceAll("-", ""), messageId, parts }, { body: requestBody });
     },
-    [canStartHistoryMutation, pendingClientContinuationRef, requestBody, sendMessage],
+    [canStartHistoryMutation, prepareTarget, pendingClientContinuationRef, requestBody, sendMessage],
   );
   const regenerateMessage = useCallback(
     async (messageId: string) => {
-      if (!canStartHistoryMutation()) return;
+      if (!canStartHistoryMutation() || !(await prepareTarget(messageId, true))) return;
       pendingClientContinuationRef.current = false;
       conversationScrollRef.current?.scrollToEnd();
       await regenerate({ messageId, body: requestBody });
     },
-    [canStartHistoryMutation, pendingClientContinuationRef, regenerate, requestBody],
+    [canStartHistoryMutation, prepareTarget, pendingClientContinuationRef, regenerate, requestBody],
   );
   return (
     <ConversationSessionView
@@ -367,6 +395,8 @@ export function ChatSession({
       conversationId={id}
       loading={loading}
       branches={detail?.branches ?? []}
+      historyCursor={detail?.history_cursor}
+      readHistory={readHistory}
       pendingInputs={pendingInputs}
       clientToolContinuation={{
         canContinue: canStartHistoryMutation,

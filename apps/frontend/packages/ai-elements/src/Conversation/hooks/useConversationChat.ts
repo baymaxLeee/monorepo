@@ -34,6 +34,16 @@ function messagesSnapshotKey(messages: ChatUIMessage[]): string {
   return JSON.stringify(messages);
 }
 
+function startsLogicalTurn(body: BodyInit | null | undefined) {
+  if (typeof body !== "string") return false;
+  try {
+    const request = JSON.parse(body) as { trigger?: string; message?: { role?: string } };
+    return request.trigger === "regenerate-message" || request.message?.role === "user";
+  } catch {
+    return false;
+  }
+}
+
 export function useConversationChat(id: string, executor?: ClientToolExecutor, requestBody?: Record<string, unknown>) {
   const page = useMemo(() => executor && new PageToolSession(executor), [id, executor]);
   const [detail, setDetail] = useState<ConversationDetail | null>(null);
@@ -58,12 +68,12 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor, r
   const historySelectionRef = useRef(0);
   const historySelectionPendingRef = useRef(false);
   const retryRequestPendingRef = useRef(false);
-  const { setTraceRun, clearTraceRun, bumpTraceRefresh, applyConversationTitle } = useChatStore(
+  const { setTraceRun, clearTraceRun, bumpTraceRefresh, applyConversationSummary } = useChatStore(
     useShallow((s) => ({
       setTraceRun: s.setTraceRun,
       clearTraceRun: s.clearTraceRun,
       bumpTraceRefresh: s.bumpTraceRefresh,
-      applyConversationTitle: s.applyConversationTitle,
+      applyConversationSummary: s.applyConversationSummary,
     })),
   );
   useEffect(() => {
@@ -88,6 +98,9 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor, r
             setTraceRun(id, runId);
           }
           const method = init?.method?.toUpperCase();
+          if (method === "POST" && response.ok && startsLogicalTurn(init?.body)) {
+            applyConversationSummary(id, { updatedAt: new Date().toISOString() });
+          }
           const runState = response.headers.get("x-agent-run-state");
           if (method === "GET") {
             if (response.status === 204) {
@@ -108,7 +121,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor, r
           return response;
         },
       }),
-    [id, setTraceRun],
+    [applyConversationSummary, id, setTraceRun],
   );
 
   const scheduleConversationTitle = useCallback(
@@ -130,10 +143,10 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor, r
           }
           return { ...current, title: pending.title };
         });
-        applyConversationTitle(pending.id, pending.title);
+        applyConversationSummary(pending.id, { title: pending.title });
       });
     },
-    [applyConversationTitle],
+    [applyConversationSummary],
   );
 
   const chat: Chat<ChatUIMessage> = useMemo(

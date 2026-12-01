@@ -126,9 +126,13 @@ export interface MessageBranchGroup {
   candidates: MessageBranchCandidate[];
 }
 
-export interface SessionDetail extends Session {
+export interface HistoryPage {
+  history_cursor: string | null;
   messages: Message[];
   branches: MessageBranchGroup[];
+}
+
+export interface SessionDetail extends Session, HistoryPage {
   attachments: SessionFile[];
   active_run_id: string | null;
   latest_run_id: string | null;
@@ -180,78 +184,6 @@ function toMessage(
     branch_index: row.branchIndex,
     created_at: iso(row.createdAt),
   };
-}
-
-export function selectMessagePath(allMessages: Message[], leafMessageId: string | null): Message[] {
-  if (!leafMessageId) {
-    return [];
-  }
-  const byId = new Map(allMessages.map((message) => [message.id, message] as const));
-  const reversed: Message[] = [];
-  const seen = new Set<string>();
-  let current = byId.get(leafMessageId);
-  if (!current) {
-    throw new Error(`selected message ${leafMessageId} does not belong to the session`);
-  }
-  while (current) {
-    if (seen.has(current.id)) {
-      throw new Error(`message history contains a cycle at ${current.id}`);
-    }
-    seen.add(current.id);
-    reversed.push(current);
-    current = current.parent_message_id ? byId.get(current.parent_message_id) : undefined;
-    if (reversed.at(-1)?.parent_message_id && !current) {
-      throw new Error(`message history parent ${reversed.at(-1)!.parent_message_id} is missing`);
-    }
-  }
-  return reversed.reverse();
-}
-
-export function buildMessageBranches(allMessages: Message[], selectedPath: Message[]): MessageBranchGroup[] {
-  const children = new Map<string | null, Message[]>();
-  for (const message of allMessages) {
-    const siblings = children.get(message.parent_message_id) ?? [];
-    siblings.push(message);
-    children.set(message.parent_message_id, siblings);
-  }
-  for (const siblings of children.values()) {
-    siblings.sort(
-      (left, right) => left.branch_index - right.branch_index || left.created_at.localeCompare(right.created_at),
-    );
-  }
-
-  const latestLeaf = (root: Message): Message => {
-    let latest = root;
-    const pending = [root];
-    while (pending.length) {
-      const current = pending.pop()!;
-      const descendants = children.get(current.id) ?? [];
-      if (descendants.length === 0 && (current.created_at > latest.created_at || latest === root)) {
-        latest = current;
-      }
-      pending.push(...descendants);
-    }
-    return latest;
-  };
-
-  return selectedPath.flatMap((selected) => {
-    const siblings = children.get(selected.parent_message_id) ?? [];
-    if (siblings.length < 2) {
-      return [];
-    }
-    return [
-      {
-        parent_message_id: selected.parent_message_id,
-        selected_message_id: selected.id,
-        candidates: siblings.map((candidate) => ({
-          message_id: candidate.id,
-          leaf_message_id: latestLeaf(candidate).id,
-          role: candidate.role,
-          created_at: candidate.created_at,
-        })),
-      },
-    ];
-  });
 }
 
 export async function getFeedbackTarget(sessionId: string, messageId: string) {
@@ -310,7 +242,16 @@ export async function getFeedbackTarget(sessionId: string, messageId: string) {
   };
 }
 
-async function readSessionMessages(db: ReturnType<typeof getDb> | SessionTransaction, sessionId: string) {
+async function readPath(db: SessionTransaction, sessionId: string, leaf: string | null, paged: boolean) {
+  if (!leaf) return [];
+  const weight = paged ? sql`octet_length(i.content::text)::bigint` : sql`0::bigint`;
+  const ancestors = sql`(WITH RECURSIVE path(id,parent,ordinal,depth,bytes) AS (
+    SELECT i.id,i.parent_item_id,i.ordinal,1,${weight} FROM thread_items i WHERE i.thread_id=${sessionId} AND i.id=${leaf}
+    UNION ALL
+    SELECT i.id,i.parent_item_id,i.ordinal,p.depth+1,p.bytes+${weight}
+    FROM path p JOIN thread_items i ON i.thread_id=${sessionId} AND i.id=p.parent AND i.ordinal<p.ordinal
+    ${paged ? sql`WHERE p.depth<40 AND p.bytes+${weight}<=1048576` : sql``}
+  ) SELECT id FROM path)`;
   const rows = await db
     .select({
       item: threadItems,
@@ -320,8 +261,11 @@ async function readSessionMessages(db: ReturnType<typeof getDb> | SessionTransac
     })
     .from(threadItems)
     .leftJoin(threadTurns, eq(threadTurns.id, threadItems.turnId))
-    .where(eq(threadItems.threadId, sessionId))
+    .where(and(eq(threadItems.threadId, sessionId), inArray(threadItems.id, ancestors)))
     .orderBy(asc(threadItems.ordinal));
+  if (!rows.length) throw new NotFoundError("history message not found");
+  if (!paged && rows[0]!.item.parentItemId !== null)
+    throw new Error("message history has a missing or unordered parent");
   return rows.map((message) =>
     toMessage(message.item, {
       startedAt: message.turnStartedAt,
@@ -331,26 +275,81 @@ async function readSessionMessages(db: ReturnType<typeof getDb> | SessionTransac
   );
 }
 
-export async function getSession(sessionId: string): Promise<SessionDetail> {
-  const row = await getSessionRow(sessionId);
-  const db = getDb();
-  const allMessages = await readSessionMessages(db, sessionId);
-  const [latestRun] = await db
-    .select({ id: threadTurns.id })
-    .from(threadTurns)
-    .where(eq(threadTurns.threadId, sessionId))
-    .orderBy(desc(threadTurns.ordinal))
-    .limit(1);
-  const files = await listSessionFiles({ sessionId });
-  const selectedMessages = selectMessagePath(allMessages, row.selectedItemId);
+async function readHistoryPage(tx: SessionTransaction, sessionId: string, leaf: string | null): Promise<HistoryPage> {
+  const messages = await readPath(tx, sessionId, leaf, true);
+  if (!messages.length) return { messages, branches: [], history_cursor: null };
+  // Sibling probes use ux_thread_items_sibling_branch. Linear pages never expand a subtree.
+  const rows = await tx.execute<{
+    selected: string;
+    parent: string | null;
+    id: string;
+    role: Message["role"];
+    leaf: string;
+    created_at: string;
+  }>(sql`
+    WITH RECURSIVE siblings AS (
+      SELECT s.id AS selected,c.id,c.parent_item_id AS parent,c.role,c.ordinal,c.branch_index,c.created_at
+      FROM thread_items s JOIN thread_items c ON c.thread_id=s.thread_id AND coalesce(c.parent_item_id,'')=coalesce(s.parent_item_id,'')
+      WHERE s.thread_id=${sessionId} AND ${inArray(
+        sql`s.id`,
+        messages.map((m) => m.id),
+      )}
+        AND EXISTS(SELECT 1 FROM thread_items x WHERE x.thread_id=s.thread_id
+          AND coalesce(x.parent_item_id,'')=coalesce(s.parent_item_id,'') AND x.id<>s.id)
+    ), tree(root,id,ordinal) AS (
+      SELECT id,id,ordinal FROM siblings UNION ALL
+      SELECT t.root,i.id,i.ordinal FROM tree t JOIN thread_items i ON i.thread_id=${sessionId} AND i.parent_item_id=t.id AND i.ordinal>t.ordinal
+    ), latest AS (SELECT DISTINCT ON(root) root,id FROM tree ORDER BY root,ordinal DESC)
+    SELECT s.selected,s.parent,s.id,s.role,s.created_at,l.id AS leaf
+    FROM siblings s JOIN latest l ON l.root=s.id ORDER BY s.selected,s.branch_index`);
+  const groups = new Map<string, MessageBranchGroup>();
+  for (const row of rows) {
+    const group = groups.get(row.selected) ?? {
+      selected_message_id: row.selected,
+      parent_message_id: row.parent,
+      candidates: [],
+    };
+    group.candidates.push({
+      message_id: row.id,
+      leaf_message_id: row.leaf,
+      role: row.role,
+      created_at: new Date(row.created_at).toISOString(),
+    });
+    groups.set(row.selected, group);
+  }
   return {
-    ...toSession(row),
-    messages: selectedMessages,
-    branches: buildMessageBranches(allMessages, selectedMessages),
-    attachments: files.filter((file) => file.workspace_path.startsWith(ATTACHMENT_ROOT)),
-    active_run_id: null,
-    latest_run_id: latestRun?.id ?? null,
+    messages,
+    history_cursor: messages[0]!.parent_message_id,
+    branches: messages.flatMap((m) => groups.get(m.id) ?? []),
   };
+}
+
+const historyRead = { isolationLevel: "repeatable read", accessMode: "read only" } as const;
+
+export function getSessionHistory(sessionId: string, cursor: string) {
+  return getDb().transaction((tx) => readHistoryPage(tx, sessionId, cursor), historyRead);
+}
+
+export async function getSession(sessionId: string): Promise<SessionDetail> {
+  return getDb().transaction(async (tx) => {
+    const [row] = await tx.select().from(threads).where(eq(threads.id, sessionId));
+    if (!row) throw new NotFoundError("session not found");
+    const page = await readHistoryPage(tx, sessionId, row.selectedItemId);
+    const [latestRun] = await tx
+      .select({ id: threadTurns.id })
+      .from(threadTurns)
+      .where(eq(threadTurns.threadId, sessionId))
+      .orderBy(desc(threadTurns.ordinal))
+      .limit(1);
+    const files = await listSessionFiles({ sessionId }, tx, ATTACHMENT_ROOT);
+    return {
+      ...toSession(row),
+      ...page,
+      attachments: files,
+      active_run_id: await unfinishedSessionTurnId(sessionId, {}, tx),
+      latest_run_id: latestRun?.id ?? null,
+    };
+  }, historyRead);
 }
 
 export async function createSession(input: {
@@ -529,13 +528,13 @@ export async function getSessionStepSettings(sessionId: string): Promise<Session
 export async function listMessages(sessionId: string, leafMessageId?: string | null): Promise<Message[]> {
   const db = getDb();
   return db.transaction(async (tx) => {
+    if (leafMessageId !== undefined) return readPath(tx, sessionId, leafMessageId, false);
     const [session] = await tx
       .select({ selectedItemId: threads.selectedItemId })
       .from(threads)
-      .where(eq(threads.id, sessionId));
-    const messages = await readSessionMessages(tx, sessionId);
-    const selectedLeaf = leafMessageId === undefined ? (session?.selectedItemId ?? null) : leafMessageId;
-    return selectMessagePath(messages, selectedLeaf);
+      .where(eq(threads.id, sessionId))
+      .for("share");
+    return readPath(tx, sessionId, session?.selectedItemId ?? null, false);
   });
 }
 
@@ -612,8 +611,9 @@ const UNFINISHED_TURN_STATUSES = ["running", "cancel_requested", "waiting"] as c
 export async function unfinishedSessionTurnId(
   sessionId: string,
   { includeWaiting = true } = {},
+  db: SessionTransaction | ReturnType<typeof getDb> = getDb(),
 ): Promise<string | null> {
-  const [run] = await getDb()
+  const [run] = await db
     .select({ id: threadTurns.id })
     .from(threadTurns)
     .where(

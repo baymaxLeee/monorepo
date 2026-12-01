@@ -25,7 +25,7 @@ import {
   ThumbsDownIcon,
   XIcon,
 } from "lucide-react";
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import type { ChatUIMessage } from "../lib/chat-message";
 import { documentIdFromFilePart, inlineImageUrl } from "../lib/file-parts";
@@ -54,6 +54,9 @@ const StableSources = memo(
 
 export interface ChatMessageViewProps {
   message: ChatUIMessage;
+  partIndex?: number;
+  showHeader?: boolean;
+  showFooter?: boolean;
   rating?: MessageRating;
   onFeedback?: (id: string, rating: MessageRating | null) => Promise<void>;
   onFork?: (messageId: string) => Promise<void>;
@@ -76,6 +79,9 @@ export interface ChatMessageViewProps {
 
 export function ChatMessageView({
   message,
+  partIndex,
+  showHeader = true,
+  showFooter = true,
   rating,
   onFeedback,
   onFork,
@@ -110,52 +116,14 @@ export function ChatMessageView({
   const [copied, setCopied] = useState(false);
   const copyResetRef = useRef<number | null>(null);
 
-  const visibleParts = useMemo(() => visibleMessageParts(message.parts), [message.parts]);
-  const copyText = useMemo(
-    () =>
-      message.parts
-        .filter((part) => part.type === "text")
-        .map((part) => part.text)
-        .join("\n")
-        .trim(),
-    [message.parts],
-  );
-  const sources = useMemo(() => {
-    const urls = new Set<string>();
-    return message.parts.flatMap((part): SourceItem[] => {
-      if (part.type === "source-document") return [part];
-      if (part.type !== "source-url" || urls.has(part.url)) return [];
-      urls.add(part.url);
-      return [part];
-    });
-  }, [message.parts]);
+  const projection = messageViewProjection(message);
+  const { copyText, imageRefs, sources, visibleParts } = projection;
   const openImagePreview = useChatStore((s) => s.openImagePreview);
   useEffect(
     () => () => {
       if (copyResetRef.current !== null) window.clearTimeout(copyResetRef.current);
     },
     [],
-  );
-  const imageRefs = useMemo(
-    () =>
-      message.parts.flatMap((part, partIndex) => {
-        if ((!isFileUIPart(part) && !isReasoningFileUIPart(part)) || !part.mediaType.startsWith("image/")) {
-          return [];
-        }
-        const documentId = documentIdFromFilePart(part);
-        const inlineUrl = inlineImageUrl(part);
-        return documentId || inlineUrl
-          ? [
-              {
-                documentId: documentId ?? undefined,
-                inlineUrl,
-                filename: "filename" in part ? part.filename : undefined,
-                partIndex,
-              },
-            ]
-          : [];
-      }),
-    [message.parts],
   );
   const imageRefsRef = useRef(imageRefs);
   useLayoutEffect(() => {
@@ -179,10 +147,11 @@ export function ChatMessageView({
         <MessageContent
           className={cn(isUser ? "flex flex-wrap items-center gap-x-1 gap-y-2 leading-relaxed" : "w-full space-y-3")}
         >
-          {message.role === "assistant" && <TurnDuration durationMs={message.metadata?.durationMs} />}
+          {showHeader && message.role === "assistant" && <TurnDuration durationMs={message.metadata?.durationMs} />}
           {visibleParts.map(
             (part, index) =>
-              part && (
+              part &&
+              (partIndex === undefined || partIndex === index) && (
                 <ChatMessagePart
                   key={partKey(message.id, part, index)}
                   part={part}
@@ -203,14 +172,14 @@ export function ChatMessageView({
                 />
               ),
           )}
-          {!isUser && (
+          {showFooter && !isUser && (
             <StableSources
               sources={sources}
               resolveSourceHref={resolveSourceHref}
               resolveSourceAction={resolveSourceAction}
             />
           )}
-          {!isUser && message.metadata?.status === "failed" ? (
+          {showFooter && !isUser && message.metadata?.status === "failed" ? (
             <div
               role="alert"
               className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
@@ -218,11 +187,11 @@ export function ChatMessageView({
               本次生成失败，已保留此前完成的内容。
             </div>
           ) : null}
-          {!isUser && message.metadata?.status === "cancelled" ? (
+          {showFooter && !isUser && message.metadata?.status === "cancelled" ? (
             <div className="rounded-md border px-3 py-2 text-sm text-muted-foreground">本次生成已停止。</div>
           ) : null}
         </MessageContent>
-        {editing ? (
+        {showFooter && editing ? (
           <form
             className="w-full space-y-2"
             onSubmit={(event) => {
@@ -257,7 +226,8 @@ export function ChatMessageView({
             </div>
           </form>
         ) : null}
-        {!streaming &&
+        {showFooter &&
+        !streaming &&
         (copyText ||
           (message.role === "assistant" && onFeedback) ||
           onEditMessage ||
@@ -371,7 +341,7 @@ export function ChatMessageView({
             ) : null}
           </MessageToolbar>
         ) : null}
-        {actionError ? (
+        {showFooter && actionError ? (
           <p role="alert" className={cn("text-xs text-destructive", isUser && "text-right")}>
             {actionError}
           </p>
@@ -379,6 +349,57 @@ export function ChatMessageView({
       </div>
     </AiMessage>
   );
+}
+
+type MessageViewProjection = {
+  visibleParts: ReturnType<typeof visibleMessageParts>;
+  copyText: string;
+  sources: SourceItem[];
+  imageRefs: Array<{
+    documentId?: string;
+    inlineUrl?: string;
+    filename?: string;
+    partIndex: number;
+  }>;
+};
+
+const messageViewProjectionCache = new WeakMap<ChatUIMessage, MessageViewProjection>();
+
+function messageViewProjection(message: ChatUIMessage): MessageViewProjection {
+  const cached = messageViewProjectionCache.get(message);
+  if (cached) return cached;
+  const urls = new Set<string>();
+  const projection: MessageViewProjection = {
+    visibleParts: visibleMessageParts(message.parts),
+    copyText: message.parts
+      .filter((part) => part.type === "text")
+      .map((part) => part.text)
+      .join("\n")
+      .trim(),
+    sources: message.parts.flatMap((part): SourceItem[] => {
+      if (part.type === "source-document") return [part];
+      if (part.type !== "source-url" || urls.has(part.url)) return [];
+      urls.add(part.url);
+      return [part];
+    }),
+    imageRefs: message.parts.flatMap((part, index) => {
+      if ((!isFileUIPart(part) && !isReasoningFileUIPart(part)) || !part.mediaType.startsWith("image/")) return [];
+      const documentId = documentIdFromFilePart(part);
+      const inlineUrl = inlineImageUrl(part);
+      return documentId || inlineUrl
+        ? [
+            {
+              documentId: documentId ?? undefined,
+              inlineUrl,
+              filename: "filename" in part ? part.filename : undefined,
+              partIndex: index,
+            },
+          ]
+        : [];
+    }),
+  };
+  messageViewProjectionCache.set(message, projection);
+  return projection;
 }
 
 function TurnDuration({ durationMs }: { durationMs?: number }) {

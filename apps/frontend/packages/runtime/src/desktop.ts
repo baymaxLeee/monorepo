@@ -7,10 +7,13 @@ export type {
   LocalFile,
   LocalUserMessagePart,
   LocalThread,
+  LocalThreadSummary,
+  LocalThreadPage,
+  ThreadListQuery,
   LocalStream,
 } from "./generated/desktop";
 
 export function getDesktopBridge(): DesktopBridge | null {
   const bridge = (globalThis as typeof globalThis & { desktop?: DesktopBridge }).desktop;
-  return bridge?.version === 11 ? bridge : null;
+  return bridge?.version === 12 ? bridge : null;
 }

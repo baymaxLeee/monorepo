@@ -161,13 +161,26 @@ const openapi = {
         },
       },
     },
+    "/sessions/{session_id}/history": {
+      get: {
+        operationId: "getSessionHistory",
+        parameters: [
+          pathParam,
+          { name: "cursor", in: "query", required: true, schema: { type: "string", minLength: 1, maxLength: 32 } },
+        ],
+        responses: {
+          "200": jsonResponse("Older messages, in chronological order", ref("HistoryPage")),
+          "404": { description: "Unknown history cursor" },
+        },
+      },
+    },
     "/sessions/{session_id}/history/select": {
       post: {
         operationId: "selectSessionHistory",
         parameters: [pathParam],
         requestBody: { required: true, content: { "application/json": { schema: ref("SelectHistoryInput") } } },
         responses: {
-          "200": jsonResponse("selected root-to-leaf history", ref("SessionDetail")),
+          "200": jsonResponse("Latest page of the selected history", ref("SessionDetail")),
           "404": { description: "leaf is not part of this session" },
           "409": { description: "stale revision or active run" },
         },
@@ -255,6 +268,10 @@ const openapi = {
               "x-agent-run-id": {
                 description: "Agent run id used for observability",
                 schema: { type: "string" },
+              },
+              "x-agent-run-started-at": {
+                description: "Admission time of a new logical Turn, consumed by Chat for conversation recency",
+                schema: { type: "string", format: "date-time" },
               },
             },
           },
@@ -729,6 +746,15 @@ const openapi = {
           candidates: { type: "array", items: ref("MessageBranchCandidate") },
         },
       },
+      HistoryPage: {
+        type: "object",
+        required: ["history_cursor", "messages", "branches"],
+        properties: {
+          history_cursor: { type: "string", nullable: true },
+          messages: { type: "array", items: ref("SessionMessage") },
+          branches: { type: "array", items: ref("MessageBranchGroup") },
+        },
+      },
       SessionDetail: {
         type: "object",
         required: [
@@ -742,6 +768,7 @@ const openapi = {
           "updated_at",
           "revision",
           "selected_message_id",
+          "history_cursor",
           "messages",
           "branches",
           "attachments",
@@ -759,6 +786,7 @@ const openapi = {
           updated_at: { type: "string", format: "date-time" },
           revision: { type: "integer", minimum: 0 },
           selected_message_id: { type: "string", nullable: true },
+          history_cursor: { type: "string", nullable: true },
           messages: { type: "array", items: ref("SessionMessage") },
           branches: { type: "array", items: ref("MessageBranchGroup") },
           attachments: { type: "array", items: ref("SessionFile") },

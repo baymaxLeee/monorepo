@@ -9,7 +9,7 @@ import { utilityProcess, type UtilityProcess } from "electron";
 import { z } from "zod";
 
 import type { DesktopEvent } from "../contracts/bridge.generated";
-import type { InferenceRelayError } from "../contracts/inference.generated";
+import { inferenceRecordMaxBytes, type InferenceRelayError } from "../contracts/inference.generated";
 import { remoteMediaRequestSchema } from "./runtime/media-tools";
 
 class IncompleteRelayStreamError extends Error {}
@@ -366,27 +366,30 @@ export class RuntimeHost {
       }
       if (!response.body) throw new IncompleteRelayStreamError("模型响应没有内容");
       reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "",
-        bytes = 0,
-        terminal = false;
-      for (;;) {
+      const decoder = new TextDecoder("utf-8", { fatal: true });
+      let line = "";
+      let lineBytes = 0;
+      records: for (;;) {
         const next = await reader.read();
-        if (next.done) break;
-        bytes += next.value.byteLength;
-        if (bytes > 8 * 1024 * 1024) throw new Error("模型响应超过大小限制");
-        buffer += decoder.decode(next.value, { stream: true });
-        let index;
-        while ((index = buffer.indexOf("\n")) >= 0) {
-          const line = buffer.slice(0, index);
-          buffer = buffer.slice(index + 1);
-          if (!line.trim()) continue;
-          const part: { type: string } = JSON.parse(line);
-          if (part.type === "finish" || part.type === "error") terminal = true;
-          if (this.child === child) child.postMessage({ type: "inference-part", id, part });
+        if (next.done) throw new IncompleteRelayStreamError("模型响应中断，请重新发起请求");
+        const chunk = next.value;
+        for (let offset = 0; offset < chunk.length;) {
+          const newline = chunk.indexOf(10, offset);
+          const end = newline < 0 ? chunk.length : newline;
+          lineBytes += end - offset;
+          if (lineBytes >= inferenceRecordMaxBytes) throw new Error("模型响应记录超过大小限制");
+          line += decoder.decode(chunk.subarray(offset, end), { stream: newline < 0 });
+          if (newline < 0) break;
+          if (line.trim()) {
+            const part: { type: string } = JSON.parse(line);
+            if (this.child === child) child.postMessage({ type: "inference-part", id, part });
+            if (part.type === "finish" || part.type === "error") break records;
+          }
+          line = "";
+          lineBytes = 0;
+          offset = newline + 1;
         }
       }
-      if (!terminal || buffer.trim()) throw new IncompleteRelayStreamError("模型响应中断，请重新发起请求");
       if (this.child === child) child.postMessage({ type: "inference-end", id });
     } catch (error) {
       if (this.child === child) {

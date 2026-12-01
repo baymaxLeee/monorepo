@@ -11,6 +11,11 @@ import { queryClient } from "./query-client";
 import { router } from "./router";
 import themeConfig from "./theme-config.json";
 
+function userDataScope(user: ReturnType<typeof usePlatformStore.getState>["user"]) {
+  if (!user) return null;
+  return [user.id, user.activeWorkspace?.tenantId ?? "", user.activeWorkspace?.workspaceId ?? ""].join("\u0000");
+}
+
 export function App() {
   const { setUser, resetPlatformState } = usePlatformStore(
     useShallow((state) => ({
@@ -20,8 +25,12 @@ export function App() {
   );
   useEffect(() => {
     return onSessionChange((sessionUser) => {
-      const hadUser = usePlatformStore.getState().user !== null;
+      const currentUser = usePlatformStore.getState().user;
+      const hadUser = currentUser !== null;
       if (sessionUser) {
+        if (userDataScope(currentUser) !== null && userDataScope(currentUser) !== userDataScope(sessionUser)) {
+          queryClient.clear();
+        }
         setUser(sessionUser);
         return;
       }

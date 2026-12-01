@@ -38,6 +38,22 @@ type Conversation struct {
 	UpdatedAt            time.Time
 }
 
+type ConversationSummary struct {
+	ID        string    `json:"id"`
+	Title     string    `json:"title"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+type ConversationCursor struct {
+	UpdatedAt time.Time `json:"at"`
+	ID        string    `json:"id"`
+}
+
+type ConversationPage struct {
+	Items      []ConversationSummary `json:"items"`
+	NextCursor *string               `json:"next_cursor"`
+}
+
 type ConversationState string
 
 const (
@@ -106,8 +122,9 @@ type Repository interface {
 	Reserve(context.Context, AuthContext, ConversationIntent) (Conversation, error)
 	BindRuntimeThread(context.Context, AuthContext, string, string) (Conversation, error)
 	RecordSagaFailure(context.Context, AuthContext, string, ConversationState, error) error
-	List(context.Context, AuthContext) ([]Conversation, error)
+	List(context.Context, AuthContext, *ConversationCursor, int32) ([]ConversationSummary, error)
 	Get(context.Context, AuthContext, string) (*Conversation, error)
+	RecordActivity(context.Context, AuthContext, string, time.Time) error
 	UpdateTitle(context.Context, AuthContext, string, string) (*Conversation, error)
 	UpdateTitleIfDefault(context.Context, AuthContext, string, string) (*Conversation, error)
 	BeginDelete(context.Context, AuthContext, string) (*Conversation, error)

@@ -1,14 +1,11 @@
 import type { LanguageModelV4 } from "@ai-sdk/provider";
 import type { InferToolSetContext } from "@ai-sdk/provider-utils";
-import { isStepCount, readUIMessageStream, toUIMessageStream, type ToolSet, type UIMessage } from "ai";
+import { readUIMessageStream, toUIMessageStream, type ToolSet, type UIMessage } from "ai";
 
 import type { ModelContextLimits } from "../../context/budget.js";
 import { createModelStreamRetryPolicy } from "../../turn/model-retry.js";
 import type { RuntimeTurnSettings } from "../../turn/settings.js";
 import { RuntimeTurn } from "../../turn/turn.js";
-
-const FINAL_REPORT_INSTRUCTION =
-  "This is the final model step. Do not call tools. Return the complete self-contained report requested by the parent agent, including material findings, evidence URLs, uncertainty, and unresolved questions.";
 
 export const DEFAULT_SUBAGENT_INSTRUCTIONS = [
   "You are an isolated read-only subagent reporting to a primary agent.",
@@ -58,7 +55,6 @@ export function createSubagentTurnRunner<const TOOLS extends ToolSet>({
   toolsContext,
   contextLimits,
   maxOutputTokens,
-  maxSteps = 20,
 }: {
   modelName: string;
   model: LanguageModelV4;
@@ -67,12 +63,8 @@ export function createSubagentTurnRunner<const TOOLS extends ToolSet>({
   toolsContext: InferToolSetContext<TOOLS>;
   contextLimits: ModelContextLimits;
   maxOutputTokens?: number;
-  maxSteps?: number;
 }): SubagentTurnRunner {
   assertAutomaticTools(tools);
-  if (!Number.isInteger(maxSteps) || maxSteps < 2) {
-    throw new Error("subagent maxSteps must be an integer of at least 2");
-  }
   const activeTools = Object.keys(tools) as Array<keyof TOOLS & string>;
 
   return {
@@ -95,15 +87,6 @@ export function createSubagentTurnRunner<const TOOLS extends ToolSet>({
             tools,
             activeTools,
             toolOrder: [...activeTools].sort(),
-            stopWhen: isStepCount(maxSteps),
-            prepareStep: ({ steps }) =>
-              steps.length === maxSteps - 1
-                ? {
-                    activeTools: [],
-                    toolChoice: "none",
-                    instructions: `${instructions}\n\n${FINAL_REPORT_INSTRUCTION}`,
-                  }
-                : {},
             toolsContext: toolsContext as never,
           } satisfies RuntimeTurnSettings<Record<string, never>>,
           host: null,

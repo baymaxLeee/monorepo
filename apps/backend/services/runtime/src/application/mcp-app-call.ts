@@ -6,7 +6,7 @@ import { getServerSettings } from "../config/server.js";
 import { attachPlatformMcpCredential, bindAppReadGrants } from "../infrastructure/clients/plugin-capabilities.js";
 import { logger } from "../infrastructure/observability/logger.js";
 import { ConflictError, ForbiddenError } from "./errors.js";
-import { getSession } from "./sessions.js";
+import { listMessages } from "./sessions.js";
 
 export async function callSessionAppTool(
   sessionId: string,
@@ -16,8 +16,8 @@ export async function callSessionAppTool(
   snapshot: ResolvedTurnPluginSnapshot,
   signal: AbortSignal,
 ) {
-  const session = await getSession(sessionId);
-  const parts = session.messages
+  const messages = await listMessages(sessionId);
+  const parts = messages
     .filter((message) => message.role === "assistant" && message.status === "ok")
     .flatMap((message) => message.content.parts);
   let receipt;

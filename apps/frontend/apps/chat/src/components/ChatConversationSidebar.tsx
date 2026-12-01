@@ -8,7 +8,7 @@ import {
   Skeleton,
   useSidebar,
 } from "@repo/design-system";
-import { getDesktopBridge } from "@repo/runtime/desktop";
+import { getDesktopBridge, type LocalThreadSummary } from "@repo/runtime/desktop";
 import { CloudIcon, PanelLeftCloseIcon, SquarePenIcon } from "lucide-react";
 import { memo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
@@ -30,7 +30,7 @@ export const ChatConversationSidebar = memo(function ChatConversationSidebar() {
   const openTrace = useChatStore((s) => s.openTracePanel);
   const closeMobile = () => setOpenMobile(false);
   const local = useLocalHistory(desktop);
-  const localItems = local.threads.map((thread) => {
+  const localItem = (thread: LocalThreadSummary) => {
     const href = `/platform/chat/local/${thread.id}`;
     return {
       key: href,
@@ -48,7 +48,8 @@ export const ChatConversationSidebar = memo(function ChatConversationSidebar() {
         />
       ),
     };
-  });
+  };
+  const localItems = local.threads.map(localItem);
   const cloudItems = (history.conversations ?? []).map((item) => {
     const href = `/platform/chat/conversations/${item.id}`;
     return {
@@ -112,7 +113,16 @@ export const ChatConversationSidebar = memo(function ChatConversationSidebar() {
       </Button>
       <SidebarContent className="px-2 py-4">
         {desktop ? (
-          <LocalProjectHistory items={localItems} error={local.error} retry={local.retry} onSelect={closeMobile} />
+          <LocalProjectHistory
+            key={local.generation}
+            projects={local.projects}
+            initialWorkspace={localItems.find((row) => row.active)?.workspace ?? local.projects[0]}
+            bridge={desktop}
+            toItem={localItem}
+            error={local.error}
+            retry={local.retry}
+            onSelect={closeMobile}
+          />
         ) : null}
         <SidebarGroupLabel
           className={
@@ -142,7 +152,18 @@ export const ChatConversationSidebar = memo(function ChatConversationSidebar() {
             label="会话列表"
             onSelect={closeMobile}
             items={recent.slice(0, visible)}
-            onLoadMore={recent.length > visible ? () => setVisible((count) => count + HISTORY_PAGE_SIZE) : undefined}
+            onLoadMore={
+              recent.length > visible || local.hasMore || history.hasMore
+                ? async () => {
+                    const next = visible + HISTORY_PAGE_SIZE;
+                    await Promise.all([
+                      history.hasMore && (history.conversations?.length ?? 0) < next && history.loadMore(),
+                      local.hasMore && local.threads.length < next && local.loadMore(),
+                    ]);
+                    setVisible(next);
+                  }
+                : undefined
+            }
           />
         )}
       </SidebarContent>

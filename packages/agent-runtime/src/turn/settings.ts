@@ -17,7 +17,6 @@ export type RuntimeTurnSettings<C extends Record<string, unknown>> = Omit<
   "model" | "prepareStep" | "stopWhen" | "streamRetries"
 > & {
   model: LanguageModelV4;
-  stopWhen?: SdkLoopSettings<C>["stopWhen"];
   /** Stateless host binding for local history summaries. It preserves the
    * active turn's provider, model, and reasoning effort. */
   compactionModel?: LanguageModelV4;

@@ -50,11 +50,14 @@ func (stub *sagaRepositoryStub) BindRuntimeThread(_ context.Context, _ AuthConte
 func (stub *sagaRepositoryStub) RecordSagaFailure(_ context.Context, _ AuthContext, id string, state ConversationState, cause error) error {
 	return stub.recordFailure(id, state, cause)
 }
-func (*sagaRepositoryStub) List(context.Context, AuthContext) ([]Conversation, error) {
+func (*sagaRepositoryStub) List(context.Context, AuthContext, *ConversationCursor, int32) ([]ConversationSummary, error) {
 	return nil, nil
 }
 func (stub *sagaRepositoryStub) Get(_ context.Context, _ AuthContext, id string) (*Conversation, error) {
 	return stub.get(id)
+}
+func (*sagaRepositoryStub) RecordActivity(context.Context, AuthContext, string, time.Time) error {
+	return nil
 }
 func (*sagaRepositoryStub) UpdateTitle(context.Context, AuthContext, string, string) (*Conversation, error) {
 	return nil, nil

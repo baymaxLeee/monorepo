@@ -739,3 +739,36 @@ test.each([
   expect(screen.getByText("员工手册")).toBeTruthy();
   expect(screen.getByText("考勤说明")).toBeTruthy();
 });
+
+test("an assistant segment renders only its selected tool part", async () => {
+  const parts: ChatMessageViewProps["message"]["parts"] = [
+    {
+      type: "dynamic-tool",
+      toolName: "confirm",
+      toolCallId: "pending",
+      state: "approval-requested",
+      input: {},
+      approval: { id: "p" },
+    },
+    ...Array.from({ length: 100 }, (_, i) => ({
+      type: "dynamic-tool" as const,
+      toolName: "read_" + i,
+      toolCallId: String(i),
+      state: "output-available" as const,
+      input: {},
+      output: { ok: true },
+    })),
+  ];
+  render(
+    <ChatMessageView
+      {...props}
+      message={{ id: "long", role: "assistant", parts }}
+      partIndex={100}
+      showHeader={false}
+      showFooter={false}
+    />,
+  );
+  expect(await screen.findByRole("button", { name: /read_99/ })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "允许" })).toBeNull();
+  expect(screen.getAllByRole("button", { name: /read_\d+/ })).toHaveLength(1);
+});

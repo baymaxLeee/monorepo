@@ -71,7 +71,7 @@ Chat 与 Runtime 使用独立 PostgreSQL database，并明确禁止通过 XA/2PC
 
 ## Messages 查询与交互恢复
 
-Runtime 必须提供按 Session 查询持久化 messages 的能力，包含稳定 message ID、顺序、Turn 关联和官方 AI SDK parts。当前详情响应携带 messages 不等于已具备长历史分页：分页接口应固定分支与读取边界，避免并发追加或切换历史导致重复/漏读；相关字段在 schema 中定义。Job、审批、文件详情按关联查询，不要求一次加载会话内所有资源。
+Runtime 必须提供按 Session 查询持久化 messages 的能力，包含稳定 message ID、顺序、Turn 关联和官方 AI SDK parts。详情读取当前选中分支的最新一页。更早页从游标指向的父消息沿同一祖先链倒查，期间追加消息或切换 selected leaf 不影响该游标。页内按祖先到子消息的顺序返回。页大小与读取预算见[历史读取决策](chat-stream-resumption.md)。Job、审批、文件详情按关联查询，不要求一次加载会话内所有资源。
 
 持久化历史在没有在线 worker 或没有活跃 HTTP 流时仍可查询。UIMessage/工具结果是语义事实，实时 delta 是传输；Item 具有稳定身份，delta 不成为新消息。复用官方消息协议，遵守 [stream 契约](../../schemas/streaming/chat-uimessage-stream.md)。浏览器断线后先从在线 attempt 的 materialized snapshot 接回 live SSE；本地 hub 缺失则从 PostgreSQL completed-step journal 同步到终态。两者都是传输/语义恢复，不能描述成恢复旧 Agent 进程栈。
 

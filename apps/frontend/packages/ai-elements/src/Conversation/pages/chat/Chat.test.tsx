@@ -18,11 +18,9 @@ const state = vi.hoisted(() => ({
   messages: [] as UIMessage[],
   status: "streaming",
   composerRenders: 0,
-  conversationRenders: 0,
   sessionRenders: 0,
   listeners: new Set<() => void>(),
   messageRenders: [] as string[],
-  rowRenders: [] as string[],
   sendMessage: vi.fn(),
   editMessage: undefined as ChatMessageViewProps["onEditMessage"],
   setMessages: vi.fn(),
@@ -118,34 +116,13 @@ vi.mock("../../store/useChatStore", () => {
     openFilePreview: state.action,
     closeArtifactPreview: state.action,
     closeImagePreview: state.action,
-    applyConversationTitle: state.action,
+    applyConversationSummary: state.action,
   };
   return {
     useChatStore: Object.assign((select: (value: typeof store) => unknown) => select(store), { getState: () => store }),
   };
 });
 vi.mock("@repo/ai-elements", () => ({
-  Conversation: ({ children }: { children: ReactNode }) => {
-    state.conversationRenders++;
-    return <div>{children}</div>;
-  },
-  ConversationContent: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-  ConversationItem: ({
-    children,
-    messageId,
-    scrollAnchor: _scrollAnchor,
-    ...props
-  }: {
-    children: ReactNode;
-    messageId?: string;
-    scrollAnchor?: boolean;
-    "aria-label"?: string;
-  }) => {
-    if (messageId) state.rowRenders.push(messageId);
-    return <div {...props}>{children}</div>;
-  },
-  ConversationEmptyState: () => null,
-  ConversationScrollButton: () => null,
   Plan: ({ children }: { children: ReactNode }) => <section>{children}</section>,
   PlanContent: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   PlanHeader: ({ title }: { title: ReactNode }) => <button>{title}</button>,
@@ -298,9 +275,7 @@ beforeEach(() => {
   state.messages = [{ id: "live", role: "assistant", parts: [{ type: "text", text: "输出" }] }];
   state.status = "streaming";
   state.composerRenders = 0;
-  state.conversationRenders = 0;
   state.messageRenders = [];
-  state.rowRenders = [];
   state.suspendedText = null;
   state.editMessage = undefined;
   state.submitInput.mockReset();
@@ -323,11 +298,14 @@ async function mount() {
     </MemoryRouter>,
   );
   await waitFor(() => expect(screen.getByText("Test")).toBeTruthy());
+  const viewport = view.container.querySelector<HTMLElement>('[data-slot="conversation-virtual-viewport"]');
+  if (viewport) {
+    viewport.scrollTop = Number.MAX_SAFE_INTEGER;
+    fireEvent.scroll(viewport);
+  }
   await waitFor(() => expect(screen.getByTestId(state.messages.at(-1)!.id)).toBeTruthy());
   state.composerRenders = 0;
-  state.conversationRenders = 0;
   state.messageRenders = [];
-  state.rowRenders = [];
   state.sessionRenders = 0;
   return view;
 }
@@ -507,7 +485,6 @@ test("text deltas do not rerender the composer, and typing/stop remain available
   }
   expect(screen.getByText("输出 19")).toBeTruthy();
   expect(state.composerRenders).toBe(0);
-  expect(state.conversationRenders).toBe(0);
   expect(state.sessionRenders).toBe(0);
   expect((screen.getByRole("textbox") as HTMLInputElement).value).toBe("正在编辑的下一条消息");
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "停止" })));
@@ -704,7 +681,6 @@ test("a live text delta does not render unchanged historical messages", async ()
   // measure only the render caused by the live SDK snapshot below.
   await publish();
   state.messageRenders = [];
-  state.rowRenders = [];
   state.messages = [
     ...state.messages.slice(0, -1),
     { id: "live", role: "assistant", parts: [{ type: "text", text: "新内容" }] },
@@ -712,7 +688,6 @@ test("a live text delta does not render unchanged historical messages", async ()
   await publish();
   expect(screen.getByText("新内容")).toBeTruthy();
   expect(state.messageRenders).toEqual(["live"]);
-  expect(state.rowRenders).toEqual(["live"]);
 });
 
 test("ready status and changed request options reach memoized controls and tool actions", async () => {
@@ -759,21 +734,24 @@ async function publish() {
   });
 }
 
-test("history is revealed incrementally and appending a turn retains the reading anchor", async () => {
+test("the virtual window bounds mounted history and appending retains the reading anchor", async () => {
   state.messages = Array.from({ length: 100 }, (_, index) => ({
     id: `history-${index}`,
     role: "assistant",
     parts: [{ type: "text", text: `row ${index}` }],
   }));
-  await mount();
-  expect(screen.queryByTestId("history-59")).toBeNull();
-  expect(screen.getByTestId("history-60")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "显示更早的消息" }));
-  expect(screen.getByTestId("history-20")).toBeTruthy();
+  const view = await mount();
+  expect(screen.getByTestId("history-99")).toBeTruthy();
+  expect(screen.queryByTestId("history-0")).toBeNull();
+  expect(view.container.querySelectorAll("[data-index]").length).toBeLessThan(20);
+  const viewport = view.container.querySelector<HTMLElement>('[data-slot="conversation-virtual-viewport"]')!;
+  viewport.scrollTop = 2_400;
+  fireEvent.scroll(viewport);
+  await waitFor(() => expect(screen.getByTestId("history-20")).toBeTruthy());
   state.messages = [...state.messages, { id: "new-turn", role: "user", parts: [{ type: "text", text: "next" }] }];
   await publish();
   expect(screen.getByTestId("history-20")).toBeTruthy();
-  expect(screen.getByTestId("new-turn")).toBeTruthy();
+  expect(screen.queryByTestId("new-turn")).toBeNull();
 });
 
 test("updates the next model step while the current conversation is streaming", async () => {

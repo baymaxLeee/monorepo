@@ -13,6 +13,7 @@ type titleRepositoryStub struct {
 	FeedbackRepository
 	conversation Conversation
 	updates      []string
+	activity     []time.Time
 }
 
 func (*titleRepositoryStub) StepProviderOwner(context.Context, string) (AuthContext, error) {
@@ -29,8 +30,12 @@ func (*titleRepositoryStub) BindRuntimeThread(context.Context, AuthContext, stri
 func (*titleRepositoryStub) RecordSagaFailure(context.Context, AuthContext, string, ConversationState, error) error {
 	return nil
 }
-func (*titleRepositoryStub) List(context.Context, AuthContext) ([]Conversation, error) {
+func (*titleRepositoryStub) List(context.Context, AuthContext, *ConversationCursor, int32) ([]ConversationSummary, error) {
 	return nil, nil
+}
+func (stub *titleRepositoryStub) RecordActivity(_ context.Context, _ AuthContext, _ string, at time.Time) error {
+	stub.activity = append(stub.activity, at)
+	return nil
 }
 func (stub *titleRepositoryStub) Get(context.Context, AuthContext, string) (*Conversation, error) {
 	value := stub.conversation
@@ -136,5 +141,29 @@ func TestProxyConversationPersistsFirstStreamedTitleWithoutChangingSSE(t *testin
 	}
 	if len(repository.updates) != 1 || repository.updates[0] != "迁移遗漏修复" {
 		t.Fatalf("title updates = %#v, want one generated title", repository.updates)
+	}
+}
+
+func TestAdmittedTurnUpdatesConversationRecency(t *testing.T) {
+	admitted := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	repository := &titleRepositoryStub{conversation: Conversation{ID: "conversation", State: ConversationReady, RuntimeThreadID: "thread", Title: "Already titled"}}
+	upstream := &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: http.NoBody}
+	upstream.Header.Set("Content-Type", "text/event-stream")
+	service := NewService(repository, titleRuntimeStub{response: upstream}, titleCapabilityResolverStub{})
+	post := func() *http.Response {
+		t.Helper()
+		res, err := service.ProxyConversation(t.Context(), AuthContext{}, make(http.Header), http.MethodPost, "conversation", "/stream", "", strings.NewReader(`{}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	upstream.Header.Set("X-Agent-Run-Started-At", admitted.Format(time.RFC3339Nano))
+	if got := post().Header.Get("X-Agent-Run-Started-At"); got != "" {
+		t.Fatalf("internal admission timestamp forwarded: %q", got)
+	}
+	post() // Subscription returned for an exact duplicate.
+	if len(repository.activity) != 1 || !repository.activity[0].Equal(admitted) {
+		t.Fatalf("activity = %v, want one admission at %v", repository.activity, admitted)
 	}
 }

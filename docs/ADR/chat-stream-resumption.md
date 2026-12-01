@@ -14,7 +14,11 @@ active 投影不是累计 wire log：文本、reasoning 和 partial tool input d
 
 ## Codex 基线与有意适配
 
-当前公开 Codex App Server 不用固定字节 replay log 决定 Turn 生死。运行中的 thread 由 `ThreadState.current_turn_history: ThreadHistoryBuilder` 保存 materialized active Turn/Item；resume 命令在该 thread listener 内读取 active snapshot、登记 connection，再继续发送同一 listener 的后续事件。冷历史来自 rollout/thread store。这个设计的核心是“语义快照与执行解耦、缓存不拥有执行权”，不是某个 Rust 模块或 wire 格式。
+当前公开 Codex App Server 不用固定字节 replay log 决定 Turn 生死。运行中的 thread 由 `ThreadState.current_turn_history: ThreadHistoryBuilder` 保存 materialized active Turn/Item；resume 命令在该 thread listener 内读取 active snapshot、登记 connection，再继续发送同一 listener 的后续事件。冷历史来自 rollout/thread store。Codex `1145028ae47e` 的 `core/src/session/turn.rs::run_turn` 根据模型后续工作和待处理输入决定是否继续；`app-server/src/thread_state.rs::track_current_turn_event` 单独更新回放快照。Pi `edfe6b2ef3` 的 `packages/agent/src/agent-loop.ts::runLoop` 也按工具调用和待处理输入推进，`AgentSession` 在消息完成后写入会话历史。这个设计的核心是“语义快照与执行解耦、缓存不拥有执行权”，不是某个 Rust 模块或 wire 格式。
+
+侧栏只取会话摘要。Chat 在授权范围内、Desktop 在当前账户的 SQLite 内，按更新时间和会话 ID 逆序查 40 条；项目展开时按项目查 5 条。查询多取一条判定下一页。云端 Chat 消费 Runtime 已接纳新逻辑 Turn 的开始时间，单调更新会话排序。重连、历史读取和重复提交不产生新活动。Codex `state/src/runtime/threads.rs::list_threads_matching` 使用相同的游标和多取一条的方式，`thread_processor.rs` 的线程列表默认 25 条。Pi `SessionManager.list/listAll` 提供目录扫描和排序。这里采用数据库索引以适应持久的多用户会话列表。
+
+历史视图从选中叶子沿父消息索引倒查，页内按时间正序渲染。PostgreSQL 和 SQLite journal 各自负责同一读取语义。首屏和向前翻页最多取 40 条消息，正文预算 1 MiB，单条完整消息可独占一页。游标是当前最早消息的父 ID，翻页不修改选中叶子、历史版本、模型上下文或进行中的 Turn。客户端使用游标按需读取更早的消息。Codex `thread_processor.rs::thread_turns_page_size` 默认 25 个 Turn，上限 100；这里的读取单位是含工具步骤的 UIMessage。
 
 本仓库保持唯一 AI SDK loop 和官方 UIMessage transport。AI SDK `DefaultChatTransport` 的默认 replay 模式要求从 `start` 开始的完整 stream；裁掉头部后的 Redis tail 不是合法 replay。Runtime 因此把 Codex 的 active Turn/Item snapshot 适配成官方 UIMessage chunks 的 materialized projection，而不是引入自定义 cursor、客户端 merge 协议或第二套 tool/message 状态机。projection 只负责 live 连接交接，不参与执行准入、取消、finalization 或 cold recovery。
 
@@ -65,7 +69,7 @@ duplicate POST
 ## 实现与验证
 
 - [run owner](../../apps/backend/services/runtime/src/application/agent/runs/run.ts)：唯一 loop、active hub 注册、completed-step 与 terminal journal；
-- [active stream](../../apps/backend/services/runtime/src/application/agent/streams/live.ts)：materialized replay、原子 snapshot/subscription 与 subscriber fan-out；
+- [active stream](../../apps/backend/services/runtime/src/application/agent/streams/live.ts)：原子 snapshot/subscription 与 subscriber fan-out。Cloud 与 Desktop 共用 [UIMessage 回放投影](../../packages/agent-runtime/src/turn/active-stream-projection.ts)；
 - [run repository](../../apps/backend/services/runtime/src/application/agent/runs/repository.ts)：Run/attempt/step/message/lease 权威状态；
 - [frontend conversation hook](../../apps/frontend/packages/ai-elements/src/Conversation/hooks/useConversationChat.ts)：active-run resume、active-detached 轻量探针、idle journal hydration 与终态同步；
 - [message view](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatMessageView.tsx)：durable failed/cancelled 呈现；

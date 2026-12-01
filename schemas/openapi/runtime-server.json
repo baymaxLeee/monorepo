@@ -369,6 +369,46 @@
         }
       }
     },
+    "/v1/sessions/{session_id}/history": {
+      "get": {
+        "operationId": "getSessionHistory",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Older messages, in chronological order",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HistoryPage"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown history cursor"
+          }
+        }
+      }
+    },
     "/v1/sessions/{session_id}/history/select": {
       "post": {
         "operationId": "selectSessionHistory",
@@ -394,7 +434,7 @@
         },
         "responses": {
           "200": {
-            "description": "selected root-to-leaf history",
+            "description": "Latest page of the selected history",
             "content": {
               "application/json": {
                 "schema": {
@@ -600,6 +640,13 @@
                 "description": "Agent run id used for observability",
                 "schema": {
                   "type": "string"
+                }
+              },
+              "x-agent-run-started-at": {
+                "description": "Admission time of a new logical Turn, consumed by Chat for conversation recency",
+                "schema": {
+                  "type": "string",
+                  "format": "date-time"
                 }
               }
             }
@@ -3084,6 +3131,32 @@
           }
         }
       },
+      "HistoryPage": {
+        "type": "object",
+        "required": [
+          "history_cursor",
+          "messages",
+          "branches"
+        ],
+        "properties": {
+          "history_cursor": {
+            "type": "string",
+            "nullable": true
+          },
+          "messages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SessionMessage"
+            }
+          },
+          "branches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MessageBranchGroup"
+            }
+          }
+        }
+      },
       "SessionDetail": {
         "type": "object",
         "required": [
@@ -3097,6 +3170,7 @@
           "updated_at",
           "revision",
           "selected_message_id",
+          "history_cursor",
           "messages",
           "branches",
           "attachments",
@@ -3135,6 +3209,10 @@
             "minimum": 0
           },
           "selected_message_id": {
+            "type": "string",
+            "nullable": true
+          },
+          "history_cursor": {
             "type": "string",
             "nullable": true
           },

@@ -31,7 +31,7 @@ function textStream(text: string) {
   };
 }
 
-function createRunner(input: { model: MockLanguageModelV4; tools?: ToolSet; maxSteps?: number }) {
+function createRunner(input: { model: MockLanguageModelV4; tools?: ToolSet }) {
   return createSubagentTurnRunner({
     modelName: "research-model",
     model: input.model,
@@ -40,7 +40,6 @@ function createRunner(input: { model: MockLanguageModelV4; tools?: ToolSet; maxS
     toolsContext: {},
     contextLimits: limits,
     maxOutputTokens: limits.maxOutputTokens,
-    ...(input.maxSteps === undefined ? {} : { maxSteps: input.maxSteps }),
   });
 }
 
@@ -70,8 +69,38 @@ test("subagent turns reject client and approval tools", () => {
   );
 });
 
-test("subagent turns require a bounded run with a final report step", () => {
-  assert.throws(() => createRunner({ model, maxSteps: 1 }), /at least 2/);
+test("a child can complete more than 50 tool steps and return its own final report", async () => {
+  let calls = 0;
+  let executions = 0;
+  const runner = createRunner({
+    model: new MockLanguageModelV4({
+      doStream: async () => {
+        if (++calls > 51) return textStream("Done");
+        return {
+          stream: simulateReadableStream({
+            initialDelayInMs: null,
+            chunkDelayInMs: null,
+            chunks: [
+              { type: "tool-call" as const, toolCallId: String(calls), toolName: "lookup", input: "{}" },
+              {
+                type: "finish" as const,
+                finishReason: { unified: "tool-calls" as const, raw: undefined },
+                usage: {
+                  inputTokens: { total: 5, noCache: 5, cacheRead: 0, cacheWrite: 0 },
+                  outputTokens: { total: 2, text: 2, reasoning: 0 },
+                },
+              },
+            ],
+          }),
+        };
+      },
+    }),
+    tools: { lookup: tool({ inputSchema: z.object({}), execute: async () => ++executions }) },
+  });
+  const result = await runner.run({ id: "long", prompt: "Research", onSnapshot: () => {} });
+  assert.equal(result.steps, 52);
+  assert.equal(executions, 51);
+  assert.equal(result.message.parts.find((part) => part.type === "text")?.text, "Done");
 });
 
 test("subagent turns never retry or execute a tool from a committed failed sample", async () => {

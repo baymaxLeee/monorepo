@@ -1,5 +1,5 @@
 import { hasCompletedClientContinuation, type ChatUIMessage } from "@repo/ai-elements/conversation";
-import type { DesktopBridge, DesktopEvent, LocalThread } from "@repo/runtime/desktop";
+import type { DesktopBridge, DesktopEvent, LocalStream, LocalThread } from "@repo/runtime/desktop";
 import type { ChatTransport, UIMessageChunk } from "ai";
 
 import { localUIMessageParts } from "./local-user-message";
@@ -8,10 +8,12 @@ type StreamEvent = Extract<DesktopEvent, { type: "stream" }>;
 
 // Subscribe before taking the native snapshot, then discard replayed indices.
 // Disconnecting a renderer only detaches its subscription; Stop is explicit.
-export async function attachLocalStream(
+type StreamCursor = NonNullable<LocalStream["segment"]>;
+
+async function connectLocalStream<T extends { segment: StreamCursor | null }>(
   bridge: DesktopBridge,
   id: string,
-  includeFinished = false,
+  open: () => Promise<T>,
   signal?: AbortSignal,
 ) {
   let pending: StreamEvent[] = [],
@@ -40,14 +42,14 @@ export async function attachLocalStream(
   };
   signal?.addEventListener("abort", disconnect, { once: true });
   try {
-    const snapshot = await bridge.openStream(id);
+    const snapshot = await open();
     signal?.throwIfAborted();
     const segment = snapshot.segment;
-    if (!segment || (segment.done && !includeFinished)) {
+    if (!segment) {
       unsubscribe();
-      return { thread: snapshot.thread, stream: null, dispose: unsubscribe };
+      return { snapshot, stream: null, dispose: unsubscribe };
     }
-    let next = 0,
+    let next = segment.nextIndex,
       ended = false;
     const stream = new ReadableStream<UIMessageChunk>({
       start(controller) {
@@ -78,14 +80,10 @@ export async function attachLocalStream(
             controller.enqueue(event.chunk);
           }
         };
-        for (const chunk of segment.chunks) {
-          controller.enqueue(chunk);
-          next++;
-        }
+        for (const chunk of segment.chunks) controller.enqueue(chunk);
         for (const event of pending) receive(event);
         pending = [];
         if (failure) fail(failure);
-        else if (segment.done) close();
       },
       cancel() {
         ended = true;
@@ -93,7 +91,7 @@ export async function attachLocalStream(
       },
     });
     return {
-      thread: { ...snapshot.thread, messages: segment.messages },
+      snapshot,
       stream,
       dispose: () => {
         unsubscribe();
@@ -104,6 +102,11 @@ export async function attachLocalStream(
     unsubscribe();
     throw error;
   }
+}
+
+export async function attachLocalStream(bridge: DesktopBridge, id: string, signal?: AbortSignal) {
+  const { snapshot, stream, dispose } = await connectLocalStream(bridge, id, () => bridge.openStream(id), signal);
+  return { thread: snapshot.thread, stream, dispose };
 }
 
 export class LocalChatTransport implements ChatTransport<ChatUIMessage> {
@@ -121,7 +124,7 @@ export class LocalChatTransport implements ChatTransport<ChatUIMessage> {
   }
   async load(): Promise<LocalThread> {
     const signal = this.subscribe();
-    const connection = await attachLocalStream(this.bridge, this.id, false, signal);
+    const connection = await attachLocalStream(this.bridge, this.id, signal);
     signal.throwIfAborted();
     this.initial = connection;
     return this.initial.thread;
@@ -131,19 +134,29 @@ export class LocalChatTransport implements ChatTransport<ChatUIMessage> {
     const last = options.messages.at(-1);
     const signal = this.subscribe(options.abortSignal);
     signal.throwIfAborted();
-    if (last?.role === "user") {
-      const parts = localUIMessageParts(last.parts);
-      if (parts.length === 0) throw new Error("需要用户消息");
-      if (this.uiAgent) await this.bridge.send(this.id, parts, last.id, { uiAgent: "ui-sdk" });
-      else await this.bridge.send(this.id, parts, last.id);
-    } else if (last?.role === "assistant" && hasCompletedClientContinuation(options.messages)) {
-      const thread = await this.bridge.getThread(this.id);
-      if (!thread.turnId) throw new Error("页面工具所对应的本地轮次已经结束");
-      await this.bridge.continueClientTool(this.id, thread.turnId, last);
-    } else {
-      throw new Error("请发送新消息继续；不会重放已经执行的工具");
-    }
-    const connection = await attachLocalStream(this.bridge, this.id, true, signal);
+    const connection = await connectLocalStream(
+      this.bridge,
+      this.id,
+      async () => {
+        let id: string | null;
+        if (last?.role === "user") {
+          const parts = localUIMessageParts(last.parts);
+          if (!parts.length) throw new Error("需要用户消息");
+          id = this.uiAgent
+            ? await this.bridge.send(this.id, parts, last.id, { uiAgent: "ui-sdk" })
+            : await this.bridge.send(this.id, parts, last.id);
+        } else if (last?.role === "assistant" && hasCompletedClientContinuation(options.messages)) {
+          const thread = await this.bridge.getThread(this.id);
+          signal.throwIfAborted();
+          if (!thread.turnId) throw new Error("页面工具所对应的本地轮次已经结束");
+          id = await this.bridge.continueClientTool(this.id, thread.turnId, last);
+        } else {
+          throw new Error("请发送新消息继续；不会重放已经执行的工具");
+        }
+        return { segment: id ? { id, chunks: [], nextIndex: 0 } : null };
+      },
+      signal,
+    );
     return (
       connection.stream ??
       new ReadableStream<UIMessageChunk>({
@@ -159,7 +172,7 @@ export class LocalChatTransport implements ChatTransport<ChatUIMessage> {
       this.initial = null;
       return connection.stream;
     }
-    return (await attachLocalStream(this.bridge, this.id, false, this.subscribe())).stream;
+    return (await attachLocalStream(this.bridge, this.id, this.subscribe())).stream;
   }
   dispose() {
     this.subscription?.abort();

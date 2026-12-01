@@ -28,10 +28,15 @@ class FakeUtilityProcess extends EventEmitter {
 
 beforeEach(() => electron.fork.mockReset());
 
-const imageMediaRequest = (ownerRef: string) => ({
+const imageMediaRequest = (ownerRef: string, referencePaths: string[] = []) => ({
   tool: "generate_images" as const,
   ownerRef,
-  input: { prompts: ["sunset"], resolution: "2K" as const, aspect_ratio: "16:9" as const, reference_paths: [] },
+  input: {
+    prompts: ["sunset"],
+    resolution: "2K" as const,
+    aspect_ratio: "16:9" as const,
+    reference_paths: referencePaths,
+  },
   references: [] as Array<{
     path: string;
     filename: string;
@@ -129,6 +134,32 @@ it("accepts a native model error part as a clean terminal event", async () => {
     { type: "inference-part", id: "inference-1", part: error },
     { type: "inference-end", id: "inference-1" },
   ]);
+});
+
+it("reads a long relay response across HTTP chunks and releases it at the native terminal part", async () => {
+  const child = new FakeUtilityProcess();
+  electron.fork.mockReturnValue(child);
+  const frame = JSON.stringify({ type: "text-delta", id: "t", delta: "x".repeat(1024 * 1024) }) + "\n";
+  const prefix = Buffer.from('{"type":"text-delta","id":"t","delta":"');
+  const tail = Buffer.from('界"}\n{"type":"finish"}\n');
+  const cancel = vi.fn();
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(Buffer.from(frame.repeat(9)));
+      controller.enqueue(Buffer.concat([prefix, tail.subarray(0, 1)]));
+      controller.enqueue(tail.subarray(1));
+    },
+    cancel,
+  });
+  new RuntimeHost("/app", vi.fn().mockResolvedValue(new Response(body)), vi.fn());
+  child.emit("message", { type: "inference", id: "long", body: {} });
+  await vi.waitFor(() => expect(cancel).toHaveBeenCalledOnce());
+  expect(child.messages.slice(-3)).toEqual([
+    { type: "inference-part", id: "long", part: { type: "text-delta", id: "t", delta: "界" } },
+    { type: "inference-part", id: "long", part: { type: "finish" } },
+    { type: "inference-end", id: "long" },
+  ]);
+  expect(child.messages).toHaveLength(12);
 });
 
 it("preserves a rejected inference response instead of reporting a model protocol error", async () => {
@@ -245,8 +276,7 @@ it("streams local reference bytes through the signed Storage upload before media
   const bytes = Buffer.from("reference-image");
   await writeFile(path, bytes);
   const uploadUrl = `/api/storage-server/upload-sessions/${randomUUID()}/content?expires=1&signature=test`;
-  const request = imageMediaRequest("e".repeat(64));
-  request.input.reference_paths.push(path);
+  const request = imageMediaRequest("e".repeat(64), [path]);
   request.references.push({
     path,
     filename: "reference.png",
@@ -357,5 +387,24 @@ it("converts a truncated HTTP model body into a safe native error part", async (
       },
     },
     { type: "inference-end", id: "inference-2" },
+  ]);
+});
+
+it("rejects a single oversized unterminated relay record and closes the upstream reader", async () => {
+  const child = new FakeUtilityProcess();
+  electron.fork.mockReturnValue(child);
+  const cancel = vi.fn();
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new Uint8Array(8 * 1024 * 1024));
+    },
+    cancel,
+  });
+  new RuntimeHost("/app", vi.fn().mockResolvedValue(new Response(body)), vi.fn());
+  child.emit("message", { type: "inference", id: "oversized", body: {} });
+  await vi.waitFor(() => expect(cancel).toHaveBeenCalledOnce());
+  expect(child.messages).toMatchObject([
+    { type: "inference-part", part: { type: "error" } },
+    { type: "inference-end" },
   ]);
 });

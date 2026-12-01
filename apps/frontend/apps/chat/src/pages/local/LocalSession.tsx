@@ -1,5 +1,4 @@
 import { Chat } from "@ai-sdk/react";
-import { type ConversationScrollHandle } from "@repo/ai-elements";
 import {
   chatDataPartSchemas,
   ChatRuntimeStatus,
@@ -15,6 +14,7 @@ import {
   type ChatUIDataTypes,
   type ChatUIMessage,
 } from "@repo/ai-elements/conversation";
+import type { ChatTranscriptHandle } from "@repo/ai-elements/conversation/components/ChatTranscript";
 import { useRunInputSubmission } from "@repo/ai-elements/conversation/hooks/useRunInputSubmission";
 import type { PromptInputRef, PromptInputValue } from "@repo/ai-elements/prompt-input";
 import { listProviders, type ModelProvider } from "@repo/api/admin";
@@ -141,7 +141,7 @@ export function LocalSession({
   );
   const [status, setStatus] = useState(chat.status);
   const [state, setState] = useState(() => localSessionState(initial));
-  const scrollRef = useRef<ConversationScrollHandle>(null);
+  const scrollRef = useRef<ChatTranscriptHandle>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -272,6 +272,7 @@ export function LocalSession({
         const parts = await localPromptMessageParts(value, (file) => bridge.referenceFile(initial.id, file));
         const context = appContext.prepare(preparePageContext);
         if (context) parts.push({ type: "text", text: context.text });
+        scrollRef.current?.scrollToEnd();
         await chat.sendMessage({ parts });
         if (chat.status !== "error") context?.acknowledge();
         pendingPrompt.current = null;
@@ -285,9 +286,9 @@ export function LocalSession({
     [appContext, bridge, busy, chat, initial.id, preparePageContext, state.status, state.turnId, submitDraft],
   );
 
-  async function changeHistory(action: Parameters<NonNullable<DesktopBridge["changeHistory"]>>[2]) {
+  async function changeHistory(action: Parameters<DesktopBridge["changeHistory"]>[2]) {
     const leaf = chat.messages.at(-1)?.id;
-    if (!bridge.changeHistory || !leaf || busy || state.status === "waiting") throw new Error("当前无法修改会话历史");
+    if (!leaf || busy || state.status === "waiting") throw new Error("当前无法修改会话历史");
     pendingClientContinuation.current = false;
     await bridge.changeHistory(initial.id, leaf, action, page ? { uiAgent: "ui-sdk" } : {});
     const snapshot = await transport.load();
@@ -296,17 +297,19 @@ export function LocalSession({
     if (action.type !== "select") await chat.resumeStream();
   }
   const verifyFeedbackReply = useCallback(
-    async (id: string) => {
-      if (bridge.getFeedbackTarget) return bridge.getFeedbackTarget(initial.id, id);
-      const thread = await bridge.getThread(initial.id);
-      const message = thread.messages.find((item) => item.id === id);
-      if (
-        message?.role !== "assistant" ||
-        (message === thread.messages.at(-1) && ["running", "waiting"].includes(thread.status))
-      ) {
-        throw new Error("本地回复尚未就绪");
-      }
-      return undefined;
+    (id: string) => bridge.getFeedbackTarget(initial.id, id),
+    [bridge, initial.id],
+  );
+  const readHistory = useCallback(
+    async (cursor: string, signal: AbortSignal) => {
+      signal.throwIfAborted();
+      const page = await bridge.getThread(initial.id, cursor);
+      signal.throwIfAborted();
+      return {
+        messages: page.messages as ChatUIMessage[],
+        branches: page.branches,
+        historyCursor: page.historyCursor,
+      };
     },
     [bridge, initial.id],
   );
@@ -326,18 +329,12 @@ export function LocalSession({
       conversationId={initial.id}
       loading={false}
       branches={state.branches}
-      onFork={
-        bridge.forkThread && onOpenFork
-          ? async (target) => onOpenFork(await bridge.forkThread!(initial.id, target))
-          : undefined
-      }
-      onEditMessage={
-        bridge.changeHistory
-          ? (target, parts) => changeHistory({ type: "edit", target, parts: localUIMessageParts(parts) })
-          : undefined
-      }
-      onRegenerate={bridge.changeHistory ? (target) => changeHistory({ type: "regenerate", target }) : undefined}
-      onSelectBranch={bridge.changeHistory ? (target) => changeHistory({ type: "select", target }) : undefined}
+      historyCursor={state.historyCursor}
+      readHistory={readHistory}
+      onFork={onOpenFork ? async (target) => onOpenFork(await bridge.forkThread(initial.id, target)) : undefined}
+      onEditMessage={(target, parts) => changeHistory({ type: "edit", target, parts: localUIMessageParts(parts) })}
+      onRegenerate={(target) => changeHistory({ type: "regenerate", target })}
+      onSelectBranch={(target) => changeHistory({ type: "select", target })}
       clientToolContinuation={{ canContinue: canContinueClientTool, pending: pendingClientContinuation }}
       onOpenWorkspaceFile={openWorkspaceFile}
       workspaceRoot={initial.workspace}

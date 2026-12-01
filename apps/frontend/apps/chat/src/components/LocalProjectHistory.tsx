@@ -1,7 +1,9 @@
 import { Button } from "@repo/design-system";
+import type { DesktopBridge, LocalThreadSummary, ThreadListQuery } from "@repo/runtime/desktop";
 import { ChevronDownIcon, FolderClosedIcon, FolderOpenIcon } from "lucide-react";
-import { useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { useCursorList } from "../hooks/useCursorList";
 import { ConversationHistoryList, type ConversationHistoryItem } from "./ConversationHistoryList";
 
 export interface ProjectHistoryItem extends ConversationHistoryItem {
@@ -9,22 +11,41 @@ export interface ProjectHistoryItem extends ConversationHistoryItem {
   updatedAt: string;
 }
 
-const THREAD_PAGE_SIZE = 5;
 const PROJECT_PAGE_SIZE = 40;
+type ProjectProps = {
+  bridge: DesktopBridge;
+  toItem: (thread: LocalThreadSummary) => ProjectHistoryItem;
+  onSelect: () => void;
+};
 
 function ProjectGroup({
   workspace,
-  threads,
+  bridge,
   initiallyExpanded,
+  toItem,
   onSelect,
-}: {
-  workspace: string;
-  threads: ProjectHistoryItem[];
-  initiallyExpanded: boolean;
-  onSelect: () => void;
-}) {
+}: ProjectProps & { workspace: string; initiallyExpanded: boolean }) {
   const [expanded, setExpanded] = useState(initiallyExpanded);
-  const [limit, setLimit] = useState(THREAD_PAGE_SIZE);
+  const read = useCallback(
+    async (cursor: ThreadListQuery["cursor"] | null, signal: AbortSignal) => {
+      signal.throwIfAborted();
+      const page = await bridge.listThreads({ workspace, ...(cursor && { cursor }) });
+      signal.throwIfAborted();
+      return { items: page.items, next: page.nextCursor };
+    },
+    [bridge, workspace],
+  );
+  const queryKey = useMemo(() => ["local-project-threads", workspace] as const, [workspace]);
+  const { items, hasMore, loadMore, mutate, error, retry } = useCursorList(queryKey, read, expanded);
+  useEffect(() => {
+    if (!expanded) return;
+    return bridge.subscribe((event) => {
+      if (event.type === "thread" && event.thread.workspace === workspace) {
+        const { id, workspace, title, updatedAt } = event.thread;
+        mutate((rows) => [{ id, workspace, title, updatedAt }, ...(rows ?? []).filter((t) => t.id !== id)]);
+      }
+    });
+  }, [expanded, bridge, workspace, mutate]);
   const name = workspace.split(/[\\/]/).filter(Boolean).at(-1) || workspace;
   const Folder = expanded ? FolderOpenIcon : FolderClosedIcon;
   return (
@@ -41,12 +62,20 @@ function ProjectGroup({
       </Button>
       {expanded && (
         <div className="mb-2 pl-6">
+          {error && (
+            <div role="alert">
+              {error}
+              <Button variant="link" onClick={retry}>
+                重试
+              </Button>
+            </div>
+          )}
           <ConversationHistoryList
             label={`${name} 的本地会话`}
             onSelect={onSelect}
-            items={threads.slice(0, limit)}
+            items={(items ?? []).map(toItem)}
             loadMoreLabel="展开显示"
-            onLoadMore={threads.length > limit ? () => setLimit((count) => count + THREAD_PAGE_SIZE) : undefined}
+            onLoadMore={hasMore ? loadMore : undefined}
           />
         </div>
       )}
@@ -55,26 +84,17 @@ function ProjectGroup({
 }
 
 export function LocalProjectHistory({
-  items,
+  projects,
+  initialWorkspace,
+  bridge,
+  toItem,
   error,
   retry,
   onSelect,
-}: {
-  items: ProjectHistoryItem[];
-  error: string | null;
-  retry: () => void;
-  onSelect: () => void;
-}) {
+}: ProjectProps & { projects: string[]; initialWorkspace?: string; error: string | null; retry: () => void }) {
   const [open, setOpen] = useState(true);
   const [limit, setLimit] = useState(PROJECT_PAGE_SIZE);
-  const projects = new Map<string, ProjectHistoryItem[]>();
-  for (const thread of items) {
-    const group = projects.get(thread.workspace);
-    if (group) group.push(thread);
-    else projects.set(thread.workspace, [thread]);
-  }
-  if (!projects.size && !error) return null;
-  const initialWorkspace = items.find((item) => item.active)?.workspace ?? items[0]?.workspace;
+  if (!projects.length && !error) return null;
   return (
     <div className="mb-5">
       <Button
@@ -99,16 +119,17 @@ export function LocalProjectHistory({
             </Button>
           </div>
         )}
-        {[...projects].slice(0, limit).map(([workspace, items]) => (
+        {projects.slice(0, limit).map((workspace) => (
           <ProjectGroup
             key={workspace}
             workspace={workspace}
-            threads={items}
+            bridge={bridge}
+            toItem={toItem}
             initiallyExpanded={workspace === initialWorkspace}
             onSelect={onSelect}
           />
         ))}
-        {projects.size > limit && (
+        {projects.length > limit && (
           <Button variant="ghost" onClick={() => setLimit((n) => n + PROJECT_PAGE_SIZE)}>
             显示更多项目
           </Button>

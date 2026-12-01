@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { ActiveStreamProjection } from "@repo/agent-runtime";
 import { readUIMessageStream, type UIMessage, type UIMessageChunk } from "ai";
 
 import {
   ActiveRunStream,
-  ActiveStreamProjection,
   detachedActiveRunResponse,
   duplicateActiveRunResponse,
   registerActiveRunStream,

@@ -8,14 +8,15 @@ if (process.isMainFrame && expected && location.origin === decodeURIComponent(ex
   const call = <T>(method: string, payload?: unknown): Promise<T> =>
     ipcRenderer.invoke("desktop:invoke", method, payload);
   const bridge: DesktopBridge = {
-    version: 11,
+    version: 12,
     info: () => call("info"),
     bindSession: (accessToken, expiresAt) => call("bindSession", { accessToken, expiresAt }),
     clearSession: () => call("clearSession"),
     refreshSession: () => call("refreshSession"),
     importLocalPlugin: () => call("importLocalPlugin"),
     listLocalPlugins: () => call("listLocalPlugins"),
-    listThreads: () => call("list"),
+    listThreads: (query = {}) => call("list", query),
+    listProjects: () => call("projects"),
     selectWorkspace: () => call("selectWorkspace"),
     createThread: (workspace, providerId, reasoningEffort, approvalPolicy, permissionProfile, pluginActivations) =>
       call("create", {
@@ -40,7 +41,7 @@ if (process.isMainFrame && expected && location.origin === decodeURIComponent(ex
       });
     },
     getFeedbackTarget: (id, target) => call("getFeedbackTarget", { id, target }),
-    getThread: (id) => call("get", id),
+    getThread: (id, cursor) => call("get", { id, cursor }),
     forkThread: (id, target) => call("forkThread", { id, target }),
     changeHistory: (id, expectedLeaf, action, clientCapabilities) =>
       call("changeHistory", { id, expectedLeaf, action, clientCapabilities }),

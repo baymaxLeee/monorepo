@@ -147,7 +147,7 @@ func (router *Router) setFeedback(c *gin.Context) {
 
 func (router *Router) listConversations(c *gin.Context) {
 	writer, request := c.Writer, c.Request
-	value, err := router.service.List(request.Context(), auth(request))
+	value, err := router.service.List(request.Context(), auth(request), c.Query("cursor"))
 	writeResult(writer, request, http.StatusOK, value, err)
 }
 
@@ -518,7 +518,25 @@ type streamRead struct {
 	consumed chan struct{}
 }
 
+type flushingWriter struct {
+	writer     io.Writer
+	controller *http.ResponseController
+}
+
+func (w flushingWriter) Write(data []byte) (int, error) {
+	n, err := w.writer.Write(data)
+	if err == nil {
+		err = w.controller.Flush()
+	}
+	return n, err
+}
+
 func copyStreaming(writer http.ResponseWriter, body io.Reader, mediaType string, heartbeatInterval time.Duration) {
+	if mediaType == "application/x-ndjson" {
+		// Runtime owns NDJSON framing and heartbeats. An HTTP read can end anywhere in a record.
+		_, _ = io.Copy(flushingWriter{writer, http.NewResponseController(writer)}, body)
+		return
+	}
 	reads := make(chan streamRead)
 	done := make(chan struct{})
 	defer close(done)
@@ -545,10 +563,10 @@ func copyStreaming(writer http.ResponseWriter, body io.Reader, mediaType string,
 		}
 	}()
 
+	// Preserve up to three trailing bytes so a split CRLF event delimiter is recognized.
+	eventTail := ""
+	betweenEvents := true
 	heartbeat := []byte(": ping\n\n")
-	if mediaType == "application/x-ndjson" {
-		heartbeat = []byte("{\"type\":\"ping\"}\n")
-	}
 	timer := time.NewTimer(heartbeatInterval)
 	defer timer.Stop()
 	controller := http.NewResponseController(writer)
@@ -560,6 +578,16 @@ func copyStreaming(writer http.ResponseWriter, body io.Reader, mediaType string,
 					close(result.consumed)
 					return
 				}
+				data := result.data
+				if len(data) >= 3 {
+					eventTail = string(data[len(data)-3:])
+				} else {
+					eventTail += string(data)
+					if len(eventTail) > 3 {
+						eventTail = eventTail[len(eventTail)-3:]
+					}
+				}
+				betweenEvents = strings.HasSuffix(eventTail, "\n\n") || strings.HasSuffix(eventTail, "\n\r\n")
 				close(result.consumed)
 				_ = controller.Flush()
 				if !timer.Stop() {
@@ -574,10 +602,12 @@ func copyStreaming(writer http.ResponseWriter, body io.Reader, mediaType string,
 				return
 			}
 		case <-timer.C:
-			if _, err := writer.Write(heartbeat); err != nil {
-				return
+			if betweenEvents {
+				if _, err := writer.Write(heartbeat); err != nil {
+					return
+				}
+				_ = controller.Flush()
 			}
-			_ = controller.Flush()
 			timer.Reset(heartbeatInterval)
 		}
 	}

@@ -19,10 +19,8 @@ project file, or stores the selected bytes under a thread-private directory and 
 its read-only path. The journal records the path. Removing the thread deletes its copies.
 Main and utility-process admission validate incoming payloads.
 The native transport does not use cloud conversation APIs. It adds the registered transient
-`data-model-retry`, `data-context-compaction` and `data-context-usage` parts for current-Turn runtime status; the parts never enter message history or model context. A stream segment starts from its original
-messages. Attachment subscribes before an atomic snapshot, replays native chunks,
-and deduplicates subsequent segment/index envelopes. A null chunk ends only the
-subscription. Stop is a separate command. Reload never re-executes tools; after
+`data-model-retry`, `data-context-compaction` and `data-context-usage` parts for current-Turn runtime status; the parts never enter message history or model context. The recent list carries only ID, title, workspace and update time, with a descending timestamp/ID cursor. The journal serves 40 recent sessions or 5 per project. Project names are queried separately. Opening a thread starts at its selected leaf with up to 40 messages and a 1 MiB serialized-body target; an indivisible larger message occupies one page. The parent of the oldest item is the inclusive cursor. A stream segment starts from its original message page. Bridge v12 subscribes before taking a snapshot. The segment contains coalesced native chunks, the latest runtime indicators and the index of the next live event. Chat uses that index to join replay to the live stream even when many live deltas map to one replay chunk. A null chunk ends only the
+subscription. send and client continuation return the admitted segment ID after the listener is installed. Terminal segments are released. Stop is a separate command. Reload never re-executes tools; after
 process loss the SQLite journal marks incomplete work interrupted.
 
 If the Electron utility process exits unexpectedly, the trusted host starts one
@@ -40,7 +38,7 @@ utility process through Electron main; it never crosses preload. The stream is
 NDJSON of official AI SDK provider parts; it is **not** a UIMessage stream. The
 relay establishes the response with one synthetic `stream-start` before waiting
 for provider headers, suppresses any duplicate provider start, and emits `ping`
-about every 15 seconds while provider progress is silent. Local ToolLoopAgent
+about every 15 seconds while provider progress is silent. Runtime owns record framing and heartbeat emission. Each UTF-8 NDJSON record including its newline can occupy up to 8 MiB; cumulative stream length does not terminate a Turn. Local ToolLoopAgent
 converts this provider stream into the native UIMessage stream.
 Provider and MCP credentials remain outside the renderer.
 

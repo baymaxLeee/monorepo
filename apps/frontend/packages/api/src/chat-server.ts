@@ -560,6 +560,8 @@ export interface ConversationDetail {
   attachments: ConversationFile[];
   branches: MessageBranchGroup[];
   created_at: string;
+  /** @nullable */
+  history_cursor: string | null;
   id: string;
   /** @nullable */
   latest_run_id: string | null;
@@ -575,6 +577,18 @@ export interface ConversationDetail {
   selected_message_id: string | null;
   title: string;
   updated_at: string;
+}
+
+export interface ConversationSummary {
+  id: string;
+  title: string;
+  updated_at: string;
+}
+
+export interface ConversationPage {
+  items: ConversationSummary[];
+  /** @nullable */
+  next_cursor: string | null;
 }
 
 export interface CreateCanvasConversationInput {
@@ -629,6 +643,13 @@ export interface CreateConversationInput {
 
 export interface DeletedMemory {
   deleted: boolean;
+}
+
+export interface HistoryPage {
+  branches: MessageBranchGroup[];
+  /** @nullable */
+  history_cursor: string | null;
+  messages: ConversationMessage[];
 }
 
 export interface LocalInferenceConfigRequest {
@@ -1084,6 +1105,13 @@ export interface UserMemoryList {
   memories: UserMemory[];
 }
 
+export type ListConversationsParams = {
+  /**
+   * @maxLength 256
+   */
+  cursor?: string;
+};
+
 export type CompleteConversationAttachmentBody = {
   /**
    * @minLength 1
@@ -1144,6 +1172,14 @@ export type ForkConversation201 = {
   id: string;
   source_conversation_id: string;
   source_message_id: string;
+};
+
+export type GetConversationHistoryParams = {
+  /**
+   * @minLength 1
+   * @maxLength 32
+   */
+  cursor: string;
 };
 
 export type CallConversationAppTool200 = { [key: string]: unknown };
@@ -1520,8 +1556,11 @@ export type StreamLocalInferenceBody = {
 
 type SecondParameter<T extends (...args: never) => unknown> = Parameters<T>[1];
 
-export const listConversations = (options?: SecondParameter<typeof apiMutator<Conversation[]>>) => {
-  return apiMutator<Conversation[]>({ url: `/api/chat-server/conversations`, method: "GET" }, options);
+export const listConversations = (
+  params?: ListConversationsParams,
+  options?: SecondParameter<typeof apiMutator<ConversationPage>>,
+) => {
+  return apiMutator<ConversationPage>({ url: `/api/chat-server/conversations`, method: "GET", params }, options);
 };
 
 export const createConversation = (
@@ -1774,6 +1813,17 @@ export const forkConversation = (
   );
 };
 
+export const getConversationHistory = (
+  conversationId: string,
+  params: GetConversationHistoryParams,
+  options?: SecondParameter<typeof apiMutator<HistoryPage>>,
+) => {
+  return apiMutator<HistoryPage>(
+    { url: `/api/chat-server/conversations/${conversationId}/history`, method: "GET", params },
+    options,
+  );
+};
+
 export const selectConversationHistory = (
   conversationId: string,
   selectHistoryInput: SelectHistoryInput,
@@ -1986,6 +2036,7 @@ export type AuthorizeConversationFileDeliveryResult = NonNullable<
   Awaited<ReturnType<typeof authorizeConversationFileDelivery>>
 >;
 export type ForkConversationResult = NonNullable<Awaited<ReturnType<typeof forkConversation>>>;
+export type GetConversationHistoryResult = NonNullable<Awaited<ReturnType<typeof getConversationHistory>>>;
 export type SelectConversationHistoryResult = NonNullable<Awaited<ReturnType<typeof selectConversationHistory>>>;
 export type CallConversationAppToolResult = NonNullable<Awaited<ReturnType<typeof callConversationAppTool>>>;
 export type UpdateConversationModelResult = NonNullable<Awaited<ReturnType<typeof updateConversationModel>>>;

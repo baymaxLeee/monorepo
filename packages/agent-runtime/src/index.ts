@@ -1,3 +1,4 @@
+export { ActiveStreamProjection } from "./turn/active-stream-projection.js";
 export { toAgentUIMessageStream } from "./tools/research/source-stream.js";
 export { RuntimeTurn, type TurnScope } from "./turn/turn.js";
 export type { RuntimeQueuedInput, RuntimeTurnInputStore, RuntimeInputMode } from "./turn/input-queue.js";

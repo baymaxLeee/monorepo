@@ -11,10 +11,9 @@ export function useDesktopProjects(bridge: DesktopBridge | null, onError: (messa
     if (!bridge) return;
     let cancelled = false;
     void bridge
-      .listThreads()
-      .then((threads) => {
+      .listProjects()
+      .then((existing) => {
         if (cancelled) return;
-        const existing = [...new Set(threads.map((thread) => thread.workspace))];
         setProjects(existing);
         setProject((current) => current ?? existing[0] ?? null);
       })

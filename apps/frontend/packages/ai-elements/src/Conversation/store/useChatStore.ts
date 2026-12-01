@@ -41,8 +41,8 @@ export type ChatUIState = {
   openImagePreview: (conversationId: string, images: ImagePreviewRef[], index: number) => void;
   closeImagePreview: () => void;
   setImagePreviewIndex: (index: number) => void;
-  conversationTitleUpdate: { id: string; title: string; seq: number } | null;
-  applyConversationTitle: (id: string, title: string) => void;
+  conversationSummaryUpdate: { id: string; title?: string; updatedAt?: string; seq: number } | null;
+  applyConversationSummary: (id: string, update: { title?: string; updatedAt?: string }) => void;
 };
 
 const CLOSED_ARTIFACT_PREVIEW: ArtifactPreviewState = {
@@ -166,17 +166,19 @@ export const useChatStore = create<ChatUIState>()((set) => ({
       imagePreview: { ...state.imagePreview, index },
     })),
 
-  conversationTitleUpdate: null,
-  applyConversationTitle: (id, title) =>
+  conversationSummaryUpdate: null,
+  applyConversationSummary: (id, update) =>
     set((state) => {
-      if (state.conversationTitleUpdate?.id === id && state.conversationTitleUpdate.title === title) {
-        return state;
-      }
+      const previous = state.conversationSummaryUpdate?.id === id ? state.conversationSummaryUpdate : null;
+      const title = update.title ?? previous?.title;
+      const updatedAt = update.updatedAt ?? previous?.updatedAt;
+      if (previous?.title === title && previous?.updatedAt === updatedAt) return state;
       return {
-        conversationTitleUpdate: {
+        conversationSummaryUpdate: {
           id,
-          title,
-          seq: (state.conversationTitleUpdate?.seq ?? 0) + 1,
+          ...(title ? { title } : {}),
+          ...(updatedAt ? { updatedAt } : {}),
+          seq: (state.conversationSummaryUpdate?.seq ?? 0) + 1,
         },
       };
     }),

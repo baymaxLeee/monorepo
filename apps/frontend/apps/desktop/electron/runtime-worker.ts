@@ -110,7 +110,16 @@ async function dispatch(method: string, payload: unknown) {
   if (!runtime || closing) throw new Error("请先登录并选择有效工作区");
   switch (method) {
     case "list":
-      return runtime.list();
+      return runtime.journal.list(
+        z
+          .strictObject({
+            workspace: z.string().min(1).max(4096).optional(),
+            cursor: z.strictObject({ updatedAt: z.iso.datetime(), id: idSchema }).optional(),
+          })
+          .parse(payload),
+      );
+    case "projects":
+      return runtime.journal.projects();
     case "create": {
       const p = z
         .object({
@@ -164,8 +173,12 @@ async function dispatch(method: string, payload: unknown) {
     }
     case "openStream":
       return runtime.openStream(idSchema.parse(payload));
-    case "get":
-      return runtime.get(idSchema.parse(payload));
+    case "get": {
+      const { id, cursor } = z
+        .strictObject({ id: idSchema, cursor: z.string().min(1).max(128).optional() })
+        .parse(payload);
+      return runtime.journal.page(id, cursor);
+    }
     case "getFeedbackTarget": {
       const p = z.strictObject({ id: idSchema, target: idSchema }).parse(payload);
       return runtime.getFeedbackTarget(p.id, p.target);
@@ -188,13 +201,11 @@ async function dispatch(method: string, payload: unknown) {
           clientCapabilities: z.object({ uiAgent: z.literal("ui-sdk").optional() }).optional(),
         })
         .parse(payload);
-      runtime.send(p.id, parseLocalUserMessageParts(p.parts), p.messageId, p.clientCapabilities);
-      return null;
+      return runtime.send(p.id, parseLocalUserMessageParts(p.parts), p.messageId, p.clientCapabilities);
     }
     case "continueClientTool": {
       const p = z.object({ id: idSchema, expectedTurnId: idSchema, message: z.unknown() }).parse(payload);
-      runtime.continueClientTool(p.id, p.expectedTurnId, p.message as UIMessage);
-      return null;
+      return runtime.continueClientTool(p.id, p.expectedTurnId, p.message as UIMessage);
     }
     case "submitRunInput": {
       const p = z

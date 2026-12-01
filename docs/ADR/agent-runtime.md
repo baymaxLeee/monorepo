@@ -102,7 +102,7 @@ one-active-Turn 只约束同一个 Session，不是进程、账号或目录级�
 
 逻辑 Turn 与物理 invocation/attempt 必须分离。用户任务、同一任务的 approval/client-tool waiting、模型断流重试和崩溃后的边界恢复都属于同一个逻辑 Turn；每次重新取得进程 owner 才创建递增 attempt。Cloud 已实施这一切分：`tool-continuation` 保留原 `thread_turns.id`，将前一 `turn_attempts` 行结算为 `waiting`，并追加新 epoch；step、tool effect、lease 和 Sandbox execution 都精确绑定 `(turn_id, attempt_epoch)`。Desktop waiting approval 也保留原 `turnId`，但尚未持久化可用于崩溃恢复的 physical-attempt envelope。
 
-AI SDK 继续拥有 model/tool loop、stable tool ordering、approval、`prepareStep`、stream 和原生流式取消。TurnScope 将宿主取消与本轮资源的生命周期绑定。kernel 不复制 planner、router、failure counter、repair model 或另一套 stop state machine。交互 Turn 显式使用 SDK 的 `isLoopFinished()`，连续工具调用可以超过 20 步，模型给出最终回复、等待外部输入、取消或失败时交回宿主。普通工具失败作为观察结果回到同一 loop；持久化、权限或协议破坏则 fail closed。
+AI SDK 继续拥有 model/tool loop、stable tool ordering、approval、`prepareStep`、stream 和原生流式取消。TurnScope 将宿主取消与本轮资源的生命周期绑定。kernel 不复制 planner、router、failure counter、repair model 或另一套 stop state machine。主 Turn 和委派的 child Turn 统一使用 SDK 的 `isLoopFinished()`，由工具结果驱动后续采样，不设固定步数上限。模型给出最终回复、等待外部输入、取消或失败时交回宿主。普通工具失败作为观察结果回到同一 loop；持久化、权限或协议破坏则 fail closed。
 
 ### 恢复不是序列化 loop
 

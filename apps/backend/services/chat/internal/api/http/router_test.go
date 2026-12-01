@@ -71,8 +71,8 @@ func (repositoryStub) BindRuntimeThread(context.Context, application.AuthContext
 func (repositoryStub) RecordSagaFailure(context.Context, application.AuthContext, string, application.ConversationState, error) error {
 	return nil
 }
-func (repositoryStub) List(context.Context, application.AuthContext) ([]application.Conversation, error) {
-	return []application.Conversation{}, nil
+func (repositoryStub) List(context.Context, application.AuthContext, *application.ConversationCursor, int32) ([]application.ConversationSummary, error) {
+	return []application.ConversationSummary{}, nil
 }
 func (stub repositoryStub) Get(_ context.Context, scope application.AuthContext, id string) (*application.Conversation, error) {
 	if id != stub.conversation.ID || scope.UserID != stub.conversation.UserID || scope.TenantID != stub.conversation.TenantID || scope.WorkspaceID != stub.conversation.WorkspaceID {
@@ -80,6 +80,9 @@ func (stub repositoryStub) Get(_ context.Context, scope application.AuthContext,
 	}
 	value := stub.conversation
 	return &value, nil
+}
+func (repositoryStub) RecordActivity(context.Context, application.AuthContext, string, time.Time) error {
+	return nil
 }
 func (repositoryStub) UpdateTitle(context.Context, application.AuthContext, string, string) (*application.Conversation, error) {
 	return nil, nil
@@ -293,7 +296,6 @@ func TestStreamingProxyWritesProtocolHeartbeatWhileUpstreamIsSilent(t *testing.T
 		want      string
 	}{
 		{"text/event-stream", ": ping\n\n"},
-		{"application/x-ndjson", "{\"type\":\"ping\"}\n"},
 	} {
 		t.Run(tc.mediaType, func(t *testing.T) {
 			response := newHeartbeatRecorder()
@@ -318,6 +320,49 @@ func TestStreamingProxyWritesProtocolHeartbeatWhileUpstreamIsSilent(t *testing.T
 			case <-done:
 			case <-time.After(time.Second):
 				t.Fatal("stream copier did not stop after upstream close")
+			}
+		})
+	}
+}
+
+func TestStreamingProxyPreservesFragmentedRecords(t *testing.T) {
+	for _, tc := range []struct{ media, prefix, suffix string }{
+		{"application/x-ndjson", `{"type":"te`, "xt-end\"}\n"},
+		{"text/event-stream", `data: {"type":"te`, "xt-end\"}\r\n\r\n"},
+	} {
+		t.Run(tc.media, func(t *testing.T) {
+			response := newHeartbeatRecorder()
+			body, upstream := io.Pipe()
+			defer body.Close()
+			defer upstream.Close()
+			const interval = 15 * time.Millisecond
+			go copyStreaming(response, body, tc.media, interval)
+			if _, err := io.WriteString(upstream, tc.prefix); err != nil {
+				t.Fatal(err)
+			}
+			if got := <-response.writes; got != tc.prefix {
+				t.Fatalf("first fragment = %q", got)
+			}
+			select {
+			case extra := <-response.writes:
+				t.Fatalf("injected %q into unfinished record", extra)
+			case <-time.After(3 * interval):
+			}
+			if _, err := io.WriteString(upstream, tc.suffix); err != nil {
+				t.Fatal(err)
+			}
+			if got := <-response.writes; got != tc.suffix {
+				t.Fatalf("second fragment = %q", got)
+			}
+			if tc.media == "text/event-stream" {
+				select {
+				case got := <-response.writes:
+					if got != ": ping\n\n" {
+						t.Fatalf("unexpected heartbeat %q", got)
+					}
+				case <-time.After(time.Second):
+					t.Fatal("heartbeat did not resume between events")
+				}
 			}
 		})
 	}
@@ -504,5 +549,27 @@ func TestStepProviderRequiresRuntimeIdentityAndMappedSession(t *testing.T) {
 		if result.Code == 200 && (result.Header().Get("Cache-Control") != "no-store" || !strings.Contains(result.Body.String(), "provider-1")) {
 			t.Fatal("expected uncached provider capability")
 		}
+	}
+}
+
+func TestReadConversationHistoryPage(t *testing.T) {
+	handler, upstream := testRouter(&http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"messages":[{"id":"older","session_id":"runtime-thread"}],"branches":[],"history_cursor":null}`))})
+	route := "/conversations/chat-conversation/history?cursor=older"
+	wrongScope := scopedRequest(http.MethodGet, route, nil)
+	wrongScope.Header.Set("X-Auth-Workspace-ID", "elsewhere")
+	denied := httptest.NewRecorder()
+	handler.ServeHTTP(denied, wrongScope)
+	if denied.Code != 404 || upstream.request.Path != "" {
+		t.Fatalf("foreign scope status %d, upstream %q", denied.Code, upstream.request.Path)
+	}
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, scopedRequest(http.MethodGet, route, nil))
+	if response.Code != 200 || upstream.request.Path != "/v1/sessions/runtime-thread/history?cursor=older" || !strings.Contains(response.Body.String(), `"conversation_id":"chat-conversation"`) {
+		t.Fatalf("history status %d, upstream %q, page %s", response.Code, upstream.request.Path, response.Body.String())
+	}
+	invalid := httptest.NewRecorder()
+	handler.ServeHTTP(invalid, scopedRequest(http.MethodGet, "/conversations?cursor=broken", nil))
+	if invalid.Code != http.StatusBadRequest {
+		t.Fatalf("invalid list cursor status %d", invalid.Code)
 	}
 }

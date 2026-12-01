@@ -356,7 +356,7 @@ export async function createAgentRunResponse(
     }
     return duplicateActiveRunResponse(sessionId, claim.runId, input.capabilities.client?.uiAgent === "ui-sdk");
   }
-  return executeClaimedAgentRunResponse({
+  const response = await executeClaimedAgentRunResponse({
     session,
     provider,
     claim,
@@ -366,6 +366,8 @@ export async function createAgentRunResponse(
     approvalPolicy: claim.settings.approvalPolicy as ApprovalPolicy,
     permissionProfile: claim.settings.permissionProfile as BuiltInPermissionProfileId,
   });
+  if (operation !== "tool-continuation") response.headers.set("x-agent-run-started-at", claim.startedAt);
+  return response;
 }
 
 interface ClaimedAgentRunExecution {

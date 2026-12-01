@@ -262,6 +262,9 @@ catalogs:
     '@tanstack/react-query':
       specifier: ^5.101.2
       version: 5.101.2
+    '@tanstack/react-virtual':
+      specifier: ^3.14.28
+      version: 3.14.30
     '@testing-library/react':
       specifier: 16.3.0
       version: 16.3.0
@@ -855,6 +858,9 @@ importers:
       '@repo/shared':
         specifier: workspace:*
         version: link:../../packages/shared
+      '@tanstack/react-query':
+        specifier: 'catalog:'
+        version: 5.101.2(react@19.3.0)
       ai:
         specifier: ^7.0.183
         version: 7.0.183(zod@4.6.5)
@@ -1086,6 +1092,9 @@ importers:
       '@tanstack/react-query':
         specifier: 'catalog:'
         version: 5.101.2(react@19.3.0)
+      '@tanstack/react-virtual':
+        specifier: 'catalog:'
+        version: 3.14.30(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@tiptap/core':
         specifier: 3.33.0
         version: 3.33.0(@tiptap/pm@3.33.0)
@@ -4332,6 +4341,15 @@ packages:
     resolution: {integrity: sha512-seDkr6kzGzX1okaaTtZPtgA688CDPlXUz1C6xSg0ESqn04Vuc8tlrYms1s3de+znBqhPVxFRfpAfUf+6XvfPWg==}
     peerDependencies:
       react: 19.3.0
+
+  '@tanstack/react-virtual@3.14.30':
+    resolution: {integrity: sha512-vVq9U2WahGWue0RVPrzGuBM8QxhGKq6WV7AOUyXWR17F3kYNxHMZekYZdKm0X63/S4QZGCDlBqASvAukpXQ8GQ==}
+    peerDependencies:
+      react: 19.3.0
+      react-dom: 19.3.0
+
+  '@tanstack/virtual-core@3.19.15':
+    resolution: {integrity: sha512-XL0RLw2Y1Qm5IrtIuz0cmX2nDc2hjtKr0J+7S+xHaDHcy19u8Fg1o17nCBMIKlrCgmMcgnViexlHGDx8SniuBw==}
 
   '@testing-library/dom@10.4.2':
     resolution: {integrity: sha512-yzr2S9HyAIdhz2/6qHgbs665Q7PKVcDF05vsOlHPxG1mo36gKVesdYVeDLnXgfjJ03CrKRk08knc6+E/9m8v2Q==}
@@ -12300,6 +12318,14 @@ snapshots:
     dependencies:
       '@tanstack/query-core': 5.101.2
       react: 19.3.0
+
+  '@tanstack/react-virtual@3.14.30(react-dom@19.3.0(react@19.3.0))(react@19.3.0)':
+    dependencies:
+      '@tanstack/virtual-core': 3.19.15
+      react: 19.3.0
+      react-dom: 19.3.0(react@19.3.0)
+
+  '@tanstack/virtual-core@3.19.15': {}
 
   '@testing-library/dom@10.4.2':
     dependencies:

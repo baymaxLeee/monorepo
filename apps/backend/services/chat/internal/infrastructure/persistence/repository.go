@@ -169,19 +169,23 @@ func (repository *Repository) RecordSagaFailure(
 	return err
 }
 
-func (repository *Repository) List(ctx context.Context, scope application.AuthContext) ([]application.Conversation, error) {
-	rows, err := repository.queries.ListConversations(ctx, sqlc.ListConversationsParams{
+func (repository *Repository) List(ctx context.Context, scope application.AuthContext, after *application.ConversationCursor, limit int32) ([]application.ConversationSummary, error) {
+	params := sqlc.ListConversationsParams{
 		UserID: scope.UserID, TenantID: scope.TenantID, WorkspaceID: scope.WorkspaceID,
-	})
+		BeforeTime: pgtype.Timestamptz{InfinityModifier: pgtype.Infinity, Valid: true},
+		PageLimit:  limit,
+	}
+	if after != nil {
+		params.BeforeTime = timestamp(after.UpdatedAt)
+		params.BeforeID = after.ID
+	}
+	rows, err := repository.queries.ListConversations(ctx, params)
 	if err != nil {
 		return nil, err
 	}
-	result := make([]application.Conversation, len(rows))
-	for index, row := range rows {
-		result[index], err = conversationFromRow(row)
-		if err != nil {
-			return nil, err
-		}
+	result := make([]application.ConversationSummary, len(rows))
+	for i, row := range rows {
+		result[i] = application.ConversationSummary{ID: row.ID, Title: row.Title, UpdatedAt: row.UpdatedAt.Time.UTC()}
 	}
 	return result, nil
 }
@@ -201,6 +205,12 @@ func (repository *Repository) Get(ctx context.Context, scope application.AuthCon
 		return nil, err
 	}
 	return &conversation, nil
+}
+
+func (repository *Repository) RecordActivity(ctx context.Context, scope application.AuthContext, id string, at time.Time) error {
+	return repository.queries.RecordConversationActivity(ctx, sqlc.RecordConversationActivityParams{
+		UpdatedAt: timestamp(at), ID: id, UserID: scope.UserID, TenantID: scope.TenantID, WorkspaceID: scope.WorkspaceID,
+	})
 }
 
 func (repository *Repository) UpdateTitle(ctx context.Context, scope application.AuthContext, id, title string) (*application.Conversation, error) {

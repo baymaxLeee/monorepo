@@ -12,10 +12,10 @@ import {
   createSession,
   deleteSession,
   getSession,
+  getSessionHistory,
   getFeedbackTarget,
   getSessionFile,
   selectSessionHistory,
-  unfinishedSessionTurnId,
   updateSessionExecutionPolicy,
   updateSessionFileContent,
   updateSessionModel,
@@ -73,12 +73,7 @@ sessionsRoutes.post("/", zValidator("json", createSchema), async (c) =>
   c.json(await createSession(c.req.valid("json")), 201),
 );
 
-sessionsRoutes.get("/:sessionId", async (c) => {
-  const sessionId = c.req.param("sessionId");
-  const detail = await getSession(sessionId);
-  const activeRunId = await unfinishedSessionTurnId(sessionId);
-  return c.json({ ...detail, active_run_id: activeRunId });
-});
+sessionsRoutes.get("/:sessionId", async (c) => c.json(await getSession(c.req.param("sessionId"))));
 
 sessionsRoutes.patch("/:sessionId/model", zValidator("json", updateModelSchema), async (c) => {
   const sessionId = c.req.param("sessionId");
@@ -105,6 +100,12 @@ sessionsRoutes.patch("/:sessionId/execution-policy", zValidator("json", updateEx
 
 sessionsRoutes.get("/:sessionId/messages/:messageId/feedback-target", async (c) =>
   c.json(await getFeedbackTarget(c.req.param("sessionId"), c.req.param("messageId"))),
+);
+
+sessionsRoutes.get(
+  "/:sessionId/history",
+  zValidator("query", z.object({ cursor: z.string().min(1).max(32) })),
+  async (c) => c.json(await getSessionHistory(c.req.param("sessionId"), c.req.valid("query").cursor)),
 );
 
 sessionsRoutes.post("/:sessionId/history/select", zValidator("json", selectHistorySchema), async (c) =>

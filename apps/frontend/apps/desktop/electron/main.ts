@@ -135,7 +135,9 @@ async function start() {
     };
     switch (method) {
       case "list":
-        return scopedCall("list");
+        return scopedCall("list", payload);
+      case "projects":
+        return scopedCall("projects");
       case "listLocalPlugins": {
         if (!scope) throw new Error("请先登录");
         const plugins = await listLocalPlugins(scopedSessionDirectory(runtimeHome, scope));
@@ -207,13 +209,8 @@ async function start() {
               .max(16),
           })
           .parse(payload);
-        const threads = await scopedCall<{ workspace: string }[]>("list");
-        if (
-          !workspaceGrants.authorize(
-            p.workspace,
-            threads.map((thread) => thread.workspace),
-          )
-        ) {
+        const projects = await scopedCall<string[]>("projects");
+        if (!workspaceGrants.authorize(p.workspace, projects)) {
           throw new Error("项目未获得授权，请重新选择");
         }
         return scopedCall("create", p);
@@ -226,8 +223,9 @@ async function start() {
         return scopedCall(method, workspaceFileRequest.parse(payload));
       case "importAttachment":
         return scopedCall(method, importAttachmentRequest.parse(payload));
-      case "openStream":
       case "get":
+        return scopedCall("get", z.strictObject({ id, cursor: z.string().min(1).max(128).optional() }).parse(payload));
+      case "openStream":
       case "stop":
         return scopedCall(method, id.parse(payload));
       case "remove": {
@@ -239,8 +237,9 @@ async function start() {
           defaultId: 0,
           cancelId: 0,
         });
-        if (confirmed.response === 1) await scopedCall("remove", threadId);
-        return null;
+        if (confirmed.response !== 1) return false;
+        await scopedCall("remove", threadId);
+        return true;
       }
       case "changeHistory":
         return scopedCall(method, historyRequest.parse(payload));

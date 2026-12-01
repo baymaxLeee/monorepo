@@ -10,6 +10,7 @@ import type { LocalThread } from "../contracts/bridge.generated";
 import { LocalJournal } from "../electron/runtime/journal";
 
 const directories: string[] = [];
+const removeListIndexes = "DROP INDEX threads_recent; DROP INDEX threads_project_recent; DROP INDEX items_by_parent;";
 
 afterEach(async () => {
   for (const directory of directories.splice(0)) await rm(directory, { recursive: true, force: true });
@@ -33,6 +34,8 @@ function thread(id: string, title: string): LocalThread {
     pendingInputs: [],
     contextUsage: null,
     messages: [{ id: `${id}-message`, role: "user", parts: [{ type: "text", text: title }] }],
+    branches: [],
+    historyCursor: null,
   };
 }
 
@@ -77,13 +80,13 @@ it("persists one append-only thread rollout in the kernel database", async () =>
     .map((row) => String(row.name));
   expect(tables).toContain("thread_turns");
   expect(tables).not.toContain("turns");
-  expect(database.prepare("PRAGMA user_version").get()?.user_version).toBe(7);
+  expect(database.prepare("PRAGMA user_version").get()?.user_version).toBe(8);
   database.close();
   value.messages.push({ id: `${id}-assistant`, role: "assistant", parts: [{ type: "text", text: "done" }] });
   journal.save(value);
 
   expect((await stat(directory)).mode & 0o777).toBe(0o700);
-  expect(journal.list()).toHaveLength(1);
+  expect(journal.list().items).toHaveLength(1);
   expect(journal.get(id).messages).toHaveLength(2);
   expect(() => journal.save({ ...value, messages: value.messages.slice(1) })).toThrow("append-only");
   journal.close();
@@ -157,6 +160,7 @@ it("preserves the settings of a waiting version five Turn before its thread defa
   journal.save(value);
   journal.close();
   const db = new DatabaseSync(join(directory, "runtime-v2.sqlite"));
+  db.exec(removeListIndexes);
   db.exec("ALTER TABLE thread_turns DROP COLUMN settings; PRAGMA user_version=5");
   db.close();
 
@@ -190,6 +194,7 @@ it("migrates version three timing to the Turn and keeps a detached fork readable
   journal.close();
 
   const db = new DatabaseSync(join(directory, "runtime-v2.sqlite"));
+  db.exec(removeListIndexes);
   db.exec(`ALTER TABLE thread_turns DROP COLUMN settings; ALTER TABLE thread_turns DROP COLUMN duration_ms; ALTER TABLE thread_turns RENAME COLUMN started_at TO created_at;
     ALTER TABLE thread_turns RENAME COLUMN completed_at TO finished_at;
     CREATE INDEX thread_turns_thread_created ON thread_turns(thread_id, created_at);
@@ -222,6 +227,7 @@ it("preserves a version two transcript when migrating it to selectable history",
   journal.close();
 
   const db = new DatabaseSync(join(directory, "runtime-v2.sqlite"));
+  db.exec(removeListIndexes);
   db.exec(
     "ALTER TABLE thread_turns DROP COLUMN settings; ALTER TABLE thread_turns DROP COLUMN duration_ms; ALTER TABLE thread_turns RENAME COLUMN started_at TO created_at; ALTER TABLE thread_turns RENAME COLUMN completed_at TO finished_at; CREATE INDEX thread_turns_thread_created ON thread_turns(thread_id, created_at); ALTER TABLE items DROP COLUMN parent_id; ALTER TABLE items DROP COLUMN created_at; ALTER TABLE threads DROP COLUMN leaf_id; PRAGMA user_version=2",
   );
@@ -292,6 +298,7 @@ it("deletes partial-tail checkpoints when installing the replacement-only contex
   journal.close();
 
   const database = new DatabaseSync(join(directory, "runtime-v2.sqlite"));
+  database.exec(removeListIndexes);
   database.exec("PRAGMA user_version=6");
   database.close();
 
@@ -350,7 +357,6 @@ it("rejects legacy or incomplete execution policy metadata without migration", a
     metadata.approvalMode = "auto";
   });
   const legacy = new LocalJournal(directory);
-  expect(() => legacy.list()).toThrow("已移除的 approvalMode");
   expect(() => legacy.get(id)).toThrow("已移除的 approvalMode");
   legacy.close();
 
@@ -360,7 +366,6 @@ it("rejects legacy or incomplete execution policy metadata without migration", a
     delete metadata.permissionProfile;
   });
   const incomplete = new LocalJournal(directory);
-  expect(() => incomplete.list()).toThrow("permissionProfile");
   expect(() => incomplete.get(id)).toThrow("permissionProfile");
   incomplete.close();
 });
@@ -389,4 +394,61 @@ it("persists an immutable Turn plugin snapshot without connection grants", async
     }),
   ).toThrow("immutable");
   journal.close();
+});
+
+it("pages recent thread summaries with tied timestamps and scopes each project before limiting", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "thread-list-"));
+  directories.push(directory);
+  const journal = new LocalJournal(directory);
+  try {
+    for (let i = 0; i < 86; i++) {
+      const value = thread(String(i).padStart(3, "0"), "title");
+      value.workspace = i % 2 ? "/a" : "/b";
+      value.turnId = null;
+      journal.save(value);
+    }
+    const first = journal.list();
+    expect(first.items).toHaveLength(40);
+    expect(Object.keys(first.items[0]!).sort()).toEqual(["id", "title", "updatedAt", "workspace"]);
+    const second = journal.list({ cursor: first.nextCursor! });
+    const last = journal.list({ cursor: second.nextCursor! });
+    expect(last.nextCursor).toBeNull();
+    expect([...first.items, ...second.items, ...last.items].map((row) => row.id)).toEqual(
+      Array.from({ length: 86 }, (_, i) => String(85 - i).padStart(3, "0")),
+    );
+    expect(journal.list({ workspace: "/a" }).items.map((row) => row.id)).toEqual(["085", "083", "081", "079", "077"]);
+    expect(journal.projects()).toEqual(["/a", "/b"]);
+  } finally {
+    journal.close();
+  }
+});
+
+it("pages the selected ancestry by message count and UTF-8 bytes with an inclusive scoped cursor", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "runtime-pages-"));
+  directories.push(directory);
+  const journal = new LocalJournal(directory);
+  try {
+    const value = thread("history", "history");
+    value.messages = Array.from({ length: 91 }, (_, i) => ({
+      id: String(i),
+      role: "user",
+      parts: [{ type: "text", text: String(i) }],
+    }));
+    journal.save(value);
+    const newest = journal.page(value.id);
+    expect(newest.messages).toEqual(value.messages.slice(-40));
+    const middle = journal.page(value.id, newest.historyCursor!);
+    expect(middle.messages).toEqual(value.messages.slice(11, 51));
+    expect(journal.page(value.id, middle.historyCursor!).historyCursor).toBeNull();
+    expect(journal.get(value.id).messages).toHaveLength(91);
+    value.messages.push({ id: "large", role: "user", parts: [{ type: "text", text: "界".repeat(360000) }] });
+    journal.save(value);
+    expect(journal.page(value.id).messages).toEqual(value.messages.slice(-1));
+    expect(journal.page(value.id).historyCursor).toBe("90");
+    expect(journal.page(value.id, newest.historyCursor!).messages).toEqual(middle.messages);
+    expect(journal.metadata(value.id)).not.toHaveProperty("messages");
+    expect(() => journal.page(value.id, "foreign")).toThrow();
+  } finally {
+    journal.close();
+  }
 });

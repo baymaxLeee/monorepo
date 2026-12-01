@@ -47,8 +47,18 @@ export interface LocalContextUsage {
   categories: Array<{ id: LocalContextUsageCategoryId; tokens: number }>;
 }
 
+export type LocalThreadSummary = Pick<LocalThread, "id" | "title" | "workspace" | "updatedAt">;
+export interface ThreadListQuery {
+  workspace?: string;
+  cursor?: { updatedAt: string; id: string };
+}
+export interface LocalThreadPage {
+  items: LocalThreadSummary[];
+  nextCursor: NonNullable<ThreadListQuery["cursor"]> | null;
+}
 export interface LocalThread {
-  branches?: Array<{
+  historyCursor: string | null;
+  branches: Array<{
     parent_message_id: string | null;
     selected_message_id: string;
     candidates: Array<{ message_id: string; leaf_message_id: string; role: UIMessage["role"]; created_at: string }>;
@@ -81,7 +91,7 @@ export interface LocalDirectoryEntry {
 }
 export interface LocalStream {
   thread: LocalThread;
-  segment: { id: string; messages: UIMessage[]; chunks: UIMessageChunk[]; done: boolean } | null;
+  segment: { id: string; chunks: UIMessageChunk[]; nextIndex: number } | null;
 }
 export type DesktopEvent =
   | { type: "stream"; threadId: string; segmentId: string; index: number; chunk: UIMessageChunk | null }
@@ -93,14 +103,15 @@ export type DesktopEvent =
 // Only these capabilities cross preload. No arbitrary channel, path grant,
 // process spawn, fetch URL or provider credential is exposed to page code.
 export interface DesktopBridge {
-  readonly version: 11;
+  readonly version: 12;
   info(): Promise<{ platform: string; localAvailable: boolean; origin: string }>;
   bindSession(accessToken: string, expiresAt: string): Promise<void>;
   clearSession(): Promise<void>;
   refreshSession(): Promise<unknown>;
   listLocalPlugins(): Promise<InstalledLocalPlugin[]>;
   importLocalPlugin(): Promise<InstalledLocalPlugin | null>;
-  listThreads(): Promise<LocalThread[]>;
+  listThreads(query?: ThreadListQuery): Promise<LocalThreadPage>;
+  listProjects(): Promise<string[]>;
   selectWorkspace(): Promise<string | null>;
   createThread(
     workspace: string,
@@ -111,23 +122,36 @@ export interface DesktopBridge {
     pluginActivations: LocalPluginActivation[],
   ): Promise<LocalThread>;
   referenceFile(id: string, file: File): Promise<string>;
-  getFeedbackTarget?(id: string, target: string): Promise<{turn_id: string | null; provider_id: string | null; model: string | null}>;
-  getThread(id: string): Promise<LocalThread>;
-  forkThread?(id: string, target: string): Promise<string>;
-  changeHistory?(id: string, expectedLeaf: string, action:
-    | { type: "edit"; target: string; parts: LocalUserMessagePart[] }
-    | { type: "regenerate" | "select"; target: string }, clientCapabilities?: LocalClientCapabilities
+  getFeedbackTarget(
+    id: string,
+    target: string,
+  ): Promise<{ turn_id: string | null; provider_id: string | null; model: string | null }>;
+  getThread(id: string, cursor?: string): Promise<LocalThread>;
+  forkThread(id: string, target: string): Promise<string>;
+  changeHistory(
+    id: string,
+    expectedLeaf: string,
+    action:
+      | { type: "edit"; target: string; parts: LocalUserMessagePart[] }
+      | { type: "regenerate" | "select"; target: string },
+    clientCapabilities?: LocalClientCapabilities,
   ): Promise<void>;
-  callAppTool(id:string, requestId:string, toolCallId:string, name:string, args:Record<string,unknown>):Promise<unknown>;
-  cancelAppCall(id:string, requestId:string):Promise<void>;
+  callAppTool(
+    id: string,
+    requestId: string,
+    toolCallId: string,
+    name: string,
+    args: Record<string, unknown>,
+  ): Promise<unknown>;
+  cancelAppCall(id: string, requestId: string): Promise<void>;
   openStream(id: string): Promise<LocalStream>;
   send(
     id: string,
     parts: LocalUserMessagePart[],
     messageId: string,
     clientCapabilities?: LocalClientCapabilities,
-  ): Promise<void>;
-  continueClientTool(id: string, expectedTurnId: string, message: UIMessage): Promise<void>;
+  ): Promise<string>;
+  continueClientTool(id: string, expectedTurnId: string, message: UIMessage): Promise<string | null>;
   submitRunInput(
     id: string,
     expectedTurnId: string,
@@ -142,7 +166,7 @@ export interface DesktopBridge {
   ): Promise<void>;
   setModelBinding(id: string, providerId: string, reasoningEffort: LocalReasoningEffort): Promise<void>;
   stop(id: string): Promise<void>;
-  removeThread(id: string): Promise<void>;
+  removeThread(id: string): Promise<boolean>;
   listFiles(id: string, path: string): Promise<LocalDirectoryEntry[]>;
   readFile(id: string, path: string): Promise<LocalFile>;
   writeFile(id: string, path: string, content: string, expectedHash: string | null): Promise<{ hash: string }>;

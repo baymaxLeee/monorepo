@@ -217,12 +217,22 @@ async function recordWorkspaceEffect(
   }
 }
 
-export async function listSessionFiles(scope: FileScope): Promise<SessionFile[]> {
-  const rows = await getDb()
+export async function listSessionFiles(
+  scope: FileScope,
+  db: Pick<ChatTransaction, "select"> = getDb(),
+  prefix?: string,
+): Promise<SessionFile[]> {
+  const rows = await db
     .select({ file: sessionFiles })
     .from(sessionFiles)
     .innerJoin(sessions, eq(sessions.id, sessionFiles.threadId))
-    .where(and(scopeCondition(scope), eq(sessionFiles.workspaceState, "live")))
+    .where(
+      and(
+        scopeCondition(scope),
+        eq(sessionFiles.workspaceState, "live"),
+        prefix ? sql`starts_with(${sessionFiles.workspacePath}, ${prefix})` : undefined,
+      ),
+    )
     .orderBy(asc(sessionFiles.createdAt), asc(sessionFiles.id));
   return rows.map(({ file }) => toSessionFile(file));
 }

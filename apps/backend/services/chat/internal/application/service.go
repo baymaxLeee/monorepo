@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"path"
@@ -44,16 +46,39 @@ func NewService(repository Repository, runtime RuntimeClient, capabilities ...Tu
 func (service *Service) Ping(ctx context.Context) error { return service.repository.Ping(ctx) }
 func (service *Service) Close()                         { service.repository.Close() }
 
-func (service *Service) List(ctx context.Context, scope AuthContext) ([]map[string]any, error) {
-	items, err := service.repository.List(ctx, scope)
+func (service *Service) List(ctx context.Context, scope AuthContext, cursor string) (ConversationPage, error) {
+	const pageSize = 40
+	var after *ConversationCursor
+	if cursor != "" {
+		if len(cursor) > 256 {
+			return ConversationPage{}, BadRequest("invalid conversation cursor")
+		}
+		var anchor ConversationCursor
+		raw, err := base64.RawURLEncoding.DecodeString(cursor)
+		if err != nil || json.Unmarshal(raw, &anchor) != nil || anchor.UpdatedAt.IsZero() || anchor.ID == "" || len(anchor.ID) > 64 {
+			return ConversationPage{}, BadRequest("invalid conversation cursor")
+		}
+		after = &anchor
+	}
+	items, err := service.repository.List(ctx, scope, after, pageSize+1)
 	if err != nil {
-		return nil, err
+		return ConversationPage{}, err
 	}
-	result := make([]map[string]any, 0, len(items))
-	for _, item := range items {
-		result = append(result, PublicConversation(item))
+	page := ConversationPage{Items: items}
+	if page.Items == nil {
+		page.Items = []ConversationSummary{}
 	}
-	return result, nil
+	if len(items) > pageSize {
+		page.Items = items[:pageSize]
+		tail := page.Items[pageSize-1]
+		data, err := json.Marshal(ConversationCursor{UpdatedAt: tail.UpdatedAt.UTC(), ID: tail.ID})
+		if err != nil {
+			return ConversationPage{}, err
+		}
+		next := base64.RawURLEncoding.EncodeToString(data)
+		page.NextCursor = &next
+	}
+	return page, nil
 }
 
 func (service *Service) Create(ctx context.Context, scope AuthContext, headers http.Header, input CreateConversationInput) (map[string]any, error) {
@@ -338,6 +363,18 @@ func (service *Service) ProxyConversation(ctx context.Context, scope AuthContext
 		return nil, err
 	}
 	if suffix == "/stream" && method == http.MethodPost {
+		if started := projected.Header.Get("X-Agent-Run-Started-At"); started != "" {
+			projected.Header.Del("X-Agent-Run-Started-At")
+			at, err := time.Parse(time.RFC3339Nano, started)
+			if err == nil && projected.StatusCode == http.StatusOK {
+				updateCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+				err = service.repository.RecordActivity(updateCtx, scope, product.ID, at)
+				cancel()
+			}
+			if err != nil {
+				slog.ErrorContext(ctx, "conversation activity persistence failed", "conversation_id", product.ID, "error", err)
+			}
+		}
 		service.observeConversationTitle(ctx, scope, *product, projected)
 	}
 	return projected, nil

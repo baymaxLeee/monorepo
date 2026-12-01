@@ -87,7 +87,7 @@ test("steering, settings, compaction and the collapsed todo survive transcript u
   const todo = screen.getByRole("button", { name: /计划：核对结果/ });
   fireEvent.click(todo);
   const runtimeStatus = screen.getByRole("status");
-  expect(pendingRow.closest('[data-slot="message-scroller-content"]')).toBeNull();
+  expect(pendingRow.closest('[data-slot="conversation-virtual-viewport"]')).toBeNull();
   expect(runtimeStatus.textContent).toContain("配置已更新，将在下次模型调用时生效");
   expect(runtimeStatus.textContent).toContain("正在压缩较早的会话历史");
   expect(runtimeStatus.querySelectorAll("p")).toHaveLength(2);

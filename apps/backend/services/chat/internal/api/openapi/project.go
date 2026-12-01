@@ -31,6 +31,10 @@ func Project(runtimeDocument []byte) ([]byte, error) {
 	info["description"] = "Thin Web conversation product facade over Runtime"
 	contract["info"] = info
 
+	startStream := object(object(projectedPaths["/conversations/{conversation_id}/stream"])["post"])
+	startOK := object(object(startStream["responses"])["200"])
+	delete(object(startOK["headers"]), "x-agent-run-started-at")
+
 	health := object(object(projectedPaths["/healthz"])["get"])
 	health["operationId"] = "chatHealthz"
 	object(projectedPaths["/healthz"])["get"] = health
@@ -178,15 +182,32 @@ func Project(runtimeDocument []byte) ([]byte, error) {
 	}
 	projectedPaths["/conversations/{conversation_id}"] = conversationPath
 	conversationsPath := object(projectedPaths["/conversations"])
+	schemas["ConversationSummary"] = map[string]any{
+		"type": "object", "required": []string{"id", "title", "updated_at"},
+		"properties": map[string]any{
+			"id": stringSchema, "title": stringSchema,
+			"updated_at": map[string]any{"type": "string", "format": "date-time"},
+		},
+	}
+	schemas["ConversationPage"] = map[string]any{
+		"type": "object", "required": []string{"items", "next_cursor"},
+		"properties": map[string]any{
+			"items":       map[string]any{"type": "array", "items": map[string]any{"$ref": "#/components/schemas/ConversationSummary"}},
+			"next_cursor": map[string]any{"type": "string", "nullable": true},
+		},
+	}
 	conversationsPath["get"] = map[string]any{
 		"operationId": "listConversations",
-		"responses": map[string]any{"200": map[string]any{
-			"description": "conversations visible in the authenticated product scope", "content": map[string]any{
-				"application/json": map[string]any{"schema": map[string]any{
-					"type": "array", "items": map[string]any{"$ref": "#/components/schemas/Conversation"},
-				}},
-			},
+		"parameters": []any{map[string]any{
+			"in": "query", "name": "cursor", "schema": map[string]any{"type": "string", "maxLength": 256},
 		}},
+		"responses": map[string]any{
+			"200": map[string]any{
+				"description": "Up to 40 recent conversations in the authenticated scope",
+				"content":     map[string]any{"application/json": map[string]any{"schema": map[string]any{"$ref": "#/components/schemas/ConversationPage"}}},
+			},
+			"400": map[string]any{"description": "Invalid cursor"},
+		},
 	}
 	projectedPaths["/conversations"] = conversationsPath
 	projectedPaths["/conversations/canvas"] = map[string]any{"post": map[string]any{

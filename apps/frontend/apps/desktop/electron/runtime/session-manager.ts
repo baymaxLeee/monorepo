@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 
 import type { LanguageModelV4Middleware } from "@ai-sdk/provider";
 import {
+  ActiveStreamProjection,
   toAgentUIMessageStream,
   fileDataChunks,
   RuntimeTurn,
@@ -67,6 +68,7 @@ import type {
   LocalPendingInput,
   LocalPermissionProfileId,
   LocalPluginActivation,
+  LocalStream,
   LocalThread,
   LocalUserMessagePart,
 } from "../../contracts/bridge.generated";
@@ -104,6 +106,14 @@ export interface DesktopSessionOptions {
   };
 }
 interface ActiveRun {
+  thread: LocalThread;
+  segment: {
+    id: string;
+    initialPage: LocalThread;
+    projection: ActiveStreamProjection;
+    statusFrames: Map<string, UIMessageChunk>;
+    nextIndex: number;
+  };
   turn: RuntimeTurn;
   done: Promise<void>;
   inputs: LocalTurnInputs;
@@ -250,8 +260,6 @@ export class DesktopSessionManager {
   private active = new Map<string, ActiveRun>();
   private closed = false;
   private readonly appCalls = new Map<string, { id: string; controller: AbortController }>();
-  private segments = new Map<string, { id: string; messages: UIMessage[]; chunks: UIMessageChunk[]; done: boolean }>();
-  private current = new Map<string, LocalThread>();
   private observedWorkspaceEpochs = new Map<string, number>();
   private settingsRevisions = new Map<string, number>();
   constructor(private readonly options: DesktopSessionOptions) {
@@ -269,64 +277,72 @@ export class DesktopSessionManager {
         protectedPaths: this.options.controlDirectories,
       },
       (root, paths) => {
-        for (const thread of this.journal.list()) {
-          if (thread.workspace === root) options.emit({ type: "files", threadId: thread.id, paths });
+        for (const threadId of this.journal.workspaceThreadIds(root)) {
+          options.emit({ type: "files", threadId, paths });
         }
       },
     );
     this.plugins = options.pluginLoader ?? new PluginManager();
-    for (const metadata of this.journal.list())
-      if (metadata.status === "running") {
-        const thread = this.journal.get(metadata.id);
-        thread.status = "interrupted";
-        thread.error = "应用上次异常退出；未完成的工具不会自动重放";
-        const committed = new Set(
-          thread.messages
-            .filter(
-              (message) =>
-                message.role === "assistant" &&
-                (message.metadata as { runId?: string } | undefined)?.runId === thread.turnId,
-            )
-            .flatMap((message) => message.parts.flatMap((part) => (part.type === "steering-message" ? [part.id] : []))),
-        );
-        for (const input of thread.pendingInputs) {
-          if (input.turnId !== thread.turnId || (input.state !== "accepted" && input.state !== "delivered")) continue;
-          if (committed.has(input.id)) input.state = "delivered";
-          else if (input.reason) input.state = "not_delivered";
-          else {
-            input.state = "unconfirmed";
-            input.reason = "应用退出前未能保存完整的投递记录";
-          }
+    for (const threadId of this.journal.runningThreadIds()) {
+      const thread = this.journal.get(threadId);
+      thread.status = "interrupted";
+      thread.error = "应用上次异常退出；未完成的工具不会自动重放";
+      const committed = new Set(
+        thread.messages
+          .filter(
+            (message) =>
+              message.role === "assistant" &&
+              (message.metadata as { runId?: string } | undefined)?.runId === thread.turnId,
+          )
+          .flatMap((message) => message.parts.flatMap((part) => (part.type === "steering-message" ? [part.id] : []))),
+      );
+      for (const input of thread.pendingInputs) {
+        if (input.turnId !== thread.turnId || (input.state !== "accepted" && input.state !== "delivered")) continue;
+        if (committed.has(input.id)) input.state = "delivered";
+        else if (input.reason) input.state = "not_delivered";
+        else {
+          input.state = "unconfirmed";
+          input.reason = "应用退出前未能保存完整的投递记录";
         }
-        thread.messages = finalizeInterruptedMessages(thread.messages, thread.error);
-        thread.updatedAt = new Date().toISOString();
-        this.journal.save(thread);
       }
-  }
-  list() {
-    return this.journal.list();
+      thread.messages = finalizeInterruptedMessages(thread.messages, thread.error);
+      thread.updatedAt = new Date().toISOString();
+      this.journal.save(thread);
+    }
   }
   getFeedbackTarget(id: string, messageId: string) {
     return this.journal.getFeedbackTarget(id, messageId);
   }
   get(id: string) {
-    return this.current.get(id) ?? this.journal.get(id);
+    return this.active.get(id)?.thread ?? this.journal.get(id);
+  }
+  private metadata(id: string) {
+    return this.active.get(id)?.thread ?? this.journal.metadata(id);
   }
   private save(thread: LocalThread, changePath = false, durationMs?: number) {
     thread.updatedAt = new Date().toISOString();
     const startedAt = this.journal.save(thread, changePath, durationMs);
-    this.options.emit({ type: "thread", thread: structuredClone(thread) });
+    this.options.emit({
+      type: "thread",
+      thread: this.journal.page(thread.id),
+    });
     return startedAt;
   }
-  private emitStreamChunk(threadId: string, chunk: UIMessageChunk) {
-    const segment = this.segments.get(threadId);
-    if (!segment || segment.done) return;
-    segment.chunks.push(chunk);
+  private emitStreamChunk(threadId: string, chunk: UIMessageChunk, statusKey?: string) {
+    const segment = this.active.get(threadId)?.segment;
+    if (!segment) return;
+    segment.projection.apply(chunk);
+    if (statusKey) {
+      // Reconnect also restores the current transient indicators, in emission order.
+      segment.statusFrames.delete(statusKey);
+      segment.statusFrames.set(statusKey, chunk);
+    }
+    const index = segment.nextIndex++;
     this.options.emit({
       type: "stream",
       threadId,
       segmentId: segment.id,
-      index: segment.chunks.length - 1,
+      index,
       chunk,
     });
   }
@@ -356,31 +372,51 @@ export class DesktopSessionManager {
       pendingInputs: [],
       contextUsage: null,
       messages: [],
+      branches: [],
+      historyCursor: null,
     };
     await this.workspaces.open(thread.workspace);
     this.save(thread);
     return thread;
   }
   async file(id: string, operation: Record<string, unknown>) {
-    const thread = this.get(id);
+    const thread = this.metadata(id);
     const profile = compilePermissionProfile(thread.permissionProfile, { workspaceRoot: thread.workspace }).profile;
     return this.workspaces.access(thread.workspace, (workspace) =>
       workspace.sandbox.file(profile, operation, undefined, attachmentDirectory(this.options.directory, thread.id)),
     );
   }
   workspaceFilePath(id: string, path: string) {
-    return selectedWorkspacePath(this.get(id).workspace, path, this.options.controlDirectories);
+    return selectedWorkspacePath(this.metadata(id).workspace, path, this.options.controlDirectories);
   }
   async importAttachment(id: string, filename: string, bytes: Uint8Array) {
-    const { workspace } = this.get(id);
+    const { workspace } = this.metadata(id);
     return this.workspaces.access(workspace, async () => {
-      this.get(id);
+      this.metadata(id);
       const root = attachmentDirectory(this.options.directory, id);
       return storeAttachment(root, filename, bytes);
     });
   }
-  openStream(id: string) {
-    return { thread: this.get(id), segment: this.segments.get(id) ?? null };
+  openStream(id: string): LocalStream {
+    const active = this.active.get(id);
+    const segment = active?.segment;
+    return {
+      thread: active
+        ? {
+            ...active.thread,
+            messages: active.segment.initialPage.messages,
+            branches: active.segment.initialPage.branches,
+            historyCursor: active.segment.initialPage.historyCursor,
+          }
+        : this.journal.page(id),
+      segment: segment
+        ? {
+            id: segment.id,
+            chunks: [...segment.projection.snapshot(), ...segment.statusFrames.values()],
+            nextIndex: segment.nextIndex,
+          }
+        : null,
+    };
   }
   async forkThread(id: string, target: string) {
     const source = this.journal.get(id);
@@ -433,7 +469,7 @@ export class DesktopSessionManager {
     thread.error = null;
     if (action.type === "select") {
       if (
-        !thread.branches?.some((group) =>
+        !thread.branches.some((group) =>
           group.candidates.some((candidate) => candidate.leaf_message_id === action.target),
         )
       )
@@ -442,7 +478,6 @@ export class DesktopSessionManager {
       thread.turnId = null;
       thread.status = "idle";
       this.save(thread, true);
-      this.segments.delete(id);
       return;
     }
     const index = thread.messages.findIndex((message) => message.id === action.target);
@@ -469,7 +504,7 @@ export class DesktopSessionManager {
     thread.error = null;
     if (thread.messages.length === 0) thread.title = localUserMessagePreview(parts).slice(0, 80);
     thread.messages.push({ id: messageId, role: "user", parts: structuredClone(parts) });
-    this.start(thread);
+    return this.start(thread);
   }
   continueClientTool(id: string, expectedTurnId: string, message: UIMessage) {
     if (this.closed) throw new Error("本地运行时正在关闭");
@@ -486,7 +521,8 @@ export class DesktopSessionManager {
       thread.clientCapabilities?.uiAgent === "ui-sdk",
     );
     this.save(thread);
-    if (!hasPendingClientTools(thread.messages) && !hasPendingToolApprovals(thread.messages)) this.start(thread);
+    if (!hasPendingClientTools(thread.messages) && !hasPendingToolApprovals(thread.messages)) return this.start(thread);
+    return null;
   }
   async submitRunInput(
     id: string,
@@ -566,18 +602,22 @@ export class DesktopSessionManager {
     effectiveAt: "next-step" | "current-step",
     settingsRevision: string,
   ) {
-    this.emitStreamChunk(thread.id, {
-      type: "data-thread-settings",
-      data: {
-        providerId: thread.providerId,
-        reasoningEffort: thread.reasoningEffort,
-        approvalPolicy: thread.approvalPolicy,
-        permissionProfile: thread.permissionProfile,
-        settingsRevision,
-        effectiveAt,
+    this.emitStreamChunk(
+      thread.id,
+      {
+        type: "data-thread-settings",
+        data: {
+          providerId: thread.providerId,
+          reasoningEffort: thread.reasoningEffort,
+          approvalPolicy: thread.approvalPolicy,
+          permissionProfile: thread.permissionProfile,
+          settingsRevision,
+          effectiveAt,
+        },
+        transient: true,
       },
-      transient: true,
-    });
+      `settings-${effectiveAt}`,
+    );
   }
   private start(thread: LocalThread, changePath = false) {
     if (this.closed) throw new Error("本地运行时正在关闭");
@@ -586,25 +626,32 @@ export class DesktopSessionManager {
     const startedAt = this.save(thread, changePath);
     if (!startedAt) throw new Error("本地轮次缺少开始时间");
     const elapsedMs = startTurnTimer(startedAt);
-    this.segments.set(thread.id, {
+    const segment = {
       id: randomUUID(),
-      messages: structuredClone(thread.messages),
-      chunks: [],
-      done: false,
-    });
-    this.current.set(thread.id, thread);
+      initialPage: this.journal.page(thread.id),
+      projection: new ActiveStreamProjection(),
+      statusFrames: new Map(),
+      nextIndex: 0,
+    };
     const turn = new RuntimeTurn();
     if (!thread.turnId) throw new Error("本地轮次缺少标识");
     const inputs = new LocalTurnInputs(thread, () => this.save(thread));
     const done = Promise.resolve().then(() => this.run(thread, turn, inputs, elapsedMs));
-    this.active.set(thread.id, { turn, done, inputs });
+    this.active.set(thread.id, { turn, done, inputs, thread, segment });
     void done
       .finally(() => {
         this.active.delete(thread.id);
-        this.current.delete(thread.id);
         inputs.open();
+        this.options.emit({
+          type: "stream",
+          threadId: thread.id,
+          segmentId: segment.id,
+          index: segment.nextIndex,
+          chunk: null,
+        });
       })
       .catch(() => undefined);
+    return segment.id;
   }
   private async prepare(thread: LocalThread, scope: TurnScope) {
     const signal = scope.signal;
@@ -638,14 +685,20 @@ export class DesktopSessionManager {
     const compactionModel = relayModel(config, this.options.call);
     const modelRetry = createModelStreamRetryPolicy({
       signal,
-      emit: (event) => this.emitStreamChunk(thread.id, { type: "data-model-retry", data: event, transient: true }),
+      emit: (event) =>
+        this.emitStreamChunk(thread.id, { type: "data-model-retry", data: event, transient: true }, "model-retry"),
       ...(this.options.waitForModelRetry
         ? { wait: (attempt: number) => this.options.waitForModelRetry!(attempt, signal) }
         : {}),
     });
     const publishContextCompaction: NonNullable<RuntimeTurnSettings<Record<string, unknown>>["onCompaction"]> = (
       event,
-    ) => this.emitStreamChunk(thread.id, { type: "data-context-compaction", data: event, transient: true });
+    ) =>
+      this.emitStreamChunk(
+        thread.id,
+        { type: "data-context-compaction", data: event, transient: true },
+        "context-compaction",
+      );
     const publishContextUsage = (
       snapshot: NonNullable<ReturnType<typeof finalizeSessionContext>>,
       estimated: boolean,
@@ -661,7 +714,7 @@ export class DesktopSessionManager {
           tokens: category.tokens,
         })),
       };
-      this.emitStreamChunk(thread.id, { type: "data-context-usage", data: value, transient: true });
+      this.emitStreamChunk(thread.id, { type: "data-context-usage", data: value, transient: true }, "context-usage");
       return value;
     };
     let latestContextSnapshot = thread.contextUsage
@@ -915,19 +968,14 @@ export class DesktopSessionManager {
           .flatMap((message) => message.parts)
           .flatMap((part) => (part.type === "data-file" ? [part.id] : [])),
       );
-      let bytes = 0;
       const observed = stream.pipeThrough(
         new TransformStream<UIMessageChunk, UIMessageChunk>({
           transform: (incoming, controller) => {
-            if (incoming.type !== "steering-message") bytes += Buffer.byteLength(JSON.stringify(incoming));
-            if (bytes > 16 * 1024 * 1024) throw new Error("当前轮次输出过大，请分步执行");
             this.emitStreamChunk(thread.id, incoming);
             controller.enqueue(incoming);
             for (const file of fileDataChunks(incoming)) {
               if (file.type !== "data-file" || projectedFileIds.has(file.id)) continue;
               projectedFileIds.add(file.id);
-              bytes += Buffer.byteLength(JSON.stringify(file));
-              if (bytes > 16 * 1024 * 1024) throw new Error("当前轮次输出过大，请分步执行");
               this.emitStreamChunk(thread.id, file);
               controller.enqueue(file);
             }
@@ -1006,17 +1054,6 @@ export class DesktopSessionManager {
         for (const call of this.appCalls.values()) call.controller.abort();
         this.options.emit({ type: "runtime-error", message: "本地会话记录保存失败；执行已停止，请检查磁盘后重启应用" });
       }
-      const segment = this.segments.get(thread.id);
-      if (segment) {
-        segment.done = true;
-        this.options.emit({
-          type: "stream",
-          threadId: thread.id,
-          segmentId: segment.id,
-          index: segment.chunks.length,
-          chunk: null,
-        });
-      }
     }
   }
   private finishPendingInputs(thread: LocalThread, cancelled: boolean) {
@@ -1040,8 +1077,8 @@ export class DesktopSessionManager {
       return;
     }
     await drained;
-    const thread = this.get(id);
-    if (thread.status === "waiting") {
+    if (this.metadata(id).status === "waiting") {
+      const thread = this.get(id);
       thread.status = "cancelled";
       thread.error = "用户停止了等待工具响应的轮次";
       this.finishPendingInputs(thread, true);
@@ -1084,9 +1121,8 @@ export class DesktopSessionManager {
   }
   async remove(id: string) {
     for (const call of this.appCalls.values()) if (call.id === id) call.controller.abort();
-    const { workspace } = this.get(id);
+    const { workspace } = this.metadata(id);
     await this.stop(id);
-    this.segments.delete(id);
     this.observedWorkspaceEpochs.delete(id);
     this.journal.remove(id);
     await this.workspaces.drain(workspace);

@@ -42,6 +42,7 @@
     "@streamdown/math": "catalog:",
     "@streamdown/mermaid": "catalog:",
     "@tanstack/react-query": "catalog:",
+    "@tanstack/react-virtual": "catalog:",
     "@tiptap/core": "catalog:",
     "@tiptap/pm": "catalog:",
     "@tiptap/react": "catalog:",

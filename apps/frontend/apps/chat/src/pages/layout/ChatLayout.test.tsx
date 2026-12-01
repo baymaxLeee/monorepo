@@ -12,7 +12,7 @@ const mediaListeners = new Set<() => void>();
 const renders = vi.hoisted(() => ({ sidebar: vi.fn(), content: vi.fn(), preview: vi.fn() }));
 vi.mock("@repo/api", async (importOriginal) => ({
   ...(await importOriginal<typeof ApiModule>()),
-  listConversations: async () => [],
+  listConversations: async () => ({ items: [], next_cursor: null }),
 }));
 vi.mock("../../components/ChatConversationSidebar", () => ({
   ChatConversationSidebar: () => {

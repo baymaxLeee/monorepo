@@ -3,6 +3,7 @@ import { classifyModelNetworkFailure, estimateTextTokens, type ModelNetworkFailu
 
 import { ForbiddenError, RequestError } from "../errors.js";
 import {
+  inferenceRecordMaxBytes,
   inferenceRequestSchema,
   type InferenceRelayError,
   modelOptions,
@@ -16,7 +17,6 @@ export interface RelayProvider {
 }
 
 const HEARTBEAT_INTERVAL_MS = 15_000;
-const MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
 const responseHeaders = {
   "Content-Type": "application/x-ndjson",
   "Cache-Control": "no-store",
@@ -130,7 +130,6 @@ export async function inferenceResponse(
   let settled = false;
   let finished = false;
   let closed = false;
-  let outputBytes = 0;
 
   const settle = (tokens: number | null) => {
     if (settled) return;
@@ -144,14 +143,9 @@ export async function inferenceResponse(
         value instanceof Uint8Array ? Buffer.from(value).toString("base64") : value,
       )}\n`,
     );
-  const enqueue = (
-    output: ReadableStreamDefaultController<Uint8Array>,
-    part: LanguageModelV4StreamPart,
-    enforceBudget = true,
-  ) => {
+  const enqueue = (output: ReadableStreamDefaultController<Uint8Array>, part: LanguageModelV4StreamPart) => {
     const bytes = encode(part);
-    outputBytes += bytes.byteLength;
-    if (enforceBudget && outputBytes > MAX_OUTPUT_BYTES) throw new ProviderProtocolError("Output budget exceeded");
+    if (bytes.byteLength > inferenceRecordMaxBytes) throw new ProviderProtocolError("Relay record exceeds frame size");
     output.enqueue(bytes);
   };
   const cancelProvider = async () => {
@@ -241,14 +235,10 @@ export async function inferenceResponse(
           : error instanceof ProviderProtocolError
             ? null
             : (classifyModelNetworkFailure(error) ?? "incomplete_stream");
-        enqueue(
-          output,
-          {
-            type: "error",
-            error: safeRelayError(reason),
-          },
-          false,
-        );
+        enqueue(output, {
+          type: "error",
+          error: safeRelayError(reason),
+        });
         output.close();
       }
     },

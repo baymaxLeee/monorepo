@@ -13,7 +13,7 @@ import {
 } from "@repo/agent-runtime";
 import type { UIMessage } from "ai";
 
-import type { LocalThread } from "../../contracts/bridge.generated";
+import type { LocalThread, LocalThreadPage, ThreadListQuery } from "../../contracts/bridge.generated";
 
 const approvalPolicies = new Set(["never", "on-request", "unless-trusted", "granular"]);
 const permissionProfiles = new Set([":read-only", ":workspace", ":danger-full-access"]);
@@ -81,7 +81,9 @@ function parseContextUsage(value: unknown): LocalThread["contextUsage"] {
   return value as LocalThread["contextUsage"];
 }
 
-function parseThreadMetadata(value: string): Omit<LocalThread, "messages"> {
+type LocalThreadMetadata = Omit<LocalThread, "messages" | "branches" | "historyCursor">;
+
+function parseThreadMetadata(value: string): LocalThreadMetadata {
   const metadata: unknown = JSON.parse(value);
   if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) {
     throw new Error("本地会话元数据格式无效");
@@ -96,7 +98,7 @@ function parseThreadMetadata(value: string): Omit<LocalThread, "messages"> {
   if (typeof record.permissionProfile !== "string" || !permissionProfiles.has(record.permissionProfile)) {
     throw new Error("本地会话缺少有效的 permissionProfile");
   }
-  return { ...record, contextUsage: parseContextUsage(record.contextUsage) } as Omit<LocalThread, "messages">;
+  return { ...record, contextUsage: parseContextUsage(record.contextUsage) } as LocalThreadMetadata;
 }
 
 /** SQLite rollout store for the local host. Previous Desktop database filenames are intentionally not imported. */
@@ -109,7 +111,7 @@ export class LocalJournal {
     this.db = new DatabaseSync(join(directory, "runtime-v2.sqlite"));
     this.db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;");
     const version = Number(this.db.prepare("PRAGMA user_version").get()?.user_version ?? 0);
-    if (![0, 2, 3, 4, 5, 6, 7].includes(version)) {
+    if (![0, 2, 3, 4, 5, 6, 7, 8].includes(version)) {
       this.db.close();
       throw new Error("本地 runtime 数据版本不兼容，请升级桌面应用");
     }
@@ -222,6 +224,13 @@ export class LocalJournal {
         PRAGMA user_version=7;
         COMMIT;`);
     }
+    if (version < 8)
+      this.db.exec(`BEGIN IMMEDIATE;
+      CREATE INDEX threads_recent ON threads(json_extract(metadata,'$.updatedAt') DESC,id DESC);
+      CREATE INDEX threads_project_recent ON threads(json_extract(metadata,'$.workspace'),json_extract(metadata,'$.updatedAt') DESC,id DESC);
+      CREATE INDEX items_by_parent ON items(thread_id,parent_id,sequence);
+      PRAGMA user_version=8;
+      COMMIT;`);
   }
 
   turnSettings(turnId: string) {
@@ -280,69 +289,128 @@ export class LocalJournal {
     };
   }
 
-  list(): LocalThread[] {
+  list({ workspace, cursor }: ThreadListQuery = {}): LocalThreadPage {
+    const limit = workspace ? 5 : 40;
+    const predicates = [];
+    const params: Record<string, string | number> = { limit: limit + 1 };
+    if (workspace) {
+      predicates.push("json_extract(metadata,'$.workspace')=$workspace");
+      params.workspace = workspace;
+    }
+    if (cursor) {
+      predicates.push("(json_extract(metadata,'$.updatedAt'),id)<($at,$id)");
+      params.at = cursor.updatedAt;
+      params.id = cursor.id;
+    }
+    const rows = this.db
+      .prepare(`SELECT id,json_extract(metadata,'$.title') AS title,json_extract(metadata,'$.workspace') AS workspace,json_extract(metadata,'$.updatedAt') AS updatedAt
+      FROM threads ${predicates.length ? "WHERE " + predicates.join(" AND ") : ""}
+      ORDER BY updatedAt DESC,id DESC LIMIT $limit`)
+      .all(params);
+    const items = rows.slice(0, limit).map((row) => ({
+      id: String(row.id),
+      title: String(row.title),
+      workspace: String(row.workspace),
+      updatedAt: String(row.updatedAt),
+    }));
+    const tail = items.at(-1);
+    return { items, nextCursor: rows.length > limit && tail ? { updatedAt: tail.updatedAt, id: tail.id } : null };
+  }
+
+  projects(): string[] {
     return this.db
-      .prepare("SELECT metadata FROM threads ORDER BY json_extract(metadata,'$.updatedAt') DESC")
+      .prepare(`SELECT json_extract(metadata,'$.workspace') AS workspace FROM threads GROUP BY workspace
+      ORDER BY max(json_extract(metadata,'$.updatedAt')) DESC,max(id) DESC`)
       .all()
-      .map((row) => parseThreadMetadata(String(row.metadata)))
-      .map((thread) => ({ ...thread, messages: [] }));
+      .map((row) => String(row.workspace));
   }
 
-  private path(id: string, leaf: string | null) {
+  workspaceThreadIds(workspace: string) {
     return this.db
-      .prepare(`WITH RECURSIVE path AS (
-      SELECT * FROM items WHERE thread_id=$thread AND id=$leaf UNION ALL
-      SELECT i.* FROM items i JOIN path p ON i.thread_id=p.thread_id AND i.id=p.parent_id
-    ) SELECT p.id,p.value,p.turn_id,t.status,t.started_at,t.completed_at,t.duration_ms,m.provider_id,m.model
-      FROM path p
-      LEFT JOIN thread_turns t ON t.id=p.turn_id
-      LEFT JOIN turn_models m ON m.turn_id=p.turn_id
-      ORDER BY p.sequence`)
-      .all({ thread: id, leaf });
+      .prepare("SELECT id FROM threads WHERE json_extract(metadata,'$.workspace')=?")
+      .all(workspace)
+      .map((row) => String(row.id));
   }
 
-  get(id: string, selectedLeaf?: string): LocalThread {
+  runningThreadIds() {
+    return this.db
+      .prepare("SELECT id FROM threads WHERE json_extract(metadata,'$.status')='running'")
+      .all()
+      .map((row) => String(row.id));
+  }
+
+  page(id: string, cursor?: string) {
+    return this.read(id, cursor, true);
+  }
+  get(id: string, selectedLeaf?: string) {
+    return this.read(id, selectedLeaf, false);
+  }
+  private threadRow(id: string) {
     const row = this.db.prepare("SELECT metadata,leaf_id FROM threads WHERE id=?").get(id);
     if (!row) throw new Error("本地会话不存在");
-    const metadata = parseThreadMetadata(String(row.metadata));
-    const messages = this.path(id, selectedLeaf ?? (row.leaf_id as string | null)).map(readJournalMessage);
-    return { ...metadata, messages, branches: this.branches(id, messages) };
+    return row;
   }
-
-  private branches(id: string, path: UIMessage[]): NonNullable<LocalThread["branches"]> {
+  metadata(id: string) {
+    return parseThreadMetadata(String(this.threadRow(id).metadata));
+  }
+  private read(id: string, leaf: string | undefined, paged: boolean): LocalThread {
+    const row = this.threadRow(id);
+    const weight = paged ? "length(CAST(i.value AS BLOB))" : "0";
+    const path = this.db
+      .prepare(`WITH RECURSIVE path(id,parent_id,sequence,depth,bytes) AS (
+      SELECT i.id,i.parent_id,i.sequence,1,${weight} FROM items i WHERE i.thread_id=$thread AND i.id=$leaf
+      UNION ALL SELECT i.id,i.parent_id,i.sequence,p.depth+1,p.bytes+${weight} FROM path p
+        JOIN items i ON i.thread_id=$thread AND i.id=p.parent_id AND i.sequence<p.sequence
+        ${paged ? "WHERE p.depth<40 AND p.bytes+length(CAST(i.value AS BLOB))<=1048576" : ""}
+    ) SELECT p.id,p.parent_id,i.value,i.turn_id,t.status,t.started_at,t.completed_at,t.duration_ms,m.provider_id,m.model
+      FROM path p CROSS JOIN items i ON i.thread_id=$thread AND i.id=p.id
+      LEFT JOIN thread_turns t ON t.id=i.turn_id LEFT JOIN turn_models m ON m.turn_id=i.turn_id ORDER BY p.sequence`)
+      .all({ thread: id, leaf: leaf ?? row.leaf_id ?? null });
+    if (leaf && !path.length) throw new Error("本地历史消息不存在");
+    const messages = path.map(readJournalMessage);
+    return {
+      ...parseThreadMetadata(String(row.metadata)),
+      messages,
+      branches: this.branches(id, messages),
+      historyCursor: paged ? ((path[0]?.parent_id as string | null) ?? null) : null,
+    };
+  }
+  private branches(id: string, messages: UIMessage[]): NonNullable<LocalThread["branches"]> {
+    if (!messages.length) return [];
+    // Drive SQLite from the small page. Reordering this join starts a thread-wide index scan.
     const rows = this.db
-      .prepare(
-        "SELECT id,parent_id,created_at,sequence,json_extract(value,'$.role') AS role FROM items WHERE thread_id=? ORDER BY sequence DESC",
-      )
-      .all(id);
-    const leaves = new Map<string, { id: string; sequence: number }>();
-    type Candidate = NonNullable<LocalThread["branches"]>[number]["candidates"][number];
-    const children = new Map<string | null, Candidate[]>();
-    for (const row of rows) {
-      const key = String(row.id),
-        parent = row.parent_id as string | null;
-      const leaf = leaves.get(key) ?? { id: key, sequence: Number(row.sequence) };
-      if (parent && leaf.sequence > (leaves.get(parent)?.sequence ?? -1)) leaves.set(parent, leaf);
-      const siblings = children.get(parent) ?? [];
-      siblings.push({
-        message_id: key,
-        leaf_message_id: leaf.id,
-        role: row.role as UIMessage["role"],
-        created_at: String(row.created_at),
+      .prepare(`WITH RECURSIVE siblings AS MATERIALIZED (
+      SELECT s.id AS selected,c.id,c.parent_id,c.sequence,c.created_at,json_extract(c.value,'$.role') AS role
+      FROM json_each($ids) j CROSS JOIN items s ON s.thread_id=$thread AND s.id=j.value
+      CROSS JOIN items c ON c.thread_id=$thread AND c.parent_id IS s.parent_id
+      WHERE EXISTS(SELECT 1 FROM items x WHERE x.thread_id=$thread AND x.parent_id IS s.parent_id AND x.id!=s.id)
+    ), tree(root,id,sequence) AS (
+      SELECT id,id,sequence FROM siblings UNION ALL
+      SELECT t.root,i.id,i.sequence FROM tree t CROSS JOIN items i ON i.thread_id=$thread AND i.parent_id=t.id AND i.sequence>t.sequence
+    ), leaves AS (SELECT root,id,max(sequence) FROM tree GROUP BY root)
+    SELECT s.*,l.id AS leaf FROM siblings s JOIN leaves l ON l.root=s.id ORDER BY s.sequence`)
+      .all({ thread: id, ids: JSON.stringify(messages.map((m) => m.id)) });
+    const groups = new Map<string, NonNullable<LocalThread["branches"]>[number]>();
+    for (const r of rows) {
+      const selected = String(r.selected);
+      const group = groups.get(selected) ?? {
+        selected_message_id: selected,
+        parent_message_id: r.parent_id as string | null,
+        candidates: [],
+      };
+      group.candidates.push({
+        message_id: String(r.id),
+        leaf_message_id: String(r.leaf),
+        role: r.role as UIMessage["role"],
+        created_at: String(r.created_at),
       });
-      children.set(parent, siblings);
+      groups.set(selected, group);
     }
-    return path.flatMap((message, index) => {
-      const parent = path[index - 1]?.id ?? null;
-      const candidates = children.get(parent) ?? [];
-      return candidates.length > 1
-        ? [{ parent_message_id: parent, selected_message_id: message.id, candidates: candidates.reverse() }]
-        : [];
-    });
+    return [...groups.values()];
   }
 
   save(thread: LocalThread, changePath = false, durationMs?: number): string | null {
-    const { messages, branches: _branches, ...metadata } = thread;
+    const { messages, branches: _branches, historyCursor: _historyCursor, ...metadata } = thread;
     this.db.exec("BEGIN IMMEDIATE");
     try {
       this.db
@@ -385,9 +453,6 @@ export class LocalJournal {
       const oldLeaf = this.db.prepare("SELECT leaf_id FROM threads WHERE id=?").get(thread.id)?.leaf_id as
         | string
         | null;
-      if (!changePath && oldLeaf && !messages.some((message) => message.id === oldLeaf)) {
-        throw new Error("local rollout history is not append-only");
-      }
       // A detached fork owns its snapshot. For existing items the original Turn binding wins on every save.
       const turnMessage =
         "json_remove($message, '$.metadata.startedAt', '$.metadata.completedAt', '$.metadata.durationMs')";
@@ -401,7 +466,10 @@ export class LocalJournal {
       let seq = Number(
         this.db.prepare("SELECT COALESCE(MAX(sequence),-1) AS seq FROM items WHERE thread_id=?").get(thread.id)?.seq,
       );
-      for (const [index, message] of messages.entries()) {
+      const first = changePath || !oldLeaf ? 0 : messages.findLastIndex((m) => m.id === oldLeaf);
+      if (first < 0) throw new Error("local rollout history is not append-only");
+      for (let index = first; index < messages.length; index++) {
+        const message = messages[index]!;
         if (
           !insert.run({
             thread: thread.id,
@@ -417,7 +485,7 @@ export class LocalJournal {
       }
       this.db.prepare("UPDATE threads SET leaf_id=? WHERE id=?").run(messages.at(-1)?.id ?? null, thread.id);
       if (changePath) this.db.prepare("DELETE FROM context_checkpoints WHERE thread_id=?").run(thread.id);
-      thread.branches = this.branches(thread.id, messages);
+      if (changePath) thread.branches = this.branches(thread.id, messages);
       const last = messages.at(-1);
       if (thread.turnId && thread.status !== "running" && last?.role === "assistant") {
         // Publish the same committed assistant message that a reopened thread uses for continuation.

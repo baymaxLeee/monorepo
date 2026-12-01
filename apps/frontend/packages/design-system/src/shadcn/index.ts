@@ -35,7 +35,6 @@ export * from "./label";
 export * from "./marker";
 export * from "../controls/menu";
 export * from "./message";
-export * from "./message-scroller";
 export * from "./menubar";
 export * from "./native-select";
 export * from "./navigation-menu";

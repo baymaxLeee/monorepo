@@ -46,15 +46,22 @@ WHERE id = $3 AND user_id = $4 AND tenant_id = $5 AND workspace_id = $6
 RETURNING *;
 
 -- name: ListConversations :many
-SELECT *
+SELECT id, title, updated_at
 FROM conversations
 WHERE user_id = $1 AND tenant_id = $2 AND workspace_id = $3 AND state = 'ready'
-ORDER BY updated_at DESC;
+    AND (updated_at, id) < (sqlc.arg(before_time)::timestamptz, sqlc.arg(before_id)::varchar)
+ORDER BY updated_at DESC, id DESC
+LIMIT sqlc.arg(page_limit)::integer;
 
 -- name: GetConversation :one
 SELECT *
 FROM conversations
 WHERE id = $1 AND user_id = $2 AND tenant_id = $3 AND workspace_id = $4;
+
+-- name: RecordConversationActivity :exec
+UPDATE conversations SET updated_at = $1
+WHERE id = $2 AND user_id = $3 AND tenant_id = $4 AND workspace_id = $5
+    AND state = 'ready' AND updated_at < $1;
 
 -- name: UpdateConversationTitle :one
 UPDATE conversations SET title = $1, updated_at = NOW()

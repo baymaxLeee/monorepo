@@ -39,7 +39,7 @@ vi.mock("@repo/runtime/desktop", () => {
   const bridge = {
     createThread: mocks.local,
     info: mocks.info,
-    listThreads: mocks.list,
+    listProjects: mocks.list,
     removeThread: mocks.remove,
     selectWorkspace: mocks.selectWorkspace,
     send: mocks.send,
@@ -131,7 +131,7 @@ beforeEach(() => {
   mocks.desktop = false;
   mocks.create.mockResolvedValue({ id: "cloud" });
   mocks.local.mockResolvedValue({ id: "local" });
-  mocks.list.mockResolvedValue([{ workspace: "/projects/monorepo" }]);
+  mocks.list.mockResolvedValue(["/projects/monorepo"]);
   mocks.info.mockResolvedValue({ platform: "darwin", localAvailable: true, origin: "app://platform" });
   mocks.selectWorkspace.mockResolvedValue("/projects/new-project");
   mocks.send.mockResolvedValue(undefined);

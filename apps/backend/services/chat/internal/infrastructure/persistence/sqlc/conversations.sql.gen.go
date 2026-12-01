@@ -283,49 +283,46 @@ func (q *Queries) GetStepProviderOwner(ctx context.Context, runtimeThreadID *str
 }
 
 const listConversations = `-- name: ListConversations :many
-SELECT id, state, operation, runtime_thread_id, create_request_id, create_fingerprint, runtime_request, source_conversation_id, source_message_id, user_id, tenant_id, workspace_id, title, plugin_selections_json, attempt_count, next_attempt_at, last_error, created_at, updated_at, plugin_bindings_source
+SELECT id, title, updated_at
 FROM conversations
 WHERE user_id = $1 AND tenant_id = $2 AND workspace_id = $3 AND state = 'ready'
-ORDER BY updated_at DESC
+    AND (updated_at, id) < ($4::timestamptz, $5::varchar)
+ORDER BY updated_at DESC, id DESC
+LIMIT $6::integer
 `
 
 type ListConversationsParams struct {
 	UserID      string
 	TenantID    string
 	WorkspaceID string
+	BeforeTime  pgtype.Timestamptz
+	BeforeID    string
+	PageLimit   int32
 }
 
-func (q *Queries) ListConversations(ctx context.Context, arg ListConversationsParams) ([]Conversation, error) {
-	rows, err := q.db.Query(ctx, listConversations, arg.UserID, arg.TenantID, arg.WorkspaceID)
+type ListConversationsRow struct {
+	ID        string
+	Title     string
+	UpdatedAt pgtype.Timestamptz
+}
+
+func (q *Queries) ListConversations(ctx context.Context, arg ListConversationsParams) ([]ListConversationsRow, error) {
+	rows, err := q.db.Query(ctx, listConversations,
+		arg.UserID,
+		arg.TenantID,
+		arg.WorkspaceID,
+		arg.BeforeTime,
+		arg.BeforeID,
+		arg.PageLimit,
+	)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Conversation{}
+	items := []ListConversationsRow{}
 	for rows.Next() {
-		var i Conversation
-		if err := rows.Scan(
-			&i.ID,
-			&i.State,
-			&i.Operation,
-			&i.RuntimeThreadID,
-			&i.CreateRequestID,
-			&i.CreateFingerprint,
-			&i.RuntimeRequest,
-			&i.SourceConversationID,
-			&i.SourceMessageID,
-			&i.UserID,
-			&i.TenantID,
-			&i.WorkspaceID,
-			&i.Title,
-			&i.PluginSelectionsJson,
-			&i.AttemptCount,
-			&i.NextAttemptAt,
-			&i.LastError,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-			&i.PluginBindingsSource,
-		); err != nil {
+		var i ListConversationsRow
+		if err := rows.Scan(&i.ID, &i.Title, &i.UpdatedAt); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -334,6 +331,31 @@ func (q *Queries) ListConversations(ctx context.Context, arg ListConversationsPa
 		return nil, err
 	}
 	return items, nil
+}
+
+const recordConversationActivity = `-- name: RecordConversationActivity :exec
+UPDATE conversations SET updated_at = $1
+WHERE id = $2 AND user_id = $3 AND tenant_id = $4 AND workspace_id = $5
+    AND state = 'ready' AND updated_at < $1
+`
+
+type RecordConversationActivityParams struct {
+	UpdatedAt   pgtype.Timestamptz
+	ID          string
+	UserID      string
+	TenantID    string
+	WorkspaceID string
+}
+
+func (q *Queries) RecordConversationActivity(ctx context.Context, arg RecordConversationActivityParams) error {
+	_, err := q.db.Exec(ctx, recordConversationActivity,
+		arg.UpdatedAt,
+		arg.ID,
+		arg.UserID,
+		arg.TenantID,
+		arg.WorkspaceID,
+	)
+	return err
 }
 
 const recordConversationSagaFailure = `-- name: RecordConversationSagaFailure :one

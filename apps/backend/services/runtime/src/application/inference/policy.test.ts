@@ -106,6 +106,15 @@ test("relay emits native provider parts and strips provider persistence/diagnost
   assert.equal(f.calls[0]?.providerOptions, undefined);
   assert.equal(f.calls[0]?.includeRawChunks, false);
 });
+test("a long relay response finishes across individually valid records", async () => {
+  const part = { type: "text-delta" as const, id: "t", delta: "x".repeat(1024 * 1024) };
+  const f = fixture([{ type: "text-start", id: "t" }, ...Array(9).fill(part), { type: "text-end", id: "t" }, finish]);
+  const parts = await responseParts(await inferenceResponse(f.provider, request(), new AbortController().signal));
+  assert.equal(parts.at(-1)?.type, "finish");
+  assert.equal(parts.filter((item) => item.type === "text-delta").length, 9);
+  assert.equal(f.calls.length, 1);
+});
+
 test("relay forwards a constrained structured response format", async () => {
   const f = fixture();
   const payload = request();
@@ -424,4 +433,11 @@ test("pre-aborted requests do not call a model", async () => {
   abort.abort();
   await assert.rejects(inferenceResponse(f.provider, request(), abort.signal));
   assert.equal(f.calls.length, 0);
+});
+
+test("the relay rejects one oversized provider record", async () => {
+  const f = fixture([{ type: "text-delta", id: "t", delta: "x".repeat(8 * 1024 * 1024) }, finish]);
+  const parts = await responseParts(await inferenceResponse(f.provider, request(), new AbortController().signal));
+  assert.equal(parts.at(-1)?.type, "error");
+  assert.ok(!parts.some((part) => part.type === "text-delta"));
 });

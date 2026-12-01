@@ -28,6 +28,9 @@ import {
   deleteSession,
   unfinishedSessionTurnId,
   getFeedbackTarget,
+  getSession,
+  getSessionHistory,
+  createMessage,
   listMessages,
   selectSessionHistory,
   updateSessionExecutionPolicy,
@@ -2134,3 +2137,75 @@ test(
     }
   },
 );
+
+test("UI pages walk backwards on one branch while execution can read its entire path", { skip: !enabled }, async () => {
+  const { sessionId } = await createSession();
+  const ids: string[] = [];
+  try {
+    for (let i = 0; i < 88; i++) {
+      const item = await createMessage({
+        sessionId,
+        role: "user",
+        content: { version: 2, parts: textParts(String(i)) },
+        parentMessageId: ids.at(-1),
+        select: true,
+      });
+      ids.push(item.id);
+    }
+    const sibling = await createMessage({
+      sessionId,
+      role: "assistant",
+      content: { version: 2, parts: textParts("other branch") },
+      parentMessageId: ids[46],
+      branchIndex: 1,
+    });
+    const latest = await getSession(sessionId);
+    assert.deepEqual(
+      latest.messages.map((m) => m.id),
+      ids.slice(48),
+    );
+    assert.equal(latest.history_cursor, ids[47]);
+    const older = await getSessionHistory(sessionId, latest.history_cursor!);
+    assert.deepEqual(
+      older.messages.map((m) => m.id),
+      ids.slice(8, 48),
+    );
+    assert.deepEqual(
+      older.branches[0]?.candidates.map((c) => c.leaf_message_id),
+      [ids.at(-1), sibling.id],
+    );
+    const oldest = await getSessionHistory(sessionId, older.history_cursor!);
+    assert.deepEqual(
+      oldest.messages.map((m) => m.id),
+      ids.slice(0, 8),
+    );
+    assert.equal(oldest.history_cursor, null);
+    assert.deepEqual(
+      (await listMessages(sessionId)).map((m) => m.id),
+      ids,
+    );
+    await assert.rejects(getSessionHistory("other-thread", ids[0]!), /not found/);
+    const large = await createMessage({
+      sessionId,
+      role: "assistant",
+      content: { version: 2, parts: textParts("界".repeat(360000)) },
+      parentMessageId: ids.at(-1),
+      select: true,
+    });
+    const single = await getSession(sessionId);
+    assert.deepEqual(
+      single.messages.map((m) => m.id),
+      [large.id],
+    );
+    assert.equal(single.history_cursor, ids.at(-1));
+    assert.deepEqual(
+      (await getSessionHistory(sessionId, latest.history_cursor!)).messages.map((m) => m.id),
+      ids.slice(8, 48),
+    );
+    // A corrupt parent that points forward must fail closed at the execution boundary.
+    await getDb().update(threadItems).set({ parentItemId: large.id }).where(eq(threadItems.id, ids[0]!));
+    await assert.rejects(listMessages(sessionId), /missing or unordered parent/);
+  } finally {
+    await deleteSession(sessionId);
+  }
+});
