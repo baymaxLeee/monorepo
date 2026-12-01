@@ -27,6 +27,8 @@ type StartTaskInput =
       payload: Extract<CreateTaskInput, { type: "video-generation" }>["payload"];
     };
 
+type CancelTaskInput = Pick<StartTaskInput, "type" | "ownerRef">;
+
 export async function startTask(input: StartTaskInput): Promise<Task> {
   if (input.type === "image-generation") {
     return workerClient().startTask({
@@ -48,7 +50,7 @@ export async function getTask(id: string, ownerRef: string): Promise<Task> {
   return workerClient().getTask(id, { owner_service: "runtime", owner_ref: ownerRef });
 }
 
-export async function cancelTaskByOwner(input: StartTaskInput): Promise<Task> {
+export async function cancelTaskByOwner(input: CancelTaskInput): Promise<Task> {
   return workerClient().cancelTaskByOwner({
     type: input.type,
     owner_service: "runtime",

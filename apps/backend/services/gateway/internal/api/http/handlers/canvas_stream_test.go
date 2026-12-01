@@ -9,11 +9,16 @@ import (
 
 type deadlineRecorder struct {
 	*httptest.ResponseRecorder
-	cleared bool
+	readCleared  bool
+	writeCleared bool
 }
 
 func (w *deadlineRecorder) SetWriteDeadline(deadline time.Time) error {
-	w.cleared = deadline.IsZero()
+	w.writeCleared = deadline.IsZero()
+	return nil
+}
+func (w *deadlineRecorder) SetReadDeadline(deadline time.Time) error {
+	w.readCleared = deadline.IsZero()
 	return nil
 }
 func TestCanvasEventStreamClearsEdgeWriteDeadline(t *testing.T) {
@@ -28,27 +33,32 @@ func TestCanvasEventStreamClearsEdgeWriteDeadline(t *testing.T) {
 		proxy := &deadlineAwareProxy{service: "canvas-server", externalPrefix: "/api/canvas-server", inner: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })}
 		writer := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
 		proxy.ServeHTTP(writer, httptest.NewRequest(tc.method, tc.path, nil))
-		if writer.cleared != tc.want {
-			t.Errorf("%s cleared deadline = %v, want %v", tc.path, writer.cleared, tc.want)
+		if writer.writeCleared != tc.want {
+			t.Errorf("%s cleared deadline = %v, want %v", tc.path, writer.writeCleared, tc.want)
 		}
 	}
 }
 
-func TestChatStreamsClearEdgeWriteDeadline(t *testing.T) {
+func TestChatLongLivedRequestsClearEdgeDeadlines(t *testing.T) {
 	for _, tc := range []struct {
-		method string
-		path   string
-		want   bool
+		method    string
+		path      string
+		wantRead  bool
+		wantWrite bool
 	}{
-		{http.MethodPost, "/api/chat-server/conversations/conversation/stream", true},
-		{http.MethodPost, "/api/chat-server/local-inference/stream", true},
-		{http.MethodGet, "/api/chat-server/local-inference/config", false},
+		{http.MethodPost, "/api/chat-server/conversations/conversation/stream", false, true},
+		{http.MethodPost, "/api/chat-server/local-inference/stream", false, true},
+		{http.MethodPost, "/api/chat-server/local-inference/media", true, true},
+		{http.MethodGet, "/api/chat-server/local-inference/config", false, false},
 	} {
 		proxy := &deadlineAwareProxy{service: "chat-server", externalPrefix: "/api/chat-server", inner: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })}
 		writer := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
 		proxy.ServeHTTP(writer, httptest.NewRequest(tc.method, tc.path, nil))
-		if writer.cleared != tc.want {
-			t.Errorf("%s cleared deadline = %v, want %v", tc.path, writer.cleared, tc.want)
+		if writer.readCleared != tc.wantRead || writer.writeCleared != tc.wantWrite {
+			t.Errorf(
+				"%s cleared read/write deadlines = %v/%v, want %v/%v",
+				tc.path, writer.readCleared, writer.writeCleared, tc.wantRead, tc.wantWrite,
+			)
 		}
 	}
 }
@@ -82,6 +92,7 @@ func TestGatewayDefaultTimeoutExcludesLongLivedTransfers(t *testing.T) {
 		{"chat-server", http.MethodGet, "/api/chat-server", "/api/chat-server/conversations/c", true},
 		{"chat-server", http.MethodPost, "/api/chat-server", "/api/chat-server/conversations/c/stream", false},
 		{"chat-server", http.MethodPost, "/api/chat-server", "/api/chat-server/local-inference/stream", false},
+		{"chat-server", http.MethodPost, "/api/chat-server", "/api/chat-server/local-inference/media", false},
 		{"canvas-server", http.MethodGet, "/api/canvas-server", "/api/canvas-server/projects/p/canvases/c/events", false},
 		{"storage-server", http.MethodPut, "/api/storage-server", "/api/storage-server/uploads/u", false},
 	} {

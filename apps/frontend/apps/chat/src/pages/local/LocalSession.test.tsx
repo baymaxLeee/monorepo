@@ -107,6 +107,7 @@ vi.mock("@repo/ai-elements/conversation", async (importOriginal) => ({
     placeholder,
     loading,
     submitWhileLoading,
+    maxFiles,
     onSubmit,
     onStop,
     footerStartRender,
@@ -116,6 +117,7 @@ vi.mock("@repo/ai-elements/conversation", async (importOriginal) => ({
     placeholder: string;
     loading?: boolean;
     submitWhileLoading?: boolean;
+    maxFiles: number;
     onSubmit: (value: PromptInputValue) => void;
     onStop?: () => void;
     footerStartRender: () => ReactNode;
@@ -129,6 +131,7 @@ vi.mock("@repo/ai-elements/conversation", async (importOriginal) => ({
         <span>{placeholder}</span>
         <span data-testid="composer-loading">{String(Boolean(loading))}</span>
         <span data-testid="submit-while-loading">{String(Boolean(submitWhileLoading))}</span>
+        {maxFiles > 0 && <button>添加附件</button>}
         {footerStartRender()}
         {footerEndRender()}
         <button onClick={() => onSubmit(promptValue)}>发送测试</button>
@@ -449,6 +452,7 @@ test.each(["idle", "running", "waiting"] as const)(
     const f = fixture(status);
     render(<LocalSession bridge={f.bridge} initial={f.thread} transport={f.transport} />);
     await screen.findByText(/模型 test-model/);
+    expect(screen.getByRole("button", { name: "添加附件" })).toBeTruthy();
 
     fireEvent.click(screen.getByText("切换模型"));
     await waitFor(() => expect(f.bridge.setModelBinding).toHaveBeenCalledWith("local", "provider-2", "medium"));

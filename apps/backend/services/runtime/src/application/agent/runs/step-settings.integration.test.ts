@@ -36,7 +36,8 @@ for (const authorized of [true, false])
         .values({
           id: sessionId,
           createRequestId: identifier("create"),
-          model: "test-model",
+          // Thread creation persists the selection without creating or resolving a Turn.
+          model: "",
           providerId: "test-provider",
           createdAt: new Date(),
           updatedAt: new Date(),

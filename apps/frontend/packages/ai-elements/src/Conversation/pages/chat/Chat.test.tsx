@@ -328,6 +328,17 @@ function render(element: ReactElement) {
   });
 }
 
+test("a running attachment-only follow-up admits the uploaded file to the active run", async () => {
+  state.submitInput.mockImplementation(async (_id, runId, input) => ({
+    clientMessageId: input.client_message_id, runId, text: input.text, mode: input.mode, state: "accepted",
+  }));
+  await mount();
+  fireEvent.click(screen.getByRole("button", { name: "发送已有会话附件" }));
+  await waitFor(() => expect(state.submitInput).toHaveBeenCalledWith("conversation", "run",
+    expect.objectContaining({ text: "请阅读并处理我附加的文件。", file_ids: ["upload"] }), expect.anything()));
+  expect(state.sendMessage).not.toHaveBeenCalled();
+});
+
 test("an attachment-only follow-up sends the uploaded document from the current conversation", async () => {
   state.status = "ready";
   state.serverActiveRunId = null;

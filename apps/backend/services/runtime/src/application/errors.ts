@@ -52,6 +52,13 @@ export class CapabilityBindingError extends AppError {
   }
 }
 
+export class MediaGenerationError extends AppError {
+  constructor(message: string, cause?: unknown) {
+    super(message, 502, "media_generation_failed");
+    this.cause = cause;
+  }
+}
+
 export class AgentRunCancelledError extends Error {
   readonly code = "agent_run_cancelled";
 

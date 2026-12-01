@@ -403,6 +403,31 @@ func TestLocalMediaInjectsTheAuthorizedCapabilitySnapshot(t *testing.T) {
 	}
 }
 
+func TestLocalMediaCancellationPassesThroughWithoutResolvingCapabilities(t *testing.T) {
+	handler, runtime := testRouter(&http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(`{"status":"cancelled"}`)),
+	})
+	body := `{"tool":"generate_video","ownerRef":"` + strings.Repeat("a", 64) + `"}`
+	request := scopedRequest(http.MethodPost, "/local-inference/media/cancel", strings.NewReader(body))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
+	}
+	if runtime.request.Method != http.MethodPost || runtime.request.Path != "/local-inference/media/cancel" {
+		t.Fatalf("runtime request = %s %s", runtime.request.Method, runtime.request.Path)
+	}
+	forwarded, err := io.ReadAll(runtime.request.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(forwarded) != body {
+		t.Fatalf("runtime request body = %s", forwarded)
+	}
+}
+
 func TestStepProviderRequiresRuntimeIdentityAndMappedSession(t *testing.T) {
 	handler, _ := testRouter(nil)
 	for _, tc := range []struct {

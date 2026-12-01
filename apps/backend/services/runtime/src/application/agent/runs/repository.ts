@@ -34,6 +34,7 @@ import type {
 } from "../../../infrastructure/persistence/schema.js";
 import { completedTurnTiming } from "../../../infrastructure/persistence/turn-timing.js";
 import { ConflictError, RequestError } from "../../errors.js";
+import type { SessionStepSettings } from "../../session-step-settings.js";
 import { parseSessionContextSnapshot, type SessionContextSnapshot } from "../context/context-snapshot.js";
 import {
   cancelPlanOutput,
@@ -64,7 +65,16 @@ export type ClaimedAgentRun = {
   historyRevision: number;
   historyMessageId: string;
   inputMessageId: string | null;
-} & ({ duplicate: false } | { duplicate: true; streaming: boolean });
+} & (
+  | {
+      duplicate: false;
+      /** Settings frozen at the boundary being entered, including a resumed client-tool step. */
+      settings: { reasoningEffort: string; approvalPolicy: string; permissionProfile: string };
+      /** Complete Session selection that the next model step must capture. */
+      stepSettings: SessionStepSettings;
+    }
+  | { duplicate: true; streaming: boolean }
+);
 
 export interface RunLeaseToken {
   runId: string;
@@ -682,12 +692,21 @@ export async function claimAgentRunOperation(input: {
       heartbeatAt: now,
       expiresAt: new Date(now.getTime() + RUN_LEASE_MS),
     });
+    const sessionSelectionChanged =
+      input.operation !== "tool-continuation" &&
+      (session.providerId !== input.providerId || session.model !== input.model);
+    const settingsRevision = sessionSelectionChanged ? session.settingsRevision + 1n : session.settingsRevision;
     await tx
       .update(threads)
       .set({
         ...(input.operation === "tool-continuation"
           ? {}
-          : { turnSequence: turnOrdinal, providerId: input.providerId, model: input.model }),
+          : {
+              turnSequence: turnOrdinal,
+              providerId: input.providerId,
+              model: input.model,
+              ...(sessionSelectionChanged ? { settingsRevision } : {}),
+            }),
         itemSequence: inputMessageId ? session.itemSequence + 1n : session.itemSequence,
         historyRevision: BigInt(historyRevision),
         selectedItemId: selectedMessageId,
@@ -700,6 +719,15 @@ export async function claimAgentRunOperation(input: {
       startedAt: turnStartedAt.toISOString(),
       duplicate: false as const,
       settings: { reasoningEffort, approvalPolicy, permissionProfile },
+      stepSettings: {
+        sessionId: input.sessionId,
+        revision: settingsRevision,
+        providerId: input.operation === "tool-continuation" ? session.providerId : input.providerId,
+        model: input.operation === "tool-continuation" ? session.model : input.model,
+        reasoningEffort: session.reasoningEffort as SessionStepSettings["reasoningEffort"],
+        approvalPolicy: session.approvalPolicy as SessionStepSettings["approvalPolicy"],
+        permissionProfile: session.permissionProfile as SessionStepSettings["permissionProfile"],
+      },
       historyRevision,
       historyMessageId,
       inputMessageId,

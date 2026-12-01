@@ -105,3 +105,13 @@ test("local image generation rejects an uploaded audio reference before Storage 
   });
   assert.equal(response.status, 400);
 });
+
+test("local media cancellation rejects an unstable owner identity", async () => {
+  markBootReady();
+  const response = await createApp().request("/local-inference/media/cancel", {
+    method: "POST",
+    headers: workloadHeaders,
+    body: JSON.stringify({ tool: "generate_video", ownerRef: "not-a-stable-owner-ref" }),
+  });
+  assert.equal(response.status, 400);
+});

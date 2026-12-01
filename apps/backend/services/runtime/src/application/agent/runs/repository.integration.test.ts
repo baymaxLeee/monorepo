@@ -188,6 +188,43 @@ test("different Sessions can run concurrently without a shared workspace lock", 
   }
 });
 
+test(
+  "Turn admission resolves complete step settings after an empty Thread was created",
+  { skip: !enabled },
+  async () => {
+    const thread = await createRuntimeSession({
+      request_id: identifier("create"),
+      provider_id: "test-provider",
+    });
+    const sessionId = thread.id;
+    try {
+      assert.equal(thread.model, "");
+      assert.equal((await getDb().select().from(threadTurns).where(eq(threadTurns.threadId, sessionId))).length, 0);
+
+      const claim = await claimSubmit(sessionId);
+      assert.equal(claim.duplicate, false);
+      if (claim.duplicate) throw new Error("new request unexpectedly reused an existing Turn");
+
+      const [session] = await getDb()
+        .select({ model: threads.model, settingsRevision: threads.settingsRevision })
+        .from(threads)
+        .where(eq(threads.id, sessionId));
+      assert.deepEqual(session, { model: "test-model", settingsRevision: 1n });
+      assert.deepEqual(claim.stepSettings, {
+        sessionId,
+        revision: 1n,
+        providerId: "test-provider",
+        model: "test-model",
+        reasoningEffort: "medium",
+        approvalPolicy: "on-request",
+        permissionProfile: ":workspace",
+      });
+    } finally {
+      await cleanup(sessionId);
+    }
+  },
+);
+
 test("Turn plugin snapshots are immutable and never persist connection grants", { skip: !enabled }, async () => {
   const { sessionId } = await createSession();
   try {
@@ -403,7 +440,7 @@ test(
 );
 
 test(
-  "session creation retries reuse the same Runtime session and reject changed input",
+  "Thread creation remains execution-free, reuses the same Runtime Session, and rejects changed input",
   { skip: !enabled },
   async () => {
     const requestId = identifier("create");
@@ -414,8 +451,11 @@ test(
       permission_profile: ":read-only",
     });
     try {
+      assert.equal(first.provider_id, "provider-a");
+      assert.equal(first.model, "");
       assert.equal(first.approval_policy, "unless-trusted");
       assert.equal(first.permission_profile, ":read-only");
+      assert.equal((await getDb().select().from(threadTurns).where(eq(threadTurns.threadId, first.id))).length, 0);
       const retry = await createRuntimeSession({
         request_id: requestId,
         provider_id: "provider-a",
@@ -870,6 +910,15 @@ test("client continuation validation and journal merge share the claim transacti
       reasoningEffort: "medium",
       approvalPolicy: "on-request",
       permissionProfile: ":workspace",
+    });
+    assert.deepEqual(continued.stepSettings, {
+      sessionId,
+      revision: 2n,
+      providerId: "new-provider",
+      model: "new-model",
+      reasoningEffort: "high",
+      approvalPolicy: "never",
+      permissionProfile: ":read-only",
     });
     assert.equal(continued.startedAt, claim.startedAt);
     assert.equal(continued.attemptEpoch, claim.attemptEpoch + 1n);

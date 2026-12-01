@@ -7,11 +7,12 @@ import { z } from "zod";
 
 import { webSearch } from "../../../application/agent/adapters/web-search.js";
 import { runImageMediaTask, runVideoMediaTask } from "../../../application/agent/tasks/media-task.js";
-import { RequestError } from "../../../application/errors.js";
+import { MediaGenerationError, RequestError } from "../../../application/errors.js";
 import { inferenceResponse } from "../../../application/inference/policy.js";
 import { resolveInferenceProvider } from "../../../application/inference/service.js";
 import { workspaceFilename } from "../../../application/workspace-paths.js";
 import { storageClient, uploadAsset } from "../../../infrastructure/clients/storage.js";
+import { cancelTaskByOwner } from "../../../infrastructure/clients/worker.js";
 import { mediaCapabilitiesSchema, providerCapabilitySchema } from "../../../infrastructure/provider/capability.js";
 
 export const localInferenceRoutes = new Hono();
@@ -89,6 +90,25 @@ const localMediaRequestSchema = z
     ]),
   })
   .strict();
+
+const localMediaCancelRequestSchema = z
+  .object({
+    tool: z.enum(["generate_images", "generate_video"]),
+    ownerRef: z.string().regex(/^[a-f0-9]{64}$/),
+  })
+  .strict();
+
+function mediaGenerationError(error: unknown): MediaGenerationError {
+  const detail = error instanceof Error ? error.message : "";
+  const message = /requires configured model/i.test(detail)
+    ? "未配置受支持的媒体模型"
+    : /cancelled/i.test(detail)
+      ? "媒体生成已取消"
+      : /endpoint|unavailable|temporarily|closed/i.test(detail)
+        ? "媒体模型端点暂时不可用，请检查模型配置或稍后重试"
+        : "媒体生成失败，请检查模型配置或稍后重试";
+  return new MediaGenerationError(message, error);
+}
 
 function localMediaFilename(prompt: string, extension: string): string {
   const slug =
@@ -168,36 +188,50 @@ localInferenceRoutes.post("/media", async (c) => {
   if (!parsed.success) throw new RequestError("Invalid local media generation capability");
   const { media, request } = parsed.data;
   const references = await publishLocalReferences(request, c.req.raw.signal);
+  c.req.raw.signal.throwIfAborted();
   c.header("Cache-Control", "no-store");
-  if (request.tool === "generate_images") {
-    const { result } = await runImageMediaTask({
+  try {
+    if (request.tool === "generate_images") {
+      const { result } = await runImageMediaTask({
+        ownerRef: request.ownerRef,
+        media,
+        request: request.input,
+        references,
+      });
+      return c.json({
+        kind: "image" as const,
+        files: await Promise.all(result.images.map(delivery)),
+        count: result.count,
+        failed: result.failed,
+      });
+    }
+    const filename =
+      workspaceFilename(request.input.filename ?? localMediaFilename(request.input.prompt, "mp4")) ??
+      "generated-video.mp4";
+    const { result } = await runVideoMediaTask({
       ownerRef: request.ownerRef,
       media,
       request: request.input,
       references,
-      signal: c.req.raw.signal,
+      filename,
     });
     return c.json({
-      kind: "image" as const,
-      files: await Promise.all(result.images.map(delivery)),
-      count: result.count,
-      failed: result.failed,
+      kind: "video" as const,
+      files: [await delivery(result.video)],
+      durationSeconds: result.durationSeconds,
     });
+  } catch (error) {
+    throw mediaGenerationError(error);
   }
-  const filename =
-    workspaceFilename(request.input.filename ?? localMediaFilename(request.input.prompt, "mp4")) ??
-    "generated-video.mp4";
-  const { result } = await runVideoMediaTask({
-    ownerRef: request.ownerRef,
-    media,
-    request: request.input,
-    references,
-    filename,
-    signal: c.req.raw.signal,
+});
+
+localInferenceRoutes.post("/media/cancel", async (c) => {
+  const request = localMediaCancelRequestSchema.safeParse(await c.req.json().catch(() => null));
+  if (!request.success) throw new RequestError("Invalid local media cancellation request");
+  const task = await cancelTaskByOwner({
+    type: request.data.tool === "generate_images" ? "image-generation" : "video-generation",
+    ownerRef: request.data.ownerRef,
   });
-  return c.json({
-    kind: "video" as const,
-    files: [await delivery(result.video)],
-    durationSeconds: result.durationSeconds,
-  });
+  c.header("Cache-Control", "no-store");
+  return c.json({ status: task.status });
 });

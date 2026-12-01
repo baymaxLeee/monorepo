@@ -118,17 +118,23 @@ type routeAwareTransport struct {
 }
 
 func (t *routeAwareTransport) RoundTrip(request *http.Request) (*http.Response, error) {
-	if isStreamingRequest(t.service, request.Method, request.URL.Path) {
+	if isLongLivedRequest(t.service, request.Method, request.URL.Path) {
 		return t.streaming.RoundTrip(request)
 	}
 	return t.ordinary.RoundTrip(request)
 }
 
-func isStreamingRequest(service, method, path string) bool {
+func isLongLivedRequest(service, method, path string) bool {
 	return (service == "chat-server" &&
 		(strings.HasSuffix(path, "/stream") ||
-			method == http.MethodPost && path == "/local-inference/stream")) ||
+			method == http.MethodPost && (path == "/local-inference/stream" || path == "/local-inference/media"))) ||
 		(service == "canvas-server" && method == http.MethodGet && strings.HasSuffix(path, "/events"))
+}
+
+func isLargeTransferRequest(service, method, path string) bool {
+	return (service == "storage-server" &&
+		(method == http.MethodPut || method == http.MethodPost || method == http.MethodGet || method == http.MethodHead)) ||
+		(service == "chat-server" && method == http.MethodPost && path == "/local-inference/media")
 }
 
 type deadlineAwareProxy struct {
@@ -141,17 +147,16 @@ type deadlineAwareProxy struct {
 func (p *deadlineAwareProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := stripServicePrefix(r.URL.Path, p.externalPrefix)
 	rc := http.NewResponseController(w)
-	streaming := isStreamingRequest(p.service, r.Method, path)
-	largeTransfer := p.service == "storage-server" &&
-		(r.Method == http.MethodPut || r.Method == http.MethodPost || r.Method == http.MethodGet || r.Method == http.MethodHead)
-	if streaming {
+	longLived := isLongLivedRequest(p.service, r.Method, path)
+	largeTransfer := isLargeTransferRequest(p.service, r.Method, path)
+	if longLived {
 		_ = rc.SetWriteDeadline(time.Time{})
 	}
 	if largeTransfer {
 		_ = rc.SetReadDeadline(time.Time{})
 		_ = rc.SetWriteDeadline(time.Time{})
 	}
-	if !streaming && !largeTransfer {
+	if !longLived && !largeTransfer {
 		ctx, cancel := context.WithTimeout(r.Context(), p.defaultTimeout)
 		defer cancel()
 		r = r.WithContext(ctx)

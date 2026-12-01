@@ -3,11 +3,22 @@ import { join } from "node:path";
 
 import { classifyModelNetworkFailure, type ModelNetworkFailureReason } from "@repo/agent-runtime";
 import { utilityProcess, type UtilityProcess } from "electron";
+import { z } from "zod";
 
 import type { DesktopEvent } from "../contracts/bridge.generated";
 import type { InferenceRelayError } from "../contracts/inference.generated";
 
 class IncompleteRelayStreamError extends Error {}
+
+const mediaRequestIdentitySchema = z.object({
+  tool: z.enum(["generate_images", "generate_video"]),
+  ownerRef: z.string().regex(/^[a-f0-9]{64}$/),
+});
+
+type ActiveRequest = {
+  controller: AbortController;
+  cancel?: () => Promise<void>;
+};
 
 const NETWORK_FAILURE_MESSAGES: Record<ModelNetworkFailureReason, string> = {
   dns: "模型服务域名解析失败",
@@ -56,10 +67,40 @@ async function rejectedInferenceError(response: Response): Promise<InferenceRela
   };
 }
 
+function waitForMediaReconnect(delayMs: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const finish = () => {
+      signal.removeEventListener("abort", abort);
+      resolve();
+    };
+    const abort = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    const timer = setTimeout(finish, delayMs);
+    signal.addEventListener("abort", abort, { once: true });
+  });
+}
+
+async function isRetryableMediaResponse(response: Response): Promise<boolean> {
+  if (![502, 503, 504].includes(response.status)) return false;
+  try {
+    const body: unknown = await response.clone().json();
+    return !(
+      body &&
+      typeof body === "object" &&
+      !Array.isArray(body) &&
+      (body as { code?: unknown }).code === "media_generation_failed"
+    );
+  } catch {
+    return true;
+  }
+}
+
 export class RuntimeHost {
   private child: UtilityProcess | null = null;
   private pending = new Map<string, { resolve(value: unknown): void; reject(error: Error): void }>();
-  private requests = new Map<string, AbortController>();
+  private requests = new Map<string, ActiveRequest>();
   private openPayload: unknown | null = null;
   private recovery: Promise<void> | null = null;
   private recoveryAttempts = 0;
@@ -81,7 +122,7 @@ export class RuntimeHost {
     child.on("exit", () => {
       if (this.child !== child) return;
       this.child = null;
-      for (const request of this.requests.values()) request.abort();
+      for (const request of this.requests.values()) request.controller.abort();
       this.requests.clear();
       for (const callback of this.pending.values())
         callback.reject(new Error("本地运行时退出；重新打开会话后可恢复历史"));
@@ -121,32 +162,42 @@ export class RuntimeHost {
       } else if (message.type === "event") this.emit(message.event as DesktopEvent);
       else if (message.type === "request") {
         const abort = new AbortController();
-        this.requests.set(id, abort);
         const method = String(message.method);
+        const parsedMediaIdentity =
+          method === "media" ? mediaRequestIdentitySchema.safeParse(message.payload) : undefined;
+        if (parsedMediaIdentity && !parsedMediaIdentity.success) {
+          child.postMessage({ type: "response", id, error: "媒体任务标识无效" });
+          return;
+        }
+        const mediaIdentity = parsedMediaIdentity?.data;
+        this.requests.set(id, {
+          controller: abort,
+          ...(mediaIdentity ? { cancel: () => this.cancelMedia(mediaIdentity) } : {}),
+        });
         const request =
           method === "config"
             ? this.fetchApi(
                 `/api/chat-server/local-inference/config?provider_id=${encodeURIComponent((message.payload as { providerId: string }).providerId)}&reasoning_effort=${encodeURIComponent((message.payload as { reasoningEffort: string }).reasoningEffort)}`,
                 { signal: AbortSignal.any([abort.signal, AbortSignal.timeout(15_000)]) },
               )
-            : method === "web-search" || method === "plugins" || method === "media"
-              ? this.fetchApi(
-                  method === "plugins"
-                    ? "/api/chat-server/local-inference/plugins/resolve"
-                    : method === "media"
-                      ? "/api/chat-server/local-inference/media"
+            : method === "media"
+              ? this.fetchMedia(message.payload, abort.signal)
+              : method === "web-search" || method === "plugins"
+                ? this.fetchApi(
+                    method === "plugins"
+                      ? "/api/chat-server/local-inference/plugins/resolve"
                       : "/api/chat-server/local-inference/web-search",
-                  {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify(message.payload),
-                    signal:
-                      method === "web-search"
-                        ? abort.signal
-                        : AbortSignal.any([abort.signal, AbortSignal.timeout(15_000)]),
-                  },
-                )
-              : Promise.reject(new Error("未知本地运行时请求"));
+                    {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify(message.payload),
+                      signal:
+                        method === "plugins"
+                          ? AbortSignal.any([abort.signal, AbortSignal.timeout(15_000)])
+                          : abort.signal,
+                    },
+                  )
+                : Promise.reject(new Error("未知本地运行时请求"));
         void request
           .then(async (response) => {
             if (!response.ok) throw new Error(await rejectedResponseMessage(response));
@@ -165,8 +216,49 @@ export class RuntimeHost {
           })
           .finally(() => this.requests.delete(id));
       } else if (message.type === "inference") void this.inference(child, id, message.body);
-      else if (message.type === "inference-cancel") this.requests.get(id)?.abort();
+      else if (message.type === "inference-cancel") {
+        const request = this.requests.get(id);
+        if (request?.cancel) {
+          void request.cancel().catch((error: unknown) => {
+            this.emit({
+              type: "runtime-error",
+              message: error instanceof Error ? `媒体任务取消确认失败：${error.message}` : "媒体任务取消确认失败",
+            });
+          });
+        }
+        request?.controller.abort();
+      }
     });
+  }
+  private async fetchMedia(payload: unknown, signal: AbortSignal): Promise<Response> {
+    let delayMs = 250;
+    for (;;) {
+      signal.throwIfAborted();
+      try {
+        const response = await this.fetchApi("/api/chat-server/local-inference/media", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+          signal,
+        });
+        if (!(await isRetryableMediaResponse(response))) return response;
+        await response.body?.cancel().catch(() => undefined);
+      } catch (error) {
+        if (signal.aborted) throw signal.reason;
+        if (!classifyModelNetworkFailure(error)) throw error;
+      }
+      await waitForMediaReconnect(delayMs, signal);
+      delayMs = Math.min(delayMs * 2, 5_000);
+    }
+  }
+  private async cancelMedia(identity: z.infer<typeof mediaRequestIdentitySchema>): Promise<void> {
+    const response = await this.fetchApi("/api/chat-server/local-inference/media/cancel", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(identity),
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!response.ok) throw new Error(await rejectedResponseMessage(response));
   }
   private async reopen() {
     this.spawn();
@@ -211,7 +303,7 @@ export class RuntimeHost {
   }
   private async inference(child: UtilityProcess, id: string, body: unknown) {
     const abort = new AbortController();
-    this.requests.set(id, abort);
+    this.requests.set(id, { controller: abort });
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
     try {
       const response = await this.fetchApi("/api/chat-server/local-inference/stream", {
@@ -278,7 +370,7 @@ export class RuntimeHost {
   }
   async close() {
     this.closing = true;
-    for (const request of this.requests.values()) request.abort();
+    for (const request of this.requests.values()) request.controller.abort();
     await this.recovery?.catch(() => undefined);
     const child = this.child;
     try {

@@ -371,7 +371,7 @@ export async function createAgentRunResponse(
 interface ClaimedAgentRunExecution {
   session: Awaited<ReturnType<typeof getSessionRow>>;
   provider: RuntimeProviderCapability;
-  claim: ClaimedAgentRun;
+  claim: Extract<ClaimedAgentRun, { duplicate: false }>;
   operation: AgentRunOperation;
   input: RunAgentInput;
   toolCatalog: ToolCatalog;
@@ -486,7 +486,7 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
       else pendingThreadSettingsEvents.push(event);
     };
     const turn = await runtimeTurn.start(async (scope) => {
-      const stepSettings = trackSessionStepSettings(sessionStepSettingsFromRow(session));
+      const stepSettings = trackSessionStepSettings(claim.stepSettings);
       scope.defer(() => stepSettings.close());
       stepSettings.subscribe(publishThreadSettings);
       // Register before the authoritative read so a concurrent notification wins
@@ -1024,6 +1024,12 @@ export async function resumeClaimedAgentRun(
         attemptEpoch: token.attemptEpoch,
         startedAt: run.startedAt,
         duplicate: false,
+        settings: {
+          reasoningEffort: execution.reasoningEffort,
+          approvalPolicy: execution.approvalPolicy,
+          permissionProfile: execution.permissionProfile,
+        },
+        stepSettings: sessionStepSettingsFromRow(session),
         historyRevision: envelope.historyRevision,
         historyMessageId: envelope.historyMessageId,
         inputMessageId: null,
