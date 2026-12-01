@@ -491,7 +491,9 @@ class RuntimeTests(unittest.TestCase):
         with (
             mock.patch("runner.os.getuid", return_value=0),
             mock.patch("runner.os.getgid", return_value=0),
-            mock.patch("runner.os.chown", side_effect=lambda path, uid, gid: ownership.append((pathlib.Path(path), uid, gid))),
+            mock.patch(
+                "runner.os.chown", side_effect=lambda path, uid, gid: ownership.append((pathlib.Path(path), uid, gid))
+            ),
         ):
             reset_directory(target, uid=1000, gid=1000)
 
