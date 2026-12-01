@@ -6,8 +6,9 @@ import { setTimeout as delay } from "node:timers/promises";
 import { eq, sql } from "drizzle-orm";
 
 import { getDb, getSql } from "../../../infrastructure/persistence/index.js";
-import { threads, threadTurns, turnSteps } from "../../../infrastructure/persistence/schema.js";
+import { assetClaimIntents, threads, threadTurns, turnSteps } from "../../../infrastructure/persistence/schema.js";
 import { startSessionStepSettingsListener } from "../../../infrastructure/persistence/session-step-settings.js";
+import { publishSessionFile } from "../../session-files.js";
 import {
   serializeSessionStepSettings,
   SESSION_STEP_SETTINGS_CHANNEL,
@@ -17,6 +18,7 @@ import {
 import { updateSessionModel, updateSessionExecutionPolicy } from "../../sessions.js";
 import { ToolCatalog } from "../tools/catalog.js";
 import { createAgentRunResponse } from "./run.js";
+import { acceptAgentRunInput } from "./steering.js";
 
 const enabled = process.env.RUNTIME_POSTGRES_INTEGRATION === "1";
 after(async () => {
@@ -61,6 +63,7 @@ for (const authorized of [true, false])
       };
       const requests: Array<{ url: string; body: Record<string, unknown> }> = [];
       let renewals = 0;
+      let attachmentId: string | undefined;
       globalThis.fetch = async (url, init) => {
         const endpoint = url instanceof Request ? url.url : String(url);
         if (endpoint.endsWith(`/internal/sessions/${sessionId}/providers/${next.id}`)) {
@@ -72,6 +75,38 @@ for (const authorized of [true, false])
         requests.push({ url: endpoint, body: JSON.parse(String(init?.body)) });
         const first = requests.length === 1;
         if (first) {
+          if (authorized) {
+            const file = await publishSessionFile({
+              sessionId,
+              assetId: randomUUID(),
+              revisionId: randomUUID(),
+              title: "README.md",
+              filename: "README.md",
+              mediaType: "text/markdown",
+              sizeBytes: 5,
+              sha256: "a".repeat(64),
+              workspacePath: "/workspace/sources/attachments/late/README.md",
+              idempotencyKey: identifier("upload"),
+              writerType: "user",
+            });
+            attachmentId = file.id;
+            const [turn] = await getDb().select().from(threadTurns).where(eq(threadTurns.threadId, sessionId));
+            await acceptAgentRunInput({
+              sessionId,
+              runId: turn!.id,
+              clientMessageId: "late-supplement",
+              mode: "follow-up",
+              parts: [
+                {
+                  type: "file",
+                  url: `/api/chat-server/sessions/${sessionId}/files/${file.id}/content`,
+                  mediaType: file.mime_type,
+                  filename: file.filename,
+                },
+                { type: "text", text: "Explain this file and continue." },
+              ],
+            });
+          }
           await updateSessionModel(sessionId, { providerId: next.id, model: next.model, reasoningEffort: "high" });
           await updateSessionExecutionPolicy(sessionId, { approvalPolicy: "never", permissionProfile: ":read-only" });
         }
@@ -175,6 +210,25 @@ for (const authorized of [true, false])
           requests.map(({ body }) => (body.reasoning as { effort: string }).effort),
           ["medium", "high"],
         );
+        const supplement = (requests[1]!.body.input as Array<{ role?: string; content?: unknown }>).find(
+          (item) => item.role === "user" && JSON.stringify(item.content).includes("Explain this file and continue."),
+        );
+        assert.match(JSON.stringify(supplement?.content), /sources\/attachments\/late\/README.md/);
+        const receipt = stream
+          .split("\n")
+          .filter((line) => line.startsWith("data: {"))
+          .map((line) => JSON.parse(line.slice(6)))
+          .find((part) => part.type === "steering-message");
+        assert.equal(receipt.id, "late-supplement");
+        assert.deepEqual(receipt.parts, [
+          {
+            type: "file",
+            url: `/api/chat-server/sessions/${sessionId}/files/${attachmentId}/content`,
+            mediaType: "text/markdown",
+            filename: "README.md",
+          },
+          { type: "text", text: "Explain this file and continue." },
+        ]);
         assert.equal(requests[1]?.body.max_output_tokens, 2048);
         assert.equal(requests[1]?.body.previous_response_id, undefined);
         assert.match(JSON.stringify(requests[1]?.body), /call_search/);
@@ -206,6 +260,7 @@ for (const authorized of [true, false])
         );
       } finally {
         globalThis.fetch = originalFetch;
+        if (attachmentId) await getDb().delete(assetClaimIntents).where(eq(assetClaimIntents.ownerId, attachmentId));
         await getDb().delete(threads).where(eq(threads.id, sessionId));
       }
     },

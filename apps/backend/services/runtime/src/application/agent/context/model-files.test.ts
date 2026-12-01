@@ -183,3 +183,22 @@ test("an unsupported image derivative leaves the original available to workspace
   assert.match(part.text, /sources\/attachments\/transfer\/note.txt/);
   await assert.rejects(project(14), /variant unavailable/);
 });
+
+test("steering history resolves nested files as authorized user attachments in their original order", async () => {
+  const note = { type: "file" as const, mediaType: "text/plain", url: fileUrl, filename: "note.txt" };
+  const parts = [{ type: "text" as const, text: "read this" }, note];
+  const journal: UIMessage[] = [
+    { id: "answer", role: "assistant", parts: [{ type: "steering-message", id: "supplement", parts }] },
+  ];
+  const replay = await transformFilePartsForModel(
+    journal,
+    context,
+    undefined,
+    async () => assert.fail("assistant file lookup"),
+    async () => file,
+  );
+  const model = await convertToModelMessages(replay);
+  assert.equal(model[0]?.role, "user");
+  assert.match(JSON.stringify(model[0]?.content), /read this.*sources\/attachments\/transfer\/note.txt/);
+  assert.deepEqual(journal[0]?.parts, [{ type: "steering-message", id: "supplement", parts }]);
+});

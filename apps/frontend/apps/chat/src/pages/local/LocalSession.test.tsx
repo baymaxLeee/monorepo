@@ -441,7 +441,13 @@ test("running input is admitted as a follow-up without creating another turn", a
   fireEvent.click(screen.getByText("发送测试"));
 
   await waitFor(() =>
-    expect(f.bridge.submitRunInput).toHaveBeenCalledWith("local", "turn", "创建文件", expect.any(String), "follow-up"),
+    expect(f.bridge.submitRunInput).toHaveBeenCalledWith(
+      "local",
+      "turn",
+      [{ type: "text", text: "创建文件" }],
+      expect.any(String),
+      "follow-up",
+    ),
   );
   expect(f.bridge.send).not.toHaveBeenCalled();
 });

@@ -272,7 +272,7 @@ async function start() {
               id,
               expectedTurnId: id,
               messageId: id,
-              text: z.string().trim().min(1).max(64_000),
+              parts: z.unknown().transform(parseLocalUserMessageParts),
               mode: z.enum(["follow-up", "next-turn"]),
             })
             .parse(payload),

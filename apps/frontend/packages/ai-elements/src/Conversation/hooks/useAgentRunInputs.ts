@@ -4,10 +4,11 @@ import {
   submitConversationAgentRunInput,
   type AgentRunInputStatus,
 } from "@repo/api/chat";
-import { randomId } from "@repo/shared";
+import type { Experimental_SteeringMessageUIPart } from "ai";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import type { PendingAgentInput } from "../components/PendingInputStack";
+import { useRunInputSubmission } from "./useRunInputSubmission";
 
 type PendingInput = AgentRunInputStatus;
 
@@ -82,27 +83,28 @@ export function useAgentRunInputs({
     };
   }, [conversationId, recoveryRunId]);
 
+  const submitDraft = useRunInputSubmission();
   const admit = useCallback(
-    async (text: string, mode: "follow-up" | "next-turn" = "follow-up") => {
+    async (parts: Experimental_SteeringMessageUIPart["parts"], mode: "follow-up" | "next-turn" = "follow-up") => {
       if (!activeRunId) throw new Error("当前运行标识尚未确认，请稍后重试");
-      const clientMessageId = randomId().replaceAll("-", "");
-      const input = await submitConversationAgentRunInput(
-        conversationId,
-        activeRunId,
-        {
-          expected_run_id: activeRunId,
-          client_message_id: clientMessageId,
-          text,
-          mode,
-        },
-        { skipErrorNotify: true },
-      );
-      setPending((current) =>
-        current.some((item) => item.clientMessageId === input.clientMessageId) ? current : [...current, input],
-      );
-      return input;
+      return submitDraft(JSON.stringify([conversationId, activeRunId, mode, parts]), async (clientMessageId) => {
+        const input = await submitConversationAgentRunInput(
+          conversationId,
+          activeRunId,
+          {
+            expected_run_id: activeRunId,
+            client_message_id: clientMessageId,
+            parts,
+            mode,
+          },
+          { skipErrorNotify: true },
+        );
+        setPending((current) =>
+          current.some((item) => item.clientMessageId === input.clientMessageId) ? current : [...current, input],
+        );
+      });
     },
-    [activeRunId, conversationId],
+    [activeRunId, conversationId, submitDraft],
   );
 
   const acknowledgeDelivered = useCallback((deliveredIds: ReadonlySet<string>) => {

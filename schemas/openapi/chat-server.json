@@ -3,6 +3,18 @@
     "schemas": {
       "AgentRunInput": {
         "additionalProperties": false,
+        "oneOf": [
+          {
+            "required": [
+              "text"
+            ]
+          },
+          {
+            "required": [
+              "parts"
+            ]
+          }
+        ],
         "properties": {
           "client_message_id": {
             "maxLength": 64,
@@ -22,6 +34,61 @@
             ],
             "type": "string"
           },
+          "parts": {
+            "items": {
+              "oneOf": [
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "text": {
+                      "maxLength": 64000,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "type": {
+                      "enum": [
+                        "text"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "text"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "filename": {
+                      "type": "string"
+                    },
+                    "mediaType": {
+                      "type": "string"
+                    },
+                    "type": {
+                      "enum": [
+                        "file"
+                      ],
+                      "type": "string"
+                    },
+                    "url": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "url",
+                    "mediaType"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "minItems": 1,
+            "type": "array"
+          },
           "text": {
             "maxLength": 64000,
             "minLength": 1,
@@ -31,7 +98,6 @@
         "required": [
           "expected_run_id",
           "client_message_id",
-          "text",
           "mode"
         ],
         "type": "object"

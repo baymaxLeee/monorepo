@@ -13,7 +13,23 @@ export const AgentRunInputMode = {
   "next-turn": "next-turn",
 } as const;
 
-export interface AgentRunInput {
+export type AgentRunInputPartsItem =
+  | {
+      /**
+       * @minLength 1
+       * @maxLength 64000
+       */
+      text: string;
+      type: "text";
+    }
+  | {
+      filename?: string;
+      mediaType: string;
+      type: "file";
+      url: string;
+    };
+
+export type AgentRunInput = unknown & {
   /**
    * @minLength 8
    * @maxLength 64
@@ -26,12 +42,14 @@ export interface AgentRunInput {
    */
   expected_run_id: string;
   mode: AgentRunInputMode;
+  /** @minItems 1 */
+  parts?: AgentRunInputPartsItem[];
   /**
    * @minLength 1
    * @maxLength 64000
    */
-  text: string;
-}
+  text?: string;
+};
 
 export type AgentRunInputStatusMode = (typeof AgentRunInputStatusMode)[keyof typeof AgentRunInputStatusMode];
 

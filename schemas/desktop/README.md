@@ -13,8 +13,7 @@ the directory picker as a side effect of sending.
 
 The native plugin picker installs a user-selected package into the authenticated scope. Listing and import return only a plugin ID and display name. Local thread creation marks personal activations with `origin: "local"`. Only platform activations cross the inference relay's plugin resolver.
 
-Messages and chunks use official AI SDK `UIMessage` / `UIMessageChunk`. Bridge v8
-accepts bounded text and inline image parts. For ordinary attachments the renderer passes
+Messages and chunks use official AI SDK `UIMessage` / `UIMessageChunk`. Bridge v10 accepts the same ordered text and inline image parts for new messages and active-Turn steering. For ordinary attachments the renderer passes
 a selected `File` to `referenceFile`. The host returns a workspace-relative path for a
 project file, or stores the selected bytes under a thread-private directory and returns
 its read-only path. The journal records the path. Removing the thread deletes its copies.

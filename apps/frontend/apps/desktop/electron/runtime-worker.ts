@@ -202,11 +202,11 @@ async function dispatch(method: string, payload: unknown) {
           id: idSchema,
           expectedTurnId: idSchema,
           messageId: idSchema,
-          text: z.string().trim().min(1).max(64_000),
+          parts: z.unknown().transform(parseLocalUserMessageParts),
           mode: z.enum(["follow-up", "next-turn"]),
         })
         .parse(payload);
-      return runtime.submitRunInput(p.id, p.expectedTurnId, p.text, p.messageId, p.mode);
+      return runtime.submitRunInput(p.id, p.expectedTurnId, p.parts, p.messageId, p.mode);
     }
     case "setExecutionPolicy": {
       const p = z

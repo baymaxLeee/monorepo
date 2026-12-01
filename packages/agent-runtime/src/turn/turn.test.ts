@@ -112,7 +112,7 @@ test("startup rollback releases resources in reverse acquisition order even when
 
 test("a supplement admitted as the final answer finishes drives another SDK step", async () => {
   const turn = new RuntimeTurn();
-  const queued: { id: string; text: string; mode: "follow-up" }[] = [];
+  const queued: { id: string; parts: { type: "text"; text: string }[]; mode: "follow-up" }[] = [];
   const prompts: string[] = [];
   const receipts: string[] = [];
   const provider = model();
@@ -123,7 +123,8 @@ test("a supplement admitted as the final answer finishes drives another SDK step
         ...provider,
         async doStream(options: Parameters<typeof provider.doStream>[0]) {
           prompts.push(JSON.stringify(options.prompt));
-          if (prompts.length === 1) queued.push({ id: "late", text: "also check the log", mode: "follow-up" });
+          if (prompts.length === 1)
+            queued.push({ id: "late", parts: [{ type: "text", text: "also check the log" }], mode: "follow-up" });
           return provider.doStream(options);
         },
       },

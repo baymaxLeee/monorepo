@@ -55,6 +55,10 @@ import { acceptAgentRunInput, listAgentRunInputs, agentRunInputStore } from "./s
 
 const enabled = process.env.RUNTIME_POSTGRES_INTEGRATION === "1";
 
+function textParts(text: string) {
+  return [{ type: "text" as const, text }];
+}
+
 function identifier(prefix: string): string {
   return `${prefix}_${randomBytes(10).toString("hex")}`;
 }
@@ -809,17 +813,17 @@ test("client continuation validation and journal merge share the claim transacti
       runId: claim.runId,
       clientMessageId: identifier("input"),
       mode: "follow-up" as const,
-      text: "keep this context",
+      parts: textParts("keep this context"),
     };
     await acceptAgentRunInput(supplement);
     const inbox = agentRunInputStore(lease(claim));
     assert.deepEqual(await inbox.take("step-end"), [
-      { id: supplement.clientMessageId, text: supplement.text, mode: supplement.mode },
+      { id: supplement.clientMessageId, parts: supplement.parts, mode: supplement.mode },
     ]);
     await inbox.settle({
       type: "not-delivered",
       id: supplement.clientMessageId,
-      message: { role: "user", content: supplement.text },
+      message: { role: "user", content: supplement.parts },
       reason: "waiting-for-tool-results",
     });
     const waiting = await finalizeAgentRunJournal({
@@ -896,12 +900,12 @@ test("client continuation validation and journal merge share the claim transacti
     assert.equal(continued.runId, claim.runId, "tool continuation must retain the logical Turn identity");
     const resumedInbox = agentRunInputStore(lease(continued));
     assert.deepEqual(await resumedInbox.take("start"), [
-      { id: supplement.clientMessageId, text: supplement.text, mode: supplement.mode },
+      { id: supplement.clientMessageId, parts: supplement.parts, mode: supplement.mode },
     ]);
     await resumedInbox.settle({
       type: "delivered",
       id: supplement.clientMessageId,
-      message: { role: "user", content: supplement.text },
+      message: { role: "user", content: supplement.parts },
       stepNumber: 0,
     });
     assert.equal((await listAgentRunInputs(supplement))[0]?.state, "delivered");
@@ -1092,7 +1096,7 @@ test(
         sessionId,
         runId: claim.runId,
         clientMessageId: identifier("input"),
-        text: "queued before approval",
+        parts: textParts("queued before approval"),
         mode: "follow-up" as const,
       };
       await acceptAgentRunInput(pending);
@@ -1810,7 +1814,7 @@ test(
         runId: claim.runId,
         clientMessageId: identifier("input"),
         mode: "follow-up" as const,
-        text: "during handoff",
+        parts: textParts("during handoff"),
       };
       assert.deepEqual(await store.take("step-end"), []);
       const handoff = acceptAgentRunInput(input);
@@ -1819,7 +1823,7 @@ test(
       await store.open();
       assert.equal((await handoff).state, "accepted");
       assert.deepEqual(await store.take("step-end"), [
-        { id: input.clientMessageId, text: input.text, mode: input.mode },
+        { id: input.clientMessageId, parts: input.parts, mode: input.mode },
       ]);
       assert.equal((await acceptAgentRunInput(input)).state, "dispatching");
       const late = acceptAgentRunInput({ ...input, clientMessageId: identifier("late") });
@@ -1842,18 +1846,18 @@ test("recovery restores only confirmed inputs missing from its committed prefix"
     const claim = await claimSubmit(sessionId);
     const token = lease(claim);
     const initial = agentRunInputStore(token);
-    const input = { sessionId, runId: claim.runId, mode: "next-turn" as const, text: "same text" };
+    const input = { sessionId, runId: claim.runId, mode: "next-turn" as const, parts: textParts("same text") };
     const ids = ["committed", "missing", "uncertain"];
     for (const id of ids) await acceptAgentRunInput({ ...input, clientMessageId: id });
     await initial.take("step-end");
     await initial.settle({
       type: "delivered",
       id: "missing",
-      message: { role: "user", content: input.text },
+      message: { role: "user", content: input.parts },
       stepNumber: 1,
     });
     const recovered = agentRunInputStore(token, new Set(["committed"]));
-    assert.deepEqual(await recovered.take("start"), [{ id: "missing", mode: "follow-up", text: input.text }]);
+    assert.deepEqual(await recovered.take("start"), [{ id: "missing", mode: "follow-up", parts: input.parts }]);
     assert.deepEqual(await recovered.take("step-end"), []);
     const receipts = await listAgentRunInputs(input);
     assert.equal(receipts.find((row) => row.clientMessageId === "committed")?.state, "delivered");
@@ -1862,6 +1866,86 @@ test("recovery restores only confirmed inputs missing from its committed prefix"
     await cleanup(sessionId);
   }
 });
+
+test(
+  "mixed turn inputs bind ordered text and authorized session attachments across retries",
+  { skip: !enabled },
+  async () => {
+    const { sessionId } = await createSession();
+    const other = await createSession();
+    try {
+      const file = await publishSessionFile({
+        sessionId,
+        assetId: randomUUID(),
+        revisionId: randomUUID(),
+        title: "README",
+        filename: "README.md",
+        mediaType: "text/markdown",
+        sizeBytes: 3,
+        sha256: "a".repeat(64),
+        workspacePath: "/workspace/sources/attachments/upload/README.md",
+        idempotencyKey: identifier("upload"),
+        writerType: "user",
+      });
+      const claim = await claimSubmit(sessionId);
+      const parts = [
+        { type: "text" as const, text: "Read " },
+        {
+          type: "file" as const,
+          filename: "README.md",
+          mediaType: "text/markdown",
+          url: `/api/chat-server/sessions/${sessionId}/files/${file.id}/content`,
+        },
+        { type: "text" as const, text: " then continue" },
+      ];
+      const input = {
+        sessionId,
+        runId: claim.runId,
+        clientMessageId: identifier("input"),
+        mode: "follow-up" as const,
+        parts,
+      };
+      assert.equal((await acceptAgentRunInput(input)).state, "accepted");
+      await assert.rejects(acceptAgentRunInput({ ...input, parts: [...parts].reverse() }), ConflictError);
+      const store = agentRunInputStore(lease(claim));
+      assert.deepEqual(await store.take("start"), [{ id: input.clientMessageId, mode: input.mode, parts }]);
+      assert.equal((await acceptAgentRunInput(input)).state, "dispatching");
+      const unavailable = { ...input, clientMessageId: identifier("unavailable") };
+      const note = { ...input, clientMessageId: identifier("note"), parts: textParts("continue") };
+      await acceptAgentRunInput(unavailable);
+      await acceptAgentRunInput(note);
+      const writer = agentRunInputStore(lease(claim), undefined, async () => {
+        throw new Error("storage unavailable");
+      });
+      assert.deepEqual(await writer.take("step-end"), [
+        { id: note.clientMessageId, mode: note.mode, parts: note.parts },
+      ]);
+      const rejected = await acceptAgentRunInput(unavailable);
+      assert.equal(rejected.state, "not_delivered");
+      assert.equal(rejected.reason, "attachment_unavailable");
+      const otherClaim = await claimSubmit(other.sessionId);
+      await assert.rejects(
+        acceptAgentRunInput({
+          ...input,
+          sessionId: other.sessionId,
+          runId: otherClaim.runId,
+          parts: [
+            {
+              type: "file",
+              mediaType: "text/plain",
+              url: `/api/chat-server/sessions/${other.sessionId}/files/${file.id}/content`,
+            },
+          ],
+        }),
+        /not found/,
+      );
+      assert.deepEqual(await listAgentRunInputs({ sessionId: other.sessionId, runId: otherClaim.runId }), []);
+    } finally {
+      await cleanup(sessionId);
+      await cleanup(other.sessionId);
+    }
+  },
+);
 
 test(
   "run input admission is idempotent, payload-bound, recoverable, and terminalized",
@@ -1876,13 +1960,13 @@ test(
         runId: claim.runId,
         clientMessageId,
         mode: "follow-up" as const,
-        text: "use the other city",
+        parts: textParts("use the other city"),
       };
       const accepted = await acceptAgentRunInput(input);
       assert.equal(accepted.state, "accepted");
       assert.deepEqual(await acceptAgentRunInput(input), accepted);
       await assert.rejects(
-        acceptAgentRunInput({ ...input, text: "changed payload" }),
+        acceptAgentRunInput({ ...input, parts: textParts("changed payload") }),
         (error: unknown) => error instanceof ConflictError && error.code === "run_input_id_conflict",
       );
       assert.deepEqual(await listAgentRunInputs({ sessionId, runId: claim.runId }), [accepted]);

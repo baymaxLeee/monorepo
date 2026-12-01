@@ -252,6 +252,20 @@ func (service *Service) ProxyConversation(ctx context.Context, scope AuthContext
 			return nil, err
 		}
 		requestBody = bytes.NewReader(encoded)
+	} else if method == http.MethodPost && strings.HasPrefix(suffix, "/agents/runs/") && strings.HasSuffix(suffix, "/inputs") {
+		var input map[string]any
+		if err := json.NewDecoder(body).Decode(&input); err != nil {
+			return nil, BadRequest("request body must be valid JSON")
+		}
+		projected, err := runtimeUserAttachments(*product, input)
+		if err != nil {
+			return nil, err
+		}
+		encoded, err := json.Marshal(projected)
+		if err != nil {
+			return nil, err
+		}
+		requestBody = bytes.NewReader(encoded)
 	} else if suffix == "/mcp-apps/call" && method == http.MethodPost {
 		var input struct {
 			PluginID  string                     `json:"plugin_id"`

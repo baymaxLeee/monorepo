@@ -8,7 +8,7 @@ if (process.isMainFrame && expected && location.origin === decodeURIComponent(ex
   const call = <T>(method: string, payload?: unknown): Promise<T> =>
     ipcRenderer.invoke("desktop:invoke", method, payload);
   const bridge: DesktopBridge = {
-    version: 9,
+    version: 10,
     info: () => call("info"),
     bindSession: (accessToken, expiresAt) => call("bindSession", { accessToken, expiresAt }),
     clearSession: () => call("clearSession"),
@@ -50,8 +50,8 @@ if (process.isMainFrame && expected && location.origin === decodeURIComponent(ex
     openStream: (id) => call("openStream", id),
     send: (id, parts, messageId, clientCapabilities) => call("send", { id, parts, messageId, clientCapabilities }),
     continueClientTool: (id, expectedTurnId, message) => call("continueClientTool", { id, expectedTurnId, message }),
-    submitRunInput: (id, expectedTurnId, text, messageId, mode) =>
-      call("submitRunInput", { id, expectedTurnId, text, messageId, mode }),
+    submitRunInput: (id, expectedTurnId, parts, messageId, mode) =>
+      call("submitRunInput", { id, expectedTurnId, parts, messageId, mode }),
     setExecutionPolicy: (id, approvalPolicy, permissionProfile) =>
       call("setExecutionPolicy", { id, approvalPolicy, permissionProfile }),
     setModelBinding: (id, providerId, reasoningEffort) => call("setModelBinding", { id, providerId, reasoningEffort }),

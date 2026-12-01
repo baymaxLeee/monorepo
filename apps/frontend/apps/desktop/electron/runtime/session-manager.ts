@@ -490,7 +490,7 @@ export class DesktopSessionManager {
   async submitRunInput(
     id: string,
     expectedTurnId: string,
-    text: string,
+    parts: LocalUserMessagePart[],
     messageId: string,
     mode: LocalPendingInput["mode"],
   ): ReturnType<DesktopBridge["submitRunInput"]> {
@@ -498,7 +498,11 @@ export class DesktopSessionManager {
     const thread = this.get(id);
     const existing = thread.pendingInputs.find((input) => input.id === messageId);
     if (existing) {
-      if (existing.turnId !== expectedTurnId || existing.text !== text || existing.mode !== mode) {
+      if (
+        existing.turnId !== expectedTurnId ||
+        !isDeepStrictEqual(existing.parts ?? [{ type: "text", text: existing.text }], parts) ||
+        existing.mode !== mode
+      ) {
         throw new Error("补充消息标识已绑定到不同的内容或轮次");
       }
       return { admission: "duplicate" as const, turnId: existing.turnId };
@@ -507,14 +511,15 @@ export class DesktopSessionManager {
     if (thread.turnId !== expectedTurnId) throw new Error("当前轮次已经变化，请刷新后重试");
     if (active?.inputs.boundary) {
       await active.inputs.boundary;
-      return this.submitRunInput(id, expectedTurnId, text, messageId, mode);
+      return this.submitRunInput(id, expectedTurnId, parts, messageId, mode);
     }
     if (thread.status !== "waiting" && (!active || thread.status !== "running" || active.turn.signal.aborted))
       throw new Error("当前轮次已经结束，请作为新消息发送");
     const pending: LocalPendingInput = {
       id: messageId,
       turnId: expectedTurnId,
-      text,
+      text: localUserMessagePreview(parts),
+      parts,
       mode,
       state: "accepted",
     };
@@ -910,7 +915,7 @@ export class DesktopSessionManager {
       const observed = stream.pipeThrough(
         new TransformStream<UIMessageChunk, UIMessageChunk>({
           transform: (incoming, controller) => {
-            bytes += Buffer.byteLength(JSON.stringify(incoming));
+            if (incoming.type !== "steering-message") bytes += Buffer.byteLength(JSON.stringify(incoming));
             if (bytes > 16 * 1024 * 1024) throw new Error("当前轮次输出过大，请分步执行");
             this.emitStreamChunk(thread.id, incoming);
             controller.enqueue(incoming);

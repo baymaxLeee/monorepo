@@ -1,11 +1,15 @@
 import { setTimeout as delay } from "node:timers/promises";
+import { isDeepStrictEqual } from "node:util";
 
-import type { RuntimeInputMode, RuntimeTurnInputStore } from "@repo/agent-runtime";
+import type { RuntimeInputMode, RuntimeQueuedInput, RuntimeTurnInputStore } from "@repo/agent-runtime";
+import type { Experimental_SteeringMessageUIPart } from "ai";
 import { and, eq, gt, inArray, sql } from "drizzle-orm";
 
 import { getDb } from "../../../infrastructure/persistence/index.js";
 import { threads, turnInputs, turnLeases, threadTurns } from "../../../infrastructure/persistence/schema.js";
 import { ConflictError, NotFoundError } from "../../errors.js";
+import { getSessionAttachment } from "../../session-files.js";
+import { authorizedUserFilePart } from "../context/file-parts.js";
 import { withRunLease, type RunLeaseToken } from "./repository.js";
 
 export type AgentRunInputState = "accepted" | "dispatching" | "delivered" | "not_delivered" | "unconfirmed";
@@ -43,13 +47,19 @@ function view(row: typeof turnInputs.$inferSelect, turnStatus: string): AgentRun
   };
 }
 
+// File metadata is assigned by the session. The immutable request identity is
+// the ordered sequence of user text and authorized resource URLs.
+function inputIdentity(parts: Experimental_SteeringMessageUIPart["parts"]) {
+  return parts.map((part) => (part.type === "file" ? ["file", part.url] : ["text", part.text]));
+}
+
 export async function acceptAgentRunInput(
   input: {
     sessionId: string;
     runId: string;
     clientMessageId: string;
     mode: RuntimeInputMode;
-    text: string;
+    parts: Experimental_SteeringMessageUIPart["parts"];
   },
   signal?: AbortSignal,
 ): Promise<AgentRunInputView> {
@@ -70,7 +80,14 @@ export async function acceptAgentRunInput(
         .from(turnInputs)
         .where(and(eq(turnInputs.turnId, input.runId), eq(turnInputs.id, input.clientMessageId)));
       if (existing) {
-        if (existing.threadId !== input.sessionId || existing.mode !== input.mode || existing.text !== input.text) {
+        if (
+          existing.threadId !== input.sessionId ||
+          existing.mode !== input.mode ||
+          !isDeepStrictEqual(
+            inputIdentity(existing.parts ?? [{ type: "text", text: existing.text }]),
+            inputIdentity(input.parts),
+          )
+        ) {
           throw new ConflictError("run input id is already bound to different content", "run_input_id_conflict");
         }
         return view(existing, run.status);
@@ -84,13 +101,24 @@ export async function acceptAgentRunInput(
         throw new ConflictError("agent run no longer accepts input", "agent_run_not_accepting_input");
       }
       if (run.status === "running" && lease?.closed) return null;
+      const parts = await Promise.all(
+        input.parts.map((part) =>
+          part.type === "file"
+            ? authorizedUserFilePart(input.sessionId, part, (sessionId, fileId) =>
+                getSessionAttachment(sessionId, fileId, tx),
+              )
+            : part,
+        ),
+      );
+      const preview = parts.map((part) => (part.type === "text" ? part.text : part.filename)).join(" ");
       const now = new Date();
       await tx.insert(turnInputs).values({
         turnId: input.runId,
         id: input.clientMessageId,
         threadId: input.sessionId,
         mode: input.mode,
-        text: input.text,
+        text: preview,
+        parts,
         state: "accepted",
         createdAt: sql`clock_timestamp()`,
         updatedAt: now,
@@ -149,11 +177,15 @@ export async function listAgentRunInputs(input: { sessionId: string; runId: stri
   return rows.map((row) => view(row.input, row.turnStatus));
 }
 
-export function agentRunInputStore(token: RunLeaseToken, recoveredParts?: ReadonlySet<string>): RuntimeTurnInputStore {
+export function agentRunInputStore(
+  token: RunLeaseToken,
+  recoveredParts?: ReadonlySet<string>,
+  projectParts?: (input: RuntimeQueuedInput) => Promise<RuntimeQueuedInput["parts"]>,
+): RuntimeTurnInputStore {
   const { runId } = token;
   return {
-    take: (boundary) =>
-      withRunLease(token, async (tx) => {
+    async take(boundary) {
+      const inputs = await withRunLease(token, async (tx) => {
         // Admission takes this same lease lock before inserting. No accepted row
         // can land between this drain and the SDK's decision to stop.
         if (boundary === "step-end") {
@@ -170,7 +202,13 @@ export function agentRunInputStore(token: RunLeaseToken, recoveredParts?: Readon
             .where(and(eq(turnInputs.turnId, runId), inArray(turnInputs.id, [...committed])));
         }
         const rows = await tx
-          .select({ id: turnInputs.id, mode: turnInputs.mode, text: turnInputs.text, state: turnInputs.state })
+          .select({
+            id: turnInputs.id,
+            mode: turnInputs.mode,
+            text: turnInputs.text,
+            parts: turnInputs.parts,
+            state: turnInputs.state,
+          })
           .from(turnInputs)
           .where(
             committed
@@ -183,12 +221,38 @@ export function agentRunInputStore(token: RunLeaseToken, recoveredParts?: Readon
         }
         return rows
           .filter((row) => !committed?.has(row.id))
-          .map(({ id, text, mode, state }) => ({
+          .map(({ id, text, parts, mode, state }) => ({
             id,
-            text,
+            parts: parts ?? [{ type: "text" as const, text }],
             mode: state === "delivered" ? "follow-up" : (mode as RuntimeInputMode),
           }));
-      }),
+      });
+      if (!projectParts) return inputs;
+      const ready: RuntimeQueuedInput[] = [];
+      for (const input of inputs) {
+        if (!input.parts.some((part) => part.type === "file")) {
+          ready.push(input);
+          continue;
+        }
+        try {
+          ready.push({ ...input, parts: await projectParts(input) });
+        } catch (error) {
+          // This attachment failed before SDK handoff. Preserve the running task and other inputs.
+          const rejected = await withRunLease(token, (tx) =>
+            tx
+              .update(turnInputs)
+              .set({ state: "not_delivered", reason: "attachment_unavailable", updatedAt: new Date() })
+              .where(
+                and(eq(turnInputs.turnId, runId), eq(turnInputs.id, input.id), eq(turnInputs.state, "dispatching")),
+              )
+              .returning({ id: turnInputs.id }),
+          );
+          // A previously delivered message is part of recovered history and must be replayed.
+          if (!rejected.length) throw error;
+        }
+      }
+      return ready;
+    },
     async open() {
       await withRunLease(token, (tx) =>
         tx.update(turnLeases).set({ inputBoundaryClosed: false }).where(eq(turnLeases.turnId, runId)),

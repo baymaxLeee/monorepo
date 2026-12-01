@@ -1,6 +1,13 @@
 import { InnerApiError } from "@backend/inner-api/client";
 import { escapeXmlText } from "@repo/agent-runtime";
-import { isFileUIPart, isReasoningFileUIPart, type UIMessage } from "ai";
+import {
+  isFileUIPart,
+  isReasoningFileUIPart,
+  type UIMessage,
+  type FileUIPart,
+  type ReasoningFileUIPart,
+  type Experimental_SteeringMessageUIPart,
+} from "ai";
 
 import { storageClient } from "../../../infrastructure/clients/storage.js";
 import { RequestError } from "../../errors.js";
@@ -47,56 +54,60 @@ export async function transformFilePartsForModel(
   resolveAttachment = getSessionAttachment,
 ): Promise<AnyUIMessage[]> {
   const sources = new Map<string, Promise<{ bytes: Uint8Array; mimeType: string }>>();
+  async function projectFile<P extends FileUIPart | ReasoningFileUIPart>(part: P, role: UIMessage["role"]) {
+    if (isFileUIPart(part) && part.providerReference != null) {
+      if (role === "user") {
+        throw new RequestError("user file attachments cannot include a provider reference");
+      }
+      return part;
+    }
+    const documentId = documentIdFromFilePart(part);
+    const fileId = sessionFileIdFromUrl(part.url, context.sessionId);
+    context.signal.throwIfAborted();
+    if (documentId) {
+      throw new RequestError("business document references must be projected by the upper host");
+    }
+    if (!fileId) throw new RequestError("model file is missing its authorized resource reference");
+    const file = await (role === "user" ? resolveAttachment : resolveFile)(context.sessionId, fileId);
+    const mediaType = file.mime_type;
+    if (role === "user" && (!isImageMediaType(mediaType) || !context.supportsImageInput)) {
+      return workspaceFileReference(file);
+    }
+    context.signal.throwIfAborted();
+    const maxDim = isImageMediaType(mediaType) ? 1536 : undefined;
+    const sourceKey = `file:${fileId}:${maxDim ?? "original"}`;
+    // Coalesce repeated references inside one projection without retaining bytes across runs.
+    let source = sources.get(sourceKey);
+    if (!source) {
+      source = readFileSource(context, file, maxDim);
+      sources.set(sourceKey, source);
+    }
+    try {
+      const { bytes, mimeType: resolvedMimeType } = await source;
+      context.signal.throwIfAborted();
+      return {
+        ...part,
+        mediaType: resolvedMimeType,
+        url: `data:${resolvedMimeType};base64,${Buffer.from(bytes).toString("base64")}`,
+      };
+    } catch (error) {
+      context.signal.throwIfAborted();
+      if (role === "user" && maxDim && error instanceof InnerApiError && error.code === 3) {
+        return workspaceFileReference(file);
+      }
+      throw error;
+    }
+  }
+  const projectUserParts = (parts: Experimental_SteeringMessageUIPart["parts"]) =>
+    Promise.all(parts.map((part) => (part.type === "file" ? projectFile(part, "user") : part)));
   return Promise.all(
     messages.map(async (message) => ({
       ...message,
       parts: await Promise.all(
         message.parts.map(async (part) => {
-          if (!isFileUIPart(part) && !isReasoningFileUIPart(part)) return part;
-          if (isFileUIPart(part) && part.providerReference != null) {
-            if (message.role === "user") {
-              throw new RequestError("user file attachments cannot include a provider reference");
-            }
-            return part;
-          }
-          const documentId = documentIdFromFilePart(part);
-          const fileId = sessionFileIdFromUrl(part.url, context.sessionId);
-          context.signal.throwIfAborted();
-          if (documentId) {
-            throw new RequestError("business document references must be projected by the upper host");
-          }
-          if (!fileId) throw new RequestError("model file is missing its authorized resource reference");
-          const file = fileId
-            ? await (message.role === "user" ? resolveAttachment : resolveFile)(context.sessionId, fileId)
-            : null;
-          const mediaType = file?.mime_type ?? part.mediaType;
-          if (message.role === "user" && file && (!isImageMediaType(mediaType) || !context.supportsImageInput)) {
-            return workspaceFileReference(file);
-          }
-          context.signal.throwIfAborted();
-          const maxDim = isImageMediaType(mediaType) ? 1536 : undefined;
-          const sourceKey = `file:${fileId}:${maxDim ?? "original"}`;
-          // Coalesce repeated references inside one projection without retaining bytes across runs.
-          let source = sources.get(sourceKey);
-          if (!source) {
-            source = readFileSource(context, file!, maxDim);
-            sources.set(sourceKey, source);
-          }
-          try {
-            const { bytes, mimeType: resolvedMimeType } = await source;
-            context.signal.throwIfAborted();
-            return {
-              ...part,
-              mediaType: resolvedMimeType,
-              url: `data:${resolvedMimeType};base64,${Buffer.from(bytes).toString("base64")}`,
-            };
-          } catch (error) {
-            context.signal.throwIfAborted();
-            if (message.role === "user" && file && maxDim && error instanceof InnerApiError && error.code === 3) {
-              return workspaceFileReference(file);
-            }
-            throw error;
-          }
+          if (part.type === "steering-message") return { ...part, parts: await projectUserParts(part.parts) };
+          if (isFileUIPart(part) || isReasoningFileUIPart(part)) return projectFile(part, message.role);
+          return part;
         }),
       ),
     })),

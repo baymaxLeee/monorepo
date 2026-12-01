@@ -73,7 +73,7 @@ export function ChatComposerControls({
             size="sm"
             aria-label="模型与推理强度"
             className={`h-8 max-w-80 gap-2 rounded-full px-2.5 text-xs ${composerControlClassName}`}
-            disabled={disabled || models.length === 0}
+            disabled={disabled}
           />
         }
       >

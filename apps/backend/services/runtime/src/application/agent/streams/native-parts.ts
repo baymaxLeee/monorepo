@@ -1,6 +1,12 @@
 import type { ToolSet } from "@ai-sdk/provider-utils";
 import { fileDataChunks, toAgentUIMessageStream } from "@repo/agent-runtime";
-import { type TextStreamPart, type UIMessage, type UIMessageChunk, type UIMessageStreamOnEndCallback } from "ai";
+import {
+  type TextStreamPart,
+  type UIMessage,
+  type UIMessageChunk,
+  type Experimental_SteeringMessageUIPart,
+  type UIMessageStreamOnEndCallback,
+} from "ai";
 
 import { uploadAsset } from "../../../infrastructure/clients/storage.js";
 import { RequestError } from "../../errors.js";
@@ -42,6 +48,7 @@ export interface NativeFilePublicationContext {
  * waiting forever or emit a successful finish.
  */
 export function createPublishedAgentPartStream<TOOLS extends ToolSet>(input: {
+  steeringParts?: ReadonlyMap<string, Experimental_SteeringMessageUIPart["parts"]>;
   modelStream: ReadableStream<TextStreamPart<TOOLS>>;
   tools: TOOLS;
   originalMessages: AnyUIMessage[];
@@ -96,7 +103,9 @@ export function createPublishedAgentPartStream<TOOLS extends ToolSet>(input: {
           if (!next.done) {
             const chunk = next.value;
             if (chunk.type === "finish") continue;
-            if (chunk.type === "file" || chunk.type === "reasoning-file") {
+            if (chunk.type === "steering-message") {
+              controller.enqueue({ ...chunk, parts: input.steeringParts?.get(chunk.id) ?? chunk.parts });
+            } else if (chunk.type === "file" || chunk.type === "reasoning-file") {
               const [published] = await publishNativeFileParts(
                 [chunk],
                 input.publicationContext,

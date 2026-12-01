@@ -28,6 +28,7 @@ export interface LocalPendingInput {
   id: string;
   turnId: string;
   text: string;
+  parts?: LocalUserMessagePart[];
   mode: "follow-up" | "next-turn";
   state: "accepted" | "delivered" | "not_delivered" | "unconfirmed";
   stepNumber?: number;
@@ -92,7 +93,7 @@ export type DesktopEvent =
 // Only these capabilities cross preload. No arbitrary channel, path grant,
 // process spawn, fetch URL or provider credential is exposed to page code.
 export interface DesktopBridge {
-  readonly version: 9;
+  readonly version: 10;
   info(): Promise<{ platform: string; localAvailable: boolean; origin: string }>;
   bindSession(accessToken: string, expiresAt: string): Promise<void>;
   clearSession(): Promise<void>;
@@ -130,7 +131,7 @@ export interface DesktopBridge {
   submitRunInput(
     id: string,
     expectedTurnId: string,
-    text: string,
+    parts: LocalUserMessagePart[],
     messageId: string,
     mode: "follow-up" | "next-turn",
   ): Promise<{ admission: "accepted" | "duplicate"; turnId: string }>;

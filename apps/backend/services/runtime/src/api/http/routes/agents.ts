@@ -127,16 +127,39 @@ export function createAgentsRoutes(dependencies: { toolCatalog: ToolCatalog }) {
     })
     .strict();
 
-  const runInputSchema = z.object({
-    expected_run_id: z.string().min(1).max(32),
-    client_message_id: z
-      .string()
-      .min(8)
-      .max(64)
-      .regex(/^[a-zA-Z0-9_-]+$/),
-    text: z.string().trim().min(1).max(64_000),
-    mode: z.enum(["follow-up", "next-turn"]).default("follow-up"),
-  });
+  const runInputSchema = z
+    .object({
+      expected_run_id: z.string().min(1).max(32),
+      client_message_id: z
+        .string()
+        .min(8)
+        .max(64)
+        .regex(/^[a-zA-Z0-9_-]+$/),
+      text: z.string().trim().min(1).max(64_000).optional(),
+      parts: z
+        .array(
+          z.discriminatedUnion("type", [
+            z.strictObject({ type: z.literal("text"), text: z.string().min(1).max(64_000) }),
+            z.strictObject({
+              type: z.literal("file"),
+              url: z.string().min(1),
+              filename: z.string().optional(),
+              mediaType: z.string().min(1),
+            }),
+          ]),
+        )
+        .min(1)
+        .optional(),
+      mode: z.enum(["follow-up", "next-turn"]).default("follow-up"),
+    })
+    .refine((value) => (value.text !== undefined) !== (value.parts !== undefined))
+    .refine(
+      ({ parts }) =>
+        !parts ||
+        (parts.filter((p) => p.type === "file").length <= 8 &&
+          parts.reduce((sum, p) => sum + (p.type === "text" ? p.text.length : 0), 0) <= 64_000 &&
+          parts.some((p) => p.type === "file" || p.text.trim())),
+    );
 
   agentsRoutes.post(
     "/:sessionId/stream",
@@ -190,7 +213,7 @@ export function createAgentsRoutes(dependencies: { toolCatalog: ToolCatalog }) {
         runId,
         clientMessageId: payload.client_message_id,
         mode: payload.mode,
-        text: payload.text,
+        parts: payload.parts ?? [{ type: "text", text: payload.text! }],
       },
       c.req.raw.signal,
     );

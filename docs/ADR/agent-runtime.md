@@ -132,7 +132,9 @@ Cloud 与 Desktop 共用当前采样恢复语义。主 Turn 和独立 child Turn
 
 宿主以逻辑 Turn 和消息 id 持久化输入。内核在准备完成后及 SDK 的 `onStepEnd` 读取队列。后一次读取与关闭本次 admission 边界原子执行，发生在 SDK 判断是否继续之前。并发发送等待下一次 `prepareStep` 或宿主结算，再按原 Turn 和 id 核验。等待工具期间可接收和保留补充。终态拒绝新入队，输入框保留草稿。投递只依赖 SDK 回执或 journal 中相同 id 的官方 part。允许重放的云端故障恢复会补回已确认投递但晚于恢复检查点的消息。结果不明的输入保留供用户核对。历史投影和压缩保留本步新增输入的原始顺序和重复正文。
 
-本地 Codex `1145028ae4` 的 `session/turn_input.rs` 校验目标 Turn，`session/turn.rs` 在采样前取队，`tasks/mod.rs::on_task_finished` 在释放 active Turn 前持锁复查待处理输入。pi `edfe6b2ef` 的 `agent.ts` 区分 steer 与 follow-up 队列，`agent-loop.ts` 在准备、工具完成和结束判断处读取队列。本仓库沿用 SDK 的采样和工具循环，由宿主协调跨进程 admission、审批续接和持久化回执。
+本地 Codex `1145028ae4` 的 `session/turn_input.rs` 校验目标 Turn，`session/turn.rs` 在采样前取队，`tasks/mod.rs::on_task_finished` 在释放 active Turn 前持锁复查待处理输入。pi `edfe6b2ef` 的 `agent.ts` 区分 steer 与 follow-up 队列，`agent-loop.ts` 在准备、工具完成和结束判断处读取队列。Codex 的 `turn_processor.rs::turn_steer_inner` 按顺序转换输入项，绑定 expected Turn 和客户端消息 ID。`resolved_user_input.rs::into_message` 将文本和图片投影到模型消息。pi 的 `AgentSession._queueSteer` 将正文和图片组装为同一条 user message，`agent-session-queued-images.test.ts` 同时断言采样内容和历史内容。本仓库采用相同的多段输入语义，宿主负责持久接收、授权与文件解析。活动 Turn 的 composer 保留附件和配置入口，待上传文件可在上传完成后发送。
+
+普通提交与运行中补充都保留有序的 AI SDK `text` / `file` parts。Cloud 保存会话授权的文件引用，模型投影解析图片或工作区文件，已启动的沙箱在投递前引入新增附件。Desktop 沿用本地文件引用与内联图片。运行中补充通过服务端 steering 进入 SDK loop，投递后以原 id 的 `steering-message` 进入 transcript；回放时由 `convertToModelMessages` 还原 user 消息。应用层负责跨进程 admission、审批续接和持久化回执。[AI SDK Chatbot](https://ai-sdk.dev/docs/ai-sdk-ui/chatbot) · [AI SDK Loop Control](https://ai-sdk.dev/docs/agents/loop-control#steering)
 
 普通用户 follow-up 不抢占正在采样的 response，也不抑制该 response 已生成的 tool call；AI SDK 在当前 step 及其工具完成后的安全 boundary 注入 steering message。补充输入改变后续决策，但不会被解释成对原任务的停止。只有显式 Stop 使用 run AbortSignal。前端在 admission 成功后展示待投递补充，并在官方 `steering-message` 以同一 id 到达时去重；该乐观投影不是 journal authority，刷新后仍以持久 input 状态和 stream 为准。
 

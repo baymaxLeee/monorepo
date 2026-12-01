@@ -14,7 +14,13 @@ import {
   type SessionContextSnapshot,
   restoreToolLoadout,
 } from "@repo/agent-runtime";
-import { createUIMessageStream, createUIMessageStreamResponse, type UIMessage, validateUIMessages } from "ai";
+import {
+  createUIMessageStream,
+  createUIMessageStreamResponse,
+  type UIMessage,
+  type Experimental_SteeringMessageUIPart,
+  validateUIMessages,
+} from "ai";
 
 import {
   isArkStoredResponseReference,
@@ -42,7 +48,7 @@ import {
 } from "../../sessions.js";
 import { chatDataSchemas, chatMessageMetadataSchema, type ChatUIDataTypes } from "../chat-ui-schema.js";
 import type { ContextCategoryId } from "../context/context-snapshot.js";
-import { activatedSkillNameFromParts, sessionFileIdFromUrl } from "../context/file-parts.js";
+import { activatedSkillNameFromParts, authorizedUserFilePart } from "../context/file-parts.js";
 import { loadInstructionContext } from "../context/instruction-loader.js";
 import { CONTEXT_COMPACTOR_VERSION, projectModelContext } from "../context/model-context.js";
 import { transformFilePartsForModel } from "../context/model-files.js";
@@ -306,13 +312,7 @@ export async function createAgentRunResponse(
     if (!textFromUiMessage(submittedUser) && !submittedUser.parts.some((part) => part.type === "file"))
       throw new RequestError("agent prompt is required");
     submittedUser.parts = await Promise.all(
-      submittedUser.parts.map(async (part) => {
-        if (part.type !== "file") return part;
-        const fileId = sessionFileIdFromUrl(part.url, session.id);
-        if (!fileId || part.providerReference != null) throw new RequestError("invalid session attachment reference");
-        const file = await getSessionAttachment(session.id, fileId);
-        return { type: "file" as const, url: part.url, filename: file.filename, mediaType: file.mime_type };
-      }),
+      submittedUser.parts.map((part) => (part.type === "file" ? authorizedUserFilePart(session.id, part) : part)),
     );
   }
   const claimedUserMessage = submittedUser;
@@ -485,6 +485,7 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
       if (threadSettingsSink) threadSettingsSink(event);
       else pendingThreadSettingsEvents.push(event);
     };
+    const steeringParts = new Map<string, Experimental_SteeringMessageUIPart["parts"]>();
     const turn = await runtimeTurn.start(async (scope) => {
       const stepSettings = trackSessionStepSettings(claim.stepSettings);
       scope.defer(() => stepSettings.close());
@@ -715,6 +716,25 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
                   ?.parts.flatMap((part) => (part.type === "steering-message" ? [part.id] : [])),
               )
             : undefined,
+          async (input) => {
+            const [projected] = await transformFilePartsForModel(
+              [{ id: input.id, role: "user", parts: input.parts }],
+              {
+                sessionId: session.id,
+                signal: scope.signal,
+                supportsImageInput: prepared.host.activeProvider().supportsImageInput,
+              },
+              undefined,
+              undefined,
+              async (sessionId, fileId) => {
+                const file = await getSessionAttachment(sessionId, fileId);
+                await prepared.sandbox.stageAttachment(file, scope.signal);
+                return file;
+              },
+            );
+            steeringParts.set(input.id, input.parts);
+            return projected!.parts.filter((part) => part.type === "text" || part.type === "file");
+          },
         ),
         settings: {
           ...prepared.settings,
@@ -727,6 +747,7 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
     logger.info({ sessionId: session.id, runId, setupMs: Math.round(performance.now() - startedAt) }, "run accepted");
     const agentParts = createPublishedAgentPartStream({
       modelStream: result.stream,
+      steeringParts,
       tools: turn.tools,
       originalMessages: modelUiMessages,
       assistantMessageId,

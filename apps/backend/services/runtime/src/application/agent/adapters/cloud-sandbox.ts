@@ -274,6 +274,26 @@ export class RunSandbox implements Experimental_SandboxSession {
     return imported;
   }
 
+  async stageAttachment(file: SessionFile, signal: AbortSignal) {
+    if (!this.lease.started) return; // First use hydrates the current session inventory.
+    if (!file.workspace_path.startsWith(ATTACHMENT_ROOT)) throw new Error("expected a session attachment");
+    const session = await this.ensure(signal);
+    const path = sandboxRelativePath(file.workspace_path);
+    const key = `file:${file.id}`;
+    const fingerprint = `${file.asset_id}:${file.revision_id}:${path}`;
+    if (this.sources.get(key)?.fingerprint === fingerprint) return;
+    const active = this.operationSignal(signal);
+    const body = await this.deps
+      .asset()
+      .content({ assetId: file.asset_id, revisionId: file.revision_id, signal: active });
+    try {
+      await this.deps.sandbox().upload(session.id, this.scope, path, body, active);
+      this.sources.set(key, { fingerprint, source: { path: file.workspace_path, file_id: file.id } });
+    } finally {
+      if (!body.locked) await body.cancel().catch(() => {});
+    }
+  }
+
   async refresh(signal?: AbortSignal) {
     const existed = this.lease.started;
     const session = await this.ensure(signal);

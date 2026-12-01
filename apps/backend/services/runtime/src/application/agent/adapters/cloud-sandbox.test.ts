@@ -660,6 +660,23 @@ test("AI SDK 7 stat, directory listing, and deletion use the same sandbox bounda
   await run.dispose();
 });
 
+test("a new steering attachment is readable in an open sandbox without touching working files", async () => {
+  const f = fixture();
+  const run = new RunSandbox(context, f.deps);
+  const late = sessionFile({ id: "late", workspace_path: "/workspace/sources/attachments/late/note.md" });
+  const signal = new AbortController().signal;
+  await run.stageAttachment(late, signal);
+  assert.deepEqual(f.importedPaths, []);
+  await run.ensure(signal);
+  const before = f.importedPaths.length;
+  await run.stageAttachment(late, signal);
+  await run.stageAttachment(late, signal);
+  assert.deepEqual(f.importedPaths.slice(before), ["sources/attachments/late/note.md"]);
+  assert.deepEqual(f.imported.at(-1), bytes);
+  assert.deepEqual(f.conditionalDeletes, []);
+  await run.dispose();
+});
+
 test("refresh imports and reports only session sources added or updated after initial Bash hydration", async () => {
   const f = fixture();
   const source = sessionFile();

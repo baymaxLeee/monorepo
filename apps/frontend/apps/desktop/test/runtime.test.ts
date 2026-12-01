@@ -1493,7 +1493,10 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       await f.runtime.submitRunInput(
         f.thread.id,
         active.turnId!,
-        "use the updated requirement",
+        [
+          ...user("use the updated requirement"),
+          { type: "file", mediaType: "image/png", filename: "detail.png", url: "data:image/png;base64,AQID" },
+        ],
         messageId,
         "follow-up",
       ),
@@ -1509,7 +1512,10 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     ).toMatchObject({
       type: "steering-message",
       id: messageId,
-      parts: [{ type: "text", text: "use the updated requirement" }],
+      parts: [
+        { type: "text", text: "use the updated requirement" },
+        { type: "file", mediaType: "image/png", filename: "detail.png", url: "data:image/png;base64,AQID" },
+      ],
     });
     expect(completed.pendingInputs).toEqual([]);
   });
@@ -1524,7 +1530,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
         await f.runtime.submitRunInput(
           f.thread.id,
           f.runtime.get(f.thread.id).turnId!,
-          "include the new detail",
+          user("include the new detail"),
           supplementId,
           "follow-up",
         );
@@ -1586,7 +1592,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     await f.runtime.submitRunInput(
       f.thread.id,
       active.turnId!,
-      "do not replay me as a new turn",
+      user("do not replay me as a new turn"),
       supplementId,
       "follow-up",
     );

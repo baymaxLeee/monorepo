@@ -227,8 +227,12 @@ export async function listSessionFiles(scope: FileScope): Promise<SessionFile[]>
   return rows.map(({ file }) => toSessionFile(file));
 }
 
-export async function getSessionFile(sessionId: string, fileId: string): Promise<SessionFile> {
-  const [row] = await getDb()
+export async function getSessionFile(
+  sessionId: string,
+  fileId: string,
+  db: Pick<ChatTransaction, "select"> = getDb(),
+): Promise<SessionFile> {
+  const [row] = await db
     .select({ file: sessionFiles })
     .from(sessionFiles)
     .innerJoin(sessions, eq(sessions.id, sessionFiles.threadId))
@@ -237,8 +241,8 @@ export async function getSessionFile(sessionId: string, fileId: string): Promise
   return toSessionFile(row.file);
 }
 
-export async function getSessionAttachment(sessionId: string, fileId: string) {
-  const file = await getSessionFile(sessionId, fileId);
+export async function getSessionAttachment(sessionId: string, fileId: string, db?: Pick<ChatTransaction, "select">) {
+  const file = await getSessionFile(sessionId, fileId, db);
   if (!file.workspace_path.startsWith(ATTACHMENT_ROOT) || file.workspace_state !== "live")
     throw new NotFoundError("session attachment not found");
   return file;

@@ -261,20 +261,31 @@ vi.mock("@repo/ai-elements/prompt-input", () => ({
         >
           发送补充
         </button>
-        <button
-          onClick={() => {
-            const token = {
-              id: "token",
-              kind: "file",
-              label: "brief.md",
-              mime: "text/markdown",
-              meta: { fileId: "upload" },
-            };
-            onSubmit({ text: "[[token]]", segments: [{ type: "token", token }], tokens: [token], files: {} });
-          }}
-        >
-          发送已有会话附件
-        </button>
+        {["", "解释这个文件，然后继续"].map((text) => (
+          <button
+            key={text}
+            onClick={() => {
+              const token = {
+                id: "token",
+                kind: "file",
+                label: "brief.md",
+                mime: "text/markdown",
+                meta: { fileId: "upload" },
+              };
+              onSubmit({
+                text: `[[token]]${text}`,
+                segments: [
+                  { type: "token", token },
+                  { type: "text", text },
+                ],
+                tokens: [token],
+                files: {},
+              });
+            }}
+          >
+            {text || "发送已有会话附件"}
+          </button>
+        ))}
         <button onClick={onStop}>停止</button>
         {footerStartRender()}
         {footerEndRender()}
@@ -330,12 +341,54 @@ function render(element: ReactElement) {
 
 test("a running attachment-only follow-up admits the uploaded file to the active run", async () => {
   state.submitInput.mockImplementation(async (_id, runId, input) => ({
-    clientMessageId: input.client_message_id, runId, text: input.text, mode: input.mode, state: "accepted",
+    clientMessageId: input.client_message_id,
+    runId,
+    text: "brief.md",
+    mode: input.mode,
+    state: "accepted",
   }));
   await mount();
   fireEvent.click(screen.getByRole("button", { name: "发送已有会话附件" }));
-  await waitFor(() => expect(state.submitInput).toHaveBeenCalledWith("conversation", "run",
-    expect.objectContaining({ text: "请阅读并处理我附加的文件。", file_ids: ["upload"] }), expect.anything()));
+  await waitFor(() =>
+    expect(state.submitInput).toHaveBeenCalledWith(
+      "conversation",
+      "run",
+      expect.objectContaining({
+        parts: [
+          expect.objectContaining({
+            type: "file",
+            filename: "brief.md",
+            url: "/api/chat-server/conversations/conversation/files/upload/content",
+          }),
+          { type: "text", text: "请阅读并处理我附加的文件。" },
+        ],
+      }),
+      expect.anything(),
+    ),
+  );
+  expect(state.sendMessage).not.toHaveBeenCalled();
+});
+
+test("a retried mixed supplement keeps its message ID and its file before the instruction", async () => {
+  state.submitInput.mockRejectedValueOnce(new Error("lost acknowledgement")).mockResolvedValue({
+    clientMessageId: "accepted",
+    runId: "run",
+    text: "brief.md 解释这个文件，然后继续",
+    mode: "follow-up",
+    state: "accepted",
+  });
+  await mount();
+  const submit = screen.getByRole("button", { name: "解释这个文件，然后继续" });
+  fireEvent.click(submit);
+  await waitFor(() => expect(state.submitInput).toHaveBeenCalledTimes(1));
+  fireEvent.click(submit);
+  await waitFor(() => expect(state.submitInput).toHaveBeenCalledTimes(2));
+  const first = state.submitInput.mock.calls[0]![2];
+  expect(state.submitInput.mock.calls[1]![2]).toEqual(first);
+  expect(first.parts).toEqual([
+    expect.objectContaining({ type: "file", filename: "brief.md" }),
+    { type: "text", text: "解释这个文件，然后继续" },
+  ]);
   expect(state.sendMessage).not.toHaveBeenCalled();
 });
 
@@ -575,8 +628,8 @@ test("a running submission clears only after durable admission and renders in th
     "run",
     {
       expected_run_id: "run",
-      client_message_id: expect.stringMatching(/^[0-9a-f]{32}$/),
-      text: "补充输入",
+      client_message_id: expect.stringMatching(/^[0-9a-f-]{36}$/),
+      parts: [{ type: "text", text: "补充输入" }],
       mode: "follow-up",
     },
     { skipErrorNotify: true },
@@ -663,6 +716,7 @@ test("a live text delta does not render unchanged historical messages", async ()
 });
 
 test("ready status and changed request options reach memoized controls and tool actions", async () => {
+  state.serverActiveRunId = null;
   await mount();
   expect(screen.queryByText("云端")).toBeNull();
   expect(screen.getByRole("textbox").getAttribute("data-loading")).toBe("true");

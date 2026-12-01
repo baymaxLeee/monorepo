@@ -777,7 +777,8 @@ const openapi = {
       AgentRunInput: {
         type: "object",
         additionalProperties: false,
-        required: ["expected_run_id", "client_message_id", "text", "mode"],
+        required: ["expected_run_id", "client_message_id", "mode"],
+        oneOf: [{ required: ["text"] }, { required: ["parts"] }],
         properties: {
           expected_run_id: { type: "string", minLength: 1, maxLength: 32 },
           client_message_id: {
@@ -787,6 +788,34 @@ const openapi = {
             pattern: "^[a-zA-Z0-9_-]+$",
           },
           text: { type: "string", minLength: 1, maxLength: 64000 },
+          parts: {
+            type: "array",
+            minItems: 1,
+            items: {
+              oneOf: [
+                {
+                  type: "object",
+                  additionalProperties: false,
+                  required: ["type", "text"],
+                  properties: {
+                    type: { type: "string", enum: ["text"] },
+                    text: { type: "string", minLength: 1, maxLength: 64000 },
+                  },
+                },
+                {
+                  type: "object",
+                  additionalProperties: false,
+                  required: ["type", "url", "mediaType"],
+                  properties: {
+                    type: { type: "string", enum: ["file"] },
+                    url: { type: "string" },
+                    mediaType: { type: "string" },
+                    filename: { type: "string" },
+                  },
+                },
+              ],
+            },
+          },
           mode: { type: "string", enum: ["follow-up", "next-turn"] },
         },
       },

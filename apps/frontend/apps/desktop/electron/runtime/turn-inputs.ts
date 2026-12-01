@@ -34,7 +34,11 @@ export class LocalTurnInputs implements RuntimeTurnInputStore {
         this.save();
       }
     }
-    return inputs;
+    return inputs.map((input) => ({
+      id: input.id,
+      mode: input.mode,
+      parts: input.parts ?? [{ type: "text" as const, text: input.text }],
+    }));
   }
 
   open() {

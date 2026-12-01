@@ -782,3 +782,36 @@ test("user-facing commentary arrives before a pending tool result or final answe
   );
   assert.deepEqual(saved[0].providerMetadata, metadata);
 });
+
+test("SDK steering delivery publishes the original session file reference for replay", async () => {
+  const file = {
+    type: "file" as const,
+    mediaType: "image/png",
+    filename: "image.png",
+    url: "/api/chat-server/sessions/session/files/file/content",
+  };
+  const parts = [{ type: "text" as const, text: "review" }, file];
+  const result = createPublishedAgentPartStream({
+    modelStream: modelStream([
+      {
+        type: "steering-message",
+        id: "supplement",
+        stepNumber: 1,
+        message: { role: "user", content: "model projection" },
+      },
+      finishPart(),
+    ]),
+    tools: {},
+    originalMessages: [userMessage],
+    assistantMessageId: "assistant",
+    publicationContext,
+    steeringParts: new Map([["supplement", parts]]),
+    onError: String,
+  });
+  const chunks = await collect(result.stream);
+  await result.end;
+  assert.deepEqual(
+    chunks.find((part) => part.type === "steering-message"),
+    { type: "steering-message", id: "supplement", parts },
+  );
+});

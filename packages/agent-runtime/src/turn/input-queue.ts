@@ -1,4 +1,6 @@
 import {
+  convertToModelMessages,
+  type Experimental_SteeringMessageUIPart,
   experimental_createSteering,
   type Experimental_SteeringNotDeliveredReason,
   type Experimental_SteeringOutcome,
@@ -17,12 +19,15 @@ export interface RuntimeTurnInputStore {
 
 export interface RuntimeQueuedInput {
   id: string;
-  text: string;
+  parts: Experimental_SteeringMessageUIPart["parts"];
   mode: RuntimeInputMode;
 }
 
 export interface RuntimeInputQueue {
-  submit(text: string, options: { id: string; mode: RuntimeInputMode }): Promise<Experimental_SteeringOutcome>;
+  submit(
+    content: UserModelMessage["content"],
+    options: { id: string; mode: RuntimeInputMode },
+  ): Promise<Experimental_SteeringOutcome>;
 }
 
 /**
@@ -36,10 +41,10 @@ export function createRuntimeInputQueue() {
   const outcomes = new Map<string, Promise<Experimental_SteeringOutcome>>();
   const pending = new Map<string, (reason: Experimental_SteeringNotDeliveredReason) => void>();
   let closed: Experimental_SteeringNotDeliveredReason | undefined;
-  const submit: RuntimeInputQueue["submit"] = (text, { id, mode }) => {
+  const submit: RuntimeInputQueue["submit"] = (content, { id, mode }) => {
     const existing = outcomes.get(id);
     if (existing) return existing;
-    const message = { role: "user", content: text } satisfies UserModelMessage;
+    const message = { role: "user", content } satisfies UserModelMessage;
     const outcome = new Promise<Experimental_SteeringOutcome>((resolve) => {
       const rejectDelivery = (reason: Experimental_SteeringNotDeliveredReason) =>
         resolve({ type: "not-delivered", reason, message, id });
@@ -89,8 +94,10 @@ export function bindTurnInputs(store: RuntimeTurnInputStore, fail: (error: unkno
         const inputs = await store.take(boundary);
         sealed = boundary === "step-end";
         for (const input of inputs) {
+          const [message] = await convertToModelMessages([{ role: "user", parts: input.parts }]);
+          if (message?.role !== "user") throw new Error("turn input requires a user message");
           const receipt = queue
-            .submit(input.text, input)
+            .submit(message.content, input)
             .then((outcome) => store.settle(outcome))
             .catch(failed)
             .finally(() => receipts.delete(receipt));

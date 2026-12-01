@@ -10,6 +10,7 @@ import {
 } from "@repo/api/chat";
 import { toast } from "@repo/design-system";
 import { randomId } from "@repo/shared";
+import type { Experimental_SteeringMessageUIPart } from "ai";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 
@@ -163,6 +164,7 @@ export function ChatSession({
   const [pageToolWaiting, setPageToolWaiting] = useState(false);
   const [status, setStatus] = useState<typeof chat.status>(chat.status);
   const runActive = status === "streaming" || status === "submitted";
+  const canAppend = runActive || Boolean(activeRunId);
   const busy =
     pageToolWaiting ||
     !historyReady ||
@@ -244,22 +246,7 @@ export function ChatSession({
       if (!text) {
         return;
       }
-      if (runActive) {
-        if (value.tokens.length > 0) {
-          toast.add({ type: "error", title: "生成期间的补充暂不支持附件，请等待当前任务结束后发送。" });
-          return;
-        }
-        if (activatedSkillName) {
-          toast.add({ type: "error", title: "生成期间的补充不能切换技能，请等待当前任务结束后发送。" });
-          return;
-        }
-        await admitRunInput(text, "follow-up");
-        if (promptRef.current?.getValue().text === value.text) promptRef.current.clear();
-        return;
-      }
-      if (!canStartHistoryMutation()) return;
-      pendingClientContinuationRef.current = false;
-      const parts = value.segments.flatMap((segment): ChatUIMessage["parts"][number][] => {
+      const userParts = value.segments.flatMap((segment): Experimental_SteeringMessageUIPart["parts"] => {
         if (segment.type === "text") {
           return segment.text ? [{ type: "text" as const, text: segment.text }] : [];
         }
@@ -274,9 +261,21 @@ export function ChatSession({
           }),
         ];
       });
-      if (!parts.some((part) => part.type === "text")) {
-        parts.push({ type: "text", text });
+      if (!typedText) {
+        userParts.push({ type: "text", text });
       }
+      if (canAppend) {
+        if (activatedSkillName) {
+          toast.add({ type: "error", title: "生成期间的补充不能切换技能，请等待当前任务结束后发送。" });
+          return;
+        }
+        await admitRunInput(userParts);
+        if (promptRef.current?.getValue().text === value.text) promptRef.current.clear();
+        return;
+      }
+      if (!canStartHistoryMutation()) return;
+      pendingClientContinuationRef.current = false;
+      const parts: ChatUIMessage["parts"] = userParts;
       // `/` skill activation travels as a persisted message part: the backend derives the activated
       // skill from this part, and it durably records which skill drove the turn.
       if (activatedSkillName) {
@@ -310,7 +309,7 @@ export function ChatSession({
       id,
       preparePageContext,
       requestBody,
-      runActive,
+      canAppend,
       sendMessage,
     ],
   );
@@ -419,10 +418,10 @@ export function ChatSession({
           initialApprovalPolicy={(detail?.approval_policy as ApprovalPolicyValue | undefined) ?? "on-request"}
           initialPermissionProfile={(detail?.permission_profile as PermissionProfileValue | undefined) ?? ":workspace"}
           onUpdateExecutionPolicy={updateExecutionPolicy}
-          busy={busy}
+          busy={busy || canAppend}
           nextStep={Boolean(activeRunId) || runActive || pageToolWaiting}
-          settingsDisabled={!historyReady || historyMutationPending || detail?.id !== id}
-          runActive={runActive && !pageToolWaiting}
+          settingsDisabled={detail?.id !== id}
+          runActive={canAppend}
           activatedSkillName={activatedSkillName}
           setActivatedSkillName={setActivatedSkillName}
           traceRefreshKey={traceRefreshKey}

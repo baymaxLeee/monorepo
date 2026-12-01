@@ -70,7 +70,8 @@ function localOutputReference(value: unknown, fileId: string): Record<string, un
 
 function inlineImageReference(thread: LocalThread, fileId: string) {
   for (const message of thread.messages.toReversed()) {
-    for (const part of message.parts.toReversed()) {
+    const parts = message.parts.flatMap((part) => (part.type === "steering-message" ? part.parts : [part]));
+    for (const part of parts.toReversed()) {
       if (
         part.type === "file" &&
         part.filename === fileId &&

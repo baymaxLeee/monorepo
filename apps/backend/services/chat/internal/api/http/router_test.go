@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -252,6 +253,37 @@ func TestConversationProxyPreservesSSEBytesAndMapsRuntimePath(t *testing.T) {
 	}
 	if runtime.request.Path != "/v1/sessions/runtime-thread/stream" {
 		t.Fatalf("runtime path = %q", runtime.request.Path)
+	}
+}
+
+func TestRunInputProjectsOnlyFilesOwnedByTheConversation(t *testing.T) {
+	handler, runtime := testRouter(&http.Response{StatusCode: http.StatusAccepted, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader("{}"))})
+	submit := func(url string) int {
+		body, err := json.Marshal(map[string]any{"expected_run_id": "run", "client_message_id": "client-id", "mode": "follow-up", "parts": []any{
+			map[string]any{"type": "text", "text": "review"},
+			map[string]any{"type": "file", "url": url, "mediaType": "text/plain"},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, scopedRequest(http.MethodPost, "/conversations/chat-conversation/agents/runs/run/inputs", bytes.NewReader(body)))
+		return response.Code
+	}
+	if code := submit("/api/chat-server/conversations/other/files/upload/content"); code != http.StatusBadRequest || runtime.request.Path != "" {
+		t.Fatalf("cross-conversation input = %d, forwarded = %q", code, runtime.request.Path)
+	}
+	if code := submit("/api/chat-server/conversations/chat-conversation/files/upload/content"); code != http.StatusAccepted {
+		t.Fatalf("input = %d", code)
+	}
+	var forwarded struct {
+		Parts []map[string]string `json:"parts"`
+	}
+	if err := json.NewDecoder(runtime.request.Body).Decode(&forwarded); err != nil {
+		t.Fatal(err)
+	}
+	if len(forwarded.Parts) != 2 || forwarded.Parts[0]["text"] != "review" || forwarded.Parts[1]["url"] != "/api/chat-server/sessions/runtime-thread/files/upload/content" {
+		t.Fatalf("forwarded input = %#v", forwarded)
 	}
 }
 

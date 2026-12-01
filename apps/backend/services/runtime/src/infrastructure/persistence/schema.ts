@@ -1,4 +1,5 @@
 import type { PersistedTurnPluginSnapshot } from "@repo/agent-runtime";
+import type { Experimental_SteeringMessageUIPart } from "ai";
 import { sql } from "drizzle-orm";
 import {
   bigint,
@@ -238,6 +239,7 @@ export const turnInputs = pgTable(
       .references(() => threads.id, { onDelete: "cascade" }),
     mode: varchar("mode", { length: 20 }).notNull(),
     text: text("text").notNull(),
+    parts: jsonb("parts").$type<Experimental_SteeringMessageUIPart["parts"]>(),
     state: varchar("state", { length: 20 }).notNull(),
     stepNumber: integer("step_number"),
     reason: text("reason"),

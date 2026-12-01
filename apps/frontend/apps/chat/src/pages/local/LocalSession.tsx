@@ -15,6 +15,7 @@ import {
   type ChatUIDataTypes,
   type ChatUIMessage,
 } from "@repo/ai-elements/conversation";
+import { useRunInputSubmission } from "@repo/ai-elements/conversation/hooks/useRunInputSubmission";
 import type { PromptInputRef, PromptInputValue } from "@repo/ai-elements/prompt-input";
 import { listProviders, type ModelProvider } from "@repo/api/admin";
 import { getLocalInferenceConfig, type GetLocalInferenceConfig200 } from "@repo/api/chat";
@@ -235,26 +236,26 @@ export function LocalSession({
     },
     [bridge, initial.id],
   );
+  const submitDraft = useRunInputSubmission();
   const submit = useCallback(
     async (value: PromptInputValue) => {
-      if (state.status === "waiting" || (!value.text.trim() && value.tokens.length === 0)) return;
+      if (!value.text.trim() && value.tokens.length === 0) return;
       setError(null);
       setModelRetry(null);
       setContextCompaction(null);
       setThreadSettingsNotice(null);
       chat.clearError();
-      if (busy) {
-        if (value.tokens.length > 0) {
-          setError("当前任务运行中暂不接收新附件");
-          return;
-        }
+      if (busy || state.status === "waiting") {
         if (!state.turnId) {
           setError("当前轮次缺少标识，请刷新后重试");
           return;
         }
-        const messageId = randomId();
+        const turnId = state.turnId;
         try {
-          await bridge.submitRunInput(initial.id, state.turnId, value.text, messageId, "follow-up");
+          await submitDraft(JSON.stringify([initial.id, turnId, value.text]), async (messageId) => {
+            const parts = await localPromptMessageParts(value, (file) => bridge.referenceFile(initial.id, file));
+            await bridge.submitRunInput(initial.id, turnId, parts, messageId, "follow-up");
+          });
           if (promptRef.current?.getValue().text === value.text) promptRef.current.clear();
         } catch (cause) {
           setError(getErrorMessage(cause));
@@ -277,7 +278,7 @@ export function LocalSession({
         setError(getErrorMessage(cause));
       }
     },
-    [appContext, bridge, busy, chat, initial.id, preparePageContext, state.status, state.turnId],
+    [appContext, bridge, busy, chat, initial.id, preparePageContext, state.status, state.turnId, submitDraft],
   );
 
   async function changeHistory(action: Parameters<NonNullable<DesktopBridge["changeHistory"]>>[2]) {
@@ -368,10 +369,10 @@ export function LocalSession({
         <ChatPrompt
           ref={promptRef}
           activePlan={activePlan}
-          placeholder={state.status === "waiting" ? "等待工具响应…" : busy ? "补充当前任务…" : "发送消息或创建任务…"}
+          placeholder={busy || state.status === "waiting" ? "补充当前任务…" : "发送消息或创建任务…"}
           loading={busy || state.status === "waiting"}
-          submitWhileLoading={busy && state.status !== "waiting"}
-          maxFiles={busy || state.status === "waiting" ? 0 : 8}
+          submitWhileLoading={busy || state.status === "waiting"}
+          maxFiles={8}
           maxFileSize={10 * 1024 * 1024}
           onError={setError}
           onStop={() => {

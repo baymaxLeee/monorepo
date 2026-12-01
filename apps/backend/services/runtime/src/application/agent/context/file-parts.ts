@@ -1,5 +1,19 @@
 import { type FileUIPart, type ReasoningFileUIPart, type UIMessage } from "ai";
 
+import { RequestError } from "../../errors.js";
+import { getSessionAttachment } from "../../session-files.js";
+
+export async function authorizedUserFilePart(
+  sessionId: string,
+  part: FileUIPart,
+  resolve = getSessionAttachment,
+): Promise<FileUIPart> {
+  const fileId = sessionFileIdFromUrl(part.url, sessionId);
+  if (!fileId || part.providerReference != null) throw new RequestError("invalid session attachment reference");
+  const file = await resolve(sessionId, fileId);
+  return { type: "file", url: part.url, filename: file.filename, mediaType: file.mime_type };
+}
+
 type ChatPart = UIMessage<unknown, any, any>["parts"][number];
 
 export function documentIdFromFilePart(part: FileUIPart | ReasoningFileUIPart): string | null {
