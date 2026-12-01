@@ -106,13 +106,11 @@ export function ExecutionPolicy({
   permissionProfile,
   onChange,
   disabled,
-  nextStep,
 }: {
   approvalPolicy: ApprovalPolicyValue;
   permissionProfile: PermissionProfileValue;
   onChange?: (value: ExecutionPolicyValue) => void;
   disabled?: boolean;
-  nextStep?: boolean;
 }) {
   const [confirmingFullAccess, setConfirmingFullAccess] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -136,8 +134,7 @@ export function ExecutionPolicy({
       >
         <SelectTrigger
           ref={triggerRef}
-          aria-label={nextStep ? "授权策略，下次模型调用生效" : "授权策略"}
-          title={nextStep ? "下次模型调用生效" : undefined}
+          aria-label="授权策略"
           size="sm"
           className={`border-0 px-2.5 text-xs shadow-none data-[size=sm]:rounded-full ${triggerColor} ${composerPillClassName}`}
         >
@@ -203,7 +200,6 @@ export function ExecutionPolicy({
           </ul>
           <p className="text-sm leading-5 text-muted-foreground">
             这会带来敏感数据丢失或泄露、提示注入等风险。你可以随时在授权菜单中关闭完全访问。
-            {nextStep && "此更改将在下次模型调用时生效。"}
           </p>
           <div className="flex justify-end gap-3">
             <AlertDialogCancel variant="secondary" className="h-9 rounded-full px-5 pointer-coarse:min-h-11">

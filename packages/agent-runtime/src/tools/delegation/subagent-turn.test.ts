@@ -74,7 +74,7 @@ test("subagent turns require a bounded run with a final report step", () => {
   assert.throws(() => createRunner({ model, maxSteps: 1 }), /at least 2/);
 });
 
-test("subagent turns retry only the interrupted sample without repeating completed tools", async () => {
+test("subagent turns never retry or execute a tool from a committed failed sample", async () => {
   let modelCalls = 0;
   let toolExecutions = 0;
   const retryingModel = new MockLanguageModelV4({
@@ -139,10 +139,11 @@ test("subagent turns retry only the interrupted sample without repeating complet
     },
   });
 
-  const result = await runner.run({ id: "retry", prompt: "Research this.", onSnapshot: () => {} });
-
-  assert.equal(result.message.parts.find((part) => part.type === "text")?.text, "Recovered report");
-  assert.equal(modelCalls, 3);
+  await assert.rejects(
+    () => runner.run({ id: "retry", prompt: "Research this.", onSnapshot: () => {} }),
+    /connection reset/,
+  );
+  assert.equal(modelCalls, 2);
   assert.equal(toolExecutions, 1);
 });
 

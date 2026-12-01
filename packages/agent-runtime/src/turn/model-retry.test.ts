@@ -1,17 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import type { LanguageModelV4, LanguageModelV4StreamPart } from "@ai-sdk/provider";
-import { APICallError } from "ai";
+import type { LanguageModelV4, LanguageModelV4Middleware, LanguageModelV4StreamPart } from "@ai-sdk/provider";
+import { tool } from "ai";
+import { z } from "zod";
 
 import { createAgentLoop } from "./loop.js";
 import {
   MODEL_STREAM_RETRIES,
   classifyModelNetworkFailure,
-  createRetryableModelStreamMiddleware,
   createModelStreamRetryPolicy,
   isRetryableNetworkError,
-  retryableModelStreamMiddleware,
   retryTransientNetwork,
   waitForTransientRetry,
 } from "./model-retry.js";
@@ -42,78 +41,153 @@ test("classifies transient network failures without replaying terminal HTTP fail
   assert.equal(isRetryableNetworkError({ retryable: false, statusCode: 503 }), false);
 });
 
-test("provider middleware exposes only transient failures as retry parts", async () => {
-  const retryable = new APICallError({
-    message: "unavailable",
-    url: "https://provider.test/responses",
-    requestBodyValues: {},
-    statusCode: 503,
-    responseHeaders: {},
-    responseBody: "unavailable",
-    isRetryable: true,
-  });
-  const retryResult = await retryableModelStreamMiddleware.wrapStream!({
-    doStream: async () => {
-      throw retryable;
-    },
-    doGenerate: async () => {
-      throw new Error("unused");
-    },
-    params: { prompt: [] },
-    model: {} as never,
-  });
-  assert.deepEqual(await retryResult.stream.getReader().read(), {
-    done: false,
-    value: { type: "error", error: retryable },
-  });
-
-  const terminal = { statusCode: 400, retryable: false, message: "invalid input" };
-  const terminalResult = await retryableModelStreamMiddleware.wrapStream!({
-    doStream: async () => ({
-      stream: new ReadableStream<LanguageModelV4StreamPart>({
-        start(controller) {
-          controller.enqueue({ type: "error", error: terminal });
-          controller.close();
-        },
-      }),
-    }),
-    doGenerate: async () => {
-      throw new Error("unused");
-    },
-    params: { prompt: [] },
-    model: {} as never,
-  });
-  await assert.rejects(
-    () => terminalResult.stream.getReader().read(),
-    (error) => error === terminal,
-  );
-});
-
-test("retry policy reports three attempts, recovery and exhaustion", async () => {
+test("retry policy owns pre-semantic retries and reports recovery", async () => {
   const events: unknown[] = [];
   const policy = createModelStreamRetryPolicy({ emit: (event) => events.push(event), wait: async () => {} });
-  for (let attempt = 0; attempt < MODEL_STREAM_RETRIES; attempt++) await policy.onError({ error: { retryable: true } });
-  policy.onChunk({ chunk: { type: "text-delta" } });
+  let calls = 0;
+  let captures = 0;
+  const captureStep: LanguageModelV4Middleware = {
+    specificationVersion: "v4",
+    transformParams: async ({ params }) => {
+      captures++;
+      return params;
+    },
+  };
+  const model: LanguageModelV4 = {
+    specificationVersion: "v4",
+    provider: "test",
+    modelId: "test",
+    supportedUrls: {},
+    doGenerate: async () => {
+      throw new Error("stream only");
+    },
+    doStream: async () => {
+      calls++;
+      if (calls <= MODEL_STREAM_RETRIES) {
+        throw Object.assign(new Error("provider unavailable"), { retryable: true });
+      }
+      return {
+        stream: new ReadableStream<LanguageModelV4StreamPart>({
+          start(controller) {
+            controller.enqueue({ type: "stream-start", warnings: [] });
+            controller.enqueue({ type: "text-start", id: "answer" });
+            controller.enqueue({ type: "text-delta", id: "answer", delta: "recovered" });
+            controller.enqueue({ type: "text-end", id: "answer" });
+            controller.enqueue(finish);
+            controller.close();
+          },
+        }),
+      };
+    },
+  };
+  const agent = createAgentLoop({ model, tools: {}, maxRetries: 0, middleware: [captureStep, policy.middleware] });
+  const result = await agent.stream({ messages: [{ role: "user", content: "hello" }] });
+  await result.consumeStream();
+  assert.equal(calls, MODEL_STREAM_RETRIES + 1);
+  assert.equal(captures, 1);
   assert.deepEqual(events, [
     { state: "retrying", attempt: 1, maxAttempts: 3, reason: "provider_unavailable" },
     { state: "retrying", attempt: 2, maxAttempts: 3, reason: "provider_unavailable" },
     { state: "retrying", attempt: 3, maxAttempts: 3, reason: "provider_unavailable" },
     { state: "recovered", attempt: 3, maxAttempts: 3, reason: "provider_unavailable" },
   ]);
-
-  policy.reset();
-  events.length = 0;
-  for (let attempt = 0; attempt <= MODEL_STREAM_RETRIES; attempt++)
-    await policy.onError({ error: { retryable: true } });
-  assert.deepEqual(events.at(-1), {
-    state: "failed",
-    attempt: 3,
-    maxAttempts: 3,
-    reason: "provider_unavailable",
-  });
 });
 
-test("the shared SDK loop retries only the current sample after partial output", async () => {
+test("retry policy exhausts only streamed pre-semantic failures", async () => {
+  let calls = 0;
+  const events: unknown[] = [];
+  const policy = createModelStreamRetryPolicy({ emit: (event) => events.push(event), wait: async () => {} });
+  const model: LanguageModelV4 = {
+    specificationVersion: "v4",
+    provider: "test",
+    modelId: "test",
+    supportedUrls: {},
+    doGenerate: async () => {
+      throw new Error("stream only");
+    },
+    doStream: async () => {
+      calls++;
+      return {
+        stream: new ReadableStream<LanguageModelV4StreamPart>({
+          start(controller) {
+            controller.enqueue({ type: "stream-start", warnings: [] });
+            controller.enqueue({ type: "ping" });
+            controller.enqueue({ type: "error", error: { retryable: true } });
+            controller.close();
+          },
+        }),
+      };
+    },
+  };
+  const agent = createAgentLoop({ model, tools: {}, maxRetries: 0, middleware: [policy.middleware] });
+  const result = await agent.stream({ messages: [{ role: "user", content: "hello" }] });
+  try {
+    await result.consumeStream();
+  } catch {
+    // Exhaustion is the expected terminal outcome.
+  }
+  assert.equal(calls, MODEL_STREAM_RETRIES + 1);
+  assert.deepEqual(events, [
+    { state: "retrying", attempt: 1, maxAttempts: 3, reason: "provider_unavailable" },
+    { state: "retrying", attempt: 2, maxAttempts: 3, reason: "provider_unavailable" },
+    { state: "retrying", attempt: 3, maxAttempts: 3, reason: "provider_unavailable" },
+    { state: "failed", attempt: 3, maxAttempts: 3, reason: "provider_unavailable" },
+  ]);
+});
+
+test("cancellation interrupts retry backoff and closes the failed stream", async () => {
+  const abort = new AbortController();
+  let calls = 0;
+  let cancellations = 0;
+  let markWaiting!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    markWaiting = resolve;
+  });
+  const events: unknown[] = [];
+  const policy = createModelStreamRetryPolicy({
+    signal: abort.signal,
+    emit: (event) => events.push(event),
+    wait: async (_attempt, signal) => {
+      markWaiting();
+      await new Promise<never>((_resolve, reject) => {
+        signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+    },
+  });
+  const model: LanguageModelV4 = {
+    specificationVersion: "v4",
+    provider: "test",
+    modelId: "test",
+    supportedUrls: {},
+    doGenerate: async () => {
+      throw new Error("stream only");
+    },
+    doStream: async () => {
+      calls++;
+      return {
+        stream: new ReadableStream<LanguageModelV4StreamPart>({
+          start(controller) {
+            controller.enqueue({ type: "error", error: { retryable: true } });
+          },
+          cancel() {
+            cancellations++;
+          },
+        }),
+      };
+    },
+  };
+  const agent = createAgentLoop({ model, tools: {}, maxRetries: 0, middleware: [policy.middleware] });
+  const result = await agent.stream({ messages: [{ role: "user", content: "hello" }] });
+  const consumed = result.consumeStream();
+  await waiting;
+  abort.abort(new DOMException("stopped", "AbortError"));
+  await Promise.resolve(consumed).catch(() => undefined);
+  assert.equal(calls, 1);
+  assert.equal(cancellations, 1);
+  assert.deepEqual(events, [{ state: "retrying", attempt: 1, maxAttempts: 3, reason: "provider_unavailable" }]);
+});
+
+test("the shared loop never retries after semantic output", async () => {
   let calls = 0;
   const events: unknown[] = [];
   const policy = createModelStreamRetryPolicy({ emit: (event) => events.push(event), wait: async () => {} });
@@ -155,19 +229,139 @@ test("the shared SDK loop retries only the current sample after partial output",
     model,
     tools: {},
     maxRetries: 0,
-    streamRetries: MODEL_STREAM_RETRIES,
-    middleware: [retryableModelStreamMiddleware],
-    onStepStart: policy.reset,
-    onChunk: policy.onChunk,
-    onError: policy.onError,
+    middleware: [policy.middleware],
   });
   const result = await agent.stream({ messages: [{ role: "user", content: "hello" }] });
-  await result.consumeStream();
-  assert.equal(calls, 2);
-  assert.deepEqual(events, [
-    { state: "retrying", attempt: 1, maxAttempts: 3, reason: "connection_reset" },
-    { state: "recovered", attempt: 1, maxAttempts: 3, reason: "connection_reset" },
-  ]);
+  try {
+    await result.consumeStream();
+  } catch {
+    // The committed partial response makes the transport failure terminal.
+  }
+  assert.equal(calls, 1);
+  assert.deepEqual(events, []);
+});
+
+test("tool input deltas are visible before the provider finishes the call", async () => {
+  let release!: () => void;
+  const providerFinished = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const model: LanguageModelV4 = {
+    specificationVersion: "v4",
+    provider: "test",
+    modelId: "test",
+    supportedUrls: {},
+    doGenerate: async () => {
+      throw new Error("stream only");
+    },
+    doStream: async () => ({
+      stream: new ReadableStream<LanguageModelV4StreamPart>({
+        start(controller) {
+          controller.enqueue({ type: "stream-start", warnings: [] });
+          controller.enqueue({ type: "tool-input-start", id: "call-1", toolName: "write_file" });
+          controller.enqueue({ type: "tool-input-delta", id: "call-1", delta: '{"path":"large.txt","content":"' });
+          void providerFinished.then(() => {
+            controller.enqueue({ type: "tool-input-delta", id: "call-1", delta: 'done"}' });
+            controller.enqueue({ type: "tool-input-end", id: "call-1" });
+            controller.enqueue({
+              type: "tool-call",
+              toolCallId: "call-1",
+              toolName: "write_file",
+              input: '{"path":"large.txt","content":"done"}',
+            });
+            controller.enqueue(finish);
+            controller.close();
+          });
+        },
+      }),
+    }),
+  };
+  const agent = createAgentLoop({
+    model,
+    tools: {
+      write_file: tool({
+        inputSchema: z.object({ path: z.string(), content: z.string() }),
+      }),
+    },
+    maxRetries: 0,
+    middleware: [createModelStreamRetryPolicy({ emit: () => {}, wait: async () => {} }).middleware],
+  });
+  const result = await agent.stream({ messages: [{ role: "user", content: "write" }] });
+  const reader = result.fullStream.getReader();
+  const firstToolPart = async () => {
+    while (true) {
+      const next = await reader.read();
+      if (next.done || next.value.type === "tool-input-start") return next;
+    }
+  };
+  let observed!: Awaited<ReturnType<typeof reader.read>>;
+  try {
+    observed = await Promise.race([
+      firstToolPart(),
+      new Promise<never>((_, reject) => {
+        setTimeout(() => reject(new Error("tool input remained buffered")), 50);
+      }),
+    ]);
+  } finally {
+    release();
+  }
+  assert.equal(observed.value?.type, "tool-input-start");
+  while (!(await reader.read()).done) {
+    // Drain the completed step.
+  }
+});
+
+test("an incomplete tool input is never retried or executed", async () => {
+  let calls = 0;
+  let executions = 0;
+  const events: unknown[] = [];
+  const policy = createModelStreamRetryPolicy({ emit: (event) => events.push(event), wait: async () => {} });
+  const model: LanguageModelV4 = {
+    specificationVersion: "v4",
+    provider: "test",
+    modelId: "test",
+    supportedUrls: {},
+    doGenerate: async () => {
+      throw new Error("stream only");
+    },
+    doStream: async () => {
+      calls++;
+      return {
+        stream: new ReadableStream<LanguageModelV4StreamPart>({
+          start(controller) {
+            controller.enqueue({ type: "stream-start", warnings: [] });
+            controller.enqueue({ type: "tool-input-start", id: "call-1", toolName: "write_file" });
+            controller.enqueue({ type: "tool-input-delta", id: "call-1", delta: '{"path":"large.txt"' });
+            controller.enqueue({ type: "error", error: { retryable: true, message: "connection reset" } });
+            controller.close();
+          },
+        }),
+      };
+    },
+  };
+  const agent = createAgentLoop({
+    model,
+    tools: {
+      write_file: tool({
+        inputSchema: z.object({ path: z.string(), content: z.string() }),
+        execute: async () => {
+          executions++;
+          return "written";
+        },
+      }),
+    },
+    maxRetries: 0,
+    middleware: [policy.middleware],
+  });
+  const result = await agent.stream({ messages: [{ role: "user", content: "write" }] });
+  try {
+    await result.consumeStream();
+  } catch {
+    // The tool protocol was visible but incomplete, so the step must fail.
+  }
+  assert.equal(calls, 1);
+  assert.equal(executions, 0);
+  assert.deepEqual(events, []);
 });
 
 test("the shared SDK loop never retries a terminal provider 400", async () => {
@@ -201,11 +395,7 @@ test("the shared SDK loop never retries a terminal provider 400", async () => {
     model,
     tools: {},
     maxRetries: 0,
-    streamRetries: MODEL_STREAM_RETRIES,
-    middleware: [retryableModelStreamMiddleware],
-    onStepStart: policy.reset,
-    onChunk: policy.onChunk,
-    onError: policy.onError,
+    middleware: [policy.middleware],
   });
   const result = await agent.stream({ messages: [{ role: "user", content: "hello" }] });
   try {
@@ -254,11 +444,7 @@ test("a provider stream can remain idle until data arrives or the caller cancels
     model,
     tools: {},
     maxRetries: 0,
-    streamRetries: MODEL_STREAM_RETRIES,
-    middleware: [createRetryableModelStreamMiddleware()],
-    onStepStart: policy.reset,
-    onChunk: policy.onChunk,
-    onError: policy.onError,
+    middleware: [policy.middleware],
   });
   const result = await agent.stream({ messages: [{ role: "user", content: "hello" }] });
   await result.consumeStream();
@@ -270,6 +456,7 @@ test("a provider stream can remain idle until data arrives or the caller cancels
 test("provider keepalives preserve a slow model request without retrying", async () => {
   let calls = 0;
   let cancellations = 0;
+  const policy = createModelStreamRetryPolicy({ emit: () => {}, wait: async () => {} });
   const model: LanguageModelV4 = {
     specificationVersion: "v4",
     provider: "test",
@@ -309,8 +496,7 @@ test("provider keepalives preserve a slow model request without retrying", async
     model,
     tools: {},
     maxRetries: 0,
-    streamRetries: MODEL_STREAM_RETRIES,
-    middleware: [createRetryableModelStreamMiddleware()],
+    middleware: [policy.middleware],
   });
   const result = await agent.stream({ messages: [{ role: "user", content: "hello" }] });
   await result.consumeStream();

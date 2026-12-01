@@ -28,7 +28,6 @@ export interface ChatComposerControlsProps {
   reasoningEffort?: ReasoningEffort;
   onReasoningEffortChange?: (effort: ReasoningEffort) => void;
   disabled?: boolean;
-  nextStep?: boolean;
 }
 
 export type ReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
@@ -50,7 +49,6 @@ export function ChatComposerControls({
   reasoningEffort,
   onReasoningEffortChange,
   disabled,
-  nextStep,
 }: ChatComposerControlsProps) {
   const isMobile = useIsMobile();
   const selectedModel = models.find((model) => model.id === selectedModelId);
@@ -90,7 +88,6 @@ export function ChatComposerControls({
         align="end"
         className="w-72 max-w-(--available-width) gap-0 rounded-2xl p-1 shadow-lg"
       >
-        {nextStep && <p className="px-2.5 py-1 text-xs text-muted-foreground">下次模型调用生效</p>}
         <Command label="搜索模型" className="h-auto p-0">
           <CommandInput placeholder="搜索模型…" />
           <CommandList className="max-h-[min(15rem,40dvh)]">

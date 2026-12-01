@@ -77,3 +77,6 @@ apps/backend/services/storage/data/
 
 # Vitest artifacts
 .vitest/
+
+deepseek-review.md
+/benchmark/

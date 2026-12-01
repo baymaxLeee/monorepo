@@ -322,7 +322,7 @@ test("a provider connection failure before the stream starts uses the same retry
   assert.equal(f.calls.length, 1);
 });
 
-test("a connection drop after partial semantic output remains retryable", async () => {
+test("the relay preserves transport failure classification after partial semantic output", async () => {
   const f = fixture([
     { type: "text-start", id: "answer" },
     { type: "text-delta", id: "answer", delta: "partial" },
@@ -344,7 +344,7 @@ test("a connection drop after partial semantic output remains retryable", async 
   assert.equal(f.calls.length, 1);
 });
 
-test("an unclassified provider failure after partial output is an incomplete stream, not a protocol violation", async () => {
+test("an unclassified provider failure after partial output remains an incomplete transport failure", async () => {
   const f = fixture(
     [
       { type: "reasoning-start", id: "reasoning" },

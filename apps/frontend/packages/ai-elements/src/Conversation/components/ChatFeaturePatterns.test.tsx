@@ -6,6 +6,7 @@ import { ChatCheckpoint } from "./ChatCheckpoint";
 import { ChatCitedResponse } from "./ChatCitedResponse";
 import { ChatComposerControls } from "./ChatComposerControls";
 import { projectActiveTodoList } from "./ChatPlanState";
+import { ChatRuntimeStatus } from "./ChatRuntimeStatus";
 import { ChatToolPart } from "./ChatToolPart";
 import { ExecutionPolicy } from "./ExecutionPolicy";
 
@@ -49,19 +50,26 @@ test("composer filters models and opens the reasoning levels in a second menu", 
   expect(screen.getByDisplayValue("next")).toBe(search);
 });
 
-test("composer model menu shows the pending settings tip only until the next step captures them", async () => {
-  const props = {
-    models: [{ id: "local", model: "baymax" }],
-    selectedModelId: "local",
-    onSelectModel: vi.fn(),
-  };
-  const { rerender } = render(<ChatComposerControls {...props} nextStep />);
+test("runtime status stacks pending settings and compaction outside the model menu", async () => {
+  render(
+    <>
+      <ChatRuntimeStatus settingsPending contextCompaction={{ state: "started", phase: "step" }} />
+      <ChatComposerControls
+        models={[{ id: "local", model: "baymax" }]}
+        selectedModelId="local"
+        onSelectModel={vi.fn()}
+      />
+    </>,
+  );
+
+  const status = screen.getByRole("status");
+  expect(status.textContent).toContain("配置已更新，将在下次模型调用时生效");
+  expect(status.textContent).toContain("上下文接近上限，正在压缩后继续");
+  expect(status.querySelectorAll("p")).toHaveLength(2);
 
   fireEvent.click(screen.getByRole("button", { name: "模型与推理强度" }));
-  expect(await screen.findByText("下次模型调用生效")).toBeTruthy();
-
-  rerender(<ChatComposerControls {...props} nextStep={false} />);
-  await waitFor(() => expect(screen.queryByText("下次模型调用生效")).toBeNull());
+  await screen.findByPlaceholderText("搜索模型…");
+  expect(screen.getAllByText(/配置已更新/)).toHaveLength(1);
 });
 
 test("composer authorization control has visible hover and expanded feedback", () => {

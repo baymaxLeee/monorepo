@@ -42,10 +42,8 @@ import {
   EMPTY_RUNTIME_TOKEN_USAGE,
   runtimeTokenUsage,
   restoreToolLoadout,
-  MODEL_STREAM_RETRIES,
   createModelStreamRetryPolicy,
   createModelApprovalReviewer,
-  retryableModelStreamMiddleware,
   toolOutcomeSchema,
   askUserInputSchema,
   askUserResponseSchema,
@@ -824,7 +822,7 @@ export class DesktopSessionManager {
         onContextUsage: publishActiveContextUsage,
         onCompaction: publishContextCompaction,
         stepCheckpoint: { assistantId, save: projected.saveStepCheckpoint },
-        middleware: [retryableModelStreamMiddleware, contextCaptureMiddleware],
+        middleware: [contextCaptureMiddleware, modelRetry.middleware],
         tools,
         toolApproval: orchestrator.toolApproval,
         activeTools,
@@ -832,7 +830,6 @@ export class DesktopSessionManager {
         experimental_toolCallers: toolCallers as never,
         maxOutputTokens: config.maxOutputTokens,
         maxRetries: 0,
-        streamRetries: MODEL_STREAM_RETRIES,
         instructions: currentInstructions,
         captureStep: async () => {
           const { providerId, reasoningEffort, approvalPolicy, permissionProfile } = thread;
@@ -879,11 +876,6 @@ export class DesktopSessionManager {
           thread.contextUsage = publishContextUsage(snapshot, !(usage.inputTokens != null && usage.inputTokens > 0));
           this.save(thread);
         },
-        onStepStart: () => {
-          modelRetry.reset();
-        },
-        onChunk: modelRetry.onChunk,
-        onError: modelRetry.onError,
         prepareStep: ({ messages }) => {
           runWorkspace.flushChanges();
           const observed = this.observedWorkspaceEpochs.get(thread.id) ?? 0;

@@ -8,9 +8,7 @@ import {
   transformToolPreservingCaller,
   isToolOutcome,
   toolPolicyFromMetadata,
-  MODEL_STREAM_RETRIES,
   createModelStreamRetryPolicy,
-  retryableModelStreamMiddleware,
   EMPTY_RUNTIME_TOKEN_USAGE,
   finalizeSessionContext,
   rebaseSessionContextSnapshot,
@@ -275,11 +273,10 @@ export async function prepareCloudTurn(input: CloudTurnInput, toolCatalog: ToolC
     model: providerModel,
     compactionModel,
     telemetry: agentModelTelemetry(),
-    middleware: [retryableModelStreamMiddleware, contextCaptureMiddleware],
+    middleware: [contextCaptureMiddleware, modelRetry.middleware],
     instructions,
     maxOutputTokens: provider.maxOutputTokens,
     maxRetries: 0,
-    streamRetries: MODEL_STREAM_RETRIES,
     tools: instrumentedTools,
     // The catalog is dynamic, so its string-keyed ToolSet cannot retain the caller-name literal type.
     experimental_toolCallers: resolvedTools.toolCallers as never,
@@ -359,7 +356,6 @@ export async function prepareCloudTurn(input: CloudTurnInput, toolCatalog: ToolC
     toolsContext: toolsContext as never,
     runtimeContext,
     onStepStart: (event) => {
-      modelRetry.reset();
       currentStepNumber = event.stepNumber;
       modelStepSpans.set(
         currentStepNumber,
@@ -384,8 +380,6 @@ export async function prepareCloudTurn(input: CloudTurnInput, toolCatalog: ToolC
         },
       });
     },
-    onChunk: modelRetry.onChunk,
-    onError: modelRetry.onError,
     onStepEnd: (event) => {
       const contextEstimate = contextEstimates.get(currentStepNumber);
       contextEstimates.delete(currentStepNumber);

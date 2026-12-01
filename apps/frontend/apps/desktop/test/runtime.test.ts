@@ -276,8 +276,9 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     ]);
   });
 
-  it("retries the current model step after partial text without replaying the turn", async () => {
+  it("does not retry the current model step after partial text", async () => {
     let calls = 0;
+    const events: DesktopEvent[] = [];
     const f = await fixture(
       async () => {
         calls++;
@@ -299,14 +300,18 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
           },
         });
       },
-      { waitForModelRetry: async () => {} },
+      { emit: (event) => events.push(event), waitForModelRetry: async () => {} },
     );
 
     f.runtime.send(f.thread.id, user("first"), randomUUID());
     const completed = await done(f.runtime, f.thread.id);
-    expect(completed.status).toBe("idle");
-    expect(calls).toBe(2);
+    expect(completed.status).toBe("error");
+    expect(completed.error).toContain("模型连接被重置");
+    expect(calls).toBe(1);
     expect(completed.messages.filter((message) => message.role === "user")).toHaveLength(1);
+    expect(events.filter((event) => event.type === "stream" && event.chunk?.type === "data-model-retry")).toHaveLength(
+      0,
+    );
   });
 
   it("stops after three retries and accepts an explicit next turn without replay", async () => {
@@ -337,7 +342,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     f.runtime.send(f.thread.id, user("first"), randomUUID());
     const failed = await done(f.runtime, f.thread.id);
     expect(failed.status).toBe("error");
-    expect(failed.error).toContain("已重试 3 次");
+    expect(failed.error).toContain("模型连接被重置");
     expect(calls).toBe(4);
     expect(
       events.flatMap((event) => {

@@ -10,12 +10,10 @@ type LocalComposerState = Pick<
 export function LocalComposerStartControls({
   state,
   busy,
-  settingsPending,
   onExecutionPolicyChange,
 }: {
   state: LocalComposerState;
   busy: boolean;
-  settingsPending: boolean;
   onExecutionPolicyChange: (
     approvalPolicy: LocalThread["approvalPolicy"],
     permissionProfile: LocalThread["permissionProfile"],
@@ -24,7 +22,6 @@ export function LocalComposerStartControls({
   return (
     <>
       <ExecutionPolicy
-        nextStep={settingsPending}
         approvalPolicy={state.approvalPolicy}
         permissionProfile={state.permissionProfile}
         onChange={({ approvalPolicy, permissionProfile }) => onExecutionPolicyChange(approvalPolicy, permissionProfile)}
@@ -38,21 +35,18 @@ export function LocalComposerEndControls({
   models,
   fallbackModel,
   state,
-  settingsPending,
   onModelChange,
   onReasoningChange,
 }: {
   models: ReadonlyArray<{ id: string; model: string }>;
   fallbackModel: { id: string; model: string };
   state: LocalComposerState;
-  settingsPending: boolean;
   onModelChange: (providerId: string) => void;
   onReasoningChange: (reasoningEffort: LocalThread["reasoningEffort"]) => void;
 }) {
   return (
     <ChatComposerControls
       models={models.length > 0 ? models : [fallbackModel]}
-      nextStep={settingsPending}
       selectedModelId={state.providerId}
       onSelectModel={onModelChange}
       reasoningEffort={state.reasoningEffort}

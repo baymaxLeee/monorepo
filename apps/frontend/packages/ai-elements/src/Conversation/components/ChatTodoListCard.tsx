@@ -171,8 +171,13 @@ export function ChatTodoListCard({
     .join(" · ");
   return (
     <Plan>
-      <PlanHeader title={`计划：${summary}`} description={progress} status={status} />
-      <PlanContent>
+      <PlanHeader
+        className="min-h-6 pointer-coarse:min-h-11"
+        title={`计划：${summary}`}
+        description={progress}
+        status={status}
+      />
+      <PlanContent className="mt-1 leading-normal">
         {items.map((item) => (
           <Task key={item.id} status={item.effective}>
             <TaskTitle>{item.content}</TaskTitle>

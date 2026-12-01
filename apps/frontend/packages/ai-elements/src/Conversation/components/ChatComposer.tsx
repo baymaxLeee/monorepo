@@ -28,7 +28,6 @@ type ChatComposerProps = {
     permissionProfile: PermissionProfileValue;
   }) => Promise<void>;
   settingsDisabled: boolean;
-  settingsPending: boolean;
   busy: boolean;
   runActive: boolean;
   activatedSkillName: string | null;
@@ -53,7 +52,6 @@ export const ChatComposer = memo(function ChatComposer({
   onUpdateExecutionPolicy,
   busy,
   settingsDisabled,
-  settingsPending,
   runActive,
   activatedSkillName,
   setActivatedSkillName,
@@ -192,7 +190,6 @@ export const ChatComposer = memo(function ChatComposer({
                 .catch(() => {})
                 .finally(() => setSavingPolicy(false));
             }}
-            nextStep={settingsPending}
             disabled={settingsDisabled || savingPolicy}
           />
           <ChatContextUsage conversationId={id ?? ""} refreshKey={traceRefreshKey} running={busy} live={contextUsage} />
@@ -210,7 +207,6 @@ export const ChatComposer = memo(function ChatComposer({
             if (!selectedModelId) return;
             void updateModel(selectedModelId, effort);
           }}
-          nextStep={settingsPending}
           disabled={settingsDisabled || savingModel}
         />
       )}

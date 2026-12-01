@@ -233,9 +233,9 @@ export async function inferenceResponse(
         if (closed) return;
         closed = true;
         // The HTTP response is already a 200 with explicit NDJSON framing.
-        // A retry restarts only this provider sample; completed agent steps and
-        // tool effects are outside this relay, so partial text does not make a
-        // transient provider transport failure unsafe to retry.
+        // This relay classifies the transport failure but never decides replay.
+        // The shared Runtime middleware alone applies the semantic commit
+        // boundary and refuses retries after text, reasoning or tool protocol.
         const reason = signal.aborted
           ? null
           : error instanceof ProviderProtocolError

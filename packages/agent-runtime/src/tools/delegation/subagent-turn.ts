@@ -3,7 +3,7 @@ import type { InferToolSetContext } from "@ai-sdk/provider-utils";
 import { isStepCount, readUIMessageStream, toUIMessageStream, type ToolSet, type UIMessage } from "ai";
 
 import type { ModelContextLimits } from "../../context/budget.js";
-import { MODEL_STREAM_RETRIES, retryableModelStreamMiddleware } from "../../turn/model-retry.js";
+import { createModelStreamRetryPolicy } from "../../turn/model-retry.js";
 import type { RuntimeTurnSettings } from "../../turn/settings.js";
 import { RuntimeTurn } from "../../turn/turn.js";
 
@@ -79,18 +79,18 @@ export function createSubagentTurnRunner<const TOOLS extends ToolSet>({
     modelName,
     async run(input) {
       const turn = new RuntimeTurn(input.abortSignal);
+      const modelRetry = createModelStreamRetryPolicy({ signal: input.abortSignal, emit: () => {} });
       try {
         const started = await turn.start(async () => ({
           messages: [{ role: "user" as const, content: input.prompt }],
           settings: {
             id: `subagent-${input.id}`,
             model,
-            middleware: [retryableModelStreamMiddleware],
+            middleware: [modelRetry.middleware],
             instructions,
             contextLimits,
             maxOutputTokens,
             maxRetries: 0,
-            streamRetries: MODEL_STREAM_RETRIES,
             onError: () => {},
             tools,
             activeTools,

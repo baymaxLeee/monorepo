@@ -16,11 +16,9 @@ export { remoteCheckpointSchema } from "./context/remote-compaction.js";
 export { classifyTurnRecovery, type TurnRecoveryBoundary, type TurnRecoveryDecision } from "./turn/recovery.js";
 export {
   MODEL_STREAM_RETRIES,
-  createRetryableModelStreamMiddleware,
   createModelStreamRetryPolicy,
   classifyModelNetworkFailure,
   isRetryableNetworkError,
-  retryableModelStreamMiddleware,
   retryTransientNetwork,
   waitForTransientRetry,
   type ModelRetryEvent,

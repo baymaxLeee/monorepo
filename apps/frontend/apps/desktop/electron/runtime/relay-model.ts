@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import type { LanguageModelV4, LanguageModelV4CallOptions, LanguageModelV4StreamPart } from "@ai-sdk/provider";
-import { MODEL_STREAM_RETRIES, type ModelNetworkFailureReason } from "@repo/agent-runtime";
+import type { ModelNetworkFailureReason } from "@repo/agent-runtime";
 
 import {
   inferenceRequestSchema,
@@ -24,7 +24,7 @@ export class RetryableModelConnectionError extends Error {
     readonly reason: ModelNetworkFailureReason,
     message: string,
   ) {
-    super(`${message}，已重试 ${MODEL_STREAM_RETRIES} 次，请稍后重试`);
+    super(`${message}，请稍后重试`);
     this.name = "RetryableModelConnectionError";
   }
 }

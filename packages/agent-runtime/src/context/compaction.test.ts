@@ -4,6 +4,7 @@ import test from "node:test";
 import type { LanguageModelV4, LanguageModelV4StreamPart } from "@ai-sdk/provider";
 import type { UIMessage } from "ai";
 
+import { createModelStreamRetryPolicy } from "../turn/model-retry.js";
 import { compactRuntimeHistory } from "./compaction.js";
 
 const finish: LanguageModelV4StreamPart = {
@@ -226,6 +227,7 @@ test("retries only the interrupted compaction model call", async () => {
     limits: { contextWindow: 2_000, maxOutputTokens: 512 },
     messages: [{ id: "old", role: "user", parts: [{ type: "text", text: "important history" }] }],
     previous: null,
+    retry: createModelStreamRetryPolicy({ emit: () => {}, wait: async () => {} }),
   });
 
   assert.equal(calls, 2);

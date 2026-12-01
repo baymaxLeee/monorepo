@@ -144,13 +144,11 @@ vi.mock("@repo/ai-elements/conversation", async (importOriginal) => ({
     models,
     onSelectModel,
     onReasoningEffortChange,
-    nextStep,
   }: {
     disabled?: boolean;
     models: Array<{ model: string }>;
     onSelectModel?: (providerId: string) => void;
     onReasoningEffortChange?: (effort: "high") => void;
-    nextStep?: boolean;
   }) => (
     <span>
       模型 {models.map((model) => model.model).join(" / ") || "推理模型"}
@@ -160,7 +158,6 @@ vi.mock("@repo/ai-elements/conversation", async (importOriginal) => ({
       <button disabled={disabled} onClick={() => onReasoningEffortChange?.("high")}>
         切换推理
       </button>
-      {nextStep && <span role="status">下次模型调用生效</span>}
     </span>
   ),
   ExecutionPolicy: ({
@@ -367,7 +364,7 @@ test("hides the live thread settings notice once the next model step captures th
   act(() => {
     void sessionViewApi.chat?.resumeStream();
   });
-  expect((await screen.findByRole("status")).textContent).toContain("下次模型调用生效");
+  expect((await screen.findByRole("status")).textContent).toContain("配置已更新，将在下次模型调用时生效");
 
   act(() => {
     f.emit({
@@ -390,6 +387,46 @@ test("hides the live thread settings notice once the next model step captures th
     });
   });
   await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+});
+
+test("stacks pending settings and context compaction in the shared runtime status region", async () => {
+  const f = fixture("running", {
+    id: "segment",
+    messages: [],
+    chunks: [
+      {
+        type: "data-thread-settings",
+        data: {
+          providerId: "provider-2",
+          reasoningEffort: "high",
+          approvalPolicy: "never",
+          permissionProfile: ":read-only",
+          settingsRevision: "2",
+          effectiveAt: "next-step",
+        },
+        transient: true,
+      },
+      {
+        type: "data-context-compaction",
+        data: { state: "started", phase: "history" },
+        transient: true,
+      },
+    ],
+    done: false,
+  });
+  render(<LocalSession bridge={f.bridge} initial={f.thread} transport={f.transport} />);
+
+  act(() => {
+    void sessionViewApi.chat?.resumeStream();
+  });
+
+  const status = await screen.findByRole("status");
+  expect(status.textContent).toContain("配置已更新，将在下次模型调用时生效");
+  expect(status.textContent).toContain("正在压缩较早的会话历史");
+  expect(status.querySelectorAll("p")).toHaveLength(2);
+  fireEvent.click(screen.getByText("发送测试"));
+  await waitFor(() => expect(f.bridge.submitRunInput).toHaveBeenCalledOnce());
+  expect(status.textContent).toContain("正在压缩较早的会话历史");
 });
 
 test("updates context usage from each live model-step snapshot", async () => {

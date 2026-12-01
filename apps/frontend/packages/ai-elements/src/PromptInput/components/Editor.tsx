@@ -203,7 +203,7 @@ const PromptInputEditor = forwardRef<PromptInputRef, PromptInputProps>((props, r
       />
       <InputGroup className={`h-auto min-h-24 flex-col overflow-hidden rounded-3xl ${composerSurfaceClassName}`}>
         {props.headerRender ? (
-          <div data-slot="prompt-input-header" className="w-full border-b px-4 py-3">
+          <div data-slot="prompt-input-header" className="w-full border-b px-4 py-0.5">
             {props.headerRender(api)}
           </div>
         ) : null}

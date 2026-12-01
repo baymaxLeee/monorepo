@@ -3,11 +3,7 @@ import { streamText, wrapLanguageModel, type UIMessage } from "ai";
 import { z } from "zod";
 
 import { HeadTailBuffer } from "../output-buffer.js";
-import {
-  MODEL_STREAM_RETRIES,
-  retryableModelStreamMiddleware,
-  type ModelStreamRetryPolicy,
-} from "../turn/model-retry.js";
+import type { ModelStreamRetryPolicy } from "../turn/model-retry.js";
 import { resolveContextWindow, type ModelContextLimits } from "./budget.js";
 import { estimateTextTokens, truncateTextToTokenBudget } from "./token-estimate.js";
 import { addRuntimeTokenUsage, EMPTY_RUNTIME_TOKEN_USAGE, runtimeTokenUsage, type RuntimeTokenUsage } from "./usage.js";
@@ -195,7 +191,9 @@ export async function compactTranscript(input: {
   retry?: ModelStreamRetryPolicy;
 }): Promise<{ state: RuntimeCompactionState; usage: RuntimeTokenUsage }> {
   const window = resolveContextWindow(input.limits);
-  const model = wrapLanguageModel({ model: input.model, middleware: retryableModelStreamMiddleware });
+  const model = input.retry
+    ? wrapLanguageModel({ model: input.model, middleware: input.retry.middleware })
+    : input.model;
   const maxOutputTokens = Math.max(
     1,
     Math.min(input.limits.maxOutputTokens, Math.floor(input.limits.contextWindow / 4)),
@@ -212,17 +210,13 @@ export async function compactTranscript(input: {
       Math.max(BATCH_TOKEN_RESERVE, inputBudget - BATCH_TOKEN_RESERVE),
     );
     const batch = takeBatch(messages, cursor, previous, inputBudget);
-    input.retry?.reset();
     const result = streamText({
       model,
       instructions: COMPACTION_INSTRUCTIONS,
       prompt: renderPrompt(previous, batch.serialized),
       maxOutputTokens,
       maxRetries: 0,
-      streamRetries: MODEL_STREAM_RETRIES,
       abortSignal: input.signal,
-      onChunk: input.retry?.onChunk,
-      onError: input.retry?.onError ?? (() => {}),
     });
     const [text, modelUsage] = await Promise.all([result.text, result.usage]);
     const summary = normalizeCompactionSummary(text, window.summaryMaxTokens);

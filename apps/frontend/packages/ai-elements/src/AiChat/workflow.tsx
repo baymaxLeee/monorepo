@@ -43,7 +43,7 @@ export type PlanHeaderProps = Omit<ComponentProps<typeof TraceCollapsibleTrigger
 export function PlanHeader({ title = "计划", description, status, children, ...props }: PlanHeaderProps) {
   return (
     <TraceCollapsibleTrigger {...props}>
-      <SessionTraceLine status={workflowTraceStatus(status)}>
+      <SessionTraceLine status={workflowTraceStatus(status)} className="leading-normal">
         <TraceIcon>
           <ListTodoIcon />
         </TraceIcon>

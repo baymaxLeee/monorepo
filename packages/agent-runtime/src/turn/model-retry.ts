@@ -1,4 +1,8 @@
-import type { LanguageModelV4Middleware, LanguageModelV4StreamPart } from "@ai-sdk/provider";
+import type {
+  LanguageModelV4Middleware,
+  LanguageModelV4StreamPart,
+  LanguageModelV4StreamResult,
+} from "@ai-sdk/provider";
 import { APICallError, StreamProviderError } from "ai";
 
 export const MODEL_STREAM_RETRIES = 3;
@@ -18,9 +22,7 @@ export interface ModelRetryEvent {
 }
 
 export interface ModelStreamRetryPolicy {
-  reset(): void;
-  onChunk(event: { chunk: { type: string } }): void;
-  onError(event: { error: unknown }): Promise<void>;
+  readonly middleware: LanguageModelV4Middleware;
 }
 
 interface RetryableShape {
@@ -137,66 +139,6 @@ export function isRetryableNetworkError(error: unknown): boolean {
   return classifyModelNetworkFailure(error) !== null;
 }
 
-function retryPart(error: unknown): ReadableStream<LanguageModelV4StreamPart> {
-  return new ReadableStream({
-    start(controller) {
-      controller.enqueue({ type: "error", error });
-      controller.close();
-    },
-  });
-}
-
-function classifyProviderStream(stream: ReadableStream<LanguageModelV4StreamPart>) {
-  const reader = stream.getReader();
-  return new ReadableStream<LanguageModelV4StreamPart>({
-    async pull(controller) {
-      try {
-        const next = await reader.read();
-        if (next.done) {
-          controller.close();
-          return;
-        }
-        if (next.value.type !== "error" || isRetryableNetworkError(next.value.error)) {
-          controller.enqueue(next.value);
-          return;
-        }
-        await reader.cancel(next.value.error).catch(() => undefined);
-        controller.error(next.value.error);
-      } catch (error) {
-        if (isRetryableNetworkError(error)) {
-          await reader.cancel(error).catch(() => undefined);
-          controller.enqueue({ type: "error", error });
-          controller.close();
-          return;
-        }
-        controller.error(error);
-      }
-    },
-    cancel(reason) {
-      return reader.cancel(reason);
-    },
-  });
-}
-
-/** Converts only transient provider failures into AI SDK retry parts. Terminal
- * provider and protocol failures error the stream and cannot be replayed. */
-export function createRetryableModelStreamMiddleware(): LanguageModelV4Middleware {
-  return {
-    specificationVersion: "v4",
-    async wrapStream({ doStream }) {
-      try {
-        const result = await doStream();
-        return { ...result, stream: classifyProviderStream(result.stream) };
-      } catch (error) {
-        if (!isRetryableNetworkError(error)) throw error;
-        return { stream: retryPart(error) };
-      }
-    },
-  };
-}
-
-export const retryableModelStreamMiddleware = createRetryableModelStreamMiddleware();
-
 function retryAfterMs(error: unknown, seen = new Set<unknown>()): number | undefined {
   if (!error || typeof error !== "object" || seen.has(error)) return undefined;
   seen.add(error);
@@ -244,42 +186,138 @@ export function createModelStreamRetryPolicy(options: {
   emit(event: ModelRetryEvent): void;
   wait?: (attempt: number, signal?: AbortSignal, error?: unknown) => Promise<void>;
 }): ModelStreamRetryPolicy {
-  let attempt = 0;
-  let active = false;
-  let reason: ModelNetworkFailureReason = "provider_unavailable";
-  const emit = (state: ModelRetryEvent["state"]) =>
-    options.emit({ state, attempt, maxAttempts: MODEL_STREAM_RETRIES, reason });
   return {
-    reset() {
-      attempt = 0;
-      active = false;
-    },
-    onChunk({ chunk }: { chunk: { type: string } }) {
-      if (
-        active &&
-        chunk.type !== "error" &&
-        chunk.type !== "ping" &&
-        chunk.type !== "start" &&
-        chunk.type !== "start-step" &&
-        chunk.type !== "model-call-start"
-      ) {
-        active = false;
-        emit("recovered");
-      }
-    },
-    async onError({ error }: { error: unknown }) {
-      const failure = classifyModelNetworkFailure(error);
-      if (!failure) return;
-      reason = failure;
-      if (attempt >= MODEL_STREAM_RETRIES) {
-        active = false;
-        emit("failed");
-        return;
-      }
-      attempt++;
-      active = true;
-      emit("retrying");
-      await (options.wait ?? waitForTransientRetry)(attempt, options.signal, error);
+    /** Owns the complete retry boundary. AI SDK streamRetries must stay unset:
+     * it buffers tool input and can replay a sample after semantic output. */
+    middleware: {
+      specificationVersion: "v4",
+      async wrapStream({ doStream }) {
+        let retryCount = 0;
+        let retryActive = false;
+        let retryReason: ModelNetworkFailureReason = "provider_unavailable";
+        const localAbort = new AbortController();
+        const signal = options.signal ? AbortSignal.any([options.signal, localAbort.signal]) : localAbort.signal;
+        const emit = (state: ModelRetryEvent["state"]) =>
+          options.emit({
+            state,
+            attempt: retryCount,
+            maxAttempts: MODEL_STREAM_RETRIES,
+            reason: retryReason,
+          });
+        const failActiveRetry = () => {
+          if (!retryActive) return;
+          retryActive = false;
+          emit("failed");
+        };
+        const scheduleRetry = async (error: unknown): Promise<boolean> => {
+          const failure = classifyModelNetworkFailure(error);
+          if (!failure) {
+            failActiveRetry();
+            return false;
+          }
+          retryReason = failure;
+          if (retryCount >= MODEL_STREAM_RETRIES) {
+            failActiveRetry();
+            return false;
+          }
+          retryCount++;
+          retryActive = true;
+          emit("retrying");
+          await (options.wait ?? waitForTransientRetry)(retryCount, signal, error);
+          return true;
+        };
+        const openAttempt = async (): Promise<LanguageModelV4StreamResult> => {
+          while (true) {
+            signal.throwIfAborted();
+            try {
+              return await doStream();
+            } catch (error) {
+              if (!(await scheduleRetry(error))) throw error;
+            }
+          }
+        };
+
+        const initial = await openAttempt();
+        let reader = initial.stream.getReader();
+        let cancelled = false;
+        const stream = new ReadableStream<LanguageModelV4StreamPart>({
+          start(controller) {
+            const pump = async () => {
+              let committed = false;
+              let prelude: LanguageModelV4StreamPart[] = [];
+              const resetAttempt = () => {
+                committed = false;
+                prelude = [];
+              };
+              const flushPrelude = () => {
+                for (const part of prelude) controller.enqueue(part);
+                prelude = [];
+              };
+              const recover = () => {
+                if (!retryActive) return;
+                retryActive = false;
+                emit("recovered");
+              };
+              const replaceAttempt = async (error: unknown): Promise<boolean> => {
+                await reader.cancel(error).catch(() => undefined);
+                if (!(await scheduleRetry(error))) return false;
+                const next = await openAttempt();
+                reader = next.stream.getReader();
+                resetAttempt();
+                return true;
+              };
+
+              while (!cancelled) {
+                let next: Awaited<ReturnType<typeof reader.read>>;
+                try {
+                  next = await reader.read();
+                } catch (error) {
+                  if (cancelled) return;
+                  if (!committed && (await replaceAttempt(error))) continue;
+                  failActiveRetry();
+                  controller.error(error);
+                  return;
+                }
+                if (next.done) {
+                  flushPrelude();
+                  failActiveRetry();
+                  controller.close();
+                  return;
+                }
+                const part = next.value;
+                // Prelude can be replaced by a fresh attempt. Every other part
+                // commits the attempt and must be observable without buffering.
+                if (!committed && part.type === "ping") continue;
+                if (!committed && (part.type === "stream-start" || part.type === "response-metadata")) {
+                  prelude = [...prelude.filter((candidate) => candidate.type !== part.type), part];
+                  continue;
+                }
+                if (part.type === "error") {
+                  if (!committed && (await replaceAttempt(part.error))) continue;
+                  failActiveRetry();
+                  controller.error(part.error);
+                  return;
+                }
+                if (!committed) {
+                  flushPrelude();
+                  committed = true;
+                  recover();
+                }
+                controller.enqueue(part);
+              }
+            };
+            void pump().catch((error) => {
+              if (!cancelled) controller.error(error);
+            });
+          },
+          async cancel(reason) {
+            cancelled = true;
+            localAbort.abort(reason);
+            await reader.cancel(reason).catch(() => undefined);
+          },
+        });
+        return { ...initial, stream };
+      },
     },
   };
 }

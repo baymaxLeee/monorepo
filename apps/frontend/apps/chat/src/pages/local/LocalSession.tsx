@@ -2,9 +2,9 @@ import { Chat } from "@ai-sdk/react";
 import { type ConversationScrollHandle } from "@repo/ai-elements";
 import {
   chatDataPartSchemas,
+  ChatRuntimeStatus,
   createMCPAppContext,
   ChatPrompt,
-  contextCompactionStatusText,
   ConversationSessionView,
   hasCompletedClientContinuation,
   PageToolSession,
@@ -247,7 +247,6 @@ export function LocalSession({
       if (!value.text.trim() && value.tokens.length === 0) return;
       setError(null);
       setModelRetry(null);
-      setContextCompaction(null);
       chat.clearError();
       if (busy || state.status === "waiting") {
         if (!state.turnId) {
@@ -266,6 +265,7 @@ export function LocalSession({
         }
         return;
       }
+      setContextCompaction(null);
       pendingPrompt.current = value;
       promptRef.current?.clear();
       try {
@@ -359,10 +359,8 @@ export function LocalSession({
           >
             {modelRetryStatusText(modelRetry)}
           </p>
-        ) : contextCompaction ? (
-          <p role="status" className="mx-auto w-full max-w-3xl px-4 text-sm text-muted-foreground">
-            {contextCompactionStatusText(contextCompaction)}
-          </p>
+        ) : contextCompaction || threadSettingsNotice ? (
+          <ChatRuntimeStatus contextCompaction={contextCompaction} settingsPending={threadSettingsNotice !== null} />
         ) : null
       }
       composer={(activePlan) => (
@@ -384,7 +382,6 @@ export function LocalSession({
             <LocalComposerStartControls
               state={state}
               busy={busy}
-              settingsPending={threadSettingsNotice !== null}
               onExecutionPolicyChange={(approvalPolicy, permissionProfile) =>
                 void updateExecutionPolicy(approvalPolicy, permissionProfile)
               }
@@ -398,7 +395,6 @@ export function LocalSession({
                 model: inferenceConfig?.model ?? "推理模型",
               }}
               state={state}
-              settingsPending={threadSettingsNotice !== null}
               onModelChange={(providerId) => void updateModelBinding(providerId, state.reasoningEffort)}
               onReasoningChange={(reasoningEffort) => void updateModelBinding(state.providerId, reasoningEffort)}
             />

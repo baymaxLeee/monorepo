@@ -9,6 +9,7 @@ export { ChatWorkspacePanel } from "./components/ChatWorkspacePanel";
 export { ChatStream } from "./components/ChatStream";
 export { ChatPrompt } from "./components/ChatPrompt";
 export { ChatComposerControls } from "./components/ChatComposerControls";
+export { ChatRuntimeStatus } from "./components/ChatRuntimeStatus";
 export { ConversationSessionView } from "./components/ConversationSessionView";
 export type { PendingAgentInput } from "./components/PendingInputStack";
 export { ExecutionPolicy, type ApprovalPolicyValue, type PermissionProfileValue } from "./components/ExecutionPolicy";

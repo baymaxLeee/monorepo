@@ -8,9 +8,7 @@ import type {
   LanguageModelV4Middleware,
 } from "@ai-sdk/provider";
 import {
-  MODEL_STREAM_RETRIES,
   remoteCheckpointSchema,
-  retryableModelStreamMiddleware,
   runtimeTokenUsage,
   type RemoteCompactionAdapter,
   type StoredModelContinuation,
@@ -359,9 +357,8 @@ function createOpenAICompaction(model: LanguageModelV4, binding: string): Remote
       };
     },
     async compact(input) {
-      input.retry?.reset();
       const result = streamText({
-        model: wrapLanguageModel({ model, middleware: retryableModelStreamMiddleware }),
+        model: input.retry ? wrapLanguageModel({ model, middleware: input.retry.middleware }) : model,
         messages: input.messages,
         instructions: input.instructions,
         tools:
@@ -382,10 +379,7 @@ function createOpenAICompaction(model: LanguageModelV4, binding: string): Remote
         toolChoice: "none",
         providerOptions: { openai: { store: false, compactionTrigger: true } },
         maxRetries: 0,
-        streamRetries: MODEL_STREAM_RETRIES,
         abortSignal: input.signal,
-        onChunk: input.retry?.onChunk,
-        onError: input.retry?.onError ?? (() => {}),
       });
       const [content, usage] = await Promise.all([result.content, result.usage]);
       const consumed = runtimeTokenUsage(usage);

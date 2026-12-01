@@ -1,5 +1,5 @@
 import type { LanguageModelV4, LanguageModelV4Middleware } from "@ai-sdk/provider";
-import type { ModelMessage, StreamTextOnChunkCallback, ToolLoopAgentSettings, ToolSet } from "ai";
+import type { ModelMessage, ToolLoopAgentSettings, ToolSet } from "ai";
 
 import type { ModelContextLimits } from "../context/budget.js";
 import type { ContextCompactionEvent } from "../context/compaction.js";
@@ -14,7 +14,7 @@ type SdkLoopSettings<C extends Record<string, unknown>> = ToolLoopAgentSettings<
  * SDK adapter remain kernel-owned and cannot be supplied by a host. */
 export type RuntimeTurnSettings<C extends Record<string, unknown>> = Omit<
   SdkLoopSettings<C>,
-  "model" | "prepareStep" | "stopWhen"
+  "model" | "prepareStep" | "stopWhen" | "streamRetries"
 > & {
   model: LanguageModelV4;
   stopWhen?: SdkLoopSettings<C>["stopWhen"];
@@ -42,9 +42,5 @@ export type RuntimeTurnSettings<C extends Record<string, unknown>> = Omit<
     replayInitialMessages?: ModelMessage[];
   }>;
   middleware?: LanguageModelV4Middleware[];
-  /** AI SDK current-step provider stream retries. Hosts must classify safe
-   * retry boundaries before surfacing an error part to the loop. */
-  streamRetries?: number;
-  onChunk?: StreamTextOnChunkCallback<ToolSet>;
   prepareStep?: SdkLoopSettings<C>["prepareStep"];
 };

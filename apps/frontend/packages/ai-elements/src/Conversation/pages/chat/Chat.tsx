@@ -16,6 +16,7 @@ import { useShallow } from "zustand/react/shallow";
 
 import { ChatComposer } from "../../components/ChatComposer";
 import type { ReasoningEffort as ComposerReasoningEffort } from "../../components/ChatComposerControls";
+import { ChatRuntimeStatus } from "../../components/ChatRuntimeStatus";
 import { ChatSessionIssue } from "../../components/ChatSessionIssue";
 import { ConversationSessionView } from "../../components/ConversationSessionView";
 import type { ApprovalPolicyValue, PermissionProfileValue } from "../../components/ExecutionPolicy";
@@ -26,7 +27,7 @@ import type { ChatUIMessage } from "../../lib/chat-message";
 import { buildUserFilePart } from "../../lib/file-parts";
 import { createMCPAppContext } from "../../lib/mcp-app-context";
 import type { ClientToolExecutor, PreparePageContext } from "../../lib/page-tools";
-import { contextCompactionStatusText, modelRetryStatusText } from "../../lib/runtime-status";
+import { modelRetryStatusText } from "../../lib/runtime-status";
 import { useChatStore } from "../../store/useChatStore";
 
 const EMPTY_ATTACHMENTS: ConversationFile[] = [];
@@ -397,10 +398,8 @@ export function ChatSession({
           >
             {modelRetryStatusText(modelRetry)}
           </p>
-        ) : contextCompaction ? (
-          <p role="status" className="mx-auto w-full max-w-3xl px-4 text-sm text-muted-foreground">
-            {contextCompactionStatusText(contextCompaction)}
-          </p>
+        ) : contextCompaction || threadSettingsNotice ? (
+          <ChatRuntimeStatus contextCompaction={contextCompaction} settingsPending={threadSettingsNotice !== null} />
         ) : null
       }
       composer={(activePlan) => (
@@ -415,7 +414,6 @@ export function ChatSession({
           initialPermissionProfile={(detail?.permission_profile as PermissionProfileValue | undefined) ?? ":workspace"}
           onUpdateExecutionPolicy={updateExecutionPolicy}
           busy={busy || canAppend}
-          settingsPending={threadSettingsNotice !== null}
           settingsDisabled={detail?.id !== id}
           runActive={canAppend}
           activatedSkillName={activatedSkillName}
