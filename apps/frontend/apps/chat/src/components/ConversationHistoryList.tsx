@@ -9,7 +9,7 @@ export interface ConversationHistoryItem {
   title: string;
   active: boolean;
   ariaLabel?: string;
-  marker?: ReactNode;
+  marker?: { label: string; content: ReactNode };
   actions?: ReactNode;
 }
 
@@ -44,8 +44,15 @@ export function ConversationHistoryList({
             )}
           >
             <span className="min-w-0 flex-1 truncate">{item.title}</span>
-            {item.marker}
           </Link>
+          {item.marker ? (
+            <span
+              title={item.marker.label}
+              className="pointer-events-none absolute right-0 top-0.5 flex size-7 items-center justify-center text-muted-foreground transition-opacity group-hover/menu-item:opacity-0 group-focus-within/menu-item:opacity-0"
+            >
+              {item.marker.content}
+            </span>
+          ) : null}
           {item.actions}
         </SidebarMenuItem>
       ))}

@@ -58,11 +58,10 @@ export const ChatConversationSidebar = memo(function ChatConversationSidebar() {
       ariaLabel: `${item.title}，云端会话`,
       active: history.pathname === href,
       updatedAt: item.updated_at,
-      marker: (
-        <span title="云端会话" className="shrink-0 text-muted-foreground">
-          <CloudIcon className="size-3.5" strokeWidth={1.6} aria-hidden="true" />
-        </span>
-      ),
+      marker: {
+        label: "云端会话",
+        content: <CloudIcon className="size-4" aria-hidden="true" />,
+      },
       actions: (
         <ChatConversationActions
           conversation={item}

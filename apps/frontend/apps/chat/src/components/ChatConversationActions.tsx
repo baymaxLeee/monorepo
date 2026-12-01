@@ -51,7 +51,7 @@ export function ChatConversationActions({
               variant="ghost"
               size="icon-sm"
               aria-label={`${conversation.title} 更多操作`}
-              className="absolute right-0 top-0.5 opacity-0 group-hover/menu-item:opacity-100 group-focus-within/menu-item:opacity-100 data-popup-open:opacity-100"
+              className="absolute right-0 top-0.5 opacity-0 transition-opacity group-hover/menu-item:opacity-100 group-focus-within/menu-item:opacity-100 data-popup-open:opacity-100"
             />
           }
         >

@@ -47,9 +47,18 @@ test("desktop groups local conversations by project above recent history", async
       .map((link) => link.textContent),
   ).toEqual(["会话 0", "云端"]);
   const cloudConversation = recent.getByRole("link", { name: "云端，云端会话" });
+  const cloudConversationItem = cloudConversation.closest("li");
+  const localConversationItem = recent.getByRole("link", { name: "会话 0" }).closest("li");
   expect(cloudConversation.getAttribute("aria-current")).toBeNull();
-  expect(within(cloudConversation).getByTitle("云端会话").querySelector("svg")).toBeTruthy();
-  expect(within(recent.getByRole("link", { name: "会话 0" })).queryByTitle("云端会话")).toBeNull();
+  expect(cloudConversationItem).not.toBeNull();
+  expect(localConversationItem).not.toBeNull();
+  const cloudMarker = within(cloudConversationItem!).getByTitle("云端会话");
+  expect(cloudMarker.querySelector("svg")?.getAttribute("stroke-width")).toBe("2");
+  expect(cloudMarker.className).toContain("group-hover/menu-item:opacity-0");
+  expect(within(cloudConversationItem!).getByRole("button", { name: "云端 更多操作" }).className).toContain(
+    "group-hover/menu-item:opacity-100",
+  );
+  expect(within(localConversationItem!).queryByTitle("云端会话")).toBeNull();
   const group = within(screen.getByRole("region", { name: "项目 monorepo" }));
   expect(group.getByRole("button", { name: "会话 0 更多操作" })).toBeTruthy();
   expect(group.getByRole("link", { name: "会话 0" }).getAttribute("aria-current")).toBe("page");
