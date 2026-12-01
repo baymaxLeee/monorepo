@@ -482,6 +482,22 @@ class RuntimeTests(unittest.TestCase):
         self.assertFalse((self.temp_root / "old.txt").exists())
         self.assertEqual((self.root / "work.txt").read_text(), "kept")
 
+    def test_reset_directory_claims_root_ownership_before_clearing_attempt_state(self):
+        target = self.temp_root / "attempt-state"
+        target.mkdir()
+        (target / "cache").write_text("stale")
+        ownership = []
+
+        with (
+            mock.patch("runner.os.getuid", return_value=0),
+            mock.patch("runner.os.getgid", return_value=0),
+            mock.patch("runner.os.chown", side_effect=lambda path, uid, gid: ownership.append((pathlib.Path(path), uid, gid))),
+        ):
+            reset_directory(target, uid=1000, gid=1000)
+
+        self.assertEqual(ownership, [(target, 0, 0), (target, 1000, 1000)])
+        self.assertEqual(list(target.iterdir()), [])
+
     def test_stale_scope_cannot_snapshot_or_destroy_a_rebound_workspace(self):
         first = {
             "session_id": "session",
@@ -547,10 +563,10 @@ class RuntimeTests(unittest.TestCase):
         release = threading.Event()
         result = []
 
-        def blocked_reset(path, *, uid, gid):
+        def blocked_reset(path, *, uid, gid, mode=None):
             entered.set()
             release.wait(1)
-            return reset_directory(path, uid=uid, gid=gid)
+            return reset_directory(path, uid=uid, gid=gid, mode=mode)
 
         with mock.patch("runner.reset_directory", side_effect=blocked_reset):
             thread = threading.Thread(

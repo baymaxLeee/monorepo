@@ -280,6 +280,40 @@ test("lazy run allocation is single-flight; session files hydrate before executi
   assert.deepEqual(f.executionStates, ["restoring", "active", "finalizing", "released"]);
 });
 
+test("a rejected guest rebind keeps the original failure and settles the stale cleanup fence", async () => {
+  const f = fixture();
+  const createError = Object.assign(new Error("runtime-sandbox POST /sessions failed: 422"), {
+    service: "runtime-sandbox",
+    status: 422,
+    body: { message: "failed to clear attempt-local state" },
+  });
+  f.client.create = async () => {
+    f.calls.push("create");
+    throw createError;
+  };
+  f.client.destroy = async () => {
+    f.calls.push("destroy");
+    throw Object.assign(new Error("runtime-sandbox DELETE /sessions failed: 409"), {
+      service: "runtime-sandbox",
+      status: 409,
+      body: { code: "sandbox_scope_superseded", message: "sandbox scope was superseded" },
+    });
+  };
+  f.deps.execution.released = async (_scope, terminal) => {
+    assert.equal(terminal.outcome, "superseded");
+    f.executionStates.push("released");
+  };
+  const run = new RunSandbox(context, f.deps);
+
+  await assert.rejects(run.writeTextFile({ path: "/workspace/output.txt", content: "result" }), (error) => {
+    assert.equal(error, createError);
+    return true;
+  });
+
+  assert.deepEqual(f.calls, ["create", "destroy"]);
+  assert.deepEqual(f.executionStates, ["restoring", "releasing", "released"]);
+});
+
 test("a file published after checkout cannot re-enter artifact publication", async () => {
   const f = fixture();
   const run = new RunSandbox(context, f.deps);

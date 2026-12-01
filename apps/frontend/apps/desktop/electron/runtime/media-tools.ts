@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, open, readFile, realpath, rename, rm } from "node:fs/promises";
-import { basename, extname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, isAbsolute, join, relative, resolve } from "node:path";
 
 import { type GenerateImagesInput, type GenerateVideoInput, type GeneratedMediaOutput } from "@repo/agent-runtime";
 import { z } from "zod";
@@ -8,6 +8,7 @@ import { z } from "zod";
 import type { LocalThread } from "../../contracts/bridge.generated";
 import { MAX_FILE_BYTES } from "../local-user-message";
 import { within } from "../sandbox";
+import { localFileMediaType } from "./media-types";
 
 const MAX_LOCAL_MEDIA_BYTES = 512 * 1024 * 1024;
 
@@ -81,23 +82,6 @@ function inlineImageReference(thread: LocalThread, fileId: string) {
   return null;
 }
 
-const REFERENCE_MEDIA_TYPES: Record<string, string> = {
-  ".png": "image/png",
-  ".jpg": "image/jpeg",
-  ".jpeg": "image/jpeg",
-  ".webp": "image/webp",
-  ".bmp": "image/bmp",
-  ".tif": "image/tiff",
-  ".tiff": "image/tiff",
-  ".gif": "image/gif",
-  ".heic": "image/heic",
-  ".heif": "image/heif",
-  ".mp4": "video/mp4",
-  ".mov": "video/quicktime",
-  ".mp3": "audio/mpeg",
-  ".wav": "audio/wav",
-};
-
 async function fileReference(thread: LocalThread, fileId: string, attachmentRoot: string) {
   const row = localOutputReference(thread.messages, fileId);
   const workspace = await realpath(thread.workspace);
@@ -124,11 +108,8 @@ async function fileReference(thread: LocalThread, fileId: string, attachmentRoot
   if (!info.isFile() || info.nlink !== 1 || info.size > MAX_FILE_BYTES) {
     throw new Error(`本地参考媒体 ${fileId} 不是可用的普通文件或超过 10 MiB`);
   }
-  const mediaType =
-    row && typeof row.media_type === "string"
-      ? row.media_type
-      : (REFERENCE_MEDIA_TYPES[extname(path).toLowerCase()] ?? "");
-  if (!mediaType) throw new Error(`无法识别本地参考媒体 ${fileId} 的类型`);
+  const mediaType = row && typeof row.media_type === "string" ? row.media_type : localFileMediaType(path, true);
+  if (mediaType === "application/octet-stream") throw new Error(`无法识别本地参考媒体 ${fileId} 的类型`);
   return {
     filename: row && typeof row.filename === "string" ? row.filename : basename(path),
     mediaType,

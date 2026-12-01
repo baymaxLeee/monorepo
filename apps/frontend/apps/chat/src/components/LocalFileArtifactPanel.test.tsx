@@ -1,9 +1,11 @@
 import type { DesktopBridge } from "@repo/runtime/desktop";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createMemoryRouter, Link, RouterProvider } from "react-router-dom";
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 
 import { LocalFileArtifactPanel } from "./LocalFileArtifactPanel";
+
+afterEach(() => vi.restoreAllMocks());
 
 vi.mock("@repo/editors/code-editor", () => ({
   CodeEditor: ({
@@ -33,7 +35,12 @@ vi.mock("@repo/editors/markdown-editor", () => ({
 it("opens Markdown directly in the editor and saves to the selected workspace file", async () => {
   const writeFile = vi.fn().mockResolvedValue({ hash: "updated" });
   const bridge = {
-    readFile: vi.fn(async () => ({ content: "# Original", hash: "original" })),
+    readFile: vi.fn(async () => ({
+      kind: "text" as const,
+      content: "# Original",
+      hash: "original",
+      mediaType: "text/markdown; charset=utf-8",
+    })),
     writeFile,
     subscribe: () => () => {},
   } as unknown as DesktopBridge;
@@ -49,7 +56,12 @@ it("opens Markdown directly in the editor and saves to the selected workspace fi
 it("uses the shared artifact UI while reading and saving through the local bridge", async () => {
   const writeFile = vi.fn().mockRejectedValue(new Error("文件已改变"));
   const bridge = {
-    readFile: vi.fn(async () => ({ content: "original", hash: "original-hash" })),
+    readFile: vi.fn(async () => ({
+      kind: "text" as const,
+      content: "original",
+      hash: "original-hash",
+      mediaType: "text/plain; charset=utf-8",
+    })),
     writeFile,
     subscribe: () => () => {},
   } as unknown as DesktopBridge;
@@ -83,7 +95,12 @@ it("uses the shared artifact UI while reading and saving through the local bridg
 
 it("renders local HTML through the same sandboxed artifact preview", async () => {
   const bridge = {
-    readFile: vi.fn(async () => ({ content: "<!doctype html><h1>Local report</h1>", hash: "hash" })),
+    readFile: vi.fn(async () => ({
+      kind: "text" as const,
+      content: "<!doctype html><h1>Local report</h1>",
+      hash: "hash",
+      mediaType: "text/html; charset=utf-8",
+    })),
     subscribe: () => () => {},
   } as unknown as DesktopBridge;
 
@@ -94,10 +111,58 @@ it("renders local HTML through the same sandboxed artifact preview", async () =>
   expect(frame.getAttribute("sandbox")).toContain("allow-scripts");
 });
 
+it("renders a generated local PNG through a revocable Blob URL without treating it as text", async () => {
+  const createObjectURL = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:generated-image");
+  const revokeObjectURL = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+  const bridge = {
+    readFile: vi.fn(async () => ({
+      kind: "binary" as const,
+      contentBase64: "iVBORw0KGgr/",
+      hash: "hash",
+      mediaType: "image/png",
+    })),
+    subscribe: () => () => {},
+  } as unknown as DesktopBridge;
+
+  const view = render(
+    <LocalFileArtifactPanel bridge={bridge} threadId="thread" path="generated-media/generated.png" onClose={vi.fn()} />,
+  );
+
+  const image = await screen.findByRole("img", { name: "generated.png" });
+  expect(image.getAttribute("src")).toBe("blob:generated-image");
+  expect(createObjectURL).toHaveBeenCalledOnce();
+  view.unmount();
+  expect(revokeObjectURL).toHaveBeenCalledWith("blob:generated-image");
+});
+
+it("keeps an Office binary out of the text editor and reports that no built-in preview exists", async () => {
+  const createObjectURL = vi.spyOn(URL, "createObjectURL");
+  const bridge = {
+    readFile: vi.fn(async () => ({
+      kind: "binary" as const,
+      contentBase64: "UEs=",
+      hash: "hash",
+      mediaType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    })),
+    subscribe: () => () => {},
+  } as unknown as DesktopBridge;
+
+  render(<LocalFileArtifactPanel bridge={bridge} threadId="thread" path="reports/report.xlsx" onClose={vi.fn()} />);
+
+  expect(await screen.findByText("暂不支持预览此文件类型")).toBeTruthy();
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(createObjectURL).not.toHaveBeenCalled();
+});
+
 it("keeps a local draft when the file changes on disk", async () => {
   let notify: Parameters<DesktopBridge["subscribe"]>[0] = () => {};
   const bridge = {
-    readFile: vi.fn(async () => ({ content: "original", hash: "hash" })),
+    readFile: vi.fn(async () => ({
+      kind: "text" as const,
+      content: "original",
+      hash: "hash",
+      mediaType: "text/plain; charset=utf-8",
+    })),
     writeFile: vi.fn(),
     subscribe: vi.fn((listener) => {
       notify = listener;

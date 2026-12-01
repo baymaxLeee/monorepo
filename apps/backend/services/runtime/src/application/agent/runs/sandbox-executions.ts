@@ -268,8 +268,10 @@ export async function reconcileSandboxExecutions(
         try {
           await deps.destroy(scope);
         } catch (error) {
-          if (!isMissingSandboxResourceError(error)) throw error;
-          terminal = { outcome: "resource_missing" };
+          if (!workspaceFinalizationIsObsolete(error)) throw error;
+          terminal = {
+            outcome: isMissingSandboxResourceError(error) ? "resource_missing" : "superseded",
+          };
         }
         await deps.released(scope, terminal);
       } catch (error) {

@@ -1,4 +1,5 @@
 import { execFile, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtemp, mkdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -263,8 +264,10 @@ describe.skipIf(process.platform !== "darwin")("macOS OS boundary and process ow
       expectedHash: null,
     })) as { hash: string };
     expect(await sandbox.file(profile, { operation: "read", path: "edit.txt" })).toEqual({
+      kind: "text",
       content: "first",
       hash: first.hash,
+      mediaType: "text/plain; charset=utf-8",
     });
     await writeFile(join(sandbox.options.root, "edit.txt"), "external");
     await expect(
@@ -279,6 +282,26 @@ describe.skipIf(process.platform !== "darwin")("macOS OS boundary and process ow
       sandbox.file(profile, { operation: "delete", path: "edit.txt", expectedHash: current.hash }),
     ).resolves.toEqual({ deleted: true });
     await expect(readFile(join(sandbox.options.root, "edit.txt"), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("returns generated image bytes as binary preview data instead of decoding them as UTF-8", async () => {
+    const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff]);
+    await writeFile(join(sandbox.options.root, "generated.png"), bytes);
+
+    await expect(sandbox.file(profile, { operation: "read", path: "generated.png" })).resolves.toEqual({
+      kind: "binary",
+      contentBase64: bytes.toString("base64"),
+      hash: createHash("sha256").update(bytes).digest("hex"),
+      mediaType: "image/png",
+    });
+
+    const workbook = Buffer.from("PK spreadsheet fixture", "utf8");
+    await writeFile(join(sandbox.options.root, "report.xlsx"), workbook);
+    await expect(sandbox.file(profile, { operation: "read", path: "report.xlsx" })).resolves.toMatchObject({
+      kind: "binary",
+      contentBase64: workbook.toString("base64"),
+      mediaType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    });
   });
 
   it("can run the system Git toolchain inside the authorized workspace", async () => {

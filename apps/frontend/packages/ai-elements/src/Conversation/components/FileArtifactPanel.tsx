@@ -50,6 +50,8 @@ export function FileArtifactPanel({
   file,
   editor,
   previewContent = "",
+  previewSrc,
+  previewUnsupported = false,
   previewAsset,
   revision,
   onDownload,
@@ -58,6 +60,8 @@ export function FileArtifactPanel({
   file: FileArtifactDescriptor | null;
   editor: FileArtifactEditor;
   previewContent?: string;
+  previewSrc?: string;
+  previewUnsupported?: boolean;
   previewAsset?: StorageDeliveryRef;
   revision: string | number;
   onDownload?: () => Promise<void>;
@@ -232,12 +236,17 @@ export function FileArtifactPanel({
           <div className="flex h-full items-center justify-center p-4 text-sm text-muted-foreground">
             无法加载编辑内容
           </div>
+        ) : file && previewUnsupported ? (
+          <div className="flex h-full items-center justify-center p-4 text-sm text-muted-foreground">
+            暂不支持预览此文件类型
+          </div>
         ) : file ? (
           <ChatArtifactPreview
             title={file.title}
             filename={file.filename}
             mimeType={file.mimeType}
             content={previewContent}
+            src={previewSrc}
             asset={previewAsset}
             showHeader={false}
             className="h-full min-h-0 min-w-0 overflow-hidden rounded-none border-0 bg-transparent shadow-none [&>div]:min-h-0 [&>div]:min-w-0 [&>div]:flex-1 [&_iframe]:h-full [&_iframe]:min-h-0 [&_iframe]:min-w-0"

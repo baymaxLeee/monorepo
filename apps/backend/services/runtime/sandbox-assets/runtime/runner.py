@@ -927,7 +927,11 @@ class Runtime:
             reset_directory(self.root / "sources", uid=0, gid=0)
             reset_directory(self.root / ".home", uid=self.uid, gid=self.gid)
             if self.temp_root is not None:
-                reset_directory(self.temp_root, uid=self.uid, gid=self.gid)
+                # Keep the sticky shared temp directory root-owned. The trusted
+                # supervisor intentionally lacks CAP_FOWNER, so transferring
+                # /tmp itself to the guest UID would prevent the next workspace
+                # generation from deleting guest-owned cache entries.
+                reset_directory(self.temp_root, uid=0, gid=0, mode=0o1777)
             reset_directory(self.output_root, uid=0, gid=0)
             with self.lock:
                 self.processes.clear()
@@ -1136,12 +1140,19 @@ def workspace_files(root):
     return result
 
 
-def reset_directory(path, *, uid, gid):
+def reset_directory(path, *, uid, gid, mode=None):
     """Clear attempt-local state only after the previous scope has stopped all writers."""
     path = pathlib.Path(path)
     if path.is_symlink() or (path.exists() and not path.is_dir()):
         path.unlink()
     path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if os.getuid() == 0:
+        # Reclaim directory ownership before clearing it. This is required for
+        # sticky directories such as /tmp because the supervisor has CAP_CHOWN
+        # and DAC_OVERRIDE, but deliberately does not have CAP_FOWNER.
+        os.chown(path, 0, 0)
+    if mode is not None:
+        os.chmod(path, mode)
     for entry in path.iterdir():
         if entry.is_dir() and not entry.is_symlink():
             shutil.rmtree(entry)

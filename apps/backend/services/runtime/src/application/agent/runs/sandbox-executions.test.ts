@@ -189,3 +189,27 @@ test("orphan cleanup releases an obsolete writer without retrying its snapshot",
   });
   assert.deepEqual(calls, ["released"]);
 });
+
+test("orphan cleanup settles a stale release fence instead of retrying it forever", async () => {
+  const calls: string[] = [];
+  await reconcileSandboxExecutions({
+    list: async () => [{ scope: first, sandboxId: null, state: "releasing" }],
+    finalize: async () => assert.fail("releasing execution does not finalize"),
+    retain: async () => assert.fail("releasing execution does not retain"),
+    releasing: async () => assert.fail("releasing execution is already claimed"),
+    destroy: async () => {
+      calls.push("destroy");
+      throw Object.assign(new Error("superseded"), {
+        service: "runtime-sandbox",
+        status: 409,
+        body: { code: "sandbox_scope_superseded", message: "sandbox scope was superseded" },
+      });
+    },
+    released: async (_scope, terminal) => {
+      assert.equal(terminal.outcome, "superseded");
+      calls.push("released");
+    },
+    failed: async () => assert.fail("a stale fence is a terminal outcome"),
+  });
+  assert.deepEqual(calls, ["destroy", "released"]);
+});

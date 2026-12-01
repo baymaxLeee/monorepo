@@ -4,9 +4,12 @@ import { lstat, mkdir, open, readdir, readFile, realpath, rename, rm, unlink } f
 import { dirname, resolve } from "node:path";
 import { createInterface } from "node:readline";
 
+import { MAX_FILE_BYTES } from "./local-user-message";
+import { isBinaryFileMediaType, localFileMediaType } from "./runtime/media-types";
 import { within } from "./sandbox";
 
 const hash = (data: Uint8Array) => createHash("sha256").update(data).digest("hex");
+const MAX_EDITABLE_FILE_BYTES = 2 * 1024 * 1024;
 async function safePath(root: string, path: string, create = false): Promise<string> {
   const target = resolve(root, path);
   if (!within(root, target)) throw new Error("文件不在授权工作目录内");
@@ -70,7 +73,7 @@ async function run(input: {
   try {
     const info = await lstat(path);
     if (!info.isFile() || info.nlink !== 1) throw new Error("仅支持普通文件，拒绝符号链接和硬链接");
-    if (info.size > 2 * 1024 * 1024) throw new Error("文本编辑上限为 2 MiB；可使用命令处理该文件");
+    if (info.size > MAX_FILE_BYTES) throw new Error("本地文件预览上限为 10 MiB；可使用外部应用或命令处理该文件");
     mode = info.mode & 0o777;
     original = await readFile(path);
   } catch (error) {
@@ -80,9 +83,28 @@ async function run(input: {
   }
   if (input.operation === "read" || input.operation === "readOptional") {
     if (!original) throw new Error("文件不存在");
-    const content = new TextDecoder("utf-8", { fatal: true }).decode(original);
-    if (content.includes("\0")) throw new Error("该文件是二进制文件，请使用外部应用或命令处理");
-    return { content, hash: hash(original) };
+    const declaredMediaType = localFileMediaType(path, false);
+    let content: string | null = null;
+    if (!isBinaryFileMediaType(declaredMediaType)) {
+      try {
+        const decoded = new TextDecoder("utf-8", { fatal: true }).decode(original);
+        if (!decoded.includes("\0")) content = decoded;
+      } catch {
+        // Binary workspace files use the same authorized read boundary but never
+        // enter the text editor or UTF-8 decoding path.
+      }
+    }
+    if (content === null) {
+      return {
+        kind: "binary",
+        contentBase64: original.toString("base64"),
+        hash: hash(original),
+        mediaType: localFileMediaType(path, true),
+      };
+    }
+    if (original.byteLength > MAX_EDITABLE_FILE_BYTES)
+      throw new Error("文本编辑上限为 2 MiB；可使用外部应用或命令处理该文件");
+    return { kind: "text", content, hash: hash(original), mediaType: declaredMediaType };
   }
   if (input.operation === "delete") {
     if (!original) throw new Error("文件不存在");

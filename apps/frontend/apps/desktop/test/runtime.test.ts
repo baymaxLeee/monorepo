@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 
 import type { LanguageModelV4StreamPart } from "@ai-sdk/provider";
 import {
@@ -886,6 +886,13 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
         media_type: "image/png",
         workspace_path: expect.stringContaining("generated-media"),
       },
+    });
+    await expect(
+      f.runtime.file(completed.id, { operation: "read", path: relative(completed.workspace, generated) }),
+    ).resolves.toMatchObject({
+      kind: "binary",
+      contentBase64: Buffer.from(bytes).toString("base64"),
+      mediaType: "image/png",
     });
     expect(String(fetchMock.mock.calls[0]?.[0])).toBe("https://ark.example/generated-image");
     expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ redirect: "error" });

@@ -131,11 +131,14 @@ export class SandboxLease {
     try {
       await client().destroy(scope);
     } catch (error) {
-      if (!isMissingSandboxResourceError(error)) {
+      if (!workspaceFinalizationIsObsolete(error)) {
         await journal.releasing(scope, error);
         throw error;
       }
-      if (terminal.outcome !== "superseded") terminal = { ...terminal, outcome: "resource_missing" };
+      terminal = {
+        ...terminal,
+        outcome: isMissingSandboxResourceError(error) ? "resource_missing" : "superseded",
+      };
     }
     await journal.released(scope, terminal);
   }

@@ -44,6 +44,7 @@ test(
       attempt_epoch: "1",
       workspace_generation: "1",
     };
+    let activeScope = scope;
     let processId = 0;
     const sandbox = (network = false) => ({
       attempt: 1 as const,
@@ -70,7 +71,7 @@ test(
     let id = "";
     const start = (script: string, extra: { tty?: boolean; yield_time_ms?: number; timeout_ms?: number } = {}) =>
       client.start(id, {
-        scope,
+        scope: activeScope,
         command: script,
         request_id: randomUUID(),
         workdir: "/workspace/work",
@@ -236,8 +237,27 @@ test(
       ]);
       assert.equal(survivors.trim(), "[]");
       assert.equal((await start("printf still-usable")).stdout, "still-usable");
+      assert.equal(
+        exitCode(await start("mkdir -p /tmp/node-compile-cache; printf stale > /tmp/node-compile-cache/stale")),
+        0,
+      );
+      assert.equal(exitCode(await start("rm ../outputs/escape")), 0);
+      await client.snapshot(id, scope);
+      await client.retain(id, scope);
+      activeScope = {
+        ...scope,
+        run_id: randomUUID(),
+        attempt_epoch: "2",
+        workspace_generation: "2",
+      };
+      assert.equal((await client.create(activeScope)).id, id);
+      const rebound = await start(
+        'test "$(stat -c %u /tmp)" -ne 1000; stat -c %a /tmp; test ! -e /tmp/node-compile-cache/stale; cat /workspace/work/x',
+      );
+      assert.equal(exitCode(rebound), 0, rebound.stderr);
+      assert.equal(rebound.stdout, "1777\nsecret\n");
     } finally {
-      await client.destroy(scope);
+      await client.destroy(activeScope);
       await new Promise<void>((resolve) => {
         server.close(() => resolve());
       });

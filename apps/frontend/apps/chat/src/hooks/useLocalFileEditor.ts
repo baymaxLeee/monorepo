@@ -22,7 +22,7 @@ export function useLocalFileEditor(bridge: DesktopBridge, threadId: string, path
   const generation = useRef(0);
   const pending = useRef<Promise<boolean> | null>(null);
   const resolver = useRef<((allowed: boolean) => void) | null>(null);
-  const dirty = file !== null && draft !== savedContent;
+  const dirty = file?.kind === "text" && draft !== savedContent;
 
   useEffect(() => {
     const current = ++generation.current;
@@ -38,12 +38,13 @@ export function useLocalFileEditor(bridge: DesktopBridge, threadId: string, path
       .readFile(threadId, path)
       .then((loaded) => {
         if (generation.current !== current) return;
-        state.current = { file: loaded, draft: loaded.content, saved: loaded.content };
+        const content = loaded.kind === "text" ? loaded.content : "";
+        state.current = { file: loaded, draft: content, saved: content };
         const kind = resolveArtifactPreviewKind(undefined, undefined, path);
-        setEditing(kind === "markdown" || kind === "text");
+        setEditing(loaded.kind === "text" && (kind === "markdown" || kind === "text"));
         setFile(loaded);
-        setSavedContent(loaded.content);
-        setDraft(loaded.content);
+        setSavedContent(content);
+        setDraft(content);
       })
       .catch((cause) => {
         if (generation.current === current) setError(getErrorMessage(cause, "无法加载文件"));
@@ -57,12 +58,13 @@ export function useLocalFileEditor(bridge: DesktopBridge, threadId: string, path
   }, [bridge, threadId, path, reload]);
 
   const beginEditing = useCallback(async () => {
-    if (state.current.file) setEditing(true);
+    if (state.current.file?.kind === "text") setEditing(true);
   }, []);
   const runSave = useCallback(async (): Promise<boolean> => {
     if (pending.current) return pending.current;
     const current = state.current;
-    if (!current.file) return false;
+    if (current.file?.kind !== "text") return false;
+    const textFile = current.file;
     if (current.draft === current.saved) return true;
     const savedDraft = current.draft;
     const expectedHash = current.file.hash;
@@ -73,7 +75,7 @@ export function useLocalFileEditor(bridge: DesktopBridge, threadId: string, path
       .writeFile(threadId, path, savedDraft, expectedHash)
       .then((result) => {
         if (generation.current !== currentGeneration) return false;
-        const updated = { content: savedDraft, hash: result.hash };
+        const updated: LocalFile = { ...textFile, content: savedDraft, hash: result.hash };
         state.current.file = updated;
         state.current.saved = savedDraft;
         setFile(updated);

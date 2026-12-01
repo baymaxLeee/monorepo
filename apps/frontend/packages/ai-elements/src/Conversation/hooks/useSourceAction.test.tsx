@@ -52,7 +52,7 @@ test("packaged desktop downloads the authorized relative Storage URL through its
   const { result } = renderHook(() => useSourceAction("conversation"));
   const open = vi.fn();
   const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
-  vi.stubGlobal("desktop", { version: 10 });
+  vi.stubGlobal("desktop", { version: 11 });
   vi.stubGlobal("window", { location: new URL("app://platform/local/thread"), open });
   try {
     delivery.mockResolvedValue({ url: "/api/storage-server/media/asset/revisions/rev/content?sig=test" });
