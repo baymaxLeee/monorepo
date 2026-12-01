@@ -152,7 +152,7 @@ export function localExecutionTools(
       const { w, running } = await workspaces.access(thread.workspace, async (w) => {
         const running = w.sandbox.execute(
           { ...attempt, attachmentRoot },
-          input.shell ?? "/bin/bash",
+          input.shell ?? w.sandbox.shell,
           [input.login ? "-lc" : "-c", input.command],
           undefined,
           io.signal,

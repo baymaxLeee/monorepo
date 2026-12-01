@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createWriteStream, type WriteStream } from "node:fs";
 import { mkdir, realpath, rm, stat } from "node:fs/promises";
+import { homedir, tmpdir, userInfo } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { finished } from "node:stream/promises";
 import { StringDecoder } from "node:string_decoder";
@@ -39,6 +40,14 @@ export function seatbeltProfile(
   if (permissionProfile.type === "external") {
     throw new Error("本地执行没有 external sandbox owner");
   }
+  if (permissionProfile.type === "disabled") {
+    return [
+      "(version 1)",
+      "(allow default)",
+      `(allow mach-lookup (global-name ${quote(marker)}))`,
+      `(deny mach-lookup (global-name ${quote(ownershipDenial)}))`,
+    ].join("\n");
+  }
   const protectedRules = protectedPaths.flatMap((path) => {
     const subtree = `(subpath ${quote(path)})`;
     if (attachmentRoot && within(path, attachmentRoot)) {
@@ -49,15 +58,6 @@ export function seatbeltProfile(
     }
     return [`(deny file-read* file-write* ${subtree})`];
   });
-  if (permissionProfile.type === "disabled") {
-    return [
-      "(version 1)",
-      "(allow default)",
-      `(allow mach-lookup (global-name ${quote(marker)}))`,
-      `(deny mach-lookup (global-name ${quote(ownershipDenial)}))`,
-      ...protectedRules,
-    ].join("\n");
-  }
   const readPaths = [
     "/System",
     "/usr/bin",
@@ -110,6 +110,32 @@ export function seatbeltProfile(
   ].join("\n");
 }
 
+function commandEnvironment(
+  base: NodeJS.ProcessEnv,
+  scratch: string,
+  permissionProfile: PermissionProfile,
+): NodeJS.ProcessEnv {
+  const environment = { ...base };
+  environment.PATH ||= "/usr/bin:/bin:/usr/sbin:/sbin";
+  environment.HOME = environment.HOME || homedir();
+  environment.TMPDIR = permissionProfile.type === "disabled" ? environment.TMPDIR || tmpdir() : scratch;
+  environment.LANG ||= "en_US.UTF-8";
+  return environment;
+}
+
+function environmentSnapshot(output: string, marker: string): NodeJS.ProcessEnv {
+  const boundary = `\0${marker}\0`;
+  const start = output.indexOf(boundary);
+  const end = output.indexOf(boundary, start + boundary.length);
+  if (start < 0 || end < 0) throw new Error("登录 shell 未返回环境快照");
+  const environment: NodeJS.ProcessEnv = {};
+  for (const entry of output.slice(start + boundary.length, end).split("\0")) {
+    const separator = entry.indexOf("=");
+    if (separator > 0) environment[entry.slice(0, separator)] = entry.slice(separator + 1);
+  }
+  return environment;
+}
+
 export interface SandboxOptions {
   root: string;
   scratch: string;
@@ -122,6 +148,8 @@ export interface SandboxOptions {
 export class LocalSandbox {
   private identity: { dev: number; ino: number } | null = null;
   private active = new Set<() => void>();
+  private environment: NodeJS.ProcessEnv = { ...process.env };
+  readonly shell = userInfo().shell || process.env.SHELL || "/bin/zsh";
   readonly processes = new ProcessManager();
   constructor(readonly options: SandboxOptions) {}
 
@@ -147,6 +175,24 @@ export class LocalSandbox {
     if (result.type !== "exit" || result.exitCode !== 0) {
       throw new Error(`Seatbelt 启动自检失败：${result.stderr || result.type}`);
     }
+    const marker = `MONOREPO_ENV_${randomUUID().replaceAll("-", "")}`;
+    const snapshot = await this.processes.run((process, abortSignal) =>
+      this.execute(
+        { attempt: 1, sandboxed: true, permissionProfile: profile, process, abortSignal },
+        this.shell,
+        ["-ilc", `/usr/bin/printf '\\0${marker}\\0'; /usr/bin/env -0; /usr/bin/printf '\\0${marker}\\0'`],
+        undefined,
+        undefined,
+        10_000,
+      ),
+    );
+    if (snapshot.type !== "exit" || snapshot.exitCode !== 0) {
+      throw new Error(`登录 shell 环境初始化失败：${snapshot.stderr || snapshot.type}`);
+    }
+    this.environment = {
+      ...environmentSnapshot(snapshot.stdout, marker),
+      TMPDIR: this.environment.TMPDIR || tmpdir(),
+    };
   }
 
   async execute(
@@ -174,12 +220,13 @@ export class LocalSandbox {
       ? await realpath(isAbsolute(cwd) ? cwd : resolve(this.options.root, cwd))
       : this.options.root;
     const marker = `com.monorepo.desktop.run.${randomUUID()}`;
+    const effectiveProfile = attempt.sandboxed ? attempt.permissionProfile : ({ type: "disabled" } as const);
     const profile = seatbeltProfile(
       this.options.root,
       this.options.scratch,
       [this.options.executable, dirname(this.options.fileWorker), ...(this.options.runtimePaths ?? [])],
       this.options.protectedPaths,
-      attempt.sandboxed ? attempt.permissionProfile : { type: "disabled" },
+      effectiveProfile,
       marker,
       attempt.attachmentRoot,
     );
@@ -209,14 +256,7 @@ export class LocalSandbox {
       const child = spawn(this.options.supervisor, [marker, profile, ...(io?.tty ? ["--pty"] : []), command, ...args], {
         cwd: workingDirectory,
         stdio: ["pipe", "pipe", "pipe"],
-        env: {
-          PATH: [join(this.options.scratch, "bin"), process.env.PATH, "/usr/bin:/bin:/usr/sbin:/sbin"]
-            .filter(Boolean)
-            .join(":"),
-          HOME: this.options.scratch,
-          TMPDIR: this.options.scratch,
-          LANG: "en_US.UTF-8",
-        },
+        env: commandEnvironment(this.environment, this.options.scratch, effectiveProfile),
       });
       const decoders = { stdout: new StringDecoder("utf8"), stderr: new StringDecoder("utf8") };
       let stdout = "",

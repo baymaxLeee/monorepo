@@ -138,6 +138,47 @@ test("never with full access ignores redundant sandbox escalation for non-danger
   );
 });
 
+test("full access still rejects forced deletion hidden behind Codex-recognized wrappers", () => {
+  const policy = new ExecPolicy();
+  for (const command of [
+    "/bin/rm --force build",
+    "sudo rm -rf build",
+    "env TARGET=build rm -rf build",
+    "bash -lc 'rm -rf build'",
+    "trap 'rm -rf build' EXIT",
+  ]) {
+    assert.equal(
+      policy.requirement({
+        command,
+        approvalPolicy: "never",
+        permissionProfile: fullAccess,
+        sandboxPermissions: "use_default",
+      }).type,
+      "forbidden",
+      command,
+    );
+  }
+
+  assert.deepEqual(
+    policy.requirement({
+      command: "rm -- -f",
+      approvalPolicy: "never",
+      permissionProfile: fullAccess,
+      sandboxPermissions: "use_default",
+    }),
+    { type: "skip", bypassSandbox: false, reason: null },
+  );
+  assert.equal(
+    policy.requirement({
+      command: "rm -rf build",
+      approvalPolicy: "on-request",
+      permissionProfile: fullAccess,
+      sandboxPermissions: "use_default",
+    }).type,
+    "needs-human-approval",
+  );
+});
+
 test("explicit allow cannot bypass sandbox while the profile contains denied reads", () => {
   const denyRead: PermissionProfile = {
     type: "managed",

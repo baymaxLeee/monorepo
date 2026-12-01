@@ -42,6 +42,7 @@ const BROAD_ALLOW_PROGRAMS = new Set([
 ]);
 const SHELL_PROGRAMS = new Set(["bash", "sh", "zsh"]);
 const SHELL_CONTROL_PREFIXES = new Set(["!", "do", "elif", "else", "if", "then", "until", "while"]);
+const MAX_DANGEROUS_COMMAND_WRAPPER_DEPTH = 8;
 
 function isOperatorStart(value: string, index: number): boolean {
   return value[index] === ";" || value[index] === "|" || value[index] === "&" || value[index] === "\n";
@@ -234,16 +235,56 @@ function validateRule(rule: ExecPolicyRule): ExecPolicyRule {
   return { ...rule, prefix: [...rule.prefix] };
 }
 
-function dangerousReason(command: readonly string[]): string | null {
+function dangerousReason(command: readonly string[], wrapperDepth = 0): string | null {
+  if (wrapperDepth > MAX_DANGEROUS_COMMAND_WRAPPER_DEPTH) return "command wrapper nesting exceeds safety limit";
   const program = command[0]?.split("/").at(-1);
   if (!program) return null;
-  if (program === "sudo") return dangerousReason(command.slice(1));
   if (program === "rm") {
-    const flags = command
-      .slice(1)
-      .filter((part) => part.startsWith("-"))
-      .join("");
-    if (flags.includes("f") || command.includes("--force")) return "forced deletion requires explicit review";
+    const args = command.slice(1);
+    const optionEnd = args.indexOf("--");
+    const forced = args
+      .slice(0, optionEnd === -1 ? args.length : optionEnd)
+      .some(
+        (argument) =>
+          argument === "--force" ||
+          (argument.startsWith("-") && !argument.startsWith("--") && argument.slice(1).includes("f")),
+      );
+    if (forced) return "forced deletion requires explicit review";
+  }
+  if (program === "sudo") return dangerousReason(command.slice(1), wrapperDepth + 1);
+  if (program === "env") {
+    let index = 1;
+    while (index < command.length) {
+      const argument = command[index]!;
+      if (argument === "--") {
+        index++;
+        break;
+      }
+      if (argument === "-i" || argument === "--ignore-environment" || /^[^-][^=]*=/u.test(argument)) {
+        index++;
+        continue;
+      }
+      break;
+    }
+    return dangerousReason(command.slice(index), wrapperDepth + 1);
+  }
+  if (program === "trap") {
+    const actionIndex = command[1] === "--" ? 2 : 1;
+    const action = command[actionIndex];
+    if (action && !action.startsWith("-")) {
+      const lowered = lowerShellScript(action);
+      for (const nested of lowered.commands) {
+        const reason = dangerousReason(nested, wrapperDepth + 1);
+        if (reason) return reason;
+      }
+    }
+  }
+  if (SHELL_PROGRAMS.has(program) && ["-c", "-lc"].includes(command[1] ?? "") && command[2]) {
+    const lowered = lowerShellScript(command[2]);
+    for (const nested of lowered.commands) {
+      const reason = dangerousReason(nested, wrapperDepth + 1);
+      if (reason) return reason;
+    }
   }
   return null;
 }

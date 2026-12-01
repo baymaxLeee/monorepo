@@ -1,6 +1,6 @@
 # 吸收 Codex 与 Pi 核心语义的本地/云端 Sandbox
 
-状态：核心执行链已实现，环境验收中。共享 runtime 已按 `PermissionProfile → ExecPolicy → ApprovalRequirement → SandboxAttempt → ProcessManager` 重构；Desktop 与 Cloud 使用同一审批分类、输入冻结、typed denial、单次升级重试、Turn-scoped authority、进程身份与完整输出保留语义，旧三档 `ApprovalMode`、原始命令正则和旧执行入口已经删除。Cloud 数据库已将 logical Turn 与 physical attempt 分开，Sandbox execution、workspace writer、lease、step 和 tool effect 均受 attempt fencing，并已对 replay-safe orphan 实施 immutable envelope + generation-fenced auto-resume；物理 guest 以 Session 为复用键，成功 finalization 后可在有界窗口内 retained，执行权仍严格属于当前 attempt/generation。Desktop 与 Cloud 的 managed profile 现在都把网络建模为 `restricted | enabled`：批准网络不会解除文件 sandbox；Cloud 的 HTTP(S) 实际拨号统一经过低权限 egress gateway，逐命令 broker 只拥有命令环境、连接归因、撤销和生命周期。尚未完成的是 Desktop restart auto-resume、持久策略修订/自动审批 reviewer，以及真实 Docker/gVisor/Kubernetes 和正式签名 macOS 包的环境验收。当前事实见 [Runtime sandbox role](../微服务/sandbox.md) 和 [会话文件编辑](editable-conversation-files.md)。
+状态：核心执行链已实现，环境验收中。共享 runtime 已按 `PermissionProfile → ExecPolicy → ApprovalRequirement → SandboxAttempt → ProcessManager` 重构；Desktop 与 Cloud 使用同一审批分类、输入冻结、typed denial、单次升级重试、Turn-scoped authority、进程身份与完整输出保留语义，旧三档 `ApprovalMode`、原始命令正则和旧执行入口已经删除。Cloud 数据库已将 logical Turn 与 physical attempt 分开，Sandbox execution、workspace writer、lease、step 和 tool effect 均受 attempt fencing，并已对 replay-safe orphan 实施 immutable envelope + generation-fenced auto-resume；物理 guest 以 Session 为复用键，成功 finalization 后可在有界窗口内 retained，执行权仍严格属于当前 attempt/generation。Desktop 与 Cloud 的 managed profile 都把网络建模为 `restricted | enabled`：批准网络不会解除文件 sandbox；Desktop 的 `:danger-full-access` 和经批准的无 deny-read escalation 则使用本机用户环境且不保留 managed 文件或网络限制。Cloud 的 HTTP(S) 实际拨号统一经过低权限 egress gateway，逐命令 broker 只拥有命令环境、连接归因、撤销和生命周期。尚未完成的是 Desktop restart auto-resume、持久策略修订/自动审批 reviewer，以及真实 Docker/gVisor/Kubernetes 和正式签名 macOS 包的环境验收。当前事实见 [Runtime sandbox role](../微服务/sandbox.md) 和 [会话文件编辑](editable-conversation-files.md)。
 
 决策键：如何全面参考 Codex App 的核心模型，零兼容重构本地与云端会话、执行、工作区和权限，并在用户与 Agent 编辑同一文件的前提下管理持久化、恢复和云端资源成本。
 
@@ -117,7 +117,7 @@ flowchart LR
 有效权限使用与 Codex 同构的 `PermissionProfile`，不再用产品文案或 `local/cloud` 推导：
 
 - `Managed`：Runtime 构造 sandbox，包含 `fileSystem` 与 `network`。文件项是路径或特殊路径加 `read | write | deny`；特殊路径至少包含 root、最小运行时、project roots、运行时临时目录和 `/tmp`。冲突按更具体路径优先，同等具体度 `deny > write > read`；缺失路径行为必须显式。
-- `Disabled`：明确不施加外层 sandbox，即 danger-full-access。只能由受信部署/用户设置选择，不能由仓库配置、模型参数或普通工具审批生成。
+- `Disabled`：明确不施加文件或网络限制，即 danger-full-access。只能由受信部署/用户设置选择，不能由仓库配置、模型参数或普通工具审批生成。Desktop 为了给 detached 后代保留可回收身份仍安装只含 ownership marker 的 permissive Seatbelt profile；该 profile 不保留 managed deny，也不改变用户 `HOME`、Keychain、网络或父进程环境能力。这是本仓库为满足进程清理不变量而与 Codex“完全跳过 sandbox”实现路径不同、可观察权限等价的地方。
 - `External`：外部环境已经实施文件隔离，Runtime 仍管理命令策略、网络、审批和进程；不得把“运行在容器里”自动当作 `external`，必须有可验证的 enforcement owner 与能力声明。
 
 内置 profile 身份严格使用 `:read-only`、`:workspace` 和 `:danger-full-access`；产品可增加命名 profile，但编译后仍必须落入上述结构。命令 denial retry 的 `AdditionalPermissionProfile` 只表达该次 retry 需要增加的路径或 `network.enabled=true`；`request_permissions` 则把同样的 overlay 授予当前逻辑 Turn，供后续多条命令或文件工具复用。两者都不修改基础 profile、不允许丢失已有 deny-read；网络开启只改变网络维度，不能顺带扩大文件权限或变成 unsandboxed execution。允许到哪些公网域名由受信部署的 egress gateway 管理，不由模型构造目标列表。project roots、home 和临时目录在真正拥有路径命名空间的 executor 端物化；controller 不能先用自己的宿主路径展开后再传给远端。
@@ -126,9 +126,9 @@ flowchart LR
 
 ### ExecPolicy 取代命令正则
 
-所有 shell 调用先规范化为 argv，并按真实 shell 语义拆解 `bash -lc`、pipeline、chain 和受支持的 PowerShell wrapper；策略对 token prefix 匹配，不对原始字符串做关键词正则。规则决策为 `allow | prompt | prompt-user | forbidden`，多段命令及多条匹配取最严格结果。规则可声明允许的 host executable 绝对路径，防止同名可执行文件或工作区 PATH shadowing 绕过。
+所有 shell 调用先规范化为 argv，拆解 pipeline、chain、控制流和命令替换；策略对 token prefix 匹配，不对原始字符串做关键词正则。规则决策为 `allow | prompt | prompt-user | forbidden`，多段命令及多条匹配取最严格结果。`bash | sh | zsh -c/-lc`、`sudo`、`env` 和 `trap` 包装继续递归分类，包装深度超过上限时 fail closed。
 
-未命中规则时才使用 Codex 同构的危险命令 classifier；classifier 处理强制递归删除、提权、任意解释器/eval、不可安全拆解的命令和平台特有逃逸。它是保守 fallback，不是新的 allowlist。规则加载失败、shell 无法可靠解析或 executable 身份不确定时按 `prompt-user` 或 `forbidden` 收口，绝不因“没匹配到危险正则”自动放行。
+未命中规则时使用从 Codex 当前 POSIX 源码核验出的内建危险命令 heuristic：`rm` 参数在 `--` 前含 `-f` 或 `--force` 时必须人工复核；`approval=never` 直接拒绝。该判断在 `:danger-full-access` 下同样执行。Codex 当前并没有把 `sudo`、解释器、`eval` 或磁盘工具本身全部硬编码为危险命令；更广的禁止或提示来自受治理的 layered exec-policy rules。本仓库当前同样不伪造一张宽泛黑名单，尚未实现的组织规则源和 executable identity resolution 作为明确 residual 保留。
 
 审批策略只保留 `never | on-request | unless-trusted | granular`：
 
@@ -160,7 +160,7 @@ flowchart LR
 - stdout/stderr 使用有界 retention、单调绝对 offset 与逐流 truncation 标记；慢消费者、断连和微小 chunk 不能造成无界 JSON/RPC 队列。
 - timeout、Stop、Turn dispose、宿主丢失、网络 deny 和 TTL 都终止完整受管理进程树；先停止 admission，再终止进程、关闭输出、释放 proxy/approval，最后释放 workspace/实例。后台进程只有显式 durable Job 能力才可越过 Turn。
 - 父进程死亡、double-fork、setsid、TTY leader 提前退出和退出后仍持有 pipe 的后代都必须有测试；取消不能只关闭 stdin 或只杀 leader PID。
-- 进程启动环境采用 allowlist，清除 `LD_*`、`DYLD_*` 与非继承 secret，关闭 core dump/ptrace，设置 no-new-privileges 和资源限制；额外文件描述符默认关闭，控制 FD 永不传给 guest。
+- Desktop 命令继承可信 Electron 宿主的本机用户环境和真实 `HOME`；managed profile 只把 `TMPDIR` 指向受控 scratch，权限仍由 Seatbelt 决定。Runtime/relay 凭据不得进入该环境，控制 FD 不得传给工具进程。Cloud guest 的启动环境由 executor 单独构造，不继承 controller 或 workload identity。
 
 内置文件 helper、apply-patch 等产生文件副作用的本地执行，以及本地 MCP/hook/plugin 子进程，都必须使用同一 `ToolOrchestrator + ProcessManager + PermissionProfile`。暂未接入的可执行能力在该宿主上不可用，不能从 Electron main、Node `fs` 或普通 `child_process` 旁路。可信模型 relay 和 UI 进程不进入 guest profile，但它们也不提供任意命令/路径代理。
 
@@ -191,7 +191,7 @@ Electron 仍是现有 Platform 的宿主。Web 与 Electron 共享云端 Chat �
 - `runtime.sqlite` 直接使用 Thread/Turn/Item/context checkpoint/Turn plugin snapshot schema，并以 revision CAS 安装摘要。它不读取或迁移旧 `runtime-v1.sqlite`、`sessions.sqlite`；旧文件不会被覆盖或删除。SQLite 是本项目的 journal adapter，不是 renderer、CLI 或云端数据库的 wire contract。
 - Bridge v8 把用户勾选的插件 ID、来源和非秘密 bindings 放入本地 Thread，并只接收 main 与 utility process 双重校验的 有大小限制的文本和内联图片消息；远程文件 URL 与不匹配的 data URL fail closed。utility process 经受信 main/Chat/Runtime 通道解析平台插件，再合并本机安装的所选 Skills 与 HTTP MCP；去密 projection 在模型调用前落 SQLite，connection grant 只留内存并随 Turn cleanup。renderer 不接触 MCP endpoint、header 或 token。
 - 原生目录授权由 main 显示确认；账户/租户/工作区和 origin 分区保存 journal，切换身份关闭旧 runtime。没有本地记录到云端会话或 Storage 的写入路径。Bridge v8 分别持久化 `approvalPolicy` 与 `permissionProfile`；旧 `approvalMode` 或缺失新字段的 journal 直接 fail closed，不迁移、不映射。
-- macOS Seatbelt 当前同时约束 Bash 和文件 helper，目录身份在每次调用前复核；文件写入限制在 profile 授权目录及隔离临时目录，应用控制目录被拒绝访问。`:workspace` 默认禁止命令网络；`with_additional_permissions` 的 `network.enabled=true` 或 Turn-scoped `request_permissions` 只增加 `(allow network*)`，保留原文件规则。普通命令批准不解除 Seatbelt，`require_escalated` 仍是明确的更宽 authority，网络任务应优先使用独立网络开关。native supervisor 通过继承的独立策略标记识别后代、监测父进程死亡并清理 detached 子进程；依赖 macOS sandbox SPI，启动探测失败即拒绝执行，需在每个支持的 OS 版本/架构上验证，不能等同于受支持的公共 Apple API。
+- macOS Seatbelt 约束 managed Bash 和文件 helper，目录身份在每次调用前复核；文件写入限制在 profile 授权目录及隔离临时目录，应用控制目录被拒绝访问。`:workspace` 默认禁止命令网络；`with_additional_permissions` 的 `network.enabled=true` 或 Turn-scoped `request_permissions` 只增加 `(allow network*)`，保留原文件规则。普通命令批准不解除 Seatbelt；无 deny-read profile 上经批准的 `require_escalated` 与显式 `:danger-full-access` 进入同一个 unrestricted attempt，继承真实用户环境并移除 managed control-path deny。native supervisor 通过 permissive 或 restricted profile 中继承的独立策略标记识别后代、监测父进程死亡并清理 detached 子进程；依赖 macOS sandbox SPI，启动探测失败即拒绝执行，需在每个支持的 OS 版本/架构上验证，不能等同于受支持的公共 Apple API。
 - 文件工具与用户保存按同一本地目录串行；同目录至多一个活跃 Agent。普通 UTF-8 文件编辑上限 2 MiB，hash 比较拒绝旧内容覆盖，保留文件执行权限。目录观察提供变更提示，文件真实内容仍是权威来源；外部编辑器与 shell 不参与全局事务。
 - Desktop 的 `PermissionProfile` 编译为 Seatbelt 权限。`ToolOrchestrator` 按 Turn 冻结 admission，进程表由 Thread 持有。模型终端使用前台进程和真实 PTY；文件工具使用 Seatbelt file worker 与 SHA-256 条件写入。模型调用的等待时间独立于命令退出时间。文件 helper 的 deadline 为 30 秒，单段 UI replay 上限为 16 MiB。
 - 本地模型不使用远端 stored response lineage。shared context manager 从 SQLite journal 保留 recent tail、压缩旧 prefix 并 CAS 写入 checkpoint；relay 预算不足、压缩失败或 checkpoint 冲突时本次调用失败且保留完整历史，不能静默丢弃内容或声称无限上下文。
@@ -251,7 +251,7 @@ relay 必须满足以下边界：
 
 ### 首发平台与 OS 强制机制
 
-本地命令和文件 helper 使用随应用分发的独立 Node 可执行文件。工具可清理子进程环境并再次调用 `process.execPath`；所有后代继续继承同一 Seatbelt 边界。
+原生 supervisor 和文件 helper 使用随应用分发的运行时并由宿主以绝对路径启动；用户 shell 命令不在 `PATH` 前插入应用私有 Node shim，而是按登录 shell 快照解析 Homebrew、版本管理器和用户安装的 CLI。所有后代继续继承当前 attempt 的 Seatbelt 边界。
 
 首发本地模式只支持 **macOS + Seatbelt**。这是本项目发布范围，不是 Codex 的平台限制；仓库已有 Electron main、独立 utility runtime、原生 supervisor、结构化 profile compiler 和保留文件规则的网络开关。正式签名打包与目标平台矩阵仍需实现或验收。
 
@@ -265,7 +265,7 @@ relay 必须满足以下边界：
 
 强制机制在工具进程启动前生效，使用显式权限策略约束文件、网络与子进程；命令及其后代继承限制。内置 read/write/list/stat 等文件工具也必须由同一策略下的隔离 helper 执行，不能通过不受限的 Electron main 或 Node `fs` 绕过。可信宿主只处理授权、目录选择、受限 IPC 与控制数据，不提供任意路径/命令的万能代理。
 
-策略默认只允许授权目录与明确列出的运行依赖、临时路径；应用 journal、登录凭据、控制 socket、`.git`、`.agents`、`.monorepo-agent` 和其他受保护 metadata 按 profile 显式隔离，即使它们位于用户选定目录之下也不能被工具写入或读取 secret。最小化继承环境与文件描述符；网络权限单独授权并由 OS 限制及受控代理强制执行，不能只过滤命令字符串或在 UI 隐藏入口。模型 relay 的网络权限属于可信运行时，不自动授予 shell。
+Managed 策略只允许授权目录与明确列出的运行依赖、临时路径；应用 journal、登录凭据、控制 socket、runtime home 和 Electron `userData` 是宿主控制目录，不得借工具读取或修改。选定项目内的 `.git`、`.agents`、源码、构建产物和工具配置都属于正常 workspace 内容，不设置仓库专属黑名单。网络权限单独授权并由 OS 限制强制执行，不能只过滤命令字符串或在 UI 隐藏入口。模型 relay 的网络权限属于可信运行时，不自动授予 managed shell。用户选择完全访问时，managed control-path deny 也不再适用，界面必须按真实风险展示该选择。
 
 approval 与 sandbox 独立：普通批准仍在当前 OS 策略中执行；只有审批界面明确展示并批准的 additional permissions 才能扩大单次 attempt。带 deny-read 的 profile 永不通过 unsandboxed retry 丢失限制。对 shell、文件 helper 和本地插件子进程分别验证越界读写、符号链接/目录替换、子进程继承、敏感控制数据访问、网络绕过、denial retry 与取消清理；仅启动终端或通过 renderer sandbox 测试不能验收本地模式。
 
@@ -436,7 +436,7 @@ Runtime server 数据库按 [Session Runtime 的绿地模型](session-runtime.md
 
 ## 公开实践与证据边界
 
-- Sandbox/approval 管理内核的第一手工程依据是本地 `~/projects/codex@1145028ae4`：`codex-rs/protocol/src/protocol.rs` 定义 `AskForApproval`、`GranularApprovalConfig` 和 richer review decisions；`core/src/tools/approvals.rs`、`network_approval.rs`、`handlers/request_permissions.rs`、`core/src/mcp_tool_call.rs` 与 `core/src/exec_policy.rs` 展示分类提示、精确 approval identity、Turn/session permission request、MCP mode 和策略修订边界。`codex-rs/exec-server/src/process_sandbox.rs` 在 executor 为单个 process 启动 managed proxy，`local_process.rs` 在 process streams 关闭后撤销 proxy handle，并允许 executor 把连接强制交给 TCP upstream；这支持“执行器拥有短命命令授权、上游只拥有真实拨号”的分层，不支持把代理状态放进中央会话 controller。本项目采用分类拒绝、预执行 admission、Turn-scoped network enable 和相同的生命周期不变量，保留 AI SDK 原生一次性 approval wire；没有实现的 session approval、动态域名回调、透明 TCP、SOCKS、credential broker、policy amendment 和 Guardian reviewer 明确列为 residual，不伪造同名能力。
+- Sandbox/approval 管理内核的第一手工程依据是本地 `~/projects/codex@1145028ae4`：`codex-rs/protocol/src/protocol.rs` 定义 `AskForApproval`、`GranularApprovalConfig` 和 richer review decisions；`core/src/tools/approvals.rs`、`network_approval.rs`、`handlers/request_permissions.rs`、`core/src/mcp_tool_call.rs` 与 `core/src/exec_policy.rs` 展示分类提示、精确 approval identity、Turn/session permission request、MCP mode 和策略修订边界；`shell-command/src/command_safety/is_dangerous_command.rs` 证明当前 POSIX 内建危险 heuristic 是可穿透 shell/`sudo`/`env`/`trap` 包装的 forced-`rm` 检测，而不是通用危险 CLI 黑名单；`shell-command/src/shell_snapshot_capture.rs` 与 `startup.rs` 证明 Codex 会加载登录/交互 shell 状态并捕获环境，而不是给 Agent 单独构造一套最小 PATH。`codex-rs/exec-server/src/process_sandbox.rs` 在 executor 为单个 process 启动 managed proxy，`local_process.rs` 在 process streams 关闭后撤销 proxy handle，并允许 executor 把连接强制交给 TCP upstream；这支持“执行器拥有短命命令授权、上游只拥有真实拨号”的分层，不支持把代理状态放进中央会话 controller。本项目采用分类拒绝、预执行 admission、Turn-scoped network enable 和相同的生命周期不变量，保留 AI SDK 原生一次性 approval wire；没有实现的 session approval、动态域名回调、透明 TCP、SOCKS、credential broker、policy amendment 和 Guardian reviewer 明确列为 residual，不伪造同名能力。
 - Pi 的第一手补充依据是本地 `~/projects/pi@edfe6b2ef` 的 `packages/agent/src/agent-loop.ts` 与 `types.ts`：工具在执行前经过 `beforeToolCall`，阻断结果仍按源顺序进入统一 tool result/finalization。Pi 没有与本仓库等价的审批/权限策略 owner；本项目只吸收其 preflight 与结果有序收口，不采用 Pi 自己的 loop 或把它误述为权限设计来源。完整输出/有界模型窗口的其他 Pi 证据仍来自其 coding-agent Bash/output accumulator 路径。
 - [Codex 环境](https://learn.chatgpt.com/docs/environments/modes)、[Cloud 保存状态](https://learn.chatgpt.com/docs/environments/cloud-environments#reuse-and-update-saved-state)、[App Server](https://learn.chatgpt.com/docs/app-server)和 [Windows App](https://learn.chatgpt.com/docs/windows/windows-app#share-config-auth-and-sessions-with-wsl)只用于验证公开产品模型：执行位置、task workspace、稳定 Codex home 与独立 runtime。公开 Cloud 文档只确认 saved VM state 在 task 最后一次 turn/resume 后约七天内可恢复；公开 transcript 的 `FileUpdate { path, diff, kind }` 和 `:codex-file-citation{path="..."}` 只证明 path-oriented 文件变更与引用。它们都不证明容器或进程 live 七天、不变 artifact child API、调度键或回收算法；本项目的 warm retention、Storage revision 和 occurrence ledger 是自己的工程决策。
 - [Codex Sandboxing](https://learn.chatgpt.com/docs/sandboxing#prerequisites)和 [Permission modes](https://learn.chatgpt.com/docs/permissions)用于交叉检查平台支持与权限/审批的用户语义；代码级真相以前述固定 revision 为准。本项目首发只交付 macOS 本地执行，不能把 Codex 的平台矩阵当作已实现能力。

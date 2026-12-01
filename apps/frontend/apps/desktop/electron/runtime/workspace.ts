@@ -1,5 +1,5 @@
 import { watch, type FSWatcher } from "node:fs";
-import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -30,8 +30,6 @@ export class LocalWorkspaces {
     const promise = (async () => {
       const scratch = await realpath(await mkdtemp(join(tmpdir(), "monorepo-local-")));
       try {
-        await mkdir(join(scratch, "bin"));
-        await symlink(this.options.executable, join(scratch, "bin/node"));
         const settings: SandboxOptions = {
           ...this.options,
           root,

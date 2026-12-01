@@ -1,8 +1,9 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { mkdtemp, mkdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { promisify } from "node:util";
 
 import {
   type SandboxAttempt,
@@ -14,6 +15,8 @@ import {
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { LocalSandbox, seatbeltProfile } from "../electron/sandbox";
+
+const executeFile = promisify(execFile);
 
 describe.skipIf(process.platform !== "darwin")("macOS OS boundary and process ownership", () => {
   let directory: string, sandbox: LocalSandbox, profile: PermissionProfile;
@@ -147,6 +150,16 @@ describe.skipIf(process.platform !== "darwin")("macOS OS boundary and process ow
     expect(await readFile(secret, "utf8")).toBe("must stay outside tools");
   });
 
+  it("does not blacklist repository metadata inside the selected workspace", async () => {
+    const result = await run("/bin/sh", [
+      "-c",
+      "mkdir -p .git .agents; printf git > .git/agent-write; printf agents > .agents/agent-write",
+    ]);
+    expect(result).toMatchObject({ type: "exit", exitCode: 0 });
+    await expect(readFile(join(sandbox.options.root, ".git/agent-write"), "utf8")).resolves.toBe("git");
+    await expect(readFile(join(sandbox.options.root, ".agents/agent-write"), "utf8")).resolves.toBe("agents");
+  });
+
   it("uses the effective profile for working directories outside the selected workspace", async () => {
     const external = await realpath(await mkdir(join(directory, "external")).then(() => join(directory, "external")));
     const granted = applyAdditionalPermissions(profile, { file_system: { write: [external] } });
@@ -192,12 +205,37 @@ describe.skipIf(process.platform !== "darwin")("macOS OS boundary and process ow
     expect(unrestricted).toMatchObject({ type: "exit", exitCode: 0, stdout: `${external}\n` });
   });
 
-  it("uses the inherited command PATH while keeping the isolated home", async () => {
-    const result = await run("/bin/sh", ["-c", 'printf "%s\\n%s" "$PATH" "$HOME"']);
+  it("inherits the local user identity while keeping managed temporary files isolated", async () => {
+    const result = await run("/bin/sh", ["-c", 'printf "%s\\n%s\\n%s" "$PATH" "$HOME" "$TMPDIR"']);
     expect(result).toMatchObject({ type: "exit", exitCode: 0 });
     if (result.type !== "exit") throw new Error("expected exit");
     expect(result.stdout.split("\n")[0]).toContain(process.env.PATH?.split(":")[0]);
-    expect(result.stdout.split("\n")[1]).toBe(sandbox.options.scratch);
+    expect(result.stdout.split("\n")[1]).toBe(process.env.HOME);
+    expect(result.stdout.split("\n")[2]).toBe(sandbox.options.scratch);
+
+    const fullAccess = await sandbox.execute({ ...attempt(), sandboxed: false }, "/bin/sh", [
+      "-c",
+      'printf "%s\\n%s\\n%s" "$PATH" "$HOME" "$TMPDIR"',
+    ]);
+    expect(fullAccess).toMatchObject({ type: "exit", exitCode: 0 });
+    if (fullAccess.type !== "exit") throw new Error("expected exit");
+    const [path, home, temporaryDirectory] = fullAccess.stdout.split("\n");
+    expect(path?.split(":")).not.toContain(join(sandbox.options.scratch, "bin"));
+    expect([home, temporaryDirectory]).toEqual([process.env.HOME, process.env.TMPDIR || tmpdir()]);
+  });
+
+  it("publishes full-access CLI installations to the host user", async () => {
+    const bin = join(directory, "user-bin");
+    const cli = join(bin, "desktop-installed-cli");
+    const installed = await sandbox.execute({ ...attempt(), sandboxed: false }, "/bin/sh", [
+      "-c",
+      'mkdir -p "$1"; printf \'#!/bin/sh\\nprintf installed\' > "$2"; chmod +x "$2"',
+      "sh",
+      bin,
+      cli,
+    ]);
+    expect(installed).toMatchObject({ type: "exit", exitCode: 0 });
+    await expect(executeFile(cli)).resolves.toMatchObject({ stdout: "installed" });
   });
 
   it("runs file helpers outside the selected workspace under the effective profile", async () => {
@@ -282,6 +320,14 @@ describe.skipIf(process.platform !== "darwin")("macOS OS boundary and process ow
         join(directory, "secret"),
       ]);
       expect(fileEscape).toMatchObject({ type: "exit", exitCode: 1, stdout: "" });
+
+      const unrestricted = await sandbox.execute({ ...attempt(), sandboxed: false }, "/usr/bin/curl", [
+        "--max-time",
+        "2",
+        url,
+      ]);
+      expect(unrestricted).toMatchObject({ type: "exit", exitCode: 0, stdout: "reachable" });
+      expect(hits).toBe(3);
     } finally {
       await new Promise<void>((resolve) => {
         server.close(() => resolve());
@@ -289,7 +335,7 @@ describe.skipIf(process.platform !== "darwin")("macOS OS boundary and process ow
     }
   });
 
-  it("grants only the selected thread source directory for shell reads, including in full-access mode", async () => {
+  it("keeps thread sources isolated in managed mode and removes file restrictions in full-access mode", async () => {
     const control = join(sandbox.options.root, "control");
     const root = join(control, "attachments", "thread-a");
     const sibling = join(control, "attachments", "thread-b");
@@ -297,17 +343,23 @@ describe.skipIf(process.platform !== "darwin")("macOS OS boundary and process ow
     const source = join(root, "source.txt");
     const other = join(sibling, "source.txt");
     await Promise.all([writeFile(source, "selected"), writeFile(other, "private")]);
-    for (const sandboxed of [true, false]) {
-      const execute = (cmd: string, ...args: string[]) =>
-        sandbox.execute({ ...attempt(), sandboxed, attachmentRoot: root }, cmd, args);
-      expect(await execute("/bin/cat", source)).toMatchObject({ exitCode: 0, stdout: "selected" });
-      for (const blocked of [other, join(control, "secret")]) {
-        expect(await execute("/bin/cat", blocked)).toMatchObject({ exitCode: 1, stdout: "" });
-      }
-      const write = await execute("/bin/sh", "-c", 'printf changed > "$1"', "sh", source);
-      expect(write.type === "exit" && write.exitCode !== 0).toBe(true);
-      expect(await readFile(source, "utf8")).toBe("selected");
+    const managed = (cmd: string, ...args: string[]) =>
+      sandbox.execute({ ...attempt(), attachmentRoot: root }, cmd, args);
+    expect(await managed("/bin/cat", source)).toMatchObject({ exitCode: 0, stdout: "selected" });
+    for (const blocked of [other, join(control, "secret")]) {
+      expect(await managed("/bin/cat", blocked)).toMatchObject({ exitCode: 1, stdout: "" });
     }
+    const managedWrite = await managed("/bin/sh", "-c", 'printf changed > "$1"', "sh", source);
+    expect(managedWrite.type === "exit" && managedWrite.exitCode !== 0).toBe(true);
+    expect(await readFile(source, "utf8")).toBe("selected");
+
+    const fullAccess = (cmd: string, ...args: string[]) =>
+      sandbox.execute({ ...attempt(), sandboxed: false, attachmentRoot: root }, cmd, args);
+    expect(await fullAccess("/bin/cat", other)).toMatchObject({ exitCode: 0, stdout: "private" });
+    expect(await fullAccess("/bin/cat", join(control, "secret"))).toMatchObject({
+      exitCode: 0,
+      stdout: "control state",
+    });
   });
 
   it("keeps concurrent full-access commands isolated during descendant cleanup", async () => {
@@ -323,6 +375,15 @@ describe.skipIf(process.platform !== "darwin")("macOS OS boundary and process ow
     const quick = await sandbox.execute({ ...attempt(), sandboxed: false }, "/usr/bin/true", []);
     expect(quick).toMatchObject({ type: "exit", exitCode: 0 });
     expect(await longRunning).toMatchObject({ type: "exit", exitCode: 0, stdout: "survived" });
+  });
+
+  it("preserves macOS user services in full-access mode", async () => {
+    const result = await sandbox.execute({ ...attempt(), sandboxed: false }, "/usr/bin/security", [
+      "list-keychains",
+      "-d",
+      "user",
+    ]);
+    expect(result).toMatchObject({ type: "exit", exitCode: 0 });
   });
 
   it("protects control data even inside an authorized directory", async () => {
