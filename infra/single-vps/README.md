@@ -24,7 +24,7 @@ The VPS pulls built images from the selected registry. For Kubernetes, use the
 | `secrets.sops.env.example` | Template for the operator secrets you hand-manage                                |
 | `secrets.sops.env`         | SOPS-encrypted operator secrets (committed; you create it once)                  |
 | `render-env.sh`            | Runs on the VPS: generates internal secrets + decrypts operator secrets → `.env` |
-| `reset-application-data.sh` | Recreates all application data from migrations and reviewed seeds               |
+| `reset-application-data.sh` | Deletes every Compose datastore; the next deploy rebuilds migrations and seeds  |
 | `bootstrap.sh`             | Install Docker + sops/age + generate age key on a fresh VPS (run once, on VPS)   |
 | `deploy.sh`                | Push config + restart containers (run from laptop / CI)                          |
 
@@ -309,6 +309,19 @@ cd /opt/monorepo
 Use direct SSH for read-only diagnosis and explicitly authorized reset-only
 operations that must leave the stack stopped. Normal releases still go through
 the deployment workflow.
+
+From the repository root, the canonical reset-only command is:
+
+```bash
+just reset vps
+```
+
+It targets `ubuntu@124.222.245.5:/opt/monorepo`, synchronizes the reset owner,
+deletes every Compose volume and leaves the stack stopped for the next deploy.
+It does not prune or delete Docker images, so cached release and sandbox images
+remain available without another large transfer.
+Override the target with `just reset vps user@host`, `VPS_REMOTE`, or
+`VPS_DEPLOY_DIR`. The equivalent local reconstruction is `just reset dev`.
 
 ### Recreate all application data from seeds
 

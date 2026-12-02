@@ -274,10 +274,13 @@ Repository commands enforce pass/fail; the agent diagnoses and repairs failures.
   and ledger; `just test tooling` includes its Go unit tests.
 - `tests/test-db-migrate.py`: disposable PostgreSQL integration tests for upgrades
   and failure recovery; root `just test-db-migrations`.
-- `reset-application-data.sh`: recreates every local service database plus the
-  Workflow database, clears Storage/Redis/ClickHouse state, then reconstructs
-  IAM and Admin from their reviewed seeds. Run it through
-  `just reset-application-data`.
+- `reset.sh`: canonical public dispatcher for `just reset dev|vps`. It selects
+  the environment owner without duplicating destructive lifecycle logic. Reset
+  removes runtime data but never prunes or deletes Docker images.
+- `reset-application-data.sh`: local full-volume reset owner. It recreates every
+  service database plus the Workflow database, clears Storage/Redis/ClickHouse
+  state, then reconstructs IAM and Admin from their reviewed seeds. Use it via
+  `just reset dev`.
 - `dev-preflight.sh`: checks that local infra and frontend dependencies exist
   before starting the dev stack, including caller/receiver service credentials.
 - `sync-dev-service-identities.py`: safely migrates retired shared local caller

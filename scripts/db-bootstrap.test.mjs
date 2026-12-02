@@ -29,6 +29,8 @@ test("local application reset rebuilds every data owner from migrations and seed
   assert.match(reset, /down -v --remove-orphans/);
   assert.match(reset, /--profile observability --profile sandbox/);
   assert.match(reset, /run --rm feedback-analytics-init/);
-  assert.match(justfile, /reset-application-data:\n\s+@\.\/scripts\/reset-application-data\.sh/);
+  assert.doesNotMatch(reset, /docker\s+(?:image|system)\s+prune|docker\s+rmi|--rmi/);
+  assert.match(justfile, /reset target remote="":\n\s+@\.\/scripts\/reset\.sh "\$1" "\$2"/);
+  assert.doesNotMatch(justfile, /reset-application-data:/);
   assert.doesNotMatch(justfile, /reset-demo-data:/);
 });

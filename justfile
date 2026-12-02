@@ -31,9 +31,9 @@ up-sandbox:
     @just build-sandbox-runtime
     docker compose --profile sandbox up -d --build sandbox-proxy
 
-# Recreate all local application data from migrations and reviewed seeds.
-reset-application-data:
-    @./scripts/reset-application-data.sh
+# Destroy and rebuild local data, or leave the canonical VPS empty for deploy.
+reset target remote="":
+    @./scripts/reset.sh "$1" "$2"
 
 # Apply pending migrations without resetting data. Empty target means latest.
 migrate-up service target="":
