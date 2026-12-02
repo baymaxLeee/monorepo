@@ -174,10 +174,11 @@ Agent procedure:
    single fixed SHA. It runs no lint, test or build. Git/ref safety failures never
    execute push. New feature branches are supported. Main is the
    repository integration branch; custom release destinations are not supported.
-6. Inspect GitHub Actions for that SHA with `gh run list --commit <sha>` and
-   `gh run view <id> --log-failed`. Fix the first failed dependency before
-   retrying downstream workflows. Report local results separately from image
-   publication, mirroring and deployment.
+
+The local environment includes GitHub CLI. `gh run list --commit <sha>` lists
+workflow runs for a commit, `gh run view <id> --log-failed` shows failed logs,
+and `gh run watch <id>` streams a run's status. These commands expose remote CI,
+image publication, mirroring and deployment state separately from local results.
 
 `just push` intentionally neither runs nor reuses a local code-gate result. It is
 a fast Git transport-safety command; remote `build-images.quality` is the single
@@ -194,8 +195,9 @@ workflow still fails closed before image publication and deployment. For pre-mer
 enforcement across clients, configure remote branch rules requiring PRs and
 successful checks and restrict bypass permissions. These external settings are
 not changed by the CLI. Local checks cannot prove registry credentials, mirror
-connectivity or production deployment success. Remote CI remains authoritative;
-service-specific end-to-end checks must also follow their owning routes.
+connectivity or production deployment success. Remote CI is the authoritative
+record of those workflows; service-specific end-to-end checks follow their
+owning routes.
 
 ### Registry mirror recovery
 
@@ -238,7 +240,7 @@ To build and publish all image definitions from the clean local checkout instead
 use the same command without `--from`; add `--rebuild` to replace already-present
 immutable tags. This builds `linux/amd64` with the same contexts and Dockerfiles as
 CI, but its output is not asserted to have GHCR-identical digests. Push the matching
-commit and observe the GitHub build, mirror and deploy workflows; registry
+commit. GitHub CLI exposes the build, mirror and deploy workflow status; registry
 publication alone is not deployment success.
 
 For reliable local builds from mainland China, the command supplies domestic Go

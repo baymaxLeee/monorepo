@@ -164,8 +164,10 @@ report actual results and gaps without creating a separate validation report.
 - Commit and push only when authorized. Follow the
   [local CI loop](scripts/README.md#local-ci-and-fast-push), use `just push` for
   Git/ref safety and never bypass its failure with raw Git, force or hook
-  overrides. Inspect authoritative remote CI for the pushed SHA; a successful
-  push does not prove code quality, image publication or deployment success.
+  overrides. The local environment includes GitHub CLI commands for listing,
+  inspecting and watching remote workflow runs; see the local CI guide for
+  examples. A successful push does not prove code quality, image publication or
+  deployment success.
 - Destructive recovery requires explicit user authorization and the owning
   runbook. Resolve exact targets first; never substitute a broader reset.
 - Ask only when a remaining decision changes scope, product behavior or external
