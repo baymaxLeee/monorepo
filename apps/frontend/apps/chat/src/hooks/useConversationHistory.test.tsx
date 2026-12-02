@@ -36,6 +36,7 @@ test("a summary update has one projection path for title and recency", async () 
   api.list.mockResolvedValueOnce({ items: [item("other"), item("source")], next_cursor: null });
   const view = renderHook(useConversationHistory, { wrapper });
   await waitFor(() => expect(view.result.current.conversations?.map((row) => row.id)).toEqual(["other", "source"]));
+  expect(api.list).toHaveBeenCalledWith({}, { signal: expect.any(AbortSignal), skipErrorNotify: true });
   act(() =>
     useChatStore.getState().applyConversationSummary("source", {
       title: "renamed",

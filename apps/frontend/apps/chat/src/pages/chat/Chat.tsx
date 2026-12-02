@@ -12,8 +12,7 @@ function CloudChat({ id }: { id: string }) {
   const navigate = useNavigate();
   const [request] = useState<ExternalChatRequest | undefined>(location.state?.externalRequest);
   useEffect(() => {
-    if (location.state?.externalRequest)
-      void navigate(location.pathname, { replace: true, state: { refreshConversationHistory: true } });
+    if (location.state?.externalRequest) void navigate(location.pathname, { replace: true });
   }, [location.pathname, location.state, navigate]);
   return <ChatSession conversationId={id} externalRequest={request} headerAction={<AgentUILink />} />;
 }

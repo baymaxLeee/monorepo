@@ -18,7 +18,7 @@ import { useCursorList } from "./useCursorList";
 const CLOUD_CONVERSATIONS_QUERY = ["cloud-conversations"] as const;
 
 async function read(cursor: string | null, signal: AbortSignal) {
-  const page = await listConversations(cursor ? { cursor } : {}, { signal });
+  const page = await listConversations(cursor ? { cursor } : {}, { signal, skipErrorNotify: true });
   const update = useChatStore.getState().conversationSummaryUpdate;
   return {
     items: update ? applyConversationSummary(page.items, update) : page.items,
