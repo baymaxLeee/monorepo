@@ -8,6 +8,7 @@ import {
   PopoverTrigger,
   Button,
 } from "@repo/design-system";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Library as IconAssetLibrary,
   FolderOpen as IconFolderAssetLibrary,
@@ -33,6 +34,7 @@ import { AssetReviewMark } from "@/components/promptEditor/plugins/assetMention/
 import type { AssetMentionItem } from "@/components/promptEditor/plugins/assetMention/types";
 import { SearchInput } from "@/components/SearchInput";
 import { asset as assetIDL, canvasnode, resource } from "@/domain";
+import { canvasQueries, canvasQueryKeys } from "@/queries/canvas";
 import { resolveArtifactURL } from "@/utils/artifactURL";
 import { latestAssetReview } from "@/utils/assetReview";
 import t from "@/utils/i18n";
@@ -41,7 +43,6 @@ import { ResourceAssetsDialog } from "../../resources/assets/ResourceAssetsDialo
 import type { ResourceAssetsInitialAction } from "../../resources/assets/ResourceAssetsPage";
 import { ResourceTypeIcon } from "../../resources/components/ResourceTypeIcon";
 import { ResourceDialog } from "../../resources/dialogs/ResourceDialog";
-import { listResourceFiles, listResources } from "../../resources/domain/actions";
 import { getResourceFileConfig } from "../../resources/domain/resourceTypes";
 
 import styles from "./StudioAssetPanel.module.css";
@@ -298,18 +299,12 @@ export function StudioAssetPanel({
   const [tab, setTab] = useState<"nodes" | "assets">("assets");
   const [selectedType, setSelectedType] = useState<resource.ResourceType>(resource.ResourceType.CHARACTER);
   const [keyword, setKeyword] = useState("");
-  const [items, setItems] = useState<resource.Resource[]>([]);
-  const [resourceAssets, setResourceAssets] = useState<Map<string, resource.ResourceAsset[]>>(() => new Map());
-  const [loading, setLoading] = useState(false);
-  const [reloadKey, setReloadKey] = useState(0);
   const [dialogType, setDialogType] = useState<resource.ResourceType>();
   const [resourceDialogState, setResourceDialogState] = useState<{
     initialAction?: ResourceAssetsInitialAction;
     item: resource.Resource;
   }>();
   const [expandedGroupIds, setExpandedGroupIds] = useState<Set<string>>(() => new Set());
-  const assetLoadScopeRef = useRef("");
-  const loadingResourceAssetIdsRef = useRef(new Set<string>());
   const [hoveredPreviewId, setHoveredPreviewId] = useState("");
   const [draggingPreviewId, setDraggingPreviewId] = useState("");
   const [reviewOverrides, setReviewOverrides] = useState<Record<string, assetIDL.AssetReview>>({});
@@ -346,84 +341,19 @@ export function StudioAssetPanel({
     });
   };
 
-  useEffect(() => {
-    if (tab !== "assets") return;
-    let active = true;
-    const scope = `${projectId}:${selectedType}:${reloadKey}`;
-    assetLoadScopeRef.current = scope;
-    loadingResourceAssetIdsRef.current.clear();
-    setItems([]);
-    setResourceAssets(new Map());
-    setExpandedGroupIds(new Set());
-    const timer = window.setTimeout(() => {
-      setLoading(true);
-      void (async () => {
-        const pageSize = 100;
-        const resources: resource.Resource[] = [];
-        for (let pageNum = 1; ; pageNum += 1) {
-          const result = await listResources(projectId, {
-            keyword: "",
-            ascending: false,
-            pageNum,
-            pageSize,
-            type: selectedType,
-          });
-          resources.push(...result.items);
-          if (result.items.length === 0 || resources.length >= result.total) {
-            break;
-          }
-        }
-        if (!active) return;
-        setItems(resources);
-      })()
-        .catch(() => {
-          if (active) setItems([]);
-        })
-        .finally(() => {
-          if (active) setLoading(false);
-        });
-    }, 180);
-    return () => {
-      active = false;
-      if (assetLoadScopeRef.current === scope) {
-        assetLoadScopeRef.current = "";
-      }
-      window.clearTimeout(timer);
-    };
-  }, [projectId, reloadKey, selectedType, tab]);
-
-  useEffect(() => {
-    if (tab !== "assets" || items.length === 0) return;
-    const scope = assetLoadScopeRef.current;
-    const targetIds = keyword.trim() ? items.map((item) => item.ResourceID) : [...expandedGroupIds];
-    targetIds.forEach((resourceId) => {
-      if (resourceAssets.has(resourceId) || loadingResourceAssetIdsRef.current.has(resourceId)) {
-        return;
-      }
-      loadingResourceAssetIdsRef.current.add(resourceId);
-      void listResourceFiles(projectId, resourceId)
-        .then((assets) => {
-          if (assetLoadScopeRef.current !== scope) return;
-          setResourceAssets((current) => {
-            const next = new Map(current);
-            next.set(resourceId, assets);
-            return next;
-          });
-        })
-        .catch(() => {
-          if (assetLoadScopeRef.current !== scope) return;
-          setResourceAssets((current) => {
-            const next = new Map(current);
-            next.set(resourceId, []);
-            return next;
-          });
-        })
-        .finally(() => {
-          if (assetLoadScopeRef.current !== scope) return;
-          loadingResourceAssetIdsRef.current.delete(resourceId);
-        });
-    });
-  }, [expandedGroupIds, items, keyword, projectId, resourceAssets, tab]);
+  const queryClient = useQueryClient();
+  const resourcesQuery = useQuery(canvasQueries.allResources(projectId, selectedType, tab === "assets"));
+  const items = resourcesQuery.data ?? [];
+  const targetResourceIds = keyword.trim() ? items.map((item) => item.ResourceID) : [...expandedGroupIds];
+  const assetQueries = useQueries({
+    queries: targetResourceIds.map((resourceId) =>
+      canvasQueries.resourceFiles(projectId, resourceId, tab === "assets"),
+    ),
+  });
+  const resourceAssets = new Map(
+    targetResourceIds.map((resourceId, index) => [resourceId, assetQueries[index]?.data ?? []]),
+  );
+  const refreshResources = () => void queryClient.invalidateQueries({ queryKey: canvasQueryKeys.resources(projectId) });
 
   const groups = useMemo(() => {
     const normalized = keyword.trim().toLocaleLowerCase();
@@ -615,7 +545,7 @@ export function StudioAssetPanel({
               type="file"
             />
             <div className={styles.assetList}>
-              {loading ? (
+              {resourcesQuery.isPending ? (
                 <div className={styles.center}>
                   <LoadingIndicator className="size-[24px]" />
                 </div>
@@ -805,7 +735,7 @@ export function StudioAssetPanel({
       )}
       <ResourceDialog
         onClose={() => setDialogType(undefined)}
-        onSuccess={() => setReloadKey((key) => key + 1)}
+        onSuccess={refreshResources}
         projectId={projectId}
         state={dialogType === undefined ? undefined : { mode: "create", type: dialogType }}
       />
@@ -813,7 +743,7 @@ export function StudioAssetPanel({
         <ResourceAssetsDialog
           initialAction={resourceDialogState.initialAction}
           item={resourceDialogState.item}
-          onChange={() => setReloadKey((key) => key + 1)}
+          onChange={refreshResources}
           onClose={() => setResourceDialogState(undefined)}
           projectId={projectId}
         />

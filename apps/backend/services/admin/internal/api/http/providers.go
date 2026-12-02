@@ -29,7 +29,15 @@ func publicProvider(value application.ProviderPublic) adminapi.ModelProvider {
 		v := adminapi.ModelProviderResponsesDialectArkResponses
 		dialect = &v
 	}
-	return adminapi.ModelProvider{Id: p.ID, UserId: p.UserID, WorkspaceId: p.WorkspaceID, TenantId: p.TenantID, Model: p.Model, ProviderKind: adminapi.ModelProviderProviderKind(p.Kind), ResponsesDialect: dialect, BaseUrl: p.BaseURL, ApiKeyMasked: value.APIKeyMasked, Pricing: pricing(value.Pricing), ContextWindowK: float32(p.ContextWindow) / 1024, MaxOutputTokensK: float32(p.MaxOutputTokens) / 1024, SupportsImageInput: p.SupportsImageInput, IsDefault: p.IsDefault, IsEnabled: p.IsEnabled, CreatedAt: p.CreatedAt.UTC().Format(timeLayout), UpdatedAt: p.UpdatedAt.UTC().Format(timeLayout)}
+	return adminapi.ModelProvider{Id: p.ID, UserId: p.UserID, WorkspaceId: p.WorkspaceID, TenantId: p.TenantID, Model: p.Model, ProviderKind: adminapi.ModelProviderProviderKind(p.Kind), ResponsesDialect: dialect, BaseUrl: p.BaseURL, ApiKeyMasked: value.APIKeyMasked, Pricing: pricing(value.Pricing), ContextWindowK: tokenK(p.ContextWindow), MaxOutputTokensK: tokenK(p.MaxOutputTokens), SupportsImageInput: p.SupportsImageInput, IsDefault: p.IsDefault, IsEnabled: p.IsEnabled, CreatedAt: p.CreatedAt.UTC().Format(timeLayout), UpdatedAt: p.UpdatedAt.UTC().Format(timeLayout)}
+}
+
+func tokenK(value *int) *float32 {
+	if value == nil {
+		return nil
+	}
+	converted := float32(*value) / 1024
+	return &converted
 }
 
 const timeLayout = "2006-01-02T15:04:05.999999Z"
@@ -107,15 +115,16 @@ func (h *Handler) UpdateProvider(c *gin.Context, id string, _ adminapi.UpdatePro
 	if value, ok := raw["api_key"]; ok {
 		_ = json.Unmarshal(value, &apiKey)
 	}
-	var k float32
 	if value, ok := raw["context_window_k"]; ok {
+		var k *float32
 		if json.Unmarshal(value, &k) == nil {
-			p.ContextWindow = int(k * 1024)
+			p.ContextWindow = tokens(k)
 		}
 	}
 	if value, ok := raw["max_output_tokens_k"]; ok {
+		var k *float32
 		if json.Unmarshal(value, &k) == nil {
-			p.MaxOutputTokens = int(k * 1024)
+			p.MaxOutputTokens = tokens(k)
 		}
 	}
 	updated, err := h.Providers.Update(r.Context(), a, current, apiKey)
@@ -141,13 +150,7 @@ func (h *Handler) CreateProvider(c *gin.Context, _ adminapi.CreateProviderParams
 	if body.ProviderKind != nil {
 		kind = string(*body.ProviderKind)
 	}
-	contextWindow, maxOutput := 512*1024, 256*1024
-	if body.ContextWindowK != nil {
-		contextWindow = int(*body.ContextWindowK * 1024)
-	}
-	if body.MaxOutputTokensK != nil {
-		maxOutput = int(*body.MaxOutputTokensK * 1024)
-	}
+	contextWindow, maxOutput := tokens(body.ContextWindowK), tokens(body.MaxOutputTokensK)
 	isDefault, isEnabled, supportsImage := false, true, false
 	if body.IsDefault != nil {
 		isDefault = *body.IsDefault
@@ -174,6 +177,14 @@ func (h *Handler) CreateProvider(c *gin.Context, _ adminapi.CreateProviderParams
 		return
 	}
 	writeJSON(w, 201, publicProvider(value))
+}
+
+func tokens(value *float32) *int {
+	if value == nil {
+		return nil
+	}
+	converted := int(*value * 1024)
+	return &converted
 }
 func (h *Handler) DeleteProvider(c *gin.Context, id string, _ adminapi.DeleteProviderParams) {
 	w, r := c.Writer, c.Request

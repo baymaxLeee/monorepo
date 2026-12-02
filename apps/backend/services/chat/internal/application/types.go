@@ -74,8 +74,7 @@ type CreateConversationInput struct {
 	Title                *string                       `json:"title,omitempty"`
 	ProviderID           *string                       `json:"provider_id,omitempty"`
 	ReasoningEffort      *string                       `json:"reasoning_effort,omitempty"`
-	ApprovalPolicy       *string                       `json:"approval_policy,omitempty"`
-	PermissionProfile    *string                       `json:"permission_profile,omitempty"`
+	AuthorizationMode    *string                       `json:"authorization_mode,omitempty"`
 	PluginSelections     []ConversationPluginSelection `json:"plugin_selections,omitempty"`
 	PluginBindingsSource PluginBindingsSource          `json:"-"`
 }

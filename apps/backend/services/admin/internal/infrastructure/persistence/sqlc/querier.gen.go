@@ -6,14 +6,13 @@ package sqlc
 
 import (
 	"context"
-
-	"github.com/jackc/pgx/v5/pgtype"
+	"time"
 )
 
 type Querier interface {
 	AddBenefitPackageModel(ctx context.Context, arg AddBenefitPackageModelParams) error
 	BulkDeleteSkills(ctx context.Context, arg BulkDeleteSkillsParams) (int64, error)
-	BumpAgentPluginCatalogGeneration(ctx context.Context, updatedAt pgtype.Timestamptz) (int64, error)
+	BumpAgentPluginCatalogGeneration(ctx context.Context, updatedAt time.Time) (int64, error)
 	BumpAgentPluginWorkspaceRevision(ctx context.Context, arg BumpAgentPluginWorkspaceRevisionParams) (int64, error)
 	ClaimDueAssetClaims(ctx context.Context, arg ClaimDueAssetClaimsParams) ([]ClaimDueAssetClaimsRow, error)
 	ClearBenefitPackageModels(ctx context.Context, packageID string) error
@@ -34,6 +33,7 @@ type Querier interface {
 	DeleteAgentPluginInstallation(ctx context.Context, arg DeleteAgentPluginInstallationParams) (int64, error)
 	DeleteAllSkillNodes(ctx context.Context, skillID string) error
 	DeleteApp(ctx context.Context, id string) (int64, error)
+	DeleteObsoleteSystemSeedProviders(ctx context.Context, arg DeleteObsoleteSystemSeedProvidersParams) error
 	DeleteProvider(ctx context.Context, arg DeleteProviderParams) (int64, error)
 	DeleteProviders(ctx context.Context, arg DeleteProvidersParams) (int64, error)
 	DeleteSkill(ctx context.Context, id string) error
@@ -96,6 +96,7 @@ type Querier interface {
 	UpdateCanvasSettings(ctx context.Context, arg UpdateCanvasSettingsParams) (int64, error)
 	UpsertAgentPluginCatalogEntry(ctx context.Context, arg UpsertAgentPluginCatalogEntryParams) error
 	UpsertAssetClaim(ctx context.Context, arg UpsertAssetClaimParams) error
+	UpsertSystemSeedProvider(ctx context.Context, arg UpsertSystemSeedProviderParams) (UpsertSystemSeedProviderRow, error)
 }
 
 var _ Querier = (*Queries)(nil)

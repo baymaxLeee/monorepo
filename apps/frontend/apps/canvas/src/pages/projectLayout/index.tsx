@@ -1,9 +1,10 @@
-import { canvasGetProject } from "@repo/api/canvas";
 import { Button } from "@repo/design-system";
+import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft as IconLeft } from "lucide-react";
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { Outlet, useNavigate, useParams } from "react-router-dom";
 
+import { canvasQueries } from "@/queries/canvas";
 import t from "@/utils/i18n";
 
 import styles from "./index.module.css";
@@ -27,23 +28,10 @@ export function useProjectLayoutSummary(summary: string) {
 export default function ProjectLayout() {
   const navigate = useNavigate();
   const { projectId = "" } = useParams();
-  const [projectName, setProjectName] = useState("");
+  const projectQuery = useQuery(canvasQueries.project(projectId));
+  const projectName = projectQuery.data?.project.name ?? "";
   const [summary, setSummary] = useState("");
   const contextValue = useMemo(() => ({ setSummary }), []);
-
-  useEffect(() => {
-    let active = true;
-    canvasGetProject(projectId)
-      .then((response) => {
-        if (active) setProjectName(response.project.name);
-      })
-      .catch(() => {
-        if (active) setProjectName("");
-      });
-    return () => {
-      active = false;
-    };
-  }, [projectId]);
 
   return (
     <section className={`flex h-full min-h-0 flex-col overflow-hidden ${styles.projectLayout}`}>

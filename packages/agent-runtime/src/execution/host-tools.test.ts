@@ -22,13 +22,13 @@ const environment = {
   network: { access: "public", protocols: ["http", "https"] },
   process: { shell: true, lifetime: "command", backgroundServices: "unsupported" },
   deliverables: "workspace-reference",
-  permissions: { profileId: ":workspace", enforcement: "managed", approvalPolicy: "on-request" },
+  permissions: { profileId: ":workspace", enforcement: "managed", authorizationMode: "ask-for-approval" },
 } as const satisfies ExecutionEnvironment;
 
 function orchestrator() {
   return new ToolOrchestrator({
-    approvalPolicy: "on-request",
-    permissionProfile: compilePermissionProfile(":workspace", { workspaceRoot: "/project" }).profile,
+    authorizationMode: "ask-for-approval",
+    workspacePermissionProfile: compilePermissionProfile(":workspace", { workspaceRoot: "/project" }).profile,
     fileSystemPolicy: { workspaceRoot: "/project", workingDirectory: "/project" },
     execPolicy: new ExecPolicy(),
   });

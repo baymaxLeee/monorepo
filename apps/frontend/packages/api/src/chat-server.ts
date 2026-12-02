@@ -346,14 +346,18 @@ export interface AgentRunTrace {
   totalTokens: number | null;
 }
 
-export type ApprovalPolicy = (typeof ApprovalPolicy)[keyof typeof ApprovalPolicy];
+export type AppliedTurnSettingsUpdateStatus =
+  (typeof AppliedTurnSettingsUpdateStatus)[keyof typeof AppliedTurnSettingsUpdateStatus];
 
-export const ApprovalPolicy = {
-  never: "never",
-  "on-request": "on-request",
-  "unless-trusted": "unless-trusted",
-  granular: "granular",
+export const AppliedTurnSettingsUpdateStatus = {
+  applied: "applied",
 } as const;
+
+export interface AppliedTurnSettingsUpdate {
+  /** @pattern ^[1-9]\d*$ */
+  settings_revision: string;
+  status: AppliedTurnSettingsUpdateStatus;
+}
 
 export type MemoryCategory = (typeof MemoryCategory)[keyof typeof MemoryCategory];
 
@@ -374,6 +378,14 @@ export interface UserMemory {
 export interface ApprovedMemory {
   memory: UserMemory;
 }
+
+export type AuthorizationMode = (typeof AuthorizationMode)[keyof typeof AuthorizationMode];
+
+export const AuthorizationMode = {
+  "ask-for-approval": "ask-for-approval",
+  "risk-based-approval": "risk-based-approval",
+  "full-access": "full-access",
+} as const;
 
 export interface CanvasConversationBinding {
   canvas_id: string;
@@ -533,14 +545,6 @@ export interface ConversationMessage {
   status: ConversationMessageStatus;
 }
 
-export type PermissionProfile = (typeof PermissionProfile)[keyof typeof PermissionProfile];
-
-export const PermissionProfile = {
-  ":read-only": ":read-only",
-  ":workspace": ":workspace",
-  ":danger-full-access": ":danger-full-access",
-} as const;
-
 export type ReasoningEffort = (typeof ReasoningEffort)[keyof typeof ReasoningEffort];
 
 export const ReasoningEffort = {
@@ -554,10 +558,15 @@ export const ReasoningEffort = {
 } as const;
 
 export interface ConversationDetail {
+  /**
+   * @nullable
+   * @pattern ^[1-9]\d*$
+   */
+  active_attempt_epoch: string | null;
   /** @nullable */
   active_run_id: string | null;
-  approval_policy: ApprovalPolicy;
   attachments: ConversationFile[];
+  authorization_mode: AuthorizationMode;
   branches: MessageBranchGroup[];
   created_at: string;
   /** @nullable */
@@ -567,7 +576,6 @@ export interface ConversationDetail {
   latest_run_id: string | null;
   messages: ConversationMessage[];
   model: string;
-  permission_profile: PermissionProfile;
   plugin_selections: ConversationPluginSelection[];
   provider_id: string;
   reasoning_effort: ReasoningEffort;
@@ -621,8 +629,7 @@ export interface CreateCanvasConversationInput {
 }
 
 export interface CreateConversationInput {
-  approval_policy?: ApprovalPolicy | null;
-  permission_profile?: PermissionProfile | null;
+  authorization_mode?: AuthorizationMode | null;
   /**
    * @maxLength 32
    * @nullable
@@ -1055,9 +1062,19 @@ export interface StorageDelivery {
   url: string;
 }
 
-export interface UpdateConversationExecutionPolicyInput {
-  approval_policy: ApprovalPolicy;
-  permission_profile: PermissionProfile;
+export type UnavailableTurnSettingsUpdateStatus =
+  (typeof UnavailableTurnSettingsUpdateStatus)[keyof typeof UnavailableTurnSettingsUpdateStatus];
+
+export const UnavailableTurnSettingsUpdateStatus = {
+  "target-unavailable": "target-unavailable",
+} as const;
+
+export interface UnavailableTurnSettingsUpdate {
+  status: UnavailableTurnSettingsUpdateStatus;
+}
+
+export interface UpdateConversationAuthorizationModeInput {
+  authorization_mode: AuthorizationMode;
 }
 
 export interface UpdateConversationFileContentInput {
@@ -1095,6 +1112,18 @@ export interface UpdateMemoryCandidate {
    * @maxLength 500
    */
   content?: string;
+}
+
+export interface UpdateTurnSettingsInput {
+  /** @pattern ^[1-9]\d*$ */
+  attempt_epoch: string;
+  authorization_mode?: AuthorizationMode;
+  /**
+   * @minLength 1
+   * @maxLength 32
+   */
+  provider_id?: string;
+  reasoning_effort?: ReasoningEffort;
 }
 
 export interface UpdatedMemoryCandidate {
@@ -1720,28 +1749,28 @@ export const prepareConversationAttachment = (
   );
 };
 
+export const updateConversationAuthorizationMode = (
+  conversationId: string,
+  updateConversationAuthorizationModeInput: UpdateConversationAuthorizationModeInput,
+  options?: SecondParameter<typeof apiMutator<Conversation>>,
+) => {
+  return apiMutator<Conversation>(
+    {
+      url: `/api/chat-server/conversations/${conversationId}/authorization-mode`,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      data: updateConversationAuthorizationModeInput,
+    },
+    options,
+  );
+};
+
 export const getConversationContext = (
   conversationId: string,
   options?: SecondParameter<typeof apiMutator<ConversationContextResponse>>,
 ) => {
   return apiMutator<ConversationContextResponse>(
     { url: `/api/chat-server/conversations/${conversationId}/context`, method: "GET" },
-    options,
-  );
-};
-
-export const updateConversationExecutionPolicy = (
-  conversationId: string,
-  updateConversationExecutionPolicyInput: UpdateConversationExecutionPolicyInput,
-  options?: SecondParameter<typeof apiMutator<Conversation>>,
-) => {
-  return apiMutator<Conversation>(
-    {
-      url: `/api/chat-server/conversations/${conversationId}/execution-policy`,
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      data: updateConversationExecutionPolicyInput,
-    },
     options,
   );
 };
@@ -1898,6 +1927,23 @@ export const startConversationStream = (
   );
 };
 
+export const updateTurnSettings = (
+  conversationId: string,
+  turnId: string,
+  updateTurnSettingsInput: UpdateTurnSettingsInput,
+  options?: SecondParameter<typeof apiMutator<AppliedTurnSettingsUpdate | UnavailableTurnSettingsUpdate>>,
+) => {
+  return apiMutator<AppliedTurnSettingsUpdate | UnavailableTurnSettingsUpdate>(
+    {
+      url: `/api/chat-server/conversations/${conversationId}/turns/${turnId}/settings`,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      data: updateTurnSettingsInput,
+    },
+    options,
+  );
+};
+
 export const listMessageFeedback = (
   mode: "cloud" | "local",
   threadId: string,
@@ -2021,10 +2067,10 @@ export type CompleteConversationAttachmentResult = NonNullable<
 export type PrepareConversationAttachmentResult = NonNullable<
   Awaited<ReturnType<typeof prepareConversationAttachment>>
 >;
-export type GetConversationContextResult = NonNullable<Awaited<ReturnType<typeof getConversationContext>>>;
-export type UpdateConversationExecutionPolicyResult = NonNullable<
-  Awaited<ReturnType<typeof updateConversationExecutionPolicy>>
+export type UpdateConversationAuthorizationModeResult = NonNullable<
+  Awaited<ReturnType<typeof updateConversationAuthorizationMode>>
 >;
+export type GetConversationContextResult = NonNullable<Awaited<ReturnType<typeof getConversationContext>>>;
 export type GetConversationFileResult = NonNullable<Awaited<ReturnType<typeof getConversationFile>>>;
 export type RedirectConversationFileContentResult = NonNullable<
   Awaited<ReturnType<typeof redirectConversationFileContent>>
@@ -2042,6 +2088,7 @@ export type CallConversationAppToolResult = NonNullable<Awaited<ReturnType<typeo
 export type UpdateConversationModelResult = NonNullable<Awaited<ReturnType<typeof updateConversationModel>>>;
 export type ResumeConversationStreamResult = NonNullable<Awaited<ReturnType<typeof resumeConversationStream>>>;
 export type StartConversationStreamResult = NonNullable<Awaited<ReturnType<typeof startConversationStream>>>;
+export type UpdateTurnSettingsResult = NonNullable<Awaited<ReturnType<typeof updateTurnSettings>>>;
 export type ListMessageFeedbackResult = NonNullable<Awaited<ReturnType<typeof listMessageFeedback>>>;
 export type SetMessageFeedbackResult = NonNullable<Awaited<ReturnType<typeof setMessageFeedback>>>;
 export type ChatHealthzResult = NonNullable<Awaited<ReturnType<typeof chatHealthz>>>;

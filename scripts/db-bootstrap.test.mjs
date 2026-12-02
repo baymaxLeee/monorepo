@@ -21,17 +21,14 @@ test("Admin owns one app-registry seed used by local and Single-VPS bootstrap", 
   assert.match(image, /COPY apps\/backend\/services\/admin\/seed\/apps\.sql \/seed\/admin\/apps\.sql/);
 });
 
-test("local application reset preserves Admin and IAM while clearing every disposable data owner", () => {
+test("local application reset rebuilds every data owner from migrations and seeds", () => {
   const reset = readFileSync(resolve(root, "scripts/reset-application-data.sh"), "utf8");
   const justfile = readFileSync(resolve(root, "justfile"), "utf8");
 
-  assert.match(reset, /APPLICATION_DATABASES=\(canvas chat knowledge runtime storage telemetry\)/);
-  assert.match(reset, /preserving PostgreSQL databases: admin, iam/);
-  assert.doesNotMatch(reset, /APPLICATION_DATABASES=.*\b(?:admin|iam)\b/);
-  assert.match(reset, /DROP DATABASE IF EXISTS "workflow" WITH \(FORCE\)/);
-  assert.match(reset, /redis-cli FLUSHALL/);
-  assert.match(reset, /DROP DATABASE IF EXISTS otel; CREATE DATABASE otel/);
-  assert.match(reset, /DROP DATABASE IF EXISTS chat_analytics/);
+  assert.doesNotMatch(reset, /preserv(?:e|ing).*\b(?:Admin|IAM|admin|iam)\b/);
+  assert.match(reset, /down -v --remove-orphans/);
+  assert.match(reset, /--profile observability --profile sandbox/);
   assert.match(reset, /run --rm feedback-analytics-init/);
   assert.match(justfile, /reset-application-data:\n\s+@\.\/scripts\/reset-application-data\.sh/);
+  assert.doesNotMatch(justfile, /reset-demo-data:/);
 });

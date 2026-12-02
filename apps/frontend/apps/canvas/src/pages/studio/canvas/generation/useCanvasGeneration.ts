@@ -4,18 +4,18 @@ import { useCallback, useState } from "react";
 import type { canvasnode } from "@/domain";
 
 import { CancelCanvasNodeGeneration, StartCanvasNodeGeneration } from "../../domain/generations";
-import { useStudioMutationCoordinator } from "../../store";
+import { useStudioStore } from "../../store";
 import { isDeletedReferenceNode } from "../graph/canvasNodeHelpers";
 
 export function useCanvasGeneration({ canvasId, projectId }: { canvasId: string; projectId: string }) {
-  const mutations = useStudioMutationCoordinator();
+  const enqueue = useStudioStore((state) => state.enqueue);
   const [pending, setPending] = useState<ReadonlySet<string>>(() => new Set());
   const generateNode = useCallback(
     async (item: canvasnode.CanvasNode) => {
       if (isDeletedReferenceNode(item) || item.ActiveTaskRunID || pending.has(item.NodeID)) return;
       setPending((current) => new Set(current).add(item.NodeID));
       try {
-        await mutations.enqueue(() =>
+        await enqueue(() =>
           StartCanvasNodeGeneration({ ProjectID: projectId, CanvasID: canvasId, NodeID: item.NodeID }),
         );
       } catch {
@@ -28,13 +28,13 @@ export function useCanvasGeneration({ canvasId, projectId }: { canvasId: string;
         });
       }
     },
-    [canvasId, projectId, mutations, pending],
+    [canvasId, enqueue, projectId, pending],
   );
   const cancelNodeGeneration = useCallback(
     async (item: canvasnode.CanvasNode) => {
       if (isDeletedReferenceNode(item) || !item.ActiveTaskRunID) return;
       try {
-        await mutations.enqueue(() =>
+        await enqueue(() =>
           CancelCanvasNodeGeneration({
             ProjectID: projectId,
             CanvasID: canvasId,
@@ -47,7 +47,7 @@ export function useCanvasGeneration({ canvasId, projectId }: { canvasId: string;
         // Keep the SSE task state when the cancellation command is rejected.
       }
     },
-    [canvasId, projectId, mutations],
+    [canvasId, enqueue, projectId],
   );
   return { generateNode, cancelNodeGeneration, textGenerationWaitingNodeIDs: pending };
 }

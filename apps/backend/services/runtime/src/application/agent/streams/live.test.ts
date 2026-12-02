@@ -173,19 +173,21 @@ test("long token streams stay one materialized delta per active part", () => {
 });
 
 test("a detached duplicate is explicit while GET remains a resumable miss", async () => {
-  const duplicate = detachedActiveRunResponse("run", 409);
+  const duplicate = detachedActiveRunResponse("run", 409, 2n);
   assert.equal(duplicate.status, 409);
   assert.equal(duplicate.headers.get("x-agent-run-id"), "run");
   assert.equal(duplicate.headers.get("x-agent-run-state"), "active-detached");
+  assert.equal(duplicate.headers.get("x-agent-attempt-epoch"), "2");
   assert.deepEqual(await duplicate.json(), {
     code: "active_run_detached",
     message: "The logical Turn is active but its live stream is not on this process.",
   });
 
-  const resume = detachedActiveRunResponse("run", 204);
+  const resume = detachedActiveRunResponse("run", 204, 2n);
   assert.equal(resume.status, 204);
   assert.equal(resume.headers.get("x-agent-run-id"), "run");
   assert.equal(resume.headers.get("x-agent-run-state"), "active-detached");
+  assert.equal(resume.headers.get("x-agent-attempt-epoch"), "2");
   assert.equal(resume.body, null);
 });
 
@@ -346,11 +348,13 @@ test("a reader stalled during snapshot replay cannot accumulate an unlimited tai
 test("an active page-tool POST cannot give a duplicate submitter a second execution stream", async () => {
   const active = registerActiveRunStream("ui-session", "ui-run", 1n);
   try {
-    const observer = duplicateActiveRunResponse("ui-session", "ui-run", true);
+    const observer = duplicateActiveRunResponse("ui-session", "ui-run", 1n, true);
     assert.equal(observer.status, 409);
     assert.equal(observer.headers.get("x-agent-run-state"), "active-detached");
-    const ordinary = duplicateActiveRunResponse("ui-session", "ui-run", false);
+    assert.equal(observer.headers.get("x-agent-attempt-epoch"), "1");
+    const ordinary = duplicateActiveRunResponse("ui-session", "ui-run", 1n, false);
     assert.equal(ordinary.status, 200);
+    assert.equal(ordinary.headers.get("x-agent-attempt-epoch"), "1");
     await ordinary.body?.cancel();
   } finally {
     releaseActiveRunStream(active);

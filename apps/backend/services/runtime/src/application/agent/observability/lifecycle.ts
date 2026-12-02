@@ -1,6 +1,10 @@
 import { createHash } from "node:crypto";
 
-import { isToolOutcome, type StoredResponseContinuationObservation } from "@repo/agent-runtime";
+import {
+  isToolOutcome,
+  type PersistedTurnRecoverySnapshot,
+  type StoredResponseContinuationObservation,
+} from "@repo/agent-runtime";
 
 import { finalizeSessionContext, type ContextEstimate } from "../context/context-snapshot.js";
 import {
@@ -9,7 +13,6 @@ import {
   recordAgentStepContextSnapshot,
   recordToolCallFinish,
   recordToolCallStart,
-  type CapturedStepSettings,
   startAgentStep,
 } from "../runs/repository.js";
 
@@ -21,18 +24,22 @@ function stepId(runId: string, attemptEpoch: bigint, stepNumber: number): string
 export async function startModelStep(input: {
   runId: string;
   attemptEpoch: bigint;
+  settingsRevision: bigint;
   stepNumber: number;
-  model: string;
-  stepSettings?: CapturedStepSettings;
+  recoveryExecution: Pick<
+    PersistedTurnRecoverySnapshot["execution"],
+    "reasoningEffort" | "authorizationMode" | "instructions" | "providerBinding"
+  >;
 }): Promise<void> {
   await startAgentStep({
     stepId: stepId(input.runId, input.attemptEpoch, input.stepNumber),
     runId: input.runId,
     attemptEpoch: input.attemptEpoch,
+    settingsRevision: input.settingsRevision,
     stepIndex: input.stepNumber,
     kind: "model",
     summary: "model step started",
-    metadata: { model: input.model, step_settings: input.stepSettings },
+    recoveryExecution: input.recoveryExecution,
   });
 }
 

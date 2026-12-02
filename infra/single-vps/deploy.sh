@@ -26,9 +26,8 @@
 #   PUBLIC_PORT     (default 8080) host port nginx binds
 #   PUBLIC_GATEWAY_URL (default http://<remote-host>:<public-port>) browser-reachable gateway origin
 #   DEPLOY_DIR      (default /opt/monorepo) remote path
-#   RESET_DATA      (default false) destroy all Compose volumes before startup
-#   RESET_APPLICATION_DATA (default false) recreate non-core app data while
-#                    preserving Admin and IAM data
+#   RESET_DATA      (default false) destroy every Compose datastore and schema
+#                    before rebuilding from migrations and reviewed seeds
 
 set -euo pipefail
 
@@ -48,18 +47,9 @@ PUBLIC_PORT="${PUBLIC_PORT:-8080}"
 REMOTE_HOST="${REMOTE#*@}"
 PUBLIC_GATEWAY_URL="${PUBLIC_GATEWAY_URL:-http://${REMOTE_HOST}:${PUBLIC_PORT}}"
 RESET_DATA="${RESET_DATA:-false}"
-RESET_APPLICATION_DATA="${RESET_APPLICATION_DATA:-false}"
 
-for reset_flag in RESET_DATA RESET_APPLICATION_DATA; do
-    reset_value="${!reset_flag}"
-    if [ "${reset_value}" != "true" ] && [ "${reset_value}" != "false" ]; then
-        echo "✗ ${reset_flag} must be true or false" >&2
-        exit 1
-    fi
-done
-
-if [ "${RESET_DATA}" = "true" ] && [ "${RESET_APPLICATION_DATA}" = "true" ]; then
-    echo "✗ RESET_DATA and RESET_APPLICATION_DATA are mutually exclusive" >&2
+if [ "${RESET_DATA}" != "true" ] && [ "${RESET_DATA}" != "false" ]; then
+    echo "✗ RESET_DATA must be true or false" >&2
     exit 1
 fi
 
@@ -107,12 +97,7 @@ echo "→ validating compose config on remote"
 ssh "${REMOTE}" "cd ${DEPLOY_DIR} && docker compose -f docker-compose.prod.yml --env-file .env config --quiet"
 
 if [ "$RESET_DATA" = "true" ]; then
-    echo "→ RESET_DATA=true: destroying all remote service data volumes"
-    ssh "${REMOTE}" "cd ${DEPLOY_DIR} && docker compose -f docker-compose.prod.yml --env-file .env down -v --remove-orphans"
-fi
-
-if [ "${RESET_APPLICATION_DATA}" = "true" ]; then
-    echo "→ RESET_APPLICATION_DATA=true: recreating non-core data; preserving Admin and IAM"
+    echo "→ RESET_DATA=true: destroying every remote datastore and schema"
     ssh "${REMOTE}" "cd ${DEPLOY_DIR} && bash reset-application-data.sh"
 fi
 
@@ -131,7 +116,7 @@ fi
 echo "→ starting/restarting services"
 if ! ssh "${REMOTE}" "cd ${DEPLOY_DIR} && docker compose -f docker-compose.prod.yml --env-file .env up -d --remove-orphans"; then
     echo "✗ compose startup failed; collecting one-shot container logs" >&2
-    ssh "${REMOTE}" "cd ${DEPLOY_DIR} && docker compose -f docker-compose.prod.yml --env-file .env logs --tail=80 db-init workflow-db-init iam-bootstrap admin-plugin-seed feedback-analytics-init" || true
+    ssh "${REMOTE}" "cd ${DEPLOY_DIR} && docker compose -f docker-compose.prod.yml --env-file .env logs --tail=80 db-init workflow-db-init iam-bootstrap admin-bootstrap feedback-analytics-init" || true
     exit 1
 fi
 

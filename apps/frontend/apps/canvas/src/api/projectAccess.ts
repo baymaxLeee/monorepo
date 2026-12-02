@@ -1,3 +1,4 @@
+import type { ApiRequestConfig } from "@repo/api";
 import { canvasAdminGetProject, canvasGetProject, canvasListProjects } from "@repo/api/canvas";
 
 import type { project } from "@/domain";
@@ -12,13 +13,17 @@ function stats(value: { canvas_count: number; resource_count: number; selected_v
 
 export async function listMyProjects(
   request: project.ListProjectsByMemberRequest,
+  options?: ApiRequestConfig,
 ): Promise<project.ListProjectsByMemberResponse> {
-  const response = await canvasListProjects({
-    keyword: request.Filter?.Keyword?.trim() || undefined,
-    sort_direction: request.Sort?.Direction === 1 ? "ASC" : "DESC",
-    page_num: request.Page.PageNum,
-    page_size: request.Page.PageSize,
-  });
+  const response = await canvasListProjects(
+    {
+      keyword: request.Filter?.Keyword?.trim() || undefined,
+      sort_direction: request.Sort?.Direction === 1 ? "ASC" : "DESC",
+      page_num: request.Page.PageNum,
+      page_size: request.Page.PageSize,
+    },
+    options,
+  );
   const items = response.items.map((item) => ({
     ProjectID: item.project_id,
     Name: item.name,
@@ -41,9 +46,13 @@ export async function listMyProjects(
   };
 }
 
-export async function getProjectForRole(canManageProjects: boolean, request: project.GetProjectRequest) {
+export async function getProjectForRole(
+  canManageProjects: boolean,
+  request: project.GetProjectRequest,
+  options?: ApiRequestConfig,
+) {
   if (canManageProjects) {
-    const value = (await canvasAdminGetProject(request.ProjectID)).project;
+    const value = (await canvasAdminGetProject(request.ProjectID, options)).project;
     return {
       Project: {
         ProjectID: value.project_id,
@@ -61,7 +70,7 @@ export async function getProjectForRole(canManageProjects: boolean, request: pro
       },
     };
   }
-  const value = (await canvasGetProject(request.ProjectID)).project;
+  const value = (await canvasGetProject(request.ProjectID, options)).project;
   return {
     Project: {
       ProjectID: value.project_id,

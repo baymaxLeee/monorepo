@@ -125,30 +125,38 @@ export function resumeActiveRunStream(sessionId: string, runId: string): Respons
   if (!stream || stream.runId !== runId) return null;
   return createUIMessageStreamResponse({
     stream: stream.subscribe(),
-    headers: { "x-agent-run-id": runId },
+    headers: { "x-agent-run-id": runId, "x-agent-attempt-epoch": stream.attemptEpoch.toString() },
   });
 }
 
 export function activeRunStreamResponse(stream: ActiveRunStream): Response {
   return createUIMessageStreamResponse({
     stream: stream.subscribe(),
-    headers: { "x-agent-run-id": stream.runId },
+    headers: { "x-agent-run-id": stream.runId, "x-agent-attempt-epoch": stream.attemptEpoch.toString() },
   });
 }
 
-export function duplicateActiveRunResponse(sessionId: string, runId: string, hasPageTools: boolean): Response {
+export function duplicateActiveRunResponse(
+  sessionId: string,
+  runId: string,
+  attemptEpoch: bigint,
+  hasPageTools: boolean,
+): Response {
   // A second POST may be consumed by another renderer. GET subscribers can
   // display the same buffered calls without becoming their executor.
-  if (hasPageTools) return detachedActiveRunResponse(runId, 409, "Reconnect to observe the active page-tool Turn.");
-  return resumeActiveRunStream(sessionId, runId) ?? detachedActiveRunResponse(runId, 409);
+  if (hasPageTools)
+    return detachedActiveRunResponse(runId, 409, attemptEpoch, "Reconnect to observe the active page-tool Turn.");
+  return resumeActiveRunStream(sessionId, runId) ?? detachedActiveRunResponse(runId, 409, attemptEpoch);
 }
 
 export function detachedActiveRunResponse(
   runId: string,
   status: 204 | 409,
+  attemptEpoch?: bigint,
   message = "The logical Turn is active but its live stream is not on this process.",
 ): Response {
-  const headers = { "x-agent-run-id": runId, "x-agent-run-state": "active-detached" };
+  const headers = new Headers({ "x-agent-run-id": runId, "x-agent-run-state": "active-detached" });
+  if (attemptEpoch !== undefined) headers.set("x-agent-attempt-epoch", attemptEpoch.toString());
   if (status === 204) return new Response(null, { status, headers });
   return Response.json({ code: "active_run_detached", message }, { status, headers });
 }

@@ -412,11 +412,19 @@ export function cancelCanvasNodeGeneration(
   );
 }
 
-export async function listCanvasNodeHistories(projectId: string, canvasId: string, canvasnodeId: string) {
-  const response = await ListCanvasNodeHistories({
-    ...scope(projectId, canvasId),
-    NodeID: canvasnodeId,
-  });
+export async function listCanvasNodeHistories(
+  projectId: string,
+  canvasId: string,
+  canvasnodeId: string,
+  options?: ApiRequestConfig,
+) {
+  const response = await ListCanvasNodeHistories(
+    {
+      ...scope(projectId, canvasId),
+      NodeID: canvasnodeId,
+    },
+    options,
+  );
   return response.Items.map((item: canvasnode.CanvasNodeHistory) => historyFromDTO(item, canvasnodeId));
 }
 

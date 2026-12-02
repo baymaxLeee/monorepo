@@ -40,7 +40,8 @@ export async function acquireRunLease(sessionId: string, runId: string): Promise
   // the read-then-write is atomic (Drizzle rolls back on any throw). A lost race
   // rolls back the reap too; the next acquire re-reaps — expired rows are inert.
   const claimed = await db.transaction(async (tx) => {
-    await tx.select({ id: threads.id }).from(threads).where(eq(threads.id, sessionId)).for("update");
+    const [thread] = await tx.select().from(threads).where(eq(threads.id, sessionId)).for("update");
+    if (!thread) throw new ConflictError("session does not exist", "run_lease_unavailable");
     const [run] = await tx.select().from(threadTurns).where(eq(threadTurns.id, runId)).for("update");
     if (!run || run.threadId !== sessionId || !["running", "cancel_requested"].includes(run.status)) {
       throw new ConflictError("agent run cannot acquire a lease", "run_lease_unavailable");
@@ -63,6 +64,7 @@ export async function acquireRunLease(sessionId: string, runId: string): Promise
       .where(eq(turnAttempts.turnId, runId))
       .orderBy(desc(turnAttempts.attemptEpoch))
       .limit(1);
+    const settingsRevision = latestAttempt?.nextSettingsRevision ?? thread.currentSettingsRevision;
     const attemptEpoch = latestAttempt ? latestAttempt.attemptEpoch + 1n : 1n;
     if (latestAttempt?.status === "running") {
       await tx
@@ -84,6 +86,8 @@ export async function acquireRunLease(sessionId: string, runId: string): Promise
       targetItemId: latestAttempt?.targetItemId ?? null,
       historyItemId: latestAttempt?.historyItemId ?? null,
       historyRevision: latestAttempt?.historyRevision ?? null,
+      settingsRevision,
+      nextSettingsRevision: settingsRevision,
       status: "running",
       startedAt: now,
     });

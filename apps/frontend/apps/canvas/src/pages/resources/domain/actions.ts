@@ -179,12 +179,15 @@ function generationFromDTO(value: CanvasResourceAssetGeneration): resource.Resou
   };
 }
 
-export async function getResource(projectId: string, resourceId: string) {
-  return resourceFromDTO((await canvasGetResource(projectId, resourceId)).resource);
+export async function getResource(projectId: string, resourceId: string, request?: ApiRequestConfig) {
+  return resourceFromDTO((await canvasGetResource(projectId, resourceId, request)).resource);
 }
 
-export async function getProjectResourceStats(projectId: string): Promise<resource.ProjectResourceStats> {
-  const stats = (await canvasGetProjectResourceStats(projectId)).stats;
+export async function getProjectResourceStats(
+  projectId: string,
+  request?: ApiRequestConfig,
+): Promise<resource.ProjectResourceStats> {
+  const stats = (await canvasGetProjectResourceStats(projectId, request)).stats;
   return {
     CharacterCount: stats.character_count,
     SceneCount: stats.scene_count,
@@ -196,14 +199,19 @@ export async function getProjectResourceStats(projectId: string): Promise<resour
 export async function listResources(
   projectId: string,
   options: { keyword: string; ascending: boolean; pageNum: number; pageSize: number; type?: resource.ResourceType },
+  request?: ApiRequestConfig,
 ) {
-  const response = await canvasListResources(projectId, {
-    keyword: options.keyword.trim() || undefined,
-    type: options.type,
-    sort_direction: options.ascending ? "ASC" : "DESC",
-    page_num: options.pageNum,
-    page_size: options.pageSize,
-  });
+  const response = await canvasListResources(
+    projectId,
+    {
+      keyword: options.keyword.trim() || undefined,
+      type: options.type,
+      sort_direction: options.ascending ? "ASC" : "DESC",
+      page_num: options.pageNum,
+      page_size: options.pageSize,
+    },
+    request,
+  );
   return { items: response.items.map(resourceFromDTO), total: response.page.total };
 }
 
@@ -295,23 +303,39 @@ export async function batchDeleteResources(projectId: string, items: resource.Re
   });
 }
 
-export async function listResourceFilesPage(projectId: string, resourceId: string, pageNum: number, pageSize: number) {
-  const response = await canvasListResourceAssets(projectId, resourceId, { page_num: pageNum, page_size: pageSize });
+export async function listResourceFilesPage(
+  projectId: string,
+  resourceId: string,
+  pageNum: number,
+  pageSize: number,
+  request?: ApiRequestConfig,
+) {
+  const response = await canvasListResourceAssets(
+    projectId,
+    resourceId,
+    { page_num: pageNum, page_size: pageSize },
+    request,
+  );
   return { items: response.items.map(resourceAssetFromDTO), total: response.page.total };
 }
 
-export async function listResourceFiles(projectId: string, resourceId: string) {
+export async function listResourceFiles(projectId: string, resourceId: string, request?: ApiRequestConfig) {
   const pageSize = 100;
   const items: resource.ResourceAsset[] = [];
   for (let pageNum = 1; ; pageNum += 1) {
-    const response = await canvasListResourceAssets(projectId, resourceId, { page_num: pageNum, page_size: pageSize });
+    const response = await canvasListResourceAssets(
+      projectId,
+      resourceId,
+      { page_num: pageNum, page_size: pageSize },
+      request,
+    );
     items.push(...response.items.map(resourceAssetFromDTO));
     if (response.items.length === 0 || items.length >= response.page.total) return items;
   }
 }
 
-export async function batchListResourceFiles(projectId: string, resourceIds: string[]) {
-  const response = await canvasBatchListResourceAssets(projectId, { resource_ids: resourceIds });
+export async function batchListResourceFiles(projectId: string, resourceIds: string[], request?: ApiRequestConfig) {
+  const response = await canvasBatchListResourceAssets(projectId, { resource_ids: resourceIds }, request);
   return response.groups.map((group) => ({
     ResourceID: group.resource_id,
     Items: group.items.map(resourceAssetFromDTO),
@@ -386,20 +410,28 @@ export async function createGeneratedResourceAsset(
   return resourceAssetFromDTO(response.resource_asset);
 }
 
-export async function getResourceAssetGeneration(projectId: string, resourceId: string, resourceAssetId: string) {
-  return generationFromDTO((await canvasGetResourceGeneration(projectId, resourceId, resourceAssetId)).generation);
+export async function getResourceAssetGeneration(
+  projectId: string,
+  resourceId: string,
+  resourceAssetId: string,
+  request?: ApiRequestConfig,
+) {
+  return generationFromDTO(
+    (await canvasGetResourceGeneration(projectId, resourceId, resourceAssetId, request)).generation,
+  );
 }
 
 export async function batchGetResourceAssetGenerationStates(
   projectId: string,
   resourceId: string,
   resourceAssetIds: string[],
+  request?: ApiRequestConfig,
 ) {
   const response = await canvasBatchGetResourceGenerationStates(
     projectId,
     resourceId,
     { resource_asset_ids: resourceAssetIds },
-    SILENT_REQUEST,
+    { ...SILENT_REQUEST, ...request },
   );
   return response.items.map(stateFromDTO);
 }

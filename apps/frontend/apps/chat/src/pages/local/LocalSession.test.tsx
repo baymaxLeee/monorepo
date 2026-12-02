@@ -165,11 +165,11 @@ vi.mock("@repo/ai-elements/conversation", async (importOriginal) => ({
     onChange,
   }: {
     disabled?: boolean;
-    onChange?: (value: { approvalPolicy: "never"; permissionProfile: ":danger-full-access" }) => void;
+    onChange?: (value: "full-access") => void;
   }) => (
     <button
       disabled={disabled}
-      onClick={() => onChange?.({ approvalPolicy: "never", permissionProfile: ":danger-full-access" })}
+      onClick={() => onChange?.("full-access")}
     >
       切换权限
     </button>
@@ -184,8 +184,7 @@ function fixture(status: LocalThread["status"] = "idle", segment: LocalStream["s
     workspace: "/project",
     providerId: "provider",
     reasoningEffort: "medium",
-    approvalPolicy: "on-request",
-    permissionProfile: ":workspace",
+    authorizationMode: "ask-for-approval",
     pluginActivations: [],
     status,
     error: null,
@@ -220,7 +219,7 @@ function fixture(status: LocalThread["status"] = "idle", segment: LocalStream["s
     continueClientTool: vi.fn(async () => null),
     submitRunInput: vi.fn(async () => ({ admission: "accepted", turnId: "turn" })),
     setModelBinding: vi.fn(async () => {}),
-    setExecutionPolicy: vi.fn(async () => {}),
+    setAuthorizationMode: vi.fn(async () => {}),
     openStream: vi.fn(async () => ({ thread, segment })),
   } as unknown as DesktopBridge;
   const transport = new LocalChatTransport(bridge, thread.id);
@@ -352,8 +351,7 @@ test("hides the live thread settings notice once the next model step captures th
         data: {
           providerId: "provider-2",
           reasoningEffort: "high",
-          approvalPolicy: "never",
-          permissionProfile: ":read-only",
+          authorizationMode: "full-access",
           settingsRevision: "2",
           effectiveAt: "next-step",
         },
@@ -379,8 +377,7 @@ test("hides the live thread settings notice once the next model step captures th
         data: {
           providerId: "provider-2",
           reasoningEffort: "high",
-          approvalPolicy: "never",
-          permissionProfile: ":read-only",
+          authorizationMode: "full-access",
           settingsRevision: "2",
           effectiveAt: "current-step",
         },
@@ -401,8 +398,7 @@ test("stacks pending settings and context compaction in the shared runtime statu
         data: {
           providerId: "provider-2",
           reasoningEffort: "high",
-          approvalPolicy: "never",
-          permissionProfile: ":read-only",
+          authorizationMode: "full-access",
           settingsRevision: "2",
           effectiveAt: "next-step",
         },
@@ -529,7 +525,7 @@ test.each(["idle", "running", "waiting"] as const)(
     await waitFor(() => expect(f.bridge.setModelBinding).toHaveBeenCalledWith("local", "provider-2", "high"));
     fireEvent.click(screen.getByText("切换权限"));
     await waitFor(() =>
-      expect(f.bridge.setExecutionPolicy).toHaveBeenCalledWith("local", "never", ":danger-full-access"),
+      expect(f.bridge.setAuthorizationMode).toHaveBeenCalledWith("local", "full-access"),
     );
   },
 );

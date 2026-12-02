@@ -10,8 +10,7 @@ import t from "@/utils/i18n";
 import { canvasRequestErrorMessage, queryMentionTree } from "../../domain/actions";
 import { assetFromCanvasNode, materializedCanvasNodeAssetId } from "../../domain/model";
 import type { StoryboardAsset } from "../../domain/types";
-import { useStudioMutationCoordinator } from "../../store";
-import { useStudioAssetStore } from "../../store/assets";
+import { useStudioStore, useStudioStoreApi } from "../../store";
 import { isDeletedReferenceNode, MATERIALIZED_NODE_HORIZONTAL_GAP } from "../graph/canvasNodeHelpers";
 import type { CanvasFlowNode } from "../graph/canvasNodeTypes";
 import type { resolveCanvasConnection } from "../graph/connectionPolicy";
@@ -31,8 +30,8 @@ export function useCanvasNodeAssets({
     target: canvasnode.CanvasNode,
   ) => ReturnType<typeof resolveCanvasConnection>;
 }) {
-  const assetStore = useStudioAssetStore();
-  const enqueueCanvasMutation = useStudioMutationCoordinator().enqueue;
+  const assetStore = useStudioStoreApi().getState();
+  const enqueueCanvasMutation = useStudioStore((state) => state.enqueue);
 
   const queryNodeAssets = useCallback(
     (nodeID: string, query: string, cursor: string | undefined, limit: number, signal: AbortSignal) => {

@@ -30,7 +30,7 @@ Release digest 覆盖 endpoint、贡献与策略。配置和 secret 属于 insta
 
 Super admin 通过 Admin 管理面发布规范化 immutable release；workspace admin 安装、启停或卸载并提供 manifest 声明的精确 config/secret 集合。Admin API 从不回显安装 secret。外部 MCP 不能声明 `system` trust，插件也不能把自己的 tool 提升为 closed trust；系统 release 必须同时是 `system` source 与 `system` trust。
 
-Admin 随发行包提供 `knowledge@platform` 与 `canvas@platform` 两个系统 release。其工具与权限清单见 [系统插件契约](../../schemas/mcp/system-plugins.json)。开发环境 bootstrap、Single-VPS one-shot 和 Kubernetes 发布 Job 在迁移后运行 Admin 的 `seed-plugins`，用当前部署的 MCP 地址计算 release digest 并发布到目录。发布新 release 或重跑同一版本都保留管理员的可见性、安装策略和工作区已选版本。工作区管理员选择是否安装和启用。普通云端 Chat 按工作区启用状态使用，画布宿主提供受信资源绑定。
+Admin 随发行包提供 `knowledge@platform` 与 `canvas@platform` 两个系统 release。其工具与权限清单见 [系统插件契约](../../schemas/mcp/system-plugins.json)。开发环境 bootstrap、Single-VPS one-shot 和 Kubernetes 发布 Job 在迁移后运行 Admin bootstrap，用当前部署的 MCP 地址计算 release digest 并发布到目录。发布新 release 或重跑同一版本都保留管理员的可见性、安装策略和工作区已选版本。工作区管理员选择是否安装和启用。普通云端 Chat 按工作区启用状态使用，画布宿主提供受信资源绑定。
 
 云端 Chat 以 tenant/workspace 为键缓存 Admin 的 revisioned runtime configuration。该投影只有已安装且 enabled 的 plugin ID 与 `requiresBindings`，不含 manifest、endpoint、secret 或 grant。缓存未命中时读取一次；普通 Turn 直接从缓存生成 activation，再向 Admin 按已知 ID 申请短期授权，不重新枚举可用插件。Admin 在同一事务里比较 `expected_workspace_revision` 与 `expected_catalog_generation`，任一变化都返回冲突；Chat 丢弃缓存、重新读取一次并重试。若刷新后再次冲突，Chat 在返回可重试错误前只失效仍与本次 generation 相同的缓存项，不能删除其他并发请求已经刷新的更新版本。共享加载使用独立的有界 context，单个请求取消只停止该等待者，不取消同 workspace 的其他等待者。缓存同时采用 TTL 与容量上限的 LRU 淘汰，避免失联通知造成无限陈旧或多租户进程内存单调增长。这样已有会话在下一 Turn 使用新配置，同时多实例 Chat 或漏失通知也不会继续执行陈旧授权。
 
@@ -51,7 +51,7 @@ Admin 随发行包提供 `knowledge@platform` 与 `canvas@platform` 两个系统
 1. 云端 Chat BFF 校验当前产品会话访问权，从 workspace 配置缓存合成无绑定插件和宿主资源插件的 activation。缓存未命中或 revision 冲突才重新读取配置投影。Desktop utility 读取个人本地插件，通过 Electron main 和 Chat BFF 解析所选平台插件。系统 release 的执行凭据仅交给云 Runtime。
 2. Chat 每个新 Turn 按缓存 revision 向 Admin resolve 已知 activation。Admin 按 actor 的租户、工作区和角色再次检查 installation、enabled release 与资源绑定。对于 Knowledge 和 Canvas，Admin 以目标服务的 workload 密钥派生独立 Fernet key，将身份和资源绑定封存在有效期 30 分钟的 `X-MCP-Resource-Grant` 中。Runtime 校验固定 endpoint 和系统信任，仅在内存中追加 workload token 及执行签名。资源服务校验签名、解封授权并执行本域授权。普通执行绑定真实 Turn ID 和 epoch，受支持的 MCP App 卡片调用绑定独立请求 ID；历史记录只保留无凭据的调用来源。资源服务兼容已有在途的 v1 Turn 签名。卡片调用单独记录请求 ID、会话、插件、工具及结果状态。
 3. 宿主先持久化去除 grants 的 immutable snapshot，再让 shared `PluginManager` 校验 release、tool policy 与每个 server 恰好一个 grant；workspace 归属已由宿主在投影前校验。
-4. MCP tool 以 `mcp__<server>__<tool>` 进入同一个 AI SDK `ToolLoopAgent`。定义默认 `deferLoading: true`，首个 model step 只看见原生 `tool_search`，命中后下一 step 才暴露完整 schema。用户选择「完全访问」（`never` 和 `:danger-full-access`）时，共享 Runtime 直接执行本轮已激活的 MCP 工具。受限 profile 配合 `never` 会拒绝 MCP 调用；交互式策略对宿主已分类且非 unknown trust 的只读工具直接执行，对 write/destructive/unknown 工具按 `mcp-tool` 分类请求审批。关闭 granular 的 MCP 分类会拒绝，不会自动批准。审批依据只来自 Turn-frozen manifest policy，远端 annotations 不能提升权限。
+4. MCP tool 以 `mcp__<server>__<tool>` 进入同一个 AI SDK `ToolLoopAgent`。定义默认 `deferLoading: true`，首个 model step 只看见原生 `tool_search`，命中后下一 step 才暴露完整 schema。用户选择 `full-access`（「完全访问权限」）时，共享 Runtime 直接执行本轮已激活且不触发显式 forbidden 的 MCP 工具；`ask-for-approval` 对 write/destructive/unknown 工具请求用户，`risk-based-approval` 对同类 review 调用独立 reviewer，人工专属风险仍请求用户。只读、已分类且非 unknown trust 的工具可直接执行。审批依据只来自 Turn-frozen manifest policy，远端 annotations 不能提升权限。
 5. 首次实际调用时用官方 `@ai-sdk/mcp` Streamable HTTP client 懒连接；远端 inventory、名称和 schema 必须与 immutable release 一致，否则 fail closed。连接与 inventory 握手上限为 10 秒，`maxRetries: 0`。`external-mcp` 的 HTTP transport 注入 `guarded-fetch` 并拒绝 redirect，阻断私网/loopback/link-local、DNS rebinding 与 redirect SSRF；平台 system 和本机受信 endpoint 不经过该公网限制。关闭时先关闭 MCP client，再关闭 guarded transport。工具执行不使用共享硬超时，只服从 Turn cancellation 和 lease ownership，具体工具若有业务 deadline 必须由其 contract 显式声明。
 6. Turn 完成、失败或取消后按逆序 dispose；部分加载失败也释放此前已取得的 client。普通 MCP `isError` 作为统一 `ToolOutcome` 回到唯一 loop，取消和协议损坏不伪装成业务结果。
 
@@ -61,7 +61,7 @@ Admin 随发行包提供 `knowledge@platform` 与 `canvas@platform` 两个系统
 
 ## 本地持久化与安全边界
 
-Desktop bridge 暴露原生安装与列表能力，返回 ID 和显示名。创建本地 Thread 时记录选中的 activation。Electron main 校验最多 16 个稳定 plugin IDs 及 bounded bindings；renderer 永远拿不到 manifest endpoint、headers 或 grants。utility process resolve 完成后，将 tenant-neutral 的去密 snapshot 写进 identity-scoped `runtime.sqlite` 的 `turn_plugin_snapshots`，再开始模型调用。相同 Turn 的 snapshot 只能幂等重复写入，内容变化会失败；旧 `runtime-v1.sqlite` 不读取或迁移。审批恢复（含应用重启后）沿用该 Turn 已保存的 snapshot。需要重建 MCP 连接时，宿主用原 activation 在当前认证 scope 下重新申请临时 grant，先核对 resolver 返回的 tenant/workspace，再由 shared runtime 比较完整插件清单与绑定；任一项变化就结束本轮，用户可在新轮次使用最新配置。
+Desktop bridge 暴露原生安装与列表能力，返回 ID 和显示名。创建本地 Thread 时记录选中的 activation。Electron main 校验最多 16 个稳定 plugin IDs 及 bounded bindings；renderer 永远拿不到 manifest endpoint、headers 或 grants。utility process resolve 完成后，将 tenant-neutral 的去密 snapshot 写进 identity-scoped `runtime-v3.sqlite` 的 `turn_plugin_snapshots`，再开始模型调用。相同 Turn 的 snapshot 只能幂等重复写入，内容变化会失败；旧 `runtime.sqlite`、`runtime-v1.sqlite`、`runtime-v2.sqlite` 与 `sessions.sqlite` 均不读取或迁移。审批恢复（含应用重启后）沿用该 Turn 已保存的 snapshot。需要重建 MCP 连接时，宿主用原 activation 在当前认证 scope 下重新申请临时 grant，先核对 resolver 返回的 tenant/workspace，再由 shared runtime 比较完整插件清单与绑定；任一项变化就结束本轮，用户可在新轮次使用最新配置。
 
 云端审批或客户端工具续跑生成新 run ID 时，在创建 run 的事务中从原 assistant item 所属 run 复制快照。新 attempt 必须持有效 lease 才能读取快照，并针对冻结的 activation 重新取得 grant。
 
@@ -74,7 +74,7 @@ Desktop bridge 暴露原生安装与列表能力，返回 ID 和显示名。创�
 - `codex-rs/plugin/src/load_outcome.rs` 只有 enabled 且无 load error 的插件为 active；`codex-rs/core/src/config/mod.rs::to_mcp_config_with_plugin_registrations` 将 active plugin 的 MCP registration 装配进有效 catalog，不要求每个 Thread 再做产品选择。
 - `codex-rs/core-plugins/src/manager.rs::plugins_for_config` 缓存 effective plugin load outcome；安装元数据变更清空 loaded cache，remote installation cache 另有明确刷新窗口。
 - `codex-rs/core/src/session/mcp_refresh.rs` 与 session MCP 路径把配置变化标记为 dirty，在安全边界串行刷新现存 session 的 MCP runtime，而不是在每个 model step 重扫安装目录。
-- Codex 的 `prepare_mcp_tool_approval` 在分发前调用 `mcp_permission_prompt_is_auto_approved`，对 `Never + Disabled` 跳过提示。本仓库采用这一组合作为产品「完全访问」的边界，插件授权仍归安装、Turn grant 与资源服务。
+- Codex 的 `prepare_mcp_tool_approval` 在分发前调用 `mcp_permission_prompt_is_auto_approved`，对 `Never + Disabled` 跳过提示。本仓库不把这两个底层维度暴露为产品字段，而由单一 `full-access` mode 派生 disabled profile 和免 review 语义；插件授权仍归安装、Turn grant 与资源服务。
 
 本地 Pi checkout `edfe6b2ef322` 也做了聚焦追踪：`packages/coding-agent/src/extensions/mcp/config.ts` 在 session 边界合并 global/project MCP 配置；`extensions/mcp/index.ts` 的 `session_start` 只为 enabled servers 建连接并把工具注册到 session registry；`extensions/mcp/runtime.ts` 在连接后缓存 inventory，只在 `notifications/tools/list_changed` 或显式 reconnect 时刷新。`packages/agent/src/agent-loop.ts` 在执行工具前运行 `beforeToolCall`，宿主可以在 MCP 请求发出前拦截调用。本仓库由 AI SDK 的 `toolApproval` 承担这一判断。Pi 没有本仓库的 Admin/workspace 安装 authority，因此这里只采用其“有效配置先解析、执行 loop 消费已注册工具”的生命周期证据，不把本地配置文件模型误称为分布式产品方案。
 

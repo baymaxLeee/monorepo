@@ -17,7 +17,7 @@ import { useMaterialMatching } from "../../assetMatching/useMaterialMatching";
 import { AssetStrip } from "../../components/AssetStrip";
 import { hasStoryboardScript } from "../../domain/model";
 import type { StoryboardAsset } from "../../domain/types";
-import { useStudioAssetStore } from "../../store/assets";
+import { createActiveAssetSource, useStudioStoreApi } from "../../store";
 import { useCanvasDragging } from "../useCanvasDragging";
 
 import styles from "./CanvasPromptEditor.module.css";
@@ -76,7 +76,8 @@ export function CanvasPromptEditor({
   videoInputMode,
 }: CanvasPromptEditorProps) {
   const dragging = useCanvasDragging();
-  const assetStore = useStudioAssetStore();
+  const studioStore = useStudioStoreApi();
+  const assetSource = useMemo(() => createActiveAssetSource(studioStore), [studioStore]);
   const matching = useMaterialMatching(matchTarget?.NodeID ?? "", matchTarget);
   const showMatch = Boolean(
     matchTarget && variant !== "text" && videoInputMode !== canvasnode.CanvasVideoInputMode.FIRST_LAST_FRAME,
@@ -95,15 +96,15 @@ export function CanvasPromptEditor({
   const extensions = useMemo(
     () => [
       createAssetMentionExtension({
-        getSnapshot: assetStore.getSnapshot,
+        getSnapshot: assetSource.getSnapshot,
         queryTree,
         review: reviewAsset,
         select: selectAsset,
-        subscribe: assetStore.subscribe,
-        subscribeMentionIdResolved: assetStore.subscribeMentionIdResolved,
+        subscribe: assetSource.subscribe,
+        subscribeMentionIdResolved: assetSource.subscribeMentionIdResolved,
       }),
     ],
-    [assetStore, queryTree, reviewAsset, selectAsset, variant],
+    [assetSource, queryTree, reviewAsset, selectAsset, variant],
   );
 
   const changeValue = (nextValue: string) => {

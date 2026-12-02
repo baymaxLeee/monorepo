@@ -12,7 +12,6 @@ import {
 } from "@repo/design-system";
 import { definePrimitive } from "@ui-sdk/core";
 import { createParts } from "@ui-sdk/react/primitive";
-import { useAtomValue } from "jotai";
 import {
   History as IconAgentHistory,
   PackageOpen as IconBatchExport,
@@ -27,7 +26,7 @@ import { ActionButton } from "@/components/ActionButton";
 import t from "@/utils/i18n";
 
 import type { StudioView } from "../domain/types";
-import { assetsPanelOpenAtom, studioViewAtom, studioViewChangingAtom } from "../store/index";
+import { useStudioStore } from "../store";
 
 import styles from "./StudioHeader.module.css";
 
@@ -90,9 +89,9 @@ export function StudioHeader({
   chatOpen?: boolean;
   onViewChange?: ViewControl["changeView"];
 }) {
-  const assetsOpen = useAtomValue(assetsPanelOpenAtom);
-  const view = useAtomValue(studioViewAtom);
-  const viewChanging = useAtomValue(studioViewChangingAtom);
+  const assetsOpen = useStudioStore((state) => state.assetsPanelOpen);
+  const view = useStudioStore((state) => state.studioView);
+  const viewChanging = useStudioStore((state) => state.studioViewChanging);
   return (
     <header
       className={`${styles.header} ${view === "canvas" ? styles.canvasHeader : styles.storyboardHeader} ${

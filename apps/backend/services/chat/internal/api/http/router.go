@@ -358,24 +358,21 @@ func decodeCreateInput(request *http.Request) (application.CreateConversationInp
 		Title             *string `json:"title,omitempty"`
 		ProviderID        *string `json:"provider_id,omitempty"`
 		ReasoningEffort   *string `json:"reasoning_effort,omitempty"`
-		ApprovalPolicy    *string `json:"approval_policy,omitempty"`
-		PermissionProfile *string `json:"permission_profile,omitempty"`
+		AuthorizationMode *string `json:"authorization_mode,omitempty"`
 	}
 	if err := decodeJSON(request, &body); err != nil {
 		return application.CreateConversationInput{}, invalidRequestError()
 	}
 	input := application.CreateConversationInput{
 		RequestID: body.RequestID, Title: body.Title, ProviderID: body.ProviderID,
-		ReasoningEffort: body.ReasoningEffort, ApprovalPolicy: body.ApprovalPolicy,
-		PermissionProfile: body.PermissionProfile,
+		ReasoningEffort: body.ReasoningEffort, AuthorizationMode: body.AuthorizationMode,
 	}
 	if err := validateCreateFields(
 		input.RequestID,
 		input.Title,
 		input.ProviderID,
 		input.ReasoningEffort,
-		input.ApprovalPolicy,
-		input.PermissionProfile,
+		input.AuthorizationMode,
 	); err != nil {
 		return input, err
 	}
@@ -387,7 +384,7 @@ func decodeCanvasCreateInput(request *http.Request) (application.CreateCanvasCon
 	if err := decodeJSON(request, &input); err != nil {
 		return input, invalidRequestError()
 	}
-	if err := validateCreateFields(input.RequestID, input.Title, input.ProviderID, input.ReasoningEffort, nil, nil); err != nil {
+	if err := validateCreateFields(input.RequestID, input.Title, input.ProviderID, input.ReasoningEffort, nil); err != nil {
 		return input, err
 	}
 	for _, value := range []string{input.ProjectID, input.CanvasID} {
@@ -398,7 +395,7 @@ func decodeCanvasCreateInput(request *http.Request) (application.CreateCanvasCon
 	return input, nil
 }
 
-func validateCreateFields(requestID string, title, providerID, reasoningEffort, approvalPolicy, permissionProfile *string) error {
+func validateCreateFields(requestID string, title, providerID, reasoningEffort, authorizationMode *string) error {
 	if length := utf8.RuneCountInString(requestID); length < 8 || length > 64 {
 		return invalidRequestError()
 	}
@@ -420,15 +417,9 @@ func validateCreateFields(requestID string, title, providerID, reasoningEffort, 
 			return invalidRequestError()
 		}
 	}
-	if approvalPolicy != nil {
-		allowed := map[string]bool{"never": true, "on-request": true, "unless-trusted": true, "granular": true}
-		if !allowed[*approvalPolicy] {
-			return invalidRequestError()
-		}
-	}
-	if permissionProfile != nil {
-		allowed := map[string]bool{":read-only": true, ":workspace": true, ":danger-full-access": true}
-		if !allowed[*permissionProfile] {
+	if authorizationMode != nil {
+		allowed := map[string]bool{"ask-for-approval": true, "risk-based-approval": true, "full-access": true}
+		if !allowed[*authorizationMode] {
 			return invalidRequestError()
 		}
 	}

@@ -28,7 +28,7 @@ export interface ExecutionEnvironment {
   permissions: {
     profileId: string;
     enforcement: "managed" | "disabled" | "external";
-    approvalPolicy: "never" | "on-request" | "unless-trusted" | "granular";
+    authorizationMode: "ask-for-approval" | "risk-based-approval" | "full-access";
   };
 }
 

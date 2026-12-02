@@ -7,10 +7,11 @@ import {
   type ExecutionEnvironment,
   clonePermissionProfile,
   compilePermissionProfile,
+  permissionProfileForAuthorizationMode,
+  permissionProfileIdForAuthorizationMode,
   permissionProfileSummary,
-  type ApprovalPolicy,
+  type AuthorizationMode,
   type ApprovalReviewer,
-  type BuiltInPermissionProfileId,
   type PermissionProfile,
 } from "@repo/agent-runtime";
 import type { UIMessage } from "ai";
@@ -30,11 +31,11 @@ export const CLOUD_EXECUTION_ENVIRONMENT = {
   network: { access: "restricted", protocols: ["http", "https"] },
   process: { shell: true, lifetime: "turn", backgroundServices: "turn-scoped" },
   deliverables: "session-file",
-  permissions: { profileId: ":workspace", enforcement: "managed", approvalPolicy: "on-request" },
+  permissions: { profileId: ":workspace", enforcement: "managed", authorizationMode: "ask-for-approval" },
 } as const satisfies ExecutionEnvironment;
 
-function cloudPermissionProfile(id: BuiltInPermissionProfileId): PermissionProfile {
-  const profile = compilePermissionProfile(id, { workspaceRoot: "/workspace" }).profile;
+function cloudWorkspacePermissionProfile(): PermissionProfile {
+  const profile = compilePermissionProfile(":workspace", { workspaceRoot: "/workspace" }).profile;
   if (profile.type === "managed" && profile.fileSystem.type === "restricted") {
     profile.fileSystem.entries.push(
       { path: "/workspace/sources", access: "read" },
@@ -68,26 +69,24 @@ function networkViolationHint(command: string): SandboxViolation | undefined {
 }
 
 export async function createCloudToolAdapters(
-  settings: {
-    approvalPolicy: ApprovalPolicy;
-    permissionProfile: BuiltInPermissionProfileId;
-  } = { approvalPolicy: "on-request", permissionProfile: ":workspace" },
+  authorizationMode: AuthorizationMode = "ask-for-approval",
   continuation?: UIMessage,
   permissionHistory?: readonly UIMessage[],
   approvalReviewer?: ApprovalReviewer,
 ) {
-  const permissionProfile = cloudPermissionProfile(settings.permissionProfile);
+  const workspacePermissionProfile = cloudWorkspacePermissionProfile();
+  const permissionProfile = permissionProfileForAuthorizationMode(authorizationMode, workspacePermissionProfile);
   const environment: ExecutionEnvironment = {
     ...CLOUD_EXECUTION_ENVIRONMENT,
     permissions: {
-      profileId: settings.permissionProfile,
+      profileId: permissionProfileIdForAuthorizationMode(authorizationMode),
       enforcement: permissionProfileSummary(permissionProfile),
-      approvalPolicy: settings.approvalPolicy,
+      authorizationMode,
     },
   };
   const orchestrator = new ToolOrchestrator({
-    approvalPolicy: settings.approvalPolicy,
-    permissionProfile,
+    authorizationMode,
+    workspacePermissionProfile,
     networkPermissionRequests: "enabled",
     continuation,
     permissionHistory,
@@ -154,10 +153,14 @@ export async function createCloudToolAdapters(
   );
   return {
     environment,
-    activatePolicy: async (approvalPolicy: ApprovalPolicy, profileId: BuiltInPermissionProfileId) => {
-      const profile = cloudPermissionProfile(profileId);
-      await orchestrator.activateStepPolicy(approvalPolicy, profile);
-      environment.permissions = { profileId, enforcement: permissionProfileSummary(profile), approvalPolicy };
+    activateAuthorizationMode: async (mode: AuthorizationMode) => {
+      await orchestrator.activateAuthorizationMode(mode);
+      const profile = permissionProfileForAuthorizationMode(mode, workspacePermissionProfile);
+      environment.permissions = {
+        profileId: permissionProfileIdForAuthorizationMode(mode),
+        enforcement: permissionProfileSummary(profile),
+        authorizationMode: mode,
+      };
       return profile;
     },
     manifests,

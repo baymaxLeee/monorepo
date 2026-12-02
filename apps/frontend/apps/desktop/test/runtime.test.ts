@@ -96,7 +96,7 @@ async function fixture(
   };
   const runtime = new DesktopSessionManager(options);
   runtimes.push(runtime);
-  const thread = await runtime.create(workspace, "provider", "medium", "on-request", ":workspace", pluginActivations);
+  const thread = await runtime.create(workspace, "provider", "medium", "ask-for-approval", pluginActivations);
   return { runtime, thread, options };
 }
 async function done(runtime: DesktopSessionManager, id: string) {
@@ -597,8 +597,8 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     await entered;
     const turnId = f.runtime.get(id).turnId;
     try {
-      f.runtime.setModelBinding(id, "provider-2", "high");
-      await f.runtime.setExecutionPolicy(id, "never", ":read-only");
+      await f.runtime.setModelBinding(id, "provider-2", "high");
+      await f.runtime.setAuthorizationMode(id, "full-access");
       expect(requests).toHaveLength(1);
       expect(
         events.flatMap((event) =>
@@ -612,17 +612,15 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
         {
           providerId: "provider-2",
           reasoningEffort: "high",
-          approvalPolicy: "on-request",
-          permissionProfile: ":workspace",
-          settingsRevision: "1",
+          authorizationMode: "ask-for-approval",
+          settingsRevision: "3",
           effectiveAt: "next-step",
         },
         {
           providerId: "provider-2",
           reasoningEffort: "high",
-          approvalPolicy: "never",
-          permissionProfile: ":read-only",
-          settingsRevision: "2",
+          authorizationMode: "full-access",
+          settingsRevision: "5",
           effectiveAt: "next-step",
         },
       ]);
@@ -645,21 +643,20 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     ).toContainEqual({
       providerId: "provider-2",
       reasoningEffort: "high",
-      approvalPolicy: "never",
-      permissionProfile: ":read-only",
-      settingsRevision: "2",
+      authorizationMode: "full-access",
+      settingsRevision: "5",
       effectiveAt: "current-step",
     });
     expect(JSON.stringify(requests[1]?.options.prompt)).toContain("original");
-    await expect(readFile(join(workspace, "blocked.txt"), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
-    expect(JSON.stringify(requests[2]?.options.prompt.filter((message) => message.role === "tool"))).toMatch(
-      /denied|read.only|not permitted|not allowed/i,
-    );
+    expect(await readFile(join(workspace, "blocked.txt"), "utf8")).toBe("blocked");
+    const toolResults = JSON.stringify(requests[2]?.options.prompt.filter((message) => message.role === "tool"));
+    expect(toolResults).toContain("blocked.txt");
+    expect(toolResults).not.toMatch(/denied|read.only|not permitted|not allowed/i);
     expect(f.runtime.journal.get(id).messages.at(-1)?.metadata).toMatchObject({
       providerId: "provider-2",
       model: "provider-2",
     });
-    expect(f.options.config).toHaveBeenCalledTimes(2);
+    expect(f.options.config).toHaveBeenCalledTimes(4);
   });
 
   it("reuses the in-memory model configuration across unchanged steps", async () => {
@@ -684,7 +681,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     await done(f.runtime, f.thread.id);
 
     expect(requests).toHaveLength(2);
-    expect(f.options.config).toHaveBeenCalledTimes(1);
+    expect(f.options.config).toHaveBeenCalledTimes(2);
   });
 
   it("loads an installed portable local skill alongside the Admin selection in one frozen turn", async () => {
@@ -1210,7 +1207,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     if (!opened || !isToolUIPart(opened) || opened.state !== "output-available") throw new Error("missing exec result");
     const { data } = opened.output as { data: { session_id: number } };
     expect(data.session_id).toEqual(expect.any(Number));
-    const other = await f.runtime.create(f.thread.workspace, "provider", "medium", "on-request", ":workspace", []);
+    const other = await f.runtime.create(f.thread.workspace, "provider", "medium", "ask-for-approval", []);
     const write = (id: string, stdin: string): LanguageModelV4StreamPart => ({
       type: "tool-call",
       toolCallId: id,
@@ -1239,7 +1236,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
           releases.push(() => resolve(reply(text())));
         }),
     );
-    const other = await f.runtime.create(f.thread.workspace, "provider", "medium", "on-request", ":workspace", []);
+    const other = await f.runtime.create(f.thread.workspace, "provider", "medium", "ask-for-approval", []);
 
     f.runtime.send(f.thread.id, user("first"), randomUUID());
     expect(() => f.runtime.send(other.id, user("second"), randomUUID())).not.toThrow();
@@ -1408,14 +1405,15 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
   });
 
   it.each([false, true])("resumes the approved call with its frozen snapshot (restart=%s)", async (restart) => {
-    const f = await fixture(reviewedBashCall());
+    const call = vi.mocked(reviewedBashCall());
+    const f = await fixture(call);
     const id = f.thread.id;
     f.runtime.send(id, user("clean up"), randomUUID());
     const waiting = await done(f.runtime, id);
     expect(waiting.status).toBe("waiting");
     const approvalId = pendingApproval(waiting);
-    await f.runtime.setExecutionPolicy(id, "never", ":read-only");
-    f.runtime.setModelBinding(id, "provider-2", "high");
+    await f.runtime.setAuthorizationMode(id, "full-access");
+    await f.runtime.setModelBinding(id, "provider-2", "high");
     const config = f.options.config;
     const snapshot = f.runtime.journal.getPluginSnapshot(waiting.turnId!);
     let runtime = f.runtime;
@@ -1445,8 +1443,10 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     const completed = await done(runtime, id);
     expect(completed.error).toBeNull();
     expect(completed.status).toBe("idle");
+    expect(completed.turnId).toBe(waiting.turnId);
     expect(config).toHaveBeenLastCalledWith("provider-2", "high", expect.any(AbortSignal));
-    expect(runtime.get(id)).toMatchObject({ providerId: "provider-2", permissionProfile: ":read-only" });
+    expect(call.mock.calls.at(-1)?.[0]).toMatchObject({ providerId: "provider-2", reasoningEffort: "high" });
+    expect(runtime.get(id)).toMatchObject({ providerId: "provider-2", authorizationMode: "full-access" });
     expect(runtime.journal.getPluginSnapshot(waiting.turnId!)).toEqual(snapshot);
     expect(await readFile(join(f.thread.workspace, "marker.txt"), "utf8")).toBe("x");
   });
@@ -1559,7 +1559,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     expect(await f.runtime.importAttachment(id, "notes.txt", bytes)).toBe(source);
     const second = await f.runtime.importAttachment(id, "notes.txt", Buffer.from("different"));
     expect(second).not.toBe(source);
-    await f.runtime.setExecutionPolicy(id, "on-request", ":read-only");
+    await f.runtime.setAuthorizationMode(id, "ask-for-approval");
     f.runtime.send(id, user(JSON.stringify(source)), randomUUID());
     expect((await done(f.runtime, id)).status).toBe("idle");
     expect(JSON.stringify(requests[0].options.prompt)).not.toContain(token);
@@ -1574,7 +1574,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     runtimes.push(reopened);
     expect(reopened.get(id).messages[0]?.parts).toEqual(user(JSON.stringify(source)));
     expect(await reopened.file(id, { operation: "read", path: source })).toMatchObject({ content: token });
-    const other = await reopened.create(workspace, "provider", "medium", "on-request", ":workspace", []);
+    const other = await reopened.create(workspace, "provider", "medium", "ask-for-approval", []);
     await expect(reopened.file(other.id, { operation: "read", path: source })).rejects.toThrow();
     const pending = reopened.importAttachment(id, "last.txt", Buffer.from("pending"));
     await Promise.allSettled([pending, reopened.remove(id)]);

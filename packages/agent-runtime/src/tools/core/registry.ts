@@ -4,7 +4,7 @@ import type { ToolSet } from "ai";
 import { createToolSearchManifest } from "../discovery/tool-search.js";
 import { createInteractionToolManifests } from "../interaction/ask-user.js";
 import { manifestsToTools, transformToolPreservingCaller } from "./manifest.js";
-import type { AgentToolManifest, ToolExposure } from "./types.js";
+import type { AgentToolManifest, ToolEffectJournal, ToolExposure } from "./types.js";
 
 export type ToolRoutingMode = "direct" | "code-mode" | "code-mode-only";
 
@@ -42,7 +42,9 @@ export class AgentToolRegistry {
     for (const manifest of manifests) this.register(manifest);
   }
 
-  finalize(options: { mode?: ToolRoutingMode; loadedTools?: readonly string[] } = {}): AgentToolRouter {
+  finalize(
+    options: { mode?: ToolRoutingMode; loadedTools?: readonly string[]; effectJournal?: ToolEffectJournal } = {},
+  ): AgentToolRouter {
     return new AgentToolRouter([...this.#entries.values()], options);
   }
 }
@@ -66,7 +68,7 @@ export class AgentToolRouter {
 
   constructor(
     input: readonly AgentToolManifest[],
-    options: { mode?: ToolRoutingMode; loadedTools?: readonly string[] } = {},
+    options: { mode?: ToolRoutingMode; loadedTools?: readonly string[]; effectJournal?: ToolEffectJournal } = {},
   ) {
     const mode = options.mode ?? "code-mode";
     const loadedOrder = [...new Set(options.loadedTools ?? [])];
@@ -84,7 +86,7 @@ export class AgentToolRouter {
     const withoutSearch = available.filter((manifest) => manifest.name !== "tool_search");
     const withSearch = [...withoutSearch, createToolSearchManifest(searchable)];
     this.manifests = withSearch.map(exposeDefinition);
-    this.tools = manifestsToTools(this.manifests);
+    this.tools = manifestsToTools(this.manifests, options.effectJournal);
     this.activeTools = this.manifests.filter(({ exposure }) => exposure !== "hidden").map(({ name }) => name);
     const loadedActive = loadedOrder.filter((name) => this.activeTools.includes(name));
     this.toolOrder = [...this.activeTools.filter((name) => !loaded.has(name)), ...loadedActive];

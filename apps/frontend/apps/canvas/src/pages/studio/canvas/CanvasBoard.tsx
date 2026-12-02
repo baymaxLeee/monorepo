@@ -9,7 +9,6 @@ import {
   useEdgesState,
   useNodesState,
 } from "@xyflow/react";
-import { useAtomValue } from "jotai";
 import { Upload as IconUpload } from "lucide-react";
 import {
   Fragment,
@@ -34,16 +33,8 @@ import t from "@/utils/i18n";
 import { CANVAS_ASSET_DRAG_TYPE, type CanvasAssetDragData } from "../components/StudioAssetPanel";
 import { canvasRequestErrorMessage } from "../domain/actions";
 import { assetFromCanvasNode, projectCanvasNodeAssets } from "../domain/model";
-import { canvasAssetDetailsAtom, useStudioAssetStore } from "../store/assets";
-import {
-  assetsPanelOpenAtom,
-  canvasGraphLoadedAtom,
-  canvasNodesAtom,
-  defaultImageModelIdAtom,
-  defaultTextModelIdAtom,
-  defaultVideoModelIdAtom,
-  useStudioMutationCoordinator,
-} from "../store/index";
+import { useStudioModels } from "../hooks/useStudioModels";
+import { useStudioStore, useStudioStoreApi } from "../store";
 import { CanvasAddToLibraryDialog } from "./assets/CanvasAddToLibraryDialog";
 import { useCanvasAssetUpload } from "./assets/useCanvasAssetUpload";
 import { useCanvasNodeAssets } from "./assets/useCanvasNodeAssets";
@@ -81,7 +72,6 @@ import {
   nodePositionFromAnchor,
   nodePositionFromQuickConnection,
 } from "./graph/canvasNodeHelpers";
-import type { CanvasNodeStore } from "./graph/CanvasNodeStore";
 import type { CanvasFlowNode, ContentPatch } from "./graph/canvasNodeTypes";
 import { resolveCanvasConnection } from "./graph/connectionPolicy";
 import { hasMeasuredCanvasNodes } from "./graph/layout";
@@ -112,7 +102,6 @@ function CanvasBoardInner({
   onDeleteStoryboardDraft,
   onOpenStoryboardDraft,
   onRefreshGraph,
-  nodePubSub,
   projectId,
 }: {
   assetsOpen: boolean;
@@ -124,16 +113,16 @@ function CanvasBoardInner({
   onDeleteStoryboardDraft: (nodeId: string) => Promise<boolean>;
   onOpenStoryboardDraft: (nodeId: string) => void;
   onRefreshGraph: () => Promise<void>;
-  nodePubSub: CanvasNodeStore;
   projectId: string;
 }) {
   const theme = useResolvedTheme();
   const workspaceRef = useRef<HTMLDivElement>(null);
-  const assetStore = useStudioAssetStore();
-  const mutationCoordinator = useStudioMutationCoordinator();
-  const graphNodes = useAtomValue(canvasNodesAtom);
-  const graphLoaded = useAtomValue(canvasGraphLoadedAtom);
-  const assetDetails = useAtomValue(canvasAssetDetailsAtom);
+  const studioStore = useStudioStoreApi();
+  const assetStore = studioStore.getState();
+  const enqueueCanvasMutation = useStudioStore((state) => state.enqueue);
+  const graphNodes = useStudioStore((state) => state.nodes);
+  const graphLoaded = useStudioStore((state) => state.graphLoaded);
+  const assetDetails = useStudioStore((state) => state.assetDetails);
 
   const [nodes, setNodes, onNodesChange] = useNodesState<CanvasFlowNode>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
@@ -211,7 +200,6 @@ function CanvasBoardInner({
     };
   }, []);
 
-  const enqueueCanvasMutation = mutationCoordinator.enqueue;
   const { generateNode, cancelNodeGeneration, textGenerationWaitingNodeIDs } = useCanvasGeneration({
     canvasId,
     projectId,
@@ -230,7 +218,7 @@ function CanvasBoardInner({
           },
           { skipErrorNotify: true },
         );
-        const confirmed = nodePubSub.getSnapshot(item.NodeID).node;
+        const confirmed = studioStore.getState().nodesById.get(item.NodeID);
         if (!confirmed) throw new Error("节点已被删除");
         return confirmed;
       };
@@ -242,14 +230,14 @@ function CanvasBoardInner({
         throw error;
       });
     },
-    [canvasId, enqueueCanvasMutation, nodePubSub.store, projectId, setNodes],
+    [canvasId, enqueueCanvasMutation, projectId, studioStore],
   );
 
   const swapNodeFrames = useCallback(
     async (item: canvasnode.CanvasNode) => {
       try {
         await enqueueCanvasMutation(async () => {
-          const current = nodePubSub.store.get(canvasNodesAtom).find((node) => node.NodeID === item.NodeID);
+          const current = studioStore.getState().nodesById.get(item.NodeID);
           if (!current) return;
           await swapCanvasFrames({
             projectId,
@@ -273,7 +261,7 @@ function CanvasBoardInner({
         }
       }
     },
-    [canvasId, enqueueCanvasMutation, nodePubSub.store, onRefreshGraph, projectId],
+    [canvasId, enqueueCanvasMutation, onRefreshGraph, projectId, studioStore],
   );
 
   const {
@@ -331,7 +319,7 @@ function CanvasBoardInner({
   useEffect(() => {
     if (!graphLoaded) return;
     const graphNodesByID = new Map(graphNodes.map((item) => [item.NodeID, item]));
-    const callbacks = [nodePubSub, openHistory, patchNode, queryNodeAssets, selectNodeAssetWithFeedback];
+    const callbacks = [openHistory, patchNode, queryNodeAssets, selectNodeAssetWithFeedback];
     const previousProjection = previousProjectionRef.current;
     const callbacksUnchanged = callbacks.every((callback, index) => callback === previousProjection?.callbacks[index]);
     const currentByID = new Map(nodesRef.current.map((node) => [node.id, node]));
@@ -369,7 +357,6 @@ function CanvasBoardInner({
       }
       return dtoToNode(
         item,
-        nodePubSub,
         openHistory,
         (itemToPatch, patch) => patchNode(itemToPatch, patch),
         (...args) => queryNodeAssets(item.NodeID, ...args),
@@ -404,7 +391,6 @@ function CanvasBoardInner({
     assetDetails,
     graphLoaded,
     graphNodes,
-    nodePubSub,
     openHistory,
     patchNode,
     queryNodeAssets,
@@ -551,8 +537,7 @@ function CanvasBoardInner({
       defaultImageModelId,
       defaultTextModelId,
       enqueueCanvasMutation,
-      nodePubSub.store,
-      nodePubSub,
+      studioStore,
       openEditor,
       openHistory,
       persistConnection,
@@ -715,8 +700,7 @@ function CanvasBoardInner({
       canvasId,
       enqueueCanvasMutation,
       instance,
-      nodePubSub.store,
-      nodePubSub,
+      studioStore,
       openHistory,
       patchNode,
       projectId,
@@ -759,7 +743,7 @@ function CanvasBoardInner({
       if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
         event.preventDefault();
         if (isGenerationType(editingNode.Type)) {
-          const latest = nodePubSub.store.get(canvasNodesAtom).find((node) => node.NodeID === editingNode.NodeID);
+          const latest = studioStore.getState().nodesById.get(editingNode.NodeID);
           void generateFromEditor(latest ?? editingNode);
         } else {
           void closeEditor();
@@ -768,7 +752,7 @@ function CanvasBoardInner({
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [closeEditor, editingNode, generateFromEditor, nodePubSub]);
+  }, [closeEditor, editingNode, generateFromEditor, studioStore]);
 
   useEffect(() => {
     const handleCanvasShortcut = (event: KeyboardEvent) => {
@@ -1175,17 +1159,14 @@ export interface CanvasBoardHandle {
 export const CanvasBoard = forwardRef<
   CanvasBoardHandle,
   {
-    nodePubSub: CanvasNodeStore;
     onDeleteStoryboardDraft: (nodeId: string) => Promise<boolean>;
     onOpenStoryboardDraft: (nodeId: string) => void;
     onRefreshGraph: () => Promise<void>;
   }
->(function CanvasBoard({ nodePubSub, onDeleteStoryboardDraft, onOpenStoryboardDraft, onRefreshGraph }, ref) {
+>(function CanvasBoard({ onDeleteStoryboardDraft, onOpenStoryboardDraft, onRefreshGraph }, ref) {
   const { projectId = "", canvasId = "" } = useParams();
-  const assetsOpen = useAtomValue(assetsPanelOpenAtom);
-  const defaultVideoModelId = useAtomValue(defaultVideoModelIdAtom);
-  const defaultImageModelId = useAtomValue(defaultImageModelIdAtom);
-  const defaultTextModelId = useAtomValue(defaultTextModelIdAtom);
+  const assetsOpen = useStudioStore((state) => state.assetsPanelOpen);
+  const { defaultVideoModelId, defaultImageModelId, defaultTextModelId } = useStudioModels();
 
   return (
     <ReactFlowProvider>
@@ -1196,7 +1177,6 @@ export const CanvasBoard = forwardRef<
         defaultImageModelId={defaultImageModelId}
         defaultTextModelId={defaultTextModelId}
         defaultVideoModelId={defaultVideoModelId}
-        nodePubSub={nodePubSub}
         onDeleteStoryboardDraft={onDeleteStoryboardDraft}
         onOpenStoryboardDraft={onOpenStoryboardDraft}
         onRefreshGraph={onRefreshGraph}

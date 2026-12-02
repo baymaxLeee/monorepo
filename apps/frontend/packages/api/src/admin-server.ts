@@ -493,9 +493,7 @@ export type CreateModelProviderInputResponsesDialect =
   | null;
 
 export const CreateModelProviderInputResponsesDialect = {
-  openai_responses: "openai_responses",
   ark_responses: "ark_responses",
-  deepseek_responses: "deepseek_responses",
 } as const;
 
 export type ProviderPricingUnit = (typeof ProviderPricingUnit)[keyof typeof ProviderPricingUnit];
@@ -535,18 +533,10 @@ export interface CreateModelProviderInput {
    */
   api_key: string;
   pricing?: ProviderPricing | null;
-  /**
-   * Context window in K tokens; 1K = 1024 tokens
-   * @minimum 1
-   * @maximum 2048
-   */
-  context_window_k?: number;
-  /**
-   * Maximum output in K tokens; 1K = 1024 tokens
-   * @minimum 0.25
-   * @maximum 1024
-   */
-  max_output_tokens_k?: number;
+  /** Chat-only context window in K tokens; 1K = 1024 tokens */
+  context_window_k?: number | null;
+  /** Chat-only maximum output in K tokens; 1K = 1024 tokens */
+  max_output_tokens_k?: number | null;
   supports_image_input?: boolean;
   is_default?: boolean;
   is_enabled?: boolean;
@@ -712,9 +702,7 @@ export type InternalModelProviderResponsesDialect =
   | null;
 
 export const InternalModelProviderResponsesDialect = {
-  openai_responses: "openai_responses",
   ark_responses: "ark_responses",
-  deepseek_responses: "deepseek_responses",
 } as const;
 
 /**
@@ -729,8 +717,8 @@ export interface InternalModelProvider {
   base_url: string;
   api_key: string;
   pricing: ProviderPricing | null;
-  context_window: number;
-  max_output_tokens: number;
+  context_window: number | null;
+  max_output_tokens: number | null;
   supports_image_input: boolean;
   is_default: boolean;
   is_enabled: boolean;
@@ -779,9 +767,7 @@ export type ModelProviderResponsesDialect =
   | null;
 
 export const ModelProviderResponsesDialect = {
-  openai_responses: "openai_responses",
   ark_responses: "ark_responses",
-  deepseek_responses: "deepseek_responses",
 } as const;
 
 /**
@@ -798,10 +784,10 @@ export interface ModelProvider {
   base_url: string;
   api_key_masked: string;
   pricing: ProviderPricing | null;
-  /** Context window in K tokens; 1K = 1024 tokens */
-  context_window_k: number;
-  /** Maximum output in K tokens; 1K = 1024 tokens */
-  max_output_tokens_k: number;
+  /** Chat-only context window in K tokens; 1K = 1024 tokens */
+  context_window_k: number | null;
+  /** Chat-only maximum output in K tokens; 1K = 1024 tokens */
+  max_output_tokens_k: number | null;
   supports_image_input: boolean;
   is_default: boolean;
   is_enabled: boolean;
@@ -1073,9 +1059,7 @@ export type UpdateModelProviderInputResponsesDialect =
   | null;
 
 export const UpdateModelProviderInputResponsesDialect = {
-  openai_responses: "openai_responses",
   ark_responses: "ark_responses",
-  deepseek_responses: "deepseek_responses",
 } as const;
 
 export interface UpdateModelProviderInput {

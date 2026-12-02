@@ -42,7 +42,7 @@ func (s CanvasSettingsService) Update(ctx context.Context, a Actor, expected int
 		if err != nil || !provider.IsEnabled || provider.Kind != kind {
 			return CanvasSettings{}, BadRequest(slot + " requires an enabled " + kind + " provider in this workspace")
 		}
-		if selection.Parameters.MaxTokens != nil && *selection.Parameters.MaxTokens > provider.MaxOutputTokens {
+		if selection.Parameters.MaxTokens != nil && (provider.MaxOutputTokens == nil || *selection.Parameters.MaxTokens > *provider.MaxOutputTokens) {
 			return CanvasSettings{}, BadRequest("max_tokens exceeds the provider output budget")
 		}
 	}

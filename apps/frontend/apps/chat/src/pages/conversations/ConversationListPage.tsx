@@ -1,4 +1,4 @@
-import { ChatPrompt, type ApprovalPolicyValue, type PermissionProfileValue } from "@repo/ai-elements/conversation";
+import { ChatPrompt, type AuthorizationMode } from "@repo/ai-elements/conversation";
 import type { PromptInputValue } from "@repo/ai-elements/prompt-input";
 import { listProviders, type ModelProvider } from "@repo/api/admin";
 import { createConversation, type ReasoningEffort } from "@repo/api/chat";
@@ -18,8 +18,7 @@ export function ConversationListPage() {
   const bridge = getDesktopBridge();
   const navigate = useNavigate();
   const [location, setLocation] = useState<"cloud" | "local">("cloud");
-  const [approvalPolicy, setApprovalPolicy] = useState<ApprovalPolicyValue>("on-request");
-  const [permissionProfile, setPermissionProfile] = useState<PermissionProfileValue>(":workspace");
+  const [authorizationMode, setAuthorizationMode] = useState<AuthorizationMode>("ask-for-approval");
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const cloudDraft = useRef<{ settings: string; requestId: string } | null>(null);
@@ -85,8 +84,7 @@ export function ConversationListPage() {
           project,
           selectedModelId,
           reasoningEffort,
-          approvalPolicy,
-          permissionProfile,
+          authorizationMode,
           [],
         );
         try {
@@ -99,14 +97,13 @@ export function ConversationListPage() {
         void navigate(`/platform/chat/local/${thread.id}`);
         return;
       }
-      const settings = JSON.stringify([selectedModelId, reasoningEffort, approvalPolicy, permissionProfile]);
+      const settings = JSON.stringify([selectedModelId, reasoningEffort, authorizationMode]);
       if (cloudDraft.current?.settings !== settings) cloudDraft.current = { settings, requestId: randomId() };
       const conversation = await createConversation({
         request_id: cloudDraft.current.requestId,
         provider_id: selectedModelId,
         reasoning_effort: reasoningEffort,
-        approval_policy: approvalPolicy,
-        permission_profile: permissionProfile,
+        authorization_mode: authorizationMode,
       });
       const parts = await prepareCloudConversationRequest({
         conversationId: conversation.id,
@@ -127,12 +124,8 @@ export function ConversationListPage() {
   const footerControls = {
     footerStartRender: () => (
       <NewConversationStartControls
-        approvalPolicy={approvalPolicy}
-        permissionProfile={permissionProfile}
-        onChange={(value) => {
-          setApprovalPolicy(value.approvalPolicy);
-          setPermissionProfile(value.permissionProfile);
-        }}
+        authorizationMode={authorizationMode}
+        onChange={setAuthorizationMode}
         disabled={busy}
       />
     ),

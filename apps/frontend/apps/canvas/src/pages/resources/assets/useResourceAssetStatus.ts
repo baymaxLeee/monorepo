@@ -1,154 +1,112 @@
 import { toast } from "@repo/design-system";
-import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
 
-import { batchGetAssetReviews } from "@/api/assetReviews";
 import { asset, resource } from "@/domain";
+import { canvasQueries } from "@/queries/canvas";
 import { latestAssetReview } from "@/utils/assetReview";
 import t from "@/utils/i18n";
 
-import { batchGetResourceAssetGenerationStates, cancelResourceAssetGeneration } from "../domain/actions";
+import { cancelResourceAssetGeneration } from "../domain/actions";
 
-const GENERATION_STATUS_POLL_INTERVAL_MS = 3000;
 export function useResourceAssetStatus({
   files,
-  setFiles,
   projectId,
   resourceId,
   load,
   onChange,
 }: {
   files: resource.ResourceAsset[];
-  setFiles: Dispatch<SetStateAction<resource.ResourceAsset[]>>;
   projectId: string;
   resourceId: string;
   load: (showLoading?: boolean) => Promise<resource.ResourceAsset[] | undefined>;
   onChange: () => void;
 }) {
-  const [generatingFileIds, setGeneratingFileIds] = useState<Set<string>>(() => new Set());
-  const [generationFailures, setGenerationFailures] = useState<Map<string, { code?: string; message?: string }>>(
-    () => new Map(),
+  const [pendingRuns, setPendingRuns] = useState<Map<string, string>>(() => new Map());
+  const completedIdsRef = useRef(new Set<string>());
+  const runningFiles = files.filter(
+    (file) =>
+      file.GenerationState?.Status === resource.ResourceAssetGenerationRunStatus.QUEUED ||
+      file.GenerationState?.Status === resource.ResourceAssetGenerationRunStatus.RUNNING,
   );
-  const activeGenerationRunIdsRef = useRef<Map<string, string>>(new Map());
-
-  useEffect(() => {
-    const running = files.filter(
-      (file) =>
-        file.GenerationState?.Status === resource.ResourceAssetGenerationRunStatus.QUEUED ||
-        file.GenerationState?.Status === resource.ResourceAssetGenerationRunStatus.RUNNING,
-    );
-    activeGenerationRunIdsRef.current = new Map(
-      running.map((file) => [file.ResourceAssetID, file.GenerationState!.TaskRunID]),
-    );
-    setGeneratingFileIds(new Set(running.map((file) => file.ResourceAssetID)));
-    setGenerationFailures(
-      new Map(
-        files
-          .filter((file) => file.GenerationState?.Status === resource.ResourceAssetGenerationRunStatus.FAILED)
-          .map((file) => [
-            file.ResourceAssetID,
-            {
-              code: file.GenerationState?.ErrorCode,
-              message: file.GenerationState?.ErrorMessage,
-            },
-          ]),
-      ),
-    );
-  }, [files]);
-
-  useEffect(() => {
-    if (!generatingFileIds.size) return;
-    const timer = window.setTimeout(() => {
-      void batchGetResourceAssetGenerationStates(projectId, resourceId, [...generatingFileIds])
-        .then((states) => {
-          const statesByID = new Map(states.map((state) => [state.ResourceAssetID, state]));
-          const statuses = [...generatingFileIds].map((id) => {
-            const state = statesByID.get(id);
-            const generating =
-              state?.Status === resource.ResourceAssetGenerationRunStatus.QUEUED ||
-              state?.Status === resource.ResourceAssetGenerationRunStatus.RUNNING;
-            return {
-              failure:
-                state?.Status === resource.ResourceAssetGenerationRunStatus.FAILED
-                  ? { code: state.ErrorCode, message: state.ErrorMessage }
-                  : undefined,
-              id,
-              runId: state?.TaskRunID,
-              generating,
-            };
-          });
-          const completed = statuses.filter((status) => status.generating === false);
-          setGeneratingFileIds((current) => {
-            const next = new Set(current);
-            for (const status of statuses) {
-              if (status.generating === true && status.runId) {
-                next.add(status.id);
-                activeGenerationRunIdsRef.current.set(status.id, status.runId);
-              } else if (status.generating === false) {
-                next.delete(status.id);
-                activeGenerationRunIdsRef.current.delete(status.id);
-              }
-            }
-            return next;
-          });
-          setGenerationFailures((current) => {
-            const next = new Map(current);
-            for (const status of statuses) {
-              if (status.generating === true) next.delete(status.id);
-              else if (status.generating === false && status.failure) next.set(status.id, status.failure);
-              else if (status.generating === false) next.delete(status.id);
-            }
-            return next;
-          });
-          if (completed.length) {
-            void load(false);
-            onChange();
-          }
-        })
-        .catch(() => undefined);
-    }, GENERATION_STATUS_POLL_INTERVAL_MS);
-    return () => window.clearTimeout(timer);
-  }, [files, generatingFileIds, load, onChange, projectId, resourceId]);
-
-  useEffect(() => {
-    if (
-      !resourceId ||
-      !files.some(
-        (file) =>
-          latestAssetReview(file.Reviews)?.Status === asset.AssetReviewStatus.SUBMITTING ||
-          latestAssetReview(file.Reviews)?.Status === asset.AssetReviewStatus.PROCESSING,
-      )
-    ) {
-      return;
+  const polledIds = [...new Set([...runningFiles.map((file) => file.ResourceAssetID), ...pendingRuns.keys()])];
+  const statusQuery = useQuery(canvasQueries.resourceGenerationStates(projectId, resourceId, polledIds));
+  const statesById = new Map((statusQuery.data ?? []).map((state) => [state.ResourceAssetID, state]));
+  const generatingFileIds = new Set(
+    polledIds.filter((id) => {
+      const state = statesById.get(id);
+      return (
+        !state ||
+        state.Status === resource.ResourceAssetGenerationRunStatus.QUEUED ||
+        state.Status === resource.ResourceAssetGenerationRunStatus.RUNNING
+      );
+    }),
+  );
+  const generationFailures = new Map<string, { code?: string; message?: string }>();
+  for (const file of files) {
+    if (file.GenerationState?.Status === resource.ResourceAssetGenerationRunStatus.FAILED) {
+      generationFailures.set(file.ResourceAssetID, {
+        code: file.GenerationState.ErrorCode,
+        message: file.GenerationState.ErrorMessage,
+      });
     }
-    const timer = window.setTimeout(() => {
-      const assetIds = files.flatMap((file) => (file.CurrentAssetID ? [file.CurrentAssetID] : []));
-      void batchGetAssetReviews(projectId, assetIds)
-        .then((items) => {
-          const reviewsByAssetId = new Map(items.map((item) => [item.AssetID, item.Reviews]));
-          setFiles((current) =>
-            current.map((file) => ({
-              ...file,
-              Reviews: file.CurrentAssetID ? reviewsByAssetId.get(file.CurrentAssetID) : file.Reviews,
-            })),
-          );
-        })
-        .catch(() => undefined);
-    }, 3000);
-    return () => window.clearTimeout(timer);
-  }, [files, projectId, resourceId]);
+  }
+  for (const state of statusQuery.data ?? []) {
+    if (state.Status === resource.ResourceAssetGenerationRunStatus.FAILED) {
+      generationFailures.set(state.ResourceAssetID, { code: state.ErrorCode, message: state.ErrorMessage });
+    }
+  }
+  const activeRunIds = new Map(
+    polledIds.flatMap((id) => {
+      const runId =
+        statesById.get(id)?.TaskRunID ??
+        pendingRuns.get(id) ??
+        files.find((file) => file.ResourceAssetID === id)?.GenerationState?.TaskRunID;
+      return runId ? [[id, runId] as const] : [];
+    }),
+  );
+
+  useEffect(() => {
+    const completed = (statusQuery.data ?? []).filter(
+      (state) =>
+        state.Status !== resource.ResourceAssetGenerationRunStatus.QUEUED &&
+        state.Status !== resource.ResourceAssetGenerationRunStatus.RUNNING &&
+        !completedIdsRef.current.has(state.ResourceAssetID),
+    );
+    if (!completed.length) return;
+    for (const state of completed) completedIdsRef.current.add(state.ResourceAssetID);
+    setPendingRuns((current) => {
+      const next = new Map(current);
+      for (const state of completed) next.delete(state.ResourceAssetID);
+      return next;
+    });
+    void load();
+    onChange();
+  }, [load, onChange, statusQuery.data, statusQuery.dataUpdatedAt]);
+
+  const reviewAssetIds = files.flatMap((file) => {
+    const status = latestAssetReview(file.Reviews)?.Status;
+    return file.CurrentAssetID &&
+      (status === asset.AssetReviewStatus.SUBMITTING || status === asset.AssetReviewStatus.PROCESSING)
+      ? [file.CurrentAssetID]
+      : [];
+  });
+  const reviewsQuery = useQuery(canvasQueries.assetReviews(projectId, reviewAssetIds));
+  useEffect(() => {
+    if (reviewsQuery.data?.length) void load();
+  }, [load, reviewsQuery.dataUpdatedAt]);
 
   const stopGeneration = async (file: resource.ResourceAsset) => {
-    const runId = activeGenerationRunIdsRef.current.get(file.ResourceAssetID);
+    const runId = activeRunIds.get(file.ResourceAssetID);
     if (!runId) return;
     try {
       await cancelResourceAssetGeneration(projectId, resourceId, file.ResourceAssetID, runId);
-      activeGenerationRunIdsRef.current.delete(file.ResourceAssetID);
-      setGeneratingFileIds((current) => {
-        const next = new Set(current);
+      setPendingRuns((current) => {
+        const next = new Map(current);
         next.delete(file.ResourceAssetID);
         return next;
       });
-      void load(false);
+      void load();
       onChange();
     } catch {
       toast.add({
@@ -159,20 +117,18 @@ export function useResourceAssetStatus({
   };
 
   const updateGenerationRun = (id: string, runId?: string) => {
-    setGeneratingFileIds((current) => {
-      const next = new Set(current);
-      if (runId) next.add(id);
+    completedIdsRef.current.delete(id);
+    setPendingRuns((current) => {
+      const next = new Map(current);
+      if (runId) next.set(id, runId);
       else next.delete(id);
       return next;
     });
-    if (runId) activeGenerationRunIdsRef.current.set(id, runId);
-    else activeGenerationRunIdsRef.current.delete(id);
   };
   return {
     generatingFileIds,
     generationFailures,
     stopGeneration,
     updateGenerationRun,
-    resetGenerationFailures: () => setGenerationFailures(new Map()),
   };
 }

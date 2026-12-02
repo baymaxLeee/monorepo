@@ -19,8 +19,10 @@ function review(value: CanvasAssetReview): asset.AssetReview {
   };
 }
 
-export async function listAvailableBenefitPackages(): Promise<benefit_package.BenefitPackage[]> {
-  const response = await canvasListAvailableBenefitPackages();
+export async function listAvailableBenefitPackages(
+  options?: ApiRequestConfig,
+): Promise<benefit_package.BenefitPackage[]> {
+  const response = await canvasListAvailableBenefitPackages(options);
   return response.items.map((item) => ({
     PackageID: item.package_id,
     IsPreset: item.is_preset,
@@ -71,3 +73,4 @@ export async function batchGetAssetReviews(projectId: string, assetIds: string[]
   const response = await canvasBatchGetAssetReviews(projectId, { asset_ids: assetIds }, { signal });
   return response.items.map((item) => ({ AssetID: item.asset_id, Reviews: item.reviews.map(review) }));
 }
+import type { ApiRequestConfig } from "@repo/api";

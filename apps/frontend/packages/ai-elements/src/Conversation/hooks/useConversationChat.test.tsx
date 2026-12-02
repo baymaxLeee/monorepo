@@ -187,8 +187,7 @@ test("thread settings notice clears only after the selected settings are capture
     data: {
       providerId: "provider-2",
       reasoningEffort: "high",
-      approvalPolicy: "never",
-      permissionProfile: ":read-only",
+      authorizationMode: "full-access",
       settingsRevision: "2",
       effectiveAt: "next-step",
     },
@@ -197,8 +196,7 @@ test("thread settings notice clears only after the selected settings are capture
   expect(view.result.current.detail).toMatchObject({
     provider_id: "provider-2",
     reasoning_effort: "high",
-    approval_policy: "never",
-    permission_profile: ":read-only",
+    authorization_mode: "full-access",
   });
   expect(view.result.current.threadSettingsNotice).toEqual(
     expect.objectContaining({ providerId: "provider-2", effectiveAt: "next-step" }),
@@ -212,8 +210,7 @@ test("thread settings notice clears only after the selected settings are capture
     data: {
       providerId: "provider-2",
       reasoningEffort: "high",
-      approvalPolicy: "never",
-      permissionProfile: ":read-only",
+      authorizationMode: "full-access",
       settingsRevision: "2",
       effectiveAt: "current-step",
     },
@@ -226,8 +223,7 @@ test("thread settings notice clears only after the selected settings are capture
     data: {
       providerId: "provider-3",
       reasoningEffort: "max",
-      approvalPolicy: "on-request",
-      permissionProfile: ":workspace",
+      authorizationMode: "ask-for-approval",
       settingsRevision: "3",
       effectiveAt: "next-step",
     },
@@ -238,8 +234,7 @@ test("thread settings notice clears only after the selected settings are capture
     data: {
       providerId: "provider-3",
       reasoningEffort: "max",
-      approvalPolicy: "on-request",
-      permissionProfile: ":workspace",
+      authorizationMode: "ask-for-approval",
       settingsRevision: "2",
       effectiveAt: "current-step",
     },
@@ -253,8 +248,7 @@ test("thread settings notice clears only after the selected settings are capture
     data: {
       providerId: "provider-3",
       reasoningEffort: "max",
-      approvalPolicy: "on-request",
-      permissionProfile: ":workspace",
+      authorizationMode: "ask-for-approval",
       settingsRevision: "3",
       effectiveAt: "current-step",
     },
@@ -327,13 +321,18 @@ test("a detached active stream retries GET without polling the full conversation
   mocks.auth.mockResolvedValueOnce(
     new Response(null, {
       status: 204,
-      headers: { "x-agent-run-id": "detached-run", "x-agent-run-state": "active-detached" },
+      headers: {
+        "x-agent-run-id": "detached-run",
+        "x-agent-run-state": "active-detached",
+        "x-agent-attempt-epoch": "2",
+      },
     }),
   );
   await act(async () => {
     await mocks.transportFetch!("/api/chat-server/conversations/one/stream", { method: "GET" });
   });
   expect(view.result.current.activeRunId).toBe("detached-run");
+  expect(view.result.current.activeAttemptEpoch).toBe("2");
   await act(async () => vi.advanceTimersByTimeAsync(2_000));
   expect(mocks.reconnect).toHaveBeenCalledOnce();
   expect(mocks.fetch).toHaveBeenCalledTimes(historyReads);
@@ -346,13 +345,18 @@ test("a duplicate POST detached from its owner resumes instead of accepting an e
   mocks.auth.mockResolvedValueOnce(
     new Response('{"code":"active_run_detached"}', {
       status: 409,
-      headers: { "x-agent-run-id": "claimed-run", "x-agent-run-state": "active-detached" },
+      headers: {
+        "x-agent-run-id": "claimed-run",
+        "x-agent-run-state": "active-detached",
+        "x-agent-attempt-epoch": "3",
+      },
     }),
   );
   await act(async () => {
     await mocks.transportFetch!("/api/chat-server/conversations/one/stream", { method: "POST" });
   });
   expect(view.result.current.activeRunId).toBe("claimed-run");
+  expect(view.result.current.activeAttemptEpoch).toBe("3");
   await act(async () => vi.advanceTimersByTimeAsync(2_000));
   expect(mocks.reconnect).toHaveBeenCalledOnce();
   expect(mocks.fetch).toHaveBeenCalledTimes(historyReads);

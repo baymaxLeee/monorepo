@@ -26,6 +26,7 @@ type ProviderRepository interface {
 	BulkDelete(context.Context, []string, string, string) (int64, error)
 	Save(context.Context, domain.Provider) (domain.Provider, error)
 	SetDefault(context.Context, string, string, string) (domain.Provider, error)
+	ReconcileSystemSeeds(context.Context, []domain.Provider) error
 }
 
 type SecretCipher interface {

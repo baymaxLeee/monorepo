@@ -326,6 +326,45 @@ func (service *Service) ProxyConversation(ctx context.Context, scope AuthContext
 			return nil, err
 		}
 		requestBody = bytes.NewReader(encoded)
+	} else if isTurnSettingsSuffix(suffix) && method == http.MethodPatch {
+		if service.capabilities == nil {
+			return nil, errors.New("Runtime provider capability resolver is not configured")
+		}
+		var input struct {
+			AttemptEpoch      string  `json:"attempt_epoch"`
+			ProviderID        *string `json:"provider_id,omitempty"`
+			ReasoningEffort   *string `json:"reasoning_effort,omitempty"`
+			AuthorizationMode *string `json:"authorization_mode,omitempty"`
+		}
+		decoder := json.NewDecoder(body)
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&input); err != nil || input.AttemptEpoch == "" ||
+			(input.ProviderID == nil && input.ReasoningEffort == nil && input.AuthorizationMode == nil) {
+			return nil, BadRequest("attempt_epoch and at least one setting are required")
+		}
+		projected := map[string]any{"attempt_epoch": input.AttemptEpoch}
+		if input.ProviderID != nil {
+			if *input.ProviderID == "" {
+				return nil, BadRequest("provider_id cannot be empty")
+			}
+			provider, err := service.capabilities.ResolveProvider(ctx, scope, input.ProviderID)
+			if err != nil {
+				return nil, err
+			}
+			projected["provider_id"] = provider.ID
+			projected["model"] = provider.Model
+		}
+		if input.ReasoningEffort != nil {
+			projected["reasoning_effort"] = *input.ReasoningEffort
+		}
+		if input.AuthorizationMode != nil {
+			projected["authorization_mode"] = *input.AuthorizationMode
+		}
+		encoded, err := json.Marshal(projected)
+		if err != nil {
+			return nil, err
+		}
+		requestBody = bytes.NewReader(encoded)
 	} else if suffix == "/model" && method == http.MethodPatch {
 		if service.capabilities == nil {
 			return nil, errors.New("Runtime provider capability resolver is not configured")
@@ -378,6 +417,11 @@ func (service *Service) ProxyConversation(ctx context.Context, scope AuthContext
 		service.observeConversationTitle(ctx, scope, *product, projected)
 	}
 	return projected, nil
+}
+
+func isTurnSettingsSuffix(suffix string) bool {
+	parts := strings.Split(strings.TrimPrefix(suffix, "/"), "/")
+	return len(parts) == 3 && parts[0] == "turns" && parts[1] != "" && parts[2] == "settings"
 }
 
 func (service *Service) runtimeProviderSelection(ctx context.Context, headers http.Header, product Conversation, input map[string]any) (*string, error) {
@@ -572,11 +616,10 @@ func createConversationIntent(input CreateConversationInput) (ConversationIntent
 		RequestID         string  `json:"request_id"`
 		ProviderID        *string `json:"provider_id,omitempty"`
 		ReasoningEffort   *string `json:"reasoning_effort,omitempty"`
-		ApprovalPolicy    *string `json:"approval_policy,omitempty"`
-		PermissionProfile *string `json:"permission_profile,omitempty"`
+		AuthorizationMode *string `json:"authorization_mode,omitempty"`
 	}{
 		RequestID: input.RequestID, ProviderID: input.ProviderID, ReasoningEffort: input.ReasoningEffort,
-		ApprovalPolicy: input.ApprovalPolicy, PermissionProfile: input.PermissionProfile,
+		AuthorizationMode: input.AuthorizationMode,
 	})
 	if err != nil {
 		return ConversationIntent{}, err

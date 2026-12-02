@@ -113,20 +113,35 @@ const openapi = {
         parameters: [pathParam],
         requestBody: { required: true, content: { "application/json": { schema: ref("UpdateSessionModelInput") } } },
         responses: {
-          "200": jsonResponse("model and reasoning settings for the next model step", ref("Session")),
+          "200": jsonResponse("model and reasoning settings for future Turn admission", ref("Session")),
         },
       },
     },
-    "/sessions/{session_id}/execution-policy": {
+    "/sessions/{session_id}/authorization-mode": {
       patch: {
-        operationId: "updateSessionExecutionPolicy",
+        operationId: "updateSessionAuthorizationMode",
         parameters: [pathParam],
         requestBody: {
           required: true,
-          content: { "application/json": { schema: ref("UpdateSessionExecutionPolicyInput") } },
+          content: { "application/json": { schema: ref("UpdateSessionAuthorizationModeInput") } },
         },
         responses: {
-          "200": jsonResponse("execution policy settings for the next model step", ref("Session")),
+          "200": jsonResponse("authorization settings for future Turn admission", ref("Session")),
+        },
+      },
+    },
+    "/sessions/{session_id}/turns/{turn_id}/settings": {
+      patch: {
+        operationId: "updateTurnSettings",
+        parameters: [
+          pathParam,
+          { name: "turn_id", in: "path", required: true, schema: { type: "string", minLength: 1, maxLength: 32 } },
+        ],
+        requestBody: { required: true, content: { "application/json": { schema: ref("UpdateTurnSettingsInput") } } },
+        responses: {
+          "200": jsonResponse("settings for the next model step of one exact active Turn attempt", {
+            oneOf: [ref("AppliedTurnSettingsUpdate"), ref("UnavailableTurnSettingsUpdate")],
+          }),
         },
       },
     },
@@ -239,6 +254,10 @@ const openapi = {
                 description: "Active agent run id",
                 schema: { type: "string" },
               },
+              "x-agent-attempt-epoch": {
+                description: "Physical attempt epoch fencing settings updates for this active Turn",
+                schema: { type: "string", pattern: "^[1-9]\\d*$" },
+              },
             },
           },
           "204": {
@@ -251,6 +270,10 @@ const openapi = {
               "x-agent-run-state": {
                 description: "idle or active-detached",
                 schema: { type: "string", enum: ["idle", "active-detached"] },
+              },
+              "x-agent-attempt-epoch": {
+                description: "Physical attempt epoch when an active Turn is detached",
+                schema: { type: "string", pattern: "^[1-9]\\d*$" },
               },
             },
           },
@@ -268,6 +291,10 @@ const openapi = {
               "x-agent-run-id": {
                 description: "Agent run id used for observability",
                 schema: { type: "string" },
+              },
+              "x-agent-attempt-epoch": {
+                description: "Physical attempt epoch fencing settings updates for this active Turn",
+                schema: { type: "string", pattern: "^[1-9]\\d*$" },
               },
               "x-agent-run-started-at": {
                 description: "Admission time of a new logical Turn, consumed by Chat for conversation recency",
@@ -295,6 +322,10 @@ const openapi = {
               "x-agent-run-state": {
                 description: "resume or journal recovery state",
                 schema: { type: "string", enum: ["active-detached", "settled"] },
+              },
+              "x-agent-attempt-epoch": {
+                description: "Physical attempt epoch when the claimed Turn is still active",
+                schema: { type: "string", pattern: "^[1-9]\\d*$" },
               },
             },
           },
@@ -504,21 +535,16 @@ const openapi = {
           provider_id: { type: "string", maxLength: 32, nullable: true },
           model: { type: "string", maxLength: 128, nullable: true },
           reasoning_effort: { ...ref("ReasoningEffort"), nullable: true },
-          approval_policy: { ...ref("ApprovalPolicy"), nullable: true },
-          permission_profile: { ...ref("PermissionProfile"), nullable: true },
+          authorization_mode: { ...ref("AuthorizationMode"), nullable: true },
         },
       },
       ReasoningEffort: {
         type: "string",
         enum: ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
       },
-      ApprovalPolicy: {
+      AuthorizationMode: {
         type: "string",
-        enum: ["never", "on-request", "unless-trusted", "granular"],
-      },
-      PermissionProfile: {
-        type: "string",
-        enum: [":read-only", ":workspace", ":danger-full-access"],
+        enum: ["ask-for-approval", "risk-based-approval", "full-access"],
       },
       UpdateSessionModelInput: {
         type: "object",
@@ -530,14 +556,40 @@ const openapi = {
           reasoning_effort: ref("ReasoningEffort"),
         },
       },
-      UpdateSessionExecutionPolicyInput: {
+      UpdateSessionAuthorizationModeInput: {
         type: "object",
-        required: ["approval_policy", "permission_profile"],
+        required: ["authorization_mode"],
         additionalProperties: false,
         properties: {
-          approval_policy: ref("ApprovalPolicy"),
-          permission_profile: ref("PermissionProfile"),
+          authorization_mode: ref("AuthorizationMode"),
         },
+      },
+      UpdateTurnSettingsInput: {
+        type: "object",
+        required: ["attempt_epoch"],
+        additionalProperties: false,
+        properties: {
+          attempt_epoch: { type: "string", pattern: "^[1-9]\\d*$" },
+          provider_id: { type: "string", minLength: 1, maxLength: 32 },
+          model: { type: "string", minLength: 1, maxLength: 128 },
+          reasoning_effort: ref("ReasoningEffort"),
+          authorization_mode: ref("AuthorizationMode"),
+        },
+      },
+      AppliedTurnSettingsUpdate: {
+        type: "object",
+        required: ["status", "settings_revision"],
+        additionalProperties: false,
+        properties: {
+          status: { type: "string", enum: ["applied"] },
+          settings_revision: { type: "string", pattern: "^[1-9]\\d*$" },
+        },
+      },
+      UnavailableTurnSettingsUpdate: {
+        type: "object",
+        required: ["status"],
+        additionalProperties: false,
+        properties: { status: { type: "string", enum: ["target-unavailable"] } },
       },
       Session: {
         type: "object",
@@ -546,8 +598,7 @@ const openapi = {
           "model",
           "provider_id",
           "reasoning_effort",
-          "approval_policy",
-          "permission_profile",
+          "authorization_mode",
           "created_at",
           "updated_at",
           "revision",
@@ -558,8 +609,7 @@ const openapi = {
           model: { type: "string" },
           provider_id: { type: "string" },
           reasoning_effort: ref("ReasoningEffort"),
-          approval_policy: ref("ApprovalPolicy"),
-          permission_profile: ref("PermissionProfile"),
+          authorization_mode: ref("AuthorizationMode"),
           created_at: { type: "string", format: "date-time" },
           updated_at: { type: "string", format: "date-time" },
           revision: { type: "integer", minimum: 0 },
@@ -762,8 +812,7 @@ const openapi = {
           "model",
           "provider_id",
           "reasoning_effort",
-          "approval_policy",
-          "permission_profile",
+          "authorization_mode",
           "created_at",
           "updated_at",
           "revision",
@@ -773,6 +822,7 @@ const openapi = {
           "branches",
           "attachments",
           "active_run_id",
+          "active_attempt_epoch",
           "latest_run_id",
         ],
         properties: {
@@ -780,8 +830,7 @@ const openapi = {
           model: { type: "string" },
           provider_id: { type: "string" },
           reasoning_effort: ref("ReasoningEffort"),
-          approval_policy: ref("ApprovalPolicy"),
-          permission_profile: ref("PermissionProfile"),
+          authorization_mode: ref("AuthorizationMode"),
           created_at: { type: "string", format: "date-time" },
           updated_at: { type: "string", format: "date-time" },
           revision: { type: "integer", minimum: 0 },
@@ -791,6 +840,7 @@ const openapi = {
           branches: { type: "array", items: ref("MessageBranchGroup") },
           attachments: { type: "array", items: ref("SessionFile") },
           active_run_id: { type: "string", nullable: true },
+          active_attempt_epoch: { type: "string", pattern: "^[1-9]\\d*$", nullable: true },
           latest_run_id: { type: "string", nullable: true },
         },
       },

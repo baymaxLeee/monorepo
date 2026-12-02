@@ -7,7 +7,7 @@ import { BatchDeleteCanvasNodes, ConnectCanvasNodes, DeleteCanvasEdge } from "@/
 import t from "@/utils/i18n";
 
 import { canvasRequestErrorMessage } from "../../domain/actions";
-import { useStudioMutationCoordinator } from "../../store";
+import { useStudioStore } from "../../store";
 import type { CanvasFlowNode } from "./canvasNodeTypes";
 import type { resolveCanvasConnection } from "./connectionPolicy";
 import { canvasNodeInputWarning } from "./nodeProtocol";
@@ -36,7 +36,7 @@ export function useCanvasConnections({
   ) => ReturnType<typeof resolveCanvasConnection>;
   onDeleteStoryboardDraft: (nodeId: string) => Promise<boolean>;
 }) {
-  const enqueueCanvasMutation = useStudioMutationCoordinator().enqueue;
+  const enqueueCanvasMutation = useStudioStore((state) => state.enqueue);
 
   const pendingConnectionKeysRef = useRef(new Set<string>());
   const deleteNodes = useCallback(

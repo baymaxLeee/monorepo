@@ -179,9 +179,7 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
     await execute('fetch("/api/iam-server/test-login", { method: "POST", credentials: "include" })');
     assert.equal((await execute("desktop.refreshSession()")).accessToken, "fixture-token");
     await assert.rejects(
-      execute(
-        `desktop.createThread(${JSON.stringify(workspace)}, "provider", "medium", "on-request", ":workspace", [])`,
-      ),
+      execute(`desktop.createThread(${JSON.stringify(workspace)}, "provider", "medium", "ask-for-approval", [])`),
     );
     const installed = await execute("desktop.importLocalPlugin()");
     assert.deepEqual(installed, { pluginId: "style@local", displayName: "style" });
@@ -189,7 +187,7 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
     const selectedWorkspace = await execute("desktop.selectWorkspace()");
     assert.equal(selectedWorkspace, workspace);
     const thread = await execute(
-      `desktop.createThread(${JSON.stringify(workspace)}, "provider", "medium", "on-request", ":workspace", [{pluginId: "style@local", origin: "local"}])`,
+      `desktop.createThread(${JSON.stringify(workspace)}, "provider", "medium", "ask-for-approval", [{pluginId: "style@local", origin: "local"}])`,
     );
     assert.equal(thread.mode, "local");
     const projectFile = join(thread.workspace, "原件.txt");

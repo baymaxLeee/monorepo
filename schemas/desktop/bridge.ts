@@ -2,8 +2,7 @@ import type { UIMessage, UIMessageChunk } from "ai";
 
 export type LocalReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
-export type LocalApprovalPolicy = "never" | "on-request" | "unless-trusted" | "granular";
-export type LocalPermissionProfileId = ":read-only" | ":workspace" | ":danger-full-access";
+export type LocalAuthorizationMode = "ask-for-approval" | "risk-based-approval" | "full-access";
 
 export interface LocalClientCapabilities {
   uiAgent?: "ui-sdk";
@@ -68,8 +67,7 @@ export interface LocalThread {
   workspace: string;
   providerId: string;
   reasoningEffort: LocalReasoningEffort;
-  approvalPolicy: LocalApprovalPolicy;
-  permissionProfile: LocalPermissionProfileId;
+  authorizationMode: LocalAuthorizationMode;
   pluginActivations: LocalPluginActivation[];
   clientCapabilities?: LocalClientCapabilities;
   status: "idle" | "running" | "waiting" | "interrupted" | "cancelled" | "error";
@@ -116,8 +114,7 @@ export interface DesktopBridge {
     workspace: string,
     providerId: string,
     reasoningEffort: LocalReasoningEffort,
-    approvalPolicy: LocalApprovalPolicy,
-    permissionProfile: LocalPermissionProfileId,
+    authorizationMode: LocalAuthorizationMode,
     pluginActivations: LocalPluginActivation[],
   ): Promise<LocalThread>;
   referenceFile(id: string, file: File): Promise<string>;
@@ -158,11 +155,7 @@ export interface DesktopBridge {
     messageId: string,
     mode: "follow-up" | "next-turn",
   ): Promise<{ admission: "accepted" | "duplicate"; turnId: string }>;
-  setExecutionPolicy(
-    id: string,
-    approvalPolicy: LocalApprovalPolicy,
-    permissionProfile: LocalPermissionProfileId,
-  ): Promise<void>;
+  setAuthorizationMode(id: string, authorizationMode: LocalAuthorizationMode): Promise<void>;
   setModelBinding(id: string, providerId: string, reasoningEffort: LocalReasoningEffort): Promise<void>;
   stop(id: string): Promise<void>;
   removeThread(id: string): Promise<boolean>;

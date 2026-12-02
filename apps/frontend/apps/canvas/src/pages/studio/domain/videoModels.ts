@@ -60,11 +60,15 @@ export interface StudioModelOptions {
 }
 
 /** 创意工坊顶层一次拉取全部所需模型，再按类型和能力拆分给各消费模块。 */
-export async function listStudioModels(projectId: string): Promise<StudioModelOptions> {
-  const models = await listGrantedProjectModelDetails(projectId, {
-    Types: [MODEL_TYPE_VISION, MODEL_TYPE_TEXT],
-    Statuses: ["Running"],
-  });
+export async function listStudioModels(projectId: string, request?: ApiRequestConfig): Promise<StudioModelOptions> {
+  const models = await listGrantedProjectModelDetails(
+    projectId,
+    {
+      Types: [MODEL_TYPE_VISION, MODEL_TYPE_TEXT],
+      Statuses: ["Running"],
+    },
+    request,
+  );
   const visionModels = models.filter((model) => model.Type === MODEL_TYPE_VISION);
   const textModels = models.filter((model) => model.Type === MODEL_TYPE_TEXT);
   return {
@@ -80,3 +84,4 @@ export async function listStudioModels(projectId: string): Promise<StudioModelOp
 export function videoModelLabel(modelId: string, options: VideoModelOption[]): string {
   return options.find((item) => item.id === modelId)?.name ?? modelId;
 }
+import type { ApiRequestConfig } from "@repo/api";

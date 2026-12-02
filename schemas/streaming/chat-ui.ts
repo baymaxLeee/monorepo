@@ -82,8 +82,7 @@ export const chatDataPartSchemas = {
     .object({
       providerId: z.string().min(1).max(32),
       reasoningEffort: z.enum(["none", "minimal", "low", "medium", "high", "xhigh", "max"]),
-      approvalPolicy: z.enum(["never", "on-request", "unless-trusted", "granular"]),
-      permissionProfile: z.enum([":read-only", ":workspace", ":danger-full-access"]),
+      authorizationMode: z.enum(["ask-for-approval", "risk-based-approval", "full-access"]),
       settingsRevision: z.string().min(1).max(40),
       effectiveAt: z.enum(["next-step", "current-step"]),
     })

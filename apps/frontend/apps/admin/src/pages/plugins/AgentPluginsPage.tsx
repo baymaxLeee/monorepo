@@ -2,7 +2,6 @@ import {
   type AgentPluginListItem,
   type AgentPluginManifestInput,
   installAgentPlugin,
-  listAgentPlugins,
   publishAgentPlugin,
   setAgentPluginEnabled,
   uninstallAgentPlugin,
@@ -36,9 +35,11 @@ import {
   toast,
 } from "@repo/design-system";
 import { getErrorMessage } from "@repo/shared";
-import { useCallback, useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
 
 import { useAdminIdentity } from "../../identity";
+import { adminQueries, adminQueryKeys } from "../../queries/admin";
 import {
   type InstallValues,
   InstallDialog,
@@ -59,24 +60,32 @@ function status(item: AgentPluginListItem) {
 
 export function AgentPluginsPage() {
   const { isSuperAdmin } = useAdminIdentity();
-  const [plugins, setPlugins] = useState<AgentPluginListItem[] | null>(null);
   const [installing, setInstalling] = useState<AgentPluginListItem | null>(null);
   const [publishOpen, setPublishOpen] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const queryClient = useQueryClient();
+  const pluginsQuery = useQuery(adminQueries.plugins());
+  const plugins = pluginsQuery.data;
+  const refreshPlugins = () => queryClient.invalidateQueries({ queryKey: adminQueryKeys.plugins });
+  const publishMutation = useMutation({
+    mutationFn: (values: Parameters<typeof publishAgentPlugin>[0]) => publishAgentPlugin(values),
+    onSuccess: refreshPlugins,
+  });
+  const installMutation = useMutation({
+    mutationFn: ({ pluginId, values }: { pluginId: string; values: Parameters<typeof installAgentPlugin>[1] }) =>
+      installAgentPlugin(pluginId, values),
+    onSuccess: refreshPlugins,
+  });
+  const toggleMutation = useMutation({
+    mutationFn: ({ pluginId, enabled }: { pluginId: string; enabled: boolean }) =>
+      setAgentPluginEnabled(pluginId, { enabled }),
+    onSuccess: refreshPlugins,
+  });
+  const uninstallMutation = useMutation({
+    mutationFn: (pluginId: string) => uninstallAgentPlugin(pluginId),
+    onSuccess: refreshPlugins,
+  });
   const publishForm = usePublishPluginForm();
   const installForm = useInstallPluginForm();
-
-  const load = useCallback(() => {
-    setLoading(true);
-    setError(null);
-    listAgentPlugins({ skipErrorNotify: true })
-      .then(setPlugins)
-      .catch((cause) => setError(getErrorMessage(cause)))
-      .finally(() => setLoading(false));
-  }, []);
-
-  useEffect(() => load(), [load]);
 
   function openInstall(plugin: AgentPluginListItem) {
     setInstalling(plugin);
@@ -90,7 +99,7 @@ export function AgentPluginsPage() {
 
   async function publish(values: PublishValues) {
     try {
-      await publishAgentPlugin({
+      await publishMutation.mutateAsync({
         manifest: JSON.parse(values.manifest) as AgentPluginManifestInput,
         installPolicy: values.installPolicy,
         availability: values.availability,
@@ -98,38 +107,37 @@ export function AgentPluginsPage() {
       });
       toast.add({ type: "success", title: "插件 Release 已发布" });
       setPublishOpen(false);
-      load();
     } catch {}
   }
 
   async function install(values: InstallValues) {
     if (!installing) return;
     try {
-      await installAgentPlugin(installing.pluginId, {
-        releaseDigest: values.releaseDigest,
-        enabled: values.enabled,
-        config: parseRecord(values.config),
-        secrets: parseRecord(values.secrets),
+      await installMutation.mutateAsync({
+        pluginId: installing.pluginId,
+        values: {
+          releaseDigest: values.releaseDigest,
+          enabled: values.enabled,
+          config: parseRecord(values.config),
+          secrets: parseRecord(values.secrets),
+        },
       });
       toast.add({ type: "success", title: `${installing.displayName} 已安装` });
       setInstalling(null);
-      load();
     } catch {}
   }
 
   async function toggle(plugin: AgentPluginListItem, enabled: boolean) {
     try {
-      await setAgentPluginEnabled(plugin.pluginId, { enabled });
-      load();
+      await toggleMutation.mutateAsync({ pluginId: plugin.pluginId, enabled });
     } catch {}
   }
 
   async function uninstall(plugin: AgentPluginListItem) {
     if (!window.confirm(`确认从当前工作空间卸载「${plugin.displayName}」？`)) return;
     try {
-      await uninstallAgentPlugin(plugin.pluginId);
+      await uninstallMutation.mutateAsync(plugin.pluginId);
       toast.add({ type: "success", title: "插件已卸载" });
-      load();
     } catch {}
   }
 
@@ -144,25 +152,27 @@ export function AgentPluginsPage() {
           </PageDescription>
         </PageHeaderContent>
         <PageActions>
-          <Button variant="outline" onClick={load} disabled={loading}>
+          <Button variant="outline" onClick={() => pluginsQuery.refetch()} disabled={pluginsQuery.isFetching}>
             刷新
           </Button>
           {isSuperAdmin ? <Button onClick={() => setPublishOpen(true)}>发布 Release</Button> : null}
         </PageActions>
       </PageHeader>
-      {error ? (
+      {pluginsQuery.error ? (
         <Alert variant="destructive">
           <AlertTitle>插件列表加载失败</AlertTitle>
-          <AlertDescription>{error}</AlertDescription>
+          <AlertDescription>{getErrorMessage(pluginsQuery.error)}</AlertDescription>
         </Alert>
       ) : null}
       <Card>
         <CardHeader>
           <CardTitle>插件资源</CardTitle>
-          <CardDescription>{loading ? "加载中…" : plugins ? `共 ${plugins.length} 个` : "暂无数据"}</CardDescription>
+          <CardDescription>
+            {pluginsQuery.isPending ? "加载中…" : plugins ? `共 ${plugins.length} 个` : "暂无数据"}
+          </CardDescription>
         </CardHeader>
         <CardContent>
-          {loading ? (
+          {pluginsQuery.isPending ? (
             <div className="space-y-3">
               <Skeleton className="h-10 w-full" />
               <Skeleton className="h-10 w-full" />

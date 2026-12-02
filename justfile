@@ -31,10 +31,7 @@ up-sandbox:
     @just build-sandbox-runtime
     docker compose --profile sandbox up -d --build sandbox-proxy
 
-reset-demo-data:
-    @./scripts/reset-demo-data.sh
-
-# Recreate disposable local application data while retaining IAM and Admin.
+# Recreate all local application data from migrations and reviewed seeds.
 reset-application-data:
     @./scripts/reset-application-data.sh
 

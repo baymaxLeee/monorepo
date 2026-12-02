@@ -1,16 +1,19 @@
+import { readFileSync } from "node:fs";
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import { COMPACTION_STATE_VERSION, type ResolvedTurnPluginSnapshot } from "@repo/agent-runtime";
 import { afterEach, expect, it } from "vitest";
 
 import type { LocalThread } from "../contracts/bridge.generated";
-import { LocalJournal } from "../electron/runtime/journal";
+import { LocalJournal, localRuntimeDigest } from "../electron/runtime/journal";
 
 const directories: string[] = [];
-const removeListIndexes = "DROP INDEX threads_recent; DROP INDEX threads_project_recent; DROP INDEX items_by_parent;";
+const runtimePersistenceCore = JSON.parse(
+  readFileSync(resolve(process.cwd(), "../../schemas/runtime/persistence-core.json"), "utf8"),
+) as Record<string, string[]>;
 
 afterEach(async () => {
   for (const directory of directories.splice(0)) await rm(directory, { recursive: true, force: true });
@@ -24,8 +27,7 @@ function thread(id: string, title: string): LocalThread {
     workspace: "/project",
     providerId: "provider",
     reasoningEffort: "medium",
-    approvalPolicy: "on-request",
-    permissionProfile: ":workspace",
+    authorizationMode: "ask-for-approval",
     pluginActivations: [],
     status: "idle",
     turnId: "33333333-3333-4333-8333-333333333333",
@@ -39,13 +41,21 @@ function thread(id: string, title: string): LocalThread {
   };
 }
 
-function replaceMetadata(directory: string, id: string, update: (value: Record<string, unknown>) => void): void {
-  const database = new DatabaseSync(join(directory, "runtime-v2.sqlite"));
-  const row = database.prepare("SELECT metadata FROM threads WHERE id=?").get(id);
-  if (!row) throw new Error("missing test thread");
-  const metadata = JSON.parse(String(row.metadata)) as Record<string, unknown>;
-  update(metadata);
-  database.prepare("UPDATE threads SET metadata=? WHERE id=?").run(JSON.stringify(metadata), id);
+function clearContextUsage(directory: string, id: string): void {
+  const database = new DatabaseSync(join(directory, "runtime-v3.sqlite"));
+  database.prepare("UPDATE local_thread_state SET context_usage=NULL WHERE thread_id=?").run(id);
+  database.close();
+}
+
+function corruptAuthorizationMode(directory: string, id: string, authorizationMode: string): void {
+  const database = new DatabaseSync(join(directory, "runtime-v3.sqlite"));
+  database.exec("PRAGMA ignore_check_constraints=ON");
+  database
+    .prepare(
+      `UPDATE thread_settings SET authorization_mode=?
+       WHERE thread_id=? AND revision=(SELECT max(revision) FROM thread_settings WHERE thread_id=?)`,
+    )
+    .run(authorizationMode, id, id);
   database.close();
 }
 
@@ -65,6 +75,56 @@ function pluginSnapshot(): ResolvedTurnPluginSnapshot {
   };
 }
 
+function captureLocalModelStep(journal: LocalJournal, value: LocalThread, model: string): void {
+  const turnId = value.turnId;
+  if (!turnId) throw new Error("test Turn is missing");
+  const binding = journal.recoveryBinding(turnId);
+  const instructions = "instructions";
+  const providerBinding = {
+    id: value.providerId,
+    model,
+    baseUrl: "desktop-relay://inference",
+    contextWindow: 128_000,
+    maxOutputTokens: 8_192,
+    supportsImageInput: true,
+    providerKind: "desktop_relay",
+  };
+  journal.persistRecoveryBoundary(turnId, {
+    historyMessageId: binding.historyMessageId,
+    historyRevision: binding.historyRevision,
+    historyDigest: localRuntimeDigest(value.messages),
+    instructionDigest: localRuntimeDigest(instructions),
+    toolCatalogDigest: localRuntimeDigest([]),
+    workspaceDigest: localRuntimeDigest(value.workspace),
+    compactorVersion: "runtime-context-projection-v2",
+    remoteBinding: null,
+    snapshot: {
+      schemaVersion: 3,
+      execution: {
+        operation: binding.operation,
+        assistantMessageId: "assistant",
+        reasoningEffort: value.reasoningEffort,
+        authorizationMode: value.authorizationMode,
+        pluginActivations: [],
+        skills: [],
+        generateTitle: false,
+        activeSkillName: null,
+        instructions,
+        providerBinding,
+      },
+    },
+  });
+  const target = journal.activeTurnSettingsTarget(turnId);
+  if (!target) throw new Error("test Turn settings target is missing");
+  const step = journal.captureStep(target, {
+    reasoningEffort: value.reasoningEffort,
+    authorizationMode: value.authorizationMode,
+    instructions,
+    providerBinding,
+  });
+  journal.finishStep(turnId, step);
+}
+
 it("persists one append-only thread rollout in the kernel database", async () => {
   const directory = await mkdtemp(join(tmpdir(), "runtime-journal-"));
   directories.push(directory);
@@ -73,14 +133,14 @@ it("persists one append-only thread rollout in the kernel database", async () =>
   const value = thread(id, "first");
   journal.save(value);
 
-  const database = new DatabaseSync(join(directory, "runtime-v2.sqlite"));
+  const database = new DatabaseSync(join(directory, "runtime-v3.sqlite"));
   const tables = database
     .prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
     .all()
     .map((row) => String(row.name));
   expect(tables).toContain("thread_turns");
   expect(tables).not.toContain("turns");
-  expect(database.prepare("PRAGMA user_version").get()?.user_version).toBe(8);
+  expect(database.prepare("PRAGMA user_version").get()?.user_version).toBe(12);
   database.close();
   value.messages.push({ id: `${id}-assistant`, role: "assistant", parts: [{ type: "text", text: "done" }] });
   journal.save(value);
@@ -98,6 +158,457 @@ it("persists one append-only thread rollout in the kernel database", async () =>
   reopened.close();
 });
 
+it("keeps immutable item versions behind the current tree projection", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "runtime-item-versions-"));
+  directories.push(directory);
+  const journal = new LocalJournal(directory);
+  const value = thread("item-versions", "first");
+  journal.save(value);
+  value.messages[0] = { ...value.messages[0]!, parts: [{ type: "text", text: "second" }] };
+  value.updatedAt = "2026-01-01T00:00:01.000Z";
+  journal.save(value);
+  journal.save(value);
+
+  const database = new DatabaseSync(join(directory, "runtime-v3.sqlite"));
+  try {
+    const versions = database
+      .prepare(`SELECT revision,json_extract(content,'$.parts[0].text') AS text
+        FROM thread_item_versions WHERE thread_id=? AND item_id=? ORDER BY revision`)
+      .all(value.id, value.messages[0]!.id);
+    expect(versions).toEqual([
+      { revision: 1, text: "first" },
+      { revision: 2, text: "second" },
+    ]);
+    const triggers = database
+      .prepare(`SELECT name,sql FROM sqlite_master
+        WHERE type='trigger' AND tbl_name='thread_items' ORDER BY name`)
+      .all();
+    for (const trigger of triggers) database.exec(`DROP TRIGGER ${String(trigger.name)}`);
+    database
+      .prepare("UPDATE thread_items SET content=?,status='failed' WHERE thread_id=? AND id=?")
+      .run(JSON.stringify({ version: 2, parts: [{ type: "text", text: "corrupt" }] }), value.id, value.messages[0]!.id);
+    for (const trigger of triggers) database.exec(String(trigger.sql));
+
+    expect(journal.rebuildItemProjection(value.id, value.messages[0]!.id)).toBe(true);
+    expect(journal.rebuildItemProjection(value.id, value.messages[0]!.id)).toBe(false);
+    expect(
+      database
+        .prepare(`SELECT revision,status,json_extract(content,'$.parts[0].text') AS text
+          FROM thread_items WHERE thread_id=? AND id=?`)
+        .get(value.id, value.messages[0]!.id),
+    ).toEqual({ revision: 2, status: "ok", text: "second" });
+    expect(
+      database
+        .prepare("SELECT count(*) AS count FROM thread_item_versions WHERE thread_id=? AND item_id=?")
+        .get(value.id, value.messages[0]!.id)?.count,
+    ).toBe(2);
+  } finally {
+    database.close();
+    journal.close();
+  }
+});
+
+it("freezes every model step and fences unconfirmed local tool effects", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "runtime-recovery-ledger-"));
+  directories.push(directory);
+  const journal = new LocalJournal(directory);
+  const value = thread("recovery-ledger", "run");
+  value.status = "running";
+  journal.save(value, false, undefined, "model");
+  const binding = journal.recoveryBinding(value.turnId!);
+  const instructions = "instructions";
+  const providerBinding = {
+    id: "provider",
+    model: "model",
+    baseUrl: "desktop-relay://inference",
+    contextWindow: 128_000,
+    maxOutputTokens: 8_192,
+    supportsImageInput: true,
+    providerKind: "desktop_relay",
+  };
+  journal.persistRecoveryBoundary(value.turnId!, {
+    historyMessageId: binding.historyMessageId,
+    historyRevision: binding.historyRevision,
+    historyDigest: localRuntimeDigest(value.messages),
+    instructionDigest: localRuntimeDigest(instructions),
+    toolCatalogDigest: localRuntimeDigest(["write_file"]),
+    workspaceDigest: localRuntimeDigest(value.workspace),
+    compactorVersion: "runtime-context-projection-v2",
+    remoteBinding: null,
+    snapshot: {
+      schemaVersion: 3,
+      execution: {
+        operation: binding.operation,
+        assistantMessageId: "assistant",
+        reasoningEffort: value.reasoningEffort,
+        authorizationMode: value.authorizationMode,
+        pluginActivations: [],
+        skills: [],
+        generateTitle: false,
+        activeSkillName: null,
+        instructions,
+        providerBinding,
+      },
+    },
+  });
+  const stepTarget = journal.activeTurnSettingsTarget(value.turnId!);
+  expect(stepTarget).not.toBeNull();
+  const step = journal.captureStep(stepTarget!, {
+    reasoningEffort: value.reasoningEffort,
+    authorizationMode: value.authorizationMode,
+    instructions,
+    providerBinding,
+  });
+  expect(step).toBe(0);
+  journal.finishStep(value.turnId!, step);
+
+  const effects = journal.toolEffectJournal(value.turnId!);
+  await expect(effects.claim({ toolCallId: "call-1", toolName: "write_file", input: { path: "a" } })).resolves.toEqual({
+    state: "execute",
+  });
+  await effects.settle({ toolCallId: "call-1", status: "completed", output: { ok: true }, durationMs: 1 });
+  await expect(effects.claim({ toolCallId: "call-1", toolName: "write_file", input: { path: "a" } })).resolves.toEqual({
+    state: "replay",
+    output: { ok: true },
+  });
+  await effects.claim({ toolCallId: "call-2", toolName: "write_file", input: { path: "b" } });
+
+  expect(journal.claimStartupRecoveries()).toEqual({
+    recover: [],
+    interrupt: [
+      {
+        threadId: value.id,
+        error: "应用退出时存在未确认的工具副作用，已阻止自动重放",
+      },
+    ],
+  });
+  journal.close();
+});
+
+it("implements the host-neutral Runtime persistence core", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "runtime-core-schema-"));
+  directories.push(directory);
+  const journal = new LocalJournal(directory);
+  journal.close();
+  const database = new DatabaseSync(join(directory, "runtime-v3.sqlite"));
+  try {
+    for (const [table, required] of Object.entries(runtimePersistenceCore)) {
+      const columns = database
+        .prepare(`PRAGMA table_info(${table})`)
+        .all()
+        .map((row) => String(row.name));
+      expect(columns, table).toEqual(expect.arrayContaining([...required]));
+    }
+    const turnColumns = database
+      .prepare("PRAGMA table_info(thread_turns)")
+      .all()
+      .map((row) => String(row.name));
+    expect(turnColumns).not.toContain("provider_id");
+    expect(turnColumns).not.toContain("model");
+    const stepForeignKeys = database.prepare("PRAGMA foreign_key_list(turn_steps)").all();
+    expect(stepForeignKeys).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ table: "thread_settings", from: "settings_revision", to: "revision" }),
+        expect.objectContaining({ table: "thread_turns", from: "thread_id", to: "thread_id" }),
+      ]),
+    );
+    expect(database.prepare("PRAGMA foreign_key_list(threads)").all()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ table: "thread_settings", from: "current_settings_revision", to: "revision" }),
+      ]),
+    );
+    expect(database.prepare("PRAGMA foreign_key_list(turn_attempts)").all()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ table: "thread_settings", from: "settings_revision", to: "revision" }),
+        expect.objectContaining({ table: "thread_settings", from: "next_settings_revision", to: "revision" }),
+      ]),
+    );
+  } finally {
+    database.close();
+  }
+});
+
+it("keeps current Thread settings separate from the settings frozen by an active Turn", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "runtime-settings-owner-"));
+  directories.push(directory);
+  const journal = new LocalJournal(directory);
+  const value = thread("settings-owner", "owner");
+  value.status = "running";
+  journal.save(value);
+  expect(journal.turnSettings(value.turnId!)).toMatchObject({ authorizationMode: "ask-for-approval" });
+
+  value.authorizationMode = "full-access";
+  value.updatedAt = "2026-01-01T00:00:01.000Z";
+  journal.save(value);
+  expect(journal.settingsRevision(value.id)).toBe(2);
+  expect(journal.metadata(value.id).authorizationMode).toBe("full-access");
+  expect(journal.turnSettings(value.turnId!).authorizationMode).toBe("ask-for-approval");
+
+  journal.save(value);
+  expect(journal.settingsRevision(value.id)).toBe(2);
+  journal.close();
+});
+
+it("keeps active next-step settings independent from future Thread settings", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "runtime-divergent-settings-"));
+  directories.push(directory);
+  const journal = new LocalJournal(directory);
+  const value = thread("divergent-settings", "settings");
+  value.status = "running";
+  journal.save(value, false, undefined, "initial-model");
+
+  const binding = journal.recoveryBinding(value.turnId!);
+  const providerBinding = {
+    id: value.providerId,
+    model: "initial-model",
+    baseUrl: "desktop-relay://inference",
+    contextWindow: 128_000,
+    maxOutputTokens: 8_192,
+    supportsImageInput: true,
+    providerKind: "desktop_relay",
+  };
+  journal.persistRecoveryBoundary(value.turnId!, {
+    historyMessageId: binding.historyMessageId,
+    historyRevision: binding.historyRevision,
+    historyDigest: localRuntimeDigest(value.messages),
+    instructionDigest: localRuntimeDigest("instructions"),
+    toolCatalogDigest: localRuntimeDigest([]),
+    workspaceDigest: localRuntimeDigest(value.workspace),
+    compactorVersion: "runtime-context-projection-v2",
+    remoteBinding: null,
+    snapshot: {
+      schemaVersion: 3,
+      execution: {
+        operation: binding.operation,
+        assistantMessageId: "assistant",
+        reasoningEffort: value.reasoningEffort,
+        authorizationMode: value.authorizationMode,
+        pluginActivations: [],
+        skills: [],
+        generateTitle: false,
+        activeSkillName: null,
+        instructions: "instructions",
+        providerBinding,
+      },
+    },
+  });
+
+  value.authorizationMode = "full-access";
+  value.updatedAt = "2026-01-01T00:00:01.000Z";
+  journal.save(value);
+  const activeTarget = journal.activeTurnSettingsTarget(value.turnId!);
+  expect(activeTarget).not.toBeNull();
+  expect(
+    journal.updateTurnSettings(activeTarget!, {
+      providerId: value.providerId,
+      model: "active-model",
+      reasoningEffort: "high",
+      authorizationMode: "risk-based-approval",
+    }),
+  ).toMatchObject({ revision: 3 });
+  const stepTarget = journal.activeTurnSettingsTarget(value.turnId!);
+  expect(stepTarget).not.toBeNull();
+  const step = journal.captureStep(stepTarget!, {
+    reasoningEffort: "high",
+    authorizationMode: "risk-based-approval",
+    instructions: "active instructions",
+    providerBinding: { ...providerBinding, model: "active-model" },
+  });
+  journal.finishStep(value.turnId!, step);
+  value.messages.push({ id: "divergent-assistant", role: "assistant", parts: [{ type: "text", text: "done" }] });
+  value.updatedAt = "2026-01-01T00:00:02.000Z";
+  journal.save(value);
+
+  expect(journal.metadata(value.id)).toMatchObject({
+    authorizationMode: "full-access",
+    reasoningEffort: "medium",
+  });
+  expect(journal.turnSettings(value.turnId!)).toMatchObject({
+    authorizationMode: "risk-based-approval",
+    reasoningEffort: "high",
+  });
+  expect(journal.claimStartupRecoveries()).toEqual({
+    recover: [{ threadId: value.id, decision: "resume-next-step" }],
+    interrupt: [],
+  });
+  expect(journal.turnSettings(value.turnId!)).toMatchObject({
+    authorizationMode: "risk-based-approval",
+    reasoningEffort: "high",
+  });
+  journal.close();
+});
+
+it("freezes the captured step settings when a later patch advances the same attempt pointer", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "runtime-step-settings-race-"));
+  directories.push(directory);
+  const journal = new LocalJournal(directory);
+  const value = thread("step-settings-race", "settings");
+  value.status = "running";
+  journal.save(value, false, undefined, "initial-model");
+  const binding = journal.recoveryBinding(value.turnId!);
+  const providerBinding = {
+    id: value.providerId,
+    model: "initial-model",
+    baseUrl: "desktop-relay://inference",
+    contextWindow: 128_000,
+    maxOutputTokens: 8_192,
+    supportsImageInput: true,
+    providerKind: "desktop_relay",
+  };
+  journal.persistRecoveryBoundary(value.turnId!, {
+    historyMessageId: binding.historyMessageId,
+    historyRevision: binding.historyRevision,
+    historyDigest: localRuntimeDigest(value.messages),
+    instructionDigest: localRuntimeDigest("initial instructions"),
+    toolCatalogDigest: localRuntimeDigest([]),
+    workspaceDigest: localRuntimeDigest(value.workspace),
+    compactorVersion: "runtime-context-projection-v2",
+    remoteBinding: null,
+    snapshot: {
+      schemaVersion: 3,
+      execution: {
+        operation: binding.operation,
+        assistantMessageId: "assistant",
+        reasoningEffort: value.reasoningEffort,
+        authorizationMode: value.authorizationMode,
+        pluginActivations: [],
+        skills: [],
+        generateTitle: false,
+        activeSkillName: null,
+        instructions: "initial instructions",
+        providerBinding,
+      },
+    },
+  });
+  const captured = journal.activeTurnSettingsTarget(value.turnId!);
+  expect(captured).not.toBeNull();
+  expect(
+    journal.updateTurnSettings(captured!, {
+      providerId: "next-provider",
+      model: "next-model",
+      reasoningEffort: "high",
+    }),
+  ).toMatchObject({ revision: 2 });
+
+  const step = journal.captureStep(captured!, {
+    reasoningEffort: value.reasoningEffort,
+    authorizationMode: value.authorizationMode,
+    instructions: "initial instructions",
+    providerBinding,
+  });
+  journal.finishStep(value.turnId!, step);
+
+  const database = new DatabaseSync(join(directory, "runtime-v3.sqlite"));
+  try {
+    expect(database.prepare("SELECT settings_revision FROM turn_steps WHERE turn_id=?").get(value.turnId)).toEqual({
+      settings_revision: 1,
+    });
+    expect(
+      database.prepare("SELECT next_settings_revision FROM turn_attempts WHERE turn_id=?").get(value.turnId),
+    ).toEqual({ next_settings_revision: 2 });
+  } finally {
+    database.close();
+    journal.close();
+  }
+});
+
+it("carries Turn-scoped settings across a waiting continuation without importing future Thread settings", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "runtime-continuation-settings-"));
+  directories.push(directory);
+  const journal = new LocalJournal(directory);
+  const value = thread("continuation-settings", "settings");
+  value.status = "running";
+  journal.save(value, false, undefined, "active-model");
+
+  value.status = "waiting";
+  value.updatedAt = "2026-01-01T00:00:01.000Z";
+  journal.save(value, false, undefined, "active-model");
+  const waitingTarget = journal.activeTurnSettingsTarget(value.turnId!);
+  expect(waitingTarget).not.toBeNull();
+  expect(
+    journal.updateTurnSettings(waitingTarget!, {
+      providerId: "active-provider",
+      model: "active-model",
+      reasoningEffort: "high",
+      authorizationMode: "risk-based-approval",
+    }),
+  ).toMatchObject({ revision: 2 });
+
+  value.providerId = "future-provider";
+  value.reasoningEffort = "low";
+  value.authorizationMode = "full-access";
+  value.updatedAt = "2026-01-01T00:00:02.000Z";
+  journal.save(value, false, undefined, "future-model");
+  expect(journal.metadata(value.id)).toMatchObject({
+    providerId: "future-provider",
+    reasoningEffort: "low",
+    authorizationMode: "full-access",
+  });
+
+  value.status = "running";
+  value.updatedAt = "2026-01-01T00:00:03.000Z";
+  journal.save(value, false, undefined, "future-model");
+  expect(journal.turnSettings(value.turnId!)).toEqual({
+    providerId: "active-provider",
+    reasoningEffort: "high",
+    authorizationMode: "risk-based-approval",
+  });
+  expect(journal.updateTurnSettings(waitingTarget!, { authorizationMode: "ask-for-approval" })).toBeNull();
+  expect(journal.activeTurnSettingsTarget(value.turnId!)).toMatchObject({
+    attemptEpoch: 2,
+    settings: {
+      providerId: "active-provider",
+      model: "active-model",
+      reasoningEffort: "high",
+      authorizationMode: "risk-based-approval",
+    },
+  });
+
+  const database = new DatabaseSync(join(directory, "runtime-v3.sqlite"));
+  try {
+    expect(
+      database
+        .prepare(`SELECT attempt_epoch,settings_revision,next_settings_revision
+          FROM turn_attempts WHERE turn_id=? ORDER BY attempt_epoch`)
+        .all(value.turnId),
+    ).toEqual([
+      { attempt_epoch: 1, settings_revision: 1, next_settings_revision: 2 },
+      { attempt_epoch: 2, settings_revision: 2, next_settings_revision: 2 },
+    ]);
+  } finally {
+    database.close();
+    journal.close();
+  }
+});
+
+it("rejects a model step whose Turn and settings owners are different Threads", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "runtime-settings-foreign-"));
+  directories.push(directory);
+  const journal = new LocalJournal(directory);
+  const first = thread("settings-first", "first");
+  const second = thread("settings-second", "second");
+  second.turnId = "44444444-4444-4444-8444-444444444444";
+  journal.save(first);
+  journal.save(second);
+  journal.close();
+
+  const database = new DatabaseSync(join(directory, "runtime-v3.sqlite"));
+  database.exec("PRAGMA foreign_keys=ON");
+  try {
+    expect(() =>
+      database
+        .prepare(
+          `INSERT INTO turn_steps
+           (id,thread_id,turn_id,attempt_epoch,settings_revision,step_index,kind,status,created_at,completed_at)
+           VALUES(?,?,?,?,?,0,'model','completed',?,?)`,
+        )
+        .run("foreign-step", first.id, second.turnId, 1, 1, first.updatedAt, first.updatedAt),
+    ).toThrow(/FOREIGN KEY/);
+  } finally {
+    database.close();
+  }
+});
+
 it("hydrates authoritative Turn timing and preserves feedback attribution in a fork", async () => {
   const directory = await mkdtemp(join(tmpdir(), "runtime-turn-projection-"));
   directories.push(directory);
@@ -106,8 +617,9 @@ it("hydrates authoritative Turn timing and preserves feedback attribution in a f
   value.status = "running";
   value.updatedAt = "2026-01-01T00:00:00.000Z";
   const journal = new LocalJournal(directory);
-  journal.save(value);
-  journal.recordTurnModel(value.turnId!, "provider", "m".repeat(200));
+  const model = "m".repeat(200);
+  journal.save(value, false, undefined, model);
+  captureLocalModelStep(journal, value, model);
   value.messages.push({ id: "assistant", role: "assistant", parts: [{ type: "text", text: "done" }] });
   value.status = "idle";
   value.updatedAt = "2026-01-01T00:00:05.000Z";
@@ -119,7 +631,7 @@ it("hydrates authoritative Turn timing and preserves feedback attribution in a f
   expect(hydrated.messages.at(-1)?.metadata).toMatchObject({
     runId: value.turnId,
     providerId: "provider",
-    model: "m".repeat(200),
+    model,
     status: "completed",
     startedAt: "2026-01-01T00:00:00.000Z",
     completedAt: "2026-01-01T00:00:05.000Z",
@@ -128,118 +640,49 @@ it("hydrates authoritative Turn timing and preserves feedback attribution in a f
   expect(journal.getFeedbackTarget(sourceId, "assistant")).toEqual({
     turn_id: value.turnId,
     provider_id: "provider",
-    model: "m".repeat(200),
+    model,
   });
 
-  const fork = { ...thread("fork", "fork"), turnId: null, messages: hydrated.messages };
+  const forkMessages = structuredClone(hydrated.messages);
+  Object.assign(forkMessages.at(-1)!.metadata!, { providerId: "forged-provider", model: "forged-model" });
+  const fork = { ...thread("fork", "fork"), turnId: null, messages: forkMessages };
   journal.save(fork);
   expect(journal.getFeedbackTarget(fork.id, "assistant")).toEqual({
     turn_id: value.turnId,
     provider_id: "provider",
-    model: "m".repeat(200),
+    model,
   });
   value.messages = hydrated.messages;
   journal.save(value);
-  const database = new DatabaseSync(join(directory, "runtime-v2.sqlite"));
-  const stored = database.prepare("SELECT value FROM items WHERE thread_id=? AND id=?").get(sourceId, "assistant");
-  expect(JSON.parse(String(stored?.value)).metadata).not.toHaveProperty("startedAt");
-  expect(JSON.parse(String(stored?.value)).metadata).not.toHaveProperty("completedAt");
-  expect(JSON.parse(String(stored?.value)).metadata).not.toHaveProperty("durationMs");
+  const database = new DatabaseSync(join(directory, "runtime-v3.sqlite"));
+  const stored = database
+    .prepare("SELECT content FROM thread_items WHERE thread_id=? AND id=?")
+    .get(sourceId, "assistant");
+  expect(JSON.parse(String(stored?.content)).metadata).not.toHaveProperty("startedAt");
+  expect(JSON.parse(String(stored?.content)).metadata).not.toHaveProperty("completedAt");
+  expect(JSON.parse(String(stored?.content)).metadata).not.toHaveProperty("durationMs");
   database.close();
   journal.remove(sourceId);
-  expect(journal.get(fork.id).messages.at(-1)?.metadata).toEqual(hydrated.messages.at(-1)?.metadata);
+  expect(journal.get(fork.id).messages.at(-1)?.metadata).toEqual(forkMessages.at(-1)?.metadata);
   journal.close();
 });
 
-it("preserves the settings of a waiting version five Turn before its thread defaults change", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "runtime-settings-migration-"));
-  directories.push(directory);
-  const value = thread("old-thread", "approval");
-  value.status = "waiting";
-  const journal = new LocalJournal(directory);
-  journal.save(value);
-  journal.close();
-  const db = new DatabaseSync(join(directory, "runtime-v2.sqlite"));
-  db.exec(removeListIndexes);
-  db.exec("ALTER TABLE thread_turns DROP COLUMN settings; PRAGMA user_version=5");
-  db.close();
+it.each([2, 3, 5, 6, 7, 8, 9, 10, 11])(
+  "rejects non-terminal journal schema version %s and requires reset",
+  async (version) => {
+    const directory = await mkdtemp(join(tmpdir(), "runtime-schema-reset-"));
+    directories.push(directory);
+    const journal = new LocalJournal(directory);
+    journal.save(thread(`old-schema-${version}`, "reset"));
+    journal.close();
 
-  const migrated = new LocalJournal(directory);
-  try {
-    migrated.save({ ...value, approvalPolicy: "never", providerId: "new" });
-    expect(migrated.turnSettings(value.turnId!)).toEqual({
-      providerId: "provider",
-      reasoningEffort: "medium",
-      approvalPolicy: "on-request",
-      permissionProfile: ":workspace",
-    });
-  } finally {
-    migrated.close();
-  }
-});
+    const database = new DatabaseSync(join(directory, "runtime-v3.sqlite"));
+    database.exec(`PRAGMA user_version=${version}`);
+    database.close();
 
-it("migrates version three timing to the Turn and keeps a detached fork readable", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "runtime-timing-migration-"));
-  directories.push(directory);
-  const value = thread("original", "timing");
-  value.status = "running";
-  const journal = new LocalJournal(directory);
-  journal.save(value);
-  journal.recordTurnModel(value.turnId!, "provider", "model");
-  value.status = "idle";
-  value.updatedAt = "2026-01-01T00:00:09.000Z";
-  value.messages.push({ id: "reply", role: "assistant", parts: [{ type: "text", text: "done" }] });
-  journal.save(value);
-  journal.save({ ...value, id: "fork", turnId: null });
-  journal.close();
-
-  const db = new DatabaseSync(join(directory, "runtime-v2.sqlite"));
-  db.exec(removeListIndexes);
-  db.exec(`ALTER TABLE thread_turns DROP COLUMN settings; ALTER TABLE thread_turns DROP COLUMN duration_ms; ALTER TABLE thread_turns RENAME COLUMN started_at TO created_at;
-    ALTER TABLE thread_turns RENAME COLUMN completed_at TO finished_at;
-    CREATE INDEX thread_turns_thread_created ON thread_turns(thread_id, created_at);
-    UPDATE items SET value=json_set(json_remove(value,'$.metadata.completedAt','$.metadata.durationMs'),
-      '$.metadata.startedAt','2026-01-01T00:00:00.000Z','$.metadata.finishedAt','2026-01-01T00:00:09.000Z')
-      WHERE id='reply';
-    PRAGMA user_version=3`);
-  db.close();
-
-  const migrated = new LocalJournal(directory);
-  try {
-    const expected = { startedAt: "2026-01-01T00:00:00.000Z", completedAt: value.updatedAt, durationMs: 9000 };
-    expect(migrated.get(value.id).messages.at(-1)?.metadata).toMatchObject(expected);
-    migrated.remove(value.id);
-    const snapshot = migrated.get("fork").messages.at(-1)?.metadata;
-    expect(snapshot).toMatchObject(expected);
-    expect(snapshot).not.toHaveProperty("finishedAt");
-  } finally {
-    migrated.close();
-  }
-});
-
-it("preserves a version two transcript when migrating it to selectable history", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "runtime-history-migration-"));
-  directories.push(directory);
-  const value = thread("legacy", "history");
-  value.messages.push({ id: "reply", role: "assistant", parts: [{ type: "text", text: "answer" }] });
-  const journal = new LocalJournal(directory);
-  journal.save(value);
-  journal.close();
-
-  const db = new DatabaseSync(join(directory, "runtime-v2.sqlite"));
-  db.exec(removeListIndexes);
-  db.exec(
-    "ALTER TABLE thread_turns DROP COLUMN settings; ALTER TABLE thread_turns DROP COLUMN duration_ms; ALTER TABLE thread_turns RENAME COLUMN started_at TO created_at; ALTER TABLE thread_turns RENAME COLUMN completed_at TO finished_at; CREATE INDEX thread_turns_thread_created ON thread_turns(thread_id, created_at); ALTER TABLE items DROP COLUMN parent_id; ALTER TABLE items DROP COLUMN created_at; ALTER TABLE threads DROP COLUMN leaf_id; PRAGMA user_version=2",
-  );
-  db.close();
-  const migrated = new LocalJournal(directory);
-  try {
-    expect(migrated.get(value.id).messages).toEqual(value.messages);
-    expect(migrated.get(value.id).branches).toEqual([]);
-  } finally {
-    migrated.close();
-  }
-});
+    expect(() => new LocalJournal(directory)).toThrow("请重置本地会话数据库");
+  },
+);
 
 it("installs context checkpoints with revision fencing", async () => {
   const directory = await mkdtemp(join(tmpdir(), "runtime-checkpoint-"));
@@ -283,41 +726,7 @@ it("installs context checkpoints with revision fencing", async () => {
   }
 });
 
-it("deletes partial-tail checkpoints when installing the replacement-only context contract", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "runtime-checkpoint-reset-"));
-  directories.push(directory);
-  const id = "33333333-3333-4333-8333-333333333333";
-  const journal = new LocalJournal(directory);
-  journal.save(thread(id, "context-reset"));
-  journal.saveCheckpoint(id, {
-    expectedRevision: null,
-    coveredThroughMessageId: `${id}-message`,
-    state: { version: COMPACTION_STATE_VERSION, summary: "old replacement" },
-    estimatedTokens: 4,
-  });
-  journal.close();
-
-  const database = new DatabaseSync(join(directory, "runtime-v2.sqlite"));
-  database.exec(removeListIndexes);
-  database.exec("PRAGMA user_version=6");
-  database.close();
-
-  const rebuilt = new LocalJournal(directory);
-  try {
-    expect(rebuilt.getCheckpoint(id)).toBeNull();
-    rebuilt.saveCheckpoint(id, {
-      expectedRevision: null,
-      coveredThroughMessageId: `${id}-message`,
-      state: { version: COMPACTION_STATE_VERSION, summary: "new replacement" },
-      estimatedTokens: 4,
-    });
-    expect(rebuilt.getCheckpoint(id)?.revision).toBe(1);
-  } finally {
-    rebuilt.close();
-  }
-});
-
-it("persists context usage and treats missing legacy usage as unknown", async () => {
+it("persists context usage and treats missing usage as unknown", async () => {
   const directory = await mkdtemp(join(tmpdir(), "runtime-context-usage-"));
   directories.push(directory);
   const id = "66666666-6666-4666-8666-666666666666";
@@ -336,15 +745,13 @@ it("persists context usage and treats missing legacy usage as unknown", async ()
   expect(journal.get(id).contextUsage).toEqual(value.contextUsage);
   journal.close();
 
-  replaceMetadata(directory, id, (metadata) => {
-    delete metadata.contextUsage;
-  });
+  clearContextUsage(directory, id);
   const legacy = new LocalJournal(directory);
   expect(legacy.get(id).contextUsage).toBeNull();
   legacy.close();
 });
 
-it("rejects legacy or incomplete execution policy metadata without migration", async () => {
+it("rejects an invalid authorization mode in the owner settings checkpoint", async () => {
   const directory = await mkdtemp(join(tmpdir(), "runtime-policy-metadata-"));
   directories.push(directory);
   const id = "55555555-5555-4555-8555-555555555555";
@@ -352,21 +759,9 @@ it("rejects legacy or incomplete execution policy metadata without migration", a
   journal.save(thread(id, "policy"));
   journal.close();
 
-  replaceMetadata(directory, id, (metadata) => {
-    delete metadata.approvalPolicy;
-    metadata.approvalMode = "auto";
-  });
-  const legacy = new LocalJournal(directory);
-  expect(() => legacy.get(id)).toThrow("已移除的 approvalMode");
-  legacy.close();
-
-  replaceMetadata(directory, id, (metadata) => {
-    delete metadata.approvalMode;
-    metadata.approvalPolicy = "on-request";
-    delete metadata.permissionProfile;
-  });
+  corruptAuthorizationMode(directory, id, "automatic");
   const incomplete = new LocalJournal(directory);
-  expect(() => incomplete.get(id)).toThrow("permissionProfile");
+  expect(() => incomplete.get(id)).toThrow("authorizationMode");
   incomplete.close();
 });
 

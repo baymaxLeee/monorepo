@@ -1,6 +1,5 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { canvasUpdateProject } from "@repo/api/canvas";
-import { listWorkspaceMembers, type WorkspaceMemberView } from "@repo/api/iam";
 import {
   Button as DialogButton,
   Checkbox,
@@ -22,6 +21,7 @@ import {
   toast,
 } from "@repo/design-system";
 import { usePlatformStore } from "@repo/runtime";
+import { useQuery } from "@tanstack/react-query";
 import { Image as ImageIcon, Info, Search, UserRound } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Controller, useForm } from "react-hook-form";
@@ -29,6 +29,7 @@ import { z } from "zod";
 
 import { createProjectWithUsage, updateProjectWithUsage } from "@/api";
 import { LoadingIndicator } from "@/components/LoadingIndicator";
+import { canvasQueries } from "@/queries/canvas";
 import t from "@/utils/i18n";
 
 import { ProjectCoverUploader } from "./ProjectCover";
@@ -61,10 +62,11 @@ type ProjectValues = z.infer<typeof projectFormSchema>;
 export function ProjectDialog({ state, memberOnlyEdit = false, onClose, onSuccess }: ProjectDialogProps) {
   const user = usePlatformStore((store) => store.user);
   const workspaceId = user?.activeWorkspace?.workspaceId;
-  const [directory, setDirectory] = useState<WorkspaceMemberView[]>([]);
   const [memberQuery, setMemberQuery] = useState("");
-  const [membersLoading, setMembersLoading] = useState(false);
   const [coverUploading, setCoverUploading] = useState(false);
+  const membersQuery = useQuery(canvasQueries.workspaceMembers(workspaceId ?? "", Boolean(state) && !memberOnlyEdit));
+  const directory = membersQuery.data ?? [];
+  const membersLoading = membersQuery.isPending && membersQuery.isEnabled;
 
   const usedAmount =
     state?.mode === "edit" && "UsedAmount" in state.project ? Number(state.project.UsedAmount ?? 0) : 0;
@@ -96,6 +98,12 @@ export function ProjectDialog({ state, memberOnlyEdit = false, onClose, onSucces
   const memberIds = form.watch("MemberUserIDs");
 
   useEffect(() => {
+    if (membersQuery.isError) {
+      toast.add({ type: "error", title: t("项目成员加载失败，请重试") });
+    }
+  }, [membersQuery.isError]);
+
+  useEffect(() => {
     form.reset({
       Name: state?.mode === "edit" ? state.project.Name : "",
       MemberUserIDs:
@@ -110,32 +118,6 @@ export function ProjectDialog({ state, memberOnlyEdit = false, onClose, onSucces
     setMemberQuery("");
     setCoverUploading(false);
   }, [form, state, user?.id]);
-
-  useEffect(() => {
-    let active = true;
-    if (!state || !workspaceId || memberOnlyEdit) {
-      setDirectory([]);
-      return;
-    }
-    setMembersLoading(true);
-    void listWorkspaceMembers(workspaceId, { status: "active" }, { skipErrorNotify: true })
-      .then((items) => {
-        if (active) setDirectory(items);
-      })
-      .catch(() => {
-        if (active)
-          toast.add({
-            type: "error",
-            title: t("项目成员加载失败，请重试"),
-          });
-      })
-      .finally(() => {
-        if (active) setMembersLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [memberOnlyEdit, state, workspaceId]);
 
   const visibleMembers = useMemo(() => {
     const candidates = [...directory];

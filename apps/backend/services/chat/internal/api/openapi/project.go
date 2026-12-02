@@ -73,8 +73,7 @@ func Project(runtimeDocument []byte) ([]byte, error) {
 			"title":              map[string]any{"type": "string", "minLength": float64(1), "maxLength": float64(200)},
 			"provider_id":        map[string]any{"type": "string", "maxLength": float64(32), "nullable": true},
 			"reasoning_effort":   map[string]any{"$ref": "#/components/schemas/ReasoningEffort", "nullable": true},
-			"approval_policy":    map[string]any{"$ref": "#/components/schemas/ApprovalPolicy", "nullable": true},
-			"permission_profile": map[string]any{"$ref": "#/components/schemas/PermissionProfile", "nullable": true},
+			"authorization_mode": map[string]any{"$ref": "#/components/schemas/AuthorizationMode", "nullable": true},
 		},
 	}
 	schemas["CreateCanvasConversationInput"] = map[string]any{
@@ -97,6 +96,15 @@ func Project(runtimeDocument []byte) ([]byte, error) {
 		"properties": map[string]any{
 			"provider_id":      map[string]any{"type": "string", "minLength": float64(1), "maxLength": float64(32)},
 			"reasoning_effort": map[string]any{"$ref": "#/components/schemas/ReasoningEffort"},
+		},
+	}
+	schemas["UpdateTurnSettingsInput"] = map[string]any{
+		"type": "object", "required": []any{"attempt_epoch"}, "additionalProperties": false, "minProperties": float64(2),
+		"properties": map[string]any{
+			"attempt_epoch":      map[string]any{"type": "string", "pattern": `^[1-9]\d*$`},
+			"provider_id":        map[string]any{"type": "string", "minLength": float64(1), "maxLength": float64(32)},
+			"reasoning_effort":   map[string]any{"$ref": "#/components/schemas/ReasoningEffort"},
+			"authorization_mode": map[string]any{"$ref": "#/components/schemas/AuthorizationMode"},
 		},
 	}
 	schemas["Conversation"] = map[string]any{

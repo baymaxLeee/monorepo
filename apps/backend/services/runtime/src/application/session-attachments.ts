@@ -6,7 +6,7 @@ import { UploadSessionState } from "@backend/inner-api/gen/storage/v1/storage";
 import { storageClient } from "../infrastructure/clients/storage.js";
 import { ConflictError, NotFoundError, RequestError } from "./errors.js";
 import { publishSessionFile } from "./session-files.js";
-import { getSessionRow } from "./sessions.js";
+import { getSessionRow } from "./thread-journal.js";
 import { ATTACHMENT_ROOT, isValidWorkspacePath } from "./workspace-paths.js";
 
 const attachmentIntentNamespace = "session-attachment";

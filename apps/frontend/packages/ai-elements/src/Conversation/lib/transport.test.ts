@@ -3,7 +3,7 @@ import { afterEach, expect, test, vi } from "vitest";
 
 vi.mock("@repo/api", () => ({
   authFetch: vi.fn(),
-  conversationAgentStreamUrl: (id: string) => `/api/chat-server/conversations/${id}/stream`,
+  conversationStreamUrl: (id: string) => `/api/chat-server/conversations/${id}/stream`,
 }));
 
 import { createConversationTransport } from "./transport";

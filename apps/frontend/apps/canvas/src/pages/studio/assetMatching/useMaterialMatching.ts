@@ -1,18 +1,16 @@
 import { canvasCancelNodeAssetMatch, canvasStartNodeAssetMatch } from "@repo/api/canvas";
 import { toast } from "@repo/design-system";
 import { getErrorMessage } from "@repo/shared";
-import { useAtomValue, useStore } from "jotai";
 import { useState } from "react";
 
 import { canvasnode } from "@/domain";
 
-import { canvasAtom, canvasGraphAtom } from "../store";
-import { useStudioMutationCoordinator } from "../store/mutations";
+import { useStudioStore, useStudioStoreApi } from "../store";
 
 export function useMaterialMatching(nodeId: string, node?: canvasnode.CanvasNode) {
-  const mutations = useStudioMutationCoordinator();
-  const store = useStore();
-  const canvas = useAtomValue(canvasAtom);
+  const enqueue = useStudioStore((state) => state.enqueue);
+  const store = useStudioStoreApi();
+  const canvas = useStudioStore((state) => state.canvas);
   const canvasId = canvas?.CanvasID ?? "";
   const runId = node?.ActiveTaskType === canvasnode.CanvasNodeTaskType.ASSETS_MATCH ? node.ActiveTaskRunID : undefined;
   const [starting, setStarting] = useState(false);
@@ -27,8 +25,8 @@ export function useMaterialMatching(nodeId: string, node?: canvasnode.CanvasNode
       setStarting(true);
       try {
         if (prepare) await prepare();
-        await mutations.enqueue(async () => {
-          const node = store.get(canvasGraphAtom).nodesById.get(nodeId);
+        await enqueue(async () => {
+          const node = store.getState().nodesById.get(nodeId);
           if (!node) throw new Error("节点已不存在，请刷新画布");
           if (!canvas?.ProjectID) throw new Error("缺少项目标识");
           return canvasStartNodeAssetMatch(canvas.ProjectID, canvasId, nodeId, { revision: node.Revision });
@@ -49,7 +47,7 @@ export function useMaterialMatching(nodeId: string, node?: canvasnode.CanvasNode
       setCancelling(true);
       try {
         if (!canvas?.ProjectID) throw new Error("缺少项目标识");
-        await mutations.enqueue(() => canvasCancelNodeAssetMatch(canvas.ProjectID, canvasId, nodeId, runId));
+        await enqueue(() => canvasCancelNodeAssetMatch(canvas.ProjectID, canvasId, nodeId, runId));
       } catch (cause) {
         toast.add({
           type: "error",

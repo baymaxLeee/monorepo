@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { classifyTurnRecovery, type TurnRecoveryBoundary } from "./recovery.js";
+import { classifyTurnRecovery, type TurnRecoveryFacts } from "./recovery.js";
 
-const boundary = (overrides: Partial<TurnRecoveryBoundary> = {}): TurnRecoveryBoundary => ({
-  hasResumeEnvelope: true,
+const boundary = (overrides: Partial<TurnRecoveryFacts> = {}): TurnRecoveryFacts => ({
+  hasRecoveryBoundary: true,
   cancellationRequested: false,
   waitingForClient: false,
   committedStep: false,
@@ -25,12 +25,12 @@ test("a committed effect without its journaled SDK step is not reconstructable",
 
 test("unconfirmed effects require reconciliation before any replay", () => {
   assert.equal(
-    classifyTurnRecovery(boundary({ hasResumeEnvelope: false, toolEffect: "unconfirmed" })),
+    classifyTurnRecovery(boundary({ hasRecoveryBoundary: false, toolEffect: "unconfirmed" })),
     "reconcile-effect",
   );
 });
 
-test("cancellation and missing envelopes interrupt instead of guessing", () => {
+test("cancellation and missing boundaries interrupt instead of guessing", () => {
   assert.equal(classifyTurnRecovery(boundary({ cancellationRequested: true, toolEffect: "unconfirmed" })), "interrupt");
-  assert.equal(classifyTurnRecovery(boundary({ hasResumeEnvelope: false })), "interrupt");
+  assert.equal(classifyTurnRecovery(boundary({ hasRecoveryBoundary: false })), "interrupt");
 });

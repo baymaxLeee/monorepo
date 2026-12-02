@@ -1,5 +1,5 @@
-import { getCanvasSettings } from "@repo/api/admin";
 import { toast } from "@repo/design-system";
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 
 import {
@@ -9,11 +9,13 @@ import {
 import { ImageGenerationEditor } from "@/components/ImageGeneration/ImageGenerationEditor";
 import { ImageGenerationEditorDialog } from "@/components/ImageGeneration/ImageGenerationEditorDialog";
 import { resource } from "@/domain";
+import { canvasQueries } from "@/queries/canvas";
 import { resolveArtifactURL } from "@/utils/artifactURL";
 import t from "@/utils/i18n";
 
 import { categoryFromFile, revokeAssetBlobUrls } from "../../studio/domain/model";
 import type { StoryboardAsset } from "../../studio/domain/types";
+import { useStudioModelsData } from "../../studio/hooks/useStudioModels";
 import { ResourceAssetDetailDialog } from "../assets/ResourceAssetDetailDialog";
 import { useResourceUpload } from "../assets/useResourceUpload";
 import {
@@ -22,7 +24,6 @@ import {
   RESOLUTION_FROM_API,
   RESOLUTION_TO_API,
   cancelResourceAssetGeneration,
-  getResourceAssetGeneration,
   getResourceAssetGenerationRun,
   startResourceAssetGeneration,
   updateResourceAssetGeneration,
@@ -32,7 +33,6 @@ import {
   getResourceGenerationPromptPlaceholder,
   validateResourceFile,
 } from "../domain/resourceTypes";
-import { type ImageGenerationModelOption, listImageGenerationModels } from "./imageModels";
 
 /** 生图新建视图无单独“保存”按钮：编辑内容防抖后默认落库，退出不丢失。 */
 const AUTO_SAVE_DELAY_MS = 500;
@@ -96,9 +96,14 @@ export function ResourceAssetCreateView({
   const [prompt, setPrompt] = useState("");
   const [references, setReferences] = useState<UploadedReference[]>([]);
   const [settings, setSettings] = useState<ImageGenerationSettings>(DEFAULT_IMAGE_GENERATION_SETTINGS);
-  const [modelOptions, setModelOptions] = useState<ImageGenerationModelOption[]>([]);
-  const [configuredDefaultImageModelId, setConfiguredDefaultImageModelId] = useState("");
-  const [modelsLoading, setModelsLoading] = useState(true);
+  const {
+    image: modelOptions,
+    defaultImageModelId,
+    loading: modelsLoading,
+    modelsError,
+    settingsError: defaultSettingsError,
+  } = useStudioModelsData(projectId);
+  const generationQuery = useQuery(canvasQueries.resourceGeneration(projectId, resourceId, slot.ResourceAssetID));
   const [previewUrl, setPreviewUrl] = useState<string | undefined>(slot.PreviewURL);
   const [generating, setGenerating] = useState(false);
   const [generationLoading, setGenerationLoading] = useState(true);
@@ -113,9 +118,6 @@ export function ResourceAssetCreateView({
     if (slot.PreviewURL) setPreviewUrl(slot.PreviewURL);
   }, [slot.PreviewURL]);
 
-  const defaultImageModelId = modelOptions.some((item) => item.id === configuredDefaultImageModelId)
-    ? configuredDefaultImageModelId
-    : (modelOptions[0]?.id ?? "");
   const effectiveSettings = settings.model ? settings : { ...settings, model: defaultImageModelId };
   const latestDraftRef = useRef({
     prompt,
@@ -138,97 +140,55 @@ export function ResourceAssetCreateView({
     !modelsLoading;
 
   useEffect(() => {
-    let active = true;
-    setModelOptions([]);
-    setConfiguredDefaultImageModelId("");
-    setModelsLoading(true);
-    Promise.all([
-      listImageGenerationModels(projectId),
-      getCanvasSettings().catch(() => {
-        if (active) {
-          toast.add({
-            type: "warning",
-            title: t("默认模型配置加载失败，已使用项目可用模型"),
-          });
-        }
-        return undefined;
-      }),
-    ])
-      .then(([options, defaultModels]) => {
-        if (!active) return;
-        setModelOptions(options);
-        setConfiguredDefaultImageModelId(defaultModels?.defaults.image?.provider_id ?? "");
-      })
-      .catch(() => {
-        if (active)
-          toast.add({
-            type: "error",
-            title: t("模型列表加载失败"),
-          });
-      })
-      .finally(() => {
-        if (active) setModelsLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [projectId]);
+    if (defaultSettingsError) {
+      toast.add({ type: "warning", title: t("默认模型配置加载失败，已使用项目可用模型") });
+    }
+    if (modelsError) toast.add({ type: "error", title: t("模型列表加载失败") });
+  }, [defaultSettingsError, modelsError]);
 
   useEffect(() => {
-    let active = true;
-    setGenerationLoading(true);
+    const generation = generationQuery.data;
+    if (!generation) return;
     setGenerationFailure(undefined);
-    getResourceAssetGeneration(projectId, resourceId, slot.ResourceAssetID)
-      .then((generation) => {
-        if (!active) return;
-        revisionRef.current = generation.Revision;
-        setPrompt(generation.Prompt);
-        if (generation.ActiveTaskRunID) {
-          activeRunRef.current = generation.ActiveTaskRunID;
-          setGenerating(true);
-          onGeneratingChangeRef.current?.(generation.ActiveTaskRunID);
-          pollRun(generation.ActiveTaskRunID);
-        } else if (generation.LatestRun?.Status === resource.ResourceAssetGenerationRunStatus.FAILED) {
-          setGenerationFailure({
-            code: generation.LatestRun.ErrorCode,
-            message: generation.LatestRun.ErrorMessage,
-          });
-        }
-        setReferences(
-          generation.UploadedReferences.map((reference, index) => ({
-            id: reference.AssetID,
-            assetId: reference.AssetID,
-            category: "image",
-            title: reference.FileName ?? t("参考图 {index}", { index: index + 1 }),
-            description: t("参考图"),
-            thumbnail: reference.PreviewURL ? resolveArtifactURL(reference.PreviewURL) : undefined,
-            previewUrl: reference.PreviewURL ? resolveArtifactURL(reference.PreviewURL) : undefined,
-            source: "canvasnode",
-            syncStatus: "ready",
-          })),
-        );
-        setSettings((current) => ({
-          ...current,
-          model: generation.ModelID,
-          ratio: (generation.AspectRatio && ASPECT_RATIO_FROM_API[generation.AspectRatio]) || current.ratio,
-          resolution: (generation.Resolution && RESOLUTION_FROM_API[generation.Resolution]) || current.resolution,
-          watermark: generation.Watermark,
-        }));
-      })
-      .catch(() => {
-        if (active)
-          toast.add({
-            type: "error",
-            title: t("生成配置加载失败"),
-          });
-      })
-      .finally(() => {
-        if (active) setGenerationLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [projectId, resourceId, slot.ResourceAssetID]);
+    revisionRef.current = generation.Revision;
+    setPrompt(generation.Prompt);
+    if (generation.ActiveTaskRunID) {
+      activeRunRef.current = generation.ActiveTaskRunID;
+      setGenerating(true);
+      onGeneratingChangeRef.current?.(generation.ActiveTaskRunID);
+      pollRun(generation.ActiveTaskRunID);
+    } else if (generation.LatestRun?.Status === resource.ResourceAssetGenerationRunStatus.FAILED) {
+      setGenerationFailure({ code: generation.LatestRun.ErrorCode, message: generation.LatestRun.ErrorMessage });
+    }
+    setReferences(
+      generation.UploadedReferences.map((reference, index) => ({
+        id: reference.AssetID,
+        assetId: reference.AssetID,
+        category: "image",
+        title: reference.FileName ?? t("参考图 {index}", { index: index + 1 }),
+        description: t("参考图"),
+        thumbnail: reference.PreviewURL ? resolveArtifactURL(reference.PreviewURL) : undefined,
+        previewUrl: reference.PreviewURL ? resolveArtifactURL(reference.PreviewURL) : undefined,
+        source: "canvasnode",
+        syncStatus: "ready",
+      })),
+    );
+    setSettings((current) => ({
+      ...current,
+      model: generation.ModelID,
+      ratio: (generation.AspectRatio && ASPECT_RATIO_FROM_API[generation.AspectRatio]) || current.ratio,
+      resolution: (generation.Resolution && RESOLUTION_FROM_API[generation.Resolution]) || current.resolution,
+      watermark: generation.Watermark,
+    }));
+    setGenerationLoading(false);
+  }, [generationQuery.data]);
+
+  useEffect(() => {
+    if (generationQuery.isError) {
+      setGenerationLoading(false);
+      toast.add({ type: "error", title: t("生成配置加载失败") });
+    }
+  }, [generationQuery.isError]);
 
   // 卸载时清理定时器、blob 预览并停止未完成的生成轮询。
   useEffect(() => {

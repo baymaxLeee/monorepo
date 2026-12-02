@@ -38,8 +38,13 @@ type CreateProvider struct {
 	Model, Kind, BaseURL, APIKey             string
 	ResponsesDialect                         *string
 	Pricing                                  map[string]any
-	ContextWindow, MaxOutputTokens           int
+	ContextWindow, MaxOutputTokens           *int
 	SupportsImageInput, IsDefault, IsEnabled bool
+}
+
+type SeedProvider struct {
+	ID string
+	CreateProvider
 }
 
 func parseObject(raw string) map[string]any {
@@ -143,18 +148,69 @@ func (s ProviderService) Create(ctx context.Context, a Actor, input CreateProvid
 	if err != nil {
 		return ProviderPublic{}, err
 	}
-	var pricing *string
-	if input.Pricing != nil {
-		raw, _ := json.Marshal(input.Pricing)
-		text := string(raw)
-		pricing = &text
-	}
-	p := domain.Provider{ID: strings.ReplaceAll(uuid.NewString(), "-", "")[:12], UserID: a.UserID, WorkspaceID: a.WorkspaceID, TenantID: a.TenantID, Model: input.Model, Kind: input.Kind, ResponsesDialect: input.ResponsesDialect, BaseURL: baseURL, APIKeyEncrypted: encrypted, PricingJSON: pricing, ContextWindow: input.ContextWindow, MaxOutputTokens: input.MaxOutputTokens, SupportsImageInput: input.SupportsImageInput, IsDefault: input.IsDefault, IsEnabled: input.IsEnabled}
+	p := domain.Provider{ID: strings.ReplaceAll(uuid.NewString(), "-", "")[:12], UserID: a.UserID, WorkspaceID: a.WorkspaceID, TenantID: a.TenantID, Model: input.Model, Kind: input.Kind, ResponsesDialect: input.ResponsesDialect, BaseURL: baseURL, APIKeyEncrypted: encrypted, PricingJSON: pricingJSON(input.Pricing), ContextWindow: input.ContextWindow, MaxOutputTokens: input.MaxOutputTokens, SupportsImageInput: input.SupportsImageInput, IsDefault: input.IsDefault, IsEnabled: input.IsEnabled, Source: "operator"}
 	p, err = s.Repository.Create(ctx, p, input.IsDefault)
 	if err != nil {
 		return ProviderPublic{}, err
 	}
 	return s.public(p)
+}
+
+// ReconcileSystemSeeds makes the reviewed deployment baseline authoritative while
+// leaving operator-created providers untouched. The repository applies the set
+// atomically so consumers never observe a partially seeded capability catalog.
+func (s ProviderService) ReconcileSystemSeeds(ctx context.Context, a Actor, inputs []SeedProvider) error {
+	if strings.TrimSpace(a.UserID) == "" || strings.TrimSpace(a.WorkspaceID) == "" || strings.TrimSpace(a.TenantID) == "" {
+		return BadRequest("provider seed actor requires user_id, workspace_id and tenant_id")
+	}
+	seen := make(map[string]bool, len(inputs))
+	providers := make([]domain.Provider, 0, len(inputs))
+	defaultCount := 0
+	for _, seed := range inputs {
+		if seed.ID == "" || len(seed.ID) > 32 || seen[seed.ID] {
+			return BadRequest("provider seed IDs must be unique non-empty values of at most 32 characters")
+		}
+		seen[seed.ID] = true
+		input := seed.CreateProvider
+		if err := validateProvider(input.Kind, input.ResponsesDialect, input.Pricing, input.ContextWindow, input.MaxOutputTokens, input.IsDefault, input.IsEnabled); err != nil {
+			return fmt.Errorf("seed provider %s: %w", seed.ID, err)
+		}
+		baseURL, err := validatePublicURL(ctx, input.BaseURL)
+		if err != nil {
+			return fmt.Errorf("seed provider %s: %w", seed.ID, err)
+		}
+		if strings.TrimSpace(input.APIKey) == "" {
+			return BadRequest("provider seed API key is required")
+		}
+		encrypted, err := s.Keys.Encrypt(input.APIKey)
+		if err != nil {
+			return err
+		}
+		if input.IsDefault {
+			defaultCount++
+		}
+		providers = append(providers, domain.Provider{
+			ID: seed.ID, UserID: a.UserID, WorkspaceID: a.WorkspaceID, TenantID: a.TenantID,
+			Model: input.Model, Kind: input.Kind, ResponsesDialect: input.ResponsesDialect,
+			BaseURL: baseURL, APIKeyEncrypted: encrypted, PricingJSON: pricingJSON(input.Pricing),
+			ContextWindow: input.ContextWindow, MaxOutputTokens: input.MaxOutputTokens,
+			SupportsImageInput: input.SupportsImageInput, IsDefault: input.IsDefault,
+			IsEnabled: input.IsEnabled, Source: "system_seed",
+		})
+	}
+	if defaultCount != 1 {
+		return BadRequest("provider seed must contain exactly one default chat provider")
+	}
+	return s.Repository.ReconcileSystemSeeds(ctx, providers)
+}
+
+func pricingJSON(value map[string]any) *string {
+	if value == nil {
+		return nil
+	}
+	raw, _ := json.Marshal(value)
+	text := string(raw)
+	return &text
 }
 func (s ProviderService) Delete(ctx context.Context, a Actor, id string) error {
 	if err := RequireWorkspaceAdmin(a); err != nil {
@@ -191,13 +247,7 @@ func (s ProviderService) Update(ctx context.Context, a Actor, value ProviderPubl
 			return ProviderPublic{}, err
 		}
 	}
-	if value.Pricing == nil {
-		p.PricingJSON = nil
-	} else {
-		raw, _ := json.Marshal(value.Pricing)
-		text := string(raw)
-		p.PricingJSON = &text
-	}
+	p.PricingJSON = pricingJSON(value.Pricing)
 	p, err = s.Repository.Save(ctx, p)
 	if err != nil {
 		return ProviderPublic{}, err
@@ -273,15 +323,22 @@ func maskSecret(value string) string {
 	}
 	return value[:4] + "****" + value[len(value)-4:]
 }
-func validateProvider(kind string, dialect *string, pricing map[string]any, contextWindow, maxOutput int, isDefault, isEnabled bool) error {
+func validateProvider(kind string, dialect *string, pricing map[string]any, contextWindow, maxOutput *int, isDefault, isEnabled bool) error {
+	if kind != "chat" && kind != "image" && kind != "video" && kind != "embedding" {
+		return BadRequest("provider_kind must be chat, image, video or embedding")
+	}
 	if kind == "chat" && (dialect == nil || *dialect != "ark_responses") {
 		return BadRequest("chat providers must use ark_responses")
 	}
 	if kind != "chat" && dialect != nil {
 		return BadRequest("responses_dialect is only valid for chat providers")
 	}
-	if maxOutput >= contextWindow {
-		return BadRequest("max_output_tokens_k must be less than context_window_k")
+	if kind == "chat" {
+		if contextWindow == nil || maxOutput == nil || *contextWindow <= 0 || *maxOutput <= 0 || *maxOutput >= *contextWindow {
+			return BadRequest("chat providers require max_output_tokens_k to be less than context_window_k")
+		}
+	} else if contextWindow != nil || maxOutput != nil {
+		return BadRequest("token budgets are only valid for chat providers")
 	}
 	if isDefault && kind != "chat" {
 		return BadRequest("only chat providers can be set as default")

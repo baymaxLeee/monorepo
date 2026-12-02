@@ -4,9 +4,9 @@ import { isDeepStrictEqual } from "node:util";
 import {
   classifyTurnRecovery,
   normalizePersistedTurnPluginSnapshot,
-  type TurnRecoveryDecision,
   toPersistedTurnPluginSnapshot,
   type PersistedTurnPluginSnapshot,
+  type PersistedTurnRecoverySnapshot,
   type ResolvedTurnPluginSnapshot,
   isToolOutcome,
   type StoredResponseContinuationResetReason,
@@ -18,23 +18,25 @@ import { getDb } from "../../../infrastructure/persistence/index.js";
 import {
   contextCheckpoints,
   threadItems,
+  threadSettings,
   threads,
   toolEffects,
   turnAttempts,
   turnInputs,
   turnLeases,
   turnPluginSnapshots,
-  turnResumeEnvelopes,
+  turnRecoveryBoundaries,
   threadTurns,
   turnSteps,
 } from "../../../infrastructure/persistence/schema.js";
-import type {
-  PersistedThreadItemContent,
-  PersistedTurnResumeSnapshot,
-} from "../../../infrastructure/persistence/schema.js";
+import type { PersistedThreadItemContent } from "../../../infrastructure/persistence/schema.js";
+import {
+  readThreadSettings,
+  updateCurrentThreadSettings,
+} from "../../../infrastructure/persistence/thread-settings.js";
 import { completedTurnTiming } from "../../../infrastructure/persistence/turn-timing.js";
 import { ConflictError, RequestError } from "../../errors.js";
-import type { SessionStepSettings } from "../../session-step-settings.js";
+import type { TurnStepSettings } from "../../turn-step-settings.js";
 import { parseSessionContextSnapshot, type SessionContextSnapshot } from "../context/context-snapshot.js";
 import {
   cancelPlanOutput,
@@ -69,9 +71,9 @@ export type ClaimedAgentRun = {
   | {
       duplicate: false;
       /** Settings frozen at the boundary being entered, including a resumed client-tool step. */
-      settings: { reasoningEffort: string; approvalPolicy: string; permissionProfile: string };
+      settings: { reasoningEffort: string; authorizationMode: string };
       /** Complete Session selection that the next model step must capture. */
-      stepSettings: SessionStepSettings;
+      stepSettings: TurnStepSettings;
     }
   | { duplicate: true; streaming: boolean }
 );
@@ -81,19 +83,22 @@ export interface RunLeaseToken {
   attemptEpoch: bigint;
 }
 
-export interface TurnResumeEnvelope {
+export interface TurnRecoveryBoundary {
   runId: string;
   attemptEpoch: bigint;
+  /** -1 is the attempt-entry boundary; non-negative values identify model steps. */
+  stepIndex: number;
   sessionId: string;
   historyMessageId: string;
   historyRevision: number;
+  settingsRevision: bigint;
   historyDigest: string;
   instructionDigest: string;
   toolCatalogDigest: string;
   workspaceDigest: string;
   compactorVersion: string;
   remoteBinding: string | null;
-  snapshot: PersistedTurnResumeSnapshot;
+  snapshot: PersistedTurnRecoverySnapshot;
 }
 
 export type OrphanedTurnRecovery =
@@ -101,7 +106,8 @@ export type OrphanedTurnRecovery =
       state: "claimed";
       decision: "resume-next-step" | "regenerate-model";
       token: RunLeaseToken;
-      envelope: TurnResumeEnvelope;
+      boundary: TurnRecoveryBoundary;
+      stepSettings: TurnStepSettings;
     }
   | { state: "stable"; decision: "resume-waiting" }
   | { state: "interrupted"; decision: "interrupt" | "reconcile-effect" };
@@ -203,12 +209,7 @@ function errorText(error: unknown): string {
   }
 }
 
-export async function createAgentRun(input: {
-  sessionId: string;
-  providerId: string;
-  model: string;
-  inputMessageId?: string | null;
-}): Promise<string> {
+export async function createAgentRun(input: { sessionId: string; inputMessageId?: string | null }): Promise<string> {
   const now = new Date();
   const runId = id(16);
   await getDb().transaction(async (tx) => {
@@ -219,8 +220,6 @@ export async function createAgentRun(input: {
       id: runId,
       threadId: input.sessionId,
       ordinal,
-      providerId: input.providerId,
-      model: input.model,
       status: "running",
       inputItemId: input.inputMessageId ?? null,
       startedAt: now,
@@ -271,13 +270,15 @@ export async function persistAgentRunPluginSnapshot(
 
 const SHA256_PATTERN = /^[a-f0-9]{64}$/u;
 
-function turnResumeEnvelopeFromRow(row: typeof turnResumeEnvelopes.$inferSelect): TurnResumeEnvelope {
+function turnRecoveryBoundaryFromRow(row: typeof turnRecoveryBoundaries.$inferSelect): TurnRecoveryBoundary {
   return {
     runId: row.turnId,
     attemptEpoch: row.attemptEpoch,
+    stepIndex: row.stepIndex,
     sessionId: row.threadId,
     historyMessageId: row.historyItemId,
     historyRevision: Number(row.historyRevision),
+    settingsRevision: row.settingsRevision,
     historyDigest: row.historyDigest,
     instructionDigest: row.instructionDigest,
     toolCatalogDigest: row.toolCatalogDigest,
@@ -290,15 +291,17 @@ function turnResumeEnvelopeFromRow(row: typeof turnResumeEnvelopes.$inferSelect)
 
 /** Freeze the complete non-secret reconstruction boundary before host code can
  * produce a model request or tool effect. Rewriting any fact fails closed. */
-export async function persistTurnResumeEnvelope(
+export async function persistTurnRecoveryBoundary(
   token: RunLeaseToken,
-  input: Omit<TurnResumeEnvelope, "runId" | "attemptEpoch">,
-): Promise<TurnResumeEnvelope> {
+  input: Omit<TurnRecoveryBoundary, "runId" | "attemptEpoch" | "settingsRevision" | "stepIndex"> & {
+    stepIndex?: number;
+  },
+): Promise<TurnRecoveryBoundary> {
   for (const digest of [input.historyDigest, input.instructionDigest, input.toolCatalogDigest, input.workspaceDigest]) {
-    if (!SHA256_PATTERN.test(digest)) throw new Error("turn resume envelope contains an invalid digest");
+    if (!SHA256_PATTERN.test(digest)) throw new Error("turn recovery boundary contains an invalid digest");
   }
-  if (input.snapshot.schemaVersion !== 2) {
-    throw new Error("turn resume envelope contains an invalid snapshot");
+  if (input.snapshot.schemaVersion !== 3) {
+    throw new Error("turn recovery boundary contains an invalid snapshot");
   }
   return getDb().transaction(async (tx) => {
     const run = await requireOwnedRun(tx, token);
@@ -313,15 +316,20 @@ export async function persistTurnResumeEnvelope(
       attempt.historyRevision !== BigInt(input.historyRevision) ||
       run.threadId !== input.sessionId
     ) {
-      throw new ConflictError("turn resume envelope does not match its journal binding", "resume_envelope_conflict");
+      throw new ConflictError(
+        "turn recovery boundary does not match its journal binding",
+        "recovery_boundary_conflict",
+      );
     }
     const now = new Date();
     const value = {
       turnId: token.runId,
       attemptEpoch: token.attemptEpoch,
+      stepIndex: input.stepIndex ?? -1,
       threadId: input.sessionId,
       historyItemId: input.historyMessageId,
       historyRevision: BigInt(input.historyRevision),
+      settingsRevision: attempt.settingsRevision,
       historyDigest: input.historyDigest,
       instructionDigest: input.instructionDigest,
       toolCatalogDigest: input.toolCatalogDigest,
@@ -333,42 +341,50 @@ export async function persistTurnResumeEnvelope(
       updatedAt: now,
     };
     const inserted = await tx
-      .insert(turnResumeEnvelopes)
+      .insert(turnRecoveryBoundaries)
       .values(value)
-      .onConflictDoNothing({ target: [turnResumeEnvelopes.turnId, turnResumeEnvelopes.attemptEpoch] })
+      .onConflictDoNothing({
+        target: [turnRecoveryBoundaries.turnId, turnRecoveryBoundaries.attemptEpoch, turnRecoveryBoundaries.stepIndex],
+      })
       .returning();
-    if (inserted[0]) return turnResumeEnvelopeFromRow(inserted[0]);
+    if (inserted[0]) return turnRecoveryBoundaryFromRow(inserted[0]);
     const [existing] = await tx
       .select()
-      .from(turnResumeEnvelopes)
+      .from(turnRecoveryBoundaries)
       .where(
-        and(eq(turnResumeEnvelopes.turnId, token.runId), eq(turnResumeEnvelopes.attemptEpoch, token.attemptEpoch)),
+        and(
+          eq(turnRecoveryBoundaries.turnId, token.runId),
+          eq(turnRecoveryBoundaries.attemptEpoch, token.attemptEpoch),
+          eq(turnRecoveryBoundaries.stepIndex, value.stepIndex),
+        ),
       );
-    if (!existing) throw new Error(`turn ${token.runId} resume envelope could not be persisted`);
+    if (!existing) throw new Error(`turn ${token.runId} recovery boundary could not be persisted`);
     const expected = { ...value, createdAt: existing.createdAt, updatedAt: existing.updatedAt };
     if (!isDeepStrictEqual(existing, expected)) {
-      throw new ConflictError("turn resume envelope is immutable", "resume_envelope_conflict");
+      throw new ConflictError("turn recovery boundary is immutable", "recovery_boundary_conflict");
     }
-    return turnResumeEnvelopeFromRow(existing);
+    return turnRecoveryBoundaryFromRow(existing);
   });
-}
-
-export interface CapturedStepSettings {
-  providerId: string;
-  model: string;
-  reasoningEffort: string;
-  approvalPolicy: string;
-  permissionProfile: string;
 }
 
 async function latestStepSettings(tx: RuntimeTransaction, runId: string, epoch: bigint) {
   const [step] = await tx
-    .select({ metadata: turnSteps.metadata })
+    .select({
+      revision: turnSteps.settingsRevision,
+      providerId: threadSettings.providerId,
+      model: threadSettings.model,
+      reasoningEffort: threadSettings.reasoningEffort,
+      authorizationMode: threadSettings.authorizationMode,
+    })
     .from(turnSteps)
+    .innerJoin(
+      threadSettings,
+      and(eq(threadSettings.threadId, turnSteps.threadId), eq(threadSettings.revision, turnSteps.settingsRevision)),
+    )
     .where(and(eq(turnSteps.turnId, runId), eq(turnSteps.attemptEpoch, epoch), eq(turnSteps.kind, "model")))
     .orderBy(desc(turnSteps.stepIndex))
     .limit(1);
-  return step?.metadata?.step_settings as CapturedStepSettings | undefined;
+  return step;
 }
 
 export async function claimAgentRunOperation(input: {
@@ -443,8 +459,17 @@ export async function claimAgentRunOperation(input: {
     const beforeLock = await findExisting();
     if (beforeLock) return beforeLock;
 
-    const [session] = await tx.select().from(threads).where(eq(threads.id, input.sessionId)).for("update");
-    if (!session) throw new RequestError("session does not exist");
+    const [thread] = await tx.select().from(threads).where(eq(threads.id, input.sessionId)).for("update");
+    if (!thread) throw new RequestError("session does not exist");
+    const currentSettings = await readThreadSettings(tx, input.sessionId, thread.currentSettingsRevision);
+    const session = {
+      ...thread,
+      settingsRevision: currentSettings.revision,
+      providerId: currentSettings.providerId,
+      model: currentSettings.model,
+      reasoningEffort: currentSettings.reasoningEffort,
+      authorizationMode: currentSettings.authorizationMode,
+    };
 
     const afterLock = await findExisting();
     if (afterLock) return afterLock;
@@ -597,7 +622,13 @@ export async function claimAgentRunOperation(input: {
     }
 
     const historyRevision = input.expectedRevision + 1;
-    let { reasoningEffort, approvalPolicy, permissionProfile } = session;
+    let { reasoningEffort, authorizationMode } = session;
+    let settingsRevision = session.settingsRevision;
+    let nextSettingsRevision = session.settingsRevision;
+    let nextReasoningEffort = session.reasoningEffort;
+    let nextAuthorizationMode = session.authorizationMode;
+    let stepProviderId = session.providerId;
+    let stepModel = session.model;
     let runId: string;
     let turnStartedAt = now;
     let attemptEpoch: bigint;
@@ -618,35 +649,49 @@ export async function claimAgentRunOperation(input: {
         throw new ConflictError("tool continuation is not waiting for client input", "turn_not_waiting");
       }
       const [previousAttempt] = await tx
-        .select({ attemptEpoch: turnAttempts.attemptEpoch, status: turnAttempts.status })
+        .select({
+          attemptEpoch: turnAttempts.attemptEpoch,
+          status: turnAttempts.status,
+          nextSettingsRevision: turnAttempts.nextSettingsRevision,
+        })
         .from(turnAttempts)
         .where(eq(turnAttempts.turnId, source.run.id))
         .orderBy(desc(turnAttempts.attemptEpoch))
         .limit(1);
       if (!previousAttempt) throw new Error(`logical Turn ${source.run.id} has no physical attempt`);
-      const [previousEnvelope] = await tx
-        .select({ snapshot: turnResumeEnvelopes.snapshot })
-        .from(turnResumeEnvelopes)
+      const [previousBoundary] = await tx
+        .select({
+          snapshot: turnRecoveryBoundaries.snapshot,
+          settingsRevision: turnRecoveryBoundaries.settingsRevision,
+        })
+        .from(turnRecoveryBoundaries)
         .where(
           and(
-            eq(turnResumeEnvelopes.turnId, source.run.id),
-            eq(turnResumeEnvelopes.attemptEpoch, previousAttempt.attemptEpoch),
+            eq(turnRecoveryBoundaries.turnId, source.run.id),
+            eq(turnRecoveryBoundaries.attemptEpoch, previousAttempt.attemptEpoch),
           ),
-        );
+        )
+        .orderBy(desc(turnRecoveryBoundaries.stepIndex))
+        .limit(1);
       const step = await latestStepSettings(tx, source.run.id, previousAttempt.attemptEpoch);
-      if (
-        (step?.providerId ?? source.run.providerId) !== input.providerId ||
-        (step?.model ?? source.run.model) !== input.model
-      )
+      if (!step || step.providerId !== input.providerId || step.model !== input.model)
         throw new ConflictError("tool continuation must use the issuing step's model", "turn_snapshot_conflict");
-      const frozen = previousEnvelope?.snapshot.execution;
+      const frozen = previousBoundary?.snapshot.execution;
       if (previousAttempt.status !== "waiting" || !frozen || frozen.assistantMessageId !== historyMessageId) {
         throw new ConflictError(
           "tool continuation does not match the frozen Turn approval boundary",
           "turn_snapshot_conflict",
         );
       }
-      ({ reasoningEffort, approvalPolicy, permissionProfile } = step ?? frozen);
+      const nextSettings = await readThreadSettings(tx, input.sessionId, previousAttempt.nextSettingsRevision);
+      reasoningEffort = nextSettings.reasoningEffort;
+      authorizationMode = nextSettings.authorizationMode;
+      settingsRevision = nextSettings.revision;
+      nextSettingsRevision = nextSettings.revision;
+      nextReasoningEffort = nextSettings.reasoningEffort;
+      nextAuthorizationMode = nextSettings.authorizationMode;
+      stepProviderId = nextSettings.providerId;
+      stepModel = nextSettings.model;
       runId = source.run.id;
       turnStartedAt = source.run.startedAt;
       attemptEpoch = previousAttempt.attemptEpoch + 1n;
@@ -659,18 +704,33 @@ export async function claimAgentRunOperation(input: {
         throw new ConflictError("session model changed during admission", "session_model_changed");
       }
       runId = id(16);
+      stepProviderId = input.providerId;
+      stepModel = input.model;
       attemptEpoch = 1n;
       turnOrdinal += 1n;
       await tx.insert(threadTurns).values({
         id: runId,
         threadId: input.sessionId,
         ordinal: turnOrdinal,
-        providerId: input.providerId,
-        model: input.model,
         status: "running",
         inputItemId: inputMessageId,
         startedAt: now,
       });
+    }
+    const sessionSelectionChanged =
+      input.operation !== "tool-continuation" &&
+      (session.providerId !== input.providerId || session.model !== input.model);
+    if (sessionSelectionChanged) {
+      const updated = await updateCurrentThreadSettings(
+        tx,
+        thread,
+        { providerId: input.providerId, model: input.model },
+        now,
+      );
+      settingsRevision = updated.settings.revision;
+      nextSettingsRevision = updated.settings.revision;
+      nextReasoningEffort = updated.settings.reasoningEffort;
+      nextAuthorizationMode = updated.settings.authorizationMode;
     }
     await tx.insert(turnAttempts).values({
       turnId: runId,
@@ -682,6 +742,8 @@ export async function claimAgentRunOperation(input: {
       targetItemId: input.targetMessageId ?? null,
       historyItemId: historyMessageId,
       historyRevision: BigInt(historyRevision),
+      settingsRevision,
+      nextSettingsRevision,
       status: "running",
       startedAt: now,
     });
@@ -692,10 +754,6 @@ export async function claimAgentRunOperation(input: {
       heartbeatAt: now,
       expiresAt: new Date(now.getTime() + RUN_LEASE_MS),
     });
-    const sessionSelectionChanged =
-      input.operation !== "tool-continuation" &&
-      (session.providerId !== input.providerId || session.model !== input.model);
-    const settingsRevision = sessionSelectionChanged ? session.settingsRevision + 1n : session.settingsRevision;
     await tx
       .update(threads)
       .set({
@@ -703,9 +761,6 @@ export async function claimAgentRunOperation(input: {
           ? {}
           : {
               turnSequence: turnOrdinal,
-              providerId: input.providerId,
-              model: input.model,
-              ...(sessionSelectionChanged ? { settingsRevision } : {}),
             }),
         itemSequence: inputMessageId ? session.itemSequence + 1n : session.itemSequence,
         historyRevision: BigInt(historyRevision),
@@ -718,15 +773,16 @@ export async function claimAgentRunOperation(input: {
       attemptEpoch,
       startedAt: turnStartedAt.toISOString(),
       duplicate: false as const,
-      settings: { reasoningEffort, approvalPolicy, permissionProfile },
+      settings: { reasoningEffort, authorizationMode },
       stepSettings: {
-        sessionId: input.sessionId,
-        revision: settingsRevision,
-        providerId: input.operation === "tool-continuation" ? session.providerId : input.providerId,
-        model: input.operation === "tool-continuation" ? session.model : input.model,
-        reasoningEffort: session.reasoningEffort as SessionStepSettings["reasoningEffort"],
-        approvalPolicy: session.approvalPolicy as SessionStepSettings["approvalPolicy"],
-        permissionProfile: session.permissionProfile as SessionStepSettings["permissionProfile"],
+        threadId: input.sessionId,
+        turnId: runId,
+        attemptEpoch,
+        revision: nextSettingsRevision,
+        providerId: stepProviderId,
+        model: stepModel,
+        reasoningEffort: nextReasoningEffort as TurnStepSettings["reasoningEffort"],
+        authorizationMode: nextAuthorizationMode as TurnStepSettings["authorizationMode"],
       },
       historyRevision,
       historyMessageId,
@@ -738,7 +794,6 @@ export async function claimAgentRunOperation(input: {
 export async function getAgentRunById(runId: string): Promise<{
   id: string;
   sessionId: string;
-  providerId: string;
   status: AgentRunStatus;
   requestId: string | null;
   operation: AgentRunOperation | null;
@@ -762,7 +817,6 @@ export async function getAgentRunById(runId: string): Promise<{
   return {
     id: row.id,
     sessionId: row.threadId,
-    providerId: row.providerId,
     status: row.status as AgentRunStatus,
     requestId: attempt?.requestId ?? null,
     operation:
@@ -1097,6 +1151,10 @@ export async function finalizeAgentRunJournal(input: {
         : input.status;
     const terminalFailure = isTerminalFailureStatus(status);
     const error = input.error;
+    const stepSettings = input.message ? await latestStepSettings(tx, run.id, input.attemptEpoch) : undefined;
+    if (input.message && !stepSettings) {
+      throw new Error(`agent run ${run.id} message has no frozen model step settings`);
+    }
     const message: JournalMessage | null = input.message
       ? {
           ...input.message,
@@ -1107,12 +1165,11 @@ export async function finalizeAgentRunJournal(input: {
               ? finalizeTerminalParts(input.message.content.parts as UIMessage<unknown, any, any>["parts"], status)
               : input.message.content.parts,
             metadata: {
-              ...(input.message.content.metadata ?? {
-                runId: run.id,
-                providerId: run.providerId,
-                model: run.model,
-                historyRevision,
-              }),
+              ...(input.message.content.metadata ?? {}),
+              runId: run.id,
+              providerId: stepSettings!.providerId,
+              model: stepSettings!.model,
+              historyRevision,
               status:
                 status === "completed" || status === "waiting"
                   ? "completed"
@@ -1342,10 +1399,14 @@ export async function claimOrphanedTurnRecovery(runId: string, now = new Date())
       .for("update");
     if (!attempt) throw new Error(`logical Turn ${runId} has no physical attempt`);
     if (lease && lease.attemptEpoch !== attempt.attemptEpoch) return null;
-    const [envelope] = await tx
+    const [boundary] = await tx
       .select()
-      .from(turnResumeEnvelopes)
-      .where(and(eq(turnResumeEnvelopes.turnId, runId), eq(turnResumeEnvelopes.attemptEpoch, attempt.attemptEpoch)));
+      .from(turnRecoveryBoundaries)
+      .where(
+        and(eq(turnRecoveryBoundaries.turnId, runId), eq(turnRecoveryBoundaries.attemptEpoch, attempt.attemptEpoch)),
+      )
+      .orderBy(desc(turnRecoveryBoundaries.stepIndex))
+      .limit(1);
     const effects = await tx
       .select({ status: toolEffects.status })
       .from(toolEffects)
@@ -1355,23 +1416,22 @@ export async function claimOrphanedTurnRecovery(runId: string, now = new Date())
       : effects.some((effect) => effect.status === "completed")
         ? "committed"
         : "none";
-    const issuingStep =
-      attempt.operation === "tool-continuation"
-        ? await latestStepSettings(tx, run.id, attempt.attemptEpoch - 1n)
-        : undefined;
-    const hasResumeEnvelope =
-      envelope !== undefined &&
+    const boundarySettings = boundary
+      ? await readThreadSettings(tx, run.threadId, boundary.settingsRevision)
+      : undefined;
+    const hasRecoveryBoundary =
+      boundary !== undefined &&
       thread !== undefined &&
-      envelope.threadId === run.threadId &&
-      envelope.historyItemId === attempt.historyItemId &&
-      envelope.historyRevision === attempt.historyRevision &&
-      envelope.compactorVersion !== "" &&
-      envelope.snapshot.schemaVersion === 2 &&
-      envelope.snapshot.execution.providerBinding.id === (issuingStep?.providerId ?? run.providerId) &&
-      envelope.snapshot.execution.providerBinding.model === (issuingStep?.model ?? run.model) &&
-      (run.outputItemId === null || envelope.snapshot.execution.assistantMessageId === run.outputItemId);
+      boundary.threadId === run.threadId &&
+      boundary.historyItemId === attempt.historyItemId &&
+      boundary.historyRevision === attempt.historyRevision &&
+      boundary.compactorVersion !== "" &&
+      boundary.snapshot.schemaVersion === 3 &&
+      boundary.snapshot.execution.providerBinding.id === boundarySettings?.providerId &&
+      boundary.snapshot.execution.providerBinding.model === boundarySettings?.model &&
+      (run.outputItemId === null || boundary.snapshot.execution.assistantMessageId === run.outputItemId);
     const decision = classifyTurnRecovery({
-      hasResumeEnvelope,
+      hasRecoveryBoundary,
       cancellationRequested: run.status === "cancel_requested",
       waitingForClient: run.status === "waiting",
       committedStep: run.outputItemId !== null,
@@ -1387,7 +1447,7 @@ export async function claimOrphanedTurnRecovery(runId: string, now = new Date())
             ? "orphaned Turn was cancelled"
             : toolEffect === "committed" && run.outputItemId === null
               ? "orphaned Turn has a committed tool effect without a journaled SDK step"
-              : "orphaned Turn has no complete resume envelope";
+              : "orphaned Turn has no complete recovery boundary";
       await tx
         .update(turnAttempts)
         .set({ status: "interrupted", completedAt: now, error })
@@ -1407,11 +1467,14 @@ export async function claimOrphanedTurnRecovery(runId: string, now = new Date())
       return { state: "interrupted", decision };
     }
 
-    if (!envelope || !attempt.historyItemId || attempt.historyRevision == null) {
+    if (!boundary || !attempt.historyItemId || attempt.historyRevision == null) {
       throw new Error(`logical Turn ${runId} lost its recovery binding after classification`);
     }
     await settleOutstandingInputs(tx, [runId], "running", now);
     const attemptEpoch = attempt.attemptEpoch + 1n;
+    const recoverySettingsRevision =
+      decision === "resume-next-step" ? attempt.nextSettingsRevision : boundary.settingsRevision;
+    const recoverySettings = await readThreadSettings(tx, run.threadId, recoverySettingsRevision);
     await tx
       .update(turnAttempts)
       .set({ status: "interrupted", completedAt: now, error: "attempt lease expired" })
@@ -1431,19 +1494,22 @@ export async function claimOrphanedTurnRecovery(runId: string, now = new Date())
       targetItemId: attempt.targetItemId,
       historyItemId: attempt.historyItemId,
       historyRevision: attempt.historyRevision,
+      settingsRevision: recoverySettingsRevision,
+      nextSettingsRevision: recoverySettingsRevision,
       status: "running",
       startedAt: now,
     });
     const [copied] = await tx
-      .insert(turnResumeEnvelopes)
+      .insert(turnRecoveryBoundaries)
       .values({
-        ...envelope,
+        ...boundary,
         attemptEpoch,
+        stepIndex: -1,
         createdAt: now,
         updatedAt: now,
       })
       .returning();
-    if (!copied) throw new Error(`logical Turn ${runId} recovery envelope was not copied`);
+    if (!copied) throw new Error(`logical Turn ${runId} recovery boundary was not copied`);
     await tx.insert(turnLeases).values({
       threadId: run.threadId,
       turnId: runId,
@@ -1459,7 +1525,13 @@ export async function claimOrphanedTurnRecovery(runId: string, now = new Date())
       state: "claimed",
       decision,
       token: { runId, attemptEpoch },
-      envelope: turnResumeEnvelopeFromRow(copied),
+      boundary: turnRecoveryBoundaryFromRow(copied),
+      stepSettings: {
+        threadId: run.threadId,
+        turnId: runId,
+        attemptEpoch,
+        ...recoverySettings,
+      },
     };
   });
 }
@@ -1590,8 +1662,6 @@ export async function getLatestResponseLineage(input: {
       id: threadTurns.id,
       attemptEpoch: turnAttempts.attemptEpoch,
       outputMessageId: threadTurns.outputItemId,
-      providerId: threadTurns.providerId,
-      model: threadTurns.model,
     })
     .from(turnAttempts)
     .innerJoin(threadTurns, eq(threadTurns.id, turnAttempts.turnId))
@@ -1607,8 +1677,18 @@ export async function getLatestResponseLineage(input: {
   if (!latestRun?.outputMessageId) return { status: "unavailable", reason: "no_previous_response" };
   const [[row], [outputMessage]] = await Promise.all([
     getDb()
-      .select({ metadata: turnSteps.metadata, inputTokens: turnSteps.inputTokens, status: turnSteps.status })
+      .select({
+        metadata: turnSteps.metadata,
+        inputTokens: turnSteps.inputTokens,
+        status: turnSteps.status,
+        providerId: threadSettings.providerId,
+        model: threadSettings.model,
+      })
       .from(turnSteps)
+      .innerJoin(
+        threadSettings,
+        and(eq(threadSettings.threadId, turnSteps.threadId), eq(threadSettings.revision, turnSteps.settingsRevision)),
+      )
       .where(
         and(
           eq(turnSteps.turnId, latestRun.id),
@@ -1624,10 +1704,8 @@ export async function getLatestResponseLineage(input: {
       .where(eq(threadItems.id, latestRun.outputMessageId))
       .limit(1),
   ]);
-  const captured = row?.metadata?.step_settings as CapturedStepSettings | undefined;
-  if ((captured?.providerId ?? latestRun.providerId) !== input.providerId)
-    return { status: "unavailable", reason: "provider_changed" };
-  if ((captured?.model ?? latestRun.model) !== input.model) return { status: "unavailable", reason: "model_changed" };
+  if (row?.providerId !== input.providerId) return { status: "unavailable", reason: "provider_changed" };
+  if (row.model !== input.model) return { status: "unavailable", reason: "model_changed" };
   if (row?.status !== "completed") return { status: "unavailable", reason: "response_incomplete" };
   if (row.metadata?.response_binding !== input.responseBinding) {
     return { status: "unavailable", reason: "binding_changed" };
@@ -1656,9 +1734,13 @@ export async function getRunTrace(runId: string): Promise<AgentRunTrace | null> 
   if (!run) {
     return null;
   }
-  const steps = await db
-    .select()
+  const stepRows = await db
+    .select({ step: turnSteps, model: threadSettings.model })
     .from(turnSteps)
+    .innerJoin(
+      threadSettings,
+      and(eq(threadSettings.threadId, turnSteps.threadId), eq(threadSettings.revision, turnSteps.settingsRevision)),
+    )
     .where(eq(turnSteps.turnId, runId))
     .orderBy(asc(turnSteps.attemptEpoch), asc(turnSteps.stepIndex));
   const toolCalls = await db
@@ -1666,17 +1748,19 @@ export async function getRunTrace(runId: string): Promise<AgentRunTrace | null> 
     .from(toolEffects)
     .where(eq(toolEffects.turnId, runId))
     .orderBy(asc(toolEffects.createdAt));
+  let model = "";
+  for (const row of stepRows) if (row.step.kind === "model") model = row.model;
   return {
     runId: run.id,
     status: run.status as AgentRunStatus,
-    model: run.model,
+    model,
     inputTokens: run.inputTokens ?? null,
     outputTokens: run.outputTokens ?? null,
     cachedInputTokens: run.cachedInputTokens ?? null,
     reasoningTokens: run.reasoningTokens ?? null,
     totalTokens: run.totalTokens ?? null,
     contextWindow: null,
-    steps: steps.map((s) => ({
+    steps: stepRows.map(({ step: s }) => ({
       id: s.id,
       stepIndex: s.stepIndex,
       kind: s.kind,
@@ -1707,8 +1791,8 @@ export async function getLatestSessionContextRecord(sessionId: string): Promise<
       outputMessageId: threadTurns.outputItemId,
       attemptEpoch: turnSteps.attemptEpoch,
       stepId: turnSteps.id,
-      providerId: threadTurns.providerId,
-      model: threadTurns.model,
+      providerId: threadSettings.providerId,
+      model: threadSettings.model,
       metadata: turnSteps.metadata,
       inputTokens: turnSteps.inputTokens,
       runStartedAt: threadTurns.startedAt,
@@ -1716,6 +1800,10 @@ export async function getLatestSessionContextRecord(sessionId: string): Promise<
     })
     .from(turnSteps)
     .innerJoin(threadTurns, eq(threadTurns.id, turnSteps.turnId))
+    .innerJoin(
+      threadSettings,
+      and(eq(threadSettings.threadId, turnSteps.threadId), eq(threadSettings.revision, turnSteps.settingsRevision)),
+    )
     .where(
       and(
         eq(threadTurns.threadId, sessionId),
@@ -1749,8 +1837,8 @@ export async function getLatestSessionContextRecord(sessionId: string): Promise<
     runId: row.runId,
     stepId: row.stepId,
     outputMessageId: row.outputMessageId,
-    providerId: (row.metadata?.step_settings as CapturedStepSettings | undefined)?.providerId ?? row.providerId,
-    model: (row.metadata?.step_settings as CapturedStepSettings | undefined)?.model ?? row.model,
+    providerId: row.providerId,
+    model: row.model,
     cachedInputTokens: typeof cachedInputTokens === "number" ? cachedInputTokens : null,
     totalEstimated: !(row.inputTokens != null && row.inputTokens > 0),
     updatedAt: isoOrNull(row.finishedAt) ?? isoOrNull(row.runStartedAt) ?? "",
@@ -1792,21 +1880,28 @@ export async function recordAgentStepContextSnapshot(
 export async function startAgentStep(input: {
   runId: string;
   attemptEpoch: bigint;
+  settingsRevision: bigint;
   stepIndex: number;
   kind: string;
   summary?: string;
   metadata?: Record<string, unknown> | null;
+  recoveryExecution?: Pick<
+    PersistedTurnRecoverySnapshot["execution"],
+    "reasoningEffort" | "authorizationMode" | "instructions" | "providerBinding"
+  >;
   stepId?: string;
 }): Promise<string> {
   const stepId = input.stepId ?? id(16);
   await getDb().transaction(async (tx) => {
-    await requireOwnedRun(tx, input);
-    await tx
+    const run = await requireOwnedRun(tx, input);
+    const insertedStep = await tx
       .insert(turnSteps)
       .values({
         id: stepId,
+        threadId: run.threadId,
         turnId: input.runId,
         attemptEpoch: input.attemptEpoch,
+        settingsRevision: input.settingsRevision,
         stepIndex: input.stepIndex,
         kind: input.kind,
         status: "running",
@@ -1814,15 +1909,81 @@ export async function startAgentStep(input: {
         metadata: input.metadata ?? null,
         createdAt: new Date(),
       })
-      .onConflictDoUpdate({
-        target: turnSteps.id,
-        set: {
-          status: "running",
-          summary: input.summary ?? null,
-          metadata: input.metadata ?? null,
-          completedAt: null,
-        },
-      });
+      .onConflictDoNothing({ target: turnSteps.id })
+      .returning({ id: turnSteps.id });
+    if (insertedStep.length === 0) {
+      const [existingStep] = await tx.select().from(turnSteps).where(eq(turnSteps.id, stepId));
+      if (
+        !existingStep ||
+        existingStep.turnId !== input.runId ||
+        existingStep.attemptEpoch !== input.attemptEpoch ||
+        existingStep.settingsRevision !== input.settingsRevision ||
+        existingStep.stepIndex !== input.stepIndex ||
+        existingStep.kind !== input.kind ||
+        existingStep.status !== "running" ||
+        existingStep.summary !== (input.summary ?? null) ||
+        !isDeepStrictEqual(existingStep.metadata, input.metadata ?? null)
+      ) {
+        throw new ConflictError("model step identity is immutable", "step_identity_conflict");
+      }
+    }
+    if (input.kind === "model") {
+      if (!input.recoveryExecution) throw new Error("model step is missing its recovery execution snapshot");
+      const [previous] = await tx
+        .select()
+        .from(turnRecoveryBoundaries)
+        .where(
+          and(
+            eq(turnRecoveryBoundaries.turnId, input.runId),
+            eq(turnRecoveryBoundaries.attemptEpoch, input.attemptEpoch),
+          ),
+        )
+        .orderBy(desc(turnRecoveryBoundaries.stepIndex))
+        .limit(1);
+      if (!previous) throw new Error(`turn ${input.runId} model step has no attempt recovery boundary`);
+      const now = new Date();
+      const snapshot: PersistedTurnRecoverySnapshot = {
+        ...previous.snapshot,
+        execution: { ...previous.snapshot.execution, ...input.recoveryExecution },
+      };
+      const value = {
+        ...previous,
+        stepIndex: input.stepIndex,
+        settingsRevision: input.settingsRevision,
+        instructionDigest: toolInputDigest(input.recoveryExecution.instructions),
+        snapshot,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const inserted = await tx
+        .insert(turnRecoveryBoundaries)
+        .values(value)
+        .onConflictDoNothing({
+          target: [
+            turnRecoveryBoundaries.turnId,
+            turnRecoveryBoundaries.attemptEpoch,
+            turnRecoveryBoundaries.stepIndex,
+          ],
+        })
+        .returning({ stepIndex: turnRecoveryBoundaries.stepIndex });
+      if (inserted.length === 0) {
+        const [existing] = await tx
+          .select()
+          .from(turnRecoveryBoundaries)
+          .where(
+            and(
+              eq(turnRecoveryBoundaries.turnId, input.runId),
+              eq(turnRecoveryBoundaries.attemptEpoch, input.attemptEpoch),
+              eq(turnRecoveryBoundaries.stepIndex, input.stepIndex),
+            ),
+          );
+        if (!existing) throw new Error(`turn ${input.runId} model-step recovery boundary disappeared`);
+        const expected = { ...value, createdAt: existing.createdAt, updatedAt: existing.updatedAt };
+        if (!isDeepStrictEqual(existing, expected)) {
+          throw new ConflictError("model-step recovery boundary is immutable", "recovery_boundary_conflict");
+        }
+      }
+    }
   });
   return stepId;
 }

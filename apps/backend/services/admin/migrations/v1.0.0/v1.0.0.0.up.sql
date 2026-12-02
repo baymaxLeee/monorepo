@@ -59,6 +59,19 @@ CREATE TABLE public.agent_plugin_catalog (
 
 
 
+CREATE TABLE public.agent_plugin_catalog_state (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+    generation bigint NOT NULL CHECK (generation > 0),
+    updated_at timestamp with time zone NOT NULL
+);
+
+
+
+INSERT INTO public.agent_plugin_catalog_state (singleton, generation, updated_at)
+VALUES (true, 1, now());
+
+
+
 CREATE TABLE public.agent_plugin_releases (
     plugin_id character varying(129) NOT NULL,
     digest character varying(71) NOT NULL,
@@ -228,25 +241,28 @@ CREATE TABLE public.canvas_settings (
 CREATE TABLE public.model_providers (
     id character varying(32) NOT NULL,
     user_id character varying(26) NOT NULL,
-    name character varying(100) NOT NULL,
     model character varying(128) NOT NULL,
     base_url character varying(255) NOT NULL,
     api_key_enc text NOT NULL,
-    extra_body text NOT NULL,
     is_default boolean DEFAULT false NOT NULL,
     is_enabled boolean DEFAULT true NOT NULL,
     created_at timestamp with time zone NOT NULL,
     updated_at timestamp with time zone NOT NULL,
-    context_window integer DEFAULT 128000 NOT NULL,
-    max_output_tokens integer DEFAULT 8192 NOT NULL,
+    context_window integer,
+    max_output_tokens integer,
     provider_kind character varying(16) DEFAULT 'chat'::character varying NOT NULL,
     supports_image_input boolean DEFAULT false NOT NULL,
     workspace_id character varying(26) NOT NULL,
     pricing_json text,
     tenant_id character varying(26) NOT NULL,
     responses_dialect character varying(32),
+    source character varying(16) DEFAULT 'operator'::character varying NOT NULL,
+    CONSTRAINT ck_model_providers_default_chat_enabled CHECK (((NOT is_default) OR (((provider_kind)::text = 'chat'::text) AND is_enabled))),
+    CONSTRAINT ck_model_providers_kind CHECK ((provider_kind)::text = ANY (ARRAY['chat'::text, 'image'::text, 'video'::text, 'embedding'::text])),
     CONSTRAINT ck_model_providers_responses_dialect CHECK (((responses_dialect IS NULL) OR ((responses_dialect)::text = 'ark_responses'::text))),
-    CONSTRAINT ck_model_providers_responses_dialect_kind CHECK (((((provider_kind)::text = 'chat'::text) AND (responses_dialect IS NOT NULL)) OR (((provider_kind)::text <> 'chat'::text) AND (responses_dialect IS NULL))))
+    CONSTRAINT ck_model_providers_responses_dialect_kind CHECK (((((provider_kind)::text = 'chat'::text) AND (responses_dialect IS NOT NULL)) OR (((provider_kind)::text <> 'chat'::text) AND (responses_dialect IS NULL)))),
+    CONSTRAINT ck_model_providers_source CHECK ((source)::text = ANY (ARRAY['operator'::text, 'system_seed'::text])),
+    CONSTRAINT ck_model_providers_token_budget_kind CHECK (((((provider_kind)::text = 'chat'::text) AND (context_window IS NOT NULL) AND (max_output_tokens IS NOT NULL) AND (context_window > 0) AND (max_output_tokens > 0) AND (max_output_tokens < context_window)) OR (((provider_kind)::text <> 'chat'::text) AND (context_window IS NULL) AND (max_output_tokens IS NULL))))
 );
 
 
@@ -472,6 +488,10 @@ CREATE INDEX ix_model_providers_org_id ON public.model_providers USING btree (wo
 
 
 CREATE INDEX ix_model_providers_user_id ON public.model_providers USING btree (user_id);
+
+
+
+CREATE UNIQUE INDEX ux_model_providers_default ON public.model_providers USING btree (tenant_id, workspace_id) WHERE is_default;
 
 
 

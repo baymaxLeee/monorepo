@@ -1,12 +1,11 @@
 import { toast } from "@repo/design-system";
 import { type Edge, type ReactFlowInstance } from "@xyflow/react";
-import { useAtomValue } from "jotai";
 import { useCallback, useEffect, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 
 import { BatchUpdateCanvasNodePositions } from "@/pages/studio/domain/persistence";
 import t from "@/utils/i18n";
 
-import { canvasLayoutRequestAtom, useStudioMutationCoordinator } from "../../store";
+import { useStudioStore } from "../../store";
 import type { CanvasFlowNode } from "./canvasNodeTypes";
 import { connectedNodeIDs, hasCanvasLayoutSeedNodes, hasMeasuredCanvasNodes, layoutCanvasNodes } from "./layout";
 import { canvasNodePositionUpdates } from "./nodePositionPersistence";
@@ -34,9 +33,8 @@ export function useCanvasLayout({
   graphLoaded: boolean;
   onRefreshGraph: () => Promise<void>;
 }) {
-  const enqueueCanvasMutation = useStudioMutationCoordinator().enqueue;
-
-  const layoutRequest = useAtomValue(canvasLayoutRequestAtom);
+  const enqueueCanvasMutation = useStudioStore((state) => state.enqueue);
+  const layoutRequest = useStudioStore((state) => state.layoutRequest);
   const loadedLayoutRequestRef = useRef(0);
   const handledLayoutRequestRef = useRef(0);
   const initialFitDoneRef = useRef(false);

@@ -183,8 +183,7 @@ async function start() {
             workspace: z.string().min(1).max(4096),
             providerId: z.string().min(1).max(32),
             reasoningEffort: z.enum(["none", "minimal", "low", "medium", "high", "xhigh", "max"]),
-            approvalPolicy: z.enum(["never", "on-request", "unless-trusted", "granular"]),
-            permissionProfile: z.enum([":read-only", ":workspace", ":danger-full-access"]),
+            authorizationMode: z.enum(["ask-for-approval", "risk-based-approval", "full-access"]),
             pluginActivations: z
               .array(
                 z.strictObject({
@@ -276,14 +275,13 @@ async function start() {
             })
             .parse(payload),
         );
-      case "setExecutionPolicy":
+      case "setAuthorizationMode":
         return scopedCall(
-          "setExecutionPolicy",
+          "setAuthorizationMode",
           z
             .strictObject({
               id,
-              approvalPolicy: z.enum(["never", "on-request", "unless-trusted", "granular"]),
-              permissionProfile: z.enum([":read-only", ":workspace", ":danger-full-access"]),
+              authorizationMode: z.enum(["ask-for-approval", "risk-based-approval", "full-access"]),
             })
             .parse(payload),
         );

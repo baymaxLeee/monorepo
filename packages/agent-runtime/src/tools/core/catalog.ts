@@ -17,7 +17,7 @@ import { resolveSkills, type SkillSource } from "../skills/loader.js";
 import { manifestsToTools, withToolExposure } from "./manifest.js";
 import { AgentToolRegistry } from "./registry.js";
 import type { ToolRoutingMode } from "./registry.js";
-import type { AgentToolManifest } from "./types.js";
+import type { AgentToolManifest, ToolEffectJournal } from "./types.js";
 
 export interface PortableToolModel<CONTEXT extends Record<string, unknown>> {
   name: string;
@@ -94,7 +94,7 @@ export function createPortableToolRegistry<CONTEXT extends Record<string, unknow
 export function buildAgentToolRouter(
   builtins: AgentToolManifest[],
   plugins: AgentToolManifest[],
-  options: { mode?: ToolRoutingMode; loadedTools?: readonly string[] } = {},
+  options: { mode?: ToolRoutingMode; loadedTools?: readonly string[]; effectJournal?: ToolEffectJournal } = {},
 ) {
   const registry = new AgentToolRegistry();
   registry.registerAll(builtins);

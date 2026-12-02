@@ -48,6 +48,7 @@ function request(method: string, payload: unknown, signal?: AbortSignal) {
 }
 const idSchema = z.string().uuid();
 const fileSchema = z.object({ id: idSchema, path: z.string().max(4096) });
+const authorizationModeSchema = z.enum(["ask-for-approval", "risk-based-approval", "full-access"]);
 
 async function dispatch(method: string, payload: unknown) {
   if (method === "open") {
@@ -126,8 +127,7 @@ async function dispatch(method: string, payload: unknown) {
           workspace: z.string(),
           providerId: z.string().min(1).max(32),
           reasoningEffort: z.enum(["none", "minimal", "low", "medium", "high", "xhigh", "max"]),
-          approvalPolicy: z.enum(["never", "on-request", "unless-trusted", "granular"]),
-          permissionProfile: z.enum([":read-only", ":workspace", ":danger-full-access"]),
+          authorizationMode: authorizationModeSchema,
           pluginActivations: z
             .array(
               z
@@ -145,14 +145,7 @@ async function dispatch(method: string, payload: unknown) {
             .max(16),
         })
         .parse(payload);
-      return runtime.create(
-        p.workspace,
-        p.providerId,
-        p.reasoningEffort,
-        p.approvalPolicy,
-        p.permissionProfile,
-        p.pluginActivations,
-      );
+      return runtime.create(p.workspace, p.providerId, p.reasoningEffort, p.authorizationMode, p.pluginActivations);
     }
     case "workspaceFilePath": {
       const { id, path } = workspaceFileRequest.parse(payload);
@@ -219,15 +212,14 @@ async function dispatch(method: string, payload: unknown) {
         .parse(payload);
       return runtime.submitRunInput(p.id, p.expectedTurnId, p.parts, p.messageId, p.mode);
     }
-    case "setExecutionPolicy": {
+    case "setAuthorizationMode": {
       const p = z
         .object({
           id: idSchema,
-          approvalPolicy: z.enum(["never", "on-request", "unless-trusted", "granular"]),
-          permissionProfile: z.enum([":read-only", ":workspace", ":danger-full-access"]),
+          authorizationMode: authorizationModeSchema,
         })
         .parse(payload);
-      await runtime.setExecutionPolicy(p.id, p.approvalPolicy, p.permissionProfile);
+      await runtime.setAuthorizationMode(p.id, p.authorizationMode);
       return null;
     }
     case "setModelBinding": {
@@ -238,7 +230,7 @@ async function dispatch(method: string, payload: unknown) {
           reasoningEffort: z.enum(["none", "minimal", "low", "medium", "high", "xhigh", "max"]),
         })
         .parse(payload);
-      runtime.setModelBinding(p.id, p.providerId, p.reasoningEffort);
+      await runtime.setModelBinding(p.id, p.providerId, p.reasoningEffort);
       return null;
     }
     case "stop":

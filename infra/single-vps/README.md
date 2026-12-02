@@ -24,7 +24,7 @@ The VPS pulls built images from the selected registry. For Kubernetes, use the
 | `secrets.sops.env.example` | Template for the operator secrets you hand-manage                                |
 | `secrets.sops.env`         | SOPS-encrypted operator secrets (committed; you create it once)                  |
 | `render-env.sh`            | Runs on the VPS: generates internal secrets + decrypts operator secrets → `.env` |
-| `reset-application-data.sh` | Recreates non-core data while preserving Admin and IAM                           |
+| `reset-application-data.sh` | Recreates all application data from migrations and reviewed seeds               |
 | `bootstrap.sh`             | Install Docker + sops/age + generate age key on a fresh VPS (run once, on VPS)   |
 | `deploy.sh`                | Push config + restart containers (run from laptop / CI)                          |
 
@@ -38,7 +38,7 @@ The VPS assembles its own compose `.env` from three disjoint sources — you onl
 | --- | --- | --- |
 | `IMAGE_REGISTRY` / `IMAGE_TAG` / `PUBLIC_PORT` / `PUBLIC_GATEWAY_URL` | CI / `deploy.sh` | passed in the environment |
 | Database passwords + per-service `*_INTERNAL_API_TOKEN` credentials + `TOOL_APPROVAL_SECRET` + `STORAGE_SIGNING_KEY` | **auto-generated on the VPS** | `.env.secrets` (0600, VPS-only, never in git) |
-| super-admin login, `EXA_API_KEY` / `TAVILY_API_KEY`, `ACCESS_TOKEN_SECRET`, `ADMIN_SECRET_KEY` | **you** | `secrets.sops.env` (SOPS-encrypted, committed) |
+| super-admin login, `ARK_API_KEY`, `EXA_API_KEY` / `TAVILY_API_KEY`, `ACCESS_TOKEN_SECRET`, `ADMIN_SECRET_KEY` | **you** | `secrets.sops.env` (SOPS-encrypted, committed) |
 
 ---
 
@@ -121,14 +121,11 @@ Output ends with the URL to open in a browser.
 
 Database upgrades preserve existing data: `db-init` verifies applied SQL checksums and runs pending versions before services start. Do not set `RESET_DATA=true` for a schema upgrade. That option is an explicitly destructive whole-stack reinstall.
 
-For a deliberate application-data reset that retains operator configuration and
-identity state, deploy with `RESET_APPLICATION_DATA=true`. It preserves the
-PostgreSQL `admin` and `iam` databases and their shared infrastructure, while it
-recreates Storage, Canvas, Chat, Runtime/Workflow, Knowledge and Telemetry data.
-It also removes all Redis cache/session state plus the Storage and ClickHouse
-data volumes. Existing logins are invalidated, but provider and integration
-configuration remains in the preserved `admin` database. The full
-`RESET_DATA=true` mode and the selective mode are mutually exclusive.
+For a deliberate greenfield reconstruction, deploy with `RESET_DATA=true`.
+There is one reset mode: it deletes every Compose-owned PostgreSQL schema and
+volume, Workflow state, Redis state, Storage bytes, ClickHouse data and sandbox
+egress state. The same deployment then recreates all schemas and reviewed Admin
+and IAM seeds. No selective Admin/IAM preservation path exists.
 
 Storage runs as `storage` with `STORAGE_*` configuration, the `storage`
 PostgreSQL database/role and the `storage_data` byte volume mounted at `/data/assets`.
@@ -313,7 +310,7 @@ Use direct SSH for read-only diagnosis and explicitly authorized reset-only
 operations that must leave the stack stopped. Normal releases still go through
 the deployment workflow.
 
-### Recreate application data while retaining identity and operator configuration
+### Recreate all application data from seeds
 
 Only after explicit user authorization, run the deployment workflow with the
 current immutable image tag:
@@ -321,13 +318,12 @@ current immutable image tag:
 ```bash
 gh workflow run deploy-single-vps.yml --ref main \
   -f tag=sha-<HEAD8> \
-  -f reset_application_data=true
+  -f reset_data=true
 ```
 
-This preserves the PostgreSQL `admin` and `iam` databases, but deletes Storage,
-Canvas, Chat, Runtime, Workflow, Knowledge and Telemetry data, Redis sessions and
-the Storage and ClickHouse data volumes. Never substitute `reset_data=true`, which
-destroys the whole stack. Observe the resulting deployment through health checks.
+This destroys every project datastore and volume, then rebuilds Admin providers,
+IAM login identity and all service schemas from the selected immutable release.
+Observe the resulting deployment through health checks.
 
 ### Look at what's running
 

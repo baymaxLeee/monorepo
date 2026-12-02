@@ -1,4 +1,8 @@
-import { compileApprovalPolicy, type ApprovalPolicySource, type CompiledApprovalPolicy } from "./approval-policy.js";
+import {
+  compileAuthorizationMode,
+  type AuthorizationMode,
+  type CompiledAuthorizationMode,
+} from "./authorization-mode.js";
 import {
   permissionProfileHasDeniedReads,
   type AdditionalPermissionProfile,
@@ -46,6 +50,40 @@ const MAX_DANGEROUS_COMMAND_WRAPPER_DEPTH = 8;
 
 function isOperatorStart(value: string, index: number): boolean {
   return value[index] === ";" || value[index] === "|" || value[index] === "&" || value[index] === "\n";
+}
+
+interface HeredocDelimiter {
+  value: string;
+  stripTabs: boolean;
+}
+
+/** Heredoc bodies are data, not shell programs. Keep the command lines for
+ * policy classification and remove bodies before tokenizing. The presence of
+ * a heredoc still makes the whole script ineligible for a reusable sandbox
+ * bypass because its full shell grammar is intentionally not reconstructed. */
+function executableShellText(script: string): { script: string; hasHeredoc: boolean } {
+  const executable: string[] = [];
+  const pending: HeredocDelimiter[] = [];
+  let hasHeredoc = false;
+
+  for (const line of script.split("\n")) {
+    const delimiter = pending[0];
+    if (delimiter) {
+      const candidate = delimiter.stripTabs ? line.replace(/^\t+/u, "") : line;
+      if (candidate === delimiter.value) pending.shift();
+      continue;
+    }
+
+    executable.push(line);
+    const pattern = /<<(-)?\s*(?:'([^']+)'|"([^"]+)"|([A-Za-z0-9_]+))/gu;
+    for (const match of line.matchAll(pattern)) {
+      const value = match[2] ?? match[3] ?? match[4];
+      if (!value) continue;
+      hasHeredoc = true;
+      pending.push({ value, stripTabs: match[1] === "-" });
+    }
+  }
+  return { script: executable.join("\n"), hasHeredoc };
 }
 
 // Dynamic syntax is not itself unsafe. Lower literal substitutions separately
@@ -137,12 +175,14 @@ function commandSubstitutions(script: string): string[] {
 }
 
 function lowerShellScript(script: string): { commands: string[][]; analyzable: boolean } {
+  const executable = executableShellText(script);
+  script = executable.script;
   const commands: string[][] = [];
   let command: string[] = [];
   let token = "";
   let quote: "single" | "double" | null = null;
   let escaped = false;
-  let analyzable = true;
+  let analyzable = !executable.hasHeredoc;
   const flushToken = () => {
     if (token) command.push(token);
     token = "";
@@ -208,12 +248,36 @@ function lowerShellScript(script: string): { commands: string[][]; analyzable: b
   return { commands, analyzable };
 }
 
+function commandsForPolicy(
+  commands: readonly string[][],
+  wrapperDepth = 0,
+): { commands: string[][]; analyzable: boolean } {
+  if (wrapperDepth > MAX_DANGEROUS_COMMAND_WRAPPER_DEPTH) {
+    return { commands: commands.map((command) => [...command]), analyzable: false };
+  }
+  const result: string[][] = [];
+  let analyzable = true;
+  for (const command of commands) {
+    result.push([...command]);
+    const program = command[0]?.split("/").at(-1);
+    if (!program || !SHELL_PROGRAMS.has(program) || !["-c", "-lc"].includes(command[1] ?? "") || !command[2]) {
+      continue;
+    }
+    const lowered = lowerShellScript(command[2]);
+    const nested = commandsForPolicy(lowered.commands, wrapperDepth + 1);
+    result.push(...nested.commands);
+    analyzable &&= lowered.analyzable && nested.analyzable;
+  }
+  return { commands: result, analyzable };
+}
+
 export function canonicalizeShellCommand(command: string): CanonicalShellCommand {
   const lowered = lowerShellScript(command);
+  const policyCommands = commandsForPolicy(lowered.commands);
   return {
     argv: ["/bin/bash", "--noprofile", "--norc", "-c", command],
-    commands: lowered.commands,
-    analyzable: lowered.analyzable,
+    commands: policyCommands.commands,
+    analyzable: lowered.analyzable && policyCommands.analyzable,
   };
 }
 
@@ -291,17 +355,16 @@ function dangerousReason(command: readonly string[], wrapperDepth = 0): string |
 
 function fallbackDecision(
   command: readonly string[],
-  approvalPolicy: CompiledApprovalPolicy,
+  authorization: CompiledAuthorizationMode,
 ): { decision: ExecPolicyDecision; reason: string | null } {
   const reason = dangerousReason(command);
   if (reason) {
-    const disposition = approvalPolicy.prompt("dangerous-command", { humanOnly: true });
+    const disposition = authorization.review("dangerous-command", { humanOnly: true });
     return {
-      decision: disposition === "deny" ? "forbidden" : disposition === "prompt-user" ? "prompt-user" : "prompt",
+      decision: disposition === "allow" ? "allow" : disposition === "prompt-user" ? "prompt-user" : "prompt",
       reason,
     };
   }
-  if (approvalPolicy.mode === "unless-trusted") return { decision: "prompt", reason: "project is not trusted" };
   return { decision: "allow", reason: null };
 }
 
@@ -328,7 +391,7 @@ export class ExecPolicy {
 
   requirement(input: {
     command: string;
-    approvalPolicy: ApprovalPolicySource;
+    authorizationMode: AuthorizationMode;
     permissionProfile: PermissionProfile;
     sandboxPermissions: SandboxPermissions;
     additionalPermissions?: AdditionalPermissionProfile;
@@ -339,13 +402,7 @@ export class ExecPolicy {
     if (input.sandboxPermissions !== "with_additional_permissions" && input.additionalPermissions) {
       return { type: "forbidden", reason: "additional_permissions requires with_additional_permissions" };
     }
-    const approvalPolicy = compileApprovalPolicy(input.approvalPolicy);
-    if (input.sandboxPermissions !== "use_default" && input.permissionProfile.type !== "disabled") {
-      return approvalPolicy.prompt("sandbox-escalation") === "deny"
-        ? { type: "forbidden", reason: "approval policy forbids sandbox permission escalation" }
-        : { type: "needs-approval", reason: "command requests additional sandbox authority" };
-    }
-
+    const authorization = compileAuthorizationMode(input.authorizationMode);
     const canonical = canonicalizeShellCommand(input.command);
     const commands = canonical.commands.length ? canonical.commands : [canonical.argv];
     let selected: { decision: ExecPolicyDecision; reason: string | null; rule: ExecPolicyRule | null } = {
@@ -356,7 +413,7 @@ export class ExecPolicy {
     let everyCommandExplicitlyAllowed = canonical.analyzable;
     for (const command of commands) {
       const evaluation = this.evaluateCommand(command);
-      const fallback = fallbackDecision(command, approvalPolicy);
+      const fallback = fallbackDecision(command, authorization);
       const candidate = evaluation.matchedRule
         ? { decision: evaluation.decision, reason: evaluation.matchedRule.reason ?? null, rule: evaluation.matchedRule }
         : { ...fallback, rule: null };
@@ -364,18 +421,27 @@ export class ExecPolicy {
       if (DECISION_WEIGHT[candidate.decision] > DECISION_WEIGHT[selected.decision]) selected = candidate;
     }
 
+    let commandRequirement: ExecApprovalRequirement;
     switch (selected.decision) {
       case "forbidden":
-        return { type: "forbidden", reason: selected.reason ?? "command is forbidden by exec policy" };
+        commandRequirement = {
+          type: "forbidden",
+          reason: selected.reason ?? "command is forbidden by exec policy",
+        };
+        break;
       case "prompt-user":
-        return approvalPolicy.prompt(selected.rule ? "exec-policy-rule" : "dangerous-command", { humanOnly: true }) ===
-          "deny"
-          ? { type: "forbidden", reason: selected.reason ?? "approval policy forbids this exec policy prompt" }
-          : { type: "needs-human-approval", reason: selected.reason };
-      case "prompt":
-        return approvalPolicy.prompt(selected.rule ? "exec-policy-rule" : "dangerous-command") === "deny"
-          ? { type: "forbidden", reason: selected.reason ?? "approval policy forbids this command" }
-          : { type: "needs-approval", reason: selected.reason };
+      case "prompt": {
+        const disposition = authorization.review(selected.rule ? "exec-policy-rule" : "dangerous-command", {
+          humanOnly: selected.decision === "prompt-user",
+        });
+        commandRequirement =
+          disposition === "allow"
+            ? { type: "skip", bypassSandbox: false, reason: null }
+            : disposition === "prompt-user"
+              ? { type: "needs-human-approval", reason: selected.reason }
+              : { type: "needs-approval", reason: selected.reason };
+        break;
+      }
       case "allow": {
         const bypassRequested =
           everyCommandExplicitlyAllowed &&
@@ -383,12 +449,31 @@ export class ExecPolicy {
             const rule = this.evaluateCommand(command).matchedRule;
             return rule?.decision === "allow" && rule.bypassSandbox === true;
           });
-        return {
+        commandRequirement = {
           type: "skip",
           bypassSandbox: bypassRequested && !permissionProfileHasDeniedReads(input.permissionProfile),
           reason: null,
         };
+        break;
       }
     }
+
+    // Owner/admin forbids are terminal. An approval for broader sandbox access
+    // must never turn a forbidden command into an executable command.
+    if (commandRequirement.type === "forbidden") return commandRequirement;
+    if (input.sandboxPermissions === "use_default" || input.permissionProfile.type === "disabled") {
+      return commandRequirement;
+    }
+
+    const sandboxDisposition = authorization.review("sandbox-escalation");
+    const sandboxRequirement: ExecApprovalRequirement =
+      sandboxDisposition === "allow"
+        ? { type: "skip", bypassSandbox: false, reason: null }
+        : sandboxDisposition === "prompt-user"
+          ? { type: "needs-human-approval", reason: "command requests additional sandbox authority" }
+          : { type: "needs-approval", reason: "command requests additional sandbox authority" };
+    if (commandRequirement.type === "needs-human-approval") return commandRequirement;
+    if (sandboxRequirement.type !== "skip") return sandboxRequirement;
+    return commandRequirement;
   }
 }

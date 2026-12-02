@@ -1,9 +1,20 @@
 import { MessageResponse } from "@repo/ai-elements";
-import { type MemoryCandidate, type MemoryCategory, type UserMemory } from "@repo/api/chat";
+import {
+  approveMemoryCandidate,
+  deleteMemory,
+  type MemoryCandidate,
+  type MemoryCandidateList,
+  type MemoryCategory,
+  rejectMemoryCandidate,
+  type UserMemory,
+  updateMemoryCandidate,
+} from "@repo/api/chat";
 import { Badge, Button, Textarea } from "@repo/design-system";
-import { useEffect, useState } from "react";
+import { getErrorMessage } from "@repo/shared";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
 
-import { useMemoryStore } from "../store/useMemoryStore";
+import { chatQueries, chatQueryKeys } from "../queries/chat";
 
 export interface MemoryPanelProps {
   open: boolean;
@@ -19,51 +30,48 @@ const CATEGORY_LABELS: Record<MemoryCategory, string> = {
 const CATEGORY_ORDER: MemoryCategory[] = ["preference", "profile", "project", "instruction"];
 
 export function MemoryPanel({ open }: MemoryPanelProps) {
-  const { candidates, memories, loading, loaded, error, refresh, approve, reject, edit, remove } = useMemoryStore();
+  const queryClient = useQueryClient();
+  const candidatesQuery = useQuery({ ...chatQueries.memoryCandidates(), enabled: open });
+  const memoriesQuery = useQuery({ ...chatQueries.activeMemories(), enabled: open });
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [pendingActionId, setPendingActionId] = useState<string | null>(null);
+  const candidates = candidatesQuery.data?.candidates ?? [];
+  const memories = memoriesQuery.data?.memories ?? [];
 
-  useEffect(() => {
-    if (open) {
-      void refresh();
-    }
-  }, [open, refresh]);
-
-  const handleApprove = async (id: string) => {
-    setPendingActionId(id);
-    try {
-      await approve(id);
-    } catch {
-    } finally {
-      setPendingActionId(null);
-    }
-  };
-
-  const handleReject = async (id: string) => {
-    setPendingActionId(id);
-    try {
-      await reject(id);
-    } catch {
-    } finally {
-      setPendingActionId(null);
-    }
-  };
-
-  const handleRemove = async (id: string) => {
-    setPendingActionId(id);
-    try {
-      await remove(id);
-    } catch {
-    } finally {
-      setPendingActionId(null);
-    }
-  };
-
-  const handleSaveEdit = (id: string, patch: { category?: MemoryCategory; content?: string }) => {
-    void edit(id, patch)
-      .then(() => setEditingId(null))
-      .catch(() => {});
-  };
+  const approveMutation = useMutation({
+    mutationFn: (id: string) => approveMemoryCandidate(id),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: chatQueryKeys.memory }),
+  });
+  const rejectMutation = useMutation({
+    mutationFn: (id: string) => rejectMemoryCandidate(id),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: chatQueryKeys.memoryCandidates, exact: true }),
+  });
+  const editMutation = useMutation({
+    mutationFn: ({ id, patch }: { id: string; patch: { category?: MemoryCategory; content?: string } }) =>
+      updateMemoryCandidate(id, patch),
+    onSuccess: ({ candidate }) => {
+      queryClient.setQueryData<MemoryCandidateList>(chatQueryKeys.memoryCandidates, (previous) =>
+        previous
+          ? {
+              candidates: previous.candidates.map((current) => (current.id === candidate.id ? candidate : current)),
+            }
+          : previous,
+      );
+      setEditingId(null);
+    },
+  });
+  const removeMutation = useMutation({
+    mutationFn: (id: string) => deleteMemory(id),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: chatQueryKeys.memory }),
+  });
+  const pendingActionId = approveMutation.isPending
+    ? approveMutation.variables
+    : rejectMutation.isPending
+      ? rejectMutation.variables
+      : editMutation.isPending
+        ? editMutation.variables.id
+        : removeMutation.isPending
+          ? removeMutation.variables
+          : null;
 
   const renderCandidate = (candidate: MemoryCandidate) => {
     if (editingId === candidate.id) {
@@ -72,7 +80,7 @@ export function MemoryPanel({ open }: MemoryPanelProps) {
           key={candidate.id}
           candidate={candidate}
           onCancel={() => setEditingId(null)}
-          onSave={(patch) => handleSaveEdit(candidate.id, patch)}
+          onSave={(patch) => editMutation.mutate({ id: candidate.id, patch })}
         />
       );
     }
@@ -99,7 +107,7 @@ export function MemoryPanel({ open }: MemoryPanelProps) {
           <Button
             size="sm"
             disabled={pendingActionId === candidate.id}
-            onClick={() => void handleApprove(candidate.id)}
+            onClick={() => approveMutation.mutate(candidate.id)}
           >
             记住
           </Button>
@@ -115,7 +123,7 @@ export function MemoryPanel({ open }: MemoryPanelProps) {
             size="sm"
             variant="ghost"
             disabled={pendingActionId === candidate.id}
-            onClick={() => void handleReject(candidate.id)}
+            onClick={() => rejectMutation.mutate(candidate.id)}
           >
             忽略
           </Button>
@@ -137,7 +145,7 @@ export function MemoryPanel({ open }: MemoryPanelProps) {
         variant="ghost"
         className="shrink-0"
         disabled={pendingActionId === memory.id}
-        onClick={() => void handleRemove(memory.id)}
+        onClick={() => removeMutation.mutate(memory.id)}
       >
         删除
       </Button>
@@ -173,12 +181,13 @@ export function MemoryPanel({ open }: MemoryPanelProps) {
     </section>
   );
 
-  if (loading && !loaded) {
+  if ((candidatesQuery.isPending || memoriesQuery.isPending) && !candidatesQuery.data && !memoriesQuery.data) {
     return <div className="p-4 text-xs text-muted-foreground">加载记忆...</div>;
   }
 
-  if (error && !loaded) {
-    return <div className="p-4 text-xs text-destructive">{error}</div>;
+  const error = candidatesQuery.error ?? memoriesQuery.error;
+  if (error && (!candidatesQuery.data || !memoriesQuery.data)) {
+    return <div className="p-4 text-xs text-destructive">{getErrorMessage(error)}</div>;
   }
 
   return (

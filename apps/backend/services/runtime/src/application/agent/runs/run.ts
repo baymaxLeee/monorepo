@@ -7,8 +7,7 @@ import {
   resolveContextWindow,
   shouldResetStoredResponseLineage,
   resolveTurnPluginSnapshot,
-  type ApprovalPolicy,
-  type BuiltInPermissionProfileId,
+  type AuthorizationMode,
   type ContextCompactionEvent,
   type ModelRetryEvent,
   type SessionContextSnapshot,
@@ -37,15 +36,14 @@ import { logger } from "../../../infrastructure/observability/logger.js";
 import type { PersistedThreadItemContent } from "../../../infrastructure/persistence/schema.js";
 import { NotFoundError, RequestError } from "../../errors.js";
 import { getSessionAttachment } from "../../session-files.js";
-import { publishSessionStepSettings, trackSessionStepSettings } from "../../session-step-settings.js";
 import {
   getSessionRow,
-  getSessionStepSettings,
   listMessages,
-  sessionStepSettingsFromRow,
-  unfinishedSessionTurnId,
+  unfinishedSessionTurnBinding,
   type Message,
-} from "../../sessions.js";
+  type turnStepSettingsFromRow,
+} from "../../thread-journal.js";
+import { trackTurnStepSettings } from "../../turn-step-settings.js";
 import { chatDataSchemas, chatMessageMetadataSchema, type ChatUIDataTypes } from "../chat-ui-schema.js";
 import type { ContextCategoryId } from "../context/context-snapshot.js";
 import { activatedSkillNameFromParts, authorizedUserFilePart } from "../context/file-parts.js";
@@ -90,14 +88,14 @@ import {
   getLatestSessionContextRecord,
   getRunTrace,
   persistAgentRunPluginSnapshot,
-  persistTurnResumeEnvelope,
+  persistTurnRecoveryBoundary,
   readAgentRunPluginSnapshot,
   type AgentRunOperation,
   type AgentRunTrace,
   type ClaimedAgentRun,
   type OrphanedTurnRecovery,
   type RunLeaseToken,
-  type TurnResumeEnvelope,
+  type TurnRecoveryBoundary,
 } from "./repository.js";
 import { agentRunInputStore } from "./steering.js";
 import { terminalStreamError } from "./stream-outcome.js";
@@ -354,7 +352,12 @@ export async function createAgentRunResponse(
         { status: 409, headers: { "x-agent-run-id": claim.runId, "x-agent-run-state": "settled" } },
       );
     }
-    return duplicateActiveRunResponse(sessionId, claim.runId, input.capabilities.client?.uiAgent === "ui-sdk");
+    return duplicateActiveRunResponse(
+      sessionId,
+      claim.runId,
+      claim.attemptEpoch,
+      input.capabilities.client?.uiAgent === "ui-sdk",
+    );
   }
   const response = await executeClaimedAgentRunResponse({
     session,
@@ -363,8 +366,7 @@ export async function createAgentRunResponse(
     operation,
     input: { ...input, reasoningEffort: claim.settings.reasoningEffort as ReasoningEffort },
     toolCatalog,
-    approvalPolicy: claim.settings.approvalPolicy as ApprovalPolicy,
-    permissionProfile: claim.settings.permissionProfile as BuiltInPermissionProfileId,
+    authorizationMode: claim.settings.authorizationMode as AuthorizationMode,
   });
   if (operation !== "tool-continuation") response.headers.set("x-agent-run-started-at", claim.startedAt);
   return response;
@@ -377,18 +379,16 @@ interface ClaimedAgentRunExecution {
   operation: AgentRunOperation;
   input: RunAgentInput;
   toolCatalog: ToolCatalog;
-  approvalPolicy: ApprovalPolicy;
-  permissionProfile: BuiltInPermissionProfileId;
+  authorizationMode: AuthorizationMode;
   resume?: {
     decision: "resume-next-step" | "regenerate-model";
-    envelope: TurnResumeEnvelope;
+    boundary: TurnRecoveryBoundary;
     leafMessageId: string;
   };
 }
 
 async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecution): Promise<Response> {
-  const { session, provider, claim, operation, input, toolCatalog, approvalPolicy, permissionProfile, resume } =
-    execution;
+  const { session, provider, claim, operation, input, toolCatalog, authorizationMode, resume } = execution;
   const startedAt = performance.now();
   const elapsedMs = startTurnTimer(claim.startedAt);
   const runId = claim.runId;
@@ -409,8 +409,8 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
           ? persistedMessages
           : await listMessages(session.id, claim.historyMessageId);
       const baseDigest = stableDigest(persistedMessagesToModelUiMessages(baseMessages));
-      if (baseDigest !== resume.envelope.historyDigest) {
-        throw new Error("turn recovery history no longer matches its resume envelope");
+      if (baseDigest !== resume.boundary.historyDigest) {
+        throw new Error("turn recovery history no longer matches its recovery boundary");
       }
     }
 
@@ -440,7 +440,7 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
     const latestUser = [...modelUiMessages].reverse().find((message) => message.role === "user");
 
     const assistantMessageId =
-      resume?.envelope.snapshot.execution.assistantMessageId ??
+      resume?.boundary.snapshot.execution.assistantMessageId ??
       (operation === "tool-continuation" ? claim.historyMessageId : randomBytes(8).toString("hex"));
     const pendingModelRetryEvents: ModelRetryEvent[] = [];
     let modelRetrySink: ((event: ModelRetryEvent) => void) | null = null;
@@ -477,14 +477,13 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
     const pendingThreadSettingsEvents: ChatUIDataTypes["thread-settings"][] = [];
     let threadSettingsSink: ((event: ChatUIDataTypes["thread-settings"]) => void) | null = null;
     const publishThreadSettings = (
-      settings: ReturnType<typeof sessionStepSettingsFromRow>,
+      settings: ReturnType<typeof turnStepSettingsFromRow>,
       effectiveAt: ChatUIDataTypes["thread-settings"]["effectiveAt"] = "next-step",
     ) => {
       const event: ChatUIDataTypes["thread-settings"] = {
         providerId: settings.providerId,
         reasoningEffort: settings.reasoningEffort,
-        approvalPolicy: settings.approvalPolicy,
-        permissionProfile: settings.permissionProfile,
+        authorizationMode: settings.authorizationMode,
         settingsRevision: settings.revision.toString(),
         effectiveAt,
       };
@@ -493,12 +492,9 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
     };
     const steeringParts = new Map<string, Experimental_SteeringMessageUIPart["parts"]>();
     const turn = await runtimeTurn.start(async (scope) => {
-      const stepSettings = trackSessionStepSettings(claim.stepSettings);
+      const stepSettings = trackTurnStepSettings(claim.stepSettings);
       scope.defer(() => stepSettings.close());
       stepSettings.subscribe(publishThreadSettings);
-      // Register before the authoritative read so a concurrent notification wins
-      // by revision even when the query started from an older MVCC snapshot.
-      publishSessionStepSettings(await getSessionStepSettings(session.id));
       const resolvedPlugins = await resolveTurnPluginSnapshot(
         await readAgentRunPluginSnapshot(leaseToken),
         input.capabilities.plugins.plugins.map(({ activation }) => activation),
@@ -582,8 +578,7 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
           media: input.capabilities.media,
           client: input.capabilities.client,
           reasoningEffort: input.reasoningEffort,
-          approvalPolicy,
-          permissionProfile,
+          authorizationMode,
           stepSettings,
           onCompactionUsage: (usage) => {
             contextUsage = addUsage(contextUsage, usage);
@@ -657,21 +652,21 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
         ...(resume
           ? {
               expectedGeneration: {
-                instructionDigest: resume.envelope.instructionDigest,
-                toolCatalogDigest: resume.envelope.toolCatalogDigest,
-                workspaceDigest: resume.envelope.workspaceDigest,
-                compactorVersion: resume.envelope.compactorVersion,
-                remoteBinding: resume.envelope.remoteBinding,
+                instructionDigest: resume.boundary.instructionDigest,
+                toolCatalogDigest: resume.boundary.toolCatalogDigest,
+                workspaceDigest: resume.boundary.workspaceDigest,
+                compactorVersion: resume.boundary.compactorVersion,
+                remoteBinding: resume.boundary.remoteBinding,
               },
             }
           : {}),
       });
       if (resume) {
-        if (resume.envelope.snapshot.execution.activeSkillName !== currentSkillName) {
-          throw new Error("turn recovery active skill no longer matches its resume envelope");
+        if (resume.boundary.snapshot.execution.activeSkillName !== currentSkillName) {
+          throw new Error("turn recovery active skill no longer matches its recovery boundary");
         }
       } else {
-        await persistTurnResumeEnvelope(leaseToken, {
+        await persistTurnRecoveryBoundary(leaseToken, {
           sessionId: session.id,
           historyMessageId: claim.historyMessageId,
           historyRevision: claim.historyRevision,
@@ -682,13 +677,12 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
           compactorVersion: projected.binding.compactorVersion,
           remoteBinding: projected.binding.remoteBinding,
           snapshot: {
-            schemaVersion: 2,
+            schemaVersion: 3,
             execution: {
               operation,
               assistantMessageId,
               reasoningEffort: input.reasoningEffort,
-              approvalPolicy,
-              permissionProfile,
+              authorizationMode,
               pluginActivations: input.capabilities.plugins.plugins.map(({ activation }) => activation),
               skills,
               generateTitle: input.generateTitle === true,
@@ -979,14 +973,13 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
 
 export async function resumeAgentRunResponse(sessionId: string): Promise<Response> {
   await getSessionRow(sessionId);
-  const runId = await unfinishedSessionTurnId(sessionId, { includeWaiting: false });
-  if (!runId) return new Response(null, { status: 204, headers: { "x-agent-run-state": "idle" } });
-  return resumeActiveRunStream(sessionId, runId) ?? detachedActiveRunResponse(runId, 204);
+  const active = await unfinishedSessionTurnBinding(sessionId, { includeWaiting: false });
+  if (!active) return new Response(null, { status: 204, headers: { "x-agent-run-state": "idle" } });
+  return resumeActiveRunStream(sessionId, active.id) ?? detachedActiveRunResponse(active.id, 204, active.attemptEpoch);
 }
 
 const REASONING_EFFORTS = new Set<ReasoningEffort>(["none", "minimal", "low", "medium", "high", "xhigh", "max"]);
-const APPROVAL_POLICIES = new Set<ApprovalPolicy>(["never", "on-request", "unless-trusted", "granular"]);
-const PERMISSION_PROFILES = new Set<BuiltInPermissionProfileId>([":read-only", ":workspace", ":danger-full-access"]);
+const AUTHORIZATION_MODES = new Set<AuthorizationMode>(["ask-for-approval", "risk-based-approval", "full-access"]);
 
 function providerResumeBinding(provider: RuntimeProviderCapability) {
   return {
@@ -1003,7 +996,7 @@ function providerResumeBinding(provider: RuntimeProviderCapability) {
 export interface ClaimedRecoveryDependencies {
   getSession: typeof getSessionRow;
   getRun: typeof getAgentRunById;
-  renewCapabilities(envelope: TurnResumeEnvelope, token: RunLeaseToken): Promise<TurnCapabilities>;
+  renewCapabilities(boundary: TurnRecoveryBoundary, token: RunLeaseToken): Promise<TurnCapabilities>;
   execute(execution: ClaimedAgentRunExecution): Promise<Pick<Response, "arrayBuffer">>;
   fail(token: RunLeaseToken, error: unknown): Promise<void>;
   release(token: RunLeaseToken): Promise<void>;
@@ -1029,24 +1022,21 @@ export async function resumeClaimedAgentRun(
   toolCatalog: ToolCatalog,
   deps: ClaimedRecoveryDependencies = claimedRecoveryDefaults,
 ): Promise<void> {
-  const { envelope, token, decision } = recovery;
+  const { boundary, token, decision } = recovery;
   try {
-    const execution = envelope.snapshot.execution;
-    if (envelope.compactorVersion !== CONTEXT_COMPACTOR_VERSION) {
-      throw new Error("turn recovery compactor version no longer matches its resume envelope");
+    const execution = boundary.snapshot.execution;
+    if (boundary.compactorVersion !== CONTEXT_COMPACTOR_VERSION) {
+      throw new Error("turn recovery compactor version no longer matches its recovery boundary");
     }
     if (!REASONING_EFFORTS.has(execution.reasoningEffort as ReasoningEffort)) {
       throw new Error("turn recovery contains an invalid reasoning effort");
     }
-    if (!APPROVAL_POLICIES.has(execution.approvalPolicy as ApprovalPolicy)) {
-      throw new Error("turn recovery contains an invalid approval policy");
-    }
-    if (!PERMISSION_PROFILES.has(execution.permissionProfile as BuiltInPermissionProfileId)) {
-      throw new Error("turn recovery contains an invalid permission profile");
+    if (!AUTHORIZATION_MODES.has(execution.authorizationMode as AuthorizationMode)) {
+      throw new Error("turn recovery contains an invalid authorization mode");
     }
     const [session, renewedCapabilities, run] = await Promise.all([
-      deps.getSession(envelope.sessionId),
-      deps.renewCapabilities(envelope, token),
+      deps.getSession(boundary.sessionId),
+      deps.renewCapabilities(boundary, token),
       deps.getRun(token.runId),
     ]);
     const capabilities: TurnCapabilities = {
@@ -1054,13 +1044,13 @@ export async function resumeClaimedAgentRun(
       ...(execution.clientCapabilities ? { client: execution.clientCapabilities } : {}),
     };
     const provider = capabilities.provider;
-    if (!run || run.sessionId !== envelope.sessionId) {
-      throw new Error("turn recovery run no longer matches its resume envelope");
+    if (!run || run.sessionId !== boundary.sessionId) {
+      throw new Error("turn recovery run no longer matches its recovery boundary");
     }
     if (stableDigest(providerResumeBinding(provider)) !== stableDigest(execution.providerBinding)) {
       throw new Error("turn recovery provider binding changed after the attempt was admitted");
     }
-    const leafMessageId = decision === "resume-next-step" ? run.outputMessageId : envelope.historyMessageId;
+    const leafMessageId = decision === "resume-next-step" ? run.outputMessageId : boundary.historyMessageId;
     if (!leafMessageId) throw new Error("turn recovery has no committed journal boundary");
     const response = await deps.execute({
       session,
@@ -1072,12 +1062,11 @@ export async function resumeClaimedAgentRun(
         duplicate: false,
         settings: {
           reasoningEffort: execution.reasoningEffort,
-          approvalPolicy: execution.approvalPolicy,
-          permissionProfile: execution.permissionProfile,
+          authorizationMode: execution.authorizationMode,
         },
-        stepSettings: sessionStepSettingsFromRow(session),
-        historyRevision: envelope.historyRevision,
-        historyMessageId: envelope.historyMessageId,
+        stepSettings: recovery.stepSettings,
+        historyRevision: boundary.historyRevision,
+        historyMessageId: boundary.historyMessageId,
         inputMessageId: null,
       },
       operation: execution.operation,
@@ -1086,16 +1075,15 @@ export async function resumeClaimedAgentRun(
         capabilities,
         trigger: execution.operation === "regenerate-message" ? "regenerate-message" : "submit-message",
         ...(execution.operation === "tool-continuation" || execution.operation === "edit-message"
-          ? { messageId: envelope.historyMessageId }
+          ? { messageId: boundary.historyMessageId }
           : {}),
-        expectedRevision: envelope.historyRevision,
+        expectedRevision: boundary.historyRevision,
         requestId: `recovery-${token.runId}-${token.attemptEpoch.toString()}`,
         generateTitle: false,
       },
       toolCatalog,
-      approvalPolicy: execution.approvalPolicy as ApprovalPolicy,
-      permissionProfile: execution.permissionProfile as BuiltInPermissionProfileId,
-      resume: { decision, envelope, leafMessageId },
+      authorizationMode: execution.authorizationMode as AuthorizationMode,
+      resume: { decision, boundary, leafMessageId },
     });
     await response.arrayBuffer();
   } catch (error) {

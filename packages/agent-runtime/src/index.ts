@@ -14,7 +14,13 @@ export {
 } from "./turn/model-capabilities.js";
 export type { RemoteCheckpoint, RemoteCompactionAdapter, RemoteCompactionInput } from "./context/remote-compaction.js";
 export { remoteCheckpointSchema } from "./context/remote-compaction.js";
-export { classifyTurnRecovery, type TurnRecoveryBoundary, type TurnRecoveryDecision } from "./turn/recovery.js";
+export {
+  classifyTurnRecovery,
+  RUNTIME_CONTEXT_PROJECTION_VERSION,
+  type PersistedTurnRecoverySnapshot,
+  type TurnRecoveryFacts,
+  type TurnRecoveryDecision,
+} from "./turn/recovery.js";
 export {
   MODEL_STREAM_RETRIES,
   createModelStreamRetryPolicy,
@@ -163,14 +169,14 @@ export {
   type UserAuthorization,
 } from "./execution/approval-reviewer.js";
 export {
-  compileApprovalPolicy,
-  CompiledApprovalPolicy,
-  type ApprovalPolicy,
-  type ApprovalPolicyConfig,
-  type ApprovalPolicySource,
-  type ApprovalPromptKind,
-  type GranularApprovalConfig,
-} from "./execution/approval-policy.js";
+  compileAuthorizationMode,
+  CompiledAuthorizationMode,
+  permissionProfileIdForAuthorizationMode,
+  permissionProfileForAuthorizationMode,
+  type AuthorizationMode,
+  type AuthorizationReviewDisposition,
+  type AuthorizationReviewKind,
+} from "./execution/authorization-mode.js";
 export {
   applyAdditionalPermissions,
   clonePermissionProfile,

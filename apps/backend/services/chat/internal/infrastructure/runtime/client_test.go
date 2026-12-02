@@ -39,7 +39,7 @@ func TestClientForwardsRequestMetadataAndUsesOnlyChatIdentity(t *testing.T) {
 	headers.Set("X-Caller-Service", "untrusted")
 	headers.Set("X-Internal-Token", "untrusted")
 	response, err := client.Do(context.Background(), application.RuntimeRequest{
-		Method: http.MethodPost, Path: "/v1/sessions/session/agents/run?cursor=3",
+		Method: http.MethodPost, Path: "/v1/sessions/session/forks?cursor=3",
 		Headers: headers,
 		Body:    strings.NewReader(`{"ok":true}`),
 	})
@@ -50,7 +50,7 @@ func TestClientForwardsRequestMetadataAndUsesOnlyChatIdentity(t *testing.T) {
 	if response.StatusCode != http.StatusAccepted || captured == nil {
 		t.Fatalf("response = %d, captured=%v", response.StatusCode, captured != nil)
 	}
-	if captured.URL.RequestURI() != "/v1/sessions/session/agents/run?cursor=3" {
+	if captured.URL.RequestURI() != "/v1/sessions/session/forks?cursor=3" {
 		t.Fatalf("request URI = %q", captured.URL.RequestURI())
 	}
 	for name, want := range map[string]string{

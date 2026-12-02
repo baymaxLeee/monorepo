@@ -1,9 +1,11 @@
 import type { WorkspaceBridge } from "@repo/ai-elements/agent-ui";
 import { ChatSession, ChatWorkspacePanel } from "@repo/ai-elements/conversation";
-import { createCanvasConversation } from "@repo/api/chat";
 import { Button } from "@repo/design-system";
 import { randomId } from "@repo/shared";
-import { useEffect, useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useMemo } from "react";
+
+import { canvasQueries } from "../queries/canvas";
 const pageCapabilities = { client_capabilities: { ui_agent: "ui-sdk" } };
 
 export function CanvasConversation({
@@ -17,35 +19,14 @@ export function CanvasConversation({
   page: WorkspaceBridge;
   request?: { id: string; text: string } | null;
 }) {
-  const [conversationId, setConversationId] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [failed, setFailed] = useState(false);
-  const [attempt, setAttempt] = useState(0);
   const createRequestId = useMemo(() => randomId(), [projectId, canvasId]);
-  useEffect(() => {
-    let active = true;
-    setLoading(true);
-    setFailed(false);
-    setConversationId(null);
-    void createCanvasConversation({ request_id: createRequestId, project_id: projectId, canvas_id: canvasId })
-      .then((conversation) => {
-        if (active) setConversationId(conversation.id);
-      })
-      .catch(() => {
-        if (active) setFailed(true);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [projectId, canvasId, attempt, createRequestId]);
-  if (loading) return <div className="p-4 text-sm text-muted-foreground">读取会话…</div>;
-  if (failed)
+  const conversationQuery = useQuery(canvasQueries.conversation(projectId, canvasId, createRequestId));
+  const conversationId = conversationQuery.data?.id;
+  if (conversationQuery.isPending) return <div className="p-4 text-sm text-muted-foreground">读取会话…</div>;
+  if (conversationQuery.isError)
     return (
       <div className="p-4">
-        <Button variant="outline" onClick={() => setAttempt((value) => value + 1)}>
+        <Button variant="outline" onClick={() => void conversationQuery.refetch()}>
           会话加载失败，重试
         </Button>
       </div>

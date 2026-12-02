@@ -51,3 +51,18 @@ export interface AgentToolManifest {
   planning: AgentToolPlanning;
   availability: ToolAvailability;
 }
+
+export interface ToolEffectJournal {
+  claim(input: {
+    toolCallId: string;
+    toolName: string;
+    input: unknown;
+  }): Promise<{ state: "execute" } | { state: "replay"; output?: unknown; error?: string }>;
+  settle(input: {
+    toolCallId: string;
+    status: "completed" | "failed";
+    output?: unknown;
+    error?: string;
+    durationMs: number;
+  }): Promise<void>;
+}

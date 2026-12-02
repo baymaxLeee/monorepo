@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import type { Message } from "../../sessions.js";
+import type { Message } from "../../thread-journal.js";
 import {
   finalizeAfterAgentDisposal,
   isStoredResponseLineageCurrent,

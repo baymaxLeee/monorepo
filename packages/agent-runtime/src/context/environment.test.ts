@@ -16,7 +16,7 @@ const environment = {
   network: { access: "environment", protocols: ["http", "https"] },
   process: { shell: true, lifetime: "command", backgroundServices: "unsupported" },
   deliverables: "session-file",
-  permissions: { profileId: ":workspace", enforcement: "managed", approvalPolicy: "on-request" },
+  permissions: { profileId: ":workspace", enforcement: "managed", authorizationMode: "ask-for-approval" },
 } as const satisfies ExecutionEnvironment;
 
 test("execution environment is inserted inside assembled instructions exactly once", () => {

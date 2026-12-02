@@ -3,11 +3,9 @@ import {
   type CreateModelProviderInput,
   createProvider,
   deleteProvider,
-  listProviders,
   type ModelProvider,
   type ModelProviderProviderKind,
   setDefaultProvider,
-  type TestModelProviderResult,
   testProvider,
   updateProvider,
 } from "@repo/api/admin";
@@ -57,10 +55,12 @@ import {
   toast,
 } from "@repo/design-system";
 import { getErrorMessage } from "@repo/shared";
-import { useCallback, useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
 
+import { adminQueries, adminQueryKeys } from "../../queries/admin";
 import { resolveChatTokenBudget } from "./provider-token-budgets";
 
 const providerKindItems = [
@@ -80,16 +80,24 @@ const providerSchema = z
     api_key: z.string().max(4096),
     pricing_currency: z.string().trim().length(3, "请输入三位币种代码"),
     unit_price_micros: z.number().int().min(0).max(2_147_483_647),
-    context_window_k: z.number().min(1).max(2048).multipleOf(0.25),
-    max_output_tokens_k: z.number().min(0.25).max(1024).multipleOf(0.25),
+    context_window_k: z.number().min(1).max(2048).multipleOf(0.25).nullable(),
+    max_output_tokens_k: z.number().min(0.25).max(1024).multipleOf(0.25).nullable(),
     supports_image_input: z.boolean(),
     is_default: z.boolean(),
     is_enabled: z.boolean(),
   })
-  .refine((value) => value.max_output_tokens_k < value.context_window_k, {
-    message: "最大输出必须小于上下文窗口",
-    path: ["max_output_tokens_k"],
-  })
+  .refine(
+    (value) =>
+      value.provider_kind === "chat"
+        ? value.context_window_k !== null &&
+          value.max_output_tokens_k !== null &&
+          value.max_output_tokens_k < value.context_window_k
+        : value.context_window_k === null && value.max_output_tokens_k === null,
+    {
+      message: "仅对话模型需要 token budget，且最大输出必须小于上下文窗口",
+      path: ["max_output_tokens_k"],
+    },
+  )
   .refine((value) => value.provider_kind === "chat" || !value.is_default, {
     message: "仅对话类型可设为 chat 默认模型",
     path: ["is_default"],
@@ -110,7 +118,7 @@ const ARK_BASE_URL = "https://ark.cn-beijing.volces.com/api/v3";
 const kindPresets: Record<ModelProviderProviderKind, Pick<ProviderValues, "base_url" | "model">> = {
   chat: {
     base_url: ARK_BASE_URL,
-    model: "deepseek-v4-pro-260425",
+    model: "deepseek-v4-1-flash-261017",
   },
   image: {
     base_url: ARK_BASE_URL,
@@ -122,7 +130,7 @@ const kindPresets: Record<ModelProviderProviderKind, Pick<ProviderValues, "base_
   },
   embedding: {
     base_url: ARK_BASE_URL,
-    model: "doubao-embedding-text-240715",
+    model: "doubao-embedding-vision-251215",
   },
   rerank: {
     base_url: ARK_BASE_URL,
@@ -170,34 +178,39 @@ function statusBadge(item: ModelProvider) {
 }
 
 export function ProvidersPage() {
-  const [providers, setProviders] = useState<ModelProvider[] | null>(null);
   const [editing, setEditing] = useState<ModelProvider | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
-  const [testingId, setTestingId] = useState<string | null>(null);
-  const [testResult, setTestResult] = useState<{
-    provider: ModelProvider;
-    result: TestModelProviderResult;
-  } | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const queryClient = useQueryClient();
+  const providersQuery = useQuery(adminQueries.providers());
+  const providers = providersQuery.data;
+  const refreshProviders = () => queryClient.invalidateQueries({ queryKey: adminQueryKeys.providers });
+  const createMutation = useMutation({
+    mutationFn: (values: CreateModelProviderInput) => createProvider(values),
+    onSuccess: refreshProviders,
+  });
+  const updateMutation = useMutation({
+    mutationFn: ({ id, values }: { id: string; values: Parameters<typeof updateProvider>[1] }) =>
+      updateProvider(id, values),
+    onSuccess: refreshProviders,
+  });
+  const deleteMutation = useMutation({
+    mutationFn: (id: string) => deleteProvider(id),
+    onSuccess: refreshProviders,
+  });
+  const defaultMutation = useMutation({
+    mutationFn: (id: string) => setDefaultProvider(id),
+    onSuccess: refreshProviders,
+  });
+  const testMutation = useMutation({
+    mutationFn: async (provider: ModelProvider) => ({ provider, result: await testProvider(provider.id, {}) }),
+  });
+  const testResult = testMutation.data ?? null;
+  const testingId = testMutation.isPending ? testMutation.variables?.id : undefined;
 
   const form = useForm<ProviderValues>({
     resolver: zodResolver(providerSchema as never),
     defaultValues: defaults,
   });
-
-  const load = useCallback(() => {
-    setLoading(true);
-    setError(null);
-    listProviders({ skipErrorNotify: true })
-      .then(setProviders)
-      .catch((e) => setError(getErrorMessage(e)))
-      .finally(() => setLoading(false));
-  }, []);
-
-  useEffect(() => {
-    load();
-  }, [load]);
 
   function openCreate() {
     setEditing(null);
@@ -250,7 +263,7 @@ export function ProvidersPage() {
         if (values.api_key.trim()) {
           patch.api_key = values.api_key.trim();
         }
-        await updateProvider(editing.id, patch);
+        await updateMutation.mutateAsync({ id: editing.id, values: patch });
         toast.add({ type: "success", title: "模型已更新" });
         setEditing(null);
       } else {
@@ -271,12 +284,11 @@ export function ProvidersPage() {
           is_default: resolveIsDefault(values.provider_kind, values.is_default),
           is_enabled: values.is_enabled,
         };
-        await createProvider(payload);
+        await createMutation.mutateAsync(payload);
         toast.add({ type: "success", title: "模型已创建" });
         setCreateOpen(false);
       }
       form.reset(defaults);
-      load();
     } catch {}
   }
 
@@ -284,34 +296,29 @@ export function ProvidersPage() {
     if (!window.confirm(`确认删除「${provider.model}」？`)) {
       return;
     }
-    await deleteProvider(provider.id);
-    toast.add({ type: "success", title: "已删除" });
-    load();
+    try {
+      await deleteMutation.mutateAsync(provider.id);
+      toast.add({ type: "success", title: "已删除" });
+    } catch {}
   }
 
   async function markDefault(provider: ModelProvider) {
     try {
-      await setDefaultProvider(provider.id);
+      await defaultMutation.mutateAsync(provider.id);
       toast.add({ type: "success", title: `「${provider.model}」已设为默认` });
-      load();
     } catch {}
   }
 
   async function runTest(provider: ModelProvider) {
-    setTestingId(provider.id);
-    setTestResult(null);
+    testMutation.reset();
     try {
-      const result = await testProvider(provider.id, {});
-      setTestResult({ provider, result });
+      const { result } = await testMutation.mutateAsync(provider);
       if (result.ok) {
         toast.add({ type: "success", title: `连通成功（${result.latency_ms ?? "?"} ms）` });
       } else {
         toast.add({ type: "error", title: `连通失败：${result.error ?? "unknown"}` });
       }
-    } catch {
-    } finally {
-      setTestingId(null);
-    }
+    } catch {}
   }
 
   return (
@@ -325,27 +332,27 @@ export function ProvidersPage() {
           </PageDescription>
         </PageHeaderContent>
         <PageActions>
-          <Button variant="outline" onClick={load} disabled={loading}>
+          <Button variant="outline" onClick={() => providersQuery.refetch()} disabled={providersQuery.isFetching}>
             刷新
           </Button>
           <Button onClick={openCreate}>新增模型</Button>
         </PageActions>
       </PageHeader>
-      {error && (
+      {providersQuery.error && (
         <Alert variant="destructive">
           <AlertTitle>请求失败</AlertTitle>
-          <AlertDescription>{error}</AlertDescription>
+          <AlertDescription>{getErrorMessage(providersQuery.error)}</AlertDescription>
         </Alert>
       )}
       <Card>
         <CardHeader>
           <CardTitle>全部 Provider</CardTitle>
           <CardDescription>
-            {loading ? "加载中…" : providers ? `共 ${providers.length} 条` : "暂无数据"}
+            {providersQuery.isPending ? "加载中…" : providers ? `共 ${providers.length} 条` : "暂无数据"}
           </CardDescription>
         </CardHeader>
         <CardContent>
-          {loading ? (
+          {providersQuery.isPending ? (
             <div className="space-y-3">
               <Skeleton className="h-10 w-full" />
               <Skeleton className="h-10 w-full" />
@@ -420,7 +427,7 @@ export function ProvidersPage() {
         }}
         onSubmit={save}
       />
-      <Dialog open={Boolean(testResult)} onOpenChange={(open) => !open && setTestResult(null)}>
+      <Dialog open={Boolean(testResult)} onOpenChange={(open) => !open && testMutation.reset()}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>
@@ -509,6 +516,8 @@ function ProviderFormDialog({
       form.setValue("max_output_tokens_k", budget.max_output_tokens_k);
     } else {
       form.setValue("is_default", false);
+      form.setValue("context_window_k", null);
+      form.setValue("max_output_tokens_k", null);
     }
   }
 
@@ -551,8 +560,13 @@ function ProviderFormDialog({
                         if (value !== "chat") {
                           form.setValue("is_default", false);
                           form.setValue("responses_dialect", null);
+                          form.setValue("context_window_k", null);
+                          form.setValue("max_output_tokens_k", null);
                         } else if (form.getValues("responses_dialect") === null) {
                           form.setValue("responses_dialect", "ark_responses");
+                          const budget = resolveChatTokenBudget(form.getValues("model"));
+                          form.setValue("context_window_k", budget.context_window_k);
+                          form.setValue("max_output_tokens_k", budget.max_output_tokens_k);
                         }
                         if (!isEditing) {
                           applyKindPreset(value);
@@ -595,7 +609,7 @@ function ProviderFormDialog({
                           ? "doubao-seedream-5-5-261028"
                           : providerKind === "video"
                             ? "doubao-seedance-2-5-260628"
-                            : "deepseek-v4-pro-260425 / glm-5-2-260617 / doubao-seed-2-1-pro-260628"
+                            : "deepseek-v4-1-flash-261017 / glm-5-4-261123 / doubao-seed-evolving"
                       }
                     />
                     <FieldError errors={[form.formState.errors.model]} />
@@ -683,49 +697,53 @@ function ProviderFormDialog({
                   />
                 </div>
               ) : null}
-              <div className="grid grid-cols-2 gap-3">
-                <Controller
-                  control={form.control}
-                  name="context_window_k"
-                  render={({ field, fieldState }) => (
-                    <Field data-invalid={fieldState.invalid}>
-                      <FieldLabel htmlFor={field.name}>Context window (K tokens)</FieldLabel>
-                      <NumberInput
-                        id={field.name}
-                        name={field.name}
-                        value={Number.isFinite(field.value) ? field.value : null}
-                        onValueChange={(value) => field.onChange(value ?? Number.NaN)}
-                        inputProps={{ ref: field.ref, onBlur: field.onBlur, "aria-invalid": fieldState.invalid }}
-                        min={1}
-                        max={2048}
-                        step={0.25}
-                      />
-                      <FieldError errors={[form.formState.errors.context_window_k]} />
-                    </Field>
-                  )}
-                />
-                <Controller
-                  control={form.control}
-                  name="max_output_tokens_k"
-                  render={({ field, fieldState }) => (
-                    <Field data-invalid={fieldState.invalid}>
-                      <FieldLabel htmlFor={field.name}>Max output (K tokens)</FieldLabel>
-                      <NumberInput
-                        id={field.name}
-                        name={field.name}
-                        value={Number.isFinite(field.value) ? field.value : null}
-                        onValueChange={(value) => field.onChange(value ?? Number.NaN)}
-                        inputProps={{ ref: field.ref, onBlur: field.onBlur, "aria-invalid": fieldState.invalid }}
-                        min={0.25}
-                        max={1024}
-                        step={0.25}
-                      />
-                      <FieldError errors={[form.formState.errors.max_output_tokens_k]} />
-                    </Field>
-                  )}
-                />
-              </div>
-              <Muted className="text-xs">统一按 1K = 1024 tokens 配置，支持 0.25K 步进。</Muted>
+              {providerKind === "chat" ? (
+                <div className="grid grid-cols-2 gap-3">
+                  <Controller
+                    control={form.control}
+                    name="context_window_k"
+                    render={({ field, fieldState }) => (
+                      <Field data-invalid={fieldState.invalid}>
+                        <FieldLabel htmlFor={field.name}>Context window (K tokens)</FieldLabel>
+                        <NumberInput
+                          id={field.name}
+                          name={field.name}
+                          value={Number.isFinite(field.value) ? field.value : null}
+                          onValueChange={(value) => field.onChange(value ?? Number.NaN)}
+                          inputProps={{ ref: field.ref, onBlur: field.onBlur, "aria-invalid": fieldState.invalid }}
+                          min={1}
+                          max={2048}
+                          step={0.25}
+                        />
+                        <FieldError errors={[form.formState.errors.context_window_k]} />
+                      </Field>
+                    )}
+                  />
+                  <Controller
+                    control={form.control}
+                    name="max_output_tokens_k"
+                    render={({ field, fieldState }) => (
+                      <Field data-invalid={fieldState.invalid}>
+                        <FieldLabel htmlFor={field.name}>Max output (K tokens)</FieldLabel>
+                        <NumberInput
+                          id={field.name}
+                          name={field.name}
+                          value={Number.isFinite(field.value) ? field.value : null}
+                          onValueChange={(value) => field.onChange(value ?? Number.NaN)}
+                          inputProps={{ ref: field.ref, onBlur: field.onBlur, "aria-invalid": fieldState.invalid }}
+                          min={0.25}
+                          max={1024}
+                          step={0.25}
+                        />
+                        <FieldError errors={[form.formState.errors.max_output_tokens_k]} />
+                      </Field>
+                    )}
+                  />
+                </div>
+              ) : null}
+              {providerKind === "chat" ? (
+                <Muted className="text-xs">统一按 1K = 1024 tokens 配置，支持 0.25K 步进。</Muted>
+              ) : null}
               {providerKind === "chat" && (
                 <Controller
                   control={form.control}

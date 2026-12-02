@@ -8,8 +8,6 @@ package sqlc
 import (
 	"context"
 	"time"
-
-	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const bumpAgentPluginCatalogGeneration = `-- name: BumpAgentPluginCatalogGeneration :one
@@ -19,7 +17,7 @@ WHERE singleton = true
 RETURNING generation
 `
 
-func (q *Queries) BumpAgentPluginCatalogGeneration(ctx context.Context, updatedAt pgtype.Timestamptz) (int64, error) {
+func (q *Queries) BumpAgentPluginCatalogGeneration(ctx context.Context, updatedAt time.Time) (int64, error) {
 	row := q.db.QueryRow(ctx, bumpAgentPluginCatalogGeneration, updatedAt)
 	var generation int64
 	err := row.Scan(&generation)

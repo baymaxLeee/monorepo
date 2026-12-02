@@ -28,8 +28,7 @@ export function nextThreadSettingsNotice(
   return current.settingsRevision === event.settingsRevision &&
     current.providerId === event.providerId &&
     current.reasoningEffort === event.reasoningEffort &&
-    current.approvalPolicy === event.approvalPolicy &&
-    current.permissionProfile === event.permissionProfile
+    current.authorizationMode === event.authorizationMode
     ? null
     : current;
 }

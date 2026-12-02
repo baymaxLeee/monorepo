@@ -12,6 +12,6 @@ export { ChatComposerControls } from "./components/ChatComposerControls";
 export { ChatRuntimeStatus } from "./components/ChatRuntimeStatus";
 export { ConversationSessionView } from "./components/ConversationSessionView";
 export type { PendingAgentInput } from "./components/PendingInputStack";
-export { ExecutionPolicy, type ApprovalPolicyValue, type PermissionProfileValue } from "./components/ExecutionPolicy";
+export { ExecutionPolicy, type AuthorizationMode } from "./components/ExecutionPolicy";
 
 export { createMCPAppContext } from "./lib/mcp-app-context";

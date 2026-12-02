@@ -3,8 +3,7 @@ import {
   type MemoryDatum,
   type ResolvedTurnPluginSnapshot,
   type SkillFileResource,
-  type ApprovalPolicy,
-  type BuiltInPermissionProfileId,
+  type AuthorizationMode,
   type RuntimeTokenUsage,
   type ModelRetryEvent,
   type ContextCompactionEvent,
@@ -16,7 +15,7 @@ import type { ModelMessage, UIMessage } from "ai";
 import type { LanguageProviderSnapshot, ReasoningEffort } from "#runtime/provider-model";
 
 import type { MediaCapabilities } from "../../../infrastructure/provider/capability.js";
-import type { SessionStepSettings, SessionStepSettingsReader } from "../../session-step-settings.js";
+import type { TurnStepSettings, TurnStepSettingsReader } from "../../turn-step-settings.js";
 
 export interface RuntimeProviderCapability extends LanguageProviderSnapshot {
   supportsImageInput: boolean;
@@ -60,16 +59,15 @@ export interface CloudTurnInput {
   media: MediaCapabilities;
   client?: TurnCapabilities["client"];
   reasoningEffort: ReasoningEffort;
-  approvalPolicy: ApprovalPolicy;
-  permissionProfile: BuiltInPermissionProfileId;
-  stepSettings: SessionStepSettingsReader;
+  authorizationMode: AuthorizationMode;
+  stepSettings: TurnStepSettingsReader;
   continuation?: UIMessage;
   permissionHistory?: readonly UIMessage[];
   onCompactionUsage?: (usage: RuntimeTokenUsage) => void;
   onCompaction?: (event: ContextCompactionEvent) => void;
   onContextUsage?: (update: { snapshot: SessionContextSnapshot; estimated: boolean }) => void;
   onModelRetry?: (event: ModelRetryEvent) => void;
-  onThreadSettingsApplied?: (settings: SessionStepSettings) => void;
+  onThreadSettingsApplied?: (settings: TurnStepSettings) => void;
   previousResponseId?: string | null;
   previousResponseResetReason?: StoredResponseContinuationResetReason | null;
   instructionInput: InstructionInput;

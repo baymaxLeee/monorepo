@@ -9,7 +9,6 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@repo/design-system";
-import { useAtomValue } from "jotai";
 import {
   History as IconAgentHistory,
   Download as IconDownloadFine,
@@ -19,13 +18,11 @@ import {
 } from "lucide-react";
 
 import { ActionButton } from "@/components/ActionButton";
-import { FileList, type FileListPage } from "@/components/FileList/FileList";
+import { FileList } from "@/components/FileList/FileList";
 import { saveBlob } from "@/utils/download";
 import t from "@/utils/i18n";
 
-import { canvasArchivesAtom } from "../store";
-
-const PAGE_SIZE = 10;
+import { useStudioStore } from "../store";
 
 type ExportItem = CanvasProjectCanvasVideoArchiveExport;
 
@@ -133,12 +130,7 @@ export function ExportHistoryDrawer({
   projectId: string;
   visible: boolean;
 }) {
-  const archives = useAtomValue(canvasArchivesAtom);
-  const loadPage = async (pageNum: number, pageSize: number): Promise<FileListPage<ExportItem>> => ({
-    hasMore: pageNum * pageSize < archives.length,
-    items: archives.slice((pageNum - 1) * pageSize, pageNum * pageSize),
-  });
-
+  const archives = useStudioStore((state) => state.archives);
   return (
     <Sheet open={visible} onOpenChange={(open) => !open && onClose()}>
       <SheetContent className="canvas-web-theme w-[min(440px,95vw)] sm:max-w-[440px]">
@@ -151,10 +143,8 @@ export function ExportHistoryDrawer({
         <div className="min-h-0 flex-1 overflow-hidden">
           <FileList
             emptyText={t("暂无导出记录")}
-            errorText={t("导出记录加载失败")}
             getItemKey={(item) => item.task_run_id}
-            loadPage={loadPage}
-            pageSize={PAGE_SIZE}
+            items={archives}
             renderAction={(item) => <ExportStatusAction item={item} canvasId={canvasId} projectId={projectId} />}
             renderDescription={(item) => (
               <>
@@ -164,8 +154,6 @@ export function ExportHistoryDrawer({
             )}
             renderIcon={() => <IconZip className="text-[28px] text-primary" />}
             renderTitle={(item) => formatDateTime(item.created_at)}
-            retryText={t("重新加载")}
-            sourceKey={`${projectId}:${canvasId}:${visible}:${JSON.stringify(archives)}`}
           />
         </div>
       </SheetContent>

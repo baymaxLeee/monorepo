@@ -5,8 +5,9 @@ import {
   getConversationHistory,
   type ConversationFile,
   type ReasoningEffort,
-  updateConversationExecutionPolicy,
+  updateConversationAuthorizationMode,
   updateConversationModel,
+  updateTurnSettings,
 } from "@repo/api/chat";
 import { toast } from "@repo/design-system";
 import { randomId } from "@repo/shared";
@@ -20,7 +21,7 @@ import { ChatRuntimeStatus } from "../../components/ChatRuntimeStatus";
 import { ChatSessionIssue } from "../../components/ChatSessionIssue";
 import type { ChatTranscriptHandle } from "../../components/ChatTranscript";
 import { ConversationSessionView } from "../../components/ConversationSessionView";
-import type { ApprovalPolicyValue, PermissionProfileValue } from "../../components/ExecutionPolicy";
+import type { AuthorizationMode } from "../../components/ExecutionPolicy";
 import { useAgentRunInputs } from "../../hooks/useAgentRunInputs";
 import { useConversationChat } from "../../hooks/useConversationChat";
 import { useForkConversation } from "../../hooks/useForkConversation";
@@ -149,6 +150,7 @@ export function ChatSession({
     historyReady,
     historyMutationPending,
     activeRunId,
+    activeAttemptEpoch,
     issue,
     modelRetry,
     contextCompaction,
@@ -176,21 +178,35 @@ export function ChatSession({
     (issue !== null && Boolean(detail?.active_run_id));
   const updateModelBinding = useCallback(
     async (providerId: string, effort: ComposerReasoningEffort) => {
-      await updateConversationModel(id, {
-        provider_id: providerId,
-        reasoning_effort: effort as ReasoningEffort,
-      });
+      await Promise.all([
+        updateConversationModel(id, {
+          provider_id: providerId,
+          reasoning_effort: effort as ReasoningEffort,
+        }),
+        activeRunId && activeAttemptEpoch
+          ? updateTurnSettings(id, activeRunId, {
+              attempt_epoch: activeAttemptEpoch,
+              provider_id: providerId,
+              reasoning_effort: effort as ReasoningEffort,
+            })
+          : Promise.resolve(),
+      ]);
     },
-    [id],
+    [activeAttemptEpoch, activeRunId, id],
   );
-  const updateExecutionPolicy = useCallback(
-    async (value: { approvalPolicy: ApprovalPolicyValue; permissionProfile: PermissionProfileValue }) => {
-      await updateConversationExecutionPolicy(id, {
-        approval_policy: value.approvalPolicy,
-        permission_profile: value.permissionProfile,
-      });
+  const updateAuthorizationMode = useCallback(
+    async (authorizationMode: AuthorizationMode) => {
+      await Promise.all([
+        updateConversationAuthorizationMode(id, { authorization_mode: authorizationMode }),
+        activeRunId && activeAttemptEpoch
+          ? updateTurnSettings(id, activeRunId, {
+              attempt_epoch: activeAttemptEpoch,
+              authorization_mode: authorizationMode,
+            })
+          : Promise.resolve(),
+      ]);
     },
-    [id],
+    [activeAttemptEpoch, activeRunId, id],
   );
   useEffect(() => {
     if (
@@ -440,9 +456,8 @@ export function ChatSession({
           initialModelId={detail?.provider_id || null}
           initialReasoningEffort={(detail?.reasoning_effort as ComposerReasoningEffort | undefined) ?? "medium"}
           onUpdateModelBinding={updateModelBinding}
-          initialApprovalPolicy={(detail?.approval_policy as ApprovalPolicyValue | undefined) ?? "on-request"}
-          initialPermissionProfile={(detail?.permission_profile as PermissionProfileValue | undefined) ?? ":workspace"}
-          onUpdateExecutionPolicy={updateExecutionPolicy}
+          initialAuthorizationMode={(detail?.authorization_mode as AuthorizationMode | undefined) ?? "ask-for-approval"}
+          onUpdateAuthorizationMode={updateAuthorizationMode}
           busy={busy || canAppend}
           settingsDisabled={detail?.id !== id}
           runActive={canAppend}

@@ -2,7 +2,7 @@ import type { LanguageModel, ModelMessage } from "ai";
 import { generateText, Output } from "ai";
 import { z } from "zod";
 
-import type { ApprovalPromptKind } from "./approval-policy.js";
+import type { AuthorizationReviewKind } from "./authorization-mode.js";
 
 export type ApprovalReviewOutcome = "approve" | "deny" | "escalate";
 export type ApprovalRiskLevel = "low" | "medium" | "high" | "critical";
@@ -10,7 +10,7 @@ export type UserAuthorization = "unknown" | "low" | "medium" | "high";
 
 export interface ApprovalReviewRequest {
   toolCallId: string;
-  category: ApprovalPromptKind;
+  category: AuthorizationReviewKind;
   reason: string;
   action: {
     toolName: string;

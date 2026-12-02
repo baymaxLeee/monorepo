@@ -1,6 +1,6 @@
-import { canvasListCanvases } from "@repo/api/canvas";
 import { Button } from "@repo/design-system";
-import { useInfiniteScroll } from "ahooks";
+import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useDebounce } from "ahooks";
 import {
   RefreshCw as IconRefresh,
   Clock3 as IconClockCircle,
@@ -9,7 +9,7 @@ import {
   Sparkles,
   Video as IconVideoDefault,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
 import emptyIllustration from "@/assets/storyboard-empty.png";
@@ -23,6 +23,8 @@ import {
 } from "@/components/common";
 import { LoadingIndicator } from "@/components/LoadingIndicator";
 import type { canvas } from "@/domain";
+import { useInfiniteQueryScroll } from "@/hooks/useInfiniteQueryScroll";
+import { canvasQueries, canvasQueryKeys } from "@/queries/canvas";
 import { resolveArtifactURL } from "@/utils/artifactURL";
 import t from "@/utils/i18n";
 
@@ -37,8 +39,6 @@ import { formatDurationMillis } from "./model";
 
 import styles from "./index.module.css";
 
-const VIDEO_PAGE_SIZE = 20;
-const KEYWORD_DEBOUNCE_MILLIS = 300;
 const VIDEO_UPDATED_AT_FORMAT = {
   currentYearFormat: "MM-DD HH:mm",
   nonCurrentYearFormat: "YYYY-MM-DD HH:mm",
@@ -47,13 +47,6 @@ const VIDEO_SORT_OPTIONS = [{ label: t("更新时间"), value: "updatedAt" }];
 
 function getCanvasPath(projectId: string, canvasId: string) {
   return `/platform/canvas/projects/${projectId}/studio/${canvasId}`;
-}
-
-interface CanvasPage {
-  hasMore: boolean;
-  list: canvas.ProjectCanvasSummary[];
-  pageNum: number;
-  total: number;
 }
 
 function CanvasCard({
@@ -154,15 +147,24 @@ export default function CanvasesPage() {
   const navigate = useNavigate();
   const { projectId = "" } = useParams();
   const [keyword, setKeyword] = useState("");
-  const [debouncedKeyword, setDebouncedKeyword] = useState("");
   const [ascending, setAscending] = useState(false);
   const [onlyMine, setOnlyMine] = useState(false);
   const [sortKey, setSortKey] = useState("updatedAt");
-  const [refreshVersion, setRefreshVersion] = useState(0);
   const [dialogState, setDialogState] = useState<CanvasDialogState>();
   const scrollRef = useRef<HTMLDivElement>(null);
+  const debouncedKeyword = useDebounce(keyword, { wait: 300 });
+  const queryClient = useQueryClient();
 
-  const refresh = () => setRefreshVersion((value) => value + 1);
+  const refresh = () => void queryClient.invalidateQueries({ queryKey: canvasQueryKeys.canvasLists });
+  const deleteMutation = useMutation({
+    mutationFn: (canvasId: string) => deleteCanvas(projectId, canvasId),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: canvasQueryKeys.canvasLists }),
+        queryClient.invalidateQueries({ queryKey: canvasQueryKeys.project(projectId), exact: true }),
+      ]);
+    },
+  });
   const handleDelete = (item: canvas.ProjectCanvasSummary) => {
     openDeleteConfirmDialog({
       name: t("剧集"),
@@ -170,30 +172,17 @@ export default function CanvasesPage() {
       info: <span className="block px-6">{t("删除剧集后不可恢复，请谨慎操作。")}</span>,
       className: "w-[400px]! max-w-[calc(100vw-48px)]!",
       async onOk() {
-        await deleteCanvas(projectId, item.CanvasID);
-        refresh();
+        await deleteMutation.mutateAsync(item.CanvasID);
       },
     });
   };
 
-  useEffect(() => {
-    const timer = window.setTimeout(() => setDebouncedKeyword(keyword), KEYWORD_DEBOUNCE_MILLIS);
-
-    return () => window.clearTimeout(timer);
-  }, [keyword]);
-
-  const { data, error, loading, loadingMore } = useInfiniteScroll<CanvasPage>(
-    async (currentPage) => {
-      const pageNum = (currentPage?.pageNum ?? 0) + 1;
-      const normalizedKeyword = debouncedKeyword.trim();
-      const raw = await canvasListCanvases(projectId, {
-        keyword: normalizedKeyword || undefined,
-        created_by_me: onlyMine || undefined,
-        sort_direction: ascending ? "ASC" : "DESC",
-        page_size: VIDEO_PAGE_SIZE,
-        page_num: pageNum,
-      });
-      const items = raw.items.map((item) => ({
+  const canvasesQuery = useInfiniteQuery(
+    canvasQueries.canvases({ projectId, keyword: debouncedKeyword, ascending, onlyMine, sortKey }),
+  );
+  const canvases =
+    canvasesQuery.data?.pages.flatMap((raw) =>
+      raw.items.map((item) => ({
         CanvasID: item.canvas_id,
         ProjectID: item.project_id,
         Name: item.name,
@@ -210,25 +199,17 @@ export default function CanvasesPage() {
         FallbackCoverImageURL: item.fallback_cover_image_url,
         DefaultView: item.default_view,
         Revision: item.revision,
-      }));
-
-      return {
-        hasMore: pageNum * VIDEO_PAGE_SIZE < raw.page.total,
-        list: items,
-        pageNum,
-        total: raw.page.total,
-      };
-    },
-    {
-      target: scrollRef,
-      isNoMore: (page) => !page?.hasMore,
-      reloadDeps: [ascending, debouncedKeyword, onlyMine, projectId, refreshVersion, sortKey],
-    },
+      })),
+    ) ?? [];
+  const canvasTotal = canvasesQuery.data?.pages[0]?.page.total ?? 0;
+  const loadFailed = canvasesQuery.isError && canvases.length === 0;
+  useInfiniteQueryScroll(
+    scrollRef,
+    canvases.length,
+    canvasesQuery.hasNextPage,
+    canvasesQuery.isFetchingNextPage,
+    canvasesQuery.fetchNextPage,
   );
-
-  const canvases = data?.list ?? [];
-  const canvasTotal = data?.total ?? 0;
-  const loadFailed = Boolean(error) && canvases.length === 0;
   useProjectLayoutSummary(t("共 {canvasTotal} 视频", { canvasTotal }));
 
   return (
@@ -278,12 +259,12 @@ export default function CanvasesPage() {
             title={t("刷新视频")}
             variant="outline"
           >
-            <IconRefresh className={loading ? "animate-spin" : undefined} />
+            <IconRefresh className={canvasesQuery.isFetching ? "animate-spin" : undefined} />
           </Button>
         </div>
       </div>
       <div aria-label={t("视频列表内容")} className="min-h-0 flex-1 overflow-y-auto" ref={scrollRef} role="region">
-        {loading ? (
+        {canvasesQuery.isPending ? (
           <div className="flex h-full min-h-[320px] items-center justify-center">
             <LoadingIndicator />
           </div>
@@ -293,7 +274,7 @@ export default function CanvasesPage() {
             title={t("视频加载失败")}
             subTitle={t("请稍后重试")}
             extra={
-              <Button onClick={() => setRefreshVersion((value) => value + 1)} variant="outline">
+              <Button onClick={() => void canvasesQuery.refetch()} variant="outline">
                 {t("重新加载")}
               </Button>
             }
@@ -319,7 +300,7 @@ export default function CanvasesPage() {
             <p className="m-0 text-xl font-medium leading-8 text-foreground">{t("暂无符合条件的视频")}</p>
           </div>
         )}
-        {canvases.length > 0 && loadingMore ? (
+        {canvases.length > 0 && canvasesQuery.isFetchingNextPage ? (
           <div className={styles.loadMore}>
             <LoadingIndicator />
           </div>

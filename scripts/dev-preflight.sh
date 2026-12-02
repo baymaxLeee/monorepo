@@ -21,7 +21,7 @@ if ! docker ps --format '{{.Names}}' 2>/dev/null | grep -q '^monorepo-redis$'; t
   exit 1
 fi
 
-if [ ! -d apps/frontend/node_modules/.pnpm ]; then
+if [ ! -x apps/frontend/node_modules/.bin/vitest ]; then
   echo "✗ Frontend deps missing. Run: just install" >&2
   exit 1
 fi

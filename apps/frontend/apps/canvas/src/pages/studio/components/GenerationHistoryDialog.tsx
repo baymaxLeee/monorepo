@@ -9,7 +9,7 @@ import {
   TooltipTrigger,
   Button,
 } from "@repo/design-system";
-import { useAtomValue } from "jotai";
+import { useQuery } from "@tanstack/react-query";
 import {
   Check as IconCheck,
   Download as IconDownloadFine,
@@ -23,13 +23,13 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ActionButton } from "@/components/ActionButton";
 import { VideoPlayer } from "@/components/videoPlayer/index";
 import { canvasnode } from "@/domain";
+import { canvasQueries } from "@/queries/canvas";
 import t from "@/utils/i18n";
 
-import { listCanvasNodeHistories } from "../domain/actions";
 import { shotChipLabel } from "../domain/model";
 import type { GenerationHistoryItem } from "../domain/types";
 import { videoModelLabel } from "../domain/videoModels";
-import { imageModelsAtom, textModelsAtom, videoModelsAtom } from "../store/index";
+import { useStudioModels } from "../hooks/useStudioModels";
 import { VideoGenerationFailure } from "./VideoGenerationFailure";
 
 import styles from "./GenerationHistoryDialog.module.css";
@@ -339,38 +339,15 @@ export function GenerationHistoryDialog({
   onCancel: () => void;
   onSelectHistory: (item: GenerationHistoryItem) => void;
 }) {
-  const [items, setItems] = useState<GenerationHistoryItem[]>([]);
-  const [loading, setLoading] = useState(false);
   const [selectedId, setSelectedId] = useState("");
-  const imageModels = useAtomValue(imageModelsAtom);
-  const textModels = useAtomValue(textModelsAtom);
-  const videoModels = useAtomValue(videoModelsAtom);
+  const { image: imageModels, text: textModels, video: videoModels } = useStudioModels();
 
-  useEffect(() => {
-    if (!visible || !canvasnodeId) return;
-    let active = true;
-    setLoading(true);
-    setItems([]);
-    setSelectedId("");
-    listCanvasNodeHistories(projectId, canvasId, canvasnodeId)
-      .then((next) => {
-        if (!active) return;
-        setItems(next);
-        setSelectedId(next[0]?.id ?? "");
-      })
-      .catch(() => {
-        if (active) {
-          setItems([]);
-          setSelectedId("");
-        }
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [currentHistoryId, canvasId, projectId, canvasnodeId, visible]);
+  const historyQuery = useQuery(
+    canvasQueries.generationHistory(projectId, canvasId, canvasnodeId ?? "", currentHistoryId, visible),
+  );
+  const items = historyQuery.data ?? [];
+  const loading = historyQuery.isPending;
+  useEffect(() => setSelectedId(items[0]?.id ?? ""), [historyQuery.data]);
 
   const selectedIndex = Math.max(
     0,

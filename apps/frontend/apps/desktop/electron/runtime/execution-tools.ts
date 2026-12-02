@@ -31,7 +31,7 @@ function networkViolationHint(command: string): SandboxViolation | undefined {
 }
 
 export function localExecutionTools(
-  thread: Pick<LocalThread, "workspace" | "approvalPolicy">,
+  thread: Pick<LocalThread, "workspace" | "authorizationMode">,
   workspaces: LocalWorkspaces,
   activePermission: ReturnType<typeof compilePermissionProfile>,
   orchestrator: ToolOrchestrator,
@@ -55,7 +55,7 @@ export function localExecutionTools(
     permissions: {
       profileId: activePermission.id,
       enforcement: activePermission.profile.type,
-      approvalPolicy: thread.approvalPolicy,
+      authorizationMode: thread.authorizationMode,
     },
   } as const satisfies ExecutionEnvironment;
   const executionManifests = createExecutionHostManifests({

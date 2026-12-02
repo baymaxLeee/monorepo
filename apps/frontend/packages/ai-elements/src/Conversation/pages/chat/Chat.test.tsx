@@ -36,6 +36,7 @@ const state = vi.hoisted(() => ({
   action: vi.fn(),
   updateModel: vi.fn(),
   updatePolicy: vi.fn(),
+  updateTurn: vi.fn(),
   attachments: [] as unknown[],
   suspendedText: null as string | null,
   pendingRender: new Promise<void>(() => {}),
@@ -84,12 +85,12 @@ vi.mock("@repo/api/chat", () => ({
     title: "Test",
     revision: 0,
     active_run_id: state.serverActiveRunId,
+    active_attempt_epoch: state.serverActiveRunId ? "1" : null,
     latest_run_id: "run",
     provider_id: "provider",
     model: "model",
     reasoning_effort: "medium",
-    approval_policy: "on-request",
-    permission_profile: ":workspace",
+    authorization_mode: "ask-for-approval",
     attachments: state.attachments,
     messages: state.messages.map((message) => ({
       id: message.id,
@@ -98,10 +99,14 @@ vi.mock("@repo/api/chat", () => ({
     })),
   }),
   updateConversationModel: state.updateModel,
-  updateConversationExecutionPolicy: state.updatePolicy,
+  updateConversationAuthorizationMode: state.updatePolicy,
+  updateTurnSettings: state.updateTurn,
 }));
 vi.mock("@repo/api/admin", () => ({
-  listProviders: vi.fn(async () => [{ id: "provider", model: "model", provider_kind: "chat", is_enabled: true }]),
+  listProviders: vi.fn(async () => [
+    { id: "provider", model: "model", provider_kind: "chat", is_enabled: true },
+    { id: "new-provider", model: "new-model", provider_kind: "chat", is_enabled: true },
+  ]),
   listSkills: vi.fn(async () => []),
 }));
 vi.mock("../../lib/transport", () => ({ createConversationTransport: vi.fn(() => ({})) }));
@@ -185,12 +190,9 @@ vi.mock("../../components/ExecutionPolicy", () => ({
     onChange,
   }: {
     disabled?: boolean;
-    onChange: (v: { approvalPolicy: "granular"; permissionProfile: ":workspace" }) => void;
+    onChange: (value: "risk-based-approval") => void;
   }) => (
-    <button
-      disabled={disabled}
-      onClick={() => onChange({ approvalPolicy: "granular", permissionProfile: ":workspace" })}
-    >
+    <button disabled={disabled} onClick={() => onChange("risk-based-approval")}>
       选择授权
     </button>
   ),
@@ -286,6 +288,9 @@ beforeEach(() => {
   state.sendMessage.mockReset();
   state.sendMessage.mockResolvedValue(undefined);
   state.addToolOutput.mockReset();
+  state.updateModel.mockReset();
+  state.updatePolicy.mockReset();
+  state.updateTurn.mockReset();
   state.serverActiveRunId = "run";
 });
 
@@ -757,6 +762,7 @@ test("the virtual window bounds mounted history and appending retains the readin
 test("updates the next model step while the current conversation is streaming", async () => {
   state.updateModel.mockResolvedValue(undefined);
   state.updatePolicy.mockResolvedValue(undefined);
+  state.updateTurn.mockResolvedValue({ status: "applied", settings_revision: "2" });
   await mount();
   await waitFor(() => expect((screen.getByText("选择模型") as HTMLButtonElement).disabled).toBe(false));
   fireEvent.click(screen.getByText("选择模型"));
@@ -766,6 +772,11 @@ test("updates the next model step while the current conversation is streaming", 
       reasoning_effort: "medium",
     }),
   );
+  expect(state.updateTurn).toHaveBeenCalledWith("conversation", "run", {
+    attempt_epoch: "1",
+    provider_id: "new-provider",
+    reasoning_effort: "medium",
+  });
   await waitFor(() => expect((screen.getByText("选择推理") as HTMLButtonElement).disabled).toBe(false));
   fireEvent.click(screen.getByText("选择推理"));
   fireEvent.click(screen.getByText("选择授权"));
@@ -776,8 +787,11 @@ test("updates the next model step while the current conversation is streaming", 
     }),
   );
   expect(state.updatePolicy).toHaveBeenCalledWith("conversation", {
-    approval_policy: "granular",
-    permission_profile: ":workspace",
+    authorization_mode: "risk-based-approval",
+  });
+  expect(state.updateTurn).toHaveBeenCalledWith("conversation", "run", {
+    attempt_epoch: "1",
+    authorization_mode: "risk-based-approval",
   });
   expect(state.sendMessage).not.toHaveBeenCalled();
 });

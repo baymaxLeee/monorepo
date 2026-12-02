@@ -1,30 +1,18 @@
-import {
-  ChatComposerControls,
-  ExecutionPolicy,
-  type ApprovalPolicyValue,
-  type PermissionProfileValue,
-} from "@repo/ai-elements/conversation";
+import { ChatComposerControls, ExecutionPolicy, type AuthorizationMode } from "@repo/ai-elements/conversation";
 import type { ModelProvider } from "@repo/api/admin";
 import type { ReasoningEffort } from "@repo/api/chat";
 
 export function NewConversationStartControls({
-  approvalPolicy,
-  permissionProfile,
+  authorizationMode,
   onChange,
   disabled,
 }: {
-  approvalPolicy: ApprovalPolicyValue;
-  permissionProfile: PermissionProfileValue;
-  onChange: (value: { approvalPolicy: ApprovalPolicyValue; permissionProfile: PermissionProfileValue }) => void;
+  authorizationMode: AuthorizationMode;
+  onChange: (value: AuthorizationMode) => void;
   disabled?: boolean;
 }) {
   return (
-    <ExecutionPolicy
-      approvalPolicy={approvalPolicy}
-      permissionProfile={permissionProfile}
-      onChange={onChange}
-      disabled={disabled}
-    />
+    <ExecutionPolicy value={authorizationMode} onChange={onChange} disabled={disabled} />
   );
 }
 

@@ -12,7 +12,7 @@ import { ChatComposerControls, type ReasoningEffort } from "./ChatComposerContro
 import { ChatContextUsage } from "./ChatContextUsage";
 import type { ActiveTodoList } from "./ChatPlanState";
 import { ChatPrompt } from "./ChatPrompt";
-import { ExecutionPolicy, type ApprovalPolicyValue, type PermissionProfileValue } from "./ExecutionPolicy";
+import { ExecutionPolicy, type AuthorizationMode } from "./ExecutionPolicy";
 
 type ChatComposerProps = {
   id: string;
@@ -21,12 +21,8 @@ type ChatComposerProps = {
   initialModelId: string | null;
   initialReasoningEffort: ReasoningEffort;
   onUpdateModelBinding: (id: string, effort: ReasoningEffort) => Promise<void>;
-  initialApprovalPolicy: ApprovalPolicyValue;
-  initialPermissionProfile: PermissionProfileValue;
-  onUpdateExecutionPolicy: (value: {
-    approvalPolicy: ApprovalPolicyValue;
-    permissionProfile: PermissionProfileValue;
-  }) => Promise<void>;
+  initialAuthorizationMode: AuthorizationMode;
+  onUpdateAuthorizationMode: (value: AuthorizationMode) => Promise<void>;
   settingsDisabled: boolean;
   busy: boolean;
   runActive: boolean;
@@ -47,9 +43,8 @@ export const ChatComposer = memo(function ChatComposer({
   initialModelId,
   initialReasoningEffort,
   onUpdateModelBinding,
-  initialApprovalPolicy,
-  initialPermissionProfile,
-  onUpdateExecutionPolicy,
+  initialAuthorizationMode,
+  onUpdateAuthorizationMode,
   busy,
   settingsDisabled,
   runActive,
@@ -65,8 +60,7 @@ export const ChatComposer = memo(function ChatComposer({
   const [models, setModels] = useState<ModelProvider[]>([]);
   const [selectedModelId, setSelectedModelId] = useState(initialModelId);
   const [reasoningEffort, setReasoningEffort] = useState(initialReasoningEffort);
-  const [approvalPolicy, setApprovalPolicy] = useState(initialApprovalPolicy);
-  const [permissionProfile, setPermissionProfile] = useState(initialPermissionProfile);
+  const [authorizationMode, setAuthorizationMode] = useState(initialAuthorizationMode);
 
   const [savingModel, setSavingModel] = useState(false);
   const [savingPolicy, setSavingPolicy] = useState(false);
@@ -74,9 +68,8 @@ export const ChatComposer = memo(function ChatComposer({
   useEffect(() => {
     setSelectedModelId(initialModelId);
     setReasoningEffort(initialReasoningEffort);
-    setApprovalPolicy(initialApprovalPolicy);
-    setPermissionProfile(initialPermissionProfile);
-  }, [id, initialApprovalPolicy, initialModelId, initialPermissionProfile, initialReasoningEffort]);
+    setAuthorizationMode(initialAuthorizationMode);
+  }, [id, initialAuthorizationMode, initialModelId, initialReasoningEffort]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -178,15 +171,11 @@ export const ChatComposer = memo(function ChatComposer({
       footerStartRender={() => (
         <>
           <ExecutionPolicy
-            approvalPolicy={approvalPolicy}
-            permissionProfile={permissionProfile}
+            value={authorizationMode}
             onChange={(value) => {
               setSavingPolicy(true);
-              void onUpdateExecutionPolicy(value)
-                .then(() => {
-                  setApprovalPolicy(value.approvalPolicy);
-                  setPermissionProfile(value.permissionProfile);
-                })
+              void onUpdateAuthorizationMode(value)
+                .then(() => setAuthorizationMode(value))
                 .catch(() => {})
                 .finally(() => setSavingPolicy(false));
             }}

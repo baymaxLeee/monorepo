@@ -4,28 +4,21 @@ import type { LocalThread } from "@repo/runtime/desktop";
 
 type LocalComposerState = Pick<
   LocalThread,
-  "providerId" | "reasoningEffort" | "approvalPolicy" | "permissionProfile" | "status" | "contextUsage"
+  "providerId" | "reasoningEffort" | "authorizationMode" | "status" | "contextUsage"
 >;
 
 export function LocalComposerStartControls({
   state,
   busy,
-  onExecutionPolicyChange,
+  onAuthorizationModeChange,
 }: {
   state: LocalComposerState;
   busy: boolean;
-  onExecutionPolicyChange: (
-    approvalPolicy: LocalThread["approvalPolicy"],
-    permissionProfile: LocalThread["permissionProfile"],
-  ) => void;
+  onAuthorizationModeChange: (authorizationMode: LocalThread["authorizationMode"]) => void;
 }) {
   return (
     <>
-      <ExecutionPolicy
-        approvalPolicy={state.approvalPolicy}
-        permissionProfile={state.permissionProfile}
-        onChange={({ approvalPolicy, permissionProfile }) => onExecutionPolicyChange(approvalPolicy, permissionProfile)}
-      />
+      <ExecutionPolicy value={state.authorizationMode} onChange={onAuthorizationModeChange} />
       <ContextUsage value={state.contextUsage} loading={busy} />
     </>
   );

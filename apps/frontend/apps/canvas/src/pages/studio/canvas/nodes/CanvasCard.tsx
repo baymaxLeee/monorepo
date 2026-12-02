@@ -1,5 +1,4 @@
 import { type NodeProps, type NodeTypes } from "@xyflow/react";
-import { useAtomValue } from "jotai";
 import { CircleAlert as IconExclamationCircleRedFill, LoaderCircle, Music as IconMusic } from "lucide-react";
 import { memo, useContext } from "react";
 
@@ -13,7 +12,8 @@ import t from "@/utils/i18n";
 import { useMaterialMatching } from "../../assetMatching/useMaterialMatching";
 import { generationConfigPatch, settingsFromDTO } from "../../domain/actions";
 import { isVideoGenerationCancellationDisabled } from "../../domain/generationCancellation";
-import { defaultImageModelIdAtom } from "../../store/index";
+import { useStudioModels } from "../../hooks/useStudioModels";
+import { useCanvasNodeSnapshot } from "../../store";
 import { CanvasContentActionsContext, CanvasEditingContext, TextGenerationWaitingContext } from "../CanvasNodeContexts";
 import { CanvasNodeIcon } from "../components/CanvasNodeIcon";
 import { CanvasModelSelect, useCanvasModelOptions } from "../editing/CanvasModelSelect";
@@ -23,7 +23,6 @@ import { CanvasGeneratingBadge } from "../generation/CanvasGeneratingBadge";
 import { CanvasGenerationFailureState } from "../generation/CanvasGenerationFailureState";
 import { generationPreviewMode, shouldShowGenerationLoadingBackground } from "../generation/generationLoading";
 import { isDeletedReferenceNode, isGenerationType, textNodeContent } from "../graph/canvasNodeHelpers";
-import { useCanvasNodeSnapshot } from "../graph/CanvasNodeStore";
 import type { CanvasFlowNode } from "../graph/canvasNodeTypes";
 import { canvasNodeProtocol } from "../graph/nodeProtocol";
 import { CanvasNodeHeader } from "./CanvasNodeHeader";
@@ -61,9 +60,9 @@ export const CanvasCard = memo(function CanvasCard({ data, dragging, selected }:
   const actions = useContext(CanvasContentActionsContext);
   const textGenerationWaitingNodeIDs = useContext(TextGenerationWaitingContext);
   const { image: imageModelOptions, selected: modelOptions } = useCanvasModelOptions(data.item.Type);
-  const defaultImageModelId = useAtomValue(defaultImageModelIdAtom);
+  const { defaultImageModelId } = useStudioModels();
   const { item: storedItem, onHistory, onPatch, previewURL, queryTree, selectAsset, thumbnailURL } = data;
-  const nodeSnapshot = useCanvasNodeSnapshot(data.nodePubSub, storedItem.NodeID);
+  const nodeSnapshot = useCanvasNodeSnapshot(storedItem.NodeID) ?? {};
   const generationFailure = nodeSnapshot.failure;
   const generationRuntimeState = nodeSnapshot.runtimeState;
   const isStoryboardDraft = storedItem.Type === canvasnode.CanvasNodeType.STORYBOARD_DRAFT;

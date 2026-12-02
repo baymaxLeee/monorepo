@@ -108,8 +108,7 @@ export function LocalSession({
                 ...current,
                 providerId: part.data.providerId,
                 reasoningEffort: part.data.reasoningEffort,
-                approvalPolicy: part.data.approvalPolicy,
-                permissionProfile: part.data.permissionProfile,
+                authorizationMode: part.data.authorizationMode,
               }));
             }
             const current = threadSettingsNoticeRef.current;
@@ -229,12 +228,12 @@ export function LocalSession({
     },
     [bridge, initial.id],
   );
-  const updateExecutionPolicy = useCallback(
-    async (approvalPolicy: LocalThread["approvalPolicy"], permissionProfile: LocalThread["permissionProfile"]) => {
+  const updateAuthorizationMode = useCallback(
+    async (authorizationMode: LocalThread["authorizationMode"]) => {
       setError(null);
       try {
-        await bridge.setExecutionPolicy(initial.id, approvalPolicy, permissionProfile);
-        setState((current) => ({ ...current, approvalPolicy, permissionProfile }));
+        await bridge.setAuthorizationMode(initial.id, authorizationMode);
+        setState((current) => ({ ...current, authorizationMode }));
       } catch (cause) {
         setError(getErrorMessage(cause));
       }
@@ -379,9 +378,7 @@ export function LocalSession({
             <LocalComposerStartControls
               state={state}
               busy={busy}
-              onExecutionPolicyChange={(approvalPolicy, permissionProfile) =>
-                void updateExecutionPolicy(approvalPolicy, permissionProfile)
-              }
+              onAuthorizationModeChange={(authorizationMode) => void updateAuthorizationMode(authorizationMode)}
             />
           )}
           footerEndRender={() => (

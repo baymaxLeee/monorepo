@@ -11,12 +11,14 @@ import {
   toast,
   Button,
 } from "@repo/design-system";
+import { useQuery } from "@tanstack/react-query";
 import { LoaderCircle } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
-import { batchSubmitAssetReviews, listAvailableBenefitPackages } from "@/api/assetReviews";
+import { batchSubmitAssetReviews } from "@/api/assetReviews";
 import { LoadingIndicator } from "@/components/LoadingIndicator";
-import type { asset, benefit_package } from "@/domain";
+import type { asset } from "@/domain";
+import { canvasQueries } from "@/queries/canvas";
 import t from "@/utils/i18n";
 
 import dialogSizing from "@/components/DialogSizing.module.css";
@@ -52,51 +54,24 @@ export function AssetReviewDialog({
   onRetry,
   onSuccess,
 }: AssetReviewDialogProps) {
-  const loadSequenceRef = useRef(0);
-  const [packages, setPackages] = useState<benefit_package.BenefitPackage[]>([]);
   const [selectedPackageIds, setSelectedPackageIds] = useState<string[]>([]);
-  const [packagesLoading, setPackagesLoading] = useState(false);
-  const [packagesError, setPackagesError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const packagesQuery = useQuery(canvasQueries.benefitPackages(visible));
+  const packages = packagesQuery.data ?? [];
+  const packagesLoading = packagesQuery.isPending;
 
   const submissions = items;
   const busy = loading || packagesLoading || submitting;
-  const loadError = error || packagesError;
-
-  const loadPackages = async () => {
-    const sequence = ++loadSequenceRef.current;
-    setPackagesLoading(true);
-    setPackagesError("");
-    try {
-      const nextPackages = [...(await listAvailableBenefitPackages())].sort(
-        (left, right) => Number(right.IsPreset) - Number(left.IsPreset),
-      );
-      if (sequence !== loadSequenceRef.current) return;
-      setPackages(nextPackages);
-      setSelectedPackageIds(nextPackages.map((option) => option.PackageID));
-    } catch (reason) {
-      if (sequence !== loadSequenceRef.current) return;
-      setPackagesError(reason instanceof Error ? reason.message : t("权益包加载失败，请重试"));
-    } finally {
-      if (sequence === loadSequenceRef.current) setPackagesLoading(false);
-    }
-  };
+  const loadError = error || (packagesQuery.error instanceof Error ? packagesQuery.error.message : "");
 
   useEffect(() => {
-    loadSequenceRef.current += 1;
-    setPackages([]);
-    setSelectedPackageIds([]);
-    setPackagesError("");
     setSubmitting(false);
-    if (visible) void loadPackages();
-    return () => {
-      loadSequenceRef.current += 1;
-    };
-  }, [projectId, visible]);
+    setSelectedPackageIds(visible ? packages.map((option) => option.PackageID) : []);
+  }, [packagesQuery.data, projectId, visible]);
 
   const handleRetry = () => {
     onRetry?.();
-    void loadPackages();
+    void packagesQuery.refetch();
   };
 
   const handleSubmit = async () => {

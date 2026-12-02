@@ -51,6 +51,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor, r
   const [historyReady, setHistoryReady] = useState(false);
   const [historyMutationPending, setHistoryMutationPending] = useState(false);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
+  const [activeAttemptEpoch, setActiveAttemptEpoch] = useState<string | null>(null);
   const [issue, setIssue] = useState<{ kind: "connection" | "history" | "cancel"; message: string } | null>(null);
   const [modelRetry, setModelRetry] = useState<ChatUIDataTypes["model-retry"] | null>(null);
   const [contextCompaction, setContextCompaction] = useState<ChatUIDataTypes["context-compaction"] | null>(null);
@@ -93,8 +94,10 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor, r
         fetch: async (input, init) => {
           const response = await authFetch(input, init);
           const runId = response.headers.get("x-agent-run-id");
+          const attemptEpoch = response.headers.get("x-agent-attempt-epoch");
           if (runId && id) {
             setActiveRunId(runId);
+            setActiveAttemptEpoch(attemptEpoch);
             setTraceRun(id, runId);
           }
           const method = init?.method?.toUpperCase();
@@ -194,8 +197,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor, r
                       ...current,
                       provider_id: dataPart.data.providerId,
                       reasoning_effort: dataPart.data.reasoningEffort,
-                      approval_policy: dataPart.data.approvalPolicy,
-                      permission_profile: dataPart.data.permissionProfile,
+                      authorization_mode: dataPart.data.authorizationMode,
                     }
                   : current,
               );
@@ -237,6 +239,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor, r
                 if (next.revision < (historyRevisionRef.current ?? 0)) return;
                 historyRevisionRef.current = next.revision;
                 setActiveRunId(next.active_run_id);
+                setActiveAttemptEpoch(next.active_attempt_epoch);
                 setDetail(next);
                 if (isDisconnect && next.active_run_id) {
                   setStreamProbe({ runId: next.active_run_id, sequence: ++streamProbeSequenceRef.current });
@@ -264,6 +267,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor, r
               historyRevisionRef.current = next.revision;
               setHistoryReady(true);
               setActiveRunId(next.active_run_id);
+              setActiveAttemptEpoch(next.active_attempt_epoch);
               setDetail(next);
               if (!preserveClientTool && !next.active_run_id) chat.messages = messages;
             })
@@ -295,6 +299,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor, r
     setHistoryReady(false);
     setHistoryMutationPending(false);
     setActiveRunId(null);
+    setActiveAttemptEpoch(null);
     setDetail(null);
     setIssue(null);
     setModelRetry(null);
@@ -313,6 +318,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor, r
         }
         setDetail(next);
         setActiveRunId(next.active_run_id);
+        setActiveAttemptEpoch(next.active_attempt_epoch);
         historyRevisionRef.current = next.revision;
         setHistoryReady(true);
         chat.messages = messages;
@@ -348,6 +354,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor, r
     historyRevisionRef.current = next.revision;
     setHistoryReady(true);
     setActiveRunId(next.active_run_id);
+    setActiveAttemptEpoch(next.active_attempt_epoch);
     setDetail(next);
     const pending = transport.getPendingRequest?.();
     // An unchanged revision proves the POST was never claimed. Keep its exact
@@ -513,6 +520,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor, r
     historyReady,
     historyMutationPending,
     activeRunId,
+    activeAttemptEpoch,
     issue,
     modelRetry,
     contextCompaction,

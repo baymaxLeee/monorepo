@@ -38,6 +38,7 @@ INSERT INTO
         user_id,
         workspace_id,
         tenant_id,
+        source,
         model,
         provider_kind,
         responses_dialect,
@@ -64,19 +65,21 @@ VALUES
         $8,
         $9,
         $10,
-        $11::bigint,
-        $12::bigint,
-        $13,
+        $11,
+        $12::integer,
+        $13::integer,
         $14,
         $15,
         $16,
-        $17
+        $17,
+        $18
     )
 RETURNING
     id,
     user_id,
     workspace_id,
     tenant_id,
+    source,
     model,
     provider_kind,
     responses_dialect,
@@ -97,14 +100,15 @@ type CreateProviderParams struct {
 	UserID             string
 	WorkspaceID        string
 	TenantID           string
+	Source             string
 	Model              string
 	ProviderKind       string
 	ResponsesDialect   *string
 	BaseUrl            string
 	ApiKeyEnc          string
 	PricingJson        *string
-	ContextWindow      int64
-	MaxOutputTokens    int64
+	ContextWindow      *int32
+	MaxOutputTokens    *int32
 	SupportsImageInput bool
 	IsDefault          bool
 	IsEnabled          bool
@@ -117,14 +121,15 @@ type CreateProviderRow struct {
 	UserID             string
 	WorkspaceID        string
 	TenantID           string
+	Source             string
 	Model              string
 	ProviderKind       string
 	ResponsesDialect   *string
 	BaseUrl            string
 	ApiKeyEnc          string
 	PricingJson        *string
-	ContextWindow      int32
-	MaxOutputTokens    int32
+	ContextWindow      *int32
+	MaxOutputTokens    *int32
 	SupportsImageInput bool
 	IsDefault          bool
 	IsEnabled          bool
@@ -138,6 +143,7 @@ func (q *Queries) CreateProvider(ctx context.Context, arg CreateProviderParams) 
 		arg.UserID,
 		arg.WorkspaceID,
 		arg.TenantID,
+		arg.Source,
 		arg.Model,
 		arg.ProviderKind,
 		arg.ResponsesDialect,
@@ -158,6 +164,7 @@ func (q *Queries) CreateProvider(ctx context.Context, arg CreateProviderParams) 
 		&i.UserID,
 		&i.WorkspaceID,
 		&i.TenantID,
+		&i.Source,
 		&i.Model,
 		&i.ProviderKind,
 		&i.ResponsesDialect,
@@ -173,6 +180,25 @@ func (q *Queries) CreateProvider(ctx context.Context, arg CreateProviderParams) 
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const deleteObsoleteSystemSeedProviders = `-- name: DeleteObsoleteSystemSeedProviders :exec
+DELETE FROM model_providers
+WHERE tenant_id = $1
+    AND workspace_id = $2
+    AND source = 'system_seed'
+    AND NOT (id = ANY($3::VARCHAR[]))
+`
+
+type DeleteObsoleteSystemSeedProvidersParams struct {
+	TenantID    string
+	WorkspaceID string
+	Ids         []string
+}
+
+func (q *Queries) DeleteObsoleteSystemSeedProviders(ctx context.Context, arg DeleteObsoleteSystemSeedProvidersParams) error {
+	_, err := q.db.Exec(ctx, deleteObsoleteSystemSeedProviders, arg.TenantID, arg.WorkspaceID, arg.Ids)
+	return err
 }
 
 const deleteProvider = `-- name: DeleteProvider :execrows
@@ -225,6 +251,7 @@ SELECT
     user_id,
     workspace_id,
     tenant_id,
+    source,
     model,
     provider_kind,
     responses_dialect,
@@ -262,14 +289,15 @@ type GetDefaultProviderRow struct {
 	UserID             string
 	WorkspaceID        string
 	TenantID           string
+	Source             string
 	Model              string
 	ProviderKind       string
 	ResponsesDialect   *string
 	BaseUrl            string
 	ApiKeyEnc          string
 	PricingJson        *string
-	ContextWindow      int32
-	MaxOutputTokens    int32
+	ContextWindow      *int32
+	MaxOutputTokens    *int32
 	SupportsImageInput bool
 	IsDefault          bool
 	IsEnabled          bool
@@ -285,6 +313,7 @@ func (q *Queries) GetDefaultProvider(ctx context.Context, arg GetDefaultProvider
 		&i.UserID,
 		&i.WorkspaceID,
 		&i.TenantID,
+		&i.Source,
 		&i.Model,
 		&i.ProviderKind,
 		&i.ResponsesDialect,
@@ -308,6 +337,7 @@ SELECT
     user_id,
     workspace_id,
     tenant_id,
+    source,
     model,
     provider_kind,
     responses_dialect,
@@ -340,14 +370,15 @@ type GetProviderRow struct {
 	UserID             string
 	WorkspaceID        string
 	TenantID           string
+	Source             string
 	Model              string
 	ProviderKind       string
 	ResponsesDialect   *string
 	BaseUrl            string
 	ApiKeyEnc          string
 	PricingJson        *string
-	ContextWindow      int32
-	MaxOutputTokens    int32
+	ContextWindow      *int32
+	MaxOutputTokens    *int32
 	SupportsImageInput bool
 	IsDefault          bool
 	IsEnabled          bool
@@ -363,6 +394,7 @@ func (q *Queries) GetProvider(ctx context.Context, arg GetProviderParams) (GetPr
 		&i.UserID,
 		&i.WorkspaceID,
 		&i.TenantID,
+		&i.Source,
 		&i.Model,
 		&i.ProviderKind,
 		&i.ResponsesDialect,
@@ -386,6 +418,7 @@ SELECT
     user_id,
     workspace_id,
     tenant_id,
+    source,
     model,
     provider_kind,
     responses_dialect,
@@ -423,14 +456,15 @@ type GetProviderByKindRow struct {
 	UserID             string
 	WorkspaceID        string
 	TenantID           string
+	Source             string
 	Model              string
 	ProviderKind       string
 	ResponsesDialect   *string
 	BaseUrl            string
 	ApiKeyEnc          string
 	PricingJson        *string
-	ContextWindow      int32
-	MaxOutputTokens    int32
+	ContextWindow      *int32
+	MaxOutputTokens    *int32
 	SupportsImageInput bool
 	IsDefault          bool
 	IsEnabled          bool
@@ -446,6 +480,7 @@ func (q *Queries) GetProviderByKind(ctx context.Context, arg GetProviderByKindPa
 		&i.UserID,
 		&i.WorkspaceID,
 		&i.TenantID,
+		&i.Source,
 		&i.Model,
 		&i.ProviderKind,
 		&i.ResponsesDialect,
@@ -469,6 +504,7 @@ SELECT
     user_id,
     workspace_id,
     tenant_id,
+    source,
     model,
     provider_kind,
     responses_dialect,
@@ -502,14 +538,15 @@ type ListProvidersRow struct {
 	UserID             string
 	WorkspaceID        string
 	TenantID           string
+	Source             string
 	Model              string
 	ProviderKind       string
 	ResponsesDialect   *string
 	BaseUrl            string
 	ApiKeyEnc          string
 	PricingJson        *string
-	ContextWindow      int32
-	MaxOutputTokens    int32
+	ContextWindow      *int32
+	MaxOutputTokens    *int32
 	SupportsImageInput bool
 	IsDefault          bool
 	IsEnabled          bool
@@ -531,6 +568,7 @@ func (q *Queries) ListProviders(ctx context.Context, arg ListProvidersParams) ([
 			&i.UserID,
 			&i.WorkspaceID,
 			&i.TenantID,
+			&i.Source,
 			&i.Model,
 			&i.ProviderKind,
 			&i.ResponsesDialect,
@@ -561,6 +599,7 @@ SELECT
     user_id,
     workspace_id,
     tenant_id,
+    source,
     model,
     provider_kind,
     responses_dialect,
@@ -594,14 +633,15 @@ type LockProviderRow struct {
 	UserID             string
 	WorkspaceID        string
 	TenantID           string
+	Source             string
 	Model              string
 	ProviderKind       string
 	ResponsesDialect   *string
 	BaseUrl            string
 	ApiKeyEnc          string
 	PricingJson        *string
-	ContextWindow      int32
-	MaxOutputTokens    int32
+	ContextWindow      *int32
+	MaxOutputTokens    *int32
 	SupportsImageInput bool
 	IsDefault          bool
 	IsEnabled          bool
@@ -617,6 +657,7 @@ func (q *Queries) LockProvider(ctx context.Context, arg LockProviderParams) (Loc
 		&i.UserID,
 		&i.WorkspaceID,
 		&i.TenantID,
+		&i.Source,
 		&i.Model,
 		&i.ProviderKind,
 		&i.ResponsesDialect,
@@ -653,8 +694,8 @@ SET
     base_url = $4,
     api_key_enc = $5,
     pricing_json = $6,
-    context_window = $7::bigint,
-    max_output_tokens = $8::bigint,
+    context_window = $7::integer,
+    max_output_tokens = $8::integer,
     supports_image_input = $9,
     is_default = $10,
     is_enabled = $11,
@@ -668,6 +709,7 @@ RETURNING
     user_id,
     workspace_id,
     tenant_id,
+    source,
     model,
     provider_kind,
     responses_dialect,
@@ -690,8 +732,8 @@ type SaveProviderParams struct {
 	BaseUrl            string
 	ApiKeyEnc          string
 	PricingJson        *string
-	ContextWindow      int64
-	MaxOutputTokens    int64
+	ContextWindow      *int32
+	MaxOutputTokens    *int32
 	SupportsImageInput bool
 	IsDefault          bool
 	IsEnabled          bool
@@ -705,14 +747,15 @@ type SaveProviderRow struct {
 	UserID             string
 	WorkspaceID        string
 	TenantID           string
+	Source             string
 	Model              string
 	ProviderKind       string
 	ResponsesDialect   *string
 	BaseUrl            string
 	ApiKeyEnc          string
 	PricingJson        *string
-	ContextWindow      int32
-	MaxOutputTokens    int32
+	ContextWindow      *int32
+	MaxOutputTokens    *int32
 	SupportsImageInput bool
 	IsDefault          bool
 	IsEnabled          bool
@@ -743,6 +786,7 @@ func (q *Queries) SaveProvider(ctx context.Context, arg SaveProviderParams) (Sav
 		&i.UserID,
 		&i.WorkspaceID,
 		&i.TenantID,
+		&i.Source,
 		&i.Model,
 		&i.ProviderKind,
 		&i.ResponsesDialect,
@@ -772,6 +816,7 @@ RETURNING
     user_id,
     workspace_id,
     tenant_id,
+    source,
     model,
     provider_kind,
     responses_dialect,
@@ -792,14 +837,15 @@ type SetDefaultProviderRow struct {
 	UserID             string
 	WorkspaceID        string
 	TenantID           string
+	Source             string
 	Model              string
 	ProviderKind       string
 	ResponsesDialect   *string
 	BaseUrl            string
 	ApiKeyEnc          string
 	PricingJson        *string
-	ContextWindow      int32
-	MaxOutputTokens    int32
+	ContextWindow      *int32
+	MaxOutputTokens    *int32
 	SupportsImageInput bool
 	IsDefault          bool
 	IsEnabled          bool
@@ -815,6 +861,170 @@ func (q *Queries) SetDefaultProvider(ctx context.Context, id string) (SetDefault
 		&i.UserID,
 		&i.WorkspaceID,
 		&i.TenantID,
+		&i.Source,
+		&i.Model,
+		&i.ProviderKind,
+		&i.ResponsesDialect,
+		&i.BaseUrl,
+		&i.ApiKeyEnc,
+		&i.PricingJson,
+		&i.ContextWindow,
+		&i.MaxOutputTokens,
+		&i.SupportsImageInput,
+		&i.IsDefault,
+		&i.IsEnabled,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const upsertSystemSeedProvider = `-- name: UpsertSystemSeedProvider :one
+INSERT INTO model_providers (
+    id,
+    user_id,
+    workspace_id,
+    tenant_id,
+    source,
+    model,
+    provider_kind,
+    responses_dialect,
+    base_url,
+    api_key_enc,
+    pricing_json,
+    context_window,
+    max_output_tokens,
+    supports_image_input,
+    is_default,
+    is_enabled,
+    created_at,
+    updated_at
+) VALUES (
+    $1,
+    $2,
+    $3,
+    $4,
+    'system_seed',
+    $5,
+    $6,
+    $7,
+    $8,
+    $9,
+    $10,
+    $11::integer,
+    $12::integer,
+    $13,
+    $14,
+    $15,
+    $16,
+    $17
+)
+ON CONFLICT (id) DO UPDATE SET
+    user_id = EXCLUDED.user_id,
+    model = EXCLUDED.model,
+    provider_kind = EXCLUDED.provider_kind,
+    responses_dialect = EXCLUDED.responses_dialect,
+    base_url = EXCLUDED.base_url,
+    api_key_enc = EXCLUDED.api_key_enc,
+    pricing_json = EXCLUDED.pricing_json,
+    context_window = EXCLUDED.context_window,
+    max_output_tokens = EXCLUDED.max_output_tokens,
+    supports_image_input = EXCLUDED.supports_image_input,
+    is_default = EXCLUDED.is_default,
+    is_enabled = EXCLUDED.is_enabled,
+    updated_at = EXCLUDED.updated_at
+WHERE model_providers.source = 'system_seed'
+    AND model_providers.tenant_id = EXCLUDED.tenant_id
+    AND model_providers.workspace_id = EXCLUDED.workspace_id
+RETURNING
+    id,
+    user_id,
+    workspace_id,
+    tenant_id,
+    source,
+    model,
+    provider_kind,
+    responses_dialect,
+    base_url,
+    api_key_enc,
+    pricing_json,
+    context_window,
+    max_output_tokens,
+    supports_image_input,
+    is_default,
+    is_enabled,
+    created_at,
+    updated_at
+`
+
+type UpsertSystemSeedProviderParams struct {
+	ID                 string
+	UserID             string
+	WorkspaceID        string
+	TenantID           string
+	Model              string
+	ProviderKind       string
+	ResponsesDialect   *string
+	BaseUrl            string
+	ApiKeyEnc          string
+	PricingJson        *string
+	ContextWindow      *int32
+	MaxOutputTokens    *int32
+	SupportsImageInput bool
+	IsDefault          bool
+	IsEnabled          bool
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+}
+
+type UpsertSystemSeedProviderRow struct {
+	ID                 string
+	UserID             string
+	WorkspaceID        string
+	TenantID           string
+	Source             string
+	Model              string
+	ProviderKind       string
+	ResponsesDialect   *string
+	BaseUrl            string
+	ApiKeyEnc          string
+	PricingJson        *string
+	ContextWindow      *int32
+	MaxOutputTokens    *int32
+	SupportsImageInput bool
+	IsDefault          bool
+	IsEnabled          bool
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+}
+
+func (q *Queries) UpsertSystemSeedProvider(ctx context.Context, arg UpsertSystemSeedProviderParams) (UpsertSystemSeedProviderRow, error) {
+	row := q.db.QueryRow(ctx, upsertSystemSeedProvider,
+		arg.ID,
+		arg.UserID,
+		arg.WorkspaceID,
+		arg.TenantID,
+		arg.Model,
+		arg.ProviderKind,
+		arg.ResponsesDialect,
+		arg.BaseUrl,
+		arg.ApiKeyEnc,
+		arg.PricingJson,
+		arg.ContextWindow,
+		arg.MaxOutputTokens,
+		arg.SupportsImageInput,
+		arg.IsDefault,
+		arg.IsEnabled,
+		arg.CreatedAt,
+		arg.UpdatedAt,
+	)
+	var i UpsertSystemSeedProviderRow
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.WorkspaceID,
+		&i.TenantID,
+		&i.Source,
 		&i.Model,
 		&i.ProviderKind,
 		&i.ResponsesDialect,

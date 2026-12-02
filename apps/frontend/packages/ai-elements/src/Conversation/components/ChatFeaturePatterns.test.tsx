@@ -73,7 +73,7 @@ test("runtime status stacks pending settings and compaction outside the model me
 });
 
 test("composer authorization control has visible hover and expanded feedback", () => {
-  render(<ExecutionPolicy approvalPolicy="on-request" permissionProfile=":workspace" onChange={vi.fn()} />);
+  render(<ExecutionPolicy value="ask-for-approval" onChange={vi.fn()} />);
   const trigger = screen.getByRole("combobox", { name: "授权策略" });
   expect(trigger.classList.contains("bg-transparent")).toBe(true);
   expect(trigger.classList.contains("hover:bg-sidebar-accent/50")).toBe(true);
@@ -83,7 +83,7 @@ test("composer authorization control has visible hover and expanded feedback", (
 });
 
 test("composer authorization menu presents the three approval experiences without a header", async () => {
-  render(<ExecutionPolicy approvalPolicy="granular" permissionProfile=":workspace" onChange={vi.fn()} />);
+  render(<ExecutionPolicy value="risk-based-approval" onChange={vi.fn()} />);
   fireEvent.click(screen.getByRole("combobox", { name: "授权策略" }));
 
   expect(await screen.findByRole("option", { name: /^请求批准/ })).toBeTruthy();
@@ -103,7 +103,7 @@ async function chooseAuthorizationOption(name: RegExp) {
 
 test.each(["取消", "Escape", "确认"])("full access requires confirmation (%s)", async (action) => {
   const onChange = vi.fn();
-  render(<ExecutionPolicy approvalPolicy="granular" permissionProfile=":workspace" onChange={onChange} />);
+  render(<ExecutionPolicy value="risk-based-approval" onChange={onChange} />);
   await chooseAuthorizationOption(/^完全访问权限/);
   expect(onChange).not.toHaveBeenCalled();
   const dialog = await screen.findByRole("alertdialog", { name: "要开启完整访问权限吗？" });
@@ -114,10 +114,7 @@ test.each(["取消", "Escape", "确认"])("full access requires confirmation (%s
   }
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   if (action === "确认") {
-    expect(onChange).toHaveBeenCalledExactlyOnceWith({
-      approvalPolicy: "never",
-      permissionProfile: ":danger-full-access",
-    });
+    expect(onChange).toHaveBeenCalledExactlyOnceWith("full-access");
   } else {
     expect(onChange).not.toHaveBeenCalled();
     expect(screen.getByRole("combobox", { name: "授权策略" }).textContent).toContain("帮我批准");
@@ -126,9 +123,9 @@ test.each(["取消", "Escape", "确认"])("full access requires confirmation (%s
 
 test("leaving full access applies the restricted policy immediately", async () => {
   const onChange = vi.fn();
-  render(<ExecutionPolicy approvalPolicy="never" permissionProfile=":danger-full-access" onChange={onChange} />);
+  render(<ExecutionPolicy value="full-access" onChange={onChange} />);
   await chooseAuthorizationOption(/^请求批准/);
-  expect(onChange).toHaveBeenCalledExactlyOnceWith({ approvalPolicy: "on-request", permissionProfile: ":workspace" });
+  expect(onChange).toHaveBeenCalledExactlyOnceWith("ask-for-approval");
   expect(screen.queryByRole("alertdialog")).toBeNull();
 });
 

@@ -40,11 +40,14 @@ import {
   buildAgentToolRouter,
   ExecPolicy,
   compilePermissionProfile,
+  permissionProfileForAuthorizationMode,
+  permissionProfileIdForAuthorizationMode,
   EMPTY_RUNTIME_TOKEN_USAGE,
   runtimeTokenUsage,
   restoreToolLoadout,
   createModelStreamRetryPolicy,
   createModelApprovalReviewer,
+  RUNTIME_CONTEXT_PROJECTION_VERSION,
   toolOutcomeSchema,
   askUserInputSchema,
   askUserResponseSchema,
@@ -63,10 +66,9 @@ import type { ZodType } from "zod";
 import type {
   DesktopBridge,
   DesktopEvent,
-  LocalApprovalPolicy,
+  LocalAuthorizationMode,
   LocalClientCapabilities,
   LocalPendingInput,
-  LocalPermissionProfileId,
   LocalPluginActivation,
   LocalStream,
   LocalThread,
@@ -76,7 +78,7 @@ import type { InferenceConfig, ReasoningEffort } from "../../contracts/inference
 import { localUserMessagePreview } from "../local-user-message";
 import { attachmentDirectory, selectedWorkspacePath, storeAttachment } from "./attachments";
 import { localExecutionTools } from "./execution-tools";
-import { LocalJournal } from "./journal";
+import { LocalJournal, localRuntimeDigest } from "./journal";
 import { resolveDesktopPlugins } from "./local-plugins";
 import {
   persistRemoteMedia,
@@ -261,7 +263,6 @@ export class DesktopSessionManager {
   private closed = false;
   private readonly appCalls = new Map<string, { id: string; controller: AbortController }>();
   private observedWorkspaceEpochs = new Map<string, number>();
-  private settingsRevisions = new Map<string, number>();
   constructor(private readonly options: DesktopSessionOptions) {
     this.journal = new LocalJournal(options.directory);
     this.options = {
@@ -283,10 +284,11 @@ export class DesktopSessionManager {
       },
     );
     this.plugins = options.pluginLoader ?? new PluginManager();
-    for (const threadId of this.journal.runningThreadIds()) {
+    const startup = this.journal.claimStartupRecoveries();
+    for (const { threadId, error } of startup.interrupt) {
       const thread = this.journal.get(threadId);
       thread.status = "interrupted";
-      thread.error = "应用上次异常退出；未完成的工具不会自动重放";
+      thread.error = error;
       const committed = new Set(
         thread.messages
           .filter(
@@ -309,6 +311,16 @@ export class DesktopSessionManager {
       thread.updatedAt = new Date().toISOString();
       this.journal.save(thread);
     }
+    for (const { threadId, decision } of startup.recover) {
+      const thread = this.journal.get(threadId);
+      if (decision === "regenerate-model") {
+        const latest = thread.messages.at(-1);
+        if (latest?.role === "assistant") thread.messages[thread.messages.length - 1] = { ...latest, parts: [] };
+      }
+      queueMicrotask(() => {
+        if (!this.closed && !this.active.has(threadId)) this.start(thread);
+      });
+    }
   }
   getFeedbackTarget(id: string, messageId: string) {
     return this.journal.getFeedbackTarget(id, messageId);
@@ -319,9 +331,9 @@ export class DesktopSessionManager {
   private metadata(id: string) {
     return this.active.get(id)?.thread ?? this.journal.metadata(id);
   }
-  private save(thread: LocalThread, changePath = false, durationMs?: number) {
+  private save(thread: LocalThread, changePath = false, durationMs?: number, model?: string) {
     thread.updatedAt = new Date().toISOString();
-    const startedAt = this.journal.save(thread, changePath, durationMs);
+    const startedAt = this.journal.save(thread, changePath, durationMs, model);
     this.options.emit({
       type: "thread",
       thread: this.journal.page(thread.id),
@@ -350,11 +362,11 @@ export class DesktopSessionManager {
     workspace: string,
     providerId: string,
     reasoningEffort: ReasoningEffort,
-    approvalPolicy: LocalApprovalPolicy,
-    permissionProfile: LocalPermissionProfileId,
+    authorizationMode: LocalAuthorizationMode,
     pluginActivations: LocalPluginActivation[],
   ) {
     if (this.closed) throw new Error("本地运行时正在关闭");
+    const config = await this.options.config(providerId, reasoningEffort, new AbortController().signal);
     const thread: LocalThread = {
       id: randomUUID(),
       mode: "local",
@@ -362,8 +374,7 @@ export class DesktopSessionManager {
       workspace: await realpath(workspace),
       providerId,
       reasoningEffort,
-      approvalPolicy,
-      permissionProfile,
+      authorizationMode,
       pluginActivations: structuredClone(pluginActivations),
       status: "idle",
       turnId: null,
@@ -376,12 +387,14 @@ export class DesktopSessionManager {
       historyCursor: null,
     };
     await this.workspaces.open(thread.workspace);
-    this.save(thread);
+    this.save(thread, false, undefined, config.model);
     return thread;
   }
   async file(id: string, operation: Record<string, unknown>) {
     const thread = this.metadata(id);
-    const profile = compilePermissionProfile(thread.permissionProfile, { workspaceRoot: thread.workspace }).profile;
+    const profile = compilePermissionProfile(permissionProfileIdForAuthorizationMode(thread.authorizationMode), {
+      workspaceRoot: thread.workspace,
+    }).profile;
     return this.workspaces.access(thread.workspace, (workspace) =>
       workspace.sandbox.file(profile, operation, undefined, attachmentDirectory(this.options.directory, thread.id)),
     );
@@ -436,18 +449,23 @@ export class DesktopSessionManager {
         JSON.stringify(source.messages.slice(0, index + 1)),
         (_key, value: unknown) => (typeof value === "string" ? value.replaceAll(oldRoot + "/", newRoot + "/") : value),
       );
-      this.save({
-        ...source,
-        id: newId,
-        title: source.title + " · 分支",
-        messages: finalizeInterruptedMessages(messages, "已在原会话结束"),
-        turnId: null,
-        status: "idle",
-        pendingInputs: [],
-        contextUsage: null,
-        error: null,
-        clientCapabilities: {},
-      });
+      this.save(
+        {
+          ...source,
+          id: newId,
+          title: source.title + " · 分支",
+          messages: finalizeInterruptedMessages(messages, "已在原会话结束"),
+          turnId: null,
+          status: "idle",
+          pendingInputs: [],
+          contextUsage: null,
+          error: null,
+          clientCapabilities: {},
+        },
+        false,
+        undefined,
+        this.journal.threadModel(source.id),
+      );
       return newId;
     } catch (error) {
       await rm(newRoot, { recursive: true, force: true });
@@ -520,7 +538,7 @@ export class DesktopSessionManager {
       message,
       thread.clientCapabilities?.uiAgent === "ui-sdk",
     );
-    this.save(thread);
+    this.save(thread, true);
     if (!hasPendingClientTools(thread.messages) && !hasPendingToolApprovals(thread.messages)) return this.start(thread);
     return null;
   }
@@ -564,41 +582,65 @@ export class DesktopSessionManager {
     this.save(thread);
     return { admission: "accepted", turnId: expectedTurnId };
   }
-  async setExecutionPolicy(
-    id: string,
-    approvalPolicy: LocalApprovalPolicy,
-    permissionProfile: LocalPermissionProfileId,
-  ) {
+  async setAuthorizationMode(id: string, authorizationMode: LocalAuthorizationMode) {
     const thread = this.get(id);
-    if (thread.approvalPolicy === approvalPolicy && thread.permissionProfile === permissionProfile) return;
-    const session = this.active.has(id) || thread.status === "waiting" ? undefined : this.sessions.get(id);
-    const updated = { ...thread, approvalPolicy, permissionProfile };
-    this.save(updated);
-    Object.assign(thread, updated);
-    const settingsRevision = this.bumpSettingsRevision(id);
-    this.emitThreadSettings(updated, "next-step", settingsRevision);
+    const target = thread.turnId ? this.journal.activeTurnSettingsTarget(thread.turnId) : null;
+    const futureChanged = thread.authorizationMode !== authorizationMode;
+    const activeChanged = Boolean(target && target.settings.authorizationMode !== authorizationMode);
+    if (!futureChanged && !activeChanged) return;
+    const active = this.active.has(id);
+    const session = active || thread.status === "waiting" ? undefined : this.sessions.get(id);
+    const updated = { ...thread, authorizationMode };
+    if (futureChanged) {
+      this.save(updated);
+      Object.assign(thread, updated);
+    }
+    const activeSettings =
+      target && activeChanged ? this.journal.updateTurnSettings(target, { authorizationMode }) : null;
+    const settingsRevision = (activeSettings?.revision ?? this.journal.settingsRevision(id)).toString();
+    this.emitThreadSettings(
+      activeSettings ? { id, ...activeSettings.settings } : updated,
+      "next-step",
+      settingsRevision,
+    );
     if (session) {
       this.sessions.delete(id);
       await session.services.close();
     }
   }
-  setModelBinding(id: string, providerId: string, reasoningEffort: ReasoningEffort) {
+  async setModelBinding(id: string, providerId: string, reasoningEffort: ReasoningEffort) {
     const thread = this.get(id);
-    if (thread.providerId === providerId && thread.reasoningEffort === reasoningEffort) return;
+    const target = thread.turnId ? this.journal.activeTurnSettingsTarget(thread.turnId) : null;
+    const futureChanged = thread.providerId !== providerId || thread.reasoningEffort !== reasoningEffort;
+    const activeChanged = Boolean(
+      target && (target.settings.providerId !== providerId || target.settings.reasoningEffort !== reasoningEffort),
+    );
+    if (!futureChanged && !activeChanged) return;
+    const config = await this.options.config(providerId, reasoningEffort, new AbortController().signal);
+    const active = this.active.has(id);
     const updated = { ...thread, providerId, reasoningEffort };
-    if (!this.active.has(id) && thread.status !== "waiting") updated.contextUsage = null;
-    this.save(updated);
-    Object.assign(thread, updated);
-    const settingsRevision = this.bumpSettingsRevision(id);
-    this.emitThreadSettings(updated, "next-step", settingsRevision);
-  }
-  private bumpSettingsRevision(threadId: string) {
-    const revision = (this.settingsRevisions.get(threadId) ?? 0) + 1;
-    this.settingsRevisions.set(threadId, revision);
-    return revision.toString();
+    if (futureChanged) {
+      if (!active && thread.status !== "waiting") updated.contextUsage = null;
+      this.save(updated, false, undefined, config.model);
+      Object.assign(thread, updated);
+    }
+    const activeSettings =
+      target && activeChanged
+        ? this.journal.updateTurnSettings(target, {
+            providerId,
+            model: config.model,
+            reasoningEffort,
+          })
+        : null;
+    const settingsRevision = (activeSettings?.revision ?? this.journal.settingsRevision(id)).toString();
+    this.emitThreadSettings(
+      activeSettings ? { id, ...activeSettings.settings } : updated,
+      "next-step",
+      settingsRevision,
+    );
   }
   private emitThreadSettings(
-    thread: Pick<LocalThread, "id" | "providerId" | "reasoningEffort" | "approvalPolicy" | "permissionProfile">,
+    thread: Pick<LocalThread, "id" | "providerId" | "reasoningEffort" | "authorizationMode">,
     effectiveAt: "next-step" | "current-step",
     settingsRevision: string,
   ) {
@@ -609,8 +651,7 @@ export class DesktopSessionManager {
         data: {
           providerId: thread.providerId,
           reasoningEffort: thread.reasoningEffort,
-          approvalPolicy: thread.approvalPolicy,
-          permissionProfile: thread.permissionProfile,
+          authorizationMode: thread.authorizationMode,
           settingsRevision,
           effectiveAt,
         },
@@ -678,9 +719,9 @@ export class DesktopSessionManager {
     if (pluginSet.skills.some((skill) => !bodies.has(`${skill.pluginId}:${skill.name}`))) {
       throw new Error("本地执行尚未配置插件 Skill asset loader");
     }
-    let settings = this.journal.turnSettings(turnId);
+    let settings = this.journal.turnAdmissionSettings(turnId);
     let config = await this.options.config(settings.providerId, settings.reasoningEffort, signal);
-    const turnModel = this.journal.recordTurnModel(turnId, config.providerId, config.model);
+    const turnModel = { turnId, providerId: config.providerId, model: config.model };
     let model = relayModel(config, this.options.call);
     const compactionModel = relayModel(config, this.options.call);
     const modelRetry = createModelStreamRetryPolicy({
@@ -775,8 +816,12 @@ export class DesktopSessionManager {
         return persistRemoteMedia(thread, ownerRef, remote, input, options.abortSignal);
       },
     });
-    const activePermission = compilePermissionProfile(settings.permissionProfile, { workspaceRoot: thread.workspace });
-    const policy = JSON.stringify([settings.permissionProfile, settings.approvalPolicy]);
+    const workspacePermission = compilePermissionProfile(":workspace", { workspaceRoot: thread.workspace });
+    const activePermission = {
+      id: permissionProfileIdForAuthorizationMode(settings.authorizationMode),
+      profile: permissionProfileForAuthorizationMode(settings.authorizationMode, workspacePermission.profile),
+    };
+    const policy = settings.authorizationMode;
     let session = this.sessions.get(thread.id);
     if (session?.policy !== policy) {
       await session?.services.close();
@@ -786,8 +831,8 @@ export class DesktopSessionManager {
     const orchestrator = new ToolOrchestrator({
       continuation: thread.messages.at(-1),
       permissionHistory: thread.messages,
-      approvalPolicy: settings.approvalPolicy,
-      permissionProfile: activePermission.profile,
+      authorizationMode: settings.authorizationMode,
+      workspacePermissionProfile: workspacePermission.profile,
       networkPermissionRequests: "enabled",
       fileSystemPolicy: {
         workspaceRoot: "/",
@@ -803,16 +848,19 @@ export class DesktopSessionManager {
     });
     scope.defer(() => orchestrator.close());
     const { environment, executionManifests } = localExecutionTools(
-      { workspace: thread.workspace, approvalPolicy: settings.approvalPolicy },
+      { workspace: thread.workspace, authorizationMode: settings.authorizationMode },
       this.workspaces,
       activePermission,
       orchestrator,
       attachmentRoot,
     );
-    const { tools, activeTools, toolCallers, toolOrder, toolSources } = buildAgentToolRouter(
+    const { tools, activeTools, toolCallers, toolOrder, toolSources, manifests } = buildAgentToolRouter(
       [...portableTools.manifests, ...mediaTools, ...executionManifests],
       pluginSet.manifests,
-      { loadedTools: restoreToolLoadout(thread.messages) },
+      {
+        loadedTools: restoreToolLoadout(thread.messages),
+        effectJournal: this.journal.toolEffectJournal(turnId),
+      },
     );
     let contextEstimate: ContextEstimate | undefined;
     const contextCaptureMiddleware: LanguageModelV4Middleware = {
@@ -865,6 +913,50 @@ export class DesktopSessionManager {
         environment,
       }).render();
     let currentInstructions = instructions();
+    const recovery = this.journal.recoveryBinding(turnId);
+    const activeSkillName = continuedSkillName(thread.messages.at(-1));
+    const historyIndex = original.findIndex(({ id }) => id === recovery.historyMessageId);
+    if (historyIndex < 0) throw new Error("本地恢复历史边界不在当前 rollout 分支");
+    this.journal.persistRecoveryBoundary(turnId, {
+      historyMessageId: recovery.historyMessageId,
+      historyRevision: recovery.historyRevision,
+      historyDigest: localRuntimeDigest(original.slice(0, historyIndex + 1)),
+      instructionDigest: localRuntimeDigest(currentInstructions),
+      toolCatalogDigest: localRuntimeDigest(
+        manifests.map(({ name, exposure, policy, planning }) => ({ name, exposure, policy, planning })),
+      ),
+      workspaceDigest: localRuntimeDigest({ location: "local", persistence: "host", root: thread.workspace }),
+      compactorVersion: RUNTIME_CONTEXT_PROJECTION_VERSION,
+      remoteBinding: null,
+      snapshot: {
+        schemaVersion: 3,
+        execution: {
+          operation: recovery.operation,
+          assistantMessageId: assistantId,
+          reasoningEffort: settings.reasoningEffort,
+          authorizationMode: settings.authorizationMode,
+          pluginActivations: thread.pluginActivations.map(({ pluginId, bindings }) => ({
+            pluginId,
+            ...(bindings ? { bindings } : {}),
+          })),
+          skills: portableTools.skills.map(({ name, description }) => ({ id: name, name, description })),
+          generateTitle: false,
+          activeSkillName,
+          ...(thread.clientCapabilities ? { clientCapabilities: thread.clientCapabilities } : {}),
+          instructions: currentInstructions,
+          providerBinding: {
+            id: config.providerId,
+            model: config.model,
+            baseUrl: "desktop-relay://inference",
+            contextWindow: config.contextWindow,
+            maxOutputTokens: config.maxOutputTokens,
+            supportsImageInput: true,
+            providerKind: "desktop_relay",
+          },
+        },
+      },
+    });
+    let activeStepIndex: number | undefined;
     return {
       messages: projected.messages,
       settings: {
@@ -885,11 +977,11 @@ export class DesktopSessionManager {
         maxRetries: 0,
         instructions: currentInstructions,
         captureStep: async () => {
-          const { providerId, reasoningEffort, approvalPolicy, permissionProfile } = thread;
-          const next = { providerId, reasoningEffort, approvalPolicy, permissionProfile };
-          const settingsRevision = (this.settingsRevisions.get(thread.id) ?? 0).toString();
-          const policyChanged =
-            settings.approvalPolicy !== approvalPolicy || settings.permissionProfile !== permissionProfile;
+          const target = this.journal.activeTurnSettingsTarget(turnId);
+          if (!target) throw new Error("本地 model step 缺少活动 attempt 设置目标");
+          const { providerId, reasoningEffort, authorizationMode } = target.settings;
+          const next = { providerId, reasoningEffort, authorizationMode };
+          const policyChanged = settings.authorizationMode !== authorizationMode;
           const modelChanged = settings.providerId !== providerId || settings.reasoningEffort !== reasoningEffort;
           if (modelChanged) {
             config = await this.options.config(providerId, reasoningEffort, signal);
@@ -897,30 +989,47 @@ export class DesktopSessionManager {
             portableTools.setModel({ name: config.model, model, contextLimits: config });
           }
           if (policyChanged) {
-            const permission = compilePermissionProfile(permissionProfile, { workspaceRoot: thread.workspace });
-            await orchestrator.activateStepPolicy(approvalPolicy, permission.profile);
-            session.policy = JSON.stringify([permissionProfile, approvalPolicy]);
+            const permission = permissionProfileForAuthorizationMode(authorizationMode, workspacePermission.profile);
+            await orchestrator.activateAuthorizationMode(authorizationMode);
+            session.policy = authorizationMode;
             Object.assign(environment.permissions, {
-              profileId: permissionProfile,
-              enforcement: permission.profile.type,
-              approvalPolicy,
+              profileId: permissionProfileIdForAuthorizationMode(authorizationMode),
+              enforcement: permission.type,
+              authorizationMode,
             });
             Object.assign(environment.network, {
-              access: permission.profile.type === "disabled" ? "public" : "restricted",
+              access: permission.type === "disabled" ? "public" : "restricted",
             });
           }
-          if (policyChanged || modelChanged) {
-            signal.throwIfAborted();
-            this.journal.captureStep(turnId, next, config.model);
-            Object.assign(turnModel, { providerId: config.providerId, model: config.model });
-            settings = next;
-            currentInstructions = instructions();
-          }
+          if (policyChanged || modelChanged) currentInstructions = instructions();
           signal.throwIfAborted();
-          this.emitThreadSettings({ id: thread.id, ...next }, "current-step", settingsRevision);
+          activeStepIndex = this.journal.captureStep(target, {
+            reasoningEffort,
+            authorizationMode,
+            instructions: currentInstructions,
+            providerBinding: {
+              id: config.providerId,
+              model: config.model,
+              baseUrl: "desktop-relay://inference",
+              contextWindow: config.contextWindow,
+              maxOutputTokens: config.maxOutputTokens,
+              supportsImageInput: true,
+              providerKind: "desktop_relay",
+            },
+          });
+          Object.assign(turnModel, { providerId: config.providerId, model: config.model });
+          settings = next;
+          this.emitThreadSettings(
+            { id: thread.id, ...next },
+            "current-step",
+            this.journal.turnSettingsRevision(turnId).toString(),
+          );
           return { model, compactionModel: model, contextLimits: config, instructions: currentInstructions };
         },
         onStepEnd: (event) => {
+          if (activeStepIndex == null) throw new Error("本地 model step 缺少持久化边界");
+          this.journal.finishStep(turnId, activeStepIndex);
+          activeStepIndex = undefined;
           const usage = runtimeTokenUsage(event.usage);
           const snapshot = finalizeSessionContext(contextEstimate, usage);
           contextEstimate = undefined;
@@ -1031,7 +1140,7 @@ export class DesktopSessionManager {
         await turn.dispose();
         if (thread.status !== "waiting") {
           const session = this.sessions.get(thread.id);
-          if (session && session.policy !== JSON.stringify([thread.permissionProfile, thread.approvalPolicy])) {
+          if (session && session.policy !== thread.authorizationMode) {
             this.sessions.delete(thread.id);
             await session.services.close();
           }

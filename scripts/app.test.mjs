@@ -52,7 +52,7 @@ test("VPS mode passes the selected root URL to Electron without starting local d
 
 test("a failed local dev stack prevents Electron from launching", async () => {
   await withCommands({ just: "exit 17", pnpm: 'touch "$APP_TEST_DIR/electron-started"' }, (directory, env) => {
-    const result = spawnSync(process.execPath, [app], { env, encoding: "utf8", timeout: 5000 });
+    const result = spawnSync(process.execPath, [app], { cwd: directory, env, encoding: "utf8", timeout: 5000 });
     assert.equal(result.status, 1);
     assert.match(result.stderr, /just dev exited with status 17/);
     assert.throws(() => readFileSync(path.join(directory, "electron-started")));

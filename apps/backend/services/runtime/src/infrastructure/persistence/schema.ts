@@ -1,4 +1,4 @@
-import type { PersistedTurnPluginSnapshot } from "@repo/agent-runtime";
+import type { PersistedTurnPluginSnapshot, PersistedTurnRecoverySnapshot } from "@repo/agent-runtime";
 import type { Experimental_SteeringMessageUIPart } from "ai";
 import { sql } from "drizzle-orm";
 import {
@@ -23,32 +23,6 @@ export interface PersistedThreadItemContent {
   metadata?: Record<string, unknown>;
 }
 
-export interface PersistedTurnResumeSnapshot {
-  schemaVersion: 2;
-  execution: {
-    operation: "submit-message" | "edit-message" | "regenerate-message" | "tool-continuation";
-    assistantMessageId: string;
-    reasoningEffort: string;
-    approvalPolicy: string;
-    permissionProfile: string;
-    pluginActivations: Array<{ pluginId: string; bindings?: Record<string, string> }>;
-    skills: Array<{ id: string; name: string; description: string }>;
-    generateTitle: boolean;
-    activeSkillName: string | null;
-    clientCapabilities?: { uiAgent?: "ui-sdk" };
-    instructions: string | null;
-    providerBinding: {
-      id: string;
-      model: string;
-      baseUrl: string;
-      contextWindow: number;
-      maxOutputTokens: number;
-      supportsImageInput: boolean;
-      providerKind?: string;
-    };
-  };
-}
-
 export interface PersistedWorkspaceFinalizationSummary {
   manifestSha256: string;
   files: number;
@@ -63,16 +37,10 @@ export const threads = pgTable(
   "threads",
   {
     id: varchar("id", { length: 32 }).primaryKey(),
-    model: varchar("model", { length: 128 }).notNull().default(""),
-    providerId: varchar("provider_id", { length: 32 }).notNull().default(""),
-    reasoningEffort: varchar("reasoning_effort", { length: 16 }).notNull().default("medium"),
-    approvalPolicy: varchar("approval_policy", { length: 24 }).notNull().default("on-request"),
-    permissionProfile: varchar("permission_profile", { length: 32 }).notNull().default(":workspace"),
-    executionMode: varchar("execution_mode", { length: 20 }).notNull().default("cloud"),
     turnSequence: bigint("turn_sequence", { mode: "bigint" }).notNull().default(0n),
     itemSequence: bigint("item_sequence", { mode: "bigint" }).notNull().default(0n),
     historyRevision: bigint("history_revision", { mode: "bigint" }).notNull().default(0n),
-    settingsRevision: bigint("settings_revision", { mode: "bigint" }).notNull().default(0n),
+    currentSettingsRevision: bigint("current_settings_revision", { mode: "bigint" }).notNull().default(1n),
     sandboxGeneration: bigint("sandbox_generation", { mode: "bigint" }).notNull().default(0n),
     selectedItemId: varchar("selected_item_id", { length: 32 }),
     createRequestId: varchar("create_request_id", { length: 64 }).notNull(),
@@ -80,6 +48,29 @@ export const threads = pgTable(
     updatedAt: timestamp("updated_at", { mode: "date", withTimezone: true, precision: 6 }).notNull(),
   },
   (t) => [uniqueIndex("ux_threads_create_request").on(t.createRequestId), index("ix_threads_updated").on(t.updatedAt)],
+);
+
+/** Owner-attributed, immutable settings checkpoints. Threads point to the
+ * current future-Turn revision, attempts point to their next-step revision, and
+ * model steps bind the exact revision they entered. This is the relational equivalent of Codex's persisted
+ * ThreadSettingsApplied/TurnContext records, without a second JSONL authority. */
+export const threadSettings = pgTable(
+  "thread_settings",
+  {
+    threadId: varchar("thread_id", { length: 32 })
+      .notNull()
+      .references(() => threads.id, { onDelete: "cascade" }),
+    revision: bigint("revision", { mode: "bigint" }).notNull(),
+    providerId: varchar("provider_id", { length: 32 }).notNull(),
+    model: varchar("model", { length: 128 }).notNull(),
+    reasoningEffort: varchar("reasoning_effort", { length: 16 }).notNull(),
+    authorizationMode: varchar("authorization_mode", { length: 24 }).notNull(),
+    createdAt: timestamp("created_at", { mode: "date", withTimezone: true, precision: 6 }).notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.threadId, t.revision] }),
+    index("ix_thread_settings_latest").on(t.threadId, t.revision),
+  ],
 );
 
 /** A single admitted RuntimeTurn and its terminal outcome. */
@@ -91,8 +82,6 @@ export const threadTurns = pgTable(
       .notNull()
       .references(() => threads.id, { onDelete: "cascade" }),
     ordinal: bigint("ordinal", { mode: "bigint" }).notNull(),
-    providerId: varchar("provider_id", { length: 32 }).notNull().default(""),
-    model: varchar("model", { length: 128 }).notNull().default(""),
     status: varchar("status", { length: 20 }).notNull(),
     error: text("error"),
     inputItemId: varchar("input_item_id", { length: 32 }),
@@ -107,6 +96,7 @@ export const threadTurns = pgTable(
     completedAt: timestamp("completed_at", { mode: "date", withTimezone: true, precision: 6 }),
   },
   (t) => [
+    uniqueIndex("ux_thread_turns_thread_id").on(t.threadId, t.id),
     uniqueIndex("ux_thread_turns_thread_ordinal").on(t.threadId, t.ordinal),
     uniqueIndex("ux_thread_turns_one_active")
       .on(t.threadId)
@@ -123,7 +113,7 @@ export const turnPluginSnapshots = pgTable("turn_plugin_snapshots", {
   createdAt: timestamp("created_at", { mode: "date", withTimezone: true, precision: 6 }).notNull(),
 });
 
-/** Durable UIMessage journal projection with stable, append-only ordering. */
+/** Current UIMessage tree projection. Immutable bodies live in threadItemVersions. */
 export const threadItems = pgTable(
   "thread_items",
   {
@@ -132,6 +122,9 @@ export const threadItems = pgTable(
       .notNull()
       .references(() => threads.id, { onDelete: "cascade" }),
     turnId: varchar("turn_id", { length: 32 }).references(() => threadTurns.id, { onDelete: "set null" }),
+    feedbackTurnId: varchar("feedback_turn_id", { length: 32 }),
+    feedbackProviderId: varchar("feedback_provider_id", { length: 32 }),
+    feedbackModel: varchar("feedback_model", { length: 128 }),
     ordinal: bigint("ordinal", { mode: "bigint" }).notNull(),
     role: varchar("role", { length: 20 }).notNull(),
     content: jsonb("content").$type<PersistedThreadItemContent>().notNull(),
@@ -143,10 +136,31 @@ export const threadItems = pgTable(
     updatedAt: timestamp("updated_at", { mode: "date", withTimezone: true, precision: 6 }).notNull(),
   },
   (t) => [
+    uniqueIndex("ux_thread_items_thread_id").on(t.threadId, t.id),
     uniqueIndex("ux_thread_items_ordinal").on(t.threadId, t.ordinal),
     uniqueIndex("ux_thread_items_sibling_branch").on(t.threadId, t.parentItemId, t.branchIndex),
     index("ix_thread_items_parent").on(t.parentItemId),
     index("ix_thread_items_turn_ordinal").on(t.turnId, t.ordinal),
+  ],
+);
+
+/** Append-only rollout authority. A database trigger appends one row for every
+ * item insert and every content/status revision. */
+export const threadItemVersions = pgTable(
+  "thread_item_versions",
+  {
+    threadId: varchar("thread_id", { length: 32 })
+      .notNull()
+      .references(() => threads.id, { onDelete: "cascade" }),
+    itemId: varchar("item_id", { length: 32 }).notNull(),
+    revision: bigint("revision", { mode: "bigint" }).notNull(),
+    content: jsonb("content").$type<PersistedThreadItemContent>().notNull(),
+    status: varchar("status", { length: 20 }).notNull(),
+    createdAt: timestamp("created_at", { mode: "date", withTimezone: true, precision: 6 }).notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.threadId, t.itemId, t.revision] }),
+    index("ix_thread_item_versions_latest").on(t.threadId, t.itemId, t.revision),
   ],
 );
 
@@ -165,6 +179,8 @@ export const turnAttempts = pgTable(
     targetItemId: varchar("target_item_id", { length: 32 }),
     historyItemId: varchar("history_item_id", { length: 32 }),
     historyRevision: bigint("history_revision", { mode: "bigint" }),
+    settingsRevision: bigint("settings_revision", { mode: "bigint" }).notNull(),
+    nextSettingsRevision: bigint("next_settings_revision", { mode: "bigint" }).notNull(),
     status: varchar("status", { length: 20 }).notNull(),
     error: text("error"),
     startedAt: timestamp("started_at", { mode: "date", withTimezone: true, precision: 6 }).notNull(),
@@ -184,36 +200,46 @@ export const turnAttempts = pgTable(
       columns: [t.threadId, t.historyItemId],
       foreignColumns: [threadItems.threadId, threadItems.id],
     }),
+    foreignKey({
+      columns: [t.threadId, t.settingsRevision],
+      foreignColumns: [threadSettings.threadId, threadSettings.revision],
+    }),
+    foreignKey({
+      columns: [t.threadId, t.nextSettingsRevision],
+      foreignColumns: [threadSettings.threadId, threadSettings.revision],
+    }),
     uniqueIndex("ux_turn_attempts_thread_request").on(t.threadId, t.requestId),
     index("ix_turn_attempts_turn_started").on(t.turnId, t.startedAt),
     index("ix_turn_attempts_history_item").on(t.historyItemId),
   ],
 );
 
-/** Frozen, non-secret reconstruction facts for one physical attempt. A recovery
- * claim copies this envelope to its new epoch before any host resource starts. */
-export const turnResumeEnvelopes = pgTable(
-  "turn_resume_envelopes",
+/** Frozen, non-secret reconstruction facts. stepIndex -1 is the attempt-entry
+ * boundary; non-negative rows are exact model-step boundaries. */
+export const turnRecoveryBoundaries = pgTable(
+  "turn_recovery_boundaries",
   {
     turnId: varchar("turn_id", { length: 32 }).notNull(),
     attemptEpoch: bigint("attempt_epoch", { mode: "bigint" }).notNull(),
+    stepIndex: integer("step_index").notNull(),
     threadId: varchar("thread_id", { length: 32 })
       .notNull()
       .references(() => threads.id, { onDelete: "cascade" }),
     historyItemId: varchar("history_item_id", { length: 32 }).notNull(),
     historyRevision: bigint("history_revision", { mode: "bigint" }).notNull(),
+    settingsRevision: bigint("settings_revision", { mode: "bigint" }).notNull(),
     historyDigest: varchar("history_digest", { length: 64 }).notNull(),
     instructionDigest: varchar("instruction_digest", { length: 64 }).notNull(),
     toolCatalogDigest: varchar("tool_catalog_digest", { length: 64 }).notNull(),
     workspaceDigest: varchar("workspace_digest", { length: 64 }).notNull(),
     compactorVersion: varchar("compactor_version", { length: 64 }).notNull(),
     remoteBinding: text("remote_binding"),
-    snapshot: jsonb("snapshot_json").$type<PersistedTurnResumeSnapshot>().notNull(),
+    snapshot: jsonb("snapshot_json").$type<PersistedTurnRecoverySnapshot>().notNull(),
     createdAt: timestamp("created_at", { mode: "date", withTimezone: true, precision: 6 }).notNull(),
     updatedAt: timestamp("updated_at", { mode: "date", withTimezone: true, precision: 6 }).notNull(),
   },
   (t) => [
-    primaryKey({ columns: [t.turnId, t.attemptEpoch] }),
+    primaryKey({ columns: [t.turnId, t.attemptEpoch, t.stepIndex] }),
     foreignKey({
       columns: [t.turnId, t.attemptEpoch],
       foreignColumns: [turnAttempts.turnId, turnAttempts.attemptEpoch],
@@ -222,7 +248,11 @@ export const turnResumeEnvelopes = pgTable(
       columns: [t.threadId, t.historyItemId],
       foreignColumns: [threadItems.threadId, threadItems.id],
     }),
-    index("ix_turn_resume_envelopes_thread").on(t.threadId, t.createdAt),
+    foreignKey({
+      columns: [t.threadId, t.settingsRevision],
+      foreignColumns: [threadSettings.threadId, threadSettings.revision],
+    }),
+    index("ix_turn_recovery_boundaries_thread").on(t.threadId, t.createdAt),
   ],
 );
 
@@ -302,10 +332,12 @@ export const turnSteps = pgTable(
   "turn_steps",
   {
     id: varchar("id", { length: 32 }).primaryKey(),
+    threadId: varchar("thread_id", { length: 32 }).notNull(),
     turnId: varchar("turn_id", { length: 32 })
       .notNull()
       .references(() => threadTurns.id, { onDelete: "cascade" }),
     attemptEpoch: bigint("attempt_epoch", { mode: "bigint" }).notNull(),
+    settingsRevision: bigint("settings_revision", { mode: "bigint" }).notNull(),
     stepIndex: integer("step_index").notNull(),
     kind: varchar("kind", { length: 32 }).notNull(),
     status: varchar("status", { length: 20 }).notNull(),
@@ -324,6 +356,14 @@ export const turnSteps = pgTable(
       columns: [t.turnId, t.attemptEpoch],
       foreignColumns: [turnAttempts.turnId, turnAttempts.attemptEpoch],
     }).onDelete("cascade"),
+    foreignKey({
+      columns: [t.threadId, t.turnId],
+      foreignColumns: [threadTurns.threadId, threadTurns.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      columns: [t.threadId, t.settingsRevision],
+      foreignColumns: [threadSettings.threadId, threadSettings.revision],
+    }),
   ],
 );
 
@@ -355,6 +395,10 @@ export const toolEffects = pgTable(
       columns: [t.turnId, t.attemptEpoch],
       foreignColumns: [turnAttempts.turnId, turnAttempts.attemptEpoch],
     }).onDelete("cascade"),
+    foreignKey({
+      columns: [t.turnId, t.attemptEpoch, t.stepIndex],
+      foreignColumns: [turnSteps.turnId, turnSteps.attemptEpoch, turnSteps.stepIndex],
+    }),
   ],
 );
 

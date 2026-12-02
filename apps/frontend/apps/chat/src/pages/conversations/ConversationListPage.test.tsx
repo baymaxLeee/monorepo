@@ -177,8 +177,7 @@ test("new conversation renders the shared cloud composer and submits its request
     request_id: expect.any(String),
     provider_id: "cloud-model",
     reasoning_effort: "medium",
-    approval_policy: "on-request",
-    permission_profile: ":workspace",
+    authorization_mode: "ask-for-approval",
   });
 });
 
@@ -201,8 +200,7 @@ test("Desktop starts in the selected project after switching to this computer", 
       "/projects/monorepo",
       "cloud-model",
       "medium",
-      "on-request",
-      ":workspace",
+      "ask-for-approval",
       [],
     ),
   );

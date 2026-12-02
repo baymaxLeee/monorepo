@@ -274,13 +274,10 @@ Repository commands enforce pass/fail; the agent diagnoses and repairs failures.
   and ledger; `just test tooling` includes its Go unit tests.
 - `tests/test-db-migrate.py`: disposable PostgreSQL integration tests for upgrades
   and failure recovery; root `just test-db-migrations`.
-- `reset-demo-data.sh`: destroys and recreates every local service database and
-  clears local Storage bytes. No business data or account rows are preserved; the
-  configured IAM super-admin is seeded again.
-- `reset-application-data.sh`: recreates the local Canvas, Chat, Knowledge,
-  Runtime, Storage, Telemetry and Workflow databases, clears disposable
-  Storage/Redis/ClickHouse state, and explicitly preserves the Admin and IAM
-  databases. Run it through `just reset-application-data`.
+- `reset-application-data.sh`: recreates every local service database plus the
+  Workflow database, clears Storage/Redis/ClickHouse state, then reconstructs
+  IAM and Admin from their reviewed seeds. Run it through
+  `just reset-application-data`.
 - `dev-preflight.sh`: checks that local infra and frontend dependencies exist
   before starting the dev stack, including caller/receiver service credentials.
 - `sync-dev-service-identities.py`: safely migrates retired shared local caller

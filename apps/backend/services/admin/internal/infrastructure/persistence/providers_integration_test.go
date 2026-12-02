@@ -29,9 +29,10 @@ func TestReplacingDefaultProviderRollsBackOnInsertFailure(t *testing.T) {
 	repo := ProviderRepository{Pool: pool}
 	id := strconv.FormatInt(time.Now().UnixNano(), 36)
 	dialect := "ark_responses"
-	initial := domain.Provider{ID: id, TenantID: id, WorkspaceID: id, UserID: id, Model: "model", Kind: "chat", ResponsesDialect: &dialect, IsDefault: true, IsEnabled: true, ContextWindow: 128000}
+	contextWindow, maxOutput := 128000, 8192
+	initial := domain.Provider{ID: id, TenantID: id, WorkspaceID: id, UserID: id, Model: "model", Kind: "chat", ResponsesDialect: &dialect, IsDefault: true, IsEnabled: true, ContextWindow: &contextWindow, MaxOutputTokens: &maxOutput, Source: "operator"}
 	stored, err := repo.Create(ctx, initial, true)
-	if err != nil || stored.ContextWindow != initial.ContextWindow || stored.PricingJSON != nil || stored.ResponsesDialect == nil || *stored.ResponsesDialect != dialect {
+	if err != nil || stored.ContextWindow == nil || *stored.ContextWindow != contextWindow || stored.PricingJSON != nil || stored.ResponsesDialect == nil || *stored.ResponsesDialect != dialect {
 		t.Fatalf("initial provider = %+v, err = %v", stored, err)
 	}
 	defer repo.Delete(ctx, id, id, id)

@@ -3,7 +3,7 @@ import test from "node:test";
 
 import type { TurnCapabilities } from "../runtime/types.js";
 import type { ToolCatalog } from "../tools/catalog.js";
-import type { OrphanedTurnRecovery, TurnResumeEnvelope } from "./repository.js";
+import type { OrphanedTurnRecovery, TurnRecoveryBoundary } from "./repository.js";
 import { resumeClaimedAgentRun, type ClaimedRecoveryDependencies, type RunAgentInput } from "./run.js";
 
 const providerBinding = {
@@ -16,12 +16,14 @@ const providerBinding = {
   providerKind: "openai_responses",
 } as const;
 
-const envelope: TurnResumeEnvelope = {
+const boundary: TurnRecoveryBoundary = {
   runId: "run",
   attemptEpoch: 2n,
+  stepIndex: -1,
   sessionId: "session",
   historyMessageId: "input-message",
   historyRevision: 7,
+  settingsRevision: 3n,
   historyDigest: "1".repeat(64),
   instructionDigest: "2".repeat(64),
   toolCatalogDigest: "3".repeat(64),
@@ -29,13 +31,12 @@ const envelope: TurnResumeEnvelope = {
   compactorVersion: "runtime-context-projection-v2",
   remoteBinding: "remote",
   snapshot: {
-    schemaVersion: 2,
+    schemaVersion: 3,
     execution: {
       operation: "submit-message",
       assistantMessageId: "assistant-message",
       reasoningEffort: "medium",
-      approvalPolicy: "on-request",
-      permissionProfile: ":workspace",
+      authorizationMode: "ask-for-approval",
       pluginActivations: [],
       skills: [],
       generateTitle: false,
@@ -51,8 +52,18 @@ const recovery = (
 ): Extract<OrphanedTurnRecovery, { state: "claimed" }> => ({
   state: "claimed",
   decision,
-  token: { runId: envelope.runId, attemptEpoch: envelope.attemptEpoch },
-  envelope,
+  token: { runId: boundary.runId, attemptEpoch: boundary.attemptEpoch },
+  boundary,
+  stepSettings: {
+    threadId: boundary.sessionId,
+    turnId: boundary.runId,
+    attemptEpoch: boundary.attemptEpoch,
+    revision: boundary.settingsRevision,
+    providerId: providerBinding.id,
+    model: providerBinding.model,
+    reasoningEffort: "medium",
+    authorizationMode: "ask-for-approval",
+  },
 });
 
 function dependencies(overrides: Partial<ClaimedRecoveryDependencies> = {}) {
@@ -76,13 +87,13 @@ function dependencies(overrides: Partial<ClaimedRecoveryDependencies> = {}) {
     memories: [],
   };
   const deps: ClaimedRecoveryDependencies = {
-    getSession: async () => ({ id: envelope.sessionId }) as never,
+    getSession: async () => ({ id: boundary.sessionId }) as never,
     renewCapabilities: async () => capabilities,
     getRun: async () =>
       ({
-        id: envelope.runId,
-        sessionId: envelope.sessionId,
-        outputMessageId: envelope.snapshot.execution.assistantMessageId,
+        id: boundary.runId,
+        sessionId: boundary.sessionId,
+        outputMessageId: boundary.snapshot.execution.assistantMessageId,
       }) as never,
     execute: async (execution) => {
       executed++;

@@ -80,37 +80,31 @@ test("cloud execution environment describes behavior without exposing transport 
   assert.doesNotMatch(JSON.stringify(CLOUD_EXECUTION_ENVIRONMENT), /proxy|squid|socket/i);
 });
 
-test("cloud adapters compile the session execution policy instead of using fixed defaults", async () => {
-  const readOnly = await createCloudToolAdapters({
-    approvalPolicy: "never",
-    permissionProfile: ":read-only",
-  });
+test("cloud adapters derive sandbox enforcement from the authorization mode", async () => {
+  const reviewed = await createCloudToolAdapters("risk-based-approval");
   try {
-    assert.deepEqual(readOnly.environment.permissions, {
-      profileId: ":read-only",
+    assert.deepEqual(reviewed.environment.permissions, {
+      profileId: ":workspace",
       enforcement: "managed",
-      approvalPolicy: "never",
+      authorizationMode: "risk-based-approval",
     });
-    assert.equal(readOnly.permissionProfile.type, "managed");
+    assert.equal(reviewed.permissionProfile.type, "managed");
     assert.equal(
-      readOnly.permissionProfile.type === "managed" &&
-        readOnly.permissionProfile.fileSystem.type === "restricted" &&
-        readOnly.permissionProfile.fileSystem.entries.some((entry) => entry.access === "write"),
-      false,
+      reviewed.permissionProfile.type === "managed" &&
+        reviewed.permissionProfile.fileSystem.type === "restricted" &&
+        reviewed.permissionProfile.fileSystem.entries.some((entry) => entry.access === "write"),
+      true,
     );
   } finally {
-    await readOnly.dispose();
+    await reviewed.dispose();
   }
 
-  const unrestricted = await createCloudToolAdapters({
-    approvalPolicy: "granular",
-    permissionProfile: ":danger-full-access",
-  });
+  const unrestricted = await createCloudToolAdapters("full-access");
   try {
     assert.deepEqual(unrestricted.environment.permissions, {
       profileId: ":danger-full-access",
       enforcement: "disabled",
-      approvalPolicy: "granular",
+      authorizationMode: "full-access",
     });
     assert.deepEqual(unrestricted.permissionProfile, { type: "disabled" });
   } finally {

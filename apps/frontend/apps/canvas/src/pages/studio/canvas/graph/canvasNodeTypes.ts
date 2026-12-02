@@ -4,7 +4,6 @@ import { type AssetMentionItem, type AssetMentionSource } from "@/components/pro
 import type { canvasnode } from "@/domain";
 
 import type { StoryboardAsset } from "../../domain/types";
-import type { CanvasNodeStore } from "./CanvasNodeStore";
 export type ContentPatch = {
   Name?: string;
   Prompt?: string;
@@ -15,7 +14,6 @@ export type ContentPatch = {
 
 export type CanvasNodeData = {
   item: canvasnode.CanvasNode;
-  nodePubSub: CanvasNodeStore;
   onHistory: (item: canvasnode.CanvasNode) => void;
   onPatch: (item: canvasnode.CanvasNode, patch: ContentPatch) => Promise<canvasnode.CanvasNode>;
   queryTree: NonNullable<AssetMentionSource["queryTree"]>;

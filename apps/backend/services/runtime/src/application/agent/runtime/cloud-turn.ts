@@ -150,7 +150,8 @@ export function withActiveToolSpans(
 
 export async function prepareCloudTurn(input: CloudTurnInput, toolCatalog: ToolCatalog, scope: TurnScope) {
   let provider = input.provider;
-  let { reasoningEffort, approvalPolicy, permissionProfile } = input;
+  let { reasoningEffort, authorizationMode } = input;
+  let settingsRevision = input.stepSettings.snapshot().revision;
   const loadSkillBody = input.loadSkillBody;
   const loadSkillFile = input.loadSkillFile;
   const skillSource = {
@@ -175,7 +176,7 @@ export async function prepareCloudTurn(input: CloudTurnInput, toolCatalog: ToolC
     },
     input.pluginSnapshot,
     skillSource,
-    { approvalPolicy: input.approvalPolicy, permissionProfile: input.permissionProfile },
+    input.authorizationMode,
     input.continuation,
     { uiAgent: input.client?.uiAgent === "ui-sdk" },
     { loadedTools: input.loadedToolNames, permissionHistory: input.permissionHistory },
@@ -316,6 +317,7 @@ export async function prepareCloudTurn(input: CloudTurnInput, toolCatalog: ToolC
     },
     captureStep: async () => {
       const next = input.stepSettings.snapshot();
+      settingsRevision = next.revision;
       const changedProvider = next.providerId !== provider.id || next.model !== provider.model;
       const changedModel = changedProvider || next.reasoningEffort !== reasoningEffort;
       if (changedProvider) {
@@ -330,10 +332,9 @@ export async function prepareCloudTurn(input: CloudTurnInput, toolCatalog: ToolC
         if (changedProvider)
           responseChain = new StoredResponseChain(providerBinding.continuation, { resetReason: "model_changed" });
       }
-      if (next.approvalPolicy !== approvalPolicy || next.permissionProfile !== permissionProfile) {
-        approvalPolicy = next.approvalPolicy as typeof approvalPolicy;
-        permissionProfile = next.permissionProfile as typeof permissionProfile;
-        sandbox.setHelperPermissionProfile(await resolvedTools.activatePolicy(approvalPolicy, permissionProfile));
+      if (next.authorizationMode !== authorizationMode) {
+        authorizationMode = next.authorizationMode;
+        sandbox.setHelperPermissionProfile(await resolvedTools.activateAuthorizationMode(authorizationMode));
         instructions = renderInstructions();
       }
       scope.signal.throwIfAborted();
@@ -369,14 +370,21 @@ export async function prepareCloudTurn(input: CloudTurnInput, toolCatalog: ToolC
       return startModelStep({
         runId: input.runId,
         attemptEpoch: input.attemptEpoch,
+        settingsRevision,
         stepNumber: currentStepNumber,
-        model: provider.model,
-        stepSettings: {
-          providerId: provider.id,
-          model: provider.model,
+        recoveryExecution: {
           reasoningEffort,
-          approvalPolicy,
-          permissionProfile,
+          authorizationMode,
+          instructions: instructions ?? null,
+          providerBinding: {
+            id: provider.id,
+            model: provider.model,
+            baseUrl: provider.baseUrl,
+            contextWindow: provider.contextWindow,
+            maxOutputTokens: provider.maxOutputTokens,
+            supportsImageInput: provider.supportsImageInput,
+            providerKind: provider.providerKind,
+          },
         },
       });
     },

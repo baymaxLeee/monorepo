@@ -241,15 +241,17 @@ class DeploymentSecretsTest(unittest.TestCase):
                     json.loads(services[service]["environment"]["INTERNAL_SERVICE_TOKENS"]),
                     {"runtime": values["RUNTIME_INTERNAL_API_TOKEN"]},
                 )
-        with self.subTest(service="admin-plugin-seed"):
-            seed = services["admin-plugin-seed"]
-            self.assertEqual(seed["entrypoint"], ["/seed-plugins"])
+        with self.subTest(service="admin-bootstrap"):
+            seed = services["admin-bootstrap"]
+            self.assertEqual(seed["entrypoint"], ["/admin-seed"])
             self.assertEqual(seed["environment"]["PGUSER"], "admin")
             self.assertEqual(seed["environment"]["PGPASSWORD"], values["ADMIN_POSTGRES_PASSWORD"])
+            self.assertEqual(seed["environment"]["ARK_API_KEY"], values["ARK_API_KEY"])
+            self.assertEqual(seed["environment"]["ADMIN_SECRET_KEY"], values["ADMIN_SECRET_KEY"])
             for name in ("CANVAS_SERVICE_URL", "KNOWLEDGE_SERVICE_URL"):
                 self.assertEqual(seed["environment"][name], services["runtime"]["environment"][name])
             self.assertEqual(
-                services["admin"]["depends_on"]["admin-plugin-seed"]["condition"], "service_completed_successfully"
+                services["admin"]["depends_on"]["admin-bootstrap"]["condition"], "service_completed_successfully"
             )
 
     def test_k8s_secret_templates(self):

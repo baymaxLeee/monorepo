@@ -1,8 +1,7 @@
 import { CanvasGenerationStatus, CanvasNodeStatus, CanvasNodeTaskType, type CanvasNode } from "@repo/api/canvas";
-import { createStore } from "jotai";
 import { expect, it } from "vitest";
 
-import { canvasNodesAtom, canvasGenerationRuntimeStatesAtom, installCanvasProjectionAtom } from "./canvasGraph";
+import { createStudioStore } from ".";
 import { applyCanvasPatch, projectionFromSnapshot } from "./streamProjection";
 
 const node: CanvasNode = {
@@ -54,22 +53,26 @@ const initial = (value: CanvasNode, taskType: (typeof CanvasNodeTaskType)[keyof 
     protected_node_ids: ["n"],
   });
 it("derives asset matching without presenting it as media generation", () => {
-  const store = createStore();
-  store.set(
-    installCanvasProjectionAtom,
-    initial({ ...node, active_task_run_id: "t", status: CanvasNodeStatus.GENERATING }, CanvasNodeTaskType.ASSETS_MATCH),
-  );
-  expect(store.get(canvasNodesAtom)[0]?.Status).toBe(CanvasNodeStatus.READY);
-  expect(store.get(canvasNodesAtom)[0]?.ActiveTaskType).toBe(CanvasNodeTaskType.ASSETS_MATCH);
-  expect(store.get(canvasGenerationRuntimeStatesAtom).size).toBe(0);
+  const store = createStudioStore();
+  store
+    .getState()
+    .installProjection(
+      initial(
+        { ...node, active_task_run_id: "t", status: CanvasNodeStatus.GENERATING },
+        CanvasNodeTaskType.ASSETS_MATCH,
+      ),
+    );
+  expect(store.getState().nodes[0]?.Status).toBe(CanvasNodeStatus.READY);
+  expect(store.getState().nodes[0]?.ActiveTaskType).toBe(CanvasNodeTaskType.ASSETS_MATCH);
+  expect(store.getState().generationRuntimeStates.size).toBe(0);
 });
 it("keeps generation pending during frame extraction and finishes on a task-only event", () => {
-  const store = createStore();
+  const store = createStudioStore();
   const state = initial(node, CanvasNodeTaskType.GENERATION);
-  store.set(installCanvasProjectionAtom, state);
-  expect(store.get(canvasNodesAtom)[0]?.ActiveTaskRunID).toBe("t");
-  expect(store.get(canvasNodesAtom)[0]?.Status).toBe(CanvasNodeStatus.GENERATING);
-  expect(store.get(canvasGenerationRuntimeStatesAtom).get("n")?.taskRunId).toBe("t");
+  store.getState().installProjection(state);
+  expect(store.getState().nodes[0]?.ActiveTaskRunID).toBe("t");
+  expect(store.getState().nodes[0]?.Status).toBe(CanvasNodeStatus.GENERATING);
+  expect(store.getState().generationRuntimeStates.get("n")?.taskRunId).toBe("t");
   const final = applyCanvasPatch(state, {
     protocol_version: 3,
     base_cursor: 1,
@@ -86,8 +89,8 @@ it("keeps generation pending during frame extraction and finishes on a task-only
       },
     ],
   });
-  store.set(installCanvasProjectionAtom, final);
-  expect(store.get(canvasNodesAtom)[0]?.ActiveTaskRunID).toBeUndefined();
-  expect(store.get(canvasNodesAtom)[0]?.Status).toBe(CanvasNodeStatus.READY);
-  expect(store.get(canvasGenerationRuntimeStatesAtom).size).toBe(0);
+  store.getState().installProjection(final);
+  expect(store.getState().nodes[0]?.ActiveTaskRunID).toBeUndefined();
+  expect(store.getState().nodes[0]?.Status).toBe(CanvasNodeStatus.READY);
+  expect(store.getState().generationRuntimeStates.size).toBe(0);
 });

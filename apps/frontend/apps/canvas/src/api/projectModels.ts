@@ -121,11 +121,12 @@ function present(value: CanvasProjectModelInfo): project.ProjectModelInfo {
 export async function listGrantedProjectModels(
   projectId: string,
   filter: GrantedProjectModelFilter = {},
+  request?: ApiRequestConfig,
 ): Promise<project.ProjectModelInfo[]> {
   const pageSize = 100;
   const values: CanvasProjectModelInfo[] = [];
   for (let pageNum = 1; ; pageNum += 1) {
-    const response = await canvasListProjectModels(projectId, { page_num: pageNum, page_size: pageSize });
+    const response = await canvasListProjectModels(projectId, { page_num: pageNum, page_size: pageSize }, request);
     values.push(...response.items);
     if (response.items.length === 0 || values.length >= response.total) break;
   }
@@ -140,3 +141,4 @@ export async function listGrantedProjectModels(
 }
 
 export const listGrantedProjectModelDetails = listGrantedProjectModels;
+import type { ApiRequestConfig } from "@repo/api";

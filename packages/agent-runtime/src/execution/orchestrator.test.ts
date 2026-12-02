@@ -9,6 +9,11 @@ import { SessionServices } from "./session-services.js";
 
 const workspace = compilePermissionProfile(":workspace", { workspaceRoot: "/workspace" }).profile;
 
+/** Behavioral ports from Codex `request_permissions.rs`,
+ * `request_permissions_tool.rs`, `unified_exec_stdin_approval.rs`, and the
+ * approval matrix. These exercise this runtime's native AI SDK approval
+ * boundary instead of reproducing Codex's Rust harness or response types. */
+
 function reviewer(
   decision: ApprovalReviewDecision | Error,
   requests: Parameters<ApprovalReviewer["review"]>[0][] = [],
@@ -31,8 +36,8 @@ const approved: ApprovalReviewDecision = {
 
 function orchestrator(permissionProfile: PermissionProfile = workspace) {
   return new ToolOrchestrator({
-    approvalPolicy: "on-request",
-    permissionProfile,
+    authorizationMode: "ask-for-approval",
+    workspacePermissionProfile: permissionProfile,
     fileSystemPolicy: { workspaceRoot: "/workspace", workingDirectory: "/workspace/work" },
     execPolicy: new ExecPolicy(),
     retryId: () => "retry-1",
@@ -145,7 +150,7 @@ test("a typed denial binds one fresh approved retry to the same command and viol
       network: { enabled: true as const },
     },
   };
-  assert.equal(runtime.reviewBash("retry", retry).type, "needs-approval");
+  assert.equal(runtime.reviewBash("retry", retry).type, "needs-human-approval");
   const completed = await runtime.runBash("retry", retry, async (attempt) => {
     assert.equal(attempt.attempt, 2);
     assert.equal(attempt.sandboxed, true);
@@ -173,8 +178,8 @@ test("a malformed persisted retry consumes its claimed denial lineage", () => {
     },
   };
   const runtime = new ToolOrchestrator({
-    approvalPolicy: "on-request",
-    permissionProfile: workspace,
+    authorizationMode: "ask-for-approval",
+    workspacePermissionProfile: workspace,
     fileSystemPolicy: { workspaceRoot: "/workspace", workingDirectory: "/workspace/work" },
     execPolicy: new ExecPolicy(),
     continuation: {
@@ -308,7 +313,7 @@ test("file approval can add one exact write without weakening a denied read", as
     content: "new",
     mode: "create" as const,
   };
-  assert.equal(runtime.reviewFileTool("write-1", "write_file", input).type, "needs-approval");
+  assert.equal(runtime.reviewFileTool("write-1", "write_file", input).type, "needs-human-approval");
   await runtime.runFileTool("write-1", "write_file", input, async (authority) => {
     assert.deepEqual(authority.accesses, [{ path: "/workspace/work/notes.txt", access: "write" }]);
     assert.deepEqual(authority.permissionProfile.type === "managed" && authority.permissionProfile.fileSystem, {
@@ -349,7 +354,7 @@ test("an approved permission request grants filesystem and network authority onl
     scope: "turn" as const,
   };
 
-  assert.equal(runtime.reviewPermissionRequest("grant", request).type, "needs-approval");
+  assert.equal(runtime.reviewPermissionRequest("grant", request).type, "needs-human-approval");
   assert.deepEqual(runtime.grantPermissions("grant", request), { scope: "turn", permissions: request });
   assert.equal(
     runtime.reviewFileTool("write", "write_file", {
@@ -381,6 +386,81 @@ test("an approved permission request grants filesystem and network authority onl
   });
 });
 
+test("a partial turn grant authorizes only the approved path and expires at the next turn", async () => {
+  const readOnly = compilePermissionProfile(":read-only", { workspaceRoot: "/workspace" }).profile;
+  const services = new SessionServices();
+  const first = new ToolOrchestrator({
+    authorizationMode: "ask-for-approval",
+    workspacePermissionProfile: readOnly,
+    sessionServices: services,
+    fileSystemPolicy: { workspaceRoot: "/workspace", workingDirectory: "/workspace" },
+  });
+  const request = {
+    file_system: { write: ["/workspace/approved"] },
+    justification: "Write the selected result.",
+    scope: "turn" as const,
+  };
+  assert.equal(first.reviewPermissionRequest("partial-grant", request).type, "needs-human-approval");
+  first.grantPermissions("partial-grant", request);
+  assert.equal(
+    first.reviewFileTool("approved", "write_file", {
+      path: "/workspace/approved/result.txt",
+      content: "done",
+      mode: "create",
+    }).type,
+    "skip",
+  );
+  assert.equal(
+    first.reviewFileTool("sibling", "write_file", {
+      path: "/workspace/other/result.txt",
+      content: "not granted",
+      mode: "create",
+    }).type,
+    "needs-human-approval",
+  );
+
+  const nextTurn = new ToolOrchestrator({
+    authorizationMode: "ask-for-approval",
+    workspacePermissionProfile: readOnly,
+    sessionServices: services,
+    fileSystemPolicy: { workspaceRoot: "/workspace", workingDirectory: "/workspace" },
+  });
+  assert.equal(
+    nextTurn.reviewFileTool("expired", "write_file", {
+      path: "/workspace/approved/result.txt",
+      content: "expired",
+      mode: "overwrite",
+    }).type,
+    "needs-human-approval",
+  );
+  await services.close();
+});
+
+test("filesystem grants never preapprove a dangerous command", () => {
+  const readOnly = compilePermissionProfile(":read-only", { workspaceRoot: "/workspace" }).profile;
+  for (const scope of ["turn", "session"] as const) {
+    const runtime = new ToolOrchestrator({
+      authorizationMode: "risk-based-approval",
+      workspacePermissionProfile: readOnly,
+      fileSystemPolicy: { workspaceRoot: "/workspace", workingDirectory: "/workspace" },
+    });
+    const request = {
+      file_system: { write: ["/workspace/recordings"] },
+      justification: "Update recordings.",
+      scope,
+    };
+    assert.equal(runtime.reviewPermissionRequest(`grant-${scope}`, request).type, "needs-approval");
+    runtime.grantPermissions(`grant-${scope}`, request);
+    assert.deepEqual(
+      runtime.reviewBash(`delete-${scope}`, {
+        command: "rm -f /workspace/recordings/recording.mp4",
+        sandbox_permissions: "use_default",
+      }),
+      { type: "needs-human-approval", reason: "forced deletion requires explicit review" },
+    );
+  }
+});
+
 test("a redundant turn permission request is a no-op instead of an approval prompt", () => {
   const runtime = orchestrator();
   const request = {
@@ -400,8 +480,8 @@ test("session permission grants are reused by later turns without another approv
   const readOnly = compilePermissionProfile(":read-only", { workspaceRoot: "/workspace" }).profile;
   const services = new SessionServices();
   const first = new ToolOrchestrator({
-    approvalPolicy: "on-request",
-    permissionProfile: readOnly,
+    authorizationMode: "ask-for-approval",
+    workspacePermissionProfile: readOnly,
     sessionServices: services,
     fileSystemPolicy: { workspaceRoot: "/", workingDirectory: "/workspace" },
   });
@@ -410,12 +490,12 @@ test("session permission grants are reused by later turns without another approv
     justification: "Use the evaluation directory for this session.",
     scope: "session" as const,
   };
-  assert.equal(first.reviewPermissionRequest("grant", request).type, "needs-approval");
+  assert.equal(first.reviewPermissionRequest("grant", request).type, "needs-human-approval");
   assert.deepEqual(first.grantPermissions("grant", request), { scope: "session", permissions: request });
 
   const later = new ToolOrchestrator({
-    approvalPolicy: "on-request",
-    permissionProfile: readOnly,
+    authorizationMode: "ask-for-approval",
+    workspacePermissionProfile: readOnly,
     sessionServices: services,
     fileSystemPolicy: { workspaceRoot: "/", workingDirectory: "/workspace" },
   });
@@ -430,8 +510,8 @@ test("session permission grants are reused by later turns without another approv
   await services.close();
 
   const restored = new ToolOrchestrator({
-    approvalPolicy: "on-request",
-    permissionProfile: readOnly,
+    authorizationMode: "ask-for-approval",
+    workspacePermissionProfile: readOnly,
     permissionHistory: [
       {
         id: "assistant-grant",
@@ -482,8 +562,8 @@ test("permission grants restore from the committed assistant journal and fail cl
     ],
   };
   const restored = new ToolOrchestrator({
-    approvalPolicy: "on-request",
-    permissionProfile: readOnly,
+    authorizationMode: "ask-for-approval",
+    workspacePermissionProfile: readOnly,
     continuation,
   });
   const command = { command: "curl https://api.example.com", sandbox_permissions: "use_default" as const };
@@ -492,8 +572,8 @@ test("permission grants restore from the committed assistant journal and fail cl
   assert.throws(
     () =>
       new ToolOrchestrator({
-        approvalPolicy: "on-request",
-        permissionProfile: readOnly,
+        authorizationMode: "ask-for-approval",
+        workspacePermissionProfile: readOnly,
         continuation: {
           ...continuation,
           parts: [
@@ -508,10 +588,10 @@ test("permission grants restore from the committed assistant journal and fail cl
   );
 });
 
-test("granular policy can reject permission requests without changing the active profile", () => {
+test("risk-based mode routes permission expansion through approval", () => {
   const runtime = new ToolOrchestrator({
-    approvalPolicy: { mode: "granular", granular: { permissionRequest: false } },
-    permissionProfile: workspace,
+    authorizationMode: "risk-based-approval",
+    workspacePermissionProfile: workspace,
   });
   assert.deepEqual(
     runtime.reviewPermissionRequest("grant", {
@@ -519,14 +599,14 @@ test("granular policy can reject permission requests without changing the active
       justification: "Use the API.",
       scope: "turn",
     }),
-    { type: "forbidden", reason: "approval policy forbids permission requests" },
+    { type: "needs-approval", reason: "Use the API." },
   );
 });
 
 test("hosts without a network capability reject network grants but keep file grants available", () => {
   const runtime = new ToolOrchestrator({
-    approvalPolicy: "on-request",
-    permissionProfile: workspace,
+    authorizationMode: "ask-for-approval",
+    workspacePermissionProfile: workspace,
     networkPermissionRequests: "unsupported",
   });
   const network = {
@@ -552,7 +632,7 @@ test("hosts without a network capability reject network grants but keep file gra
       justification: "Read the selected input.",
       scope: "turn",
     }).type,
-    "needs-approval",
+    "needs-human-approval",
   );
 });
 
@@ -571,8 +651,8 @@ test("turn permission requests cannot weaken protected or immutable file roots",
     network: { type: "restricted" },
   };
   const runtime = new ToolOrchestrator({
-    approvalPolicy: "on-request",
-    permissionProfile: protectedProfile,
+    authorizationMode: "ask-for-approval",
+    workspacePermissionProfile: protectedProfile,
     fileSystemPolicy: {
       workspaceRoot: "/workspace",
       workingDirectory: "/workspace",
@@ -644,8 +724,8 @@ test("file admission uses the most specific path rule like the platform sandboxe
 
 test("file tools preserve immutable host paths while allowing profile-governed paths outside the cwd", () => {
   const runtime = new ToolOrchestrator({
-    approvalPolicy: "on-request",
-    permissionProfile: workspace,
+    authorizationMode: "ask-for-approval",
+    workspacePermissionProfile: workspace,
     fileSystemPolicy: {
       workspaceRoot: "/",
       workingDirectory: "/workspace/work",
@@ -689,7 +769,7 @@ test("closing the orchestrator aborts an admitted file operation and rejects its
   await assert.rejects(running, /process 1 closed/);
 });
 
-test("on-request approval does not interrupt public reads but still guards external writes", async () => {
+test("ask-for-approval does not interrupt public reads but still guards external writes", async () => {
   const runtime = orchestrator();
   const policy = {
     capability: "search",
@@ -724,11 +804,11 @@ test("on-request approval does not interrupt public reads but still guards exter
   );
 });
 
-test("granular approval delegates reviewable actions to one independent reviewer decision", async () => {
+test("risk-based approval delegates reviewable actions to one independent reviewer decision", async () => {
   const requests: Parameters<ApprovalReviewer["review"]>[0][] = [];
   const runtime = new ToolOrchestrator({
-    approvalPolicy: "granular",
-    permissionProfile: workspace,
+    authorizationMode: "risk-based-approval",
+    workspacePermissionProfile: workspace,
     approvalReviewer: reviewer(approved, requests),
   });
   const call = {
@@ -765,7 +845,7 @@ test("granular approval delegates reviewable actions to one independent reviewer
   assert.equal(Object.isFrozen(requests[0]?.action.input), true);
 });
 
-test("granular reviewer can deny or escalate a reviewable action", async () => {
+test("risk-based reviewer can deny or escalate a reviewable action", async () => {
   const call = {
     toolCall: {
       toolCallId: "external-write",
@@ -788,8 +868,8 @@ test("granular reviewer can deny or escalate a reviewable action", async () => {
     ["escalate", "user-approval"],
   ] as const) {
     const runtime = new ToolOrchestrator({
-      approvalPolicy: "granular",
-      permissionProfile: workspace,
+      authorizationMode: "risk-based-approval",
+      workspacePermissionProfile: workspace,
       approvalReviewer: reviewer({
         outcome,
         riskLevel: "high",
@@ -802,10 +882,10 @@ test("granular reviewer can deny or escalate a reviewable action", async () => {
   }
 });
 
-test("granular reviewer failure is denied closed", async () => {
+test("risk-based reviewer failure is denied closed", async () => {
   const runtime = new ToolOrchestrator({
-    approvalPolicy: "granular",
-    permissionProfile: workspace,
+    authorizationMode: "risk-based-approval",
+    workspacePermissionProfile: workspace,
     approvalReviewer: reviewer(new Error("review service unavailable")),
   });
   const decision = await runtime.toolApproval({
@@ -832,11 +912,41 @@ test("granular reviewer failure is denied closed", async () => {
   });
 });
 
+test("risk-based MCP review uses the independent reviewer with the MCP category", async () => {
+  const requests: Parameters<ApprovalReviewer["review"]>[0][] = [];
+  const runtime = new ToolOrchestrator({
+    authorizationMode: "risk-based-approval",
+    workspacePermissionProfile: workspace,
+    approvalReviewer: reviewer(approved, requests),
+  });
+  const decision = await runtime.toolApproval({
+    toolCall: {
+      toolCallId: "mcp-write",
+      toolName: "mcp__tracker__update_issue",
+      input: { issue: 123 },
+      toolMetadata: {
+        agent: {
+          capability: "external",
+          effect: "write",
+          trust: "open-world",
+          execution: "inline",
+          source: "mcp",
+        },
+      },
+    },
+    messages: [{ role: "user", content: "Update issue 123" }],
+  } as never);
+
+  assert.deepEqual(decision, { type: "approved", reason: approved.reason });
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0]?.category, "mcp-tool");
+});
+
 test("human-only dangerous command admission bypasses the automatic reviewer", async () => {
   const requests: Parameters<ApprovalReviewer["review"]>[0][] = [];
   const runtime = new ToolOrchestrator({
-    approvalPolicy: "granular",
-    permissionProfile: workspace,
+    authorizationMode: "risk-based-approval",
+    workspacePermissionProfile: workspace,
     approvalReviewer: reviewer(approved, requests),
     execPolicy: new ExecPolicy(),
   });
@@ -853,8 +963,98 @@ test("human-only dangerous command admission bypasses the automatic reviewer", a
   assert.equal(requests.length, 0);
 });
 
+test("retained terminal input is re-reviewed before delivery under the mode that launched it", async () => {
+  for (const authorizationMode of ["ask-for-approval", "risk-based-approval", "full-access"] as const) {
+    const requests: Parameters<ApprovalReviewer["review"]>[0][] = [];
+    const runtime = new ToolOrchestrator({
+      authorizationMode,
+      workspacePermissionProfile: workspace,
+      approvalReviewer: reviewer(approved, requests),
+    });
+    const started = await runtime.commandSessions.start(
+      { tty: true, reviewInput: true, yieldMs: 1, tokens: 100 },
+      async (io) => {
+        await new Promise<void>((resolve) => {
+          io.signal.addEventListener("abort", () => resolve(), { once: true });
+        });
+        return { stdout: "", stderr: "", termination: { type: "exit", exitCode: 1 } };
+      },
+    );
+    const decision = await runtime.toolApproval({
+      toolCall: {
+        toolCallId: `stdin-${authorizationMode}`,
+        toolName: "bash",
+        input: { session_id: started.output.session_id, stdin: "yes\n" },
+      },
+      messages: [{ role: "user", content: "Continue the approved command" }],
+    } as never);
+    const expected =
+      authorizationMode === "ask-for-approval"
+        ? "user-approval"
+        : authorizationMode === "risk-based-approval"
+          ? "approved"
+          : "not-applicable";
+    assert.equal(typeof decision === "object" ? decision.type : decision, expected);
+    assert.equal(requests.length, authorizationMode === "risk-based-approval" ? 1 : 0);
+    assert.equal(requests[0]?.category, authorizationMode === "risk-based-approval" ? "terminal-input" : undefined);
+    await runtime.close();
+  }
+});
+
+test("safe retained terminal polling and input do not manufacture an approval", async () => {
+  const runtime = orchestrator();
+  const started = await runtime.commandSessions.start(
+    { tty: true, reviewInput: false, yieldMs: 1, tokens: 100 },
+    async (io) => {
+      await new Promise<void>((resolve) => {
+        io.signal.addEventListener("abort", () => resolve(), { once: true });
+      });
+      return { stdout: "", stderr: "", termination: { type: "exit", exitCode: 1 } };
+    },
+  );
+  for (const input of [
+    { session_id: started.output.session_id },
+    { session_id: started.output.session_id, stdin: "continue\n" },
+  ]) {
+    assert.equal(
+      await runtime.toolApproval({
+        toolCall: { toolCallId: JSON.stringify(input), toolName: "bash", input },
+        messages: [],
+      } as never),
+      "not-applicable",
+    );
+  }
+  await runtime.close();
+});
+
+test("changing authorization mode revokes retained terminals and stale admissions", async () => {
+  const runtime = orchestrator();
+  const started = await runtime.commandSessions.start(
+    { tty: true, reviewInput: true, yieldMs: 1, tokens: 100 },
+    async (io) => {
+      await new Promise<void>((resolve) => {
+        io.signal.addEventListener("abort", () => resolve(), { once: true });
+      });
+      return { stdout: "", stderr: "", termination: { type: "exit", exitCode: 1 } };
+    },
+  );
+  const stale = { command: "rm -rf build", sandbox_permissions: "use_default" as const };
+  assert.equal(runtime.reviewBash("stale", stale).type, "needs-human-approval");
+
+  await runtime.activateAuthorizationMode("full-access");
+  await assert.rejects(
+    runtime.commandSessions.write(started.output.session_id!, "yes\n", "write", 1, 1),
+    /Unknown process/u,
+  );
+  await assert.rejects(
+    runtime.runBash("stale", stale, async () => ({ type: "exit", exitCode: 0, stdout: "", stderr: "" })),
+    /was not admitted/u,
+  );
+  assert.deepEqual(runtime.reviewBash("fresh", stale), { type: "skip", bypassSandbox: false, reason: null });
+  await runtime.close();
+});
+
 test("only full access skips MCP review, including for plugins with unknown effects", async () => {
-  const full = compilePermissionProfile(":danger-full-access", { workspaceRoot: "/workspace" }).profile;
   const mcp = { capability: "external", trust: "open-world", execution: "inline", source: "mcp", effect: "unknown" };
   const call = {
     type: "tool-call",
@@ -865,14 +1065,12 @@ test("only full access skips MCP review, including for plugins with unknown effe
     input: {},
   } as const;
   const context = { messages: [], tools: undefined, toolsContext: {}, runtimeContext: {} };
-  for (const [approvalPolicy, permissionProfile, expected] of [
-    ["never", full, "not-applicable"],
-    ["never", workspace, "denied"],
-    ["on-request", full, "user-approval"],
-    ["granular", workspace, "user-approval"],
-    ["unless-trusted", workspace, "user-approval"],
+  for (const [authorizationMode, expected] of [
+    ["full-access", "not-applicable"],
+    ["ask-for-approval", "user-approval"],
+    ["risk-based-approval", "user-approval"],
   ] as const) {
-    const runtime = new ToolOrchestrator({ approvalPolicy, permissionProfile });
+    const runtime = new ToolOrchestrator({ authorizationMode, workspacePermissionProfile: workspace });
     const decision = await runtime.toolApproval({ ...context, toolCall: call });
     assert.equal(typeof decision === "object" ? decision.type : decision, expected);
   }
@@ -882,17 +1080,17 @@ test("only full access skips MCP review, including for plugins with unknown effe
     toolCallId: "plugin-read",
     toolMetadata: { agent: { ...mcp, effect: "read", trust: "private-untrusted" } },
   } as const;
-  const interactive = new ToolOrchestrator({ approvalPolicy: "on-request", permissionProfile: workspace });
-  assert.equal(await interactive.toolApproval({ ...context, toolCall: readCall }), "not-applicable");
-  const mcpDisabled = new ToolOrchestrator({
-    approvalPolicy: { mode: "granular", granular: { mcpTool: false } },
-    permissionProfile: workspace,
+  const interactive = new ToolOrchestrator({
+    authorizationMode: "ask-for-approval",
+    workspacePermissionProfile: workspace,
   });
-  const disabledDecision = await mcpDisabled.toolApproval({ ...context, toolCall: call });
-  assert.equal(typeof disabledDecision === "object" ? disabledDecision.type : disabledDecision, "denied");
-  const runtime = new ToolOrchestrator({ approvalPolicy: "never", permissionProfile: full });
+  assert.equal(await interactive.toolApproval({ ...context, toolCall: readCall }), "not-applicable");
+  const runtime = new ToolOrchestrator({
+    authorizationMode: "full-access",
+    workspacePermissionProfile: workspace,
+  });
   for (const toolMetadata of [undefined, { agent: { ...mcp, source: "builtin" } }]) {
     const decision = await runtime.toolApproval({ ...context, toolCall: { ...call, toolMetadata } });
-    assert.equal(typeof decision === "object" ? decision.type : decision, "denied");
+    assert.equal(typeof decision === "object" ? decision.type : decision, "not-applicable");
   }
 });

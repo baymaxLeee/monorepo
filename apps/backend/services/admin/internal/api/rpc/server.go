@@ -386,12 +386,19 @@ func (value *selection) proto() *adminv1.CanvasModelSelection {
 
 func provider(value application.ProviderInternal) *adminv1.ModelProvider {
 	p := value.Provider
-	result := &adminv1.ModelProvider{Id: p.ID, UserId: p.UserID, Model: p.Model, ProviderKind: providerKind(p.Kind), BaseUrl: p.BaseURL, ApiKey: value.APIKey, Pricing: pricing(value.Pricing), ContextWindow: int32(p.ContextWindow), MaxOutputTokens: int32(p.MaxOutputTokens), SupportsImageInput: p.SupportsImageInput, IsDefault: p.IsDefault, IsEnabled: p.IsEnabled}
+	result := &adminv1.ModelProvider{Id: p.ID, UserId: p.UserID, Model: p.Model, ProviderKind: providerKind(p.Kind), BaseUrl: p.BaseURL, ApiKey: value.APIKey, Pricing: pricing(value.Pricing), ContextWindow: tokenValue(p.ContextWindow), MaxOutputTokens: tokenValue(p.MaxOutputTokens), SupportsImageInput: p.SupportsImageInput, IsDefault: p.IsDefault, IsEnabled: p.IsEnabled}
 	if p.Kind == "chat" {
 		dialect := adminv1.ResponsesDialect_RESPONSES_DIALECT_ARK
 		result.ResponsesDialect = &dialect
 	}
 	return result
+}
+
+func tokenValue(value *int) int32 {
+	if value == nil {
+		return 0
+	}
+	return int32(*value)
 }
 
 func providerKind(value string) adminv1.ProviderKind {

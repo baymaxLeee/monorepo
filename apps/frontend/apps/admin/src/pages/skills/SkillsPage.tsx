@@ -1,5 +1,5 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { createSkill, deleteSkill, listSkills, type SkillSummary } from "@repo/api/admin";
+import { createSkill, deleteSkill, type SkillSummary } from "@repo/api/admin";
 import {
   Alert,
   AlertDescription,
@@ -40,10 +40,13 @@ import {
   toast,
 } from "@repo/design-system";
 import { getErrorMessage } from "@repo/shared";
-import { useCallback, useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { useNavigate } from "react-router-dom";
 import { z } from "zod";
+
+import { adminQueries, adminQueryKeys } from "../../queries/admin";
 
 const schema = z.object({
   name: z
@@ -71,41 +74,42 @@ function SkillState({ skill }: { skill: SkillSummary }) {
 
 export function SkillsPage() {
   const navigate = useNavigate();
-  const [skills, setSkills] = useState<SkillSummary[] | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const queryClient = useQueryClient();
+  const skillsQuery = useQuery(adminQueries.skills());
+  const skills = skillsQuery.data;
+  const refreshSkills = () => queryClient.invalidateQueries({ queryKey: adminQueryKeys.skills });
+  const createMutation = useMutation({
+    mutationFn: (values: Values) => createSkill(values),
+    onSuccess: refreshSkills,
+  });
+  const deleteMutation = useMutation({
+    mutationFn: (id: string) => deleteSkill(id),
+    onSuccess: refreshSkills,
+  });
   const form = useForm<Values>({
     resolver: zodResolver(schema),
     defaultValues: { name: "", description: "" },
   });
 
-  const load = useCallback(() => {
-    setLoading(true);
-    setError(null);
-    listSkills({ skipErrorNotify: true })
-      .then(setSkills)
-      .catch((reason: unknown) => setError(getErrorMessage(reason)))
-      .finally(() => setLoading(false));
-  }, []);
-
-  useEffect(load, [load]);
-
   async function create(values: Values) {
-    const skill = await createSkill(values);
-    toast.add({ type: "success", title: "技能工作区已创建" });
-    setCreateOpen(false);
-    form.reset();
-    navigate(skill.id);
+    try {
+      const skill = await createMutation.mutateAsync(values);
+      toast.add({ type: "success", title: "技能工作区已创建" });
+      setCreateOpen(false);
+      form.reset();
+      navigate(skill.id);
+    } catch {}
   }
 
   async function remove(skill: SkillSummary) {
     if (!window.confirm(`确认删除「${skill.name}」及其文件树？`)) {
       return;
     }
-    await deleteSkill(skill.id);
-    toast.add({ type: "success", title: "技能已删除" });
-    load();
+    try {
+      await deleteMutation.mutateAsync(skill.id);
+      toast.add({ type: "success", title: "技能已删除" });
+    } catch {}
   }
 
   return (
@@ -118,17 +122,17 @@ export function SkillsPage() {
           </PageDescription>
         </PageHeaderContent>
         <PageActions>
-          <Button variant="outline" onClick={load} disabled={loading}>
+          <Button variant="outline" onClick={() => skillsQuery.refetch()} disabled={skillsQuery.isFetching}>
             刷新
           </Button>
           <Button onClick={() => setCreateOpen(true)}>新建技能</Button>
         </PageActions>
       </PageHeader>
 
-      {error && (
+      {skillsQuery.error && (
         <Alert variant="destructive">
           <AlertTitle>请求失败</AlertTitle>
-          <AlertDescription>{error}</AlertDescription>
+          <AlertDescription>{getErrorMessage(skillsQuery.error)}</AlertDescription>
         </Alert>
       )}
 
@@ -138,7 +142,7 @@ export function SkillsPage() {
           <CardDescription>{skills ? `共 ${skills.length} 条` : "加载中…"}</CardDescription>
         </CardHeader>
         <CardContent>
-          {loading ? (
+          {skillsQuery.isPending ? (
             <div className="space-y-3">
               <Skeleton className="h-10" />
               <Skeleton className="h-10" />

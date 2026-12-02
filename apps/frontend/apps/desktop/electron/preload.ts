@@ -18,13 +18,12 @@ if (process.isMainFrame && expected && location.origin === decodeURIComponent(ex
     listThreads: (query = {}) => call("list", query),
     listProjects: () => call("projects"),
     selectWorkspace: () => call("selectWorkspace"),
-    createThread: (workspace, providerId, reasoningEffort, approvalPolicy, permissionProfile, pluginActivations) =>
+    createThread: (workspace, providerId, reasoningEffort, authorizationMode, pluginActivations) =>
       call("create", {
         workspace,
         providerId,
         reasoningEffort,
-        approvalPolicy,
-        permissionProfile,
+        authorizationMode,
         pluginActivations,
       }),
     referenceFile: async (id, file) => {
@@ -53,8 +52,7 @@ if (process.isMainFrame && expected && location.origin === decodeURIComponent(ex
     continueClientTool: (id, expectedTurnId, message) => call("continueClientTool", { id, expectedTurnId, message }),
     submitRunInput: (id, expectedTurnId, parts, messageId, mode) =>
       call("submitRunInput", { id, expectedTurnId, parts, messageId, mode }),
-    setExecutionPolicy: (id, approvalPolicy, permissionProfile) =>
-      call("setExecutionPolicy", { id, approvalPolicy, permissionProfile }),
+    setAuthorizationMode: (id, authorizationMode) => call("setAuthorizationMode", { id, authorizationMode }),
     setModelBinding: (id, providerId, reasoningEffort) => call("setModelBinding", { id, providerId, reasoningEffort }),
     stop: (id) => call("stop", id),
     removeThread: (id) => call("remove", id),

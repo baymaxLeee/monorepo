@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -256,6 +257,54 @@ func TestConversationProxyPreservesSSEBytesAndMapsRuntimePath(t *testing.T) {
 	}
 	if runtime.request.Path != "/v1/sessions/runtime-thread/stream" {
 		t.Fatalf("runtime path = %q", runtime.request.Path)
+	}
+}
+
+func TestActiveTurnSettingsResolveAuthoritativeModelBeforeRuntimeProjection(t *testing.T) {
+	handler, runtime := testRouter(&http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(`{"status":"applied","settings_revision":"2"}`)),
+	})
+	request := scopedRequest(
+		http.MethodPatch,
+		"/conversations/chat-conversation/turns/turn/settings",
+		strings.NewReader(`{"attempt_epoch":"1","provider_id":"browser-selection","reasoning_effort":"high"}`),
+	)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("response = %d %s", response.Code, response.Body.String())
+	}
+	if runtime.request.Path != "/v1/sessions/runtime-thread/turns/turn/settings" {
+		t.Fatalf("runtime path = %q", runtime.request.Path)
+	}
+	var projected map[string]any
+	if err := json.NewDecoder(runtime.request.Body).Decode(&projected); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{
+		"attempt_epoch": "1", "provider_id": "provider-1", "model": "model-1", "reasoning_effort": "high",
+	}
+	if !reflect.DeepEqual(projected, want) {
+		t.Fatalf("projected settings = %#v, want %#v", projected, want)
+	}
+}
+
+func TestActiveTurnSettingsRejectBrowserModelOverride(t *testing.T) {
+	handler, runtime := testRouter(&http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: http.NoBody})
+	request := scopedRequest(
+		http.MethodPatch,
+		"/conversations/chat-conversation/turns/turn/settings",
+		strings.NewReader(`{"attempt_epoch":"1","provider_id":"provider-1","model":"forged"}`),
+	)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("response = %d %s", response.Code, response.Body.String())
+	}
+	if runtime.request.Path != "" {
+		t.Fatalf("forged model reached Runtime at %q", runtime.request.Path)
 	}
 }
 

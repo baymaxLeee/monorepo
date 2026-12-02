@@ -24,14 +24,7 @@ import { useRef, useState, type ComponentType, type SVGProps } from "react";
 
 import { composerPillClassName } from "../../composer-control-styles";
 
-export type ApprovalPolicyValue = "never" | "on-request" | "unless-trusted" | "granular";
-export type PermissionProfileValue = ":read-only" | ":workspace" | ":danger-full-access";
 export type AuthorizationMode = "ask-for-approval" | "risk-based-approval" | "full-access";
-
-export interface ExecutionPolicyValue {
-  approvalPolicy: ApprovalPolicyValue;
-  permissionProfile: PermissionProfileValue;
-}
 
 const authorizationModeLabels: Record<AuthorizationMode, string> = {
   "ask-for-approval": "请求批准",
@@ -81,53 +74,30 @@ const fullAccessCapabilities = [
   },
 ];
 
-const authorizationModePolicies: Record<AuthorizationMode, ExecutionPolicyValue> = {
-  "ask-for-approval": { approvalPolicy: "on-request", permissionProfile: ":workspace" },
-  "risk-based-approval": { approvalPolicy: "granular", permissionProfile: ":workspace" },
-  "full-access": { approvalPolicy: "never", permissionProfile: ":danger-full-access" },
-};
-
-export function authorizationModeFromExecutionPolicy(value: ExecutionPolicyValue): AuthorizationMode {
-  if (value.approvalPolicy === "never" && value.permissionProfile === ":danger-full-access") {
-    return "full-access";
-  }
-  if (value.approvalPolicy === "granular" && value.permissionProfile === ":workspace") {
-    return "risk-based-approval";
-  }
-  return "ask-for-approval";
-}
-
-export function executionPolicyForAuthorizationMode(mode: AuthorizationMode): ExecutionPolicyValue {
-  return { ...authorizationModePolicies[mode] };
-}
-
 export function ExecutionPolicy({
-  approvalPolicy,
-  permissionProfile,
+  value,
   onChange,
   disabled,
 }: {
-  approvalPolicy: ApprovalPolicyValue;
-  permissionProfile: PermissionProfileValue;
-  onChange?: (value: ExecutionPolicyValue) => void;
+  value: AuthorizationMode;
+  onChange?: (value: AuthorizationMode) => void;
   disabled?: boolean;
 }) {
   const [confirmingFullAccess, setConfirmingFullAccess] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const locked = disabled || !onChange;
-  const mode = authorizationModeFromExecutionPolicy({ approvalPolicy, permissionProfile });
   const triggerColor =
-    mode === "full-access" ? "text-warning-foreground" : "text-muted-foreground hover:text-foreground";
-  const ActiveIcon = authorizationModeOptions[mode].icon;
+    value === "full-access" ? "text-warning-foreground" : "text-muted-foreground hover:text-foreground";
+  const ActiveIcon = authorizationModeOptions[value].icon;
   return (
     <>
       <Select
-        value={mode}
+        value={value}
         onValueChange={(next) => {
           if (next === "full-access") {
             setConfirmingFullAccess(true);
           } else if (next === "ask-for-approval" || next === "risk-based-approval") {
-            onChange?.(executionPolicyForAuthorizationMode(next));
+            onChange?.(next);
           }
         }}
         disabled={locked}
@@ -139,7 +109,7 @@ export function ExecutionPolicy({
           className={`border-0 px-2.5 text-xs shadow-none data-[size=sm]:rounded-full ${triggerColor} ${composerPillClassName}`}
         >
           <ActiveIcon className="size-4" />
-          <SelectValue>{authorizationModeLabels[mode]}</SelectValue>
+          <SelectValue>{authorizationModeLabels[value]}</SelectValue>
         </SelectTrigger>
         <SelectContent
           finalFocus={!confirmingFullAccess}
@@ -211,7 +181,7 @@ export function ExecutionPolicy({
               className="h-9 rounded-full bg-red-100 px-5 hover:bg-red-200 pointer-coarse:min-h-11"
               onClick={() => {
                 setConfirmingFullAccess(false);
-                onChange?.(executionPolicyForAuthorizationMode("full-access"));
+                onChange?.("full-access");
               }}
             >
               <TriangleAlertIcon aria-hidden="true" className="size-3.5" />

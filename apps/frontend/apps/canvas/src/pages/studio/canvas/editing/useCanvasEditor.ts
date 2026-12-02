@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { canvasnode } from "@/domain";
 
-import { useStudioAssetStore } from "../../store/assets";
+import { useStudioStoreApi } from "../../store";
 import type { CanvasEditingContextValue } from "../CanvasNodeContexts";
 import { contentPatch, editableContent, isDeletedReferenceNode } from "../graph/canvasNodeHelpers";
 import type { CanvasNodeData } from "../graph/canvasNodeTypes";
@@ -22,7 +22,7 @@ export function useCanvasEditor({
   cancelNodeGeneration: (item: canvasnode.CanvasNode) => Promise<void>;
   swapNodeFrames: (item: canvasnode.CanvasNode) => Promise<void>;
 }) {
-  const assetStore = useStudioAssetStore();
+  const assetStore = useStudioStoreApi().getState();
   const [editingNodeId, setEditingNodeId] = useState("");
   const [largeTextEditorNodeId, setLargeTextEditorNodeId] = useState("");
   const [largeTextPreviewNodeId, setLargeTextPreviewNodeId] = useState("");

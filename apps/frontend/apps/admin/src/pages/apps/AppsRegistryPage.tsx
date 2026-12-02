@@ -1,5 +1,5 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { type App, createApp, deleteApp, listApps, updateApp } from "@repo/api/admin";
+import { type App, createApp, deleteApp, updateApp } from "@repo/api/admin";
 import {
   Alert,
   AlertDescription,
@@ -40,9 +40,12 @@ import {
   toast,
 } from "@repo/design-system";
 import { getErrorMessage } from "@repo/shared";
-import { useCallback, useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { z } from "zod";
+
+import { adminQueries, adminQueryKeys } from "../../queries/admin";
 
 const appSchema = z.object({
   id: z
@@ -76,28 +79,22 @@ const defaults: AppValues = {
 };
 
 export function AppsRegistryPage() {
-  const [apps, setApps] = useState<App[] | null>(null);
   const [editing, setEditing] = useState<App | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const queryClient = useQueryClient();
+  const appsQuery = useQuery(adminQueries.apps());
+  const apps = appsQuery.data;
+  const refreshApps = () => queryClient.invalidateQueries({ queryKey: adminQueryKeys.apps });
+  const createMutation = useMutation({ mutationFn: (values: AppValues) => createApp(values), onSuccess: refreshApps });
+  const updateMutation = useMutation({
+    mutationFn: ({ id, values }: { id: string; values: Parameters<typeof updateApp>[1] }) => updateApp(id, values),
+    onSuccess: refreshApps,
+  });
+  const deleteMutation = useMutation({ mutationFn: (id: string) => deleteApp(id), onSuccess: refreshApps });
   const form = useForm<AppValues>({
     resolver: zodResolver(appSchema as never),
     defaultValues: defaults,
   });
-
-  const load = useCallback(() => {
-    setLoading(true);
-    setError(null);
-    listApps({ skipErrorNotify: true })
-      .then(setApps)
-      .catch((e) => setError(getErrorMessage(e)))
-      .finally(() => setLoading(false));
-  }, []);
-
-  useEffect(() => {
-    load();
-  }, [load]);
 
   function openCreate() {
     setEditing(null);
@@ -124,32 +121,33 @@ export function AppsRegistryPage() {
   async function save(values: AppValues) {
     try {
       if (editing) {
-        await updateApp(editing.id, {
-          title: values.title,
-          base_path: values.base_path,
-          remote_name: values.remote_name,
-          expose_key: values.expose_key,
-          entry: values.entry,
-          requires_admin: values.requires_admin,
-          is_enabled: values.is_enabled,
-          sort_order: values.sort_order,
+        await updateMutation.mutateAsync({
+          id: editing.id,
+          values: {
+            title: values.title,
+            base_path: values.base_path,
+            remote_name: values.remote_name,
+            expose_key: values.expose_key,
+            entry: values.entry,
+            requires_admin: values.requires_admin,
+            is_enabled: values.is_enabled,
+            sort_order: values.sort_order,
+          },
         });
         toast.add({ type: "success", title: "应用已更新" });
         setEditing(null);
       } else {
-        await createApp(values);
+        await createMutation.mutateAsync(values);
         toast.add({ type: "success", title: "应用已创建" });
         setCreateOpen(false);
       }
       form.reset(defaults);
-      load();
     } catch {}
   }
 
   async function patch(app: App, values: Partial<App>) {
     try {
-      await updateApp(app.id, values);
-      load();
+      await updateMutation.mutateAsync({ id: app.id, values });
     } catch {}
   }
 
@@ -157,9 +155,10 @@ export function AppsRegistryPage() {
     if (!window.confirm(`确认删除应用「${app.title}」？`)) {
       return;
     }
-    await deleteApp(app.id);
-    toast.add({ type: "success", title: "应用已删除" });
-    load();
+    try {
+      await deleteMutation.mutateAsync(app.id);
+      toast.add({ type: "success", title: "应用已删除" });
+    } catch {}
   }
 
   return (
@@ -172,27 +171,29 @@ export function AppsRegistryPage() {
           </PageDescription>
         </PageHeaderContent>
         <PageActions>
-          <Button variant="outline" onClick={load} disabled={loading}>
+          <Button variant="outline" onClick={() => appsQuery.refetch()} disabled={appsQuery.isFetching}>
             刷新
           </Button>
           <Button onClick={openCreate}>新建应用</Button>
         </PageActions>
       </PageHeader>
 
-      {error && (
+      {appsQuery.error && (
         <Alert variant="destructive">
           <AlertTitle>请求失败</AlertTitle>
-          <AlertDescription>{error}</AlertDescription>
+          <AlertDescription>{getErrorMessage(appsQuery.error)}</AlertDescription>
         </Alert>
       )}
 
       <Card>
         <CardHeader>
           <CardTitle>全部应用</CardTitle>
-          <CardDescription>{loading ? "加载中…" : apps ? `共 ${apps.length} 个` : "暂无数据"}</CardDescription>
+          <CardDescription>
+            {appsQuery.isPending ? "加载中…" : apps ? `共 ${apps.length} 个` : "暂无数据"}
+          </CardDescription>
         </CardHeader>
         <CardContent>
-          {loading ? (
+          {appsQuery.isPending ? (
             <div className="space-y-3">
               <Skeleton className="h-10 w-full" />
               <Skeleton className="h-10 w-full" />

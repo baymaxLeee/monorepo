@@ -9,13 +9,10 @@ import {
   TaskTitle,
   type WorkflowStatus,
 } from "@repo/ai-elements";
-import {
-  type AgentRunTrace,
-  type AgentRunTraceStepsItem,
-  type AgentTraceToolCall,
-  getConversationAgentTrace,
-} from "@repo/api/chat";
-import { useEffect, useState } from "react";
+import { type AgentRunTraceStepsItem, type AgentTraceToolCall } from "@repo/api/chat";
+import { useQuery } from "@tanstack/react-query";
+
+import { chatQueries } from "../queries/chat";
 
 export interface ChatTracePanelProps {
   conversationId: string;
@@ -40,28 +37,8 @@ function toWorkflowStatus(status: string): WorkflowStatus {
 }
 
 export function ChatTracePanel({ conversationId, runId, refreshKey }: ChatTracePanelProps) {
-  const [trace, setTrace] = useState<AgentRunTrace | null>(null);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    let active = true;
-    setLoading(true);
-    getConversationAgentTrace(conversationId, runId)
-      .then((next) => {
-        if (active) {
-          setTrace(next);
-        }
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (active) {
-          setLoading(false);
-        }
-      });
-    return () => {
-      active = false;
-    };
-  }, [conversationId, runId, refreshKey]);
+  const traceQuery = useQuery(chatQueries.trace(conversationId, runId, refreshKey));
+  const trace = traceQuery.data;
 
   const renderStep = (step: AgentRunTraceStepsItem) => (
     <Task key={step.id} status={toWorkflowStatus(step.status)}>
@@ -80,7 +57,7 @@ export function ChatTracePanel({ conversationId, runId, refreshKey }: ChatTraceP
     </QueueItem>
   );
 
-  if (loading && !trace) {
+  if (traceQuery.isPending) {
     return <div className="p-4 text-xs text-muted-foreground">加载执行轨迹...</div>;
   }
 

@@ -34,14 +34,17 @@
   - Provider 以 `model` 作为唯一模型标识与展示名，不保存独立名称或 vendor-specific
     请求体扩展；运行时请求参数由对应调用路径的显式契约负责。
   - 公开 Admin API 与表单用 `context_window_k` / `max_output_tokens_k`
-    配置（`1K = 1024 tokens`，0.25K 步进）；数据库和内部 Proto 契约
-    仍使用精确 token 整数，避免运行时单位换算。
+    配置 chat 推理模型（`1K = 1024 tokens`，0.25K 步进）；非 chat Provider
+    必须为空。数据库和内部 Proto 契约仍使用精确 token 整数，避免运行时单位换算。
+  - `source=system_seed` 的 7 条 Ark Provider 由一次性 Admin bootstrap 原子 reconcile；
+    仓库只保存模型、能力和 API root，统一 `ARK_API_KEY` 由部署密钥注入并在落库前加密。
+    `source=operator` 的自定义 Provider 不受 seed 集合删除影响。
 
 - **Agent plugins** —— Admin 只拥有 catalog/release/installation/configuration authority，不执行 MCP。
   release 由 canonical manifest digest 寻址且不可变；installation 固定 workspace、release、enabled、
   config、加密 secrets 与单调 revision。Chat/renderer 只能提交 `pluginId` 和 manifest 声明的非秘密
   bindings；resolve 校验 scope 后返回 Turn-frozen snapshot，connection grants 只供 Runtime/Desktop
-  执行进程内存使用。本地 bootstrap 和部署前的一次性 `seed-plugins` 使用 Admin 的发布逻辑将 Knowledge 和 Canvas 两个内置 release 加入目录。工作区管理员管理安装与启用，重跑同一版本保留选择。[Agent plugin ADR](../ADR/agent-plugins.md)
+  执行进程内存使用。本地和部署前的一次性 Admin bootstrap 使用 Admin 的发布逻辑将 Knowledge 和 Canvas 两个内置 release 加入目录。工作区管理员管理安装与启用，重跑同一版本保留选择。[Agent plugin ADR](../ADR/agent-plugins.md)
 
 ## 不负责
 
@@ -55,12 +58,14 @@
 | 配置项 | 用途 | 生成方式 |
 |---|---|---|
 | `ADMIN_SECRET_KEY` | AES-256-GCM 密钥；加密 Provider API key 与插件 installation secrets | URL-safe base64 编码的 32-byte 随机密钥 |
+| `ARK_API_KEY` | Admin bootstrap 使用的统一 Ark 凭据；只存在于本地忽略配置或 SOPS operator secrets | 火山 Ark 控制台签发 |
 非开发环境启动时的配置安全校验拒绝开发数据库配置与样本密钥。**轮换 `ADMIN_SECRET_KEY` 会让所有
 已存 provider/plugin credential 不可解密** —— 必须配合"清空 + 重新录入"或自定义 re-encrypt 任务。
 
 ## 入口文件
 
 - `cmd/server/main.go` — Go HTTP server
+- `cmd/seed/main.go` — 一次性发布系统插件并 reconcile Ark Provider baseline
 - `cmd/openapi/main.go` — 校验 Go binding 的 canonical SHA，并输出 design-first OpenAPI 3.1 artifact
 - `internal/api/http/` — 公开 HTTP handlers
 - `internal/api/rpc/` — Provider、Skill、Canvas settings 与 benefit-package RPC adapter

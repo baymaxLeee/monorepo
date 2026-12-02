@@ -7622,9 +7622,7 @@
               {
                 "type": "string",
                 "enum": [
-                  "openai_responses",
-                  "ark_responses",
-                  "deepseek_responses"
+                  "ark_responses"
                 ]
               },
               {
@@ -7657,22 +7655,34 @@
             ]
           },
           "context_window_k": {
-            "type": "number",
-            "multipleOf": 0.25,
-            "maximum": 2048,
-            "minimum": 1,
+            "anyOf": [
+              {
+                "type": "number",
+                "multipleOf": 0.25,
+                "maximum": 2048,
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Context Window K",
-            "description": "Context window in K tokens; 1K = 1024 tokens",
-            "default": 512
+            "description": "Chat-only context window in K tokens; 1K = 1024 tokens"
           },
           "max_output_tokens_k": {
-            "type": "number",
-            "multipleOf": 0.25,
-            "maximum": 1024,
-            "minimum": 0.25,
+            "anyOf": [
+              {
+                "type": "number",
+                "multipleOf": 0.25,
+                "maximum": 1024,
+                "minimum": 0.25
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Max Output Tokens K",
-            "description": "Maximum output in K tokens; 1K = 1024 tokens",
-            "default": 256
+            "description": "Chat-only maximum output in K tokens; 1K = 1024 tokens"
           },
           "supports_image_input": {
             "type": "boolean",
@@ -7923,9 +7933,7 @@
               {
                 "type": "string",
                 "enum": [
-                  "openai_responses",
-                  "ark_responses",
-                  "deepseek_responses"
+                  "ark_responses"
                 ]
               },
               {
@@ -7953,11 +7961,25 @@
             ]
           },
           "context_window": {
-            "type": "integer",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Context Window"
           },
           "max_output_tokens": {
-            "type": "integer",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Max Output Tokens"
           },
           "supports_image_input": {
@@ -8165,9 +8187,7 @@
               {
                 "type": "string",
                 "enum": [
-                  "openai_responses",
-                  "ark_responses",
-                  "deepseek_responses"
+                  "ark_responses"
                 ]
               },
               {
@@ -8195,14 +8215,28 @@
             ]
           },
           "context_window_k": {
-            "type": "number",
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Context Window K",
-            "description": "Context window in K tokens; 1K = 1024 tokens"
+            "description": "Chat-only context window in K tokens; 1K = 1024 tokens"
           },
           "max_output_tokens_k": {
-            "type": "number",
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Max Output Tokens K",
-            "description": "Maximum output in K tokens; 1K = 1024 tokens"
+            "description": "Chat-only maximum output in K tokens; 1K = 1024 tokens"
           },
           "supports_image_input": {
             "type": "boolean",
@@ -9457,9 +9491,7 @@
               {
                 "type": "string",
                 "enum": [
-                  "openai_responses",
-                  "ark_responses",
-                  "deepseek_responses"
+                  "ark_responses"
                 ]
               },
               {

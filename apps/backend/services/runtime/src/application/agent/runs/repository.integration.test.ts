@@ -5,19 +5,20 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import type { ResolvedTurnPluginSnapshot } from "@repo/agent-runtime";
 import { convertToModelMessages } from "ai";
-import { eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 
 import { getDb, getSql } from "../../../infrastructure/persistence/index.js";
 import {
   assetClaimIntents,
   threadItems,
+  threadSettings,
   threads,
   toolEffects,
   turnAttempts,
   turnInputs,
   turnLeases,
   turnPluginSnapshots,
-  turnResumeEnvelopes,
+  turnRecoveryBoundaries,
   threadTurns,
   turnSteps,
 } from "../../../infrastructure/persistence/schema.js";
@@ -32,11 +33,14 @@ import {
   getSessionHistory,
   createMessage,
   listMessages,
+  rebuildThreadItemProjection,
   selectSessionHistory,
-  updateSessionExecutionPolicy,
+  updateSessionAuthorizationMode,
   updateSessionModel,
-} from "../../sessions.js";
+} from "../../thread-journal.js";
+import { updateTurnSettings } from "../../turn-settings.js";
 import { readWorkspaceCheckout } from "../../workspace-checkout.js";
+import { startModelStep } from "../observability/lifecycle.js";
 import { acquireRunLease, cancelRun, reconcileOrphanedRuns, registerRunController, releaseRun } from "./lease.js";
 import {
   claimToolEffect,
@@ -47,7 +51,7 @@ import {
   finishAgentRun,
   interruptRuns,
   persistAgentRunPluginSnapshot,
-  persistTurnResumeEnvelope,
+  persistTurnRecoveryBoundary,
   readAgentRunPluginSnapshot,
   recordToolCallFinish,
   requestAgentRunCancellation,
@@ -70,7 +74,7 @@ function lease(claim: { runId: string; attemptEpoch: bigint }) {
   return { runId: claim.runId, attemptEpoch: claim.attemptEpoch };
 }
 
-function resumeEnvelope(claim: { historyMessageId: string; historyRevision: number }) {
+function recoveryBoundary(claim: { historyMessageId: string; historyRevision: number }) {
   return {
     sessionId: "",
     historyMessageId: claim.historyMessageId,
@@ -82,13 +86,12 @@ function resumeEnvelope(claim: { historyMessageId: string; historyRevision: numb
     compactorVersion: "runtime-context-projection-v2",
     remoteBinding: null,
     snapshot: {
-      schemaVersion: 2 as const,
+      schemaVersion: 3 as const,
       execution: {
         operation: "submit-message" as const,
         assistantMessageId: identifier("assistant"),
         reasoningEffort: "medium",
-        approvalPolicy: "on-request",
-        permissionProfile: ":workspace",
+        authorizationMode: "ask-for-approval",
         pluginActivations: [],
         skills: [],
         generateTitle: false,
@@ -111,16 +114,23 @@ function resumeEnvelope(claim: { historyMessageId: string; historyRevision: numb
 async function createSession(): Promise<{ sessionId: string }> {
   const sessionId = identifier("cv");
   const now = new Date();
-  await getDb()
-    .insert(threads)
-    .values({
+  await getDb().transaction(async (tx) => {
+    await tx.insert(threads).values({
       id: sessionId,
       createRequestId: identifier("create"),
-      model: "test-model",
-      providerId: "test-provider",
       createdAt: now,
       updatedAt: now,
     });
+    await tx.insert(threadSettings).values({
+      threadId: sessionId,
+      revision: 1n,
+      providerId: "test-provider",
+      model: "test-model",
+      reasoningEffort: "medium",
+      authorizationMode: "ask-for-approval",
+      createdAt: now,
+    });
+  });
   return { sessionId };
 }
 
@@ -138,7 +148,37 @@ async function claimSubmit(sessionId: string, requestId = identifier("req"), inp
       content: { version: 2, parts: [{ type: "text", text: "hello" }] },
     },
   });
-  return { ...claim, inputMessageId };
+  return { ...claim, inputMessageId, sessionId };
+}
+
+async function startClaimedModelStep(
+  claim: Awaited<ReturnType<typeof claimSubmit>>,
+  stepNumber = 0,
+  recoveryExecution: Parameters<typeof startModelStep>[0]["recoveryExecution"] = recoveryBoundary(claim).snapshot
+    .execution,
+): Promise<void> {
+  if (claim.duplicate) throw new Error("model step fixture requires a newly admitted Turn");
+  await startModelStep({
+    runId: claim.runId,
+    attemptEpoch: claim.attemptEpoch,
+    settingsRevision: claim.stepSettings.revision,
+    stepNumber,
+    recoveryExecution: {
+      reasoningEffort: recoveryExecution.reasoningEffort,
+      authorizationMode: recoveryExecution.authorizationMode,
+      instructions: recoveryExecution.instructions,
+      providerBinding: recoveryExecution.providerBinding,
+    },
+  });
+}
+
+async function freezeClaimedModelStep(claim: Awaited<ReturnType<typeof claimSubmit>>, stepNumber = 0): Promise<void> {
+  const boundary = recoveryBoundary(claim);
+  await persistTurnRecoveryBoundary(lease(claim), {
+    ...boundary,
+    sessionId: claim.sessionId,
+  });
+  await startClaimedModelStep(claim, stepNumber, boundary.snapshot.execution);
 }
 
 async function cleanup(sessionId: string): Promise<void> {
@@ -213,24 +253,134 @@ test(
       if (claim.duplicate) throw new Error("new request unexpectedly reused an existing Turn");
 
       const [session] = await getDb()
-        .select({ model: threads.model, settingsRevision: threads.settingsRevision })
+        .select({ model: threadSettings.model, settingsRevision: threadSettings.revision })
         .from(threads)
+        .innerJoin(
+          threadSettings,
+          and(eq(threadSettings.threadId, threads.id), eq(threadSettings.revision, threads.currentSettingsRevision)),
+        )
         .where(eq(threads.id, sessionId));
-      assert.deepEqual(session, { model: "test-model", settingsRevision: 1n });
+      assert.deepEqual(session, { model: "test-model", settingsRevision: 2n });
       assert.deepEqual(claim.stepSettings, {
-        sessionId,
-        revision: 1n,
+        threadId: sessionId,
+        turnId: claim.runId,
+        attemptEpoch: claim.attemptEpoch,
+        revision: 2n,
         providerId: "test-provider",
         model: "test-model",
         reasoningEffort: "medium",
-        approvalPolicy: "on-request",
-        permissionProfile: ":workspace",
+        authorizationMode: "ask-for-approval",
       });
     } finally {
       await cleanup(sessionId);
     }
   },
 );
+
+test("Turn settings and future Thread settings remain sparse independent snapshots", { skip: !enabled }, async () => {
+  const { sessionId } = await createSession();
+  try {
+    const claim = await claimSubmit(sessionId);
+    if (claim.duplicate) throw new Error("new request unexpectedly reused an existing Turn");
+    const activeSession = await getSession(sessionId);
+    assert.equal(activeSession.active_run_id, claim.runId);
+    assert.equal(activeSession.active_attempt_epoch, claim.attemptEpoch.toString());
+
+    const activeModel = await updateTurnSettings({
+      threadId: sessionId,
+      turnId: claim.runId,
+      attemptEpoch: claim.attemptEpoch,
+      patch: {
+        providerId: "active-provider",
+        model: "active-model",
+        reasoningEffort: "high",
+      },
+    });
+    assert.equal(activeModel.status, "applied");
+
+    await updateSessionModel(sessionId, {
+      providerId: "future-provider",
+      model: "future-model",
+      reasoningEffort: "low",
+    });
+    const activeAuthorization = await updateTurnSettings({
+      threadId: sessionId,
+      turnId: claim.runId,
+      attemptEpoch: claim.attemptEpoch,
+      patch: { authorizationMode: "full-access" },
+    });
+    assert.equal(activeAuthorization.status, "applied");
+
+    const [thread] = await getDb().select().from(threads).where(eq(threads.id, sessionId));
+    const [attempt] = await getDb()
+      .select()
+      .from(turnAttempts)
+      .where(and(eq(turnAttempts.turnId, claim.runId), eq(turnAttempts.attemptEpoch, claim.attemptEpoch)));
+    assert.ok(thread);
+    assert.ok(attempt);
+    const [future] = await getDb()
+      .select()
+      .from(threadSettings)
+      .where(and(eq(threadSettings.threadId, sessionId), eq(threadSettings.revision, thread.currentSettingsRevision)));
+    const [active] = await getDb()
+      .select()
+      .from(threadSettings)
+      .where(and(eq(threadSettings.threadId, sessionId), eq(threadSettings.revision, attempt.nextSettingsRevision)));
+    assert.deepEqual(
+      future && {
+        providerId: future.providerId,
+        model: future.model,
+        reasoningEffort: future.reasoningEffort,
+        authorizationMode: future.authorizationMode,
+      },
+      {
+        providerId: "future-provider",
+        model: "future-model",
+        reasoningEffort: "low",
+        authorizationMode: "ask-for-approval",
+      },
+    );
+    assert.deepEqual(
+      active && {
+        providerId: active.providerId,
+        model: active.model,
+        reasoningEffort: active.reasoningEffort,
+        authorizationMode: active.authorizationMode,
+      },
+      {
+        providerId: "active-provider",
+        model: "active-model",
+        reasoningEffort: "high",
+        authorizationMode: "full-access",
+      },
+    );
+    assert.equal(attempt.settingsRevision, 1n, "admission settings remain immutable");
+
+    const revisionCount = await getDb()
+      .select({ revision: threadSettings.revision })
+      .from(threadSettings)
+      .where(eq(threadSettings.threadId, sessionId));
+    const unavailable = await updateTurnSettings({
+      threadId: sessionId,
+      turnId: claim.runId,
+      attemptEpoch: claim.attemptEpoch + 1n,
+      patch: { authorizationMode: "risk-based-approval" },
+    });
+    assert.deepEqual(unavailable, { status: "target-unavailable" });
+    assert.equal(
+      (
+        await getDb()
+          .select({ revision: threadSettings.revision })
+          .from(threadSettings)
+          .where(eq(threadSettings.threadId, sessionId))
+      ).length,
+      revisionCount.length,
+      "rejected target updates cannot append a settings revision",
+    );
+  } finally {
+    await cleanup(sessionId);
+  }
+});
 
 test("Turn plugin snapshots are immutable and never persist connection grants", { skip: !enabled }, async () => {
   const { sessionId } = await createSession();
@@ -275,6 +425,7 @@ test("lease takeover increments the epoch and fences the old Turn owner", { skip
   const { sessionId } = await createSession();
   try {
     const claim = await claimSubmit(sessionId);
+    if (claim.duplicate) throw new Error("new request unexpectedly reused an existing Turn");
     await getDb()
       .update(turnLeases)
       .set({ expiresAt: new Date(0) })
@@ -454,28 +605,24 @@ test(
     const first = await createRuntimeSession({
       request_id: requestId,
       provider_id: "provider-a",
-      approval_policy: "unless-trusted",
-      permission_profile: ":read-only",
+      authorization_mode: "risk-based-approval",
     });
     try {
       assert.equal(first.provider_id, "provider-a");
       assert.equal(first.model, "");
-      assert.equal(first.approval_policy, "unless-trusted");
-      assert.equal(first.permission_profile, ":read-only");
+      assert.equal(first.authorization_mode, "risk-based-approval");
       assert.equal((await getDb().select().from(threadTurns).where(eq(threadTurns.threadId, first.id))).length, 0);
       const retry = await createRuntimeSession({
         request_id: requestId,
         provider_id: "provider-a",
-        approval_policy: "unless-trusted",
-        permission_profile: ":read-only",
+        authorization_mode: "risk-based-approval",
       });
       assert.equal(retry.id, first.id);
       await assert.rejects(
         createRuntimeSession({
           request_id: requestId,
           provider_id: "provider-a",
-          approval_policy: "on-request",
-          permission_profile: ":read-only",
+          authorization_mode: "ask-for-approval",
         }),
         (error: unknown) => error instanceof ConflictError,
       );
@@ -484,6 +631,85 @@ test(
     }
   },
 );
+
+test("Thread reads are journal-authoritative without a live Runtime owner", { skip: !enabled }, async () => {
+  const created = await createRuntimeSession({
+    request_id: identifier("create"),
+    provider_id: "test-provider",
+    model: "test-model",
+    reasoning_effort: "medium",
+    authorization_mode: "ask-for-approval",
+  });
+  try {
+    const user = await createMessage({
+      sessionId: created.id,
+      role: "user",
+      content: { version: 2, parts: textParts("persisted question") },
+      select: true,
+    });
+    const assistant = await createMessage({
+      sessionId: created.id,
+      role: "assistant",
+      content: { version: 2, parts: textParts("persisted answer") },
+      parentMessageId: user.id,
+      select: true,
+    });
+
+    const firstRead = await getSession(created.id);
+    assert.equal(firstRead.active_run_id, null);
+    assert.equal(firstRead.active_attempt_epoch, null);
+    assert.equal(firstRead.latest_run_id, null);
+    assert.deepEqual(
+      firstRead.messages.map((message) => [message.id, message.content.parts]),
+      [
+        [user.id, textParts("persisted question")],
+        [assistant.id, textParts("persisted answer")],
+      ],
+    );
+    assert.deepEqual(await getSession(created.id), firstRead);
+  } finally {
+    await cleanup(created.id);
+  }
+});
+
+test("the immutable item version repairs a corrupted current projection", { skip: !enabled }, async () => {
+  const created = await createRuntimeSession({
+    request_id: identifier("create"),
+    provider_id: "test-provider",
+    model: "test-model",
+  });
+  try {
+    const message = await createMessage({
+      sessionId: created.id,
+      role: "user",
+      content: { version: 2, parts: textParts("durable") },
+      select: true,
+    });
+    await getSql().begin(async (sql) => {
+      await sql.unsafe("ALTER TABLE public.thread_items DISABLE TRIGGER trg_thread_items_append_version");
+      await sql`
+        UPDATE public.thread_items
+        SET content=${JSON.stringify({ version: 2, parts: textParts("corrupt") })}::jsonb, status='failed'
+        WHERE thread_id=${created.id} AND id=${message.id}
+      `;
+      await sql.unsafe("ALTER TABLE public.thread_items ENABLE TRIGGER trg_thread_items_append_version");
+    });
+
+    assert.equal(await rebuildThreadItemProjection(created.id, message.id), true);
+    assert.equal(await rebuildThreadItemProjection(created.id, message.id), false);
+    const [repaired] = await getDb()
+      .select({ content: threadItems.content, status: threadItems.status, revision: threadItems.revision })
+      .from(threadItems)
+      .where(and(eq(threadItems.threadId, created.id), eq(threadItems.id, message.id)));
+    assert.deepEqual(repaired, {
+      content: { version: 2, parts: textParts("durable") },
+      status: "ok",
+      revision: 1n,
+    });
+  } finally {
+    await cleanup(created.id);
+  }
+});
 
 test("history selection reclaims terminal and expired run leases", { skip: !enabled }, async () => {
   for (const staleKind of ["terminal", "expired"] as const) {
@@ -689,6 +915,7 @@ test("journal finalization is idempotent and cancellation closes tool state", { 
   const { sessionId } = await createSession();
   try {
     const claim = await claimSubmit(sessionId);
+    await freezeClaimedModelStep(claim);
     const runningToolId = identifier("tool");
     const todoToolId = identifier("todo");
     const todoOutput = {
@@ -791,8 +1018,8 @@ test("client continuation validation and journal merge share the claim transacti
       connectionGrants: [],
     });
     const assistantId = identifier("msg");
-    const envelope = resumeEnvelope(claim);
-    await persistTurnResumeEnvelope(lease(claim), {
+    const envelope = recoveryBoundary(claim);
+    await persistTurnRecoveryBoundary(lease(claim), {
       ...envelope,
       sessionId,
       snapshot: {
@@ -800,6 +1027,7 @@ test("client continuation validation and journal merge share the claim transacti
         execution: { ...envelope.snapshot.execution, assistantMessageId: assistantId },
       },
     });
+    await startClaimedModelStep(claim, 0, envelope.snapshot.execution);
     const awaiting = {
       type: "tool-ask_user" as const,
       toolCallId: "question",
@@ -892,8 +1120,16 @@ test("client continuation validation and journal merge share the claim transacti
       .set({ status: "waiting", completedAt: null })
       .where(eq(threadTurns.id, claim.runId));
 
-    await updateSessionExecutionPolicy(sessionId, { approvalPolicy: "never", permissionProfile: ":read-only" });
+    await updateSessionAuthorizationMode(sessionId, "full-access");
     await updateSessionModel(sessionId, { providerId: "new-provider", model: "new-model", reasoningEffort: "high" });
+    const waitingUpdate = await updateTurnSettings({
+      threadId: sessionId,
+      turnId: claim.runId,
+      attemptEpoch: claim.attemptEpoch,
+      patch: { reasoningEffort: "max", authorizationMode: "risk-based-approval" },
+    });
+    assert.equal(waitingUpdate.status, "applied");
+    assert.equal(waitingUpdate.status === "applied" && waitingUpdate.settings.revision, 4n);
     await assert.rejects(
       claimAgentRunOperation({ ...operation, providerId: "new-provider", continuationMessage: response("a") }),
       (error: unknown) => error instanceof ConflictError && error.code === "turn_snapshot_conflict",
@@ -914,19 +1150,34 @@ test("client continuation validation and journal merge share the claim transacti
     assert.equal((await listAgentRunInputs(supplement))[0]?.state, "delivered");
     assert.ok(!continued.duplicate);
     assert.deepEqual(continued.settings, {
-      reasoningEffort: "medium",
-      approvalPolicy: "on-request",
-      permissionProfile: ":workspace",
+      reasoningEffort: "max",
+      authorizationMode: "risk-based-approval",
     });
     assert.deepEqual(continued.stepSettings, {
-      sessionId,
-      revision: 2n,
-      providerId: "new-provider",
-      model: "new-model",
-      reasoningEffort: "high",
-      approvalPolicy: "never",
-      permissionProfile: ":read-only",
+      threadId: sessionId,
+      turnId: claim.runId,
+      attemptEpoch: claim.attemptEpoch + 1n,
+      revision: 4n,
+      providerId: "test-provider",
+      model: "test-model",
+      reasoningEffort: "max",
+      authorizationMode: "risk-based-approval",
     });
+    const future = await getSession(sessionId);
+    assert.deepEqual(
+      {
+        providerId: future.provider_id,
+        model: future.model,
+        reasoningEffort: future.reasoning_effort,
+        authorizationMode: future.authorization_mode,
+      },
+      {
+        providerId: "new-provider",
+        model: "new-model",
+        reasoningEffort: "high",
+        authorizationMode: "full-access",
+      },
+    );
     assert.equal(continued.startedAt, claim.startedAt);
     assert.equal(continued.attemptEpoch, claim.attemptEpoch + 1n);
     assert.equal((await getDb().select().from(threadTurns).where(eq(threadTurns.threadId, sessionId))).length, 1);
@@ -957,6 +1208,7 @@ test("a waiting logical Turn blocks admission of a second Turn", { skip: !enable
   const { sessionId } = await createSession();
   try {
     const claim = await claimSubmit(sessionId);
+    await freezeClaimedModelStep(claim);
     await persistAgentRunPluginSnapshot(lease(claim), {
       schemaVersion: 1,
       snapshotId: identifier("frozen"),
@@ -1012,6 +1264,7 @@ test("feedback attribution survives deleting the source of a copied fork reply",
   const { sessionId: forkSessionId } = await createSession();
   try {
     const claim = await claimSubmit(sourceSessionId);
+    await freezeClaimedModelStep(claim);
     const sourceMessageId = identifier("msg");
     await finalizeAgentRunJournal({
       ...lease(claim),
@@ -1030,6 +1283,9 @@ test("feedback attribution survives deleting the source of a copied fork reply",
       .values({
         id: forkMessageId,
         threadId: forkSessionId,
+        feedbackTurnId: claim.runId,
+        feedbackProviderId: "test-provider",
+        feedbackModel: "test-model",
         ordinal: 1n,
         role: "assistant",
         content: {
@@ -1078,8 +1334,8 @@ test(
         connectionGrants: [],
       });
       const assistantId = identifier("msg");
-      const envelope = resumeEnvelope(claim);
-      await persistTurnResumeEnvelope(lease(claim), {
+      const envelope = recoveryBoundary(claim);
+      await persistTurnRecoveryBoundary(lease(claim), {
         ...envelope,
         sessionId,
         snapshot: {
@@ -1087,6 +1343,7 @@ test(
           execution: { ...envelope.snapshot.execution, assistantMessageId: assistantId },
         },
       });
+      await startClaimedModelStep(claim, 0, envelope.snapshot.execution);
       const approvalRequest = {
         type: "dynamic-tool" as const,
         toolName: "Bash",
@@ -1180,8 +1437,8 @@ test(
         connectionGrants: [],
       });
       const assistantId = identifier("msg");
-      const envelope = resumeEnvelope(claim);
-      await persistTurnResumeEnvelope(lease(claim), {
+      const envelope = recoveryBoundary(claim);
+      await persistTurnRecoveryBoundary(lease(claim), {
         ...envelope,
         sessionId,
         snapshot: {
@@ -1189,6 +1446,7 @@ test(
           execution: { ...envelope.snapshot.execution, assistantMessageId: assistantId },
         },
       });
+      await startClaimedModelStep(claim, 0, envelope.snapshot.execution);
       const approvalRequest = {
         type: "dynamic-tool" as const,
         toolName: "Bash",
@@ -1288,6 +1546,7 @@ test("failed SDK finalization terminalizes unfinished tool parts and effects", {
   const { sessionId } = await createSession();
   try {
     const claim = await claimSubmit(sessionId);
+    await freezeClaimedModelStep(claim);
     const toolCallId = identifier("tool");
     const parts = [
       {
@@ -1414,12 +1673,15 @@ test("a trace completion gap cannot override the SDK outcome or leave a running 
   const { sessionId } = await createSession();
   try {
     const claim = await claimSubmit(sessionId);
+    if (claim.duplicate) throw new Error("new request unexpectedly reused an existing Turn");
     await getDb()
       .insert(turnSteps)
       .values({
         id: identifier("step"),
+        threadId: sessionId,
         turnId: claim.runId,
         attemptEpoch: claim.attemptEpoch,
+        settingsRevision: claim.stepSettings.revision,
         stepIndex: 0,
         kind: "model",
         status: "running",
@@ -1435,7 +1697,11 @@ test("a trace completion gap cannot override the SDK outcome or leave a running 
       message: {
         id: messageId,
         status: "ok",
-        content: { version: 2, parts: [{ type: "text", text: "partial" }], metadata: { status: "completed" } },
+        content: {
+          version: 2,
+          parts: [{ type: "text", text: "partial" }],
+          metadata: { status: "completed", providerId: "forged-provider", model: "forged-model" },
+        },
       },
       completedAt,
       durationMs: 4321,
@@ -1446,6 +1712,8 @@ test("a trace completion gap cannot override the SDK outcome or leave a running 
     assert.equal(run?.status, "completed");
     assert.equal(message?.status, "ok");
     assert.equal(message?.content.metadata?.status, "completed");
+    assert.equal(message?.content.metadata?.providerId, claim.stepSettings.providerId);
+    assert.equal(message?.content.metadata?.model, claim.stepSettings.model);
     assert.equal(message?.content.metadata?.startedAt, undefined);
     assert.equal(message?.content.metadata?.completedAt, undefined);
     const projected = (await listMessages(sessionId)).at(-1)?.content.metadata;
@@ -1467,6 +1735,7 @@ test("cancellation committed after the stream snapshot wins in journal finalizat
   const { sessionId } = await createSession();
   try {
     const claim = await claimSubmit(sessionId);
+    await freezeClaimedModelStep(claim);
     const toolCallId = identifier("tool");
     const parts = [{ type: "tool-ask_user", toolCallId, state: "input-available", input: {} }];
     await getDb()
@@ -1565,10 +1834,12 @@ test("a reaper waiting behind a takeover cannot interrupt the new owner", { skip
       await tx`
         insert into turn_attempts (
           turn_id, attempt_epoch, thread_id, operation, target_item_id,
-          history_item_id, history_revision, status, started_at
+          history_item_id, history_revision, settings_revision, next_settings_revision,
+          status, started_at
         )
         select turn_id, attempt_epoch + 1, thread_id, 'recovery', target_item_id,
-          history_item_id, history_revision, 'running', now()
+          history_item_id, history_revision, settings_revision, next_settings_revision,
+          'running', now()
         from turn_attempts
         where turn_id = ${claim.runId} and attempt_epoch = ${claim.attemptEpoch.toString()}::bigint
       `;
@@ -1608,18 +1879,18 @@ test("orphan reconciliation rechecks a renewed lease before interrupting", { ski
 });
 
 test(
-  "attempt resume envelopes are immutable and copied into an atomically fenced recovery",
+  "attempt recovery boundaries are immutable and copied into an atomically fenced recovery",
   { skip: !enabled },
   async () => {
     const { sessionId } = await createSession();
     try {
       const claim = await claimSubmit(sessionId);
-      const envelope = { ...resumeEnvelope(claim), sessionId };
-      const stored = await persistTurnResumeEnvelope(lease(claim), envelope);
-      assert.deepEqual(await persistTurnResumeEnvelope(lease(claim), envelope), stored);
+      const envelope = { ...recoveryBoundary(claim), sessionId };
+      const stored = await persistTurnRecoveryBoundary(lease(claim), envelope);
+      assert.deepEqual(await persistTurnRecoveryBoundary(lease(claim), envelope), stored);
       await assert.rejects(
-        persistTurnResumeEnvelope(lease(claim), { ...envelope, workspaceDigest: "5".repeat(64) }),
-        (error: unknown) => error instanceof ConflictError && error.code === "resume_envelope_conflict",
+        persistTurnRecoveryBoundary(lease(claim), { ...envelope, workspaceDigest: "5".repeat(64) }),
+        (error: unknown) => error instanceof ConflictError && error.code === "recovery_boundary_conflict",
       );
 
       await getDb()
@@ -1631,7 +1902,7 @@ test(
       if (recovery?.state !== "claimed") throw new Error("expected a recovery claim");
       assert.equal(recovery.decision, "regenerate-model");
       assert.equal(recovery.token.attemptEpoch, claim.attemptEpoch + 1n);
-      assert.deepEqual(recovery.envelope.snapshot, envelope.snapshot);
+      assert.deepEqual(recovery.boundary.snapshot, envelope.snapshot);
 
       const attempts = await getDb()
         .select()
@@ -1647,9 +1918,9 @@ test(
       );
       const envelopes = await getDb()
         .select()
-        .from(turnResumeEnvelopes)
-        .where(eq(turnResumeEnvelopes.turnId, claim.runId))
-        .orderBy(turnResumeEnvelopes.attemptEpoch);
+        .from(turnRecoveryBoundaries)
+        .where(eq(turnRecoveryBoundaries.turnId, claim.runId))
+        .orderBy(turnRecoveryBoundaries.attemptEpoch, turnRecoveryBoundaries.stepIndex);
       assert.deepEqual(
         envelopes.map((item) => [item.attemptEpoch, item.historyDigest]),
         [
@@ -1670,7 +1941,7 @@ test(
     const { sessionId } = await createSession();
     try {
       const claim = await claimSubmit(sessionId);
-      await persistTurnResumeEnvelope(lease(claim), { ...resumeEnvelope(claim), sessionId });
+      await persistTurnRecoveryBoundary(lease(claim), { ...recoveryBoundary(claim), sessionId });
       await getDb()
         .update(turnLeases)
         .set({ expiresAt: new Date(0) })
@@ -1716,12 +1987,19 @@ test("a committed SDK step resumes at the next step instead of regenerating it",
   const { sessionId } = await createSession();
   try {
     const claim = await claimSubmit(sessionId);
-    const envelope = { ...resumeEnvelope(claim), sessionId };
-    await persistTurnResumeEnvelope(lease(claim), envelope);
+    const envelope = { ...recoveryBoundary(claim), sessionId };
+    await persistTurnRecoveryBoundary(lease(claim), envelope);
     await persistCompletedStep(lease(claim), envelope.snapshot.execution.assistantMessageId, {
       version: 2,
       parts: [{ type: "text", text: "committed model step" }],
     });
+    const updated = await updateTurnSettings({
+      threadId: sessionId,
+      turnId: claim.runId,
+      attemptEpoch: claim.attemptEpoch,
+      patch: { reasoningEffort: "high" },
+    });
+    assert.equal(updated.status, "applied");
     await getDb()
       .update(turnLeases)
       .set({ expiresAt: new Date(0) })
@@ -1729,7 +2007,13 @@ test("a committed SDK step resumes at the next step instead of regenerating it",
 
     const recovery = await claimOrphanedTurnRecovery(claim.runId);
     assert.equal(recovery?.state, "claimed");
-    if (recovery?.state === "claimed") assert.equal(recovery.decision, "resume-next-step");
+    if (recovery?.state === "claimed") {
+      assert.equal(recovery.decision, "resume-next-step");
+      assert.equal(recovery.stepSettings.reasoningEffort, "high");
+      assert.equal(recovery.stepSettings.revision, 2n);
+      const [thread] = await getDb().select().from(threads).where(eq(threads.id, sessionId));
+      assert.equal(thread?.currentSettingsRevision, 1n);
+    }
   } finally {
     await cleanup(sessionId);
   }
@@ -1739,7 +2023,7 @@ test("a committed effect without its journaled SDK step is interrupted", { skip:
   const { sessionId } = await createSession();
   try {
     const claim = await claimSubmit(sessionId);
-    await persistTurnResumeEnvelope(lease(claim), { ...resumeEnvelope(claim), sessionId });
+    await persistTurnRecoveryBoundary(lease(claim), { ...recoveryBoundary(claim), sessionId });
     const effect = {
       ...lease(claim),
       toolCallId: identifier("tool"),
@@ -1762,7 +2046,7 @@ test("a committed effect without its journaled SDK step is interrupted", { skip:
   }
 });
 
-test("missing envelopes and unconfirmed effects interrupt instead of guessing", { skip: !enabled }, async () => {
+test("missing boundaries and unconfirmed effects interrupt instead of guessing", { skip: !enabled }, async () => {
   const missing = await createSession();
   try {
     const claim = await claimSubmit(missing.sessionId);
@@ -1781,8 +2065,8 @@ test("missing envelopes and unconfirmed effects interrupt instead of guessing", 
   const uncertain = await createSession();
   try {
     const claim = await claimSubmit(uncertain.sessionId);
-    await persistTurnResumeEnvelope(lease(claim), {
-      ...resumeEnvelope(claim),
+    await persistTurnRecoveryBoundary(lease(claim), {
+      ...recoveryBoundary(claim),
       sessionId: uncertain.sessionId,
     });
     await claimToolEffect({
@@ -2087,6 +2371,8 @@ test(
     const { sessionId } = await createSession();
     try {
       const claim = await claimSubmit(sessionId);
+      if (claim.duplicate) throw new Error("owner-loss fixture requires a newly admitted Turn");
+      await freezeClaimedModelStep(claim);
       const id = identifier("assistant");
       const content = {
         version: 2 as const,
@@ -2110,6 +2396,22 @@ test(
         .set({ expiresAt: new Date(0) })
         .where(eq(turnLeases.turnId, claim.runId));
       const replacement = await acquireRunLease(sessionId, claim.runId);
+      const replacementBoundary = recoveryBoundary(claim);
+      await persistTurnRecoveryBoundary(replacement, {
+        ...replacementBoundary,
+        sessionId,
+      });
+      await startModelStep({
+        ...replacement,
+        settingsRevision: claim.stepSettings.revision,
+        stepNumber: 0,
+        recoveryExecution: {
+          reasoningEffort: replacementBoundary.snapshot.execution.reasoningEffort,
+          authorizationMode: replacementBoundary.snapshot.execution.authorizationMode,
+          instructions: replacementBoundary.snapshot.execution.instructions,
+          providerBinding: replacementBoundary.snapshot.execution.providerBinding,
+        },
+      });
       await assert.rejects(
         persistCompletedStep(lease(claim), id, { version: 2, parts: [] }),
         (error) => error instanceof ConflictError,

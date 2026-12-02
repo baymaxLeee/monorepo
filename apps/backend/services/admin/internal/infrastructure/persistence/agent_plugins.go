@@ -10,7 +10,6 @@ import (
 	"github.com/example/monorepo/admin/internal/domain"
 	"github.com/example/monorepo/admin/internal/infrastructure/persistence/sqlc"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -116,7 +115,7 @@ func (r AgentPluginRepository) CatalogGeneration(ctx context.Context, lock bool)
 }
 
 func (r AgentPluginRepository) BumpCatalogGeneration(ctx context.Context, now time.Time) (int64, error) {
-	return sqlc.New(r.db()).BumpAgentPluginCatalogGeneration(ctx, pgtype.Timestamptz{Time: now, Valid: true})
+	return sqlc.New(r.db()).BumpAgentPluginCatalogGeneration(ctx, now)
 }
 
 func (r AgentPluginRepository) GetRelease(ctx context.Context, pluginID, digest string) (domain.AgentPluginManifest, error) {

@@ -1,18 +1,10 @@
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@repo/design-system";
-import { useAtomValue } from "jotai";
 
 import { type GenerationModelOption } from "@/components/GenerationConfiguration/index";
 import { canvasnode } from "@/domain";
 import t from "@/utils/i18n";
 
-import {
-  defaultImageModelIdAtom,
-  defaultTextModelIdAtom,
-  defaultVideoModelIdAtom,
-  imageModelsAtom,
-  textModelsAtom,
-  videoModelsAtom,
-} from "../../store/index";
+import { useStudioModels } from "../../hooks/useStudioModels";
 import { modelOptionsForType } from "../graph/canvasNodeHelpers";
 import type { CanvasNodeData } from "../graph/canvasNodeTypes";
 export function CanvasModelSelect({
@@ -26,9 +18,7 @@ export function CanvasModelSelect({
   modelOptions: GenerationModelOption[];
   onPatch: CanvasNodeData["onPatch"];
 }) {
-  const defaultImageModelId = useAtomValue(defaultImageModelIdAtom);
-  const defaultTextModelId = useAtomValue(defaultTextModelIdAtom);
-  const defaultVideoModelId = useAtomValue(defaultVideoModelIdAtom);
+  const { defaultImageModelId, defaultTextModelId, defaultVideoModelId } = useStudioModels();
   const defaultModelId =
     item.Type === canvasnode.CanvasNodeType.IMAGE_GENERATION
       ? defaultImageModelId
@@ -62,9 +52,9 @@ export function CanvasModelSelect({
 }
 
 export function useCanvasModelOptions(type: canvasnode.CanvasNodeType) {
-  const image = useAtomValue(imageModelsAtom);
+  const { image, text, video } = useStudioModels();
   return {
     image,
-    selected: modelOptionsForType(type, image, useAtomValue(textModelsAtom), useAtomValue(videoModelsAtom)),
+    selected: modelOptionsForType(type, image, text, video),
   };
 }

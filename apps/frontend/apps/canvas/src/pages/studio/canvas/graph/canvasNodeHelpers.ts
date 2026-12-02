@@ -4,7 +4,6 @@ import { type GenerationModelOption } from "@/components/GenerationConfiguration
 import { canvasnode } from "@/domain";
 
 import type { StoryboardAsset } from "../../domain/types";
-import type { CanvasNodeStore } from "./CanvasNodeStore";
 import type { CanvasFlowNode, CanvasNodeData, ContentPatch } from "./canvasNodeTypes";
 import { CANVAS_NODE_LAYER_GAP } from "./layout";
 import { type CanvasNodePortSide } from "./nodeProtocol";
@@ -82,7 +81,6 @@ export function contentPatch(item: canvasnode.CanvasNode, content: string): Cont
 
 export function dtoToNode(
   item: canvasnode.CanvasNode,
-  nodePubSub: CanvasNodeStore,
   onHistory: CanvasNodeData["onHistory"],
   onPatch: CanvasNodeData["onPatch"],
   queryTree: CanvasNodeData["queryTree"],
@@ -100,7 +98,6 @@ export function dtoToNode(
     position: { x: item.Position.PositionX, y: item.Position.PositionY },
     data: {
       item,
-      nodePubSub,
       onHistory,
       onPatch,
       queryTree,

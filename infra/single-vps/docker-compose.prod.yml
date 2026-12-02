@@ -286,11 +286,12 @@ services:
       - storage_data:/data/assets
     <<: *restart_policy
 
-  admin-plugin-seed:
+  admin-bootstrap:
     image: ${IMAGE_REGISTRY:?IMAGE_REGISTRY is required}/admin:${IMAGE_TAG:-main}
     depends_on:
       db-init: { condition: service_completed_successfully }
-    entrypoint: ["/seed-plugins"]
+      iam-bootstrap: { condition: service_completed_successfully }
+    entrypoint: ["/admin-seed"]
     environment:
       PGHOST: postgres
       PGPORT: "5432"
@@ -299,6 +300,10 @@ services:
       PGPASSWORD: ${ADMIN_POSTGRES_PASSWORD:?ADMIN_POSTGRES_PASSWORD is required}
       KNOWLEDGE_SERVICE_URL: http://knowledge:8010
       CANVAS_SERVICE_URL: http://canvas:8012
+      ADMIN_SECRET_KEY: ${ADMIN_SECRET_KEY:?ADMIN_SECRET_KEY is required}
+      ARK_API_KEY: ${ARK_API_KEY:?ARK_API_KEY is required}
+      SUPER_ADMIN_ID: ${SUPER_ADMIN_ID:-demo-super-admin}
+      GUEST_WORKSPACE_ID: ${GUEST_WORKSPACE_ID:-guest-org}
     restart: "no"
 
   admin:
@@ -308,7 +313,7 @@ services:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
       db-init: { condition: service_completed_successfully }
-      admin-plugin-seed: { condition: service_completed_successfully }
+      admin-bootstrap: { condition: service_completed_successfully }
     environment:
       ENVIRONMENT: single-vps
       OTEL_SERVICE_NAME: admin

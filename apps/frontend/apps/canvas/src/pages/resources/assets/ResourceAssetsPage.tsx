@@ -125,14 +125,12 @@ export function ResourceAssetsPageContent({
   }, []);
   const {
     files,
-    setFiles,
     total,
     pageNum,
     setPageNum,
     pageSize,
     setPageSize,
     currentResource,
-    setCurrentResource,
     loading,
     error,
     setError,
@@ -141,7 +139,6 @@ export function ResourceAssetsPageContent({
     debouncedKeyword,
     load,
     resetList,
-    invalidateLoad,
   } = useResourceAssetList({
     projectId,
     resourceId,
@@ -162,15 +159,13 @@ export function ResourceAssetsPageContent({
     if (renamingId) renameInputRef.current?.focus();
   }, [renamingId]);
 
-  const { generatingFileIds, generationFailures, stopGeneration, updateGenerationRun, resetGenerationFailures } =
-    useResourceAssetStatus({
-      files,
-      setFiles,
-      projectId,
-      resourceId,
-      load,
-      onChange,
-    });
+  const { generatingFileIds, generationFailures, stopGeneration, updateGenerationRun } = useResourceAssetStatus({
+    files,
+    projectId,
+    resourceId,
+    load,
+    onChange,
+  });
 
   useEffect(() => {
     resetList();
@@ -183,19 +178,13 @@ export function ResourceAssetsPageContent({
     setCreatingGenerated(false);
     setCreatedSlot(undefined);
     setDetailFile(undefined);
-    resetGenerationFailures();
     // 切换资源时停止正在进行的音效试听，避免跨资源残留播放。
     audioRef.current?.pause();
     setPlayingId("");
     return () => {
-      invalidateLoad();
       createSequenceRef.current += 1;
     };
   }, [item, resourceId]);
-
-  useEffect(() => {
-    if (resourceId) void load();
-  }, [load, resourceId]);
 
   const mutate = async (operation: (resourceId: string, revision: number) => Promise<unknown>) => {
     if (!resourceId || mutationRef.current) return false;
@@ -204,14 +193,13 @@ export function ResourceAssetsPageContent({
     try {
       setError("");
       const authoritative = await getResource(projectId, resourceId);
-      setCurrentResource(authoritative);
       await operation(resourceId, authoritative.Revision);
-      await load(false);
+      await load();
       onChange();
       return true;
     } catch (reason) {
       const message = reason instanceof Error ? reason.message : t("操作失败，请重试");
-      await load(false);
+      await load();
       setError(message);
       return false;
     } finally {
@@ -285,7 +273,7 @@ export function ResourceAssetsPageContent({
       .then((slot) => {
         if (sequence !== createSequenceRef.current) return;
         setCreatedSlot(slot);
-        void load(false);
+        void load();
         onChange();
       })
       .catch((reason: unknown) => {
@@ -319,7 +307,7 @@ export function ResourceAssetsPageContent({
     const sequence = ++createSequenceRef.current;
     setCreatingGenerated(false);
     setDetailFile(undefined);
-    const refreshedFiles = await load(false);
+    const refreshedFiles = await load();
     if (sequence !== createSequenceRef.current) return;
     setCreatedSlot(refreshedFiles?.find((current) => current.ResourceAssetID === file.ResourceAssetID) ?? file);
   };
@@ -422,7 +410,7 @@ export function ResourceAssetsPageContent({
         } catch (reason) {
           setError(reason instanceof Error ? reason.message : t("操作失败，请重试"));
         } finally {
-          await load(false);
+          await load();
           mutationRef.current = false;
           setMutating(false);
         }
@@ -713,7 +701,7 @@ export function ResourceAssetsPageContent({
           onBack={backToList}
           onDownload={() => downloadAsset(createdSlot)}
           onGenerated={() => {
-            void load(false);
+            void load();
             onChange();
           }}
           onGeneratingChange={(activeTaskRunId) => {
@@ -760,7 +748,7 @@ export function ResourceAssetsPageContent({
             setReviewFiles([]);
             setSelectedFileIds(new Set());
             setBatchSelecting(false);
-            await load(false);
+            await load();
           }}
           projectId={projectId}
           visible

@@ -9,6 +9,7 @@ import {
   assetClaimIntents,
   threadFiles as sessionFiles,
   threadFileSaveOperations as sessionFileSaveOperations,
+  threadSettings as sessionSettings,
   turnAttempts as sessionRunAttempts,
   turnLeases as sessionRunLeases,
   threads as sessions,
@@ -54,11 +55,22 @@ test("session file save CAS, idempotency, no-op, and Claim switch", { timeout: 2
     const now = new Date("2026-01-01T00:00:00.000Z");
     const assetId = randomUUID();
     const revisionId = randomUUID();
-    await getDb().insert(sessions).values({
-      id: sessionId,
-      createRequestId: id(),
-      createdAt: now,
-      updatedAt: now,
+    await getDb().transaction(async (tx) => {
+      await tx.insert(sessions).values({
+        id: sessionId,
+        createRequestId: id(),
+        createdAt: now,
+        updatedAt: now,
+      });
+      await tx.insert(sessionSettings).values({
+        threadId: sessionId,
+        revision: 1n,
+        providerId: "",
+        model: "",
+        reasoningEffort: "medium",
+        authorizationMode: "ask-for-approval",
+        createdAt: now,
+      });
     });
     await getDb()
       .insert(sessionFiles)
@@ -252,6 +264,8 @@ test("session file save CAS, idempotency, no-op, and Claim switch", { timeout: 2
       attemptEpoch: 1n,
       threadId: seeded.sessionId,
       operation: "internal",
+      settingsRevision: 1n,
+      nextSettingsRevision: 1n,
       status: "running",
       startedAt: new Date(),
     });

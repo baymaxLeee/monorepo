@@ -16,6 +16,8 @@ Host 提供 React、Router 与需要跨 MFE 身份一致的运行时单例；rem
 
 普通 API 经 `@repo/api` 的 axios 单例执行认证、refresh/retry 和错误通知；流式请求经 authFetch。根 `just sync` 从各服务 OpenAPI 直接生成 `packages/api/src/<service>-server.ts`（每服务一个文件，包含 operation、interface 和 enum）以及根入口，不经过模板或手写 facade。应用从 `@repo/api/<service>` 消费生成 API；只有认证刷新、SSE、blob、redirect/signed URL 等 OpenAPI 客户端不能替代的传输行为保留显式运行时代码。业务层不重复全局错误 toast。UI primitives 不反向依赖 API 或 runtime，业务 orchestration 放 feature/app。
 
+Platform 持有唯一 `QueryClient`，各 MFE 以本域共置的 TanStack Query options 直接调用生成客户端；Query Cache 是普通 HTTP 服务器状态在浏览器中的唯一投影。查询 key 覆盖资源和全部可变参数，query function 向生成客户端传递取消信号；创建、更新和删除通过 mutation 更新或失效同一 key。页面不得再把查询结果镜像到 `useState`、Zustand 或另一套分页/轮询缓存。表单草稿、选择和浮层仍是本地 UI 状态；Chat 流、Canvas 正式图、上传队列、文件编辑冲突与认证 session 继续由各自生命周期 owner 管理，不进入普通 Query Cache。
+
 ## 设计与 AI UI
 
 [DESIGN.md](../../DESIGN.md) 是唯一完整 UI 规范。Base UI/shadcn 原语、theme 和 Tailwind 全局 CSS 由 design-system/host 负责；不混入第二套 primitive。remote 可在 owner 或 lazy 入口加载组件自己的 CSS Modules、生成 DOM 样式与第三方 CSS，但不另建 Tailwind 全局构建。所有层级 Tailwind-first；原生 CSS 保留为复杂组件的正式表达能力，样式必须跟随 owner。design-system 全局入口不持有 Editor、Viewer、AI Elements、Chat 或 app 选择器。仓库不保留 Less 语言、依赖或 app 私有 loader。

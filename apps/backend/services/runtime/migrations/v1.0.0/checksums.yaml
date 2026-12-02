@@ -2,38 +2,6 @@ version: v1.0.0
 algorithm: sha256
 steps:
     - version: v1.0.0.0
-      checksum: 563b79c7ef69f03d5f0210a759338d2d757ec91daf9a8c63f7c969c6ffeacf13
+      checksum: 983c7adb810b3c56e41158e7e3b7339a297bfcd62cd877f6768abcea24e5f744
       files:
-        v1.0.0.0.up.sql: 6ef4f8f49692d0188a9bd1416f4a94a3d28414d2986494f56d32c9a8b392ac78
-    - version: v1.0.0.1
-      checksum: d9be25eac49a845a5b35eb6d2d4786c9f8cf6795019f5792ac4bd2adcc858856
-      files:
-        v1.0.0.1.up.sql: b223df48deed2cf3a586a406facd999a190fc1c788324513191cda510f4984b9
-    - version: v1.0.0.2
-      checksum: c95501df3bbdfbda2f1a871749694fa0a09468e5e7d676b632289d7c0ceb96d4
-      files:
-        v1.0.0.2.up.sql: e741089d4c76c4be6a53394300ebb405a4622821b730a76999d91986f6b527fa
-    - version: v1.0.0.3
-      checksum: afecb785377b14b8f05b7eff5db03383004f33a89ce435365a87c380e29146d8
-      files:
-        v1.0.0.3.up.sql: 67278fc36c4cb9e4d773e681fa0b5ca379614e9cf7598d48bc321d3a5cb60c5a
-    - version: v1.0.0.4
-      checksum: 80793bc01da593424d1598c4c331f5d161db265b1ab5bc938df256839aab0222
-      files:
-        v1.0.0.4.up.sql: 04b4282c359b2399351b2acee95d88a1a503b6616c9671aaefdee56b407ffd06
-    - version: v1.0.0.5
-      checksum: b3de1dda10ff3002f54c0adc0ae65dc0e8c0f225e11f3243f04dcf5a7e1b768d
-      files:
-        v1.0.0.5.up.sql: 4913dffe6741c126b9158ab5ec2e9a0222a81e594ae374b62ba53bb814098623
-    - version: v1.0.0.6
-      checksum: ab2f61c69aef0f3d106b03e7521554b19029a929d68ffd514c1c1d5af7811e96
-      files:
-        v1.0.0.6.up.sql: e1de16a97ddf50545993fd3c2f5545dcaefe40ab1426a16eafd5097ae74f2d8f
-    - version: v1.0.0.7
-      checksum: 7222d12d480806d26fb2078f2ec4ca6875610fcfa6a2e891a4e0aea964e22c47
-      files:
-        v1.0.0.7.up.sql: ac72d3b50a389891e90dd1d17b656ebe0d903a701e0f1407aca23fd855416266
-    - version: v1.0.0.8
-      checksum: cb8bb9090123aa3d7868e6a5ce8d9fafd4f5646c9acd5629ebf9c71422ff9ae0
-      files:
-        v1.0.0.8.up.sql: 3f3e0e5cbb5ef11a351dd0db76e7c3603db0ae331ec6f1569fa12f3de34c57e7
+        v1.0.0.0.up.sql: 669d4a10bf3ef497de1c2c3cf31bb72b7a393bef349fe77bba7650677337a467

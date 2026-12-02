@@ -6,7 +6,7 @@ import { z } from "zod";
 import { getSessionContext } from "../../../application/agent/index.js";
 import { editableFileByteLimit } from "../../../application/file-edit-limits.js";
 import { completeSessionAttachment, prepareSessionAttachment } from "../../../application/session-attachments.js";
-import { forkSession } from "../../../application/session-fork.js";
+import { forkThread } from "../../../application/thread-fork.js";
 import {
   authorizeFileDelivery,
   createSession,
@@ -16,17 +16,17 @@ import {
   getFeedbackTarget,
   getSessionFile,
   selectSessionHistory,
-  updateSessionExecutionPolicy,
+  updateSessionAuthorizationMode,
   updateSessionFileContent,
   updateSessionModel,
-} from "../../../application/sessions.js";
+} from "../../../application/thread-journal.js";
+import { updateTurnSettings } from "../../../application/turn-settings.js";
 import { completeAttachmentSchema, prepareAttachmentSchema } from "../attachment-schemas.js";
 
 export const sessionsRoutes = new Hono();
 
 const reasoningEffortSchema = z.enum(["none", "minimal", "low", "medium", "high", "xhigh", "max"]);
-const approvalPolicySchema = z.enum(["never", "on-request", "unless-trusted", "granular"]);
-const permissionProfileSchema = z.enum([":read-only", ":workspace", ":danger-full-access"]);
+const authorizationModeSchema = z.enum(["ask-for-approval", "risk-based-approval", "full-access"]);
 
 const createSchema = z
   .object({
@@ -34,8 +34,7 @@ const createSchema = z
     provider_id: z.string().max(32).optional().nullable(),
     model: z.string().max(128).optional().nullable(),
     reasoning_effort: reasoningEffortSchema.optional().nullable(),
-    approval_policy: approvalPolicySchema.optional().nullable(),
-    permission_profile: permissionProfileSchema.optional().nullable(),
+    authorization_mode: authorizationModeSchema.optional().nullable(),
   })
   .strict();
 
@@ -47,12 +46,22 @@ const updateModelSchema = z
   })
   .strict();
 
-const updateExecutionPolicySchema = z
+const updateAuthorizationModeSchema = z.object({ authorization_mode: authorizationModeSchema }).strict();
+
+const updateTurnSettingsSchema = z
   .object({
-    approval_policy: approvalPolicySchema,
-    permission_profile: permissionProfileSchema,
+    attempt_epoch: z.string().regex(/^[1-9]\d*$/),
+    provider_id: z.string().min(1).max(32).optional(),
+    model: z.string().min(1).max(128).optional(),
+    reasoning_effort: reasoningEffortSchema.optional(),
+    authorization_mode: authorizationModeSchema.optional(),
   })
-  .strict();
+  .strict()
+  .refine((value) => Object.keys(value).some((key) => key !== "attempt_epoch"), "settings patch is empty")
+  .refine(
+    (value) => (value.provider_id === undefined) === (value.model === undefined),
+    "provider_id and model must be updated together",
+  );
 
 const selectHistorySchema = z
   .object({
@@ -87,14 +96,35 @@ sessionsRoutes.patch("/:sessionId/model", zValidator("json", updateModelSchema),
   );
 });
 
-sessionsRoutes.patch("/:sessionId/execution-policy", zValidator("json", updateExecutionPolicySchema), async (c) => {
+sessionsRoutes.patch("/:sessionId/authorization-mode", zValidator("json", updateAuthorizationModeSchema), async (c) => {
   const sessionId = c.req.param("sessionId");
   const body = c.req.valid("json");
+  return c.json(await updateSessionAuthorizationMode(sessionId, body.authorization_mode));
+});
+
+sessionsRoutes.patch("/:sessionId/turns/:turnId/settings", zValidator("json", updateTurnSettingsSchema), async (c) => {
+  const body = c.req.valid("json");
+  const result = await updateTurnSettings({
+    threadId: c.req.param("sessionId"),
+    turnId: c.req.param("turnId"),
+    attemptEpoch: BigInt(body.attempt_epoch),
+    patch:
+      body.provider_id !== undefined
+        ? {
+            providerId: body.provider_id,
+            model: body.model!,
+            ...(body.reasoning_effort !== undefined ? { reasoningEffort: body.reasoning_effort } : {}),
+            ...(body.authorization_mode !== undefined ? { authorizationMode: body.authorization_mode } : {}),
+          }
+        : {
+            ...(body.reasoning_effort !== undefined ? { reasoningEffort: body.reasoning_effort } : {}),
+            ...(body.authorization_mode !== undefined ? { authorizationMode: body.authorization_mode } : {}),
+          },
+  });
   return c.json(
-    await updateSessionExecutionPolicy(sessionId, {
-      approvalPolicy: body.approval_policy,
-      permissionProfile: body.permission_profile,
-    }),
+    result.status === "applied"
+      ? { status: result.status, settings_revision: result.settings.revision.toString() }
+      : result,
   );
 });
 
@@ -172,7 +202,7 @@ sessionsRoutes.get("/:sessionId/files/:fileId/content", async (c) => {
 sessionsRoutes.post(
   "/:sessionId/forks",
   zValidator("json", z.object({ message_id: z.string().min(1).max(32) }).strict()),
-  async (c) => c.json(await forkSession(c.req.param("sessionId"), c.req.valid("json").message_id), 201),
+  async (c) => c.json(await forkThread(c.req.param("sessionId"), c.req.valid("json").message_id), 201),
 );
 
 sessionsRoutes.delete("/:sessionId", async (c) => {

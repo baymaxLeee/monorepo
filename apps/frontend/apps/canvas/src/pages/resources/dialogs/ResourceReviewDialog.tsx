@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useMemo } from "react";
 
 import { type AssetReviewItem, AssetReviewDialog } from "@/components/AssetReviewDialog/index";
 import { resource } from "@/domain";
+import { canvasQueries } from "@/queries/canvas";
 import { latestAssetReview } from "@/utils/assetReview";
 import t from "@/utils/i18n";
-
-import { batchListResourceFiles } from "../domain/actions";
 
 export function ResourceReviewDialog({
   items,
@@ -18,22 +18,15 @@ export function ResourceReviewDialog({
   onClose: () => void;
   onSuccess: () => void;
 }) {
-  const loadSequenceRef = useRef(0);
-  const [assets, setAssets] = useState<AssetReviewItem[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
-
-  const load = useCallback(async () => {
-    if (!items.length) return;
-    const sequence = ++loadSequenceRef.current;
-    setLoading(true);
-    setError("");
-    try {
-      const fileGroups = await batchListResourceFiles(
-        projectId,
-        items.map((item) => item.ResourceID),
-      );
-      const nextAssets = fileGroups.flatMap((group) =>
+  const reviewQuery = useQuery(
+    canvasQueries.resourceReview(
+      projectId,
+      items.map((item) => item.ResourceID),
+    ),
+  );
+  const assets = useMemo<AssetReviewItem[]>(
+    () =>
+      (reviewQuery.data ?? []).flatMap((group) =>
         group.Items.flatMap((file) =>
           file.CurrentAssetID
             ? [
@@ -44,35 +37,21 @@ export function ResourceReviewDialog({
               ]
             : [],
         ),
-      );
-      if (sequence !== loadSequenceRef.current) return;
-      setAssets(nextAssets);
-    } catch (reason) {
-      if (sequence !== loadSequenceRef.current) return;
-      setError(reason instanceof Error ? reason.message : t("送审信息加载失败，请重试"));
-    } finally {
-      if (sequence === loadSequenceRef.current) setLoading(false);
-    }
-  }, [items, projectId]);
-
-  useEffect(() => {
-    setAssets([]);
-    setError("");
-    if (items.length) void load();
-    return () => {
-      loadSequenceRef.current += 1;
-    };
-  }, [items, load]);
+      ),
+    [reviewQuery.data],
+  );
 
   return (
     <AssetReviewDialog
-      error={error}
+      error={reviewQuery.error instanceof Error ? reviewQuery.error.message : ""}
       items={assets}
-      loading={loading}
+      loading={reviewQuery.isPending}
       materialName={items[0]?.Type === resource.ResourceType.AUDIO ? t("音频素材") : t("形象素材")}
       onClose={onClose}
-      onPartialSuccess={load}
-      onRetry={load}
+      onPartialSuccess={async () => {
+        await reviewQuery.refetch();
+      }}
+      onRetry={() => void reviewQuery.refetch()}
       onSuccess={() => {
         onSuccess();
         onClose();

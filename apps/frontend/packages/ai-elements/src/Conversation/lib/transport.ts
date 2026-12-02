@@ -1,4 +1,4 @@
-import { authFetch, conversationAgentStreamUrl } from "@repo/api";
+import { authFetch, conversationStreamUrl } from "@repo/api";
 import { randomId } from "@repo/shared";
 import { DefaultChatTransport, type UIMessage } from "ai";
 export function createConversationTransport<MESSAGE extends UIMessage>(
@@ -8,7 +8,7 @@ export function createConversationTransport<MESSAGE extends UIMessage>(
   let pending: { body: Record<string, unknown>; messages: MESSAGE[] } | null = null;
   let retry = false;
   const transport = new DefaultChatTransport<MESSAGE>({
-    api: conversationAgentStreamUrl(conversationId),
+    api: conversationStreamUrl(conversationId),
     credentials: "include",
     fetch: options.fetch ?? authFetch,
     prepareSendMessagesRequest: ({ messages, id, body, trigger, messageId }) => {

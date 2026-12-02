@@ -84,7 +84,7 @@ function environment(storage: "cloud" | "local"): ExecutionEnvironment {
         network: { access: "environment", protocols: ["http", "https"] },
         process: { shell: true, lifetime: "command", backgroundServices: "unsupported" },
         deliverables: "session-file",
-        permissions: { profileId: ":workspace", enforcement: "managed", approvalPolicy: "on-request" },
+        permissions: { profileId: ":workspace", enforcement: "managed", authorizationMode: "ask-for-approval" },
       }
     : {
         location: "local",
@@ -98,7 +98,7 @@ function environment(storage: "cloud" | "local"): ExecutionEnvironment {
         network: { access: "public", protocols: ["http", "https"] },
         process: { shell: true, lifetime: "command", backgroundServices: "unsupported" },
         deliverables: "workspace-reference",
-        permissions: { profileId: ":workspace", enforcement: "managed", approvalPolicy: "on-request" },
+        permissions: { profileId: ":workspace", enforcement: "managed", authorizationMode: "ask-for-approval" },
       };
 }
 async function consume(agent: ReturnType<typeof createAgentLoop>, messages = request) {

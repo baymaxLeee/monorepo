@@ -10,8 +10,7 @@ import {
   createPortableToolRegistry,
   buildAgentToolRouter,
   type AgentToolManifest,
-  type ApprovalPolicy,
-  type BuiltInPermissionProfileId,
+  type AuthorizationMode,
   createModelApprovalReviewer,
 } from "@repo/agent-runtime";
 import type { UIMessage } from "ai";
@@ -81,10 +80,7 @@ export class ToolCatalog {
     providers: AgentToolProviders,
     pluginSnapshot: ResolvedTurnPluginSnapshot,
     skillSource?: SkillSource | null,
-    executionPolicy: { approvalPolicy: ApprovalPolicy; permissionProfile: BuiltInPermissionProfileId } = {
-      approvalPolicy: "on-request",
-      permissionProfile: ":workspace",
-    },
+    authorizationMode: AuthorizationMode = "ask-for-approval",
     continuation?: UIMessage,
     clientCapabilities: { uiAgent?: boolean } = {},
     routing: { loadedTools?: readonly string[]; permissionHistory?: readonly UIMessage[] } = {},
@@ -92,7 +88,7 @@ export class ToolCatalog {
     await using acquired = new AsyncDisposableStack();
     let portableModel = createRuntimePortableToolModel(providers.textProvider);
     const cloudAdapters = await createCloudToolAdapters(
-      executionPolicy,
+      authorizationMode,
       continuation,
       routing.permissionHistory,
       createModelApprovalReviewer(
@@ -140,7 +136,7 @@ export class ToolCatalog {
       activatedSkill,
       contributions: { skills: [...portableTools.skills] },
       environment: cloudAdapters.environment,
-      activatePolicy: cloudAdapters.activatePolicy,
+      activateAuthorizationMode: cloudAdapters.activateAuthorizationMode,
       setModel: (model: typeof portableModel) => {
         portableModel = model;
         portableTools.setModel(model);

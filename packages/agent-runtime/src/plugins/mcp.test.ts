@@ -126,8 +126,8 @@ void test("full access executes a frozen MCP search through the lazy connection"
     resolver: "knowledge-document",
   });
   const orchestrator = new ToolOrchestrator({
-    approvalPolicy: "never",
-    permissionProfile: compilePermissionProfile(":danger-full-access", { workspaceRoot: "/workspace" }).profile,
+    authorizationMode: "full-access",
+    workspacePermissionProfile: compilePermissionProfile(":workspace", { workspaceRoot: "/workspace" }).profile,
   });
   t.after(() => orchestrator.close());
   t.after(() => loaded.dispose?.());

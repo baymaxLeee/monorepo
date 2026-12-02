@@ -12,7 +12,6 @@ export function localSessionState(thread: LocalThread) {
     providerId: thread.providerId,
     reasoningEffort: thread.reasoningEffort,
     contextUsage: thread.contextUsage,
-    approvalPolicy: thread.approvalPolicy,
-    permissionProfile: thread.permissionProfile,
+    authorizationMode: thread.authorizationMode,
   };
 }

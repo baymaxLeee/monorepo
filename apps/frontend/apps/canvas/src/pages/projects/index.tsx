@@ -1,6 +1,7 @@
-import { canvasDeleteProject, CanvasSortDirection } from "@repo/api/canvas";
+import { canvasDeleteProject } from "@repo/api/canvas";
 import { Button } from "@repo/design-system";
-import { useDebounce, useInfiniteScroll } from "ahooks";
+import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useDebounce } from "ahooks";
 import {
   RefreshCw as IconRefresh,
   Search as IconSearch,
@@ -14,7 +15,6 @@ import {
 import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
-import { getProjectForRole, listMyProjects } from "@/api/projectAccess";
 import emptyIllustration from "@/assets/storyboard-empty.png";
 import {
   EllipsisText,
@@ -26,8 +26,9 @@ import {
   formatDateByCurrentYear,
 } from "@/components/common";
 import { LoadingIndicator } from "@/components/LoadingIndicator";
-import { project } from "@/domain";
 import { useCanManageProjects } from "@/hooks/useCanManageProjects";
+import { useInfiniteQueryScroll } from "@/hooks/useInfiniteQueryScroll";
+import { canvasQueries, canvasQueryKeys } from "@/queries/canvas";
 import t from "@/utils/i18n";
 
 import { SortControl } from "../../components/SortControl";
@@ -49,13 +50,6 @@ interface Project {
   thumbnail?: string;
 }
 
-interface ProjectPage {
-  hasMore: boolean;
-  list: Project[];
-  pageNum: number;
-}
-
-const PAGE_SIZE = 20;
 const PROJECT_SORT_OPTIONS = [{ label: t("更新时间"), value: "updatedAt" }];
 const PROJECT_UPDATED_AT_FORMAT = {
   currentYearFormat: "MM-DD HH:mm",
@@ -183,62 +177,47 @@ function ProjectCardSkeleton() {
   );
 }
 
-function listProjectPage(keyword: string, ascending: boolean, pageNum: number) {
-  return listMyProjects({
-    Filter: keyword.trim() ? { Keyword: keyword.trim() } : undefined,
-    Sort: {
-      Field: project.ProjectSortField.UPDATED_AT,
-      Direction: ascending ? CanvasSortDirection.ASC : CanvasSortDirection.DESC,
-    },
-    Page: { PageSize: PAGE_SIZE, PageNum: pageNum },
-  });
-}
-
 export default function ProjectsPage() {
   const [keyword, setKeyword] = useState("");
   const [ascending, setAscending] = useState(false);
   const [sortKey, setSortKey] = useState("updatedAt");
-  const [refreshVersion, setRefreshVersion] = useState(0);
   const [dialogState, setDialogState] = useState<ProjectDialogState>();
   const scrollRef = useRef<HTMLDivElement>(null);
   const debouncedKeyword = useDebounce(keyword, { wait: 300 });
   const canManageProjects = useCanManageProjects();
-
-  const { data, error, loading, loadingMore } = useInfiniteScroll<ProjectPage>(
-    async (currentPage) => {
-      const pageNum = (currentPage?.pageNum ?? 0) + 1;
-      const response = await listProjectPage(debouncedKeyword, ascending, pageNum);
-
-      return {
-        hasMore: pageNum * PAGE_SIZE < response.Page.Total,
-        list: response.Items.map((item) => ({
-          id: item.ProjectID,
-          title: item.Name,
-          createdBy: item.CreatedBy,
-          updatedAt: item.UpdatedAt,
-          videos: item.Stats.CanvasCount,
-          duration: formatDuration(item.Stats.SelectedVideoDurationMillis),
-          assets: item.Stats.ResourceCount,
-          thumbnail: item.CoverImageURL,
-        })),
-        pageNum,
-      };
-    },
-    {
-      target: scrollRef,
-      isNoMore: (page) => !page?.hasMore,
-      reloadDeps: [ascending, canManageProjects, debouncedKeyword, refreshVersion, sortKey],
-    },
+  const queryClient = useQueryClient();
+  const projectsQuery = useInfiniteQuery(canvasQueries.projects({ keyword: debouncedKeyword, ascending, sortKey }));
+  const projects =
+    projectsQuery.data?.pages.flatMap((response) =>
+      response.Items.map((item) => ({
+        id: item.ProjectID,
+        title: item.Name,
+        createdBy: item.CreatedBy,
+        updatedAt: item.UpdatedAt,
+        videos: item.Stats.CanvasCount,
+        duration: formatDuration(item.Stats.SelectedVideoDurationMillis),
+        assets: item.Stats.ResourceCount,
+        thumbnail: item.CoverImageURL,
+      })),
+    ) ?? [];
+  useInfiniteQueryScroll(
+    scrollRef,
+    projects.length,
+    projectsQuery.hasNextPage,
+    projectsQuery.isFetchingNextPage,
+    projectsQuery.fetchNextPage,
   );
-
-  const projects = data?.list ?? [];
+  const deleteMutation = useMutation({
+    mutationFn: (projectId: string) => canvasDeleteProject(projectId),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: canvasQueryKeys.projectLists }),
+  });
 
   const handleRefresh = () => {
-    setRefreshVersion((value) => value + 1);
+    void queryClient.invalidateQueries({ queryKey: canvasQueryKeys.projectLists });
   };
 
   const handleEdit = async (projectID: string) => {
-    const response = await getProjectForRole(canManageProjects, { ProjectID: projectID });
+    const response = await queryClient.fetchQuery(canvasQueries.roleProject(canManageProjects, projectID));
     setDialogState({ mode: "edit", project: response.Project });
   };
 
@@ -249,8 +228,7 @@ export default function ProjectsPage() {
       info: <span className="block px-6">{t("删除项目后不可恢复，请谨慎操作。")}</span>,
       className: "w-[400px]! max-w-[calc(100vw-48px)]!",
       async onOk() {
-        await canvasDeleteProject(project.id);
-        handleRefresh();
+        await deleteMutation.mutateAsync(project.id);
       },
     });
   };
@@ -275,10 +253,13 @@ export default function ProjectsPage() {
               value={keyword}
               onChange={setKeyword}
               search={async (query) => {
-                const response = await listProjectPage(query, ascending, 1);
+                const response = await queryClient.fetchInfiniteQuery(
+                  canvasQueries.projects({ keyword: query, ascending, sortKey }),
+                );
+                const firstPage = response.pages[0];
                 return {
-                  total: response.Page.Total,
-                  projects: response.Items.map(({ ProjectID, Name }) => ({ id: ProjectID, name: Name })),
+                  total: firstPage?.Page.Total ?? 0,
+                  projects: (firstPage?.Items ?? []).map(({ ProjectID, Name }) => ({ id: ProjectID, name: Name })),
                 };
               }}
             />
@@ -298,19 +279,19 @@ export default function ProjectsPage() {
               title={t("刷新项目")}
               variant="outline"
             >
-              <IconRefresh className={loading ? "animate-spin" : undefined} />
+              <IconRefresh className={projectsQuery.isFetching ? "animate-spin" : undefined} />
             </Button>
           </div>
         </div>
       </header>
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-5 pb-5">
-        {loading ? (
+        {projectsQuery.isPending ? (
           <section aria-label={t("正在加载项目")} className={`grid ${styles.projectGrid}`}>
             {Array.from({ length: 4 }, (_, index) => (
               <ProjectCardSkeleton key={index} />
             ))}
           </section>
-        ) : error && projects.length === 0 ? (
+        ) : projectsQuery.error && projects.length === 0 ? (
           <Result
             status="error"
             title={t("项目加载失败")}
@@ -346,7 +327,7 @@ export default function ProjectsPage() {
             <p className="m-0 text-xl font-medium leading-8 text-foreground">{t("暂无项目")}</p>
           </section>
         )}
-        {projects.length > 0 && loadingMore ? (
+        {projects.length > 0 && projectsQuery.isFetchingNextPage ? (
           <div className={styles.loadMore}>
             <LoadingIndicator />
           </div>

@@ -6,7 +6,7 @@ import {
   type MessageRating,
 } from "@repo/api/chat";
 import { usePlatformStore } from "@repo/runtime";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useMemo } from "react";
 
 export function useMessageFeedback(
@@ -27,8 +27,8 @@ export function useMessageFeedback(
     staleTime: 0,
     refetchOnWindowFocus: true,
   });
-  const save = useCallback(
-    async (messageId: string, rating: MessageRating | null) => {
+  const { mutateAsync } = useMutation({
+    mutationFn: async ({ messageId, rating }: { messageId: string; rating: MessageRating | null }) => {
       const localTarget = await verifyReply?.(messageId);
       await setMessageFeedback(
         mode,
@@ -36,6 +36,8 @@ export function useMessageFeedback(
         { message_id: messageId, rating: rating ?? "clear", ...(localTarget ? { local_target: localTarget } : {}) },
         { skipErrorNotify: true },
       );
+    },
+    onSuccess: async (_data, { messageId, rating }) => {
       await client.cancelQueries({ queryKey: key, exact: true });
       client.setQueryData<MessageFeedbackList>(key, (previous) => {
         if (!previous) return previous;
@@ -44,9 +46,12 @@ export function useMessageFeedback(
         else delete ratings[messageId];
         return { ratings };
       });
-      void client.invalidateQueries({ queryKey: key, exact: true });
+      await client.invalidateQueries({ queryKey: key, exact: true });
     },
-    [client, key, mode, threadId, verifyReply],
+  });
+  const save = useCallback(
+    (messageId: string, rating: MessageRating | null) => mutateAsync({ messageId, rating }),
+    [mutateAsync],
   );
   return { query, save };
 }

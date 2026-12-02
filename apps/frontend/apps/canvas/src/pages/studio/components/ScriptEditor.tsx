@@ -9,7 +9,7 @@ import {
 } from "@/components/promptEditor/index";
 import t from "@/utils/i18n";
 
-import { useStudioAssetStore } from "../store/assets";
+import { createActiveAssetSource, useStudioStoreApi } from "../store";
 
 export const ScriptEditor = forwardRef<
   MarkdownEditorRef,
@@ -40,7 +40,8 @@ export const ScriptEditor = forwardRef<
   },
   ref,
 ) {
-  const assetStore = useStudioAssetStore();
+  const studioStore = useStudioStoreApi();
+  const assetSource = useMemo(() => createActiveAssetSource(studioStore), [studioStore]);
   const mentionCallbacksRef = useRef({
     addAssetToLibrary,
     queryTree,
@@ -58,7 +59,7 @@ export const ScriptEditor = forwardRef<
   const extensions = useMemo(
     () => [
       createAssetMentionExtension({
-        getSnapshot: assetStore.getSnapshot,
+        getSnapshot: assetSource.getSnapshot,
         queryTree: (...args) => mentionCallbacksRef.current.queryTree(...args),
         review: canReviewAsset ? (...args) => mentionCallbacksRef.current.reviewAsset?.(...args) : undefined,
         addToLibrary: canAddAssetToLibrary
@@ -67,11 +68,11 @@ export const ScriptEditor = forwardRef<
             }
           : undefined,
         select: (...args) => mentionCallbacksRef.current.selectAsset(...args),
-        subscribe: assetStore.subscribe,
-        subscribeMentionIdResolved: assetStore.subscribeMentionIdResolved,
+        subscribe: assetSource.subscribe,
+        subscribeMentionIdResolved: assetSource.subscribeMentionIdResolved,
       }),
     ],
-    [assetStore, canAddAssetToLibrary, canReviewAsset],
+    [assetSource, canAddAssetToLibrary, canReviewAsset],
   );
   return (
     <PromptEditor

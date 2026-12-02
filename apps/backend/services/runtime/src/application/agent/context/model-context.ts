@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 
 import type { LanguageModelV4 } from "@ai-sdk/provider";
 import {
+  RUNTIME_CONTEXT_PROJECTION_VERSION,
   projectRuntimeContext,
   parseCheckpointState,
   type RuntimeContextCheckpointWrite,
@@ -20,7 +21,7 @@ import { transformFilePartsForModel } from "./model-files.js";
 
 type AnyUIMessage = UIMessage<unknown, any, any>;
 
-export const CONTEXT_COMPACTOR_VERSION = "runtime-context-projection-v2";
+export const CONTEXT_COMPACTOR_VERSION = RUNTIME_CONTEXT_PROJECTION_VERSION;
 
 export interface ContextProjectionBinding {
   historyRevision: number;
@@ -50,7 +51,7 @@ export function assertContextGeneration(
       binding.remoteBinding !== expected.remoteBinding)
   ) {
     throw new ConflictError(
-      "turn recovery generation no longer matches its resume envelope",
+      "turn recovery generation no longer matches its recovery boundary",
       "resume_generation_conflict",
     );
   }

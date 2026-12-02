@@ -1,8 +1,6 @@
 import { AgentUIPermissionDialog, createWorkspaceBridge, useWebMCPRegistration } from "@repo/ai-elements/agent-ui";
-import { getCanvasSettings } from "@repo/api/admin";
 import { canvasCreateArchive, canvasUpdateCanvasView } from "@repo/api/canvas";
 import { Button, Tooltip, TooltipContent, TooltipTrigger, toast } from "@repo/design-system";
-import { Provider, useAtom, useAtomValue, useSetAtom, useStore } from "jotai";
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { type PointerEvent as ReactPointerEvent, useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
@@ -36,7 +34,6 @@ import { createResourceFromExistingAsset } from "../resources/domain/actions";
 import { MaterialMatchButton } from "./assetMatching/MaterialMatchButton";
 import { useMaterialMatching } from "./assetMatching/useMaterialMatching";
 import { CanvasBoard, type CanvasBoardHandle } from "./canvas/CanvasBoard";
-import { CanvasNodeStore } from "./canvas/graph/CanvasNodeStore";
 import { canvasNodeGraphEdges, resolveCanvasConnection } from "./canvas/graph/connectionPolicy";
 import {
   type CanvasNodePortCounts,
@@ -95,29 +92,9 @@ import {
   type StoryboardSettings,
   type StudioView,
 } from "./domain/types";
-import { listStudioModels } from "./domain/videoModels";
 import { waitForCanvasEditingBeforeViewChange } from "./domain/viewTransition";
-import { AssetDraftProvider, canvasAssetDetailsAtom, useActiveAssets, useStudioAssetStore } from "./store/assets";
-import {
-  assetsPanelOpenAtom,
-  canvasAtom,
-  canvasGenerationRuntimeStatesAtom,
-  canvasGraphLoadedAtom,
-  canvasLayoutRequestAtom,
-  canvasNodesAtom,
-  defaultModelsAtom,
-  defaultStoryboardModelIdAtom,
-  defaultVideoModelIdAtom,
-  imageModelsAtom,
-  storyboardModelsAtom,
-  storyboardShotsAtom,
-  studioReadyAtom,
-  studioViewAtom,
-  studioViewChangingAtom,
-  textModelsAtom,
-  useStudioMutationCoordinator,
-  videoModelsAtom,
-} from "./store/index";
+import { StudioModelsProvider, useStudioModels } from "./hooks/useStudioModels";
+import { StudioStoreProvider, useStudioStore, useStudioStoreApi } from "./store/index";
 import { EmptyStoryboard } from "./storyboard/EmptyStoryboard";
 import { PreviewPanel } from "./storyboard/PreviewPanel";
 import { ScriptDesignDialog } from "./storyboard/ScriptDesignDialog";
@@ -138,11 +115,11 @@ const CHAT_PANEL_MAX_WIDTH = 640;
 export default function StudioPage() {
   const { projectId = "", canvasId = "" } = useParams();
   return (
-    <Provider key={`${projectId}:${canvasId}`}>
-      <AssetDraftProvider>
+    <StudioStoreProvider key={`${projectId}:${canvasId}`}>
+      <StudioModelsProvider projectId={projectId}>
         <StudioContent />
-      </AssetDraftProvider>
-    </Provider>
+      </StudioModelsProvider>
+    </StudioStoreProvider>
   );
 }
 
@@ -152,32 +129,33 @@ function StudioContent() {
   const navigate = useNavigate();
   const { projectId = "", canvasId = "" } = useParams();
   const { abortUploadAllFiles, abortUploadFile, customRequest } = useSilentUploadAsset();
-  const assetStore = useStudioAssetStore();
-  const mutationCoordinator = useStudioMutationCoordinator();
-  const studioStore = useStore();
-  const [nodePubSub] = useState(() => new CanvasNodeStore(studioStore));
-  const assets = useActiveAssets();
-
-  const canvas = useAtomValue(canvasAtom);
-  const [studioReady, setStudioReady] = useAtom(studioReadyAtom);
-  const [view, setView] = useAtom(studioViewAtom);
-  const [viewChanging, setViewChanging] = useAtom(studioViewChangingAtom);
-  const [assetsOpen, setAssetsOpen] = useAtom(assetsPanelOpenAtom);
+  const studioStore = useStudioStoreApi();
+  const studioActions = studioStore.getState();
+  const assetStore = studioActions;
+  const mutationCoordinator = studioActions;
+  const assets = useStudioStore((state) => state.activeAssets);
+  const canvas = useStudioStore((state) => state.canvas);
+  const studioReady = useStudioStore((state) => state.studioReady);
+  const setStudioReady = useStudioStore((state) => state.setStudioReady);
+  const view = useStudioStore((state) => state.studioView);
+  const setView = useStudioStore((state) => state.setStudioView);
+  const viewChanging = useStudioStore((state) => state.studioViewChanging);
+  const setViewChanging = useStudioStore((state) => state.setStudioViewChanging);
+  const assetsOpen = useStudioStore((state) => state.assetsPanelOpen);
+  const setAssetsOpen = useStudioStore((state) => state.setAssetsPanelOpen);
   const [chatOpen, setChatOpen] = useState(false);
   const [chatWidth, setChatWidth] = useState(420);
   const [chatResizing, setChatResizing] = useState(false);
   const chatResizeCleanupRef = useRef<(() => void) | undefined>(undefined);
   const canvasBoardRef = useRef<CanvasBoardHandle>(null);
-  const shots = useAtomValue(storyboardShotsAtom);
-  const canvasNodes = useAtomValue(canvasNodesAtom);
-  const canvasAssetDetails = useAtomValue(canvasAssetDetailsAtom);
-  const canvasGraphLoaded = useAtomValue(canvasGraphLoadedAtom);
-  const canvasGenerationRuntimeStates = useAtomValue(canvasGenerationRuntimeStatesAtom);
+  const shots = useStudioStore((state) => state.storyboardShots);
+  const canvasNodes = useStudioStore((state) => state.nodes);
+  const canvasAssetDetails = useStudioStore((state) => state.assetDetails);
+  const canvasGraphLoaded = useStudioStore((state) => state.graphLoaded);
+  const canvasGenerationRuntimeStates = useStudioStore((state) => state.generationRuntimeStates);
   const recoverCanvasGraph = useCanvasStream(projectId, canvasId);
 
   useEffect(() => () => chatResizeCleanupRef.current?.(), []);
-
-  useEffect(() => () => nodePubSub.clear(), [nodePubSub]);
 
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
@@ -194,17 +172,16 @@ function StudioContent() {
   const [previewConfirming, setPreviewConfirming] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historySelecting, setHistorySelecting] = useState(false);
-  const [modelsLoading, setModelsLoading] = useState(true);
-  const videoModels = useAtomValue(videoModelsAtom);
-  const storyboardModels = useAtomValue(storyboardModelsAtom);
-  const setVideoModels = useSetAtom(videoModelsAtom);
-  const setStoryboardModels = useSetAtom(storyboardModelsAtom);
-  const setImageModels = useSetAtom(imageModelsAtom);
-  const setTextModels = useSetAtom(textModelsAtom);
-  const setDefaultModels = useSetAtom(defaultModelsAtom);
-  const requestCanvasLayout = useSetAtom(canvasLayoutRequestAtom);
-  const defaultVideoModelId = useAtomValue(defaultVideoModelIdAtom);
-  const defaultInferenceModelId = useAtomValue(defaultStoryboardModelIdAtom);
+  const {
+    video: videoModels,
+    storyboard: storyboardModels,
+    loading: modelsLoading,
+    defaultVideoModelId,
+    defaultStoryboardModelId: defaultInferenceModelId,
+    modelsError,
+    settingsError,
+  } = useStudioModels();
+  const requestCanvasLayout = useStudioStore((state) => state.requestCanvasLayout);
   const [storyboardBatchSettings, setStoryboardBatchSettings] = useState<StoryboardSettings>(DEFAULT_SETTINGS);
   const [storyboardInferenceModelId, setStoryboardInferenceModelId] = useState("");
   const [storyboardShotDuration, setStoryboardShotDuration] =
@@ -343,53 +320,13 @@ function StudioContent() {
   }, [canvas?.DefaultView, setView]);
 
   useEffect(() => {
-    let active = true;
-    getCanvasSettings()
-      .then((config) => {
-        if (active) {
-          setDefaultModels(config.defaults);
-        }
-      })
-      .catch(() => {
-        if (active) {
-          setDefaultModels({});
-          toast.add({
-            type: "warning",
-            title: t("默认模型配置加载失败，已使用项目可用模型"),
-          });
-        }
-      });
-    setImageModels([]);
-    setTextModels([]);
-    setVideoModels([]);
-    setStoryboardModels([]);
-    setModelsLoading(true);
-    listStudioModels(projectId)
-      .then((items) => {
-        if (active) {
-          setImageModels(items.image);
-          setTextModels(items.text);
-          setVideoModels(items.video);
-          setStoryboardModels(items.storyboard);
-        }
-      })
-      .catch(() => {
-        if (active) {
-          setImageModels([]);
-          setTextModels([]);
-          setVideoModels([]);
-          setStoryboardModels([]);
-        }
-      })
-      .finally(() => {
-        if (active) {
-          setModelsLoading(false);
-        }
-      });
-    return () => {
-      active = false;
-    };
-  }, [projectId]);
+    if (settingsError) {
+      toast.add({ type: "warning", title: t("默认模型配置加载失败，已使用项目可用模型") });
+    }
+    if (modelsError) {
+      toast.add({ type: "error", title: t("模型列表加载失败") });
+    }
+  }, [modelsError, settingsError]);
 
   useEffect(() => {
     if (defaultVideoModelId) {
@@ -460,7 +397,7 @@ function StudioContent() {
     stopPlayback();
     if (currentShot) {
       assetStore.beginDraft(currentShot.id);
-      const target = studioStore.get(canvasNodesAtom).find((node) => node.NodeID === currentShot.id);
+      const target = studioStore.getState().nodes.find((node) => node.NodeID === currentShot.id);
       draftInputBaselineRef.current = {
         edges: [...(target?.IncomingEdges ?? [])],
         shotId: currentShot.id,
@@ -528,14 +465,14 @@ function StudioContent() {
       const initialReference = mentionReferenceIdentity(candidate);
       if (initialReference?.kind === "canvasNode") {
         const sourceNodeId = initialReference.CanvasNodeID;
-        const target = studioStore.get(canvasNodesAtom).find((node) => node.NodeID === shotId);
+        const target = studioStore.getState().nodes.find((node) => node.NodeID === shotId);
         if (!target) throw new Error("canvas node is not available");
-        const source = studioStore.get(canvasNodesAtom).find((node) => node.NodeID === sourceNodeId);
+        const source = studioStore.getState().nodes.find((node) => node.NodeID === sourceNodeId);
         if (!source) throw new Error("source canvas node is not available");
         const resolution = resolveCanvasConnection(
           source,
           inputTarget(target),
-          canvasNodeGraphEdges(studioStore.get(canvasNodesAtom)),
+          canvasNodeGraphEdges(studioStore.getState().nodes),
           {
             slotCounts,
             preferredPort: candidate.targetPort,
@@ -591,7 +528,7 @@ function StudioContent() {
             item.draftId === candidate.id ||
             candidate.draftId === item.id,
         );
-      const target = studioStore.get(canvasNodesAtom).find((node) => node.NodeID === shotId);
+      const target = studioStore.getState().nodes.find((node) => node.NodeID === shotId);
       if (!target) throw new Error("canvas node is not available");
       if (existing) {
         if (existing.targetPort !== undefined) {
@@ -965,11 +902,11 @@ function StudioContent() {
     const baseline = draftInputBaselineRef.current;
     if (baseline?.shotId !== shotId) return;
     const baselineSourceIDs = new Set(baseline.edges.map((edge) => edge.SourceNodeID));
-    const target = studioStore.get(canvasNodesAtom).find((node) => node.NodeID === shotId);
+    const target = studioStore.getState().nodes.find((node) => node.NodeID === shotId);
     if (!target) return;
 
     await persistRemovedInputs(shotId, target, baselineSourceIDs);
-    let currentTarget = studioStore.get(canvasNodesAtom).find((node) => node.NodeID === shotId);
+    let currentTarget = studioStore.getState().nodes.find((node) => node.NodeID === shotId);
     if (!currentTarget) return;
 
     for (const edge of [...baseline.edges].sort((left, right) => left.TargetOrder - right.TargetOrder)) {
@@ -988,7 +925,7 @@ function StudioContent() {
           { skipErrorNotify: true },
         ),
       );
-      currentTarget = studioStore.get(canvasNodesAtom).find((node) => node.NodeID === shotId);
+      currentTarget = studioStore.getState().nodes.find((node) => node.NodeID === shotId);
       if (!currentTarget) return;
     }
   };
@@ -1059,7 +996,7 @@ function StudioContent() {
     setSaving(true);
     try {
       await ensureAssetsReady(shotId);
-      const target = studioStore.get(canvasNodesAtom).find((node) => node.NodeID === shotId);
+      const target = studioStore.getState().nodes.find((node) => node.NodeID === shotId);
       if (!target) throw new Error("canvas node is not available");
       await persistRemovedInputs(shotId, target);
       const generationConfig = generationConfigPatch(currentShot.settings, draftSettings, draftVideoInputMode);
@@ -1080,7 +1017,7 @@ function StudioContent() {
       nodeNeedsRestore = true;
       await materializePendingInputs(currentShot);
       if (draftVideoInputMode === canvasnode.CanvasVideoInputMode.FIRST_LAST_FRAME) {
-        const liveTarget = studioStore.get(canvasNodesAtom).find((node) => node.NodeID === shotId);
+        const liveTarget = studioStore.getState().nodes.find((node) => node.NodeID === shotId);
         if (!liveTarget) throw new Error("canvas node is not available");
         await persistFirstLastFrameOrder(shotId, liveTarget);
       }
@@ -1136,7 +1073,7 @@ function StudioContent() {
     }
     if (shotId) {
       const baseline = draftInputBaselineRef.current;
-      const target = studioStore.get(canvasNodesAtom).find((node) => node.NodeID === shotId);
+      const target = studioStore.getState().nodes.find((node) => node.NodeID === shotId);
       if (target && baseline?.shotId === shotId) {
         await persistRemovedInputs(shotId, target, new Set(baseline.edges.map((edge) => edge.SourceNodeID)));
       }
@@ -1599,7 +1536,7 @@ function StudioContent() {
       return;
     }
     const generationStatus = videoProviderStatusForRun(
-      studioStore.get(canvasGenerationRuntimeStatesAtom),
+      studioStore.getState().generationRuntimeStates,
       shotId,
       currentShot.activeGenerationRunId,
     );
@@ -1669,7 +1606,7 @@ function StudioContent() {
     if (!shotId) {
       return;
     }
-    const target = studioStore.get(canvasNodesAtom).find((node) => node.NodeID === shotId);
+    const target = studioStore.getState().nodes.find((node) => node.NodeID === shotId);
     if (!target) return;
     const slotCounts = assetStore.getForShot(shotId).reduce<CanvasNodePortCounts>((current, item) => {
       if (item.targetPort !== undefined) {
@@ -2074,7 +2011,7 @@ function StudioContent() {
                     className={`flex h-6 w-6 cursor-pointer items-center justify-center rounded-[8px] border-0 ${
                       assetsOpen ? "bg-[transparent]" : "bg-muted/70 backdrop-blur-[16px]"
                     }`}
-                    onClick={() => setAssetsOpen((open) => !open)}
+                    onClick={() => setAssetsOpen(!assetsOpen)}
                     type="button"
                   >
                     {assetsOpen ? (
@@ -2098,7 +2035,6 @@ function StudioContent() {
                 }`}
               >
                 <CanvasBoard
-                  nodePubSub={nodePubSub}
                   onDeleteStoryboardDraft={async (nodeId) => {
                     try {
                       await mutationCoordinator.enqueue(() => cancelCanvasNodeDrafts(projectId, canvasId, nodeId));
