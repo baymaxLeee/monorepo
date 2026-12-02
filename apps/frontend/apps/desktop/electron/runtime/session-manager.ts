@@ -10,7 +10,7 @@ import {
   fileDataChunks,
   RuntimeTurn,
   startTurnTimer,
-  approvalRequestIdentity,
+  mergeClientContinuation,
   findAppCallback,
   callMcpAppTool,
   type TurnScope,
@@ -48,9 +48,6 @@ import {
   createModelStreamRetryPolicy,
   createModelApprovalReviewer,
   RUNTIME_CONTEXT_PROJECTION_VERSION,
-  toolOutcomeSchema,
-  askUserInputSchema,
-  askUserResponseSchema,
   uiAgentClientToolSchemas,
 } from "@repo/agent-runtime";
 import {
@@ -61,7 +58,6 @@ import {
   type UIMessage,
   type UIMessageChunk,
 } from "ai";
-import type { ZodType } from "zod";
 
 import type {
   DesktopBridge,
@@ -156,102 +152,6 @@ function latestRecordedModel(messages: AnyUIMessage[]) {
     }
   }
   return null;
-}
-
-function immutableToolIdentity(part: ReturnType<typeof asToolPart>) {
-  return Object.fromEntries(
-    Object.entries(part).filter(
-      ([key, value]) =>
-        value !== undefined && !["state", "output", "errorText", "preliminary", "approval"].includes(key),
-    ),
-  );
-}
-
-function asToolPart(part: AnyUIMessage["parts"][number]) {
-  if (!isToolUIPart(part)) throw new Error("客户端工具结果包含无效工具");
-  return part;
-}
-
-function mergeClientContinuation(persisted: AnyUIMessage, client: AnyUIMessage, uiAgentEnabled: boolean): AnyUIMessage {
-  if (persisted.role !== "assistant" || client.role !== "assistant" || persisted.id !== client.id) {
-    throw new Error("客户端工具结果未对应当前助手消息");
-  }
-  if (!isDeepStrictEqual(persisted.metadata, client.metadata) || persisted.parts.length !== client.parts.length) {
-    throw new Error("客户端工具结果不能修改助手消息");
-  }
-  let completed = 0;
-  const parts = persisted.parts.map((original, index) => {
-    const response = client.parts[index];
-    if (!response || !isToolUIPart(original)) {
-      if (!isDeepStrictEqual(original, response)) throw new Error("客户端工具结果不能修改助手内容");
-      return original;
-    }
-    if (!isToolUIPart(response) || response.toolCallId !== original.toolCallId) {
-      throw new Error("客户端工具结果不能重排工具调用");
-    }
-    if (isDeepStrictEqual(original, response)) return original;
-    const pendingClientTool = isPendingClientTool(original);
-    const pendingApproval = original.state === "approval-requested";
-    if (!pendingClientTool && !pendingApproval) throw new Error(`工具 ${original.toolCallId} 不等待客户端结果`);
-    if (!isDeepStrictEqual(immutableToolIdentity(response), immutableToolIdentity(original))) {
-      throw new Error(`工具 ${original.toolCallId} 身份不匹配`);
-    }
-    if (pendingApproval) {
-      if (original.approval.isAutomatic) throw new Error("自动审批不能由客户端回答");
-      if (
-        response.state !== "approval-responded" ||
-        typeof response.approval.approved !== "boolean" ||
-        ("output" in response && response.output !== undefined) ||
-        ("errorText" in response && response.errorText !== undefined) ||
-        !isDeepStrictEqual(approvalRequestIdentity(response.approval), approvalRequestIdentity(original.approval))
-      ) {
-        throw new Error(`工具 ${original.toolCallId} 的审批响应无效`);
-      }
-      completed++;
-      return response;
-    }
-    if ("approval" in response && response.approval !== undefined) {
-      throw new Error("客户端工具结果不能引入审批");
-    }
-    if (response.state !== "output-available" && response.state !== "output-error") {
-      throw new Error(`工具 ${original.toolCallId} 的页面结果状态无效`);
-    }
-    if (response.state === "output-error") {
-      if (!response.errorText || response.errorText.length > 4000 || response.output !== undefined) {
-        throw new Error(`工具 ${original.toolCallId} 的页面错误结果无效`);
-      }
-    }
-    if (response.state === "output-available") {
-      if (("preliminary" in response && response.preliminary) || response.errorText !== undefined) {
-        throw new Error("客户端工具完成结果无效");
-      }
-      const toolName = getToolName(original);
-      if (toolName === "ask_user") {
-        const input = askUserInputSchema.safeParse(original.input);
-        if (!input.success) throw new Error("ask_user 输入无效");
-        const parsed = toolOutcomeSchema(askUserResponseSchema).safeParse(response.output);
-        if (!parsed.success || parsed.data.status !== "completed") throw new Error("ask_user 回答无效");
-        const ids = new Set(input.data.questions.map(({ id }) => id));
-        const answers = parsed.data.data.answers;
-        if (Object.keys(answers).length !== ids.size || Object.keys(answers).some((id) => !ids.has(id))) {
-          throw new Error("ask_user 回答必须覆盖全部问题");
-        }
-        if (Object.values(answers).some((answer) => answer.answers.length !== 1)) {
-          throw new Error("ask_user 每个问题只能提交一个答案");
-        }
-      } else {
-        if (!uiAgentEnabled) throw new Error("当前轮次未启用页面工具");
-        const schema = uiAgentClientToolSchemas[toolName as keyof typeof uiAgentClientToolSchemas];
-        if (!schema?.input.safeParse(original.input).success) throw new Error(`${toolName} 页面工具输入无效`);
-        const parsed = toolOutcomeSchema(schema.output as ZodType<unknown>).safeParse(response.output);
-        if (!parsed.success || parsed.data.status !== "completed") throw new Error(`${toolName} 页面工具结果无效`);
-      }
-    }
-    completed++;
-    return response;
-  });
-  if (completed === 0) throw new Error("客户端续接没有新的工具结果");
-  return { ...persisted, parts };
 }
 
 export class DesktopSessionManager {
@@ -533,11 +433,9 @@ export class DesktopSessionManager {
     }
     const latest = thread.messages.at(-1);
     if (!latest) throw new Error("当前轮次没有可续接的助手消息");
-    thread.messages[thread.messages.length - 1] = mergeClientContinuation(
-      latest,
-      message,
-      thread.clientCapabilities?.uiAgent === "ui-sdk",
-    );
+    thread.messages[thread.messages.length - 1] = mergeClientContinuation(latest, message, {
+      allowUiAgentTools: thread.clientCapabilities?.uiAgent === "ui-sdk",
+    });
     this.save(thread, true);
     if (!hasPendingClientTools(thread.messages) && !hasPendingToolApprovals(thread.messages)) return this.start(thread);
     return null;

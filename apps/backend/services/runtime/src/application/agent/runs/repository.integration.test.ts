@@ -1028,6 +1028,13 @@ test("client continuation validation and journal merge share the claim transacti
       },
     });
     await startClaimedModelStep(claim, 0, envelope.snapshot.execution);
+    const completed = {
+      type: "tool-Bash" as const,
+      toolCallId: "completed",
+      state: "output-available" as const,
+      input: { command: "printf authoritative" },
+      output: { status: "completed", ok: true, data: { output: "authoritative" } },
+    };
     const awaiting = {
       type: "tool-ask_user" as const,
       toolCallId: "question",
@@ -1059,10 +1066,10 @@ test("client continuation validation and journal merge share the claim transacti
     });
     const waiting = await finalizeAgentRunJournal({
       ...lease(claim),
-      parts: [awaiting],
+      parts: [completed, awaiting],
       aborted: false,
       status: "completed",
-      message: { id: assistantId, status: "ok", content: { version: 2, parts: [awaiting] } },
+      message: { id: assistantId, status: "ok", content: { version: 2, parts: [completed, awaiting] } },
     });
     assert.equal(waiting.status, "waiting");
     assert.equal((await listAgentRunInputs(supplement))[0]?.state, "accepted");
@@ -1083,6 +1090,10 @@ test("client continuation validation and journal merge share the claim transacti
       metadata: waitingMessage.content.metadata,
       parts: [
         {
+          ...completed,
+          output: { status: "completed", ok: true, data: { output: "stale live snapshot" } },
+        },
+        {
           ...awaiting,
           state: "output-available" as const,
           output: { ok: true, status: "completed", data: { answers: { [id]: { answers: [value] } } } },
@@ -1096,7 +1107,7 @@ test("client continuation validation and journal merge share the claim transacti
     const [unchanged] = await getDb().select().from(threads).where(eq(threads.id, sessionId));
     const [message] = await getDb().select().from(threadItems).where(eq(threadItems.id, assistantId));
     assert.equal(unchanged?.historyRevision, 1n);
-    assert.deepEqual(message?.content.parts, [awaiting]);
+    assert.deepEqual(message?.content.parts, [completed, awaiting]);
     assert.equal(message?.content.metadata?.startedAt, undefined);
     assert.equal(message?.content.metadata?.completedAt, undefined);
     assert.deepEqual((await listMessages(sessionId)).at(-1)?.content.metadata, message?.content.metadata);
@@ -1198,7 +1209,7 @@ test("client continuation validation and journal merge share the claim transacti
     assert.equal(retried.runId, continued.runId);
     assert.equal(retried.duplicate, true);
     const [merged] = await getDb().select().from(threadItems).where(eq(threadItems.id, assistantId));
-    assert.deepEqual(merged?.content.parts, valid.continuationMessage.parts);
+    assert.deepEqual(merged?.content.parts, [completed, valid.continuationMessage.parts[1]]);
   } finally {
     await cleanup(sessionId);
   }

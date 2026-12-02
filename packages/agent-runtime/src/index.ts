@@ -39,6 +39,7 @@ export {
   finalizeInterruptedParts,
   hasNonTerminalOutput,
   hasPendingToolApprovals,
+  mergeClientContinuation,
 } from "./turn/message-lifecycle.js";
 
 export {

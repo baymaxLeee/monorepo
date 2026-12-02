@@ -1096,7 +1096,9 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       state: "output-available",
       output: { ok: true, status: "completed", data: "not-a-snapshot" },
     });
-    expect(() => f.runtime.continueClientTool(f.thread.id, turnId, invalid)).toThrow("snapshot 页面工具结果无效");
+    expect(() => f.runtime.continueClientTool(f.thread.id, turnId, invalid)).toThrow(
+      "snapshot continuation has invalid output",
+    );
     expect(f.runtime.get(f.thread.id).status).toBe("waiting");
 
     Object.assign(pending, {
@@ -1368,7 +1370,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     expect(JSON.stringify(completed.messages)).toContain('"type":"tool-apply_patch"');
   });
 
-  it("accepts an approval from the live waiting event after an earlier tool completed", async () => {
+  it("accepts an immediate live approval while ignoring a stale earlier tool snapshot", async () => {
     let live: Extract<DesktopEvent, { type: "thread" }> | undefined;
     const reviewed = reviewedBashCall();
     const call = vi
@@ -1397,9 +1399,10 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     if (!previous || !isToolUIPart(previous) || previous.state !== "output-available")
       throw new Error("missing completed Bash");
     previous.output = "changed";
-    expect(() => runtime.continueClientTool(thread.id, turnId, forged)).toThrow("工具 previous 不等待客户端结果");
-    runtime.continueClientTool(thread.id, turnId, response);
-    expect((await done(runtime, thread.id)).status).toBe("idle");
+    runtime.continueClientTool(thread.id, turnId, forged);
+    const completed = await done(runtime, thread.id);
+    expect(completed.status).toBe("idle");
+    expect(JSON.stringify(completed.messages)).not.toContain('"output":"changed"');
     expect(() => runtime.continueClientTool(thread.id, turnId, response)).toThrow("轮次已经变化");
     expect(await readFile(join(thread.workspace, "marker.txt"), "utf8")).toBe("x");
   });
@@ -1437,7 +1440,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       throw new Error("missing approval response");
     }
     Object.assign(forgedApproval.approval, { requestReason: "forged" });
-    expect(() => runtime.continueClientTool(id, waiting.turnId!, forged)).toThrow("审批响应无效");
+    expect(() => runtime.continueClientTool(id, waiting.turnId!, forged)).toThrow("approval identity mismatch");
     expect(runtime.get(id).status).toBe("waiting");
     runtime.continueClientTool(id, waiting.turnId, response);
     const completed = await done(runtime, id);

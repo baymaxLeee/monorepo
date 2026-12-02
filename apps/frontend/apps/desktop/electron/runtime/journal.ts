@@ -80,11 +80,15 @@ function readJournalMessage(item: Record<string, unknown>): UIMessage {
 
 function feedbackTurnId(message: UIMessage): string | null {
   const metadata = message.metadata && typeof message.metadata === "object" ? message.metadata : {};
+  const metadataRecord = metadata as Record<string, unknown>;
   const fork =
-    "fork" in metadata && metadata.fork && typeof metadata.fork === "object" && !Array.isArray(metadata.fork)
-      ? (metadata.fork as Record<string, unknown>)
+    "fork" in metadataRecord &&
+    metadataRecord.fork &&
+    typeof metadataRecord.fork === "object" &&
+    !Array.isArray(metadataRecord.fork)
+      ? (metadataRecord.fork as Record<string, unknown>)
       : {};
-  const turnId = typeof fork.turnId === "string" ? fork.turnId : metadata.runId;
+  const turnId = typeof fork.turnId === "string" ? fork.turnId : metadataRecord.runId;
   return typeof turnId === "string" ? turnId : null;
 }
 

@@ -63,6 +63,36 @@ test("a valid client tool result replaces only the awaited tool state", () => {
   assert.equal((merged.parts[0] as { state: string }).state, "output-available");
 });
 
+test("an earlier completed tool snapshot cannot block a later approval response", () => {
+  const completed = {
+    type: "tool-bash",
+    toolCallId: "completed",
+    state: "output-available",
+    input: { command: "pwd" },
+    output: { ok: true, status: "completed", data: { output: "/workspace" } },
+  };
+  const persisted = {
+    id: "assistant",
+    role: "assistant",
+    parts: [
+      completed,
+      { type: "step-start" },
+      awaiting({ state: "approval-requested", approval: { id: "approval" } }).parts[0],
+    ],
+  } as AnyUIMessage;
+  const client = structuredClone(persisted);
+  (client.parts[0] as { output: unknown }).output = { stale: "live stream snapshot" };
+  client.parts[2] = awaiting({
+    state: "approval-responded",
+    approval: { id: "approval", approved: true },
+  }).parts[0]!;
+
+  const merged = mergeClientContinuation(persisted, client);
+
+  assert.deepEqual(merged.parts[0], completed);
+  assert.equal((merged.parts[2] as { state: string }).state, "approval-responded");
+});
+
 test("static and dynamic tool identity cannot be changed", () => {
   assert.throws(
     () => mergeClientContinuation(awaiting(), answer({ type: "dynamic-tool", toolName: "server_tool" })),
@@ -197,11 +227,13 @@ function uiAnswer(toolName: string, input: unknown, data: unknown): AnyUIMessage
 }
 
 test("UI SDK snapshot, query, and act results use the existing client continuation", () => {
-  assert.doesNotThrow(() => mergeClientContinuation(uiAwaiting("snapshot", {}), uiAnswer("snapshot", {}, [])));
+  const options = { allowUiAgentTools: true };
+  assert.doesNotThrow(() => mergeClientContinuation(uiAwaiting("snapshot", {}), uiAnswer("snapshot", {}, []), options));
   assert.doesNotThrow(() =>
     mergeClientContinuation(
       uiAwaiting("query", { within: "页面风格" }),
       uiAnswer("query", { within: "页面风格" }, { error: "not found" }),
+      options,
     ),
   );
   const actInput = { steps: [{ ref: "页面标题", action: "setValue", args: ["New title"] }] };
@@ -209,13 +241,17 @@ test("UI SDK snapshot, query, and act results use the existing client continuati
     mergeClientContinuation(
       uiAwaiting("act", actInput),
       uiAnswer("act", actInput, { appeared: [], values: { 页面标题: "New title" }, steps: [], ok: true }),
+      options,
     ),
   );
 });
 
 test("UI SDK client tools reject malformed results and unknown error continuations", () => {
   assert.throws(
-    () => mergeClientContinuation(uiAwaiting("snapshot", {}), uiAnswer("snapshot", {}, { invented: true })),
+    () =>
+      mergeClientContinuation(uiAwaiting("snapshot", {}), uiAnswer("snapshot", {}, { invented: true }), {
+        allowUiAgentTools: true,
+      }),
     /snapshot.*invalid output/i,
   );
   const unknown = uiAwaiting("invented", {});

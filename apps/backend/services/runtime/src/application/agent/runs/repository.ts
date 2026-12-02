@@ -609,6 +609,7 @@ export async function claimAgentRunOperation(input: {
           ...(target.content.metadata ? { metadata: target.content.metadata } : {}),
         },
         input.continuationMessage,
+        { allowUiAgentTools: input.clientCapabilities?.uiAgent === "ui-sdk" },
       );
       await tx
         .update(threadItems)
