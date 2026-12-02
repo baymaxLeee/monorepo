@@ -74,6 +74,8 @@ export type ClaimedAgentRun = {
       settings: { reasoningEffort: string; authorizationMode: string };
       /** Complete Session selection that the next model step must capture. */
       stepSettings: TurnStepSettings;
+      /** Model step that issued a tool call resumed before this attempt samples again. */
+      continuationToolStep: { attemptEpoch: bigint; stepIndex: number } | null;
     }
   | { duplicate: true; streaming: boolean }
 );
@@ -367,9 +369,13 @@ export async function persistTurnRecoveryBoundary(
   });
 }
 
-async function latestStepSettings(tx: RuntimeTransaction, runId: string, epoch: bigint) {
+async function latestStepSettings(tx: RuntimeTransaction, runId: string, epoch?: bigint) {
+  const filters = [eq(turnSteps.turnId, runId), eq(turnSteps.kind, "model")];
+  if (epoch !== undefined) filters.push(eq(turnSteps.attemptEpoch, epoch));
   const [step] = await tx
     .select({
+      attemptEpoch: turnSteps.attemptEpoch,
+      stepIndex: turnSteps.stepIndex,
       revision: turnSteps.settingsRevision,
       providerId: threadSettings.providerId,
       model: threadSettings.model,
@@ -381,8 +387,40 @@ async function latestStepSettings(tx: RuntimeTransaction, runId: string, epoch: 
       threadSettings,
       and(eq(threadSettings.threadId, turnSteps.threadId), eq(threadSettings.revision, turnSteps.settingsRevision)),
     )
-    .where(and(eq(turnSteps.turnId, runId), eq(turnSteps.attemptEpoch, epoch), eq(turnSteps.kind, "model")))
-    .orderBy(desc(turnSteps.stepIndex))
+    .where(and(...filters))
+    .orderBy(desc(turnSteps.attemptEpoch), desc(turnSteps.stepIndex))
+    .limit(1);
+  return step;
+}
+
+async function exactStepSettings(
+  tx: RuntimeTransaction,
+  runId: string,
+  source: { attemptEpoch: bigint; stepIndex: number },
+) {
+  const [step] = await tx
+    .select({
+      attemptEpoch: turnSteps.attemptEpoch,
+      stepIndex: turnSteps.stepIndex,
+      revision: turnSteps.settingsRevision,
+      providerId: threadSettings.providerId,
+      model: threadSettings.model,
+      reasoningEffort: threadSettings.reasoningEffort,
+      authorizationMode: threadSettings.authorizationMode,
+    })
+    .from(turnSteps)
+    .innerJoin(
+      threadSettings,
+      and(eq(threadSettings.threadId, turnSteps.threadId), eq(threadSettings.revision, turnSteps.settingsRevision)),
+    )
+    .where(
+      and(
+        eq(turnSteps.turnId, runId),
+        eq(turnSteps.attemptEpoch, source.attemptEpoch),
+        eq(turnSteps.stepIndex, source.stepIndex),
+        eq(turnSteps.kind, "model"),
+      ),
+    )
     .limit(1);
   return step;
 }
@@ -631,6 +669,7 @@ export async function claimAgentRunOperation(input: {
     let stepProviderId = session.providerId;
     let stepModel = session.model;
     let runId: string;
+    let continuationToolStep: { attemptEpoch: bigint; stepIndex: number } | null = null;
     let turnStartedAt = now;
     let attemptEpoch: bigint;
     let turnOrdinal = session.turnSequence;
@@ -674,9 +713,10 @@ export async function claimAgentRunOperation(input: {
         )
         .orderBy(desc(turnRecoveryBoundaries.stepIndex))
         .limit(1);
-      const step = await latestStepSettings(tx, source.run.id, previousAttempt.attemptEpoch);
+      const step = await latestStepSettings(tx, source.run.id);
       if (!step || step.providerId !== input.providerId || step.model !== input.model)
         throw new ConflictError("tool continuation must use the issuing step's model", "turn_snapshot_conflict");
+      continuationToolStep = { attemptEpoch: step.attemptEpoch, stepIndex: step.stepIndex };
       const frozen = previousBoundary?.snapshot.execution;
       if (previousAttempt.status !== "waiting" || !frozen || frozen.assistantMessageId !== historyMessageId) {
         throw new ConflictError(
@@ -785,6 +825,7 @@ export async function claimAgentRunOperation(input: {
         reasoningEffort: nextReasoningEffort as TurnStepSettings["reasoningEffort"],
         authorizationMode: nextAuthorizationMode as TurnStepSettings["authorizationMode"],
       },
+      continuationToolStep,
       historyRevision,
       historyMessageId,
       inputMessageId,
@@ -927,10 +968,7 @@ export async function finishAgentRun(input: {
     }
 
     if (terminalFailure) {
-      const calls = await tx
-        .select()
-        .from(toolEffects)
-        .where(and(eq(toolEffects.turnId, input.runId), eq(toolEffects.attemptEpoch, input.attemptEpoch)));
+      const calls = await tx.select().from(toolEffects).where(eq(toolEffects.turnId, input.runId));
       await finalizeTerminalToolEffects(tx, calls, {
         runId: input.runId,
         status,
@@ -1094,6 +1132,7 @@ export function awaitsClientContinuation(parts: unknown[]): boolean {
 export async function finalizeAgentRunJournal(input: {
   runId: string;
   attemptEpoch: bigint;
+  continuationToolStep?: { attemptEpoch: bigint; stepIndex: number };
   parts: unknown[];
   aborted: boolean;
   message: {
@@ -1152,7 +1191,10 @@ export async function finalizeAgentRunJournal(input: {
         : input.status;
     const terminalFailure = isTerminalFailureStatus(status);
     const error = input.error;
-    const stepSettings = input.message ? await latestStepSettings(tx, run.id, input.attemptEpoch) : undefined;
+    let stepSettings = input.message ? await latestStepSettings(tx, run.id, input.attemptEpoch) : undefined;
+    if (!stepSettings && input.message && input.continuationToolStep) {
+      stepSettings = await exactStepSettings(tx, run.id, input.continuationToolStep);
+    }
     if (input.message && !stepSettings) {
       throw new Error(`agent run ${run.id} message has no frozen model step settings`);
     }
@@ -1181,10 +1223,7 @@ export async function finalizeAgentRunJournal(input: {
           },
         }
       : null;
-    const toolCalls = await tx
-      .select()
-      .from(toolEffects)
-      .where(and(eq(toolEffects.turnId, input.runId), eq(toolEffects.attemptEpoch, input.attemptEpoch)));
+    const toolCalls = await tx.select().from(toolEffects).where(eq(toolEffects.turnId, input.runId));
     if (terminalFailure) {
       await finalizeTerminalToolEffects(tx, toolCalls, {
         runId: input.runId,
@@ -1219,11 +1258,7 @@ export async function finalizeAgentRunJournal(input: {
     const outputMessageId = message
       ? await writeAssistantItem(tx, run, attempt, session.itemSequence, message)
       : run.outputItemId;
-    if (message)
-      await tx
-        .update(toolEffects)
-        .set({ itemId: message.id })
-        .where(and(eq(toolEffects.turnId, input.runId), eq(toolEffects.attemptEpoch, input.attemptEpoch)));
+    if (message) await tx.update(toolEffects).set({ itemId: message.id }).where(eq(toolEffects.turnId, input.runId));
 
     // Trace gaps must not rewrite the authoritative SDK outcome.
     await tx
@@ -2059,7 +2094,10 @@ export type ToolEffectClaim = { state: "execute" } | { state: "replay"; output: 
  * Completed effects are replayed; every existing nonterminal claim fails closed. */
 export async function claimToolEffect(input: {
   runId: string;
+  /** Physical attempt currently executing and fencing this effect. */
   attemptEpoch: bigint;
+  /** Model-step attempt that issued the stable tool-call identity. */
+  sourceAttemptEpoch?: bigint;
   toolCallId: string;
   toolName: string;
   toolInput: unknown;
@@ -2078,7 +2116,7 @@ export async function claimToolEffect(input: {
       await tx.insert(toolEffects).values({
         id: input.toolCallId,
         turnId: input.runId,
-        attemptEpoch: input.attemptEpoch,
+        attemptEpoch: input.sourceAttemptEpoch ?? input.attemptEpoch,
         stepIndex: input.stepIndex ?? null,
         toolName: input.toolName,
         status: "running",
@@ -2100,12 +2138,7 @@ export async function claimToolEffect(input: {
     if (existing.status === "failed") {
       throw new ConflictError(existing.error ?? "tool effect previously failed", "tool_effect_failed");
     }
-    throw new ConflictError(
-      existing.attemptEpoch === input.attemptEpoch
-        ? "tool effect is already claimed by this attempt"
-        : "tool effect from an older attempt requires reconciliation",
-      "tool_effect_unconfirmed",
-    );
+    throw new ConflictError("tool effect is already claimed and requires reconciliation", "tool_effect_unconfirmed");
   });
 }
 
@@ -2133,7 +2166,7 @@ export async function recordToolCallFinish(input: {
         and(
           eq(toolEffects.id, input.toolCallId),
           eq(toolEffects.turnId, input.runId),
-          eq(toolEffects.attemptEpoch, input.attemptEpoch),
+          eq(toolEffects.status, "running"),
         ),
       );
   });

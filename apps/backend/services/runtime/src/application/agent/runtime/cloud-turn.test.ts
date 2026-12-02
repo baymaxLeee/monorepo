@@ -94,7 +94,7 @@ test("active tool instrumentation awaits image and video as one terminal result"
     new Map(),
     owned,
     { runId: "run", attemptEpoch: 1n },
-    () => 1,
+    () => ({ attemptEpoch: 1n, stepIndex: 1 }),
     dependencies("execute"),
   );
 
@@ -129,13 +129,42 @@ test("a completed media tool effect replays without entering the media host", as
     new Map(),
     new Set(),
     { runId: "run", attemptEpoch: 2n },
-    () => 2,
+    () => ({ attemptEpoch: 1n, stepIndex: 2 }),
     dependencies("replay", output),
   );
 
   const result = (tools.generate_images as ExecutableTool).execute(imageInput, { toolCallId: "image-call" });
   assert.deepEqual(await result, output);
   assert.equal(hostCalls, 0);
+});
+
+test("a continued tool is fenced by the current attempt and attributed to its issuing model step", async () => {
+  let claimed: Parameters<ActiveToolWrapperDependencies["claimToolEffect"]>[0] | undefined;
+  const tools = withActiveToolSpans(
+    {
+      inspect: tool({
+        inputSchema: z.object({ value: z.number() }),
+        execute: async ({ value }) => ({ value }),
+      }),
+    },
+    new Map(),
+    new Set(),
+    { runId: "run", attemptEpoch: 2n },
+    () => ({ attemptEpoch: 1n, stepIndex: 4 }),
+    {
+      assertRunLease: async () => undefined,
+      claimToolEffect: async (input) => {
+        claimed = input;
+        return { state: "execute" };
+      },
+    },
+  );
+
+  await (tools.inspect as ExecutableTool).execute({ value: 1 }, { toolCallId: "continued-call" });
+
+  assert.equal(claimed?.attemptEpoch, 2n);
+  assert.equal(claimed?.sourceAttemptEpoch, 1n);
+  assert.equal(claimed?.stepIndex, 4);
 });
 
 test("instrumentation does not turn an explicitly streaming tool into a promised iterable", async () => {
@@ -162,7 +191,7 @@ test("instrumentation does not turn an explicitly streaming tool into a promised
     new Map(),
     new Set(),
     { runId: "run", attemptEpoch: 3n },
-    () => 3,
+    () => ({ attemptEpoch: 3n, stepIndex: 3 }),
     dependencies("execute"),
   );
 

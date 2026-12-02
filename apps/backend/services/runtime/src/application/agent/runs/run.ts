@@ -565,6 +565,7 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
           signal: scope.signal,
           pluginSnapshot,
           continuation: persistedContinuation,
+          ...(claim.continuationToolStep ? { continuationToolStep: claim.continuationToolStep } : {}),
           permissionHistory: modelUiMessages,
           provider,
           replayInitialMessages: (destination) =>
@@ -891,6 +892,7 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
               return finalizeAgentRunJournal({
                 runId,
                 attemptEpoch: claim.attemptEpoch,
+                ...(claim.continuationToolStep ? { continuationToolStep: claim.continuationToolStep } : {}),
                 parts,
                 aborted,
                 message:
@@ -1060,6 +1062,7 @@ export async function resumeClaimedAgentRun(
         attemptEpoch: token.attemptEpoch,
         startedAt: run.startedAt,
         duplicate: false,
+        continuationToolStep: null,
         settings: {
           reasoningEffort: execution.reasoningEffort,
           authorizationMode: execution.authorizationMode,

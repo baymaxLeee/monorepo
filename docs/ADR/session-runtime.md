@@ -79,11 +79,11 @@ materialized step snapshot、分支 revision 与终态必须一致衔接；查�
 
 同一 Session 最多一个 active Turn。steer 进入明确目标 Turn 的 inbox，queue 等待后续 Turn，二者不自动互换；accepted 不等于 delivered。待答工具/审批恢复同一 Turn，客户端不能替 server tool 提交执行结果。AI SDK 提交的完整 assistant message 只是 continuation 载体：Runtime/Desktop 只提取当前 journal 中仍处于等待态且 toolCallId/approvalId 匹配的响应；已提交的其他 parts 始终以 journal 为唯一权威，客户端 live snapshot 的旧值既不能覆盖它们，也不能阻断无关审批。进程失联后旧 owner 的迟到写入必须被租约/执行代际拒绝，不能假定租约过期就已杀死旧进程。
 
-Cloud 已将一个用户任务保持为唯一 `thread_turns.id`；client-tool/approval continuation 把前 attempt 结算为 `waiting`、追加新 `turn_attempts.attempt_epoch`，而不是新建 Turn。`turn_steps`、`tool_effects`、`turn_leases`、Sandbox execution 和 workspace writer 都绑定精确 attempt；一个 Session 的 `waiting/running/cancel_requested` Turn 受同一 one-active-Turn 约束，只有匹配的 continuation 能把 waiting Turn 重新置为 running。
+Cloud 已将一个用户任务保持为唯一 `thread_turns.id`；client-tool/approval continuation 把前 attempt 结算为 `waiting`、追加新 `turn_attempts.attempt_epoch`，而不是新建 Turn。`turn_steps` 与 `tool_effects.attempt_epoch + step_index` 保存签发工具调用的精确 model step；实际恢复执行由新 attempt 的 lease fencing，不能把执行 owner 冒充为签发 step。`turn_leases`、Sandbox execution 和 workspace writer 绑定当前精确 attempt；一个 Session 的 `waiting/running/cancel_requested` Turn 受同一 one-active-Turn 约束，只有匹配的 continuation 能把 waiting Turn 重新置为 running。
 
 每个 attempt 在执行前写入不可变、无 secret 的 `turn_recovery_boundaries`：`step_index=-1` 是 attempt 入口，非负值是在每次模型请求前冻结的精确 step。它绑定 Session、history item/revision/digest、instruction/tool catalog/workspace digest、compactor version、remote binding，以及 provider/model、operation、reasoning、skills/plugin activation、单一 `authorizationMode`、非授权性 client capability 和 assistant item identity。tenant/workspace/user、派生的 sandbox profile 或产品 auth scope 不进入 boundary；secret-bearing capability 由宿主在恢复前重新解析或签发。
 
-Cloud tool effect 的稳定身份是 `(turn_id, tool_call_id)`；execute wrapper 在进入 host code 前原子 claim，完整 canonical input digest 负责身份判等，截断/redacted `input_json` 只用于观察。completed effect 可跨 attempt 返回已持久化结果，tool/digest 改变直接冲突，任何已存在的 `running` claim 都视为 unconfirmed：同 attempt 的重复进入也不能执行第二次，跨 attempt 则必须 reconciliation。
+Cloud tool effect 的稳定身份是 `(turn_id, tool_call_id)`；execute wrapper 在进入 host code 前以当前 attempt lease 原子 claim，并把 effect 关联到签发该调用的 model step。完整 canonical input digest 负责身份判等，截断/redacted `input_json` 只用于观察。completed effect 可跨 attempt 返回已持久化结果，tool/digest 改变直接冲突，任何已存在的 `running` claim 都视为 unconfirmed，不能执行第二次，必须 reconciliation。
 
 `reconcileOrphanedRuns()` / Desktop startup claim 对失去 owner 的 Turn 先锁定 journal owner、latest attempt、最后一个 recovery boundary 和 effect 状态，再调用 shared `classifyTurnRecovery()`：
 
@@ -126,7 +126,7 @@ Cloud PostgreSQL 与 Desktop SQLite 共享 `threads`、`thread_settings`、`thre
 | `turn_recovery_boundaries` | current | attempt-entry 与每个 model-step 的不可变、无 secret reconstruction snapshot；绑定 execution/capability digest 与 history/instruction/catalog/workspace/compactor/remote generation |
 | `turn_steps` | current execution fact | step 记录受 attempt fencing；同 index recovery boundary 冻结该次采样的精确设置，二者共同定义 crash resume point |
 | `turn_inputs` | current | `follow-up/next-turn` admission 与 delivered/not-delivered/unconfirmed 结算 |
-| `tool_effects` | current with limits | `(turn_id, tool_call_id)` 身份、attempt owner、canonical `input_digest`、redacted `input_json`、running/completed/failed 与 result；effect class、外部 operation ID 和对账引用仍按工具补齐 |
+| `tool_effects` | current with limits | `(turn_id, tool_call_id)` 身份、签发 model-step 的 attempt/index、canonical `input_digest`、redacted `input_json`、running/completed/failed 与 result；物理执行 owner 由当前 attempt lease fencing，effect class、外部 operation ID 和对账引用仍按工具补齐 |
 | `context_checkpoints` | current | coverage/revision、source history revision/digest、instruction/catalog/workspace digest、compactor version、remote binding 与 estimated usage；不单独证明 effect 可恢复 |
 | `turn_leases` | current | 精确绑定当前 attempt 的 fencing token；过期只表示 owner 可替换，不表示副作用安全重放 |
 | Workspace file / save operation | current with limits | `thread_files` 和 `thread_file_save_operations` 拥有 stable path、content/path generation、etag、tombstone/save identity；recovery boundary 绑定当前 live workspace digest，跨 Storage 未决写回仍由 reconciliation 收敛 |

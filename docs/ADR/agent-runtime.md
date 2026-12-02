@@ -100,7 +100,7 @@ one-active-Turn 只约束同一个 Session，不是进程、账号或目录级�
 
 两个宿主都在 `start(prepare)` 中通过 `scope.defer()` 登记每项已取得的资源。准备中途失败或正常结束时按获取的逆序释放。云端 Sandbox 使用本次执行的取消信号并先于工具 catalog 完成释放。任一释放动作失败时仍继续释放其余资源，并将失败交给 journal finalizer。
 
-逻辑 Turn 与物理 invocation/attempt 必须分离。用户任务、同一任务的 approval/client-tool waiting、模型断流重试和崩溃后的边界恢复都属于同一个逻辑 Turn；每次重新取得进程 owner 才创建递增 attempt。Cloud 与 Desktop 都让 `tool-continuation` 保留原 `thread_turns.id` 并追加 epoch；step、tool effect 与 recovery boundary 精确绑定 `(turn_id, attempt_epoch)`，Cloud 的 lease 与 Sandbox execution 再绑定同一 epoch。
+逻辑 Turn 与物理 invocation/attempt 必须分离。用户任务、同一任务的 approval/client-tool waiting、模型断流重试和崩溃后的边界恢复都属于同一个逻辑 Turn；每次重新取得进程 owner 才创建递增 attempt。Cloud 与 Desktop 都让 `tool-continuation` 保留原 `thread_turns.id` 并追加 epoch；model step、tool effect 的签发来源与 recovery boundary 精确绑定原 `(turn_id, attempt_epoch, step_index)`，恢复后的实际工具执行则由新 attempt 的 lease fencing。Cloud 的 Sandbox execution 绑定当前 owner epoch，不能为了满足外键伪造 continuation model step。
 
 AI SDK 继续拥有 model/tool loop、stable tool ordering、approval、`prepareStep`、stream 和原生流式取消。TurnScope 将宿主取消与本轮资源的生命周期绑定。kernel 不复制 planner、router、failure counter、repair model 或另一套 stop state machine。主 Turn 和委派的 child Turn 统一使用 SDK 的 `isLoopFinished()`，由工具结果驱动后续采样，不设固定步数上限。模型给出最终回复、等待外部输入、取消或失败时交回宿主。普通工具失败作为观察结果回到同一 loop；持久化、权限或协议破坏则 fail closed。
 

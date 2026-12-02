@@ -85,7 +85,7 @@ export function withActiveToolSpans(
   toolSpans: Map<string, ReturnType<typeof startSpan>>,
   ownedToolEffects: Set<string>,
   input: Pick<CloudTurnInput, "signal" | "runId" | "attemptEpoch">,
-  stepNumber: () => number,
+  sourceStep: () => { attemptEpoch: bigint; stepIndex: number },
   dependencies: ActiveToolWrapperDependencies = activeToolWrapperDependencies,
 ): ToolSet {
   return Object.fromEntries(
@@ -103,14 +103,16 @@ export function withActiveToolSpans(
             input.signal?.throwIfAborted();
             const toolCallId = toolCallIdFromOptions(args[1]);
             if (!toolCallId) return { toolCallId };
+            const issuingStep = sourceStep();
             const effect = await dependencies.claimToolEffect({
               runId: input.runId,
               attemptEpoch: input.attemptEpoch,
+              sourceAttemptEpoch: issuingStep.attemptEpoch,
               toolCallId,
               toolName: name,
               toolInput: args[0],
               observedToolInput: sanitizeToolInput(name, args[0]),
-              stepIndex: stepNumber(),
+              stepIndex: issuingStep.stepIndex,
             });
             if (effect.state === "execute") ownedToolEffects.add(toolCallId);
             return { toolCallId, effect };
@@ -195,11 +197,12 @@ export async function prepareCloudTurn(input: CloudTurnInput, toolCatalog: ToolC
       .map(([name]) => [name, toolContext]),
   ) as unknown as InferToolSetContext<typeof tools>;
   let currentStepNumber = 0;
+  let currentToolStep = input.continuationToolStep ?? { attemptEpoch: input.attemptEpoch, stepIndex: 0 };
   const contextEstimates = new Map<number, ContextEstimate>();
   const modelStepSpans = new Map<number, ReturnType<typeof startSpan>>();
   const toolSpans = new Map<string, ReturnType<typeof startSpan>>();
   const ownedToolEffects = new Set<string>();
-  const instrumentedTools = withActiveToolSpans(tools, toolSpans, ownedToolEffects, input, () => currentStepNumber);
+  const instrumentedTools = withActiveToolSpans(tools, toolSpans, ownedToolEffects, input, () => currentToolStep);
 
   // Stable workspace restore/persistence is host-owned; model-selected permissions
   // apply only to model-visible commands and file tools.
@@ -358,6 +361,7 @@ export async function prepareCloudTurn(input: CloudTurnInput, toolCatalog: ToolC
     runtimeContext,
     onStepStart: (event) => {
       currentStepNumber = event.stepNumber;
+      currentToolStep = { attemptEpoch: input.attemptEpoch, stepIndex: currentStepNumber };
       modelStepSpans.set(
         currentStepNumber,
         startSpan("agent.model_step", {

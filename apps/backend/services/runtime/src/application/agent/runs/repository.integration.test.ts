@@ -1148,6 +1148,9 @@ test("client continuation validation and journal merge share the claim transacti
     const valid = { ...operation, continuationMessage: response("a") };
     const continued = await claimAgentRunOperation(valid);
     assert.equal(continued.runId, claim.runId, "tool continuation must retain the logical Turn identity");
+    assert.equal(continued.duplicate, false);
+    if (continued.duplicate) throw new Error("tool continuation unexpectedly reused an attempt");
+    assert.deepEqual(continued.continuationToolStep, { attemptEpoch: claim.attemptEpoch, stepIndex: 0 });
     const resumedInbox = agentRunInputStore(lease(continued));
     assert.deepEqual(await resumedInbox.take("start"), [
       { id: supplement.clientMessageId, parts: supplement.parts, mode: supplement.mode },
@@ -1210,6 +1213,20 @@ test("client continuation validation and journal merge share the claim transacti
     assert.equal(retried.duplicate, true);
     const [merged] = await getDb().select().from(threadItems).where(eq(threadItems.id, assistantId));
     assert.deepEqual(merged?.content.parts, [completed, valid.continuationMessage.parts[1]]);
+    assert.ok(continued.continuationToolStep);
+    const finalized = await finalizeAgentRunJournal({
+      ...lease(continued),
+      continuationToolStep: continued.continuationToolStep,
+      parts: valid.continuationMessage.parts,
+      aborted: false,
+      status: "completed",
+      message: {
+        id: assistantId,
+        status: "ok",
+        content: { version: 2, parts: valid.continuationMessage.parts },
+      },
+    });
+    assert.equal(finalized.status, "completed", "a continuation may settle before sampling another model step");
   } finally {
     await cleanup(sessionId);
   }
@@ -1498,18 +1515,25 @@ test(
           ],
         },
       });
-      await getDb()
-        .insert(toolEffects)
-        .values({
-          id: approvalRequest.toolCallId,
-          turnId: continued.runId,
-          attemptEpoch: continued.attemptEpoch,
+      if (continued.duplicate) throw new Error("approval continuation unexpectedly reused an attempt");
+      assert.ok(continued.continuationToolStep);
+      assert.deepEqual(
+        await claimToolEffect({
+          ...lease(continued),
+          sourceAttemptEpoch: continued.continuationToolStep.attemptEpoch,
+          toolCallId: approvalRequest.toolCallId,
           toolName: "Bash",
-          status: "running",
-          inputDigest: "0".repeat(64),
-          inputJson: approvalRequest.input,
-          createdAt: new Date(),
-        });
+          toolInput: approvalRequest.input,
+          stepIndex: continued.continuationToolStep.stepIndex,
+        }),
+        { state: "execute" },
+      );
+      const [claimedEffect] = await getDb()
+        .select()
+        .from(toolEffects)
+        .where(eq(toolEffects.id, approvalRequest.toolCallId));
+      assert.equal(claimedEffect?.attemptEpoch, claim.attemptEpoch, "the effect belongs to its issuing model step");
+      assert.equal(claimedEffect?.stepIndex, 0);
       await finishAgentRun({
         ...lease(continued),
         status: "failed",

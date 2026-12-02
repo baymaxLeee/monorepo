@@ -62,6 +62,8 @@ export interface CloudTurnInput {
   authorizationMode: AuthorizationMode;
   stepSettings: TurnStepSettingsReader;
   continuation?: UIMessage;
+  /** Source model step for a tool resumed before this physical attempt samples again. */
+  continuationToolStep?: { attemptEpoch: bigint; stepIndex: number };
   permissionHistory?: readonly UIMessage[];
   onCompactionUsage?: (usage: RuntimeTokenUsage) => void;
   onCompaction?: (event: ContextCompactionEvent) => void;
