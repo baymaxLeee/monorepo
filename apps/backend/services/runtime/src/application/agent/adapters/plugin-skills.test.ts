@@ -9,7 +9,7 @@ import { RuntimePluginSkillAssetLoader, type PluginSkillContentSource } from "./
 
 const context: HostPluginContext = {
   turnId: "turn",
-  threadId: "thread",
+  sessionId: "session",
 };
 
 function source(body: string): PluginSkillContentSource {

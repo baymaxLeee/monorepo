@@ -5,14 +5,16 @@ import {
   createMCPAppContext,
   ChatPrompt,
   ConversationSessionView,
-  hasCompletedClientContinuation,
   PageToolSession,
   modelRetryStatusText,
-  nextThreadSettingsNotice,
+  nextSessionSettingsNotice,
+  type InteractionPresentationBinding,
+  type SubmitInteractionResponse,
   type ClientToolExecutor,
   type PreparePageContext,
   type ChatUIDataTypes,
   type ChatUIMessage,
+  useInteractionResponseController,
 } from "@repo/ai-elements/conversation";
 import type { ChatTranscriptHandle } from "@repo/ai-elements/conversation/components/ChatTranscript";
 import { useRunInputSubmission } from "@repo/ai-elements/conversation/hooks/useRunInputSubmission";
@@ -36,6 +38,8 @@ export function LocalSession({
   transport,
   clientToolExecutor,
   preparePageContext,
+  interactionBindings,
+  submitInteractionResponse,
   onOpenFork,
 }: {
   bridge: DesktopBridge;
@@ -44,13 +48,15 @@ export function LocalSession({
   transport: LocalChatTransport;
   clientToolExecutor?: ClientToolExecutor;
   preparePageContext?: PreparePageContext;
+  interactionBindings?: readonly InteractionPresentationBinding[];
+  submitInteractionResponse?: SubmitInteractionResponse;
   onOpenFork?: (id: string) => void;
 }) {
   const [error, setError] = useState<string | null>(null);
   const [modelRetry, setModelRetry] = useState<ChatUIDataTypes["model-retry"] | null>(null);
   const [contextCompaction, setContextCompaction] = useState<ChatUIDataTypes["context-compaction"] | null>(null);
-  const [threadSettingsNotice, setThreadSettingsNotice] = useState<ChatUIDataTypes["thread-settings"] | null>(null);
-  const threadSettingsNoticeRef = useRef<ChatUIDataTypes["thread-settings"] | null>(null);
+  const [sessionSettingsNotice, setSessionSettingsNotice] = useState<ChatUIDataTypes["session-settings"] | null>(null);
+  const sessionSettingsNoticeRef = useRef<ChatUIDataTypes["session-settings"] | null>(null);
   const [inferenceConfig, setInferenceConfig] = useState<GetLocalInferenceConfig200 | null>(null);
   const [models, setModels] = useState<ModelProvider[]>([]);
   const appContext = useMemo(
@@ -72,8 +78,24 @@ export function LocalSession({
   );
   const promptRef = useRef<PromptInputRef>(null);
   const pendingPrompt = useRef<PromptInputValue | null>(null);
-  const pendingClientContinuation = useRef(false);
   const [page] = useState(() => clientToolExecutor && new PageToolSession(clientToolExecutor));
+  const [state, setState] = useState(() => localSessionState(initial));
+  const chatRef = useRef<Chat<ChatUIMessage> | null>(null);
+  const submitNativeInteraction = useCallback<SubmitInteractionResponse>(
+    async (command) => {
+      await bridge.submitInteractionResponse(
+        initial.id,
+        command as Parameters<DesktopBridge["submitInteractionResponse"]>[1],
+      );
+      await chatRef.current?.resumeStream();
+    },
+    [bridge, initial.id],
+  );
+  const interactionController = useInteractionResponseController({
+    conversationId: initial.id,
+    bindings: interactionBindings ?? state.interactionBindings,
+    submitInteractionResponse: submitInteractionResponse ?? submitNativeInteraction,
+  });
   const [chat] = useState<Chat<ChatUIMessage>>(
     () =>
       new Chat<ChatUIMessage>({
@@ -81,20 +103,17 @@ export function LocalSession({
         messages: initial.messages as ChatUIMessage[],
         transport: page?.transport(transport) ?? transport,
         onToolCall: ({ toolCall }) => {
+          const assistantMessageId = chat.messages.at(-1)?.id;
+          const binding = assistantMessageId
+            ? interactionController.bindingFor(assistantMessageId, toolCall.toolCallId)
+            : undefined;
+          if (!binding) return;
           void page
-            ?.respond(toolCall, (result) => {
-              pendingClientContinuation.current = true;
-              return chat.addToolOutput(result);
-            })
+            ?.respond(toolCall, binding, interactionController)
             .catch((cause) => setError(getErrorMessage(cause)));
         },
         generateId: randomId,
         dataPartSchemas: chatDataPartSchemas,
-        sendAutomaticallyWhen: (options) => {
-          const ready = pendingClientContinuation.current && hasCompletedClientContinuation(options.messages);
-          if (ready) pendingClientContinuation.current = false;
-          return ready;
-        },
         onData: (part) => {
           if (part.type === "data-model-retry") {
             setModelRetry(part.data.state === "recovered" ? null : part.data);
@@ -102,7 +121,7 @@ export function LocalSession({
           }
           if (part.type === "data-context-compaction")
             setContextCompaction(part.data.state === "completed" ? null : part.data);
-          if (part.type === "data-thread-settings") {
+          if (part.type === "data-session-settings") {
             if (part.data.effectiveAt === "next-step") {
               setState((current) => ({
                 ...current,
@@ -111,10 +130,10 @@ export function LocalSession({
                 authorizationMode: part.data.authorizationMode,
               }));
             }
-            const current = threadSettingsNoticeRef.current;
-            const next = nextThreadSettingsNotice(current, part.data);
-            threadSettingsNoticeRef.current = next;
-            setThreadSettingsNotice(next);
+            const current = sessionSettingsNoticeRef.current;
+            const next = nextSessionSettingsNotice(current, part.data);
+            sessionSettingsNoticeRef.current = next;
+            setSessionSettingsNotice(next);
             return;
           }
           if (
@@ -138,8 +157,8 @@ export function LocalSession({
         },
       }),
   );
+  chatRef.current = chat;
   const [status, setStatus] = useState(chat.status);
-  const [state, setState] = useState(() => localSessionState(initial));
   const scrollRef = useRef<ChatTranscriptHandle>(null);
 
   useEffect(() => {
@@ -212,8 +231,6 @@ export function LocalSession({
     },
     [initial.id],
   );
-
-  const canContinueClientTool = useCallback(() => state.status === "waiting", [state.status]);
 
   const busy = state.status === "running" || status === "streaming" || status === "submitted";
   const updateModelBinding = useCallback(
@@ -288,7 +305,6 @@ export function LocalSession({
   async function changeHistory(action: Parameters<DesktopBridge["changeHistory"]>[2]) {
     const leaf = chat.messages.at(-1)?.id;
     if (!leaf || busy || state.status === "waiting") throw new Error("当前无法修改会话历史");
-    pendingClientContinuation.current = false;
     await bridge.changeHistory(initial.id, leaf, action, page ? { uiAgent: "ui-sdk" } : {});
     const snapshot = await transport.load();
     chat.messages = snapshot.messages as ChatUIMessage[];
@@ -334,12 +350,11 @@ export function LocalSession({
       onEditMessage={(target, parts) => changeHistory({ type: "edit", target, parts: localUIMessageParts(parts) })}
       onRegenerate={(target) => changeHistory({ type: "regenerate", target })}
       onSelectBranch={(target) => changeHistory({ type: "select", target })}
-      clientToolContinuation={{ canContinue: canContinueClientTool, pending: pendingClientContinuation }}
+      interactionController={interactionController}
       onOpenWorkspaceFile={openWorkspaceFile}
       workspaceRoot={initial.workspace}
       pendingInputs={state.pendingInputs.flatMap((input) =>
-        input.turnId === state.turnId &&
-        (input.state === "accepted" || input.state === "not_delivered" || input.state === "unconfirmed")
+        input.turnId === state.turnId && (input.state === "accepted" || input.state === "not_delivered")
           ? [{ id: input.id, text: input.text, mode: input.mode, state: input.state }]
           : [],
       )}
@@ -355,8 +370,8 @@ export function LocalSession({
           >
             {modelRetryStatusText(modelRetry)}
           </p>
-        ) : contextCompaction || threadSettingsNotice ? (
-          <ChatRuntimeStatus contextCompaction={contextCompaction} settingsPending={threadSettingsNotice !== null} />
+        ) : contextCompaction || sessionSettingsNotice ? (
+          <ChatRuntimeStatus contextCompaction={contextCompaction} settingsPending={sessionSettingsNotice !== null} />
         ) : null
       }
       composer={(activePlan) => (

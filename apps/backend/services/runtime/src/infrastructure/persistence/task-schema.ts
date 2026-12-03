@@ -1,4 +1,5 @@
-import { boolean, index, jsonb, pgTable, text, timestamp, uniqueIndex, varchar } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
+import { boolean, check, index, jsonb, pgTable, text, timestamp, uniqueIndex, varchar } from "drizzle-orm/pg-core";
 
 import type { TaskProgress } from "../../application/tasks/types.js";
 
@@ -24,5 +25,6 @@ export const tasks = pgTable(
   (t) => [
     uniqueIndex("ux_tasks_owner").on(t.ownerService, t.ownerRef),
     index("ix_tasks_workflow_run_id").on(t.workflowRunId),
+    check("tasks_status_check", sql`${t.status} IN ('queued', 'running', 'completed', 'failed', 'cancelled')`),
   ],
 );

@@ -14,6 +14,10 @@ import {
 import { getToolName, type UIMessage } from "ai";
 import type { ReactNode } from "react";
 
+import type {
+  InteractionPresentationBinding,
+  InteractionResponseController,
+} from "../hooks/useInteractionResponseController";
 import { parseAskUserInput } from "../lib/ask-user";
 import { isClientTool, toolUiKind } from "../lib/conversation-messages";
 import { parseToolOutcome } from "../lib/tool-outcome";
@@ -27,12 +31,12 @@ import { useToolDisclosure } from "./useToolDisclosure";
 
 export function ChatToolPart({
   part,
-  onAnswerClientTool,
-  onToolApproval,
+  interactionBinding,
+  interactionController,
 }: {
   part: Extract<UIMessage["parts"][number], { toolCallId: string }>;
-  onAnswerClientTool?: (toolName: string, toolCallId: string, output: unknown) => void;
-  onToolApproval?: (approvalId: string, approved: boolean) => void;
+  interactionBinding?: InteractionPresentationBinding;
+  interactionController?: InteractionResponseController;
 }) {
   const toolName = getToolName(part);
   const kind = toolUiKind(part);
@@ -56,7 +60,10 @@ export function ChatToolPart({
           <ToolJsonBlock value={input} />
           {part.approval.isAutomatic ? (
             <div className="text-xs text-muted-foreground">正在检查工具授权策略…</div>
-          ) : !onToolApproval ? (
+          ) : !interactionBinding ||
+            !interactionController ||
+            !interactionBinding.approvalOptions ||
+            !interactionController.canSubmit(interactionBinding) ? (
             <div className="text-xs text-muted-foreground">当前客户端不能处理此工具授权。</div>
           ) : (
             <Confirmation approval={part.approval} state={part.state}>
@@ -66,10 +73,25 @@ export function ChatToolPart({
                   <p className="text-sm text-muted-foreground">{part.approval.requestReason}</p>
                 )}
                 <ConfirmationActions>
-                  <ConfirmationAction variant="outline" onClick={() => onToolApproval(part.approval.id, false)}>
+                  <ConfirmationAction
+                    variant="outline"
+                    onClick={() =>
+                      void interactionController.submit(interactionBinding, {
+                        optionId: interactionBinding.approvalOptions!.declineOptionId,
+                      })
+                    }
+                  >
                     拒绝
                   </ConfirmationAction>
-                  <ConfirmationAction onClick={() => onToolApproval(part.approval.id, true)}>允许</ConfirmationAction>
+                  <ConfirmationAction
+                    onClick={() =>
+                      void interactionController.submit(interactionBinding, {
+                        optionId: interactionBinding.approvalOptions!.acceptOptionId,
+                      })
+                    }
+                  >
+                    允许
+                  </ConfirmationAction>
                 </ConfirmationActions>
               </ConfirmationRequest>
             </Confirmation>
@@ -148,11 +170,16 @@ export function ChatToolPart({
               等待发起操作的页面回传结果。若已刷新，请核对页面状态后停止本轮。
             </p>
           )}
-          {part.state === "input-available" && askUserInput && onAnswerClientTool ? (
+          {part.state === "input-available" &&
+          askUserInput &&
+          interactionBinding &&
+          interactionController?.canSubmit(interactionBinding) ? (
             <AskUserToolCard
               input={askUserInput}
-              onSubmit={(answer) => onAnswerClientTool(toolName, part.toolCallId, answer)}
+              onSubmit={(answer) => void interactionController.submit(interactionBinding, { data: answer })}
             />
+          ) : part.state === "input-available" && askUserInput ? (
+            <p className="text-sm text-muted-foreground">当前客户端缺少此问题的有效响应绑定。</p>
           ) : null}
           {kind === "ask-user" && part.state === "output-available" && askUserInput ? (
             <AskUserAnsweredCard input={askUserInput} output={output} />

@@ -2,8 +2,15 @@ export { PageToolSession, type ClientToolExecutor, type PreparePageContext } fro
 export { ChatSession, type ExternalChatRequest } from "./pages/chat/Chat";
 export { ChatArtifactPanel } from "./components/ChatArtifactPanel";
 export { chatDataPartSchemas, type ChatUIDataTypes, type ChatUIMessage } from "./lib/chat-message";
-export { contextCompactionStatusText, modelRetryStatusText, nextThreadSettingsNotice } from "./lib/runtime-status";
-export { hasCompletedClientContinuation, hasCompletedClientTool, isClientTool } from "./lib/conversation-messages";
+export { contextCompactionStatusText, modelRetryStatusText, nextSessionSettingsNotice } from "./lib/runtime-status";
+export { isClientTool } from "./lib/conversation-messages";
+export {
+  type InteractionPresentationBinding,
+  type InteractionResponseCommand,
+  type InteractionResponseValue,
+  type SubmitInteractionResponse,
+  useInteractionResponseController,
+} from "./hooks/useInteractionResponseController";
 export { ChatWorkspacePanel } from "./components/ChatWorkspacePanel";
 
 export { ChatStream } from "./components/ChatStream";

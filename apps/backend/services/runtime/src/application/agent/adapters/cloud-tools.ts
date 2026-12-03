@@ -70,7 +70,6 @@ function networkViolationHint(command: string): SandboxViolation | undefined {
 
 export async function createCloudToolAdapters(
   authorizationMode: AuthorizationMode = "ask-for-approval",
-  continuation?: UIMessage,
   permissionHistory?: readonly UIMessage[],
   approvalReviewer?: ApprovalReviewer,
 ) {
@@ -88,7 +87,6 @@ export async function createCloudToolAdapters(
     authorizationMode,
     workspacePermissionProfile,
     networkPermissionRequests: "enabled",
-    continuation,
     permissionHistory,
     approvalReviewer,
     fileSystemPolicy: {

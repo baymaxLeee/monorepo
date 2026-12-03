@@ -23,6 +23,10 @@ export interface ConversationTitlePart {
   transient: true;
 }
 
+export type ConversationTitleModelRunner = <T extends { readonly usage: unknown }>(
+  invoke: () => Promise<T>,
+) => Promise<T>;
+
 export function sanitizeConversationTitle(raw: string): string {
   let title = raw.trim();
   title = title.replace(/^\s*(title|标题)\s*[:：]\s*/i, "");
@@ -42,6 +46,7 @@ export function conversationTitlePart(title: string): ConversationTitlePart {
 export async function generateConversationTitlePart(input: {
   provider: LanguageProviderSnapshot;
   userText: string;
+  runModel: ConversationTitleModelRunner;
   signal?: AbortSignal;
 }): Promise<ConversationTitlePart | null> {
   const source = input.userText.trim().slice(0, 4_000);
@@ -50,17 +55,19 @@ export async function generateConversationTitlePart(input: {
   }
   try {
     const model = createProviderModel(input.provider);
-    const result = await retryTransientNetwork(
-      () =>
-        generateText({
-          model,
-          instructions: TITLE_INSTRUCTIONS,
-          prompt: source,
-          maxOutputTokens: Math.min(1_024, input.provider.maxOutputTokens),
-          maxRetries: 0,
-          abortSignal: input.signal,
-        }),
-      { signal: input.signal },
+    const result = await input.runModel(() =>
+      retryTransientNetwork(
+        () =>
+          generateText({
+            model,
+            instructions: TITLE_INSTRUCTIONS,
+            prompt: source,
+            maxOutputTokens: Math.min(1_024, input.provider.maxOutputTokens),
+            maxRetries: 0,
+            abortSignal: input.signal,
+          }),
+        { signal: input.signal },
+      ),
     );
     const title = sanitizeConversationTitle(result.text ?? "");
     return title.length ? conversationTitlePart(title) : null;

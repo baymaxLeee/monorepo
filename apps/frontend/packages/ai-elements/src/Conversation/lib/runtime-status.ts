@@ -19,10 +19,10 @@ export function contextCompactionStatusText(event: ChatUIDataTypes["context-comp
   return event.phase === "history" ? "正在压缩较早的会话历史，完成后继续当前任务…" : "上下文接近上限，正在压缩后继续…";
 }
 
-export function nextThreadSettingsNotice(
-  current: ChatUIDataTypes["thread-settings"] | null,
-  event: ChatUIDataTypes["thread-settings"],
-): ChatUIDataTypes["thread-settings"] | null {
+export function nextSessionSettingsNotice(
+  current: ChatUIDataTypes["session-settings"] | null,
+  event: ChatUIDataTypes["session-settings"],
+): ChatUIDataTypes["session-settings"] | null {
   if (event.effectiveAt === "next-step") return event;
   if (!current) return null;
   return current.settingsRevision === event.settingsRevision &&

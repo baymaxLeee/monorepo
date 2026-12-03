@@ -257,10 +257,24 @@ async function start() {
             .parse(payload),
           parts: parseLocalUserMessageParts((payload as { parts?: unknown }).parts),
         });
-      case "continueClientTool":
+      case "submitInteractionResponse":
         return scopedCall(
-          "continueClientTool",
-          z.strictObject({ id, expectedTurnId: id, message: z.unknown() }).parse(payload),
+          "submitInteractionResponse",
+          z
+            .strictObject({
+              id,
+              command: z.strictObject({
+                interactionId: z.string().min(1).max(512),
+                subjectRevision: z.number().int().nonnegative(),
+                idempotencyKey: z.string().min(1).max(512),
+                value: z.strictObject({
+                  optionId: z.string().optional(),
+                  text: z.string().optional(),
+                  data: z.json().optional(),
+                }),
+              }),
+            })
+            .parse(payload),
         );
       case "submitRunInput":
         return scopedCall(

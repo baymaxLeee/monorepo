@@ -1,7 +1,10 @@
 import { getToolName, isToolUIPart, type UIMessage } from "ai";
 
 function loadedNames(output: unknown): string[] {
-  if (!output || typeof output !== "object" || !("tools" in output) || !Array.isArray(output.tools)) return [];
+  if (!output || typeof output !== "object") return [];
+  if ("data" in output) return loadedNames(output.data);
+  if ("value" in output) return loadedNames(output.value);
+  if (!("tools" in output) || !Array.isArray(output.tools)) return [];
   return output.tools.flatMap((tool) =>
     tool && typeof tool === "object" && "name" in tool && typeof tool.name === "string" ? [tool.name] : [],
   );

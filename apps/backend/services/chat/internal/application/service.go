@@ -46,6 +46,27 @@ func NewService(repository Repository, runtime RuntimeClient, capabilities ...Tu
 func (service *Service) Ping(ctx context.Context) error { return service.repository.Ping(ctx) }
 func (service *Service) Close()                         { service.repository.Close() }
 
+func (service *Service) resolveConversationProvider(
+	ctx context.Context,
+	scope AuthContext,
+	requested *string,
+) (RuntimeProviderCapability, error) {
+	if service.capabilities == nil {
+		return RuntimeProviderCapability{}, errors.New("Runtime provider capability resolver is not configured")
+	}
+	provider, err := service.capabilities.ResolveProvider(ctx, scope, requested)
+	if err != nil {
+		return RuntimeProviderCapability{}, err
+	}
+	if strings.TrimSpace(provider.ID) == "" || strings.TrimSpace(provider.Model) == "" {
+		return RuntimeProviderCapability{}, errors.New("resolved Runtime provider binding is incomplete")
+	}
+	if requested != nil && provider.ID != *requested {
+		return RuntimeProviderCapability{}, errors.New("resolved Runtime provider does not match the requested binding")
+	}
+	return provider, nil
+}
+
 func (service *Service) List(ctx context.Context, scope AuthContext, cursor string) (ConversationPage, error) {
 	const pageSize = 40
 	var after *ConversationCursor
@@ -82,7 +103,11 @@ func (service *Service) List(ctx context.Context, scope AuthContext, cursor stri
 }
 
 func (service *Service) Create(ctx context.Context, scope AuthContext, headers http.Header, input CreateConversationInput) (map[string]any, error) {
-	intent, err := createConversationIntent(input)
+	provider, err := service.resolveConversationProvider(ctx, scope, input.ProviderID)
+	if err != nil {
+		return nil, err
+	}
+	intent, err := createConversationIntent(input, provider)
 	if err != nil {
 		return nil, err
 	}
@@ -102,7 +127,11 @@ func (service *Service) CreateCanvas(ctx context.Context, scope AuthContext, hea
 		}},
 		PluginBindingsSource: PluginBindingsTrustedCanvas,
 	}
-	intent, err := createConversationIntent(conversationInput)
+	provider, err := service.resolveConversationProvider(ctx, scope, conversationInput.ProviderID)
+	if err != nil {
+		return nil, err
+	}
+	intent, err := createConversationIntent(conversationInput, provider)
 	if err != nil {
 		return nil, err
 	}
@@ -127,6 +156,38 @@ func (service *Service) Get(ctx context.Context, scope AuthContext, headers http
 		return nil, err
 	}
 	return ProjectConversation(*product, runtimeValue), nil
+}
+
+func (service *Service) RespondToInteraction(
+	ctx context.Context,
+	scope AuthContext,
+	headers http.Header,
+	conversationID string,
+	interactionID string,
+	input InteractionResponseInput,
+) (*http.Response, error) {
+	product, err := service.requireReadyConversation(ctx, scope, conversationID)
+	if err != nil {
+		return nil, err
+	}
+	body, err := json.Marshal(input)
+	if err != nil {
+		return nil, err
+	}
+	response, err := service.runtime.Do(ctx, RuntimeRequest{
+		Method: http.MethodPost,
+		Path: runtimePath(
+			*product,
+			"/interactions/"+url.PathEscape(interactionID)+"/responses",
+		),
+		Headers:             headers,
+		Body:                bytes.NewReader(body),
+		AuthenticatedUserID: scope.UserID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return response, nil
 }
 
 func (service *Service) Update(ctx context.Context, scope AuthContext, conversationID, title string) (map[string]any, error) {
@@ -235,6 +296,9 @@ func (service *Service) ProxyConversation(ctx context.Context, scope AuthContext
 	if suffix != "" && (path.Clean(suffix) != suffix || !strings.HasPrefix(suffix, "/") || strings.ContainsAny(suffix, "\\%?#")) {
 		return nil, BadRequest("invalid conversation route")
 	}
+	if isInteractionResponseSuffix(suffix) {
+		return nil, BadRequest("Interaction responses require the structured response endpoint")
+	}
 	product, err := service.requireReadyConversation(ctx, scope, conversationID)
 	if err != nil {
 		return nil, err
@@ -254,7 +318,7 @@ func (service *Service) ProxyConversation(ctx context.Context, scope AuthContext
 		if err != nil {
 			return nil, err
 		}
-		providerID, err := service.runtimeProviderSelection(ctx, headers, *product, input)
+		providerID, err := service.runtimeProviderID(ctx, headers, *product)
 		if err != nil {
 			return nil, err
 		}
@@ -424,7 +488,11 @@ func isTurnSettingsSuffix(suffix string) bool {
 	return len(parts) == 3 && parts[0] == "turns" && parts[1] != "" && parts[2] == "settings"
 }
 
-func (service *Service) runtimeProviderSelection(ctx context.Context, headers http.Header, product Conversation, input map[string]any) (*string, error) {
+func isInteractionResponseSuffix(suffix string) bool {
+	return strings.HasPrefix(suffix, "/interactions/")
+}
+
+func (service *Service) runtimeProviderID(ctx context.Context, headers http.Header, product Conversation) (*string, error) {
 	response, err := service.runtime.Do(ctx, RuntimeRequest{Method: http.MethodGet, Path: runtimePath(product, ""), Headers: headers})
 	if err != nil {
 		return nil, err
@@ -432,25 +500,6 @@ func (service *Service) runtimeProviderSelection(ctx context.Context, headers ht
 	value, err := requireRuntimeJSON(response)
 	if err != nil {
 		return nil, err
-	}
-	// Renew the capability for the provider which issued the waiting tool call.
-	// Only persisted message metadata belongs to Runtime's execution boundary.
-	message, _ := input["message"].(map[string]any)
-	if input["trigger"] == "submit-message" && message["role"] == "assistant" {
-		target, _ := input["messageId"].(string)
-		items, _ := value["messages"].([]any)
-		for _, item := range items {
-			row, _ := item.(map[string]any)
-			if row["id"] != target || row["role"] != "assistant" {
-				continue
-			}
-			content, _ := row["content"].(map[string]any)
-			metadata, _ := content["metadata"].(map[string]any)
-			if providerID, _ := metadata["providerId"].(string); providerID != "" {
-				return &providerID, nil
-			}
-		}
-		return nil, BadRequest("tool continuation has no recorded model binding")
 	}
 	providerID, _ := value["provider_id"].(string)
 	if providerID == "" {
@@ -603,7 +652,7 @@ type durableRuntimeRequest struct {
 	Body   json.RawMessage `json:"body,omitempty"`
 }
 
-func createConversationIntent(input CreateConversationInput) (ConversationIntent, error) {
+func createConversationIntent(input CreateConversationInput, provider RuntimeProviderCapability) (ConversationIntent, error) {
 	pluginSelections, err := normalizePluginSelections(input.PluginSelections)
 	if err != nil {
 		return ConversationIntent{}, BadRequest(err.Error())
@@ -612,7 +661,7 @@ func createConversationIntent(input CreateConversationInput) (ConversationIntent
 	if err = normalizePluginBindingsSource(&input); err != nil {
 		return ConversationIntent{}, BadRequest(err.Error())
 	}
-	body, err := json.Marshal(struct {
+	identityBody, err := json.Marshal(struct {
 		RequestID         string  `json:"request_id"`
 		ProviderID        *string `json:"provider_id,omitempty"`
 		ReasoningEffort   *string `json:"reasoning_effort,omitempty"`
@@ -624,10 +673,31 @@ func createConversationIntent(input CreateConversationInput) (ConversationIntent
 	if err != nil {
 		return ConversationIntent{}, err
 	}
+	identityRequest, err := encodeDurableRuntimeRequest(durableRuntimeRequest{
+		Method: http.MethodPost,
+		Path:   "/v1/sessions",
+		Body:   identityBody,
+	})
+	if err != nil {
+		return ConversationIntent{}, err
+	}
+	runtimeBody, err := json.Marshal(struct {
+		RequestID         string  `json:"request_id"`
+		ProviderID        string  `json:"provider_id"`
+		Model             string  `json:"model"`
+		ReasoningEffort   *string `json:"reasoning_effort,omitempty"`
+		AuthorizationMode *string `json:"authorization_mode,omitempty"`
+	}{
+		RequestID: input.RequestID, ProviderID: provider.ID, Model: provider.Model,
+		ReasoningEffort: input.ReasoningEffort, AuthorizationMode: input.AuthorizationMode,
+	})
+	if err != nil {
+		return ConversationIntent{}, err
+	}
 	runtimeRequest, err := encodeDurableRuntimeRequest(durableRuntimeRequest{
 		Method: http.MethodPost,
 		Path:   "/v1/sessions",
-		Body:   body,
+		Body:   runtimeBody,
 	})
 	if err != nil {
 		return ConversationIntent{}, err
@@ -635,8 +705,8 @@ func createConversationIntent(input CreateConversationInput) (ConversationIntent
 	return ConversationIntent{
 		Operation:               ConversationCreate,
 		Input:                   input,
-		CreateFingerprint:       fingerprintConversationIntent(runtimeRequest, pluginSelections, input.PluginBindingsSource),
-		LegacyCreateFingerprint: legacyFingerprintConversationIntent(runtimeRequest, pluginSelections),
+		CreateFingerprint:       fingerprintConversationIntent(identityRequest, pluginSelections, input.PluginBindingsSource),
+		LegacyCreateFingerprint: legacyFingerprintConversationIntent(identityRequest, pluginSelections),
 		RuntimeRequest:          runtimeRequest,
 	}, nil
 }
@@ -916,4 +986,27 @@ func (service *Service) ResolveStepProvider(ctx context.Context, sessionID, prov
 		return RuntimeProviderCapability{}, err
 	}
 	return service.capabilities.ResolveProvider(ctx, scope, &providerID)
+}
+
+// ResolveTurnCapabilities renews all secret-bearing authority from the
+// Chat-owned Session mapping. Runtime supplies only immutable, non-secret
+// bindings captured in its recovery journal.
+func (service *Service) ResolveTurnCapabilities(
+	ctx context.Context,
+	sessionID string,
+	providerID string,
+	activations []ConversationPluginSelection,
+) (TurnCapabilities, error) {
+	if service.capabilities == nil {
+		return TurnCapabilities{}, errors.New("turn capability resolver unavailable")
+	}
+	scope, err := service.repository.StepProviderOwner(ctx, sessionID)
+	if err != nil {
+		return TurnCapabilities{}, err
+	}
+	selections, err := normalizePluginSelections(activations)
+	if err != nil {
+		return TurnCapabilities{}, BadRequest(err.Error())
+	}
+	return service.capabilities.ResolveTurn(ctx, scope, &providerID, selections)
 }

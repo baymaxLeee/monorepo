@@ -1,10 +1,16 @@
 import { type Chat } from "@ai-sdk/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render as renderUI, screen } from "@testing-library/react";
+import { fireEvent, render as renderUI, screen, waitFor } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { createRef, useState } from "react";
 import { expect, test, vi } from "vitest";
 
+import {
+  type InteractionPresentationBinding,
+  type InteractionResponseController,
+  type SubmitInteractionResponse,
+  useInteractionResponseController,
+} from "../hooks/useInteractionResponseController";
 import type { ChatUIMessage } from "../lib/chat-message";
 import { ChatActivePlan } from "./ChatActivePlan";
 import type { ActiveTodoList } from "./ChatPlanState";
@@ -13,12 +19,10 @@ vi.mock("@repo/api/chat", async (load) => ({ ...(await load()), listMessageFeedb
 
 vi.mock("./ChatStream", () => ({
   ChatStream: ({
-    onAnswerClientTool,
-    onToolApproval,
+    interactionController,
     onActivePlanChange,
   }: {
-    onAnswerClientTool: (toolName: string, toolCallId: string, output: unknown) => void;
-    onToolApproval: (id: string, approved: boolean) => void;
+    interactionController: InteractionResponseController;
     onActivePlanChange: (plan: ActiveTodoList) => void;
   }) => {
     const [delta, setDelta] = useState(0);
@@ -41,11 +45,24 @@ vi.mock("./ChatStream", () => ({
         </button>
         <button
           type="button"
-          onClick={() => onAnswerClientTool("ask_user", "ask", { answers: { scope: { answers: ["云端"] } } })}
+          onClick={() => {
+            const binding = interactionController.bindingFor("assistant", "ask");
+            if (binding)
+              void interactionController.submit(binding, {
+                data: { answers: { scope: { answers: ["云端"] } } },
+              });
+          }}
         >
           回答客户端工具
         </button>
-        <button type="button" onClick={() => onToolApproval("approval", true)}>
+        <button
+          type="button"
+          onClick={() => {
+            const binding = interactionController.bindingFor("assistant", "approval");
+            if (binding?.approvalOptions)
+              void interactionController.submit(binding, { optionId: binding.approvalOptions.acceptOptionId });
+          }}
+        >
           回答工具授权
         </button>
       </>
@@ -63,14 +80,40 @@ function render(element: ReactElement) {
   });
 }
 
+function InteractionSessionView({
+  bindings,
+  submitInteractionResponse,
+}: {
+  bindings: readonly InteractionPresentationBinding[];
+  submitInteractionResponse: SubmitInteractionResponse;
+}) {
+  const interactionController = useInteractionResponseController({
+    conversationId: "conversation",
+    bindings,
+    submitInteractionResponse,
+  });
+  return (
+    <ConversationSessionView
+      feedbackMode="cloud"
+      title="会话"
+      chat={{} as Chat<ChatUIMessage>}
+      interactionController={interactionController}
+      conversationId="conversation"
+      loading={false}
+      branches={[]}
+      scrollRef={createRef()}
+      onStatusChange={vi.fn()}
+      composer={() => <div>输入区</div>}
+    />
+  );
+}
+
 test("steering, settings, compaction and the collapsed todo survive transcript updates together", () => {
-  const pending = { current: false };
   render(
     <ConversationSessionView
       feedbackMode="cloud"
       title="会话"
       chat={{} as Chat<ChatUIMessage>}
-      clientToolContinuation={{ canContinue: () => true, pending }}
       conversationId="conversation"
       loading={false}
       branches={[]}
@@ -101,49 +144,50 @@ test("steering, settings, compaction and the collapsed todo survive transcript u
   expect(screen.getByRole("button", { name: "流式正文 1" })).toBeTruthy();
 });
 
-test("normalizes client tool answers and submits them through the shared Chat instance", () => {
-  const addToolOutput = vi.fn();
-  const addToolApprovalResponse = vi.fn();
-  const pending = { current: false };
+test("submits client answers and approvals through the shared Interaction port", async () => {
+  const submitInteractionResponse = vi.fn(async () => {});
   render(
-    <ConversationSessionView
-      feedbackMode="cloud"
-      title="会话"
-      chat={{ addToolOutput, addToolApprovalResponse } as unknown as Chat<ChatUIMessage>}
-      clientToolContinuation={{
-        canContinue: () => true,
-        pending,
-        requestOptions: { body: { expected_revision: 3 } },
-      }}
-      conversationId="conversation"
-      loading={false}
-      branches={[]}
-      scrollRef={createRef()}
-      onStatusChange={vi.fn()}
-      composer={() => <div>输入区</div>}
+    <InteractionSessionView
+      bindings={[
+        {
+          assistantMessageId: "assistant",
+          toolCallId: "ask",
+          interactionId: "question",
+          subjectRevision: 2,
+          idempotencyKey: "question-response",
+          status: "open",
+        },
+        {
+          assistantMessageId: "assistant",
+          toolCallId: "approval",
+          interactionId: "approval-interaction",
+          subjectRevision: 4,
+          idempotencyKey: "approval-response",
+          status: "open",
+          approvalOptions: { acceptOptionId: "allow", declineOptionId: "deny" },
+        },
+      ]}
+      submitInteractionResponse={submitInteractionResponse}
     />,
   );
 
   fireEvent.click(screen.getByRole("button", { name: "回答客户端工具" }));
+  await waitFor(() =>
+    expect(submitInteractionResponse).toHaveBeenCalledWith({
+      interactionId: "question",
+      subjectRevision: 2,
+      idempotencyKey: "question-response",
+      value: { data: { answers: { scope: { answers: ["云端"] } } } },
+    }),
+  );
 
-  expect(pending.current).toBe(true);
-  expect(addToolOutput).toHaveBeenCalledWith({
-    tool: "ask_user",
-    toolCallId: "ask",
-    output: {
-      ok: true,
-      status: "completed",
-      data: { answers: { scope: { answers: ["云端"] } } },
-    },
-    options: { body: { expected_revision: 3 } },
-  });
-
-  pending.current = false;
   fireEvent.click(screen.getByRole("button", { name: "回答工具授权" }));
-  expect(pending.current).toBe(true);
-  expect(addToolApprovalResponse).toHaveBeenCalledWith({
-    id: "approval",
-    approved: true,
-    options: { body: { expected_revision: 3 } },
-  });
+  await waitFor(() =>
+    expect(submitInteractionResponse).toHaveBeenCalledWith({
+      interactionId: "approval-interaction",
+      subjectRevision: 4,
+      idempotencyKey: "approval-response",
+      value: { optionId: "allow" },
+    }),
+  );
 });

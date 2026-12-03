@@ -4,19 +4,13 @@ import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 
 import type { LanguageModelV4StreamPart } from "@ai-sdk/provider";
-import {
-  type AgentPluginManifest,
-  type ResolvedTurnPluginSnapshot,
-  applyToolApprovalResponse,
-  defineAgentTool,
-} from "@repo/agent-runtime";
+import { type AgentPluginManifest, type ResolvedTurnPluginSnapshot, defineAgentTool } from "@repo/agent-runtime";
 import { isToolUIPart, tool } from "ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
 import type { DesktopEvent, LocalPluginActivation } from "../contracts/bridge.generated";
 import type { InferenceRequest } from "../contracts/inference.generated";
-import { LocalJournal } from "../electron/runtime/journal";
 import { importLocalPlugin, listLocalPlugins } from "../electron/runtime/local-plugins";
 import { DesktopSessionManager, type DesktopSessionOptions } from "../electron/runtime/session-manager";
 
@@ -125,6 +119,35 @@ function pendingApproval(thread: ReturnType<DesktopSessionManager["get"]>) {
     for (const part of parts) if (isToolUIPart(part) && part.state === "approval-requested") return part.approval.id;
   }
   throw new Error("missing approval");
+}
+
+function interactionFor(
+  thread: ReturnType<DesktopSessionManager["get"]>,
+  predicate: (binding: (typeof thread.interactionBindings)[number]) => boolean,
+) {
+  const binding = thread.interactionBindings.find(predicate);
+  if (!binding) throw new Error("missing projected Interaction binding");
+  return binding;
+}
+
+async function submitApproval(runtime: DesktopSessionManager, id: string, approved: boolean) {
+  const binding = interactionFor(runtime.get(id), (candidate) => candidate.approvalOptions !== undefined);
+  return runtime.submitInteractionResponse(id, {
+    interactionId: binding.interactionId,
+    subjectRevision: binding.subjectRevision,
+    idempotencyKey: binding.idempotencyKey,
+    value: { optionId: approved ? binding.approvalOptions!.acceptOptionId : binding.approvalOptions!.declineOptionId },
+  });
+}
+
+async function submitClientOutput(runtime: DesktopSessionManager, id: string, toolCallId: string, data: unknown) {
+  const binding = interactionFor(runtime.get(id), (candidate) => candidate.toolCallId === toolCallId);
+  return runtime.submitInteractionResponse(id, {
+    interactionId: binding.interactionId,
+    subjectRevision: binding.subjectRevision,
+    idempotencyKey: binding.idempotencyKey,
+    value: { data: data as never },
+  });
 }
 
 function docsSnapshot(): ResolvedTurnPluginSnapshot {
@@ -259,19 +282,25 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     runtime.send(thread.id, user("原问题"), prompt);
     const original = (await done(runtime, thread.id)).messages;
     const first = original.at(-1)!.id;
-    runtime.changeHistory(thread.id, first, { type: "regenerate", target: first });
+    await runtime.changeHistory(thread.id, first, { type: "regenerate", target: first });
     const regenerated = await done(runtime, thread.id);
+    const regeneratedPrompt = regenerated.messages[0]!.id;
     const second = regenerated.messages.at(-1)!.id;
-    expect(regenerated.messages.map((m) => m.id)).toEqual([prompt, second]);
+    expect(regenerated.messages.map((m) => m.id)).toEqual([regeneratedPrompt, second]);
+    expect(regenerated.messages[0]?.parts).toEqual(user("原问题"));
     expect(regenerated.branches[0]?.candidates.map((c) => c.message_id)).toEqual([first, second]);
-    expect(() => runtime.changeHistory(thread.id, first, { type: "select", target: first })).toThrow("历史已变化");
-    runtime.changeHistory(thread.id, second, { type: "edit", target: prompt, parts: user("新问题") });
+    await expect(runtime.changeHistory(thread.id, first, { type: "select", target: first })).rejects.toThrow(
+      "历史已变化",
+    );
+    await runtime.changeHistory(thread.id, second, { type: "edit", target: regeneratedPrompt, parts: user("新问题") });
     const edited = await done(runtime, thread.id);
     expect(edited.messages[0]?.parts).toEqual(user("新问题"));
-    runtime.changeHistory(thread.id, edited.messages.at(-1)!.id, { type: "select", target: second });
-    runtime.changeHistory(thread.id, second, { type: "select", target: first });
+    await runtime.changeHistory(thread.id, edited.messages.at(-1)!.id, { type: "select", target: second });
+    await runtime.changeHistory(thread.id, second, { type: "select", target: first });
     const fork = await runtime.forkThread(thread.id, first);
-    expect(runtime.get(fork).messages).toEqual(original);
+    const forked = runtime.get(fork).messages;
+    expect(forked.slice(0, -1)).toEqual(original);
+    expect(forked.at(-1)).toMatchObject({ role: "assistant", parts: [] });
     await runtime.close();
     runtimes.splice(runtimes.indexOf(runtime), 1);
     const reopened = new DesktopSessionManager(options);
@@ -498,15 +527,12 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     );
     await writeFile(join(f.thread.workspace, "evidence.txt"), "evidence ".repeat(1500));
     f.runtime.send(f.thread.id, user("read evidence"), randomUUID());
-    const reader = new LocalJournal(f.options.directory);
-    try {
-      await expect.poll(() => reader.getCheckpoint(f.thread.id)?.state.version).toBe("step-compaction-v2");
-      await expect.poll(() => JSON.stringify(reader.get(f.thread.id).messages)).toContain('"state":"output-available"');
-      expect(reader.get(f.thread.id).status).toBe("running");
-    } finally {
-      resume();
-      reader.close();
-    }
+    await expect
+      .poll(() => JSON.stringify(f.runtime.store.thread(f.thread.id).messages))
+      .toContain('"state":"output-available"');
+    const compacting = f.runtime.store.thread(f.thread.id);
+    expect(compacting.status, compacting.error ?? undefined).toBe("running");
+    resume();
     expect((await done(f.runtime, f.thread.id)).status).toBe("idle");
     expect(compactionCalls).toBe(2);
     expect(compactionEfforts).toEqual(["medium", "medium"]);
@@ -542,6 +568,48 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       (event, index) => index < compactionStarted && event.type === "usage" && event.usedTokens >= 2_000,
     );
     expect(usageBeforeCompaction).toBeGreaterThanOrEqual(0);
+    const projection = f.runtime.store.view(f.thread.id);
+    const contextRuns = Object.values(projection.modelRuns).filter((run) => "changeId" in run.owner);
+    expect(contextRuns).toHaveLength(1);
+    expect(contextRuns[0]).toMatchObject({ status: "settled", outcome: "completed" });
+    expect(Object.values(projection.contextChanges)).toEqual([
+      expect.objectContaining({ status: "settled", outcome: "completed" }),
+    ]);
+  });
+
+  it("fails closed before transport when the resolved model drifts from the persisted binding", async () => {
+    const call = vi.fn<DesktopSessionOptions["call"]>(async () => reply(text()));
+    const config = vi
+      .fn<DesktopSessionOptions["config"]>()
+      .mockResolvedValueOnce({
+        providerId: "provider",
+        providerName: "test",
+        reasoningEffort: "medium",
+        model: "test",
+        contextWindow: 100_000,
+        maxOutputTokens: 4_000,
+        instructions: "",
+      })
+      .mockResolvedValue({
+        providerId: "provider",
+        providerName: "test",
+        reasoningEffort: "medium",
+        model: "drifted-model",
+        contextWindow: 100_000,
+        maxOutputTokens: 4_000,
+        instructions: "",
+      });
+    const f = await fixture(call, { config });
+
+    f.runtime.send(f.thread.id, user("must not reach transport"), randomUUID());
+    const failed = await done(f.runtime, f.thread.id);
+
+    expect(failed.status).toBe("error");
+    expect(failed.error).toContain("model settings changed without renewing the admitted provider capability");
+    expect(config).toHaveBeenCalledTimes(2);
+    expect(call).not.toHaveBeenCalled();
+    expect(f.runtime.store.settings(f.thread.id)).toMatchObject({ providerId: "provider", model: "test" });
+    expect(Object.values(f.runtime.store.view(f.thread.id).modelRuns)).toHaveLength(0);
   });
 
   it("switches the actual model, effort and tool policy at the next sample of the same Turn", async () => {
@@ -575,7 +643,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
           settingsAppliedBeforeSecondRequest = events.some(
             (event) =>
               event.type === "stream" &&
-              event.chunk?.type === "data-thread-settings" &&
+              event.chunk?.type === "data-session-settings" &&
               (event.chunk.data as { effectiveAt?: string }).effectiveAt === "current-step",
           );
           return reply([
@@ -603,7 +671,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       expect(
         events.flatMap((event) =>
           event.type === "stream" &&
-          event.chunk?.type === "data-thread-settings" &&
+          event.chunk?.type === "data-session-settings" &&
           (event.chunk.data as { effectiveAt?: string }).effectiveAt === "next-step"
             ? [event.chunk.data]
             : [],
@@ -613,14 +681,14 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
           providerId: "provider-2",
           reasoningEffort: "high",
           authorizationMode: "ask-for-approval",
-          settingsRevision: "3",
+          settingsRevision: "2",
           effectiveAt: "next-step",
         },
         {
           providerId: "provider-2",
           reasoningEffort: "high",
           authorizationMode: "full-access",
-          settingsRevision: "5",
+          settingsRevision: "3",
           effectiveAt: "next-step",
         },
       ]);
@@ -638,13 +706,13 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     expect(settingsAppliedBeforeSecondRequest).toBe(true);
     expect(
       events.flatMap((event) =>
-        event.type === "stream" && event.chunk?.type === "data-thread-settings" ? [event.chunk.data] : [],
+        event.type === "stream" && event.chunk?.type === "data-session-settings" ? [event.chunk.data] : [],
       ),
     ).toContainEqual({
       providerId: "provider-2",
       reasoningEffort: "high",
       authorizationMode: "full-access",
-      settingsRevision: "5",
+      settingsRevision: "3",
       effectiveAt: "current-step",
     });
     expect(JSON.stringify(requests[1]?.options.prompt)).toContain("original");
@@ -652,10 +720,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     const toolResults = JSON.stringify(requests[2]?.options.prompt.filter((message) => message.role === "tool"));
     expect(toolResults).toContain("blocked.txt");
     expect(toolResults).not.toMatch(/denied|read.only|not permitted|not allowed/i);
-    expect(f.runtime.journal.get(id).messages.at(-1)?.metadata).toMatchObject({
-      providerId: "provider-2",
-      model: "provider-2",
-    });
+    expect(f.runtime.store.settings(id)).toMatchObject({ providerId: "provider-2", model: "provider-2" });
     expect(f.options.config).toHaveBeenCalledTimes(4);
   });
 
@@ -721,11 +786,6 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     f.runtime.send(f.thread.id, user("proofread"), randomUUID());
     const thread = await done(f.runtime, f.thread.id);
     expect(thread.status).toBe("idle");
-    const snapshot = f.runtime.journal.getPluginSnapshot(thread.turnId!);
-    expect(snapshot?.plugins.map(({ manifest }) => manifest.id)).toEqual([
-      platform.plugins[0].manifest.id,
-      "writing@local",
-    ]);
     expect(JSON.stringify(requests[0]?.options.prompt)).toContain("writing@local:proofread");
     expect(JSON.stringify(requests[1]?.options.prompt)).toContain("Use the local spelling guide.");
     expect(JSON.stringify(resolvePlatform.mock.calls)).not.toContain("writing@local");
@@ -791,9 +851,6 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     expect(requests).toHaveLength(2);
     expect(requests[0].options.tools?.map((candidate) => candidate.name)).not.toContain("mcp__docs__search");
     expect(requests[1].options.tools?.map((candidate) => candidate.name)).toContain("mcp__docs__search");
-    const persisted = f.runtime.journal.getPluginSnapshot(f.runtime.get(f.thread.id).turnId!);
-    expect(persisted?.plugins[0]?.manifest.id).toBe(manifest.id);
-    expect(JSON.stringify(persisted)).not.toContain("desktop-secret");
     expect(dispose).toHaveBeenCalledOnce();
   });
 
@@ -810,7 +867,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     expect(initialTools).toEqual(expect.arrayContaining(["bash", "read_file", "apply_patch", "write_file"]));
     expect(initialTools).toContain("tool_search");
     expect(initialTools).toContain("ask_user");
-    expect(initialTools).toContain("subagents");
+    expect(initialTools).toEqual(expect.arrayContaining(["spawn_agent", "wait_agent", "list_agents"]));
     expect(initialTools).toContain("code_mode");
     expect(initialTools).not.toContain("generate_images");
     expect(initialTools).not.toContain("generate_video");
@@ -1051,7 +1108,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       },
     });
 
-    f.runtime.continueClientTool(f.thread.id, turnId, response);
+    await submitClientOutput(f.runtime, f.thread.id, "ask-framework", pending.output);
     const completed = await done(f.runtime, f.thread.id);
     expect(completed.status).toBe("idle");
     expect(completed.turnId).toBe(turnId);
@@ -1096,8 +1153,8 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       state: "output-available",
       output: { ok: true, status: "completed", data: "not-a-snapshot" },
     });
-    expect(() => f.runtime.continueClientTool(f.thread.id, turnId, invalid)).toThrow(
-      "snapshot continuation has invalid output",
+    await expect(submitClientOutput(f.runtime, f.thread.id, "page-snapshot", invalidPending.output)).rejects.toThrow(
+      "snapshot 客户端工具响应无效",
     );
     expect(f.runtime.get(f.thread.id).status).toBe("waiting");
 
@@ -1106,7 +1163,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       output: { ok: true, status: "completed", data: [] },
     });
 
-    f.runtime.continueClientTool(f.thread.id, turnId, response);
+    await submitClientOutput(f.runtime, f.thread.id, "page-snapshot", pending.output);
     const completed = await done(f.runtime, f.thread.id);
     expect(completed.status).toBe("idle");
     expect(completed.turnId).toBe(turnId);
@@ -1218,7 +1275,13 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     });
     nextCall = write("other", "foreign\n");
     f.runtime.send(other.id, user("尝试另一个会话的终端"), randomUUID());
-    expect(JSON.stringify((await done(f.runtime, other.id)).messages)).toContain("Unknown process session");
+    const denied = (await done(f.runtime, other.id)).messages
+      .flatMap((message) => message.parts)
+      .find((part) => isToolUIPart(part) && part.toolCallId === "other");
+    expect(denied).toMatchObject({
+      state: "output-error",
+      errorText: expect.stringContaining("Unknown process session"),
+    });
     nextCall = write("resume", "same-thread\n\u0004");
     f.runtime.send(f.thread.id, user("继续终端"), randomUUID());
     const resumed = (await done(f.runtime, f.thread.id)).messages
@@ -1390,20 +1453,11 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     await done(runtime, thread.id);
     const turnId = live?.thread.turnId;
     if (!live || !turnId) throw new Error("missing live approval");
-    const response = applyToolApprovalResponse(live.thread.messages, {
-      approvalId: pendingApproval(live.thread),
-      approved: true,
-    }).at(-1)!;
-    const forged = structuredClone(response);
-    const previous = forged.parts.find((part) => isToolUIPart(part) && part.toolCallId === "previous");
-    if (!previous || !isToolUIPart(previous) || previous.state !== "output-available")
-      throw new Error("missing completed Bash");
-    previous.output = "changed";
-    runtime.continueClientTool(thread.id, turnId, forged);
+    await submitApproval(runtime, thread.id, true);
     const completed = await done(runtime, thread.id);
     expect(completed.status).toBe("idle");
     expect(JSON.stringify(completed.messages)).not.toContain('"output":"changed"');
-    expect(() => runtime.continueClientTool(thread.id, turnId, response)).toThrow("轮次已经变化");
+    expect(await submitApproval(runtime, thread.id, true)).toBeNull();
     expect(await readFile(join(thread.workspace, "marker.txt"), "utf8")).toBe("x");
   });
 
@@ -1418,7 +1472,6 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     await f.runtime.setAuthorizationMode(id, "full-access");
     await f.runtime.setModelBinding(id, "provider-2", "high");
     const config = f.options.config;
-    const snapshot = f.runtime.journal.getPluginSnapshot(waiting.turnId!);
     let runtime = f.runtime;
     if (restart) {
       await runtime.close();
@@ -1426,23 +1479,18 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       runtime = new DesktopSessionManager(f.options);
       runtimes.push(runtime);
     }
-    const response = applyToolApprovalResponse(waiting.messages, {
-      approvalId,
-      approved: true,
-      reason: undefined,
-    }).at(-1);
-    if (!response || !waiting.turnId) throw new Error("missing approval continuation");
-    const forged = structuredClone(response);
-    const forgedApproval = forged.parts.find(
-      (part) => isToolUIPart(part) && part.state === "approval-responded" && part.approval.id === approvalId,
-    );
-    if (!forgedApproval || !isToolUIPart(forgedApproval) || forgedApproval.state !== "approval-responded") {
-      throw new Error("missing approval response");
-    }
-    Object.assign(forgedApproval.approval, { requestReason: "forged" });
-    expect(() => runtime.continueClientTool(id, waiting.turnId!, forged)).toThrow("approval identity mismatch");
+    if (!waiting.turnId) throw new Error("missing approval Turn");
+    const binding = interactionFor(runtime.get(id), (candidate) => candidate.interactionId === approvalId);
+    await expect(
+      runtime.submitInteractionResponse(id, {
+        interactionId: binding.interactionId,
+        subjectRevision: binding.subjectRevision + 1,
+        idempotencyKey: `${binding.idempotencyKey}:stale`,
+        value: { optionId: binding.approvalOptions!.acceptOptionId },
+      }),
+    ).rejects.toThrow("is no longer open at subject revision");
     expect(runtime.get(id).status).toBe("waiting");
-    runtime.continueClientTool(id, waiting.turnId, response);
+    await submitApproval(runtime, id, true);
     const completed = await done(runtime, id);
     expect(completed.error).toBeNull();
     expect(completed.status).toBe("idle");
@@ -1450,7 +1498,6 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     expect(config).toHaveBeenLastCalledWith("provider-2", "high", expect.any(AbortSignal));
     expect(call.mock.calls.at(-1)?.[0]).toMatchObject({ providerId: "provider-2", reasoningEffort: "high" });
     expect(runtime.get(id)).toMatchObject({ providerId: "provider-2", authorizationMode: "full-access" });
-    expect(runtime.journal.getPluginSnapshot(waiting.turnId!)).toEqual(snapshot);
     expect(await readFile(join(f.thread.workspace, "marker.txt"), "utf8")).toBe("x");
   });
 
@@ -1484,10 +1531,8 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     );
     f.runtime.send(f.thread.id, user("run"), randomUUID());
     const waiting = await done(f.runtime, f.thread.id);
-    const approvalId = pendingApproval(waiting);
-    const response = applyToolApprovalResponse(waiting.messages, { approvalId, approved: true }).at(-1);
-    if (!response || !waiting.turnId) throw new Error("missing approval continuation");
-    f.runtime.continueClientTool(f.thread.id, waiting.turnId, response);
+    if (!waiting.turnId) throw new Error("missing approval Turn");
+    await submitApproval(f.runtime, f.thread.id, true);
     const completed = await done(f.runtime, f.thread.id);
     const marker = join(f.thread.workspace, "marker.txt");
     if (changed) {
@@ -1498,11 +1543,10 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       expect(completed.error).toBeNull();
       expect(await readFile(marker, "utf8")).toBe("x");
       expect(load.mock.calls[1]?.[0]).toMatchObject({
-        snapshotId: original.snapshotId,
+        snapshotId: refreshed.snapshotId,
         connectionGrants: refreshed.connectionGrants,
       });
     }
-    expect(f.runtime.journal.getPluginSnapshot(waiting.turnId!)).not.toHaveProperty("connectionGrants");
   });
 
   it("uses the common Bash policy and terminal result without a local-only approval gate", async () => {
@@ -1570,7 +1614,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     const steps = f.runtime.get(id).messages.flatMap((m) => m.parts);
     const command = steps.find((p) => p.type === "tool-bash");
     expect(JSON.stringify(command)).toContain(token);
-    expect(f.runtime.journal.get(id).messages[0]?.parts).toEqual(user(JSON.stringify(source)));
+    expect(f.runtime.store.thread(id).messages[0]?.parts).toEqual(user(JSON.stringify(source)));
     await f.runtime.close();
     runtimes.splice(runtimes.indexOf(f.runtime), 1);
     const reopened = new DesktopSessionManager(f.options);
@@ -1654,6 +1698,47 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     expect(completed.pendingInputs).toEqual([]);
   });
 
+  it("claims a queued next-turn as a fresh physical attempt after the current Turn settles", async () => {
+    const requests: InferenceRequest[] = [];
+    const f = await fixture(async (request) => {
+      requests.push(request);
+      return reply(
+        requests.length === 1
+          ? [
+              {
+                type: "tool-call",
+                toolCallId: "pause-before-next-turn",
+                toolName: "bash",
+                input: JSON.stringify({ command: "sleep 0.2" }),
+              },
+            ]
+          : text(),
+      );
+    });
+    f.runtime.send(f.thread.id, user("finish the first task"), randomUUID());
+    await expect.poll(() => requests.length).toBe(1);
+    const firstTurnId = f.runtime.get(f.thread.id).turnId!;
+    const queuedId = randomUUID();
+    await expect(
+      f.runtime.submitRunInput(
+        f.thread.id,
+        firstTurnId,
+        user("start the queued task only after the first answer"),
+        queuedId,
+        "next-turn",
+      ),
+    ).resolves.toEqual({ admission: "accepted", turnId: firstTurnId });
+
+    await expect.poll(() => requests.length, { timeout: 8000 }).toBe(3);
+    await expect.poll(() => f.runtime.get(f.thread.id).status, { timeout: 8000 }).toBe("idle");
+    const completed = f.runtime.get(f.thread.id);
+    expect(completed.turnId).not.toBe(firstTurnId);
+    expect(completed.pendingInputs).toEqual([]);
+    expect(completed.messages.filter((message) => message.role === "user")).toHaveLength(2);
+    expect(JSON.stringify(requests[1]?.options.prompt)).not.toContain("start the queued task");
+    expect(JSON.stringify(requests[2]?.options.prompt)).toContain("start the queued task only after the first answer");
+  });
+
   it.each(["resume", "restart", "stop"])("keeps supplements across a tool wait (%s)", async (action) => {
     const reviewed = reviewedBashCall();
     const prompts: InferenceRequest[] = [];
@@ -1695,11 +1780,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       expect(JSON.stringify(prompts.at(-1)?.options.prompt)).not.toContain("include the new detail");
       return;
     }
-    const response = applyToolApprovalResponse(waiting.messages, {
-      approvalId: pendingApproval(waiting),
-      approved: true,
-    }).at(-1)!;
-    runtime.continueClientTool(id, waiting.turnId!, response);
+    await submitApproval(runtime, id, true);
     const completed = await done(runtime, id);
     expect(completed.status).toBe("idle");
     expect(completed.turnId).toBe(waiting.turnId);
@@ -1737,12 +1818,10 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       expect.objectContaining({ id: supplementId, state: "not_delivered", reason: "aborted" }),
     );
     expect(interrupted.messages.filter((message) => message.role === "user")).toHaveLength(1);
-    interrupted.status = "running";
-    f.runtime.journal.save(interrupted);
     await f.runtime.close();
     runtimes.splice(runtimes.indexOf(f.runtime), 1);
     const reopened = new DesktopSessionManager(f.options);
     runtimes.push(reopened);
-    expect(reopened.get(f.thread.id).status).toBe("interrupted");
+    expect(reopened.get(f.thread.id).status).toBe("cancelled");
   });
 });

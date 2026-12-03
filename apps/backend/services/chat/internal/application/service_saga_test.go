@@ -84,6 +84,48 @@ func sagaScope() AuthContext {
 	return AuthContext{UserID: "user", TenantID: "tenant", WorkspaceID: "workspace"}
 }
 
+type sagaCapabilityResolver struct {
+	provider RuntimeProviderCapability
+	err      error
+}
+
+func (stub sagaCapabilityResolver) ResolveProvider(
+	_ context.Context,
+	_ AuthContext,
+	requested *string,
+) (RuntimeProviderCapability, error) {
+	if stub.err != nil {
+		return RuntimeProviderCapability{}, stub.err
+	}
+	provider := stub.provider
+	if provider.ID == "" {
+		provider.ID = "provider"
+	}
+	if requested != nil {
+		provider.ID = *requested
+	}
+	if provider.Model == "" {
+		provider.Model = "model"
+	}
+	return provider, nil
+}
+
+func (sagaCapabilityResolver) ResolveTurn(context.Context, AuthContext, *string, []ConversationPluginSelection) (TurnCapabilities, error) {
+	panic("unexpected Turn capability resolution")
+}
+
+func (sagaCapabilityResolver) ResolveMedia(context.Context, AuthContext) (RuntimeMediaCapabilities, error) {
+	panic("unexpected media capability resolution")
+}
+
+func (sagaCapabilityResolver) ResolvePlugins(context.Context, AuthContext, []ConversationPluginSelection) (map[string]any, error) {
+	panic("unexpected plugin capability resolution")
+}
+
+func sagaProvider() RuntimeProviderCapability {
+	return RuntimeProviderCapability{ID: "provider", Model: "model"}
+}
+
 func pendingConversation(intent ConversationIntent) Conversation {
 	return Conversation{
 		ID:                   "conversation",
@@ -146,7 +188,12 @@ func TestCreateConversationReservesBeforeRuntimeAndBindsThread(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var input CreateConversationInput
+		var input struct {
+			RequestID         string  `json:"request_id"`
+			ProviderID        string  `json:"provider_id"`
+			Model             string  `json:"model"`
+			AuthorizationMode *string `json:"authorization_mode"`
+		}
 		if err := json.Unmarshal(body, &input); err != nil {
 			t.Fatal(err)
 		}
@@ -156,10 +203,13 @@ func TestCreateConversationReservesBeforeRuntimeAndBindsThread(t *testing.T) {
 		if input.AuthorizationMode == nil || *input.AuthorizationMode != authorizationMode {
 			t.Fatalf("authorization mode = %v", input.AuthorizationMode)
 		}
+		if input.ProviderID != "provider" || input.Model != "model" {
+			t.Fatalf("Runtime provider binding = (%q, %q)", input.ProviderID, input.Model)
+		}
 		return runtimeJSON(http.StatusCreated, `{"id":"runtime-thread"}`), nil
 	}}
 
-	result, err := NewService(repository, runtime).Create(
+	result, err := NewService(repository, runtime, sagaCapabilityResolver{}).Create(
 		context.Background(), sagaScope(), make(http.Header), CreateConversationInput{
 			RequestID: "request-1234", AuthorizationMode: &authorizationMode,
 		},
@@ -217,7 +267,7 @@ func TestCreateCanvasConversationNormalizesProductBindingIntoPluginSelection(t *
 		return runtimeJSON(http.StatusCreated, `{"id":"runtime-thread"}`), nil
 	}}
 
-	result, err := NewService(repository, runtime).CreateCanvas(
+	result, err := NewService(repository, runtime, sagaCapabilityResolver{}).CreateCanvas(
 		context.Background(), sagaScope(), make(http.Header),
 		CreateCanvasConversationInput{RequestID: "request-1234", ProjectID: "project", CanvasID: "canvas"},
 	)
@@ -236,7 +286,7 @@ func TestConversationIntentFingerprintIncludesTrustedBindingProvenance(t *testin
 		PluginSelections: []ConversationPluginSelection{{
 			PluginID: canvasPluginID, Bindings: map[string]string{"canvas_id": "canvas", "project_id": "project"},
 		}},
-	})
+	}, sagaProvider())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,12 +296,30 @@ func TestConversationIntentFingerprintIncludesTrustedBindingProvenance(t *testin
 		PluginSelections: []ConversationPluginSelection{{
 			PluginID: canvasPluginID, Bindings: map[string]string{"project_id": "project", "canvas_id": "canvas"},
 		}},
-	})
+	}, sagaProvider())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if left.CreateFingerprint != right.CreateFingerprint {
 		t.Fatalf("equivalent selection order changed fingerprint: %q != %q", left.CreateFingerprint, right.CreateFingerprint)
+	}
+	driftedProvider := sagaProvider()
+	driftedProvider.Model = "model-v2"
+	drifted, err := createConversationIntent(CreateConversationInput{
+		RequestID:            "request-1234",
+		PluginBindingsSource: PluginBindingsTrustedCanvas,
+		PluginSelections: []ConversationPluginSelection{{
+			PluginID: canvasPluginID, Bindings: map[string]string{"project_id": "project", "canvas_id": "canvas"},
+		}},
+	}, driftedProvider)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if left.CreateFingerprint != drifted.CreateFingerprint {
+		t.Fatal("a default provider model refresh changed the client operation fingerprint")
+	}
+	if string(left.RuntimeRequest) == string(drifted.RuntimeRequest) {
+		t.Fatal("durable Runtime create request did not freeze the resolved model")
 	}
 	if left.LegacyCreateFingerprint == "" || left.LegacyCreateFingerprint != right.LegacyCreateFingerprint {
 		t.Fatalf("equivalent legacy fingerprints differ: %q != %q", left.LegacyCreateFingerprint, right.LegacyCreateFingerprint)
@@ -269,7 +337,7 @@ func TestConversationIntentFingerprintIncludesTrustedBindingProvenance(t *testin
 		PluginSelections: []ConversationPluginSelection{{
 			PluginID: canvasPluginID, Bindings: map[string]string{"project_id": "project", "canvas_id": "other"},
 		}},
-	})
+	}, sagaProvider())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -288,7 +356,7 @@ func TestConversationIntentRejectsClientSuppliedPluginBindingsWithoutTrustedProv
 			PluginID: canvasPluginID,
 			Bindings: map[string]string{"project_id": "project", "canvas_id": "canvas"},
 		}},
-	})
+	}, sagaProvider())
 	if err == nil || !strings.Contains(err.Error(), "trusted product host") {
 		t.Fatalf("untrusted bindings error = %v", err)
 	}
@@ -313,7 +381,7 @@ func TestCreateConversationPersistsRuntimeFailureWithoutBinding(t *testing.T) {
 	}
 	runtime := &sagaRuntimeStub{do: func(RuntimeRequest) (*http.Response, error) { return nil, runtimeFailure }}
 
-	_, err := NewService(repository, runtime).Create(
+	_, err := NewService(repository, runtime, sagaCapabilityResolver{}).Create(
 		context.Background(), sagaScope(), make(http.Header), CreateConversationInput{RequestID: "request-1234"},
 	)
 	if !errors.Is(err, runtimeFailure) {
@@ -500,5 +568,26 @@ func TestStreamConversationRejectsLegacyBindingsBeforeRuntime(t *testing.T) {
 	var applicationError *Error
 	if !errors.As(err, &applicationError) || applicationError.Code != "legacy_plugin_bindings_untrusted" {
 		t.Fatalf("legacy binding error = %#v", err)
+	}
+}
+
+func TestGenericConversationProxyRejectsInteractionResponseBypass(t *testing.T) {
+	product := Conversation{
+		ID: "conversation", State: ConversationReady, RuntimeThreadID: "runtime-thread",
+		UserID: "user", TenantID: "tenant", WorkspaceID: "workspace",
+	}
+	repository := &sagaRepositoryStub{get: func(string) (*Conversation, error) { return &product, nil }}
+	runtime := &sagaRuntimeStub{do: func(RuntimeRequest) (*http.Response, error) {
+		t.Fatal("generic Interaction response bypass reached Runtime")
+		return nil, nil
+	}}
+
+	_, err := NewService(repository, runtime).ProxyConversation(
+		context.Background(), sagaScope(), make(http.Header), http.MethodPost, product.ID,
+		"/interactions/interaction/responses", "", strings.NewReader(`{"subject_revision":1,"idempotency_key":"key"}`),
+	)
+	var applicationError *Error
+	if !errors.As(err, &applicationError) || applicationError.Code != "bad_request" {
+		t.Fatalf("generic interaction response error = %#v", err)
 	}
 }

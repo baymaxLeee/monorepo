@@ -29,7 +29,7 @@ export type AgentRunInputPartsItem =
       url: string;
     };
 
-export type AgentRunInput = unknown & {
+export interface AgentRunInput {
   /**
    * @minLength 8
    * @maxLength 64
@@ -43,13 +43,8 @@ export type AgentRunInput = unknown & {
   expected_run_id: string;
   mode: AgentRunInputMode;
   /** @minItems 1 */
-  parts?: AgentRunInputPartsItem[];
-  /**
-   * @minLength 1
-   * @maxLength 64000
-   */
-  text?: string;
-};
+  parts: AgentRunInputPartsItem[];
+}
 
 export type AgentRunInputStatusMode = (typeof AgentRunInputStatusMode)[keyof typeof AgentRunInputStatusMode];
 
@@ -62,10 +57,8 @@ export type AgentRunInputStatusState = (typeof AgentRunInputStatusState)[keyof t
 
 export const AgentRunInputStatusState = {
   accepted: "accepted",
-  dispatching: "dispatching",
   delivered: "delivered",
   not_delivered: "not_delivered",
-  unconfirmed: "unconfirmed",
 } as const;
 
 export interface AgentRunInputStatus {
@@ -506,6 +499,39 @@ export interface MessageBranchGroup {
   selected_message_id: string;
 }
 
+export interface InteractionApprovalOptions {
+  /** @minLength 1 */
+  accept_option_id: string;
+  /** @minLength 1 */
+  decline_option_id: string;
+}
+
+export type InteractionPresentationBindingStatus =
+  (typeof InteractionPresentationBindingStatus)[keyof typeof InteractionPresentationBindingStatus];
+
+export const InteractionPresentationBindingStatus = {
+  open: "open",
+  settled: "settled",
+} as const;
+
+export interface InteractionPresentationBinding {
+  approval_options?: InteractionApprovalOptions;
+  /** @minLength 1 */
+  assistant_message_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 256
+   */
+  idempotency_key: string;
+  /** @minLength 1 */
+  interaction_id: string;
+  status: InteractionPresentationBindingStatus;
+  /** @minimum 0 */
+  subject_revision: number;
+  /** @minLength 1 */
+  tool_call_id: string;
+}
+
 export type PersistedMessageContentMetadata = { [key: string]: unknown };
 
 export type PersistedMessageContentPartsItem = { [key: string]: unknown };
@@ -572,6 +598,7 @@ export interface ConversationDetail {
   /** @nullable */
   history_cursor: string | null;
   id: string;
+  interaction_bindings: InteractionPresentationBinding[];
   /** @nullable */
   latest_run_id: string | null;
   messages: ConversationMessage[];
@@ -657,6 +684,45 @@ export interface HistoryPage {
   /** @nullable */
   history_cursor: string | null;
   messages: ConversationMessage[];
+}
+
+export interface InteractionResponseValue {
+  data?: unknown;
+  /** @minLength 1 */
+  optionId?: string;
+  text?: string;
+}
+
+export interface InteractionResponseInput {
+  /**
+   * @minLength 1
+   * @maxLength 256
+   */
+  idempotency_key: string;
+  /** @minimum 0 */
+  subject_revision: number;
+  value?: InteractionResponseValue;
+}
+
+export type InteractionResponseResultOutcome =
+  (typeof InteractionResponseResultOutcome)[keyof typeof InteractionResponseResultOutcome];
+
+export const InteractionResponseResultOutcome = {
+  applied: "applied",
+  stale: "stale",
+  refused: "refused",
+  failed: "failed",
+  withdrawn: "withdrawn",
+  abandoned: "abandoned",
+  expired: "expired",
+} as const;
+
+export interface InteractionResponseResult {
+  outcome: InteractionResponseResultOutcome;
+  /** @minLength 1 */
+  response_id: string;
+  /** @minimum 0 */
+  revision: number;
 }
 
 export interface LocalInferenceConfigRequest {
@@ -1869,6 +1935,26 @@ export const selectConversationHistory = (
   );
 };
 
+/**
+ * Settle one durable Interaction response and atomically admit the replacement physical attempt for the same logical Turn.
+ */
+export const respondToConversationInteraction = (
+  conversationId: string,
+  interactionId: string,
+  interactionResponseInput: InteractionResponseInput,
+  options?: SecondParameter<typeof apiMutator<InteractionResponseResult>>,
+) => {
+  return apiMutator<InteractionResponseResult>(
+    {
+      url: `/api/chat-server/conversations/${conversationId}/interactions/${interactionId}/responses`,
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      data: interactionResponseInput,
+    },
+    options,
+  );
+};
+
 export const callConversationAppTool = (
   conversationId: string,
   mCPAppCallInput: MCPAppCallInput,
@@ -2084,6 +2170,9 @@ export type AuthorizeConversationFileDeliveryResult = NonNullable<
 export type ForkConversationResult = NonNullable<Awaited<ReturnType<typeof forkConversation>>>;
 export type GetConversationHistoryResult = NonNullable<Awaited<ReturnType<typeof getConversationHistory>>>;
 export type SelectConversationHistoryResult = NonNullable<Awaited<ReturnType<typeof selectConversationHistory>>>;
+export type RespondToConversationInteractionResult = NonNullable<
+  Awaited<ReturnType<typeof respondToConversationInteraction>>
+>;
 export type CallConversationAppToolResult = NonNullable<Awaited<ReturnType<typeof callConversationAppTool>>>;
 export type UpdateConversationModelResult = NonNullable<Awaited<ReturnType<typeof updateConversationModel>>>;
 export type ResumeConversationStreamResult = NonNullable<Awaited<ReturnType<typeof resumeConversationStream>>>;

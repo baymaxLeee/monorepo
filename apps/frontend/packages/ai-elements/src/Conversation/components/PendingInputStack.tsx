@@ -4,7 +4,7 @@ export interface PendingAgentInput {
   id: string;
   text: string;
   mode: "follow-up" | "next-turn";
-  state: "accepted" | "dispatching" | "not_delivered" | "unconfirmed";
+  state: "accepted" | "not_delivered";
 }
 
 export const PendingInputStack = memo(function PendingInputStack({ inputs }: { inputs: readonly PendingAgentInput[] }) {

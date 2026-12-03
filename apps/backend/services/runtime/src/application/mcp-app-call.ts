@@ -6,7 +6,7 @@ import { getServerSettings } from "../config/server.js";
 import { attachPlatformMcpCredential, bindAppReadGrants } from "../infrastructure/clients/plugin-capabilities.js";
 import { logger } from "../infrastructure/observability/logger.js";
 import { ConflictError, ForbiddenError } from "./errors.js";
-import { listMessages } from "./thread-journal.js";
+import { listMessages } from "./session-runtime.js";
 
 export async function callSessionAppTool(
   sessionId: string,

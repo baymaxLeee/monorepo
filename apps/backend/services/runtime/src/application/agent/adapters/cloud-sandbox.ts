@@ -257,7 +257,7 @@ export class RunSandbox implements Experimental_SandboxSession {
       }
       this.sources.set(key, { fingerprint, source });
       if (!file.workspace_path.startsWith(ATTACHMENT_ROOT)) {
-        await this.deps.recordCheckout(this.context, file);
+        await this.deps.recordCheckout(this.context.sessionId, this.context, file);
       }
       imported.push(source);
     }
@@ -727,7 +727,7 @@ rm -- ${shellQuote(absolute)}`,
       const actual = await this.fileDigest(session.id, relative, active).catch(() => null);
       if (actual !== file.sha256) throw error;
     }
-    await this.deps.recordCheckout(this.context, file);
+    await this.deps.recordCheckout(this.context.sessionId, this.context, file);
   }
 
   private async fileDigest(id: string, path: string, signal: AbortSignal) {
@@ -935,7 +935,9 @@ rm -- ${shellQuote(absolute)}`,
     const path = writableSandboxPath(candidate);
     const workspacePath = `/workspace/${path}`;
     if (!isValidWorkspacePath(workspacePath)) throw new Error("Invalid workspace file path.");
-    const baseline = (await this.deps.checkout(this.context)).find((file) => file.workspace_path === workspacePath);
+    const baseline = (await this.deps.checkout(this.context.sessionId, this.context)).find(
+      (file) => file.workspace_path === workspacePath,
+    );
     if (!baseline) {
       const published = (await this.deps.files({ sessionId: this.context.sessionId })).find(
         (file) => file.workspace_state === "live" && file.workspace_path === workspacePath,
@@ -963,14 +965,14 @@ rm -- ${shellQuote(absolute)}`,
       sessionId: this.context.sessionId,
       sandboxAttempt: this.context,
       occurrenceId,
-      toolCallId: publication.toolCallId,
+      callId: publication.toolCallId,
       artifactIndex: publication.artifactIndex,
       workspaceEffectId: effectId,
     };
     const workspaceEffect = {
       id: effectId,
       producer: "artifact-tool" as const,
-      toolCallId: publication.toolCallId,
+      callId: publication.toolCallId,
     };
     if (baseline) {
       const digest = await this.fileDigest(session.id, path, this.operationSignal(signal));

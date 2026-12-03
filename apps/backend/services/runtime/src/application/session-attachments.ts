@@ -6,7 +6,7 @@ import { UploadSessionState } from "@backend/inner-api/gen/storage/v1/storage";
 import { storageClient } from "../infrastructure/clients/storage.js";
 import { ConflictError, NotFoundError, RequestError } from "./errors.js";
 import { publishSessionFile } from "./session-files.js";
-import { getSessionRow } from "./thread-journal.js";
+import { getSessionRecord } from "./session-runtime.js";
 import { ATTACHMENT_ROOT, isValidWorkspacePath } from "./workspace-paths.js";
 
 const attachmentIntentNamespace = "session-attachment";
@@ -35,7 +35,7 @@ export async function prepareSessionAttachment(
     size_bytes: number;
   },
 ) {
-  await getSessionRow(sessionId);
+  await getSessionRecord(sessionId);
   const filename = input.filename.normalize("NFC").trim();
   if (filename.includes("/") || !isValidWorkspacePath(ATTACHMENT_ROOT + filename))
     throw new RequestError("invalid attachment filename");
@@ -61,7 +61,7 @@ export async function completeSessionAttachment(
     upload_id: string;
   },
 ) {
-  await getSessionRow(sessionId);
+  await getSessionRecord(sessionId);
   const storage = storageClient();
   const key = intentId(sessionId, input.client_ref);
   const upload = await storage

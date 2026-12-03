@@ -9,9 +9,9 @@ import { useLocalArtifact } from "../../stores/useLocalArtifact";
 import { LocalSession } from "./LocalSession";
 import { LocalChatTransport } from "./transport";
 
-type ClientToolContinuation = Parameters<
-  typeof ConversationModule.ConversationSessionView
->[0]["clientToolContinuation"];
+type InteractionController = NonNullable<
+  Parameters<typeof ConversationModule.ConversationSessionView>[0]["interactionController"]
+>;
 
 const promptValue: PromptInputValue = {
   text: "创建文件",
@@ -35,7 +35,7 @@ const sessionViewApi = vi.hoisted(() => ({
     messages: Array<{ id: string; role: string; parts: unknown[] }>;
   } | null,
   runActive: false,
-  clientToolContinuation: null as ClientToolContinuation | null,
+  interactionController: null as InteractionController | null,
 }));
 
 vi.mock("@repo/ai-elements", () => ({
@@ -66,23 +66,22 @@ vi.mock("@repo/ai-elements/conversation", async (importOriginal) => ({
     composer,
     issue,
     onOpenWorkspaceFile,
-    clientToolContinuation,
+    interactionController,
     runActive,
   }: {
     chat: {
       resumeStream(): Promise<void>;
-      addToolApprovalResponse(options: { id: string; approved: boolean }): Promise<void>;
       messages: Array<{ id: string; role: string; parts: unknown[] }>;
     };
     composer: (activePlan: null) => ReactNode;
     issue: ReactNode;
     onOpenWorkspaceFile?: (path: string) => void;
-    clientToolContinuation: ClientToolContinuation;
+    interactionController?: InteractionController;
     runActive?: boolean;
   }) => {
     sessionViewApi.chat = chat;
     sessionViewApi.runActive = Boolean(runActive);
-    sessionViewApi.clientToolContinuation = clientToolContinuation;
+    sessionViewApi.interactionController = interactionController ?? null;
     return (
       <div>
         <button disabled={!onOpenWorkspaceFile} onClick={() => onOpenWorkspaceFile?.("report.md")}>
@@ -92,9 +91,8 @@ vi.mock("@repo/ai-elements/conversation", async (importOriginal) => ({
         {composer(null)}
         <button
           onClick={() => {
-            if (!clientToolContinuation.canContinue()) return;
-            clientToolContinuation.pending.current = true;
-            void chat.addToolApprovalResponse({ id: "approval", approved: true });
+            const binding = interactionController?.bindingFor("assistant", "shell");
+            if (interactionController && binding) void interactionController.submit(binding, { optionId: "allow" });
           }}
         >
           共享授权
@@ -160,17 +158,8 @@ vi.mock("@repo/ai-elements/conversation", async (importOriginal) => ({
       </button>
     </span>
   ),
-  ExecutionPolicy: ({
-    disabled,
-    onChange,
-  }: {
-    disabled?: boolean;
-    onChange?: (value: "full-access") => void;
-  }) => (
-    <button
-      disabled={disabled}
-      onClick={() => onChange?.("full-access")}
-    >
+  ExecutionPolicy: ({ disabled, onChange }: { disabled?: boolean; onChange?: (value: "full-access") => void }) => (
+    <button disabled={disabled} onClick={() => onChange?.("full-access")}>
       切换权限
     </button>
   ),
@@ -192,6 +181,7 @@ function fixture(status: LocalThread["status"] = "idle", segment: LocalStream["s
     updatedAt: "",
     pendingInputs: [],
     contextUsage: null,
+    interactionBindings: [],
     messages: [],
     branches: [],
     historyCursor: null,
@@ -216,7 +206,6 @@ function fixture(status: LocalThread["status"] = "idle", segment: LocalStream["s
       return "admitted";
     }),
     getThread: vi.fn(async () => thread),
-    continueClientTool: vi.fn(async () => null),
     submitRunInput: vi.fn(async () => ({ admission: "accepted", turnId: "turn" })),
     setModelBinding: vi.fn(async () => {}),
     setAuthorizationMode: vi.fn(async () => {}),
@@ -231,7 +220,7 @@ beforeEach(() => {
   promptApi.setValue.mockClear();
   sessionViewApi.chat = null;
   sessionViewApi.runActive = false;
-  sessionViewApi.clientToolContinuation = null;
+  sessionViewApi.interactionController = null;
 });
 
 test("keeps the transcript pending while the native runtime is active", () => {
@@ -259,14 +248,35 @@ test("executes an Agent UI client tool and continues the waiting native turn", a
   });
   const transport = new LocalChatTransport(f.bridge, f.thread.id, true);
   const execute = vi.fn(async () => []);
-  render(<LocalSession bridge={f.bridge} initial={f.thread} transport={transport} clientToolExecutor={execute} />);
+  const submitInteractionResponse = vi.fn(async () => {});
+  render(
+    <LocalSession
+      bridge={f.bridge}
+      initial={f.thread}
+      transport={transport}
+      clientToolExecutor={execute}
+      interactionBindings={[
+        {
+          assistantMessageId: "assistant",
+          toolCallId: "snapshot-call",
+          interactionId: "interaction",
+          subjectRevision: 2,
+          idempotencyKey: "response",
+          status: "open",
+        },
+      ]}
+      submitInteractionResponse={submitInteractionResponse}
+    />,
+  );
   fireEvent.click(screen.getByText("发送测试"));
   await waitFor(() => expect(execute).toHaveBeenCalledWith("snapshot", {}, expect.any(Object)));
-  await waitFor(() => expect(f.bridge.continueClientTool).toHaveBeenCalled());
-  expect(f.bridge.continueClientTool).toHaveBeenCalledWith(
-    "local",
-    "turn",
-    expect.objectContaining({ id: "assistant", role: "assistant" }),
+  await waitFor(() =>
+    expect(submitInteractionResponse).toHaveBeenCalledWith({
+      interactionId: "interaction",
+      subjectRevision: 2,
+      idempotencyKey: "response",
+      value: { data: { ok: true, status: "completed", data: [] } },
+    }),
   );
 });
 
@@ -341,13 +351,13 @@ test("shows automatic context compaction until the shared runtime completes it",
   await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
 });
 
-test("hides the live thread settings notice once the next model step captures them", async () => {
+test("hides the live session settings notice once the next model step captures them", async () => {
   const f = fixture("running", {
     id: "segment",
     nextIndex: 1,
     chunks: [
       {
-        type: "data-thread-settings",
+        type: "data-session-settings",
         data: {
           providerId: "provider-2",
           reasoningEffort: "high",
@@ -373,7 +383,7 @@ test("hides the live thread settings notice once the next model step captures th
       segmentId: "segment",
       index: 1,
       chunk: {
-        type: "data-thread-settings",
+        type: "data-session-settings",
         data: {
           providerId: "provider-2",
           reasoningEffort: "high",
@@ -394,7 +404,7 @@ test("stacks pending settings and context compaction in the shared runtime statu
     nextIndex: 2,
     chunks: [
       {
-        type: "data-thread-settings",
+        type: "data-session-settings",
         data: {
           providerId: "provider-2",
           reasoningEffort: "high",
@@ -524,13 +534,11 @@ test.each(["idle", "running", "waiting"] as const)(
     fireEvent.click(screen.getByText("切换推理"));
     await waitFor(() => expect(f.bridge.setModelBinding).toHaveBeenCalledWith("local", "provider-2", "high"));
     fireEvent.click(screen.getByText("切换权限"));
-    await waitFor(() =>
-      expect(f.bridge.setAuthorizationMode).toHaveBeenCalledWith("local", "full-access"),
-    );
+    await waitFor(() => expect(f.bridge.setAuthorizationMode).toHaveBeenCalledWith("local", "full-access"));
   },
 );
 
-test("shared tool approval uses the common assistant-message continuation", async () => {
+test("shared tool approval submits the projected interaction response", async () => {
   const f = fixture("waiting");
   f.thread.messages = [
     {
@@ -547,17 +555,43 @@ test("shared tool approval uses the common assistant-message continuation", asyn
       ],
     },
   ];
-  render(<LocalSession bridge={f.bridge} initial={f.thread} transport={f.transport} />);
+  const submitInteractionResponse = vi.fn(async () => {});
+  render(
+    <LocalSession
+      bridge={f.bridge}
+      initial={f.thread}
+      transport={f.transport}
+      interactionBindings={[
+        {
+          assistantMessageId: "assistant",
+          toolCallId: "shell",
+          interactionId: "interaction",
+          subjectRevision: 4,
+          idempotencyKey: "response",
+          status: "open",
+          approvalOptions: { acceptOptionId: "allow", declineOptionId: "deny" },
+        },
+      ]}
+      submitInteractionResponse={submitInteractionResponse}
+    />,
+  );
   fireEvent.click(screen.getByText("共享授权"));
-  await waitFor(() => expect(f.bridge.continueClientTool).toHaveBeenCalled());
+  await waitFor(() =>
+    expect(submitInteractionResponse).toHaveBeenCalledWith({
+      interactionId: "interaction",
+      subjectRevision: 4,
+      idempotencyKey: "response",
+      value: { optionId: "allow" },
+    }),
+  );
 });
 
-test("provides the shared client-tool continuation policy while the native turn is waiting", () => {
+test("provides the shared interaction controller while the native turn is waiting", () => {
   const f = fixture("waiting");
   render(<LocalSession bridge={f.bridge} initial={f.thread} transport={f.transport} />);
 
-  expect(sessionViewApi.clientToolContinuation?.canContinue()).toBe(true);
-  expect(sessionViewApi.clientToolContinuation?.requestOptions).toBeUndefined();
+  expect(sessionViewApi.interactionController).not.toBeNull();
+  expect(sessionViewApi.interactionController?.bindingFor("assistant", "shell")).toBeUndefined();
 });
 
 test("runtime recovery reloads persisted state and navigation only detaches", async () => {
@@ -606,12 +640,24 @@ test("stopping the native turn also aborts its page permission and suppresses co
         signal.addEventListener("abort", () => resolve(), { once: true });
       }),
   );
+  const submitInteractionResponse = vi.fn(async () => {});
   render(
     <LocalSession
       bridge={f.bridge}
       initial={f.thread}
       transport={new LocalChatTransport(f.bridge, f.thread.id, true)}
       clientToolExecutor={execute}
+      interactionBindings={[
+        {
+          assistantMessageId: "assistant",
+          toolCallId: "write",
+          interactionId: "interaction",
+          subjectRevision: 1,
+          idempotencyKey: "response",
+          status: "open",
+        },
+      ]}
+      submitInteractionResponse={submitInteractionResponse}
     />,
   );
   fireEvent.click(screen.getByText("发送测试"));
@@ -619,5 +665,5 @@ test("stopping the native turn also aborts its page permission and suppresses co
   fireEvent.click(screen.getByText("停止测试"));
   expect(execute.mock.calls[0]?.[2].signal.aborted).toBe(true);
   expect(f.bridge.stop).toHaveBeenCalledWith(f.thread.id);
-  expect(f.bridge.continueClientTool).not.toHaveBeenCalled();
+  expect(submitInteractionResponse).not.toHaveBeenCalled();
 });

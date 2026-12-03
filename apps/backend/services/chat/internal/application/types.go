@@ -132,14 +132,27 @@ type Repository interface {
 }
 
 type RuntimeRequest struct {
-	Method  string
-	Path    string
-	Headers http.Header
-	Body    io.Reader
+	Method              string
+	Path                string
+	Headers             http.Header
+	Body                io.Reader
+	AuthenticatedUserID string
 }
 
 type RuntimeClient interface {
 	Do(context.Context, RuntimeRequest) (*http.Response, error)
+}
+
+type InteractionResponseValue struct {
+	OptionID *string         `json:"optionId,omitempty"`
+	Text     *string         `json:"text,omitempty"`
+	Data     json.RawMessage `json:"data,omitempty"`
+}
+
+type InteractionResponseInput struct {
+	SubjectRevision int64                     `json:"subject_revision"`
+	IdempotencyKey  string                    `json:"idempotency_key"`
+	Value           *InteractionResponseValue `json:"value,omitempty"`
 }
 
 type RuntimeProviderCapability struct {

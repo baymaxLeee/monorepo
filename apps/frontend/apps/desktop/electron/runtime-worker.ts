@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 
 import type { LanguageModelV4StreamPart } from "@ai-sdk/provider";
 import { type ResolvedTurnPluginSnapshot, webSearchOutputSchema } from "@repo/agent-runtime";
-import type { UIMessage } from "ai";
 import { z } from "zod";
 
 import { inferenceConfigSchema } from "../contracts/inference.generated";
@@ -111,7 +110,7 @@ async function dispatch(method: string, payload: unknown) {
   if (!runtime || closing) throw new Error("请先登录并选择有效工作区");
   switch (method) {
     case "list":
-      return runtime.journal.list(
+      return runtime.store.list(
         z
           .strictObject({
             workspace: z.string().min(1).max(4096).optional(),
@@ -120,7 +119,7 @@ async function dispatch(method: string, payload: unknown) {
           .parse(payload),
       );
     case "projects":
-      return runtime.journal.projects();
+      return runtime.store.projects();
     case "create": {
       const p = z
         .object({
@@ -167,10 +166,8 @@ async function dispatch(method: string, payload: unknown) {
     case "openStream":
       return runtime.openStream(idSchema.parse(payload));
     case "get": {
-      const { id, cursor } = z
-        .strictObject({ id: idSchema, cursor: z.string().min(1).max(128).optional() })
-        .parse(payload);
-      return runtime.journal.page(id, cursor);
+      const { id } = z.strictObject({ id: idSchema, cursor: z.string().min(1).max(128).optional() }).parse(payload);
+      return runtime.store.thread(id);
     }
     case "getFeedbackTarget": {
       const p = z.strictObject({ id: idSchema, target: idSchema }).parse(payload);
@@ -182,7 +179,7 @@ async function dispatch(method: string, payload: unknown) {
     }
     case "changeHistory": {
       const p = historyRequest.parse(payload);
-      runtime.changeHistory(p.id, p.expectedLeaf, p.action, p.clientCapabilities);
+      await runtime.changeHistory(p.id, p.expectedLeaf, p.action, p.clientCapabilities);
       return null;
     }
     case "send": {
@@ -196,9 +193,23 @@ async function dispatch(method: string, payload: unknown) {
         .parse(payload);
       return runtime.send(p.id, parseLocalUserMessageParts(p.parts), p.messageId, p.clientCapabilities);
     }
-    case "continueClientTool": {
-      const p = z.object({ id: idSchema, expectedTurnId: idSchema, message: z.unknown() }).parse(payload);
-      return runtime.continueClientTool(p.id, p.expectedTurnId, p.message as UIMessage);
+    case "submitInteractionResponse": {
+      const p = z
+        .strictObject({
+          id: idSchema,
+          command: z.strictObject({
+            interactionId: z.string().min(1).max(512),
+            subjectRevision: z.number().int().nonnegative(),
+            idempotencyKey: z.string().min(1).max(512),
+            value: z.strictObject({
+              optionId: z.string().optional(),
+              text: z.string().optional(),
+              data: z.json().optional(),
+            }),
+          }),
+        })
+        .parse(payload);
+      return runtime.submitInteractionResponse(p.id, p.command);
     }
     case "submitRunInput": {
       const p = z

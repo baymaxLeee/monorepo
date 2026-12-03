@@ -4,7 +4,9 @@ Execution kernel for Web Chat, Desktop, Canvas and future hosts. Read
 [`docs/ADR/session-runtime.md`](../../../../docs/ADR/session-runtime.md) before changing lifecycle or role boundaries.
 
 - Session/Turn/Item/Job/workspace execution facts belong here; Web product presentation stays in Chat.
-- `ToolLoopAgent` is the only interactive loop. A Turn is never a Workflow run.
+- `@repo/agent-runtime` owns the only interactive Turn/Step state machine. AI SDK
+  performs one model step at a time; local tools and blocking Interactions are
+  executed and resumed by the shared Runtime. A Turn is never a Workflow run.
 - Ordinary tools and artifacts run inline through Sandbox. Workflow is only for detached durable Jobs.
 - API admission and Agent claims use committed state; detached jobs cross to the worker through the internal Runtime role contract.
 - Idempotency lookup precedes state conflicts. Same key with different normalized input fails closed.

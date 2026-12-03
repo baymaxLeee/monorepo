@@ -6,7 +6,7 @@ import { TransportError } from "#runtime/transport";
 
 import { sandboxClient } from "../infrastructure/clients/sandbox.js";
 import { getDb } from "../infrastructure/persistence/index.js";
-import { turnLeases, turnSandboxExecutions as sandboxExecutions } from "../infrastructure/persistence/schema.js";
+import { sessionTurnLeases, sessionTurnSandboxExecutions } from "../infrastructure/persistence/schema.js";
 import { ConflictError, RequestError } from "./errors.js";
 import { editableFileByteLimit } from "./file-edit-limits.js";
 import { getSessionFile, type SessionFile } from "./session-files.js";
@@ -45,19 +45,20 @@ export interface CloudWorkspaceEditDependencies {
 const defaults: CloudWorkspaceEditDependencies = {
   async active(input) {
     const [row] = await getDb()
-      .select({ execution: sandboxExecutions })
-      .from(sandboxExecutions)
+      .select({ execution: sessionTurnSandboxExecutions })
+      .from(sessionTurnSandboxExecutions)
       .innerJoin(
-        turnLeases,
+        sessionTurnLeases,
         and(
-          eq(turnLeases.turnId, sandboxExecutions.turnId),
-          eq(turnLeases.attemptEpoch, sandboxExecutions.attemptEpoch),
+          eq(sessionTurnLeases.sessionId, sessionTurnSandboxExecutions.sessionId),
+          eq(sessionTurnLeases.turnId, sessionTurnSandboxExecutions.turnId),
+          eq(sessionTurnLeases.attemptEpoch, sessionTurnSandboxExecutions.attemptEpoch),
         ),
       )
       .where(
         and(
-          eq(sandboxExecutions.threadId, input.sessionId),
-          inArray(sandboxExecutions.state, ["restoring", "active", "finalizing"]),
+          eq(sessionTurnSandboxExecutions.sessionId, input.sessionId),
+          inArray(sessionTurnSandboxExecutions.state, ["restoring", "active", "finalizing"]),
         ),
       )
       .limit(1);
@@ -66,7 +67,7 @@ const defaults: CloudWorkspaceEditDependencies = {
       sandboxId: row.execution.sandboxId,
       state: row.execution.state,
       scope: {
-        session_id: row.execution.threadId,
+        session_id: row.execution.sessionId,
         run_id: row.execution.turnId,
         attempt_epoch: row.execution.attemptEpoch.toString(),
         workspace_generation: row.execution.workspaceGeneration.toString(),

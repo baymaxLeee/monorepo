@@ -1,0 +1,650 @@
+import {
+  planExecution,
+  resumeApprovedExecution,
+  settleExecutionAttempt,
+  type ExecutionPlan,
+  type ExecutionPolicyDecision,
+} from "../harness/call-executor.js";
+import { callRequested, callSettled, toJsonObject, toJsonValue } from "../harness/call-facts.js";
+import { approvalBinding } from "../harness/clearance.js";
+import { modelRunSettledFacts } from "../harness/facts.js";
+import { commitTransitions, fact, transition } from "../harness/session-machine/commit.js";
+import type { Transition } from "../harness/session-machine/commit.js";
+import { claimEffect, settleEffect, type ClaimEffectResult } from "../harness/session-machine/effects.js";
+import { cancelTurn, completeTurn, failTurn, join } from "../harness/session-machine/transitions.js";
+import { canonicalDigest } from "../protocol/canonical.js";
+import type {
+  ErrorInfo,
+  Fact,
+  InteractionRequest,
+  JsonObject,
+  JsonValue,
+  ModelToolOutput,
+  Usage,
+  ValueReference,
+} from "../protocol/session-events/index.js";
+import type { SessionView } from "../protocol/session-projection/index.js";
+import type { RuntimeTurnAttemptSession } from "./runtime-session.js";
+
+export interface RuntimeRecordedCall {
+  readonly callId: string;
+  readonly name: string;
+  readonly input: unknown;
+  readonly ordinal: number;
+  readonly kind?: "tool" | "agent" | "skill" | "control";
+  readonly label?: string;
+  readonly toolMetadata?: unknown;
+  readonly executionOwner?: "runtime" | "client" | "provider";
+  readonly inputSchemaInput?: unknown;
+  readonly providerOptions?: unknown;
+  readonly inputError?: ErrorInfo;
+}
+
+export interface RuntimeRecordedContent {
+  readonly partId: string;
+  readonly kind: string;
+  readonly phase: string;
+  readonly value?: unknown;
+  readonly valueRef?: ValueReference;
+  readonly mediaType?: string;
+  readonly fallbackText?: string;
+  readonly interrupted?: true;
+  readonly ordinal?: number;
+  readonly providerOptions?: unknown;
+}
+
+export interface RuntimeApprovalRequest {
+  readonly interactionId: string;
+  readonly call: RuntimeRecordedCall;
+  readonly subjectRevision: number;
+  readonly request: InteractionRequest;
+  readonly authority: unknown;
+  readonly action: unknown;
+}
+
+/** Provider-owned tool execution returned atomically by the same model transport. */
+export interface RuntimeProviderCallSettlement {
+  readonly outcome: "completed" | "failed";
+  readonly output?: unknown;
+  readonly error?: ErrorInfo;
+  readonly modelOutput: ModelToolOutput;
+  readonly resultProviderOptions?: JsonObject;
+}
+
+export interface RuntimeModelRunResult {
+  readonly stepNumber: number;
+  readonly finishReason?: string;
+  readonly generationId?: string;
+  readonly outcome: "completed" | "failed" | "interrupted" | "abandoned";
+  readonly error?: ErrorInfo;
+  readonly usage?: Usage;
+  readonly parts?: readonly (
+    | { readonly type: "content"; readonly content: RuntimeRecordedContent }
+    | {
+        readonly type: "call";
+        readonly call: RuntimeRecordedCall;
+        readonly approval?: RuntimeApprovalRequest;
+        readonly providerSettlement?: RuntimeProviderCallSettlement;
+      }
+  )[];
+}
+
+export interface RuntimeCallExecutionInput {
+  readonly callId: string;
+  /** ContextChange containing the automatic policy-review ModelRun, if any. */
+  readonly policyReviewChangeId?: string;
+  /** Kernel-owned identity. Omitted only for the first Attempt of a Call. */
+  readonly attemptId?: string;
+  /** Kernel-owned identity. Omitted only for the first Effect of a Call. */
+  readonly effectId?: string;
+  readonly authority: unknown;
+  readonly action: unknown;
+  readonly effectClass: "read" | "write" | "destructive" | "unknown";
+  readonly operationId: string;
+  readonly policy: string;
+}
+
+export interface RuntimeCallExecutionSettlement {
+  readonly callId: string;
+  readonly attemptId?: string;
+  readonly effectId?: string;
+  readonly outcome: "completed" | "failed" | "interrupted" | "sandbox-denied" | "unknown";
+  readonly output?: unknown;
+  readonly error?: ErrorInfo;
+  readonly violation?: JsonValue;
+  readonly requiredAuthorityDigest?: string;
+  readonly modelOutput?: ModelToolOutput;
+  readonly modelOutputRef?: ValueReference;
+  readonly resultProviderOptions?: JsonObject;
+}
+
+function isoNow(): string {
+  return new Date().toISOString();
+}
+
+function sameCall(view: SessionView, input: RuntimeRecordedCall, modelRunId: string): boolean {
+  const call = view.calls[input.callId];
+  return (
+    call !== undefined &&
+    "modelRunId" in call.owner &&
+    call.owner.modelRunId === modelRunId &&
+    call.capability.name === input.name &&
+    call.inputDigest === canonicalInputDigest(input.input)
+  );
+}
+
+function canonicalInputDigest(input: unknown): string {
+  return canonicalDigest(input);
+}
+
+/**
+ * The shared semantic writer around one physical Turn attempt. AI SDK hooks,
+ * Cloud and Desktop call this class; hosts must not invent their own ModelRun,
+ * Call, approval, Attempt or Effect lifecycle.
+ */
+export class RuntimeSessionExecution {
+  constructor(
+    private readonly session: RuntimeTurnAttemptSession,
+    readonly turnId: string,
+    readonly turnAttemptEpoch: number,
+    readonly catalogRevision: string,
+    readonly policyRevision: string,
+    readonly sandboxProfile: string,
+    readonly workspaceGeneration: string,
+  ) {}
+
+  joinTurn(deliveryIds: readonly string[], at = isoNow()) {
+    return this.session.transition(
+      { at, commitId: `${this.turnId}:deliveries:${canonicalDigest(deliveryIds)}` },
+      (view) =>
+        join(
+          view,
+          deliveryIds.map((deliveryId) => {
+            const delivery = view.deliveries[deliveryId];
+            if (delivery === undefined) throw new Error(`Delivery ${deliveryId} is not admitted`);
+            return { deliveryId, history: delivery.history, parts: delivery.parts ?? [] };
+          }),
+        ),
+    );
+  }
+
+  completeTurn(reply?: readonly string[], at = isoNow()) {
+    return this.session.transition({ at, commitId: `${this.turnId}:completed` }, (view) =>
+      completeTurn(view, this.turnId, reply),
+    );
+  }
+
+  failTurn(error: ErrorInfo, at = isoNow()) {
+    return this.session.transition({ at, commitId: `${this.turnId}:failed` }, (view) =>
+      view.turns[this.turnId]?.status === "settled" ? { replayOf: this.turnId } : failTurn(view, this.turnId, error),
+    );
+  }
+
+  cancelTurn(reason: string, at = isoNow()) {
+    return this.session.transition({ at, commitId: `${this.turnId}:cancelled` }, (view) =>
+      view.turns[this.turnId]?.status === "settled" ? { replayOf: this.turnId } : cancelTurn(view, this.turnId, reason),
+    );
+  }
+
+  modelRunId(stepNumber: number): string {
+    return `${this.turnId}:model:${stepNumber}`;
+  }
+
+  attemptId(callId: string, ordinal = 1): string {
+    const base = `${callId}:attempt:${this.turnAttemptEpoch}`;
+    return ordinal === 1 ? base : `${base}:${ordinal}`;
+  }
+
+  effectId(callId: string, ordinal = 1): string {
+    const base = `${callId}:effect:${this.turnAttemptEpoch}`;
+    return ordinal === 1 ? base : `${base}:${ordinal}`;
+  }
+
+  beginModelRun(input: {
+    readonly stepNumber: number;
+    readonly settingsRevision: number;
+    readonly modelId: string;
+    readonly at?: string;
+  }) {
+    const modelRunId = this.modelRunId(input.stepNumber);
+    return this.session.transition({ at: input.at ?? isoNow(), commitId: `${modelRunId}:started` }, (view) => {
+      const existing = view.modelRuns[modelRunId];
+      if (existing !== undefined) {
+        if (
+          "turnId" in existing.owner &&
+          existing.owner.turnId === this.turnId &&
+          existing.settingsRevision === input.settingsRevision &&
+          existing.modelId === input.modelId
+        ) {
+          return { replayOf: modelRunId };
+        }
+        throw new Error("ModelRun identity was reused with different settings");
+      }
+      return transition([
+        fact("model.requested", {
+          modelRunId,
+          owner: { turnId: this.turnId },
+          settingsRevision: input.settingsRevision,
+        }),
+        fact("model.started", { attempt: 0, modelId: input.modelId, modelRunId }),
+      ]);
+    });
+  }
+
+  /**
+   * Fence an interrupted physical provider attempt and start the next attempt
+   * of the same logical ModelRun. A replacement Turn attempt must never mint a
+   * second ModelRun identity for work already requested by the kernel.
+   */
+  resumeModelRun(input: {
+    readonly modelRunId: string;
+    readonly attempt: number;
+    readonly modelId: string;
+    readonly error: ErrorInfo;
+    readonly at?: string;
+  }) {
+    return this.session.transition(
+      { at: input.at ?? isoNow(), commitId: `${input.modelRunId}:attempt:${input.attempt}:started` },
+      (view) => {
+        const run = view.modelRuns[input.modelRunId];
+        if (run === undefined || !("turnId" in run.owner) || run.owner.turnId !== this.turnId) {
+          throw new Error(`ModelRun ${input.modelRunId} does not belong to Turn ${this.turnId}`);
+        }
+        if (run.status === "settled") return { replayOf: input.modelRunId };
+        if (run.status === "requested") {
+          if (input.attempt !== 0) {
+            throw new Error(`ModelRun ${input.modelRunId} requested attempt must start at 0`);
+          }
+          return transition([
+            fact("model.started", {
+              attempt: 0,
+              modelId: input.modelId,
+              modelRunId: input.modelRunId,
+            }),
+          ]);
+        }
+        if (run.status !== "running" || run.attempt === undefined) {
+          throw new Error(`ModelRun ${input.modelRunId} has no interrupted running attempt`);
+        }
+        if (input.attempt !== run.attempt + 1) {
+          throw new Error(`ModelRun ${input.modelRunId} retry ${input.attempt} does not follow attempt ${run.attempt}`);
+        }
+        return transition([
+          fact("model.retried", {
+            attempt: run.attempt,
+            error: input.error,
+            modelRunId: input.modelRunId,
+          }),
+          fact("model.started", {
+            attempt: input.attempt,
+            modelId: input.modelId,
+            modelRunId: input.modelRunId,
+          }),
+        ]);
+      },
+    );
+  }
+
+  recordModelRun(input: RuntimeModelRunResult & { readonly at?: string }) {
+    const modelRunId = this.modelRunId(input.stepNumber);
+    return this.session.transition({ at: input.at ?? isoNow(), commitId: `${modelRunId}:settled` }, (view) => {
+      const run = view.modelRuns[modelRunId];
+      if (run?.status === "settled") return { replayOf: modelRunId };
+      if (run?.status !== "running") throw new Error(`ModelRun ${modelRunId} is not running`);
+      const parts = input.parts ?? [];
+      const calls = parts.flatMap((part) => (part.type === "call" ? [part.call] : []));
+      for (const call of calls) {
+        const existing = view.calls[call.callId];
+        if (existing !== undefined && !sameCall(view, call, modelRunId)) {
+          throw new Error(`Call ${call.callId} was reused with different input`);
+        }
+      }
+      const responseFacts: Fact[] = [];
+      for (const part of parts) {
+        if (part.type === "content") {
+          const content = part.content;
+          if (view.contentParts[content.partId] !== undefined) continue;
+          if (content.ordinal === undefined) {
+            throw new Error(`ModelRun content ${content.partId} has no response ordinal`);
+          }
+          responseFacts.push(
+            fact("content.completed", {
+              fallbackText: content.fallbackText,
+              interrupted: content.interrupted,
+              kind: content.kind,
+              mediaType: content.mediaType,
+              modelRunId,
+              ordinal: content.ordinal,
+              partId: content.partId,
+              phase: content.phase,
+              providerOptions: toJsonObject(content.providerOptions),
+              value: content.value === undefined ? undefined : toJsonValue(content.value),
+              valueRef: content.valueRef,
+            }),
+          );
+          continue;
+        }
+        const call = part.call;
+        const requested =
+          view.calls[call.callId] === undefined
+            ? [
+                callRequested({
+                  callId: call.callId,
+                  capability: {
+                    kind: call.kind ?? "tool",
+                    name: call.name,
+                    label: call.label,
+                    metadata: toJsonObject(call.toolMetadata),
+                  },
+                  catalogRevision: this.catalogRevision,
+                  executionOwner: call.executionOwner ?? "runtime",
+                  input: call.input,
+                  inputSchemaInput: call.inputSchemaInput,
+                  inputError: call.inputError,
+                  ordinal: call.ordinal,
+                  owner: { modelRunId },
+                  providerOptions: call.providerOptions,
+                }),
+              ]
+            : [];
+        const approval = part.approval;
+        responseFacts.push(...requested);
+        if (approval !== undefined && view.interactions[approval.interactionId] === undefined) {
+          if (approval.call.callId !== call.callId) {
+            throw new Error(`Approval ${approval.interactionId} does not belong to Call ${call.callId}`);
+          }
+          const binding = approvalBinding({
+            action: approval.action,
+            authorityDigest: canonicalInputDigest(approval.authority),
+            callId: call.callId,
+            inputDigest: canonicalInputDigest(call.input),
+            policyRevision: this.policyRevision,
+          });
+          responseFacts.push(
+            fact("interaction.opened", {
+              interactionId: approval.interactionId,
+              approvalBinding: binding,
+              request: approval.request,
+              subject: { callId: call.callId },
+              subjectRevision: approval.subjectRevision,
+            }),
+          );
+        }
+        const providerSettlement = part.providerSettlement;
+        if (providerSettlement === undefined) continue;
+        if (call.executionOwner !== "provider") {
+          throw new Error(`Call ${call.callId} returned a provider settlement but is not provider-owned`);
+        }
+        responseFacts.push(
+          callSettled({
+            callId: call.callId,
+            error: providerSettlement.error,
+            modelOutput: providerSettlement.modelOutput,
+            outcome: providerSettlement.outcome,
+            output: providerSettlement.output,
+            resultProviderOptions: providerSettlement.resultProviderOptions,
+          }),
+        );
+      }
+      return transition([
+        ...responseFacts,
+        ...modelRunSettledFacts({
+          error: input.error,
+          finishReason: input.finishReason,
+          generationId: input.generationId,
+          modelRunId,
+          outcome: input.outcome,
+          usage: input.usage,
+        }),
+      ]);
+    });
+  }
+
+  ensureCall(input: RuntimeRecordedCall & { readonly stepNumber: number; readonly at?: string }) {
+    const modelRunId = this.modelRunId(input.stepNumber);
+    return this.session.transition({ at: input.at ?? isoNow(), commitId: `${input.callId}:requested` }, (view) => {
+      if (sameCall(view, input, modelRunId)) return { replayOf: input.callId };
+      if (view.calls[input.callId] !== undefined) {
+        throw new Error(`Call ${input.callId} was reused with different input`);
+      }
+      if (view.modelRuns[modelRunId]?.status !== "running") {
+        throw new Error(`Call ${input.callId} has no running ModelRun owner`);
+      }
+      return transition([
+        callRequested({
+          callId: input.callId,
+          capability: {
+            kind: input.kind ?? "tool",
+            name: input.name,
+            label: input.label,
+            metadata: toJsonObject(input.toolMetadata),
+          },
+          catalogRevision: this.catalogRevision,
+          executionOwner: input.executionOwner ?? "runtime",
+          input: input.input,
+          inputSchemaInput: input.inputSchemaInput,
+          inputError: input.inputError,
+          ordinal: input.ordinal,
+          owner: { modelRunId },
+          providerOptions: input.providerOptions,
+        }),
+      ]);
+    });
+  }
+
+  startCallExecution(input: RuntimeCallExecutionInput & { readonly at?: string }) {
+    return this.planCallExecution({ ...input, decision: { type: "allow", policy: input.policy } });
+  }
+
+  /** Persist the shared policy decision before any Host executor is invoked. */
+  planCallExecution(
+    input: RuntimeCallExecutionInput & {
+      readonly decision: ExecutionPolicyDecision;
+      readonly at?: string;
+    },
+  ) {
+    const attemptId = input.attemptId ?? this.attemptId(input.callId);
+    const decisionId =
+      input.decision.type === "approval"
+        ? `${input.decision.interactionId}:${attemptId}`
+        : `${attemptId}:${input.decision.type}`;
+    return this.session.transition({ at: input.at ?? isoNow(), commitId: `${decisionId}:planned` }, (view) => {
+      const withPolicyReviewSettlement = (planned: Transition): Transition => {
+        if (input.policyReviewChangeId === undefined) return planned;
+        const context = view.contextChanges[input.policyReviewChangeId];
+        if (context === undefined) {
+          throw new Error(`Policy review ContextChange ${input.policyReviewChangeId} does not exist`);
+        }
+        if (context.kind !== "policy-review") {
+          throw new Error(`ContextChange ${input.policyReviewChangeId} is not a policy review`);
+        }
+        if (context.status === "settled") return planned;
+        return transition([
+          ...commitTransitions([planned]),
+          fact("context.settled", {
+            changeId: input.policyReviewChangeId,
+            kind: "policy-review",
+            outcome: "completed",
+          }),
+        ]);
+      };
+      const existing = view.attempts[attemptId];
+      if (existing?.callId === input.callId) {
+        return { replayOf: attemptId };
+      }
+      if (existing !== undefined) throw new Error(`Attempt ${attemptId} is already terminal`);
+      const plan: ExecutionPlan = {
+        action: input.action,
+        authority: input.authority,
+        callId: input.callId,
+        policyRevision: this.policyRevision,
+        sandboxProfile: this.sandboxProfile,
+        workspaceGeneration: this.workspaceGeneration,
+      };
+      const approvals = Object.values(view.interactions).filter(
+        (interaction) =>
+          interaction.request.kind === "approval" &&
+          "callId" in interaction.subject &&
+          interaction.subject.callId === input.callId,
+      );
+      const acceptedPlan = approvals
+        .filter((interaction) => interaction.outcome === "accepted" && interaction.approvalPlan !== undefined)
+        .sort((left, right) => left.introducedAt - right.introducedAt)
+        .at(-1)?.approvalPlan;
+      const approvedPlan: ExecutionPlan = acceptedPlan
+        ? {
+            callId: input.callId,
+            action: acceptedPlan.action,
+            authority: acceptedPlan.authority,
+            policyRevision: acceptedPlan.policyRevision,
+            sandboxProfile: acceptedPlan.sandboxProfile,
+            workspaceGeneration: acceptedPlan.workspaceGeneration,
+          }
+        : plan;
+      if (input.decision.type === "approval") {
+        const exact = view.interactions[input.decision.interactionId];
+        if (exact?.status === "open") return { replayOf: exact.interactionId };
+        if (exact?.outcome === "accepted") {
+          return withPolicyReviewSettlement(
+            resumeApprovedExecution(view, {
+              attemptId,
+              plan: approvedPlan,
+              turnAttemptEpoch: this.turnAttemptEpoch,
+            }),
+          );
+        }
+        return withPolicyReviewSettlement(
+          planExecution(view, {
+            attemptId,
+            decision: input.decision,
+            plan,
+            turnAttemptEpoch: this.turnAttemptEpoch,
+          }),
+        );
+      }
+      return withPolicyReviewSettlement(
+        approvals.length > 0
+          ? resumeApprovedExecution(view, {
+              attemptId,
+              plan: approvedPlan,
+              turnAttemptEpoch: this.turnAttemptEpoch,
+            })
+          : planExecution(view, {
+              attemptId,
+              decision: input.decision,
+              plan,
+              turnAttemptEpoch: this.turnAttemptEpoch,
+            }),
+      );
+    });
+  }
+
+  async claimCallEffect(
+    input: RuntimeCallExecutionInput & { readonly effectInput: unknown; readonly at?: string },
+  ): Promise<ClaimEffectResult> {
+    const projection = await this.session.load();
+    const claimed = claimEffect(projection.view, {
+      attemptId: input.attemptId ?? this.attemptId(input.callId),
+      callId: input.callId,
+      effectClass: input.effectClass,
+      effectId: input.effectId ?? this.effectId(input.callId),
+      effectInput: input.effectInput,
+      operationId: input.operationId,
+    });
+    if (claimed.type !== "claimed") return claimed;
+    const result = await this.session.transition(
+      { at: input.at ?? isoNow(), commitId: `${input.effectId ?? this.effectId(input.callId)}:claimed` },
+      (view) => {
+        const current = claimEffect(view, {
+          attemptId: input.attemptId ?? this.attemptId(input.callId),
+          callId: input.callId,
+          effectClass: input.effectClass,
+          effectId: input.effectId ?? this.effectId(input.callId),
+          effectInput: input.effectInput,
+          operationId: input.operationId,
+        });
+        return current.type === "claimed" ? current.transition : { replayOf: current.effectId };
+      },
+    );
+    if (result.type !== "replayed") return claimed;
+    const current = claimEffect((await this.session.load()).view, {
+      attemptId: input.attemptId ?? this.attemptId(input.callId),
+      callId: input.callId,
+      effectClass: input.effectClass,
+      effectId: input.effectId ?? this.effectId(input.callId),
+      effectInput: input.effectInput,
+      operationId: input.operationId,
+    });
+    return current;
+  }
+
+  settleCallExecution(input: RuntimeCallExecutionSettlement & { readonly at?: string }) {
+    const attemptId = input.attemptId ?? this.attemptId(input.callId);
+    const effectId = input.effectId ?? this.effectId(input.callId);
+    return this.session.transition({ at: input.at ?? isoNow(), commitId: `${attemptId}:settled` }, (view) => {
+      if (view.attempts[attemptId]?.status === "settled") return { replayOf: attemptId };
+      const effect = view.effects[effectId];
+      const effectTransition: Transition | undefined =
+        effect?.status === "claimed"
+          ? settleEffect(
+              view,
+              effectId,
+              input.outcome === "completed" ? "completed" : input.outcome === "unknown" ? "unknown" : "failed",
+              {
+                error: input.error,
+                result: input.output === undefined ? undefined : toJsonValue(input.output),
+              },
+            )
+          : undefined;
+      const attemptTransition = settleExecutionAttempt(view, attemptId, {
+        error: input.error,
+        outcome: input.outcome,
+        output: input.output === undefined ? undefined : toJsonValue(input.output),
+        requiredAuthorityDigest: input.requiredAuthorityDigest,
+        modelOutput: input.modelOutput,
+        modelOutputRef: input.modelOutputRef,
+        resultProviderOptions: input.resultProviderOptions,
+        violation: input.violation,
+      });
+      return transition(
+        commitTransitions(effectTransition === undefined ? [attemptTransition] : [effectTransition, attemptTransition]),
+      );
+    });
+  }
+
+  /** Provider-owned results and pre-execution denials have no Runtime Attempt or Effect. */
+  settleCallWithoutExecution(
+    input: Omit<RuntimeCallExecutionSettlement, "outcome"> & {
+      readonly outcome: "completed" | "failed" | "rejected";
+      readonly at?: string;
+      readonly reason?: string;
+    },
+  ) {
+    return this.session.transition(
+      { at: input.at ?? isoNow(), commitId: `${input.callId}:settled-without-runtime-execution` },
+      (view) => {
+        const call = view.calls[input.callId];
+        if (call?.status === "settled") return { replayOf: input.callId };
+        if (call === undefined) throw new Error(`Call ${input.callId} does not exist`);
+        if (Object.values(view.attempts).some((attempt) => attempt.callId === input.callId)) {
+          throw new Error(`Call ${input.callId} already has a Runtime Attempt`);
+        }
+        if (call.executionOwner !== "provider" && input.outcome === "completed") {
+          throw new Error(`Runtime Call ${input.callId} cannot complete without execution`);
+        }
+        return transition([
+          callSettled({
+            callId: input.callId,
+            error: input.error,
+            modelOutput: input.modelOutput,
+            modelOutputRef: input.modelOutputRef,
+            outcome: input.outcome,
+            output: input.output,
+            reason: input.reason,
+            resultProviderOptions: input.resultProviderOptions,
+          }),
+        ]);
+      },
+    );
+  }
+}

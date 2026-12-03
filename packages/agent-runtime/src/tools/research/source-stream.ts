@@ -6,7 +6,7 @@ import { toUIMessageStream, type ToolSet, type UIMessage, type TextStreamPart } 
 import { isToolOutcome } from "../core/outcome.js";
 import type { ToolSourceProjection } from "../core/types.js";
 
-function sourceProjection(part: { toolMetadata?: unknown }): ToolSourceProjection | null {
+export function sourceProjection(part: { toolMetadata?: unknown }): ToolSourceProjection | null {
   if (!part.toolMetadata || typeof part.toolMetadata !== "object" || Array.isArray(part.toolMetadata)) return null;
   const agent = (part.toolMetadata as Record<string, unknown>).agent;
   if (!agent || typeof agent !== "object" || Array.isArray(agent)) return null;
@@ -20,7 +20,7 @@ function sourceProjection(part: { toolMetadata?: unknown }): ToolSourceProjectio
   return null;
 }
 
-function toolSources(projection: ToolSourceProjection, output: unknown): Source[] {
+export function toolSources(projection: ToolSourceProjection, output: unknown): Source[] {
   const outcome = isToolOutcome(output) ? output : null;
   if (!outcome || outcome.status !== "completed" || !outcome.data || typeof outcome.data !== "object") return [];
   const projected: Source[] = [];
@@ -78,6 +78,12 @@ function toolSources(projection: ToolSourceProjection, output: unknown): Source[
   }
 
   return projected;
+}
+
+/** Rebuild the same source parts from a settled journal Call that the live stream emitted. */
+export function projectToolSources(toolMetadata: unknown, output: unknown): Source[] {
+  const projection = sourceProjection({ toolMetadata });
+  return projection === null ? [] : toolSources(projection, output);
 }
 
 export function toAgentUIMessageStream<T extends ToolSet, M extends UIMessage = UIMessage>(

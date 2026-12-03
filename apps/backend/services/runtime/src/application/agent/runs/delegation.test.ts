@@ -1,0 +1,423 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  canonicalDigest,
+  emptySessionView,
+  foldLine,
+  RuntimeSessionPositionConflictError,
+  StoredRuntimeSession,
+  toRuntimeSessionCommit,
+  transition,
+  type AppendCommitResult,
+  type RuntimeSessionCommit,
+  type RuntimeSessionProjection,
+  type RuntimeSessionStore,
+  type RuntimeTurnAttemptRecord,
+  type RuntimeTurnAttemptSettlement,
+  type SessionView,
+} from "@repo/agent-runtime";
+
+import {
+  createSessionDelegationPort,
+  loadDelegatedTaskWork,
+  settleDelegatedTask,
+  type DelegationSchedulerPort,
+} from "./delegation.js";
+import { reconcileDelegatedTasks } from "./run.js";
+
+class MemoryStore implements RuntimeSessionStore<SessionView> {
+  private readonly view = emptySessionView();
+  private readonly commits = new Map<string, string>();
+
+  async createSession(): Promise<void> {}
+  async appendSettings(_sessionId: string, revision: number): Promise<number> {
+    return revision + 1;
+  }
+  async load(sessionId: string): Promise<RuntimeSessionProjection<SessionView>> {
+    return { sessionId, position: this.view.position, view: structuredClone(this.view) };
+  }
+  async append(
+    sessionId: string,
+    position: number,
+    commit: RuntimeSessionCommit,
+  ): Promise<AppendCommitResult<SessionView>> {
+    if (this.commits.has(commit.commitId)) return { type: "already-committed", projection: await this.load(sessionId) };
+    if (position !== this.view.position)
+      throw new RuntimeSessionPositionConflictError(sessionId, position, this.view.position);
+    this.commits.set(commit.commitId, commit.digest);
+    foldLine(this.view, commit.line, position);
+    return { type: "committed", projection: await this.load(sessionId) };
+  }
+  appendWithTurnAttempt(
+    sessionId: string,
+    position: number,
+    commit: RuntimeSessionCommit,
+    _attempt: RuntimeTurnAttemptRecord,
+  ) {
+    return this.append(sessionId, position, commit);
+  }
+  appendForTurnAttempt(sessionId: string, position: number, commit: RuntimeSessionCommit) {
+    return this.append(sessionId, position, commit);
+  }
+  appendAfterTurnAttemptInterruption(sessionId: string, position: number, commit: RuntimeSessionCommit) {
+    return this.append(sessionId, position, commit);
+  }
+  appendWithTurnAttemptSettlement(
+    sessionId: string,
+    position: number,
+    commit: RuntimeSessionCommit,
+    _settlement: RuntimeTurnAttemptSettlement,
+  ) {
+    return this.append(sessionId, position, commit);
+  }
+}
+
+async function fixture() {
+  const session = new StoredRuntimeSession("parent", new MemoryStore());
+  await session.transition({ at: "2026-12-02T00:00:00.000Z", commitId: "call" }, () =>
+    transition([
+      { type: "session.started", data: {} },
+      { type: "turn.started", data: { cause: { policy: "test" }, follows: null, turnId: "turn" } },
+      { type: "model.requested", data: { modelRunId: "model", owner: { turnId: "turn" }, settingsRevision: 1 } },
+      { type: "model.started", data: { attempt: 0, modelId: "model", modelRunId: "model" } },
+      {
+        type: "call.requested",
+        data: {
+          callId: "spawn-call",
+          capability: { kind: "tool", name: "spawn_agent" },
+          catalogRevision: "catalog",
+          executionOwner: "runtime",
+          input: { task_name: "worker", message: "research", fork_turns: "none" },
+          inputDigest: canonicalDigest({ task_name: "worker", message: "research", fork_turns: "none" }),
+          ordinal: 0,
+          owner: { modelRunId: "model" },
+        },
+      },
+      {
+        type: "call.requested",
+        data: {
+          callId: "spawn-call-2",
+          capability: { kind: "tool", name: "spawn_agent" },
+          catalogRevision: "catalog",
+          executionOwner: "runtime",
+          input: { task_name: "worker-2", message: "research two", fork_turns: "none" },
+          inputDigest: canonicalDigest({ task_name: "worker-2", message: "research two", fork_turns: "none" }),
+          ordinal: 1,
+          owner: { modelRunId: "model" },
+        },
+      },
+      {
+        type: "call.requested",
+        data: {
+          callId: "interrupt-call",
+          capability: { kind: "tool", name: "interrupt_agent" },
+          catalogRevision: "catalog",
+          executionOwner: "runtime",
+          input: { target: "worker" },
+          inputDigest: canonicalDigest({ target: "worker" }),
+          ordinal: 2,
+          owner: { modelRunId: "model" },
+        },
+      },
+      {
+        type: "call.requested",
+        data: {
+          callId: "send-call",
+          capability: { kind: "tool", name: "send_message" },
+          catalogRevision: "catalog",
+          executionOwner: "runtime",
+          input: { target: "worker", message: "status" },
+          inputDigest: canonicalDigest({ target: "worker", message: "status" }),
+          ordinal: 3,
+          owner: { modelRunId: "model" },
+        },
+      },
+      {
+        type: "call.requested",
+        data: {
+          callId: "followup-call",
+          capability: { kind: "tool", name: "followup_task" },
+          catalogRevision: "catalog",
+          executionOwner: "runtime",
+          input: { target: "worker", message: "continue" },
+          inputDigest: canonicalDigest({ target: "worker", message: "continue" }),
+          ordinal: 4,
+          owner: { modelRunId: "model" },
+        },
+      },
+      { type: "model.settled", data: { modelRunId: "model", outcome: "completed" } },
+    ]),
+  );
+  return session;
+}
+
+test("spawn commits Task and ChildSession, returns immediately, and leaves the canonical Call running", async () => {
+  const session = await fixture();
+  const kicks: string[] = [];
+  const scheduler: DelegationSchedulerPort = {
+    kick: ({ taskId }) => kicks.push(taskId),
+    interrupt: async () => "interrupted",
+  };
+  const port = createSessionDelegationPort(
+    { sessionId: "parent", turnId: "turn", attemptEpoch: 1 },
+    scheduler,
+    session,
+  );
+  const receipt = await port.spawn({
+    callId: "spawn-call",
+    taskName: "worker",
+    message: "research",
+    forkTurns: "none",
+    context: { runId: "turn", sessionId: "parent" },
+  });
+  const view = (await session.load()).view;
+  assert.equal(view.calls["spawn-call"]?.status, "running");
+  assert.equal(view.tasks[receipt.taskId]?.status, "running");
+  assert.equal(receipt.childSessionId, Object.values(view.childSessions)[0]?.sessionId);
+  assert.deepEqual(kicks, [receipt.taskId]);
+});
+
+test("independent spawn calls admit parallel child tasks without waiting for either child", async () => {
+  const session = await fixture();
+  const kicked: string[] = [];
+  const port = createSessionDelegationPort(
+    { sessionId: "parent", turnId: "turn", attemptEpoch: 1 },
+    { kick: ({ taskId }) => kicked.push(taskId), interrupt: async () => "interrupted" },
+    session,
+  );
+  const receipts = await Promise.all([
+    port.spawn({
+      callId: "spawn-call",
+      taskName: "worker",
+      message: "research",
+      forkTurns: "none",
+      context: { runId: "turn", sessionId: "parent" },
+    }),
+    port.spawn({
+      callId: "spawn-call-2",
+      taskName: "worker-2",
+      message: "research two",
+      forkTurns: "none",
+      context: { runId: "turn", sessionId: "parent" },
+    }),
+  ]);
+  assert.equal(new Set(receipts.map((receipt) => receipt.taskId)).size, 2);
+  assert.equal(kicked.length, 2);
+  assert.equal(Object.values((await session.load()).view.tasks).filter((task) => task.status === "running").length, 2);
+});
+
+test("send_message and followup_task persist child activity before rescheduling the child", async () => {
+  const session = await fixture();
+  const kicked: string[] = [];
+  const port = createSessionDelegationPort(
+    { sessionId: "parent", turnId: "turn", attemptEpoch: 1 },
+    { kick: ({ taskId }) => kicked.push(taskId), interrupt: async () => "interrupted" },
+    session,
+  );
+  const receipt = await port.spawn({
+    callId: "spawn-call",
+    taskName: "worker",
+    message: "research",
+    forkTurns: "none",
+    context: { runId: "turn", sessionId: "parent" },
+  });
+  assert.deepEqual(
+    await port.send({
+      callId: "send-call",
+      target: receipt.taskId,
+      message: "status",
+      mode: "queue",
+      context: { runId: "turn", sessionId: "parent" },
+    }),
+    { taskId: receipt.taskId, status: "queued" },
+  );
+  assert.deepEqual(
+    await port.send({
+      callId: "followup-call",
+      target: receipt.taskId,
+      message: "continue",
+      mode: "follow-up",
+      context: { runId: "turn", sessionId: "parent" },
+    }),
+    { taskId: receipt.taskId, status: "triggered" },
+  );
+  const view = (await session.load()).view;
+  const child = view.childSessions[receipt.childSessionId];
+  assert.equal(child?.deliveries?.length, 3);
+  assert.equal(view.calls["send-call"]?.status, "running");
+  assert.equal(view.calls["followup-call"]?.status, "running");
+  assert.deepEqual(kicked, [receipt.taskId, receipt.taskId, receipt.taskId]);
+});
+
+test("restart reconciliation discovers persisted work and schedules it without an in-process promise", async () => {
+  const session = await fixture();
+  const port = createSessionDelegationPort(
+    { sessionId: "parent", turnId: "turn", attemptEpoch: 1 },
+    { kick() {}, interrupt: async () => "interrupted" },
+    session,
+  );
+  const receipt = await port.spawn({
+    callId: "spawn-call",
+    taskName: "worker",
+    message: "research",
+    forkTurns: "none",
+    context: { runId: "turn", sessionId: "parent" },
+  });
+  const recovered = await loadDelegatedTaskWork("parent", receipt.taskId, session);
+  assert.deepEqual(recovered, {
+    parentSessionId: "parent",
+    parentTurnId: "turn",
+    taskId: receipt.taskId,
+    childSessionId: receipt.childSessionId,
+    forkTurns: "none",
+    deliveries: [
+      {
+        callId: "spawn-call",
+        childDeliveryId: recovered?.deliveries[0]?.childDeliveryId,
+        message: "research",
+      },
+    ],
+  });
+
+  const scheduled: Array<{ parentSessionId: string; taskId: string }> = [];
+  await reconcileDelegatedTasks({} as never, {
+    list: async () => [{ parentSessionId: "parent", taskId: receipt.taskId }],
+    schedule: (parentSessionId, taskId) => scheduled.push({ parentSessionId, taskId }),
+  });
+  assert.deepEqual(scheduled, [{ parentSessionId: "parent", taskId: receipt.taskId }]);
+});
+
+test("child result settlement closes the parent Task and Call exactly once", async () => {
+  const session = await fixture();
+  const port = createSessionDelegationPort(
+    { sessionId: "parent", turnId: "turn", attemptEpoch: 1 },
+    { kick() {}, interrupt: async () => "interrupted" },
+    session,
+  );
+  const receipt = await port.spawn({
+    callId: "spawn-call",
+    taskName: "worker",
+    message: "research",
+    forkTurns: "none",
+    context: { runId: "turn", sessionId: "parent" },
+  });
+  const work = await loadDelegatedTaskWork("parent", receipt.taskId, session);
+  assert.ok(work);
+  const deps = {
+    session: () => session,
+    latestAttempt: async () => ({ attemptEpoch: 1n, nextSettingsRevision: 1n, workspaceGeneration: "1" }),
+    now: () => new Date("2026-12-02T00:00:03.000Z"),
+    ownerToken: () => "owner-token",
+  };
+  const first = await settleDelegatedTask(work, { outcome: "completed", output: { text: "done" } }, deps);
+  const duplicate = await settleDelegatedTask(work, { outcome: "completed", output: { text: "done" } }, deps);
+  assert.deepEqual(first, { sessionId: "parent", runId: "turn", attemptEpoch: 2n });
+  assert.equal(duplicate, null);
+  const view = (await session.load()).view;
+  assert.equal(view.tasks[receipt.taskId]?.status, "ended");
+  assert.equal(view.calls["spawn-call"]?.status, "settled");
+});
+
+test("wait_agent observes persisted activity and otherwise reaches its timeout", async () => {
+  const session = await fixture();
+  const port = createSessionDelegationPort(
+    { sessionId: "parent", turnId: "turn", attemptEpoch: 1 },
+    { kick() {}, interrupt: async () => "interrupted" },
+    session,
+  );
+  const receipt = await port.spawn({
+    callId: "spawn-call",
+    taskName: "worker",
+    message: "research",
+    forkTurns: "none",
+    context: { runId: "turn", sessionId: "parent" },
+  });
+  const waiting = port.wait({
+    callId: "wait-call",
+    timeoutMs: 500,
+    context: { runId: "turn", sessionId: "parent" },
+  });
+  await session.transition({ at: "2026-12-02T00:00:01.000Z", commitId: "activity" }, () =>
+    transition([
+      {
+        type: "child.sent",
+        data: { callId: "spawn-call", childDeliveryId: "later-delivery", sessionId: receipt.childSessionId },
+      },
+    ]),
+  );
+  assert.equal((await waiting).status, "activity");
+  assert.equal(
+    (
+      await port.wait({
+        callId: "wait-call-2",
+        timeoutMs: 5,
+        context: { runId: "turn", sessionId: "parent" },
+      })
+    ).status,
+    "timeout",
+  );
+});
+
+test("wait_agent returns input when a new durable user Delivery arrives", async () => {
+  const session = await fixture();
+  const port = createSessionDelegationPort(
+    { sessionId: "parent", turnId: "turn", attemptEpoch: 1 },
+    { kick() {}, interrupt: async () => "interrupted" },
+    session,
+  );
+  await port.spawn({
+    callId: "spawn-call",
+    taskName: "worker",
+    message: "research",
+    forkTurns: "none",
+    context: { runId: "turn", sessionId: "parent" },
+  });
+  const waiting = port.wait({ callId: "wait", timeoutMs: 500, context: { runId: "turn", sessionId: "parent" } });
+  await session.transition({ at: "2026-12-02T00:00:02.000Z", commitId: "user-input" }, () =>
+    transition([
+      {
+        type: "delivery.admitted",
+        data: { deliveryId: "user-input", principal: { id: "user", type: "user" }, source: { channel: "chat" } },
+      },
+    ]),
+  );
+  assert.equal((await waiting).status, "input");
+});
+
+test("interrupt_agent enters the persisted Task Call before invoking child cleanup", async () => {
+  const session = await fixture();
+  let interrupted: { parentSessionId: string; taskId: string; childSessionId: string } | undefined;
+  const port = createSessionDelegationPort(
+    { sessionId: "parent", turnId: "turn", attemptEpoch: 1 },
+    {
+      kick() {},
+      interrupt: async (input) => {
+        interrupted = input;
+        return "interrupted";
+      },
+    },
+    session,
+  );
+  const receipt = await port.spawn({
+    callId: "spawn-call",
+    taskName: "worker",
+    message: "research",
+    forkTurns: "none",
+    context: { runId: "turn", sessionId: "parent" },
+  });
+  assert.deepEqual(
+    await port.interrupt({
+      callId: "interrupt-call",
+      target: receipt.taskId,
+      context: { runId: "turn", sessionId: "parent" },
+    }),
+    { taskId: receipt.taskId, status: "interrupted" },
+  );
+  assert.equal((await session.load()).view.calls["interrupt-call"]?.status, "running");
+  assert.deepEqual(interrupted, {
+    parentSessionId: "parent",
+    taskId: receipt.taskId,
+    childSessionId: receipt.childSessionId,
+  });
+});

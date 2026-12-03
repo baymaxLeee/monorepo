@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import type { Message } from "../../thread-journal.js";
+import type { Message } from "../../session-runtime.js";
 import {
   finalizeAfterAgentDisposal,
   isStoredResponseLineageCurrent,
@@ -28,6 +28,23 @@ test("disposal failure is passed to journal finalization instead of dropping gen
   assert.equal(settled.disposalError, disposalError);
   assert.deepEqual(persisted, generatedParts);
   assert.deepEqual(settled.finalized, { status: "failed" });
+});
+
+test("explicit cancellation disposes host resources before settling the Session Turn", async () => {
+  const events: string[] = [];
+  const settled = await finalizeAfterAgentDisposal({
+    dispose: async () => {
+      events.push("dispose");
+    },
+    finalize: async (error) => {
+      assert.equal(error, null);
+      events.push("cancel");
+      return { status: "cancelled" as const };
+    },
+  });
+
+  assert.deepEqual(events, ["dispose", "cancel"]);
+  assert.deepEqual(settled, { disposalError: null, finalized: { status: "cancelled" } });
 });
 
 function message(id: string, role: Message["role"], status: Message["status"]): Message {

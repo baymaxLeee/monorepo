@@ -35,8 +35,7 @@ type ChatTranscriptProps = Pick<
   | "onSelectBranch"
   | "onEditMessage"
   | "onRegenerate"
-  | "onAnswerClientTool"
-  | "onToolApproval"
+  | "interactionController"
   | "onFeedback"
   | "onFork"
 > & {
@@ -258,8 +257,6 @@ export const ChatTranscript = memo(function ChatTranscript({
                     streaming={busy && row.message === lastMessage}
                     branch={row.showFooter ? branchBySelectedMessage.get(row.message.id) : undefined}
                     rating={row.showFooter ? ratings?.[row.message.id] : undefined}
-                    onAnswerClientTool={row.message === lastMessage ? messageProps.onAnswerClientTool : undefined}
-                    onToolApproval={row.message === lastMessage ? messageProps.onToolApproval : undefined}
                     busy={busy}
                   />
                 )}

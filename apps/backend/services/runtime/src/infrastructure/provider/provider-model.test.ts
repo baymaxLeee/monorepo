@@ -18,6 +18,7 @@ const provider = {
   contextWindow: 128_000,
   maxOutputTokens: 8_192,
 };
+const runCompactionModel: Parameters<typeof projectRuntimeContext>[0]["runCompactionModel"] = (invoke) => invoke();
 
 test("rejects local and reserved provider addresses before fetch", async () => {
   await assert.rejects(assertPublicProviderUrl("http://localhost/v1"), /public host/);
@@ -489,6 +490,7 @@ test("Responses compaction checkpoints round-trip through the installed SDK and 
   const projection = {
     messages,
     model,
+    runCompactionModel,
     limits: { contextWindow: 10000, maxOutputTokens: 1000, autoCompactTokenLimit: 512 },
     remoteCompaction: binding.remoteCompaction,
     saveCheckpoint: async (next: RuntimeContextCheckpointWrite) => {

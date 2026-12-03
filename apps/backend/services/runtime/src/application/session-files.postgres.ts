@@ -7,13 +7,14 @@ import { and, eq } from "drizzle-orm";
 import { getDb, getSql } from "../infrastructure/persistence/index.js";
 import {
   assetClaimIntents,
-  threadFiles as sessionFiles,
-  threadFileSaveOperations as sessionFileSaveOperations,
-  threadSettings as sessionSettings,
-  turnAttempts as sessionRunAttempts,
-  turnLeases as sessionRunLeases,
-  threads as sessions,
-  threadTurns,
+  sessionCommits,
+  sessionFiles,
+  sessionFileSaveOperations,
+  sessionSettings,
+  sessionTurnAttempts,
+  sessionTurnLeases,
+  sessionTurns,
+  sessions,
 } from "../infrastructure/persistence/schema.js";
 import { ConflictError } from "./errors.js";
 import { saveSessionFile, type SessionFileSaveCandidate } from "./session-files.js";
@@ -58,12 +59,14 @@ test("session file save CAS, idempotency, no-op, and Claim switch", { timeout: 2
     await getDb().transaction(async (tx) => {
       await tx.insert(sessions).values({
         id: sessionId,
-        createRequestId: id(),
+        status: "open",
+        nextCommitPosition: 1,
+        sessionJson: {},
         createdAt: now,
         updatedAt: now,
       });
       await tx.insert(sessionSettings).values({
-        threadId: sessionId,
+        sessionId,
         revision: 1n,
         providerId: "",
         model: "",
@@ -71,12 +74,20 @@ test("session file save CAS, idempotency, no-op, and Claim switch", { timeout: 2
         authorizationMode: "ask-for-approval",
         createdAt: now,
       });
+      await tx.insert(sessionCommits).values({
+        sessionId,
+        position: 0,
+        commitId: id(),
+        digest: sha("seed-commit:" + sessionId),
+        lineJson: { facts: [{ type: "turn-started" }], at: now.toISOString() },
+        committedAt: now,
+      });
     });
     await getDb()
       .insert(sessionFiles)
       .values({
         id: fileId,
-        threadId: sessionId,
+        sessionId,
         assetId,
         revisionId,
         title: "Notes",
@@ -242,7 +253,7 @@ test("session file save CAS, idempotency, no-op, and Claim switch", { timeout: 2
       .from(sessionFileSaveOperations)
       .where(
         and(
-          eq(sessionFileSaveOperations.threadId, seeded.sessionId),
+          eq(sessionFileSaveOperations.sessionId, seeded.sessionId),
           eq(sessionFileSaveOperations.fileId, seeded.fileId),
         ),
       );
@@ -252,27 +263,34 @@ test("session file save CAS, idempotency, no-op, and Claim switch", { timeout: 2
   await t.test("the save primitive accepts a user commit after workspace coordination", async () => {
     const seeded = await seed();
     const turnId = id();
-    await getDb().insert(threadTurns).values({
-      id: turnId,
-      threadId: seeded.sessionId,
-      ordinal: 1n,
-      status: "running",
-      startedAt: new Date(),
-    });
-    await getDb().insert(sessionRunAttempts).values({
+    await getDb()
+      .insert(sessionTurns)
+      .values({
+        id: turnId,
+        sessionId: seeded.sessionId,
+        causeJson: { type: "test" },
+        introducedPosition: 0,
+        introducedIndex: 0,
+        status: "running",
+        startedAt: new Date(),
+      });
+    await getDb().insert(sessionTurnAttempts).values({
       turnId,
       attemptEpoch: 1n,
-      threadId: seeded.sessionId,
+      sessionId: seeded.sessionId,
       operation: "internal",
+      ownerToken: id(),
+      historyRevision: 0n,
       settingsRevision: 1n,
       nextSettingsRevision: 1n,
+      workspaceGeneration: "1",
       status: "running",
       startedAt: new Date(),
     });
     await getDb()
-      .insert(sessionRunLeases)
+      .insert(sessionTurnLeases)
       .values({
-        threadId: seeded.sessionId,
+        sessionId: seeded.sessionId,
         turnId,
         attemptEpoch: 1n,
         heartbeatAt: new Date(),

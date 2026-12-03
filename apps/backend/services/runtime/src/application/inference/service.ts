@@ -1,7 +1,7 @@
 import { assembleInstructions } from "@repo/agent-runtime";
 
 import type { ReasoningEffort } from "../../infrastructure/provider/provider-model.js";
-import type { RuntimeProviderCapability } from "../agent/runtime/types.js";
+import type { RuntimeProviderCapability } from "../agent/runs/capabilities.js";
 import { ForbiddenError } from "../errors.js";
 import type { RelayProvider } from "./policy.js";
 import { createInferenceModel } from "./provider.js";

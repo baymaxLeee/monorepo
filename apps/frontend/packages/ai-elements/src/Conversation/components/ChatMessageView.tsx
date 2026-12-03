@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import type { InteractionResponseController } from "../hooks/useInteractionResponseController";
 import type { ChatUIMessage } from "../lib/chat-message";
 import { documentIdFromFilePart, inlineImageUrl } from "../lib/file-parts";
 import { useChatStore } from "../store/useChatStore";
@@ -72,8 +73,7 @@ export interface ChatMessageViewProps {
   onSelectBranch?: (leafMessageId: string) => Promise<void>;
   onEditMessage?: (messageId: string, parts: ChatUIMessage["parts"]) => Promise<void>;
   onRegenerate?: (messageId: string) => Promise<void>;
-  onAnswerClientTool?: (toolName: string, toolCallId: string, output: unknown) => void;
-  onToolApproval?: (approvalId: string, approved: boolean) => void;
+  interactionController?: InteractionResponseController;
   busy: boolean;
 }
 
@@ -97,8 +97,7 @@ export function ChatMessageView({
   onSelectBranch,
   onEditMessage,
   onRegenerate,
-  onAnswerClientTool,
-  onToolApproval,
+  interactionController,
   busy,
 }: ChatMessageViewProps) {
   const isUser = message.role === "user";
@@ -167,8 +166,10 @@ export function ChatMessageView({
                   resolveSourceHref={resolveSourceHref}
                   resolveSourceAction={resolveSourceAction}
                   onOpenImage={onOpenImage}
-                  onAnswerClientTool={onAnswerClientTool}
-                  onToolApproval={onToolApproval}
+                  interactionBinding={
+                    isToolUIPart(part) ? interactionController?.bindingFor(message.id, part.toolCallId) : undefined
+                  }
+                  interactionController={interactionController}
                 />
               ),
           )}

@@ -12,6 +12,7 @@ export function localSessionState(thread: LocalThread) {
     providerId: thread.providerId,
     reasoningEffort: thread.reasoningEffort,
     contextUsage: thread.contextUsage,
+    interactionBindings: thread.interactionBindings,
     authorizationMode: thread.authorizationMode,
   };
 }

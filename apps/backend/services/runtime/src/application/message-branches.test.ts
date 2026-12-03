@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { hasKnowledgeSourceReference, type Message } from "./thread-journal.js";
+import { hasKnowledgeSourceReference, type Message } from "./session-runtime.js";
 
 function message(id: string, parent: string | null, branchIndex: number, created: number): Message {
   return {

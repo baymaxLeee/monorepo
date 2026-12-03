@@ -1,7 +1,9 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash } from "node:crypto";
 
 import {
-  RuntimeTurn,
+  freezeToolResultOutput,
+  RuntimeSessionExecution,
+  SessionKernelDriver,
   rebaseSessionContextSnapshot,
   startTurnTimer,
   resolveContextWindow,
@@ -10,6 +12,7 @@ import {
   type AuthorizationMode,
   type ContextCompactionEvent,
   type ModelRetryEvent,
+  type ResponseValue,
   type SessionContextSnapshot,
   restoreToolLoadout,
 } from "@repo/agent-runtime";
@@ -21,44 +24,33 @@ import {
   validateUIMessages,
 } from "ai";
 
-import {
-  isArkStoredResponseReference,
-  storedResponseContinuationBinding,
-  type ReasoningEffort,
-} from "#runtime/provider-model";
+import { isArkStoredResponseReference, type ReasoningEffort } from "#runtime/provider-model";
 
 import { getServerSettings } from "../../../config/server.js";
 import {
   attachPlatformMcpCredential,
   bindTurnPluginGrants,
 } from "../../../infrastructure/clients/plugin-capabilities.js";
+import { renewTurnCapabilities } from "../../../infrastructure/clients/step-provider.js";
 import { logger } from "../../../infrastructure/observability/logger.js";
-import type { PersistedThreadItemContent } from "../../../infrastructure/persistence/schema.js";
 import { NotFoundError, RequestError } from "../../errors.js";
+import { trackModelRunSettings, type ModelRunSettings } from "../../model-run-settings.js";
 import { getSessionAttachment } from "../../session-files.js";
 import {
-  getSessionRow,
+  getSessionRecord,
+  forkSessionFromHistory,
   listMessages,
-  unfinishedSessionTurnBinding,
+  runtimeSession,
+  submitSessionInteractionResponse,
   type Message,
-  type turnStepSettingsFromRow,
-} from "../../thread-journal.js";
-import { trackTurnStepSettings } from "../../turn-step-settings.js";
+} from "../../session-runtime.js";
 import { chatDataSchemas, chatMessageMetadataSchema, type ChatUIDataTypes } from "../chat-ui-schema.js";
 import type { ContextCategoryId } from "../context/context-snapshot.js";
-import { activatedSkillNameFromParts, authorizedUserFilePart } from "../context/file-parts.js";
+import { activatedSkillNameFromParts, authorizedUserFilePart, sessionFileIdFromUrl } from "../context/file-parts.js";
 import { loadInstructionContext } from "../context/instruction-loader.js";
 import { CONTEXT_COMPACTOR_VERSION, projectModelContext } from "../context/model-context.js";
 import { transformFilePartsForModel } from "../context/model-files.js";
-import {
-  addUsage,
-  EMPTY_USAGE,
-  extractUsageTokens,
-  failAgentRun,
-  type UsageTokens,
-} from "../observability/lifecycle.js";
-import { prepareCloudTurn } from "../runtime/cloud-turn.js";
-import type { RuntimeProviderCapability, TurnCapabilities } from "../runtime/types.js";
+import { addUsage, EMPTY_USAGE, extractUsageTokens, type UsageTokens } from "../observability/lifecycle.js";
 import {
   activeRunStreamResponse,
   detachedActiveRunResponse,
@@ -68,36 +60,37 @@ import {
   resumeActiveRunStream,
 } from "../streams/live.js";
 import { createPublishedAgentPartStream } from "../streams/native-parts.js";
-import { generateConversationTitlePart } from "../title/generator.js";
 import type { ToolCatalog } from "../tools/catalog.js";
-import { finalizeCancelledParts } from "./cancellation.js";
+import type { RuntimeProviderCapability, TurnCapabilities } from "./capabilities.js";
+import { CloudKernelHost } from "./cloud-kernel-host.js";
 import {
-  compactHistoricalSkillOutputs,
-  continuedSkillReference,
-  type ContinuedSkillReference,
-} from "./continuation.js";
-import { abortRun, registerRunController, releaseRun } from "./lease.js";
+  createSessionDelegationPort,
+  delegationCapabilityOwnerSessionId,
+  listRunningDelegatedTasks,
+  loadDelegatedTaskWork,
+  settleDelegatedTask,
+  type DelegationSchedulerPort,
+  type DelegatedTaskWork,
+} from "./delegation.js";
+import { abortRun, cancelRun, registerRunController, releaseRun, runAbortKind } from "./lease.js";
+import { compactHistoricalSkillOutputs } from "./model-history.js";
 import {
-  awaitsClientContinuation,
-  claimAgentRunOperation,
-  finalizeAgentRunJournal,
-  persistCompletedStep,
+  claimQueuedSessionTurn,
+  claimSessionTurn,
   getAgentRunById,
-  hasSessionContextCheckpoint,
-  getLatestResponseLineage,
-  getLatestSessionContextRecord,
-  getRunTrace,
+  loadClaimedTurnRecovery,
+  latestTurnRecoveryBoundary,
   persistAgentRunPluginSnapshot,
   persistTurnRecoveryBoundary,
   readAgentRunPluginSnapshot,
   type AgentRunOperation,
-  type AgentRunTrace,
-  type ClaimedAgentRun,
+  type ClaimedSessionTurn,
   type OrphanedTurnRecovery,
   type RunLeaseToken,
   type TurnRecoveryBoundary,
-} from "./repository.js";
-import { agentRunInputStore } from "./steering.js";
+  settlePhysicalTurnAttempt,
+  settleSessionTurnAttempt,
+} from "./physical.js";
 import { terminalStreamError } from "./stream-outcome.js";
 
 export interface RunAgentInput {
@@ -112,6 +105,291 @@ export interface RunAgentInput {
 }
 
 type AnyUIMessage = UIMessage<unknown, any, any>;
+
+const dispatchedInteractionAttempts = new Map<string, Promise<void>>();
+const dispatchedDelegatedTasks = new Map<string, Promise<void>>();
+
+function interactionAttemptKey(token: RunLeaseToken): string {
+  return `${token.sessionId}\0${token.runId}\0${token.attemptEpoch.toString()}`;
+}
+
+export interface InteractionResponseRunDependencies {
+  submit: typeof submitSessionInteractionResponse;
+  loadRecovery: typeof loadClaimedTurnRecovery;
+  getRun: typeof getAgentRunById;
+  settleClientCall?(
+    sessionId: string,
+    interactionId: string,
+    token: RunLeaseToken,
+    value?: ResponseValue,
+  ): Promise<void>;
+  dispatch(recovery: Extract<OrphanedTurnRecovery, { state: "claimed" }>, toolCatalog: ToolCatalog): void;
+  fail(token: RunLeaseToken, error: unknown): Promise<void>;
+  release(token: RunLeaseToken): Promise<void>;
+}
+
+async function settleClientInteraction(
+  sessionId: string,
+  interactionId: string,
+  token: RunLeaseToken,
+  value?: ResponseValue,
+): Promise<void> {
+  const projection = await runtimeSession(sessionId).load();
+  const interaction = projection.view.interactions[interactionId];
+  const call =
+    interaction && "callId" in interaction.subject ? projection.view.calls[interaction.subject.callId] : undefined;
+  if (call?.executionOwner !== "client" || call.status === "settled") return;
+  const running = Object.values(projection.view.attempts).find(
+    (attempt) => attempt.callId === call.callId && attempt.status === "running",
+  );
+  if (!running) throw new Error(`Client Call ${call.callId} has no claimed Runtime Attempt`);
+  const clientResult = value?.data ?? null;
+  await new RuntimeSessionExecution(
+    runtimeSession(sessionId).forTurnAttempt(token.runId, Number(token.attemptEpoch)),
+    token.runId,
+    running.turnAttemptEpoch,
+    call.catalogRevision,
+    running.policyRevision,
+    running.sandboxProfile,
+    running.workspaceGeneration,
+  ).settleCallExecution({
+    callId: call.callId,
+    outcome: "completed",
+    output: clientResult,
+    modelOutput: freezeToolResultOutput({ type: "json", value: clientResult }),
+  });
+}
+
+const interactionResponseRunDefaults: InteractionResponseRunDependencies = {
+  submit: submitSessionInteractionResponse,
+  loadRecovery: loadClaimedTurnRecovery,
+  getRun: getAgentRunById,
+  settleClientCall: settleClientInteraction,
+  dispatch(recovery, toolCatalog) {
+    const key = interactionAttemptKey(recovery.token);
+    if (dispatchedInteractionAttempts.has(key)) return;
+    const running = Promise.resolve()
+      .then(() => resumeClaimedAgentRun(recovery, toolCatalog))
+      .catch((error) => logger.error({ err: error, runId: recovery.token.runId }, "Interaction response run failed"))
+      .finally(() => dispatchedInteractionAttempts.delete(key));
+    dispatchedInteractionAttempts.set(key, running);
+  },
+  fail: async (token, error) => settleSessionTurnAttempt(token, { status: "failed", error }),
+  release: releaseRun,
+};
+
+/** Admit a durable Interaction response, then dispatch the exact physical
+ * attempt installed by that transaction. Replays can only redispatch the same
+ * still-running owner and never create another attempt. */
+export async function createInteractionResponse(
+  sessionId: string,
+  command: {
+    interactionId: string;
+    subjectRevision: number;
+    idempotencyKey: string;
+    value?: ResponseValue;
+  },
+  responder: { principalId: string; channel: string },
+  toolCatalog: ToolCatalog,
+  deps: InteractionResponseRunDependencies = interactionResponseRunDefaults,
+) {
+  const admitted = await deps.submit(sessionId, command, responder);
+  if (!admitted.admitted) {
+    const run = await deps.getRun(admitted.token.runId, admitted.token.sessionId);
+    if (!run || !["preparing", "running"].includes(run.status)) {
+      const { admitted: _admitted, token: _token, ...result } = admitted;
+      return result;
+    }
+  }
+  try {
+    await deps.settleClientCall?.(sessionId, command.interactionId, admitted.token, command.value);
+    const recovery = await deps.loadRecovery(admitted.token);
+    deps.dispatch(recovery, toolCatalog);
+  } catch (error) {
+    await deps
+      .fail(admitted.token, error)
+      .catch((finishError) =>
+        logger.error(
+          { err: finishError, runId: admitted.token.runId },
+          "failed to terminalize Interaction response attempt",
+        ),
+      );
+    await deps.release(admitted.token).catch(() => undefined);
+    throw error;
+  }
+  const { admitted: _admitted, token: _token, ...result } = admitted;
+  return result;
+}
+
+function delegatedTurnId(sessionId: string, requestId: string): string {
+  return createHash("sha256").update(["turn", sessionId, requestId].join("\0")).digest("hex").slice(0, 32);
+}
+
+function delegatedMessageId(childDeliveryId: string): string {
+  return createHash("sha256").update(`delegation-message\0${childDeliveryId}`).digest("hex").slice(0, 32);
+}
+
+async function ensureDelegatedChildSession(work: DelegatedTaskWork): Promise<void> {
+  try {
+    await getSessionRecord(work.childSessionId);
+    return;
+  } catch (error) {
+    if (!(error instanceof NotFoundError)) throw error;
+  }
+  const source = await getSessionRecord(work.parentSessionId);
+  const history = work.forkTurns === "all" ? await listMessages(work.parentSessionId) : [];
+  await forkSessionFromHistory(source, work.childSessionId, history);
+}
+
+async function settleDelegatedParent(
+  work: DelegatedTaskWork,
+  result:
+    | { outcome: "completed"; output: unknown }
+    | { outcome: "failed"; error: { code: string; message: string; name?: string } }
+    | { outcome: "cancelled"; reason: string },
+  toolCatalog: ToolCatalog,
+): Promise<boolean> {
+  const token = await settleDelegatedTask(work, result);
+  if (!token) return false;
+  const recovery = await loadClaimedTurnRecovery(token);
+  interactionResponseRunDefaults.dispatch(recovery, toolCatalog);
+  return true;
+}
+
+async function runDelegatedTask(parentSessionId: string, taskId: string, toolCatalog: ToolCatalog): Promise<void> {
+  const work = await loadDelegatedTaskWork(parentSessionId, taskId);
+  if (!work) return;
+  try {
+    await ensureDelegatedChildSession(work);
+    const boundary = await latestTurnRecoveryBoundary(work.parentSessionId, work.parentTurnId);
+    const capabilities = await renewTurnCapabilities(
+      work.parentSessionId,
+      boundary.snapshot.execution.providerBinding.id,
+      boundary.snapshot.execution.pluginActivations,
+    );
+    for (const delivery of work.deliveries) {
+      const child = await runtimeSession(work.childSessionId).load();
+      const turnId = delegatedTurnId(work.childSessionId, delivery.childDeliveryId);
+      if (child.view.turns[turnId]?.status === "settled") continue;
+      const response = await createAgentRunResponse(
+        work.childSessionId,
+        [
+          {
+            id: delegatedMessageId(delivery.childDeliveryId),
+            role: "user",
+            parts: [{ type: "text", text: delivery.message }],
+          },
+        ],
+        {
+          capabilities,
+          trigger: "submit-message",
+          expectedRevision: child.position,
+          requestId: delivery.childDeliveryId,
+          generateTitle: false,
+        },
+        toolCatalog,
+      );
+      if (response.status === 200) await response.arrayBuffer();
+      else if (response.status !== 409) throw new Error(`delegated child admission failed (HTTP ${response.status})`);
+      const updated = await runtimeSession(work.childSessionId).load();
+      const childTurn = updated.view.turns[turnId];
+      if (childTurn?.status !== "settled") return;
+      if (childTurn.outcome !== "completed") {
+        await settleDelegatedParent(
+          work,
+          {
+            outcome: "failed",
+            error: {
+              code: "DELEGATED_CHILD_FAILED",
+              message: childTurn.error?.message ?? `delegated child Turn ${childTurn.outcome ?? "failed"}`,
+            },
+          },
+          toolCatalog,
+        );
+        return;
+      }
+    }
+    const latest = (await listMessages(work.childSessionId)).filter((message) => message.role === "assistant").at(-1);
+    await settleDelegatedParent(
+      work,
+      {
+        outcome: "completed",
+        output: {
+          childSessionId: work.childSessionId,
+          parts: latest?.content.parts ?? [],
+        },
+      },
+      toolCatalog,
+    );
+  } catch (error) {
+    await settleDelegatedParent(
+      work,
+      {
+        outcome: "failed",
+        error: { code: "DELEGATED_TASK_FAILED", message: error instanceof Error ? error.message : String(error) },
+      },
+      toolCatalog,
+    ).catch((settlementError) =>
+      logger.error({ err: settlementError, parentSessionId, taskId }, "failed to settle delegated task"),
+    );
+    throw error;
+  }
+}
+
+function scheduleDelegatedTask(parentSessionId: string, taskId: string, toolCatalog: ToolCatalog): void {
+  const key = `${parentSessionId}\0${taskId}`;
+  if (dispatchedDelegatedTasks.has(key)) return;
+  const running = Promise.resolve()
+    .then(() => runDelegatedTask(parentSessionId, taskId, toolCatalog))
+    .catch((error) => logger.error({ err: error, parentSessionId, taskId }, "delegated task execution failed"))
+    .finally(() => dispatchedDelegatedTasks.delete(key));
+  dispatchedDelegatedTasks.set(key, running);
+}
+
+function delegationScheduler(toolCatalog: ToolCatalog): DelegationSchedulerPort {
+  return {
+    kick: ({ parentSessionId, taskId }) => scheduleDelegatedTask(parentSessionId, taskId, toolCatalog),
+    async interrupt({ parentSessionId, taskId, childSessionId }) {
+      const child = await getSessionRecord(childSessionId).catch((error) => {
+        if (error instanceof NotFoundError) return null;
+        throw error;
+      });
+      if (child) {
+        const projection = await runtimeSession(childSessionId).load();
+        const activeTurnId = projection.view.session.latestTurnId;
+        if (activeTurnId && projection.view.turns[activeTurnId]?.status === "running") {
+          await cancelRun(childSessionId, activeTurnId);
+        }
+      }
+      const work = await loadDelegatedTaskWork(parentSessionId, taskId);
+      if (!work) return "ended";
+      await settleDelegatedParent(work, { outcome: "cancelled", reason: "parent-interrupted" }, toolCatalog);
+      return child ? "interrupted" : "idle";
+    },
+  };
+}
+
+export async function reconcileDelegatedTasks(
+  toolCatalog: ToolCatalog,
+  deps: {
+    list(): Promise<Array<{ parentSessionId: string; taskId: string }>>;
+    schedule(parentSessionId: string, taskId: string, toolCatalog: ToolCatalog): void;
+  } = { list: listRunningDelegatedTasks, schedule: scheduleDelegatedTask },
+): Promise<void> {
+  for (const task of await deps.list()) {
+    deps.schedule(task.parentSessionId, task.taskId, toolCatalog);
+  }
+}
+
+export function startDelegationReconciler(toolCatalog: ToolCatalog, intervalMs = 1_000): () => void {
+  const timer = setInterval(() => {
+    void reconcileDelegatedTasks(toolCatalog).catch((error) =>
+      logger.error({ err: error }, "delegation reconciliation failed"),
+    );
+  }, intervalMs);
+  timer.unref?.();
+  return () => clearInterval(timer);
+}
 
 function canonicalValue(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonicalValue);
@@ -174,17 +452,13 @@ function textFromUiMessage(message: AnyUIMessage): string {
 function requestedOperation(
   input: Pick<RunAgentInput, "trigger" | "messageId">,
   latestMessage: AnyUIMessage,
-): AgentRunOperation {
+): Exclude<AgentRunOperation, "interaction-response" | "recovery"> {
   if (input.trigger === "regenerate-message") {
     if (!input.messageId) throw new RequestError("regeneration requires a target message id");
     return "regenerate-message";
   }
-  if (latestMessage.role === "assistant") {
-    if (!input.messageId || input.messageId !== latestMessage.id) {
-      throw new RequestError("tool continuation must identify its assistant message");
-    }
-    return "tool-continuation";
-  }
+  if (latestMessage.role === "assistant")
+    throw new RequestError("interaction responses must use the Session interaction response endpoint");
   return input.messageId ? "edit-message" : "submit-message";
 }
 
@@ -199,7 +473,7 @@ function assertUserSubmissionParts(message: AnyUIMessage): void {
   }
 }
 
-function serializeMessageContent(message: AnyUIMessage): PersistedThreadItemContent {
+function serializeMessageContent(message: AnyUIMessage): Message["content"] {
   const metadata =
     message.metadata && typeof message.metadata === "object"
       ? (message.metadata as Record<string, unknown>)
@@ -207,7 +481,7 @@ function serializeMessageContent(message: AnyUIMessage): PersistedThreadItemCont
   return { version: 2, parts: message.parts, ...(metadata ? { metadata } : {}) };
 }
 
-function partsFromPersistedContent(content: PersistedThreadItemContent): AnyUIMessage["parts"] | null {
+function partsFromPersistedContent(content: Message["content"]): AnyUIMessage["parts"] | null {
   if (content && typeof content === "object" && Array.isArray(content.parts)) {
     return content.parts as AnyUIMessage["parts"];
   }
@@ -282,7 +556,7 @@ export async function createAgentRunResponse(
     throw new RequestError("selected provider is not a chat model provider");
   }
 
-  const session = await getSessionRow(sessionId);
+  const session = await getSessionRecord(sessionId);
   const uiMessages = await validateUIMessages<AnyUIMessage>({
     messages: uiMessagesInput,
     metadataSchema: chatMessageMetadataSchema.optional(),
@@ -299,9 +573,6 @@ export async function createAgentRunResponse(
   if ((operation === "submit-message" || operation === "edit-message") && latestMessage.role !== "user") {
     throw new RequestError("this operation requires a user message");
   }
-  if (operation === "tool-continuation" && latestMessage.role !== "assistant") {
-    throw new RequestError("tool continuation requires an assistant message");
-  }
   const submittedUser = operation === "submit-message" || operation === "edit-message" ? latestMessage : null;
   if (submittedUser) {
     assertUserSubmissionParts(submittedUser);
@@ -313,49 +584,34 @@ export async function createAgentRunResponse(
       submittedUser.parts.map((part) => (part.type === "file" ? authorizedUserFilePart(session.id, part) : part)),
     );
   }
-  const claimedUserMessage = submittedUser;
-  const claim = await claimAgentRunOperation({
+  const deliveryParts = submittedUser?.parts.flatMap(
+    (part): NonNullable<Parameters<typeof claimSessionTurn>[0]["parts"]>[number][] => {
+      if (part.type === "text") return [{ kind: "text", text: part.text }];
+      if (part.type !== "file") return [];
+      const ref = sessionFileIdFromUrl(part.url, session.id);
+      if (!ref) throw new RequestError("invalid Session file reference");
+      return [{ kind: "file" as const, ref, filename: part.filename, mediaType: part.mediaType }];
+    },
+  );
+  const claim = await claimSessionTurn({
     sessionId: session.id,
-    providerId: provider.id,
-    model: provider.model,
     requestId: input.requestId,
     expectedRevision: input.expectedRevision,
     operation,
-    targetMessageId: input.messageId ?? null,
-    clientCapabilities: input.capabilities.client,
-    requestContext: {
-      reasoningEffort: session.reasoningEffort,
-      capabilitiesDigest: stableDigest({
-        provider: providerResumeBinding(provider),
-        media: input.capabilities.media,
-        plugins: input.capabilities.plugins,
-        skills: input.capabilities.skills,
-        memories: input.capabilities.memories,
-        client: input.capabilities.client,
-      }),
-    },
-    ...(operation === "tool-continuation" ? { continuationMessage: latestMessage } : {}),
-    ...(claimedUserMessage
-      ? {
-          inputMessage: {
-            id: claimedUserMessage.id,
-            role: "user" as const,
-            content: serializeMessageContent(claimedUserMessage),
-          },
-        }
-      : {}),
+    ...(input.messageId ? { messageId: input.messageId } : {}),
+    ...(deliveryParts ? { parts: deliveryParts } : {}),
   });
   if (claim.duplicate) {
     if (!claim.streaming) {
       return Response.json(
         { code: "run_settled", message: "Read the journal for this previously accepted request." },
-        { status: 409, headers: { "x-agent-run-id": claim.runId, "x-agent-run-state": "settled" } },
+        { status: 409, headers: { "x-agent-run-id": claim.token.runId, "x-agent-run-state": "settled" } },
       );
     }
     return duplicateActiveRunResponse(
       sessionId,
-      claim.runId,
-      claim.attemptEpoch,
+      claim.token.runId,
+      claim.token.attemptEpoch,
       input.capabilities.client?.uiAgent === "ui-sdk",
     );
   }
@@ -368,615 +624,318 @@ export async function createAgentRunResponse(
     toolCatalog,
     authorizationMode: claim.settings.authorizationMode as AuthorizationMode,
   });
-  if (operation !== "tool-continuation") response.headers.set("x-agent-run-started-at", claim.startedAt);
+  response.headers.set("x-agent-run-started-at", claim.startedAt);
   return response;
 }
 
 interface ClaimedAgentRunExecution {
-  session: Awaited<ReturnType<typeof getSessionRow>>;
+  session: Awaited<ReturnType<typeof getSessionRecord>>;
   provider: RuntimeProviderCapability;
-  claim: Extract<ClaimedAgentRun, { duplicate: false }>;
-  operation: AgentRunOperation;
+  claim: ClaimedSessionTurn;
+  operation: Exclude<AgentRunOperation, "recovery">;
   input: RunAgentInput;
   toolCatalog: ToolCatalog;
   authorizationMode: AuthorizationMode;
   resume?: {
-    decision: "resume-next-step" | "regenerate-model";
     boundary: TurnRecoveryBoundary;
-    leafMessageId: string;
   };
 }
 
 async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecution): Promise<Response> {
-  const { session, provider, claim, operation, input, toolCatalog, authorizationMode, resume } = execution;
-  const startedAt = performance.now();
-  const elapsedMs = startTurnTimer(claim.startedAt);
-  const runId = claim.runId;
-  const leaseToken: RunLeaseToken = { runId, attemptEpoch: claim.attemptEpoch };
-  const liveStream = registerActiveRunStream(session.id, runId, claim.attemptEpoch);
+  const { session, provider, claim, operation, input, toolCatalog, authorizationMode } = execution;
+  const runId = claim.token.runId;
+  const leaseToken = claim.token;
+  const liveStream = registerActiveRunStream(session.id, runId, leaseToken.attemptEpoch);
   const runSignal = registerRunController(leaseToken);
-  const runtimeTurn = new RuntimeTurn(runSignal);
-  let contextUsage: UsageTokens = EMPTY_USAGE;
-  try {
-    const [persistedMessages, instructionInput] = await Promise.all([
-      listMessages(session.id, resume?.leafMessageId ?? claim.historyMessageId),
-      loadInstructionContext(input.capabilities.memories),
-    ]);
+  const modelUiMessages = persistedMessagesToModelUiMessages(await listMessages(session.id));
+  const latestUser = [...modelUiMessages].reverse().find((message) => message.role === "user");
+  const firstUser = modelUiMessages.find((message) => message.role === "user");
+  const titleSourceText = firstUser ? textFromUiMessage(firstUser) : "";
+  const shouldGenerateTitle =
+    input.generateTitle === true &&
+    (operation === "submit-message" || operation === "edit-message") &&
+    titleSourceText.length > 0;
+  const resolvedPlugins = await resolveTurnPluginSnapshot(
+    await readAgentRunPluginSnapshot(leaseToken),
+    input.capabilities.plugins.plugins.map(({ activation }) => activation),
+    async () => input.capabilities.plugins,
+  );
+  const pluginSnapshot = bindTurnPluginGrants(
+    attachPlatformMcpCredential(resolvedPlugins, getServerSettings()),
+    leaseToken,
+  );
+  await persistAgentRunPluginSnapshot(leaseToken, pluginSnapshot);
+  const frozenSkills = input.capabilities.skills.map(({ id, name, description }) => ({ id, name, description }));
+  const recoverySnapshot = {
+    schemaVersion: 1,
+    execution: {
+      operation:
+        operation === "regenerate-message"
+          ? "regenerate"
+          : operation === "interaction-response"
+            ? "interaction-response"
+            : "delivery",
+      reasoningEffort: input.reasoningEffort,
+      authorizationMode,
+      pluginActivations: input.capabilities.plugins.plugins.map(({ activation }) => activation),
+      skills: frozenSkills,
+      generateTitle: input.generateTitle === true,
+      activeSkillName: latestUser ? activatedSkillNameFromParts(latestUser.parts) : null,
+      clientCapabilities: input.capabilities.client,
+      instructions: null,
+      providerBinding: providerResumeBinding(provider),
+    },
+  } as const;
+  const modelRunSettings = trackModelRunSettings(claim.modelRunSettings);
+  const activeSkillName = latestUser ? activatedSkillNameFromParts(latestUser.parts) : null;
+  const delegation = createSessionDelegationPort(
+    { sessionId: session.id, turnId: runId, attemptEpoch: Number(leaseToken.attemptEpoch) },
+    delegationScheduler(toolCatalog),
+  );
+  let host: CloudKernelHost | undefined;
+  let driver: SessionKernelDriver | undefined;
+  let terminalized = false;
 
-    if (resume) {
-      const baseMessages =
-        resume.leafMessageId === claim.historyMessageId
-          ? persistedMessages
-          : await listMessages(session.id, claim.historyMessageId);
-      const baseDigest = stableDigest(persistedMessagesToModelUiMessages(baseMessages));
-      if (baseDigest !== resume.boundary.historyDigest) {
-        throw new Error("turn recovery history no longer matches its recovery boundary");
-      }
-    }
-
-    const firstPersistedUser = persistedMessages.find((message) => message.role === "user");
-    const titleSourceText = firstPersistedUser
-      ? textFromUiMessage(persistedMessageToUiMessage(firstPersistedUser))
-      : "";
-    const shouldGenerateTitle =
-      input.generateTitle === true &&
-      (operation === "submit-message" || operation === "edit-message") &&
-      titleSourceText.length > 0;
-
-    const modelUiMessages = persistedMessagesToModelUiMessages(persistedMessages);
-    let persistedContinuation: AnyUIMessage | undefined;
-    let continuedSkill: ContinuedSkillReference | null = null;
-    if (operation === "tool-continuation") {
-      const continuationIndex = modelUiMessages.findIndex(
-        (message) => message.id === claim.historyMessageId && message.role === "assistant",
-      );
-      if (continuationIndex < 0) {
-        throw new RequestError("client tool continuation message was not found");
-      }
-      persistedContinuation = modelUiMessages[continuationIndex];
-      continuedSkill = continuedSkillReference(persistedContinuation);
-    }
-
-    const latestUser = [...modelUiMessages].reverse().find((message) => message.role === "user");
-
-    const assistantMessageId =
-      resume?.boundary.snapshot.execution.assistantMessageId ??
-      (operation === "tool-continuation" ? claim.historyMessageId : randomBytes(8).toString("hex"));
-    const pendingModelRetryEvents: ModelRetryEvent[] = [];
-    let modelRetrySink: ((event: ModelRetryEvent) => void) | null = null;
-    const publishModelRetry = (event: ModelRetryEvent) => {
-      if (modelRetrySink) modelRetrySink(event);
-      else pendingModelRetryEvents.push(event);
-    };
-    let contextCompacted = false;
-    const pendingCompactionEvents: ContextCompactionEvent[] = [];
-    let compactionSink: ((event: ContextCompactionEvent) => void) | null = null;
-    const publishCompaction = (event: ContextCompactionEvent) => {
-      if (event.state === "completed") contextCompacted = true;
-      if (compactionSink) compactionSink(event);
-      else pendingCompactionEvents.push(event);
-    };
-    const pendingContextUsageEvents: ChatUIDataTypes["context-usage"][] = [];
-    let contextUsageSink: ((event: ChatUIDataTypes["context-usage"]) => void) | null = null;
-    let contextProvider = () => provider;
-    const publishContextUsage = (update: { snapshot: SessionContextSnapshot; estimated: boolean }) => {
-      const event: ChatUIDataTypes["context-usage"] = {
-        contextWindow: contextProvider().contextWindow,
-        autoCompactAt: resolveContextWindow(contextProvider()).compactAt,
-        usedTokens: update.snapshot.usedTokens,
-        estimated: update.estimated,
-        compacted: contextCompacted,
-        categories: update.snapshot.categories.map((category) => ({
-          id: category.id === "session" ? "conversation" : category.id,
-          tokens: category.tokens,
-        })),
-      };
-      if (contextUsageSink) contextUsageSink(event);
-      else pendingContextUsageEvents.push(event);
-    };
-    const pendingThreadSettingsEvents: ChatUIDataTypes["thread-settings"][] = [];
-    let threadSettingsSink: ((event: ChatUIDataTypes["thread-settings"]) => void) | null = null;
-    const publishThreadSettings = (
-      settings: ReturnType<typeof turnStepSettingsFromRow>,
-      effectiveAt: ChatUIDataTypes["thread-settings"]["effectiveAt"] = "next-step",
-    ) => {
-      const event: ChatUIDataTypes["thread-settings"] = {
-        providerId: settings.providerId,
-        reasoningEffort: settings.reasoningEffort,
-        authorizationMode: settings.authorizationMode,
-        settingsRevision: settings.revision.toString(),
-        effectiveAt,
-      };
-      if (threadSettingsSink) threadSettingsSink(event);
-      else pendingThreadSettingsEvents.push(event);
-    };
-    const steeringParts = new Map<string, Experimental_SteeringMessageUIPart["parts"]>();
-    const turn = await runtimeTurn.start(async (scope) => {
-      const stepSettings = trackTurnStepSettings(claim.stepSettings);
-      scope.defer(() => stepSettings.close());
-      stepSettings.subscribe(publishThreadSettings);
-      const resolvedPlugins = await resolveTurnPluginSnapshot(
-        await readAgentRunPluginSnapshot(leaseToken),
-        input.capabilities.plugins.plugins.map(({ activation }) => activation),
-        async () => input.capabilities.plugins,
-      );
-      const pluginSnapshot = bindTurnPluginGrants(
-        attachPlatformMcpCredential(resolvedPlugins, getServerSettings()),
-        leaseToken,
-      );
-      await persistAgentRunPluginSnapshot(leaseToken, pluginSnapshot);
-      const responseBinding = storedResponseContinuationBinding(provider);
-      const [lineageLookup, previousContext] = await Promise.all([
-        getLatestResponseLineage({
+  const uiStream = createUIMessageStream<AnyUIMessage>({
+    originalMessages: modelUiMessages,
+    generateId: () => runId,
+    execute: async ({ writer }) => {
+      writer.write({
+        type: "start",
+        messageId: runId,
+        messageMetadata: {
           runId,
-          attemptEpoch: claim.attemptEpoch,
-          sessionId: session.id,
           providerId: provider.id,
           model: provider.model,
-          responseBinding,
-        }),
-        getLatestSessionContextRecord(session.id),
-      ]);
-      const lineage = lineageLookup.status === "available" ? lineageLookup : null;
-      const lineageIsCurrent =
-        lineage !== null && isStoredResponseLineageCurrent(modelUiMessages, lineage.outputMessageId);
-      const lineageNeedsCompaction =
-        lineageIsCurrent && shouldResetStoredResponseLineage(lineage.activeContextTokens, provider);
-      const continueStoredLineage = lineageIsCurrent && !lineageNeedsCompaction;
-      const previousResponseResetReason =
-        lineageLookup.status === "unavailable"
-          ? lineageLookup.reason
-          : !lineageIsCurrent
-            ? "history_mismatch"
-            : lineageNeedsCompaction
-              ? "context_limit"
-              : null;
-      if (lineageNeedsCompaction) {
-        logger.info(
-          {
-            sessionId: session.id,
-            runId,
-            providerId: provider.id,
-            activeContextTokens: lineage.activeContextTokens,
-          },
-          "stored response lineage requires compaction or lacks reliable usage; rebuilding from the local journal",
-        );
-      } else if (!continueStoredLineage) {
-        logger.debug(
-          { sessionId: session.id, runId, reason: previousResponseResetReason },
-          "stored response lineage unavailable; rebuilding from the local journal",
-        );
-      }
-      const projectionUiMessages = removeStoredResponseReferences(
-        modelUiMessages.map(compactHistoricalSkillOutputs),
-        isArkStoredResponseReference,
-      );
-      const frozenSkills = input.capabilities.skills;
-      const skills = frozenSkills.map(({ id, name, description }) => ({ id, name, description }));
-      const skillById = new Map(frozenSkills.map((skill) => [skill.id, skill] as const));
-
-      const activatedSkillName = latestUser ? activatedSkillNameFromParts(latestUser.parts) : null;
-      const currentSkillName = continuedSkill?.name ?? activatedSkillName;
-      const prepared = await prepareCloudTurn(
-        {
-          runId,
-          attemptEpoch: claim.attemptEpoch,
-          sessionId: session.id,
-          signal: scope.signal,
-          pluginSnapshot,
-          continuation: persistedContinuation,
-          ...(claim.continuationToolStep ? { continuationToolStep: claim.continuationToolStep } : {}),
-          permissionHistory: modelUiMessages,
-          provider,
-          replayInitialMessages: (destination) =>
-            projected.replayInitialMessages((messages) =>
-              transformFilePartsForModel(messages, {
-                sessionId: session.id,
-                signal: scope.signal,
-                supportsImageInput: destination.supportsImageInput,
-              }),
-            ),
-          media: input.capabilities.media,
-          client: input.capabilities.client,
-          reasoningEffort: input.reasoningEffort,
-          authorizationMode,
-          stepSettings,
-          onCompactionUsage: (usage) => {
-            contextUsage = addUsage(contextUsage, usage);
-          },
-          onCompaction: publishCompaction,
-          onContextUsage: publishContextUsage,
-          onModelRetry: publishModelRetry,
-          onThreadSettingsApplied: (settings) => publishThreadSettings(settings, "current-step"),
-          previousResponseId: continueStoredLineage ? lineage.responseId : null,
-          previousResponseResetReason,
-          instructionInput,
-          activeSkillName: currentSkillName,
-          skills,
-          loadSkillBody: async (skillId: string) => {
-            const skill = skillById.get(skillId);
-            if (!skill) throw new RequestError(`skill ${skillId} is not available in this Turn`);
-            const files = Object.keys(skill.files).sort();
-            return files.length ? `${skill.body}\n\nAvailable skill files:\n${files.join("\n")}` : skill.body;
-          },
-          loadSkillFile: async (skillId: string, path: string) => {
-            const file = skillById.get(skillId)?.files[path];
-            if (!file) throw new RequestError(`skill ${skillId} file ${path} is not available in this Turn`);
-            return file;
-          },
-          loadedToolNames: restoreToolLoadout(modelUiMessages),
-        },
-        toolCatalog,
-        scope,
-      );
-      contextProvider = prepared.host.activeProvider;
-      const projected: Awaited<ReturnType<typeof projectModelContext>> = await projectModelContext({
-        owner: leaseToken,
-        sessionId: session.id,
-        provider,
-        compactionModel: prepared.settings.compactionModel ?? prepared.settings.model,
-        historyRevision: claim.historyRevision,
-        historyDigest: stableDigest(modelUiMessages),
-        instructionDigest: stableDigest(prepared.settings.instructions ?? null),
-        currentInstructionDigest: () => stableDigest(prepared.host.activeInstructions()),
-        toolCatalogDigest: prepared.host.catalogDigest,
-        abortSignal: scope.signal,
-        tools: prepared.settings.tools,
-        remoteCompaction: prepared.settings.remoteCompaction,
-        instructions: prepared.settings.instructions,
-        previousUsage:
-          previousContext &&
-          previousContext.providerId === provider.id &&
-          previousContext.model === provider.model &&
-          previousContext.outputMessageId
-            ? {
-                activeContextTokens: previousContext.snapshot.usedTokens,
-                throughMessageId: previousContext.outputMessageId,
-              }
-            : undefined,
-        messages: await validateUIMessages<AnyUIMessage>({
-          messages: projectionUiMessages,
-          metadataSchema: chatMessageMetadataSchema.optional(),
-          dataSchemas: chatDataSchemas,
-        }),
-        onCompactionUsage: (usage) => {
-          contextUsage = addUsage(contextUsage, usage);
-        },
-        compactionRetry: prepared.settings.compactionRetry,
-        onContextUsage: (activeContextTokens) => {
-          publishContextUsage({
-            snapshot: rebaseSessionContextSnapshot(previousContext?.snapshot, activeContextTokens),
-            estimated: true,
-          });
-        },
-        onCompaction: publishCompaction,
-        ...(resume
-          ? {
-              expectedGeneration: {
-                instructionDigest: resume.boundary.instructionDigest,
-                toolCatalogDigest: resume.boundary.toolCatalogDigest,
-                workspaceDigest: resume.boundary.workspaceDigest,
-                compactorVersion: resume.boundary.compactorVersion,
-                remoteBinding: resume.boundary.remoteBinding,
-              },
-            }
-          : {}),
+          responseId: null,
+          parentResponseId: null,
+          status: "streaming",
+          historyRevision: claim.historyRevision,
+        } satisfies ChatMessageMetadata,
       });
-      if (resume) {
-        if (resume.boundary.snapshot.execution.activeSkillName !== currentSkillName) {
-          throw new Error("turn recovery active skill no longer matches its recovery boundary");
-        }
-      } else {
+      try {
+        host = await CloudKernelHost.create({
+          session: runtimeSession(session.id),
+          lease: leaseToken,
+          provider,
+          capabilities: input.capabilities,
+          authorizationMode,
+          modelRunSettings,
+          pluginSnapshot,
+          instructionInput: loadInstructionContext(input.capabilities.memories),
+          activeSkillName,
+          permissionHistory: modelUiMessages,
+          loadedToolNames: restoreToolLoadout(modelUiMessages),
+          delegation,
+          toolCatalog,
+          signal: runSignal,
+          originalMessages: modelUiMessages,
+          assistantMessageId: runId,
+          workspaceGeneration: claim.workspaceGeneration,
+          ...(shouldGenerateTitle
+            ? {
+                conversationTitle: {
+                  userText: titleSourceText,
+                  emit: (part) => writer.write(part),
+                },
+              }
+            : {}),
+          mergeModelStream: (stream) => writer.merge(stream),
+          emitModelRetry: (event) => writer.write({ type: "data-model-retry", data: event, transient: true }),
+          emitContextUsage: (usedTokens, contextProvider, compacted) => {
+            const window = resolveContextWindow(contextProvider);
+            writer.write({
+              type: "data-context-usage",
+              data: {
+                contextWindow: contextProvider.contextWindow ?? null,
+                autoCompactAt: window.compactAt,
+                usedTokens,
+                estimated: true,
+                compacted,
+                categories: [{ id: "conversation", tokens: usedTokens }],
+              },
+              transient: true,
+            });
+          },
+          emitContextCompaction: (event) =>
+            writer.write({ type: "data-context-compaction", data: event, transient: true }),
+          ...(execution.resume
+            ? {
+                expectedContextGeneration: {
+                  instructionDigest: execution.resume.boundary.instructionDigest,
+                  toolCatalogDigest: execution.resume.boundary.toolCatalogDigest,
+                  workspaceDigest: execution.resume.boundary.workspaceDigest,
+                  compactorVersion: execution.resume.boundary.compactorVersion,
+                  remoteBinding: execution.resume.boundary.remoteBinding,
+                },
+              }
+            : {}),
+          persistModelRunBoundary: ({ stepIndex, modelRunId, binding }) =>
+            persistTurnRecoveryBoundary(leaseToken, {
+              sessionId: session.id,
+              ...binding,
+              stepIndex,
+              modelRunId,
+              snapshot: recoverySnapshot,
+            }).then(() => undefined),
+        });
+        const recoveryBinding = await host.recoveryBinding();
         await persistTurnRecoveryBoundary(leaseToken, {
           sessionId: session.id,
-          historyMessageId: claim.historyMessageId,
-          historyRevision: claim.historyRevision,
-          historyDigest: projected.binding.historyDigest,
-          instructionDigest: projected.binding.instructionDigest,
-          toolCatalogDigest: projected.binding.toolCatalogDigest,
-          workspaceDigest: projected.binding.workspaceDigest,
-          compactorVersion: projected.binding.compactorVersion,
-          remoteBinding: projected.binding.remoteBinding,
-          snapshot: {
-            schemaVersion: 3,
-            execution: {
-              operation,
-              assistantMessageId,
-              reasoningEffort: input.reasoningEffort,
-              authorizationMode,
-              pluginActivations: input.capabilities.plugins.plugins.map(({ activation }) => activation),
-              skills,
-              generateTitle: input.generateTitle === true,
-              activeSkillName: currentSkillName,
-              clientCapabilities: input.capabilities.client,
-              instructions: prepared.settings.instructions ?? null,
-              providerBinding: {
-                id: provider.id,
-                model: provider.model,
-                baseUrl: provider.baseUrl,
-                contextWindow: provider.contextWindow,
-                maxOutputTokens: provider.maxOutputTokens,
-                supportsImageInput: provider.supportsImageInput,
-                providerKind: provider.providerKind,
-              },
-            },
-          },
+          ...recoveryBinding,
+          snapshot: recoverySnapshot,
         });
-      }
-      if (projected.checkpointAdvanced) prepared.settings.onHistoryReplacement?.();
-      contextCompacted = projected.compacted;
-      contextUsage = projected.compactionUsage;
-
-      return {
-        ...prepared,
-        inputs: agentRunInputStore(
-          leaseToken,
-          resume
-            ? new Set(
-                modelUiMessages
-                  .find((message) => message.id === assistantMessageId)
-                  ?.parts.flatMap((part) => (part.type === "steering-message" ? [part.id] : [])),
-              )
-            : undefined,
-          async (input) => {
-            const [projected] = await transformFilePartsForModel(
-              [{ id: input.id, role: "user", parts: input.parts }],
-              {
-                sessionId: session.id,
-                signal: scope.signal,
-                supportsImageInput: prepared.host.activeProvider().supportsImageInput,
-              },
-              undefined,
-              undefined,
-              async (sessionId, fileId) => {
-                const file = await getSessionAttachment(sessionId, fileId);
-                await prepared.sandbox.stageAttachment(file, scope.signal);
-                return file;
-              },
-            );
-            steeringParts.set(input.id, input.parts);
-            return projected!.parts.filter((part) => part.type === "text" || part.type === "file");
-          },
-        ),
-        settings: {
-          ...prepared.settings,
-          stepCheckpoint: { assistantId: assistantMessageId, save: projected.saveStepCheckpoint },
-        },
-        messages: projected.messages,
-      };
-    });
-    const result = turn.result;
-    logger.info({ sessionId: session.id, runId, setupMs: Math.round(performance.now() - startedAt) }, "run accepted");
-    const agentParts = createPublishedAgentPartStream({
-      modelStream: result.stream,
-      steeringParts,
-      tools: turn.tools,
-      originalMessages: modelUiMessages,
-      assistantMessageId,
-      publicationContext: {
-        runId,
-        attemptEpoch: claim.attemptEpoch.toString(),
-        sessionId: session.id,
-        signal: runSignal,
-        stageWorkspaceFile: (file, content, signal) => turn.host.sandbox.stagePublishedFile(file, content, signal),
-      },
-      onError: (error) => {
-        logger.error({ err: error }, "stream failed");
-        return describeStreamError(error);
-      },
-    });
-
-    let stepJournalError: Error | undefined;
-    let completion: { completedAt: Date; durationMs: number } | undefined;
-    const uiStream = createUIMessageStream<AnyUIMessage>({
-      originalMessages: modelUiMessages,
-      generateId: () => assistantMessageId,
-      execute: async ({ writer }) => {
-        const initialLineage = turn.host.responseLineage();
+        driver = new SessionKernelDriver(runtimeSession(session.id), host);
+        const result = await driver.run(runSignal);
+        const waiting =
+          result.action.type === "wait-interaction" ||
+          result.action.type === "wait-client" ||
+          result.action.type === "wait-execution";
+        await settlePhysicalTurnAttempt(leaseToken, { status: waiting ? "waiting" : "completed" });
+        terminalized = true;
+        const projection = await runtimeSession(session.id).load();
+        const latestRun = Object.values(projection.view.modelRuns)
+          .filter((candidate) => "turnId" in candidate.owner && candidate.owner.turnId === runId)
+          .sort((left, right) => right.introducedAt - left.introducedAt)[0];
+        writer.setOutcome({ status: "completed" });
         writer.write({
-          type: "start",
-          messageId: assistantMessageId,
+          type: "finish",
+          finishReason:
+            latestRun?.finishReason === "stop" ||
+            latestRun?.finishReason === "length" ||
+            latestRun?.finishReason === "content-filter" ||
+            latestRun?.finishReason === "tool-calls" ||
+            latestRun?.finishReason === "error" ||
+            latestRun?.finishReason === "other"
+              ? latestRun.finishReason
+              : waiting
+                ? "tool-calls"
+                : "stop",
           messageMetadata: {
             runId,
-            providerId: turn.host.activeProvider().id,
-            model: turn.host.activeProvider().model,
-            responseId: initialLineage.responseId,
-            parentResponseId: initialLineage.parentResponseId,
-            status: "streaming",
+            providerId: provider.id,
+            model: provider.model,
+            responseId: latestRun?.generationId ?? null,
+            parentResponseId: null,
+            status: waiting ? "streaming" : "completed",
+            startedAt: claim.startedAt,
+            ...(waiting ? {} : { completedAt: new Date().toISOString() }),
             historyRevision: claim.historyRevision,
+            finishReason: latestRun?.finishReason,
           } satisfies ChatMessageMetadata,
         });
-        modelRetrySink = (event) => writer.write({ type: "data-model-retry", data: event, transient: true });
-        for (const event of pendingModelRetryEvents.splice(0)) modelRetrySink(event);
-        compactionSink = (event) => writer.write({ type: "data-context-compaction", data: event, transient: true });
-        for (const event of pendingCompactionEvents.splice(0)) compactionSink(event);
-        contextUsageSink = (event) => writer.write({ type: "data-context-usage", data: event, transient: true });
-        for (const event of pendingContextUsageEvents.splice(0)) contextUsageSink(event);
-        threadSettingsSink = (event) => writer.write({ type: "data-thread-settings", data: event, transient: true });
-        for (const event of pendingThreadSettingsEvents.splice(0)) threadSettingsSink(event);
-        const titlePromise = shouldGenerateTitle
-          ? generateConversationTitlePart({ provider, userText: titleSourceText, signal: runSignal })
-              .then((part) => {
-                if (part) writer.write(part);
-              })
-              .catch((error) => logger.error({ err: error }, "conversation title stream failed (non-fatal)"))
-          : Promise.resolve();
-        writer.merge(agentParts.stream);
-        const end = await agentParts.end;
-        modelRetrySink = null;
-        compactionSink = null;
-        contextUsageSink = null;
-        threadSettingsSink = null;
-        await titlePromise;
-        const currentRun = await getAgentRunById(runId).catch(() => null);
-        const aborted = runSignal.aborted || currentRun?.status === "cancel_requested";
-        let streamError = stepJournalError ?? terminalStreamError(end.outcome, end.finishReason);
-        try {
-          await runtimeTurn.dispose();
-        } catch (error) {
-          streamError ??= error instanceof Error ? error : new Error(String(error));
-        }
-        const failed = streamError != null;
-        const usage = await Promise.resolve(result.totalUsage).catch(() => null);
-        const tokens = addUsage(extractUsageTokens(usage), contextUsage);
-        const lineage = turn.host.responseLineage();
-        if (aborted || failed || !awaitsClientContinuation(end.responseMessage.parts)) {
-          completion = { completedAt: new Date(), durationMs: elapsedMs() };
-        }
-        const metadata: ChatMessageMetadata = {
-          runId,
-          providerId: turn.host.activeProvider().id,
-          model: turn.host.activeProvider().model,
-          responseId: lineage.responseId,
-          parentResponseId: lineage.parentResponseId,
-          status: aborted ? "cancelled" : failed ? "failed" : "completed",
-          ...(completion && {
-            startedAt: claim.startedAt,
-            completedAt: completion.completedAt.toISOString(),
-            durationMs: completion.durationMs,
-          }),
-          finishReason: end.finishReason,
-          usage: tokens,
-          historyRevision: claim.historyRevision,
-        };
-        if (aborted) {
-          writer.setOutcome({ status: "aborted" });
-          writer.write({ type: "message-metadata", messageMetadata: metadata });
-          return;
-        }
-        writer.setOutcome(failed ? { status: "failed", error: streamError } : { status: "completed" });
-        writer.write({ type: "finish", finishReason: end.finishReason, messageMetadata: metadata });
-      },
-      onError: describeStreamError,
-      onStepEnd: async ({ responseMessage }) => {
-        try {
-          await persistCompletedStep(leaseToken, responseMessage.id, { version: 2, parts: responseMessage.parts });
-        } catch (error) {
-          stepJournalError = error instanceof Error ? error : new Error(String(error));
-          runtimeTurn.cancel();
-          throw stepJournalError;
-        }
-      },
-      onEnd: async ({ responseMessage, isContinuation, finishReason, outcome }) => {
-        const currentRun = await getAgentRunById(runId).catch(() => null);
-        const aborted = runSignal.aborted || currentRun?.status === "cancel_requested";
-        const streamError = stepJournalError ?? terminalStreamError(outcome, finishReason);
-        try {
-          const expectsContinuation = operation === "tool-continuation" || resume?.decision === "resume-next-step";
-          if (isContinuation !== expectsContinuation) {
-            throw new Error("SDK continuation identity does not match the claimed operation");
+      } catch (error) {
+        const failure = error instanceof Error ? error : new Error(String(error));
+        const abortKind = runAbortKind(runSignal);
+        if (driver) {
+          if (abortKind === "user-cancelled") await driver.cancel(runId, "user-cancelled").catch(() => undefined);
+          else if (abortKind !== "ownership-lost")
+            await driver
+              .fail(runId, { code: "RUNTIME_ERROR", message: failure.message, name: failure.name })
+              .catch(() => undefined);
+          if (abortKind !== "ownership-lost") {
+            await settlePhysicalTurnAttempt(
+              leaseToken,
+              abortKind === "user-cancelled" ? { status: "cancelled" } : { status: "failed", error: failure },
+            ).catch(() => undefined);
           }
-          const parts = aborted ? finalizeCancelledParts(responseMessage.parts) : responseMessage.parts;
-          const lineage = turn.host.responseLineage();
-          const usage = await Promise.resolve(result.totalUsage).catch(() => null);
-          const tokens = addUsage(extractUsageTokens(usage), contextUsage);
-          // Sandbox disposal is the run finalizer boundary. It must finish (or
-          // leave durable release responsibility for the reconciler) before the
-          // journal becomes terminal and before the session lease is freed.
-          const settled = await finalizeAfterAgentDisposal({
-            dispose: () => runtimeTurn.dispose(),
-            finalize: async (disposalError) => {
-              const terminalError = disposalError ?? streamError;
-              const terminalStatus = aborted ? "cancelled" : terminalError ? "failed" : "completed";
-              const metadata: ChatMessageMetadata = {
-                runId,
-                providerId: turn.host.activeProvider().id,
-                model: turn.host.activeProvider().model,
-                responseId: lineage.responseId,
-                parentResponseId: lineage.parentResponseId,
-                status: terminalStatus,
-                finishReason,
-                usage: tokens,
-                historyRevision: claim.historyRevision,
-              };
-              return finalizeAgentRunJournal({
-                runId,
-                attemptEpoch: claim.attemptEpoch,
-                ...(claim.continuationToolStep ? { continuationToolStep: claim.continuationToolStep } : {}),
-                parts,
-                aborted,
-                message:
-                  parts.length > 0
-                    ? {
-                        id: responseMessage.id,
-                        content: serializeMessageContent({ ...responseMessage, parts, metadata } as AnyUIMessage),
-                        status: terminalStatus === "completed" ? "ok" : "failed",
-                      }
-                    : null,
-                status: terminalStatus,
-                error: terminalError ?? undefined,
-                inputTokens: tokens.inputTokens,
-                outputTokens: tokens.outputTokens,
-                cachedInputTokens: tokens.cachedInputTokens,
-                reasoningTokens: tokens.reasoningTokens,
-                totalTokens: tokens.totalTokens,
-                completedAt: completion?.completedAt,
-                durationMs: completion?.durationMs ?? elapsedMs(),
-              });
-            },
-          });
-          const finalized = settled.finalized;
-          await releaseRun(leaseToken);
-          if (settled.disposalError) throw settled.disposalError;
-        } catch (error) {
-          logger.error({ err: error }, "stream completion persistence failed");
-          await failAgentRun({ ...leaseToken, error, durationMs: elapsedMs() }).catch((finishError) =>
-            logger.error({ err: finishError }, "failed to mark run failed"),
+        } else if (abortKind !== "ownership-lost") {
+          await settleSessionTurnAttempt(
+            leaseToken,
+            abortKind === "user-cancelled"
+              ? { status: "cancelled", reason: "user-cancelled" }
+              : { status: "failed", error: failure },
+          ).catch(() => undefined);
+        }
+        terminalized = true;
+        writer.setOutcome(
+          abortKind === "user-cancelled" ? { status: "aborted" } : { status: "failed", error: failure },
+        );
+        throw failure;
+      } finally {
+        await host?.[Symbol.asyncDispose]();
+        modelRunSettings.close();
+        await releaseRun(leaseToken).catch((error) => logger.error({ err: error, runId }, "lease release failed"));
+        if (terminalized) {
+          await dispatchQueuedAgentRun(execution).catch((error) =>
+            logger.error({ err: error, sessionId: session.id, runId }, "queued Session Turn dispatch failed"),
           );
-          await releaseRun(leaseToken).catch(() => undefined);
-          throw error;
         }
-      },
-    });
+      }
+    },
+    onError: describeStreamError,
+  });
 
-    const response = activeRunStreamResponse(liveStream);
-    const failLiveStream = async (error: unknown) => {
-      await finalizeAfterAgentDisposal({
-        dispose: () => runtimeTurn.dispose(),
-        finalize: async (disposalError) => {
-          const failure = disposalError
-            ? new AggregateError([error, disposalError], "stream projection and cleanup failed", { cause: error })
-            : error;
-          try {
-            await failAgentRun({ ...leaseToken, error: failure, usage: contextUsage, durationMs: elapsedMs() });
-          } finally {
-            await releaseRun(leaseToken).catch((releaseError) =>
-              logger.error({ err: releaseError, runId }, "lease release after stream projection failure failed"),
-            );
-          }
-          return failure;
-        },
-      });
+  const response = activeRunStreamResponse(liveStream);
+  void liveStream
+    .consume(uiStream, async (error) => {
+      if (!terminalized) {
+        await settlePhysicalTurnAttempt(leaseToken, { status: "failed", error }).catch(() => undefined);
+        await releaseRun(leaseToken).catch(() => undefined);
+      }
+    })
+    .catch((error) => logger.error({ err: error }, "Kernel UI stream consumption failed"))
+    .finally(() => releaseActiveRunStream(liveStream));
+  return response;
+}
+
+async function dispatchQueuedAgentRun(previous: ClaimedAgentRunExecution): Promise<void> {
+  const claim = await claimQueuedSessionTurn(previous.session.id);
+  if (!claim) return;
+  try {
+    const sameProvider =
+      previous.provider.id === claim.session.providerId && previous.provider.model === claim.session.model;
+    const pluginActivations = previous.input.capabilities.plugins.plugins.map(({ activation }) => activation);
+    const renewed = sameProvider
+      ? previous.input.capabilities
+      : await renewTurnCapabilities(claim.session.id, claim.session.providerId, pluginActivations);
+    const capabilities: TurnCapabilities = {
+      ...renewed,
+      ...(previous.input.capabilities.client ? { client: previous.input.capabilities.client } : {}),
     };
-    void liveStream
-      .consume(uiStream, failLiveStream)
-      .catch((error) => logger.error({ err: error }, "agent stream consumption failed"))
-      .finally(() => releaseActiveRunStream(liveStream));
-    return response;
-  } catch (error) {
-    releaseActiveRunStream(liveStream);
-    const { finalized: failure } = await finalizeAfterAgentDisposal({
-      dispose: () => runtimeTurn.dispose(),
-      finalize: async (disposalError) => {
-        const failure = disposalError
-          ? new AggregateError([error, disposalError], "run setup and cleanup failed")
-          : error;
-        try {
-          await failAgentRun({ ...leaseToken, error: failure, usage: contextUsage, durationMs: elapsedMs() });
-        } finally {
-          await releaseRun(leaseToken).catch((err) => logger.error({ err, runId }, "lease release failed"));
-        }
-        return failure;
+    const response = await executeClaimedAgentRunResponse({
+      session: claim.session,
+      provider: capabilities.provider,
+      claim,
+      operation: "submit-message",
+      input: {
+        reasoningEffort: claim.settings.reasoningEffort as ReasoningEffort,
+        capabilities,
+        trigger: "submit-message",
+        expectedRevision: claim.historyRevision,
+        requestId: `queued-${claim.token.runId}`,
+        generateTitle: false,
       },
+      toolCatalog: previous.toolCatalog,
+      authorizationMode: claim.settings.authorizationMode as AuthorizationMode,
     });
-    throw failure;
+    void response
+      .arrayBuffer()
+      .catch((error) =>
+        logger.error(
+          { err: error, sessionId: claim.session.id, runId: claim.token.runId },
+          "queued Session Turn stream drain failed",
+        ),
+      );
+  } catch (error) {
+    await settleSessionTurnAttempt(claim.token, { status: "failed", error }).catch(() => undefined);
+    await releaseRun(claim.token).catch(() => undefined);
+    throw error;
   }
 }
 
 export async function resumeAgentRunResponse(sessionId: string): Promise<Response> {
-  await getSessionRow(sessionId);
-  const active = await unfinishedSessionTurnBinding(sessionId, { includeWaiting: false });
-  if (!active) return new Response(null, { status: 204, headers: { "x-agent-run-state": "idle" } });
+  await getSessionRecord(sessionId);
+  const projection = await runtimeSession(sessionId).load();
+  const turnId = projection.view.session.latestTurnId;
+  const turn = turnId ? projection.view.turns[turnId] : undefined;
+  if (!turnId || turn?.status !== "running") {
+    return new Response(null, { status: 204, headers: { "x-agent-run-state": "idle" } });
+  }
+  const active = await getAgentRunById(turnId, sessionId);
+  if (!active || active.status === "waiting") {
+    return new Response(null, { status: 204, headers: { "x-agent-run-state": "idle" } });
+  }
   return resumeActiveRunStream(sessionId, active.id) ?? detachedActiveRunResponse(active.id, 204, active.attemptEpoch);
 }
 
@@ -996,7 +955,7 @@ function providerResumeBinding(provider: RuntimeProviderCapability) {
 }
 
 export interface ClaimedRecoveryDependencies {
-  getSession: typeof getSessionRow;
+  getSession: typeof getSessionRecord;
   getRun: typeof getAgentRunById;
   renewCapabilities(boundary: TurnRecoveryBoundary, token: RunLeaseToken): Promise<TurnCapabilities>;
   execute(execution: ClaimedAgentRunExecution): Promise<Pick<Response, "arrayBuffer">>;
@@ -1005,26 +964,31 @@ export interface ClaimedRecoveryDependencies {
 }
 
 const claimedRecoveryDefaults: ClaimedRecoveryDependencies = {
-  getSession: getSessionRow,
+  getSession: getSessionRecord,
   getRun: getAgentRunById,
-  renewCapabilities: async () => {
-    throw new Error("turn recovery requires a renewed upper-host capability");
+  renewCapabilities: async (boundary) => {
+    const ownerSessionId = await delegationCapabilityOwnerSessionId(boundary.sessionId);
+    return renewTurnCapabilities(
+      ownerSessionId,
+      boundary.snapshot.execution.providerBinding.id,
+      boundary.snapshot.execution.pluginActivations,
+    );
   },
   execute: executeClaimedAgentRunResponse,
   fail: async (token, error) => {
-    await failAgentRun({ ...token, error });
+    await settleSessionTurnAttempt(token, { status: "failed", error });
   },
   release: releaseRun,
 };
 
-/** Re-enter only a transactionally claimed physical attempt. Production recovery
- * fails closed until the upper host renews the secret-bearing capability. */
+/** Re-enter only a transactionally claimed physical attempt. Secret-bearing
+ * capabilities are renewed through Chat's workload-authenticated owner map. */
 export async function resumeClaimedAgentRun(
   recovery: Extract<OrphanedTurnRecovery, { state: "claimed" }>,
   toolCatalog: ToolCatalog,
   deps: ClaimedRecoveryDependencies = claimedRecoveryDefaults,
 ): Promise<void> {
-  const { boundary, token, decision } = recovery;
+  const { boundary, token } = recovery;
   try {
     const execution = boundary.snapshot.execution;
     if (boundary.compactorVersion !== CONTEXT_COMPACTOR_VERSION) {
@@ -1052,41 +1016,41 @@ export async function resumeClaimedAgentRun(
     if (stableDigest(providerResumeBinding(provider)) !== stableDigest(execution.providerBinding)) {
       throw new Error("turn recovery provider binding changed after the attempt was admitted");
     }
-    const leafMessageId = decision === "resume-next-step" ? run.outputMessageId : boundary.historyMessageId;
-    if (!leafMessageId) throw new Error("turn recovery has no committed journal boundary");
+    const resumedOperation: Exclude<AgentRunOperation, "recovery"> =
+      execution.operation === "regenerate"
+        ? "regenerate-message"
+        : execution.operation === "interaction-response"
+          ? "interaction-response"
+          : "submit-message";
     const response = await deps.execute({
       session,
       provider,
       claim: {
-        runId: token.runId,
-        attemptEpoch: token.attemptEpoch,
+        session,
+        token,
         startedAt: run.startedAt,
         duplicate: false,
-        continuationToolStep: null,
         settings: {
           reasoningEffort: execution.reasoningEffort,
           authorizationMode: execution.authorizationMode,
         },
-        stepSettings: recovery.stepSettings,
+        modelRunSettings: recovery.modelRunSettings,
         historyRevision: boundary.historyRevision,
-        historyMessageId: boundary.historyMessageId,
-        inputMessageId: null,
+        workspaceGeneration: run.workspaceGeneration,
+        streaming: true,
       },
-      operation: execution.operation,
+      operation: resumedOperation,
       input: {
         reasoningEffort: execution.reasoningEffort as ReasoningEffort,
         capabilities,
-        trigger: execution.operation === "regenerate-message" ? "regenerate-message" : "submit-message",
-        ...(execution.operation === "tool-continuation" || execution.operation === "edit-message"
-          ? { messageId: boundary.historyMessageId }
-          : {}),
+        trigger: execution.operation === "regenerate" ? "regenerate-message" : "submit-message",
         expectedRevision: boundary.historyRevision,
         requestId: `recovery-${token.runId}-${token.attemptEpoch.toString()}`,
-        generateTitle: false,
+        generateTitle: execution.generateTitle,
       },
       toolCatalog,
       authorizationMode: execution.authorizationMode as AuthorizationMode,
-      resume: { decision, boundary, leafMessageId },
+      resume: { boundary },
     });
     await response.arrayBuffer();
   } catch (error) {
@@ -1101,16 +1065,103 @@ export async function resumeClaimedAgentRun(
 }
 
 export async function getAgentRunTrace(sessionId: string, runId: string): Promise<AgentRunTrace> {
-  const businessRun = await getAgentRunById(runId);
+  const businessRun = await getAgentRunById(runId, sessionId);
   if (!businessRun) {
     throw new NotFoundError("agent run not found");
   }
   assertRunAccess(sessionId, businessRun);
-  const trace = await getRunTrace(businessRun.id);
-  if (!trace) {
-    throw new NotFoundError("agent run trace not found");
-  }
-  return trace;
+  const projection = await runtimeSession(sessionId).load();
+  const modelRuns = Object.values(projection.view.modelRuns)
+    .filter((modelRun) => "turnId" in modelRun.owner && modelRun.owner.turnId === runId)
+    .sort((left, right) => (left.ordinal ?? 0) - (right.ordinal ?? 0));
+  const modelRunIds = new Set(modelRuns.map((modelRun) => modelRun.modelRunId));
+  const calls = Object.values(projection.view.calls).filter(
+    (call) => "modelRunId" in call.owner && modelRunIds.has(call.owner.modelRunId),
+  );
+  const usage = modelRuns.reduce(
+    (total, modelRun) => ({
+      inputTokens: (total.inputTokens ?? 0) + (modelRun.usage?.inputTokens ?? 0),
+      outputTokens: (total.outputTokens ?? 0) + (modelRun.usage?.outputTokens ?? 0),
+      totalTokens:
+        (total.totalTokens ?? 0) + (modelRun.usage ? modelRun.usage.inputTokens + modelRun.usage.outputTokens : 0),
+    }),
+    { inputTokens: 0, outputTokens: 0, totalTokens: 0 } as {
+      inputTokens: number | null;
+      outputTokens: number | null;
+      totalTokens: number | null;
+    },
+  );
+  return {
+    runId,
+    status: businessRun.status,
+    model: modelRuns.at(-1)?.modelId ?? "",
+    inputTokens: usage.inputTokens,
+    outputTokens: usage.outputTokens,
+    cachedInputTokens: null,
+    reasoningTokens: null,
+    totalTokens: usage.totalTokens,
+    contextWindow: null,
+    steps: modelRuns.map((modelRun, index) => ({
+      id: modelRun.modelRunId,
+      stepIndex: modelRun.ordinal ?? index,
+      kind: "model",
+      status: modelRun.status === "settled" ? (modelRun.outcome === "completed" ? "completed" : "failed") : "running",
+      summary: modelRun.finishReason ?? modelRun.error?.message ?? null,
+      createdAt: modelRun.startedAt,
+      finishedAt: modelRun.endedAt ?? null,
+      inputTokens: modelRun.usage?.inputTokens ?? null,
+      outputTokens: modelRun.usage?.outputTokens ?? null,
+      totalTokens: modelRun.usage === undefined ? null : modelRun.usage.inputTokens + modelRun.usage.outputTokens,
+      contextSnapshot: null,
+    })),
+    toolCalls: calls.map((call) => {
+      const modelRun = "modelRunId" in call.owner ? projection.view.modelRuns[call.owner.modelRunId] : undefined;
+      return {
+        id: call.callId,
+        stepIndex: modelRun?.ordinal ?? null,
+        toolName: call.capability.name,
+        status: call.status === "settled" ? (call.outcome === "completed" ? "completed" : "failed") : "running",
+        durationMs:
+          call.endedAt === undefined
+            ? null
+            : Math.max(0, new Date(call.endedAt).getTime() - new Date(call.startedAt).getTime()),
+        error: call.error?.message ?? call.reason ?? null,
+      };
+    }),
+  };
+}
+
+export interface AgentRunTrace {
+  runId: string;
+  status: string;
+  model: string;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  cachedInputTokens: number | null;
+  reasoningTokens: number | null;
+  totalTokens: number | null;
+  contextWindow: number | null;
+  steps: Array<{
+    id: string;
+    stepIndex: number;
+    kind: string;
+    status: string;
+    summary: string | null;
+    createdAt: string;
+    finishedAt: string | null;
+    inputTokens: number | null;
+    outputTokens: number | null;
+    totalTokens: number | null;
+    contextSnapshot: SessionContextSnapshot | null;
+  }>;
+  toolCalls: Array<{
+    id: string;
+    stepIndex: number | null;
+    toolName: string;
+    status: "running" | "completed" | "failed";
+    durationMs: number | null;
+    error: string | null;
+  }>;
 }
 
 export interface SessionContextView {
@@ -1126,23 +1177,20 @@ export interface SessionContextView {
 }
 
 export async function getSessionContext(sessionId: string): Promise<{ context: SessionContextView | null }> {
-  const session = await getSessionRow(sessionId);
-  const [record, compacted] = await Promise.all([
-    getLatestSessionContextRecord(sessionId),
-    hasSessionContextCheckpoint(sessionId),
-  ]);
-  if (!record || record.providerId !== session.providerId || record.model !== session.model) {
-    return { context: null };
-  }
-  const { snapshot } = record;
+  await getSessionRecord(sessionId);
+  const projection = await runtimeSession(sessionId).load();
+  const latest = Object.values(projection.view.modelRuns)
+    .filter((modelRun) => modelRun.status === "settled" && modelRun.usage?.inputTokens != null)
+    .sort((left, right) => right.introducedAt - left.introducedAt)[0];
+  if (!latest?.usage?.inputTokens) return { context: null };
   return {
     context: {
       contextWindow: null,
       autoCompactAt: null,
-      usedTokens: snapshot.usedTokens,
-      estimated: record.totalEstimated,
-      compacted,
-      categories: snapshot.categories,
+      usedTokens: latest.usage.inputTokens,
+      estimated: false,
+      compacted: Object.keys(projection.view.contextChanges).length > 0,
+      categories: [{ id: "session", tokens: latest.usage.inputTokens }],
     },
   };
 }

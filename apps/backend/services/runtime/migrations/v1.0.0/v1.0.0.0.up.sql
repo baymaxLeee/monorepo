@@ -1,9 +1,9 @@
 -- Runtime v1.0.0 fresh-install baseline.
 --
 -- This release intentionally resets the pre-1.0 Session/Run/Message schema.
--- PostgreSQL is the authoritative append-only Thread/Turn/Item-version journal.
--- Current item rows, provider cursors and step traces are projections; recovery
--- boundaries and tool-effect rows are durable execution facts.
+-- PostgreSQL stores one append-only Eve-derived Session commit stream. Every
+-- semantic table below is a rebuildable projection of that stream. Host-only
+-- recovery, sandbox and artifact tables remain operational state.
 -- The migration runner owns the migration metadata tables and transaction.
 
 SET statement_timeout = 0;
@@ -16,218 +16,959 @@ SET check_function_bodies = false;
 SET client_min_messages = warning;
 SET row_security = off;
 
--- Thread journal -------------------------------------------------------------
+-- Eve-derived Session journal and projections --------------------------------
 
-CREATE TABLE public.threads (
-    id varchar(32) PRIMARY KEY,
-    turn_sequence bigint NOT NULL DEFAULT 0 CHECK (turn_sequence >= 0),
-    item_sequence bigint NOT NULL DEFAULT 0 CHECK (item_sequence >= 0),
-    history_revision bigint NOT NULL DEFAULT 0 CHECK (history_revision >= 0),
-    current_settings_revision bigint NOT NULL DEFAULT 1 CHECK (current_settings_revision > 0),
-    sandbox_generation bigint NOT NULL DEFAULT 0 CHECK (sandbox_generation >= 0),
-    selected_item_id varchar(32),
-    create_request_id varchar(64) NOT NULL,
+CREATE TABLE public.sessions (
+    id text NOT NULL,
+    status text NOT NULL DEFAULT 'new',
+    next_commit_position bigint NOT NULL DEFAULT 0,
+    current_settings_revision bigint NOT NULL DEFAULT 1,
+    selected_turn_id text,
+    session_json jsonb NOT NULL,
     created_at timestamptz NOT NULL,
-    updated_at timestamptz NOT NULL
+    updated_at timestamptz NOT NULL,
+    ended_at timestamptz,
+    CONSTRAINT pk_sessions PRIMARY KEY (id),
+    CONSTRAINT ck_sessions_1 CHECK (status IN ('new', 'open', 'ended')),
+    CONSTRAINT ck_sessions_2 CHECK (next_commit_position >= 0),
+    CONSTRAINT ck_sessions_3 CHECK (current_settings_revision > 0)
 );
 
-CREATE UNIQUE INDEX ux_threads_create_request
-    ON public.threads (create_request_id);
-CREATE INDEX ix_threads_updated ON public.threads (updated_at);
-
-CREATE TABLE public.thread_settings (
-    thread_id varchar(32) NOT NULL REFERENCES public.threads(id) ON DELETE CASCADE,
-    revision bigint NOT NULL CHECK (revision > 0),
-    provider_id varchar(32) NOT NULL,
-    model varchar(128) NOT NULL,
-    reasoning_effort varchar(16) NOT NULL,
-    authorization_mode varchar(24) NOT NULL,
-    created_at timestamptz NOT NULL,
-    PRIMARY KEY (thread_id, revision),
-    CONSTRAINT thread_settings_reasoning_effort_check CHECK (
-        reasoning_effort IN ('none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max')
-    ),
-    CONSTRAINT thread_settings_authorization_mode_check CHECK (
-        authorization_mode IN ('ask-for-approval', 'risk-based-approval', 'full-access')
-    )
+CREATE TABLE public.session_commits (
+    session_id text NOT NULL,
+    position bigint NOT NULL,
+    commit_id text NOT NULL,
+    digest text NOT NULL,
+    line_json jsonb NOT NULL,
+    committed_at timestamptz NOT NULL,
+    CONSTRAINT pk_session_commits PRIMARY KEY (session_id, position),
+    CONSTRAINT ux_session_commits_1 UNIQUE (session_id, commit_id),
+    CONSTRAINT ck_session_commits_1 CHECK (position >= 0),
+    CONSTRAINT ck_session_commits_2 CHECK (length(btrim(digest)) > 0)
 );
 
-CREATE INDEX ix_thread_settings_latest
-    ON public.thread_settings (thread_id, revision DESC);
+CREATE TABLE public.session_settings (
+    session_id text NOT NULL,
+    revision bigint NOT NULL,
+    provider_id text NOT NULL,
+    model text NOT NULL,
+    reasoning_effort text,
+    authorization_mode text NOT NULL,
+    created_at timestamptz NOT NULL,
+    CONSTRAINT pk_session_settings PRIMARY KEY (session_id, revision),
+    CONSTRAINT ck_session_settings_1 CHECK (revision > 0),
+    CONSTRAINT ck_session_settings_2 CHECK (length(btrim(provider_id)) > 0),
+    CONSTRAINT ck_session_settings_3 CHECK (length(btrim(model)) > 0),
+    CONSTRAINT ck_session_settings_4 CHECK (authorization_mode IN ('ask-for-approval', 'risk-based-approval', 'full-access'))
+);
 
-ALTER TABLE public.threads
-    ADD CONSTRAINT fk_threads_current_settings
-    FOREIGN KEY (id, current_settings_revision)
-    REFERENCES public.thread_settings(thread_id, revision)
-    DEFERRABLE INITIALLY DEFERRED;
-
-CREATE TABLE public.thread_turns (
-    id varchar(32) PRIMARY KEY,
-    thread_id varchar(32) NOT NULL REFERENCES public.threads(id) ON DELETE CASCADE,
-    ordinal bigint NOT NULL CHECK (ordinal > 0),
-    status varchar(20) NOT NULL,
-    error text,
-    input_item_id varchar(32),
-    output_item_id varchar(32),
-    input_tokens integer,
-    output_tokens integer,
-    cached_input_tokens integer,
-    reasoning_tokens integer,
-    total_tokens integer,
-    duration_ms bigint CHECK (duration_ms >= 0),
+CREATE TABLE public.session_deliveries (
+    id text NOT NULL,
+    session_id text NOT NULL,
+    introduced_position bigint NOT NULL,
+    introduced_index bigint NOT NULL,
+    consumed_position bigint,
+    consumed_index bigint,
+    closed_position bigint,
+    closed_index bigint,
+    principal_json jsonb,
+    source_json jsonb,
+    status text NOT NULL,
+    turn_id text,
+    parts_json jsonb,
+    history_json jsonb,
+    outcome text,
+    reason text,
     started_at timestamptz NOT NULL,
-    completed_at timestamptz,
-    CONSTRAINT thread_turns_status_check CHECK (
-        status IN ('running', 'cancel_requested', 'waiting', 'completed', 'failed', 'cancelled', 'interrupted')
-    ),
-    CONSTRAINT thread_turns_token_usage_check CHECK (
-        (input_tokens IS NULL OR input_tokens >= 0)
-        AND (output_tokens IS NULL OR output_tokens >= 0)
-        AND (cached_input_tokens IS NULL OR cached_input_tokens >= 0)
-        AND (reasoning_tokens IS NULL OR reasoning_tokens >= 0)
-        AND (total_tokens IS NULL OR total_tokens >= 0)
-    ),
-    CONSTRAINT ux_thread_turns_thread_id UNIQUE (thread_id, id),
-    CONSTRAINT ux_thread_turns_thread_ordinal UNIQUE (thread_id, ordinal)
+    ended_at timestamptz,
+    CONSTRAINT pk_deliveries PRIMARY KEY (session_id, id),
+    CONSTRAINT ck_session_deliveries_1 CHECK (introduced_position >= 0 AND introduced_index >= 0),
+    CONSTRAINT ck_session_deliveries_2 CHECK ((consumed_position IS NULL) = (consumed_index IS NULL)),
+    CONSTRAINT ck_session_deliveries_3 CHECK (consumed_position IS NULL OR (consumed_position, consumed_index) >= (introduced_position, introduced_index)),
+    CONSTRAINT ck_session_deliveries_4 CHECK ((closed_position IS NULL) = (closed_index IS NULL)),
+    CONSTRAINT ck_session_deliveries_5 CHECK (closed_position IS NULL OR (closed_position, closed_index) >= (introduced_position, introduced_index)),
+    CONSTRAINT ck_session_deliveries_6 CHECK (status IN ('admitted', 'consumed', 'settled')),
+    CONSTRAINT ck_session_deliveries_7 CHECK (status <> 'settled' OR (closed_position IS NOT NULL AND outcome IS NOT NULL))
 );
 
-CREATE UNIQUE INDEX ux_thread_turns_one_active
-    ON public.thread_turns (thread_id)
-    WHERE status IN ('running', 'cancel_requested', 'waiting');
-CREATE TABLE public.thread_items (
-    id varchar(32) PRIMARY KEY,
-    thread_id varchar(32) NOT NULL REFERENCES public.threads(id) ON DELETE CASCADE,
-    turn_id varchar(32),
-    feedback_turn_id varchar(32),
-    feedback_provider_id varchar(32),
-    feedback_model varchar(128),
-    ordinal bigint NOT NULL CHECK (ordinal > 0),
-    role varchar(20) NOT NULL,
-    content jsonb NOT NULL,
-    status varchar(20) NOT NULL DEFAULT 'ok',
-    parent_item_id varchar(32),
-    branch_index integer NOT NULL DEFAULT 0 CHECK (branch_index >= 0),
-    revision bigint NOT NULL DEFAULT 1 CHECK (revision > 0),
+CREATE TABLE public.session_turns (
+    id text NOT NULL,
+    session_id text NOT NULL,
+    introduced_position bigint NOT NULL,
+    introduced_index bigint NOT NULL,
+    closed_position bigint,
+    closed_index bigint,
+    cause_json jsonb NOT NULL,
+    follows_turn_id text,
+    status text NOT NULL,
+    model_run_count bigint NOT NULL DEFAULT 0,
+    reply_json jsonb,
+    outcome text,
+    error_json jsonb,
+    ended_by_json jsonb,
+    started_at timestamptz NOT NULL,
+    ended_at timestamptz,
+    CONSTRAINT pk_turns PRIMARY KEY (session_id, id),
+    CONSTRAINT ck_session_turns_1 CHECK (introduced_position >= 0 AND introduced_index >= 0),
+    CONSTRAINT ck_session_turns_2 CHECK ((closed_position IS NULL) = (closed_index IS NULL)),
+    CONSTRAINT ck_session_turns_3 CHECK (closed_position IS NULL OR (closed_position, closed_index) >= (introduced_position, introduced_index)),
+    CONSTRAINT ck_session_turns_4 CHECK (model_run_count >= 0),
+    CONSTRAINT ck_session_turns_5 CHECK (status IN ('running', 'settled')),
+    CONSTRAINT ck_session_turns_6 CHECK (status <> 'settled' OR (closed_position IS NOT NULL AND outcome IS NOT NULL))
+);
+
+CREATE TABLE public.session_model_runs (
+    id text NOT NULL,
+    session_id text NOT NULL,
+    owner_type text NOT NULL,
+    owner_id text NOT NULL,
+    settings_revision bigint NOT NULL,
+    introduced_position bigint NOT NULL,
+    introduced_index bigint NOT NULL,
+    closed_position bigint,
+    closed_index bigint,
+    status text NOT NULL,
+    ordinal bigint,
+    model_id text,
+    provider_attempt bigint,
+    outcome text,
+    finish_reason text,
+    generation_id text,
+    error_json jsonb,
+    usage_json jsonb,
+    started_at timestamptz NOT NULL,
+    ended_at timestamptz,
+    CONSTRAINT pk_model_runs PRIMARY KEY (session_id, id),
+    CONSTRAINT ux_session_model_runs_1 UNIQUE (session_id, owner_type, owner_id, ordinal),
+    CONSTRAINT ck_session_model_runs_1 CHECK (owner_type IN ('turn', 'context_change')),
+    CONSTRAINT ck_session_model_runs_2 CHECK (settings_revision > 0),
+    CONSTRAINT ck_session_model_runs_3 CHECK (introduced_position >= 0 AND introduced_index >= 0),
+    CONSTRAINT ck_session_model_runs_4 CHECK ((closed_position IS NULL) = (closed_index IS NULL)),
+    CONSTRAINT ck_session_model_runs_5 CHECK (closed_position IS NULL OR (closed_position, closed_index) >= (introduced_position, introduced_index)),
+    CONSTRAINT ck_session_model_runs_6 CHECK (status IN ('requested', 'running', 'settled')),
+    CONSTRAINT ck_session_model_runs_7 CHECK (ordinal IS NULL OR ordinal >= 0),
+    CONSTRAINT ck_session_model_runs_8 CHECK (provider_attempt IS NULL OR provider_attempt >= 0),
+    CONSTRAINT ck_session_model_runs_9 CHECK (status <> 'settled' OR (closed_position IS NOT NULL AND outcome IS NOT NULL))
+);
+
+CREATE TABLE public.session_content_parts (
+    id text NOT NULL,
+    session_id text NOT NULL,
+    model_run_id text,
+    turn_id text,
+    ordinal bigint,
+    introduced_position bigint NOT NULL,
+    introduced_index bigint NOT NULL,
+    kind text NOT NULL,
+    phase text NOT NULL,
+    value_json jsonb,
+    value_ref_json jsonb,
+    provider_options_json jsonb,
+    interrupted boolean NOT NULL DEFAULT false,
+    media_type text,
+    fallback_text text,
     created_at timestamptz NOT NULL,
-    updated_at timestamptz NOT NULL,
-    CONSTRAINT ux_thread_items_thread_id UNIQUE (thread_id, id),
-    CONSTRAINT ux_thread_items_ordinal UNIQUE (thread_id, ordinal),
-    CONSTRAINT thread_items_feedback_attribution_check CHECK (
-        (feedback_turn_id IS NULL AND feedback_provider_id IS NULL AND feedback_model IS NULL)
-        OR
-        (feedback_turn_id IS NOT NULL AND feedback_provider_id IS NOT NULL AND feedback_model IS NOT NULL)
-    ),
-    CONSTRAINT fk_thread_items_turn
-        FOREIGN KEY (thread_id, turn_id)
-        REFERENCES public.thread_turns(thread_id, id)
-        DEFERRABLE INITIALLY DEFERRED,
-    CONSTRAINT fk_thread_items_parent
-        FOREIGN KEY (thread_id, parent_item_id)
-        REFERENCES public.thread_items(thread_id, id) ON DELETE CASCADE
+    CONSTRAINT pk_content_parts PRIMARY KEY (session_id, id),
+    CONSTRAINT ux_session_content_parts_1 UNIQUE (session_id, model_run_id, ordinal),
+    CONSTRAINT ck_session_content_parts_1 CHECK (introduced_position >= 0 AND introduced_index >= 0),
+    CONSTRAINT ck_session_content_parts_2 CHECK (num_nonnulls(model_run_id, turn_id) = 1),
+    CONSTRAINT ck_session_content_parts_3 CHECK ((model_run_id IS NULL) = (ordinal IS NULL))
 );
 
-CREATE INDEX ix_thread_items_parent ON public.thread_items (parent_item_id);
-CREATE INDEX ix_thread_items_turn_ordinal ON public.thread_items (turn_id, ordinal);
-CREATE UNIQUE INDEX ux_thread_items_sibling_branch
-    ON public.thread_items (thread_id, COALESCE(parent_item_id, ''), branch_index);
+CREATE TABLE public.session_calls (
+    id text NOT NULL,
+    session_id text NOT NULL,
+    turn_id text NOT NULL,
+    owner_type text NOT NULL,
+    owner_id text NOT NULL,
+    introduced_position bigint NOT NULL,
+    introduced_index bigint NOT NULL,
+    closed_position bigint,
+    closed_index bigint,
+    ordinal bigint NOT NULL,
+    capability_json jsonb NOT NULL,
+    input_json jsonb,
+    input_ref_json jsonb,
+    input_schema_json jsonb,
+    input_digest text NOT NULL,
+    catalog_revision text NOT NULL,
+    execution_owner text NOT NULL,
+    provider_options_json jsonb,
+    input_error_json jsonb,
+    status text NOT NULL,
+    cleared_by_json jsonb,
+    task_id text,
+    outcome text,
+    terminal_attempt_id text,
+    output_of_call_id text,
+    error_json jsonb,
+    reason text,
+    cause_json jsonb,
+    label text,
+    usage_json jsonb,
+    started_at timestamptz NOT NULL,
+    ended_at timestamptz,
+    CONSTRAINT pk_calls PRIMARY KEY (session_id, id),
+    CONSTRAINT ux_session_calls_1 UNIQUE (session_id, owner_type, owner_id, ordinal),
+    CONSTRAINT ck_session_calls_1 CHECK (owner_type IN ('model_run', 'call', 'turn')),
+    CONSTRAINT ck_session_calls_2 CHECK (introduced_position >= 0 AND introduced_index >= 0),
+    CONSTRAINT ck_session_calls_3 CHECK ((closed_position IS NULL) = (closed_index IS NULL)),
+    CONSTRAINT ck_session_calls_4 CHECK (closed_position IS NULL OR (closed_position, closed_index) >= (introduced_position, introduced_index)),
+    CONSTRAINT ck_session_calls_5 CHECK (ordinal >= 0),
+    CONSTRAINT ck_session_calls_6 CHECK (execution_owner IN ('runtime', 'client', 'provider')),
+    CONSTRAINT ck_session_calls_7 CHECK (status IN ('requested', 'running', 'settled')),
+    CONSTRAINT ck_session_calls_8 CHECK (status <> 'settled' OR (closed_position IS NOT NULL AND outcome IS NOT NULL))
+);
 
--- Immutable item bodies are the rollout authority. thread_items is the current
--- tree projection used for traversal and may be rebuilt from the latest version.
-CREATE TABLE public.thread_item_versions (
-    thread_id varchar(32) NOT NULL REFERENCES public.threads(id) ON DELETE CASCADE,
-    item_id varchar(32) NOT NULL,
-    revision bigint NOT NULL CHECK (revision > 0),
-    content jsonb NOT NULL,
-    status varchar(20) NOT NULL,
+CREATE TABLE public.session_call_results (
+    session_id text NOT NULL,
+    call_id text NOT NULL,
+    terminal_attempt_id text,
+    outcome text NOT NULL,
+    output_json jsonb,
+    output_ref_json jsonb,
+    model_output_json jsonb,
+    model_output_ref_json jsonb,
+    provider_options_json jsonb,
+    error_json jsonb,
+    settled_position bigint NOT NULL,
+    settled_index bigint NOT NULL,
+    settled_at timestamptz NOT NULL,
+    CONSTRAINT pk_call_results PRIMARY KEY (session_id, call_id),
+    CONSTRAINT ck_session_call_results_1 CHECK (settled_position >= 0 AND settled_index >= 0),
+    CONSTRAINT ck_session_call_results_2 CHECK (outcome IN ('completed', 'failed', 'rejected', 'interrupted', 'abandoned'))
+);
+
+CREATE TABLE public.session_execution_attempts (
+    id text NOT NULL,
+    session_id text NOT NULL,
+    turn_id text NOT NULL,
+    call_id text NOT NULL,
+    introduced_position bigint NOT NULL,
+    introduced_index bigint NOT NULL,
+    closed_position bigint,
+    closed_index bigint,
+    ordinal bigint NOT NULL,
+    turn_attempt_epoch bigint NOT NULL,
+    authority_digest text NOT NULL,
+    policy_revision text NOT NULL,
+    clearance_interaction_id text,
+    sandbox_profile text NOT NULL,
+    workspace_generation text NOT NULL,
+    status text NOT NULL,
+    outcome text,
+    output_json jsonb,
+    output_ref_json jsonb,
+    error_json jsonb,
+    violation_json jsonb,
+    required_authority_digest text,
+    started_at timestamptz NOT NULL,
+    ended_at timestamptz,
+    CONSTRAINT pk_execution_attempts PRIMARY KEY (session_id, id),
+    CONSTRAINT ux_session_execution_attempts_1 UNIQUE (session_id, call_id, ordinal),
+    CONSTRAINT ck_session_execution_attempts_1 CHECK (introduced_position >= 0 AND introduced_index >= 0),
+    CONSTRAINT ck_session_execution_attempts_2 CHECK ((closed_position IS NULL) = (closed_index IS NULL)),
+    CONSTRAINT ck_session_execution_attempts_3 CHECK (closed_position IS NULL OR (closed_position, closed_index) >= (introduced_position, introduced_index)),
+    CONSTRAINT ck_session_execution_attempts_4 CHECK (ordinal > 0),
+    CONSTRAINT ck_session_execution_attempts_5 CHECK (turn_attempt_epoch >= 0),
+    CONSTRAINT ck_session_execution_attempts_6 CHECK (status IN ('prepared', 'running', 'settled')),
+    CONSTRAINT ck_session_execution_attempts_7 CHECK (status <> 'settled' OR (closed_position IS NOT NULL AND outcome IS NOT NULL))
+);
+
+CREATE TABLE public.session_effects (
+    id text NOT NULL,
+    session_id text NOT NULL,
+    turn_id text NOT NULL,
+    call_id text NOT NULL,
+    execution_attempt_id text NOT NULL,
+    introduced_position bigint NOT NULL,
+    introduced_index bigint NOT NULL,
+    closed_position bigint,
+    closed_index bigint,
+    operation_id text NOT NULL,
+    effect_class text NOT NULL,
+    input_digest text NOT NULL,
+    status text NOT NULL,
+    outcome text,
+    external_ref text,
+    result_json jsonb,
+    error_json jsonb,
+    started_at timestamptz NOT NULL,
+    ended_at timestamptz,
+    CONSTRAINT pk_effects PRIMARY KEY (session_id, id),
+    CONSTRAINT ux_session_effects_1 UNIQUE (session_id, call_id, operation_id),
+    CONSTRAINT ck_session_effects_1 CHECK (introduced_position >= 0 AND introduced_index >= 0),
+    CONSTRAINT ck_session_effects_2 CHECK ((closed_position IS NULL) = (closed_index IS NULL)),
+    CONSTRAINT ck_session_effects_3 CHECK (closed_position IS NULL OR (closed_position, closed_index) >= (introduced_position, introduced_index)),
+    CONSTRAINT ck_session_effects_4 CHECK (effect_class IN ('read', 'write', 'destructive', 'unknown')),
+    CONSTRAINT ck_session_effects_5 CHECK (status IN ('claimed', 'settled')),
+    CONSTRAINT ck_session_effects_6 CHECK (status <> 'settled' OR (closed_position IS NOT NULL AND outcome IS NOT NULL))
+);
+
+CREATE TABLE public.session_interactions (
+    id text NOT NULL,
+    session_id text NOT NULL,
+    turn_id text NOT NULL,
+    introduced_position bigint NOT NULL,
+    introduced_index bigint NOT NULL,
+    closed_position bigint,
+    closed_index bigint,
+    subject_type text NOT NULL,
+    subject_id text NOT NULL,
+    subject_revision bigint NOT NULL,
+    request_json jsonb NOT NULL,
+    approval_binding_json jsonb,
+    permission_binding_json jsonb,
+    expires_at timestamptz,
+    origin_json jsonb,
+    audience_json jsonb,
+    status text NOT NULL,
+    outcome text,
+    reason text,
+    cause_json jsonb,
+    response_json jsonb,
+    started_at timestamptz NOT NULL,
+    ended_at timestamptz,
+    CONSTRAINT pk_interactions PRIMARY KEY (session_id, id),
+    CONSTRAINT ck_session_interactions_1 CHECK (introduced_position >= 0 AND introduced_index >= 0),
+    CONSTRAINT ck_session_interactions_2 CHECK ((closed_position IS NULL) = (closed_index IS NULL)),
+    CONSTRAINT ck_session_interactions_3 CHECK (closed_position IS NULL OR (closed_position, closed_index) >= (introduced_position, introduced_index)),
+    CONSTRAINT ck_session_interactions_4 CHECK (subject_type IN ('call', 'turn', 'task', 'response')),
+    CONSTRAINT ck_session_interactions_5 CHECK (subject_revision >= 0),
+    CONSTRAINT ck_session_interactions_6 CHECK (status IN ('open', 'settled')),
+    CONSTRAINT ck_session_interactions_7 CHECK (status <> 'settled' OR (closed_position IS NOT NULL AND outcome IS NOT NULL))
+);
+
+CREATE TABLE public.session_responses (
+    id text NOT NULL,
+    session_id text NOT NULL,
+    turn_id text NOT NULL,
+    interaction_id text NOT NULL,
+    delivery_id text NOT NULL,
+    introduced_position bigint NOT NULL,
+    introduced_index bigint NOT NULL,
+    closed_position bigint,
+    closed_index bigint,
+    subject_revision bigint NOT NULL,
+    idempotency_key text NOT NULL,
+    value_digest text NOT NULL,
+    value_json jsonb,
+    status text NOT NULL,
+    outcome text,
+    reason text,
+    started_at timestamptz NOT NULL,
+    ended_at timestamptz,
+    CONSTRAINT pk_responses PRIMARY KEY (session_id, id),
+    CONSTRAINT ux_session_responses_1 UNIQUE (session_id, interaction_id, idempotency_key),
+    CONSTRAINT ck_session_responses_1 CHECK (introduced_position >= 0 AND introduced_index >= 0),
+    CONSTRAINT ck_session_responses_2 CHECK ((closed_position IS NULL) = (closed_index IS NULL)),
+    CONSTRAINT ck_session_responses_3 CHECK (closed_position IS NULL OR (closed_position, closed_index) >= (introduced_position, introduced_index)),
+    CONSTRAINT ck_session_responses_4 CHECK (subject_revision >= 0),
+    CONSTRAINT ck_session_responses_5 CHECK (status IN ('submitted', 'admitted', 'settled')),
+    CONSTRAINT ck_session_responses_6 CHECK (status <> 'settled' OR (closed_position IS NOT NULL AND outcome IS NOT NULL))
+);
+
+CREATE TABLE public.session_permission_grants (
+    id text NOT NULL,
+    session_id text NOT NULL,
+    turn_id text NOT NULL,
+    source_interaction_id text NOT NULL,
+    introduced_position bigint NOT NULL,
+    introduced_index bigint NOT NULL,
+    closed_position bigint,
+    closed_index bigint,
+    scope text NOT NULL,
+    authority_json jsonb NOT NULL,
+    authority_digest text NOT NULL,
+    policy_revision text NOT NULL,
+    status text NOT NULL,
+    expires_at timestamptz,
+    reason text,
+    started_at timestamptz NOT NULL,
+    ended_at timestamptz,
+    CONSTRAINT pk_permission_grants PRIMARY KEY (session_id, id),
+    CONSTRAINT ux_session_permission_grants_1 UNIQUE (session_id, source_interaction_id),
+    CONSTRAINT ck_session_permission_grants_1 CHECK (introduced_position >= 0 AND introduced_index >= 0),
+    CONSTRAINT ck_session_permission_grants_2 CHECK ((closed_position IS NULL) = (closed_index IS NULL)),
+    CONSTRAINT ck_session_permission_grants_3 CHECK (closed_position IS NULL OR (closed_position, closed_index) >= (introduced_position, introduced_index)),
+    CONSTRAINT ck_session_permission_grants_4 CHECK (scope IN ('turn', 'session')),
+    CONSTRAINT ck_session_permission_grants_5 CHECK (status IN ('active', 'revoked')),
+    CONSTRAINT ck_session_permission_grants_6 CHECK (status <> 'revoked' OR closed_position IS NOT NULL)
+);
+
+CREATE TABLE public.session_tasks (
+    id text NOT NULL,
+    session_id text NOT NULL,
+    turn_id text NOT NULL,
+    started_by_call_id text NOT NULL,
+    introduced_position bigint NOT NULL,
+    introduced_index bigint NOT NULL,
+    closed_position bigint,
+    closed_index bigint,
+    kind text NOT NULL,
+    name text NOT NULL,
+    status text NOT NULL,
+    outcome text,
+    reason text,
+    error_json jsonb,
+    started_at timestamptz NOT NULL,
+    ended_at timestamptz,
+    CONSTRAINT pk_tasks PRIMARY KEY (session_id, id),
+    CONSTRAINT ux_session_tasks_1 UNIQUE (session_id, started_by_call_id),
+    CONSTRAINT ck_session_tasks_1 CHECK (introduced_position >= 0 AND introduced_index >= 0),
+    CONSTRAINT ck_session_tasks_2 CHECK ((closed_position IS NULL) = (closed_index IS NULL)),
+    CONSTRAINT ck_session_tasks_3 CHECK (closed_position IS NULL OR (closed_position, closed_index) >= (introduced_position, introduced_index)),
+    CONSTRAINT ck_session_tasks_4 CHECK (status IN ('running', 'ended')),
+    CONSTRAINT ck_session_tasks_5 CHECK (status <> 'ended' OR (closed_position IS NOT NULL AND outcome IS NOT NULL))
+);
+
+CREATE TABLE public.session_child_sessions (
+    id text NOT NULL,
+    session_id text NOT NULL,
+    turn_id text NOT NULL,
+    owner_type text NOT NULL,
+    owner_id text NOT NULL,
+    introduced_position bigint NOT NULL,
+    introduced_index bigint NOT NULL,
+    name text NOT NULL,
+    stream text NOT NULL,
     created_at timestamptz NOT NULL,
-    PRIMARY KEY (thread_id, item_id, revision)
+    CONSTRAINT pk_child_sessions PRIMARY KEY (session_id, id),
+    CONSTRAINT ux_session_child_sessions_1 UNIQUE (session_id, owner_type, owner_id),
+    CONSTRAINT ck_session_child_sessions_1 CHECK (owner_type IN ('call', 'task')),
+    CONSTRAINT ck_session_child_sessions_2 CHECK (introduced_position >= 0 AND introduced_index >= 0)
 );
 
-CREATE INDEX ix_thread_item_versions_latest
-    ON public.thread_item_versions (thread_id, item_id, revision DESC);
+CREATE TABLE public.session_child_deliveries (
+    session_id text NOT NULL,
+    child_session_id text NOT NULL,
+    child_delivery_id text NOT NULL,
+    call_id text NOT NULL,
+    introduced_position bigint NOT NULL,
+    introduced_index bigint NOT NULL,
+    created_at timestamptz NOT NULL,
+    CONSTRAINT pk_child_deliveries PRIMARY KEY (session_id, child_session_id, child_delivery_id),
+    CONSTRAINT ck_session_child_deliveries_1 CHECK (introduced_position >= 0 AND introduced_index >= 0)
+);
 
-CREATE FUNCTION public.append_thread_item_version() RETURNS trigger
-    LANGUAGE plpgsql
-    SET search_path = pg_catalog, public
-AS $$
-DECLARE
-    durable_content jsonb;
-    durable_status varchar(20);
-BEGIN
-    IF TG_OP = 'INSERT' THEN
-        INSERT INTO public.thread_item_versions
-            (thread_id, item_id, revision, content, status, created_at)
-        VALUES
-            (NEW.thread_id, NEW.id, NEW.revision, NEW.content, NEW.status, NEW.updated_at)
-        ON CONFLICT (thread_id, item_id, revision) DO NOTHING;
-        RETURN NEW;
-    END IF;
-    IF TG_OP = 'UPDATE' THEN
-        IF NEW.revision = OLD.revision THEN
-            SELECT content, status INTO durable_content, durable_status
-            FROM public.thread_item_versions
-            WHERE thread_id = NEW.thread_id AND item_id = NEW.id AND revision = NEW.revision;
-            IF durable_content IS DISTINCT FROM NEW.content OR durable_status IS DISTINCT FROM NEW.status THEN
-                RAISE EXCEPTION 'thread item projection repair must use the durable version';
-            END IF;
-            RETURN NEW;
-        END IF;
-        IF NEW.revision <> OLD.revision + 1 THEN
-            RAISE EXCEPTION 'thread item revision must advance exactly once';
-        END IF;
-    END IF;
-    INSERT INTO public.thread_item_versions
-        (thread_id, item_id, revision, content, status, created_at)
-    VALUES
-        (NEW.thread_id, NEW.id, NEW.revision, NEW.content, NEW.status, NEW.updated_at);
-    RETURN NEW;
-END;
-$$;
+CREATE TABLE public.session_context_changes (
+    id text NOT NULL,
+    session_id text NOT NULL,
+    turn_id text,
+    introduced_position bigint NOT NULL,
+    introduced_index bigint NOT NULL,
+    closed_position bigint,
+    closed_index bigint,
+    kind text NOT NULL,
+    cause_json jsonb,
+    trigger_json jsonb,
+    status text NOT NULL,
+    outcome text,
+    selects_turn_id text,
+    selects_none boolean NOT NULL DEFAULT false,
+    error_json jsonb,
+    started_at timestamptz NOT NULL,
+    ended_at timestamptz,
+    CONSTRAINT pk_context_changes PRIMARY KEY (session_id, id),
+    CONSTRAINT ck_session_context_changes_1 CHECK (introduced_position >= 0 AND introduced_index >= 0),
+    CONSTRAINT ck_session_context_changes_2 CHECK ((closed_position IS NULL) = (closed_index IS NULL)),
+    CONSTRAINT ck_session_context_changes_3 CHECK (closed_position IS NULL OR (closed_position, closed_index) >= (introduced_position, introduced_index)),
+    CONSTRAINT ck_session_context_changes_4 CHECK (status IN ('running', 'settled')),
+    CONSTRAINT ck_session_context_changes_5 CHECK (NOT (selects_none AND selects_turn_id IS NOT NULL)),
+    CONSTRAINT ck_session_context_changes_6 CHECK (status <> 'settled' OR (closed_position IS NOT NULL AND outcome IS NOT NULL))
+);
 
-CREATE TRIGGER trg_thread_items_append_version
-    BEFORE INSERT OR UPDATE OF content, status, revision ON public.thread_items
-    FOR EACH ROW EXECUTE FUNCTION public.append_thread_item_version();
+CREATE TABLE public.session_turn_attempts (
+    session_id text NOT NULL,
+    turn_id text NOT NULL,
+    attempt_epoch bigint NOT NULL,
+    operation text NOT NULL,
+    owner_token text NOT NULL,
+    history_revision bigint NOT NULL,
+    settings_revision bigint NOT NULL,
+    next_settings_revision bigint NOT NULL,
+    workspace_generation text NOT NULL,
+    status text NOT NULL,
+    error_json jsonb,
+    started_at timestamptz NOT NULL,
+    ended_at timestamptz,
+    CONSTRAINT pk_turn_attempts PRIMARY KEY (session_id, turn_id, attempt_epoch),
+    CONSTRAINT ux_session_turn_attempts_1 UNIQUE (session_id, owner_token),
+    CONSTRAINT ck_session_turn_attempts_1 CHECK (attempt_epoch >= 0),
+    CONSTRAINT ck_session_turn_attempts_2 CHECK (history_revision >= 0),
+    CONSTRAINT ck_session_turn_attempts_3 CHECK (settings_revision > 0),
+    CONSTRAINT ck_session_turn_attempts_4 CHECK (next_settings_revision > 0),
+    CONSTRAINT ck_session_turn_attempts_5 CHECK (status IN ('preparing', 'running', 'waiting', 'cancelling', 'completed', 'failed', 'cancelled', 'interrupted'))
+);
 
-ALTER TABLE public.threads
-    ADD CONSTRAINT fk_threads_selected_item
-    FOREIGN KEY (id, selected_item_id)
-    REFERENCES public.thread_items(thread_id, id)
+CREATE TABLE public.session_turn_recovery_boundaries (
+    session_id text NOT NULL,
+    turn_id text NOT NULL,
+    attempt_epoch bigint NOT NULL,
+    boundary_ordinal bigint NOT NULL,
+    model_run_id text,
+    commit_position bigint NOT NULL,
+    settings_revision bigint NOT NULL,
+    history_revision bigint NOT NULL,
+    history_digest text NOT NULL,
+    instruction_digest text NOT NULL,
+    tool_catalog_digest text NOT NULL,
+    workspace_digest text NOT NULL,
+    compactor_version text NOT NULL,
+    remote_binding_json jsonb,
+    snapshot_json jsonb NOT NULL,
+    created_at timestamptz NOT NULL,
+    CONSTRAINT pk_turn_recovery_boundaries PRIMARY KEY (session_id, turn_id, attempt_epoch, boundary_ordinal),
+    CONSTRAINT ck_session_turn_recovery_boundaries_1 CHECK (attempt_epoch >= 0),
+    CONSTRAINT ck_session_turn_recovery_boundaries_2 CHECK (boundary_ordinal >= -1),
+    CONSTRAINT ck_session_turn_recovery_boundaries_3 CHECK (commit_position >= 0),
+    CONSTRAINT ck_session_turn_recovery_boundaries_4 CHECK (settings_revision > 0),
+    CONSTRAINT ck_session_turn_recovery_boundaries_5 CHECK (history_revision >= 0)
+);
+
+CREATE TABLE public.session_context_checkpoints (
+    session_id text NOT NULL,
+    revision bigint NOT NULL,
+    context_change_id text NOT NULL,
+    covered_turn_id text,
+    source_history_revision bigint NOT NULL,
+    source_history_digest text NOT NULL,
+    instruction_digest text NOT NULL,
+    tool_catalog_digest text NOT NULL,
+    workspace_digest text NOT NULL,
+    compactor_version text NOT NULL,
+    remote_binding_json jsonb,
+    state_json jsonb NOT NULL,
+    estimated_tokens bigint NOT NULL DEFAULT 0,
+    created_at timestamptz NOT NULL,
+    CONSTRAINT pk_context_checkpoints PRIMARY KEY (session_id, revision),
+    CONSTRAINT ck_session_context_checkpoints_1 CHECK (revision > 0),
+    CONSTRAINT ck_session_context_checkpoints_2 CHECK (source_history_revision >= 0),
+    CONSTRAINT ck_session_context_checkpoints_3 CHECK (estimated_tokens >= 0)
+);
+
+CREATE TABLE public.session_turn_plugin_snapshots (
+    session_id text NOT NULL,
+    turn_id text NOT NULL,
+    attempt_epoch bigint NOT NULL,
+    catalog_revision text NOT NULL,
+    snapshot_json jsonb NOT NULL,
+    created_at timestamptz NOT NULL,
+    CONSTRAINT pk_turn_plugin_snapshots PRIMARY KEY (session_id, turn_id, attempt_epoch),
+    CONSTRAINT ck_session_turn_plugin_snapshots_1 CHECK (attempt_epoch >= 0),
+    CONSTRAINT ck_session_turn_plugin_snapshots_2 CHECK (length(btrim(catalog_revision)) > 0)
+);
+
+ALTER TABLE public.sessions
+    ADD CONSTRAINT fk_sessions_1
+    FOREIGN KEY (id, current_settings_revision)
+    REFERENCES public.session_settings (session_id, revision)
     DEFERRABLE INITIALLY DEFERRED;
 
-ALTER TABLE public.thread_turns
-    ADD CONSTRAINT fk_thread_turns_input_item
-        FOREIGN KEY (thread_id, input_item_id)
-        REFERENCES public.thread_items(thread_id, id)
-        DEFERRABLE INITIALLY DEFERRED,
-    ADD CONSTRAINT fk_thread_turns_output_item
-        FOREIGN KEY (thread_id, output_item_id)
-        REFERENCES public.thread_items(thread_id, id)
-        DEFERRABLE INITIALLY DEFERRED;
+ALTER TABLE public.sessions
+    ADD CONSTRAINT fk_sessions_2
+    FOREIGN KEY (id, selected_turn_id)
+    REFERENCES public.session_turns (session_id, id)
+    DEFERRABLE INITIALLY DEFERRED;
 
-CREATE TABLE public.context_checkpoints (
-    thread_id varchar(32) PRIMARY KEY REFERENCES public.threads(id) ON DELETE CASCADE,
-    revision bigint NOT NULL DEFAULT 1 CHECK (revision > 0),
-    covered_item_id varchar(32) NOT NULL,
-    summary text NOT NULL,
-    state_json jsonb NOT NULL,
-    source_history_revision bigint NOT NULL CHECK (source_history_revision > 0),
-    source_history_digest varchar(64) NOT NULL CHECK (source_history_digest ~ '^[a-f0-9]{64}$'),
-    instruction_digest varchar(64) NOT NULL CHECK (instruction_digest ~ '^[a-f0-9]{64}$'),
-    tool_catalog_digest varchar(64) NOT NULL CHECK (tool_catalog_digest ~ '^[a-f0-9]{64}$'),
-    workspace_digest varchar(64) NOT NULL CHECK (workspace_digest ~ '^[a-f0-9]{64}$'),
-    compactor_version varchar(64) NOT NULL,
-    remote_binding text,
-    estimated_tokens integer NOT NULL DEFAULT 0 CHECK (estimated_tokens >= 0),
-    created_at timestamptz NOT NULL,
-    updated_at timestamptz NOT NULL,
-    CONSTRAINT fk_context_checkpoints_item
-        FOREIGN KEY (thread_id, covered_item_id)
-        REFERENCES public.thread_items(thread_id, id) ON DELETE CASCADE
+ALTER TABLE public.session_commits
+    ADD CONSTRAINT fk_session_commits_1
+    FOREIGN KEY (session_id)
+    REFERENCES public.sessions (id) ON DELETE CASCADE;
+
+ALTER TABLE public.session_settings
+    ADD CONSTRAINT fk_session_settings_1
+    FOREIGN KEY (session_id)
+    REFERENCES public.sessions (id) ON DELETE CASCADE;
+
+ALTER TABLE public.session_deliveries
+    ADD CONSTRAINT fk_session_deliveries_1
+    FOREIGN KEY (session_id)
+    REFERENCES public.sessions (id) ON DELETE CASCADE;
+
+ALTER TABLE public.session_deliveries
+    ADD CONSTRAINT fk_session_deliveries_2
+    FOREIGN KEY (session_id, turn_id)
+    REFERENCES public.session_turns (session_id, id)
+    DEFERRABLE INITIALLY DEFERRED;
+
+ALTER TABLE public.session_deliveries
+    ADD CONSTRAINT fk_session_deliveries_introduced_position_commit
+    FOREIGN KEY (session_id, introduced_position)
+    REFERENCES public.session_commits (session_id, position)
+    DEFERRABLE INITIALLY DEFERRED;
+
+ALTER TABLE public.session_deliveries
+    ADD CONSTRAINT fk_session_deliveries_consumed_position_commit
+    FOREIGN KEY (session_id, consumed_position)
+    REFERENCES public.session_commits (session_id, position)
+    DEFERRABLE INITIALLY DEFERRED;
+
+ALTER TABLE public.session_deliveries
+    ADD CONSTRAINT fk_session_deliveries_closed_position_commit
+    FOREIGN KEY (session_id, closed_position)
+    REFERENCES public.session_commits (session_id, position)
+    DEFERRABLE INITIALLY DEFERRED;
+
+ALTER TABLE public.session_turns
+    ADD CONSTRAINT fk_session_turns_1
+    FOREIGN KEY (session_id)
+    REFERENCES public.sessions (id) ON DELETE CASCADE;
+
+ALTER TABLE public.session_turns
+    ADD CONSTRAINT fk_session_turns_2
+    FOREIGN KEY (session_id, follows_turn_id)
+    REFERENCES public.session_turns (session_id, id);
+
+ALTER TABLE public.session_turns
+    ADD CONSTRAINT fk_session_turns_introduced_position_commit
+    FOREIGN KEY (session_id, introduced_position)
+    REFERENCES public.session_commits (session_id, position)
+    DEFERRABLE INITIALLY DEFERRED;
+
+ALTER TABLE public.session_turns
+    ADD CONSTRAINT fk_session_turns_closed_position_commit
+    FOREIGN KEY (session_id, closed_position)
+    REFERENCES public.session_commits (session_id, position)
+    DEFERRABLE INITIALLY DEFERRED;
+
+ALTER TABLE public.session_model_runs
+    ADD CONSTRAINT fk_session_model_runs_1
+    FOREIGN KEY (session_id)
+    REFERENCES public.sessions (id) ON DELETE CASCADE;
+
+ALTER TABLE public.session_model_runs
+    ADD CONSTRAINT fk_session_model_runs_2
+    FOREIGN KEY (session_id, settings_revision)
+    REFERENCES public.session_settings (session_id, revision)
+    DEFERRABLE INITIALLY DEFERRED;
+
+ALTER TABLE public.session_model_runs
+    ADD CONSTRAINT fk_session_model_runs_introduced_position_commit
+    FOREIGN KEY (session_id, introduced_position)
+    REFERENCES public.session_commits (session_id, position)
+    DEFERRABLE INITIALLY DEFERRED;
+
+ALTER TABLE public.session_model_runs
+    ADD CONSTRAINT fk_session_model_runs_closed_position_commit
+    FOREIGN KEY (session_id, closed_position)
+    REFERENCES public.session_commits (session_id, position)
+    DEFERRABLE INITIALLY DEFERRED;
+
+ALTER TABLE public.session_content_parts
+    ADD CONSTRAINT fk_session_content_parts_1
+    FOREIGN KEY (session_id, model_run_id)
+    REFERENCES public.session_model_runs (session_id, id) ON DELETE CASCADE;
+
+ALTER TABLE public.session_content_parts
+    ADD CONSTRAINT fk_session_content_parts_2
+    FOREIGN KEY (session_id, turn_id)
+    REFERENCES public.session_turns (session_id, id) ON DELETE CASCADE;
+
+ALTER TABLE public.session_content_parts
+    ADD CONSTRAINT fk_session_content_parts_introduced_position_commit
+    FOREIGN KEY (session_id, introduced_position)
+    REFERENCES public.session_commits (session_id, position)
+    DEFERRABLE INITIALLY DEFERRED;
+
+ALTER TABLE public.session_calls
+    ADD CONSTRAINT fk_session_calls_1
+    FOREIGN KEY (session_id, turn_id)
+    REFERENCES public.session_turns (session_id, id) ON DELETE CASCADE;
+
+ALTER TABLE public.session_calls
+    ADD CONSTRAINT fk_session_calls_2
+    FOREIGN KEY (session_id, terminal_attempt_id)
+    REFERENCES public.session_execution_attempts (session_id, id)
+    DEFERRABLE INITIALLY DEFERRED;
+
+ALTER TABLE public.session_calls
+    ADD CONSTRAINT fk_session_calls_3
+    FOREIGN KEY (session_id, output_of_call_id)
+    REFERENCES public.session_calls (session_id, id);
+
+ALTER TABLE public.session_calls
+    ADD CONSTRAINT fk_session_calls_introduced_position_commit
+    FOREIGN KEY (session_id, introduced_position)
+    REFERENCES public.session_commits (session_id, position)
+    DEFERRABLE INITIALLY DEFERRED;
+
+ALTER TABLE public.session_calls
+    ADD CONSTRAINT fk_session_calls_closed_position_commit
+    FOREIGN KEY (session_id, closed_position)
+    REFERENCES public.session_commits (session_id, position)
+    DEFERRABLE INITIALLY DEFERRED;
+
+ALTER TABLE public.session_call_results
+    ADD CONSTRAINT fk_session_call_results_1
+    FOREIGN KEY (session_id, call_id)
+    REFERENCES public.session_calls (session_id, id) ON DELETE CASCADE;
+
+ALTER TABLE public.session_call_results
+    ADD CONSTRAINT fk_session_call_results_2
+    FOREIGN KEY (session_id, terminal_attempt_id)
+    REFERENCES public.session_execution_attempts (session_id, id);
+
+ALTER TABLE public.session_call_results
+    ADD CONSTRAINT fk_session_call_results_settled_position_commit
+    FOREIGN KEY (session_id, settled_position)
+    REFERENCES public.session_commits (session_id, position)
+    DEFERRABLE INITIALLY DEFERRED;
+
+ALTER TABLE public.session_execution_attempts
+    ADD CONSTRAINT fk_session_execution_attempts_1
+    FOREIGN KEY (session_id, call_id)
+    REFERENCES public.session_calls (session_id, id) ON DELETE CASCADE;
+
+ALTER TABLE public.session_execution_attempts
+    ADD CONSTRAINT fk_session_execution_attempts_2
+    FOREIGN KEY (session_id, clearance_interaction_id)
+    REFERENCES public.session_interactions (session_id, id);
+
+ALTER TABLE public.session_execution_attempts
+    ADD CONSTRAINT fk_session_execution_attempts_introduced_position_commit
+    FOREIGN KEY (session_id, introduced_position)
+    REFERENCES public.session_commits (session_id, position)
+    DEFERRABLE INITIALLY DEFERRED;
+
+ALTER TABLE public.session_execution_attempts
+    ADD CONSTRAINT fk_session_execution_attempts_closed_position_commit
+    FOREIGN KEY (session_id, closed_position)
+    REFERENCES public.session_commits (session_id, position)
+    DEFERRABLE INITIALLY DEFERRED;
+
+ALTER TABLE public.session_effects
+    ADD CONSTRAINT fk_session_effects_1
+    FOREIGN KEY (session_id, call_id)
+    REFERENCES public.session_calls (session_id, id) ON DELETE CASCADE;
+
+ALTER TABLE public.session_effects
+    ADD CONSTRAINT fk_session_effects_2
+    FOREIGN KEY (session_id, execution_attempt_id)
+    REFERENCES public.session_execution_attempts (session_id, id);
+
+ALTER TABLE public.session_effects
+    ADD CONSTRAINT fk_session_effects_introduced_position_commit
+    FOREIGN KEY (session_id, introduced_position)
+    REFERENCES public.session_commits (session_id, position)
+    DEFERRABLE INITIALLY DEFERRED;
+
+ALTER TABLE public.session_effects
+    ADD CONSTRAINT fk_session_effects_closed_position_commit
+    FOREIGN KEY (session_id, closed_position)
+    REFERENCES public.session_commits (session_id, position)
+    DEFERRABLE INITIALLY DEFERRED;
+
+ALTER TABLE public.session_interactions
+    ADD CONSTRAINT fk_session_interactions_1
+    FOREIGN KEY (session_id, turn_id)
+    REFERENCES public.session_turns (session_id, id) ON DELETE CASCADE;
+
+ALTER TABLE public.session_interactions
+    ADD CONSTRAINT fk_session_interactions_introduced_position_commit
+    FOREIGN KEY (session_id, introduced_position)
+    REFERENCES public.session_commits (session_id, position)
+    DEFERRABLE INITIALLY DEFERRED;
+
+ALTER TABLE public.session_interactions
+    ADD CONSTRAINT fk_session_interactions_closed_position_commit
+    FOREIGN KEY (session_id, closed_position)
+    REFERENCES public.session_commits (session_id, position)
+    DEFERRABLE INITIALLY DEFERRED;
+
+ALTER TABLE public.session_responses
+    ADD CONSTRAINT fk_session_responses_1
+    FOREIGN KEY (session_id, interaction_id)
+    REFERENCES public.session_interactions (session_id, id) ON DELETE CASCADE;
+
+ALTER TABLE public.session_responses
+    ADD CONSTRAINT fk_session_responses_2
+    FOREIGN KEY (session_id, delivery_id)
+    REFERENCES public.session_deliveries (session_id, id);
+
+ALTER TABLE public.session_responses
+    ADD CONSTRAINT fk_session_responses_introduced_position_commit
+    FOREIGN KEY (session_id, introduced_position)
+    REFERENCES public.session_commits (session_id, position)
+    DEFERRABLE INITIALLY DEFERRED;
+
+ALTER TABLE public.session_responses
+    ADD CONSTRAINT fk_session_responses_closed_position_commit
+    FOREIGN KEY (session_id, closed_position)
+    REFERENCES public.session_commits (session_id, position)
+    DEFERRABLE INITIALLY DEFERRED;
+
+ALTER TABLE public.session_permission_grants
+    ADD CONSTRAINT fk_session_permission_grants_1
+    FOREIGN KEY (session_id, source_interaction_id)
+    REFERENCES public.session_interactions (session_id, id) ON DELETE CASCADE;
+
+ALTER TABLE public.session_permission_grants
+    ADD CONSTRAINT fk_session_permission_grants_introduced_position_commit
+    FOREIGN KEY (session_id, introduced_position)
+    REFERENCES public.session_commits (session_id, position)
+    DEFERRABLE INITIALLY DEFERRED;
+
+ALTER TABLE public.session_permission_grants
+    ADD CONSTRAINT fk_session_permission_grants_closed_position_commit
+    FOREIGN KEY (session_id, closed_position)
+    REFERENCES public.session_commits (session_id, position)
+    DEFERRABLE INITIALLY DEFERRED;
+
+ALTER TABLE public.session_tasks
+    ADD CONSTRAINT fk_session_tasks_1
+    FOREIGN KEY (session_id, started_by_call_id)
+    REFERENCES public.session_calls (session_id, id) ON DELETE CASCADE;
+
+ALTER TABLE public.session_tasks
+    ADD CONSTRAINT fk_session_tasks_introduced_position_commit
+    FOREIGN KEY (session_id, introduced_position)
+    REFERENCES public.session_commits (session_id, position)
+    DEFERRABLE INITIALLY DEFERRED;
+
+ALTER TABLE public.session_tasks
+    ADD CONSTRAINT fk_session_tasks_closed_position_commit
+    FOREIGN KEY (session_id, closed_position)
+    REFERENCES public.session_commits (session_id, position)
+    DEFERRABLE INITIALLY DEFERRED;
+
+ALTER TABLE public.session_child_sessions
+    ADD CONSTRAINT fk_session_child_sessions_1
+    FOREIGN KEY (session_id)
+    REFERENCES public.sessions (id) ON DELETE CASCADE;
+
+ALTER TABLE public.session_child_sessions
+    ADD CONSTRAINT fk_session_child_sessions_introduced_position_commit
+    FOREIGN KEY (session_id, introduced_position)
+    REFERENCES public.session_commits (session_id, position)
+    DEFERRABLE INITIALLY DEFERRED;
+
+ALTER TABLE public.session_child_deliveries
+    ADD CONSTRAINT fk_session_child_deliveries_1
+    FOREIGN KEY (session_id, child_session_id)
+    REFERENCES public.session_child_sessions (session_id, id) ON DELETE CASCADE;
+
+ALTER TABLE public.session_child_deliveries
+    ADD CONSTRAINT fk_session_child_deliveries_2
+    FOREIGN KEY (session_id, call_id)
+    REFERENCES public.session_calls (session_id, id);
+
+ALTER TABLE public.session_child_deliveries
+    ADD CONSTRAINT fk_session_child_deliveries_introduced_position_commit
+    FOREIGN KEY (session_id, introduced_position)
+    REFERENCES public.session_commits (session_id, position)
+    DEFERRABLE INITIALLY DEFERRED;
+
+ALTER TABLE public.session_context_changes
+    ADD CONSTRAINT fk_session_context_changes_1
+    FOREIGN KEY (session_id)
+    REFERENCES public.sessions (id) ON DELETE CASCADE;
+
+ALTER TABLE public.session_context_changes
+    ADD CONSTRAINT fk_session_context_changes_2
+    FOREIGN KEY (session_id, turn_id)
+    REFERENCES public.session_turns (session_id, id);
+
+ALTER TABLE public.session_context_changes
+    ADD CONSTRAINT fk_session_context_changes_3
+    FOREIGN KEY (session_id, selects_turn_id)
+    REFERENCES public.session_turns (session_id, id);
+
+ALTER TABLE public.session_context_changes
+    ADD CONSTRAINT fk_session_context_changes_introduced_position_commit
+    FOREIGN KEY (session_id, introduced_position)
+    REFERENCES public.session_commits (session_id, position)
+    DEFERRABLE INITIALLY DEFERRED;
+
+ALTER TABLE public.session_context_changes
+    ADD CONSTRAINT fk_session_context_changes_closed_position_commit
+    FOREIGN KEY (session_id, closed_position)
+    REFERENCES public.session_commits (session_id, position)
+    DEFERRABLE INITIALLY DEFERRED;
+
+ALTER TABLE public.session_turn_attempts
+    ADD CONSTRAINT fk_session_turn_attempts_1
+    FOREIGN KEY (session_id, turn_id)
+    REFERENCES public.session_turns (session_id, id) ON DELETE CASCADE;
+
+ALTER TABLE public.session_turn_attempts
+    ADD CONSTRAINT fk_session_turn_attempts_2
+    FOREIGN KEY (session_id, settings_revision)
+    REFERENCES public.session_settings (session_id, revision)
+    DEFERRABLE INITIALLY DEFERRED;
+
+ALTER TABLE public.session_turn_attempts
+    ADD CONSTRAINT fk_session_turn_attempts_3
+    FOREIGN KEY (session_id, next_settings_revision)
+    REFERENCES public.session_settings (session_id, revision)
+    DEFERRABLE INITIALLY DEFERRED;
+
+ALTER TABLE public.session_turn_recovery_boundaries
+    ADD CONSTRAINT fk_session_turn_recovery_boundaries_1
+    FOREIGN KEY (session_id, turn_id, attempt_epoch)
+    REFERENCES public.session_turn_attempts (session_id, turn_id, attempt_epoch) ON DELETE CASCADE;
+
+ALTER TABLE public.session_turn_recovery_boundaries
+    ADD CONSTRAINT fk_session_turn_recovery_boundaries_2
+    FOREIGN KEY (session_id, model_run_id)
+    REFERENCES public.session_model_runs (session_id, id) ON DELETE CASCADE;
+
+ALTER TABLE public.session_turn_recovery_boundaries
+    ADD CONSTRAINT fk_session_turn_recovery_boundaries_3
+    FOREIGN KEY (session_id, commit_position)
+    REFERENCES public.session_commits (session_id, position) ON DELETE CASCADE;
+
+ALTER TABLE public.session_context_checkpoints
+    ADD CONSTRAINT fk_session_context_checkpoints_1
+    FOREIGN KEY (session_id, context_change_id)
+    REFERENCES public.session_context_changes (session_id, id) ON DELETE CASCADE;
+
+ALTER TABLE public.session_context_checkpoints
+    ADD CONSTRAINT fk_session_context_checkpoints_2
+    FOREIGN KEY (session_id, covered_turn_id)
+    REFERENCES public.session_turns (session_id, id);
+
+ALTER TABLE public.session_turn_plugin_snapshots
+    ADD CONSTRAINT fk_session_turn_plugin_snapshots_1
+    FOREIGN KEY (session_id, turn_id, attempt_epoch)
+    REFERENCES public.session_turn_attempts (session_id, turn_id, attempt_epoch) ON DELETE CASCADE;
+
+CREATE INDEX ix_sessions_updated ON public.sessions (updated_at);
+CREATE INDEX ix_session_settings_latest ON public.session_settings (session_id, revision DESC);
+CREATE UNIQUE INDEX ux_session_turns_one_active ON public.session_turns (session_id) WHERE status = 'running';
+CREATE UNIQUE INDEX ux_session_execution_attempts_one_active ON public.session_execution_attempts (session_id, call_id) WHERE status IN ('prepared', 'running');
+CREATE UNIQUE INDEX ux_session_interactions_one_open_subject ON public.session_interactions (session_id, subject_type, subject_id) WHERE status = 'open';
+CREATE UNIQUE INDEX ux_session_context_changes_one_active ON public.session_context_changes (session_id) WHERE status = 'running';
+CREATE INDEX ix_session_turn_attempts_turn_started ON public.session_turn_attempts (session_id, turn_id, started_at);
+CREATE INDEX ix_session_turn_recovery_boundaries_session ON public.session_turn_recovery_boundaries (session_id, created_at);
+
+-- Runtime host operational state --------------------------------------------
+
+CREATE TABLE public.tasks (
+    id varchar(32) NOT NULL,
+    type varchar(64) NOT NULL,
+    status varchar(20) NOT NULL,
+    owner_service varchar(40) NOT NULL,
+    owner_ref varchar(80) NOT NULL,
+    workflow_run_id varchar(64),
+    cleanup_pending boolean NOT NULL DEFAULT false,
+    payload jsonb NOT NULL,
+    result jsonb,
+    progress jsonb,
+    error text,
+    created_at timestamp(6) with time zone NOT NULL,
+    updated_at timestamp(6) with time zone NOT NULL,
+    finished_at timestamp(6) with time zone,
+    CONSTRAINT tasks_pkey PRIMARY KEY (id),
+    CONSTRAINT tasks_status_check CHECK (status IN ('queued', 'running', 'completed', 'failed', 'cancelled'))
 );
 
-CREATE TABLE public.thread_files (
+CREATE UNIQUE INDEX ux_tasks_owner ON public.tasks (owner_service, owner_ref);
+CREATE INDEX ix_tasks_workflow_run_id ON public.tasks (workflow_run_id);
+
+CREATE TABLE public.session_files (
     id varchar(32) PRIMARY KEY,
-    thread_id varchar(32) NOT NULL REFERENCES public.threads(id) ON DELETE CASCADE,
+    session_id text NOT NULL REFERENCES public.sessions(id) ON DELETE CASCADE,
     asset_id uuid NOT NULL,
     revision_id uuid NOT NULL,
     title varchar(255) NOT NULL,
@@ -245,27 +986,27 @@ CREATE TABLE public.thread_files (
     content_etag varchar(32) NOT NULL,
     last_writer_type varchar(20) NOT NULL,
     last_writer_id varchar(128),
-    CONSTRAINT ux_thread_files_thread_id UNIQUE (thread_id, id),
-    CONSTRAINT thread_files_sha256_check CHECK (sha256 ~ '^[a-f0-9]{64}$'),
-    CONSTRAINT thread_files_workspace_state_check CHECK (workspace_state IN ('live', 'deleted')),
-    CONSTRAINT thread_files_last_writer_type_check CHECK (last_writer_type IN ('unknown', 'user', 'agent')),
-    CONSTRAINT thread_files_workspace_path_check CHECK (
+    CONSTRAINT ux_session_files_session_id UNIQUE (session_id, id),
+    CONSTRAINT session_files_sha256_check CHECK (sha256 ~ '^[a-f0-9]{64}$'),
+    CONSTRAINT session_files_workspace_state_check CHECK (workspace_state IN ('live', 'deleted')),
+    CONSTRAINT session_files_last_writer_type_check CHECK (last_writer_type IN ('unknown', 'user', 'agent')),
+    CONSTRAINT session_files_workspace_path_check CHECK (
         workspace_path LIKE '/workspace/%'
         AND workspace_path !~ E'[\\x00-\\x1f]'
         AND workspace_path !~ '(^|/)\\.{1,2}(/|$)'
     ),
-    CONSTRAINT ux_thread_files_idempotency
-        UNIQUE (thread_id, idempotency_key)
+    CONSTRAINT ux_session_files_idempotency
+        UNIQUE (session_id, idempotency_key)
 );
 
-CREATE INDEX ix_thread_files_thread ON public.thread_files (thread_id, created_at);
-CREATE INDEX ix_thread_files_asset_revision ON public.thread_files (asset_id, revision_id);
-CREATE UNIQUE INDEX ux_thread_files_live_workspace_path
-    ON public.thread_files (thread_id, workspace_path)
+CREATE INDEX ix_session_files_thread ON public.session_files (session_id, created_at);
+CREATE INDEX ix_session_files_asset_revision ON public.session_files (asset_id, revision_id);
+CREATE UNIQUE INDEX ux_session_files_live_workspace_path
+    ON public.session_files (session_id, workspace_path)
     WHERE workspace_state = 'live';
 
-CREATE TABLE public.thread_file_save_operations (
-    thread_id varchar(32) NOT NULL REFERENCES public.threads(id) ON DELETE CASCADE,
+CREATE TABLE public.session_file_save_operations (
+    session_id text NOT NULL REFERENCES public.sessions(id) ON DELETE CASCADE,
     operation_id varchar(80) NOT NULL,
     file_id varchar(32) NOT NULL,
     expected_etag varchar(34) NOT NULL,
@@ -280,248 +1021,47 @@ CREATE TABLE public.thread_file_save_operations (
     result_json jsonb,
     created_at timestamptz NOT NULL,
     updated_at timestamptz NOT NULL,
-    PRIMARY KEY (thread_id, operation_id),
-    CONSTRAINT fk_thread_file_save_operations_file
-        FOREIGN KEY (thread_id, file_id)
-        REFERENCES public.thread_files(thread_id, id) ON DELETE CASCADE,
-    CONSTRAINT thread_file_save_operations_sha256_check CHECK (content_sha256 ~ '^[a-f0-9]{64}$'),
-    CONSTRAINT thread_file_save_operations_type_check CHECK (operation_type = 'update'),
-    CONSTRAINT thread_file_save_operations_writer_check CHECK (writer_type IN ('user', 'agent')),
-    CONSTRAINT thread_file_save_operations_status_check CHECK (status IN ('pending', 'succeeded', 'conflict')),
-    CONSTRAINT thread_file_save_operations_generation_check CHECK (
+    PRIMARY KEY (session_id, operation_id),
+    CONSTRAINT fk_session_file_save_operations_file
+        FOREIGN KEY (session_id, file_id)
+        REFERENCES public.session_files(session_id, id) ON DELETE CASCADE,
+    CONSTRAINT session_file_save_operations_sha256_check CHECK (content_sha256 ~ '^[a-f0-9]{64}$'),
+    CONSTRAINT session_file_save_operations_type_check CHECK (operation_type = 'update'),
+    CONSTRAINT session_file_save_operations_writer_check CHECK (writer_type IN ('user', 'agent')),
+    CONSTRAINT session_file_save_operations_status_check CHECK (status IN ('pending', 'succeeded', 'conflict')),
+    CONSTRAINT session_file_save_operations_generation_check CHECK (
         expected_path_generation IS NULL OR expected_path_generation > 0
     )
 );
 
-CREATE INDEX ix_thread_file_save_operations_file
-    ON public.thread_file_save_operations (file_id, created_at);
-CREATE INDEX ix_thread_file_save_operations_pending
-    ON public.thread_file_save_operations (status, lease_until)
+CREATE INDEX ix_session_file_save_operations_file
+    ON public.session_file_save_operations (file_id, created_at);
+CREATE INDEX ix_session_file_save_operations_pending
+    ON public.session_file_save_operations (status, lease_until)
     WHERE status = 'pending';
 
--- Turn execution and recovery ------------------------------------------------
-
-CREATE TABLE public.turn_plugin_snapshots (
-    turn_id varchar(32) PRIMARY KEY REFERENCES public.thread_turns(id) ON DELETE CASCADE,
-    snapshot_json jsonb NOT NULL,
-    created_at timestamptz NOT NULL,
-    CONSTRAINT turn_plugin_snapshots_object_check CHECK (jsonb_typeof(snapshot_json) = 'object'),
-    CONSTRAINT turn_plugin_snapshots_schema_check CHECK (snapshot_json ->> 'schemaVersion' = '1')
-);
-
-CREATE TABLE public.turn_attempts (
-    turn_id varchar(32) NOT NULL,
-    attempt_epoch bigint NOT NULL CHECK (attempt_epoch > 0),
-    thread_id varchar(32) NOT NULL REFERENCES public.threads(id) ON DELETE CASCADE,
-    request_id varchar(64),
-    request_fingerprint varchar(64),
-    operation varchar(32) NOT NULL,
-    target_item_id varchar(32),
-    history_item_id varchar(32),
-    history_revision bigint,
-    settings_revision bigint NOT NULL CHECK (settings_revision > 0),
-    next_settings_revision bigint NOT NULL CHECK (next_settings_revision > 0),
-    status varchar(20) NOT NULL,
-    error text,
-    started_at timestamptz NOT NULL,
-    completed_at timestamptz,
-    PRIMARY KEY (turn_id, attempt_epoch),
-    CONSTRAINT fk_turn_attempts_turn
-        FOREIGN KEY (thread_id, turn_id)
-        REFERENCES public.thread_turns(thread_id, id) ON DELETE CASCADE,
-    CONSTRAINT fk_turn_attempts_target_item
-        FOREIGN KEY (thread_id, target_item_id)
-        REFERENCES public.thread_items(thread_id, id)
-        DEFERRABLE INITIALLY DEFERRED,
-    CONSTRAINT fk_turn_attempts_history_item
-        FOREIGN KEY (thread_id, history_item_id)
-        REFERENCES public.thread_items(thread_id, id)
-        DEFERRABLE INITIALLY DEFERRED,
-    CONSTRAINT fk_turn_attempts_settings
-        FOREIGN KEY (thread_id, settings_revision)
-        REFERENCES public.thread_settings(thread_id, revision)
-        DEFERRABLE INITIALLY DEFERRED,
-    CONSTRAINT fk_turn_attempts_next_settings
-        FOREIGN KEY (thread_id, next_settings_revision)
-        REFERENCES public.thread_settings(thread_id, revision)
-        DEFERRABLE INITIALLY DEFERRED,
-    CONSTRAINT turn_attempts_status_check CHECK (
-        status IN ('running', 'waiting', 'completed', 'failed', 'cancelled', 'interrupted')
-    ),
-    CONSTRAINT turn_attempts_operation_check CHECK (
-        operation IN (
-            'submit-message', 'edit-message', 'regenerate-message', 'tool-continuation',
-            'internal', 'recovery'
-        )
-    ),
-    CONSTRAINT turn_attempts_request_binding_check CHECK (
-        (request_id IS NULL AND request_fingerprint IS NULL AND operation IN ('internal', 'recovery'))
-        OR (request_id IS NOT NULL AND request_fingerprint IS NOT NULL
-            AND operation NOT IN ('internal', 'recovery'))
-    )
-);
-
-CREATE UNIQUE INDEX ux_turn_attempts_thread_request
-    ON public.turn_attempts (thread_id, request_id);
-CREATE INDEX ix_turn_attempts_turn_started
-    ON public.turn_attempts (turn_id, started_at);
-CREATE INDEX ix_turn_attempts_history_item
-    ON public.turn_attempts (history_item_id);
-
-CREATE TABLE public.turn_recovery_boundaries (
-    turn_id varchar(32) NOT NULL,
-    attempt_epoch bigint NOT NULL CHECK (attempt_epoch > 0),
-    step_index integer NOT NULL CHECK (step_index >= -1),
-    thread_id varchar(32) NOT NULL REFERENCES public.threads(id) ON DELETE CASCADE,
-    history_item_id varchar(32) NOT NULL,
-    history_revision bigint NOT NULL CHECK (history_revision > 0),
-    settings_revision bigint NOT NULL CHECK (settings_revision > 0),
-    history_digest varchar(64) NOT NULL CHECK (history_digest ~ '^[a-f0-9]{64}$'),
-    instruction_digest varchar(64) NOT NULL CHECK (instruction_digest ~ '^[a-f0-9]{64}$'),
-    tool_catalog_digest varchar(64) NOT NULL CHECK (tool_catalog_digest ~ '^[a-f0-9]{64}$'),
-    workspace_digest varchar(64) NOT NULL CHECK (workspace_digest ~ '^[a-f0-9]{64}$'),
-    compactor_version varchar(64) NOT NULL,
-    remote_binding text,
-    snapshot_json jsonb NOT NULL,
-    created_at timestamptz NOT NULL,
-    updated_at timestamptz NOT NULL,
-    PRIMARY KEY (turn_id, attempt_epoch, step_index),
-    CONSTRAINT fk_turn_recovery_boundaries_attempt
-        FOREIGN KEY (turn_id, attempt_epoch)
-        REFERENCES public.turn_attempts(turn_id, attempt_epoch) ON DELETE CASCADE,
-    CONSTRAINT fk_turn_recovery_boundaries_history_item
-        FOREIGN KEY (thread_id, history_item_id)
-        REFERENCES public.thread_items(thread_id, id)
-        DEFERRABLE INITIALLY DEFERRED,
-    CONSTRAINT fk_turn_recovery_boundaries_settings
-        FOREIGN KEY (thread_id, settings_revision)
-        REFERENCES public.thread_settings(thread_id, revision)
-        DEFERRABLE INITIALLY DEFERRED,
-    CONSTRAINT turn_recovery_boundaries_snapshot_check CHECK (
-        jsonb_typeof(snapshot_json) = 'object'
-        AND snapshot_json ->> 'schemaVersion' = '3'
-    )
-);
-
-CREATE INDEX ix_turn_recovery_boundaries_thread
-    ON public.turn_recovery_boundaries (thread_id, created_at);
-
-CREATE TABLE public.turn_inputs (
-    turn_id varchar(32) NOT NULL,
-    id varchar(64) NOT NULL,
-    thread_id varchar(32) NOT NULL REFERENCES public.threads(id) ON DELETE CASCADE,
-    mode varchar(20) NOT NULL,
-    text text NOT NULL,
-    parts jsonb,
-    state varchar(20) NOT NULL,
-    step_number integer,
-    reason text,
-    created_at timestamptz NOT NULL,
-    updated_at timestamptz NOT NULL,
-    PRIMARY KEY (turn_id, id),
-    CONSTRAINT fk_turn_inputs_turn
-        FOREIGN KEY (thread_id, turn_id)
-        REFERENCES public.thread_turns(thread_id, id) ON DELETE CASCADE,
-    CONSTRAINT turn_inputs_mode_check CHECK (mode IN ('follow-up', 'next-turn')),
-    CONSTRAINT turn_inputs_state_check CHECK (
-        state IN ('accepted', 'dispatching', 'delivered', 'not_delivered', 'unconfirmed')
-    ),
-    CONSTRAINT turn_inputs_step_check CHECK (step_number IS NULL OR step_number >= 0)
-);
-
-CREATE INDEX ix_turn_inputs_pending ON public.turn_inputs (turn_id, state, created_at);
-
-CREATE TABLE public.turn_leases (
-    thread_id varchar(32) PRIMARY KEY REFERENCES public.threads(id) ON DELETE CASCADE,
-    turn_id varchar(32) NOT NULL UNIQUE,
-    attempt_epoch bigint NOT NULL CHECK (attempt_epoch > 0),
+CREATE TABLE public.session_turn_leases (
+    session_id text PRIMARY KEY REFERENCES public.sessions(id) ON DELETE CASCADE,
+    turn_id text NOT NULL,
+    attempt_epoch bigint NOT NULL CHECK (attempt_epoch >= 0),
     input_boundary_closed boolean NOT NULL DEFAULT false,
     heartbeat_at timestamptz NOT NULL,
     expires_at timestamptz NOT NULL,
-    CONSTRAINT fk_turn_leases_turn
-        FOREIGN KEY (thread_id, turn_id)
-        REFERENCES public.thread_turns(thread_id, id) ON DELETE CASCADE,
-    CONSTRAINT fk_turn_leases_attempt
-        FOREIGN KEY (turn_id, attempt_epoch)
-        REFERENCES public.turn_attempts(turn_id, attempt_epoch) ON DELETE CASCADE
+    CONSTRAINT fk_session_turn_leases_turn
+        FOREIGN KEY (session_id, turn_id)
+        REFERENCES public.session_turns(session_id, id) ON DELETE CASCADE,
+    CONSTRAINT fk_session_turn_leases_attempt
+        FOREIGN KEY (session_id, turn_id, attempt_epoch)
+        REFERENCES public.session_turn_attempts(session_id, turn_id, attempt_epoch) ON DELETE CASCADE
 );
-
-CREATE TABLE public.turn_steps (
-    id varchar(32) PRIMARY KEY,
-    thread_id varchar(32) NOT NULL,
-    turn_id varchar(32) NOT NULL REFERENCES public.thread_turns(id) ON DELETE CASCADE,
-    attempt_epoch bigint NOT NULL CHECK (attempt_epoch > 0),
-    settings_revision bigint NOT NULL CHECK (settings_revision > 0),
-    step_index integer NOT NULL CHECK (step_index >= 0),
-    kind varchar(32) NOT NULL,
-    status varchar(20) NOT NULL,
-    summary text,
-    metadata jsonb,
-    input_tokens integer,
-    output_tokens integer,
-    total_tokens integer,
-    created_at timestamptz NOT NULL,
-    completed_at timestamptz,
-    CONSTRAINT ux_turn_steps_turn_attempt_step UNIQUE (turn_id, attempt_epoch, step_index),
-    CONSTRAINT fk_turn_steps_attempt
-        FOREIGN KEY (turn_id, attempt_epoch)
-        REFERENCES public.turn_attempts(turn_id, attempt_epoch) ON DELETE CASCADE,
-    CONSTRAINT fk_turn_steps_turn
-        FOREIGN KEY (thread_id, turn_id)
-        REFERENCES public.thread_turns(thread_id, id) ON DELETE CASCADE,
-    CONSTRAINT fk_turn_steps_settings
-        FOREIGN KEY (thread_id, settings_revision)
-        REFERENCES public.thread_settings(thread_id, revision)
-        DEFERRABLE INITIALLY DEFERRED,
-    CONSTRAINT turn_steps_token_usage_check CHECK (
-        (input_tokens IS NULL OR input_tokens >= 0)
-        AND (output_tokens IS NULL OR output_tokens >= 0)
-        AND (total_tokens IS NULL OR total_tokens >= 0)
-    )
-);
-
-CREATE INDEX ix_turn_steps_turn_id ON public.turn_steps (turn_id);
-
-CREATE TABLE public.tool_effects (
-    id varchar(64) NOT NULL,
-    turn_id varchar(32) NOT NULL REFERENCES public.thread_turns(id) ON DELETE CASCADE,
-    attempt_epoch bigint NOT NULL CHECK (attempt_epoch > 0),
-    item_id varchar(32),
-    step_index integer,
-    tool_name varchar(80) NOT NULL,
-    status varchar(20) NOT NULL,
-    input_digest varchar(64) NOT NULL,
-    input_json jsonb,
-    output_json jsonb,
-    error text,
-    duration_ms integer,
-    created_at timestamptz NOT NULL,
-    completed_at timestamptz,
-    PRIMARY KEY (turn_id, id),
-    CONSTRAINT fk_tool_effects_item
-        FOREIGN KEY (item_id)
-        REFERENCES public.thread_items(id) ON DELETE SET NULL
-        DEFERRABLE INITIALLY DEFERRED,
-    CONSTRAINT fk_tool_effects_attempt
-        FOREIGN KEY (turn_id, attempt_epoch)
-        REFERENCES public.turn_attempts(turn_id, attempt_epoch) ON DELETE CASCADE,
-    CONSTRAINT fk_tool_effects_step
-        FOREIGN KEY (turn_id, attempt_epoch, step_index)
-        REFERENCES public.turn_steps(turn_id, attempt_epoch, step_index),
-    CONSTRAINT tool_effects_step_check CHECK (step_index IS NULL OR step_index >= 0),
-    CONSTRAINT tool_effects_duration_check CHECK (duration_ms IS NULL OR duration_ms >= 0)
-);
-
-CREATE INDEX ix_tool_effects_turn_id ON public.tool_effects (turn_id);
-CREATE INDEX ix_tool_effects_tool_name ON public.tool_effects (tool_name);
 
 -- Sandbox execution lifecycle -----------------------------------------------
 
-CREATE TABLE public.turn_sandbox_executions (
-    turn_id varchar(32) NOT NULL,
-    attempt_epoch bigint NOT NULL CHECK (attempt_epoch > 0),
+CREATE TABLE public.session_turn_sandbox_executions (
+    turn_id text NOT NULL,
+    attempt_epoch bigint NOT NULL CHECK (attempt_epoch >= 0),
     workspace_generation bigint NOT NULL CHECK (workspace_generation > 0),
-    thread_id varchar(32) NOT NULL REFERENCES public.threads(id) ON DELETE CASCADE,
+    session_id text NOT NULL REFERENCES public.sessions(id) ON DELETE CASCADE,
     state varchar(20) NOT NULL,
     sandbox_id varchar(128),
     expires_at timestamptz,
@@ -532,13 +1072,13 @@ CREATE TABLE public.turn_sandbox_executions (
     released_at timestamptz,
     created_at timestamptz NOT NULL,
     updated_at timestamptz NOT NULL,
-    PRIMARY KEY (turn_id, attempt_epoch),
-    CONSTRAINT fk_turn_sandbox_executions_turn
-        FOREIGN KEY (thread_id, turn_id)
-        REFERENCES public.thread_turns(thread_id, id) ON DELETE CASCADE,
-    CONSTRAINT fk_turn_sandbox_executions_attempt
-        FOREIGN KEY (turn_id, attempt_epoch)
-        REFERENCES public.turn_attempts(turn_id, attempt_epoch) ON DELETE CASCADE,
+    PRIMARY KEY (session_id, turn_id, attempt_epoch),
+    CONSTRAINT fk_session_turn_sandbox_executions_turn
+        FOREIGN KEY (session_id, turn_id)
+        REFERENCES public.session_turns(session_id, id) ON DELETE CASCADE,
+    CONSTRAINT fk_session_turn_sandbox_executions_attempt
+        FOREIGN KEY (session_id, turn_id, attempt_epoch)
+        REFERENCES public.session_turn_attempts(session_id, turn_id, attempt_epoch) ON DELETE CASCADE,
     CONSTRAINT turn_sandbox_executions_state_check CHECK (
         state IN ('restoring', 'active', 'finalizing', 'releasing', 'released')
     ),
@@ -559,16 +1099,16 @@ CREATE TABLE public.turn_sandbox_executions (
     )
 );
 
-CREATE INDEX ix_turn_sandbox_executions_releasing
-    ON public.turn_sandbox_executions (state, updated_at);
+CREATE INDEX ix_session_turn_sandbox_executions_releasing
+    ON public.session_turn_sandbox_executions (state, updated_at);
 
-CREATE TABLE public.workspace_effects (
+CREATE TABLE public.session_workspace_effects (
     id varchar(64) NOT NULL,
-    thread_id varchar(32) NOT NULL,
-    turn_id varchar(32) NOT NULL,
-    attempt_epoch bigint NOT NULL CHECK (attempt_epoch > 0),
+    session_id text NOT NULL,
+    turn_id text NOT NULL,
+    attempt_epoch bigint NOT NULL CHECK (attempt_epoch >= 0),
     producer varchar(32) NOT NULL,
-    tool_call_id varchar(128),
+    call_id varchar(128),
     operation varchar(12) NOT NULL,
     file_id varchar(32) NOT NULL,
     workspace_path varchar(1024) NOT NULL,
@@ -577,16 +1117,16 @@ CREATE TABLE public.workspace_effects (
     base_path_generation bigint,
     result_path_generation bigint,
     created_at timestamptz NOT NULL,
-    PRIMARY KEY (turn_id, id),
-    CONSTRAINT fk_workspace_effects_turn
-        FOREIGN KEY (thread_id, turn_id)
-        REFERENCES public.thread_turns(thread_id, id) ON DELETE CASCADE,
-    CONSTRAINT fk_workspace_effects_attempt
-        FOREIGN KEY (turn_id, attempt_epoch)
-        REFERENCES public.turn_attempts(turn_id, attempt_epoch) ON DELETE CASCADE,
-    CONSTRAINT fk_workspace_effects_file
-        FOREIGN KEY (thread_id, file_id)
-        REFERENCES public.thread_files(thread_id, id) ON DELETE CASCADE,
+    PRIMARY KEY (session_id, turn_id, id),
+    CONSTRAINT fk_session_workspace_effects_turn
+        FOREIGN KEY (session_id, turn_id)
+        REFERENCES public.session_turns(session_id, id) ON DELETE CASCADE,
+    CONSTRAINT fk_session_workspace_effects_attempt
+        FOREIGN KEY (session_id, turn_id, attempt_epoch)
+        REFERENCES public.session_turn_attempts(session_id, turn_id, attempt_epoch) ON DELETE CASCADE,
+    CONSTRAINT fk_session_workspace_effects_file
+        FOREIGN KEY (session_id, file_id)
+        REFERENCES public.session_files(session_id, id) ON DELETE CASCADE,
     CONSTRAINT workspace_effects_producer_check CHECK (
         producer IN ('artifact-tool', 'workspace-finalizer')
     ),
@@ -613,17 +1153,17 @@ CREATE TABLE public.workspace_effects (
     )
 );
 
-CREATE INDEX ix_workspace_effects_attempt
-    ON public.workspace_effects (turn_id, attempt_epoch, created_at);
-CREATE INDEX ix_workspace_effects_file
-    ON public.workspace_effects (thread_id, file_id, created_at);
+CREATE INDEX ix_session_workspace_effects_attempt
+    ON public.session_workspace_effects (turn_id, attempt_epoch, created_at);
+CREATE INDEX ix_session_workspace_effects_file
+    ON public.session_workspace_effects (session_id, file_id, created_at);
 
-CREATE TABLE public.artifact_occurrences (
+CREATE TABLE public.session_artifact_occurrences (
     id varchar(32) PRIMARY KEY,
-    thread_id varchar(32) NOT NULL,
-    turn_id varchar(32) NOT NULL,
-    attempt_epoch bigint NOT NULL CHECK (attempt_epoch > 0),
-    tool_call_id varchar(128) NOT NULL,
+    session_id text NOT NULL,
+    turn_id text NOT NULL,
+    attempt_epoch bigint NOT NULL CHECK (attempt_epoch >= 0),
+    call_id varchar(128) NOT NULL,
     artifact_index integer NOT NULL CHECK (artifact_index >= 0),
     workspace_effect_id varchar(64) NOT NULL,
     file_id varchar(32) NOT NULL,
@@ -632,30 +1172,31 @@ CREATE TABLE public.artifact_occurrences (
     sha256 varchar(64) NOT NULL,
     workspace_path varchar(1024) NOT NULL,
     created_at timestamptz NOT NULL,
-    CONSTRAINT ux_artifact_occurrences_publication
-        UNIQUE (turn_id, attempt_epoch, tool_call_id, artifact_index),
-    CONSTRAINT fk_artifact_occurrences_turn
-        FOREIGN KEY (thread_id, turn_id)
-        REFERENCES public.thread_turns(thread_id, id) ON DELETE CASCADE,
-    CONSTRAINT fk_artifact_occurrences_attempt
-        FOREIGN KEY (turn_id, attempt_epoch)
-        REFERENCES public.turn_attempts(turn_id, attempt_epoch) ON DELETE CASCADE,
-    CONSTRAINT fk_artifact_occurrences_file
-        FOREIGN KEY (thread_id, file_id)
-        REFERENCES public.thread_files(thread_id, id) ON DELETE CASCADE,
-    CONSTRAINT fk_artifact_occurrences_workspace_effect
-        FOREIGN KEY (turn_id, workspace_effect_id)
-        REFERENCES public.workspace_effects(turn_id, id),
+    CONSTRAINT ux_session_artifact_occurrences_publication
+        UNIQUE (turn_id, attempt_epoch, call_id, artifact_index),
+    CONSTRAINT fk_session_artifact_occurrences_turn
+        FOREIGN KEY (session_id, turn_id)
+        REFERENCES public.session_turns(session_id, id) ON DELETE CASCADE,
+    CONSTRAINT fk_session_artifact_occurrences_attempt
+        FOREIGN KEY (session_id, turn_id, attempt_epoch)
+        REFERENCES public.session_turn_attempts(session_id, turn_id, attempt_epoch) ON DELETE CASCADE,
+    CONSTRAINT fk_session_artifact_occurrences_file
+        FOREIGN KEY (session_id, file_id)
+        REFERENCES public.session_files(session_id, id) ON DELETE CASCADE,
+    CONSTRAINT fk_session_artifact_occurrences_workspace_effect
+        FOREIGN KEY (session_id, turn_id, workspace_effect_id)
+        REFERENCES public.session_workspace_effects(session_id, turn_id, id),
     CONSTRAINT artifact_occurrences_sha256_check CHECK (sha256 ~ '^[a-f0-9]{64}$')
 );
 
-CREATE INDEX ix_artifact_occurrences_file_revision
-    ON public.artifact_occurrences (thread_id, file_id, revision_id);
-CREATE INDEX ix_artifact_occurrences_attempt
-    ON public.artifact_occurrences (turn_id, attempt_epoch, artifact_index);
+CREATE INDEX ix_session_artifact_occurrences_file_revision
+    ON public.session_artifact_occurrences (session_id, file_id, revision_id);
+CREATE INDEX ix_session_artifact_occurrences_attempt
+    ON public.session_artifact_occurrences (turn_id, attempt_epoch, artifact_index);
 
-CREATE TABLE public.sandbox_workspace_checkout (
-    turn_id varchar(32) NOT NULL,
+CREATE TABLE public.session_sandbox_workspace_checkout (
+    session_id text NOT NULL,
+    turn_id text NOT NULL,
     attempt_epoch bigint NOT NULL,
     workspace_path text NOT NULL,
     file_id varchar(32) NOT NULL,
@@ -663,9 +1204,9 @@ CREATE TABLE public.sandbox_workspace_checkout (
     etag text NOT NULL,
     sha256 text NOT NULL,
     size_bytes bigint NOT NULL,
-    PRIMARY KEY (turn_id, attempt_epoch, workspace_path),
-    FOREIGN KEY (turn_id, attempt_epoch)
-        REFERENCES public.turn_sandbox_executions (turn_id, attempt_epoch) ON DELETE CASCADE
+    PRIMARY KEY (session_id, turn_id, attempt_epoch, workspace_path),
+    FOREIGN KEY (session_id, turn_id, attempt_epoch)
+        REFERENCES public.session_turn_sandbox_executions (session_id, turn_id, attempt_epoch) ON DELETE CASCADE
 );
 
 -- Cross-service reconciliation ----------------------------------------------
@@ -695,8 +1236,8 @@ CREATE TABLE public.asset_claim_intents (
 CREATE INDEX ix_asset_claim_intents_due
     ON public.asset_claim_intents (delivered_at, next_attempt_at, lease_until);
 
-CREATE TABLE public.thread_artifact_cleanup_outbox (
-    thread_id varchar(32) PRIMARY KEY,
+CREATE TABLE public.session_artifact_cleanup_outbox (
+    session_id text PRIMARY KEY,
     attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
     available_at timestamptz NOT NULL,
     claimed_at timestamptz,
@@ -704,30 +1245,5 @@ CREATE TABLE public.thread_artifact_cleanup_outbox (
     created_at timestamptz NOT NULL
 );
 
-CREATE INDEX ix_thread_artifact_cleanup_outbox_available
-    ON public.thread_artifact_cleanup_outbox (available_at, created_at);
-
--- Detached durable tasks -----------------------------------------------------
-
--- Blocking Runtime tools may use durable tasks internally. Task identity is
--- scoped only by the authenticated workload caller and its stable tool call.
-CREATE TABLE public.tasks (
-    id varchar(32) PRIMARY KEY,
-    type varchar(64) NOT NULL,
-    status varchar(20) NOT NULL,
-    owner_service varchar(40) NOT NULL,
-    owner_ref varchar(80) NOT NULL,
-    workflow_run_id varchar(64),
-    cleanup_pending boolean NOT NULL DEFAULT false,
-    payload jsonb NOT NULL,
-    result jsonb,
-    progress jsonb,
-    error text,
-    created_at timestamptz NOT NULL,
-    updated_at timestamptz NOT NULL,
-    finished_at timestamptz,
-    CONSTRAINT ux_tasks_owner UNIQUE (owner_service, owner_ref)
-);
-
-CREATE INDEX ix_tasks_workflow_run_id ON public.tasks (workflow_run_id);
-CREATE INDEX ix_tasks_pending_cleanup ON public.tasks (cleanup_pending) WHERE cleanup_pending = true;
+CREATE INDEX ix_session_artifact_cleanup_outbox_available
+    ON public.session_artifact_cleanup_outbox (available_at, created_at);

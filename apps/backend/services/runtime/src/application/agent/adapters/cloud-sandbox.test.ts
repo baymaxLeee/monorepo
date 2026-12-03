@@ -113,7 +113,7 @@ function fixture() {
   >();
   const deps: SandboxDependencies = {
     checkout: async () => [...checkout.values()],
-    recordCheckout: async (_scope, file) => {
+    recordCheckout: async (_sessionId, _scope, file) => {
       checkout.set(file.workspace_path, file);
     },
     sandbox: () => client,
@@ -212,7 +212,7 @@ function fixture() {
         created_at: "now",
         updated_at: "later",
       };
-      if (input.sandboxAttempt) await deps.recordCheckout(input.sandboxAttempt, saved);
+      if (input.sandboxAttempt) await deps.recordCheckout(input.sessionId, input.sandboxAttempt, saved);
       return saved;
     },
     delete: async () => {},

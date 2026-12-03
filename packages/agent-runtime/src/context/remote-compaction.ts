@@ -1,7 +1,7 @@
 import type { AssistantModelMessage, ModelMessage, streamText, ToolSet } from "ai";
 import { z } from "zod";
 
-import type { ModelStreamRetryPolicy } from "../turn/model-retry.js";
+import type { ModelStreamRetryPolicy } from "../model/retry.js";
 import type { RuntimeTokenUsage } from "./usage.js";
 
 export const remoteCheckpointSchema = z.strictObject({

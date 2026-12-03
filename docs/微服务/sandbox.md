@@ -6,7 +6,7 @@
 
 ## 文件与工具
 
-首次执行工具或 SDK sandbox 调用懒创建一个 run 沙箱。Runtime 从精确 Storage revision 恢复可编辑的会话产物与 Plan，并将用户附件写入只读 `/workspace/sources/attachments/<upload-id>/<filename>`。显式刷新来源时，Knowledge 原件导入 `sources/documents/`。`sources/workspace-manifest.json` 记录 file id、路径、revision、可编辑状态和 ETag。除 `.home` 和 `sources` 外的业务树可写。进程的 cwd 和环境变量不跨命令继承，文件在同一 run 内保留。
+首次执行需要隔离环境的本地 ToolCall 时懒创建一个 run 沙箱。Runtime 从精确 Storage revision 恢复可编辑的会话产物与 Plan，并将用户附件写入只读 `/workspace/sources/attachments/<upload-id>/<filename>`。显式刷新来源时，Knowledge 原件导入 `sources/documents/`。`sources/workspace-manifest.json` 记录 file id、路径、revision、可编辑状态和 ETag。除 `.home` 和 `sources` 外的业务树可写。进程的 cwd 和环境变量不跨命令继承，文件在同一 run 内保留。
 
 - `bash`：唯一模型可见的 shell 工具。`{command,workdir?}` 通过当前 run 的官方 AI SDK `SandboxSession.run` 启动；未终止时返回 `session_id`，后续仍用 `bash({session_id,stdin?})` 写入或轮询。Stop 传播 AbortSignal，输出按模型提供的 token budget 保留首尾和遗漏元数据；截断且宿主已保留完整输出时，结果携带日志路径，可用 Bash 按字节分段读取。见[命令会话测试](../../packages/agent-runtime/src/execution/command-sessions.test.ts)。
 - `read_file`、`apply_patch`、`write_file`：模型可见的原生 UTF-8 文件工具。shared execution host 在执行前解析并冻结精确路径集合，拒绝 workspace escape、受保护路径和 profile 未授权访问；Cloud adapter 通过条件 upload/delete contract 执行，SHA-256 不匹配时拒绝过期覆盖。它们与 Bash 共用 Turn 级 `ToolOrchestrator + ProcessManager`、process identity 和 AbortSignal，不从 Runtime Node `fs` 旁路。
@@ -30,7 +30,12 @@
 
 实例级隔离与 guest 进程监督之外，命令级执行内核也已接入。共享 runtime 以冻结的三态 `AuthorizationMode`、由其派生的 `PermissionProfile` 和 canonical `ExecPolicy` 计算 requirement，所有 Bash 经 `ToolOrchestrator` 生成 typed `SandboxAttempt`；Cloud Bash、模型文件工具与 SDK file/process helper 共用一个 Turn 级 `ProcessManager`。`process_id + entry_id` 防止 ID 复用后的 stale handle，Turn close 会停止 admission、终止已登记执行并拒绝迟到成功。产品只持久化 `ask-for-approval | risk-based-approval | full-access`；旧双字段、原始命令 regex 和旧执行入口已删除。
 
-Runtime Sandbox wire contract 强制传递 attempt、sandboxed、permission profile、process identity 和可选 violation hint；终态区分 `exit | timeout | start-error | sandbox-unavailable | sandbox-violation`。普通非零退出不会升级；typed filesystem/network denial 返回一次性 `retryId`，第二次调用必须保持原 command/cwd identity 并请求覆盖 denial 的 authority。普通批准不解除隔离；含 deny-read 的 profile 即使 `require_escalated` 也保留更具体 read/deny，只扩大其余文件写入，并保留原网络模式。网络只能通过独立的 `network.enabled=true` authority 开启。
+Runtime Sandbox wire contract 强制传递 execution attempt、permission profile、process identity 和
+可选 violation hint；终态区分 `exit | timeout | start-error | sandbox-unavailable |
+sandbox-violation`。普通非零退出不会升级。typed filesystem/network denial 返回 shared executor，
+由同一个 ToolCall 准备新的 authority、Interaction 和 ExecutionAttempt；它不向模型发放 `retryId`
+或要求第二个 ToolCall。普通批准不解除隔离；扩大 authority 时仍保留更具体的 read/deny 和未被
+批准的网络限制。
 
 guest runner 默认以只读根启动 bubblewrap，按路径具体度应用 read/write/deny mount，清理代理与动态链接器环境，并拒绝位于可写父目录下但尚不存在的 deny path，避免命令创建后绕过。profile 的 root authority 只作为基础 mount 安装一次；即使批准后的 attempt 把 root 扩为 write，随后安装的独立 `/proc`、`/dev`、可写 `/tmp` 与更具体 deny mount 也不会被再次覆盖。网络 profile 只有 `restricted | enabled`：restricted command 使用独立 network namespace；enabled command 由可信 runner 建立带随机 Basic token 的逐命令 HTTP(S) broker，并通过 `SANDBOX_EGRESS_GATEWAY` 连接部署级 gateway。broker 拒绝会记录 typed network violation、终止原命令，进程结束或取消时关闭 listener 与活动连接。Docker guest 本身使用 `--network none`，gateway endpoint 是只读 Unix socket；Kubernetes Pod 由 default-deny NetworkPolicy/Cilium policy 限制为只可访问 DNS 与 gateway Service，endpoint 是 HTTP proxy URL。网络批准不改变 bubblewrap 文件视图，也不支持任意 TCP/SOCKS。
 
@@ -79,6 +84,10 @@ CI 分别应用执行 namespace 和业务 overlay，并 pin manager/runtime/prox
 
 ## 依据与验证边界
 
-当前实现采用 OS 隔离、文件/网络双边界和凭据外置原则，并已落地 Codex 同构的命令级执行链、三态用户授权、八类固定 review kind、`risk-based-approval` reviewer、Turn-scoped `request_permissions` 以及不解除文件 sandbox 的网络开关。Desktop 由 Seatbelt 实施；Cloud 由 executor-local command broker + 独立 egress gateway 实施，部署策略决定可访问域名。我们有意不复制 Codex 的连接时动态域名审批、transparent TCP、SOCKS、credential broker 和 session policy amendment，也不暴露逐类产品开关。本地 runc 真实 Docker 集成已覆盖 bubblewrap 启动、命令级 seccomp 加载、零 capabilities、文件视图、PTY、deadline 与逐命令出口；仍未完成的是组织级 exec-policy 来源、Docker 资源归属/爆炸半径分类、session approval/policy amendment、runsc/gVisor/Kubernetes 生产环境和正式签名 macOS 验收。Codex 固定源码 revision、文件清单和证据边界见 [Sandbox 双模式 ADR](../ADR/sandbox-execution-modes.md#公开实践与证据边界)。补充加固依据包括 [OpenAI network proxy](https://github.com/openai/codex/blob/main/codex-rs/network-proxy/README.md)、[OpenAI exec-server](https://github.com/openai/codex/blob/main/codex-rs/exec-server/README.md)、[Anthropic sandbox-runtime](https://github.com/anthropics/sandbox-runtime)、[gVisor networking](https://gvisor.dev/docs/user_guide/networking/)、[K8s NetworkPolicy](https://kubernetes.io/docs/concepts/services-networking/network-policies/)和 [K8s PID 限制](https://kubernetes.io/docs/concepts/policy/pid-limiting/)。OpenAI 公开 Cloud 文档只确认隔离环境、默认断网和可配置域名，不公开其部署拓扑；本项目的 gateway 拆分是基于本地 Codex executor 源码与自身 controller 权限边界作出的工程决策，不宣称复制 OpenAI Cloud 内部实现。
+物理隔离继续采用现有 OS/guest、文件/网络双边界和凭据外置方案。本轮绿地改造只替换其上层
+Call/Attempt/Interaction owner：三态用户授权、reviewer、Turn/Session permission grant 和网络
+authority 统一由 shared Runtime 状态机驱动，Sandbox adapter 只实施已验证的 attempt。当前代码
+尚未完成这项 owner 迁移，不得把既有模型二次调用路径视为终态。未完成的生产隔离验收和公开
+实践证据继续见 [Sandbox 双模式 ADR](../ADR/sandbox-execution-modes.md#公开实践与证据边界)。
 
 `just test backend/runtime` 验证监督与授权；`just test-sandbox-integration` 实际执行镜像、文件往返、PTY、出口允许/拒绝、命令去重、超时脱离进程清理及 controller 替换。单元测试、runc 实测、runsc 实测与集群故障测试分别提供证据，不互相替代。上线前须在目标集群验证节点访问阻断、配额、Pod/控制器故障与滚动升级，并使用生产镜像跑负载测试。

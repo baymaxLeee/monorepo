@@ -10,30 +10,34 @@ import {
   createPortableToolRegistry,
   buildAgentToolRouter,
   type AgentToolManifest,
+  type ApprovalReviewModelRunner,
   type AuthorizationMode,
+  type DelegationControlPort,
   createModelApprovalReviewer,
 } from "@repo/agent-runtime";
 import type { UIMessage } from "ai";
 
 import type { LanguageProviderSnapshot } from "#runtime/provider-model";
+import { createProviderModelBinding, type ReasoningEffort } from "#runtime/provider-model";
 
 import type { MediaCapabilities } from "../../../infrastructure/provider/capability.js";
 import { RequestError } from "../../errors.js";
 import { createCloudToolAdapters } from "../adapters/cloud-tools.js";
-import { createRuntimePortableToolModel } from "../adapters/core-tools.js";
 import { RuntimePluginSkillAssetLoader } from "../adapters/plugin-skills.js";
 import { webSearch } from "../adapters/web-search.js";
 import { createMediaToolManifests } from "./builtins/media.js";
+import { delegationToolContextSchema, type DelegationToolContext } from "./context.js";
 
 export interface AgentToolProviders {
   textProvider: LanguageProviderSnapshot;
   media: MediaCapabilities;
+  delegation: DelegationControlPort<DelegationToolContext>;
 }
 
 /** Turn-local execution identity; product authorization stays in the upper host. */
 export interface HostPluginContext extends AgentPluginContext {
   turnId: string;
-  threadId: string;
+  sessionId: string;
 }
 
 export interface TurnPluginLoader {
@@ -81,21 +85,25 @@ export class ToolCatalog {
     pluginSnapshot: ResolvedTurnPluginSnapshot,
     skillSource?: SkillSource | null,
     authorizationMode: AuthorizationMode = "ask-for-approval",
-    continuation?: UIMessage,
     clientCapabilities: { uiAgent?: boolean } = {},
-    routing: { loadedTools?: readonly string[]; permissionHistory?: readonly UIMessage[] } = {},
+    routing: {
+      loadedTools?: readonly string[];
+      permissionHistory?: readonly UIMessage[];
+      approvalReviewModel?: ApprovalReviewModelRunner;
+    } = {},
   ) {
     await using acquired = new AsyncDisposableStack();
-    let portableModel = createRuntimePortableToolModel(providers.textProvider);
-    const cloudAdapters = await createCloudToolAdapters(
-      authorizationMode,
-      continuation,
-      routing.permissionHistory,
-      createModelApprovalReviewer(
-        () => portableModel.model,
-        () => context.signal,
-      ),
-    );
+    let reviewerModel = createProviderModelBinding(providers.textProvider, {
+      parallelToolCalls: true,
+    }).model;
+    const approvalReviewer = routing.approvalReviewModel
+      ? createModelApprovalReviewer(
+          () => reviewerModel,
+          routing.approvalReviewModel,
+          () => context.signal,
+        )
+      : undefined;
+    const cloudAdapters = await createCloudToolAdapters(authorizationMode, routing.permissionHistory, approvalReviewer);
     acquired.defer(cloudAdapters.dispose);
     const pluginSet = await this.#plugins.load(pluginSnapshot, context);
     acquired.defer(pluginSet.dispose);
@@ -110,7 +118,8 @@ export class ToolCatalog {
     ];
     const activeSkillName = skillSource?.activeSkillName;
     const portableTools = createPortableToolRegistry({
-      model: portableModel,
+      delegation: providers.delegation,
+      contextSchema: delegationToolContextSchema,
       webSearch,
       skillSource: { activeSkillName, skills },
       uiAgent: clientCapabilities.uiAgent === true,
@@ -137,9 +146,11 @@ export class ToolCatalog {
       contributions: { skills: [...portableTools.skills] },
       environment: cloudAdapters.environment,
       activateAuthorizationMode: cloudAdapters.activateAuthorizationMode,
-      setModel: (model: typeof portableModel) => {
-        portableModel = model;
-        portableTools.setModel(model);
+      setTextProvider: (provider: LanguageProviderSnapshot, reasoningEffort?: ReasoningEffort) => {
+        reviewerModel = createProviderModelBinding(provider, {
+          parallelToolCalls: true,
+          reasoningEffort,
+        }).model;
       },
       permissionProfile: cloudAdapters.permissionProfile,
       processManager: cloudAdapters.processManager,

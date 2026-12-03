@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -29,5 +30,81 @@ func TestProjectionMatchesPublishedChatContract(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatal("Go Chat OpenAPI projection differs from schemas/openapi/chat-server.json")
+	}
+}
+
+func TestProjectionPublishesInteractionTransport(t *testing.T) {
+	runtimeDocument, err := os.ReadFile("../../../../../../../schemas/openapi/runtime-server.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var runtimeContract map[string]any
+	if err := json.Unmarshal(runtimeDocument, &runtimeContract); err != nil {
+		t.Fatal(err)
+	}
+	runtimePaths := object(runtimeContract["paths"])
+	runtimeOperation := object(object(runtimePaths["/v1/sessions/{session_id}/interactions/{interaction_id}/responses"])["post"])
+	if len(runtimeOperation) == 0 {
+		t.Fatal("Runtime OpenAPI does not own the structured Interaction response operation")
+	}
+	runtimeSchemas := object(object(runtimeContract["components"])["schemas"])
+	for _, name := range []string{
+		"InteractionApprovalOptions",
+		"InteractionPresentationBinding",
+		"InteractionResponseInput",
+		"InteractionResponseResult",
+		"InteractionResponseValue",
+	} {
+		if _, ok := runtimeSchemas[name]; !ok {
+			t.Fatalf("Runtime OpenAPI does not own %s", name)
+		}
+	}
+	runtimeDetail := object(runtimeSchemas["SessionDetail"])
+	if !slices.Contains(array(runtimeDetail["required"]), "interaction_bindings") {
+		t.Fatal("Runtime SessionDetail does not require interaction_bindings")
+	}
+	runtimeBinding, ok := object(runtimeDetail["properties"])["interaction_bindings"]
+	if !ok {
+		t.Fatal("Runtime SessionDetail interaction_bindings schema is missing")
+	}
+
+	projected, err := Project(runtimeDocument)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var contract map[string]any
+	if err := json.Unmarshal(projected, &contract); err != nil {
+		t.Fatal(err)
+	}
+	paths := object(contract["paths"])
+	operation := object(object(paths["/conversations/{conversation_id}/interactions/{interaction_id}/responses"])["post"])
+	if len(operation) == 0 {
+		t.Fatal("structured conversation Interaction response operation is missing")
+	}
+	if !reflect.DeepEqual(operation, projectRuntimeContract(runtimeOperation)) {
+		t.Fatal("Chat Interaction response operation is not an exact Runtime projection")
+	}
+	schemas := object(object(contract["components"])["schemas"])
+	for _, name := range []string{
+		"InteractionApprovalOptions",
+		"InteractionPresentationBinding",
+		"InteractionResponseInput",
+		"InteractionResponseResult",
+		"InteractionResponseValue",
+	} {
+		if !reflect.DeepEqual(schemas[name], projectRuntimeContract(runtimeSchemas[name])) {
+			t.Fatalf("Chat %s is not an exact Runtime projection", name)
+		}
+	}
+	detail := object(schemas["ConversationDetail"])
+	if !slices.Contains(array(detail["required"]), "interaction_bindings") {
+		t.Fatal("ConversationDetail does not require Runtime interaction_bindings")
+	}
+	properties := object(detail["properties"])
+	if _, ok := properties["interaction_bindings"]; !ok {
+		t.Fatal("ConversationDetail interaction_bindings schema is missing")
+	}
+	if !reflect.DeepEqual(properties["interaction_bindings"], projectRuntimeContract(runtimeBinding)) {
+		t.Fatal("ConversationDetail interaction_bindings is not an exact Runtime projection")
 	}
 }

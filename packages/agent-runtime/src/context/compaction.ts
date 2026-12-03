@@ -2,8 +2,8 @@ import type { LanguageModelV4 } from "@ai-sdk/provider";
 import { streamText, wrapLanguageModel, type UIMessage } from "ai";
 import { z } from "zod";
 
+import type { ModelStreamRetryPolicy } from "../model/retry.js";
 import { HeadTailBuffer } from "../output-buffer.js";
-import type { ModelStreamRetryPolicy } from "../turn/model-retry.js";
 import { resolveContextWindow, type ModelContextLimits } from "./budget.js";
 import { estimateTextTokens, truncateTextToTokenBudget } from "./token-estimate.js";
 import { addRuntimeTokenUsage, EMPTY_RUNTIME_TOKEN_USAGE, runtimeTokenUsage, type RuntimeTokenUsage } from "./usage.js";
@@ -104,16 +104,6 @@ function renderPrompt(previous: string, batch: string): string {
 
 function normalizeCompactionSummary(text: string, maxTokens: number): string {
   const trimmed = text.trim();
-  try {
-    const legacy = JSON.parse(trimmed) as unknown;
-    if (legacy && typeof legacy === "object" && "summary" in legacy) {
-      const summary = (legacy as { summary?: unknown }).summary;
-      if (typeof summary === "string" && summary.trim())
-        return truncateTextToTokenBudget(summary.trim().slice(0, 16_000), maxTokens);
-    }
-  } catch {
-    // A summary is plain text. JSON parsing only preserves compatibility with older compactor responses.
-  }
   return truncateTextToTokenBudget(trimmed.slice(0, 16_000), maxTokens);
 }
 
@@ -177,6 +167,7 @@ export async function compactRuntimeHistory(input: {
   signal?: AbortSignal;
   onUsage?: (usage: RuntimeTokenUsage) => void;
   retry?: ModelStreamRetryPolicy;
+  runModel: <T extends { readonly usage: RuntimeTokenUsage }>(invoke: () => Promise<T>) => Promise<T>;
 }): Promise<{ state: RuntimeCompactionState; usage: RuntimeTokenUsage }> {
   return compactTranscript({ ...input, transcript: input.messages.map(serializeMessage) });
 }
@@ -189,6 +180,7 @@ export async function compactTranscript(input: {
   signal?: AbortSignal;
   onUsage?: (usage: RuntimeTokenUsage) => void;
   retry?: ModelStreamRetryPolicy;
+  runModel: <T extends { readonly usage: RuntimeTokenUsage }>(invoke: () => Promise<T>) => Promise<T>;
 }): Promise<{ state: RuntimeCompactionState; usage: RuntimeTokenUsage }> {
   const window = resolveContextWindow(input.limits);
   const model = input.retry
@@ -210,18 +202,22 @@ export async function compactTranscript(input: {
       Math.max(BATCH_TOKEN_RESERVE, inputBudget - BATCH_TOKEN_RESERVE),
     );
     const batch = takeBatch(messages, cursor, previous, inputBudget);
-    const result = streamText({
-      model,
-      instructions: COMPACTION_INSTRUCTIONS,
-      prompt: renderPrompt(previous, batch.serialized),
-      maxOutputTokens,
-      maxRetries: 0,
-      abortSignal: input.signal,
-    });
-    const [text, modelUsage] = await Promise.all([result.text, result.usage]);
-    const summary = normalizeCompactionSummary(text, window.summaryMaxTokens);
+    const sample = async () => {
+      const result = streamText({
+        model,
+        instructions: COMPACTION_INSTRUCTIONS,
+        prompt: renderPrompt(previous, batch.serialized),
+        maxOutputTokens,
+        maxRetries: 0,
+        abortSignal: input.signal,
+      });
+      const [text, modelUsage] = await Promise.all([result.text, result.usage]);
+      return { text, usage: runtimeTokenUsage(modelUsage) };
+    };
+    const sampled = await input.runModel(sample);
+    const summary = normalizeCompactionSummary(sampled.text, window.summaryMaxTokens);
     if (!summary) throw new Error("context compaction returned no summary");
-    const batchUsage = runtimeTokenUsage(modelUsage);
+    const batchUsage = sampled.usage;
     usage = addRuntimeTokenUsage(usage, batchUsage);
     input.onUsage?.(batchUsage);
     state = { version: COMPACTION_STATE_VERSION, summary };

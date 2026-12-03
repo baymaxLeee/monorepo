@@ -1,0 +1,314 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { fact, toCommitLine, transition } from "../harness/session-machine/commit.js";
+import { canonicalDigest } from "../protocol/canonical.js";
+import { emptySessionView, foldLine } from "../protocol/session-projection/index.js";
+import type { SessionView } from "../protocol/session-projection/tables.js";
+import { projectSessionInteractionBindings, projectSessionUIMessages } from "./session-ui-messages.js";
+
+const at = "2026-12-02T00:00:00.000Z";
+
+function apply(view: SessionView, facts: Parameters<typeof transition>[0]): void {
+  foldLine(view, toCommitLine(transition(facts), at), view.position);
+}
+
+void test("projects one stable Turn message with ordered content, calls, steering, and exact metadata", () => {
+  const view = emptySessionView();
+  const input = { query: "runtime" };
+  apply(view, [
+    fact("session.started", {}),
+    fact("delivery.admitted", { deliveryId: "delivery" }),
+    fact("turn.started", { cause: { deliveryId: "delivery" }, follows: null, turnId: "turn" }),
+    fact("delivery.consumed", {
+      deliveryId: "delivery",
+      parts: [{ kind: "text", text: "research this" }],
+      turnId: "turn",
+    }),
+    fact("model.requested", { modelRunId: "model", owner: { turnId: "turn" }, settingsRevision: 1 }),
+    fact("model.started", { attempt: 0, modelId: "model", modelRunId: "model" }),
+  ]);
+  apply(view, [
+    fact("content.completed", {
+      kind: "text",
+      modelRunId: "model",
+      ordinal: 0,
+      partId: "text",
+      phase: "narration",
+      value: "checking",
+    }),
+    fact("call.requested", {
+      callId: "search",
+      capability: {
+        kind: "tool",
+        name: "web_search",
+        metadata: {
+          agent: {
+            execution: "inline",
+            sourceProjection: { kind: "url-results" },
+          },
+        },
+      },
+      catalogRevision: "catalog",
+      executionOwner: "runtime",
+      input,
+      inputDigest: canonicalDigest(input),
+      ordinal: 1,
+      owner: { modelRunId: "model" },
+    }),
+    fact("call.settled", {
+      callId: "search",
+      modelOutput: { type: "json", value: { ok: true } },
+      outcome: "completed",
+      output: {
+        ok: true,
+        status: "completed",
+        data: { results: [{ title: "Example", url: "https://example.com/docs" }] },
+      },
+    }),
+    fact("model.settled", { modelRunId: "model", outcome: "completed" }),
+  ]);
+  apply(view, [
+    fact("delivery.admitted", { deliveryId: "steer", source: { control: "steer" } }),
+    fact("delivery.consumed", {
+      deliveryId: "steer",
+      parts: [{ kind: "text", text: "keep it short" }],
+      turnId: "turn",
+    }),
+  ]);
+
+  const messages = projectSessionUIMessages(view);
+  assert.deepEqual(
+    messages.map(({ id, role }) => ({ id, role })),
+    [
+      { id: "delivery", role: "user" },
+      { id: "turn", role: "assistant" },
+    ],
+  );
+  assert.deepEqual(messages.at(1)?.parts, [
+    { type: "text", text: "checking" },
+    {
+      type: "tool-web_search",
+      toolCallId: "search",
+      input,
+      state: "output-available",
+      output: {
+        ok: true,
+        status: "completed",
+        data: { results: [{ title: "Example", url: "https://example.com/docs" }] },
+      },
+      toolMetadata: {
+        agent: { execution: "inline", sourceProjection: { kind: "url-results" } },
+      },
+    },
+    {
+      type: "source-url",
+      sourceId: "web-de106e607d0e711199de",
+      url: "https://example.com/docs",
+      title: "Example",
+    },
+    {
+      type: "steering-message",
+      id: "steer",
+      parts: [{ type: "text", text: "keep it short" }],
+    },
+  ]);
+});
+
+void test("projects an approval and its response binding from the same Interaction fact", () => {
+  const view = emptySessionView();
+  const input = { command: "curl https://example.com" };
+  apply(view, [
+    fact("session.started", {}),
+    fact("turn.started", { cause: { policy: "test" }, follows: null, turnId: "turn" }),
+    fact("model.requested", { modelRunId: "model", owner: { turnId: "turn" }, settingsRevision: 1 }),
+    fact("model.started", { attempt: 0, modelId: "model", modelRunId: "model" }),
+    fact("call.requested", {
+      callId: "call",
+      capability: { kind: "tool", name: "bash", metadata: { agent: { execution: "inline", uiKind: "terminal" } } },
+      catalogRevision: "catalog",
+      executionOwner: "runtime",
+      input,
+      inputDigest: canonicalDigest(input),
+      ordinal: 0,
+      owner: { modelRunId: "model" },
+    }),
+    fact("interaction.opened", {
+      approvalBinding: {
+        actionDigest: "action",
+        authorityDigest: "authority",
+        callId: "call",
+        inputDigest: canonicalDigest(input),
+        policyRevision: "policy",
+      },
+      interactionId: "approval",
+      request: {
+        display: "confirmation",
+        kind: "approval",
+        options: [
+          { id: "accept", label: "Allow" },
+          { id: "decline", label: "Deny" },
+        ],
+        prompt: "Allow network access?",
+      },
+      subject: { callId: "call" },
+      subjectRevision: 2,
+    }),
+    fact("model.settled", { modelRunId: "model", outcome: "completed" }),
+  ]);
+
+  assert.deepEqual(projectSessionUIMessages(view)[0]?.parts, [
+    {
+      type: "tool-bash",
+      toolCallId: "call",
+      input,
+      state: "approval-requested",
+      approval: { id: "approval", requestReason: "Allow network access?" },
+      toolMetadata: { agent: { execution: "inline", uiKind: "terminal" } },
+    },
+  ]);
+  const bindings = projectSessionInteractionBindings("session", view);
+  assert.deepEqual(bindings, [
+    {
+      assistantMessageId: "turn",
+      toolCallId: "call",
+      interactionId: "approval",
+      subjectRevision: 2,
+      idempotencyKey: bindings.at(0)?.idempotencyKey,
+      status: "open",
+      approvalOptions: { acceptOptionId: "accept", declineOptionId: "decline" },
+    },
+  ]);
+});
+
+void test("only an explicitly declined approval projects output-denied", () => {
+  const view = emptySessionView();
+  apply(view, [
+    fact("session.started", {}),
+    fact("turn.started", { cause: { policy: "test" }, follows: null, turnId: "turn" }),
+    fact("model.requested", { modelRunId: "model", owner: { turnId: "turn" }, settingsRevision: 1 }),
+    fact("model.started", { attempt: 0, modelId: "model", modelRunId: "model" }),
+    fact("call.requested", {
+      callId: "sandbox-rejected",
+      capability: { kind: "tool", name: "bash" },
+      catalogRevision: "catalog",
+      executionOwner: "runtime",
+      input: { command: "curl https://example.com" },
+      inputDigest: "sandbox-input",
+      ordinal: 0,
+      owner: { modelRunId: "model" },
+    }),
+    fact("call.settled", {
+      callId: "sandbox-rejected",
+      modelOutput: { type: "execution-denied", reason: "sandbox denied network" },
+      outcome: "rejected",
+      reason: "sandbox denied network",
+    }),
+    fact("call.requested", {
+      callId: "user-declined",
+      capability: { kind: "tool", name: "bash" },
+      catalogRevision: "catalog",
+      executionOwner: "runtime",
+      input: { command: "touch outside.txt" },
+      inputDigest: "declined-input",
+      ordinal: 1,
+      owner: { modelRunId: "model" },
+    }),
+    fact("interaction.opened", {
+      interactionId: "decline-approval",
+      request: {
+        display: "confirmation",
+        kind: "approval",
+        options: [
+          { id: "accept", label: "Allow" },
+          { id: "decline", label: "Deny" },
+        ],
+        prompt: "Allow this write?",
+      },
+      subject: { callId: "user-declined" },
+      subjectRevision: 1,
+    }),
+    fact("interaction.settled", {
+      cause: { responseId: "response" },
+      interactionId: "decline-approval",
+      outcome: "declined",
+    }),
+    fact("call.settled", {
+      callId: "user-declined",
+      cause: { responseId: "response" },
+      modelOutput: { type: "execution-denied", reason: "user declined" },
+      outcome: "rejected",
+      reason: "user declined",
+    }),
+    fact("model.settled", { modelRunId: "model", outcome: "completed" }),
+  ]);
+
+  assert.deepEqual(projectSessionUIMessages(view)[0]?.parts, [
+    {
+      type: "tool-bash",
+      toolCallId: "sandbox-rejected",
+      input: { command: "curl https://example.com" },
+      state: "output-error",
+      errorText: "sandbox denied network",
+      toolMetadata: { agent: { execution: "runtime" } },
+    },
+    {
+      type: "tool-bash",
+      toolCallId: "user-declined",
+      input: { command: "touch outside.txt" },
+      state: "output-denied",
+      approval: { id: "decline-approval", approved: false, reason: undefined },
+      toolMetadata: { agent: { execution: "runtime" } },
+    },
+  ]);
+});
+
+void test("regenerate inherits the selected prompt once while edit replaces it", () => {
+  const view = emptySessionView();
+  apply(view, [
+    fact("session.started", {}),
+    fact("delivery.admitted", { deliveryId: "original-delivery" }),
+    fact("turn.started", {
+      cause: { deliveryId: "original-delivery" },
+      follows: null,
+      turnId: "original-turn",
+    }),
+    fact("delivery.consumed", {
+      deliveryId: "original-delivery",
+      parts: [{ kind: "text", text: "Original prompt" }],
+      turnId: "original-turn",
+    }),
+    fact("turn.settled", { outcome: "completed", turnId: "original-turn" }),
+    fact("turn.started", { cause: { turnId: "original-turn" }, follows: null, turnId: "regenerated-turn" }),
+    fact("turn.settled", { outcome: "completed", turnId: "regenerated-turn" }),
+  ]);
+
+  assert.deepEqual(projectSessionUIMessages(view), [
+    {
+      id: "original-delivery",
+      role: "user",
+      parts: [{ type: "text", text: "Original prompt" }],
+    },
+    { id: "regenerated-turn", role: "assistant", parts: [] },
+  ]);
+
+  apply(view, [
+    fact("delivery.admitted", { deliveryId: "edited-delivery" }),
+    fact("turn.started", { cause: { deliveryId: "edited-delivery" }, follows: null, turnId: "edited-turn" }),
+    fact("delivery.consumed", {
+      deliveryId: "edited-delivery",
+      parts: [{ kind: "text", text: "Edited prompt" }],
+      turnId: "edited-turn",
+    }),
+    fact("turn.settled", { outcome: "completed", turnId: "edited-turn" }),
+  ]);
+
+  assert.deepEqual(projectSessionUIMessages(view), [
+    {
+      id: "edited-delivery",
+      role: "user",
+      parts: [{ type: "text", text: "Edited prompt" }],
+    },
+    { id: "edited-turn", role: "assistant", parts: [] },
+  ]);
+});

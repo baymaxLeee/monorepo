@@ -15,6 +15,12 @@ interface Workspace {
   flushChanges(): void;
   queue: Promise<unknown>;
   epoch: number;
+  observedEpochs: Map<string, number>;
+}
+
+export interface WorkspaceObservation {
+  readonly epoch: number;
+  readonly paths: readonly string[];
 }
 export class LocalWorkspaces {
   private readonly workspaces = new Map<string, Promise<Workspace>>();
@@ -47,6 +53,7 @@ export class LocalWorkspaces {
           flushChanges: () => {},
           queue: Promise.resolve(),
           epoch: 0,
+          observedEpochs: new Map(),
         };
         const flushChanges = () => {
           if (state.changeTimer) clearTimeout(state.changeTimer);
@@ -89,6 +96,19 @@ export class LocalWorkspaces {
     const result = workspace.queue.then(() => action(workspace));
     workspace.queue = result.catch(() => undefined);
     return result;
+  }
+  async observe(root: string, observerId: string): Promise<WorkspaceObservation> {
+    return this.access(root, async (workspace) => {
+      workspace.flushChanges();
+      const previous = workspace.observedEpochs.get(observerId) ?? 0;
+      const epoch = workspace.epoch;
+      const paths = [...workspace.changed]
+        .filter(([, changedAt]) => changedAt > previous)
+        .map(([path]) => path)
+        .sort();
+      workspace.observedEpochs.set(observerId, epoch);
+      return { epoch, paths };
+    });
   }
   async drain(root: string) {
     const workspace = await this.workspaces.get(root)?.catch(() => null);

@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { experimental_getToolCaller as getToolCaller } from "@ai-sdk/provider-utils";
-import type { ResolvedPluginSet, ResolvedTurnPluginSnapshot } from "@repo/agent-runtime";
+import type { DelegationControlPort, ResolvedPluginSet, ResolvedTurnPluginSnapshot } from "@repo/agent-runtime";
 
 import type { LanguageProviderSnapshot } from "#runtime/provider-model";
 
 import { ToolCatalog, type HostPluginContext, type PluginSkillAssetLoader, type TurnPluginLoader } from "./catalog.js";
+import type { DelegationToolContext } from "./context.js";
 
 const textProvider: LanguageProviderSnapshot = {
   id: "provider",
@@ -19,10 +20,18 @@ const textProvider: LanguageProviderSnapshot = {
 
 const context: HostPluginContext = {
   turnId: "turn",
-  threadId: "thread",
+  sessionId: "session",
 };
 
-const providers = { textProvider, media: { providers: [] } };
+const delegation = {
+  spawn: async ({ taskName }) => ({ taskId: "task", childSessionId: "child", name: taskName }),
+  send: async ({ target, mode }) => ({ taskId: target, status: mode === "queue" ? "queued" : "triggered" }),
+  wait: async () => ({ status: "timeout", tasks: [] }),
+  interrupt: async ({ target }) => ({ taskId: target, status: "interrupted" }),
+  list: async () => ({ tasks: [] }),
+} satisfies DelegationControlPort<DelegationToolContext>;
+
+const providers = { textProvider, media: { providers: [] }, delegation };
 
 const snapshot: ResolvedTurnPluginSnapshot = {
   schemaVersion: 1,
@@ -48,19 +57,24 @@ function loader(load: TurnPluginLoader["load"] = async () => pluginSet()): TurnP
   return { load };
 }
 
-void test("tool catalog exposes the current inline research and sandbox workflow", async () => {
+void test("tool catalog exposes durable delegation and the shared sandbox workflow", async () => {
   const resolved = await new ToolCatalog(loader()).resolve(context, providers, snapshot);
   try {
-    const subagents = resolved.manifests.find((manifest) => manifest.name === "subagents");
-    assert.equal(subagents?.policy.uiKind, "subagent");
-    assert.equal(subagents?.policy.execution, "inline");
+    const spawn = resolved.manifests.find((manifest) => manifest.name === "spawn_agent");
+    assert.equal(spawn?.policy.uiKind, "subagent");
+    assert.equal(spawn?.policy.execution, "durable");
     for (const name of [
       "ask_user",
       "tool_search",
       "bash",
       "refresh_session_sources",
       "upload_artifacts",
-      "subagents",
+      "spawn_agent",
+      "send_message",
+      "followup_task",
+      "wait_agent",
+      "interrupt_agent",
+      "list_agents",
       "generate_images",
       "generate_video",
     ]) {
@@ -71,7 +85,7 @@ void test("tool catalog exposes the current inline research and sandbox workflow
     assert.equal(resolved.tools.generate_images?.deferLoading, true);
     assert.equal(resolved.tools.generate_video?.deferLoading, true);
     assert.notEqual(resolved.tools.code_mode?.deferLoading, true);
-    assert.notEqual(resolved.tools.subagents?.deferLoading, true);
+    assert.notEqual(resolved.tools.spawn_agent?.deferLoading, true);
     const searchDescription = resolved.tools.tool_search?.description;
     assert.equal(typeof searchDescription, "string");
     if (typeof searchDescription !== "string") throw new Error("tool_search must have a static description");

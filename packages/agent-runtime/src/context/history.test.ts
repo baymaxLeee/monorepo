@@ -6,10 +6,22 @@ import type { UIMessage } from "ai";
 import { z } from "zod";
 
 import { COMPACTION_STATE_VERSION } from "./compaction.js";
-import { projectRuntimeContext, type RuntimeContextCheckpointWrite } from "./history.js";
+import { projectRuntimeContext as projectRuntimeContextImpl, type RuntimeContextCheckpointWrite } from "./history.js";
 import { estimateTextTokens } from "./token-estimate.js";
 
 const compactLimits = { contextWindow: 10_000, maxOutputTokens: 1_000, autoCompactTokenLimit: 1_000 };
+type ContextProjectionInput = Parameters<typeof projectRuntimeContextImpl>[0];
+const directCompactionModel: ContextProjectionInput["runCompactionModel"] = (invoke) => invoke();
+
+function projectRuntimeContext(
+  input: Omit<ContextProjectionInput, "runCompactionModel"> &
+    Partial<Pick<ContextProjectionInput, "runCompactionModel">>,
+) {
+  return projectRuntimeContextImpl({
+    ...input,
+    runCompactionModel: input.runCompactionModel ?? directCompactionModel,
+  });
+}
 
 const finish: LanguageModelV4StreamPart = {
   type: "finish",
@@ -34,7 +46,7 @@ function compactionModel(summary: string): LanguageModelV4 {
         start(controller) {
           controller.enqueue({ type: "stream-start", warnings: [] });
           controller.enqueue({ type: "text-start", id: "summary" });
-          controller.enqueue({ type: "text-delta", id: "summary", delta: JSON.stringify({ summary }) });
+          controller.enqueue({ type: "text-delta", id: "summary", delta: summary });
           controller.enqueue({ type: "text-end", id: "summary" });
           controller.enqueue(finish);
           controller.close();

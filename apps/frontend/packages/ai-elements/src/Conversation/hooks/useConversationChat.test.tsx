@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import type { ChatUIMessage } from "../lib/chat-message";
 import { useConversationChat } from "./useConversationChat";
+import type { InteractionPresentationBinding, InteractionResponseController } from "./useInteractionResponseController";
 
 const mocks = vi.hoisted(() => ({
   fetch: vi.fn(),
@@ -126,6 +127,50 @@ test("real SDK text deltas update the Chat instance without rendering its owner"
   expect(mocks.fetch).toHaveBeenCalledTimes(2);
 });
 
+test("a completed Turn hydrates and reconnects to the Kernel-claimed queued Turn", async () => {
+  const view = await mount();
+  const chat = view.result.current.chat;
+  let sent: Promise<void>;
+  await act(async () => {
+    sent = chat.sendMessage({ text: "first task" });
+  });
+  await chunk({ type: "start", messageId: "first-assistant" });
+  await chunk({ type: "text-start", id: "first-text" });
+  await chunk({ type: "text-delta", id: "first-text", delta: "first answer" });
+  await chunk({ type: "text-end", id: "first-text" });
+  await chunk({ type: "finish" });
+  mocks.fetch.mockResolvedValueOnce({
+    id: "one",
+    title: "Conversation",
+    revision: 4,
+    attachments: [],
+    active_run_id: "queued-run",
+    active_attempt_epoch: "1",
+    messages: [
+      {
+        id: "queued-user",
+        role: "user",
+        status: "ok",
+        created_at: "2026-12-02T00:00:00Z",
+        content: { version: 2, parts: [{ type: "text", text: "queued task" }] },
+      },
+    ],
+  });
+  await act(async () => {
+    mocks.controller!.close();
+    await sent!;
+  });
+
+  await waitFor(() => expect(view.result.current.activeRunId).toBe("queued-run"));
+  expect(chat.messages).toContainEqual(
+    expect.objectContaining({ id: "queued-user", parts: [{ type: "text", text: "queued task" }] }),
+  );
+  await act(async () => {
+    await view.result.current.recover();
+  });
+  expect(mocks.reconnect).toHaveBeenCalledOnce();
+});
+
 test("model retry data reports reconnect progress and clears after recovery", async () => {
   const view = await mount();
   await act(async () => {
@@ -177,13 +222,13 @@ test("compaction is visible and context usage updates at the model-step boundary
   expect(view.result.current.contextCompaction).toBeNull();
 });
 
-test("thread settings notice clears only after the selected settings are captured by a model step", async () => {
+test("session settings notice clears only after the selected settings are captured by a model step", async () => {
   const view = await mount();
   await act(async () => {
     void view.result.current.chat.sendMessage({ text: "hello" });
   });
   await chunk({
-    type: "data-thread-settings",
+    type: "data-session-settings",
     data: {
       providerId: "provider-2",
       reasoningEffort: "high",
@@ -198,15 +243,15 @@ test("thread settings notice clears only after the selected settings are capture
     reasoning_effort: "high",
     authorization_mode: "full-access",
   });
-  expect(view.result.current.threadSettingsNotice).toEqual(
+  expect(view.result.current.sessionSettingsNotice).toEqual(
     expect.objectContaining({ providerId: "provider-2", effectiveAt: "next-step" }),
   );
   await chunk({ type: "finish" });
-  expect(view.result.current.threadSettingsNotice).toEqual(
+  expect(view.result.current.sessionSettingsNotice).toEqual(
     expect.objectContaining({ providerId: "provider-2", effectiveAt: "next-step" }),
   );
   await chunk({
-    type: "data-thread-settings",
+    type: "data-session-settings",
     data: {
       providerId: "provider-2",
       reasoningEffort: "high",
@@ -216,10 +261,10 @@ test("thread settings notice clears only after the selected settings are capture
     },
     transient: true,
   } as UIMessageChunk);
-  expect(view.result.current.threadSettingsNotice).toBeNull();
+  expect(view.result.current.sessionSettingsNotice).toBeNull();
 
   await chunk({
-    type: "data-thread-settings",
+    type: "data-session-settings",
     data: {
       providerId: "provider-3",
       reasoningEffort: "max",
@@ -230,7 +275,7 @@ test("thread settings notice clears only after the selected settings are capture
     transient: true,
   });
   await chunk({
-    type: "data-thread-settings",
+    type: "data-session-settings",
     data: {
       providerId: "provider-3",
       reasoningEffort: "max",
@@ -240,11 +285,11 @@ test("thread settings notice clears only after the selected settings are capture
     },
     transient: true,
   });
-  expect(view.result.current.threadSettingsNotice).toEqual(
+  expect(view.result.current.sessionSettingsNotice).toEqual(
     expect.objectContaining({ providerId: "provider-3", effectiveAt: "next-step" }),
   );
   await chunk({
-    type: "data-thread-settings",
+    type: "data-session-settings",
     data: {
       providerId: "provider-3",
       reasoningEffort: "max",
@@ -254,10 +299,10 @@ test("thread settings notice clears only after the selected settings are capture
     },
     transient: true,
   });
-  expect(view.result.current.threadSettingsNotice).toBeNull();
+  expect(view.result.current.sessionSettingsNotice).toBeNull();
 });
 
-test("client-tool pauses keep the live tool part instead of reloading stored messages", async () => {
+test("client-tool pauses reload the authoritative persisted projection", async () => {
   const view = await mount();
   let sent: Promise<void>;
   await act(async () => {
@@ -277,9 +322,7 @@ test("client-tool pauses keep the live tool part instead of reloading stored mes
     await sent!;
   });
   expect(mocks.fetch).toHaveBeenCalledTimes(2);
-  expect(view.result.current.chat.messages.at(-1)?.parts).toContainEqual(
-    expect.objectContaining({ toolCallId: "ask", state: "input-available" }),
-  );
+  expect(view.result.current.chat.messages).toEqual([]);
 });
 
 test("loading resumes a persisted run once; unmount disconnects without server cancellation", async () => {
@@ -786,47 +829,6 @@ test("concurrent retry clicks consume one authoritative replay path", async () =
   expect(mocks.fetch).toHaveBeenCalledTimes(3);
 });
 
-test("a client answer entered before the stream ends still triggers exactly one SDK continuation", async () => {
-  const view = await mount();
-  const chat = view.result.current.chat;
-  let sent!: Promise<void>;
-  await act(async () => {
-    sent = chat.sendMessage({ text: "question" });
-  });
-  const first = mocks.controller!;
-  await chunk({ type: "start", messageId: "assistant" });
-  await chunk({ type: "start-step" });
-  await chunk({
-    type: "tool-input-available",
-    toolCallId: "ask",
-    toolName: "ask_user",
-    input: {},
-    toolMetadata: { agent: { execution: "client" } },
-  });
-  await act(async () => {
-    view.result.current.pendingClientContinuationRef.current = true;
-    void chat.addToolOutput({ tool: "ask_user", toolCallId: "ask", output: { answer: "yes" } });
-  });
-  await chunk({ type: "finish-step" });
-  await chunk({ type: "finish", finishReason: "tool-calls" });
-  await act(async () => {
-    first.close();
-  });
-  await waitFor(() => expect(mocks.controller).not.toBe(first));
-  await chunk({ type: "start", messageId: "assistant" });
-  await chunk({ type: "start-step" });
-  await chunk({ type: "text-start", id: "result" });
-  await chunk({ type: "text-delta", id: "result", delta: "done" });
-  await chunk({ type: "text-end", id: "result" });
-  await chunk({ type: "finish-step" });
-  await chunk({ type: "finish", finishReason: "stop" });
-  await act(async () => {
-    mocks.controller!.close();
-    await sent;
-  });
-  expect(chat.status).toBe("ready");
-});
-
 test("Stop aborts a live page tool after the SDK stream has already paused", async () => {
   const execute = vi.fn(
     (_name: string, _input: unknown, { signal }: { signal: AbortSignal }) =>
@@ -834,7 +836,21 @@ test("Stop aborts a live page tool after the SDK stream has already paused", asy
         signal.addEventListener("abort", () => resolve(), { once: true });
       }),
   );
-  const view = renderHook(() => useConversationChat("one", execute));
+  const binding: InteractionPresentationBinding = {
+    assistantMessageId: "assistant",
+    toolCallId: "update",
+    interactionId: "interaction",
+    subjectRevision: 1,
+    idempotencyKey: "response",
+    status: "open",
+  };
+  const interactionController: InteractionResponseController = {
+    bindingFor: (assistantMessageId, toolCallId) =>
+      assistantMessageId === binding.assistantMessageId && toolCallId === binding.toolCallId ? binding : undefined,
+    canSubmit: () => true,
+    submit: vi.fn(async () => true),
+  };
+  const view = renderHook(() => useConversationChat("one", execute, interactionController));
   await waitFor(() => expect(view.result.current.loading).toBe(false));
   let sent!: Promise<void>;
   await act(async () => {

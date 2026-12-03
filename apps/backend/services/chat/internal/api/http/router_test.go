@@ -260,6 +260,183 @@ func TestConversationProxyPreservesSSEBytesAndMapsRuntimePath(t *testing.T) {
 	}
 }
 
+func TestInteractionResponseUsesMappedSessionAndAuthenticatedResponder(t *testing.T) {
+	handler, runtime := testRouter(&http.Response{
+		StatusCode: http.StatusAccepted,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(`{"outcome":"accepted","response_id":"response","revision":4}`)),
+	})
+	request := scopedRequest(
+		http.MethodPost,
+		"/conversations/chat-conversation/interactions/interaction-1/responses",
+		strings.NewReader(`{"subject_revision":3,"idempotency_key":"response-key","value":{"optionId":"allow","data":{"source":"client"}}}`),
+	)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("response = %d %s", response.Code, response.Body.String())
+	}
+	if runtime.request.Method != http.MethodPost || runtime.request.Path != "/v1/sessions/runtime-thread/interactions/interaction-1/responses" {
+		t.Fatalf("Runtime request = %s %s", runtime.request.Method, runtime.request.Path)
+	}
+	if runtime.request.AuthenticatedUserID != "user" {
+		t.Fatalf("authenticated responder = %q", runtime.request.AuthenticatedUserID)
+	}
+	body, err := io.ReadAll(runtime.request.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got, want any
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(`{"subject_revision":3,"idempotency_key":"response-key","value":{"optionId":"allow","data":{"source":"client"}}}`), &want); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("Runtime response command = %#v, want %#v", got, want)
+	}
+}
+
+func TestInteractionResponseRejectsClientOwnedExecutionFields(t *testing.T) {
+	handler, runtime := testRouter(&http.Response{StatusCode: http.StatusAccepted, Header: make(http.Header), Body: http.NoBody})
+	request := scopedRequest(
+		http.MethodPost,
+		"/conversations/chat-conversation/interactions/interaction-1/responses",
+		strings.NewReader(`{"subject_revision":3,"idempotency_key":"response-key","value":{"optionId":"allow"},"assistant_message":{"id":"forged"}}`),
+	)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("response = %d %s", response.Code, response.Body.String())
+	}
+	if runtime.request.Method != "" {
+		t.Fatalf("invalid Interaction response reached Runtime: %s %s", runtime.request.Method, runtime.request.Path)
+	}
+}
+
+func TestInteractionResponseRejectsInvalidStructuredInput(t *testing.T) {
+	tests := map[string]string{
+		"unknown top-level field":   `{"subject_revision":3,"idempotency_key":"key","assistant_message":{}}`,
+		"unknown value field":       `{"subject_revision":3,"idempotency_key":"key","value":{"optionId":"allow","output":"forged"}}`,
+		"missing revision":          `{"idempotency_key":"key"}`,
+		"negative revision":         `{"subject_revision":-1,"idempotency_key":"key"}`,
+		"fractional revision":       `{"subject_revision":1.5,"idempotency_key":"key"}`,
+		"empty idempotency key":     `{"subject_revision":3,"idempotency_key":""}`,
+		"oversized idempotency key": `{"subject_revision":3,"idempotency_key":"` + strings.Repeat("k", 257) + `"}`,
+		"empty option id":           `{"subject_revision":3,"idempotency_key":"key","value":{"optionId":""}}`,
+	}
+	for name, body := range tests {
+		t.Run(name, func(t *testing.T) {
+			handler, runtime := testRouter(&http.Response{StatusCode: http.StatusAccepted, Header: make(http.Header), Body: http.NoBody})
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, scopedRequest(
+				http.MethodPost,
+				"/conversations/chat-conversation/interactions/interaction-1/responses",
+				strings.NewReader(body),
+			))
+			if response.Code != http.StatusBadRequest {
+				t.Fatalf("response = %d %s", response.Code, response.Body.String())
+			}
+			if runtime.request.Method != "" {
+				t.Fatalf("invalid Interaction response reached Runtime: %s %s", runtime.request.Method, runtime.request.Path)
+			}
+		})
+	}
+}
+
+func TestInteractionResponseRejectsGenericProxyPathVariants(t *testing.T) {
+	for name, target := range map[string]string{
+		"encoded slash in interaction id": "/conversations/chat-conversation/interactions/interaction%2Fextra/responses",
+		"extra interaction id segment":    "/conversations/chat-conversation/interactions/interaction/extra/responses",
+		"empty interaction id":            "/conversations/chat-conversation/interactions//responses",
+		"trailing slash":                  "/conversations/chat-conversation/interactions/interaction/responses/",
+	} {
+		t.Run(name, func(t *testing.T) {
+			handler, runtime := testRouter(&http.Response{StatusCode: http.StatusAccepted, Header: make(http.Header), Body: http.NoBody})
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, scopedRequest(
+				http.MethodPost,
+				target,
+				strings.NewReader(`{"subject_revision":3,"idempotency_key":"key"}`),
+			))
+			if response.Code != http.StatusBadRequest {
+				t.Fatalf("response = %d %s", response.Code, response.Body.String())
+			}
+			if runtime.request.Method != "" {
+				t.Fatalf("Interaction response path bypass reached Runtime: %s %s", runtime.request.Method, runtime.request.Path)
+			}
+		})
+	}
+}
+
+func TestInteractionResponseEscapesOpaqueInteractionID(t *testing.T) {
+	handler, runtime := testRouter(&http.Response{StatusCode: http.StatusAccepted, Header: make(http.Header), Body: http.NoBody})
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, scopedRequest(
+		http.MethodPost,
+		"/conversations/chat-conversation/interactions/interaction%3Fopaque/responses",
+		strings.NewReader(`{"subject_revision":3,"idempotency_key":"key"}`),
+	))
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("response = %d %s", response.Code, response.Body.String())
+	}
+	if runtime.request.Path != "/v1/sessions/runtime-thread/interactions/interaction%3Fopaque/responses" {
+		t.Fatalf("Runtime request path = %q", runtime.request.Path)
+	}
+}
+
+func TestInteractionResponseRequiresOwnedConversationBeforeRuntime(t *testing.T) {
+	handler, runtime := testRouter(&http.Response{StatusCode: http.StatusAccepted, Header: make(http.Header), Body: http.NoBody})
+	request := scopedRequest(
+		http.MethodPost,
+		"/conversations/chat-conversation/interactions/interaction-1/responses",
+		strings.NewReader(`{"subject_revision":3,"idempotency_key":"key"}`),
+	)
+	request.Header.Set("X-Auth-User-ID", "other-user")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusNotFound {
+		t.Fatalf("response = %d %s", response.Code, response.Body.String())
+	}
+	if runtime.request.Method != "" {
+		t.Fatalf("unowned conversation probed Runtime: %s %s", runtime.request.Method, runtime.request.Path)
+	}
+}
+
+func TestInteractionResponsePreservesRuntimeStatusAndBody(t *testing.T) {
+	for _, status := range []int{
+		http.StatusAccepted,
+		http.StatusBadRequest,
+		http.StatusUnauthorized,
+		http.StatusNotFound,
+		http.StatusConflict,
+	} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			body := `{"outcome":"runtime","response_id":"runtime-thread","revision":4}`
+			handler, _ := testRouter(&http.Response{
+				StatusCode: status,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(body)),
+			})
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, scopedRequest(
+				http.MethodPost,
+				"/conversations/chat-conversation/interactions/interaction-1/responses",
+				strings.NewReader(`{"subject_revision":3,"idempotency_key":"key"}`),
+			))
+			if response.Code != status {
+				t.Fatalf("status = %d, want %d", response.Code, status)
+			}
+			if response.Body.String() != body {
+				t.Fatalf("body = %s, want exact Runtime body %s", response.Body.String(), body)
+			}
+		})
+	}
+}
+
 func TestActiveTurnSettingsResolveAuthoritativeModelBeforeRuntimeProjection(t *testing.T) {
 	handler, runtime := testRouter(&http.Response{
 		StatusCode: http.StatusOK,
@@ -597,6 +774,33 @@ func TestStepProviderRequiresRuntimeIdentityAndMappedSession(t *testing.T) {
 		}
 		if result.Code == 200 && (result.Header().Get("Cache-Control") != "no-store" || !strings.Contains(result.Body.String(), "provider-1")) {
 			t.Fatal("expected uncached provider capability")
+		}
+	}
+}
+
+func TestTurnCapabilityRenewalRequiresRuntimeIdentityAndMappedSession(t *testing.T) {
+	handler, _ := testRouter(nil)
+	body := `{"provider_id":"provider-1","plugin_activations":[]}`
+	for _, tc := range []struct {
+		caller, token, session string
+		status                 int
+	}{
+		{"chat", "runtime-test", "runtime-thread", 401},
+		{"runtime", "invalid", "runtime-thread", 401},
+		{"runtime", "runtime-test", "unknown", 500},
+		{"runtime", "runtime-test", "runtime-thread", 200},
+	} {
+		request := httptest.NewRequest(http.MethodPost, "/internal/sessions/"+tc.session+"/capabilities", strings.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("X-Caller-Service", tc.caller)
+		request.Header.Set("X-Internal-Token", tc.token)
+		result := httptest.NewRecorder()
+		handler.ServeHTTP(result, request)
+		if result.Code != tc.status {
+			t.Fatalf("%s/%s: got %d, want %d", tc.caller, tc.session, result.Code, tc.status)
+		}
+		if result.Code == http.StatusOK && result.Header().Get("Cache-Control") != "no-store" {
+			t.Fatal("expected uncached Turn capabilities")
 		}
 	}
 }

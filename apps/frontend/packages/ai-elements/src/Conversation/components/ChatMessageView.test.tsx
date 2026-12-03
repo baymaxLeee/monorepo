@@ -2,6 +2,10 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { DynamicToolUIPart } from "ai";
 import { expect, test, vi } from "vitest";
 
+import type {
+  InteractionPresentationBinding,
+  InteractionResponseController,
+} from "../hooks/useInteractionResponseController";
 import { useChatStore } from "../store/useChatStore";
 import { ChatMessageView, type ChatMessageViewProps } from "./ChatMessageView";
 
@@ -14,14 +18,29 @@ vi.stubGlobal(
   },
 );
 
+const submitInteraction = vi.fn(async () => true);
+const bindingFor = (assistantMessageId: string, toolCallId: string): InteractionPresentationBinding => ({
+  assistantMessageId,
+  toolCallId,
+  interactionId: `interaction-${toolCallId}`,
+  subjectRevision: 1,
+  idempotencyKey: `response-${toolCallId}`,
+  status: "open",
+  approvalOptions: { acceptOptionId: "allow", declineOptionId: "deny" },
+});
+const interactionController: InteractionResponseController = {
+  bindingFor,
+  canSubmit: () => true,
+  submit: submitInteraction,
+};
+
 const props: Omit<ChatMessageViewProps, "message"> = {
   conversationId: "conversation",
   streaming: true,
   onOpenArtifact: vi.fn(),
   onOpenFile: vi.fn(),
   onOpenWorkspaceFile: vi.fn(),
-  onAnswerClientTool: vi.fn(),
-  onToolApproval: vi.fn(),
+  interactionController,
   busy: false,
 };
 
@@ -133,10 +152,34 @@ test("completion closes a tool even after a user opened it", async () => {
   expect(screen.getByText("raw-output")).toBeTruthy();
 });
 
-test("required approval stays visible and actionable", async () => {
-  render(message({ ...running, state: "approval-requested", approval: { id: "approval" } }));
+test("required approval submits its exact accept and decline options", async () => {
+  submitInteraction.mockClear();
+  const view = render(message({ ...running, state: "approval-requested", approval: { id: "approval" } }));
   fireEvent.click(await screen.findByRole("button", { name: "允许" }));
-  expect(props.onToolApproval).toHaveBeenCalledWith("approval", true);
+  expect(submitInteraction).toHaveBeenCalledWith(bindingFor("message", "tool"), { optionId: "allow" });
+
+  submitInteraction.mockClear();
+  view.rerender(
+    message({ ...running, toolCallId: "declined", state: "approval-requested", approval: { id: "second" } }),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "拒绝" }));
+  expect(submitInteraction).toHaveBeenCalledWith(bindingFor("message", "declined"), { optionId: "deny" });
+});
+
+test("an approval without an exact display binding is not actionable", async () => {
+  render(
+    <ChatMessageView
+      {...props}
+      interactionController={{ ...interactionController, bindingFor: () => undefined }}
+      message={{
+        id: "message",
+        role: "assistant",
+        parts: [{ ...running, state: "approval-requested", approval: { id: "approval" } }],
+      }}
+    />,
+  );
+  expect(await screen.findByText("当前客户端不能处理此工具授权。")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "允许" })).toBeNull();
 });
 
 test("tool failure stays collapsed until the user inspects it", async () => {
@@ -228,8 +271,9 @@ test("successful todo snapshots leave the transcript while approval remains acti
   );
   expect(screen.queryByText("新计划")).toBeNull();
   expect(screen.queryByText("旧计划")).toBeNull();
+  submitInteraction.mockClear();
   fireEvent.click(await screen.findByRole("button", { name: "允许" }));
-  expect(props.onToolApproval).toHaveBeenCalledWith("todo-approval", true);
+  expect(submitInteraction).toHaveBeenCalledWith(bindingFor("message", "awaiting-approval"), { optionId: "allow" });
 });
 
 test("structured tool failures drive the native header state", async () => {

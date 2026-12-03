@@ -2,10 +2,11 @@ import { z } from "zod";
 
 import { mediaCapabilitiesSchema } from "../../../infrastructure/provider/capability.js";
 
-export const subagentToolContextSchema = z.object({
+export const delegationToolContextSchema = z.object({
   runId: z.string(),
+  sessionId: z.string(),
 });
-export type SubagentToolContext = z.infer<typeof subagentToolContextSchema>;
+export type DelegationToolContext = z.infer<typeof delegationToolContextSchema>;
 
 export const artifactToolContextSchema = z.object({
   runId: z.string(),

@@ -6,32 +6,54 @@ import { asSchema, generateText, isStepCount, tool } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { z } from "zod";
 
+import type { DelegationControlPort } from "../delegation/task-control.js";
 import { DIRECT_TOOL_CALL } from "../research/code-mode.js";
 import { buildAgentToolRouter, createPortableToolRegistry } from "./catalog.js";
 import { defineAgentTool, withToolExposure } from "./manifest.js";
 import { AgentToolRegistry } from "./registry.js";
 
-const model = {
-  name: "test-model",
-  model: new MockLanguageModelV4(),
-  contextLimits: {
-    contextWindow: 32_000,
-    maxOutputTokens: 4_000,
-  },
-};
+const delegation = {
+  spawn: async ({ taskName }) => ({
+    taskId: `task-${taskName}`,
+    childSessionId: `session-${taskName}`,
+    name: taskName,
+  }),
+  send: async ({ target, mode }) => ({ taskId: target, status: mode === "queue" ? "queued" : "triggered" }),
+  wait: async () => ({ status: "timeout", tasks: [] }),
+  interrupt: async ({ target }) => ({ taskId: target, status: "interrupted" }),
+  list: async () => ({ tasks: [] }),
+} satisfies DelegationControlPort<Record<string, never>>;
 const webSearch = async (input: { query: string }) => ({ query: input.query, untrusted: true as const, results: [] });
 
 test("portable manifests do not duplicate shared runtime core tools", () => {
-  const portable = createPortableToolRegistry({ model, webSearch });
+  const portable = createPortableToolRegistry({ delegation, webSearch });
   assert.deepEqual(portable.manifests.map((manifest) => manifest.name).sort(), [
     "code_mode",
-    "subagents",
+    "followup_task",
+    "interrupt_agent",
+    "list_agents",
+    "send_message",
+    "spawn_agent",
     "update_plan",
+    "wait_agent",
     "web_fetch",
     "web_search",
   ]);
   const registry = buildAgentToolRouter(portable.manifests, []);
-  for (const name of ["code_mode", "subagents", "web_search", "web_fetch", "tool_search", "update_plan", "ask_user"]) {
+  for (const name of [
+    "code_mode",
+    "spawn_agent",
+    "send_message",
+    "followup_task",
+    "wait_agent",
+    "interrupt_agent",
+    "list_agents",
+    "web_search",
+    "web_fetch",
+    "tool_search",
+    "update_plan",
+    "ask_user",
+  ]) {
     assert.notEqual(
       registry.manifests.find((manifest) => manifest.name === name)?.tool?.deferLoading,
       true,
@@ -47,7 +69,7 @@ test("interaction and tool discovery are public runtime tools", () => {
     ["ask_user", "tool_search"],
   );
 
-  const registry = createPortableToolRegistry({ model, webSearch });
+  const registry = createPortableToolRegistry({ delegation, webSearch });
   const withoutDeferred = buildAgentToolRouter(registry.manifests, []);
   assert.equal(
     withoutDeferred.manifests.some(({ name }) => name === "tool_search"),
@@ -139,13 +161,13 @@ test("restored discoveries load once and append their schemas after the hot surf
 });
 
 test("UI agent bridge tools are opt-in for a turn", async () => {
-  const ordinary = createPortableToolRegistry({ model, webSearch });
+  const ordinary = createPortableToolRegistry({ delegation, webSearch });
   assert.equal(
     ordinary.manifests.some((manifest) => manifest.name === "snapshot"),
     false,
   );
 
-  const enabled = createPortableToolRegistry({ model, webSearch, uiAgent: true });
+  const enabled = createPortableToolRegistry({ delegation, webSearch, uiAgent: true });
   for (const { name, description, inputSchema } of agentTools) {
     const manifest = enabled.manifests.find((candidate) => candidate.name === name);
     assert.ok(manifest?.tool);
@@ -160,7 +182,7 @@ test("UI agent bridge tools are opt-in for a turn", async () => {
 });
 
 test("the first model request advertises research strategies and searchable tools without their schemas", async () => {
-  const registry = createPortableToolRegistry({ model, webSearch });
+  const registry = createPortableToolRegistry({ delegation, webSearch });
   const image = withToolExposure(
     defineAgentTool(
       "generate_images",
@@ -204,9 +226,14 @@ test("the first model request advertises research strategies and searchable tool
   assert.deepEqual(first.map((t) => t.name).sort(), [
     "ask_user",
     "code_mode",
-    "subagents",
+    "followup_task",
+    "interrupt_agent",
+    "list_agents",
+    "send_message",
+    "spawn_agent",
     "tool_search",
     "update_plan",
+    "wait_agent",
     "web_fetch",
     "web_search",
   ]);
@@ -219,7 +246,7 @@ test("the first model request advertises research strategies and searchable tool
 });
 
 test("Code Mode can call scheduled catalog tools without deadlocking on its own admission", async () => {
-  const registry = createPortableToolRegistry({ model, webSearch });
+  const registry = createPortableToolRegistry({ delegation, webSearch });
   const compiled = buildAgentToolRouter(registry.manifests, []);
   const probe = new MockLanguageModelV4({
     doGenerate: async () => {

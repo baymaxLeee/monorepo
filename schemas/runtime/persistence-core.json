@@ -1,134 +1,872 @@
 {
-  "threads": [
-    "id",
-    "turn_sequence",
-    "item_sequence",
-    "history_revision",
-    "current_settings_revision",
-    "selected_item_id",
-    "created_at",
-    "updated_at"
+  "version": 2,
+  "source": "@repo/agent-runtime SessionView and RuntimeSessionCommit",
+  "columnSyntax": {
+    "<logical-type>!": "required and NOT NULL",
+    "<logical-type>?": "nullable"
+  },
+  "physicalTypes": {
+    "id": { "postgres": "text", "sqlite": "text" },
+    "string": { "postgres": "text", "sqlite": "text" },
+    "integer": { "postgres": "bigint", "sqlite": "integer" },
+    "number": { "postgres": "double precision", "sqlite": "real" },
+    "boolean": { "postgres": "boolean", "sqlite": "integer" },
+    "json": { "postgres": "jsonb", "sqlite": "text" },
+    "timestamp": { "postgres": "timestamptz", "sqlite": "text" }
+  },
+  "ordering": "session_commits.position is zero-based and contiguous within one Session; timestamps never order lifecycle facts",
+  "factCoordinates": "introduced/consumed/closed/settled position and index are a zero-based {line,index} coordinate into session_commits.line_json; both values are required together and timestamps never break ties",
+  "semanticTables": [
+    "sessions",
+    "session_commits",
+    "session_settings",
+    "session_deliveries",
+    "session_turns",
+    "session_model_runs",
+    "session_content_parts",
+    "session_calls",
+    "session_call_results",
+    "session_execution_attempts",
+    "session_effects",
+    "session_interactions",
+    "session_responses",
+    "session_permission_grants",
+    "session_tasks",
+    "session_child_sessions",
+    "session_child_deliveries",
+    "session_context_changes"
   ],
-  "thread_settings": [
-    "thread_id",
-    "revision",
-    "provider_id",
-    "model",
-    "reasoning_effort",
-    "authorization_mode",
-    "created_at"
+  "recoveryTables": [
+    "session_turn_attempts",
+    "session_turn_recovery_boundaries",
+    "session_context_checkpoints",
+    "session_turn_plugin_snapshots"
   ],
-  "thread_turns": [
-    "id",
-    "thread_id",
-    "ordinal",
-    "status",
-    "error",
-    "input_item_id",
-    "output_item_id",
-    "duration_ms",
-    "started_at",
-    "completed_at"
+  "tables": {
+    "sessions": {
+      "kind": "semantic-projection",
+      "columns": {
+        "id": "id!",
+        "status": "string!",
+        "next_commit_position": "integer!",
+        "current_settings_revision": "integer!",
+        "selected_turn_id": "id?",
+        "session_json": "json!",
+        "created_at": "timestamp!",
+        "updated_at": "timestamp!",
+        "ended_at": "timestamp?"
+      },
+      "primaryKey": ["id"],
+      "foreignKeys": [
+        {
+          "columns": ["id", "current_settings_revision"],
+          "table": "session_settings",
+          "target": ["session_id", "revision"],
+          "deferrable": true
+        },
+        {
+          "columns": ["id", "selected_turn_id"],
+          "table": "session_turns",
+          "target": ["session_id", "id"],
+          "deferrable": true
+        }
+      ],
+      "checks": ["status:new|open|ended", "next_commit_position>=0", "current_settings_revision>0"]
+    },
+    "session_commits": {
+      "kind": "journal",
+      "columns": {
+        "session_id": "id!",
+        "position": "integer!",
+        "commit_id": "id!",
+        "digest": "string!",
+        "line_json": "json!",
+        "committed_at": "timestamp!"
+      },
+      "primaryKey": ["session_id", "position"],
+      "foreignKeys": [{ "columns": ["session_id"], "table": "sessions", "target": ["id"], "onDelete": "cascade" }],
+      "uniques": [["session_id", "commit_id"]],
+      "checks": ["position>=0", "digest:not-empty"],
+      "writeInvariant": "same commit_id and digest is already-committed; same commit_id with another digest fails; a new commit compares position to sessions.next_commit_position and advances it in the same transaction as every projection"
+    },
+    "session_settings": {
+      "kind": "immutable-fact",
+      "columns": {
+        "session_id": "id!",
+        "revision": "integer!",
+        "provider_id": "id!",
+        "model": "string!",
+        "reasoning_effort": "string?",
+        "authorization_mode": "string!",
+        "created_at": "timestamp!"
+      },
+      "primaryKey": ["session_id", "revision"],
+      "foreignKeys": [{ "columns": ["session_id"], "table": "sessions", "target": ["id"], "onDelete": "cascade" }],
+      "checks": [
+        "revision>0",
+        "provider_id:non-empty",
+        "model:non-empty",
+        "authorization_mode:ask-for-approval|risk-based-approval|full-access"
+      ]
+    },
+    "session_deliveries": {
+      "kind": "semantic-projection",
+      "columns": {
+        "id": "id!",
+        "session_id": "id!",
+        "introduced_position": "integer!",
+        "introduced_index": "integer!",
+        "consumed_position": "integer?",
+        "consumed_index": "integer?",
+        "closed_position": "integer?",
+        "closed_index": "integer?",
+        "principal_json": "json?",
+        "source_json": "json?",
+        "status": "string!",
+        "turn_id": "id?",
+        "parts_json": "json?",
+        "history_json": "json?",
+        "outcome": "string?",
+        "reason": "string?",
+        "started_at": "timestamp!",
+        "ended_at": "timestamp?"
+      },
+      "primaryKey": ["session_id", "id"],
+      "foreignKeys": [
+        { "columns": ["session_id"], "table": "sessions", "target": ["id"], "onDelete": "cascade" },
+        {
+          "columns": ["session_id", "turn_id"],
+          "table": "session_turns",
+          "target": ["session_id", "id"],
+          "deferrable": true
+        }
+      ],
+      "checks": [
+        "introduced_position>=0",
+        "consumed_position:null-or->=introduced_position",
+        "closed_position:null-or->=introduced_position",
+        "status:admitted|consumed|settled",
+        "settled=>closed_position+outcome"
+      ]
+    },
+    "session_turns": {
+      "kind": "semantic-projection",
+      "columns": {
+        "id": "id!",
+        "session_id": "id!",
+        "introduced_position": "integer!",
+        "introduced_index": "integer!",
+        "closed_position": "integer?",
+        "closed_index": "integer?",
+        "cause_json": "json!",
+        "follows_turn_id": "id?",
+        "status": "string!",
+        "model_run_count": "integer!",
+        "reply_json": "json?",
+        "outcome": "string?",
+        "error_json": "json?",
+        "ended_by_json": "json?",
+        "started_at": "timestamp!",
+        "ended_at": "timestamp?"
+      },
+      "primaryKey": ["session_id", "id"],
+      "foreignKeys": [
+        { "columns": ["session_id"], "table": "sessions", "target": ["id"], "onDelete": "cascade" },
+        { "columns": ["session_id", "follows_turn_id"], "table": "session_turns", "target": ["session_id", "id"] }
+      ],
+      "checks": [
+        "introduced_position>=0",
+        "closed_position:null-or->=introduced_position",
+        "model_run_count>=0",
+        "status:running|settled",
+        "settled=>closed_position+outcome"
+      ],
+      "indexes": [{ "columns": ["session_id"], "unique": true, "where": "status='running'" }]
+    },
+    "session_model_runs": {
+      "kind": "semantic-projection",
+      "columns": {
+        "id": "id!",
+        "session_id": "id!",
+        "owner_type": "string!",
+        "owner_id": "id!",
+        "settings_revision": "integer!",
+        "introduced_position": "integer!",
+        "introduced_index": "integer!",
+        "closed_position": "integer?",
+        "closed_index": "integer?",
+        "status": "string!",
+        "ordinal": "integer?",
+        "model_id": "string?",
+        "provider_attempt": "integer?",
+        "outcome": "string?",
+        "finish_reason": "string?",
+        "generation_id": "string?",
+        "error_json": "json?",
+        "usage_json": "json?",
+        "started_at": "timestamp!",
+        "ended_at": "timestamp?"
+      },
+      "primaryKey": ["session_id", "id"],
+      "foreignKeys": [
+        { "columns": ["session_id"], "table": "sessions", "target": ["id"], "onDelete": "cascade" },
+        {
+          "columns": ["session_id", "settings_revision"],
+          "table": "session_settings",
+          "target": ["session_id", "revision"],
+          "deferrable": true
+        }
+      ],
+      "uniques": [["session_id", "owner_type", "owner_id", "ordinal"]],
+      "checks": [
+        "owner_type:turn|context_change",
+        "settings_revision>0",
+        "introduced_position>=0",
+        "closed_position:null-or->=introduced_position",
+        "status:requested|running|settled",
+        "ordinal:null-or->=0",
+        "provider_attempt:null-or->=0",
+        "settled=>closed_position+outcome"
+      ]
+    },
+    "session_content_parts": {
+      "kind": "semantic-projection",
+      "columns": {
+        "id": "id!",
+        "session_id": "id!",
+        "model_run_id": "id?",
+        "turn_id": "id?",
+        "ordinal": "integer?",
+        "introduced_position": "integer!",
+        "introduced_index": "integer!",
+        "kind": "string!",
+        "phase": "string!",
+        "value_json": "json?",
+        "value_ref_json": "json?",
+        "provider_options_json": "json?",
+        "interrupted": "boolean!",
+        "media_type": "string?",
+        "fallback_text": "string?",
+        "created_at": "timestamp!"
+      },
+      "primaryKey": ["session_id", "id"],
+      "foreignKeys": [
+        {
+          "columns": ["session_id", "model_run_id"],
+          "table": "session_model_runs",
+          "target": ["session_id", "id"],
+          "onDelete": "cascade"
+        },
+        {
+          "columns": ["session_id", "turn_id"],
+          "table": "session_turns",
+          "target": ["session_id", "id"],
+          "onDelete": "cascade"
+        }
+      ],
+      "uniques": [["session_id", "model_run_id", "ordinal"]],
+      "checks": ["introduced_position>=0", "exactly-one:model_run_id|turn_id", "model_run_id:null-iff-ordinal:null"]
+    },
+    "session_calls": {
+      "kind": "semantic-projection",
+      "columns": {
+        "id": "id!",
+        "session_id": "id!",
+        "turn_id": "id!",
+        "owner_type": "string!",
+        "owner_id": "id!",
+        "introduced_position": "integer!",
+        "introduced_index": "integer!",
+        "closed_position": "integer?",
+        "closed_index": "integer?",
+        "ordinal": "integer!",
+        "capability_json": "json!",
+        "input_json": "json?",
+        "input_ref_json": "json?",
+        "input_schema_json": "json?",
+        "input_digest": "string!",
+        "catalog_revision": "string!",
+        "execution_owner": "string!",
+        "provider_options_json": "json?",
+        "input_error_json": "json?",
+        "status": "string!",
+        "cleared_by_json": "json?",
+        "task_id": "id?",
+        "outcome": "string?",
+        "terminal_attempt_id": "id?",
+        "output_of_call_id": "id?",
+        "error_json": "json?",
+        "reason": "string?",
+        "cause_json": "json?",
+        "label": "string?",
+        "usage_json": "json?",
+        "started_at": "timestamp!",
+        "ended_at": "timestamp?"
+      },
+      "primaryKey": ["session_id", "id"],
+      "foreignKeys": [
+        {
+          "columns": ["session_id", "turn_id"],
+          "table": "session_turns",
+          "target": ["session_id", "id"],
+          "onDelete": "cascade"
+        },
+        {
+          "columns": ["session_id", "terminal_attempt_id"],
+          "table": "session_execution_attempts",
+          "target": ["session_id", "id"],
+          "deferrable": true
+        },
+        { "columns": ["session_id", "output_of_call_id"], "table": "session_calls", "target": ["session_id", "id"] }
+      ],
+      "uniques": [["session_id", "owner_type", "owner_id", "ordinal"]],
+      "checks": [
+        "owner_type:model_run|call|turn",
+        "introduced_position>=0",
+        "closed_position:null-or->=introduced_position",
+        "ordinal>=0",
+        "execution_owner:runtime|client|provider",
+        "status:requested|running|settled",
+        "settled=>closed_position+outcome"
+      ]
+    },
+    "session_call_results": {
+      "kind": "semantic-projection",
+      "columns": {
+        "session_id": "id!",
+        "call_id": "id!",
+        "terminal_attempt_id": "id?",
+        "outcome": "string!",
+        "output_json": "json?",
+        "output_ref_json": "json?",
+        "model_output_json": "json?",
+        "model_output_ref_json": "json?",
+        "provider_options_json": "json?",
+        "error_json": "json?",
+        "settled_position": "integer!",
+        "settled_index": "integer!",
+        "settled_at": "timestamp!"
+      },
+      "primaryKey": ["session_id", "call_id"],
+      "foreignKeys": [
+        {
+          "columns": ["session_id", "call_id"],
+          "table": "session_calls",
+          "target": ["session_id", "id"],
+          "onDelete": "cascade"
+        },
+        {
+          "columns": ["session_id", "terminal_attempt_id"],
+          "table": "session_execution_attempts",
+          "target": ["session_id", "id"]
+        }
+      ],
+      "checks": ["settled_position>=0", "outcome:completed|failed|rejected|interrupted|abandoned"]
+    },
+    "session_execution_attempts": {
+      "kind": "semantic-projection",
+      "columns": {
+        "id": "id!",
+        "session_id": "id!",
+        "turn_id": "id!",
+        "call_id": "id!",
+        "introduced_position": "integer!",
+        "introduced_index": "integer!",
+        "closed_position": "integer?",
+        "closed_index": "integer?",
+        "ordinal": "integer!",
+        "turn_attempt_epoch": "integer!",
+        "authority_digest": "string!",
+        "policy_revision": "string!",
+        "clearance_interaction_id": "id?",
+        "sandbox_profile": "string!",
+        "workspace_generation": "string!",
+        "status": "string!",
+        "outcome": "string?",
+        "output_json": "json?",
+        "output_ref_json": "json?",
+        "error_json": "json?",
+        "violation_json": "json?",
+        "required_authority_digest": "string?",
+        "started_at": "timestamp!",
+        "ended_at": "timestamp?"
+      },
+      "primaryKey": ["session_id", "id"],
+      "foreignKeys": [
+        {
+          "columns": ["session_id", "call_id"],
+          "table": "session_calls",
+          "target": ["session_id", "id"],
+          "onDelete": "cascade"
+        },
+        {
+          "columns": ["session_id", "clearance_interaction_id"],
+          "table": "session_interactions",
+          "target": ["session_id", "id"]
+        }
+      ],
+      "uniques": [["session_id", "call_id", "ordinal"]],
+      "checks": [
+        "introduced_position>=0",
+        "closed_position:null-or->=introduced_position",
+        "ordinal>0",
+        "turn_attempt_epoch>=0",
+        "status:prepared|running|settled",
+        "settled=>closed_position+outcome"
+      ]
+    },
+    "session_effects": {
+      "kind": "semantic-projection",
+      "columns": {
+        "id": "id!",
+        "session_id": "id!",
+        "turn_id": "id!",
+        "call_id": "id!",
+        "execution_attempt_id": "id!",
+        "introduced_position": "integer!",
+        "introduced_index": "integer!",
+        "closed_position": "integer?",
+        "closed_index": "integer?",
+        "operation_id": "string!",
+        "effect_class": "string!",
+        "input_digest": "string!",
+        "status": "string!",
+        "outcome": "string?",
+        "external_ref": "string?",
+        "result_json": "json?",
+        "error_json": "json?",
+        "started_at": "timestamp!",
+        "ended_at": "timestamp?"
+      },
+      "primaryKey": ["session_id", "id"],
+      "foreignKeys": [
+        {
+          "columns": ["session_id", "call_id"],
+          "table": "session_calls",
+          "target": ["session_id", "id"],
+          "onDelete": "cascade"
+        },
+        {
+          "columns": ["session_id", "execution_attempt_id"],
+          "table": "session_execution_attempts",
+          "target": ["session_id", "id"]
+        }
+      ],
+      "uniques": [["session_id", "call_id", "operation_id"]],
+      "checks": [
+        "introduced_position>=0",
+        "closed_position:null-or->=introduced_position",
+        "effect_class:read|write|destructive|unknown",
+        "status:claimed|settled",
+        "settled=>closed_position+outcome"
+      ]
+    },
+    "session_interactions": {
+      "kind": "semantic-projection",
+      "columns": {
+        "id": "id!",
+        "session_id": "id!",
+        "turn_id": "id!",
+        "introduced_position": "integer!",
+        "introduced_index": "integer!",
+        "closed_position": "integer?",
+        "closed_index": "integer?",
+        "subject_type": "string!",
+        "subject_id": "id!",
+        "subject_revision": "integer!",
+        "request_json": "json!",
+        "approval_binding_json": "json?",
+        "permission_binding_json": "json?",
+        "expires_at": "timestamp?",
+        "origin_json": "json?",
+        "audience_json": "json?",
+        "status": "string!",
+        "outcome": "string?",
+        "reason": "string?",
+        "cause_json": "json?",
+        "response_json": "json?",
+        "started_at": "timestamp!",
+        "ended_at": "timestamp?"
+      },
+      "primaryKey": ["session_id", "id"],
+      "foreignKeys": [
+        {
+          "columns": ["session_id", "turn_id"],
+          "table": "session_turns",
+          "target": ["session_id", "id"],
+          "onDelete": "cascade"
+        }
+      ],
+      "checks": [
+        "introduced_position>=0",
+        "closed_position:null-or->=introduced_position",
+        "subject_type:call|turn|task|response",
+        "subject_revision>=0",
+        "status:open|settled",
+        "settled=>closed_position+outcome"
+      ]
+    },
+    "session_responses": {
+      "kind": "semantic-projection",
+      "columns": {
+        "id": "id!",
+        "session_id": "id!",
+        "turn_id": "id!",
+        "interaction_id": "id!",
+        "delivery_id": "id!",
+        "introduced_position": "integer!",
+        "introduced_index": "integer!",
+        "closed_position": "integer?",
+        "closed_index": "integer?",
+        "subject_revision": "integer!",
+        "idempotency_key": "string!",
+        "value_digest": "string!",
+        "value_json": "json?",
+        "status": "string!",
+        "outcome": "string?",
+        "reason": "string?",
+        "started_at": "timestamp!",
+        "ended_at": "timestamp?"
+      },
+      "primaryKey": ["session_id", "id"],
+      "foreignKeys": [
+        {
+          "columns": ["session_id", "interaction_id"],
+          "table": "session_interactions",
+          "target": ["session_id", "id"],
+          "onDelete": "cascade"
+        },
+        { "columns": ["session_id", "delivery_id"], "table": "session_deliveries", "target": ["session_id", "id"] }
+      ],
+      "uniques": [["session_id", "interaction_id", "idempotency_key"]],
+      "checks": [
+        "introduced_position>=0",
+        "closed_position:null-or->=introduced_position",
+        "subject_revision>=0",
+        "status:submitted|admitted|settled",
+        "settled=>closed_position+outcome"
+      ]
+    },
+    "session_permission_grants": {
+      "kind": "semantic-projection",
+      "columns": {
+        "id": "id!",
+        "session_id": "id!",
+        "turn_id": "id!",
+        "source_interaction_id": "id!",
+        "introduced_position": "integer!",
+        "introduced_index": "integer!",
+        "closed_position": "integer?",
+        "closed_index": "integer?",
+        "scope": "string!",
+        "authority_json": "json!",
+        "authority_digest": "string!",
+        "policy_revision": "string!",
+        "status": "string!",
+        "expires_at": "timestamp?",
+        "reason": "string?",
+        "started_at": "timestamp!",
+        "ended_at": "timestamp?"
+      },
+      "primaryKey": ["session_id", "id"],
+      "foreignKeys": [
+        {
+          "columns": ["session_id", "source_interaction_id"],
+          "table": "session_interactions",
+          "target": ["session_id", "id"],
+          "onDelete": "cascade"
+        }
+      ],
+      "uniques": [["session_id", "source_interaction_id"]],
+      "checks": [
+        "introduced_position>=0",
+        "closed_position:null-or->=introduced_position",
+        "scope:turn|session",
+        "status:active|revoked",
+        "revoked=>closed_position"
+      ]
+    },
+    "session_tasks": {
+      "kind": "semantic-projection",
+      "columns": {
+        "id": "id!",
+        "session_id": "id!",
+        "turn_id": "id!",
+        "started_by_call_id": "id!",
+        "introduced_position": "integer!",
+        "introduced_index": "integer!",
+        "closed_position": "integer?",
+        "closed_index": "integer?",
+        "kind": "string!",
+        "name": "string!",
+        "status": "string!",
+        "outcome": "string?",
+        "reason": "string?",
+        "error_json": "json?",
+        "started_at": "timestamp!",
+        "ended_at": "timestamp?"
+      },
+      "primaryKey": ["session_id", "id"],
+      "foreignKeys": [
+        {
+          "columns": ["session_id", "started_by_call_id"],
+          "table": "session_calls",
+          "target": ["session_id", "id"],
+          "onDelete": "cascade"
+        }
+      ],
+      "uniques": [["session_id", "started_by_call_id"]],
+      "checks": [
+        "introduced_position>=0",
+        "closed_position:null-or->=introduced_position",
+        "status:running|ended",
+        "ended=>closed_position+outcome"
+      ]
+    },
+    "session_child_sessions": {
+      "kind": "semantic-projection",
+      "columns": {
+        "id": "id!",
+        "session_id": "id!",
+        "turn_id": "id!",
+        "owner_type": "string!",
+        "owner_id": "id!",
+        "introduced_position": "integer!",
+        "introduced_index": "integer!",
+        "name": "string!",
+        "stream": "string!",
+        "created_at": "timestamp!"
+      },
+      "primaryKey": ["session_id", "id"],
+      "foreignKeys": [{ "columns": ["session_id"], "table": "sessions", "target": ["id"], "onDelete": "cascade" }],
+      "uniques": [["session_id", "owner_type", "owner_id"]],
+      "checks": ["owner_type:call|task", "introduced_position>=0"]
+    },
+    "session_child_deliveries": {
+      "kind": "semantic-projection",
+      "columns": {
+        "session_id": "id!",
+        "child_session_id": "id!",
+        "child_delivery_id": "id!",
+        "call_id": "id!",
+        "introduced_position": "integer!",
+        "introduced_index": "integer!",
+        "created_at": "timestamp!"
+      },
+      "primaryKey": ["session_id", "child_session_id", "child_delivery_id"],
+      "foreignKeys": [
+        {
+          "columns": ["session_id", "child_session_id"],
+          "table": "session_child_sessions",
+          "target": ["session_id", "id"],
+          "onDelete": "cascade"
+        },
+        { "columns": ["session_id", "call_id"], "table": "session_calls", "target": ["session_id", "id"] }
+      ],
+      "checks": ["introduced_position>=0"]
+    },
+    "session_context_changes": {
+      "kind": "semantic-projection",
+      "columns": {
+        "id": "id!",
+        "session_id": "id!",
+        "turn_id": "id?",
+        "introduced_position": "integer!",
+        "introduced_index": "integer!",
+        "closed_position": "integer?",
+        "closed_index": "integer?",
+        "kind": "string!",
+        "cause_json": "json?",
+        "trigger_json": "json?",
+        "status": "string!",
+        "outcome": "string?",
+        "selects_turn_id": "id?",
+        "selects_none": "boolean!",
+        "error_json": "json?",
+        "started_at": "timestamp!",
+        "ended_at": "timestamp?"
+      },
+      "primaryKey": ["session_id", "id"],
+      "foreignKeys": [
+        { "columns": ["session_id"], "table": "sessions", "target": ["id"], "onDelete": "cascade" },
+        { "columns": ["session_id", "turn_id"], "table": "session_turns", "target": ["session_id", "id"] },
+        { "columns": ["session_id", "selects_turn_id"], "table": "session_turns", "target": ["session_id", "id"] }
+      ],
+      "checks": [
+        "introduced_position>=0",
+        "closed_position:null-or->=introduced_position",
+        "status:running|settled",
+        "not-both:selects_none|selects_turn_id",
+        "settled=>closed_position+outcome"
+      ]
+    },
+    "session_turn_attempts": {
+      "kind": "recovery-control",
+      "columns": {
+        "session_id": "id!",
+        "turn_id": "id!",
+        "attempt_epoch": "integer!",
+        "operation": "string!",
+        "owner_token": "string!",
+        "history_revision": "integer!",
+        "settings_revision": "integer!",
+        "next_settings_revision": "integer!",
+        "workspace_generation": "string!",
+        "status": "string!",
+        "error_json": "json?",
+        "started_at": "timestamp!",
+        "ended_at": "timestamp?"
+      },
+      "primaryKey": ["session_id", "turn_id", "attempt_epoch"],
+      "foreignKeys": [
+        {
+          "columns": ["session_id", "turn_id"],
+          "table": "session_turns",
+          "target": ["session_id", "id"],
+          "onDelete": "cascade"
+        },
+        {
+          "columns": ["session_id", "settings_revision"],
+          "table": "session_settings",
+          "target": ["session_id", "revision"],
+          "deferrable": true
+        },
+        {
+          "columns": ["session_id", "next_settings_revision"],
+          "table": "session_settings",
+          "target": ["session_id", "revision"],
+          "deferrable": true
+        }
+      ],
+      "uniques": [["session_id", "owner_token"]],
+      "checks": [
+        "attempt_epoch>=0",
+        "history_revision>=0",
+        "settings_revision>0",
+        "next_settings_revision>0",
+        "status:preparing|running|waiting|cancelling|completed|failed|cancelled|interrupted"
+      ]
+    },
+    "session_turn_recovery_boundaries": {
+      "kind": "recovery-control",
+      "columns": {
+        "session_id": "id!",
+        "turn_id": "id!",
+        "attempt_epoch": "integer!",
+        "boundary_ordinal": "integer!",
+        "model_run_id": "id?",
+        "commit_position": "integer!",
+        "settings_revision": "integer!",
+        "history_revision": "integer!",
+        "history_digest": "string!",
+        "instruction_digest": "string!",
+        "tool_catalog_digest": "string!",
+        "workspace_digest": "string!",
+        "compactor_version": "string!",
+        "remote_binding_json": "json?",
+        "snapshot_json": "json!",
+        "created_at": "timestamp!"
+      },
+      "primaryKey": ["session_id", "turn_id", "attempt_epoch", "boundary_ordinal"],
+      "foreignKeys": [
+        {
+          "columns": ["session_id", "turn_id", "attempt_epoch"],
+          "table": "session_turn_attempts",
+          "target": ["session_id", "turn_id", "attempt_epoch"],
+          "onDelete": "cascade"
+        },
+        {
+          "columns": ["session_id", "model_run_id"],
+          "table": "session_model_runs",
+          "target": ["session_id", "id"],
+          "onDelete": "cascade"
+        },
+        {
+          "columns": ["session_id", "commit_position"],
+          "table": "session_commits",
+          "target": ["session_id", "position"],
+          "onDelete": "cascade"
+        }
+      ],
+      "checks": [
+        "attempt_epoch>=0",
+        "boundary_ordinal>=-1",
+        "commit_position>=0",
+        "settings_revision>0",
+        "history_revision>=0"
+      ]
+    },
+    "session_context_checkpoints": {
+      "kind": "recovery-control",
+      "columns": {
+        "session_id": "id!",
+        "revision": "integer!",
+        "context_change_id": "id!",
+        "covered_turn_id": "id?",
+        "source_history_revision": "integer!",
+        "source_history_digest": "string!",
+        "instruction_digest": "string!",
+        "tool_catalog_digest": "string!",
+        "workspace_digest": "string!",
+        "compactor_version": "string!",
+        "remote_binding_json": "json?",
+        "state_json": "json!",
+        "estimated_tokens": "integer!",
+        "created_at": "timestamp!"
+      },
+      "primaryKey": ["session_id", "revision"],
+      "foreignKeys": [
+        {
+          "columns": ["session_id", "context_change_id"],
+          "table": "session_context_changes",
+          "target": ["session_id", "id"],
+          "onDelete": "cascade"
+        },
+        { "columns": ["session_id", "covered_turn_id"], "table": "session_turns", "target": ["session_id", "id"] }
+      ],
+      "checks": ["revision>0", "source_history_revision>=0", "estimated_tokens>=0"]
+    },
+    "session_turn_plugin_snapshots": {
+      "kind": "recovery-control",
+      "columns": {
+        "session_id": "id!",
+        "turn_id": "id!",
+        "attempt_epoch": "integer!",
+        "catalog_revision": "string!",
+        "snapshot_json": "json!",
+        "created_at": "timestamp!"
+      },
+      "primaryKey": ["session_id", "turn_id", "attempt_epoch"],
+      "foreignKeys": [
+        {
+          "columns": ["session_id", "turn_id", "attempt_epoch"],
+          "table": "session_turn_attempts",
+          "target": ["session_id", "turn_id", "attempt_epoch"],
+          "onDelete": "cascade"
+        }
+      ],
+      "checks": ["attempt_epoch>=0", "catalog_revision:not-empty"]
+    }
+  },
+  "forbiddenCoreTables": [
+    "threads",
+    "thread_commits",
+    "thread_settings",
+    "thread_deliveries",
+    "thread_turns",
+    "thread_items",
+    "thread_item_versions",
+    "turn_inputs",
+    "turn_steps",
+    "tool_calls",
+    "tool_call_results",
+    "tool_execution_attempts",
+    "tool_effects",
+    "interaction_responses",
+    "runtime_tasks",
+    "tool_continuations",
+    "approval_requests",
+    "approval_responses"
   ],
-  "thread_items": [
-    "id",
-    "thread_id",
-    "turn_id",
-    "feedback_turn_id",
-    "feedback_provider_id",
-    "feedback_model",
-    "ordinal",
-    "role",
-    "content",
-    "status",
-    "parent_item_id",
-    "branch_index",
-    "revision",
-    "created_at",
-    "updated_at"
-  ],
-  "thread_item_versions": ["thread_id", "item_id", "revision", "content", "status", "created_at"],
-  "turn_attempts": [
-    "turn_id",
-    "attempt_epoch",
-    "thread_id",
-    "operation",
-    "history_item_id",
-    "history_revision",
-    "settings_revision",
-    "next_settings_revision",
-    "status",
-    "error",
-    "started_at",
-    "completed_at"
-  ],
-  "turn_inputs": [
-    "turn_id",
-    "id",
-    "thread_id",
-    "mode",
-    "text",
-    "parts",
-    "state",
-    "step_number",
-    "reason",
-    "created_at",
-    "updated_at"
-  ],
-  "context_checkpoints": [
-    "thread_id",
-    "revision",
-    "covered_item_id",
-    "state_json",
-    "estimated_tokens",
-    "created_at",
-    "updated_at"
-  ],
-  "turn_plugin_snapshots": ["turn_id", "snapshot_json", "created_at"],
-  "turn_recovery_boundaries": [
-    "turn_id",
-    "attempt_epoch",
-    "step_index",
-    "thread_id",
-    "history_item_id",
-    "history_revision",
-    "settings_revision",
-    "history_digest",
-    "instruction_digest",
-    "tool_catalog_digest",
-    "workspace_digest",
-    "compactor_version",
-    "remote_binding",
-    "snapshot_json",
-    "created_at",
-    "updated_at"
-  ],
-  "turn_steps": [
-    "id",
-    "thread_id",
-    "turn_id",
-    "attempt_epoch",
-    "settings_revision",
-    "step_index",
-    "kind",
-    "status",
-    "created_at",
-    "completed_at"
-  ],
-  "tool_effects": [
-    "id",
-    "turn_id",
-    "attempt_epoch",
-    "item_id",
-    "step_index",
-    "tool_name",
-    "status",
-    "input_digest",
-    "input_json",
-    "output_json",
-    "error",
-    "duration_ms",
-    "created_at",
-    "completed_at"
-  ]
+  "projectionRule": "UIMessage and transcript records are disposable read projections rebuilt from session_commits; they are never lifecycle or continuation authority"
 }

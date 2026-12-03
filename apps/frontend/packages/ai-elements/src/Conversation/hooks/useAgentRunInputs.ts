@@ -112,9 +112,7 @@ export function useAgentRunInputs({
   }, []);
 
   useEffect(() => {
-    const pollable = pending.filter(
-      (input) => input.runId === recoveryRunId && (input.state === "accepted" || input.state === "dispatching"),
-    );
+    const pollable = pending.filter((input) => input.runId === recoveryRunId && input.state === "accepted");
     if (pollable.length === 0) return;
     let cancelled = false;
     let timer: number;

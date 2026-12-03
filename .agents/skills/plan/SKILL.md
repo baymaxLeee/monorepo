@@ -36,9 +36,11 @@ official [AI SDK](https://ai-sdk.dev/docs/agents/overview),
 [Workflow](https://workflow.dev/docs) or [AI Elements](https://elements.ai-sdk.dev/docs)
 guidance as relevant. Read the
 [stream contract](../../../schemas/streaming/chat-uimessage-stream.md) before
-custom stream parts. Keep one primary agent, SDK-owned tool execution and a thin
-harness; evaluate cancellation, continuation, compaction, approval and persistence
-at the affected boundary. Helpers are limited to mechanical work, exploration and
+custom stream parts. Keep one primary agent and one shared Turn/Step state machine;
+reuse AI SDK model/message/provider primitives while assigning local tool execution,
+approval and durable recovery to the owner defined by the current Runtime ADR.
+Evaluate cancellation, continuation, compaction, approval and persistence at the
+affected boundary. Helpers are limited to mechanical work, exploration and
 independent review, not role-playing or split frontend/backend ownership.
 
 Benchmark public implementations where they solve the actual problem. Distinguish

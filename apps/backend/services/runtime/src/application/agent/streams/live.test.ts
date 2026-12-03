@@ -113,7 +113,7 @@ test("transient settings lifecycle reaches every live subscriber without enterin
   assert.deepEqual((await second.read()).value, { type: "start", messageId: "assistant" });
 
   const pending = {
-    type: "data-thread-settings" as const,
+    type: "data-session-settings" as const,
     data: { providerId: "provider-2", settingsRevision: "7", effectiveAt: "next-step" },
     transient: true as const,
   };
@@ -124,7 +124,7 @@ test("transient settings lifecycle reaches every live subscriber without enterin
   const reconnected = active.subscribe().getReader();
   assert.deepEqual((await reconnected.read()).value, { type: "start", messageId: "assistant" });
   const applied = {
-    type: "data-thread-settings" as const,
+    type: "data-session-settings" as const,
     data: { providerId: "provider-2", settingsRevision: "7", effectiveAt: "current-step" },
     transient: true as const,
   };

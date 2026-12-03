@@ -1,9 +1,6 @@
-import type { LanguageModelV4 } from "@ai-sdk/provider";
 import type { FlexibleSchema } from "ai";
 
-import type { ModelContextLimits } from "../../context/budget.js";
-import { createSubagentTurnRunner, DEFAULT_SUBAGENT_INSTRUCTIONS } from "../delegation/subagent-turn.js";
-import { createSubagentsManifest, type SubagentObserver } from "../delegation/subagents.js";
+import { createDelegationControlManifests, type DelegationControlPort } from "../delegation/task-control.js";
 import { createPlanningToolManifests } from "../interaction/plan.js";
 import { createUIAgentToolManifests } from "../interaction/ui-agent.js";
 import { createCodeModeManifest } from "../research/code-mode.js";
@@ -19,16 +16,9 @@ import { AgentToolRegistry } from "./registry.js";
 import type { ToolRoutingMode } from "./registry.js";
 import type { AgentToolManifest, ToolEffectJournal } from "./types.js";
 
-export interface PortableToolModel<CONTEXT extends Record<string, unknown>> {
-  name: string;
-  model: LanguageModelV4;
-  contextLimits: ModelContextLimits;
-  contextSchema?: FlexibleSchema<CONTEXT>;
-  observer?: SubagentObserver<CONTEXT>;
-}
-
 export interface PortableToolBindings<CONTEXT extends Record<string, unknown>> {
-  model: PortableToolModel<CONTEXT>;
+  delegation: DelegationControlPort<CONTEXT>;
+  contextSchema?: FlexibleSchema<CONTEXT>;
   webSearch(input: WebSearchInput, options: { abortSignal?: AbortSignal }): Promise<WebSearchOutput>;
   skillSource?: SkillSource | null;
   uiAgent?: boolean;
@@ -39,7 +29,8 @@ export interface PortableToolBindings<CONTEXT extends Record<string, unknown>> {
  * only the manifests backed by their own execution environment or domain.
  */
 export function createPortableToolRegistry<CONTEXT extends Record<string, unknown> = Record<string, never>>({
-  model,
+  delegation,
+  contextSchema,
   webSearch,
   skillSource,
   uiAgent = false,
@@ -52,37 +43,16 @@ export function createPortableToolRegistry<CONTEXT extends Record<string, unknow
   if (!researchTools.web_search || !researchTools.web_fetch) {
     throw new Error("portable research tools are unavailable");
   }
-  const buildRunner = (model: PortableToolModel<CONTEXT>) =>
-    createSubagentTurnRunner({
-      modelName: model.name,
-      model: model.model,
-      instructions: DEFAULT_SUBAGENT_INSTRUCTIONS,
-      contextLimits: model.contextLimits,
-      maxOutputTokens: model.contextLimits.maxOutputTokens,
-      tools: {
-        web_search: researchTools.web_search,
-        web_fetch: researchTools.web_fetch,
-      },
-      toolsContext: {},
-    });
-
-  let runner = buildRunner(model);
   return {
-    setModel(next: PortableToolModel<CONTEXT>) {
-      runner = buildRunner(next);
-    },
     manifests: [
       webSearchManifest,
       webFetchManifest,
       createCodeModeManifest(),
       ...createPlanningToolManifests(),
       ...(uiAgent ? createUIAgentToolManifests() : []),
-      createSubagentsManifest({
-        get runner() {
-          return runner;
-        },
-        ...(model.contextSchema ? { contextSchema: model.contextSchema } : {}),
-        ...(model.observer ? { observer: model.observer } : {}),
+      ...createDelegationControlManifests({
+        port: delegation,
+        ...(contextSchema ? { contextSchema } : {}),
       }),
       ...skills.manifests,
     ],

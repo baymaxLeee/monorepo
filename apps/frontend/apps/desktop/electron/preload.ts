@@ -49,7 +49,7 @@ if (process.isMainFrame && expected && location.origin === decodeURIComponent(ex
     cancelAppCall: (id, requestId) => call("cancelAppCall", { id, requestId }),
     openStream: (id) => call("openStream", id),
     send: (id, parts, messageId, clientCapabilities) => call("send", { id, parts, messageId, clientCapabilities }),
-    continueClientTool: (id, expectedTurnId, message) => call("continueClientTool", { id, expectedTurnId, message }),
+    submitInteractionResponse: (id, command) => call("submitInteractionResponse", { id, command }),
     submitRunInput: (id, expectedTurnId, parts, messageId, mode) =>
       call("submitRunInput", { id, expectedTurnId, parts, messageId, mode }),
     setAuthorizationMode: (id, authorizationMode) => call("setAuthorizationMode", { id, authorizationMode }),

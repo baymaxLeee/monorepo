@@ -21,11 +21,11 @@ test("unchanged polling results preserve pending input identities", () => {
   expect(result[0]).toBe(accepted);
 });
 
-test("real pending state transitions replace or remove the row", () => {
+test("durable delivery settlement replaces or removes the row", () => {
   const current = [accepted];
-  const dispatching = { ...accepted, state: "dispatching" as const };
+  const refused = { ...accepted, state: "not_delivered" as const, reason: "turn-ended" };
 
-  expect(reconcilePendingInputs(current, [dispatching])).toEqual([dispatching]);
+  expect(reconcilePendingInputs(current, [refused])).toEqual([refused]);
   expect(reconcilePendingInputs(current, [{ ...accepted, state: "delivered" }])).toEqual([]);
 });
 

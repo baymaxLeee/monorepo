@@ -1,81 +1,92 @@
-import { and, eq, sql } from "drizzle-orm";
+import type { AuthorizationMode } from "@repo/agent-runtime";
+import { and, eq } from "drizzle-orm";
+
+import type { ReasoningEffort } from "#runtime/provider-model";
 
 import { getDb } from "../infrastructure/persistence/index.js";
-import { threadTurns, threads, turnAttempts, turnLeases } from "../infrastructure/persistence/schema.js";
-import {
-  updateAttemptNextStepSettings,
-  type ThreadSettingsPatch,
-} from "../infrastructure/persistence/thread-settings.js";
-import {
-  publishTurnStepSettings,
-  serializeTurnStepSettings,
-  TURN_STEP_SETTINGS_CHANNEL,
-  type TurnStepSettings,
-} from "./turn-step-settings.js";
+import { sessionTurnAttempts, sessionTurnLeases } from "../infrastructure/persistence/schema.js";
+import { PostgresRuntimeSessionJournal } from "../infrastructure/persistence/session-journal.js";
+import { ConflictError, NotFoundError } from "./errors.js";
+import { publishModelRunSettings, type ModelRunSettings } from "./model-run-settings.js";
+import { getSessionRecord } from "./session-runtime.js";
 
-export type TurnSettingsUpdateResult =
-  | { status: "applied"; settings: TurnStepSettings; changed: boolean }
-  | { status: "target-unavailable" };
+export interface SessionSettingsPatch {
+  providerId?: string;
+  model?: string;
+  reasoningEffort?: ReasoningEffort;
+  authorizationMode?: AuthorizationMode;
+}
+export type UpdateTurnSettingsResult =
+  | { status: "applied"; settings: ModelRunSettings }
+  | { status: "run_finished" }
+  | { status: "attempt_replaced" };
 
-/** Apply a sparse update only to later steps of one exact live attempt.
- * The Thread's future-Turn pointer is deliberately untouched. */
+const journal = new PostgresRuntimeSessionJournal();
+
 export async function updateTurnSettings(input: {
-  threadId: string;
+  sessionId: string;
   turnId: string;
   attemptEpoch: bigint;
-  patch: ThreadSettingsPatch;
-}): Promise<TurnSettingsUpdateResult> {
-  const result = await getDb().transaction(async (tx) => {
-    const [thread] = await tx.select().from(threads).where(eq(threads.id, input.threadId)).for("update");
-    if (!thread) return { status: "target-unavailable" } as const;
-    const [turn] = await tx
-      .select()
-      .from(threadTurns)
-      .where(and(eq(threadTurns.id, input.turnId), eq(threadTurns.threadId, input.threadId)))
-      .for("update");
-    if (!turn || !["running", "waiting"].includes(turn.status)) return { status: "target-unavailable" } as const;
-    const [attempt] = await tx
-      .select()
-      .from(turnAttempts)
-      .where(
-        and(
-          eq(turnAttempts.turnId, input.turnId),
-          eq(turnAttempts.attemptEpoch, input.attemptEpoch),
-          eq(turnAttempts.threadId, input.threadId),
-        ),
-      )
-      .for("update");
-    if (!attempt || attempt.status !== turn.status) return { status: "target-unavailable" } as const;
-    const now = new Date();
-    if (turn.status === "running") {
-      const [lease] = await tx
-        .select()
-        .from(turnLeases)
-        .where(
-          and(
-            eq(turnLeases.threadId, input.threadId),
-            eq(turnLeases.turnId, input.turnId),
-            eq(turnLeases.attemptEpoch, input.attemptEpoch),
-          ),
-        )
-        .for("update");
-      if (!lease || lease.expiresAt <= now) return { status: "target-unavailable" } as const;
-    } else {
-      const [lease] = await tx.select().from(turnLeases).where(eq(turnLeases.turnId, input.turnId)).for("update");
-      if (lease) return { status: "target-unavailable" } as const;
-    }
-    const updated = await updateAttemptNextStepSettings(tx, attempt, input.patch, now);
-    const settings: TurnStepSettings = {
-      threadId: input.threadId,
-      turnId: input.turnId,
-      attemptEpoch: input.attemptEpoch,
-      ...updated.settings,
-    };
-    if (updated.changed) {
-      await tx.execute(sql`SELECT pg_notify(${TURN_STEP_SETTINGS_CHANNEL}, ${serializeTurnStepSettings(settings)})`);
-    }
-    return { status: "applied", settings, changed: updated.changed } as const;
+  patch: SessionSettingsPatch;
+}): Promise<UpdateTurnSettingsResult> {
+  const current = await getSessionRecord(input.sessionId);
+  const [attempt] = await getDb()
+    .select()
+    .from(sessionTurnAttempts)
+    .where(
+      and(
+        eq(sessionTurnAttempts.sessionId, input.sessionId),
+        eq(sessionTurnAttempts.turnId, input.turnId),
+        eq(sessionTurnAttempts.attemptEpoch, input.attemptEpoch),
+      ),
+    );
+  if (!attempt) {
+    const [sameTurn] = await getDb()
+      .select({ attemptEpoch: sessionTurnAttempts.attemptEpoch })
+      .from(sessionTurnAttempts)
+      .where(and(eq(sessionTurnAttempts.sessionId, input.sessionId), eq(sessionTurnAttempts.turnId, input.turnId)))
+      .limit(1);
+    if (!sameTurn) throw new NotFoundError("agent run not found");
+    return { status: "attempt_replaced" };
+  }
+  if (!["preparing", "running"].includes(attempt.status)) return { status: "run_finished" };
+  const [lease] = await getDb()
+    .select({ attemptEpoch: sessionTurnLeases.attemptEpoch })
+    .from(sessionTurnLeases)
+    .where(and(eq(sessionTurnLeases.sessionId, input.sessionId), eq(sessionTurnLeases.turnId, input.turnId)));
+  if (!lease || lease.attemptEpoch !== input.attemptEpoch) return { status: "attempt_replaced" };
+  if ((input.patch.providerId === undefined) !== (input.patch.model === undefined)) {
+    throw new ConflictError("provider and model must change together", "invalid_settings_patch");
+  }
+  const revision = await journal.appendSettings(input.sessionId, Number(current.currentSettingsRevision), {
+    providerId: input.patch.providerId ?? current.providerId,
+    model: input.patch.model ?? current.model,
+    reasoningEffort: input.patch.reasoningEffort ?? current.reasoningEffort,
+    authorizationMode: (input.patch.authorizationMode ?? current.authorizationMode) as AuthorizationMode,
   });
-  if (result.status === "applied" && result.changed) publishTurnStepSettings(result.settings);
-  return result;
+  const settings: ModelRunSettings = {
+    sessionId: input.sessionId,
+    turnId: input.turnId,
+    attemptEpoch: input.attemptEpoch,
+    revision: BigInt(revision),
+    providerId: input.patch.providerId ?? current.providerId,
+    model: input.patch.model ?? current.model,
+    reasoningEffort: input.patch.reasoningEffort ?? (current.reasoningEffort as ReasoningEffort),
+    authorizationMode: (input.patch.authorizationMode ?? current.authorizationMode) as AuthorizationMode,
+  };
+  const updated = await getDb()
+    .update(sessionTurnAttempts)
+    .set({ nextSettingsRevision: BigInt(revision) })
+    .where(
+      and(
+        eq(sessionTurnAttempts.sessionId, input.sessionId),
+        eq(sessionTurnAttempts.turnId, input.turnId),
+        eq(sessionTurnAttempts.attemptEpoch, input.attemptEpoch),
+        eq(sessionTurnAttempts.status, attempt.status),
+      ),
+    )
+    .returning({ turnId: sessionTurnAttempts.turnId });
+  if (updated.length !== 1) return { status: "attempt_replaced" };
+  publishModelRunSettings(settings);
+  return { status: "applied", settings };
 }

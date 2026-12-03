@@ -3,7 +3,7 @@
   "info": {
     "title": "Runtime Server",
     "version": "1.0.0",
-    "description": "Session persistence and interactive ToolLoopAgent runtime"
+    "description": "Durable Session Kernel runtime with AI SDK message, model, and tool protocols"
   },
   "paths": {
     "/local-inference/config": {
@@ -187,6 +187,78 @@
         "responses": {
           "204": {
             "description": "delete session"
+          }
+        }
+      }
+    },
+    "/v1/sessions/{session_id}/interactions/{interaction_id}/responses": {
+      "post": {
+        "operationId": "respondToSessionInteraction",
+        "description": "Settle one durable Interaction response and atomically admit the replacement physical attempt for the same logical Turn.",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "interaction_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "X-Authenticated-User-ID",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InteractionResponseInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Interaction response admitted and its Turn attempt scheduled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InteractionResponseResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed response value or idempotency identity"
+          },
+          "401": {
+            "description": "Authenticated responder is required"
+          },
+          "404": {
+            "description": "Session or Interaction not found"
+          },
+          "409": {
+            "description": "Stale Interaction revision or response conflict"
+          },
+          "500": {
+            "description": "Attempt scheduling failed and the physical owner was terminalized"
           }
         }
       }
@@ -695,7 +767,7 @@
         },
         "responses": {
           "200": {
-            "description": "start ToolLoopAgent UI message stream",
+            "description": "start Session Kernel UI message stream",
             "content": {
               "text/event-stream": {
                 "schema": {
@@ -2585,7 +2657,9 @@
       "CreateSessionInput": {
         "type": "object",
         "required": [
-          "request_id"
+          "request_id",
+          "provider_id",
+          "model"
         ],
         "additionalProperties": false,
         "properties": {
@@ -2596,13 +2670,13 @@
           },
           "provider_id": {
             "type": "string",
-            "maxLength": 32,
-            "nullable": true
+            "minLength": 1,
+            "maxLength": 32
           },
           "model": {
             "type": "string",
-            "maxLength": 128,
-            "nullable": true
+            "minLength": 1,
+            "maxLength": 128
           },
           "reasoning_effort": {
             "$ref": "#/components/schemas/ReasoningEffort",
@@ -2633,6 +2707,136 @@
           "risk-based-approval",
           "full-access"
         ]
+      },
+      "InteractionApprovalOptions": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "accept_option_id",
+          "decline_option_id"
+        ],
+        "properties": {
+          "accept_option_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "decline_option_id": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "InteractionPresentationBinding": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "assistant_message_id",
+          "tool_call_id",
+          "interaction_id",
+          "subject_revision",
+          "idempotency_key",
+          "status"
+        ],
+        "properties": {
+          "assistant_message_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "tool_call_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "interaction_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "subject_revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "settled"
+            ]
+          },
+          "approval_options": {
+            "$ref": "#/components/schemas/InteractionApprovalOptions"
+          }
+        }
+      },
+      "InteractionResponseValue": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "optionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "text": {
+            "type": "string"
+          },
+          "data": {}
+        }
+      },
+      "InteractionResponseInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "subject_revision",
+          "idempotency_key"
+        ],
+        "properties": {
+          "subject_revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "value": {
+            "$ref": "#/components/schemas/InteractionResponseValue"
+          }
+        }
+      },
+      "InteractionResponseResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "outcome",
+          "response_id",
+          "revision"
+        ],
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "applied",
+              "stale",
+              "refused",
+              "failed",
+              "withdrawn",
+              "abandoned",
+              "expired"
+            ]
+          },
+          "response_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
       },
       "UpdateSessionModelInput": {
         "type": "object",
@@ -3300,7 +3504,8 @@
           "attachments",
           "active_run_id",
           "active_attempt_epoch",
-          "latest_run_id"
+          "latest_run_id",
+          "interaction_bindings"
         ],
         "properties": {
           "id": {
@@ -3368,6 +3573,12 @@
           "latest_run_id": {
             "type": "string",
             "nullable": true
+          },
+          "interaction_bindings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InteractionPresentationBinding"
+            }
           }
         }
       },
@@ -3391,19 +3602,8 @@
         "required": [
           "expected_run_id",
           "client_message_id",
+          "parts",
           "mode"
-        ],
-        "oneOf": [
-          {
-            "required": [
-              "text"
-            ]
-          },
-          {
-            "required": [
-              "parts"
-            ]
-          }
         ],
         "properties": {
           "expected_run_id": {
@@ -3416,11 +3616,6 @@
             "minLength": 8,
             "maxLength": 64,
             "pattern": "^[a-zA-Z0-9_-]+$"
-          },
-          "text": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 64000
           },
           "parts": {
             "type": "array",
@@ -3518,10 +3713,8 @@
             "type": "string",
             "enum": [
               "accepted",
-              "dispatching",
               "delivered",
-              "not_delivered",
-              "unconfirmed"
+              "not_delivered"
             ]
           },
           "stepNumber": {

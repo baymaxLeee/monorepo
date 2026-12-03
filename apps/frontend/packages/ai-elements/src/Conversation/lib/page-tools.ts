@@ -1,15 +1,15 @@
 import { getErrorMessage } from "@repo/shared";
 import type { ChatTransport, UIMessageChunk } from "ai";
 
+import type {
+  InteractionPresentationBinding,
+  InteractionResponseController,
+  InteractionResponseValue,
+} from "../hooks/useInteractionResponseController";
 import type { ChatUIMessage } from "./chat-message";
 
 export type ClientToolExecutor = (name: string, input: unknown, options: { signal: AbortSignal }) => Promise<unknown>;
 export type PreparePageContext = () => { text: string; acknowledge(): void } | undefined;
-
-type PageToolResult = { tool: string; toolCallId: string } & (
-  | { output: { ok: true; status: "completed"; data: unknown } }
-  | { state: "output-error"; errorText: string }
-);
 
 /** Only the renderer that submitted the request can execute its live page calls.
  * Resume streams and hydrated journal messages are also shown in other tabs. */
@@ -60,20 +60,32 @@ export class PageToolSession {
 
   async respond(
     call: { toolCallId: string; toolName: string; input: unknown },
-    settle: (result: PageToolResult) => void | PromiseLike<void>,
+    binding: InteractionPresentationBinding,
+    controller: InteractionResponseController,
   ) {
-    if (!this.admitted.delete(call.toolCallId) || this.handled.has(call.toolCallId)) return;
+    if (
+      binding.toolCallId !== call.toolCallId ||
+      !controller.canSubmit(binding) ||
+      !this.admitted.delete(call.toolCallId) ||
+      this.handled.has(call.toolCallId)
+    )
+      return;
     this.handled.add(call.toolCallId);
     const { signal } = this.lifetime;
-    const identity = { tool: call.toolName, toolCallId: call.toolCallId };
-    let result: PageToolResult;
+    let value: InteractionResponseValue;
     try {
       const data = await this.execute(call.toolName, call.input, { signal });
-      result = { ...identity, output: { ok: true, status: "completed", data } };
+      value = { data: { ok: true, status: "completed", data } };
     } catch (error) {
-      result = { ...identity, state: "output-error", errorText: getErrorMessage(error, "页面工具执行失败") };
+      value = {
+        data: {
+          ok: false,
+          status: "failed",
+          error: { message: getErrorMessage(error, "页面工具执行失败") },
+        },
+      };
     }
-    if (!signal.aborted) await settle(result);
+    if (!signal.aborted) await controller.submit(binding, value);
   }
 
   stop() {

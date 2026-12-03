@@ -41,6 +41,13 @@ const fileIdPathParam = {
   schema: { type: "string" },
 };
 
+const interactionIdPathParam = {
+  name: "interaction_id",
+  in: "path",
+  required: true,
+  schema: { type: "string", minLength: 1, maxLength: 128 },
+};
+
 const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
 const jsonResponse = (description: string, schema: object) => ({
   description,
@@ -52,7 +59,7 @@ const openapi = {
   info: {
     title: "Runtime Server",
     version: "1.0.0",
-    description: "Session persistence and interactive ToolLoopAgent runtime",
+    description: "Durable Session Kernel runtime with AI SDK message, model, and tool protocols",
   },
   paths: {
     "/local-inference/config": {
@@ -105,6 +112,38 @@ const openapi = {
         operationId: "deleteSession",
         parameters: [pathParam],
         responses: { "204": { description: "delete session" } },
+      },
+    },
+    "/sessions/{session_id}/interactions/{interaction_id}/responses": {
+      post: {
+        operationId: "respondToSessionInteraction",
+        description:
+          "Settle one durable Interaction response and atomically admit the replacement physical attempt for the same logical Turn.",
+        parameters: [
+          pathParam,
+          interactionIdPathParam,
+          {
+            name: "X-Authenticated-User-ID",
+            in: "header",
+            required: true,
+            schema: { type: "string", minLength: 1 },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: { "application/json": { schema: ref("InteractionResponseInput") } },
+        },
+        responses: {
+          "202": jsonResponse(
+            "Interaction response admitted and its Turn attempt scheduled",
+            ref("InteractionResponseResult"),
+          ),
+          "400": { description: "Malformed response value or idempotency identity" },
+          "401": { description: "Authenticated responder is required" },
+          "404": { description: "Session or Interaction not found" },
+          "409": { description: "Stale Interaction revision or response conflict" },
+          "500": { description: "Attempt scheduling failed and the physical owner was terminalized" },
+        },
       },
     },
     "/sessions/{session_id}/model": {
@@ -285,7 +324,7 @@ const openapi = {
         requestBody: { required: true, content: { "application/json": { schema: ref("AgentRunRequest") } } },
         responses: {
           "200": {
-            description: "start ToolLoopAgent UI message stream",
+            description: "start Session Kernel UI message stream",
             content: { "text/event-stream": { schema: { type: "string" } } },
             headers: {
               "x-agent-run-id": {
@@ -528,12 +567,12 @@ const openapi = {
       },
       CreateSessionInput: {
         type: "object",
-        required: ["request_id"],
+        required: ["request_id", "provider_id", "model"],
         additionalProperties: false,
         properties: {
           request_id: { type: "string", minLength: 8, maxLength: 64 },
-          provider_id: { type: "string", maxLength: 32, nullable: true },
-          model: { type: "string", maxLength: 128, nullable: true },
+          provider_id: { type: "string", minLength: 1, maxLength: 32 },
+          model: { type: "string", minLength: 1, maxLength: 128 },
           reasoning_effort: { ...ref("ReasoningEffort"), nullable: true },
           authorization_mode: { ...ref("AuthorizationMode"), nullable: true },
         },
@@ -545,6 +584,68 @@ const openapi = {
       AuthorizationMode: {
         type: "string",
         enum: ["ask-for-approval", "risk-based-approval", "full-access"],
+      },
+      InteractionApprovalOptions: {
+        type: "object",
+        additionalProperties: false,
+        required: ["accept_option_id", "decline_option_id"],
+        properties: {
+          accept_option_id: { type: "string", minLength: 1 },
+          decline_option_id: { type: "string", minLength: 1 },
+        },
+      },
+      InteractionPresentationBinding: {
+        type: "object",
+        additionalProperties: false,
+        required: [
+          "assistant_message_id",
+          "tool_call_id",
+          "interaction_id",
+          "subject_revision",
+          "idempotency_key",
+          "status",
+        ],
+        properties: {
+          assistant_message_id: { type: "string", minLength: 1 },
+          tool_call_id: { type: "string", minLength: 1 },
+          interaction_id: { type: "string", minLength: 1 },
+          subject_revision: { type: "integer", minimum: 0 },
+          idempotency_key: { type: "string", minLength: 1, maxLength: 256 },
+          status: { type: "string", enum: ["open", "settled"] },
+          approval_options: ref("InteractionApprovalOptions"),
+        },
+      },
+      InteractionResponseValue: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          optionId: { type: "string", minLength: 1 },
+          text: { type: "string" },
+          data: {},
+        },
+      },
+      InteractionResponseInput: {
+        type: "object",
+        additionalProperties: false,
+        required: ["subject_revision", "idempotency_key"],
+        properties: {
+          subject_revision: { type: "integer", minimum: 0 },
+          idempotency_key: { type: "string", minLength: 1, maxLength: 256 },
+          value: ref("InteractionResponseValue"),
+        },
+      },
+      InteractionResponseResult: {
+        type: "object",
+        additionalProperties: false,
+        required: ["outcome", "response_id", "revision"],
+        properties: {
+          outcome: {
+            type: "string",
+            enum: ["applied", "stale", "refused", "failed", "withdrawn", "abandoned", "expired"],
+          },
+          response_id: { type: "string", minLength: 1 },
+          revision: { type: "integer", minimum: 0 },
+        },
       },
       UpdateSessionModelInput: {
         type: "object",
@@ -824,6 +925,7 @@ const openapi = {
           "active_run_id",
           "active_attempt_epoch",
           "latest_run_id",
+          "interaction_bindings",
         ],
         properties: {
           id: { type: "string" },
@@ -842,6 +944,7 @@ const openapi = {
           active_run_id: { type: "string", nullable: true },
           active_attempt_epoch: { type: "string", pattern: "^[1-9]\\d*$", nullable: true },
           latest_run_id: { type: "string", nullable: true },
+          interaction_bindings: { type: "array", items: ref("InteractionPresentationBinding") },
         },
       },
       RunCancellation: {
@@ -855,8 +958,7 @@ const openapi = {
       AgentRunInput: {
         type: "object",
         additionalProperties: false,
-        required: ["expected_run_id", "client_message_id", "mode"],
-        oneOf: [{ required: ["text"] }, { required: ["parts"] }],
+        required: ["expected_run_id", "client_message_id", "parts", "mode"],
         properties: {
           expected_run_id: { type: "string", minLength: 1, maxLength: 32 },
           client_message_id: {
@@ -865,7 +967,6 @@ const openapi = {
             maxLength: 64,
             pattern: "^[a-zA-Z0-9_-]+$",
           },
-          text: { type: "string", minLength: 1, maxLength: 64000 },
           parts: {
             type: "array",
             minItems: 1,
@@ -907,7 +1008,7 @@ const openapi = {
           text: { type: "string" },
           state: {
             type: "string",
-            enum: ["accepted", "dispatching", "delivered", "not_delivered", "unconfirmed"],
+            enum: ["accepted", "delivered", "not_delivered"],
           },
           stepNumber: { type: "integer", nullable: true },
           reason: { type: "string", nullable: true },

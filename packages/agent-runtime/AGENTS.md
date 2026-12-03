@@ -3,8 +3,10 @@
 Follow the current [Agent Runtime decision](../../docs/ADR/agent-runtime.md). This
 portable package is consumed by Runtime server and the Electron utility process.
 
-- Own one `RuntimeTurn`, AI SDK loop adapter, input queue, context/instruction
-  projection, tool manifest/outcome, execution authority, approval policy and
+- Own the only durable `SessionKernel` and Turn/ModelRun/Call/Interaction state
+  machine, AI SDK single-ModelRun adapter, delivery inbox,
+  context/instruction projection, tool manifest/outcome,
+  local Call executor, execution authority, Interaction/approval policy and
   portable tool registry. Do not add Agent factories/profiles or a second loop,
   permission model, prompt assembler or tool protocol.
 - Hosts inject model, sandbox, persistence, process and observation capabilities
@@ -27,9 +29,10 @@ portable package is consumed by Runtime server and the Electron utility process.
   package must never resolve product configuration itself or depend upward on an
   owning service; resolved capabilities and concrete adapters enter through host
   injection.
-- Preserve AI SDK native message, stream, approval and cancellation protocols.
-  Codex/Pi references in the ADR guide semantics and exposure, not package layout
-  or a replacement runtime.
+- Preserve AI SDK native model, message, ToolCall/ToolResult, provider-tool,
+  UIMessage and cancellation primitives. Durable local approval is the shared
+  Runtime Interaction protocol, not AI SDK local `execute` continuation. Eve,
+  Codex and Pi references guide lifecycle semantics, not package layout.
 - Export one public root API. Hosts never import implementation paths.
 
 Run `just test shared/agent-runtime`, both host tests/builds and root lint for

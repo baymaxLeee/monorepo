@@ -9,10 +9,10 @@ Federation remote. Browser product UI remains in Platform/Chat.
 - Validate every IPC sender, frame/origin and payload. Only the native directory
   picker grants a workspace. Provider credentials, cloud conversations and Storage
   uploads remain in their platform owners.
-- `@repo/agent-runtime` is the single RuntimeTurn/context kernel shared with Cloud.
-  `electron/runtime/` supplies only local journal, workspace, relay, plugin and
-  sandbox adapters; it must not define a second loop, input queue, prompt/tool
-  protocol or approval policy.
+- `@repo/agent-runtime` is the single Turn/Step/Call/Interaction kernel shared with
+  Cloud. `electron/runtime/` supplies only local journal, workspace, relay, plugin
+  and execution adapters; it must not define a second loop, local Call state
+  machine, input queue, prompt/tool protocol or approval policy.
 - Reuse the shared product tool manifests and Chat components used by Cloud.
   Desktop assembles its own implementation port (including cloud-backed media
   execution and local verified-file persistence) but must preserve the same tool

@@ -92,7 +92,10 @@ export async function persistCloudWorkspace(
     attempt_epoch: context.attemptEpoch,
     workspace_generation: context.workspaceGeneration,
   };
-  const [snapshot, files] = await Promise.all([deps.sandbox().snapshot(sandboxId, scope), deps.checkout(context)]);
+  const [snapshot, files] = await Promise.all([
+    deps.sandbox().snapshot(sandboxId, scope),
+    deps.checkout(context.sessionId, context),
+  ]);
   const baseline = new Map(files.map((file) => [file.workspace_path, file]));
   const livePaths = new Set<string>();
   let published: Map<string, Awaited<ReturnType<typeof listSessionFiles>>[number]> | undefined;

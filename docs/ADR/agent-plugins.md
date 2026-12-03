@@ -2,11 +2,11 @@
 
 状态：当前。Admin 已拥有插件资源治理，Chat 已拥有产品选择，Runtime server 与 Electron utility process 已通过同一个 `@repo/agent-runtime` 插件内核执行 MCP；旧的 Runtime 固定 Knowledge/Canvas tools、私有 MCP provider 和按服务硬编码的插件装配不再是入口。
 
-决策键：如何让系统内置能力和外部 MCP 使用同一套可安装、可审计、可取消且不泄露凭据的插件生命周期，同时保持一个共享 Agent loop，而不引入 Agent/Bot/profile 工厂。
+决策键：如何让系统内置能力和外部 MCP 使用同一套可安装、可审计、可取消且不泄露凭据的插件生命周期，同时保持一个共享 Runtime Turn/Step 状态机，而不引入 Agent/Bot/profile 工厂。
 
 ## 所有权与数据模型
 
-插件不是 Agent。每个宿主仍运行唯一 shared loop 和 capability set，平台发布和个人本机安装都可贡献 MCP tools 与 Skills。
+插件不是 Agent。每个宿主仍运行同一个 shared Runtime Turn/Step/Call 状态机和 capability set，平台发布和个人本机安装都可贡献 MCP tools 与 Skills。
 
 | 阶段 | Authority | 持久内容 | 禁止内容 |
 | --- | --- | --- | --- |
@@ -51,9 +51,9 @@ Admin 随发行包提供 `knowledge@platform` 与 `canvas@platform` 两个系统
 1. 云端 Chat BFF 校验当前产品会话访问权，从 workspace 配置缓存合成无绑定插件和宿主资源插件的 activation。缓存未命中或 revision 冲突才重新读取配置投影。Desktop utility 读取个人本地插件，通过 Electron main 和 Chat BFF 解析所选平台插件。系统 release 的执行凭据仅交给云 Runtime。
 2. Chat 每个新 Turn 按缓存 revision 向 Admin resolve 已知 activation。Admin 按 actor 的租户、工作区和角色再次检查 installation、enabled release 与资源绑定。对于 Knowledge 和 Canvas，Admin 以目标服务的 workload 密钥派生独立 Fernet key，将身份和资源绑定封存在有效期 30 分钟的 `X-MCP-Resource-Grant` 中。Runtime 校验固定 endpoint 和系统信任，仅在内存中追加 workload token 及执行签名。资源服务校验签名、解封授权并执行本域授权。普通执行绑定真实 Turn ID 和 epoch，受支持的 MCP App 卡片调用绑定独立请求 ID；历史记录只保留无凭据的调用来源。资源服务兼容已有在途的 v1 Turn 签名。卡片调用单独记录请求 ID、会话、插件、工具及结果状态。
 3. 宿主先持久化去除 grants 的 immutable snapshot，再让 shared `PluginManager` 校验 release、tool policy 与每个 server 恰好一个 grant；workspace 归属已由宿主在投影前校验。
-4. MCP tool 以 `mcp__<server>__<tool>` 进入同一个 AI SDK `ToolLoopAgent`。定义默认 `deferLoading: true`，首个 model step 只看见原生 `tool_search`，命中后下一 step 才暴露完整 schema。用户选择 `full-access`（「完全访问权限」）时，共享 Runtime 直接执行本轮已激活且不触发显式 forbidden 的 MCP 工具；`ask-for-approval` 对 write/destructive/unknown 工具请求用户，`risk-based-approval` 对同类 review 调用独立 reviewer，人工专属风险仍请求用户。只读、已分类且非 unknown trust 的工具可直接执行。审批依据只来自 Turn-frozen manifest policy，远端 annotations 不能提升权限。
+4. MCP tool 以 `mcp__<server>__<tool>` 进入 Turn-frozen capability catalog。首个 model Step 只看见原生 `tool_search`，命中后的后续 Step 才暴露完整 schema；模型产生的调用立即固化为共享 Runtime `ToolCall`，不能由 SDK 私有 loop 直接执行。用户选择 `full-access`（「完全访问权限」）时，共享 Runtime executor 直接执行本轮已激活且不触发显式 forbidden 的 MCP 工具；`ask-for-approval` 对 write/destructive/unknown 调用创建人工 `Interaction`，`risk-based-approval` 对同类调用创建 reviewer `Interaction`，人工专属风险仍请求用户。只读、已分类且非 unknown trust 的工具可直接执行。审批依据只来自 Turn-frozen manifest policy，远端 annotations 不能提升权限。
 5. 首次实际调用时用官方 `@ai-sdk/mcp` Streamable HTTP client 懒连接；远端 inventory、名称和 schema 必须与 immutable release 一致，否则 fail closed。连接与 inventory 握手上限为 10 秒，`maxRetries: 0`。`external-mcp` 的 HTTP transport 注入 `guarded-fetch` 并拒绝 redirect，阻断私网/loopback/link-local、DNS rebinding 与 redirect SSRF；平台 system 和本机受信 endpoint 不经过该公网限制。关闭时先关闭 MCP client，再关闭 guarded transport。工具执行不使用共享硬超时，只服从 Turn cancellation 和 lease ownership，具体工具若有业务 deadline 必须由其 contract 显式声明。
-6. Turn 完成、失败或取消后按逆序 dispose；部分加载失败也释放此前已取得的 client。普通 MCP `isError` 作为统一 `ToolOutcome` 回到唯一 loop，取消和协议损坏不伪装成业务结果。
+6. Turn 完成、失败或取消后按逆序 dispose；部分加载失败也释放此前已取得的 client。普通 MCP `isError` 作为统一 `ToolOutcome` 结束对应 Call attempt，并由共享 Runtime 决定是否开始下一 model Step；取消和协议损坏不伪装成业务结果。
 
 外部 MCP 返回的 annotations 或 `_meta` 不是授权来源，不能提升 trust、effect、execution 或 Code Mode 可见性。只有显式发布为 `read + inline + open-world` 的工具可声明 `callableByCodeMode`。tool name、schema 或 inventory 漂移必须发布新 release，不能运行时静默接受。
 
@@ -76,11 +76,11 @@ Desktop bridge 暴露原生安装与列表能力，返回 ID 和显示名。创�
 - `codex-rs/core/src/session/mcp_refresh.rs` 与 session MCP 路径把配置变化标记为 dirty，在安全边界串行刷新现存 session 的 MCP runtime，而不是在每个 model step 重扫安装目录。
 - Codex 的 `prepare_mcp_tool_approval` 在分发前调用 `mcp_permission_prompt_is_auto_approved`，对 `Never + Disabled` 跳过提示。本仓库不把这两个底层维度暴露为产品字段，而由单一 `full-access` mode 派生 disabled profile 和免 review 语义；插件授权仍归安装、Turn grant 与资源服务。
 
-本地 Pi checkout `edfe6b2ef322` 也做了聚焦追踪：`packages/coding-agent/src/extensions/mcp/config.ts` 在 session 边界合并 global/project MCP 配置；`extensions/mcp/index.ts` 的 `session_start` 只为 enabled servers 建连接并把工具注册到 session registry；`extensions/mcp/runtime.ts` 在连接后缓存 inventory，只在 `notifications/tools/list_changed` 或显式 reconnect 时刷新。`packages/agent/src/agent-loop.ts` 在执行工具前运行 `beforeToolCall`，宿主可以在 MCP 请求发出前拦截调用。本仓库由 AI SDK 的 `toolApproval` 承担这一判断。Pi 没有本仓库的 Admin/workspace 安装 authority，因此这里只采用其“有效配置先解析、执行 loop 消费已注册工具”的生命周期证据，不把本地配置文件模型误称为分布式产品方案。
+本地 Pi checkout `edfe6b2ef322` 也做了聚焦追踪：`packages/coding-agent/src/extensions/mcp/config.ts` 在 session 边界合并 global/project MCP 配置；`extensions/mcp/index.ts` 的 `session_start` 只为 enabled servers 建连接并把工具注册到 session registry；`extensions/mcp/runtime.ts` 在连接后缓存 inventory，只在 `notifications/tools/list_changed` 或显式 reconnect 时刷新。`packages/agent/src/agent-loop.ts` 在执行工具前运行 `beforeToolCall`，宿主可以在 MCP 请求发出前拦截调用。本仓库把这道判断固化为共享 Runtime 的 Call admission 与持久 `Interaction`，而不是把 AI SDK `toolApproval` 当作授权权威。Pi 没有本仓库的 Admin/workspace 安装 authority，因此这里只采用其“有效配置先解析、执行状态机消费已注册工具”的生命周期证据，不把本地配置文件模型误称为分布式产品方案。
 
 由这些事实推导出的产品原则是“安装与启用属于配置，运行时消费 effective capability catalog”。本仓库是 Admin、Chat、Runtime 分布式服务，不能照搬 Codex 进程内回调和长生命周期 MCP session。这里有意采用 Chat workspace 配置缓存加 Admin revision compare-and-refresh；Runtime 仍按 Turn 持有并清理 MCP client，因为 lease、审批恢复和 crash recovery 都以 Turn 为权威。这一段是本仓库差异，不声称是 Codex 原实现。
 
-Vercel AI SDK 的官方 `ToolLoopAgent`/`generateText` 接口把 `tools`、`activeTools`、`prepareStep` 和 `toolSearch` 作为执行时装配原语，不提供 Admin installation 或 workspace configuration 的产品状态管理。本仓库因此在进入唯一 AI SDK loop 前完成配置缓存、授权和冻结 snapshot；loop 内继续使用官方 deferred tool search 与 `@ai-sdk/mcp` Streamable HTTP client。外部配置 URL 按官方 MCP 安全指南通过 `transport.fetch` 使用 guarded transport，而不把 `redirect: "error"` 误当成 DNS/私网防护。参考 [AI SDK ToolLoopAgent](https://ai-sdk.dev/docs/reference/ai-sdk-core/tool-loop-agent) 与 [AI SDK MCP tools](https://ai-sdk.dev/docs/ai-sdk-core/mcp-tools#securing-remote-server-urls)。
+Vercel AI SDK 的官方 `ToolLoopAgent`/`generateText` 接口把 `tools`、`activeTools`、`prepareStep` 和 `toolSearch` 作为模型调用与工具装配原语，不提供 Admin installation、workspace configuration、跨进程 Interaction 或 durable execution 的产品状态管理。本仓库因此在每个模型 Step 前完成配置解析与 Turn snapshot 冻结，用 AI SDK 生成原生 tool parts，再把本地 Call 的 admission、审批、执行、暂停和恢复交给共享 Runtime。deferred tool search 与 `@ai-sdk/mcp` Streamable HTTP client 仍使用官方实现。外部配置 URL 按官方 MCP 安全指南通过 `transport.fetch` 使用 guarded transport，而不把 `redirect: "error"` 误当成 DNS/私网防护。参考 [AI SDK ToolLoopAgent](https://ai-sdk.dev/docs/reference/ai-sdk-core/tool-loop-agent) 与 [AI SDK MCP tools](https://ai-sdk.dev/docs/ai-sdk-core/mcp-tools#securing-remote-server-urls)。
 
 插件限定名与能力投影同时对照 [Codex plugin render](https://github.com/openai/codex/blob/d1d1ba0b837d34f314b7f469896e8babbc91f949/codex-rs/core/src/plugins/render.rs)。本仓库用完整市场 ID 作命名空间，Admin 发布不可变版本，执行宿主按 Turn 获取连接。
 

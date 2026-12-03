@@ -35,6 +35,29 @@ func New(service *application.Service, runtimeToken string) http.Handler {
 	router.GET("/livez", transport.liveness)
 	router.GET("/readyz", transport.ready)
 
+	router.POST("/internal/sessions/:sessionID/capabilities", func(c *gin.Context) {
+		if runtimeToken == "" || c.GetHeader("X-Caller-Service") != "runtime" || subtle.ConstantTimeCompare([]byte(c.GetHeader("X-Internal-Token")), []byte(runtimeToken)) != 1 {
+			c.AbortWithStatus(http.StatusUnauthorized)
+			return
+		}
+		var input struct {
+			ProviderID        string                                    `json:"provider_id"`
+			PluginActivations []application.ConversationPluginSelection `json:"plugin_activations"`
+		}
+		if err := decodeJSON(c.Request, &input); err != nil || input.ProviderID == "" {
+			writeInvalidRequest(c.Writer)
+			return
+		}
+		capabilities, err := service.ResolveTurnCapabilities(
+			c.Request.Context(),
+			c.Param("sessionID"),
+			input.ProviderID,
+			input.PluginActivations,
+		)
+		c.Header("Cache-Control", "no-store")
+		writeResult(c.Writer, c.Request, http.StatusOK, capabilities, err)
+	})
+
 	router.POST("/internal/sessions/:sessionID/providers/:providerID", func(c *gin.Context) {
 		if runtimeToken == "" || c.GetHeader("X-Caller-Service") != "runtime" || subtle.ConstantTimeCompare([]byte(c.GetHeader("X-Internal-Token")), []byte(runtimeToken)) != 1 {
 			c.AbortWithStatus(http.StatusUnauthorized)
@@ -202,6 +225,34 @@ func (router *Router) deleteConversation(c *gin.Context) {
 	writer.WriteHeader(http.StatusNoContent)
 }
 
+func (router *Router) respondToInteraction(c *gin.Context, interactionID string) {
+	writer, request := c.Writer, c.Request
+	var body struct {
+		SubjectRevision *int64                                `json:"subject_revision"`
+		IdempotencyKey  string                                `json:"idempotency_key"`
+		Value           *application.InteractionResponseValue `json:"value,omitempty"`
+	}
+	if err := decodeJSON(request, &body); err != nil || body.SubjectRevision == nil || *body.SubjectRevision < 0 ||
+		len(body.IdempotencyKey) < 1 || len(body.IdempotencyKey) > 256 || len(interactionID) < 1 || len(interactionID) > 128 ||
+		(body.Value != nil && body.Value.OptionID != nil && *body.Value.OptionID == "") {
+		writeInvalidRequest(writer)
+		return
+	}
+	response, err := router.service.RespondToInteraction(
+		request.Context(),
+		auth(request),
+		request.Header,
+		c.Param("conversationID"),
+		interactionID,
+		application.InteractionResponseInput{
+			SubjectRevision: *body.SubjectRevision,
+			IdempotencyKey:  body.IdempotencyKey,
+			Value:           body.Value,
+		},
+	)
+	writeProxyResponse(writer, request, response, err)
+}
+
 func (router *Router) forkConversation(c *gin.Context) {
 	writer, request := c.Writer, c.Request
 	var input struct {
@@ -237,6 +288,13 @@ func (router *Router) conversationSubroute(c *gin.Context) {
 	if c.Request.Method == http.MethodPost && c.Param("path") == "/forks" {
 		router.forkConversation(c)
 		return
+	}
+	if c.Request.Method == http.MethodPost {
+		parts := strings.Split(strings.TrimPrefix(c.Param("path"), "/"), "/")
+		if len(parts) == 3 && parts[0] == "interactions" && parts[1] != "" && parts[2] == "responses" {
+			router.respondToInteraction(c, parts[1])
+			return
+		}
 	}
 	router.proxyConversation(c)
 }

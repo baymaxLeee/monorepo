@@ -1,8 +1,8 @@
-export { ActiveStreamProjection } from "./turn/active-stream-projection.js";
-export { toAgentUIMessageStream } from "./tools/research/source-stream.js";
-export { RuntimeTurn, type TurnScope } from "./turn/turn.js";
-export type { RuntimeQueuedInput, RuntimeTurnInputStore, RuntimeInputMode } from "./turn/input-queue.js";
-export type { RuntimeTurnSettings } from "./turn/settings.js";
+export { ActiveStreamProjection } from "./projection/active-stream.js";
+export { projectToolSources, toAgentUIMessageStream } from "./tools/research/source-stream.js";
+export { createModelRun } from "./execution/session/model-call.js";
+export { RuntimeContextChangeExecution } from "./execution/session/context-change.js";
+export type { ModelRunSettings } from "./execution/session/model-call-settings.js";
 export {
   StoredResponseChain,
   type ModelStepResult,
@@ -11,16 +11,18 @@ export {
   type StoredResponseContinuationMode,
   type StoredResponseContinuationObservation,
   type StoredResponseContinuationResetReason,
-} from "./turn/model-capabilities.js";
+} from "./model/continuation.js";
 export type { RemoteCheckpoint, RemoteCompactionAdapter, RemoteCompactionInput } from "./context/remote-compaction.js";
 export { remoteCheckpointSchema } from "./context/remote-compaction.js";
 export {
-  classifyTurnRecovery,
   RUNTIME_CONTEXT_PROJECTION_VERSION,
   type PersistedTurnRecoverySnapshot,
-  type TurnRecoveryFacts,
-  type TurnRecoveryDecision,
-} from "./turn/recovery.js";
+} from "./execution/session/recovery.js";
+export {
+  finalizeInterruptedMessages,
+  finalizeInterruptedParts,
+  hasNonTerminalOutput,
+} from "./execution/session/cancellation.js";
 export {
   MODEL_STREAM_RETRIES,
   createModelStreamRetryPolicy,
@@ -31,17 +33,7 @@ export {
   type ModelRetryEvent,
   type ModelNetworkFailureReason,
   type ModelStreamRetryPolicy,
-} from "./turn/model-retry.js";
-export {
-  approvalRequestIdentity,
-  applyToolApprovalResponse,
-  finalizeInterruptedMessages,
-  finalizeInterruptedParts,
-  hasNonTerminalOutput,
-  hasPendingToolApprovals,
-  mergeClientContinuation,
-} from "./turn/message-lifecycle.js";
-
+} from "./model/retry.js";
 export {
   contextWindowTokenStatus,
   resolveContextWindow,
@@ -55,8 +47,10 @@ export {
   type ActiveContextUsageBoundary,
 } from "./context/active-context.js";
 
-export type { ContextCompactionEvent } from "./context/compaction.js";
-export { COMPACTION_STATE_VERSION } from "./context/compaction.js";
+export type { ContextCompactionEvent, RuntimeCompactionState } from "./context/compaction.js";
+export { COMPACTION_STATE_VERSION, compactTranscript } from "./context/compaction.js";
+export { compactBeforeSampling } from "./context/step-compaction.js";
+export { isUserInput } from "./context/user-retention.js";
 export {
   parseCheckpointState,
   projectRuntimeContext,
@@ -90,12 +84,7 @@ export {
 } from "./context/environment.js";
 export * from "./context/instructions/index.js";
 
-export {
-  buildAgentToolRouter,
-  createPortableToolRegistry,
-  type PortableToolBindings,
-  type PortableToolModel,
-} from "./tools/core/catalog.js";
+export { buildAgentToolRouter, createPortableToolRegistry, type PortableToolBindings } from "./tools/core/catalog.js";
 export {
   defineAgentTool,
   defineUnavailableCapability,
@@ -123,7 +112,11 @@ export {
   type SkillSource,
   type SkillSourceEntry,
 } from "./tools/skills/loader.js";
-export { type SubagentObserver, type SubagentUsage } from "./tools/delegation/subagents.js";
+export {
+  createDelegationControlManifests,
+  type DelegatedTaskSummary,
+  type DelegationControlPort,
+} from "./tools/delegation/task-control.js";
 export {
   createWebFetchManifest,
   createWebSearchManifest,
@@ -163,12 +156,152 @@ export {
 export {
   createModelApprovalReviewer,
   type ApprovalReviewDecision,
+  type ApprovalReviewModelRunner,
   type ApprovalReviewOutcome,
   type ApprovalReviewRequest,
   type ApprovalReviewer,
   type ApprovalRiskLevel,
   type UserAuthorization,
 } from "./execution/approval-reviewer.js";
+export { canonicalDigest } from "./protocol/canonical.js";
+export type {
+  AppendCommitResult,
+  RuntimeSessionJournal,
+  RuntimeSessionStore,
+  RuntimeSessionCommit,
+  RuntimeSessionProjection,
+  RuntimeSessionSettings,
+  CreateRuntimeSessionInput,
+  RuntimeTurnAttemptOperation,
+  RuntimeTurnAttemptRecord,
+  RuntimeTurnAttemptOwnership,
+  RuntimeTurnAttemptSettlement,
+  RuntimeTurnAttemptStatus,
+  RuntimeContextCheckpointBinding,
+  RuntimeContextCheckpointRecord,
+} from "./execution/journal.js";
+export { RuntimeSessionPositionConflictError, RuntimeTurnAttemptOwnershipConflictError } from "./execution/journal.js";
+export {
+  interactionResponseIdentity,
+  RuntimeInteractionResponseStaleError,
+  RuntimeSession,
+  RuntimeTurnAttemptSession,
+  StoredRuntimeSession,
+  type RuntimeSessionTransition,
+  type RuntimeSessionTransitionInput,
+} from "./execution/runtime-session.js";
+export {
+  RuntimeSessionExecution,
+  type RuntimeApprovalRequest,
+  type RuntimeProviderCallSettlement,
+  type RuntimeCallExecutionInput,
+  type RuntimeCallExecutionSettlement,
+  type RuntimeModelRunResult,
+  type RuntimeRecordedCall,
+  type RuntimeRecordedContent,
+} from "./execution/session-execution.js";
+export { SessionKernel, type SessionKernelAction } from "./execution/session/decision.js";
+export {
+  sandboxDeniedSettlement,
+  sandboxRetryForCall,
+  type SandboxDeniedSettlement,
+  type SandboxRetryPlan,
+} from "./execution/session/sandbox-retry.js";
+export {
+  SessionKernelDriver,
+  type SessionKernelCallPlan,
+  type SessionKernelExecutionBinding,
+  type SessionKernelHost,
+  type SessionKernelStepResult,
+  type SessionStepScope,
+} from "./execution/session/turn-step.js";
+export {
+  assertSessionCallOwnership,
+  assertSessionReadyForModel,
+  projectSessionModelMessages,
+  type RuntimeApprovalSignatureRequest,
+  type RuntimeModelFile,
+  type RuntimeModelFileRequest,
+  type SessionModelMessageProjectionOptions,
+} from "./execution/session-model-messages.js";
+export {
+  projectSessionInteractionBindings,
+  projectSessionUIMessages,
+  projectRuntimeUserParts,
+  type RuntimeInteractionPresentationBinding,
+  type RuntimeUIMessage,
+  type SessionUIMessageProjectionOptions,
+} from "./execution/session-ui-messages.js";
+export { freezeProviderOptions, freezeToolResultOutput } from "./execution/ai-sdk-values.js";
+export {
+  isRuntimePersistenceJsonColumn,
+  projectRuntimePersistence,
+  RUNTIME_PERSISTENCE_PRIMARY_KEYS,
+  runtimeChildDeliveryCoordinateKey,
+  type RuntimeChildDeliveryCoordinates,
+  type RuntimePersistenceCoordinate,
+  type RuntimePersistenceRecord,
+  type RuntimePersistenceTableName,
+  type RuntimePersistenceTableProjection,
+  type RuntimePersistenceValue,
+} from "./execution/persistence-projection.js";
+export type * from "./protocol/session-events/index.js";
+export { emptySessionView, foldLine, foldLines } from "./protocol/session-projection/index.js";
+export type * from "./protocol/session-projection/index.js";
+export { approvalBinding, approvedClearance } from "./harness/clearance.js";
+export {
+  planExecution,
+  resumeApprovedExecution,
+  settleExecutionAttempt,
+  type ExecutionPlan,
+  type ExecutionPolicyDecision,
+} from "./harness/call-executor.js";
+export {
+  commitTransitions,
+  fact,
+  toCommitLine,
+  toRuntimeSessionCommit,
+  transition,
+  type Transition,
+} from "./harness/session-machine/commit.js";
+export { claimEffect, settleEffect, type ClaimEffectResult } from "./harness/session-machine/effects.js";
+export { grantPermission, revokePermission } from "./harness/session-machine/permissions.js";
+export {
+  admitAndSettleResponse,
+  APPROVAL_ACCEPT_OPTION_ID,
+  APPROVAL_DECLINE_OPTION_ID,
+  canonicalApprovalRequest,
+  interactionResponseBinding,
+  interactionResponseDecision,
+  settleResponse,
+  submitResponse,
+  type AdmittedInteractionResponseCommand,
+  type InteractionResponseCommand,
+  type InteractionResponseBinding,
+  type InteractionResponseIdentity,
+} from "./harness/session-machine/responses.js";
+export {
+  admitAndReceive,
+  admitTurnInput,
+  cancelTurn,
+  completeTurn,
+  failTurn,
+  join,
+  pauseTurn,
+  receive,
+  selectSessionHistory,
+  type ConsumedDelivery,
+  type NewTurnDelivery,
+} from "./harness/session-machine/transitions.js";
+export {
+  endTask,
+  settleTask,
+  startTask,
+  startTaskCall,
+  taskResultValue,
+  type StartTaskInput,
+  type TaskResult,
+} from "./harness/session-machine/tasks.js";
 export {
   compileAuthorizationMode,
   CompiledAuthorizationMode,
@@ -260,4 +393,4 @@ export { escapeXmlText } from "./context/instructions/xml.js";
 
 export type { Experimental_SteeringOutcome as RuntimeInputOutcome } from "ai";
 
-export { startTurnTimer } from "./turn/timing.js";
+export { startTurnTimer } from "./execution/timing.js";

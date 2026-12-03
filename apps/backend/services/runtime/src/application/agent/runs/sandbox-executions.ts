@@ -6,7 +6,11 @@ import { sandboxClient } from "../../../infrastructure/clients/sandbox.js";
 import type { SandboxAttemptScope, SandboxScope } from "../../../infrastructure/clients/sandbox.js";
 import { logger } from "../../../infrastructure/observability/logger.js";
 import { getDb } from "../../../infrastructure/persistence/index.js";
-import { threads, turnLeases, turnSandboxExecutions } from "../../../infrastructure/persistence/schema.js";
+import {
+  sessionTurnAttempts,
+  sessionTurnLeases,
+  sessionTurnSandboxExecutions,
+} from "../../../infrastructure/persistence/schema.js";
 import {
   isMissingSandboxResourceError,
   persistCloudWorkspace,
@@ -36,22 +40,35 @@ function errorMessage(error: unknown): string | null {
 export const sandboxExecutionLifecycle: SandboxExecutionLifecycle = {
   async restoring(scope) {
     return getDb().transaction(async (tx) => {
-      const [thread] = await tx
-        .update(threads)
-        .set({ sandboxGeneration: sql`${threads.sandboxGeneration} + 1` })
-        .where(eq(threads.id, scope.session_id))
-        .returning({ workspaceGeneration: threads.sandboxGeneration });
-      if (!thread) throw new Error("sandbox session no longer exists");
+      const [attempt] = await tx
+        .select({
+          status: sessionTurnAttempts.status,
+          workspaceGeneration: sessionTurnAttempts.workspaceGeneration,
+        })
+        .from(sessionTurnAttempts)
+        .where(
+          and(
+            eq(sessionTurnAttempts.sessionId, scope.session_id),
+            eq(sessionTurnAttempts.turnId, scope.run_id),
+            eq(sessionTurnAttempts.attemptEpoch, BigInt(scope.attempt_epoch)),
+          ),
+        )
+        .for("update");
+      if (!attempt || attempt.status !== "running") {
+        throw new Error("sandbox Turn attempt is not running");
+      }
+      const workspaceGeneration = BigInt(attempt.workspaceGeneration);
+      if (workspaceGeneration <= 0n) throw new Error("sandbox Turn attempt has no workspace generation");
       const boundScope: SandboxScope = {
         ...scope,
-        workspace_generation: thread.workspaceGeneration.toString(),
+        workspace_generation: workspaceGeneration.toString(),
       };
       const now = new Date();
-      await tx.insert(turnSandboxExecutions).values({
+      await tx.insert(sessionTurnSandboxExecutions).values({
         turnId: scope.run_id,
         attemptEpoch: BigInt(scope.attempt_epoch),
-        workspaceGeneration: thread.workspaceGeneration,
-        threadId: scope.session_id,
+        workspaceGeneration,
+        sessionId: scope.session_id,
         state: "restoring",
         createdAt: now,
         updatedAt: now,
@@ -61,7 +78,7 @@ export const sandboxExecutionLifecycle: SandboxExecutionLifecycle = {
   },
   async active(scope, session) {
     const [row] = await getDb()
-      .update(turnSandboxExecutions)
+      .update(sessionTurnSandboxExecutions)
       .set({
         state: "active",
         sandboxId: session.id,
@@ -71,57 +88,61 @@ export const sandboxExecutionLifecycle: SandboxExecutionLifecycle = {
       })
       .where(
         and(
-          eq(turnSandboxExecutions.turnId, scope.run_id),
-          eq(turnSandboxExecutions.attemptEpoch, BigInt(scope.attempt_epoch)),
-          eq(turnSandboxExecutions.state, "restoring"),
+          eq(sessionTurnSandboxExecutions.sessionId, scope.session_id),
+          eq(sessionTurnSandboxExecutions.turnId, scope.run_id),
+          eq(sessionTurnSandboxExecutions.attemptEpoch, BigInt(scope.attempt_epoch)),
+          eq(sessionTurnSandboxExecutions.state, "restoring"),
         ),
       )
-      .returning({ runId: turnSandboxExecutions.turnId });
+      .returning({ runId: sessionTurnSandboxExecutions.turnId });
     if (!row) throw new Error("sandbox execution did not transition from restoring to active");
   },
   async finalizing(scope) {
     const [row] = await getDb()
-      .update(turnSandboxExecutions)
+      .update(sessionTurnSandboxExecutions)
       .set({ state: "finalizing", lastError: null, updatedAt: new Date() })
       .where(
         and(
-          eq(turnSandboxExecutions.turnId, scope.run_id),
-          eq(turnSandboxExecutions.attemptEpoch, BigInt(scope.attempt_epoch)),
-          eq(turnSandboxExecutions.state, "active"),
+          eq(sessionTurnSandboxExecutions.sessionId, scope.session_id),
+          eq(sessionTurnSandboxExecutions.turnId, scope.run_id),
+          eq(sessionTurnSandboxExecutions.attemptEpoch, BigInt(scope.attempt_epoch)),
+          eq(sessionTurnSandboxExecutions.state, "active"),
         ),
       )
-      .returning({ runId: turnSandboxExecutions.turnId });
+      .returning({ runId: sessionTurnSandboxExecutions.turnId });
     if (!row) throw new Error("sandbox execution did not transition from active to finalizing");
   },
   async finalizationFailed(scope, error) {
     await getDb()
-      .update(turnSandboxExecutions)
+      .update(sessionTurnSandboxExecutions)
       .set({ lastError: errorMessage(error), updatedAt: new Date() })
       .where(
         and(
-          eq(turnSandboxExecutions.turnId, scope.run_id),
-          eq(turnSandboxExecutions.attemptEpoch, BigInt(scope.attempt_epoch)),
-          eq(turnSandboxExecutions.state, "finalizing"),
+          eq(sessionTurnSandboxExecutions.sessionId, scope.session_id),
+          eq(sessionTurnSandboxExecutions.turnId, scope.run_id),
+          eq(sessionTurnSandboxExecutions.attemptEpoch, BigInt(scope.attempt_epoch)),
+          eq(sessionTurnSandboxExecutions.state, "finalizing"),
         ),
       );
   },
   async releasing(scope, error) {
     const [row] = await getDb()
-      .update(turnSandboxExecutions)
+      .update(sessionTurnSandboxExecutions)
       .set({ state: "releasing", lastError: errorMessage(error), updatedAt: new Date() })
       .where(
         and(
-          eq(turnSandboxExecutions.turnId, scope.run_id),
-          eq(turnSandboxExecutions.attemptEpoch, BigInt(scope.attempt_epoch)),
+          eq(sessionTurnSandboxExecutions.sessionId, scope.session_id),
+          eq(sessionTurnSandboxExecutions.turnId, scope.run_id),
+          eq(sessionTurnSandboxExecutions.attemptEpoch, BigInt(scope.attempt_epoch)),
         ),
       )
-      .returning({ runId: turnSandboxExecutions.turnId });
+      .returning({ runId: sessionTurnSandboxExecutions.turnId });
     if (!row) throw new Error("sandbox execution is not registered for release");
   },
   async released(scope, terminal) {
     const now = new Date();
     const [row] = await getDb()
-      .update(turnSandboxExecutions)
+      .update(sessionTurnSandboxExecutions)
       .set({
         state: "released",
         terminalOutcome: terminal.outcome,
@@ -132,12 +153,13 @@ export const sandboxExecutionLifecycle: SandboxExecutionLifecycle = {
       })
       .where(
         and(
-          eq(turnSandboxExecutions.turnId, scope.run_id),
-          eq(turnSandboxExecutions.attemptEpoch, BigInt(scope.attempt_epoch)),
-          inArray(turnSandboxExecutions.state, ["finalizing", "releasing"]),
+          eq(sessionTurnSandboxExecutions.sessionId, scope.session_id),
+          eq(sessionTurnSandboxExecutions.turnId, scope.run_id),
+          eq(sessionTurnSandboxExecutions.attemptEpoch, BigInt(scope.attempt_epoch)),
+          inArray(sessionTurnSandboxExecutions.state, ["finalizing", "releasing"]),
         ),
       )
-      .returning({ runId: turnSandboxExecutions.turnId });
+      .returning({ runId: sessionTurnSandboxExecutions.turnId });
     if (!row) throw new Error("sandbox execution is not registered for terminal release");
   },
 };
@@ -158,42 +180,48 @@ export interface SandboxExecutionReconcilerDependencies {
   failed(scope: SandboxScope, error: unknown): Promise<void>;
 }
 
-export const sandboxExecutionReconciliationState = sql`CASE WHEN ${turnSandboxExecutions.state} IN ('active', 'finalizing') AND ${turnSandboxExecutions.sandboxId} IS NOT NULL THEN 'finalizing' ELSE 'releasing' END`;
+export const sandboxExecutionReconciliationState = sql`CASE WHEN ${sessionTurnSandboxExecutions.state} IN ('active', 'finalizing') AND ${sessionTurnSandboxExecutions.sandboxId} IS NOT NULL THEN 'finalizing' ELSE 'releasing' END`;
 
 const reconcilerDefaults: SandboxExecutionReconcilerDependencies = {
   async list() {
     const now = new Date();
     const rows = await getDb().transaction(async (tx) => {
       const candidates = await tx
-        .select({ execution: turnSandboxExecutions })
-        .from(turnSandboxExecutions)
+        .select({ execution: sessionTurnSandboxExecutions })
+        .from(sessionTurnSandboxExecutions)
         .leftJoin(
-          turnLeases,
+          sessionTurnLeases,
           and(
-            eq(turnLeases.turnId, turnSandboxExecutions.turnId),
-            eq(turnLeases.attemptEpoch, turnSandboxExecutions.attemptEpoch),
+            eq(sessionTurnLeases.sessionId, sessionTurnSandboxExecutions.sessionId),
+            eq(sessionTurnLeases.turnId, sessionTurnSandboxExecutions.turnId),
+            eq(sessionTurnLeases.attemptEpoch, sessionTurnSandboxExecutions.attemptEpoch),
           ),
         )
         .where(
           and(
-            inArray(turnSandboxExecutions.state, ["restoring", "active", "finalizing", "releasing"]),
-            or(eq(turnSandboxExecutions.state, "releasing"), isNull(turnLeases.turnId), lte(turnLeases.expiresAt, now)),
+            inArray(sessionTurnSandboxExecutions.state, ["restoring", "active", "finalizing", "releasing"]),
+            or(
+              eq(sessionTurnSandboxExecutions.state, "releasing"),
+              isNull(sessionTurnLeases.turnId),
+              lte(sessionTurnLeases.expiresAt, now),
+            ),
           ),
         )
-        .orderBy(turnSandboxExecutions.updatedAt)
+        .orderBy(sessionTurnSandboxExecutions.updatedAt)
         .limit(100)
-        .for("update", { of: turnSandboxExecutions });
+        .for("update", { of: sessionTurnSandboxExecutions });
       for (const { execution } of candidates) {
         await tx
-          .update(turnSandboxExecutions)
+          .update(sessionTurnSandboxExecutions)
           .set({
             state: sandboxExecutionReconciliationState,
             updatedAt: new Date(),
           })
           .where(
             and(
-              eq(turnSandboxExecutions.turnId, execution.turnId),
-              eq(turnSandboxExecutions.attemptEpoch, execution.attemptEpoch),
+              eq(sessionTurnSandboxExecutions.sessionId, execution.sessionId),
+              eq(sessionTurnSandboxExecutions.turnId, execution.turnId),
+              eq(sessionTurnSandboxExecutions.attemptEpoch, execution.attemptEpoch),
             ),
           );
       }
@@ -201,7 +229,7 @@ const reconcilerDefaults: SandboxExecutionReconcilerDependencies = {
     });
     return rows.map((row) => ({
       scope: {
-        session_id: row.threadId,
+        session_id: row.sessionId,
         run_id: row.turnId,
         attempt_epoch: row.attemptEpoch.toString(),
         workspace_generation: row.workspaceGeneration.toString(),
@@ -231,13 +259,14 @@ const reconcilerDefaults: SandboxExecutionReconcilerDependencies = {
   released: sandboxExecutionLifecycle.released,
   async failed(scope, error) {
     await getDb()
-      .update(turnSandboxExecutions)
+      .update(sessionTurnSandboxExecutions)
       .set({ lastError: errorMessage(error), updatedAt: new Date() })
       .where(
         and(
-          eq(turnSandboxExecutions.turnId, scope.run_id),
-          eq(turnSandboxExecutions.attemptEpoch, BigInt(scope.attempt_epoch)),
-          inArray(turnSandboxExecutions.state, ["releasing", "finalizing"]),
+          eq(sessionTurnSandboxExecutions.sessionId, scope.session_id),
+          eq(sessionTurnSandboxExecutions.turnId, scope.run_id),
+          eq(sessionTurnSandboxExecutions.attemptEpoch, BigInt(scope.attempt_epoch)),
+          inArray(sessionTurnSandboxExecutions.state, ["releasing", "finalizing"]),
         ),
       );
   },
@@ -282,18 +311,27 @@ export async function reconcileSandboxExecutions(
   );
 }
 
-export async function markSandboxExecutionsReleasing(runIds: string[]): Promise<void> {
-  if (runIds.length === 0) return;
+export async function markSandboxExecutionsReleasing(
+  turns: ReadonlyArray<{ sessionId: string; turnId: string }>,
+): Promise<void> {
+  if (turns.length === 0) return;
   await getDb()
-    .update(turnSandboxExecutions)
+    .update(sessionTurnSandboxExecutions)
     .set({
       state: sandboxExecutionReconciliationState,
       updatedAt: new Date(),
     })
     .where(
       and(
-        inArray(turnSandboxExecutions.turnId, runIds),
-        inArray(turnSandboxExecutions.state, ["restoring", "active", "finalizing", "releasing"]),
+        or(
+          ...turns.map((turn) =>
+            and(
+              eq(sessionTurnSandboxExecutions.sessionId, turn.sessionId),
+              eq(sessionTurnSandboxExecutions.turnId, turn.turnId),
+            ),
+          ),
+        ),
+        inArray(sessionTurnSandboxExecutions.state, ["restoring", "active", "finalizing", "releasing"]),
       ),
     );
 }

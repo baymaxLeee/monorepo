@@ -2,6 +2,10 @@ import { Chat } from "@ai-sdk/react";
 import type { ChatTransport, UIMessageChunk } from "ai";
 import { expect, test, vi } from "vitest";
 
+import type {
+  InteractionPresentationBinding,
+  InteractionResponseController,
+} from "../hooks/useInteractionResponseController";
 import type { ChatUIMessage } from "./chat-message";
 import { PageToolSession, type ClientToolExecutor } from "./page-tools";
 
@@ -11,6 +15,14 @@ const call: UIMessageChunk = {
   toolName: "act",
   input: { steps: [] },
   toolMetadata: { agent: { execution: "client", uiKind: "agent-ui" } },
+};
+const binding: InteractionPresentationBinding = {
+  assistantMessageId: "assistant",
+  toolCallId: "call",
+  interactionId: "interaction",
+  subjectRevision: 1,
+  idempotencyKey: "response",
+  status: "open",
 };
 function renderer(execute: ClientToolExecutor) {
   const page = new PageToolSession(execute);
@@ -23,14 +35,19 @@ function renderer(execute: ClientToolExecutor) {
       },
     });
   const base: ChatTransport<ChatUIMessage> = { sendMessages: stream, reconnectToStream: stream };
-  const settle = vi.fn();
+  const submit = vi.fn(async () => true);
+  const interactionController: InteractionResponseController = {
+    bindingFor: () => binding,
+    canSubmit: () => true,
+    submit,
+  };
   const chat = new Chat<ChatUIMessage>({
     transport: page.transport(base),
     onToolCall: ({ toolCall }) => {
-      void page.respond(toolCall, settle);
+      void page.respond(toolCall, binding, interactionController);
     },
   });
-  return { chat, page, settle };
+  return { chat, page, submit };
 }
 
 test("only the originating page executes a live call, even with duplicate chunks and a second renderer", async () => {
@@ -39,8 +56,8 @@ test("only the originating page executes a live call, even with duplicate chunks
   const observer = renderer(execute);
   await Promise.all([owner.chat.sendMessage({ text: "change it" }), observer.chat.resumeStream()]);
   expect(execute).toHaveBeenCalledOnce();
-  expect(owner.settle).toHaveBeenCalledOnce();
-  expect(observer.settle).not.toHaveBeenCalled();
+  expect(owner.submit).toHaveBeenCalledWith(binding, { data: { ok: true, status: "completed", data: "done" } });
+  expect(observer.submit).not.toHaveBeenCalled();
   expect(observer.chat.messages.at(-1)?.parts).toContainEqual(expect.objectContaining({ toolCallId: "call" }));
 });
 
@@ -56,5 +73,5 @@ test("a stopped page drops a late result", async () => {
   expect(execute.mock.calls[0]?.[2].signal.aborted).toBe(true);
   finish("late");
   await pending;
-  expect(owner.settle).not.toHaveBeenCalled();
+  expect(owner.submit).not.toHaveBeenCalled();
 });

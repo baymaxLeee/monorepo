@@ -140,5 +140,5 @@ export async function resolveTurnPluginSnapshot(
   if (!isDeepStrictEqual(projected.plugins, canonical.plugins)) {
     throw new Error("插件配置已变更，请开始新一轮会话以使用最新配置");
   }
-  return { ...canonical, connectionGrants: fresh.connectionGrants };
+  return { ...canonical, snapshotId: fresh.snapshotId, connectionGrants: fresh.connectionGrants };
 }

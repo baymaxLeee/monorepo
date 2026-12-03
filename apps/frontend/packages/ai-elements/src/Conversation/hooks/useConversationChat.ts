@@ -16,15 +16,12 @@ import {
   type ChatUIDataTypes,
   type ChatUIMessage,
 } from "../lib/chat-message";
-import {
-  hasCompletedClientContinuation,
-  hasPendingClientTool,
-  validateConversationMessages,
-} from "../lib/conversation-messages";
+import { validateConversationMessages } from "../lib/conversation-messages";
 import { PageToolSession, type ClientToolExecutor } from "../lib/page-tools";
-import { nextThreadSettingsNotice } from "../lib/runtime-status";
+import { nextSessionSettingsNotice } from "../lib/runtime-status";
 import { createConversationTransport } from "../lib/transport";
 import { useChatStore } from "../store/useChatStore";
+import type { InteractionResponseController } from "./useInteractionResponseController";
 
 function isRunning(status: Chat<ChatUIMessage>["status"]) {
   return status === "streaming" || status === "submitted";
@@ -44,7 +41,11 @@ function startsLogicalTurn(body: BodyInit | null | undefined) {
   }
 }
 
-export function useConversationChat(id: string, executor?: ClientToolExecutor, requestBody?: Record<string, unknown>) {
+export function useConversationChat(
+  id: string,
+  executor?: ClientToolExecutor,
+  interactionController?: InteractionResponseController,
+) {
   const page = useMemo(() => executor && new PageToolSession(executor), [id, executor]);
   const [detail, setDetail] = useState<ConversationDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -56,14 +57,13 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor, r
   const [modelRetry, setModelRetry] = useState<ChatUIDataTypes["model-retry"] | null>(null);
   const [contextCompaction, setContextCompaction] = useState<ChatUIDataTypes["context-compaction"] | null>(null);
   const [contextUsage, setContextUsage] = useState<ChatUIDataTypes["context-usage"] | null>(null);
-  const [threadSettingsNotice, setThreadSettingsNotice] = useState<ChatUIDataTypes["thread-settings"] | null>(null);
-  const threadSettingsNoticeRef = useRef<ChatUIDataTypes["thread-settings"] | null>(null);
+  const [sessionSettingsNotice, setSessionSettingsNotice] = useState<ChatUIDataTypes["session-settings"] | null>(null);
+  const sessionSettingsNoticeRef = useRef<ChatUIDataTypes["session-settings"] | null>(null);
   const [streamProbe, setStreamProbe] = useState<{ runId: string | null; sequence: number } | null>(null);
   const streamProbeSequenceRef = useRef(0);
   const probeDelayRef = useRef(2000);
   const titleRafRef = useRef<number | null>(null);
   const pendingTitleRef = useRef<{ id: string; title: string } | null>(null);
-  const pendingClientContinuationRef = useRef(false);
   const historyRevisionRef = useRef<number | undefined>(undefined);
   const connectedChatRef = useRef<Chat<ChatUIMessage> | null>(null);
   const historySelectionRef = useRef(0);
@@ -81,8 +81,8 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor, r
     setModelRetry(null);
     setContextCompaction(null);
     setContextUsage(null);
-    threadSettingsNoticeRef.current = null;
-    setThreadSettingsNotice(null);
+    sessionSettingsNoticeRef.current = null;
+    setSessionSettingsNotice(null);
     setStreamProbe(null);
     streamProbeSequenceRef.current = 0;
     probeDelayRef.current = 2000;
@@ -158,19 +158,17 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor, r
         id: id ?? "chat",
         transport: page?.transport(transport) ?? transport,
         onToolCall: ({ toolCall }) => {
-          void page
-            ?.respond(toolCall, (result) => {
-              pendingClientContinuationRef.current = true;
-              return chat.addToolOutput({ ...result, options: { body: requestBody } });
-            })
-            .catch((error) => {
-              if (connectedChatRef.current === chat) setIssue({ kind: "connection", message: getErrorMessage(error) });
-            });
+          const assistantMessageId = chat.messages.at(-1)?.id;
+          const binding = assistantMessageId
+            ? interactionController?.bindingFor(assistantMessageId, toolCall.toolCallId)
+            : undefined;
+          if (!binding || !interactionController) return;
+          void page?.respond(toolCall, binding, interactionController).catch((error) => {
+            if (connectedChatRef.current === chat) setIssue({ kind: "connection", message: getErrorMessage(error) });
+          });
         },
         messageMetadataSchema: chatMessageMetadataSchema,
         dataPartSchemas: chatDataPartSchemas,
-        sendAutomaticallyWhen: (options) =>
-          pendingClientContinuationRef.current && hasCompletedClientContinuation(options.messages),
         onError: (error) => {
           if (error.name !== "AbortError" && connectedChatRef.current === chat) {
             setIssue({ kind: "connection", message: error.message });
@@ -189,7 +187,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor, r
             setContextUsage(dataPart.data);
             return;
           }
-          if (dataPart.type === "data-thread-settings") {
+          if (dataPart.type === "data-session-settings") {
             if (dataPart.data.effectiveAt === "next-step") {
               setDetail((current) =>
                 current?.id === id
@@ -202,10 +200,10 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor, r
                   : current,
               );
             }
-            const current = threadSettingsNoticeRef.current;
-            const next = nextThreadSettingsNotice(current, dataPart.data);
-            threadSettingsNoticeRef.current = next;
-            setThreadSettingsNotice(next);
+            const current = sessionSettingsNoticeRef.current;
+            const next = nextSessionSettingsNotice(current, dataPart.data);
+            sessionSettingsNoticeRef.current = next;
+            setSessionSettingsNotice(next);
             return;
           }
           if (dataPart.type !== "data-conversation-title") {
@@ -248,15 +246,8 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor, r
               .catch(() => {});
             return;
           }
-          const responseReady = pendingClientContinuationRef.current && hasCompletedClientContinuation(chat.messages);
-          if (!responseReady) pendingClientContinuationRef.current = false;
           transport.clearPendingRequest?.();
           setIssue(null);
-          // A client tool (ask_user) pause fires onFinish too. Re-syncing messages
-          // from the DB here would clobber the in-memory tool output the user is
-          // about to submit (or just submitted) before the auto-continuation POST
-          // reads it, dropping the answer. Skip the resync while an answer is pending.
-          const preserveClientTool = responseReady || hasPendingClientTool(chat.messages);
           const finishedMessagesKey = messagesSnapshotKey(chat.messages);
           void getConversation(id, { skipErrorNotify: true })
             .then(async (next) => {
@@ -269,7 +260,13 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor, r
               setActiveRunId(next.active_run_id);
               setActiveAttemptEpoch(next.active_attempt_epoch);
               setDetail(next);
-              if (!preserveClientTool && !next.active_run_id) chat.messages = messages;
+              chat.messages = messages;
+              if (next.active_run_id) {
+                setStreamProbe({
+                  runId: next.active_run_id,
+                  sequence: ++streamProbeSequenceRef.current,
+                });
+              }
             })
             .catch((error: unknown) => {
               if (connectedChatRef.current === chat)
@@ -277,7 +274,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor, r
             });
         },
       }),
-    [id, transport, page, requestBody, scheduleConversationTitle, bumpTraceRefresh],
+    [id, transport, page, scheduleConversationTitle, bumpTraceRefresh, interactionController],
   );
 
   useEffect(() => {
@@ -303,8 +300,8 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor, r
     setDetail(null);
     setIssue(null);
     setModelRetry(null);
-    threadSettingsNoticeRef.current = null;
-    setThreadSettingsNotice(null);
+    sessionSettingsNoticeRef.current = null;
+    setSessionSettingsNotice(null);
     historyRevisionRef.current = undefined;
     historySelectionRef.current++;
     historySelectionPendingRef.current = false;
@@ -340,10 +337,6 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor, r
     };
   }, [id, chat, clearTraceRun, setTraceRun]);
 
-  useEffect(() => {
-    pendingClientContinuationRef.current = false;
-  }, [id]);
-
   const refresh = useCallback(async () => {
     const snapshot = messagesSnapshotKey(chat.messages);
     const next = await getConversation(id, { skipErrorNotify: true });
@@ -361,15 +354,13 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor, r
     // local input for the explicit retry action, including edit/regenerate IDs.
     if (pending && next.revision === pending.body.expected_revision) return;
     if (next.active_run_id) {
-      if (!pending && !pendingClientContinuationRef.current) {
+      if (!pending) {
         chat.messages = messages;
         chat.clearError();
         setIssue(null);
       }
       return;
     }
-    if (pendingClientContinuationRef.current && !pending) return;
-    pendingClientContinuationRef.current = false;
     chat.messages = messages;
     transport.clearPendingRequest?.();
     chat.clearError();
@@ -466,7 +457,6 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor, r
         if (result?.status === "running" || result?.status === "cancel_requested")
           throw new Error("停止请求已提交，服务端尚未确认结束。请重试确认。");
       }
-      pendingClientContinuationRef.current = false;
       await refresh();
     } catch (error) {
       if (connectedChatRef.current === chat)
@@ -525,13 +515,12 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor, r
     modelRetry,
     contextCompaction,
     contextUsage,
-    threadSettingsNotice,
+    sessionSettingsNotice,
     canRetry: transport.getPendingRequest?.() != null && !retryRequestPendingRef.current,
     canStartHistoryMutation,
     recover,
     retryRequest,
     stopRun,
     selectHistory,
-    pendingClientContinuationRef,
   };
 }

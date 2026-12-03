@@ -3,18 +3,6 @@
     "schemas": {
       "AgentRunInput": {
         "additionalProperties": false,
-        "oneOf": [
-          {
-            "required": [
-              "text"
-            ]
-          },
-          {
-            "required": [
-              "parts"
-            ]
-          }
-        ],
         "properties": {
           "client_message_id": {
             "maxLength": 64,
@@ -88,16 +76,12 @@
             },
             "minItems": 1,
             "type": "array"
-          },
-          "text": {
-            "maxLength": 64000,
-            "minLength": 1,
-            "type": "string"
           }
         },
         "required": [
           "expected_run_id",
           "client_message_id",
+          "parts",
           "mode"
         ],
         "type": "object"
@@ -124,10 +108,8 @@
           "state": {
             "enum": [
               "accepted",
-              "dispatching",
               "delivered",
-              "not_delivered",
-              "unconfirmed"
+              "not_delivered"
             ],
             "type": "string"
           },
@@ -638,6 +620,12 @@
           "id": {
             "type": "string"
           },
+          "interaction_bindings": {
+            "items": {
+              "$ref": "#/components/schemas/InteractionPresentationBinding"
+            },
+            "type": "array"
+          },
           "latest_run_id": {
             "nullable": true,
             "type": "string"
@@ -696,6 +684,7 @@
           "active_run_id",
           "active_attempt_epoch",
           "latest_run_id",
+          "interaction_bindings",
           "title",
           "plugin_selections"
         ],
@@ -1122,6 +1111,136 @@
           "messages",
           "branches"
         ],
+        "type": "object"
+      },
+      "InteractionApprovalOptions": {
+        "additionalProperties": false,
+        "properties": {
+          "accept_option_id": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "decline_option_id": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "accept_option_id",
+          "decline_option_id"
+        ],
+        "type": "object"
+      },
+      "InteractionPresentationBinding": {
+        "additionalProperties": false,
+        "properties": {
+          "approval_options": {
+            "$ref": "#/components/schemas/InteractionApprovalOptions"
+          },
+          "assistant_message_id": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "idempotency_key": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "interaction_id": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "settled"
+            ],
+            "type": "string"
+          },
+          "subject_revision": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "tool_call_id": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "assistant_message_id",
+          "tool_call_id",
+          "interaction_id",
+          "subject_revision",
+          "idempotency_key",
+          "status"
+        ],
+        "type": "object"
+      },
+      "InteractionResponseInput": {
+        "additionalProperties": false,
+        "properties": {
+          "idempotency_key": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "subject_revision": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "value": {
+            "$ref": "#/components/schemas/InteractionResponseValue"
+          }
+        },
+        "required": [
+          "subject_revision",
+          "idempotency_key"
+        ],
+        "type": "object"
+      },
+      "InteractionResponseResult": {
+        "additionalProperties": false,
+        "properties": {
+          "outcome": {
+            "enum": [
+              "applied",
+              "stale",
+              "refused",
+              "failed",
+              "withdrawn",
+              "abandoned",
+              "expired"
+            ],
+            "type": "string"
+          },
+          "response_id": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "revision": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "outcome",
+          "response_id",
+          "revision"
+        ],
+        "type": "object"
+      },
+      "InteractionResponseValue": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {},
+          "optionId": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "LocalInferenceConfigRequest": {
@@ -3881,6 +4000,78 @@
         }
       }
     },
+    "/conversations/{conversation_id}/interactions/{interaction_id}/responses": {
+      "post": {
+        "description": "Settle one durable Interaction response and atomically admit the replacement physical attempt for the same logical Turn.",
+        "operationId": "respondToConversationInteraction",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "conversation_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "interaction_id",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Authenticated-User-ID",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InteractionResponseInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InteractionResponseResult"
+                }
+              }
+            },
+            "description": "Interaction response admitted and its Turn attempt scheduled"
+          },
+          "400": {
+            "description": "Malformed response value or idempotency identity"
+          },
+          "401": {
+            "description": "Authenticated responder is required"
+          },
+          "404": {
+            "description": "Conversation or Interaction not found"
+          },
+          "409": {
+            "description": "Stale Interaction revision or response conflict"
+          },
+          "500": {
+            "description": "Attempt scheduling failed and the physical owner was terminalized"
+          }
+        }
+      }
+    },
     "/conversations/{conversation_id}/mcp-apps/call": {
       "post": {
         "operationId": "callConversationAppTool",
@@ -4062,7 +4253,7 @@
                 }
               }
             },
-            "description": "start ToolLoopAgent UI message stream",
+            "description": "start Conversation Kernel UI message stream",
             "headers": {
               "x-agent-attempt-epoch": {
                 "description": "Physical attempt epoch fencing settings updates for this active Turn",

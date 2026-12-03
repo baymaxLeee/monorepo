@@ -1,0 +1,63 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { renewTurnCapabilities } from "./step-provider.js";
+
+const capability = {
+  provider: {
+    id: "provider",
+    model: "model",
+    baseUrl: "https://provider.example/v1",
+    apiKey: "renewed-secret",
+    contextWindow: 128_000,
+    maxOutputTokens: 8_192,
+    supportsImageInput: true,
+    providerKind: "chat",
+  },
+  media: { providers: [] },
+  plugins: {
+    schemaVersion: 1,
+    snapshotId: "snapshot",
+    snapshotDigest: `sha256:${"0".repeat(64)}`,
+    plugins: [],
+    connectionGrants: [],
+  },
+  skills: [],
+  memories: [],
+};
+
+test("recovery renews complete capabilities with workload identity and no submitted credential", async () => {
+  let request: Request | undefined;
+  const result = await renewTurnCapabilities(
+    "session",
+    "provider",
+    [{ pluginId: "plugin", bindings: { project: "trusted" } }],
+    undefined,
+    async (input, init) => {
+      request = new Request(input, init);
+      return Response.json(capability);
+    },
+  );
+  assert.equal(result.provider.apiKey, "renewed-secret");
+  assert.equal(request?.headers.get("X-Caller-Service"), "runtime");
+  const body = await request?.json();
+  assert.deepEqual(body, {
+    provider_id: "provider",
+    plugin_activations: [{ plugin_id: "plugin", bindings: { project: "trusted" } }],
+  });
+  assert.equal(JSON.stringify(body).includes("apiKey"), false);
+  assert.equal(JSON.stringify(body).includes("renewed-secret"), false);
+});
+
+test("recovery capability renewal fails closed on ownership denial and provider mismatch", async () => {
+  await assert.rejects(
+    renewTurnCapabilities("session", "provider", [], undefined, async () => new Response(null, { status: 404 })),
+    /authorization failed.*404/,
+  );
+  await assert.rejects(
+    renewTurnCapabilities("session", "provider", [], undefined, async () =>
+      Response.json({ ...capability, provider: { ...capability.provider, id: "other" } }),
+    ),
+    /different model provider/,
+  );
+});

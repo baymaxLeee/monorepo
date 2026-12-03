@@ -3,6 +3,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { expect, test, vi } from "vitest";
 
+import type { InteractionResponseController } from "../hooks/useInteractionResponseController";
 import type { ChatUIMessage } from "../lib/chat-message";
 import { ChatTranscript } from "./ChatTranscript";
 
@@ -95,6 +96,21 @@ test("an active host run keeps the pending row visible while the transport is re
 });
 
 test("an approval remains open while the transport is ready", async () => {
+  const binding = {
+    assistantMessageId: "assistant",
+    toolCallId: "approval",
+    interactionId: "interaction",
+    subjectRevision: 1,
+    idempotencyKey: "response",
+    status: "open",
+    approvalOptions: { acceptOptionId: "accept", declineOptionId: "decline" },
+  } as const;
+  const interactionController: InteractionResponseController = {
+    bindingFor: (assistantMessageId, toolCallId) =>
+      assistantMessageId === binding.assistantMessageId && toolCallId === binding.toolCallId ? binding : undefined,
+    canSubmit: (candidate) => candidate === binding,
+    submit: vi.fn().mockResolvedValue(true),
+  };
   const assistant: ChatUIMessage = {
     id: "assistant",
     role: "assistant",
@@ -116,7 +132,7 @@ test("an approval remains open while the transport is ready", async () => {
       status="ready"
       loading={false}
       branches={[]}
-      onToolApproval={() => {}}
+      interactionController={interactionController}
     />,
   );
 

@@ -25,6 +25,11 @@ import type { AuthorizationMode } from "../../components/ExecutionPolicy";
 import { useAgentRunInputs } from "../../hooks/useAgentRunInputs";
 import { useConversationChat } from "../../hooks/useConversationChat";
 import { useForkConversation } from "../../hooks/useForkConversation";
+import {
+  type InteractionPresentationBinding,
+  type SubmitInteractionResponse,
+  useInteractionResponseController,
+} from "../../hooks/useInteractionResponseController";
 import type { ChatUIMessage } from "../../lib/chat-message";
 import { validateConversationMessages } from "../../lib/conversation-messages";
 import { buildUserFilePart } from "../../lib/file-parts";
@@ -52,6 +57,8 @@ export function ChatSession({
   requestBody = EMPTY_REQUEST_BODY,
   clientToolExecutor,
   preparePageContext,
+  interactionBindings,
+  submitInteractionResponse,
 }: {
   conversationId: string;
   headerAction?: ReactNode;
@@ -60,6 +67,8 @@ export function ChatSession({
   requestBody?: Record<string, unknown>;
   clientToolExecutor?: ClientToolExecutor;
   preparePageContext?: PreparePageContext;
+  interactionBindings?: readonly InteractionPresentationBinding[];
+  submitInteractionResponse?: SubmitInteractionResponse;
 }) {
   const forkConversation = useForkConversation(id);
   const [activatedSkillName, setActivatedSkillName] = useState<string | null>(null);
@@ -143,6 +152,11 @@ export function ChatSession({
     return list;
   }, []);
 
+  const interactionController = useInteractionResponseController({
+    conversationId: id,
+    bindings: interactionBindings,
+    submitInteractionResponse,
+  });
   const {
     chat,
     detail,
@@ -155,17 +169,15 @@ export function ChatSession({
     modelRetry,
     contextCompaction,
     contextUsage,
-    threadSettingsNotice,
+    sessionSettingsNotice,
     canRetry,
     canStartHistoryMutation,
     recover,
     retryRequest,
     stopRun,
     selectHistory,
-    pendingClientContinuationRef,
-  } = useConversationChat(id, clientToolExecutor, requestBody);
+  } = useConversationChat(id, clientToolExecutor, interactionController);
   const { sendMessage, regenerate } = chat;
-  const clientToolRequestOptions = useMemo(() => ({ body: requestBody }), [requestBody]);
   const [pageToolWaiting, setPageToolWaiting] = useState(false);
   const [status, setStatus] = useState<typeof chat.status>(chat.status);
   const runActive = status === "streaming" || status === "submitted";
@@ -222,7 +234,6 @@ export function ChatSession({
       return;
     }
     handledExternalRequestRef.current = externalRequest.id;
-    pendingClientContinuationRef.current = false;
     const parts =
       "parts" in externalRequest ? externalRequest.parts : [{ type: "text" as const, text: externalRequest.text }];
     const sent = sendMessage({ parts }, { body: requestBody });
@@ -293,7 +304,6 @@ export function ChatSession({
         return;
       }
       if (!canStartHistoryMutation()) return;
-      pendingClientContinuationRef.current = false;
       const parts: ChatUIMessage["parts"] = userParts;
       // `/` skill activation travels as a persisted message part: the backend derives the activated
       // skill from this part, and it durably records which skill drove the turn.
@@ -382,20 +392,18 @@ export function ChatSession({
   const editMessage = useCallback(
     async (messageId: string, parts: ChatUIMessage["parts"]) => {
       if (!canStartHistoryMutation() || !(await prepareTarget(messageId, false))) return;
-      pendingClientContinuationRef.current = false;
       conversationScrollRef.current?.scrollToEnd();
       await sendMessage({ id: randomId().replaceAll("-", ""), messageId, parts }, { body: requestBody });
     },
-    [canStartHistoryMutation, prepareTarget, pendingClientContinuationRef, requestBody, sendMessage],
+    [canStartHistoryMutation, prepareTarget, requestBody, sendMessage],
   );
   const regenerateMessage = useCallback(
     async (messageId: string) => {
       if (!canStartHistoryMutation() || !(await prepareTarget(messageId, true))) return;
-      pendingClientContinuationRef.current = false;
       conversationScrollRef.current?.scrollToEnd();
       await regenerate({ messageId, body: requestBody });
     },
-    [canStartHistoryMutation, prepareTarget, pendingClientContinuationRef, regenerate, requestBody],
+    [canStartHistoryMutation, prepareTarget, regenerate, requestBody],
   );
   return (
     <ConversationSessionView
@@ -414,11 +422,7 @@ export function ChatSession({
       historyCursor={detail?.history_cursor}
       readHistory={readHistory}
       pendingInputs={pendingInputs}
-      clientToolContinuation={{
-        canContinue: canStartHistoryMutation,
-        pending: pendingClientContinuationRef,
-        requestOptions: clientToolRequestOptions,
-      }}
+      interactionController={interactionController}
       onPageToolWaiting={setPageToolWaiting}
       onPendingInputsDelivered={acknowledgeDeliveredRunInputs}
       scrollRef={conversationScrollRef}
@@ -444,8 +448,8 @@ export function ChatSession({
           >
             {modelRetryStatusText(modelRetry)}
           </p>
-        ) : contextCompaction || threadSettingsNotice ? (
-          <ChatRuntimeStatus contextCompaction={contextCompaction} settingsPending={threadSettingsNotice !== null} />
+        ) : contextCompaction || sessionSettingsNotice ? (
+          <ChatRuntimeStatus contextCompaction={contextCompaction} settingsPending={sessionSettingsNotice !== null} />
         ) : null
       }
       composer={(activePlan) => (

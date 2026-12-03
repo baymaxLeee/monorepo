@@ -28,7 +28,14 @@ test("model reviewer receives user intent and returns one structured decision wi
       warnings: [],
     }),
   });
-  const reviewer = createModelApprovalReviewer(() => model);
+  const requests: string[] = [];
+  const reviewer = createModelApprovalReviewer(
+    () => model,
+    async (request, invoke) => {
+      requests.push(request.toolCallId);
+      return invoke();
+    },
+  );
 
   const decision = await reviewer.review({
     toolCallId: "send-1",
@@ -45,6 +52,7 @@ test("model reviewer receives user intent and returns one structured decision wi
     reason: "the destination is ambiguous",
   });
   assert.equal(model.doGenerateCalls.length, 1);
+  assert.deepEqual(requests, ["send-1"]);
   assert.equal(model.doGenerateCalls[0]?.tools, undefined);
   assert.equal(model.doGenerateCalls[0]?.responseFormat?.type, "json");
   assert.match(JSON.stringify(model.doGenerateCalls[0]?.responseFormat), /risk_level/);
@@ -80,4 +88,5 @@ test("model reviewer receives user intent and returns one structured decision wi
     userAuthorization: "medium",
     reason: "the bounded side effect is authorized in substance",
   });
+  assert.deepEqual(requests, ["send-1", "send-2"]);
 });

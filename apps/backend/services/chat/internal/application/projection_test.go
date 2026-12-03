@@ -127,24 +127,38 @@ func TestRuntimeRunBodyResolvesUserAttachmentInMappedSession(t *testing.T) {
 	}
 }
 
-func TestContinuationResolvesRecordedProviderAfterDefaultsChange(t *testing.T) {
-	runtime := &sagaRuntimeStub{do: func(RuntimeRequest) (*http.Response, error) {
-		return runtimeJSON(http.StatusOK, `{"provider_id":"new","messages":[{"id":"answer","role":"assistant","content":{"metadata":{"providerId":"original"}}}]}`), nil
+func TestRuntimeRunBodyRejectsAssistantToolContinuation(t *testing.T) {
+	product := testConversation()
+	_, err := RuntimeRunBody(product, map[string]any{
+		"trigger":   "submit-message",
+		"messageId": "answer",
+		"message": map[string]any{
+			"id": "answer", "role": "assistant",
+			"parts": []any{map[string]any{"type": "tool-client", "state": "output-available"}},
+		},
+	}, TurnCapabilities{})
+	if err == nil {
+		t.Fatal("assistant tool continuation was accepted")
+	}
+}
+
+func TestProjectConversationPreservesRuntimeInteractionBindings(t *testing.T) {
+	bindings := []any{map[string]any{
+		"assistant_message_id": "assistant",
+		"tool_call_id":         "call",
+		// Binding identifiers are opaque. Even a value equal to the mapped
+		// Runtime Session ID must not be rewritten as a product conversation ID.
+		"interaction_id":   testConversation().RuntimeThreadID,
+		"subject_revision": json.Number("3"),
+		"idempotency_key":  "response-key",
+		"status":           "open",
+		"approval_options": map[string]any{
+			"accept_option_id":  "allow",
+			"decline_option_id": "deny",
+		},
 	}}
-	service := NewService(&titleRepositoryStub{}, runtime, titleCapabilityResolverStub{})
-	product := Conversation{RuntimeThreadID: "thread"}
-	input := map[string]any{"trigger": "submit-message", "messageId": "answer", "message": map[string]any{"role": "assistant", "metadata": map[string]any{"providerId": "forged"}}}
-	selected, err := service.runtimeProviderSelection(t.Context(), http.Header{}, product, input)
-	if err != nil || selected == nil || *selected != "original" {
-		t.Fatalf("continuation selected %v: %v", selected, err)
-	}
-	input["messageId"] = "missing"
-	if _, err := service.runtimeProviderSelection(t.Context(), http.Header{}, product, input); err == nil {
-		t.Fatal("accepted an unknown continuation target")
-	}
-	input["trigger"] = "regenerate-message"
-	selected, err = service.runtimeProviderSelection(t.Context(), http.Header{}, product, input)
-	if err != nil || selected == nil || *selected != "new" {
-		t.Fatalf("new Turn selected %v: %v", selected, err)
+	got := ProjectConversation(testConversation(), map[string]any{"interaction_bindings": bindings})
+	if !reflect.DeepEqual(got["interaction_bindings"], bindings) {
+		t.Fatalf("interaction bindings = %#v, want exact Runtime projection %#v", got["interaction_bindings"], bindings)
 	}
 }

@@ -1,11 +1,19 @@
+import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { and, desc, eq, gt, lte } from "drizzle-orm";
+import { RuntimeTurnAttemptOwnershipConflictError } from "@repo/agent-runtime";
+import { and, desc, eq, gt, lte, sql } from "drizzle-orm";
 
 import { logger } from "../../../infrastructure/observability/logger.js";
 import { getDb } from "../../../infrastructure/persistence/index.js";
-import { threads, turnAttempts, turnLeases, threadTurns } from "../../../infrastructure/persistence/schema.js";
+import {
+  sessions,
+  sessionTurnAttempts,
+  sessionTurnLeases,
+  sessionTurns,
+} from "../../../infrastructure/persistence/schema.js";
 import { ConflictError } from "../../errors.js";
+import { RUN_LEASE_MS } from "./lease-policy.js";
 import {
   assertRunLease,
   cancelWaitingAgentRun,
@@ -14,10 +22,10 @@ import {
   interruptRuns,
   listOrphanedRuns,
   requestAgentRunCancellation,
-  RUN_LEASE_MS,
+  settleInterruptedTurnRecovery,
   type OrphanedTurnRecovery,
   type RunLeaseToken,
-} from "./repository.js";
+} from "./physical.js";
 import { markSandboxExecutionsReleasing, reconcileSandboxExecutions } from "./sandbox-executions.js";
 
 const controllers = new Map<
@@ -34,25 +42,45 @@ const CANCELLATION_POLL_MS = 1_000;
 const CANCELLATION_WAIT_MS = 30_000;
 const TERMINAL_RUN_STATUSES = new Set(["completed", "failed", "cancelled", "interrupted"]);
 
+export type RunAbortKind = "user-cancelled" | "ownership-lost";
+
+class RunAbortError extends Error {
+  override readonly name = "AbortError";
+
+  constructor(readonly kind: RunAbortKind) {
+    super(kind === "user-cancelled" ? "agent run cancelled" : "agent run ownership was lost");
+  }
+}
+
+export function runAbortKind(signal: AbortSignal): RunAbortKind | undefined {
+  return signal.reason instanceof RunAbortError ? signal.reason.kind : undefined;
+}
+
 export async function acquireRunLease(sessionId: string, runId: string): Promise<RunLeaseToken> {
   const db = getDb();
   // Reap expired leases, verify no active lease, and claim in one transaction so
   // the read-then-write is atomic (Drizzle rolls back on any throw). A lost race
   // rolls back the reap too; the next acquire re-reaps — expired rows are inert.
   const claimed = await db.transaction(async (tx) => {
-    const [thread] = await tx.select().from(threads).where(eq(threads.id, sessionId)).for("update");
-    if (!thread) throw new ConflictError("session does not exist", "run_lease_unavailable");
-    const [run] = await tx.select().from(threadTurns).where(eq(threadTurns.id, runId)).for("update");
-    if (!run || run.threadId !== sessionId || !["running", "cancel_requested"].includes(run.status)) {
+    const [session] = await tx.select().from(sessions).where(eq(sessions.id, sessionId)).for("update");
+    if (!session) throw new ConflictError("session does not exist", "run_lease_unavailable");
+    const [run] = await tx
+      .select()
+      .from(sessionTurns)
+      .where(and(eq(sessionTurns.sessionId, sessionId), eq(sessionTurns.id, runId)))
+      .for("update");
+    if (!run || run.sessionId !== sessionId || run.status !== "running") {
       throw new ConflictError("agent run cannot acquire a lease", "run_lease_unavailable");
     }
     const now = new Date();
     const expiredLeases = await tx
       .select()
-      .from(turnLeases)
-      .where(and(eq(turnLeases.threadId, sessionId), lte(turnLeases.expiresAt, now)));
-    await tx.delete(turnLeases).where(and(eq(turnLeases.threadId, sessionId), lte(turnLeases.expiresAt, now)));
-    const [active] = await tx.select().from(turnLeases).where(eq(turnLeases.threadId, sessionId));
+      .from(sessionTurnLeases)
+      .where(and(eq(sessionTurnLeases.sessionId, sessionId), lte(sessionTurnLeases.expiresAt, now)));
+    await tx
+      .delete(sessionTurnLeases)
+      .where(and(eq(sessionTurnLeases.sessionId, sessionId), lte(sessionTurnLeases.expiresAt, now)));
+    const [active] = await tx.select().from(sessionTurnLeases).where(eq(sessionTurnLeases.sessionId, sessionId));
     if (active) {
       throw new ConflictError("this session already has an active run", "active_run_exists", {
         run_id: active.turnId,
@@ -60,40 +88,48 @@ export async function acquireRunLease(sessionId: string, runId: string): Promise
     }
     const [latestAttempt] = await tx
       .select()
-      .from(turnAttempts)
-      .where(eq(turnAttempts.turnId, runId))
-      .orderBy(desc(turnAttempts.attemptEpoch))
+      .from(sessionTurnAttempts)
+      .where(and(eq(sessionTurnAttempts.sessionId, sessionId), eq(sessionTurnAttempts.turnId, runId)))
+      .orderBy(desc(sessionTurnAttempts.attemptEpoch))
       .limit(1);
-    const settingsRevision = latestAttempt?.nextSettingsRevision ?? thread.currentSettingsRevision;
+    const settingsRevision = latestAttempt?.nextSettingsRevision ?? session.currentSettingsRevision;
     const attemptEpoch = latestAttempt ? latestAttempt.attemptEpoch + 1n : 1n;
-    if (latestAttempt?.status === "running") {
+    const [latestWorkspace] = await tx
+      .select({
+        generation: sql<string>`coalesce(max((${sessionTurnAttempts.workspaceGeneration})::numeric), 0)::text`,
+      })
+      .from(sessionTurnAttempts)
+      .where(eq(sessionTurnAttempts.sessionId, sessionId));
+    const workspaceGeneration = (BigInt(latestWorkspace?.generation ?? "0") + 1n).toString();
+    if (latestAttempt && ["preparing", "running", "waiting", "cancelling"].includes(latestAttempt.status)) {
       await tx
-        .update(turnAttempts)
-        .set({ status: "interrupted", error: "attempt lease expired", completedAt: now })
+        .update(sessionTurnAttempts)
+        .set({ status: "interrupted", errorJson: { message: "attempt lease expired" }, endedAt: now })
         .where(
           and(
-            eq(turnAttempts.turnId, runId),
-            eq(turnAttempts.attemptEpoch, latestAttempt.attemptEpoch),
-            eq(turnAttempts.status, "running"),
+            eq(sessionTurnAttempts.sessionId, sessionId),
+            eq(sessionTurnAttempts.turnId, runId),
+            eq(sessionTurnAttempts.attemptEpoch, latestAttempt.attemptEpoch),
+            eq(sessionTurnAttempts.status, latestAttempt.status),
           ),
         );
     }
-    await tx.insert(turnAttempts).values({
+    await tx.insert(sessionTurnAttempts).values({
       turnId: runId,
       attemptEpoch,
-      threadId: sessionId,
+      sessionId,
       operation: latestAttempt ? "recovery" : "internal",
-      targetItemId: latestAttempt?.targetItemId ?? null,
-      historyItemId: latestAttempt?.historyItemId ?? null,
-      historyRevision: latestAttempt?.historyRevision ?? null,
+      ownerToken: randomUUID(),
+      historyRevision: latestAttempt?.historyRevision ?? BigInt(session.nextCommitPosition),
       settingsRevision,
       nextSettingsRevision: settingsRevision,
+      workspaceGeneration,
       status: "running",
       startedAt: now,
     });
     try {
-      await tx.insert(turnLeases).values({
-        threadId: sessionId,
+      await tx.insert(sessionTurnLeases).values({
+        sessionId,
         turnId: runId,
         attemptEpoch,
         heartbeatAt: now,
@@ -102,7 +138,7 @@ export async function acquireRunLease(sessionId: string, runId: string): Promise
     } catch {
       throw new ConflictError("this session already has an active run", "active_run_exists");
     }
-    return { expiredLeases, token: { runId, attemptEpoch } satisfies RunLeaseToken };
+    return { expiredLeases, token: { sessionId, runId, attemptEpoch } satisfies RunLeaseToken };
   });
   // Cross-table run finalization for the leases we just reclaimed runs outside
   // the lease transaction — a slow/failed run update must not widen the window.
@@ -117,11 +153,11 @@ export function registerRunController(token: RunLeaseToken): AbortSignal {
   const previous = controllers.get(runId);
   if (previous?.token.attemptEpoch === token.attemptEpoch) return previous.controller.signal;
   if (previous && previous.token.attemptEpoch > token.attemptEpoch) {
-    return AbortSignal.abort(new DOMException("agent run ownership was replaced", "AbortError"));
+    return AbortSignal.abort(new RunAbortError("ownership-lost"));
   }
   if (previous) {
     previous.completion.resolve();
-    previous.controller.abort(new DOMException("agent run ownership was replaced", "AbortError"));
+    previous.controller.abort(new RunAbortError("ownership-lost"));
     clearInterval(previous.heartbeat);
     clearInterval(previous.cancellationPoll);
   }
@@ -129,35 +165,35 @@ export function registerRunController(token: RunLeaseToken): AbortSignal {
   const loseOwnership = (error?: unknown) => {
     if (error) logger.error({ err: error, runId, attemptEpoch: token.attemptEpoch.toString() }, "run lease lost");
     if (!controller.signal.aborted) {
-      controller.abort(new DOMException("agent run ownership was lost", "AbortError"));
+      controller.abort(new RunAbortError("ownership-lost"));
     }
   };
   const heartbeat = setInterval(() => {
     const now = new Date();
     void getDb()
-      .update(turnLeases)
+      .update(sessionTurnLeases)
       .set({
         heartbeatAt: now,
         expiresAt: new Date(now.getTime() + RUN_LEASE_MS),
       })
       .where(
         and(
-          eq(turnLeases.turnId, runId),
-          eq(turnLeases.attemptEpoch, token.attemptEpoch),
-          gt(turnLeases.expiresAt, now),
+          eq(sessionTurnLeases.turnId, runId),
+          eq(sessionTurnLeases.attemptEpoch, token.attemptEpoch),
+          gt(sessionTurnLeases.expiresAt, now),
         ),
       )
-      .returning({ runId: turnLeases.turnId })
+      .returning({ runId: sessionTurnLeases.turnId })
       .then((rows) => {
         if (rows.length !== 1) loseOwnership();
       })
       .catch(loseOwnership);
   }, 60_000);
   const cancellationPoll = setInterval(() => {
-    void Promise.all([assertRunLease(token), getAgentRunById(runId)])
+    void Promise.all([assertRunLease(token), getAgentRunById(runId, token.sessionId)])
       .then(([, run]) => {
-        if (run?.status === "cancel_requested") {
-          controller.abort(new DOMException("agent run cancelled", "AbortError"));
+        if (run?.status === "cancelling") {
+          controller.abort(new RunAbortError("user-cancelled"));
         }
       })
       .catch(loseOwnership);
@@ -182,8 +218,14 @@ export async function releaseRun(token: RunLeaseToken): Promise<void> {
   const active = controllers.get(runId);
   try {
     await getDb()
-      .delete(turnLeases)
-      .where(and(eq(turnLeases.turnId, runId), eq(turnLeases.attemptEpoch, token.attemptEpoch)));
+      .delete(sessionTurnLeases)
+      .where(
+        and(
+          eq(sessionTurnLeases.sessionId, token.sessionId),
+          eq(sessionTurnLeases.turnId, runId),
+          eq(sessionTurnLeases.attemptEpoch, token.attemptEpoch),
+        ),
+      );
   } finally {
     if (active?.token.attemptEpoch === token.attemptEpoch && controllers.get(runId) === active) {
       clearInterval(active.heartbeat);
@@ -198,12 +240,12 @@ export async function cancelRun(sessionId: string, runId: string): Promise<boole
   const waiting = await cancelWaitingAgentRun(sessionId, runId);
   if (waiting === "missing") return false;
   if (waiting === "cancelled" || waiting === "terminal") return true;
-  await requestAgentRunCancellation(runId);
+  await requestAgentRunCancellation(sessionId, runId);
   const deadline = Date.now() + CANCELLATION_WAIT_MS;
   while (Date.now() < deadline) {
     const active = controllers.get(runId);
     if (active) {
-      active.controller.abort(new DOMException("agent run cancelled", "AbortError"));
+      active.controller.abort(new RunAbortError("user-cancelled"));
       const remaining = deadline - Date.now();
       let timeout: ReturnType<typeof setTimeout> | undefined;
       try {
@@ -218,7 +260,7 @@ export async function cancelRun(sessionId: string, runId: string): Promise<boole
       }
       continue;
     }
-    const current = await getAgentRunById(runId);
+    const current = await getAgentRunById(runId, sessionId);
     if (!current || TERMINAL_RUN_STATUSES.has(current.status)) return true;
     await delay(CANCELLATION_POLL_MS);
   }
@@ -230,11 +272,19 @@ export type ClaimedTurnRecoveryRunner = (
 ) => Promise<void>;
 
 interface OrphanRunReconcilerDependencies {
+  list(now: Date): ReturnType<typeof listOrphanedRuns>;
+  claim(runId: string, now: Date): ReturnType<typeof claimOrphanedTurnRecovery>;
+  markReleasing(input: Array<{ sessionId: string; turnId: string }>): Promise<void>;
   reconcileSandboxes(): Promise<void>;
+  settleInterrupted(recovery: Extract<OrphanedTurnRecovery, { state: "interrupted" }>): Promise<void>;
 }
 
 const orphanRunReconcilerDefaults: OrphanRunReconcilerDependencies = {
+  list: listOrphanedRuns,
+  claim: claimOrphanedTurnRecovery,
+  markReleasing: markSandboxExecutionsReleasing,
   reconcileSandboxes: reconcileSandboxExecutions,
+  settleInterrupted: settleInterruptedTurnRecovery,
 };
 
 export async function reconcileOrphanedRuns(
@@ -242,20 +292,24 @@ export async function reconcileOrphanedRuns(
   deps: OrphanRunReconcilerDependencies = orphanRunReconcilerDefaults,
 ): Promise<void> {
   const now = new Date();
-  const orphaned = await listOrphanedRuns(now);
+  const orphaned = await deps.list(now);
   if (orphaned.length === 0) {
     return;
   }
-  const outcomes = await Promise.all(
-    orphaned.map(async (run) => ({ run, recovery: await claimOrphanedTurnRecovery(run.id, now) })),
-  );
+  const outcomes = await Promise.all(orphaned.map(async (run) => ({ run, recovery: await deps.claim(run.id, now) })));
   const interrupted = outcomes.filter(
     (outcome): outcome is typeof outcome & { recovery: Extract<OrphanedTurnRecovery, { state: "interrupted" }> } =>
       outcome.recovery?.state === "interrupted",
   );
   const claimed = outcomes.flatMap((outcome) => (outcome.recovery?.state === "claimed" ? [outcome.recovery] : []));
+  for (const { recovery } of interrupted) {
+    await deps.settleInterrupted(recovery).catch((error) => {
+      if (error instanceof RuntimeTurnAttemptOwnershipConflictError) return;
+      throw error;
+    });
+  }
   if (interrupted.length > 0) {
-    await markSandboxExecutionsReleasing(interrupted.map(({ run }) => run.id));
+    await deps.markReleasing(interrupted.map(({ run }) => ({ sessionId: run.sessionId, turnId: run.id })));
   }
   if (interrupted.length > 0 || claimed.length > 0) {
     // Old-attempt sandboxes are finalized or released before a replacement host

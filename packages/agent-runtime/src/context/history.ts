@@ -10,7 +10,7 @@ import {
 } from "ai";
 import { z } from "zod";
 
-import type { ModelStreamRetryPolicy } from "../turn/model-retry.js";
+import type { ModelStreamRetryPolicy } from "../model/retry.js";
 import {
   estimateModelContextTokens,
   resolveActiveContextTokens,
@@ -19,15 +19,17 @@ import {
 import { contextWindowTokenStatus, resolveContextWindow, type ModelContextLimits } from "./budget.js";
 import {
   compactRuntimeHistory,
+  compactTranscript,
   parseRuntimeCompactionState,
   type ContextCompactionEvent,
   type RuntimeCompactionState,
 } from "./compaction.js";
 import { escapeXmlAttr, escapeXmlText } from "./instructions/xml.js";
 import { remoteCheckpointSchema, type RemoteCheckpoint, type RemoteCompactionAdapter } from "./remote-compaction.js";
+import { compactBeforeSampling } from "./step-compaction.js";
 import { estimateTextTokens } from "./token-estimate.js";
-import { EMPTY_RUNTIME_TOKEN_USAGE, type RuntimeTokenUsage } from "./usage.js";
-import { buildCompactionReplacement, runtimeContextMessage } from "./user-retention.js";
+import { addRuntimeTokenUsage, EMPTY_RUNTIME_TOKEN_USAGE, type RuntimeTokenUsage } from "./usage.js";
+import { buildCompactionReplacement, isUserInput, runtimeContextMessage } from "./user-retention.js";
 
 type AnyUIMessage = UIMessage<unknown, any, any>;
 
@@ -182,8 +184,14 @@ export async function projectRuntimeContext(input: {
   remoteCompaction?: RemoteCompactionAdapter;
   instructions?: string;
   compactionRetry?: ModelStreamRetryPolicy;
+  /** Required semantic owner for every provider call performed by compaction. */
+  runCompactionModel: <T extends { readonly usage: RuntimeTokenUsage }>(invoke: () => Promise<T>) => Promise<T>;
   onContextUsage?: (activeContextTokens: number) => void | Promise<void>;
   onCompaction?: (event: ContextCompactionEvent) => void;
+  stepCheckpoint?: {
+    readonly assistantId: string;
+    readonly completedToolCallIds: readonly string[];
+  };
 }) {
   const journal = input.messages.map(modelVisibleMessage);
   const window = resolveContextWindow(input.limits);
@@ -243,7 +251,14 @@ export async function projectRuntimeContext(input: {
   const tokenStatus = contextWindowTokenStatus(activeContextTokens, input.limits);
   // Compaction rebuilds the completed window. Only the current journal input
   // remains live so the user's newest request is never summarized away.
-  if (tokenStatus.tokenLimitReached && pending.length > 1) splitAt = pending.length - 1;
+  const activeStepCheckpoint =
+    input.stepCheckpoint &&
+    pending.at(-1)?.role === "assistant" &&
+    pending.at(-1)?.id === input.stepCheckpoint.assistantId &&
+    input.stepCheckpoint.completedToolCallIds.length > 0
+      ? input.stepCheckpoint
+      : undefined;
+  if (tokenStatus.tokenLimitReached && pending.length > 1 && !activeStepCheckpoint) splitAt = pending.length - 1;
   let compactionUsage = EMPTY_RUNTIME_TOKEN_USAGE;
   if (splitAt > 0) {
     input.onCompaction?.({ state: "started", phase: "history" });
@@ -258,14 +273,16 @@ export async function projectRuntimeContext(input: {
           if (state?.version === "responses-compaction-v2") messages.unshift(input.remoteCompaction!.message(state));
           else if (state && coveredThroughMessageId)
             messages.unshift({ role: "user", content: renderCompaction(state, coveredThroughMessageId) });
-          return input.remoteCompaction!.compact({
-            messages,
-            tools: input.tools,
-            instructions: input.instructions,
-            signal: input.signal,
-            onUsage: input.onCompactionUsage,
-            retry: input.compactionRetry,
-          });
+          const invoke = () =>
+            input.remoteCompaction!.compact({
+              messages,
+              tools: input.tools,
+              instructions: input.instructions,
+              signal: input.signal,
+              onUsage: input.onCompactionUsage,
+              retry: input.compactionRetry,
+            });
+          return input.runCompactionModel(invoke);
         })()
       : await compactRuntimeHistory({
           model: input.model,
@@ -275,6 +292,7 @@ export async function projectRuntimeContext(input: {
           signal: input.signal,
           onUsage: input.onCompactionUsage,
           retry: input.compactionRetry,
+          runModel: input.runCompactionModel,
         });
     state = compacted.state;
     compactionUsage = compacted.usage;
@@ -302,6 +320,87 @@ export async function projectRuntimeContext(input: {
     projected = replacement.messages;
     projectedTokens = replacement.tokens;
   }
+  const inputItem = journal.at(-1);
+  let revision = splitAt > 0 ? (initialRevision ?? 0) + 1 : initialRevision;
+  if (activeStepCheckpoint) {
+    const completed = new Set(activeStepCheckpoint.completedToolCallIds);
+    const userInputs = new WeakSet<ModelMessage>();
+    for (const message of projected) if (isUserInput(message)) userInputs.add(message);
+    let stepState: Compacted | undefined;
+    let coveredToolCallIds: string[] = [];
+    projected = await compactBeforeSampling({
+      messages: projected,
+      limits: input.limits,
+      userInputs,
+      activeContextTokens,
+      stepBoundary: (messages, maximumPrefixLength) => {
+        let boundary = -1;
+        for (let index = 0; index < maximumPrefixLength; index++) {
+          const message = messages[index];
+          if (
+            message?.role === "tool" &&
+            message.content.length > 0 &&
+            message.content.every((part) => part.type === "tool-result" && completed.has(part.toolCallId))
+          )
+            boundary = index;
+        }
+        if (boundary < 0) return maximumPrefixLength;
+        const end = messages[boundary]!;
+        if (end.role === "tool")
+          coveredToolCallIds = end.content.flatMap((part) => (part.type === "tool-result" ? [part.toolCallId] : []));
+        return boundary + 1;
+      },
+      compactRemote: input.remoteCompaction
+        ? async (prefix) => {
+            const invoke = () =>
+              input.remoteCompaction!.compact({
+                messages: prefix,
+                tools: input.tools,
+                instructions: input.instructions,
+                signal: input.signal,
+                onUsage: input.onCompactionUsage,
+                retry: input.compactionRetry,
+              });
+            const compacted = await input.runCompactionModel(invoke);
+            stepState = compacted.state;
+            compactionUsage = addRuntimeTokenUsage(compactionUsage, compacted.usage);
+            return input.remoteCompaction!.message(compacted.state);
+          }
+        : undefined,
+      summarize: async (transcript) => {
+        const compacted = await compactTranscript({
+          model: input.model,
+          limits: input.limits,
+          transcript,
+          signal: input.signal,
+          onUsage: input.onCompactionUsage,
+          retry: input.compactionRetry,
+          runModel: input.runCompactionModel,
+        });
+        stepState = compacted.state;
+        compactionUsage = addRuntimeTokenUsage(compactionUsage, compacted.usage);
+        return compacted.state.summary;
+      },
+      onReplacement: async () => {
+        if (!stepState || coveredToolCallIds.length === 0) return;
+        await input.saveCheckpoint({
+          expectedRevision: revision,
+          coveredThroughMessageId: inputItem!.id,
+          state: {
+            version: "step-compaction-v2",
+            assistantId: activeStepCheckpoint.assistantId,
+            toolCallIds: coveredToolCallIds,
+            compacted: stepState,
+          },
+          estimatedTokens: "summary" in stepState ? estimateTextTokens(stepState.summary) : 0,
+        });
+        revision = (revision ?? 0) + 1;
+      },
+      onContextUsage: input.onContextUsage,
+      onCompaction: input.onCompaction,
+    });
+    projectedTokens = estimateModelContextTokens(projected);
+  }
   if (projectedTokens > window.inputCapacity) {
     throw new Error(
       `projected model context exceeds the safe input window (${projectedTokens} > ${window.inputCapacity})`,
@@ -318,8 +417,6 @@ export async function projectRuntimeContext(input: {
     await input.onContextUsage?.(projectedTokens);
     input.onCompaction?.({ state: "completed", phase: "history" });
   }
-  let revision = splitAt > 0 ? (initialRevision ?? 0) + 1 : initialRevision;
-  const inputItem = journal.at(-1);
   return {
     replayInitialMessages: async (prepare = input.prepareRecent) =>
       projectModelVisibleMessages(prepare ? await prepare(journal) : journal, input.tools),

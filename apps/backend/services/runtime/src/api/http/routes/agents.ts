@@ -12,7 +12,7 @@ import {
   getAgentRunInput,
   listAgentRunInputs,
 } from "../../../application/agent/index.js";
-import type { TurnCapabilities } from "../../../application/agent/runtime/types.js";
+import type { TurnCapabilities } from "../../../application/agent/runs/capabilities.js";
 import type { ToolCatalog } from "../../../application/agent/tools/catalog.js";
 import { RequestError } from "../../../application/errors.js";
 import { callSessionAppTool } from "../../../application/mcp-app-call.js";
@@ -135,7 +135,6 @@ export function createAgentsRoutes(dependencies: { toolCatalog: ToolCatalog }) {
         .min(8)
         .max(64)
         .regex(/^[a-zA-Z0-9_-]+$/),
-      text: z.string().trim().min(1).max(64_000).optional(),
       parts: z
         .array(
           z.discriminatedUnion("type", [
@@ -148,17 +147,14 @@ export function createAgentsRoutes(dependencies: { toolCatalog: ToolCatalog }) {
             }),
           ]),
         )
-        .min(1)
-        .optional(),
+        .min(1),
       mode: z.enum(["follow-up", "next-turn"]).default("follow-up"),
     })
-    .refine((value) => (value.text !== undefined) !== (value.parts !== undefined))
     .refine(
       ({ parts }) =>
-        !parts ||
-        (parts.filter((p) => p.type === "file").length <= 8 &&
-          parts.reduce((sum, p) => sum + (p.type === "text" ? p.text.length : 0), 0) <= 64_000 &&
-          parts.some((p) => p.type === "file" || p.text.trim())),
+        parts.filter((p) => p.type === "file").length <= 8 &&
+        parts.reduce((sum, p) => sum + (p.type === "text" ? p.text.length : 0), 0) <= 64_000 &&
+        parts.some((p) => p.type === "file" || p.text.trim()),
     );
 
   agentsRoutes.post(
@@ -213,7 +209,7 @@ export function createAgentsRoutes(dependencies: { toolCatalog: ToolCatalog }) {
         runId,
         clientMessageId: payload.client_message_id,
         mode: payload.mode,
-        parts: payload.parts ?? [{ type: "text", text: payload.text! }],
+        parts: payload.parts,
       },
       c.req.raw.signal,
     );

@@ -1,4 +1,4 @@
-import { hasCompletedClientContinuation, type ChatUIMessage } from "@repo/ai-elements/conversation";
+import type { ChatUIMessage } from "@repo/ai-elements/conversation";
 import type { DesktopBridge, DesktopEvent, LocalStream, LocalThread } from "@repo/runtime/desktop";
 import type { ChatTransport, UIMessageChunk } from "ai";
 
@@ -145,11 +145,6 @@ export class LocalChatTransport implements ChatTransport<ChatUIMessage> {
           id = this.uiAgent
             ? await this.bridge.send(this.id, parts, last.id, { uiAgent: "ui-sdk" })
             : await this.bridge.send(this.id, parts, last.id);
-        } else if (last?.role === "assistant" && hasCompletedClientContinuation(options.messages)) {
-          const thread = await this.bridge.getThread(this.id);
-          signal.throwIfAborted();
-          if (!thread.turnId) throw new Error("页面工具所对应的本地轮次已经结束");
-          id = await this.bridge.continueClientTool(this.id, thread.turnId, last);
         } else {
           throw new Error("请发送新消息继续；不会重放已经执行的工具");
         }

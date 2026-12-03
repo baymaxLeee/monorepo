@@ -1,17 +1,18 @@
 import { isDeepStrictEqual } from "node:util";
 
-import type { RuntimeInputMode, RuntimeQueuedInput, RuntimeTurnInputStore } from "@repo/agent-runtime";
+import { SessionKernel, type UserPart } from "@repo/agent-runtime";
 import type { Experimental_SteeringMessageUIPart } from "ai";
-import { and, eq, gt, inArray, sql } from "drizzle-orm";
+import { and, eq, gt } from "drizzle-orm";
 
 import { getDb } from "../../../infrastructure/persistence/index.js";
-import { threads, turnInputs, turnLeases, threadTurns } from "../../../infrastructure/persistence/schema.js";
+import { sessionTurnLeases, sessionTurns } from "../../../infrastructure/persistence/schema.js";
 import { ConflictError, NotFoundError } from "../../errors.js";
-import { getSessionAttachment } from "../../session-files.js";
-import { authorizedUserFilePart } from "../context/file-parts.js";
-import { withRunLease, type RunLeaseToken } from "./repository.js";
+import { runtimeSession } from "../../session-runtime.js";
+import { authorizedUserFilePart, sessionFileIdFromUrl } from "../context/file-parts.js";
 
-export type AgentRunInputState = "accepted" | "dispatching" | "delivered" | "not_delivered" | "unconfirmed";
+export type RuntimeInputMode = "follow-up" | "next-turn";
+
+export type AgentRunInputState = "accepted" | "delivered" | "not_delivered";
 export interface AgentRunInputView {
   clientMessageId: string;
   runId: string;
@@ -21,35 +22,25 @@ export interface AgentRunInputView {
   stepNumber: number | null;
   reason: string | null;
 }
-
-function view(row: typeof turnInputs.$inferSelect, turnStatus: string): AgentRunInputView {
-  let state = row.state as AgentRunInputState;
-  let reason = row.reason;
-  // Older stream finalizers could leave outstanding rows on an already terminal Turn.
-  if (["completed", "failed", "cancelled", "interrupted"].includes(turnStatus)) {
-    if (state === "accepted") {
-      state = "not_delivered";
-      reason = turnStatus === "cancelled" ? "aborted" : "finished";
-    } else if (state === "dispatching") {
-      state = reason ? "not_delivered" : "unconfirmed";
-      reason ??= "run ended before delivery was confirmed";
-    }
-  }
-  return {
-    clientMessageId: row.id,
-    runId: row.turnId,
-    mode: row.mode as RuntimeInputMode,
-    text: row.text,
-    state,
-    stepNumber: row.stepNumber,
-    reason,
-  };
+function control(mode: RuntimeInputMode): string {
+  return `turn-input:${mode}`;
 }
 
-// File metadata is assigned by the session. The immutable request identity is
-// the ordered sequence of user text and authorized resource URLs.
-function inputIdentity(parts: Experimental_SteeringMessageUIPart["parts"]) {
-  return parts.map((part) => (part.type === "file" ? ["file", part.url] : ["text", part.text]));
+function modeFromControl(value: unknown): RuntimeInputMode | null {
+  return value === control("follow-up") ? "follow-up" : value === control("next-turn") ? "next-turn" : null;
+}
+
+function display(parts: readonly UserPart[]): string {
+  return parts.map((part) => (part.kind === "text" ? part.text : (part.filename ?? part.ref ?? "file"))).join(" ");
+}
+
+function toUserParts(sessionId: string, parts: Experimental_SteeringMessageUIPart["parts"]): UserPart[] {
+  return parts.map((part) => {
+    if (part.type === "text") return { kind: "text", text: part.text };
+    const ref = sessionFileIdFromUrl(part.url, sessionId);
+    if (!ref) throw new ConflictError("invalid session attachment reference", "invalid_turn_input");
+    return { kind: "file", ref, filename: part.filename, mediaType: part.mediaType };
+  });
 }
 
 export async function acceptAgentRunInput(
@@ -63,77 +54,96 @@ export async function acceptAgentRunInput(
   signal?: AbortSignal,
 ): Promise<AgentRunInputView> {
   signal?.throwIfAborted();
-  return getDb().transaction(async (tx) => {
-    const [session] = await tx
-      .select({ id: threads.id })
-      .from(threads)
-      .where(eq(threads.id, input.sessionId))
-      .for("update");
-    if (!session) throw new NotFoundError("session not found");
-    const [run] = await tx.select().from(threadTurns).where(eq(threadTurns.id, input.runId)).for("update");
-    if (!run || run.threadId !== input.sessionId) {
-      throw new NotFoundError("agent run not found");
-    }
-    const [existing] = await tx
-      .select()
-      .from(turnInputs)
-      .where(and(eq(turnInputs.turnId, input.runId), eq(turnInputs.id, input.clientMessageId)));
-    if (existing) {
-      if (
-        existing.threadId !== input.sessionId ||
-        existing.mode !== input.mode ||
-        !isDeepStrictEqual(
-          inputIdentity(existing.parts ?? [{ type: "text", text: existing.text }]),
-          inputIdentity(input.parts),
-        )
-      ) {
-        throw new ConflictError("run input id is already bound to different content", "run_input_id_conflict");
-      }
-      return view(existing, run.status);
-    }
-    const [lease] = await tx
-      .select({
-        turnId: turnLeases.turnId,
-        closed: turnLeases.inputBoundaryClosed,
-      })
-      .from(turnLeases)
-      .where(and(eq(turnLeases.threadId, input.sessionId), gt(turnLeases.expiresAt, new Date())))
-      .for("update");
-    if (run.status !== "waiting" && (run.status !== "running" || lease?.turnId !== input.runId)) {
-      throw new ConflictError("agent run no longer accepts input", "agent_run_not_accepting_input");
-    }
-    if (run.status === "running" && lease?.closed)
-      throw new ConflictError("agent run is deciding whether to finish", "agent_run_input_boundary_closed", {
-        run_id: input.runId,
-      });
-    const parts = await Promise.all(
+  const [authorized, projection, lease] = await Promise.all([
+    Promise.all(
       input.parts.map((part) =>
-        part.type === "file"
-          ? authorizedUserFilePart(input.sessionId, part, (sessionId, fileId) =>
-              getSessionAttachment(sessionId, fileId, tx),
-            )
-          : part,
+        part.type === "file" ? authorizedUserFilePart(input.sessionId, part) : Promise.resolve(part),
       ),
-    );
-    const preview = parts.map((part) => (part.type === "text" ? part.text : part.filename)).join(" ");
-    const now = new Date();
-    await tx.insert(turnInputs).values({
-      turnId: input.runId,
-      id: input.clientMessageId,
-      threadId: input.sessionId,
-      mode: input.mode,
-      text: preview,
-      parts,
-      state: "accepted",
-      createdAt: sql`clock_timestamp()`,
-      updatedAt: now,
-    });
-    const [row] = await tx
+    ),
+    runtimeSession(input.sessionId).load(),
+    getDb()
       .select()
-      .from(turnInputs)
-      .where(and(eq(turnInputs.turnId, input.runId), eq(turnInputs.id, input.clientMessageId)));
-    if (!row) throw new Error("run input admission was not persisted");
-    return view(row, run.status);
+      .from(sessionTurnLeases)
+      .where(
+        and(
+          eq(sessionTurnLeases.sessionId, input.sessionId),
+          eq(sessionTurnLeases.turnId, input.runId),
+          gt(sessionTurnLeases.expiresAt, new Date()),
+        ),
+      )
+      .limit(1),
+  ]);
+  const turn = projection.view.turns[input.runId];
+  if (!turn) throw new NotFoundError("agent run not found");
+  if (turn.status !== "running" || lease.length === 0) {
+    throw new ConflictError("agent run no longer accepts input", "agent_run_not_accepting_input");
+  }
+  const parts = toUserParts(input.sessionId, authorized);
+  const existing = projection.view.deliveries[input.clientMessageId];
+  if (existing) {
+    const existingMode =
+      existing.source && "control" in existing.source ? modeFromControl(existing.source.control) : null;
+    if (existingMode !== input.mode || !isDeepStrictEqual(existing.parts, parts)) {
+      throw new ConflictError("run input id is already bound to different content", "run_input_id_conflict");
+    }
+    return {
+      clientMessageId: input.clientMessageId,
+      runId: input.runId,
+      mode: input.mode,
+      text: display(parts),
+      state:
+        existing.status === "admitted" ? "accepted" : existing.status === "consumed" ? "delivered" : "not_delivered",
+      stepNumber: null,
+      reason: existing.reason ?? null,
+    };
+  }
+  await runtimeSession(input.sessionId).transition(
+    { at: new Date().toISOString(), commitId: `${input.clientMessageId}:admitted` },
+    (view) =>
+      SessionKernel.admitTurnInput(view, {
+        turnId: input.runId,
+        deliveryId: input.clientMessageId,
+        mode: input.mode,
+        parts,
+        principal: { id: "conversation-user", type: "user" },
+      }),
+  );
+  return {
+    clientMessageId: input.clientMessageId,
+    runId: input.runId,
+    mode: input.mode,
+    text: display(parts),
+    state: "accepted",
+    stepNumber: null,
+    reason: null,
+  };
+}
+
+function inputViews(
+  sessionId: string,
+  runId: string,
+  view: Awaited<ReturnType<ReturnType<typeof runtimeSession>["load"]>>["view"],
+): AgentRunInputView[] {
+  return Object.values(view.deliveries).flatMap((delivery) => {
+    const mode = delivery.source && "control" in delivery.source ? modeFromControl(delivery.source.control) : null;
+    if (!mode || (delivery.turnId !== undefined && delivery.turnId !== runId)) return [];
+    const parts = delivery.parts ?? [];
+    return [
+      {
+        clientMessageId: delivery.deliveryId,
+        runId,
+        mode,
+        text: display(parts),
+        state:
+          delivery.status === "admitted"
+            ? ("accepted" as const)
+            : delivery.status === "consumed"
+              ? ("delivered" as const)
+              : ("not_delivered" as const),
+        stepNumber: null,
+        reason: delivery.reason ?? null,
+      },
+    ];
   });
 }
 
@@ -142,130 +152,16 @@ export async function getAgentRunInput(input: {
   runId: string;
   clientMessageId: string;
 }): Promise<AgentRunInputView> {
-  const [row] = await getDb()
-    .select({ input: turnInputs, turnStatus: threadTurns.status })
-    .from(turnInputs)
-    .innerJoin(threadTurns, eq(threadTurns.id, turnInputs.turnId))
-    .where(
-      and(
-        eq(turnInputs.turnId, input.runId),
-        eq(turnInputs.id, input.clientMessageId),
-        eq(turnInputs.threadId, input.sessionId),
-      ),
-    );
-  if (!row) throw new NotFoundError("run input not found");
-  return view(row.input, row.turnStatus);
+  const projection = await runtimeSession(input.sessionId).load();
+  const found = inputViews(input.sessionId, input.runId, projection.view).find(
+    (candidate) => candidate.clientMessageId === input.clientMessageId,
+  );
+  if (!found) throw new NotFoundError("run input not found");
+  return found;
 }
 
 export async function listAgentRunInputs(input: { sessionId: string; runId: string }): Promise<AgentRunInputView[]> {
-  const rows = await getDb()
-    .select({ input: turnInputs, turnStatus: threadTurns.status })
-    .from(turnInputs)
-    .innerJoin(threadTurns, eq(threadTurns.id, turnInputs.turnId))
-    .where(and(eq(turnInputs.turnId, input.runId), eq(turnInputs.threadId, input.sessionId)))
-    .orderBy(turnInputs.createdAt);
-  if (rows.length === 0) {
-    const [run] = await getDb()
-      .select({ id: threadTurns.id })
-      .from(threadTurns)
-      .where(and(eq(threadTurns.id, input.runId), eq(threadTurns.threadId, input.sessionId)));
-    if (!run) throw new NotFoundError("agent run not found");
-  }
-  return rows.map((row) => view(row.input, row.turnStatus));
-}
-
-export function agentRunInputStore(
-  token: RunLeaseToken,
-  recoveredParts?: ReadonlySet<string>,
-  projectParts?: (input: RuntimeQueuedInput) => Promise<RuntimeQueuedInput["parts"]>,
-): RuntimeTurnInputStore {
-  const { runId } = token;
-  return {
-    async take(boundary) {
-      const inputs = await withRunLease(token, async (tx) => {
-        // Admission takes this same lease lock before inserting. No accepted row
-        // can land between this drain and the SDK's decision to stop.
-        if (boundary === "step-end") {
-          await tx.update(turnLeases).set({ inputBoundaryClosed: true }).where(eq(turnLeases.turnId, runId));
-        }
-        const pending = and(eq(turnInputs.turnId, runId), eq(turnInputs.state, "accepted"));
-        // A replay-safe recovery starts from its committed journal prefix. A
-        // native receipt can precede that checkpoint, or survive only in it.
-        const committed = boundary === "start" ? recoveredParts : undefined;
-        if (committed?.size) {
-          await tx
-            .update(turnInputs)
-            .set({ state: "delivered", reason: null, updatedAt: new Date() })
-            .where(and(eq(turnInputs.turnId, runId), inArray(turnInputs.id, [...committed])));
-        }
-        const rows = await tx
-          .select({
-            id: turnInputs.id,
-            mode: turnInputs.mode,
-            text: turnInputs.text,
-            parts: turnInputs.parts,
-            state: turnInputs.state,
-          })
-          .from(turnInputs)
-          .where(
-            committed
-              ? and(eq(turnInputs.turnId, runId), inArray(turnInputs.state, ["accepted", "delivered"]))
-              : pending,
-          )
-          .orderBy(turnInputs.createdAt, turnInputs.id);
-        if (rows.some((row) => row.state === "accepted")) {
-          await tx.update(turnInputs).set({ state: "dispatching", reason: null, updatedAt: new Date() }).where(pending);
-        }
-        return rows
-          .filter((row) => !committed?.has(row.id))
-          .map(({ id, text, parts, mode, state }) => ({
-            id,
-            parts: parts ?? [{ type: "text" as const, text }],
-            mode: state === "delivered" ? "follow-up" : (mode as RuntimeInputMode),
-          }));
-      });
-      if (!projectParts) return inputs;
-      const ready: RuntimeQueuedInput[] = [];
-      for (const input of inputs) {
-        if (!input.parts.some((part) => part.type === "file")) {
-          ready.push(input);
-          continue;
-        }
-        try {
-          ready.push({ ...input, parts: await projectParts(input) });
-        } catch (error) {
-          // This attachment failed before SDK handoff. Preserve the running task and other inputs.
-          const rejected = await withRunLease(token, (tx) =>
-            tx
-              .update(turnInputs)
-              .set({ state: "not_delivered", reason: "attachment_unavailable", updatedAt: new Date() })
-              .where(
-                and(eq(turnInputs.turnId, runId), eq(turnInputs.id, input.id), eq(turnInputs.state, "dispatching")),
-              )
-              .returning({ id: turnInputs.id }),
-          );
-          // A previously delivered message is part of recovered history and must be replayed.
-          if (!rejected.length) throw error;
-        }
-      }
-      return ready;
-    },
-    async open() {
-      await withRunLease(token, (tx) =>
-        tx.update(turnLeases).set({ inputBoundaryClosed: false }).where(eq(turnLeases.turnId, runId)),
-      );
-    },
-    async settle(receipt) {
-      await withRunLease(token, (tx) =>
-        tx
-          .update(turnInputs)
-          .set(
-            receipt.type === "delivered"
-              ? { state: "delivered", stepNumber: receipt.stepNumber, reason: null, updatedAt: new Date() }
-              : { reason: receipt.reason, updatedAt: new Date() },
-          )
-          .where(and(eq(turnInputs.turnId, runId), eq(turnInputs.id, receipt.id), eq(turnInputs.state, "dispatching"))),
-      );
-    },
-  };
+  const projection = await runtimeSession(input.sessionId).load();
+  if (!projection.view.turns[input.runId]) throw new NotFoundError("agent run not found");
+  return inputViews(input.sessionId, input.runId, projection.view);
 }

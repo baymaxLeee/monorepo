@@ -1,6 +1,6 @@
 # 当前决策：Runtime durable Job 与视频工作流
 
-状态：当前。Runtime worker 执行可恢复 Job；Runtime server 的交互 `ToolLoopAgent` 不进入 Workflow。
+状态：当前。Runtime worker 执行可恢复 Job；Runtime server 的交互 Turn/Step/Call 状态机不进入 Workflow。
 
 ## 执行边界
 
@@ -18,7 +18,7 @@
 
 task admission 与 Workflow `start()` 不是跨数据库事务。业务 task row 先作为持久 dispatch intent 落库；`start()` 超时或异常保持 queued，由周期 reconciler 重试。每个候选 run 在任何业务/付费副作用前通过 `claimTaskStep` 原子绑定 task，未取得 claim 的重复 run 失败并被取消。该模式允许多建无副作用的候选 run，不声称 World 与业务库 exactly-once；告警与积压监控必须覆盖长期 queued admission。
 
-普通问答、Bash、artifact、workspace 保存和普通审批都由 runtime-server inline ToolLoop 执行。只有必须跨 Turn、进程、部署或长等待继续的 detached Job 才进入 Workflow。Worker 受理后返回稳定任务 ID。媒体工具通过该 ID 持续观察同一任务，直到发布 Session file 才结束工具调用。
+普通问答、Bash、artifact、workspace 保存和普通审批都由 runtime-server 的共享 Turn/Step/Call 状态机执行。只有必须跨 Turn、进程、部署或长等待继续的 detached Job 才进入 Workflow。Worker 受理后返回稳定任务 ID。媒体工具通过该 ID 持续观察同一任务，直到发布 Session file 才结束工具调用。
 
 ## 媒体生成
 

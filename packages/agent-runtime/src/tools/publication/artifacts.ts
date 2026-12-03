@@ -121,15 +121,24 @@ function projectedFiles(uiKind: unknown, outcome: unknown): unknown[] {
   return [];
 }
 
+/** Rebuild the same published-file parts from a settled journal Call that the live stream emitted. */
+export function projectToolFiles(toolMetadata: unknown, output: unknown): PublishedWorkspaceFile[] {
+  if (!toolMetadata || typeof toolMetadata !== "object" || Array.isArray(toolMetadata)) return [];
+  const agent = (toolMetadata as Record<string, unknown>).agent;
+  if (!agent || typeof agent !== "object" || Array.isArray(agent)) return [];
+  const uiKind = (agent as Record<string, unknown>).uiKind;
+  return projectedFiles(uiKind, toolOutcomeData(output)).flatMap((value) => {
+    const file = publishedWorkspaceFile(value);
+    return file === null ? [] : [file];
+  });
+}
+
 /** Project the trusted terminal tool result into an ordered, persistent UI data part. */
 export function fileDataChunks(chunk: UIMessageChunk): UIMessageChunk[] {
   if (chunk.type !== "tool-output-available" || chunk.preliminary) return [];
-  const agent = chunk.toolMetadata?.agent;
-  if (!agent || typeof agent !== "object" || Array.isArray(agent)) return [];
-  const uiKind = (agent as Record<string, unknown>).uiKind;
-  const outcome = toolOutcomeData(chunk.output);
-  return projectedFiles(uiKind, outcome).flatMap((value) => {
-    const data = publishedWorkspaceFile(value);
-    return data ? ([{ type: "data-file", id: data.file_id, data } as UIMessageChunk] as UIMessageChunk[]) : [];
-  });
+  return projectToolFiles(chunk.toolMetadata, chunk.output).map((data) => ({
+    type: "data-file",
+    id: data.file_id,
+    data,
+  }));
 }

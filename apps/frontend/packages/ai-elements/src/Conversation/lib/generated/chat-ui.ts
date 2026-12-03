@@ -79,7 +79,7 @@ export const chatDataPartSchemas = {
       reason: z.enum(["dns", "timeout", "connection_reset", "incomplete_stream", "provider_unavailable"]),
     })
     .strict(),
-  "thread-settings": z
+  "session-settings": z
     .object({
       providerId: z.string().min(1).max(32),
       reasoningEffort: z.enum(["none", "minimal", "low", "medium", "high", "xhigh", "max"]),

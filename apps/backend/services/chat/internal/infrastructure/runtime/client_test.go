@@ -33,6 +33,7 @@ func TestClientForwardsRequestMetadataAndUsesOnlyChatIdentity(t *testing.T) {
 	headers.Set("X-Auth-Workspace-Role", "member")
 	headers.Set("X-Auth-Roles", "user")
 	headers.Set("X-Auth-Unrecognized", "untrusted")
+	headers.Set("X-Authenticated-User-ID", "untrusted")
 	headers.Set("Content-Type", "application/json")
 	headers.Set("traceparent", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
 	headers.Set("tracestate", "vendor=value")
@@ -40,8 +41,9 @@ func TestClientForwardsRequestMetadataAndUsesOnlyChatIdentity(t *testing.T) {
 	headers.Set("X-Internal-Token", "untrusted")
 	response, err := client.Do(context.Background(), application.RuntimeRequest{
 		Method: http.MethodPost, Path: "/v1/sessions/session/forks?cursor=3",
-		Headers: headers,
-		Body:    strings.NewReader(`{"ok":true}`),
+		Headers:             headers,
+		Body:                strings.NewReader(`{"ok":true}`),
+		AuthenticatedUserID: "trusted-user",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -55,8 +57,9 @@ func TestClientForwardsRequestMetadataAndUsesOnlyChatIdentity(t *testing.T) {
 	}
 	for name, want := range map[string]string{
 		"X-Caller-Service": "chat", "X-Internal-Token": "chat-token", "Content-Type": "application/json",
-		"traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
-		"tracestate":  "vendor=value",
+		"traceparent":             "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+		"tracestate":              "vendor=value",
+		"X-Authenticated-User-ID": "trusted-user",
 	} {
 		if got := captured.Header.Get(name); got != want {
 			t.Fatalf("%s = %q, want %q", name, got, want)

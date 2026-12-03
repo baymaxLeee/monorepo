@@ -44,8 +44,6 @@ const props: Omit<ChatMessageViewProps, "message"> = {
   streaming: true,
   onOpenArtifact: vi.fn(),
   onOpenFile: vi.fn(),
-  onAnswerClientTool: vi.fn(),
-  onToolApproval: vi.fn(),
   busy: false,
 };
 const paragraphs = Array.from({ length: 30 }, (_, index) => `已完成的第 ${index} 段。`).join("\n\n");

@@ -3,7 +3,6 @@ import { Button } from "@repo/design-system";
 import { getDesktopBridge } from "@repo/runtime/desktop";
 import { type MouseEvent, type RefObject, type ComponentProps, type ReactNode, useCallback, useState } from "react";
 
-import { type ClientToolContinuation, useClientToolContinuation } from "../hooks/useClientToolContinuation";
 import { useMessageFeedback } from "../hooks/useMessageFeedback";
 import { useSourceAction } from "../hooks/useSourceAction";
 import { MCPAppContext, type createMCPAppContext } from "../lib/mcp-app-context";
@@ -36,9 +35,8 @@ export function ConversationSessionView({
   pendingInputs,
   promptRef,
   appContext,
-  clientToolContinuation,
   ...stream
-}: Omit<ComponentProps<typeof ChatStream>, "onAnswerClientTool" | "onToolApproval" | "onFeedback" | "ratings"> & {
+}: Omit<ComponentProps<typeof ChatStream>, "onFeedback" | "ratings"> & {
   feedbackMode: "local" | "cloud";
   verifyFeedbackReply?: Parameters<typeof useMessageFeedback>[2];
   title: string;
@@ -49,7 +47,6 @@ export function ConversationSessionView({
   appContext?: ReturnType<typeof createMCPAppContext>;
   promptRef?: RefObject<PromptInputRef | null>;
   pendingInputs?: readonly PendingAgentInput[];
-  clientToolContinuation: ClientToolContinuation;
 }) {
   const [activePlan, setActivePlan] = useState<ActivePlanState | null>(null);
   const conversationId = stream.conversationId;
@@ -66,7 +63,6 @@ export function ConversationSessionView({
   );
   const resolveSourceAction = useSourceAction(conversationId);
   const displayedPlan = activePlan?.conversationId === conversationId ? activePlan.plan : null;
-  const continuation = useClientToolContinuation(stream.chat, clientToolContinuation);
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden" onClick={openDesktopLink}>
       {headerAction ? (
@@ -82,21 +78,16 @@ export function ConversationSessionView({
       <MCPAppContext.Provider value={appContext}>
         <MCPAppComposer.Provider value={promptRef}>
           <ChatStream
-            inputReceipts={pendingInputs?.filter(
-              (input) => input.state === "not_delivered" || input.state === "unconfirmed",
-            )}
+            inputReceipts={pendingInputs?.filter((input) => input.state === "not_delivered")}
             resolveSourceAction={resolveSourceAction}
             {...stream}
             ratings={feedback.query.data?.ratings}
             onFeedback={feedback.query.data ? feedback.save : undefined}
             onActivePlanChange={onActivePlanChange}
-            {...continuation}
           />
         </MCPAppComposer.Provider>
       </MCPAppContext.Provider>
-      <PendingInputStack
-        inputs={pendingInputs?.filter((input) => input.state === "accepted" || input.state === "dispatching") ?? []}
-      />
+      <PendingInputStack inputs={pendingInputs?.filter((input) => input.state === "accepted") ?? []} />
       {feedback.query.isError && (
         <div role="alert" className="mx-auto flex items-center gap-2 text-sm">
           读取评价失败

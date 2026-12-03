@@ -1,5 +1,68 @@
+import { validateResolvedSnapshot, type ResolvedTurnPluginSnapshot } from "@repo/agent-runtime";
+import { z } from "zod";
+
+import type { TurnCapabilities } from "../../application/agent/runs/capabilities.js";
 import { getServerSettings } from "../../config/server.js";
-import { providerCapabilitySchema } from "../provider/capability.js";
+import { mediaCapabilitiesSchema, providerCapabilitySchema } from "../provider/capability.js";
+
+const skillFileSchema = z.union([
+  z.object({ storageKind: z.literal("inline"), mimeType: z.string().nullable(), content: z.string() }).strict(),
+  z
+    .object({
+      storageKind: z.literal("asset"),
+      mimeType: z.string().nullable(),
+      assetId: z.string().min(1),
+      revisionId: z.string().min(1),
+      sizeBytes: z.number().int().nonnegative(),
+      sha256: z.string().regex(/^[a-f0-9]{64}$/),
+      url: z.string().min(1),
+    })
+    .strict(),
+]);
+
+const renewedTurnCapabilitiesSchema = z
+  .object({
+    provider: providerCapabilitySchema,
+    media: mediaCapabilitiesSchema,
+    plugins: z.unknown().transform((value, context): ResolvedTurnPluginSnapshot => {
+      try {
+        validateResolvedSnapshot(value as ResolvedTurnPluginSnapshot);
+        return value as ResolvedTurnPluginSnapshot;
+      } catch (error) {
+        context.addIssue({
+          code: "custom",
+          message: error instanceof Error ? error.message : "invalid plugin snapshot",
+        });
+        return z.NEVER;
+      }
+    }),
+    skills: z
+      .array(
+        z
+          .object({
+            id: z.string().min(1).max(128),
+            name: z.string().min(1).max(128),
+            description: z.string().max(4_096),
+            body: z.string().min(1).max(1_048_576),
+            files: z.record(z.string().min(1).max(1_024), skillFileSchema),
+          })
+          .strict(),
+      )
+      .max(64),
+    memories: z
+      .array(
+        z
+          .object({
+            id: z.string().min(1).max(32),
+            category: z.string().min(1).max(40),
+            content: z.string().min(1).max(2_000),
+            confidence: z.number().int().min(0).max(100),
+          })
+          .strict(),
+      )
+      .max(64),
+  })
+  .strict();
 
 export async function resolveStepProvider(sessionId: string, providerId: string, signal?: AbortSignal) {
   const settings = getServerSettings();
@@ -17,4 +80,40 @@ export async function resolveStepProvider(sessionId: string, providerId: string,
   if (capability.id !== providerId || (capability.providerKind ?? "chat") !== "chat")
     throw new Error("Step provider authorization returned a different model provider");
   return capability;
+}
+
+export async function renewTurnCapabilities(
+  sessionId: string,
+  providerId: string,
+  pluginActivations: readonly { pluginId: string; bindings?: Readonly<Record<string, string>> }[],
+  signal?: AbortSignal,
+  fetcher: typeof fetch = fetch,
+): Promise<TurnCapabilities> {
+  const settings = getServerSettings();
+  const response = await fetcher(
+    `${settings.chatServiceUrl}/internal/sessions/${encodeURIComponent(sessionId)}/capabilities`,
+    {
+      method: "POST",
+      signal,
+      redirect: "error",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Caller-Service": "runtime",
+        "X-Internal-Token": settings.internalApiToken,
+      },
+      body: JSON.stringify({
+        provider_id: providerId,
+        plugin_activations: pluginActivations.map((activation) => ({
+          plugin_id: activation.pluginId,
+          ...(activation.bindings === undefined ? {} : { bindings: activation.bindings }),
+        })),
+      }),
+    },
+  );
+  if (!response.ok) throw new Error(`Turn capability authorization failed (HTTP ${response.status})`);
+  const capabilities = renewedTurnCapabilitiesSchema.parse(await response.json());
+  if (capabilities.provider.id !== providerId || (capabilities.provider.providerKind ?? "chat") !== "chat") {
+    throw new Error("Turn capability authorization returned a different model provider");
+  }
+  return capabilities;
 }

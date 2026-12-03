@@ -107,8 +107,9 @@ closer AGENTS file. See the
 - Agent assembly is not a product or runtime concept. Do not add configurable
   Agents/Bots, factories/profiles, resolved-Agent contracts or per-Agent
   capability selection. Runtime and lower-level harness changes must follow the
-  current [Agent Runtime decision](docs/ADR/agent-runtime.md), preserve the single
-  AI SDK loop and verify unfamiliar choices against the referenced primary sources.
+  current [Agent Runtime decision](docs/ADR/agent-runtime.md), preserve one shared
+  Turn/Step state machine with AI SDK model/message primitives and verify unfamiliar
+  choices against the referenced primary sources.
 - Reuse official AI SDK message, stream, tool and artifact primitives. Verify
   unfamiliar APIs against installed types/source; do not invent limits or
   orchestration policy.

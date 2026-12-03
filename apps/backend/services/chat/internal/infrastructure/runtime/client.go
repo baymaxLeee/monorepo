@@ -42,6 +42,9 @@ func (client *Client) Do(ctx context.Context, request application.RuntimeRequest
 	if contentType := request.Headers.Get("Content-Type"); contentType != "" {
 		upstream.Header.Set("Content-Type", contentType)
 	}
+	if request.AuthenticatedUserID != "" {
+		upstream.Header.Set("X-Authenticated-User-ID", request.AuthenticatedUserID)
+	}
 	upstream.Header.Set("X-Caller-Service", "chat")
 	upstream.Header.Set("X-Internal-Token", client.internalToken)
 	return client.httpClient.Do(upstream)

@@ -12,6 +12,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { ChatComposerControlsProps } from "../../components/ChatComposerControls";
 import type { ChatMessageViewProps } from "../../components/ChatMessageView";
 import type * as ConversationModule from "../../hooks/useConversationChat";
+import type { InteractionResponseController } from "../../hooks/useInteractionResponseController";
 import { ChatSession } from "./Chat";
 
 const state = vi.hoisted(() => ({
@@ -26,8 +27,6 @@ const state = vi.hoisted(() => ({
   setMessages: vi.fn(),
   stop: vi.fn(),
   resumeStream: vi.fn(),
-  addToolOutput: vi.fn(),
-  addToolApprovalResponse: vi.fn(),
   cancel: vi.fn(),
   submitInput: vi.fn(),
   getInput: vi.fn(),
@@ -144,14 +143,12 @@ vi.mock("@repo/design-system", () => ({
 vi.mock("../../components/ChatMessageView", () => ({
   ChatMessageView: ({
     message,
-    onAnswerClientTool,
-    onToolApproval,
+    interactionController,
     busy,
     onEditMessage,
   }: {
     message: UIMessage;
-    onAnswerClientTool: (toolName: string, toolCallId: string, output: unknown) => void;
-    onToolApproval: (id: string, approved: boolean) => void;
+    interactionController?: InteractionResponseController;
     busy: boolean;
     onEditMessage: ChatMessageViewProps["onEditMessage"];
   }) => {
@@ -162,10 +159,26 @@ vi.mock("../../components/ChatMessageView", () => ({
     return (
       <div data-testid={message.id} data-busy={busy}>
         {text}
-        <button onClick={() => onAnswerClientTool("ask_user", "ask", { answers: { scope: { answers: ["云端"] } } })}>
+        <button
+          onClick={() => {
+            const binding = interactionController?.bindingFor(message.id, "ask");
+            if (binding)
+              void interactionController?.submit(binding, {
+                data: { answers: { scope: { answers: ["云端"] } } },
+              });
+          }}
+        >
           回答客户端工具
         </button>
-        <button onClick={() => onToolApproval("approval", true)}>授权</button>
+        <button
+          onClick={() => {
+            const binding = interactionController?.bindingFor(message.id, "approval");
+            if (binding?.approvalOptions)
+              void interactionController?.submit(binding, { optionId: binding.approvalOptions.acceptOptionId });
+          }}
+        >
+          授权
+        </button>
       </div>
     );
   },
@@ -287,7 +300,6 @@ beforeEach(() => {
   state.promptClear.mockReset();
   state.sendMessage.mockReset();
   state.sendMessage.mockResolvedValue(undefined);
-  state.addToolOutput.mockReset();
   state.updateModel.mockReset();
   state.updatePolicy.mockReset();
   state.updateTurn.mockReset();
@@ -441,31 +453,43 @@ test("hydrating an advertised UI tool never executes an action or submits a resu
   ];
   await publish();
   expect(executor).not.toHaveBeenCalled();
-  expect(state.addToolOutput).not.toHaveBeenCalled();
 });
 
-test("cloud conversations provide request options to the shared client-tool continuation", async () => {
+test("cloud conversations submit exact Interaction responses without forwarding request options", async () => {
   state.status = "ready";
   const requestBody = { client_capabilities: { ui_agent: "ui-sdk" } };
+  const submitInteractionResponse = vi.fn(async () => {});
   render(
     <MemoryRouter>
-      <ChatSession conversationId="conversation" requestBody={requestBody} />
+      <ChatSession
+        conversationId="conversation"
+        requestBody={requestBody}
+        interactionBindings={[
+          {
+            assistantMessageId: "live",
+            toolCallId: "ask",
+            interactionId: "question",
+            subjectRevision: 2,
+            idempotencyKey: "question-response",
+            status: "open",
+          },
+        ]}
+        submitInteractionResponse={submitInteractionResponse}
+      />
     </MemoryRouter>,
   );
   await waitFor(() => expect(screen.getByText("Test")).toBeTruthy());
 
   fireEvent.click(screen.getByRole("button", { name: "回答客户端工具" }));
 
-  expect(state.addToolOutput).toHaveBeenCalledWith({
-    tool: "ask_user",
-    toolCallId: "ask",
-    output: {
-      ok: true,
-      status: "completed",
-      data: { answers: { scope: { answers: ["云端"] } } },
-    },
-    options: { body: requestBody },
-  });
+  await waitFor(() =>
+    expect(submitInteractionResponse).toHaveBeenCalledWith({
+      interactionId: "question",
+      subjectRevision: 2,
+      idempotencyKey: "question-response",
+      value: { data: { answers: { scope: { answers: ["云端"] } } } },
+    }),
+  );
 });
 
 test("editing a message on HTTP preserves its target and generates a new message id", async () => {
@@ -695,7 +719,7 @@ test("a live text delta does not render unchanged historical messages", async ()
   expect(state.messageRenders).toEqual(["live"]);
 });
 
-test("ready status and changed request options reach memoized controls and tool actions", async () => {
+test("ready status reaches memoized controls", async () => {
   state.serverActiveRunId = null;
   await mount();
   expect(screen.queryByText("云端")).toBeNull();
@@ -704,12 +728,6 @@ test("ready status and changed request options reach memoized controls and tool 
   await publish();
   expect(screen.getByRole("textbox").getAttribute("data-loading")).toBe("false");
   expect(screen.getByTestId("live").getAttribute("data-busy")).toBe("false");
-  fireEvent.click(screen.getByRole("button", { name: "授权" }));
-  expect(state.addToolApprovalResponse).toHaveBeenCalledWith({
-    id: "approval",
-    approved: true,
-    options: { body: {} },
-  });
 });
 
 test("a suspended transcript update does not block edits or cancellation", async () => {

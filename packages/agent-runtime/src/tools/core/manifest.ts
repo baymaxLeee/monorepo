@@ -7,7 +7,7 @@ import {
 import type { ToolSet } from "ai";
 import { z } from "zod";
 
-import { retryTransientNetwork } from "../../turn/model-retry.js";
+import { retryTransientNetwork } from "../../model/retry.js";
 import {
   isToolEmission,
   normalizeToolIssue,

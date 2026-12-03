@@ -1,7 +1,7 @@
 import { and, eq } from "drizzle-orm";
 
 import { getDb } from "../infrastructure/persistence/index.js";
-import { sandboxWorkspaceCheckout as checkout } from "../infrastructure/persistence/schema.js";
+import { sessionSandboxWorkspaceCheckout } from "../infrastructure/persistence/schema.js";
 import type { SessionFile } from "./session-files.js";
 
 export interface WorkspaceAttempt {
@@ -14,23 +14,33 @@ export type WorkspaceCheckoutFile = Pick<
   "workspace_path" | "id" | "path_generation" | "etag" | "sha256" | "size"
 >;
 
-export async function readWorkspaceCheckout(scope: WorkspaceAttempt): Promise<WorkspaceCheckoutFile[]> {
+export async function readWorkspaceCheckout(
+  sessionId: string,
+  scope: WorkspaceAttempt,
+): Promise<WorkspaceCheckoutFile[]> {
   return getDb()
     .select({
-      workspace_path: checkout.workspacePath,
-      id: checkout.fileId,
-      path_generation: checkout.pathGeneration,
-      etag: checkout.etag,
-      sha256: checkout.sha256,
-      size: checkout.sizeBytes,
+      workspace_path: sessionSandboxWorkspaceCheckout.workspacePath,
+      id: sessionSandboxWorkspaceCheckout.fileId,
+      path_generation: sessionSandboxWorkspaceCheckout.pathGeneration,
+      etag: sessionSandboxWorkspaceCheckout.etag,
+      sha256: sessionSandboxWorkspaceCheckout.sha256,
+      size: sessionSandboxWorkspaceCheckout.sizeBytes,
     })
-    .from(checkout)
-    .where(and(eq(checkout.turnId, scope.runId), eq(checkout.attemptEpoch, BigInt(scope.attemptEpoch))));
+    .from(sessionSandboxWorkspaceCheckout)
+    .where(
+      and(
+        eq(sessionSandboxWorkspaceCheckout.sessionId, sessionId),
+        eq(sessionSandboxWorkspaceCheckout.turnId, scope.runId),
+        eq(sessionSandboxWorkspaceCheckout.attemptEpoch, BigInt(scope.attemptEpoch)),
+      ),
+    );
 }
 
 type Transaction = Parameters<Parameters<ReturnType<typeof getDb>["transaction"]>[0]>[0];
 
 export async function recordWorkspaceCheckout(
+  sessionId: string,
   scope: WorkspaceAttempt,
   file: WorkspaceCheckoutFile,
   db: Transaction | ReturnType<typeof getDb> = getDb(),
@@ -43,12 +53,21 @@ export async function recordWorkspaceCheckout(
     sizeBytes: file.size,
   };
   await db
-    .insert(checkout)
+    .insert(sessionSandboxWorkspaceCheckout)
     .values({
+      sessionId,
       turnId: scope.runId,
       attemptEpoch: BigInt(scope.attemptEpoch),
       workspacePath: file.workspace_path,
       ...version,
     })
-    .onConflictDoUpdate({ target: [checkout.turnId, checkout.attemptEpoch, checkout.workspacePath], set: version });
+    .onConflictDoUpdate({
+      target: [
+        sessionSandboxWorkspaceCheckout.sessionId,
+        sessionSandboxWorkspaceCheckout.turnId,
+        sessionSandboxWorkspaceCheckout.attemptEpoch,
+        sessionSandboxWorkspaceCheckout.workspacePath,
+      ],
+      set: version,
+    });
 }

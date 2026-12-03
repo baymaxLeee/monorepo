@@ -1,6 +1,14 @@
 import type { ToolSet } from "ai";
 
-export type ToolCapability = "search" | "files" | "planning" | "interaction" | "media" | "memory" | "external";
+export type ToolCapability =
+  | "search"
+  | "files"
+  | "planning"
+  | "interaction"
+  | "delegation"
+  | "media"
+  | "memory"
+  | "external";
 
 export type ToolEffect = "read" | "write" | "add" | "update" | "destructive" | "none" | "unknown";
 export type ToolTrust = "closed" | "private-untrusted" | "open-world" | "unknown";

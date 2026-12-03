@@ -4,8 +4,10 @@ import test from "node:test";
 import type { LanguageModelV4, LanguageModelV4StreamPart } from "@ai-sdk/provider";
 import type { UIMessage } from "ai";
 
-import { createModelStreamRetryPolicy } from "../turn/model-retry.js";
+import { createModelStreamRetryPolicy } from "../model/retry.js";
 import { compactRuntimeHistory } from "./compaction.js";
+
+const runModel: Parameters<typeof compactRuntimeHistory>[0]["runModel"] = (invoke) => invoke();
 
 const finish: LanguageModelV4StreamPart = {
   type: "finish",
@@ -44,6 +46,7 @@ test("preserves nested steering text and file metadata in compaction input", asy
   };
 
   await compactRuntimeHistory({
+    runModel,
     model,
     limits: { contextWindow: 2_000, maxOutputTokens: 512 },
     messages: [
@@ -105,6 +108,7 @@ test("feeds every chunk of an oversized single message to the compactor", async 
   ];
 
   const result = await compactRuntimeHistory({
+    runModel,
     model,
     limits: { contextWindow: 2_000, maxOutputTokens: 512 },
     messages,
@@ -143,6 +147,7 @@ test("accepts the compactor's plain-text summary without requiring structured ou
   };
 
   const result = await compactRuntimeHistory({
+    runModel,
     model,
     limits: { contextWindow: 2_000, maxOutputTokens: 512 },
     messages: [{ id: "old", role: "user", parts: [{ type: "text", text: "important history" }] }],
@@ -180,6 +185,7 @@ test("gives reasoning and summary text the provider output budget while bounding
   };
 
   const result = await compactRuntimeHistory({
+    runModel,
     model,
     limits: { contextWindow: 128_000, maxOutputTokens: 32_000 },
     messages: [{ id: "old", role: "user", parts: [{ type: "text", text: "important history" }] }],
@@ -223,6 +229,7 @@ test("retries only the interrupted compaction model call", async () => {
   };
 
   const result = await compactRuntimeHistory({
+    runModel,
     model,
     limits: { contextWindow: 2_000, maxOutputTokens: 512 },
     messages: [{ id: "old", role: "user", parts: [{ type: "text", text: "important history" }] }],

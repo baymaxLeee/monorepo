@@ -9,14 +9,14 @@ import {
   type RuntimeTokenUsage,
 } from "@repo/agent-runtime";
 import type { ToolSet, UIMessage } from "ai";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, desc, eq } from "drizzle-orm";
 
 import type { LanguageProviderSnapshot } from "#runtime/provider-model";
 
 import { getDb } from "../../../infrastructure/persistence/index.js";
-import { contextCheckpoints, threadFiles } from "../../../infrastructure/persistence/schema.js";
+import { sessionContextCheckpoints, sessionFiles } from "../../../infrastructure/persistence/schema.js";
 import { ConflictError } from "../../errors.js";
-import { withRunLease, type RunLeaseToken, type RuntimeTransaction } from "../runs/repository.js";
+import { withRunLease, type RunLeaseToken, type RuntimeTransaction } from "../runs/physical.js";
 import { transformFilePartsForModel } from "./model-files.js";
 
 type AnyUIMessage = UIMessage<unknown, any, any>;
@@ -38,6 +38,11 @@ export type ExpectedContextGeneration = Pick<
   "instructionDigest" | "toolCatalogDigest" | "workspaceDigest" | "compactorVersion" | "remoteBinding"
 >;
 
+export interface ContextCheckpointIdentity {
+  contextChangeId: string;
+  coveredTurnId: string | null;
+}
+
 export function assertContextGeneration(
   binding: ContextProjectionBinding,
   expected: ExpectedContextGeneration | undefined,
@@ -55,6 +60,47 @@ export function assertContextGeneration(
       "resume_generation_conflict",
     );
   }
+}
+
+export async function resolveContextProjectionBinding(input: {
+  sessionId: string;
+  historyRevision: number;
+  historyDigest: string;
+  instructionDigest: string;
+  toolCatalogDigest: string;
+  remoteBinding?: string | null;
+}): Promise<ContextProjectionBinding> {
+  const workspaceRows = await getDb()
+    .select({
+      path: sessionFiles.workspacePath,
+      pathGeneration: sessionFiles.pathGeneration,
+      contentGeneration: sessionFiles.contentGeneration,
+      sha256: sessionFiles.sha256,
+    })
+    .from(sessionFiles)
+    .where(and(eq(sessionFiles.sessionId, input.sessionId), eq(sessionFiles.workspaceState, "live")))
+    .orderBy(asc(sessionFiles.workspacePath));
+  const workspaceDigest = createHash("sha256")
+    .update(
+      JSON.stringify(
+        workspaceRows.map((row) => [
+          row.path,
+          row.pathGeneration.toString(),
+          row.contentGeneration.toString(),
+          row.sha256,
+        ]),
+      ),
+    )
+    .digest("hex");
+  return {
+    historyRevision: input.historyRevision,
+    historyDigest: input.historyDigest,
+    instructionDigest: input.instructionDigest,
+    toolCatalogDigest: input.toolCatalogDigest,
+    workspaceDigest,
+    compactorVersion: CONTEXT_COMPACTOR_VERSION,
+    remoteBinding: input.remoteBinding ?? null,
+  };
 }
 
 function canonicalValue(value: unknown): unknown {
@@ -76,57 +122,72 @@ function messageDigest(messages: AnyUIMessage[]): string {
     .digest("hex");
 }
 
+function checkpointStateJson(checkpoint: RuntimeContextCheckpointWrite): Record<string, unknown> {
+  return {
+    coveredThroughMessageId: checkpoint.coveredThroughMessageId,
+    state: checkpoint.state,
+  };
+}
+
+function storedCheckpointState(value: unknown) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const candidate = value as Record<string, unknown>;
+  if (typeof candidate.coveredThroughMessageId !== "string") return null;
+  const state = parseCheckpointState(candidate.state);
+  return state ? { coveredThroughMessageId: candidate.coveredThroughMessageId, state } : null;
+}
+
 async function saveCheckpoint(
   db: RuntimeTransaction,
   sessionId: string,
+  identity: ContextCheckpointIdentity,
   binding: ContextProjectionBinding,
   checkpoint: RuntimeContextCheckpointWrite,
 ): Promise<void> {
   const now = new Date();
   if (checkpoint.expectedRevision != null) {
     const updated = await db
-      .update(contextCheckpoints)
+      .update(sessionContextCheckpoints)
       .set({
         revision: BigInt(checkpoint.expectedRevision + 1),
-        coveredItemId: checkpoint.coveredThroughMessageId,
-        summary: "summary" in checkpoint.state ? checkpoint.state.summary : "",
-        stateJson: checkpoint.state as unknown as Record<string, unknown>,
+        contextChangeId: identity.contextChangeId,
+        coveredTurnId: identity.coveredTurnId,
+        stateJson: checkpointStateJson(checkpoint),
         sourceHistoryRevision: BigInt(binding.historyRevision),
         sourceHistoryDigest: binding.historyDigest,
         instructionDigest: binding.instructionDigest,
         toolCatalogDigest: binding.toolCatalogDigest,
         workspaceDigest: binding.workspaceDigest,
         compactorVersion: binding.compactorVersion,
-        remoteBinding: binding.remoteBinding,
+        remoteBindingJson: binding.remoteBinding,
         estimatedTokens: checkpoint.estimatedTokens,
-        updatedAt: now,
+        createdAt: now,
       })
       .where(
         and(
-          eq(contextCheckpoints.threadId, sessionId),
-          eq(contextCheckpoints.revision, BigInt(checkpoint.expectedRevision)),
+          eq(sessionContextCheckpoints.sessionId, sessionId),
+          eq(sessionContextCheckpoints.revision, BigInt(checkpoint.expectedRevision)),
         ),
       )
-      .returning({ revision: contextCheckpoints.revision });
+      .returning({ revision: sessionContextCheckpoints.revision });
     if (updated.length !== 1) throw new Error("session context checkpoint revision conflict");
     return;
   }
-  await db.insert(contextCheckpoints).values({
-    threadId: sessionId,
+  await db.insert(sessionContextCheckpoints).values({
+    sessionId,
     revision: 1n,
-    coveredItemId: checkpoint.coveredThroughMessageId,
-    summary: "summary" in checkpoint.state ? checkpoint.state.summary : "",
-    stateJson: checkpoint.state as unknown as Record<string, unknown>,
+    contextChangeId: identity.contextChangeId,
+    coveredTurnId: identity.coveredTurnId,
+    stateJson: checkpointStateJson(checkpoint),
     sourceHistoryRevision: BigInt(binding.historyRevision),
     sourceHistoryDigest: binding.historyDigest,
     instructionDigest: binding.instructionDigest,
     toolCatalogDigest: binding.toolCatalogDigest,
     workspaceDigest: binding.workspaceDigest,
     compactorVersion: binding.compactorVersion,
-    remoteBinding: binding.remoteBinding,
+    remoteBindingJson: binding.remoteBinding,
     estimatedTokens: checkpoint.estimatedTokens,
     createdAt: now,
-    updatedAt: now,
   });
 }
 
@@ -147,66 +208,63 @@ export async function projectModelContext(input: {
   tools: ToolSet;
   onCompactionUsage?: (usage: RuntimeTokenUsage) => void;
   compactionRetry?: Parameters<typeof projectRuntimeContext>[0]["compactionRetry"];
+  runCompactionModel: Parameters<typeof projectRuntimeContext>[0]["runCompactionModel"];
   onContextUsage?: Parameters<typeof projectRuntimeContext>[0]["onContextUsage"];
   onCompaction?: Parameters<typeof projectRuntimeContext>[0]["onCompaction"];
+  stepCheckpoint?: Parameters<typeof projectRuntimeContext>[0]["stepCheckpoint"];
+  resolveCheckpointIdentity: (
+    coveredThroughMessageId: string,
+  ) => ContextCheckpointIdentity | Promise<ContextCheckpointIdentity>;
+  commitCheckpoint?: (input: {
+    readonly checkpoint: RuntimeContextCheckpointWrite;
+    readonly identity: ContextCheckpointIdentity;
+    readonly binding: ContextProjectionBinding;
+  }) => Promise<void>;
   expectedGeneration?: ExpectedContextGeneration;
   currentInstructionDigest?: () => string;
 }) {
-  const workspaceRows = await getDb()
-    .select({
-      path: threadFiles.workspacePath,
-      pathGeneration: threadFiles.pathGeneration,
-      contentGeneration: threadFiles.contentGeneration,
-      sha256: threadFiles.sha256,
-    })
-    .from(threadFiles)
-    .where(and(eq(threadFiles.threadId, input.sessionId), eq(threadFiles.workspaceState, "live")))
-    .orderBy(asc(threadFiles.workspacePath));
-  const workspaceDigest = createHash("sha256")
-    .update(
-      JSON.stringify(
-        workspaceRows.map((row) => [
-          row.path,
-          row.pathGeneration.toString(),
-          row.contentGeneration.toString(),
-          row.sha256,
-        ]),
-      ),
-    )
-    .digest("hex");
-  const binding: ContextProjectionBinding = {
+  const binding = await resolveContextProjectionBinding({
+    sessionId: input.sessionId,
     historyRevision: input.historyRevision,
     historyDigest: input.historyDigest,
     instructionDigest: input.instructionDigest,
     toolCatalogDigest: input.toolCatalogDigest,
-    workspaceDigest,
-    compactorVersion: CONTEXT_COMPACTOR_VERSION,
     remoteBinding: input.remoteCompaction?.binding ?? null,
-  };
+  });
   assertContextGeneration(binding, input.expectedGeneration);
   const [stored] = await getDb()
     .select()
-    .from(contextCheckpoints)
-    .where(eq(contextCheckpoints.threadId, input.sessionId));
-  const state = parseCheckpointState(stored?.stateJson);
-  const storedCoveredIndex = stored ? input.messages.findIndex((message) => message.id === stored.coveredItemId) : -1;
+    .from(sessionContextCheckpoints)
+    .where(eq(sessionContextCheckpoints.sessionId, input.sessionId))
+    .orderBy(desc(sessionContextCheckpoints.revision))
+    .limit(1);
+  const storedCheckpoint = storedCheckpointState(stored?.stateJson);
+  const storedCoveredIndex = storedCheckpoint
+    ? input.messages.findIndex((message) => message.id === storedCheckpoint.coveredThroughMessageId)
+    : -1;
   const storedHistoryDigest =
     storedCoveredIndex >= 0 ? messageDigest(input.messages.slice(0, storedCoveredIndex + 1)) : null;
+  const storedRemoteBinding =
+    stored?.remoteBindingJson == null
+      ? null
+      : typeof stored.remoteBindingJson === "string"
+        ? stored.remoteBindingJson
+        : undefined;
   const checkpoint =
     stored &&
-    stored.coveredItemId &&
-    state &&
+    storedCheckpoint &&
     stored.sourceHistoryRevision <= BigInt(binding.historyRevision) &&
     stored.sourceHistoryDigest === storedHistoryDigest &&
     stored.instructionDigest === binding.instructionDigest &&
     stored.toolCatalogDigest === binding.toolCatalogDigest &&
     stored.workspaceDigest === binding.workspaceDigest &&
     stored.compactorVersion === binding.compactorVersion &&
-    (stored.remoteBinding ?? null) === binding.remoteBinding
+    storedRemoteBinding !== undefined &&
+    storedRemoteBinding === binding.remoteBinding
       ? {
           revision: Number(stored.revision),
-          coveredThroughMessageId: stored.coveredItemId,
-          state,
+          coveredThroughMessageId: storedCheckpoint.coveredThroughMessageId,
+          state: storedCheckpoint.state,
         }
       : null;
   const projected = await projectRuntimeContext({
@@ -222,25 +280,25 @@ export async function projectModelContext(input: {
     signal: input.abortSignal,
     onCompactionUsage: input.onCompactionUsage,
     compactionRetry: input.compactionRetry,
+    runCompactionModel: input.runCompactionModel,
     onContextUsage: input.onContextUsage,
     onCompaction: input.onCompaction,
-    saveCheckpoint: (next) => {
+    stepCheckpoint: input.stepCheckpoint,
+    saveCheckpoint: async (next) => {
       const coveredIndex = input.messages.findIndex((message) => message.id === next.coveredThroughMessageId);
       if (coveredIndex < 0) throw new Error("context checkpoint is outside the selected journal history");
       const compacted = next.state.version === "step-compaction-v2" ? next.state.compacted : next.state;
-      return withRunLease(input.owner, (tx) =>
-        saveCheckpoint(
-          tx,
-          input.sessionId,
-          {
-            ...binding,
-            instructionDigest: input.currentInstructionDigest?.() ?? binding.instructionDigest,
-            remoteBinding: "binding" in compacted ? compacted.binding : null,
-            historyDigest: messageDigest(input.messages.slice(0, coveredIndex + 1)),
-          },
-          next,
-        ),
-      );
+      const identity = await input.resolveCheckpointIdentity(next.coveredThroughMessageId);
+      const checkpointBinding = {
+        ...binding,
+        instructionDigest: input.currentInstructionDigest?.() ?? binding.instructionDigest,
+        remoteBinding: "binding" in compacted ? compacted.binding : null,
+        historyDigest: messageDigest(input.messages.slice(0, coveredIndex + 1)),
+      };
+      if (input.commitCheckpoint) {
+        return input.commitCheckpoint({ checkpoint: next, identity, binding: checkpointBinding });
+      }
+      return withRunLease(input.owner, (tx) => saveCheckpoint(tx, input.sessionId, identity, checkpointBinding, next));
     },
     prepareRecent: (messages) =>
       transformFilePartsForModel(messages, {

@@ -4,14 +4,14 @@ import { and, asc, eq, inArray, sql } from "drizzle-orm";
 
 import { getDb } from "../infrastructure/persistence/index.js";
 import {
-  artifactOccurrences,
   assetClaimIntents,
-  threadFiles as sessionFiles,
-  threadFileSaveOperations as sessionFileSaveOperations,
-  threads as sessions,
-  turnLeases,
-  threadTurns,
-  workspaceEffects,
+  sessionArtifactOccurrences,
+  sessionFiles,
+  sessionFileSaveOperations,
+  sessions,
+  sessionTurnLeases,
+  sessionTurns,
+  sessionWorkspaceEffects,
 } from "../infrastructure/persistence/schema.js";
 import { ConflictError, NotFoundError, RequestError } from "./errors.js";
 import { assertEditableFileSize, editableFileByteLimit } from "./file-edit-limits.js";
@@ -48,12 +48,12 @@ type FileScope = {
 export interface WorkspaceEffectContext {
   id: string;
   producer: "artifact-tool" | "workspace-finalizer";
-  toolCallId?: string;
+  callId?: string;
 }
 
 export interface ArtifactOccurrenceContext {
   occurrenceId: string;
-  toolCallId: string;
+  callId: string;
   artifactIndex: number;
   workspaceEffectId: string;
 }
@@ -63,7 +63,7 @@ type ChatTransaction = Parameters<Parameters<ReturnType<typeof getDb>["transacti
 function toSessionFile(row: typeof sessionFiles.$inferSelect): SessionFile {
   return {
     id: row.id,
-    session_id: row.threadId,
+    session_id: row.sessionId,
     title: row.title,
     filename: row.filename,
     workspace_path: row.workspacePath,
@@ -134,26 +134,25 @@ function scopeCondition(scope: FileScope) {
 }
 
 async function lockFileWriter(tx: ChatTransaction, scope: FileScope) {
-  const [thread] = await tx
-    .select({ ordinal: sessions.turnSequence })
-    .from(sessions)
-    .where(scopeCondition(scope))
-    .for("update");
-  if (!thread) throw new NotFoundError(`session ${scope.sessionId} not found`);
+  const [session] = await tx.select({ id: sessions.id }).from(sessions).where(scopeCondition(scope)).for("update");
+  if (!session) throw new NotFoundError(`session ${scope.sessionId} not found`);
   if (!scope.sandboxAttempt) return;
   const [owner] = await tx
-    .select({ id: threadTurns.id })
-    .from(threadTurns)
-    .innerJoin(turnLeases, and(eq(turnLeases.turnId, threadTurns.id), eq(turnLeases.threadId, threadTurns.threadId)))
+    .select({ id: sessionTurns.id })
+    .from(sessionTurns)
+    .innerJoin(
+      sessionTurnLeases,
+      and(eq(sessionTurnLeases.turnId, sessionTurns.id), eq(sessionTurnLeases.sessionId, sessionTurns.sessionId)),
+    )
     .where(
       and(
-        eq(threadTurns.threadId, scope.sessionId),
-        eq(threadTurns.ordinal, thread.ordinal),
-        eq(threadTurns.id, scope.sandboxAttempt.runId),
-        eq(turnLeases.attemptEpoch, BigInt(scope.sandboxAttempt.attemptEpoch)),
+        eq(sessionTurns.sessionId, scope.sessionId),
+        eq(sessionTurns.id, scope.sandboxAttempt.runId),
+        eq(sessionTurns.status, "running"),
+        eq(sessionTurnLeases.attemptEpoch, BigInt(scope.sandboxAttempt.attemptEpoch)),
       ),
     )
-    .for("share", { of: threadTurns });
+    .for("share", { of: sessionTurns });
   if (!owner) throw new ConflictError("sandbox workspace writer has been superseded", "workspace_writer_superseded");
 }
 
@@ -168,7 +167,7 @@ async function recordWorkspaceEffect(
   if (!input.sandboxAttempt) throw new Error("workspace effect requires a sandbox attempt");
   if (
     !/^[a-f0-9]{64}$/u.test(input.workspaceEffect.id) ||
-    (input.workspaceEffect.toolCallId && input.workspaceEffect.toolCallId.length > 128)
+    (input.workspaceEffect.callId && input.workspaceEffect.callId.length > 128)
   ) {
     throw new RequestError("invalid workspace effect identity");
   }
@@ -176,11 +175,11 @@ async function recordWorkspaceEffect(
   if (!file) throw new Error("workspace effect requires a file revision");
   const values = {
     id: input.workspaceEffect.id,
-    threadId: input.sessionId,
+    sessionId: input.sessionId,
     turnId: input.sandboxAttempt.runId,
     attemptEpoch: BigInt(input.sandboxAttempt.attemptEpoch),
     producer: input.workspaceEffect.producer,
-    toolCallId: input.workspaceEffect.toolCallId ?? null,
+    callId: input.workspaceEffect.callId ?? null,
     operation,
     fileId: file.id,
     workspacePath: file.workspace_path,
@@ -192,19 +191,27 @@ async function recordWorkspaceEffect(
     createdAt: new Date(),
   };
   await tx
-    .insert(workspaceEffects)
+    .insert(sessionWorkspaceEffects)
     .values(values)
-    .onConflictDoNothing({ target: [workspaceEffects.turnId, workspaceEffects.id] });
+    .onConflictDoNothing({
+      target: [sessionWorkspaceEffects.sessionId, sessionWorkspaceEffects.turnId, sessionWorkspaceEffects.id],
+    });
   const [stored] = await tx
     .select()
-    .from(workspaceEffects)
-    .where(and(eq(workspaceEffects.turnId, values.turnId), eq(workspaceEffects.id, values.id)));
+    .from(sessionWorkspaceEffects)
+    .where(
+      and(
+        eq(sessionWorkspaceEffects.sessionId, values.sessionId),
+        eq(sessionWorkspaceEffects.turnId, values.turnId),
+        eq(sessionWorkspaceEffects.id, values.id),
+      ),
+    );
   if (
     !stored ||
-    stored.threadId !== values.threadId ||
+    stored.sessionId !== values.sessionId ||
     stored.attemptEpoch !== values.attemptEpoch ||
     stored.producer !== values.producer ||
-    stored.toolCallId !== values.toolCallId ||
+    stored.callId !== values.callId ||
     stored.operation !== values.operation ||
     stored.fileId !== values.fileId ||
     stored.workspacePath !== values.workspacePath ||
@@ -225,7 +232,7 @@ export async function listSessionFiles(
   const rows = await db
     .select({ file: sessionFiles })
     .from(sessionFiles)
-    .innerJoin(sessions, eq(sessions.id, sessionFiles.threadId))
+    .innerJoin(sessions, eq(sessions.id, sessionFiles.sessionId))
     .where(
       and(
         scopeCondition(scope),
@@ -245,7 +252,7 @@ export async function getSessionFile(
   const [row] = await db
     .select({ file: sessionFiles })
     .from(sessionFiles)
-    .innerJoin(sessions, eq(sessions.id, sessionFiles.threadId))
+    .innerJoin(sessions, eq(sessions.id, sessionFiles.sessionId))
     .where(and(scopeCondition({ sessionId }), eq(sessionFiles.id, fileId)));
   if (!row) throw new NotFoundError(`file ${fileId} not found in session ${sessionId}`);
   return toSessionFile(row.file);
@@ -287,7 +294,7 @@ export async function publishSessionFile(
     const [existing] = await tx
       .select()
       .from(sessionFiles)
-      .where(and(eq(sessionFiles.threadId, input.sessionId), eq(sessionFiles.idempotencyKey, input.idempotencyKey)));
+      .where(and(eq(sessionFiles.sessionId, input.sessionId), eq(sessionFiles.idempotencyKey, input.idempotencyKey)));
     if (existing) {
       if (
         existing.assetId !== input.assetId ||
@@ -304,7 +311,7 @@ export async function publishSessionFile(
       const file = toSessionFile(existing);
       await recordWorkspaceEffect(tx, input, "create", null, file);
       if (input.sandboxAttempt && input.checkedOut !== false)
-        await recordWorkspaceCheckout(input.sandboxAttempt, file, tx);
+        await recordWorkspaceCheckout(input.sessionId, input.sandboxAttempt, file, tx);
       return file;
     }
 
@@ -313,7 +320,7 @@ export async function publishSessionFile(
       .insert(sessionFiles)
       .values({
         id: randomBytes(16).toString("hex"),
-        threadId: input.sessionId,
+        sessionId: input.sessionId,
         assetId: input.assetId,
         revisionId: input.revisionId,
         title: input.title,
@@ -354,7 +361,7 @@ export async function publishSessionFile(
     const file = toSessionFile(row);
     await recordWorkspaceEffect(tx, input, "create", null, file);
     if (input.sandboxAttempt && input.checkedOut !== false)
-      await recordWorkspaceCheckout(input.sandboxAttempt, file, tx);
+      await recordWorkspaceCheckout(input.sessionId, input.sandboxAttempt, file, tx);
     return file;
   });
 }
@@ -392,7 +399,7 @@ type SavePreparation =
 
 function operationCondition(input: SessionFileSaveInput) {
   return and(
-    eq(sessionFileSaveOperations.threadId, input.sessionId),
+    eq(sessionFileSaveOperations.sessionId, input.sessionId),
     eq(sessionFileSaveOperations.operationId, input.operationId),
   );
 }
@@ -439,7 +446,7 @@ async function prepareSessionFileSave(input: SessionFileSaveInput): Promise<Save
     const [row] = await tx
       .select()
       .from(sessionFiles)
-      .where(and(eq(sessionFiles.id, input.fileId), eq(sessionFiles.threadId, input.sessionId)))
+      .where(and(eq(sessionFiles.id, input.fileId), eq(sessionFiles.sessionId, input.sessionId)))
       .for("update");
     if (!row) throw new NotFoundError(`file ${input.fileId} not found in session ${input.sessionId}`);
     if (row.workspacePath.startsWith(ATTACHMENT_ROOT)) throw new RequestError("attachments are read-only");
@@ -479,7 +486,7 @@ async function prepareSessionFileSave(input: SessionFileSaveInput): Promise<Save
       await tx.update(sessionFileSaveOperations).set({ leaseUntil, updatedAt: now }).where(operationCondition(input));
     } else {
       await tx.insert(sessionFileSaveOperations).values({
-        threadId: input.sessionId,
+        sessionId: input.sessionId,
         operationId: input.operationId,
         fileId: input.fileId,
         expectedEtag: input.expectedEtag,
@@ -584,7 +591,7 @@ export async function saveSessionFile(
     const [row] = await tx
       .select()
       .from(sessionFiles)
-      .where(and(eq(sessionFiles.id, input.fileId), eq(sessionFiles.threadId, input.sessionId)))
+      .where(and(eq(sessionFiles.id, input.fileId), eq(sessionFiles.sessionId, input.sessionId)))
       .for("update");
     if (!row) throw new NotFoundError(`file ${input.fileId} not found in session ${input.sessionId}`);
     const [operation] = await tx
@@ -660,7 +667,7 @@ export async function saveSessionFile(
       .update(sessionFileSaveOperations)
       .set({ status: "succeeded", leaseUntil: null, resultJson: { ...file }, updatedAt: now })
       .where(operationCondition(input));
-    if (input.sandboxAttempt) await recordWorkspaceCheckout(input.sandboxAttempt, file, tx);
+    if (input.sandboxAttempt) await recordWorkspaceCheckout(input.sessionId, input.sandboxAttempt, file, tx);
     return { kind: "done" as const, file };
   });
   if (outcome.kind === "conflict") throwPreparationFailure(outcome);
@@ -685,7 +692,7 @@ export async function deleteWorkspaceSessionFile(
     const [row] = await tx
       .select()
       .from(sessionFiles)
-      .where(and(eq(sessionFiles.id, input.fileId), eq(sessionFiles.threadId, input.sessionId)))
+      .where(and(eq(sessionFiles.id, input.fileId), eq(sessionFiles.sessionId, input.sessionId)))
       .for("update");
     if (!row) throw new NotFoundError(`file ${input.fileId} not found in session ${input.sessionId}`);
     if (row.workspaceState === "deleted" && row.pathGeneration > BigInt(input.expectedPathGeneration)) return;
@@ -721,8 +728,8 @@ export async function recordArtifactOccurrence(
   if (!input.sandboxAttempt) throw new Error("artifact occurrence requires a sandbox attempt");
   if (
     !/^[a-f0-9]{32}$/u.test(input.occurrenceId) ||
-    input.toolCallId.length < 1 ||
-    input.toolCallId.length > 128 ||
+    input.callId.length < 1 ||
+    input.callId.length > 128 ||
     !Number.isSafeInteger(input.artifactIndex) ||
     input.artifactIndex < 0
   ) {
@@ -731,20 +738,24 @@ export async function recordArtifactOccurrence(
   await getDb().transaction(async (tx) => {
     await lockFileWriter(tx, input);
     const [effect] = await tx
-      .select({ id: workspaceEffects.id })
-      .from(workspaceEffects)
+      .select({ id: sessionWorkspaceEffects.id })
+      .from(sessionWorkspaceEffects)
       .where(
-        and(eq(workspaceEffects.turnId, input.sandboxAttempt!.runId), eq(workspaceEffects.id, input.workspaceEffectId)),
+        and(
+          eq(sessionWorkspaceEffects.sessionId, input.sessionId),
+          eq(sessionWorkspaceEffects.turnId, input.sandboxAttempt!.runId),
+          eq(sessionWorkspaceEffects.id, input.workspaceEffectId),
+        ),
       );
     if (!effect) throw new Error("artifact publication requires its committed workspace effect");
     await tx
-      .insert(artifactOccurrences)
+      .insert(sessionArtifactOccurrences)
       .values({
         id: input.occurrenceId,
-        threadId: input.sessionId,
+        sessionId: input.sessionId,
         turnId: input.sandboxAttempt!.runId,
         attemptEpoch: BigInt(input.sandboxAttempt!.attemptEpoch),
-        toolCallId: input.toolCallId,
+        callId: input.callId,
         artifactIndex: input.artifactIndex,
         workspaceEffectId: effect.id,
         fileId: file.id,
@@ -754,14 +765,17 @@ export async function recordArtifactOccurrence(
         workspacePath: file.workspace_path,
         createdAt: new Date(),
       })
-      .onConflictDoNothing({ target: artifactOccurrences.id });
-    const [stored] = await tx.select().from(artifactOccurrences).where(eq(artifactOccurrences.id, input.occurrenceId));
+      .onConflictDoNothing({ target: sessionArtifactOccurrences.id });
+    const [stored] = await tx
+      .select()
+      .from(sessionArtifactOccurrences)
+      .where(eq(sessionArtifactOccurrences.id, input.occurrenceId));
     if (
       !stored ||
-      stored.threadId !== input.sessionId ||
+      stored.sessionId !== input.sessionId ||
       stored.turnId !== input.sandboxAttempt!.runId ||
       stored.attemptEpoch !== BigInt(input.sandboxAttempt!.attemptEpoch) ||
-      stored.toolCallId !== input.toolCallId ||
+      stored.callId !== input.callId ||
       stored.artifactIndex !== input.artifactIndex ||
       stored.fileId !== file.id ||
       stored.assetId !== file.asset_id ||
@@ -778,7 +792,7 @@ export async function releaseSessionFileClaims(tx: ChatTransaction, scope: FileS
   const rows = await tx
     .select({ id: sessionFiles.id })
     .from(sessionFiles)
-    .where(eq(sessionFiles.threadId, scope.sessionId))
+    .where(eq(sessionFiles.sessionId, scope.sessionId))
     .for("update");
   if (rows.length === 0) return;
   const now = new Date();
@@ -815,7 +829,7 @@ export async function forkSessionFileRows(
   const sourceFiles = await tx
     .select()
     .from(sessionFiles)
-    .where(eq(sessionFiles.threadId, input.sourceSessionId))
+    .where(eq(sessionFiles.sessionId, input.sourceSessionId))
     .orderBy(asc(sessionFiles.createdAt), asc(sessionFiles.id));
   const fileIds = Object.fromEntries(sourceFiles.map((file) => [file.id, randomBytes(16).toString("hex")]));
   if (sourceFiles.length === 0) return fileIds;
@@ -823,7 +837,7 @@ export async function forkSessionFileRows(
   await tx.insert(sessionFiles).values(
     sourceFiles.map((file) => ({
       id: fileIds[file.id]!,
-      threadId: input.sessionId,
+      sessionId: input.sessionId,
       assetId: file.assetId,
       revisionId: file.revisionId,
       title: file.title,

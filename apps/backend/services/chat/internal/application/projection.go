@@ -50,6 +50,13 @@ func ProjectConversation(product Conversation, runtimeValue any) map[string]any 
 	if projected == nil {
 		projected = map[string]any{}
 	}
+	if runtimeDetail, ok := runtimeValue.(map[string]any); ok {
+		if bindings, exists := runtimeDetail["interaction_bindings"]; exists {
+			// Runtime owns these opaque presentation and response identities.
+			// Product namespace projection must not rewrite any binding field.
+			projected["interaction_bindings"] = bindings
+		}
+	}
 	projected["id"] = product.ID
 	projected["user_id"] = product.UserID
 	projected["tenant_id"] = product.TenantID
@@ -64,6 +71,10 @@ func ProjectConversation(product Conversation, runtimeValue any) map[string]any 
 func RuntimeRunBody(product Conversation, body map[string]any, capabilities TurnCapabilities) (map[string]any, error) {
 	if value, exists := body["id"]; exists && value != product.ID {
 		return nil, BadRequest("chat request id does not match the route conversation")
+	}
+	message, _ := body["message"].(map[string]any)
+	if body["trigger"] == "submit-message" && message["role"] == "assistant" {
+		return nil, BadRequest("assistant messages cannot be submitted as tool continuations")
 	}
 	result := make(map[string]any, len(body)+1)
 	for key, value := range body {

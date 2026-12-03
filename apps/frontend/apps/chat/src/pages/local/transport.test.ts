@@ -18,6 +18,7 @@ const thread = {
   updatedAt: "2026-11-20T00:00:00Z",
   pendingInputs: [],
   contextUsage: null,
+  interactionBindings: [],
   messages: [],
   branches: [],
   historyCursor: null,
@@ -52,7 +53,6 @@ function fixture(value: LocalStream) {
     openStream: vi.fn(async () => value),
     getThread: vi.fn(async () => value.thread),
     send: vi.fn(admit),
-    continueClientTool: vi.fn(admit),
     stop: vi.fn(async () => {}),
   } as unknown as DesktopBridge;
   return {
@@ -130,26 +130,11 @@ describe("native UIMessage IPC transport", () => {
     expect(await stream.getReader().read()).toEqual({ done: true, value: undefined });
   });
 
-  test("opts Agent UI turns in and continues the current native turn with the assistant tool result", async () => {
+  test("opts Agent UI turns into the native client capability", async () => {
     const value = snapshot();
     value.segment = null;
     const f = fixture(value);
     const transport = new LocalChatTransport(f.bridge, thread.id, true);
-    const assistant = {
-      id: "assistant",
-      role: "assistant" as const,
-      parts: [
-        {
-          type: "tool-snapshot" as const,
-          toolCallId: "snapshot-call",
-          state: "output-available" as const,
-          providerExecuted: false,
-          toolMetadata: { agent: { execution: "client", uiKind: "agent-ui" } },
-          input: {},
-          output: { ok: true, status: "completed", data: [] },
-        },
-      ],
-    };
 
     await transport.sendMessages({
       trigger: "submit-message",
@@ -158,81 +143,10 @@ describe("native UIMessage IPC transport", () => {
       messages: [{ id: "message", role: "user", parts: [{ type: "text", text: "配置页面" }] }],
       abortSignal: undefined,
     });
-    await transport.sendMessages({
-      trigger: "submit-message",
-      chatId: thread.id,
-      messageId: assistant.id,
-      messages: [assistant],
-      abortSignal: undefined,
-    });
 
     expect(f.bridge.send).toHaveBeenCalledWith(thread.id, [{ type: "text", text: "配置页面" }], "message", {
       uiAgent: "ui-sdk",
     });
-    expect(f.bridge.continueClientTool).toHaveBeenCalledWith(thread.id, "turn", assistant);
-  });
-
-  test("continues a built-in client tool without opting into Agent UI", async () => {
-    const value = snapshot();
-    value.segment = null;
-    const f = fixture(value);
-    const transport = new LocalChatTransport(f.bridge, thread.id);
-    const assistant = {
-      id: "assistant",
-      role: "assistant" as const,
-      parts: [
-        {
-          type: "tool-ask_user" as const,
-          toolCallId: "ask",
-          state: "output-available" as const,
-          providerExecuted: false,
-          toolMetadata: { agent: { execution: "client", uiKind: "ask-user" } },
-          input: {},
-          output: { ok: true, status: "completed", data: { answers: {} } },
-        },
-      ],
-    };
-
-    await transport.sendMessages({
-      trigger: "submit-message",
-      chatId: thread.id,
-      messageId: assistant.id,
-      messages: [assistant],
-      abortSignal: undefined,
-    });
-
-    expect(f.bridge.continueClientTool).toHaveBeenCalledWith(thread.id, "turn", assistant);
-  });
-
-  test("continues a tool approval through the same assistant-message transport", async () => {
-    const value = snapshot();
-
-    const f = fixture(value);
-    const transport = new LocalChatTransport(f.bridge, thread.id);
-    const assistant = {
-      id: "assistant",
-      role: "assistant" as const,
-      parts: [
-        {
-          type: "tool-bash" as const,
-          toolCallId: "shell",
-          state: "approval-responded" as const,
-          input: { command: "touch marker.txt" },
-          approval: { id: "approval", approved: true },
-        },
-      ],
-    };
-
-    const stream = await transport.sendMessages({
-      trigger: "submit-message",
-      chatId: thread.id,
-      messageId: assistant.id,
-      messages: [assistant],
-      abortSignal: undefined,
-    });
-
-    expect(f.bridge.continueClientTool).toHaveBeenCalledWith(thread.id, "turn", assistant);
-    expect((await stream.getReader().read()).value?.type).toBe("start");
   });
 
   test("refuses to replay an assistant message that is not a completed client tool", async () => {
@@ -250,7 +164,6 @@ describe("native UIMessage IPC transport", () => {
         abortSignal: undefined,
       }),
     ).rejects.toThrow("请发送新消息继续");
-    expect(f.bridge.continueClientTool).not.toHaveBeenCalled();
   });
 
   test("deduplicates events racing with replay and preserves native chunk order", async () => {

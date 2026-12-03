@@ -10,6 +10,10 @@ import { isFileUIPart, isReasoningFileUIPart, isToolUIPart } from "ai";
 import { SparklesIcon } from "lucide-react";
 import { lazy, memo, Suspense } from "react";
 
+import type {
+  InteractionPresentationBinding,
+  InteractionResponseController,
+} from "../hooks/useInteractionResponseController";
 import type { ChatUIMessage } from "../lib/chat-message";
 import { workspaceFileDisplayPath } from "../lib/workspace-file-path";
 import { shallowEqualSnapshot, shallowEqualSnapshotList } from "./chat-render-cache";
@@ -32,8 +36,8 @@ type ChatMessagePartProps = {
   resolveSourceHref?: (source: SourceItem) => string | undefined;
   resolveSourceAction?: (source: SourceItem) => (() => Promise<void>) | undefined;
   onOpenImage: (partIndex: number) => void;
-  onAnswerClientTool?: (toolName: string, toolCallId: string, output: unknown) => void;
-  onToolApproval?: (approvalId: string, approved: boolean) => void;
+  interactionBinding?: InteractionPresentationBinding;
+  interactionController?: InteractionResponseController;
 };
 
 export const ChatMessagePart = memo(function ChatMessagePart({
@@ -50,8 +54,8 @@ export const ChatMessagePart = memo(function ChatMessagePart({
   resolveSourceHref,
   resolveSourceAction,
   onOpenImage,
-  onAnswerClientTool,
-  onToolApproval,
+  interactionBinding,
+  interactionController,
 }: ChatMessagePartProps) {
   if (part.type === "reasoning") {
     const isReasoningStreaming = streaming && part.state === "streaming";
@@ -177,7 +181,11 @@ export const ChatMessagePart = memo(function ChatMessagePart({
           </span>
         }
       >
-        <ToolPartView part={part} onAnswerClientTool={onAnswerClientTool} onToolApproval={onToolApproval} />
+        <ToolPartView
+          part={part}
+          interactionBinding={interactionBinding}
+          interactionController={interactionController}
+        />
       </Suspense>
     );
   }
@@ -202,7 +210,7 @@ function sameMessagePartProps(previous: ChatMessagePartProps, next: ChatMessageP
     previous.resolveSourceHref === next.resolveSourceHref &&
     previous.resolveSourceAction === next.resolveSourceAction &&
     previous.onOpenImage === next.onOpenImage &&
-    previous.onAnswerClientTool === next.onAnswerClientTool &&
-    previous.onToolApproval === next.onToolApproval
+    previous.interactionBinding === next.interactionBinding &&
+    previous.interactionController === next.interactionController
   );
 }

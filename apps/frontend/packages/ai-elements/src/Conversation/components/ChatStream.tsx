@@ -156,7 +156,7 @@ export const ChatStreamContent = memo(function ChatStreamContent({
         {inputReceipts.map((input) => (
           <li key={input.id}>
             <span className="whitespace-pre-wrap break-words">{input.text}</span>
-            <span className="ml-2">{input.state === "unconfirmed" ? "发送状态待确认" : "未加入当前任务"}</span>
+            <span className="ml-2">未加入当前任务</span>
           </li>
         ))}
       </ul>

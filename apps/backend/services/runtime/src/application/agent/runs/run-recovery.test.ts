@@ -1,10 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import type { TurnCapabilities } from "../runtime/types.js";
 import type { ToolCatalog } from "../tools/catalog.js";
-import type { OrphanedTurnRecovery, TurnRecoveryBoundary } from "./repository.js";
-import { resumeClaimedAgentRun, type ClaimedRecoveryDependencies, type RunAgentInput } from "./run.js";
+import type { TurnCapabilities } from "./capabilities.js";
+import type { OrphanedTurnRecovery, TurnRecoveryBoundary } from "./physical.js";
+import {
+  createInteractionResponse,
+  resumeClaimedAgentRun,
+  type ClaimedRecoveryDependencies,
+  type InteractionResponseRunDependencies,
+  type RunAgentInput,
+} from "./run.js";
 
 const providerBinding = {
   id: "provider",
@@ -21,7 +27,6 @@ const boundary: TurnRecoveryBoundary = {
   attemptEpoch: 2n,
   stepIndex: -1,
   sessionId: "session",
-  historyMessageId: "input-message",
   historyRevision: 7,
   settingsRevision: 3n,
   historyDigest: "1".repeat(64),
@@ -31,10 +36,9 @@ const boundary: TurnRecoveryBoundary = {
   compactorVersion: "runtime-context-projection-v2",
   remoteBinding: "remote",
   snapshot: {
-    schemaVersion: 3,
+    schemaVersion: 1,
     execution: {
-      operation: "submit-message",
-      assistantMessageId: "assistant-message",
+      operation: "delivery",
       reasoningEffort: "medium",
       authorizationMode: "ask-for-approval",
       pluginActivations: [],
@@ -47,15 +51,12 @@ const boundary: TurnRecoveryBoundary = {
   },
 };
 
-const recovery = (
-  decision: "resume-next-step" | "regenerate-model",
-): Extract<OrphanedTurnRecovery, { state: "claimed" }> => ({
+const recovery = (): Extract<OrphanedTurnRecovery, { state: "claimed" }> => ({
   state: "claimed",
-  decision,
-  token: { runId: boundary.runId, attemptEpoch: boundary.attemptEpoch },
+  token: { sessionId: boundary.sessionId, runId: boundary.runId, attemptEpoch: boundary.attemptEpoch },
   boundary,
-  stepSettings: {
-    threadId: boundary.sessionId,
+  modelRunSettings: {
+    sessionId: boundary.sessionId,
     turnId: boundary.runId,
     attemptEpoch: boundary.attemptEpoch,
     revision: boundary.settingsRevision,
@@ -72,7 +73,6 @@ function dependencies(overrides: Partial<ClaimedRecoveryDependencies> = {}) {
   let executed = 0;
   let drained = 0;
   let executionInput: RunAgentInput | undefined;
-  let resumeLeaf: string | undefined;
   const capabilities: TurnCapabilities = {
     provider: { ...providerBinding, apiKey: "secret" },
     plugins: {
@@ -93,12 +93,11 @@ function dependencies(overrides: Partial<ClaimedRecoveryDependencies> = {}) {
       ({
         id: boundary.runId,
         sessionId: boundary.sessionId,
-        outputMessageId: boundary.snapshot.execution.assistantMessageId,
+        outputMessageId: boundary.runId,
       }) as never,
     execute: async (execution) => {
       executed++;
       executionInput = execution.input;
-      resumeLeaf = execution.resume?.leafMessageId;
       return {
         arrayBuffer: async () => {
           drained++;
@@ -116,13 +115,13 @@ function dependencies(overrides: Partial<ClaimedRecoveryDependencies> = {}) {
   };
   return {
     deps,
-    state: () => ({ failed, released, executed, drained, executionInput, resumeLeaf }),
+    state: () => ({ failed, released, executed, drained, executionInput }),
   };
 }
 
 test("claimed recovery reacquires authority, resumes the selected boundary, and drains the response", async () => {
   const { deps, state } = dependencies();
-  await resumeClaimedAgentRun(recovery("resume-next-step"), {} as ToolCatalog, deps);
+  await resumeClaimedAgentRun(recovery(), {} as ToolCatalog, deps);
 
   assert.deepEqual(state(), {
     failed: 0,
@@ -149,7 +148,6 @@ test("claimed recovery reacquires authority, resumes the selected boundary, and 
       requestId: "recovery-run-2",
       generateTitle: false,
     },
-    resumeLeaf: "assistant-message",
   });
 });
 
@@ -170,17 +168,13 @@ test("provider generation drift fails before SDK re-entry and releases the claim
     }),
   });
 
-  await assert.rejects(
-    resumeClaimedAgentRun(recovery("regenerate-model"), {} as ToolCatalog, deps),
-    /provider binding changed/,
-  );
+  await assert.rejects(resumeClaimedAgentRun(recovery(), {} as ToolCatalog, deps), /provider binding changed/);
   assert.deepEqual(state(), {
     failed: 1,
     released: 1,
     executed: 0,
     drained: 0,
     executionInput: undefined,
-    resumeLeaf: undefined,
   });
 });
 
@@ -190,10 +184,7 @@ test("production recovery fails closed without a renewed upper-host capability",
       throw new Error("turn recovery requires a renewed upper-host capability");
     },
   });
-  await assert.rejects(
-    resumeClaimedAgentRun(recovery("regenerate-model"), {} as ToolCatalog, deps),
-    /renewed upper-host capability/,
-  );
+  await assert.rejects(resumeClaimedAgentRun(recovery(), {} as ToolCatalog, deps), /renewed upper-host capability/);
   assert.equal(state().failed, 1);
   assert.equal(state().released, 1);
   assert.equal(state().executed, 0);
@@ -208,7 +199,105 @@ test("response drain failure terminalizes and releases the recovered attempt", a
     }),
   });
 
-  await assert.rejects(resumeClaimedAgentRun(recovery("regenerate-model"), {} as ToolCatalog, deps), /stream failed/);
+  await assert.rejects(resumeClaimedAgentRun(recovery(), {} as ToolCatalog, deps), /stream failed/);
   assert.equal(state().failed, 1);
   assert.equal(state().released, 1);
+});
+
+test("Interaction response dispatches the atomically admitted physical attempt", async () => {
+  let dispatched: OrphanedTurnRecovery | undefined;
+  const deps: InteractionResponseRunDependencies = {
+    submit: async () => ({
+      admitted: true,
+      outcome: "applied",
+      response_id: "response",
+      revision: 8,
+      token: recovery().token,
+    }),
+    loadRecovery: async () => recovery(),
+    getRun: async () => null,
+    dispatch: (claimed) => {
+      dispatched = claimed;
+    },
+    fail: async () => assert.fail("admitted response must not fail"),
+    release: async () => assert.fail("admitted response must retain its lease for execution"),
+  };
+  const result = await createInteractionResponse(
+    "session",
+    { interactionId: "interaction", subjectRevision: 1, idempotencyKey: "response" },
+    { principalId: "user", channel: "chat" },
+    {} as ToolCatalog,
+    deps,
+  );
+  assert.deepEqual(result, { outcome: "applied", response_id: "response", revision: 8 });
+  assert.equal(dispatched?.state, "claimed");
+});
+
+test("duplicate Interaction response returns the same result without scheduling a terminal attempt", async () => {
+  let loads = 0;
+  const deps: InteractionResponseRunDependencies = {
+    submit: async () => ({
+      admitted: false,
+      outcome: "applied",
+      response_id: "response",
+      revision: 8,
+      token: recovery().token,
+    }),
+    loadRecovery: async () => {
+      loads++;
+      return recovery();
+    },
+    getRun: async () => ({ status: "completed" }) as never,
+    dispatch: () => assert.fail("terminal duplicate must not dispatch"),
+    fail: async () => assert.fail("terminal duplicate must not fail"),
+    release: async () => assert.fail("terminal duplicate must not release"),
+  };
+  assert.deepEqual(
+    await createInteractionResponse(
+      "session",
+      { interactionId: "interaction", subjectRevision: 1, idempotencyKey: "response" },
+      { principalId: "user", channel: "chat" },
+      {} as ToolCatalog,
+      deps,
+    ),
+    { outcome: "applied", response_id: "response", revision: 8 },
+  );
+  assert.equal(loads, 0);
+});
+
+test("Interaction scheduling failure terminalizes and releases the admitted attempt", async () => {
+  let failed = 0;
+  let released = 0;
+  const deps: InteractionResponseRunDependencies = {
+    submit: async () => ({
+      admitted: true,
+      outcome: "applied",
+      response_id: "response",
+      revision: 8,
+      token: recovery().token,
+    }),
+    loadRecovery: async () => {
+      throw new Error("scheduler unavailable");
+    },
+    getRun: async () => null,
+    dispatch: () => assert.fail("failed recovery load must not dispatch"),
+    fail: async () => {
+      failed++;
+    },
+    release: async () => {
+      released++;
+    },
+  };
+  await assert.rejects(
+    createInteractionResponse(
+      "session",
+      { interactionId: "interaction", subjectRevision: 1, idempotencyKey: "response" },
+      { principalId: "user", channel: "chat" },
+      {} as ToolCatalog,
+      deps,
+    ),
+    /scheduler unavailable/,
+  );
+  assert.equal(failed, 1);
+  assert.equal(released, 1);
 });

@@ -29,7 +29,7 @@ export interface LocalPendingInput {
   text: string;
   parts?: LocalUserMessagePart[];
   mode: "follow-up" | "next-turn";
-  state: "accepted" | "delivered" | "not_delivered" | "unconfirmed";
+  state: "accepted" | "delivered" | "not_delivered";
   stepNumber?: number;
   reason?: string;
 }
@@ -43,6 +43,25 @@ export interface LocalContextUsage {
   estimated: boolean;
   compacted: boolean;
   categories: Array<{ id: LocalContextUsageCategoryId; tokens: number }>;
+}
+
+export interface LocalInteractionBinding {
+  assistantMessageId: string;
+  toolCallId: string;
+  interactionId: string;
+  subjectRevision: number;
+  idempotencyKey: string;
+  status: "open" | "settled";
+  approvalOptions?: { acceptOptionId: string; declineOptionId: string };
+}
+
+export type LocalJsonValue = null | boolean | number | string | LocalJsonValue[] | { [key: string]: LocalJsonValue };
+
+export interface LocalInteractionResponseCommand {
+  interactionId: string;
+  subjectRevision: number;
+  idempotencyKey: string;
+  value: { optionId?: string; text?: string; data?: LocalJsonValue };
 }
 
 export type LocalThreadSummary = Pick<LocalThread, "id" | "title" | "workspace" | "updatedAt">;
@@ -76,6 +95,7 @@ export interface LocalThread {
   updatedAt: string;
   pendingInputs: LocalPendingInput[];
   contextUsage: LocalContextUsage | null;
+  interactionBindings: LocalInteractionBinding[];
   messages: UIMessage[];
 }
 export type LocalFile =
@@ -147,7 +167,7 @@ export interface DesktopBridge {
     messageId: string,
     clientCapabilities?: LocalClientCapabilities,
   ): Promise<string>;
-  continueClientTool(id: string, expectedTurnId: string, message: UIMessage): Promise<string | null>;
+  submitInteractionResponse(id: string, command: LocalInteractionResponseCommand): Promise<string | null>;
   submitRunInput(
     id: string,
     expectedTurnId: string,

@@ -13,9 +13,11 @@ composer, transcript and inspectors; do not create a second Desktop product shel
   also calls the server cancellation endpoint.
 - PostgreSQL journal is recovery authority. Do not add sessionStorage message
   state, Redis replay or another client stream log.
-- Client tools settle with AI SDK `addToolOutput` and the official completion
-  predicate. CRUD uses generated API clients; custom fetch is limited to AI SDK
-  stream transport and response metadata.
+- Client tools preserve official AI SDK tool parts, but their request/result and
+  blocking Interaction are settled against the authoritative Runtime subject;
+  the client never resubmits a complete assistant snapshot or server-tool result.
+  CRUD uses generated API clients; custom fetch is limited to AI SDK stream
+  transport and response metadata.
 - Conversation stream rendering is the high-frequency SDK subscriber. Shell,
   panels, composer and app stores consume only the smallest derived state; do not
   lift full messages out of the transcript boundary.
