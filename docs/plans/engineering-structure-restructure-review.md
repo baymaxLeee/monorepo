@@ -7,7 +7,7 @@ Plan: `docs/plans/engineering-structure-restructure.md`.
 
 | Check | Result |
 |---|---|
-| Playbook / plan phases re-read after functional work | Done — Phase 0–4 executed against rewritten plan (Eve rejected; ai-elements kept in packages) |
+| Playbook / plan phases re-read after functional work | Done — Phase 0–4 executed against rewritten plan (ai-elements kept in packages) |
 | Grep for dead callers after rollback | mega-kernel paths removed; `discover-services` / `gen-procfile` / `env-check` removed; frontend justfile no longer calls discovery |
 | Production / CI Docker contexts | `build-images.yml` uses service-dir context for gateway/iam — matches restored Dockerfiles |
 | Canonical commands | root `just install`, `just up`, `just check` (lint + sync-check), and `just build` pass |

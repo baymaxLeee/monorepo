@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { experimental_getToolCaller as getToolCaller } from "@ai-sdk/provider-utils";
 import type { DelegationControlPort, ResolvedPluginSet, ResolvedTurnPluginSnapshot } from "@repo/agent-runtime";
 
 import type { LanguageProviderSnapshot } from "#runtime/provider-model";
@@ -80,7 +79,6 @@ void test("tool catalog exposes durable delegation and the shared sandbox workfl
     ]) {
       assert.ok(resolved.activeTools.includes(name), `${name} should be active`);
     }
-    assert.deepEqual(Object.keys(resolved.toolCallers).sort(), ["web_fetch", "web_search"]);
     assert.equal(resolved.tools.refresh_session_sources?.deferLoading, true);
     assert.equal(resolved.tools.generate_images?.deferLoading, true);
     assert.equal(resolved.tools.generate_video?.deferLoading, true);
@@ -91,13 +89,7 @@ void test("tool catalog exposes durable delegation and the shared sandbox workfl
     if (typeof searchDescription !== "string") throw new Error("tool_search must have a static description");
     assert.match(searchDescription, /generate_images/);
     assert.match(searchDescription, /generate_video/);
-    const codeModeCaller = getToolCaller(resolved.tools.code_mode);
-    assert.equal(codeModeCaller?.type, "local");
-    if (codeModeCaller?.type !== "local") throw new Error("code_mode must use a local tool caller");
-    assert.equal(codeModeCaller.prepareModelMessage, undefined);
-    const bound = codeModeCaller.bind(
-      Object.fromEntries(Object.keys(resolved.toolCallers).map((name) => [name, resolved.tools[name]])),
-    );
+    const bound = resolved.tools.code_mode!;
     assert.equal(typeof bound.description, "string");
     if (typeof bound.description !== "string") throw new Error("code_mode must have a static description");
     assert.match(bound.description, /web_fetch/);

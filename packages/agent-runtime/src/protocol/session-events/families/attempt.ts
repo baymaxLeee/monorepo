@@ -1,4 +1,3 @@
-// Adapted from Vercel Eve f96304c724dc; modified for Project Monorepo.
 import { z } from "zod";
 
 import { conforming, envelopeOf, errorInfo, id, jsonValue, known, valueReference } from "../common.js";

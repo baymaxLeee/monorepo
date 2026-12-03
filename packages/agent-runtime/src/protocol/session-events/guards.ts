@@ -1,4 +1,3 @@
-// Adapted from Vercel Eve f96304c724dc; modified for Project Monorepo.
 import { isTerminalType } from "./catalog.js";
 import type { FactOf } from "./facts.js";
 

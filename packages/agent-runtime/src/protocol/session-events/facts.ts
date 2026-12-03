@@ -1,5 +1,4 @@
 import type { AttemptFact } from "./families/attempt.js";
-// Adapted from Vercel Eve f96304c724dc; modified for Project Monorepo.
 import type { CallFact, CallProgressRecord } from "./families/call.js";
 import type { ChildFact } from "./families/child.js";
 import type { ContentFact, ContentProgress } from "./families/content.js";

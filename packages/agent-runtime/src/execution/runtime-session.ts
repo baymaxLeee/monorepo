@@ -1,4 +1,10 @@
-import { fact, toRuntimeSessionCommit, transition, type Transition } from "../harness/session-machine/commit.js";
+import {
+  commitTransitions,
+  fact,
+  toRuntimeSessionCommit,
+  transition,
+  type Transition,
+} from "../harness/session-machine/commit.js";
 import { checkedLine, SessionLineContractError } from "../harness/session-machine/lines.js";
 import {
   admitAndSettleResponse,
@@ -10,9 +16,11 @@ import { canonicalDigest } from "../protocol/canonical.js";
 import type { DeliveryAdmittedData } from "../protocol/session-events/families/delivery.js";
 import { callTurn } from "../protocol/session-projection/selectors.js";
 import type { SessionView } from "../protocol/session-projection/tables.js";
+import { resolveInteractionResponse } from "./interaction-response.js";
 import {
   RuntimeSessionPositionConflictError,
   type AppendCommitResult,
+  type RuntimeSessionCommit,
   type RuntimeSessionJournal,
   type RuntimeSessionProjection,
   type RuntimeSessionStore,
@@ -41,6 +49,20 @@ export type RuntimeSessionTransition = (view: Readonly<SessionView>) => Transiti
  * journal.
  */
 export class RuntimeSession {
+  private readonly observers = new Set<(commit: RuntimeSessionCommit, view: SessionView) => void>();
+
+  observeCommits(observer: (commit: RuntimeSessionCommit, view: SessionView) => void) {
+    this.observers.add(observer);
+    return () => this.observers.delete(observer);
+  }
+
+  protected published(commit: RuntimeSessionCommit, result: AppendCommitResult<SessionView>) {
+    if (result.type === "committed") {
+      for (const observer of this.observers) observer(commit, result.projection.view);
+    }
+    return result;
+  }
+
   private tail: Promise<unknown> = Promise.resolve();
 
   constructor(
@@ -70,14 +92,21 @@ export class RuntimeSession {
     at = new Date().toISOString(),
   ) {
     const identity = interactionResponseIdentity(this.sessionId, command);
-    return this.transition({ at, commitId: `${identity.responseId}:settled` }, (view) =>
-      admitAndSettleResponse(view, {
+    return this.transition({ at, commitId: `${identity.responseId}:settled` }, (view) => {
+      const response = admitAndSettleResponse(view, {
         ...command,
         ...identity,
         decision: interactionResponseDecision(view, command),
         delivery: { ...delivery, deliveryId: identity.deliveryId },
-      }),
-    );
+      });
+      if ("replayOf" in response) return response;
+      if (response.events.some((event) => event.type === "response.settled" && event.data.outcome === "stale"))
+        return response;
+      const resolved = resolveInteractionResponse(view, { ...command, ...identity });
+      return transition(
+        commitTransitions(resolved.callSettlement === undefined ? [response] : [response, resolved.callSettlement]),
+      );
+    });
   }
 
   protected serialized<T>(operation: () => Promise<T>): Promise<T> {
@@ -99,7 +128,7 @@ export class RuntimeSession {
       if ("replayOf" in change) return { type: "replayed", replayOf: change.replayOf };
       const commit = checkedCommit(projection.view, change, input);
       try {
-        return await this.journal.append(this.sessionId, projection.position, commit);
+        return this.published(commit, await this.journal.append(this.sessionId, projection.position, commit));
       } catch (error) {
         if (!(error instanceof RuntimeSessionPositionConflictError)) throw error;
         projection = await this.journal.load(this.sessionId);
@@ -160,13 +189,13 @@ export class StoredRuntimeSession extends RuntimeSession {
     }
     const identity = interactionResponseIdentity(this.sessionId, command);
     return this.startTurnAttempt({ at, commitId: `${identity.responseId}:settled` }, attempt, (view) => {
-      const change = admitAndSettleResponse(view, {
+      const response = admitAndSettleResponse(view, {
         ...command,
         ...identity,
         decision: interactionResponseDecision(view, command),
         delivery: { ...delivery, deliveryId: identity.deliveryId },
       });
-      if ("replayOf" in change) return change;
+      if ("replayOf" in response) return response;
       const interaction = view.interactions[command.interactionId];
       if (
         interaction === undefined ||
@@ -187,7 +216,10 @@ export class StoredRuntimeSession extends RuntimeSession {
       if (turnId !== attempt.turnId) {
         throw new Error("Interaction response Turn attempt does not own the Interaction subject");
       }
-      return change;
+      const resolved = resolveInteractionResponse(view, { ...command, ...identity });
+      return transition(
+        commitTransitions(resolved.callSettlement === undefined ? [response] : [response, resolved.callSettlement]),
+      );
     });
   }
 
@@ -276,7 +308,8 @@ export class StoredRuntimeSession extends RuntimeSession {
       const change = decide(projection.view);
       if ("replayOf" in change) return { type: "replayed", replayOf: change.replayOf };
       try {
-        return await append(projection.position, checkedCommit(projection.view, change, input));
+        const commit = checkedCommit(projection.view, change, input);
+        return this.published(commit, await append(projection.position, commit));
       } catch (error) {
         if (!(error instanceof RuntimeSessionPositionConflictError)) throw error;
       }

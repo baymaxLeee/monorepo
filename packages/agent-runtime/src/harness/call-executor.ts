@@ -1,5 +1,4 @@
 import { toJsonValue } from "#harness/call-facts.js";
-// Adapted from Vercel Eve f96304c724dc; modified for Project Monorepo.
 import { canonicalDigest } from "#protocol/canonical.js";
 import type { JsonObject, ValueReference } from "#protocol/session-events/envelope.js";
 import type { AttemptSettledData } from "#protocol/session-events/families/attempt.js";

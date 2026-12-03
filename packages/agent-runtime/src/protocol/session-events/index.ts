@@ -1,4 +1,3 @@
-// Adapted from Vercel Eve f96304c724dc; modified for Project Monorepo.
 export * from "./catalog.js";
 export * from "./envelope.js";
 export * from "./guards.js";

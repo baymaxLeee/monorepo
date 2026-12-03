@@ -1,4 +1,4 @@
-import { Chat } from "@ai-sdk/react";
+import { Chat, useChat } from "@ai-sdk/react";
 import {
   chatDataPartSchemas,
   ChatRuntimeStatus,
@@ -23,6 +23,7 @@ import { listProviders, type ModelProvider } from "@repo/api/admin";
 import { getLocalInferenceConfig, type GetLocalInferenceConfig200 } from "@repo/api/chat";
 import type { DesktopBridge, LocalThread } from "@repo/runtime/desktop";
 import { getErrorMessage, randomId } from "@repo/shared";
+import { getToolName, isToolUIPart } from "ai";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { selectLocalArtifact, useLocalArtifact } from "../../stores/useLocalArtifact";
@@ -30,6 +31,33 @@ import { localSessionState } from "./local-session-state";
 import { localPromptMessageParts, localUIMessageParts } from "./local-user-message";
 import { LocalComposerEndControls, LocalComposerStartControls } from "./LocalComposerControls";
 import type { LocalChatTransport } from "./transport";
+
+function LocalPageResponses({
+  chat,
+  bindings,
+  page,
+  controller,
+  setError,
+}: {
+  chat: Chat<ChatUIMessage>;
+  bindings: readonly InteractionPresentationBinding[];
+  page: PageToolSession;
+  controller: ReturnType<typeof useInteractionResponseController>;
+  setError: (error: string) => void;
+}) {
+  const { messages } = useChat({ chat });
+  useEffect(() => {
+    for (const binding of bindings) {
+      const message = messages.find((entry) => entry.id === binding.assistantMessageId);
+      const part = message?.parts.filter(isToolUIPart).find((part) => part.toolCallId === binding.toolCallId);
+      if (part?.state !== "input-available") continue;
+      void page
+        .respond({ toolName: getToolName(part), toolCallId: part.toolCallId, input: part.input }, binding, controller)
+        .catch((cause) => setError(getErrorMessage(cause)));
+    }
+  }, [bindings, controller, messages, page, setError]);
+  return null;
+}
 
 export function LocalSession({
   bridge,
@@ -79,15 +107,14 @@ export function LocalSession({
   const promptRef = useRef<PromptInputRef>(null);
   const pendingPrompt = useRef<PromptInputValue | null>(null);
   const [page] = useState(() => clientToolExecutor && new PageToolSession(clientToolExecutor));
+  const [history, setHistory] = useState(() => ({ branches: initial.branches, historyCursor: initial.historyCursor }));
   const [state, setState] = useState(() => localSessionState(initial));
-  const chatRef = useRef<Chat<ChatUIMessage> | null>(null);
   const submitNativeInteraction = useCallback<SubmitInteractionResponse>(
     async (command) => {
       await bridge.submitInteractionResponse(
         initial.id,
         command as Parameters<DesktopBridge["submitInteractionResponse"]>[1],
       );
-      await chatRef.current?.resumeStream();
     },
     [bridge, initial.id],
   );
@@ -102,16 +129,6 @@ export function LocalSession({
         id: initial.id,
         messages: initial.messages as ChatUIMessage[],
         transport: page?.transport(transport) ?? transport,
-        onToolCall: ({ toolCall }) => {
-          const assistantMessageId = chat.messages.at(-1)?.id;
-          const binding = assistantMessageId
-            ? interactionController.bindingFor(assistantMessageId, toolCall.toolCallId)
-            : undefined;
-          if (!binding) return;
-          void page
-            ?.respond(toolCall, binding, interactionController)
-            .catch((cause) => setError(getErrorMessage(cause)));
-        },
         generateId: randomId,
         dataPartSchemas: chatDataPartSchemas,
         onData: (part) => {
@@ -157,7 +174,6 @@ export function LocalSession({
         },
       }),
   );
-  chatRef.current = chat;
   const [status, setStatus] = useState(chat.status);
   const scrollRef = useRef<ChatTranscriptHandle>(null);
 
@@ -187,7 +203,7 @@ export function LocalSession({
   }, [state.providerId, state.reasoningEffort]);
 
   useEffect(() => {
-    const applyThread = (thread: LocalThread) => {
+    const applyThread = (thread: Parameters<typeof localSessionState>[0]) => {
       if (thread.status === "cancelled" || thread.status === "error" || thread.status === "interrupted") page?.stop();
       setState(localSessionState(thread));
       if (thread.status !== "running") {
@@ -203,6 +219,7 @@ export function LocalSession({
           .load()
           .then(async (thread) => {
             chat.messages = thread.messages as ChatUIMessage[];
+            setHistory({ branches: thread.branches, historyCursor: thread.historyCursor });
             applyThread(thread);
             await chat.resumeStream();
           })
@@ -210,7 +227,6 @@ export function LocalSession({
       }
       if (event.type === "thread" && event.thread.id === initial.id) {
         applyThread(event.thread);
-        if (event.thread.status !== "running") chat.messages = event.thread.messages as ChatUIMessage[];
       }
     });
     return () => {
@@ -308,6 +324,7 @@ export function LocalSession({
     await bridge.changeHistory(initial.id, leaf, action, page ? { uiAgent: "ui-sdk" } : {});
     const snapshot = await transport.load();
     chat.messages = snapshot.messages as ChatUIMessage[];
+    setHistory({ branches: snapshot.branches, historyCursor: snapshot.historyCursor });
     setState(localSessionState(snapshot));
     if (action.type !== "select") await chat.resumeStream();
   }
@@ -328,88 +345,100 @@ export function LocalSession({
     },
     [bridge, initial.id],
   );
+  const bindings = interactionBindings ?? state.interactionBindings;
   return (
-    <ConversationSessionView
-      feedbackMode="local"
-      verifyFeedbackReply={verifyFeedbackReply}
-      promptRef={promptRef}
-      appContext={appContext}
-      headerAction={headerAction}
-      title={state.title}
-      chat={chat}
-      resume
-      scrollRef={scrollRef}
-      onStatusChange={setStatus}
-      runActive={state.status === "running"}
-      conversationId={initial.id}
-      loading={false}
-      branches={state.branches}
-      historyCursor={state.historyCursor}
-      readHistory={readHistory}
-      onFork={onOpenFork ? async (target) => onOpenFork(await bridge.forkThread(initial.id, target)) : undefined}
-      onEditMessage={(target, parts) => changeHistory({ type: "edit", target, parts: localUIMessageParts(parts) })}
-      onRegenerate={(target) => changeHistory({ type: "regenerate", target })}
-      onSelectBranch={(target) => changeHistory({ type: "select", target })}
-      interactionController={interactionController}
-      onOpenWorkspaceFile={openWorkspaceFile}
-      workspaceRoot={initial.workspace}
-      pendingInputs={state.pendingInputs.flatMap((input) =>
-        input.turnId === state.turnId && (input.state === "accepted" || input.state === "not_delivered")
-          ? [{ id: input.id, text: input.text, mode: input.mode, state: input.state }]
-          : [],
-      )}
-      issue={
-        error || state.error ? (
-          <p role="alert" className="mx-auto w-full max-w-3xl px-4 text-sm text-destructive">
-            {error ?? state.error}
-          </p>
-        ) : modelRetry ? (
-          <p
-            role={modelRetry.state === "retrying" ? "status" : "alert"}
-            className="mx-auto w-full max-w-3xl px-4 text-sm text-muted-foreground"
-          >
-            {modelRetryStatusText(modelRetry)}
-          </p>
-        ) : contextCompaction || sessionSettingsNotice ? (
-          <ChatRuntimeStatus contextCompaction={contextCompaction} settingsPending={sessionSettingsNotice !== null} />
-        ) : null
-      }
-      composer={(activePlan) => (
-        <ChatPrompt
-          ref={promptRef}
-          activePlan={activePlan}
-          placeholder={busy || state.status === "waiting" ? "补充当前任务…" : "发送消息或创建任务…"}
-          loading={busy || state.status === "waiting"}
-          submitWhileLoading={busy || state.status === "waiting"}
-          maxFiles={8}
-          maxFileSize={10 * 1024 * 1024}
-          onError={setError}
-          onStop={() => {
-            page?.stop();
-            void bridge.stop(initial.id).catch((cause) => setError(getErrorMessage(cause)));
-          }}
-          onSubmit={(value) => void submit(value)}
-          footerStartRender={() => (
-            <LocalComposerStartControls
-              state={state}
-              busy={busy}
-              onAuthorizationModeChange={(authorizationMode) => void updateAuthorizationMode(authorizationMode)}
-            />
-          )}
-          footerEndRender={() => (
-            <LocalComposerEndControls
-              models={models}
-              fallbackModel={{
-                id: state.providerId,
-                model: inferenceConfig?.model ?? "推理模型",
-              }}
-              state={state}
-              onModelChange={(providerId) => void updateModelBinding(providerId, state.reasoningEffort)}
-              onReasoningChange={(reasoningEffort) => void updateModelBinding(state.providerId, reasoningEffort)}
-            />
-          )}
+    <>
+      {page && bindings.some((binding) => binding.status === "open") && (
+        <LocalPageResponses
+          chat={chat}
+          bindings={bindings}
+          page={page}
+          controller={interactionController}
+          setError={setError}
         />
       )}
-    />
+      <ConversationSessionView
+        feedbackMode="local"
+        verifyFeedbackReply={verifyFeedbackReply}
+        promptRef={promptRef}
+        appContext={appContext}
+        headerAction={headerAction}
+        title={state.title}
+        chat={chat}
+        resume
+        scrollRef={scrollRef}
+        onStatusChange={setStatus}
+        runActive={state.status === "running"}
+        conversationId={initial.id}
+        loading={false}
+        branches={history.branches}
+        historyCursor={history.historyCursor}
+        readHistory={readHistory}
+        onFork={onOpenFork ? async (target) => onOpenFork(await bridge.forkThread(initial.id, target)) : undefined}
+        onEditMessage={(target, parts) => changeHistory({ type: "edit", target, parts: localUIMessageParts(parts) })}
+        onRegenerate={(target) => changeHistory({ type: "regenerate", target })}
+        onSelectBranch={(target) => changeHistory({ type: "select", target })}
+        interactionController={interactionController}
+        onOpenWorkspaceFile={openWorkspaceFile}
+        workspaceRoot={initial.workspace}
+        pendingInputs={state.pendingInputs.flatMap((input) =>
+          input.turnId === state.turnId && (input.state === "accepted" || input.state === "not_delivered")
+            ? [{ id: input.id, text: input.text, mode: input.mode, state: input.state }]
+            : [],
+        )}
+        issue={
+          error || state.error ? (
+            <p role="alert" className="mx-auto w-full max-w-3xl px-4 text-sm text-destructive">
+              {error ?? state.error}
+            </p>
+          ) : modelRetry ? (
+            <p
+              role={modelRetry.state === "retrying" ? "status" : "alert"}
+              className="mx-auto w-full max-w-3xl px-4 text-sm text-muted-foreground"
+            >
+              {modelRetryStatusText(modelRetry)}
+            </p>
+          ) : contextCompaction || sessionSettingsNotice ? (
+            <ChatRuntimeStatus contextCompaction={contextCompaction} settingsPending={sessionSettingsNotice !== null} />
+          ) : null
+        }
+        composer={(activePlan) => (
+          <ChatPrompt
+            ref={promptRef}
+            activePlan={activePlan}
+            placeholder={busy || state.status === "waiting" ? "补充当前任务…" : "发送消息或创建任务…"}
+            loading={busy || state.status === "waiting"}
+            submitWhileLoading={busy || state.status === "waiting"}
+            maxFiles={8}
+            maxFileSize={10 * 1024 * 1024}
+            onError={setError}
+            onStop={() => {
+              page?.stop();
+              void bridge.stop(initial.id).catch((cause) => setError(getErrorMessage(cause)));
+            }}
+            onSubmit={(value) => void submit(value)}
+            footerStartRender={() => (
+              <LocalComposerStartControls
+                state={state}
+                busy={busy}
+                onAuthorizationModeChange={(authorizationMode) => void updateAuthorizationMode(authorizationMode)}
+              />
+            )}
+            footerEndRender={() => (
+              <LocalComposerEndControls
+                models={models}
+                fallbackModel={{
+                  id: state.providerId,
+                  model: inferenceConfig?.model ?? "推理模型",
+                }}
+                state={state}
+                onModelChange={(providerId) => void updateModelBinding(providerId, state.reasoningEffort)}
+                onReasoningChange={(reasoningEffort) => void updateModelBinding(state.providerId, reasoningEffort)}
+              />
+            )}
+          />
+        )}
+      />
+    </>
   );
 }

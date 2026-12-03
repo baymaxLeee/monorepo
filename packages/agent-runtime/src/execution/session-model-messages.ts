@@ -184,7 +184,7 @@ async function importedUserContent(
 ): Promise<UserContent> {
   const content: Array<TextPart | FilePart> = [];
   for (const part of parts) {
-    if (part.type === "tool") continue;
+    if (part.type === "tool" || part.type === "step-start") continue;
     if (part.type === "text") {
       content.push({ type: "text", text: part.text });
       continue;
@@ -328,7 +328,7 @@ async function contentPart(
       ...(metadata === undefined ? {} : { providerOptions: metadata }),
     };
   }
-  if (part.kind === "file") {
+  if (part.kind === "file" || part.kind === "reasoning-file") {
     if (typeof part.value === "string") {
       return {
         type: "file",
@@ -344,7 +344,19 @@ async function contentPart(
       valueRef: part.valueRef,
     });
     if (file !== undefined) {
-      return { type: "file", ...file, ...(metadata === undefined ? {} : { providerOptions: metadata }) };
+      if (part.kind === "reasoning-file") {
+        if (
+          !(
+            typeof file.data === "string" ||
+            file.data instanceof Uint8Array ||
+            file.data instanceof ArrayBuffer ||
+            file.data instanceof URL
+          )
+        )
+          throw new Error("Reasoning file resolver must return bytes or a URL");
+        return { type: "reasoning-file", data: file.data, mediaType: file.mediaType, providerOptions: metadata };
+      }
+      return { type: "file", ...file, providerOptions: metadata };
     }
   }
   const fallback =

@@ -247,7 +247,10 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
   }
 
   async load(sessionId: string): Promise<RuntimeSessionProjection<SessionView>> {
-    return (await loadProjection(getSql(), sessionId)).projection;
+    return getSql().begin(
+      "isolation level repeatable read read only",
+      async (sql) => (await loadProjection(sql, sessionId)).projection,
+    );
   }
 
   async append(

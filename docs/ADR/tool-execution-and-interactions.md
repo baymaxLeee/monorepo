@@ -37,7 +37,7 @@ Turn
 
 ## 持久事实
 
-Runtime 生命周期采用 Eve 风格的 append-only commit stream。一次合法 transition 产生一组有序 facts，并作为一个不可拆分的 commit 追加到 `session_commits`；`position` 只在同一 Session 内单调递增，`committed_at` 仅用于展示和耗时，不能参与排序。Cloud PostgreSQL 与 Desktop SQLite 都必须在同一数据库事务中追加 commit 并更新关系投影。
+Runtime 生命周期采用 append-only commit stream。一次合法 transition 产生一组有序 facts，并作为一个不可拆分的 commit 追加到 `session_commits`；`position` 只在同一 Session 内单调递增，`committed_at` 仅用于展示和耗时，不能参与排序。Cloud PostgreSQL 与 Desktop SQLite 都必须在同一数据库事务中追加 commit 并更新关系投影。
 
 `turns`、`model_runs`、`content_parts`、`calls`、`execution_attempts`、`interactions`、 `responses`、`call_results`、`permission_grants` 和 `effects` 是可从 commits 重建的查询投影，不是另一组可独立写入的事实。业务代码只能通过 session machine 提交 transition；禁止绕过 commit writer 直接修补投影状态。progress 可以实时发布但不是恢复真源。
 
@@ -161,13 +161,8 @@ Reset 范围与重建路径由 [Session Runtime](session-runtime.md) 定义。Ch
 
 ## 证据与有意组合
 
-- Eve `f96304c724dc`：`harness/model-call/call.ts`、`harness/call-executor.ts`、 `harness/clearance.ts`、`harness/session-machine/*`。验证 AI SDK 单步模型调用、Runtime 自执行 local calls、call-bound clearance 和 durable parked work。
-- Codex `1145028ae47e`：`core/src/tools/orchestrator.rs`、`approvals.rs`、`parallel.rs`、 `session/mod.rs` 及 `core/tests/suite/guardian_sandbox_retry.rs`。验证同一个 ToolCall 内的策略、sandbox denial、重新审批和升级 Attempt。
-- Pi `edfe6b2ef322`：`packages/agent/src/agent-loop.ts`。验证轻量 before/after tool hooks 与 ToolResult 回灌，不把 hooks 误当 durable approval state machine。
 - AI SDK：复用官方模型、消息、tool part、provider tool 和 UI stream 原语；有意不采用其 local `execute` 作为本项目持久执行 owner。官方 [Manual Agent Loop](https://ai-sdk.dev/cookbook/node/manual-agent-loop) 明确把“完整控制工具执行”作为手动 loop 的适用场景。
 - Anthropic [How tool use works](https://platform.claude.com/docs/en/agents-and-tools/tool-use/how-tool-use-works) 同样把 client tool 定义为“模型发出结构化请求，应用执行并回填结果”，把 web search/fetch 等 server tool 留给 provider；[Computer use security](https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool) 要求隔离环境并对具有现实后果或需要明确同意的动作请求人工确认。这些资料用于交叉检查 owner 与安全边界，不引入 Anthropic wire format。
-
-Eve 提供结构，Codex 提供 Coding execution 语义，AI SDK 提供模型与消息协议。任何一个参考实现都不是整体复制对象。
 
 ## 验证边界
 

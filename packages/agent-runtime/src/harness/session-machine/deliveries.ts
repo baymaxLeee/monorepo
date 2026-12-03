@@ -1,4 +1,3 @@
-// Adapted from Vercel Eve f96304c724dc; modified for Project Monorepo.
 import type { Commit } from "#harness/types.js";
 import type { Cause, ErrorInfo, Principal } from "#protocol/session-events/envelope.js";
 import type { DeliveryAdmittedData } from "#protocol/session-events/families/delivery.js";

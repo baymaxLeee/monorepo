@@ -1,4 +1,3 @@
-// Adapted from Vercel Eve f96304c724dc; modified for Project Monorepo.
 /**
  * One line of a session stream: a commit, which holds every fact of one transition, or one
  * progress record. A line's zero-based index in the stream is its position, and its identity.
@@ -36,68 +35,13 @@ export interface Envelope<TType extends string, TData> {
   readonly data: TData;
 }
 
-export type TransportRecord =
-  | PositionMarker
-  | { readonly $eve: "heartbeat" }
-  | { readonly $eve: "stream.lease-ended" }
-  | { readonly $eve: "stream.ended" };
-
-export interface PositionMarker {
-  readonly $eve: "position";
-  readonly next: number;
-}
-
-export const HEARTBEAT_RECORD = { $eve: "heartbeat" } as const satisfies TransportRecord;
-export const LEASE_ENDED_RECORD = { $eve: "stream.lease-ended" } as const satisfies TransportRecord;
-export const STREAM_ENDED_RECORD = { $eve: "stream.ended" } as const satisfies TransportRecord;
-
 /** Where one fact or progress record sits: its line's position, and its index in the line. */
 export interface FactPosition {
   readonly line: number;
   readonly index: number;
 }
 
-export type ReadRecord<TFact = unknown, TProgress = unknown> =
-  | { readonly kind: "commit"; readonly line: CommitLine<TFact> }
-  | { readonly kind: "progress"; readonly line: ProgressLine<TProgress> }
-  | { readonly kind: "transport"; readonly record: TransportRecord }
-  | { readonly kind: "unknown-transport"; readonly name: string }
-  | { readonly kind: "invalid"; readonly value: unknown };
-
-export function classifyRecord<TFact = unknown, TProgress = unknown>(value: unknown): ReadRecord<TFact, TProgress> {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    return { kind: "invalid", value };
-  }
-  const record = value as Record<string, unknown>;
-  if (typeof record.$eve === "string") {
-    switch (record.$eve) {
-      case "position":
-        return typeof record.next === "number" && Number.isSafeInteger(record.next)
-          ? { kind: "transport", record: { $eve: "position", next: record.next } }
-          : { kind: "unknown-transport", name: record.$eve };
-      case "heartbeat":
-      case "stream.lease-ended":
-      case "stream.ended":
-        return { kind: "transport", record: { $eve: record.$eve } };
-      default:
-        return { kind: "unknown-transport", name: record.$eve };
-    }
-  }
-  if (Array.isArray(record.facts) && typeof record.at === "string") {
-    return { kind: "commit", line: value as CommitLine<TFact> };
-  }
-  if (record.progress !== null && typeof record.progress === "object") {
-    return { kind: "progress", line: value as ProgressLine<TProgress> };
-  }
-  return { kind: "invalid", value };
-}
-
-export function isStoredLine(value: unknown): value is StoredLine {
-  const { kind } = classifyRecord(value);
-  return kind === "commit" || kind === "progress";
-}
-
-export function encodeLine(line: StoredLine | TransportRecord): string {
+export function encodeLine(line: StoredLine): string {
   return `${JSON.stringify(line)}\n`;
 }
 
@@ -118,7 +62,7 @@ export class SessionLineTooLargeError extends Error {
 
 const lineEncoder = new TextEncoder();
 
-export function encodeLineBytes(line: StoredLine | TransportRecord): Uint8Array {
+export function encodeLineBytes(line: StoredLine): Uint8Array {
   const bytes = lineEncoder.encode(encodeLine(line));
   if (bytes.byteLength > MAX_SESSION_LINE_BYTES) throw new SessionLineTooLargeError(bytes.byteLength);
   return bytes;
@@ -155,7 +99,7 @@ export interface ErrorInfo {
   readonly message: string;
   /** An id to quote when asking for support; the server's logs carry the same id. */
   readonly id?: string;
-  /** What to do about it, when eve recognizes the failure: a person-facing remedy. */
+  /** What to do about it, when the runtime recognizes the failure: a person-facing remedy. */
   readonly hint?: string;
 }
 

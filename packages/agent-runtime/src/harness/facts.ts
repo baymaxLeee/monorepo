@@ -1,4 +1,3 @@
-// Adapted from Vercel Eve f96304c724dc; modified for Project Monorepo.
 import type { ErrorInfo, Usage } from "#protocol/session-events/envelope.js";
 import type { Fact, FactOf } from "#protocol/session-events/facts.js";
 import type { ModelOwner } from "#protocol/session-events/families/model.js";

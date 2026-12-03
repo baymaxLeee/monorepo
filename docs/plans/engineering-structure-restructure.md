@@ -2,7 +2,6 @@
 
 > 状态：已按阶段执行完毕（2026-08-05）  
 > 日期：2026-08-05  
-> 取代：此前以 Vercel Eve 为工程结构主线的同名计划  
 > 核心目标：参考 next-forge 的生产级 monorepo 组织方式与 Vercel Services 的多服务组合模型，
 > 重塑当前多语言、微服务、微前端仓库；保留已经证明有价值的前端拆包，回滚缺乏依据或改变
 > 业务契约的偏移改造。
@@ -15,17 +14,15 @@
   capability、构建图和边界治理。
 - Vercel Services 是最新的多前端、多后端组合模型，适合学习 deployable unit、
   public routing、private binding、per-service build/runtime ownership。
-- Eve 是 durable agent framework，只适用于 agent runtime，不是通用微服务或
-  monorepo 结构模板。
 
 因此，本计划采用以下映射：
 
 | 本仓库问题 | 正确参照 | 不再采用的错误类比 |
 |---|---|---|
 | 前端大包、共享配置、依赖边界 | next-forge + Turborepo | 无 |
-| 多语言服务如何组成一个产品 | Vercel Services | Eve authored slots |
+| 多语言服务如何组成一个产品 | Vercel Services | 运行时目录约定 |
 | 服务公开入口与内部调用 | Vercel Services routing + bindings | 从目录遍历推断拓扑 |
-| Agent 的 durable execution / sandbox / approval | Eve + AI SDK / Workflow | 推广为整个仓库的服务注册机制 |
+| Agent 的 durable execution / sandbox / approval | AI SDK / Workflow | 推广为整个仓库的服务注册机制 |
 | 领域和数据边界 | 本仓库 ADR + DDD 原则 | 从任何模板目录机械推导 |
 
 本轮不是“照抄一个目录树”，而是学习架构师的决策方式：每项结构变化都必须对应明确的
@@ -84,26 +81,6 @@
   transport client，而不是把 Vercel 环境变量写进业务代码。
 - Vercel Services 不是领域拆分方法，不能回答 admin、chat、knowledge 等服务为什么存在。
 
-### 2.3 Eve：只保留在 Agent Runtime 专项
-
-Eve 可以继续用于研究：
-
-- durable agent execution
-- sandbox
-- approval
-- session resume
-- evals
-- agent/subagent isolation
-
-但它不再用于推导：
-
-- 微服务目录
-- 服务 id
-- 端口注册
-- Kubernetes workload
-- 服务间依赖
-- OpenAPI client 目标列表
-- monorepo package 边界
 
 ## 3. 本轮范围
 
@@ -111,7 +88,7 @@ Eve 可以继续用于研究：
 
 - 保留并收口前端 capability 拆包。
 - 保留显式 package boundaries 与共享构建配置。
-- 回滚 Eve 驱动的 service discovery / manifest 设计。
+- 回滚 service discovery / manifest 设计。
 - 回滚或重新审计当前“大一统三语言 kernel”改造。
 - 恢复“纯结构改造不改变 API/schema”的边界。
 - 用 ADR 设计平台中立的服务组合与 binding 模型。
@@ -199,7 +176,7 @@ Eve 可以继续用于研究：
 ### 4.4 暂缓，不实施
 
 - 每服务 service.yaml。
-- Eve 风格的目录扫描、运行时推断和 generated manifest。
+- 隐式目录扫描、运行时推断和 generated manifest。
 - 用 manifest 自动生成 justfile、Procfile、Orval、文档和所有开发脚本。
 - 删除 schemas/proto 与 buf。
 - Go OpenAPI、全部前端客户端生成化。
@@ -414,7 +391,7 @@ docs/微服务/index.md 或对应 ADR 中回答：
 
 1. 保存完整 tracked diff、untracked 清单和必要的可恢复归档。
 2. 只保留前端拆包、@repo 命名、build-config 与 boundaries 所需改动。
-3. 回滚 Eve/service discovery 相关新增、删除与脚本偏移。
+3. 回滚 service discovery 相关新增、删除与脚本偏移。
 4. 整体恢复当前 backend mega-kernel Wave 1 及 consumer 改造。
 5. 恢复 gateway / iam 原 Docker build context，或同步修复 CI；优先选择回到已验证基线。
 6. 恢复 Knowledge OpenAPI 基线，确认结构回滚没有 contract diff。
@@ -492,7 +469,7 @@ auth 与 persistence 不得与前三项混在同一个 PR。
 
 | 检查 | 结果 |
 |---|---|
-| Phase 0 rollback（mega-kernel / Eve discovery） | 完成；backend 工作区无未批准架构迁移 |
+| Phase 0 rollback（mega-kernel / implicit discovery） | 完成；backend 工作区无未批准架构迁移 |
 | frontend boundaries / typecheck / lint | 通过 |
 | frontend build（platform/admin/chat） | 通过；大 chunk 已记入 `docs/baselines/`（无硬门禁） |
 | 根 `just lint`（含 `check-services.py`） | 通过 |
@@ -559,8 +536,8 @@ just sync
 
 | 约束 | 本计划处理 |
 |---|---|
-| 无预设立场 | 推翻此前 Eve 主线；对现有 kernel、registry、package 拆分分别重审 |
-| 官方最佳实践 | next-forge 用于 monorepo；Vercel Services 用于服务组合；Eve 限于 agent runtime |
+| 无预设立场 | 对现有 kernel、registry、package 拆分分别重审 |
+| 官方最佳实践 | next-forge 用于 monorepo；Vercel Services 用于服务组合 |
 | 单 Agent 优先 | 本计划不引入角色扮演式多 Agent，也不改运行时 |
 | 对标基准 | 采用官方 routing、binding、deployable/capability 模型，不声称存在完整微服务模板 |
 | 无历史包袱 | 偏移改造先回滚，再按独立 ADR 小步重做，不添加兼容层 |
@@ -570,10 +547,10 @@ just sync
 本计划完成需要同时满足：
 
 - 前端拆包与运行时验证完成。
-- 偏移的 backend mega-kernel 和 Eve discovery 改动已回滚或由新 ADR 正式取代。
+- 偏移的 backend mega-kernel 和 隐式服务发现 改动已回滚或由新 ADR 正式取代。
 - 根级 lint、build、sync-check 通过。
 - Docker 构建入口在本地与 CI 一致。
 - 服务组合 ADR 已落地。
 - 七个服务的 public route、binding、数据所有权和 failure responsibility 可查。
-- 文档不再把 next-forge、Vercel Services 和 Eve 混为一个“微服务模板”。
+- 文档不再把 next-forge 和 Vercel Services 混为一个“微服务模板”。
 - ADR-0016 post-implementation review 完成。

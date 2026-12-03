@@ -1,4 +1,3 @@
-// Adapted from Vercel Eve f96304c724dc; modified for Project Monorepo.
 import { z } from "zod";
 
 import {
@@ -69,14 +68,14 @@ export type ModelToolOutput =
 
 /**
  * What made a call: a model run, the call it runs inside, or its turn, for a call no model run
- * asked for. A newer eve can add one.
+ * asked for. A newer runtime can add one.
  */
 export type CallOwner = { readonly modelRunId: string } | { readonly callId: string } | { readonly turnId: string };
 
 /**
  * What a call can invoke: a tool, an agent, a skill to load, or `control`, the model managing its
  * own tasks (waiting on or cancelling them), which readers showing activity usually leave out. A
- * newer eve can add one: a reader's switch keeps a default branch.
+ * newer runtime can add one: a reader's switch keeps a default branch.
  */
 export type CapabilityKind = "tool" | "agent" | "skill" | "control";
 

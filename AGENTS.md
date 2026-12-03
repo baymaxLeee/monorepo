@@ -19,9 +19,10 @@ unification or architecture change. These rules are non-optional. A closer
   or approving a decision about Turns, messages, tool schema or execution,
   approvals, blocking user input, suspension and resumption, streaming,
   artifacts, cancellation, compaction or recovery, read the corresponding local
-  Codex and pi modules that own the relevant lifecycle chain end to end--not
-  either repository wholesale. Use them to verify ownership, state machines and
-  invariants, not to copy implementation structure. Trace entry, transitions,
+  Eve, Codex and pi modules that own the relevant lifecycle chain end to end--not
+  entire repositories. Verify ownership, state machines and invariants. For the
+  shared core, reuse applicable Eve source and port applicable Codex Rust
+  execution semantics to TypeScript. Trace entry, transitions,
   side effects, failure, cleanup and tests; record the exact files and symbols,
   verified behavior, inference and intentional deviations. If that focused trace
   is incomplete or unavailable, report the design as unverified.

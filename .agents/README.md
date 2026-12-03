@@ -17,7 +17,7 @@ Keep one current task plan with objective, scope, progress, decisions and
 validation gaps; replace stale state. Task notes are not architecture docs.
 Current specifications live behind [docs/index.md](../docs/index.md).
 
-Codex uses hierarchical AGENTS; Cursor points to the same source. Current Claude
+Agents load hierarchical AGENTS files. Current Claude
 Code supports AGENTS subject to client version, configuration and existing CLAUDE
 files. Confirm loaded instructions in the client when needed; do not duplicate
 rules or modify user settings automatically.

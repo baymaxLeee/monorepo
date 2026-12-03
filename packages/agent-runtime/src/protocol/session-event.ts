@@ -1,4 +1,3 @@
-// Adapted from Vercel Eve f96304c724dc; modified for Project Monorepo.
 import type { FactPosition } from "#protocol/session-events/envelope.js";
 import type { Fact, Progress } from "#protocol/session-events/facts.js";
 

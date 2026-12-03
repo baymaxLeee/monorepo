@@ -1,4 +1,3 @@
-// Adapted from Vercel Eve f96304c724dc; modified for Project Monorepo.
 import { describe, expect, it } from "vitest";
 
 import type { StoredLine, UserPart } from "#protocol/session-events/envelope.js";

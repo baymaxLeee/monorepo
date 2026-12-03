@@ -1,9 +1,7 @@
-import type { LocalThread } from "@repo/runtime/desktop";
+import type { DesktopEvent } from "@repo/runtime/desktop";
 
-export function localSessionState(thread: LocalThread) {
+export function localSessionState(thread: Extract<DesktopEvent, { type: "thread" }>["thread"]) {
   return {
-    historyCursor: thread.historyCursor,
-    branches: thread.branches,
     title: thread.title,
     status: thread.status,
     turnId: thread.turnId,

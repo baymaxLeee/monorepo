@@ -28,6 +28,7 @@ const userMessage: UIMessage = {
 };
 
 const publicationContext: NativeFilePublicationContext = {
+  modelRunOrdinal: 0,
   runId: "run",
   attemptEpoch: "1",
   sessionId: "session",
@@ -121,7 +122,7 @@ function dependencies(overrides: Partial<NativePartDependencies> = {}): NativePa
   };
 }
 
-test("real SDK stream projects completed search results and keeps the native tool outcome", async () => {
+test("model stream keeps the native result and leaves source publication to the journal", async () => {
   const input = { query: "sdk" };
   const outcome = {
     ok: true as const,
@@ -163,15 +164,9 @@ test("real SDK stream projects completed search results and keeps the native too
 
   const chunks = await collect(parts.stream);
   const end = await parts.end;
-  assert.equal(chunks.filter((chunk) => chunk.type === "source-url").length, 1);
-  assert.deepEqual(
-    chunks.find((chunk) => chunk.type === "source-url"),
-    {
-      type: "source-url",
-      sourceId: chunks.find((chunk) => chunk.type === "source-url")?.sourceId,
-      title: "SDK",
-      url: "https://example.com/docs?q=ui#stream",
-    },
+  assert.equal(
+    chunks.some((chunk) => chunk.type === "source-url"),
+    false,
   );
   const tool = end.responseMessage.parts.find((part) => part.type === "dynamic-tool");
   assert.ok(tool?.state === "output-available");
@@ -216,218 +211,6 @@ test("non-wire-safe tool output fails the owning stream before active replay pro
     false,
   );
   await assert.rejects(parts.end, /UI message chunk tool-output-available is not wire-safe/);
-});
-
-test("completed fetch publishes the final page once in both the live stream and saved SDK message", async () => {
-  const url = "https://example.com/guide";
-  const input = { url: "https://example.com/redirect" };
-  const output = { ok: true, status: "completed", data: { type: "document", finalUrl: url, title: "Guide" } };
-  const toolCall = {
-    toolCallId: "fetch",
-    toolName: "web_fetch",
-    dynamic: true,
-    input,
-    toolMetadata: { agent: { sourceProjection: { kind: "fetched-page" } } },
-  };
-  const parts = createPublishedAgentPartStream({
-    modelStream: modelStream([
-      { type: "start" },
-      { type: "tool-call", ...toolCall },
-      { type: "tool-result", ...toolCall, preliminary: true, output },
-      { type: "tool-result", ...toolCall, output },
-      { type: "tool-call", ...toolCall, toolCallId: "fetch-again" },
-      { type: "tool-result", ...toolCall, toolCallId: "fetch-again", output },
-      finishPart(),
-    ]),
-    tools: {},
-    originalMessages: [userMessage],
-    assistantMessageId: "assistant",
-    publicationContext,
-    onError: () => "failed",
-    dependencies: dependencies(),
-  });
-  const chunks = await collect(parts.stream);
-  const urls = chunks.filter((chunk) => chunk.type === "source-url");
-  assert.equal(urls.length, 1);
-  assert.equal(urls[0]?.url, url);
-  const saved = (await parts.end).responseMessage.parts.filter((part) => part.type === "source-url");
-  assert.deepEqual(
-    saved.map((part) => [part.sourceId, part.url, part.title]),
-    urls.map((part) => [part.sourceId, part.url, part.title]),
-  );
-});
-
-test("namespaced MCP document search projects sources from manifest metadata", async () => {
-  const input = { query: "runtime" };
-  const outcome = {
-    ok: true as const,
-    status: "completed" as const,
-    data: {
-      content: [],
-      structuredContent: {
-        results: [
-          {
-            document_id: "document",
-            title: "Runtime architecture",
-            filename: "runtime.pdf",
-            media_type: "application/pdf",
-          },
-        ],
-      },
-    },
-  };
-  const metadata = {
-    agent: { sourceProjection: { kind: "document-results", resolver: "knowledge-document" } },
-  };
-  const parts = createPublishedAgentPartStream({
-    modelStream: modelStream([
-      { type: "start" },
-      {
-        type: "tool-call",
-        toolCallId: "knowledge",
-        toolName: "mcp__knowledge__knowledge_search",
-        input,
-        toolMetadata: metadata,
-        dynamic: true,
-      },
-      {
-        type: "tool-result",
-        toolCallId: "knowledge",
-        toolName: "mcp__knowledge__knowledge_search",
-        input,
-        output: outcome,
-        toolMetadata: metadata,
-        dynamic: true,
-      },
-      finishPart(),
-    ]),
-    tools: {},
-    originalMessages: [userMessage],
-    assistantMessageId: "assistant",
-    publicationContext,
-    onError: () => "failed",
-    dependencies: dependencies(),
-  });
-
-  const chunks = await collect(parts.stream);
-  await parts.end;
-  assert.deepEqual(
-    chunks.find((chunk) => chunk.type === "source-document"),
-    {
-      type: "source-document",
-      sourceId: "document",
-      mediaType: "application/pdf",
-      title: "Runtime architecture",
-      filename: "runtime.pdf",
-      providerMetadata: { chat: { resolver: "knowledge-document" } },
-    },
-  );
-});
-
-test("real SDK stream projects a published file result into a persistent artifact data part", async () => {
-  const file = {
-    file_id: "a".repeat(32),
-    filename: "demo.js",
-    title: "demo.js",
-    media_type: "text/javascript",
-    etag: `"${"b".repeat(32)}"`,
-    updated: false,
-  };
-  const input = { artifacts: [{ operation: "create" }] };
-  const parts = createPublishedAgentPartStream({
-    modelStream: modelStream([
-      { type: "start" },
-      { type: "tool-call", toolCallId: "save", toolName: "upload_artifacts", input, dynamic: true },
-      {
-        type: "tool-result",
-        toolCallId: "save",
-        toolName: "upload_artifacts",
-        input,
-        output: { ok: true, status: "completed", data: { files: [file] } },
-        toolMetadata: { agent: { uiKind: "artifact" } },
-        dynamic: true,
-      },
-      finishPart(),
-    ]),
-    tools: {},
-    originalMessages: [userMessage],
-    assistantMessageId: "assistant",
-    publicationContext,
-    onError: () => "failed",
-    dependencies: dependencies(),
-  });
-
-  const chunks = await collect(parts.stream);
-  await parts.end;
-  assert.deepEqual(
-    chunks.find((chunk) => chunk.type === "data-file"),
-    {
-      type: "data-file",
-      id: file.file_id,
-      data: file,
-    },
-  );
-});
-
-test("real SDK stream projects generated media into the same persistent file data part", async () => {
-  const file = {
-    file_id: "c".repeat(32),
-    filename: "sunset.png",
-    title: "sunset.png",
-    media_type: "image/png",
-    etag: `"${"d".repeat(32)}"`,
-    updated: false,
-    workspace_path: "/workspace/generated-media/sunset.png",
-    size_bytes: 3,
-  };
-  const input = { prompts: ["sunset"], resolution: "1K", aspect_ratio: "1:1", reference_paths: [] };
-  const parts = createPublishedAgentPartStream({
-    modelStream: modelStream([
-      { type: "start" },
-      { type: "tool-call", toolCallId: "image", toolName: "generate_images", input, dynamic: true },
-      {
-        type: "tool-result",
-        toolCallId: "image",
-        toolName: "generate_images",
-        input,
-        output: {
-          ok: true,
-          status: "completed",
-          data: { files: [file] },
-        },
-        toolMetadata: { agent: { uiKind: "artifact" } },
-        dynamic: true,
-      },
-      finishPart(),
-    ]),
-    tools: {},
-    originalMessages: [userMessage],
-    assistantMessageId: "assistant",
-    publicationContext,
-    onError: () => "failed",
-    dependencies: dependencies(),
-  });
-
-  const chunks = await collect(parts.stream);
-  await parts.end;
-  assert.deepEqual(
-    chunks.filter((chunk) => chunk.type === "data-file"),
-    [
-      {
-        type: "data-file",
-        id: file.file_id,
-        data: {
-          file_id: file.file_id,
-          filename: file.filename,
-          title: file.title,
-          media_type: file.media_type,
-          etag: file.etag,
-          updated: file.updated,
-          workspace_path: file.workspace_path,
-        },
-      },
-    ],
-  );
 });
 
 test("real SDK file and reasoning-file parts are published before persistence", async () => {
@@ -610,10 +393,10 @@ test("native output publication fences the writer before touching the guest, wit
   await publishNativeFileParts([{ ...piece, filename: "result.txt" }], context, deps, 3);
   assert.deepEqual(events, ["publish", "stage", "publish", "stage", "publish", "stage", "publish", "stage"]);
   assert.deepEqual(paths, [
-    "/workspace/outputs/run/1/file-1.txt",
-    "/workspace/outputs/run/2/file-2.txt",
-    "/workspace/outputs/run/3/result.txt",
-    "/workspace/outputs/run/4/result.txt",
+    "/workspace/outputs/run/0/1/file-1.txt",
+    "/workspace/outputs/run/0/2/file-2.txt",
+    "/workspace/outputs/run/0/3/result.txt",
+    "/workspace/outputs/run/0/4/result.txt",
   ]);
   await assert.rejects(
     publishNativeFileParts([piece], context, {

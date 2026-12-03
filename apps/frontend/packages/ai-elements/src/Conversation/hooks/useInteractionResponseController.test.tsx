@@ -39,7 +39,7 @@ test("submits structured interaction data without assistant-message fields", asy
   });
 });
 
-test("admits one response while duplicate clicks are in flight or already applied", async () => {
+test("admits one response while duplicate clicks are in flight", async () => {
   let release!: () => void;
   const submitInteractionResponse = vi.fn(
     () =>
@@ -65,8 +65,7 @@ test("admits one response while duplicate clicks are in flight or already applie
   expect(submitInteractionResponse).toHaveBeenCalledOnce();
   release();
   await act(() => first);
-  expect(await view.result.current.submit(binding, { text: "继续" })).toBe(false);
-  expect(submitInteractionResponse).toHaveBeenCalledOnce();
+  expect(view.result.current.canSubmit(binding)).toBe(true);
 });
 
 test("does not submit a missing, settled, or replaced exact binding", async () => {
@@ -93,10 +92,12 @@ test("recovers an open interaction after switching sessions with the same respon
     { initialProps: { conversationId: "conversation-a", bindings: [binding] } },
   );
 
+  const firstConversation = result.current;
   await act(() => result.current.submit(binding, { optionId: "allow" }));
-  expect(await result.current.submit(binding, { optionId: "allow" })).toBe(false);
+  expect(result.current.canSubmit(binding)).toBe(true);
 
-  rerender({ conversationId: "conversation-b", bindings: [] });
+  rerender({ conversationId: "conversation-b", bindings: [binding] });
+  expect(await firstConversation.submit(binding, { optionId: "allow" })).toBe(false);
   rerender({ conversationId: "conversation-a", bindings: [binding] });
 
   await act(() => result.current.submit(binding, { optionId: "allow" }));

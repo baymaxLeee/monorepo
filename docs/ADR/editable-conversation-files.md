@@ -198,7 +198,6 @@ Runtime `v1.0.0.0` 直接包含文件引用、generation、ETag、保存操作�
 
 ## 依据、替代方案与代价
 
-Codex 官方 [App Server](https://learn.chatgpt.com/docs/app-server#filesystem) 描述路径式文件读写、变化通知，以及会话历史与文件状态分离。这支持稳定文件身份和独立文件状态的产品语义；公开文档没有证明 Codex 云端 artifact 的表结构，本文不声称复刻其内部存储。
 
 OpenAI [Sandbox 恢复文档](https://developers.openai.com/api/docs/guides/agents/sandboxes#resume-or-seed-future-work) 区分运行状态、sandbox session 与文件 snapshot。本项目选择保持已有每 run 重建并加载已保存文件的方式，不引入供应商 SDK 的恢复实现。
 

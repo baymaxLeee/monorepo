@@ -161,12 +161,10 @@ Runtime PostgreSQL 与 Desktop SQLite 在已授权 reset 范围内按终态 sche
 
 本决策组合三个来源，而不是复制某个仓库布局：
 
-- Vercel 官方 [Eve](https://vercel.com/blog/introducing-eve) 与本地 `f96304c724dc`：持久 Session/Turn/Step（映射为本项目 ModelRun）、AI SDK 单次模型采样、Runtime local-call executor、Interaction 与 parked work；官方资料确认 Eve 是 Vercel 自己运行生产 agents 的开源 framework，但其 Workflow 存储不是可复制的应用 SQL schema；
-- Codex `1145028ae47e`：精确 Action approval、sandbox attempt、同 Call 内提权重试、取消与 Coding tool 语义；
 - AI SDK：模型/provider、标准 message/tool/UI stream 和 telemetry 原语。
 - Anthropic 官方 tool-use 文档：模型只签发结构化 client-tool request，应用负责执行和回填；server tools 留在 provider 内，具有现实后果的动作需要宿主确认与隔离。
 
-Pi 的 before/after tool hooks 只作为轻量可观察边界参考，不承担 durable state machine。拒绝的方案包括：让模型构造权限重试、SDK 与 Runtime 双 loop、以客户端 assistant snapshot 作为审批真源、Cloud/Desktop 各自实现工具协议，以及为旧 Runtime 数据保留双轨 adapter。
+拒绝的方案包括：让模型构造权限重试、SDK 与 Runtime 双 loop、以客户端 assistant snapshot 作为审批真源、Cloud/Desktop 各自实现工具协议，以及为旧 Runtime 数据保留双轨 adapter。
 
 ## 实现与验证边界
 
@@ -180,3 +178,5 @@ Pi 的 before/after tool hooks 只作为轻量可观察边界参考，不承担 
 - wire contracts：`schemas/`。
 
 实现必须覆盖 shared、Backend Runtime、Desktop、Chat 与 AI Elements 的测试/typecheck/build；contract 变化运行 `just sync`。最低行为验收见 [工具执行、授权与阻塞交互](tool-execution-and-interactions.md#验证边界)，并增加 context、steering、compaction、stream reconnect、artifact、subagent、Stop 和 host finalizer 回归。
+
+同一 ModelRun 的并行工具各自完成时立即提交结果。下一次模型采样等待本批执行结束。Cloud 和 Desktop 从成功写入的 Session commit 发布工具状态；恢复时由相同的 Call、结果和 ModelRun 边界重建 assistant 消息。

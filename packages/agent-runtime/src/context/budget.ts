@@ -39,9 +39,6 @@ function usableContextWindow(limits: ModelContextLimits) {
 /** Resolves the one context contract used by journal projection and every
  * in-turn model sample. Provider input and output ceilings stay independent. */
 export function resolveContextWindow(limits: ModelContextLimits): ContextWindowPlan {
-  // Ported from Codex ModelInfo::{usable_context_window,auto_compact_token_limit}.
-  // The output ceiling is independent; the model-owned effective percentage
-  // reserves request/output headroom inside the advertised context window.
   const inputCapacity = Math.max(1, usableContextWindow(limits));
   const compactAt = Math.max(1, Math.min(autoCompactTokenLimit(limits), inputCapacity));
   const summaryReserve = Math.min(
@@ -56,7 +53,7 @@ export function resolveContextWindow(limits: ModelContextLimits): ContextWindowP
   };
 }
 
-/** Total-scope port of Codex core/session/context_window.rs.
+/** Total context window policy.
  *
  * The caller owns active-context accounting. This function owns only window
  * policy, including the independent 90% auto-compact and 95% hard limits.

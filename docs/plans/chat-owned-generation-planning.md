@@ -55,7 +55,6 @@
 
 ## 3. Benchmark check
 
-- **Codex**：主 prompt 汇集 instructions、tools、用户输入与持续增长的 history；模型产生 function call，harness 执行并把结果附回同一 loop。上下文整理与工具执行属于 harness，而不是交给一个缺少上下文的下游 planner。[Codex agent loop](https://openai.com/index/unrolling-the-codex-agent-loop/)
 - **Claude Code**：采用 gather context → act → verify 的单一 agentic loop，工具结果持续进入下一轮判断；复杂任务先在完整上下文中探索和规划，再实施与验证。[How Claude Code works](https://code.claude.com/docs/en/how-claude-code-works)、[Claude Code best practices](https://code.claude.com/docs/en/best-practices)
 - **Cursor**：复杂变更先基于代码库上下文形成结构化计划，再切入执行；规划不是下沉到一个只拿 brief 的后台任务。[Cursor planning](https://docs.cursor.com/en/agent/planning)
 

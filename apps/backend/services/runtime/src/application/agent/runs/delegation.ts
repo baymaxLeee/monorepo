@@ -229,25 +229,52 @@ export function createSessionDelegationPort(
       const taskId = stableId("task", owner.sessionId, input.callId);
       const childSessionId = stableId("child", owner.sessionId, input.callId);
       const childDeliveryId = stableId("delivery", childSessionId, input.callId);
-      await attemptSession.transition({ at: new Date().toISOString(), commitId: `${taskId}:started` }, (view) => {
-        const existing = view.tasks[taskId];
-        if (existing) return { replayOf: taskId };
-        const call = view.calls[input.callId];
-        if (!call) throw new Error(`delegation Call ${input.callId} does not exist`);
-        return SessionKernel.startTask(view, {
-          callId: input.callId,
-          taskId,
-          kind: "agent",
-          name: input.taskName,
-          child: {
-            deliveryId: childDeliveryId,
+      const admission = await attemptSession.transition(
+        { at: new Date().toISOString(), commitId: `${taskId}:started` },
+        (view) => {
+          const existing = view.tasks[taskId];
+          if (existing) {
+            const child = view.childSessions[childSessionId];
+            const delivery = child?.deliveries?.find((candidate) => candidate.deliveryId === childDeliveryId);
+            if (
+              existing.kind !== "agent" ||
+              existing.name !== input.taskName ||
+              existing.startedBy.callId !== input.callId ||
+              child?.name !== input.taskName ||
+              child.stream !== input.forkTurns ||
+              !("taskId" in child.owner) ||
+              child.owner.taskId !== taskId ||
+              delivery?.callId !== input.callId
+            ) {
+              throw new Error(`delegation command ${input.callId} conflicts with persisted Task ${taskId}`);
+            }
+            return { replayOf: taskId };
+          }
+          const call = view.calls[input.callId];
+          if (!call) throw new Error(`delegation Call ${input.callId} does not exist`);
+          const persisted = call.input as { task_name?: unknown; message?: unknown; fork_turns?: unknown } | undefined;
+          if (
+            persisted?.task_name !== input.taskName ||
+            persisted.message !== input.message ||
+            persisted.fork_turns !== input.forkTurns
+          ) {
+            throw new Error(`delegation Call ${input.callId} input does not match the persisted command`);
+          }
+          return SessionKernel.startTask(view, {
+            callId: input.callId,
+            taskId,
+            kind: "agent",
             name: input.taskName,
-            sessionId: childSessionId,
-            stream: input.forkTurns,
-          },
-        });
-      });
-      scheduler.kick({ parentSessionId: owner.sessionId, taskId });
+            child: {
+              deliveryId: childDeliveryId,
+              name: input.taskName,
+              sessionId: childSessionId,
+              stream: input.forkTurns,
+            },
+          });
+        },
+      );
+      if (admission.type === "committed") scheduler.kick({ parentSessionId: owner.sessionId, taskId });
       return { taskId, childSessionId, name: input.taskName };
     },
 

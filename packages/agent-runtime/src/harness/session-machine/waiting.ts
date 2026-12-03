@@ -1,4 +1,3 @@
-// Adapted from Vercel Eve f96304c724dc; modified for Project Monorepo.
 import type { Commit } from "#harness/types.js";
 import type { Fact } from "#protocol/session-events/facts.js";
 import { activeTurn, openWork, waiting } from "#protocol/session-projection/selectors.js";

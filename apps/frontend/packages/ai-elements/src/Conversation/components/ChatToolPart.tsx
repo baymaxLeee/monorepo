@@ -143,7 +143,7 @@ export function ChatToolPart({
   }
 
   if (kind === "subagent") {
-    return <ChatSubagents output={output} errorText={errorText} />;
+    return <ChatSubagents part={part} />;
   }
 
   const app = readMCPAppView(part);
@@ -159,6 +159,7 @@ export function ChatToolPart({
       <ChatToolDisclosure part={part}>
         <ToolHeader
           title={part.title}
+          statusLabel={askUserInput && part.state === "input-available" ? "等待回答" : undefined}
           preliminary={!hasError && part.state === "output-available" && part.preliminary}
           type={part.type}
           toolName={part.type === "dynamic-tool" ? toolName : undefined}

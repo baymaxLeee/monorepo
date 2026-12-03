@@ -123,7 +123,7 @@ function escapePattern(value: string): string {
   return value.replace(/[-/\\^$*+?.()|[\]{}]/g, "\\$&");
 }
 
-test("Runtime fresh baseline implements the Eve-derived persistence contract", async () => {
+test("Runtime fresh baseline implements the session persistence contract", async () => {
   const sql = await readFile(baselineUrl, "utf8");
   const contract = JSON.parse(await readFile(coreUrl, "utf8")) as PersistenceContract;
   const tableOrder = [...contract.semanticTables, ...contract.recoveryTables];

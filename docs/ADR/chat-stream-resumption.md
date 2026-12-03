@@ -12,21 +12,17 @@ active 投影不是累计 wire log：文本、reasoning 和 partial tool input d
 
 订阅者先读取初始快照，再按原序读取同一时刻登记的实时队列。队列沿用 Node 对象流默认高水位，积压超限时只中断该订阅，客户端可重新订阅。
 
-## Codex 基线与有意适配
+## 活动会话与持久历史
 
-当前公开 Codex App Server 不用固定字节 replay log 决定 Turn 生死。运行中的 thread 由 `ThreadState.current_turn_history: ThreadHistoryBuilder` 保存 materialized active Turn/Item；resume 命令在该 thread listener 内读取 active snapshot、登记 connection，再继续发送同一 listener 的后续事件。冷历史来自 rollout/thread store。Codex `1145028ae47e` 的 `core/src/session/turn.rs::run_turn` 根据模型后续工作和待处理输入决定是否继续；`app-server/src/thread_state.rs::track_current_turn_event` 单独更新回放快照。Pi `edfe6b2ef3` 的 `packages/agent/src/agent-loop.ts::runLoop` 也按工具调用和待处理输入推进，`AgentSession` 在消息完成后写入会话历史。这个设计的核心是“语义快照与执行解耦、缓存不拥有执行权”，不是某个 Rust 模块或 wire 格式。
+侧栏只取会话摘要。Chat 在授权范围内、Desktop 在当前账户的 SQLite 内，按更新时间和会话 ID 逆序查 40 条；项目展开时按项目查 5 条。查询多取一条判定下一页。云端 Chat 消费 Runtime 已接纳新逻辑 Turn 的开始时间，单调更新会话排序。重连、历史读取和重复提交不产生新活动。
 
-侧栏只取会话摘要。Chat 在授权范围内、Desktop 在当前账户的 SQLite 内，按更新时间和会话 ID 逆序查 40 条；项目展开时按项目查 5 条。查询多取一条判定下一页。云端 Chat 消费 Runtime 已接纳新逻辑 Turn 的开始时间，单调更新会话排序。重连、历史读取和重复提交不产生新活动。Codex `state/src/runtime/threads.rs::list_threads_matching` 使用相同的游标和多取一条的方式，`thread_processor.rs` 的线程列表默认 25 条。Pi `SessionManager.list/listAll` 提供目录扫描和排序。这里采用数据库索引以适应持久的多用户会话列表。
+历史视图从选中叶子沿父消息索引倒查，页内按时间正序渲染。PostgreSQL 和 SQLite journal 各自负责同一读取语义。首屏和向前翻页最多取 40 条消息，正文预算 1 MiB，单条完整消息可独占一页。游标是当前最早消息的父 ID，翻页不修改选中叶子、历史版本、模型上下文或进行中的 Turn。客户端使用游标按需读取更早的消息。
 
-历史视图从选中叶子沿父消息索引倒查，页内按时间正序渲染。PostgreSQL 和 SQLite journal 各自负责同一读取语义。首屏和向前翻页最多取 40 条消息，正文预算 1 MiB，单条完整消息可独占一页。游标是当前最早消息的父 ID，翻页不修改选中叶子、历史版本、模型上下文或进行中的 Turn。客户端使用游标按需读取更早的消息。Codex `thread_processor.rs::thread_turns_page_size` 默认 25 个 Turn，上限 100；这里的读取单位是含工具步骤的 UIMessage。
+本仓库保持唯一共享 Runtime Turn/Step 状态机和官方 UIMessage transport；AI SDK 负责单个模型 Step 与消息原语，不拥有跨 Step 的持久执行状态。AI SDK `DefaultChatTransport` 的默认 replay 模式要求从 `start` 开始的完整 stream；裁掉头部后的 Redis tail 不是合法 replay。Runtime 因此将活动 Turn 的 journal 快照投影为官方 UIMessage chunks 的 materialized projection，而不是引入自定义 cursor、客户端 merge 协议或第二套 tool/message 状态机。projection 只负责 live 连接交接，不参与执行准入、取消、finalization 或 cold recovery。
 
-本仓库保持唯一共享 Runtime Turn/Step 状态机和官方 UIMessage transport；AI SDK 负责单个模型 Step 与消息原语，不拥有跨 Step 的持久执行状态。AI SDK `DefaultChatTransport` 的默认 replay 模式要求从 `start` 开始的完整 stream；裁掉头部后的 Redis tail 不是合法 replay。Runtime 因此把 Codex 的 active Turn/Item snapshot 适配成官方 UIMessage chunks 的 materialized projection，而不是引入自定义 cursor、客户端 merge 协议或第二套 tool/message 状态机。projection 只负责 live 连接交接，不参与执行准入、取消、finalization 或 cold recovery。
-
-GET 的 `204` 必须由 header 区分状态。本地 hub 缺失但 PostgreSQL 仍有 running/cancel_requested Turn 时返回 `x-agent-run-state: active-detached` 和 `x-agent-run-id`；客户端只周期重试轻量 GET `/stream`，不周期读取完整会话。没有 running/cancel_requested Turn 时返回 `x-agent-run-state: idle`，客户端才一次性补读 PostgreSQL completed-step/terminal journal。orphan recovery 领取新 attempt 后建立新的 hub。live projection 的丢失只降低到 journal 恢复粒度，绝不能取消 Turn、伪造终态或阻塞 finalizer。当前公开 Codex 没有给出其云端跨节点 listener/保活内部实现，本仓库也不声称进程内 hub 已提供跨节点透明迁移。
+GET 的 `204` 必须由 header 区分状态。本地 hub 缺失但 PostgreSQL 仍有 running/cancel_requested Turn 时返回 `x-agent-run-state: active-detached` 和 `x-agent-run-id`；客户端只周期重试轻量 GET `/stream`，不周期读取完整会话。没有 running/cancel_requested Turn 时返回 `x-agent-run-state: idle`，客户端才一次性补读 PostgreSQL completed-step/terminal journal。orphan recovery 领取新 attempt 后建立新的 hub。live projection 的丢失只降低到 journal 恢复粒度，绝不能取消 Turn、伪造终态或阻塞 finalizer。
 
 精确重复 POST 在本进程有 hub 时订阅同一 Run；若 PostgreSQL 表明 Run active 但本进程没有 hub，则返回 `409 active_run_detached` 和同一组 run headers，客户端转入上述 GET resume 探针。已结束或等待客户端输入的 Turn 返回 `409 run_settled`，客户端读取 journal。它不能返回空的成功 SSE，因为空成功无法区分“仍在别处运行”和“已经结束”。
-
-Codex 云端内部的 Redis、跨节点 listener 与保活实现没有公开源码；本文不把这些未知实现当作已验证事实。
 
 ## 生命周期与故障语义
 

@@ -1,4 +1,3 @@
-// Adapted from Vercel Eve f96304c724dc; modified for Project Monorepo.
 import { z } from "zod";
 
 import { cause, conforming, envelopeOf, id, jsonValue, known } from "../common.js";
@@ -12,10 +11,10 @@ export type InteractionSubject =
   | { readonly responseId: string };
 
 /**
- * What kind of thing a person is asked. A newer eve can add a kind: a reader shows one it doesn't
+ * What kind of thing a person is asked. A newer runtime can add a kind: a reader shows one it doesn't
  * know from the common fields, so its switch keeps a default branch.
  */
-export type InteractionKind = "approval" | "permission-grant" | "question" | "sign-in" | "budget";
+export type InteractionKind = "approval" | "permission-grant" | "question" | "client-result" | "sign-in" | "budget";
 
 export interface ApprovalBinding {
   readonly callId: string;
@@ -42,10 +41,10 @@ export interface PermissionBinding {
   readonly policyRevision: string;
 }
 
-/** How a request suggests showing its choices. A hint: a newer eve can add one. */
+/** How a request suggests showing its choices. A hint: a newer runtime can add one. */
 export type InteractionDisplay = "confirmation" | "select" | "text";
 
-/** How an option suggests looking. A hint: a newer eve can add one. */
+/** How an option suggests looking. A hint: a newer runtime can add one. */
 export type InteractionOptionStyle = "primary" | "danger" | "default";
 
 /** One choice a person can pick to answer an interaction. */

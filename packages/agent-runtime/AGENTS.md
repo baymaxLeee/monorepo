@@ -31,8 +31,7 @@ portable package is consumed by Runtime server and the Electron utility process.
   injection.
 - Preserve AI SDK native model, message, ToolCall/ToolResult, provider-tool,
   UIMessage and cancellation primitives. Durable local approval is the shared
-  Runtime Interaction protocol, not AI SDK local `execute` continuation. Eve,
-  Codex and Pi references guide lifecycle semantics, not package layout.
+  Runtime Interaction protocol, not AI SDK local `execute` continuation.
 - Export one public root API. Hosts never import implementation paths.
 
 Run `just test shared/agent-runtime`, both host tests/builds and root lint for

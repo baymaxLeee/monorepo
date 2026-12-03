@@ -1,6 +1,5 @@
 import type { Fact, Progress } from "./facts.js";
 import type { AttemptOutcome } from "./families/attempt.js";
-// Adapted from Vercel Eve f96304c724dc; modified for Project Monorepo.
 import type { CallOutcome } from "./families/call.js";
 import type { ContextOutcome } from "./families/context.js";
 import type { DeliveryOutcome } from "./families/delivery.js";

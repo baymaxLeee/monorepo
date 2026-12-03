@@ -1,4 +1,3 @@
-// Adapted from Vercel Eve f96304c724dc; modified for Project Monorepo.
 import { callSettled, callStarted, toJsonValue } from "#harness/call-facts.js";
 import type { ErrorInfo, JsonValue } from "#protocol/session-events/envelope.js";
 import type { ClearedBy } from "#protocol/session-events/families/call.js";
@@ -32,24 +31,49 @@ export type TaskResult =
  */
 export function startTask(view: SessionView, input: StartTaskInput): Transition {
   const call = view.calls[input.callId];
-  if (call === undefined || call.status !== "requested") {
+  if (call === undefined || call.status === "settled") {
     throw new Error(`Call ${input.callId} is not waiting to start`);
+  }
+  if (call.status === "running" && callTask(view, call) !== undefined) {
+    throw new Error(`Call ${input.callId} already serves Task ${callTask(view, call)}`);
   }
   if (view.tasks[input.taskId] !== undefined) throw new Error(`Task ${input.taskId} already exists`);
   if (input.child !== undefined && view.childSessions[input.child.sessionId] !== undefined) {
     throw new Error(`Child Session ${input.child.sessionId} already exists`);
   }
+  const admissionEffects = Object.values(view.effects).filter(
+    (effect) => effect.callId === input.callId && effect.status === "claimed",
+  );
+  const admissionAttempts = Object.values(view.attempts).filter(
+    (attempt) => attempt.callId === input.callId && attempt.status === "running",
+  );
   return transition([
+    ...admissionEffects.map((effect) =>
+      fact("effect.settled", {
+        effectId: effect.effectId,
+        outcome: "completed",
+      }),
+    ),
+    ...admissionAttempts.map((attempt) =>
+      fact("attempt.settled", {
+        attemptId: attempt.attemptId,
+        outcome: "completed",
+      }),
+    ),
     fact("task.started", {
       kind: input.kind,
       name: input.name,
       startedBy: { callId: input.callId },
       taskId: input.taskId,
     }),
-    callStarted(input.callId, {
-      ...(input.clearedBy === undefined ? {} : { clearedBy: input.clearedBy }),
-      taskId: input.taskId,
-    }),
+    ...(call.status === "requested"
+      ? [
+          callStarted(input.callId, {
+            ...(input.clearedBy === undefined ? {} : { clearedBy: input.clearedBy }),
+            taskId: input.taskId,
+          }),
+        ]
+      : []),
     ...(input.child === undefined
       ? []
       : [

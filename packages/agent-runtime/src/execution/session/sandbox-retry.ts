@@ -22,7 +22,7 @@ export interface SandboxDeniedSettlement {
 }
 
 /**
- * Port of Codex's denial retry boundary: retry only the denied command and
+ * Retry only the denied command and
  * request the smallest authority described by the typed sandbox violation.
  * The model cannot replace a network denial with unrestricted filesystem
  * access, or widen an exact path denial to a broader root.

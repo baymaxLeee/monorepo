@@ -249,7 +249,7 @@ test("Cloud projection publishes one exact Interaction binding for the rendered 
   ]);
   assert.ok(first[0]?.idempotency_key);
 
-  const messages = await projectSessionUiMessages(view);
+  const messages = await projectSessionUiMessages("session", view);
   const tool = messages
     .flatMap((message) => message.parts)
     .find((part) => "toolCallId" in part && part.toolCallId === "call");
@@ -315,7 +315,7 @@ test("declining an approval produces one refused response and one model-visible 
   assert.equal(view.interactions.approval?.outcome, "declined");
   assert.equal(Object.values(view.responses)[0]?.outcome, "refused");
   assert.equal(view.calls.call?.outcome, "rejected");
-  const messages = await projectSessionUiMessages(view);
+  const messages = await projectSessionUiMessages("session", view);
   const tool = messages.flatMap((message) => message.parts).find((part) => "toolCallId" in part);
   assert.equal(tool && "state" in tool ? tool.state : undefined, "output-denied");
 });

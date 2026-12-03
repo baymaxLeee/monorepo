@@ -1,4 +1,5 @@
-import type { ProviderMetadata, UIMessage } from "ai";
+import type { JSONObject } from "@ai-sdk/provider";
+import { getToolName, isToolUIPart, type UIMessageChunk, type ProviderMetadata, type UIMessage } from "ai";
 
 import {
   APPROVAL_ACCEPT_OPTION_ID,
@@ -6,7 +7,8 @@ import {
   interactionResponseBinding,
 } from "../harness/session-machine/responses.js";
 import type { JsonObject, JsonValue, UserPart } from "../protocol/session-events/index.js";
-import { callTurn, conversation } from "../protocol/session-projection/selectors.js";
+import { eventsOfLine } from "../protocol/session-lines.js";
+import { callTurn, contentPartTurn, conversation } from "../protocol/session-projection/selectors.js";
 import type {
   CallRow,
   ContentPartRow,
@@ -14,8 +16,9 @@ import type {
   InteractionRow,
   SessionView,
 } from "../protocol/session-projection/tables.js";
-import { projectToolFiles } from "../tools/publication/artifacts.js";
+import { fileDataChunks } from "../tools/publication/artifacts.js";
 import { projectToolSources } from "../tools/research/source-stream.js";
+import type { RuntimeSessionCommit } from "./journal.js";
 
 export type RuntimeUIMessage = UIMessage;
 
@@ -33,6 +36,7 @@ export interface RuntimeInteractionPresentationBinding {
 }
 
 export interface SessionUIMessageProjectionOptions {
+  readonly providerForRevision?: (revision: number) => string | undefined;
   readonly resolveUserFileUrl?: (part: Extract<UserPart, { readonly kind: "file" }>) => string | undefined;
   readonly resolveContentFileUrl?: (part: ContentPartRow) => string | undefined;
 }
@@ -65,7 +69,9 @@ function importedMessages(delivery: DeliveryRow): RuntimeUIMessage[] {
   return (delivery.history ?? []).map((message, index) => {
     const parts: RuntimeUIMessage["parts"] = (message.parts ?? [{ type: "text", text: message.text }]).flatMap(
       (part, partIndex): RuntimeUIMessage["parts"] => {
-        if (part.type === "text") return [{ type: "text", text: part.text }];
+        if (part.type === "step-start") return [part];
+        if (part.type === "text")
+          return [{ type: "text", text: part.text, ...(message.role === "assistant" && { state: "done" as const }) }];
         if (part.type === "file") {
           return part.url === undefined
             ? []
@@ -84,6 +90,7 @@ function importedMessages(delivery: DeliveryRow): RuntimeUIMessage[] {
     return {
       id: message.id ?? `${delivery.deliveryId}:imported:${index}`,
       role: message.role,
+      ...(message.metadata && { metadata: message.metadata }),
       parts,
     };
   });
@@ -120,12 +127,26 @@ function toolPart(view: SessionView, call: CallRow): RuntimeUIMessage["parts"][n
       approval: { id: approval.interactionId, requestReason: approval.request.prompt },
     } as RuntimeUIMessage["parts"][number];
   }
+  if (call.status !== "settled" && call.taskId && view.tasks[call.taskId]) {
+    const task = view.tasks[call.taskId]!;
+    return {
+      ...base,
+      state: "output-available",
+      preliminary: true,
+      output: { taskId: task.taskId, name: task.name, status: task.status },
+    } as RuntimeUIMessage["parts"][number];
+  }
   if (call.status !== "settled") {
     return approval?.outcome === "accepted"
       ? ({
           ...base,
           state: "approval-responded",
-          approval: { id: approval.interactionId, approved: true, reason: approval.reason },
+          approval: {
+            id: approval.interactionId,
+            requestReason: approval.request.prompt,
+            approved: true,
+            reason: approval.reason,
+          },
         } as RuntimeUIMessage["parts"][number])
       : ({ ...base, state: "input-available" } as RuntimeUIMessage["parts"][number]);
   }
@@ -137,14 +158,26 @@ function toolPart(view: SessionView, call: CallRow): RuntimeUIMessage["parts"][n
       ...(call.resultProviderOptions === undefined ? {} : { resultProviderMetadata: call.resultProviderOptions }),
       ...(approval === undefined
         ? {}
-        : { approval: { id: approval.interactionId, approved: true, reason: approval.reason } }),
+        : {
+            approval: {
+              id: approval.interactionId,
+              requestReason: approval.request.prompt,
+              approved: true,
+              reason: approval.reason,
+            },
+          }),
     } as RuntimeUIMessage["parts"][number];
   }
   if (call.outcome === "rejected" && approval?.outcome === "declined") {
     return {
       ...base,
       state: "output-denied",
-      approval: { id: approval.interactionId, approved: false, reason: approval.reason },
+      approval: {
+        id: approval.interactionId,
+        requestReason: approval.request.prompt,
+        approved: false,
+        reason: approval.reason,
+      },
     } as RuntimeUIMessage["parts"][number];
   }
   return {
@@ -153,7 +186,14 @@ function toolPart(view: SessionView, call: CallRow): RuntimeUIMessage["parts"][n
     errorText: call.error?.message ?? call.reason ?? "Tool execution failed",
     ...(call.resultProviderOptions === undefined ? {} : { resultProviderMetadata: call.resultProviderOptions }),
     ...(approval?.outcome === "accepted"
-      ? { approval: { id: approval.interactionId, approved: true, reason: approval.reason } }
+      ? {
+          approval: {
+            id: approval.interactionId,
+            requestReason: approval.request.prompt,
+            approved: true,
+            reason: approval.reason,
+          },
+        }
       : {}),
   } as RuntimeUIMessage["parts"][number];
 }
@@ -197,11 +237,12 @@ function contentParts(row: ContentPartRow, options: SessionUIMessageProjectionOp
         ? {
             type: "text",
             text: row.value,
-            ...(row.interrupted ? { state: "done" as const } : {}),
+            state: "done",
             ...(metadata === undefined ? {} : { providerMetadata: metadata }),
           }
         : {
             type: "reasoning",
+            id: row.partId,
             text: row.value,
             state: "done",
             ...(metadata === undefined ? {} : { providerMetadata: metadata }),
@@ -210,6 +251,16 @@ function contentParts(row: ContentPartRow, options: SessionUIMessageProjectionOp
   }
   if (row.kind === "source") return sourcePart(row.value);
   if (row.kind === "file" || row.kind === "reasoning-file") {
+    if (
+      row.value &&
+      typeof row.value === "object" &&
+      "type" in row.value &&
+      "url" in row.value &&
+      row.value.type === row.kind &&
+      typeof row.value.url === "string"
+    ) {
+      return [row.value as unknown as Extract<RuntimeUIMessage["parts"][number], { type: "file" | "reasoning-file" }>];
+    }
     const mediaType = row.mediaType ?? row.valueRef?.mediaType ?? "application/octet-stream";
     const url =
       options.resolveContentFileUrl?.(row) ??
@@ -267,12 +318,65 @@ function companionParts(call: CallRow): RuntimeUIMessage["parts"] {
             providerMetadata: source.providerMetadata,
           },
     ),
-    ...projectToolFiles(metadata, call.output).map((file) => ({
-      type: "data-file" as const,
-      id: file.file_id,
-      data: file,
-    })),
+    ...fileDataChunks({
+      type: "tool-output-available",
+      toolCallId: call.callId,
+      output: call.output,
+      toolMetadata: metadata as JSONObject,
+    }).map((chunk) => chunk as RuntimeUIMessage["parts"][number]),
   ];
+}
+
+/** Tool citations use their first appearance in the Turn, including provider citations. */
+function turnCompanions(view: SessionView, turnId: string): Map<string, RuntimeUIMessage["parts"]> {
+  const native = Object.values(view.contentParts)
+    .filter((row) => row.kind === "source" && contentPartTurn(view, row) === turnId)
+    .sort((a, b) => a.introducedAt - b.introducedAt || a.introducedIndex - b.introducedIndex);
+  const settled = Object.values(view.calls)
+    .filter((call) => call.outcome === "completed" && callTurn(view, call) === turnId)
+    .sort((a, b) => a.closedAt! - b.closedAt! || a.closedIndex! - b.closedIndex!);
+  const seen = new Set<string>();
+  const result = new Map<string, RuntimeUIMessage["parts"]>();
+  let next = 0;
+  for (const call of settled) {
+    while (next < native.length) {
+      const row = native[next]!;
+      if (
+        row.introducedAt > call.closedAt! ||
+        (row.introducedAt === call.closedAt && row.introducedIndex > call.closedIndex!)
+      )
+        break;
+      for (const part of sourcePart(row.value)) if ("sourceId" in part) seen.add(part.sourceId);
+      next++;
+    }
+    result.set(
+      call.callId,
+      companionParts(call).filter((part) => {
+        if (!("sourceId" in part)) return true;
+        if (seen.has(part.sourceId)) return false;
+        seen.add(part.sourceId);
+        return true;
+      }),
+    );
+  }
+  return result;
+}
+
+function materializeParts(placed: PlacedPart[]): RuntimeUIMessage["parts"] {
+  const parts: RuntimeUIMessage["parts"] = [];
+  const files = new Map<string, number>();
+  for (const { part } of placed) {
+    if (part.type === "data-file" && part.id) {
+      const index = files.get(part.id);
+      if (index !== undefined) {
+        parts[index] = part;
+        continue;
+      }
+      files.set(part.id, parts.length);
+    }
+    parts.push(part);
+  }
+  return parts;
 }
 
 function selectedTurns(view: SessionView): ReadonlySet<string> {
@@ -316,6 +420,17 @@ export function projectSessionUIMessages(
     }
 
     const placed: PlacedPart[] = [];
+    for (const model of Object.values(view.modelRuns)) {
+      if ("turnId" in model.owner && model.owner.turnId === turn.turnId && model.status !== "requested") {
+        placed.push({
+          position: model.introducedAt,
+          index: model.introducedIndex,
+          rank: -1,
+          ordinal: -1,
+          part: { type: "step-start" },
+        });
+      }
+    }
     for (const delivery of deliveries) {
       if (delivery === initial || (delivery.parts?.length ?? 0) === 0) continue;
       if (
@@ -350,13 +465,14 @@ export function projectSessionUIMessages(
         });
       }
     }
+    const companions = turnCompanions(view, turn.turnId);
     for (const call of Object.values(view.calls)) {
       if (callTurn(view, call) !== turn.turnId || call.outcome === "abandoned") continue;
-      const parts = [toolPart(view, call), ...companionParts(call)];
+      const parts = [toolPart(view, call), ...(companions.get(call.callId) ?? [])];
       for (const [offset, part] of parts.entries()) {
         placed.push({
-          position: call.introducedAt,
-          index: call.introducedIndex,
+          position: offset === 0 ? call.introducedAt : call.closedAt!,
+          index: offset === 0 ? call.introducedIndex : call.closedIndex!,
           rank: 1,
           ordinal: call.ordinal + offset / 1000,
           part,
@@ -371,7 +487,42 @@ export function projectSessionUIMessages(
         left.index - right.index,
     );
     if (placed.length > 0 || turn.status === "running" || turn.status === "settled") {
-      messages.push({ id: turn.turnId, role: "assistant", parts: placed.map((entry) => entry.part) });
+      const models = Object.values(view.modelRuns)
+        .filter((run) => "turnId" in run.owner && run.owner.turnId === turn.turnId)
+        .sort((a, b) => a.introducedAt - b.introducedAt);
+      const latest = models.at(-1);
+      const providerId = latest && options.providerForRevision?.(latest.settingsRevision);
+      const metadata =
+        providerId && latest?.modelId
+          ? {
+              runId: turn.turnId,
+              providerId,
+              model: latest.modelId,
+              responseId: latest.generationId ?? null,
+              parentResponseId: null,
+              historyRevision: turn.introducedAt,
+              status:
+                turn.status === "running"
+                  ? "streaming"
+                  : turn.outcome === "completed"
+                    ? "completed"
+                    : turn.outcome === "cancelled"
+                      ? "cancelled"
+                      : "failed",
+              ...(latest.finishReason && { finishReason: latest.finishReason }),
+              ...(turn.endedAt && {
+                startedAt: turn.startedAt,
+                completedAt: turn.endedAt,
+                durationMs: Date.parse(turn.endedAt) - Date.parse(turn.startedAt),
+              }),
+            }
+          : undefined;
+      messages.push({
+        id: turn.turnId,
+        role: "assistant",
+        parts: materializeParts(placed),
+        ...(metadata && { metadata }),
+      });
     }
   }
   return messages;
@@ -411,4 +562,225 @@ export function projectSessionInteractionBindings(
       },
     ];
   });
+}
+
+/** Seed a newly attached Turn segment from its durable assistant prefix after process recovery. */
+export function* replaySessionAssistant(message: UIMessage): Generator<UIMessageChunk> {
+  yield { type: "start", messageId: message.id, messageMetadata: message.metadata };
+  for (const [index, part] of message.parts.entries()) {
+    if (part.type === "text" || part.type === "reasoning") {
+      const id = part.type === "reasoning" && part.id ? part.id : `${message.id}:${index}`;
+      yield { type: `${part.type}-start`, id, providerMetadata: part.providerMetadata };
+      yield { type: `${part.type}-delta`, id, delta: part.text };
+      yield { type: `${part.type}-end`, id };
+    } else if (isToolUIPart(part)) {
+      const toolCallId = part.toolCallId;
+      yield {
+        type: "tool-input-available",
+        toolCallId,
+        toolName: getToolName(part),
+        input: part.input,
+        providerMetadata: part.callProviderMetadata,
+        title: part.title,
+        toolMetadata: part.toolMetadata,
+        providerExecuted: part.providerExecuted,
+        dynamic: part.type === "dynamic-tool",
+      };
+      if (part.approval) {
+        yield {
+          type: "tool-approval-request",
+          toolCallId,
+          approvalId: part.approval.id,
+          reason: part.approval.requestReason,
+        };
+        if (part.approval.approved !== undefined)
+          yield {
+            type: "tool-approval-response",
+            approvalId: part.approval.id,
+            approved: part.approval.approved,
+            reason: part.approval.reason,
+          };
+      }
+      if (part.state === "output-available")
+        yield {
+          type: "tool-output-available",
+          toolCallId,
+          output: part.output,
+          preliminary: part.preliminary,
+          providerMetadata: part.resultProviderMetadata,
+        };
+      if (part.state === "output-error")
+        yield {
+          type: "tool-output-error",
+          toolCallId,
+          errorText: part.errorText,
+          providerMetadata: part.resultProviderMetadata,
+        };
+      if (part.state === "output-denied") yield { type: "tool-output-denied", toolCallId };
+    } else if (part.type === "step-start") {
+      yield { type: "start-step" };
+    } else {
+      yield part;
+    }
+  }
+}
+
+/** Stream provisional model content until the journal owns the accepted Call. */
+export class ModelRunPreview {
+  private readonly inputStarted = new Set<string>();
+  private readonly reasoning = new Map<string, string>();
+  private readonly files: Array<Extract<UIMessageChunk, { type: "file" | "reasoning-file" }>> = [];
+
+  constructor(
+    private readonly modelRunId: string,
+    private readonly emit: (chunk: UIMessageChunk) => void,
+  ) {}
+
+  write(chunk: UIMessageChunk) {
+    if (chunk.type === "reset-step") {
+      this.inputStarted.clear();
+      this.reasoning.clear();
+      this.files.length = 0;
+    }
+    if (chunk.type === "tool-input-start") {
+      this.inputStarted.add(chunk.toolCallId);
+      this.emit({ ...chunk, dynamic: false });
+      return;
+    }
+    if (chunk.type === "tool-input-available" && !this.inputStarted.has(chunk.toolCallId)) {
+      this.inputStarted.add(chunk.toolCallId);
+      this.emit({
+        type: "tool-input-start",
+        toolCallId: chunk.toolCallId,
+        toolName: chunk.toolName,
+        providerExecuted: chunk.providerExecuted,
+      });
+      return;
+    }
+    if (chunk.type === "file" || chunk.type === "reasoning-file") this.files.push(chunk);
+    if (chunk.type === "reasoning-start")
+      this.reasoning.set(chunk.id, `${this.modelRunId}:reasoning:${this.reasoning.size}`);
+    if (chunk.type === "reasoning-start" || chunk.type === "reasoning-delta" || chunk.type === "reasoning-end") {
+      const id = this.reasoning.get(chunk.id);
+      if (!id) throw new Error("Reasoning delta has no introduction in this ModelRun");
+      this.emit({ ...chunk, id });
+    } else if (!chunk.type.startsWith("tool-") || chunk.type === "tool-input-delta") this.emit(chunk);
+  }
+
+  reasoningIds() {
+    return [...this.reasoning.values()];
+  }
+
+  file(index: number) {
+    const file = this.files[index];
+    if (!file) throw new Error("Model file has no published resource");
+    return file;
+  }
+}
+
+export function* committedSessionChunks(
+  commit: RuntimeSessionCommit,
+  view: SessionView,
+  turnId: string,
+  options: SessionUIMessageProjectionOptions = {},
+): Generator<UIMessageChunk> {
+  let companions: ReturnType<typeof turnCompanions> | undefined;
+  for (const event of eventsOfLine(commit.line, view.position - 1, commit.line.at)) {
+    if (event.type === "delivery.consumed") {
+      const { deliveryId, parts } = event.data;
+      if (event.data.turnId === turnId && parts.length && deliveryId !== openingDelivery(view, turnId)?.deliveryId) {
+        yield {
+          type: "steering-message",
+          id: deliveryId,
+          parts: projectRuntimeUserParts(parts, options) as Extract<
+            UIMessageChunk,
+            { type: "steering-message" }
+          >["parts"],
+        };
+      }
+      continue;
+    }
+    if (event.type === "task.started") {
+      const call = view.calls[event.data.startedBy.callId];
+      if (call && callTurn(view, call) === turnId) {
+        const part = toolPart(view, call);
+        if (isToolUIPart(part) && part.state === "output-available" && part.preliminary)
+          yield { type: "tool-output-available", toolCallId: call.callId, output: part.output, preliminary: true };
+      }
+      continue;
+    }
+    if (event.type === "interaction.opened" || event.type === "interaction.settled") {
+      const interaction = view.interactions[event.data.interactionId];
+      if (!interaction || interaction.request.kind !== "approval" || !("callId" in interaction.subject)) continue;
+      const call = view.calls[interaction.subject.callId];
+      if (!call || callTurn(view, call) !== turnId) continue;
+      if (event.type === "interaction.opened") {
+        yield {
+          type: "tool-approval-request",
+          toolCallId: call.callId,
+          approvalId: interaction.interactionId,
+          reason: interaction.request.prompt,
+        };
+      } else {
+        yield {
+          type: "tool-approval-response",
+          approvalId: interaction.interactionId,
+          approved: interaction.outcome === "accepted",
+          reason: interaction.reason,
+        };
+      }
+      continue;
+    }
+    if (event.type !== "call.requested" && event.type !== "call.settled" && event.type !== "call.started") continue;
+    const call = view.calls[event.data.callId];
+    if (!call || callTurn(view, call) !== turnId) continue;
+    const part = toolPart(view, call);
+    if (!isToolUIPart(part)) continue;
+    if (event.type === "call.requested") {
+      yield {
+        type: "tool-input-available",
+        toolCallId: call.callId,
+        toolName: call.capability.name,
+        input: part.input,
+        toolMetadata: part.toolMetadata,
+        title: part.title,
+        providerMetadata: part.callProviderMetadata,
+        providerExecuted: part.providerExecuted,
+      };
+    } else if (event.type === "call.started") {
+      if (
+        call.taskId &&
+        view.tasks[call.taskId]?.startedBy.callId !== call.callId &&
+        part.state === "output-available" &&
+        part.preliminary
+      )
+        yield { type: "tool-output-available", toolCallId: call.callId, output: part.output, preliminary: true };
+    } else {
+      if (part.state === "output-available")
+        yield {
+          type: "tool-output-available",
+          toolCallId: call.callId,
+          output: part.output,
+          providerMetadata: part.resultProviderMetadata,
+        };
+      if (part.state === "output-error")
+        yield {
+          type: "tool-output-error",
+          toolCallId: call.callId,
+          errorText: part.errorText,
+          providerMetadata: part.resultProviderMetadata,
+        };
+      if (part.state === "output-denied") yield { type: "tool-output-denied", toolCallId: call.callId };
+      if (companionParts(call).length === 0) continue;
+      companions ??= turnCompanions(view, turnId);
+      for (const companion of companions.get(call.callId) ?? []) {
+        if (
+          companion.type === "source-url" ||
+          companion.type === "source-document" ||
+          companion.type.startsWith("data-")
+        )
+          yield companion as UIMessageChunk;
+      }
+    }
+  }
 }

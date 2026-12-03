@@ -14,7 +14,7 @@
 | ToolCall、执行 Attempt、阻塞 Interaction、授权与恢复（绿地终态，实施中） | [tool-execution-and-interactions](tool-execution-and-interactions.md) |
 | Agent 插件的 catalog、release、installation、activation、Turn snapshot 与 MCP 生命周期 | [agent-plugins](agent-plugins.md) |
 | Runtime App Server：统一 Session journal、Cloud/Desktop 持久化语义与 durable Job（绿地终态，实施中） | [session-runtime](session-runtime.md) |
-| 吸收 Codex 安全语义与 Pi 小核心的本地/云端 Sandbox、文件、attempt fencing 与恢复边界（非代码复刻） | [sandbox-execution-modes](sandbox-execution-modes.md) |
+| 本地/云端 Sandbox、文件、attempt fencing 与恢复边界 | [sandbox-execution-modes](sandbox-execution-modes.md) |
 | Chat UIMessage 协议、消息操作与呈现 | [chat-ui-protocol](chat-ui-protocol.md) |
 | Chat 活跃流的 materialized snapshot、live subscription 与 journal fallback | [chat-stream-resumption](chat-stream-resumption.md) |
 | Workflow、耐久任务、取消与审批 | [durable-execution](durable-execution.md) |

@@ -5,12 +5,12 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import type { ChatUIMessage } from "../lib/chat-message";
 import { useConversationChat } from "./useConversationChat";
-import type { InteractionPresentationBinding, InteractionResponseController } from "./useInteractionResponseController";
 
 const mocks = vi.hoisted(() => ({
   fetch: vi.fn(),
   cancel: vi.fn(),
   reconnect: vi.fn(),
+  respond: vi.fn(),
   select: vi.fn(),
   controller: null as ReadableStreamDefaultController<UIMessageChunk> | null,
   action: vi.fn(),
@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@repo/api", () => ({ authFetch: mocks.auth }));
 vi.mock("@repo/api/chat", () => ({
   getConversation: mocks.fetch,
+  respondToConversationInteraction: mocks.respond,
   selectConversationHistory: mocks.select,
   cancelConversationAgentRun: mocks.cancel,
 }));
@@ -57,6 +58,7 @@ vi.mock("../store/useChatStore", () => {
   };
 });
 beforeEach(() => {
+  mocks.respond.mockReset();
   mocks.controller = null;
   mocks.pending = null;
   mocks.traceRunId = "run";
@@ -120,11 +122,21 @@ test("real SDK text deltas update the Chat instance without rendering its owner"
   expect(view.result.current.chat).toBe(chat);
   await chunk({ type: "text-end", id: "text" });
   await chunk({ type: "finish" });
+  const streamed = chat.messages;
+  mocks.fetch.mockResolvedValueOnce({
+    id: "one",
+    revision: 1,
+    active_run_id: null,
+    interaction_bindings: [],
+    messages: streamed.map(({ id, role, parts }) => ({ id, role, content: { parts } })),
+  });
   await act(async () => {
     mocks.controller!.close();
     await sent!;
   });
   expect(mocks.fetch).toHaveBeenCalledTimes(2);
+  expect(chat.messages).toBe(streamed);
+  expect(view.result.current.issue).toBeNull();
 });
 
 test("a completed Turn hydrates and reconnects to the Kernel-claimed queued Turn", async () => {
@@ -139,6 +151,7 @@ test("a completed Turn hydrates and reconnects to the Kernel-claimed queued Turn
   await chunk({ type: "text-delta", id: "first-text", delta: "first answer" });
   await chunk({ type: "text-end", id: "first-text" });
   await chunk({ type: "finish" });
+  const finished = chat.messages;
   mocks.fetch.mockResolvedValueOnce({
     id: "one",
     title: "Conversation",
@@ -147,6 +160,7 @@ test("a completed Turn hydrates and reconnects to the Kernel-claimed queued Turn
     active_run_id: "queued-run",
     active_attempt_epoch: "1",
     messages: [
+      ...chat.messages.map(({ id, role, parts }) => ({ id, role, content: { parts } })),
       {
         id: "queued-user",
         role: "user",
@@ -154,6 +168,7 @@ test("a completed Turn hydrates and reconnects to the Kernel-claimed queued Turn
         created_at: "2026-12-02T00:00:00Z",
         content: { version: 2, parts: [{ type: "text", text: "queued task" }] },
       },
+      { id: "queued-run", role: "assistant", content: { parts: [{ type: "text", text: "already streaming" }] } },
     ],
   });
   await act(async () => {
@@ -165,9 +180,8 @@ test("a completed Turn hydrates and reconnects to the Kernel-claimed queued Turn
   expect(chat.messages).toContainEqual(
     expect.objectContaining({ id: "queued-user", parts: [{ type: "text", text: "queued task" }] }),
   );
-  await act(async () => {
-    await view.result.current.recover();
-  });
+  expect(chat.messages[1]).toBe(finished[1]);
+  expect(chat.messages.at(-1)?.id).toBe("queued-user");
   expect(mocks.reconnect).toHaveBeenCalledOnce();
 });
 
@@ -302,7 +316,7 @@ test("session settings notice clears only after the selected settings are captur
   expect(view.result.current.sessionSettingsNotice).toBeNull();
 });
 
-test("client-tool pauses reload the authoritative persisted projection", async () => {
+test("client-tool pauses report a divergent snapshot and preserve the streamed call", async () => {
   const view = await mount();
   let sent: Promise<void>;
   await act(async () => {
@@ -317,12 +331,25 @@ test("client-tool pauses reload the authoritative persisted projection", async (
     toolMetadata: { agent: { execution: "client" } },
   });
   await chunk({ type: "finish" });
+  mocks.fetch.mockResolvedValueOnce({
+    id: "one",
+    revision: 1,
+    active_run_id: null,
+    messages: view.result.current.chat.messages.map(({ id, role, parts }) => ({
+      id,
+      role,
+      content: {
+        parts: role === "assistant" ? [{ type: "text", text: "different persisted reply" }] : parts,
+      },
+    })),
+  });
   await act(async () => {
     mocks.controller!.close();
     await sent!;
   });
   expect(mocks.fetch).toHaveBeenCalledTimes(2);
-  expect(view.result.current.chat.messages).toEqual([]);
+  expect(view.result.current.issue?.kind).toBe("history");
+  expect(view.result.current.chat.messages.at(-1)?.id).toBe("assistant");
 });
 
 test("loading resumes a persisted run once; unmount disconnects without server cancellation", async () => {
@@ -331,7 +358,7 @@ test("loading resumes a persisted run once; unmount disconnects without server c
     const owner = useConversationChat("one");
     useChat({
       chat: owner.chat,
-      resume: !owner.loading && owner.detail?.id === "one" && Boolean(owner.detail.active_run_id),
+      resume: !owner.loading && owner.resumeOnLoad,
     });
     return owner;
   });
@@ -349,7 +376,7 @@ test("an idle hydrated conversation does not probe stream recovery", async () =>
     const owner = useConversationChat("one");
     useChat({
       chat: owner.chat,
-      resume: !owner.loading && owner.detail?.id === "one" && Boolean(owner.detail.active_run_id),
+      resume: !owner.loading && owner.resumeOnLoad,
     });
     return owner;
   });
@@ -566,6 +593,66 @@ test("network disconnect preserves the partial reply and authoritative active ru
   expect(chat.messages.at(-1)?.parts ?? []).toContainEqual(expect.objectContaining({ text: "partial answer" }));
   expect(view.result.current.detail?.active_run_id).not.toBeNull();
 });
+
+test("disconnect after server completion restores the terminal journal", async () => {
+  const view = await mount();
+  const chat = view.result.current.chat;
+  let sent!: Promise<void>;
+  await act(async () => {
+    sent = chat.sendMessage({ text: "hello" });
+  });
+  await chunk({ type: "start", messageId: "assistant" });
+  await chunk({ type: "text-start", id: "t" });
+  await chunk({ type: "text-delta", id: "t", delta: "part" });
+  mocks.fetch.mockResolvedValueOnce({
+    id: "one",
+    revision: 1,
+    active_run_id: null,
+    messages: [{ id: "assistant", role: "assistant", content: { parts: [{ type: "text", text: "complete" }] } }],
+  });
+  await act(async () => {
+    mocks.controller!.error(new TypeError("fetch failed"));
+    await sent;
+  });
+  await waitFor(() => expect(chat.messages.at(-1)?.parts).toEqual([{ type: "text", text: "complete" }]));
+  expect(mocks.reconnect).not.toHaveBeenCalled();
+});
+
+test.each(["stale", "conflict", "refused"] as const)(
+  "Runtime response %s retires only its exact binding",
+  async (outcome) => {
+    mocks.fetch.mockResolvedValueOnce({
+      id: "one",
+      revision: 1,
+      messages: [],
+      interaction_bindings: [
+        {
+          assistant_message_id: "assistant",
+          tool_call_id: "tool",
+          interaction_id: "permission",
+          subject_revision: 3,
+          idempotency_key: "respond",
+          status: "open",
+          approval_options: { accept_option_id: "yes", decline_option_id: "no" },
+        },
+      ],
+    });
+    if (outcome === "conflict")
+      mocks.respond.mockRejectedValueOnce(Object.assign(new Error("stale"), { code: "interaction_response_stale" }));
+    else mocks.respond.mockResolvedValueOnce({ outcome });
+    const view = await mount();
+    const controller = view.result.current.interactionController;
+    const binding = controller.bindingFor("assistant", "tool")!;
+    await act(() => controller.submit(binding, { optionId: binding.approvalOptions!.declineOptionId }));
+    expect(mocks.respond).toHaveBeenCalledWith("one", "permission", {
+      subject_revision: 3,
+      idempotency_key: "respond",
+      value: { optionId: "no" },
+    });
+    expect(mocks.reconnect).toHaveBeenCalledTimes(outcome === "refused" ? 1 : 0);
+    expect(await controller.submit(binding, { optionId: "no" })).toBe(false);
+  },
+);
 
 test("a delayed persistence refresh cannot replace a disconnected Chat's messages", async () => {
   const view = await mount();
@@ -836,21 +923,7 @@ test("Stop aborts a live page tool after the SDK stream has already paused", asy
         signal.addEventListener("abort", () => resolve(), { once: true });
       }),
   );
-  const binding: InteractionPresentationBinding = {
-    assistantMessageId: "assistant",
-    toolCallId: "update",
-    interactionId: "interaction",
-    subjectRevision: 1,
-    idempotencyKey: "response",
-    status: "open",
-  };
-  const interactionController: InteractionResponseController = {
-    bindingFor: (assistantMessageId, toolCallId) =>
-      assistantMessageId === binding.assistantMessageId && toolCallId === binding.toolCallId ? binding : undefined,
-    canSubmit: () => true,
-    submit: vi.fn(async () => true),
-  };
-  const view = renderHook(() => useConversationChat("one", execute, interactionController));
+  const view = renderHook(() => useConversationChat("one", execute));
   await waitFor(() => expect(view.result.current.loading).toBe(false));
   let sent!: Promise<void>;
   await act(async () => {
@@ -864,6 +937,22 @@ test("Stop aborts a live page tool after the SDK stream has already paused", asy
     input: { steps: [] },
     toolMetadata: { agent: { execution: "client", uiKind: "agent-ui" } },
   });
+  mocks.fetch.mockResolvedValueOnce({
+    id: "one",
+    revision: 2,
+    active_run_id: null,
+    messages: view.result.current.chat.messages.map(({ id, role, parts }) => ({ id, role, content: { parts } })),
+    interaction_bindings: [
+      {
+        assistant_message_id: "assistant",
+        tool_call_id: "update",
+        interaction_id: "interaction",
+        subject_revision: 1,
+        idempotency_key: "response",
+        status: "open",
+      },
+    ],
+  });
   await chunk({ type: "finish", finishReason: "tool-calls" });
   await act(async () => {
     mocks.controller!.close();
@@ -874,5 +963,6 @@ test("Stop aborts a live page tool after the SDK stream has already paused", asy
     await view.result.current.stopRun();
   });
   expect(execute.mock.calls[0]?.[2].signal.aborted).toBe(true);
+  expect(mocks.respond).not.toHaveBeenCalled();
   expect(mocks.send).toHaveBeenCalledOnce();
 });

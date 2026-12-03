@@ -18,7 +18,6 @@ import {
   type NewTurnDelivery,
 } from "../../harness/session-machine/transitions.js";
 import type { ErrorInfo, Principal, UserPart } from "../../protocol/session-events/envelope.js";
-// Lifecycle ordering follows Eve's projection-first Session execution model.
 import {
   activeTurn,
   callTurn,
@@ -174,10 +173,6 @@ export class SessionKernel {
 
     const calls = turnCalls(view, turnId).filter((call) => call.status !== "settled");
     const requested = calls.filter((call) => call.status === "requested");
-    const client = requested.filter((call) => call.executionOwner === "client");
-    if (client.length > 0) {
-      return { type: "dispatch-client", turnId, callIds: client.map(({ callId }) => callId) };
-    }
     const interactions = openInteractions(view).filter((entry) => ownsTurn(view, entry.subject, turnId));
     if (interactions.length > 0) {
       return {
@@ -185,6 +180,24 @@ export class SessionKernel {
         turnId,
         interactionIds: interactions.map(({ interactionId }) => interactionId),
       };
+    }
+    const invalidQuestionCall = requested.find(
+      (call) =>
+        call.executionOwner === "client" &&
+        call.capability.name === "ask_user" &&
+        !Object.values(view.interactions).some(
+          (interaction) =>
+            interaction.request.kind === "question" &&
+            "callId" in interaction.subject &&
+            interaction.subject.callId === call.callId,
+        ),
+    );
+    if (invalidQuestionCall !== undefined) {
+      throw new Error(`ask_user Call ${invalidQuestionCall.callId} has no question Interaction`);
+    }
+    const client = requested.filter((call) => call.executionOwner === "client" && call.capability.name !== "ask_user");
+    if (client.length > 0) {
+      return { type: "dispatch-client", turnId, callIds: client.map(({ callId }) => callId) };
     }
     const runtime = requested.filter((call) => call.executionOwner === "runtime");
     if (runtime.length > 0) {

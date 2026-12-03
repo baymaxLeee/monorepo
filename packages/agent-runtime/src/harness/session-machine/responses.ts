@@ -1,4 +1,3 @@
-// Adapted from Vercel Eve f96304c724dc; modified for Project Monorepo.
 import { canonicalDigest } from "#protocol/canonical.js";
 import type { DeliveryAdmittedData } from "#protocol/session-events/families/delivery.js";
 import type { InteractionRequest } from "#protocol/session-events/families/interaction.js";

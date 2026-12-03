@@ -1,5 +1,4 @@
 import type { JsonValue, Principal } from "#protocol/session-events/envelope.js";
-// Adapted from Vercel Eve f96304c724dc; modified for Project Monorepo.
 import type {
   InteractionOutcome,
   InteractionRequest,

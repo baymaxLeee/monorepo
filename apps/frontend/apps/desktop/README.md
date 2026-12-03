@@ -25,7 +25,7 @@ Chat 侧栏在“最近”上方按项目分组展示本地会话，“最近”
 
 本地 journal 不归属于某个 Electron 应用名。默认 runtime home 是 `~/.monorepo-agent`，新 Thread/Turn/Item 数据库位于 `sessions/<identity-scope>/runtime-v3.sqlite`，只接受空库或 `user_version=11`；可通过绝对路径环境变量 `MONOREPO_AGENT_HOME` 覆盖，供同机 Desktop 与未来 CLI 指向同一 authority。这个 schema 是零兼容切换：旧 `runtime.sqlite`、`runtime-v1.sqlite`、`runtime-v2.sqlite`、`sessions.sqlite` 与旧 Electron `userData/local/<scope>` 不读取、不导入，也不由应用自动覆盖或删除。日常 Agent 操作不得进入 runtime home 或 Electron `userData`；用户明确要求重置本地 Desktop 数据时，可以在解析并校验精确目录后清理这两个目录。
 
-在“此计算机 → 插件 → 导入本地插件…”选择带 `plugin.json`（Agent Plugins v1）或 `.codex-plugin/plugin.json` 的目录。导入会创建当前账号和工作区的本机副本。新会话可同时勾选该插件和 Admin 已开放的本机可用插件。个人插件默认未勾选，支持 Skill 正文、`references/` 文本资源和 HTTP MCP。平台系统插件及含平台 Skill 的 release 仍在云端运行。
+在“此计算机 → 插件 → 导入本地插件…”选择插件包根目录。导入器会读取包内的 `plugin.json` 清单。导入会创建当前账号和工作区的本机副本。新会话可同时勾选该插件和 Admin 已开放的本机可用插件。个人插件默认未勾选，支持 Skill 正文、`references/` 文本资源和 HTTP MCP。平台系统插件及含平台 Skill 的 release 仍在云端运行。
 
 Desktop bridge v8 传递所选插件 ID、来源和非秘密 bindings。utility process 经 main、Chat BFF 和 Runtime 解析平台选择，再合并本机选择。模型调用前持久化去密的 Turn 快照，MCP 工具执行使用内存中的授权，请求结束后释放连接。用户消息经过 main 与 utility process 双重校验，接收文本和有大小限制的内联图片。普通附件通过 `referenceFile` 取得可供本地 sandbox 读取的路径。
 

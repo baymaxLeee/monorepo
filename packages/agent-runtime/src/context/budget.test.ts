@@ -5,8 +5,7 @@ import { contextWindowTokenStatus, resolveContextWindow, shouldResetStoredRespon
 
 const limits = { contextWindow: 128_000, maxOutputTokens: 8_000 };
 
-// Ported from Codex ModelInfo and session/context_window.rs characterization.
-test("ports Codex effective and automatic context-window limits without subtracting the output ceiling", () => {
+test("computes effective and automatic context-window limits without subtracting the output ceiling", () => {
   assert.deepEqual(resolveContextWindow(limits), {
     inputCapacity: 121_600,
     compactAt: 115_200,
@@ -21,7 +20,7 @@ test("ports Codex effective and automatic context-window limits without subtract
   });
 });
 
-test("ports Codex total-scope context window status at both limits", () => {
+test("computes total-scope context window status at both limits", () => {
   assert.deepEqual(contextWindowTokenStatus(115_199, limits), {
     activeContextTokens: 115_199,
     autoCompactScopeTokens: 115_199,

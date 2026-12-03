@@ -1,4 +1,3 @@
-// Adapted from Vercel Eve f96304c724dc; modified for Project Monorepo.
 import type { Commit } from "#harness/types.js";
 import { FACT_CATALOG, isFactType, isTerminalType } from "#protocol/session-events/catalog.js";
 import type { Fact } from "#protocol/session-events/facts.js";

@@ -9,7 +9,6 @@ import type {
   ValueReference,
 } from "#protocol/session-events/envelope.js";
 import type { AttemptOutcome } from "#protocol/session-events/families/attempt.js";
-// Adapted from Vercel Eve f96304c724dc; modified for Project Monorepo.
 import type {
   CallOutcome,
   Capability,

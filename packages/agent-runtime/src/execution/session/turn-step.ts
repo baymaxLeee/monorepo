@@ -168,7 +168,11 @@ export class SessionKernelDriver {
     for (const plan of plans) {
       const input = kernelExecutionInput(execution, scope.view, plan.execution);
       await execution.planCallExecution({ ...input, decision: plan.decision });
-      if (plan.decision.type !== "allow") continue;
+      if (plan.decision.type === "allow") ready.push({ plan, input });
+    }
+    const parallel = ready.every(({ plan }) => plan.concurrency === "shared");
+    const execute = async ({ plan, input }: (typeof ready)[number]) => {
+      scope.signal?.throwIfAborted();
       const claim = await execution.claimCallEffect({
         ...input,
         effectInput: plan.effectInput,
@@ -182,17 +186,16 @@ export class SessionKernelDriver {
           output: claim.result,
           error: claim.error,
         });
-      } else if (claim.type === "claimed") {
-        ready.push({ plan, input });
       }
-    }
-    const parallel = ready.every(({ plan }) => plan.concurrency === "shared");
-    const results = parallel
-      ? await Promise.all(ready.map(({ plan }) => plan.execute(scope.signal)))
-      : await sequentially(ready, scope.signal);
-    for (const [index, result] of results.entries()) {
-      const input = ready[index]!.input;
+      if (claim.type !== "claimed") return;
+      const result = await plan.execute(scope.signal);
       await execution.settleCallExecution({ ...result, attemptId: input.attemptId, effectId: input.effectId });
+    };
+    if (parallel) {
+      const outcomes = await Promise.allSettled(ready.map(execute));
+      for (const outcome of outcomes) if (outcome.status === "rejected") throw outcome.reason;
+    } else {
+      for (const call of ready) await execute(call);
     }
   }
 
@@ -246,18 +249,6 @@ export class SessionKernelDriver {
     const { execution } = await this.host.bindExecution(action.turnId, view);
     await execution.completeTurn(reply);
   }
-}
-
-async function sequentially(
-  plans: readonly { readonly plan: SessionKernelCallPlan; readonly input: RuntimeCallExecutionInput }[],
-  signal?: AbortSignal,
-): Promise<RuntimeCallExecutionSettlement[]> {
-  const results: RuntimeCallExecutionSettlement[] = [];
-  for (const { plan } of plans) {
-    signal?.throwIfAborted();
-    results.push(await plan.execute(signal));
-  }
-  return results;
 }
 
 function kernelExecutionInput(

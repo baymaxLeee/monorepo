@@ -4,9 +4,10 @@ import { cp, realpath, rm, stat } from "node:fs/promises";
 
 import {
   ActiveStreamProjection,
+  replaySessionAssistant,
+  committedSessionChunks,
   SessionKernel,
   SessionKernelDriver,
-  startTurnTimer,
   findAppCallback,
   callMcpAppTool,
   PluginManager,
@@ -20,8 +21,6 @@ import {
   type WebSearchOutput,
   compilePermissionProfile,
   permissionProfileIdForAuthorizationMode,
-  askUserInputSchema,
-  askUserResponseSchema,
   uiAgentClientToolSchemas,
   canonicalDigest,
   freezeToolResultOutput,
@@ -101,6 +100,22 @@ interface ActiveRun {
   attemptEpoch: number;
 }
 
+function newSegment(initialPage: LocalThread): ActiveRun["segment"] {
+  const projection = new ActiveStreamProjection();
+  const last = initialPage.messages.at(-1);
+  if (last?.role === "assistant" && last.id === initialPage.turnId) {
+    for (const chunk of replaySessionAssistant(last)) projection.apply(chunk);
+    initialPage = { ...initialPage, messages: initialPage.messages.slice(0, -1) };
+  }
+  return {
+    id: randomUUID(),
+    initialPage,
+    projection,
+    statusFrames: new Map(),
+    nextIndex: 0,
+  };
+}
+
 interface PreparedTurnAttempt {
   readonly session: StoredRuntimeSession;
   readonly attemptEpoch: number;
@@ -121,6 +136,7 @@ function runtimeUserParts(parts: LocalUserMessagePart[]) {
 }
 
 type ImportedRuntimePart =
+  | { type: "step-start" }
   | { type: "text"; text: string }
   | { type: "file"; mediaType: string; filename?: string; url?: string; unavailable?: true }
   | ({ type: "tool"; name: string; input: Record<string, LocalJsonValue> } & (
@@ -128,17 +144,22 @@ type ImportedRuntimePart =
       | { error: string }
     ));
 
-function importedRuntimeHistory(messages: readonly UIMessage[]) {
+function importedRuntimeHistory(messages: readonly UIMessage[], sourceId: string) {
   const history: Array<{
     id: string;
     role: "user" | "assistant";
     text: string;
     parts: ImportedRuntimePart[];
+    metadata?: Record<string, unknown>;
   }> = [];
   for (const message of messages) {
     if (message.role !== "user" && message.role !== "assistant") continue;
     const parts: ImportedRuntimePart[] = [];
     for (const part of message.parts) {
+      if (part.type === "step-start") {
+        parts.push(part);
+        continue;
+      }
       if (part.type === "text") {
         parts.push({ type: "text", text: part.text });
         continue;
@@ -173,6 +194,7 @@ function importedRuntimeHistory(messages: readonly UIMessage[]) {
     history.push({
       id: message.id,
       role: message.role,
+      ...(message.role === "assistant" && { metadata: { fork: { conversationId: sourceId, messageId: message.id } } }),
       text: parts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n"),
       parts,
     });
@@ -200,20 +222,6 @@ function completedClientToolOutput(
   if (outcome.ok !== true || outcome.status !== "completed" || !("data" in outcome)) {
     throw new Error("客户端工具响应尚未完成");
   }
-  if (call.capability.name === "ask_user") {
-    const input = askUserInputSchema.safeParse(call.input);
-    const output = askUserResponseSchema.safeParse(outcome.data);
-    if (!input.success || !output.success) throw new Error("ask_user 响应无效");
-    const ids = new Set(input.data.questions.map((question) => question.id));
-    const answers = output.data.answers;
-    if (Object.keys(answers).length !== ids.size || Object.keys(answers).some((id) => !ids.has(id))) {
-      throw new Error("ask_user 响应必须覆盖全部问题");
-    }
-    if (Object.values(answers).some((answer) => answer.answers.length !== 1)) {
-      throw new Error("ask_user 每个问题只能提交一个答案");
-    }
-    return value;
-  }
   const schema = Object.hasOwn(uiAgentClientToolSchemas, call.capability.name)
     ? uiAgentClientToolSchemas[call.capability.name as keyof typeof uiAgentClientToolSchemas]
     : undefined;
@@ -236,7 +244,21 @@ export class DesktopSessionManager {
   private readonly workspaces: LocalWorkspaces;
   private readonly sessions = new Map<string, { policy: string; services: SessionServices }>();
   private active = new Map<string, ActiveRun>();
+  private readonly admissions = new Map<string, Promise<unknown>>();
+  private readonly waitingSegments = new Map<string, ActiveRun["segment"]>();
   private closed = false;
+
+  private async admit<T>(id: string, operation: () => Promise<T>): Promise<T> {
+    if (this.closed) throw new Error("本地运行时正在关闭");
+    if (this.active.has(id) || this.admissions.has(id)) throw new Error("当前会话仍在执行");
+    const pending = operation();
+    this.admissions.set(id, pending);
+    try {
+      return await pending;
+    } finally {
+      this.admissions.delete(id);
+    }
+  }
   private readonly appCalls = new Map<string, { id: string; controller: AbortController }>();
   constructor(private readonly options: DesktopSessionOptions) {
     this.journal = new LocalJournal(options.directory);
@@ -264,8 +286,9 @@ export class DesktopSessionManager {
       const thread = this.store.thread(id);
       if (thread.status === "running") {
         queueMicrotask(() => {
+          if (this.closed) return;
           try {
-            this.start(thread, false, "recovery");
+            this.start(thread, "recovery");
           } catch (error) {
             void this.failUnrecoverableTurn(thread, error).catch(() => undefined);
           }
@@ -313,10 +336,7 @@ export class DesktopSessionManager {
   private metadata(id: string) {
     return this.active.get(id)?.thread ?? this.store.thread(id);
   }
-  private save(thread: LocalThread, changePath = false, durationMs?: number, model?: string) {
-    void changePath;
-    void durationMs;
-    void model;
+  private save(thread: LocalThread) {
     thread.updatedAt = new Date().toISOString();
     this.store.update(thread.id, {
       title: thread.title,
@@ -326,14 +346,11 @@ export class DesktopSessionManager {
       contextUsage: thread.contextUsage,
       updatedAt: thread.updatedAt,
     });
-    this.options.emit({
-      type: "thread",
-      thread: this.active.has(thread.id) ? thread : this.store.thread(thread.id),
-    });
-    return thread.updatedAt;
+    const { messages: _messages, branches: _branches, historyCursor: _cursor, ...shell } = thread;
+    this.options.emit({ type: "thread", thread: shell });
   }
   private emitStreamChunk(threadId: string, chunk: UIMessageChunk, statusKey?: string) {
-    const segment = this.active.get(threadId)?.segment;
+    const segment = this.active.get(threadId)?.segment ?? this.waitingSegments.get(threadId);
     if (!segment) return;
     segment.projection.apply(chunk);
     if (statusKey) {
@@ -425,16 +442,21 @@ export class DesktopSessionManager {
   }
   openStream(id: string): LocalStream {
     const active = this.active.get(id);
-    const segment = active?.segment;
+    const thread = active?.thread ?? this.store.thread(id);
+    let segment = active?.segment ?? this.waitingSegments.get(id);
+    if (!segment && thread.status === "waiting") {
+      segment = newSegment(thread);
+      this.waitingSegments.set(id, segment);
+    }
     return {
-      thread: active
+      thread: segment
         ? {
-            ...active.thread,
-            messages: active.segment.initialPage.messages,
-            branches: active.segment.initialPage.branches,
-            historyCursor: active.segment.initialPage.historyCursor,
+            ...thread,
+            messages: segment.initialPage.messages,
+            branches: segment.initialPage.branches,
+            historyCursor: segment.initialPage.historyCursor,
           }
-        : this.store.thread(id),
+        : thread,
       segment: segment
         ? {
             id: segment.id,
@@ -491,7 +513,7 @@ export class DesktopSessionManager {
           turnId,
           delivery: {
             deliveryId,
-            history: importedRuntimeHistory(finalizeInterruptedMessages(messages, "已在原会话结束")) as never,
+            history: importedRuntimeHistory(finalizeInterruptedMessages(messages, "已在原会话结束"), id) as never,
             parts: [],
             principal: { type: "user", id: "desktop-user" },
             source: { control: "fork" },
@@ -518,178 +540,224 @@ export class DesktopSessionManager {
     action: Parameters<NonNullable<DesktopBridge["changeHistory"]>>[2],
     clientCapabilities: LocalClientCapabilities = {},
   ) {
-    if (this.closed || this.active.has(id)) throw new Error("当前无法修改会话历史");
-    const thread = this.store.thread(id);
-    if (thread.status === "waiting" || thread.status === "running") throw new Error("请先结束当前轮次");
-    if (thread.messages.at(-1)?.id !== expectedLeaf) throw new Error("会话历史已变化，请重新选择消息");
-    const session = new StoredRuntimeSession(id, this.journal);
-    const projection = await session.load();
-    const select = async (turnId: string | null) => {
-      const changeId = `history_${randomUUID()}`;
-      await session.transition({ at: new Date().toISOString(), commitId: `${changeId}:settled` }, (view) =>
-        SessionKernel.selectHistory(view, changeId, turnId),
-      );
-    };
-    const targetTurn =
-      projection.view.turns[action.target] ??
-      (projection.view.deliveries[action.target]?.turnId
-        ? projection.view.turns[projection.view.deliveries[action.target]!.turnId!]
-        : undefined);
-    if (action.type === "select") {
-      if (!targetTurn) throw new Error("候选回答不存在");
-      await select(targetTurn.turnId);
-      this.save(this.store.thread(id), true);
-      return;
-    }
-    if (!targetTurn) throw new Error("消息不可编辑或重新生成");
-    if (action.type === "edit" && projection.view.deliveries[action.target]?.turnId !== targetTurn.turnId) {
-      throw new Error("消息不可编辑或重新生成");
-    }
-    if (action.type === "regenerate" && projection.view.turns[action.target]?.turnId !== targetTurn.turnId) {
-      throw new Error("消息不可编辑或重新生成");
-    }
-    const targetDelivery =
-      "deliveryId" in targetTurn.cause ? projection.view.deliveries[targetTurn.cause.deliveryId] : undefined;
-    if (action.type === "regenerate" && !targetDelivery?.parts) throw new Error("重新生成缺少原始用户投递");
-    await select(targetTurn.follows);
-    const turnId = randomUUID();
-    const attemptEpoch = this.store.nextAttemptEpoch(id, turnId);
-    const startedAt = new Date().toISOString();
-    const settings = this.store.settings(id);
-    const deliveryId = randomUUID();
-    await session.startTurnAttempt(
-      { at: startedAt, commitId: `${turnId}:attempt:${attemptEpoch}:started` },
-      {
-        turnId,
-        attemptEpoch,
-        operation: action.type === "edit" ? "delivery" : "regenerate",
-        ownerToken: randomUUID(),
-        historyRevision: 0,
-        settingsRevision: settings.revision,
-        nextSettingsRevision: settings.revision,
-        workspaceGeneration: canonicalDigest(thread.workspace),
-        status: "running",
-        startedAt,
-      },
-      (view) =>
-        SessionKernel.admitTurn(view, {
+    return this.admit(id, async () => {
+      const thread = this.store.thread(id);
+      if (thread.status === "waiting" || thread.status === "running") throw new Error("请先结束当前轮次");
+      if (thread.messages.at(-1)?.id !== expectedLeaf) throw new Error("会话历史已变化，请重新选择消息");
+      const session = new StoredRuntimeSession(id, this.journal);
+      const projection = await session.load();
+      const select = async (turnId: string | null) => {
+        const changeId = `history_${randomUUID()}`;
+        await session.transition({ at: new Date().toISOString(), commitId: `${changeId}:settled` }, (view) =>
+          SessionKernel.selectHistory(view, changeId, turnId),
+        );
+      };
+      const targetTurn =
+        projection.view.turns[action.target] ??
+        (projection.view.deliveries[action.target]?.turnId
+          ? projection.view.turns[projection.view.deliveries[action.target]!.turnId!]
+          : undefined);
+      if (action.type === "select") {
+        if (!targetTurn) throw new Error("候选回答不存在");
+        await select(targetTurn.turnId);
+        this.save(this.store.thread(id));
+        return;
+      }
+      if (!targetTurn) throw new Error("消息不可编辑或重新生成");
+      if (action.type === "edit" && projection.view.deliveries[action.target]?.turnId !== targetTurn.turnId) {
+        throw new Error("消息不可编辑或重新生成");
+      }
+      if (action.type === "regenerate" && projection.view.turns[action.target]?.turnId !== targetTurn.turnId) {
+        throw new Error("消息不可编辑或重新生成");
+      }
+      const targetDelivery =
+        "deliveryId" in targetTurn.cause ? projection.view.deliveries[targetTurn.cause.deliveryId] : undefined;
+      if (action.type === "regenerate" && !targetDelivery?.parts) throw new Error("重新生成缺少原始用户投递");
+      await select(targetTurn.follows);
+      const turnId = randomUUID();
+      const attemptEpoch = this.store.nextAttemptEpoch(id, turnId);
+      const startedAt = new Date().toISOString();
+      const settings = this.store.settings(id);
+      const deliveryId = randomUUID();
+      const admitted = await session.startTurnAttempt(
+        { at: startedAt, commitId: `${turnId}:attempt:${attemptEpoch}:started` },
+        {
           turnId,
-          delivery: {
-            deliveryId,
-            parts: action.type === "edit" ? runtimeUserParts(action.parts) : targetDelivery!.parts!,
-            principal: { type: "user", id: "desktop-user" },
-            source: action.type === "edit" ? { channel: "desktop" } : { control: `regenerate:${targetTurn.turnId}` },
-          },
-        }),
-    );
-    const next = this.store.thread(id);
-    next.contextUsage = null;
-    next.clientCapabilities = structuredClone(clientCapabilities);
-    this.save(next, true);
-    this.start(next, true, action.type === "edit" ? "delivery" : "regenerate", { session, attemptEpoch });
+          attemptEpoch,
+          operation: action.type === "edit" ? "delivery" : "regenerate",
+          ownerToken: randomUUID(),
+          historyRevision: 0,
+          settingsRevision: settings.revision,
+          nextSettingsRevision: settings.revision,
+          workspaceGeneration: canonicalDigest(thread.workspace),
+          status: "running",
+          startedAt,
+        },
+        (view) =>
+          SessionKernel.admitTurn(view, {
+            turnId,
+            delivery: {
+              deliveryId,
+              parts: action.type === "edit" ? runtimeUserParts(action.parts) : targetDelivery!.parts!,
+              principal: { type: "user", id: "desktop-user" },
+              source: action.type === "edit" ? { channel: "desktop" } : { control: `regenerate:${targetTurn.turnId}` },
+            },
+          }),
+      );
+      if (admitted.type !== "committed") throw new Error("本地轮次未创建");
+      const next = this.store.thread(id, admitted.projection.view);
+      next.contextUsage = null;
+      next.clientCapabilities = structuredClone(clientCapabilities);
+      this.start(next, action.type === "edit" ? "delivery" : "regenerate", { session, attemptEpoch });
+    });
   }
-  send(id: string, parts: LocalUserMessagePart[], messageId: string, clientCapabilities: LocalClientCapabilities = {}) {
-    if (this.active.has(id)) throw new Error("当前会话仍在执行");
-    if (this.closed) throw new Error("本地运行时正在关闭");
-    const thread = this.get(id);
-    if (thread.status === "waiting") throw new Error("请先处理等待中的工具，或停止当前轮次");
-    thread.turnId = randomUUID();
-    thread.pendingInputs = [];
-    thread.clientCapabilities = structuredClone(clientCapabilities);
-    thread.error = null;
-    if (thread.messages.length === 0) thread.title = localUserMessagePreview(parts).slice(0, 80);
-    thread.messages.push({ id: messageId, role: "user", parts: structuredClone(parts) });
-    return this.start(thread);
+  async send(
+    id: string,
+    parts: LocalUserMessagePart[],
+    messageId: string,
+    clientCapabilities: LocalClientCapabilities = {},
+  ) {
+    return this.admit(id, async () => {
+      const current = this.get(id);
+      if (current.status === "waiting") throw new Error("请先处理等待中的工具，或停止当前轮次");
+      const turnId = randomUUID();
+      const session = new StoredRuntimeSession(id, this.journal);
+      const settings = this.store.settings(id);
+      const attemptEpoch = this.store.nextAttemptEpoch(id, turnId);
+      const startedAt = new Date().toISOString();
+      const admitted = await session.startTurnAttempt(
+        { at: startedAt, commitId: `${turnId}:attempt:${attemptEpoch}:started` },
+        {
+          turnId,
+          attemptEpoch,
+          operation: "delivery",
+          ownerToken: randomUUID(),
+          historyRevision: this.store.view(id).position,
+          settingsRevision: settings.revision,
+          nextSettingsRevision: settings.revision,
+          workspaceGeneration: canonicalDigest(current.workspace),
+          status: "running",
+          startedAt,
+        },
+        (view) =>
+          SessionKernel.admitTurn(view, {
+            turnId,
+            delivery: {
+              deliveryId: messageId,
+              parts: runtimeUserParts(parts),
+              principal: { type: "user", id: "desktop-user" },
+              source: { channel: "desktop" },
+            },
+          }),
+      );
+      if (admitted.type !== "committed") throw new Error("本地轮次未创建");
+      const thread = this.store.thread(id, admitted.projection.view);
+      thread.clientCapabilities = structuredClone(clientCapabilities);
+      thread.error = null;
+      if (current.messages.length === 0) thread.title = localUserMessagePreview(parts).slice(0, 80);
+      return this.start(thread, "delivery", { session, attemptEpoch });
+    });
   }
   async submitInteractionResponse(id: string, command: LocalInteractionResponseCommand) {
-    if (this.closed) throw new Error("本地运行时正在关闭");
-    if (this.active.has(id)) throw new Error("会话仍在执行");
-    const session = new StoredRuntimeSession(id, this.journal);
-    const projection = await session.load();
-    const interaction = projection.view.interactions[command.interactionId];
-    if (!interaction) throw new Error("Interaction 不存在");
-    const turnId =
-      "turnId" in interaction.subject
-        ? interaction.subject.turnId
-        : "callId" in interaction.subject
-          ? runtimeCallTurnId(projection.view, interaction.subject.callId)
+    return this.admit(id, async () => {
+      const session = new StoredRuntimeSession(id, this.journal);
+      const projection = await session.load();
+      const interaction = projection.view.interactions[command.interactionId];
+      if (!interaction) throw new Error("Interaction 不存在");
+      const turnId =
+        "turnId" in interaction.subject
+          ? interaction.subject.turnId
+          : "callId" in interaction.subject
+            ? runtimeCallTurnId(projection.view, interaction.subject.callId)
+            : undefined;
+      if (!turnId) throw new Error("Interaction 缺少所属 Turn");
+      const call = "callId" in interaction.subject ? projection.view.calls[interaction.subject.callId] : undefined;
+      const clientOutput =
+        call?.executionOwner === "client" &&
+        call.capability.name !== "ask_user" &&
+        interaction.request.kind !== "approval"
+          ? completedClientToolOutput(call, command.value.data)
           : undefined;
-    if (!turnId) throw new Error("Interaction 缺少所属 Turn");
-    const call = "callId" in interaction.subject ? projection.view.calls[interaction.subject.callId] : undefined;
-    const clientOutput =
-      call?.executionOwner === "client" && interaction.request.kind !== "approval"
-        ? completedClientToolOutput(call, command.value.data)
-        : undefined;
-    const duplicate = Object.values(projection.view.responses).find(
-      (response) =>
-        response.interactionId === command.interactionId && response.idempotencyKey === command.idempotencyKey,
-    );
-    if (duplicate) {
-      if (
-        duplicate.subjectRevision !== command.subjectRevision ||
-        duplicate.valueDigest !== canonicalDigest(command.value ?? null)
-      ) {
-        throw new Error("idempotency key was reused with a different interaction response");
+      const duplicate = Object.values(projection.view.responses).find(
+        (response) =>
+          response.interactionId === command.interactionId && response.idempotencyKey === command.idempotencyKey,
+      );
+      if (duplicate) {
+        if (
+          duplicate.subjectRevision !== command.subjectRevision ||
+          duplicate.valueDigest !== canonicalDigest(command.value ?? null)
+        ) {
+          throw new Error("idempotency key was reused with a different interaction response");
+        }
+        return null;
       }
-      return null;
-    }
-    if (interaction.status !== "open" || interaction.subjectRevision !== command.subjectRevision) {
-      throw new RuntimeInteractionResponseStaleError(command.interactionId, command.subjectRevision);
-    }
-    const settings = this.store.settings(id);
-    const attemptEpoch = this.store.nextAttemptEpoch(id, turnId);
-    const startedAt = new Date().toISOString();
-    const result = await session.respondToInteractionWithTurnAttempt(
-      command,
-      {
-        principal: { type: "user", id: "desktop-user" },
-        source: { channel: "desktop" },
-      },
-      {
-        turnId,
-        attemptEpoch,
-        operation: "interaction-response",
-        ownerToken: randomUUID(),
-        historyRevision: projection.position,
-        settingsRevision: settings.revision,
-        nextSettingsRevision: settings.revision,
-        workspaceGeneration: canonicalDigest(this.metadata(id).workspace),
-        status: "running",
-        startedAt,
-      },
-    );
-    if (result.type === "replayed") return null;
-    if (call?.executionOwner === "client" && interaction.request.kind !== "approval") {
-      if (clientOutput === undefined) throw new Error("客户端工具响应缺少模型可见结果");
-      const current = (await session.load()).view;
-      const running = Object.values(current.attempts).find(
-        (attempt) => attempt.callId === call.callId && attempt.status === "running",
-      );
-      if (!running) throw new Error("客户端工具缺少 Runtime Attempt");
-      const execution = new RuntimeSessionExecution(
-        session.forTurnAttempt(turnId, attemptEpoch),
-        turnId,
-        running.turnAttemptEpoch,
-        call.catalogRevision,
-        running.policyRevision,
-        running.sandboxProfile,
-        running.workspaceGeneration,
-      );
-      await execution.settleCallExecution({
-        callId: call.callId,
-        outcome: "completed",
-        output: clientOutput,
-        modelOutput: freezeToolResultOutput(
-          call.capability.name === "ask_user"
-            ? { type: "text", value: JSON.stringify(clientOutput) }
-            : {
-                type: "json",
-                value: (clientOutput as { readonly data: LocalJsonValue }).data,
-              },
-        ),
+      if (interaction.status !== "open" || interaction.subjectRevision !== command.subjectRevision) {
+        throw new RuntimeInteractionResponseStaleError(command.interactionId, command.subjectRevision);
+      }
+      const settings = this.store.settings(id);
+      const attemptEpoch = this.store.nextAttemptEpoch(id, turnId);
+      const startedAt = new Date().toISOString();
+      const stopObservation = session.observeCommits((commit, view) => {
+        for (const chunk of committedSessionChunks(commit, view, turnId)) this.emitStreamChunk(id, chunk);
       });
-    }
-    return this.start(this.store.thread(id), false, "interaction-response", { session, attemptEpoch });
+      try {
+        const result = await session.respondToInteractionWithTurnAttempt(
+          command,
+          {
+            principal: { type: "user", id: "desktop-user" },
+            source: { channel: "desktop" },
+          },
+          {
+            turnId,
+            attemptEpoch,
+            operation: "interaction-response",
+            ownerToken: randomUUID(),
+            historyRevision: projection.position,
+            settingsRevision: settings.revision,
+            nextSettingsRevision: settings.revision,
+            workspaceGeneration: canonicalDigest(this.metadata(id).workspace),
+            status: "running",
+            startedAt,
+          },
+        );
+        if (result.type !== "committed") return null;
+        let committed = result.projection;
+        if (
+          call?.executionOwner === "client" &&
+          call.capability.name !== "ask_user" &&
+          interaction.request.kind !== "approval"
+        ) {
+          if (clientOutput === undefined) throw new Error("客户端工具响应缺少模型可见结果");
+          const current = committed.view;
+          const running = Object.values(current.attempts).find(
+            (attempt) => attempt.callId === call.callId && attempt.status === "running",
+          );
+          if (!running) throw new Error("客户端工具缺少 Runtime Attempt");
+          const execution = new RuntimeSessionExecution(
+            session.forTurnAttempt(turnId, attemptEpoch),
+            turnId,
+            running.turnAttemptEpoch,
+            call.catalogRevision,
+            running.policyRevision,
+            running.sandboxProfile,
+            running.workspaceGeneration,
+          );
+          const settlement = await execution.settleCallExecution({
+            callId: call.callId,
+            outcome: "completed",
+            output: clientOutput,
+            modelOutput: freezeToolResultOutput({
+              type: "json",
+              value: (clientOutput as { readonly data: LocalJsonValue }).data,
+            }),
+          });
+          if (settlement.type !== "replayed") committed = settlement.projection;
+        }
+        return this.start(this.store.thread(id, committed.view), "interaction-response", { session, attemptEpoch });
+      } finally {
+        stopObservation();
+      }
+    });
   }
   async submitRunInput(
     id: string,
@@ -717,7 +785,7 @@ export class DesktopSessionManager {
         });
       },
     );
-    Object.assign(thread, this.store.thread(id));
+    if (result.type !== "replayed") Object.assign(thread, this.store.thread(id, result.projection.view));
     this.save(thread);
     return {
       admission: result.type === "replayed" ? ("duplicate" as const) : ("accepted" as const),
@@ -780,84 +848,43 @@ export class DesktopSessionManager {
   }
   private start(
     thread: LocalThread,
-    changePath = false,
     operation: "delivery" | "interaction-response" | "regenerate" | "recovery" = "delivery",
     prepared?: PreparedTurnAttempt,
   ) {
-    if (this.closed) throw new Error("本地运行时正在关闭");
     thread.status = "running";
     thread.error = null;
-    const startedAt = this.save(thread, changePath);
-    if (!startedAt) throw new Error("本地轮次缺少开始时间");
-    const elapsedMs = startTurnTimer(startedAt);
-    const segment = {
-      id: randomUUID(),
-      initialPage: this.store.thread(thread.id),
-      projection: new ActiveStreamProjection(),
-      statusFrames: new Map<string, UIMessageChunk>(),
-      nextIndex: 0,
-    };
+    const startedAt = new Date().toISOString();
+    const suspended = this.waitingSegments.get(thread.id);
+    this.waitingSegments.delete(thread.id);
+    const segment = suspended ?? newSegment({ ...thread });
     if (!thread.turnId) throw new Error("本地轮次缺少标识");
     const session = prepared?.session ?? new StoredRuntimeSession(thread.id, this.journal);
-    const settings = this.store.settings(thread.id);
-    const existingTurn = this.store.view(thread.id).turns[thread.turnId];
+
     const recovery =
-      operation === "recovery" && existingTurn?.status === "running"
+      operation === "recovery"
         ? this.journal.claimRecoveryAttempt({
             sessionId: thread.id,
             turnId: thread.turnId,
-            settingsRevision: settings.revision,
+            settingsRevision: this.store.settings(thread.id).revision,
             workspaceGeneration: canonicalDigest(thread.workspace),
             startedAt,
           })
         : undefined;
-    const attemptEpoch =
-      prepared?.attemptEpoch ?? recovery?.attemptEpoch ?? this.store.nextAttemptEpoch(thread.id, thread.turnId);
+    const attemptEpoch = prepared?.attemptEpoch ?? recovery?.attemptEpoch;
+    if (attemptEpoch === undefined) throw new Error("Desktop execution requires a Kernel-owned persisted Turn attempt");
     const controller = new AbortController();
     let queuedTurn: ClaimedQueuedTurn | null = null;
     const done = Promise.resolve()
       .then(async () => {
-        const view = this.store.view(thread.id);
-        if (!prepared && view.turns[thread.turnId!] === undefined) {
-          const user = [...thread.messages].reverse().find((message) => message.role === "user");
-          if (!user) throw new Error("本地轮次缺少用户投递");
-          await session.startTurnAttempt(
-            { at: startedAt, commitId: `${thread.turnId}:attempt:${attemptEpoch}:started` },
-            {
-              turnId: thread.turnId!,
-              attemptEpoch,
-              operation,
-              ownerToken: randomUUID(),
-              historyRevision: 0,
-              settingsRevision: settings.revision,
-              nextSettingsRevision: settings.revision,
-              workspaceGeneration: canonicalDigest(thread.workspace),
-              status: "running",
-              startedAt,
-            },
-            (current) =>
-              SessionKernel.admitTurn(current, {
-                turnId: thread.turnId!,
-                delivery: {
-                  deliveryId: user.id,
-                  parts: runtimeUserParts(user.parts as LocalUserMessagePart[]),
-                  principal: { type: "user", id: "desktop-user" },
-                  source: { channel: "desktop" },
-                },
-              }),
-          );
-        }
-        Object.assign(thread, this.store.thread(thread.id));
         await this.runKernel(
           thread,
           controller,
-          elapsedMs,
           session,
           attemptEpoch,
           prepared?.recoveryBoundary ?? recovery?.boundary,
           operation === "recovery" ? (recovery?.boundary.snapshot.execution.operation ?? "delivery") : operation,
         );
-        queuedTurn = await this.claimQueuedTurn(thread, session);
+        if (!this.closed && thread.status === "idle") queuedTurn = await this.claimQueuedTurn(thread, session);
       })
       .catch((error) => {
         thread.status = "error";
@@ -865,9 +892,15 @@ export class DesktopSessionManager {
         this.save(thread);
       });
     this.active.set(thread.id, { controller, done, thread, segment, session, attemptEpoch });
+    if (!suspended) this.emitStreamChunk(thread.id, { type: "start", messageId: thread.turnId });
+    this.save(thread);
     void done
       .finally(() => {
         this.active.delete(thread.id);
+        if (thread.status === "waiting") {
+          this.waitingSegments.set(thread.id, segment);
+          return;
+        }
         this.options.emit({
           type: "stream",
           threadId: thread.id,
@@ -875,12 +908,13 @@ export class DesktopSessionManager {
           index: segment.nextIndex,
           chunk: null,
         });
-        if (queuedTurn && !this.closed) {
-          const claimed = queuedTurn;
-          queueMicrotask(() => {
-            if (this.closed || this.active.has(claimed.thread.id)) return;
-            this.start(claimed.thread, false, "delivery", claimed.prepared);
-          });
+        if (queuedTurn) {
+          const { thread: next, prepared: owner } = queuedTurn;
+          if (this.closed)
+            this.journal.settlePhysicalTurnAttempt(next.id, next.turnId!, owner.attemptEpoch, {
+              status: "interrupted",
+            });
+          else this.start(next, "delivery", owner);
         }
       })
       .catch(() => undefined);
@@ -898,7 +932,7 @@ export class DesktopSessionManager {
     const attemptEpoch = this.store.nextAttemptEpoch(completed.id, turnId);
     const settings = this.store.settings(completed.id);
     const startedAt = new Date().toISOString();
-    await session.startTurnAttempt(
+    const admitted = await session.startTurnAttempt(
       { at: startedAt, commitId: `${turnId}:attempt:${attemptEpoch}:started` },
       {
         turnId,
@@ -914,16 +948,15 @@ export class DesktopSessionManager {
       },
       (view) => SessionKernel.claimQueuedTurn(view, { turnId, deliveryIds: action.deliveryIds }),
     );
-    const thread = this.store.thread(completed.id);
+    if (admitted.type !== "committed") return null;
+    const thread = this.store.thread(completed.id, admitted.projection.view);
     thread.contextUsage = null;
-    this.save(thread);
     return { thread, prepared: { session, attemptEpoch } };
   }
 
   private async runKernel(
     thread: LocalThread,
     controller: AbortController,
-    elapsedMs: () => number,
     storedSession: StoredRuntimeSession,
     attemptEpoch: number,
     recoveryBoundary?: LocalTurnRecoveryBoundary,
@@ -931,6 +964,9 @@ export class DesktopSessionManager {
   ) {
     let host: DesktopKernelHost | undefined;
     let driver: SessionKernelDriver | undefined;
+    const stopObservation = storedSession.observeCommits((commit, view) => {
+      for (const chunk of committedSessionChunks(commit, view, thread.turnId!)) this.emitStreamChunk(thread.id, chunk);
+    });
     try {
       let sessionResources = this.sessions.get(thread.id);
       if (!sessionResources) {
@@ -1015,6 +1051,7 @@ export class DesktopSessionManager {
         thread.messages = finalizeInterruptedMessages(thread.messages, thread.error);
       }
     } finally {
+      stopObservation();
       try {
         await host?.[Symbol.asyncDispose]();
       } catch (error) {
@@ -1022,7 +1059,10 @@ export class DesktopSessionManager {
         thread.error = failureMessage(error, "本地运行资源释放失败");
       }
       try {
-        this.save(thread, false, elapsedMs());
+        const metadata = thread.messages.find((message) => message.id === thread.turnId)?.metadata;
+        if (metadata) this.emitStreamChunk(thread.id, { type: "message-metadata", messageMetadata: metadata });
+        if (thread.status !== "waiting") this.emitStreamChunk(thread.id, { type: "finish" });
+        this.save(thread);
       } catch {
         this.closed = true;
         for (const call of this.appCalls.values()) call.controller.abort();
@@ -1032,6 +1072,7 @@ export class DesktopSessionManager {
   }
 
   async stop(id: string, kind: "user-cancelled" | "host-shutdown" = "user-cancelled") {
+    await this.admissions.get(id)?.catch(() => undefined);
     const session = this.sessions.get(id);
     this.sessions.delete(id);
     const drained = session?.services.close();
@@ -1057,6 +1098,16 @@ export class DesktopSessionManager {
         (view) => SessionKernel.cancelTurn(view, turnId, "用户停止了等待工具响应的轮次"),
       );
       Object.assign(thread, this.store.thread(id));
+      const segment = this.waitingSegments.get(id);
+      this.waitingSegments.delete(id);
+      if (segment)
+        this.options.emit({
+          type: "stream",
+          threadId: id,
+          segmentId: segment.id,
+          index: segment.nextIndex,
+          chunk: null,
+        });
       this.save(thread);
     }
   }
@@ -1118,6 +1169,7 @@ export class DesktopSessionManager {
   }
   async close() {
     this.closed = true;
+    await Promise.allSettled(this.admissions.values());
     for (const call of this.appCalls.values()) call.controller.abort();
     await Promise.all([...this.active.keys()].map((id) => this.stop(id, "host-shutdown")));
     await Promise.all([...this.sessions.values()].map((session) => session.services.close()));

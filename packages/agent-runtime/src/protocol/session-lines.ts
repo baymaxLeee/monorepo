@@ -1,5 +1,4 @@
 import type { SessionEvent, SessionStreamEvent } from "#protocol/session-event.js";
-// Adapted from Vercel Eve f96304c724dc; modified for Project Monorepo.
 import { isFactType, isProgressType } from "#protocol/session-events/catalog.js";
 import type { CommitLine, ProgressLine, StoredLine } from "#protocol/session-events/envelope.js";
 

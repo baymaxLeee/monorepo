@@ -1,4 +1,3 @@
-// Adapted from Vercel Eve f96304c724dc; modified for Project Monorepo.
 import type { FactType, ProgressType } from "./catalog.js";
 
 export const authoringEventTypes = [

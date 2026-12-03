@@ -563,7 +563,18 @@ export class RuntimeSessionExecution {
           effectInput: input.effectInput,
           operationId: input.operationId,
         });
-        return current.type === "claimed" ? current.transition : { replayOf: current.effectId };
+        if (current.type !== "claimed") return { replayOf: current.effectId };
+        const call = view.calls[input.callId]!;
+        if (call.executionOwner !== "client") return current.transition;
+        return transition([
+          ...current.transition.events,
+          fact("interaction.opened", {
+            interactionId: `interaction_${canonicalDigest({ sessionId: this.session.sessionId, turnId: this.turnId, callId: call.callId })}`,
+            request: { kind: "client-result", prompt: `Complete ${call.capability.name} in the client.` },
+            subject: { callId: call.callId },
+            subjectRevision: 1,
+          }),
+        ]);
       },
     );
     if (result.type !== "replayed") return claimed;

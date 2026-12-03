@@ -10,6 +10,7 @@ import {
   isToolOutcome,
   projectSessionModelMessages,
   projectSessionUIMessages,
+  ModelRunPreview,
   RuntimeContextChangeExecution,
   RuntimeSessionExecution,
   sandboxDeniedSettlement,
@@ -34,7 +35,7 @@ import {
   type Usage,
 } from "@repo/agent-runtime";
 import type { InstructionInput } from "@repo/agent-runtime";
-import type { ModelMessage, ToolSet, UIMessage } from "ai";
+import type { ModelMessage, ToolSet, UIMessage, UIMessageChunk } from "ai";
 
 import type { ReasoningEffort } from "#runtime/provider-model";
 
@@ -42,8 +43,9 @@ import { storageClient } from "../../../infrastructure/clients/storage.js";
 import type { MediaCapabilities } from "../../../infrastructure/provider/capability.js";
 import { createInferenceModel } from "../../inference/provider.js";
 import type { ModelRunSettingsReader } from "../../model-run-settings.js";
-import { getSessionAttachment } from "../../session-files.js";
+import { getSessionAttachment, getSessionFile } from "../../session-files.js";
 import { RunSandbox } from "../adapters/cloud-sandbox.js";
+import { sessionFileIdFromUrl } from "../context/file-parts.js";
 import {
   assertContextGeneration,
   projectModelContext,
@@ -90,7 +92,7 @@ export interface CloudKernelHostInput {
     readonly userText: string;
     emit(part: ConversationTitlePart): void;
   };
-  readonly mergeModelStream: (stream: ReadableStream<any>) => void;
+  readonly publishModelChunk: (chunk: UIMessageChunk) => void;
   readonly emitModelRetry: (event: ModelRetryEvent) => void;
   readonly emitContextUsage?: (
     activeContextTokens: number,
@@ -437,6 +439,7 @@ export class CloudKernelHost implements SessionKernelHost, AsyncDisposable {
           originalMessages: [...this.#input.originalMessages],
           assistantMessageId: this.#input.assistantMessageId,
           publicationContext: {
+            modelRunOrdinal: stepNumber,
             runId: this.#input.lease.runId,
             attemptEpoch: this.#input.lease.attemptEpoch.toString(),
             sessionId: this.#input.lease.sessionId,
@@ -445,15 +448,21 @@ export class CloudKernelHost implements SessionKernelHost, AsyncDisposable {
           },
           onError: (error) => (error instanceof Error ? error.message : String(error)),
         });
-        this.#input.mergeModelStream(published.stream);
-        await published.end;
+        const preview = new ModelRunPreview(
+          `${this.#input.lease.runId}:model:${stepNumber}`,
+          this.#input.publishModelChunk,
+        );
+        await Promise.all([
+          published.stream.pipeTo(new WritableStream({ write: (chunk) => preview.write(chunk) })),
+          published.end,
+        ]);
         if (step === undefined) throw new Error("single ModelRun ended without a provider step result");
         await this.#input.onModelEnd?.({
           finishReason: step.finishReason,
           usage: step.usage,
           provider: this.#provider,
         });
-        return this.#recordedModelRun(stepNumber, step);
+        return this.#recordedModelRun(stepNumber, step, preview);
       },
     };
   }
@@ -501,7 +510,7 @@ export class CloudKernelHost implements SessionKernelHost, AsyncDisposable {
     const frozenApproval = SessionKernel.acceptedCallApproval(scope.view, callId);
     const manifest = this.#catalog.manifests.find((candidate) => candidate.name === call.capability.name);
     if (!manifest?.tool) throw new Error(`Call ${callId} targets unavailable tool ${call.capability.name}`);
-    const definition = manifest.tool as ToolSet[string] & {
+    const definition = this.#catalog.tools[call.capability.name] as ToolSet[string] & {
       execute?: (input: unknown, options: Record<string, unknown>) => unknown;
     };
     if (typeof definition.execute !== "function" && call.executionOwner !== "client") {
@@ -658,9 +667,17 @@ export class CloudKernelHost implements SessionKernelHost, AsyncDisposable {
     const signal = scope.signal ?? this.#input.signal;
     return projectSessionModelMessages(scope.view, {
       resolveFile: async (request) => {
-        if (!request.ref) return undefined;
-        const file = await getSessionAttachment(this.#input.lease.sessionId, request.ref);
-        await this.#sandbox.stageAttachment(file, signal);
+        const value = request.value;
+        const url =
+          value && typeof value === "object" && "url" in value && typeof value.url === "string" ? value.url : undefined;
+        const ref =
+          request.source === "assistant" && url ? sessionFileIdFromUrl(url, this.#input.lease.sessionId) : request.ref;
+        if (!ref) return undefined;
+        const file =
+          request.source === "assistant"
+            ? await getSessionFile(this.#input.lease.sessionId, ref)
+            : await getSessionAttachment(this.#input.lease.sessionId, ref);
+        if (request.source === "user") await this.#sandbox.stageAttachment(file, signal);
         const stream = await storageClient().content({
           assetId: file.asset_id,
           revisionId: file.revision_id,
@@ -697,7 +714,7 @@ export class CloudKernelHost implements SessionKernelHost, AsyncDisposable {
     return terminal;
   }
 
-  #recordedModelRun(stepNumber: number, event: ModelStepEvent): RuntimeModelRunResult {
+  #recordedModelRun(stepNumber: number, event: ModelStepEvent, preview: ModelRunPreview): RuntimeModelRunResult {
     const providerSettlements = new Map<string, any>();
     for (const part of event.content) {
       if (part.type === "tool-result" && part.providerExecuted) providerSettlements.set(part.toolCallId, part);
@@ -709,6 +726,8 @@ export class CloudKernelHost implements SessionKernelHost, AsyncDisposable {
       | { readonly type: "content"; readonly content: RuntimeRecordedContent }
       | { readonly type: "call"; readonly call: RuntimeRecordedCall; readonly providerSettlement?: any }
     > = [];
+    let fileOrdinal = 0;
+    const reasoning = preview.reasoningIds();
     for (const [ordinal, part] of event.content.entries()) {
       if (part.type === "tool-call") {
         const toolMetadata = part.toolMetadata ?? this.#catalog.tools[part.toolName]?.metadata;
@@ -730,7 +749,7 @@ export class CloudKernelHost implements SessionKernelHost, AsyncDisposable {
         parts.push({
           type: "call",
           call,
-          ...(call.executionOwner === "client"
+          ...(call.executionOwner === "client" && call.name === "ask_user"
             ? {
                 approval: {
                   interactionId: `interaction_${canonicalDigest({
@@ -742,10 +761,7 @@ export class CloudKernelHost implements SessionKernelHost, AsyncDisposable {
                   subjectRevision: 1,
                   request: {
                     kind: "question" as const,
-                    prompt:
-                      call.name === "ask_user"
-                        ? "Answer the requested questions."
-                        : `Complete ${call.name} in the client.`,
+                    prompt: "Answer the requested questions.",
                   },
                   authority: { toolName: call.name, input: call.input },
                   action: call.input,
@@ -779,7 +795,10 @@ export class CloudKernelHost implements SessionKernelHost, AsyncDisposable {
           ? {
               kind: part.type,
               ordinal,
-              partId: `${this.#input.lease.runId}:model:${stepNumber}:content:${ordinal}`,
+              partId:
+                part.type === "reasoning"
+                  ? reasoning.shift()!
+                  : `${this.#input.lease.runId}:model:${stepNumber}:content:${ordinal}`,
               phase: "reply",
               providerOptions: freezeProviderOptions(part.providerMetadata),
               value: part.text,
@@ -792,7 +811,7 @@ export class CloudKernelHost implements SessionKernelHost, AsyncDisposable {
                 partId: `${this.#input.lease.runId}:model:${stepNumber}:content:${ordinal}`,
                 phase: "reply",
                 providerOptions: freezeProviderOptions(part.providerMetadata),
-                value: part.file.base64,
+                value: preview.file(fileOrdinal++),
               }
             : part.type === "source"
               ? {

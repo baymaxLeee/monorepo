@@ -1,4 +1,3 @@
-// Adapted from Vercel Eve f96304c724dc; modified for Project Monorepo.
 import { z } from "zod";
 
 import { conforming, envelopeOf, id, jsonObject, jsonValue, principal, userPart, known } from "../common.js";
@@ -56,7 +55,7 @@ export interface ImportedFilePart {
 }
 
 /**
- * A completed tool call recorded on an {@link ImportedMessage}. eve did not run it, so the stream
+ * A completed tool call recorded on an {@link ImportedMessage}. The runtime did not run it, so the stream
  * has no `call.*` facts for it. Carries either `output` or `error`.
  */
 export type ImportedToolPart = {
@@ -78,14 +77,15 @@ export type ImportedToolPart = {
 );
 
 /** One structured part recorded on an {@link ImportedMessage}. */
-export type ImportedPart = ImportedTextPart | ImportedFilePart | ImportedToolPart;
+export type ImportedPart = { readonly type: "step-start" } | ImportedTextPart | ImportedFilePart | ImportedToolPart;
 
 /**
- * A message from conversation eve did not run, such as a transcript an app stored. It names no
- * turn or call, and records nothing eve ran.
+ * A message from conversation the runtime did not run, such as a transcript an app stored. It names no
+ * turn or call, and records nothing the runtime ran.
  */
 export interface ImportedMessage {
-  /** The app's own id for the message, when it gave one. eve never reads it. */
+  readonly metadata?: JsonObject;
+  /** The app's own id for the message, when it gave one. The runtime never reads it. */
   readonly id?: string;
   readonly role: "user" | "assistant";
   /**
@@ -176,12 +176,15 @@ const importedToolPart = conforming<ImportedToolPart>()(
   ]),
 );
 
-const importedPart = conforming<ImportedPart>()(z.union([importedTextPart, importedFilePart, importedToolPart]));
+const importedPart = conforming<ImportedPart>()(
+  z.union([z.object({ type: z.literal("step-start") }), importedTextPart, importedFilePart, importedToolPart]),
+);
 
 const importedMessage = conforming<ImportedMessage>()(
   z.object({
     id: z.string().optional(),
     parts: z.array(importedPart).optional(),
+    metadata: jsonObject.optional(),
     role: z.enum(["user", "assistant"]),
     text: z.string(),
   }),

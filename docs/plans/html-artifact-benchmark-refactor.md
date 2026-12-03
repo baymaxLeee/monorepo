@@ -1,4 +1,4 @@
-# 对齐 Codex、Claude Code、Cursor 的大型 HTML Artifact 重构
+# 大型 HTML Artifact 重构
 
 ## 1. Critical review
 
@@ -17,7 +17,7 @@
   1. 早期方案引入 `depends_on` + DAG 分波，直接违反 ADR-0022 决策 #3（并行分组是
      prompt 级引导，*故意不写解析代码、不加机器*）与三家 benchmark（并发只跑相互
      独立的工作、不建内容 DAG）。
-  2. Benchmark 引的是 Claude Code `Edit` 的锚定 old→new 补丁、Codex 按 hunk 接受/
+  2. Benchmark 引的是 Claude Code `Edit` 的锚定 old→new 补丁和按 hunk 接受/
      回退，方案却落成整块重生——引对了标杆、实现了更弱的机制。
 - 校验器 `validateArtifactHtml`/`inspectArtifactHtml` 在 chat 与 executor 各有一份，
   会像 ADR-0015 的 SSRF client 那样漂移。
@@ -34,7 +34,7 @@
   **provider 限流/并发配置派生**（admin 拥有 provider 配置），不再是魔数，429 交给
   step 重试而非自造节流。
 - **精准编辑照搬 Claude Code `Edit`**：编辑对象是**每块存储的 HTML 源**（非编译产物，
-  照搬 Codex “编辑源、不编辑部署产物”）；块内 string-anchor `old_string`→`new_string`，
+  编辑源文件）；块内 string-anchor `old_string`→`new_string`，
   read-before-edit + 唯一性匹配。它是 **best-effort 优化：锚定 miss 自动降级为“只重生
   该块、其余块按引用复用”**，不打断用户；只有跨版本并发冲突才报 typed conflict。整块 /
   全文重生是保底与“重设计”档。
@@ -46,9 +46,6 @@
 
 ## 3. Benchmark check
 
-- **Codex**：Sites 保存源项目版本后再部署；Browser 支持点选区域、精确评论、DOM/样式
-  检查；Review 支持**按 hunk 接受或回退**。照搬“稳定源文件/版本 -> 构建产物 -> 预览
-  验证”，不直接编辑部署产物；编辑以最小可复核 hunk 为单位。[Sites](https://developers.openai.com/codex/sites)、[Browser](https://developers.openai.com/codex/app/browser)、[Review](https://developers.openai.com/codex/app/review)
 - **Claude Code**：`Edit` 使用**明确的旧值/新值**精确定位、read-before-edit、唯一性
   匹配、失败响亮报错；修改前创建 checkpoint；Desktop 每次编辑后自动截图、检查 DOM、
   点击页面并修复。照搬“带前置版本的锚定 patch + checkpoint + render verification”。[Edit contract](https://code.claude.com/docs/en/hooks)、[Checkpointing](https://code.claude.com/docs/en/agent-sdk/file-checkpointing)、[Desktop preview](https://code.claude.com/docs/en/desktop)
@@ -56,7 +53,7 @@
   截图；视觉上下文辅助定位，身份仍来自结构化 DOM。照搬其“点选元素 + 结构化锚点”，
   用锚定补丁桥接元素级，v1 不建任意 DOM 节点编辑器。[Design Mode](https://cursor.com/blog/design-mode)
 - 三家都只**并发独立工作**；重叠写入通过串行、checkpoint 或隔离工作区处理，**没有
-  谁为文档生成建内容块 DAG**。[Codex subagents](https://developers.openai.com/codex/concepts/subagents)、[Claude parallel agents](https://code.claude.com/docs/en/agents)
+  谁为文档生成建内容块 DAG**。[Claude parallel agents](https://code.claude.com/docs/en/agents)
 
 ## 4. Single-agent check
 

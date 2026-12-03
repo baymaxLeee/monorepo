@@ -23,6 +23,7 @@ export class PageToolSession {
 
   transport(base: ChatTransport<ChatUIMessage>): ChatTransport<ChatUIMessage> {
     return {
+      resumeStreamIsReplay: base.resumeStreamIsReplay,
       reconnectToStream: (options) => base.reconnectToStream(options),
       sendMessages: async (options) => {
         this.stop();

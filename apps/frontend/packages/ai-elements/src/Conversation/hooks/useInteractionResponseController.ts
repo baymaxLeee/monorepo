@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 
 export interface InteractionResponseValue {
   readonly optionId?: string;
@@ -13,7 +13,7 @@ export interface InteractionResponseCommand {
   readonly value: InteractionResponseValue;
 }
 
-export type SubmitInteractionResponse = (command: InteractionResponseCommand) => Promise<void>;
+export type SubmitInteractionResponse = (command: InteractionResponseCommand) => Promise<void | boolean>;
 
 /**
  * A Runtime projection binding for one rendered tool part. Message and tool IDs
@@ -81,9 +81,11 @@ function indexBindings(bindings: readonly InteractionPresentationBinding[]) {
   return index;
 }
 
+const EMPTY_BINDINGS: readonly InteractionPresentationBinding[] = [];
+
 export function useInteractionResponseController({
   conversationId,
-  bindings = [],
+  bindings = EMPTY_BINDINGS,
   submitInteractionResponse,
 }: {
   conversationId: string;
@@ -93,58 +95,55 @@ export function useInteractionResponseController({
   const bindingIndex = useMemo(() => indexBindings(bindings), [bindings]);
   const bindingIndexRef = useRef(bindingIndex);
   const submitPortRef = useRef(submitInteractionResponse);
-  const pendingRef = useRef(new Set<string>());
-  const submittedRef = useRef(new Set<string>());
-  const [, render] = useState(0);
+  const conversationRef = useRef(conversationId);
+  conversationRef.current = conversationId;
+  const pending = useMemo(() => new Set<string>(), [conversationId]);
+  const [revision, render] = useState(0);
   bindingIndexRef.current = bindingIndex;
   submitPortRef.current = submitInteractionResponse;
-
-  useEffect(() => {
-    pendingRef.current.clear();
-    submittedRef.current.clear();
-    render((revision) => revision + 1);
-  }, [conversationId]);
 
   const bindingFor = useCallback((assistantMessageId: string, toolCallId: string) => {
     return bindingIndexRef.current.get(displayKey(assistantMessageId, toolCallId)) ?? undefined;
   }, []);
 
-  const canSubmit = useCallback((binding: InteractionPresentationBinding) => {
-    const current = bindingIndexRef.current.get(displayKey(binding.assistantMessageId, binding.toolCallId));
-    const key = responseKey(binding);
-    return (
-      submitPortRef.current !== undefined &&
-      current !== null &&
-      current !== undefined &&
-      sameBinding(current, binding) &&
-      !pendingRef.current.has(key) &&
-      !submittedRef.current.has(key)
-    );
-  }, []);
+  const canSubmit = useCallback(
+    (binding: InteractionPresentationBinding) => {
+      const current = bindingIndexRef.current.get(displayKey(binding.assistantMessageId, binding.toolCallId));
+      const key = responseKey(binding);
+      return (
+        conversationRef.current === conversationId &&
+        submitPortRef.current !== undefined &&
+        current !== null &&
+        current !== undefined &&
+        sameBinding(current, binding) &&
+        !pending.has(key)
+      );
+    },
+    [conversationId, pending],
+  );
 
   const submit = useCallback(
     async (binding: InteractionPresentationBinding, value: InteractionResponseValue) => {
       const port = submitPortRef.current;
       if (!port || !canSubmit(binding)) return false;
       const key = responseKey(binding);
-      pendingRef.current.add(key);
+      pending.add(key);
       render((revision) => revision + 1);
       try {
-        await port({
+        const result = await port({
           interactionId: binding.interactionId,
           subjectRevision: binding.subjectRevision,
           idempotencyKey: binding.idempotencyKey,
           value,
         });
-        submittedRef.current.add(key);
-        return true;
+        return result !== false;
       } finally {
-        pendingRef.current.delete(key);
+        pending.delete(key);
         render((revision) => revision + 1);
       }
     },
-    [canSubmit],
+    [canSubmit, pending],
   );
 
-  return useMemo(() => ({ bindingFor, canSubmit, submit }), [bindingFor, canSubmit, submit]);
+  return useMemo(() => ({ bindingFor, canSubmit, submit }), [bindingIndex, bindingFor, canSubmit, revision, submit]);
 }

@@ -1,16 +1,22 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { fact, toCommitLine, transition } from "../harness/session-machine/commit.js";
+import { fact, toRuntimeSessionCommit, transition } from "../harness/session-machine/commit.js";
 import { canonicalDigest } from "../protocol/canonical.js";
 import { emptySessionView, foldLine } from "../protocol/session-projection/index.js";
 import type { SessionView } from "../protocol/session-projection/tables.js";
-import { projectSessionInteractionBindings, projectSessionUIMessages } from "./session-ui-messages.js";
+import {
+  committedSessionChunks,
+  projectSessionInteractionBindings,
+  projectSessionUIMessages,
+} from "./session-ui-messages.js";
 
 const at = "2026-12-02T00:00:00.000Z";
 
-function apply(view: SessionView, facts: Parameters<typeof transition>[0]): void {
-  foldLine(view, toCommitLine(transition(facts), at), view.position);
+function apply(view: SessionView, facts: Parameters<typeof transition>[0]) {
+  const commit = toRuntimeSessionCommit(transition(facts), { at, commitId: String(view.position) });
+  foldLine(view, commit.line, view.position);
+  return [...committedSessionChunks(commit, view, "turn")];
 }
 
 void test("projects one stable Turn message with ordered content, calls, steering, and exact metadata", () => {
@@ -68,7 +74,7 @@ void test("projects one stable Turn message with ordered content, calls, steerin
     }),
     fact("model.settled", { modelRunId: "model", outcome: "completed" }),
   ]);
-  apply(view, [
+  const steering = apply(view, [
     fact("delivery.admitted", { deliveryId: "steer", source: { control: "steer" } }),
     fact("delivery.consumed", {
       deliveryId: "steer",
@@ -77,6 +83,9 @@ void test("projects one stable Turn message with ordered content, calls, steerin
     }),
   ]);
 
+  assert.deepEqual(steering, [
+    { type: "steering-message", id: "steer", parts: [{ type: "text", text: "keep it short" }] },
+  ]);
   const messages = projectSessionUIMessages(view);
   assert.deepEqual(
     messages.map(({ id, role }) => ({ id, role })),
@@ -86,7 +95,8 @@ void test("projects one stable Turn message with ordered content, calls, steerin
     ],
   );
   assert.deepEqual(messages.at(1)?.parts, [
-    { type: "text", text: "checking" },
+    { type: "step-start" },
+    { type: "text", text: "checking", state: "done" },
     {
       type: "tool-web_search",
       toolCallId: "search",
@@ -113,6 +123,31 @@ void test("projects one stable Turn message with ordered content, calls, steerin
       parts: [{ type: "text", text: "keep it short" }],
     },
   ]);
+  const repeated = apply(view, [
+    fact("call.requested", {
+      callId: "search-2",
+      owner: { modelRunId: "model" },
+      capability: view.calls.search!.capability,
+      catalogRevision: "catalog",
+      ordinal: 2,
+      executionOwner: "runtime",
+      input,
+      inputDigest: canonicalDigest(input),
+    }),
+    fact("call.settled", {
+      callId: "search-2",
+      outcome: "completed",
+      output: view.calls.search!.output!,
+      modelOutput: { type: "text", value: "done" },
+    }),
+  ]);
+  assert.equal(repeated.filter((chunk) => chunk.type === "source-url").length, 0);
+  assert.equal(
+    projectSessionUIMessages(view)
+      .at(-1)
+      ?.parts.filter((part) => part.type === "source-url").length,
+    1,
+  );
 });
 
 void test("projects an approval and its response binding from the same Interaction fact", () => {
@@ -158,6 +193,7 @@ void test("projects an approval and its response binding from the same Interacti
   ]);
 
   assert.deepEqual(projectSessionUIMessages(view)[0]?.parts, [
+    { type: "step-start" },
     {
       type: "tool-bash",
       toolCallId: "call",
@@ -244,6 +280,7 @@ void test("only an explicitly declined approval projects output-denied", () => {
   ]);
 
   assert.deepEqual(projectSessionUIMessages(view)[0]?.parts, [
+    { type: "step-start" },
     {
       type: "tool-bash",
       toolCallId: "sandbox-rejected",
@@ -257,7 +294,7 @@ void test("only an explicitly declined approval projects output-denied", () => {
       toolCallId: "user-declined",
       input: { command: "touch outside.txt" },
       state: "output-denied",
-      approval: { id: "decline-approval", approved: false, reason: undefined },
+      approval: { id: "decline-approval", requestReason: "Allow this write?", approved: false, reason: undefined },
       toolMetadata: { agent: { execution: "runtime" } },
     },
   ]);

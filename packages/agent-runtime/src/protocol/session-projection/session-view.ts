@@ -1,6 +1,5 @@
 import { emptyPreviews } from "./fold.js";
 import type { ReceivedEvent } from "./fold.js";
-// Adapted from Vercel Eve f96304c724dc; modified for Project Monorepo.
 import type { SessionView as Tables, SessionPreviews } from "./tables.js";
 
 declare const sessionViewBrand: unique symbol;
@@ -16,7 +15,7 @@ interface Snapshot {
   readonly pending: readonly ReceivedEvent[];
 }
 
-const KEY = Symbol.for("eve.session-view-registry.v1");
+const KEY = Symbol.for("@repo/agent-runtime/session-view-registry");
 type Shared = typeof globalThis & { [KEY]?: WeakMap<SessionView, Snapshot> };
 const snapshots = ((globalThis as Shared)[KEY] ??= new WeakMap());
 const immutableRows = new WeakMap<object, object>();
@@ -84,7 +83,7 @@ export function snapshotOf(
 export function snapshotState(view: SessionView): Snapshot {
   const state = snapshots.get(view);
   if (state === undefined)
-    throw new TypeError("Invalid SessionView. Use emptySessionView() or a snapshot supplied by eve.");
+    throw new TypeError("Invalid SessionView. Use emptySessionView() or a snapshot supplied by the runtime.");
   return state;
 }
 

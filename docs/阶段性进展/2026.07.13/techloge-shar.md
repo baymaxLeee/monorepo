@@ -324,7 +324,7 @@ Stop
   → agent_runs.cancelled
 ```
 
-浏览器断开则是另一回事：它只取消订阅者，不取消生产者。Run 继续把 SSE 写入 Redis，页面回来后从游标重放。这和 [AI SDK](https://ai-sdk.dev/docs/agents/loop-control) 用 `stopWhen / prepareStep` 管推理循环、[Workflow](https://useworkflow.dev) 用持久化 Step 管崩溃恢复的分工一致；[Codex](https://openai.com/index/running-codex-safely/)、[Claude Code](https://docs.anthropic.com/en/docs/claude-code/cli-usage)、[Cursor](https://docs.cursor.com/en/agent/chat/checkpoints) 也都把权限、会话续接、后台任务和检查点做成 Runtime 能力，而不是寄希望于模型记住一段 Prompt。
+浏览器断开则是另一回事：它只取消订阅者，不取消生产者。Run 继续把 SSE 写入 Redis，页面回来后从游标重放。这和 [AI SDK](https://ai-sdk.dev/docs/agents/loop-control) 用 `stopWhen / prepareStep` 管推理循环、[Workflow](https://useworkflow.dev) 用持久化 Step 管崩溃恢复的分工一致；[Claude Code](https://docs.anthropic.com/en/docs/claude-code/cli-usage)、[Cursor](https://docs.cursor.com/en/agent/chat/checkpoints) 也都把权限、会话续接、后台任务和检查点做成 Runtime 能力，而不是寄希望于模型记住一段 Prompt。
 
 ### 4.4 两段项目证据：真实 Agent 配置 + 真实 Tools
 

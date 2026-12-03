@@ -1,4 +1,3 @@
-// Adapted from Vercel Eve f96304c724dc; modified for Project Monorepo.
 import type { DeliveryOutcome } from "#protocol/session-events/families/delivery.js";
 import type { SessionOutcome } from "#protocol/session-events/families/session.js";
 import type { TurnOutcome } from "#protocol/session-events/families/turn.js";

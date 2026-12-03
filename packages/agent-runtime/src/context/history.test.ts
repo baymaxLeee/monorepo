@@ -140,9 +140,7 @@ test("compacts completed history, installs its checkpoint, and preserves the cur
   assert.deepEqual(events[3], { state: "completed", phase: "history" });
 });
 
-// End-to-end port of Codex compact.rs replacement + recompute_token_usage:
-// the saturated history is replaced, then usage is recomputed from that result.
-test("a roughly 260k Codex-style window compacts to at most ten percent", async () => {
+test("a roughly 260k window compacts to at most ten percent", async () => {
   const limits = { contextWindow: 288_000, maxOutputTokens: 32_000 };
   const messages = Array.from({ length: 124 }, (_, index) =>
     message(`message-${index}`, `request-${index}-${"x".repeat(4_000)}`),

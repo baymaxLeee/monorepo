@@ -18,7 +18,7 @@
 | 设计 | 结论 |
 |---|---|
 | 通用 path-based FileStore/change set | 保留；解决 staging、跨 run 冲突和安全虚拟根 |
-| Pi 风格 exact write/edit | 保留；让主 Agent 拥有精确修改能力 |
+| exact write/edit | 保留；让主 Agent 拥有精确修改能力 |
 | `generate_files(spec_path)` | 删除；格式专属、重复 schema、存在 mutable-spec TOCTOU |
 | `html-artifact` Workflow | 替换；其真实价值是并发和 durability，不是 HTML planning |
 | 主 Agent 多轮输出大型 HTML | 接受；用首稿一致性与可精确编辑性换取初次生成延迟 |

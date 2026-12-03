@@ -1,6 +1,6 @@
 import type { ToolSet } from "@ai-sdk/provider-utils";
-import { fileDataChunks, toAgentUIMessageStream } from "@repo/agent-runtime";
 import {
+  toUIMessageStream,
   type TextStreamPart,
   type UIMessage,
   type UIMessageChunk,
@@ -33,6 +33,7 @@ const nativePartDependencies: NativePartDependencies = {
 };
 
 export interface NativeFilePublicationContext {
+  modelRunOrdinal: number;
   attemptEpoch: string;
   runId: string;
   sessionId: string;
@@ -86,7 +87,8 @@ export function createPublishedAgentPartStream<TOOLS extends ToolSet>(input: {
     rejectEnd(error);
   };
 
-  const sdkStream = toAgentUIMessageStream<TOOLS, AnyUIMessage>({
+  const sdkStream = toUIMessageStream<TOOLS, AnyUIMessage>({
+    sendSources: true,
     stream: input.modelStream,
     tools: input.tools,
     originalMessages: input.originalMessages,
@@ -102,13 +104,6 @@ export function createPublishedAgentPartStream<TOOLS extends ToolSet>(input: {
   const reader = sdkStream.getReader();
   let closed = false;
   let fileIndex = 0;
-  const projectedFileIds = new Set(
-    input.originalMessages
-      .filter((message) => message.role === "assistant" && message.id === input.assistantMessageId)
-      .flatMap((message) => message.parts)
-      .flatMap((part) => (part.type === "data-file" ? [part.id] : [])),
-  );
-
   const stream = new ReadableStream<UIMessageChunk>({
     async pull(controller) {
       if (closed) return;
@@ -134,11 +129,6 @@ export function createPublishedAgentPartStream<TOOLS extends ToolSet>(input: {
               enqueue(published);
             } else {
               enqueue(chunk);
-              for (const file of fileDataChunks(chunk)) {
-                if (file.type !== "data-file" || projectedFileIds.has(file.id)) continue;
-                projectedFileIds.add(file.id);
-                enqueue(file);
-              }
             }
             return;
           }
@@ -234,8 +224,8 @@ export async function publishNativeFileParts(
     const filename =
       (part.type === "file" && part.filename && workspaceFilename(part.filename)) ||
       `${part.type}-${ordinal}.${nativeFileExtension(part.mediaType)}`;
-    const workspacePath = `/workspace/outputs/${context.runId}/${ordinal}/${filename}`;
-    const idempotencyKey = `${context.runId}:native-file:${ordinal - 1}`;
+    const workspacePath = `/workspace/outputs/${context.runId}/${context.modelRunOrdinal}/${ordinal}/${filename}`;
+    const idempotencyKey = `${context.runId}:model:${context.modelRunOrdinal}:native-file:${ordinal - 1}`;
     const asset = await dependencies.uploadAsset({
       filename,
       mediaType: part.mediaType,

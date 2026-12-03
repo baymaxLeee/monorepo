@@ -13,7 +13,7 @@
 - Make the Knowledge consumer idempotent. A conversation tombstone and a shared transaction-scoped advisory lock serialize cleanup with generated artifact writes, including writes already in flight when deletion begins.
 - Treat Knowledge's exact `conversation_deleted` conflict as a permanent Workflow DevKit failure using its native `FatalError`; other transport failures keep the normal retry policy.
 - This lifecycle operation does not change `ToolLoopAgent`, UIMessage streaming, or AI Elements. No AI SDK primitive applies and no agent-runtime abstraction is added.
-- Claude Code, Codex, and Cursor do not expose a reusable cross-service storage-GC primitive. The applicable benchmark is the standard durable outbox plus idempotent consumer pattern, not an agent persona or sub-agent design.
+- Storage cleanup uses a durable outbox and an idempotent consumer.
 
 ## Target flow
 

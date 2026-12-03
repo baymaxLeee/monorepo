@@ -1,4 +1,4 @@
-import { DIRECT_TOOL_CALL } from "@ai-sdk/code-mode";
+import { experimental_getToolCaller as getToolCaller } from "@ai-sdk/provider-utils";
 import type { ToolSet } from "ai";
 
 import { createToolSearchManifest } from "../discovery/tool-search.js";
@@ -64,7 +64,6 @@ export class AgentToolRouter {
   readonly activeTools: string[];
   readonly toolOrder: string[];
   readonly toolSources: Map<string, AgentToolManifest["policy"]["source"]>;
-  readonly toolCallers: Record<string, (string | typeof DIRECT_TOOL_CALL)[]>;
 
   constructor(
     input: readonly AgentToolManifest[],
@@ -87,11 +86,11 @@ export class AgentToolRouter {
     const withSearch = [...withoutSearch, createToolSearchManifest(searchable)];
     this.manifests = withSearch.map(exposeDefinition);
     this.tools = manifestsToTools(this.manifests, options.effectJournal);
-    this.activeTools = this.manifests.filter(({ exposure }) => exposure !== "hidden").map(({ name }) => name);
+    this.activeTools = this.manifests.filter(({ exposure }) => directCaller(exposure)).map(({ name }) => name);
     const loadedActive = loadedOrder.filter((name) => this.activeTools.includes(name));
     this.toolOrder = [...this.activeTools.filter((name) => !loaded.has(name)), ...loadedActive];
     this.toolSources = new Map(this.manifests.map(({ name, policy }) => [name, policy.source]));
-    this.toolCallers = {};
+    const eligible: ToolSet = {};
     for (const { name, exposure, policy } of this.manifests) {
       if (
         policy.callableByCodeMode &&
@@ -99,12 +98,12 @@ export class AgentToolRouter {
       ) {
         throw new Error(`Code Mode tool ${name} must be an inline, open-world read`);
       }
-      const callers: (string | typeof DIRECT_TOOL_CALL)[] = [];
-      if (directCaller(exposure)) callers.push(DIRECT_TOOL_CALL);
-      if (policy.callableByCodeMode && CODE_MODE_EXPOSURES.has(exposure)) callers.unshift("code_mode");
-      if (callers.length > 0 && !(callers.length === 1 && callers[0] === DIRECT_TOOL_CALL)) {
-        this.toolCallers[name] = callers;
-      }
+      if (policy.callableByCodeMode && CODE_MODE_EXPOSURES.has(exposure)) eligible[name] = this.tools[name]!;
+    }
+    const codeMode = this.tools.code_mode;
+    const caller = codeMode && getToolCaller(codeMode);
+    if (caller?.type === "local") {
+      this.tools.code_mode = caller.bind(eligible);
     }
   }
 }

@@ -53,7 +53,7 @@
   Provider 描述，无需手写第二份 prompt 协议。
 - AI SDK `repairToolCall` 是 `InvalidToolInputError` / `NoSuchToolError` 发生时的
   原生边界；返回 `null` 可保留原生失败流，不执行隐藏修复。
-- Codex、Claude Code、Cursor 均采用小型通用工具集、模型主导循环、工具结果回灌，
+- Claude Code、Cursor 均采用小型通用工具集、模型主导循环、工具结果回灌，
   Harness 只保留权限、沙箱、并发和执行边界；不为普通调用顺序建立领域 workflow。
 
 ## 实施范围
@@ -133,6 +133,5 @@
 - [AI SDK tools and tool calling](https://ai-sdk.dev/docs/ai-sdk-core/tools-and-tool-calling)
 - [AI SDK ToolLoopAgent](https://ai-sdk.dev/docs/reference/ai-sdk-core/tool-loop-agent)
 - [AI SDK addToolInputExamplesMiddleware](https://ai-sdk.dev/docs/reference/ai-sdk-core/add-tool-input-examples-middleware)
-- [Codex agent loop](https://openai.com/index/unrolling-the-codex-agent-loop/)
 - [Claude Code tools](https://code.claude.com/docs/en/tools-reference)
 - [Cursor tools](https://docs.cursor.com/en/agent/tools)

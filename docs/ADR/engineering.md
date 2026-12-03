@@ -91,7 +91,6 @@ Claude Code 的加载受版本、配置与同路径 CLAUDE 文件影响。进入
 
 ## 参考与适用边界
 
-[OpenAI 分层规则](https://developers.openai.com/codex/guides/agents-md)、
 [Claude 项目上下文](https://code.claude.com/docs/en/memory)与
 [Turborepo 结构](https://turborepo.com/docs/crafting-your-repository/structuring-a-repository)
 支持分层指导与声明依赖。OpenAI 明确从项目根到当前目录合并 instructions、越近

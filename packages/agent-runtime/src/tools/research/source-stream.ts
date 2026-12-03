@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 
 import type { LanguageModelV4Source as Source } from "@ai-sdk/provider";
-import { toUIMessageStream, type ToolSet, type UIMessage, type TextStreamPart } from "ai";
 
 import { isToolOutcome } from "../core/outcome.js";
 import type { ToolSourceProjection } from "../core/types.js";
@@ -84,39 +83,4 @@ export function toolSources(projection: ToolSourceProjection, output: unknown): 
 export function projectToolSources(toolMetadata: unknown, output: unknown): Source[] {
   const projection = sourceProjection({ toolMetadata });
   return projection === null ? [] : toolSources(projection, output);
-}
-
-export function toAgentUIMessageStream<T extends ToolSet, M extends UIMessage = UIMessage>(
-  options: Parameters<typeof toUIMessageStream<T, M>>[0],
-) {
-  const last = options.originalMessages?.at(-1);
-  const ids = new Set(
-    last?.role === "assistant"
-      ? last.parts.flatMap((part) =>
-          part.type === "source-url" || part.type === "source-document" ? [part.sourceId] : [],
-        )
-      : [],
-  );
-  const projections = new Map<string, ToolSourceProjection>();
-  const stream = options.stream.pipeThrough(
-    new TransformStream<TextStreamPart<T>, TextStreamPart<T>>({
-      transform(part, controller) {
-        controller.enqueue(part);
-        if (part.type === "source") ids.add(part.id);
-        if (part.type === "tool-call") {
-          const projection = sourceProjection(part);
-          if (projection) projections.set(part.toolCallId, projection);
-        }
-        if (part.type !== "tool-result" || part.preliminary) return;
-        const projection = sourceProjection(part) ?? projections.get(part.toolCallId);
-        if (!projection) return;
-        for (const source of toolSources(projection, part.output)) {
-          if (ids.has(source.id)) continue;
-          ids.add(source.id);
-          controller.enqueue(source);
-        }
-      },
-    }),
-  );
-  return toUIMessageStream<T, M>({ ...options, stream, sendSources: true });
 }

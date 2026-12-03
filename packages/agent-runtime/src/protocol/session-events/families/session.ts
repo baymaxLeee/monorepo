@@ -1,10 +1,9 @@
-// Adapted from Vercel Eve f96304c724dc; modified for Project Monorepo.
 import { z } from "zod";
 
 import { cause, conforming, envelopeOf, errorInfo, id, known } from "../common.js";
 import type { Cause, Envelope, ErrorInfo } from "../envelope.js";
 
-/** The eve instance serving a session, for eval reporters. */
+/** The runtime instance serving a session, for eval reporters. */
 export interface RuntimeIdentity {
   readonly agentId: string;
   readonly agentName?: string;
@@ -33,7 +32,7 @@ export interface SessionStartedData {
   /** The call whose agent opened this session, for a child session. */
   readonly parent?: { readonly sessionId: string; readonly callId: string };
   /**
-   * The session this one replaced, when eve started it in place of one whose deployment was
+   * The session this one replaced, when the runtime started it in place of one whose deployment was
    * retired. Its recorded stream stays readable.
    */
   readonly predecessor?: SessionPredecessor;

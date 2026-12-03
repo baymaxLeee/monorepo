@@ -223,6 +223,28 @@ beforeEach(() => {
   sessionViewApi.interactionController = null;
 });
 
+test("running, waiting and idle shell events preserve incrementally rendered messages", async () => {
+  const f = fixture("idle", {
+    id: "segment",
+    nextIndex: 4,
+    chunks: [
+      { type: "start", messageId: "answer" },
+      { type: "text-start", id: "text" },
+      { type: "text-delta", id: "text", delta: "partial" },
+      { type: "text-end", id: "text" },
+    ],
+  });
+  render(<LocalSession bridge={f.bridge} initial={f.thread} transport={f.transport} />);
+  fireEvent.click(screen.getByText("发送测试"));
+  await waitFor(() => expect(JSON.stringify(sessionViewApi.chat?.messages)).toContain("partial"));
+  const messages = sessionViewApi.chat!.messages;
+  const { messages: _messages, branches: _branches, historyCursor: _cursor, ...shell } = f.thread;
+  for (const status of ["running", "waiting", "running", "idle"] as const) {
+    act(() => f.emit({ type: "thread", thread: { ...shell, status } }));
+    expect(sessionViewApi.chat!.messages).toBe(messages);
+  }
+});
+
 test("keeps the transcript pending while the native runtime is active", () => {
   const f = fixture("running");
   render(<LocalSession bridge={f.bridge} initial={f.thread} transport={f.transport} />);
@@ -255,20 +277,30 @@ test("executes an Agent UI client tool and continues the waiting native turn", a
       initial={f.thread}
       transport={transport}
       clientToolExecutor={execute}
-      interactionBindings={[
-        {
-          assistantMessageId: "assistant",
-          toolCallId: "snapshot-call",
-          interactionId: "interaction",
-          subjectRevision: 2,
-          idempotencyKey: "response",
-          status: "open",
-        },
-      ]}
       submitInteractionResponse={submitInteractionResponse}
     />,
   );
   fireEvent.click(screen.getByText("发送测试"));
+  await waitFor(() => expect(JSON.stringify(sessionViewApi.chat?.messages)).toContain("snapshot-call"));
+  act(() =>
+    f.emit({
+      type: "thread",
+      thread: {
+        ...f.thread,
+        status: "waiting",
+        interactionBindings: [
+          {
+            assistantMessageId: "assistant",
+            toolCallId: "snapshot-call",
+            interactionId: "interaction",
+            subjectRevision: 2,
+            idempotencyKey: "response",
+            status: "open",
+          },
+        ],
+      },
+    }),
+  );
   await waitFor(() => expect(execute).toHaveBeenCalledWith("snapshot", {}, expect.any(Object)));
   await waitFor(() =>
     expect(submitInteractionResponse).toHaveBeenCalledWith({

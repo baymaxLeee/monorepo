@@ -23,9 +23,7 @@ LLM tool calls
 
 ### Benchmark 结论
 
-- Codex 采用模型主导的循环，harness 负责工具执行、结果回灌、权限和 sandbox，不预编排普通工具链：[Codex agent loop](https://openai.com/index/unrolling-the-codex-agent-loop/)。
 - Claude Code 用 `PreToolUse`、`PostToolBatch`、`Stop` 等 hook 强制确定性边界；`PostToolBatch` 位于整批工具完成与下一次模型调用之间：[Claude Code hooks](https://code.claude.com/docs/en/hooks)。
-- pi-agent 默认并行执行 tool batch，通过 `afterToolCall` 处理单结果、`prepareNextTurn` 处理完整批次，并支持明确的 sequential exception：[pi agent loop](https://github.com/earendil-works/pi/blob/main/packages/agent/src/agent-loop.ts)。
 - AI SDK 7 没有独立 batch hook；正式控制面是 `prepareStep + runtimeContext + activeTools + toolChoice + model override`：[AI SDK loop control](https://ai-sdk.dev/docs/agents/loop-control)。
 
 ### 已锁定约束

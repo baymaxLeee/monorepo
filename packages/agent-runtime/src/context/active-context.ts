@@ -29,7 +29,7 @@ export function estimateModelContextTokens(messages: readonly ModelMessage[]): n
   }, 0);
 }
 
-/** Port of Codex ContextManager::get_total_token_usage accounting.
+/** Active-context token accounting.
  *
  * A usable server count covers history through a known boundary. Items added
  * after that boundary remain estimated until a later server sample covers them.

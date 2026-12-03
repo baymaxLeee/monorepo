@@ -4,9 +4,11 @@ import {
   type ConversationDetail,
   cancelConversationAgentRun,
   getConversation,
+  respondToConversationInteraction,
   selectConversationHistory,
 } from "@repo/api/chat";
 import { getErrorMessage } from "@repo/shared";
+import { getToolName, isToolUIPart } from "ai";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 
@@ -21,14 +23,10 @@ import { PageToolSession, type ClientToolExecutor } from "../lib/page-tools";
 import { nextSessionSettingsNotice } from "../lib/runtime-status";
 import { createConversationTransport } from "../lib/transport";
 import { useChatStore } from "../store/useChatStore";
-import type { InteractionResponseController } from "./useInteractionResponseController";
+import { useInteractionResponseController, type SubmitInteractionResponse } from "./useInteractionResponseController";
 
 function isRunning(status: Chat<ChatUIMessage>["status"]) {
   return status === "streaming" || status === "submitted";
-}
-
-function messagesSnapshotKey(messages: ChatUIMessage[]): string {
-  return JSON.stringify(messages);
 }
 
 function startsLogicalTurn(body: BodyInit | null | undefined) {
@@ -41,13 +39,28 @@ function startsLogicalTurn(body: BodyInit | null | undefined) {
   }
 }
 
-export function useConversationChat(
-  id: string,
-  executor?: ClientToolExecutor,
-  interactionController?: InteractionResponseController,
-) {
+// JSON object order is insignificant across SSE and the persisted projection.
+function projectionKey(messages: ChatUIMessage[]) {
+  return JSON.stringify(
+    messages.map(({ id, role, metadata, parts }) => ({
+      id,
+      role,
+      metadata,
+      parts: parts.map((part) =>
+        part.type === "text" && part.state === "done" ? { ...part, state: undefined } : part,
+      ),
+    })),
+    (_key, value: unknown) => {
+      if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+      return Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+    },
+  );
+}
+
+export function useConversationChat(id: string, executor?: ClientToolExecutor) {
   const page = useMemo(() => executor && new PageToolSession(executor), [id, executor]);
   const [detail, setDetail] = useState<ConversationDetail | null>(null);
+  const [resumeOnLoad, setResumeOnLoad] = useState(false);
   const [loading, setLoading] = useState(true);
   const [historyReady, setHistoryReady] = useState(false);
   const [historyMutationPending, setHistoryMutationPending] = useState(false);
@@ -157,16 +170,6 @@ export function useConversationChat(
       new Chat<ChatUIMessage>({
         id: id ?? "chat",
         transport: page?.transport(transport) ?? transport,
-        onToolCall: ({ toolCall }) => {
-          const assistantMessageId = chat.messages.at(-1)?.id;
-          const binding = assistantMessageId
-            ? interactionController?.bindingFor(assistantMessageId, toolCall.toolCallId)
-            : undefined;
-          if (!binding || !interactionController) return;
-          void page?.respond(toolCall, binding, interactionController).catch((error) => {
-            if (connectedChatRef.current === chat) setIssue({ kind: "connection", message: getErrorMessage(error) });
-          });
-        },
         messageMetadataSchema: chatMessageMetadataSchema,
         dataPartSchemas: chatDataPartSchemas,
         onError: (error) => {
@@ -228,54 +231,162 @@ export function useConversationChat(
           }
           if (isAbort) return;
           if (isError || isDisconnect) {
-            // Fetch only the authoritative run/revision. Keep the partial reply
-            // and any unsent client result available for recovery.
-            const snapshot = messagesSnapshotKey(chat.messages);
+            const snapshot = chat.messages;
             void getConversation(id, { skipErrorNotify: true })
-              .then((next) => {
-                if (connectedChatRef.current !== chat || messagesSnapshotKey(chat.messages) !== snapshot) return;
+              .then(async (next) => {
+                // Keep partial output while its attempt can replay, or a POST is unclaimed.
+                const pending = transport.getPendingRequest?.();
+                const terminal =
+                  isDisconnect && !next.active_run_id && (!pending || next.revision !== pending.body.expected_revision)
+                    ? await validateConversationMessages(next.messages)
+                    : null;
+                if (connectedChatRef.current !== chat || chat.messages !== snapshot || isRunning(chat.status)) return;
                 if (next.revision < (historyRevisionRef.current ?? 0)) return;
                 historyRevisionRef.current = next.revision;
                 setActiveRunId(next.active_run_id);
                 setActiveAttemptEpoch(next.active_attempt_epoch);
                 setDetail(next);
+                if (terminal) {
+                  chat.messages = terminal;
+                  transport.clearPendingRequest?.();
+                  chat.clearError();
+                  setIssue(null);
+                }
                 if (isDisconnect && next.active_run_id) {
                   setStreamProbe({ runId: next.active_run_id, sequence: ++streamProbeSequenceRef.current });
                 }
               })
-              .catch(() => {});
+              .catch((error: unknown) => {
+                if (connectedChatRef.current === chat && chat.messages === snapshot)
+                  setIssue({ kind: "history", message: getErrorMessage(error) });
+              });
             return;
           }
           transport.clearPendingRequest?.();
           setIssue(null);
-          const finishedMessagesKey = messagesSnapshotKey(chat.messages);
+          const finished = chat.messages;
           void getConversation(id, { skipErrorNotify: true })
             .then(async (next) => {
               const messages = await validateConversationMessages(next.messages);
-              if (connectedChatRef.current !== chat || messagesSnapshotKey(chat.messages) !== finishedMessagesKey)
+              if (connectedChatRef.current !== chat || chat.messages !== finished) return;
+              if (next.revision < (historyRevisionRef.current ?? 0)) {
+                setIssue({ kind: "history", message: "已保存的会话版本落后于实时消息，请重新同步。" });
                 return;
-              if (next.revision < (historyRevisionRef.current ?? 0)) return;
+              }
               historyRevisionRef.current = next.revision;
               setHistoryReady(true);
               setActiveRunId(next.active_run_id);
               setActiveAttemptEpoch(next.active_attempt_epoch);
               setDetail(next);
-              chat.messages = messages;
-              if (next.active_run_id) {
-                setStreamProbe({
-                  runId: next.active_run_id,
-                  sequence: ++streamProbeSequenceRef.current,
-                });
+              const nextRun = next.active_run_id && next.active_run_id !== finished.at(-1)?.id;
+              // Detail can already contain the newly claimed Turn's input and
+              // partial assistant reply. Replay owns that assistant reply.
+              const inputIndex = messages.length - (messages.at(-1)?.id === next.active_run_id ? 2 : 1);
+              const queuedInput = nextRun && messages[inputIndex]?.role === "user" ? messages[inputIndex] : undefined;
+              const persisted = queuedInput ? messages.slice(0, inputIndex) : messages;
+              const visible = next.history_cursor ? finished.slice(-persisted.length) : finished;
+              if (projectionKey(visible) !== projectionKey(persisted)) {
+                setIssue({ kind: "history", message: "实时消息与已保存的会话记录不一致，请重新同步。" });
+                return;
+              }
+              if (nextRun) {
+                if (queuedInput) chat.messages = [...finished, queuedInput];
+                await chat.resumeStream();
               }
             })
             .catch((error: unknown) => {
-              if (connectedChatRef.current === chat)
+              if (connectedChatRef.current === chat && chat.messages === finished)
                 setIssue({ kind: "history", message: getErrorMessage(error, "消息保存状态未确认，请重新同步。") });
             });
         },
       }),
-    [id, transport, page, scheduleConversationTitle, bumpTraceRefresh, interactionController],
+    [id, transport, page, scheduleConversationTitle, bumpTraceRefresh],
   );
+
+  const bindings = useMemo(
+    () =>
+      (detail?.id === id && detail.interaction_bindings?.length ? detail.interaction_bindings : undefined)?.map(
+        (binding) => ({
+          assistantMessageId: binding.assistant_message_id,
+          toolCallId: binding.tool_call_id,
+          interactionId: binding.interaction_id,
+          subjectRevision: binding.subject_revision,
+          idempotencyKey: binding.idempotency_key,
+          status: binding.status,
+          approvalOptions: binding.approval_options && {
+            acceptOptionId: binding.approval_options.accept_option_id,
+            declineOptionId: binding.approval_options.decline_option_id,
+          },
+        }),
+      ),
+    [detail?.id, detail?.interaction_bindings, id],
+  );
+
+  const submitResponse = useCallback<SubmitInteractionResponse>(
+    async (command) => {
+      if (connectedChatRef.current !== chat) return false;
+      const retireBinding = () =>
+        setDetail((current) =>
+          current?.id !== id
+            ? current
+            : {
+                ...current,
+                interaction_bindings: current.interaction_bindings.filter(
+                  (binding) =>
+                    binding.interaction_id !== command.interactionId ||
+                    binding.subject_revision !== command.subjectRevision ||
+                    binding.idempotency_key !== command.idempotencyKey,
+                ),
+              },
+        );
+      try {
+        const response = await respondToConversationInteraction(id, command.interactionId, {
+          subject_revision: command.subjectRevision,
+          idempotency_key: command.idempotencyKey,
+          value: command.value,
+        });
+        if (connectedChatRef.current !== chat) return false;
+        retireBinding();
+        if (response.outcome !== "applied" && response.outcome !== "refused") {
+          setIssue({ kind: "history", message: `Runtime 未接受响应（${response.outcome}），请重新同步。` });
+          return false;
+        }
+        await chat.resumeStream();
+        return true;
+      } catch (error) {
+        if (connectedChatRef.current === chat) {
+          if (error instanceof Error && "code" in error && error.code === "interaction_response_stale") retireBinding();
+          setIssue({ kind: "connection", message: getErrorMessage(error) });
+        }
+        return false;
+      }
+    },
+    [chat, id],
+  );
+  const interactionController = useInteractionResponseController({
+    conversationId: id,
+    bindings,
+    submitInteractionResponse: submitResponse,
+  });
+  useEffect(() => {
+    if (!page || !bindings) return;
+    for (const binding of bindings) {
+      const message = chat.messages.find((candidate) => candidate.id === binding.assistantMessageId);
+      const part = message?.parts.find(
+        (candidate) => isToolUIPart(candidate) && candidate.toolCallId === binding.toolCallId,
+      );
+      if (!part || !isToolUIPart(part) || part.state !== "input-available") continue;
+      void page
+        .respond(
+          { toolCallId: part.toolCallId, toolName: getToolName(part), input: part.input },
+          binding,
+          interactionController,
+        )
+        .catch((error) => {
+          if (connectedChatRef.current === chat) setIssue({ kind: "connection", message: getErrorMessage(error) });
+        });
+    }
+  }, [bindings, chat, interactionController, page]);
 
   useEffect(() => {
     connectedChatRef.current = chat;
@@ -313,6 +424,7 @@ export function useConversationChat(
         if (!active) {
           return;
         }
+        setResumeOnLoad(Boolean(next.active_run_id));
         setDetail(next);
         setActiveRunId(next.active_run_id);
         setActiveAttemptEpoch(next.active_attempt_epoch);
@@ -338,11 +450,10 @@ export function useConversationChat(
   }, [id, chat, clearTraceRun, setTraceRun]);
 
   const refresh = useCallback(async () => {
-    const snapshot = messagesSnapshotKey(chat.messages);
+    const snapshot = chat.messages;
     const next = await getConversation(id, { skipErrorNotify: true });
     const messages = await validateConversationMessages(next.messages);
-    if (connectedChatRef.current !== chat || messagesSnapshotKey(chat.messages) !== snapshot || isRunning(chat.status))
-      return;
+    if (connectedChatRef.current !== chat || chat.messages !== snapshot || isRunning(chat.status)) return;
     if (next.revision < (historyRevisionRef.current ?? 0)) return;
     historyRevisionRef.current = next.revision;
     setHistoryReady(true);
@@ -471,7 +582,7 @@ export function useConversationChat(
         throw new Error("当前无法切换消息候选");
       }
       const selection = ++historySelectionRef.current;
-      const snapshot = messagesSnapshotKey(chat.messages);
+      const snapshot = chat.messages;
       historySelectionPendingRef.current = true;
       setHistoryMutationPending(true);
       try {
@@ -484,7 +595,7 @@ export function useConversationChat(
           connectedChatRef.current !== chat ||
           historySelectionRef.current !== selection ||
           historyRevisionRef.current !== expectedRevision ||
-          messagesSnapshotKey(chat.messages) !== snapshot ||
+          chat.messages !== snapshot ||
           isRunning(chat.status)
         ) {
           return;
@@ -505,6 +616,8 @@ export function useConversationChat(
 
   return {
     chat,
+    interactionController,
+    resumeOnLoad,
     detail,
     loading,
     historyReady,

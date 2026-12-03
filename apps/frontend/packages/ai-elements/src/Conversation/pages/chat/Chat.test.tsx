@@ -1,8 +1,11 @@
+import type * as AIElements from "@repo/ai-elements";
 import type { PromptInputValue } from "@repo/ai-elements/prompt-input";
 import type * as Api from "@repo/api";
+import type { InteractionPresentationBinding } from "@repo/api/chat";
+import type * as DesignSystem from "@repo/design-system";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render as renderUI, screen, waitFor } from "@testing-library/react";
-import type { UIMessage } from "ai";
+import { isToolUIPart, type UIMessage } from "ai";
 import type { ReactElement } from "react";
 import { Suspense, type ReactNode } from "react";
 import { flushSync } from "react-dom";
@@ -11,6 +14,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import type { ChatComposerControlsProps } from "../../components/ChatComposerControls";
 import type { ChatMessageViewProps } from "../../components/ChatMessageView";
+import { ChatToolPart } from "../../components/ChatToolPart";
 import type * as ConversationModule from "../../hooks/useConversationChat";
 import type { InteractionResponseController } from "../../hooks/useInteractionResponseController";
 import { ChatSession } from "./Chat";
@@ -27,6 +31,8 @@ const state = vi.hoisted(() => ({
   setMessages: vi.fn(),
   stop: vi.fn(),
   resumeStream: vi.fn(),
+  respond: vi.fn(),
+  bindings: [] as InteractionPresentationBinding[],
   cancel: vi.fn(),
   submitInput: vi.fn(),
   getInput: vi.fn(),
@@ -79,7 +85,9 @@ vi.mock("@repo/api/chat", () => ({
   submitConversationAgentRunInput: state.submitInput,
   getConversationAgentRunInput: state.getInput,
   listConversationAgentRunInputs: state.listInputs,
+  respondToConversationInteraction: state.respond,
   getConversation: async () => ({
+    interaction_bindings: state.bindings,
     id: "conversation",
     title: "Test",
     revision: 0,
@@ -126,14 +134,16 @@ vi.mock("../../store/useChatStore", () => {
     useChatStore: Object.assign((select: (value: typeof store) => unknown) => select(store), { getState: () => store }),
   };
 });
-vi.mock("@repo/ai-elements", () => ({
+vi.mock("@repo/ai-elements", async (original) => ({
+  ...(await original<typeof AIElements>()),
   Plan: ({ children }: { children: ReactNode }) => <section>{children}</section>,
   PlanContent: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   PlanHeader: ({ title }: { title: ReactNode }) => <button>{title}</button>,
   Task: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   TaskTitle: ({ children }: { children: ReactNode }) => <span>{children}</span>,
 }));
-vi.mock("@repo/design-system", () => ({
+vi.mock("@repo/design-system", async (original) => ({
+  ...(await original<typeof DesignSystem>()),
   Button: ({ children, onClick }: { children: ReactNode; onClick: () => void }) => (
     <button onClick={onClick}>{children}</button>
   ),
@@ -159,26 +169,17 @@ vi.mock("../../components/ChatMessageView", () => ({
     return (
       <div data-testid={message.id} data-busy={busy}>
         {text}
-        <button
-          onClick={() => {
-            const binding = interactionController?.bindingFor(message.id, "ask");
-            if (binding)
-              void interactionController?.submit(binding, {
-                data: { answers: { scope: { answers: ["云端"] } } },
-              });
-          }}
-        >
-          回答客户端工具
-        </button>
-        <button
-          onClick={() => {
-            const binding = interactionController?.bindingFor(message.id, "approval");
-            if (binding?.approvalOptions)
-              void interactionController?.submit(binding, { optionId: binding.approvalOptions.acceptOptionId });
-          }}
-        >
-          授权
-        </button>
+        {message.parts
+          .filter(isToolUIPart)
+          .filter((part) => part.state === "input-available" || part.state === "approval-requested")
+          .map((part) => (
+            <ChatToolPart
+              key={part.toolCallId}
+              part={part}
+              interactionController={interactionController}
+              interactionBinding={interactionController?.bindingFor(message.id, part.toolCallId)}
+            />
+          ))}
       </div>
     );
   },
@@ -287,6 +288,9 @@ vi.mock("@repo/ai-elements/prompt-input", () => ({
 }));
 
 beforeEach(() => {
+  state.bindings = [];
+  state.respond.mockReset().mockResolvedValue({ outcome: "applied", revision: 1 });
+  state.resumeStream.mockReset();
   state.messages = [{ id: "live", role: "assistant", parts: [{ type: "text", text: "输出" }] }];
   state.status = "streaming";
   state.composerRenders = 0;
@@ -455,42 +459,74 @@ test("hydrating an advertised UI tool never executes an action or submits a resu
   expect(executor).not.toHaveBeenCalled();
 });
 
-test("cloud conversations submit exact Interaction responses without forwarding request options", async () => {
-  state.status = "ready";
-  const requestBody = { client_capabilities: { ui_agent: "ui-sdk" } };
-  const submitInteractionResponse = vi.fn(async () => {});
-  render(
-    <MemoryRouter>
-      <ChatSession
-        conversationId="conversation"
-        requestBody={requestBody}
-        interactionBindings={[
-          {
-            assistantMessageId: "live",
-            toolCallId: "ask",
-            interactionId: "question",
-            subjectRevision: 2,
-            idempotencyKey: "question-response",
-            status: "open",
-          },
-        ]}
-        submitInteractionResponse={submitInteractionResponse}
-      />
-    </MemoryRouter>,
-  );
-  await waitFor(() => expect(screen.getByText("Test")).toBeTruthy());
-
-  fireEvent.click(screen.getByRole("button", { name: "回答客户端工具" }));
-
-  await waitFor(() =>
-    expect(submitInteractionResponse).toHaveBeenCalledWith({
-      interactionId: "question",
-      subjectRevision: 2,
-      idempotencyKey: "question-response",
-      value: { data: { answers: { scope: { answers: ["云端"] } } } },
-    }),
-  );
-});
+test.each([
+  { call: "ask", button: "提交", value: { data: { answers: { scope: { answers: ["云端"] } } } } },
+  { call: "approval", button: "允许", value: { optionId: "accept-once" } },
+])(
+  "Cloud submits the projected $call binding and attaches to the replacement attempt",
+  async ({ call, button, value }) => {
+    state.status = "ready";
+    state.serverActiveRunId = null;
+    state.messages = [
+      {
+        id: "live",
+        role: "assistant",
+        parts: [
+          call === "ask"
+            ? {
+                type: "tool-ask_user",
+                toolCallId: call,
+                state: "input-available",
+                input: {
+                  questions: [
+                    {
+                      id: "scope",
+                      header: "部署",
+                      question: "选择环境",
+                      options: [{ label: "云端", description: "托管" }],
+                    },
+                  ],
+                },
+                toolMetadata: { agent: { execution: "client", uiKind: "ask-user" } },
+              }
+            : {
+                type: "tool-bash",
+                toolCallId: call,
+                state: "approval-requested",
+                input: {},
+                approval: { id: "interaction" },
+              },
+        ],
+      },
+    ];
+    state.bindings = [
+      {
+        assistant_message_id: "live",
+        tool_call_id: call,
+        interaction_id: "interaction",
+        subject_revision: 2,
+        idempotency_key: "response-key",
+        status: "open",
+        ...(call === "approval" && {
+          approval_options: { accept_option_id: "accept-once", decline_option_id: "reject-once" },
+        }),
+      },
+    ];
+    await mount();
+    if (call === "ask") fireEvent.click(screen.getByRole("radio", { name: /云端/ }));
+    fireEvent.click(screen.getByRole("button", { name: button }));
+    await waitFor(() =>
+      expect(state.respond).toHaveBeenCalledWith("conversation", "interaction", {
+        subject_revision: 2,
+        idempotency_key: "response-key",
+        value,
+      }),
+    );
+    expect(state.resumeStream).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("button", { name: button })).toBeNull();
+    expect(state.respond).toHaveBeenCalledOnce();
+  },
+);
 
 test("editing a message on HTTP preserves its target and generates a new message id", async () => {
   vi.stubGlobal("crypto", { getRandomValues: globalThis.crypto.getRandomValues.bind(globalThis.crypto) });

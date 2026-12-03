@@ -2,12 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { agentTools } from "@ui-sdk/core/agent";
-import { asSchema, generateText, isStepCount, tool } from "ai";
+import { asSchema, generateText, isStepCount, tool, type Tool } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { z } from "zod";
 
 import type { DelegationControlPort } from "../delegation/task-control.js";
-import { DIRECT_TOOL_CALL } from "../research/code-mode.js";
 import { buildAgentToolRouter, createPortableToolRegistry } from "./catalog.js";
 import { defineAgentTool, withToolExposure } from "./manifest.js";
 import { AgentToolRegistry } from "./registry.js";
@@ -128,12 +127,7 @@ test("router finalization keeps direct, deferred, model-only, code-mode-only and
   assert.equal(router.tools.deferred?.deferLoading, true);
   assert.equal(router.tools.deferred_model?.deferLoading, true);
   assert.equal(router.tools.direct?.deferLoading, undefined);
-  assert.deepEqual(router.toolCallers.direct, ["code_mode", DIRECT_TOOL_CALL]);
-  assert.deepEqual(router.toolCallers.deferred, ["code_mode", DIRECT_TOOL_CALL]);
-  assert.deepEqual(router.toolCallers.code_only, ["code_mode"]);
-  assert.equal(router.toolCallers.direct_model, undefined);
-  assert.equal(router.toolCallers.deferred_model, undefined);
-  assert.ok(router.activeTools.includes("code_only"));
+  assert.ok(!router.activeTools.includes("code_only"));
   assert.ok(!router.activeTools.includes("hidden"));
   assert.ok(router.activeTools.includes("tool_search"));
 });
@@ -217,8 +211,6 @@ test("the first model request advertises research strategies and searchable tool
   await generateText({
     model: probe,
     tools: compiled.tools,
-    // Both hosts bind callers from a dynamic ToolSet, whose keys the SDK cannot infer.
-    experimental_toolCallers: compiled.toolCallers as never,
     prompt: "Research repositories and illustrate the result",
     stopWhen: isStepCount(2),
   });
@@ -248,40 +240,19 @@ test("the first model request advertises research strategies and searchable tool
 test("Code Mode can call scheduled catalog tools without deadlocking on its own admission", async () => {
   const registry = createPortableToolRegistry({ delegation, webSearch });
   const compiled = buildAgentToolRouter(registry.manifests, []);
-  const probe = new MockLanguageModelV4({
-    doGenerate: async () => {
-      const first = probe.doGenerateCalls.length === 1;
-      return {
-        content: first
-          ? [
-              {
-                type: "tool-call",
-                toolCallId: "code",
-                toolName: "code_mode",
-                input: JSON.stringify({
-                  js: 'return await tools.web_search({ query: "runtime scheduler" })',
-                }),
-              },
-            ]
-          : [{ type: "text", text: "done" }],
-        finishReason: { unified: first ? "tool-calls" : "stop", raw: undefined },
-        usage: {
-          inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
-          outputTokens: { total: 1, text: 1, reasoning: 0 },
-        },
-        warnings: [],
-      };
-    },
+  const execute = (compiled.tools.code_mode as Tool<{ js: string }, unknown>).execute!;
+  const output = await execute(
+    { js: 'return await tools.web_search({query:"runtime scheduler"})' },
+    { toolCallId: "code", messages: [], context: {} },
+  );
+  assert.deepEqual(JSON.parse(JSON.stringify(output)), {
+    ok: true,
+    status: "completed",
+    data: { ok: true, status: "completed", data: { query: "runtime scheduler", untrusted: true, results: [] } },
   });
-
-  const result = await generateText({
-    model: probe,
-    tools: compiled.tools,
-    experimental_toolCallers: compiled.toolCallers as never,
-    prompt: "Search from Code Mode",
-    stopWhen: isStepCount(2),
-    abortSignal: AbortSignal.timeout(500),
-  });
-
-  assert.equal(result.text, "done");
+  const denied = await execute(
+    { js: "return await tools.write_file({})" },
+    { toolCallId: "denied", messages: [], context: {} },
+  );
+  assert.match(JSON.stringify(denied), /Unknown tool: write_file/);
 });

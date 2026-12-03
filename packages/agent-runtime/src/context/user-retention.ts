@@ -87,8 +87,7 @@ export function retainUserText<T extends TranscriptMessage>(
 
 /** Builds the only post-compaction model-history shape.
  *
- * Local summaries retain bounded user-authored text before the replacement,
- * matching Codex's rebuilt history. Provider-native compaction is already a
+ * Local summaries retain bounded user-authored text before the replacement. Provider-native compaction is already a
  * complete replacement and therefore receives no parallel plaintext history.
  */
 export function buildCompactionReplacement<T extends TranscriptMessage>(input: {

@@ -223,13 +223,14 @@ export class DesktopSessionStore {
     return view;
   }
 
-  thread(id: string): LocalThread {
+  thread(id: string, view = this.view(id)): LocalThread {
     const host = this.hostSession(id);
     const settings = this.settings(id);
-    const view = this.view(id);
     const allTurns = Object.values(view.turns).sort((a, b) => a.introducedAt - b.introducedAt);
     const turns = selectedTurns(view);
-    const messages = projectSessionUIMessages(view);
+    const messages = projectSessionUIMessages(view, {
+      providerForRevision: (revision) => this.settings(id, revision).providerId,
+    });
     const active = allTurns.findLast((turn) => turn.status === "running");
     const latest = turns.at(-1);
     const waiting =

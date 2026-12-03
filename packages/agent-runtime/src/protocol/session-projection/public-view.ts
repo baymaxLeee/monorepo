@@ -7,7 +7,6 @@ import {
   type Interaction,
 } from "#protocol/session-projection/reader.js";
 
-// Adapted from Vercel Eve f96304c724dc; modified for Project Monorepo.
 import { copyView, emptySessionView as emptyTables, foldEvents as foldTables, type ReceivedEvent } from "./fold.js";
 import type {
   CallFilter,

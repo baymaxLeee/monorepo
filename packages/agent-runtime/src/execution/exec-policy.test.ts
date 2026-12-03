@@ -7,11 +7,6 @@ import { compilePermissionProfile, type PermissionProfile } from "./permissions.
 const workspace = compilePermissionProfile(":workspace", { workspaceRoot: "/workspace" }).profile;
 const fullAccess = compilePermissionProfile(":danger-full-access", { workspaceRoot: "/workspace" }).profile;
 
-/** Behavioral ports from Codex `core/src/exec_policy_tests.rs` and
- * `core/tests/suite/exec_policy.rs`. The product-level `full-access` cases
- * intentionally differ from Codex `Never`: review heuristics are admitted,
- * while explicit owner/admin `forbidden` rules remain terminal. */
-
 test("shell lowering evaluates canonical argv segments instead of raw command substrings", () => {
   assert.deepEqual(canonicalizeShellCommand(`printf '%s\\n' "curl is text" && git status --short`), {
     argv: ["/bin/bash", "--noprofile", "--norc", "-c", `printf '%s\\n' "curl is text" && git status --short`],
@@ -161,7 +156,7 @@ test("dangerous wrappers remain human-only before execution in interactive modes
   }
 });
 
-test("full access admits forced deletion, including Codex-recognized wrappers", () => {
+test("full access admits forced deletion, including recognized shell wrappers", () => {
   const policy = new ExecPolicy();
   for (const command of [
     "rm -rf build",

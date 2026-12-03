@@ -1,4 +1,3 @@
-// Adapted from Vercel Eve f96304c724dc; modified for Project Monorepo.
 import { errorInfo, fact, modelRunRequested, modelRunSettledFacts, modelRunStarted } from "#harness/facts.js";
 import type { Commit } from "#harness/types.js";
 import type { Usage } from "#protocol/session-events/envelope.js";

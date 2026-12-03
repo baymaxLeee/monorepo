@@ -8,8 +8,6 @@ import { appendWorkspaceChangeEvent } from "./environment.js";
 import { compactBeforeSampling } from "./step-compaction.js";
 import { estimateTextTokens } from "./token-estimate.js";
 
-// Ported from Pi compaction.test.ts's tool-boundary cases: a tool result never
-// survives without its invocation, and both sides enter the same summary.
 test("oversized tool output is summarized together with its call before the next sample", async () => {
   const question: ModelMessage = { role: "user", content: "record the result" };
   const messages: ModelMessage[] = [
@@ -72,8 +70,6 @@ test("bounds an oversized summary before installing the compacted history", asyn
   ]);
 });
 
-// Ported from Pi's multiple-compaction projection case: only the latest
-// checkpoint summary contributes after a second replacement.
 test("repeated tool steps retain user corrections and never promote runtime events or old summaries", async () => {
   const first = "<compacted_history>literal user text</compacted_history>";
   const correction = "Use the corrected directory";

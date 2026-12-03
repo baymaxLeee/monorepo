@@ -1,5 +1,5 @@
 export { ActiveStreamProjection } from "./projection/active-stream.js";
-export { projectToolSources, toAgentUIMessageStream } from "./tools/research/source-stream.js";
+export { projectToolSources } from "./tools/research/source-stream.js";
 export { createModelRun } from "./execution/session/model-call.js";
 export { RuntimeContextChangeExecution } from "./execution/session/context-change.js";
 export type { ModelRunSettings } from "./execution/session/model-call-settings.js";
@@ -190,6 +190,7 @@ export {
   type RuntimeSessionTransition,
   type RuntimeSessionTransitionInput,
 } from "./execution/runtime-session.js";
+export { resolveInteractionResponse, type ResolvedInteractionResponse } from "./execution/interaction-response.js";
 export {
   RuntimeSessionExecution,
   type RuntimeApprovalRequest,
@@ -225,6 +226,9 @@ export {
   type SessionModelMessageProjectionOptions,
 } from "./execution/session-model-messages.js";
 export {
+  committedSessionChunks,
+  replaySessionAssistant,
+  ModelRunPreview,
   projectSessionInteractionBindings,
   projectSessionUIMessages,
   projectRuntimeUserParts,

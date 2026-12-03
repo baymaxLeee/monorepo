@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
 
 import {
+  committedSessionChunks,
+  replaySessionAssistant,
   freezeToolResultOutput,
   RuntimeSessionExecution,
   SessionKernelDriver,
   rebaseSessionContextSnapshot,
-  startTurnTimer,
   resolveContextWindow,
   shouldResetStoredResponseLineage,
   resolveTurnPluginSnapshot,
@@ -46,11 +47,15 @@ import {
 } from "../../session-runtime.js";
 import { chatDataSchemas, chatMessageMetadataSchema, type ChatUIDataTypes } from "../chat-ui-schema.js";
 import type { ContextCategoryId } from "../context/context-snapshot.js";
-import { activatedSkillNameFromParts, authorizedUserFilePart, sessionFileIdFromUrl } from "../context/file-parts.js";
+import {
+  activatedSkillNameFromParts,
+  authorizedUserFilePart,
+  sessionFileIdFromUrl,
+  sessionFileUrl,
+} from "../context/file-parts.js";
 import { loadInstructionContext } from "../context/instruction-loader.js";
 import { CONTEXT_COMPACTOR_VERSION, projectModelContext } from "../context/model-context.js";
 import { transformFilePartsForModel } from "../context/model-files.js";
-import { addUsage, EMPTY_USAGE, extractUsageTokens, type UsageTokens } from "../observability/lifecycle.js";
 import {
   activeRunStreamResponse,
   detachedActiveRunResponse,
@@ -59,7 +64,6 @@ import {
   releaseActiveRunStream,
   resumeActiveRunStream,
 } from "../streams/live.js";
-import { createPublishedAgentPartStream } from "../streams/native-parts.js";
 import type { ToolCatalog } from "../tools/catalog.js";
 import type { RuntimeProviderCapability, TurnCapabilities } from "./capabilities.js";
 import { CloudKernelHost } from "./cloud-kernel-host.js";
@@ -410,18 +414,6 @@ function stableDigest(value: unknown): string {
     .digest("hex");
 }
 
-interface ChatMessageMetadata extends Record<string, unknown> {
-  runId: string;
-  providerId: string;
-  model: string;
-  responseId: string | null;
-  parentResponseId: string | null;
-  status: "streaming" | "completed" | "failed" | "cancelled";
-  finishReason?: string;
-  usage?: UsageTokens;
-  historyRevision: number;
-}
-
 function describeStreamError(error: unknown): string {
   if (
     (error instanceof Error && error.name === "AbortError") ||
@@ -647,7 +639,8 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
   const leaseToken = claim.token;
   const liveStream = registerActiveRunStream(session.id, runId, leaseToken.attemptEpoch);
   const runSignal = registerRunController(leaseToken);
-  const modelUiMessages = persistedMessagesToModelUiMessages(await listMessages(session.id));
+  const saved = await listMessages(session.id);
+  const modelUiMessages = persistedMessagesToModelUiMessages(saved);
   const latestUser = [...modelUiMessages].reverse().find((message) => message.role === "user");
   const firstUser = modelUiMessages.find((message) => message.role === "user");
   const titleSourceText = firstUser ? textFromUiMessage(firstUser) : "";
@@ -688,9 +681,11 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
   } as const;
   const modelRunSettings = trackModelRunSettings(claim.modelRunSettings);
   const activeSkillName = latestUser ? activatedSkillNameFromParts(latestUser.parts) : null;
+  const kernelSession = runtimeSession(session.id);
   const delegation = createSessionDelegationPort(
     { sessionId: session.id, turnId: runId, attemptEpoch: Number(leaseToken.attemptEpoch) },
     delegationScheduler(toolCatalog),
+    kernelSession,
   );
   let host: CloudKernelHost | undefined;
   let driver: SessionKernelDriver | undefined;
@@ -700,10 +695,19 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
     originalMessages: modelUiMessages,
     generateId: () => runId,
     execute: async ({ writer }) => {
-      writer.write({
-        type: "start",
-        messageId: runId,
-        messageMetadata: {
+      const stopObservation = kernelSession.observeCommits((commit, view) => {
+        for (const chunk of committedSessionChunks(commit, view, runId, {
+          resolveUserFileUrl: (part) => (part.ref ? sessionFileUrl(session.id, part.ref) : undefined),
+        }))
+          writer.write(chunk);
+      });
+      const stored = saved.find((message) => message.id === runId);
+      const prefix = stored && persistedMessageToUiMessage(stored);
+      for (const chunk of replaySessionAssistant({
+        id: runId,
+        role: "assistant",
+        parts: prefix?.parts ?? [],
+        metadata: prefix?.metadata ?? {
           runId,
           providerId: provider.id,
           model: provider.model,
@@ -711,11 +715,12 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
           parentResponseId: null,
           status: "streaming",
           historyRevision: claim.historyRevision,
-        } satisfies ChatMessageMetadata,
-      });
+        },
+      }))
+        writer.write(chunk);
       try {
         host = await CloudKernelHost.create({
-          session: runtimeSession(session.id),
+          session: kernelSession,
           lease: leaseToken,
           provider,
           capabilities: input.capabilities,
@@ -740,7 +745,7 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
                 },
               }
             : {}),
-          mergeModelStream: (stream) => writer.merge(stream),
+          publishModelChunk: (chunk) => writer.write(chunk),
           emitModelRetry: (event) => writer.write({ type: "data-model-retry", data: event, transient: true }),
           emitContextUsage: (usedTokens, contextProvider, compacted) => {
             const window = resolveContextWindow(contextProvider);
@@ -785,7 +790,7 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
           ...recoveryBinding,
           snapshot: recoverySnapshot,
         });
-        driver = new SessionKernelDriver(runtimeSession(session.id), host);
+        driver = new SessionKernelDriver(kernelSession, host);
         const result = await driver.run(runSignal);
         const waiting =
           result.action.type === "wait-interaction" ||
@@ -811,18 +816,8 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
               : waiting
                 ? "tool-calls"
                 : "stop",
-          messageMetadata: {
-            runId,
-            providerId: provider.id,
-            model: provider.model,
-            responseId: latestRun?.generationId ?? null,
-            parentResponseId: null,
-            status: waiting ? "streaming" : "completed",
-            startedAt: claim.startedAt,
-            ...(waiting ? {} : { completedAt: new Date().toISOString() }),
-            historyRevision: claim.historyRevision,
-            finishReason: latestRun?.finishReason,
-          } satisfies ChatMessageMetadata,
+          messageMetadata: (await listMessages(session.id, projection.view)).find((message) => message.id === runId)
+            ?.content.metadata,
         });
       } catch (error) {
         const failure = error instanceof Error ? error : new Error(String(error));
@@ -853,6 +848,7 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
         );
         throw failure;
       } finally {
+        stopObservation();
         await host?.[Symbol.asyncDispose]();
         modelRunSettings.close();
         await releaseRun(leaseToken).catch((error) => logger.error({ err: error, runId }, "lease release failed"));

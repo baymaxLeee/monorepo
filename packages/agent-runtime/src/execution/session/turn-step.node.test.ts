@@ -162,7 +162,7 @@ test("Kernel completion waits for a durable auxiliary ModelRun", async () => {
   assert.equal(view.turns["turn-1"]?.status, "settled");
 });
 
-test("client Call is durably claimed before waiting and resumes through the same Kernel", async () => {
+test("ask_user admits its Response and CallResult atomically without a client Attempt or Effect", async () => {
   const session = new StoredRuntimeSession("session", new MemoryJournal());
   await session.transition({ at: "2026-12-02T00:00:00.000Z", commitId: "turn-1" }, () =>
     transition([
@@ -180,7 +180,16 @@ test("client Call is durably claimed before waiting and resumes through the same
   const call = {
     callId: "ask-1",
     executionOwner: "client" as const,
-    input: { questions: [{ id: "name", prompt: "Name?" }] },
+    input: {
+      questions: [
+        {
+          id: "name",
+          header: "Name",
+          question: "Which name should I use?",
+          options: [{ label: "Ada", description: "Use Ada as the name." }],
+        },
+      ],
+    },
     name: "ask_user",
     ordinal: 0,
   };
@@ -253,32 +262,22 @@ test("client Call is durably claimed before waiting and resumes through the same
   };
   const driver = new SessionKernelDriver(session, host);
 
-  const dispatched = await driver.step();
-  assert.equal(dispatched.action.type, "dispatch-client");
+  const waiting = await driver.step();
+  assert.equal(waiting.action.type, "wait-interaction");
   let view = (await session.load()).view;
-  const attempt = Object.values(view.attempts)[0];
-  const effect = Object.values(view.effects)[0];
-  assert.equal(attempt?.status, "running");
-  assert.equal(effect?.status, "claimed");
-  assert.equal((await driver.step()).action.type, "wait-interaction");
+  assert.equal(Object.keys(view.attempts).length, 0);
+  assert.equal(Object.keys(view.effects).length, 0);
 
   await session.respondToInteraction(
     {
       idempotencyKey: "answer-1",
       interactionId: "interaction-1",
       subjectRevision: 1,
-      value: { data: { name: "Ada" } },
+      value: { data: { answers: { name: { answers: ["Ada"] } } } },
     },
     { principal: { id: "user", type: "user" }, source: { channel: "test" } },
     "2026-12-02T00:00:03.000Z",
   );
-  await initial.settleCallExecution({
-    at: "2026-12-02T00:00:04.000Z",
-    callId: call.callId,
-    modelOutput: { type: "json", value: { name: "Ada" } },
-    outcome: "completed",
-    output: { name: "Ada" },
-  });
 
   const resumed = await driver.step();
   assert.equal(resumed.action.type, "invoke-model");
@@ -286,7 +285,17 @@ test("client Call is durably claimed before waiting and resumes through the same
   assert.equal(modelInvocations, 1);
   view = (await session.load()).view;
   assert.equal(view.calls[call.callId]?.outcome, "completed");
-  assert.equal(view.effects[effect!.effectId]?.outcome, "completed");
+  assert.deepEqual(view.calls[call.callId]?.output, {
+    ok: true,
+    status: "completed",
+    data: { answers: { name: { answers: ["Ada"] } } },
+  });
+  assert.deepEqual(view.calls[call.callId]?.modelOutput, {
+    type: "text",
+    value: JSON.stringify({ answers: { name: { answers: ["Ada"] } } }),
+  });
+  assert.equal(Object.keys(view.attempts).length, 0);
+  assert.equal(Object.keys(view.effects).length, 0);
   assert.equal(view.modelRuns["turn-1:model:1"]?.outcome, "completed");
 });
 
@@ -554,4 +563,70 @@ test("sandbox denial opens a fresh least-authority approval and retries the same
   assert.equal(Object.values(view.attempts).length, 2);
   assert.equal(Object.values(view.effects).length, 2);
   assert.equal(executions, 2);
+});
+
+test("a fast shared Call settles durably before its slow peer finishes", async () => {
+  const session = new StoredRuntimeSession("session", new MemoryJournal());
+  await session.transition({ at: "2026-12-02T00:00:00.000Z", commitId: "open" }, () =>
+    transition([
+      fact("session.started", {}),
+      fact("turn.started", { cause: { policy: "test" }, follows: null, turnId: "turn-1" }),
+    ]),
+  );
+  const writer = execution(session);
+  await writer.beginModelRun({ modelId: "model", settingsRevision: 1, stepNumber: 0 });
+  await writer.recordModelRun({
+    finishReason: "tool-calls",
+    outcome: "completed",
+    stepNumber: 0,
+    parts: ["slow", "fast"].map((callId, ordinal) => ({
+      type: "call",
+      call: { callId, name: "read_file", input: {}, ordinal },
+    })),
+  });
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let fast!: () => void;
+  const returned = new Promise<void>((resolve) => {
+    fast = resolve;
+  });
+  const driver = new SessionKernelDriver(session, {
+    async bindExecution() {
+      return { execution: writer };
+    },
+    async prepareModelRun() {
+      throw new Error("unexpected model invocation");
+    },
+    async reconcileEffect() {
+      throw new Error("unexpected reconciliation");
+    },
+    async planCall(callId) {
+      return {
+        execution: { callId, action: {}, authority: {}, effectClass: "read", operationId: callId, policy: "read" },
+        decision: { type: "allow", policy: "read" },
+        effectInput: {},
+        concurrency: "shared",
+        async execute() {
+          if (callId === "slow") await gate;
+          else fast();
+          return { callId, outcome: "completed", output: callId, modelOutput: { type: "text", value: callId } };
+        },
+      };
+    },
+  });
+  const step = driver.step();
+  try {
+    await returned;
+    await new Promise<void>((resolve) => {
+      setImmediate(resolve);
+    });
+    const { view } = await session.load();
+    assert.equal(view.calls.fast?.status, "settled");
+    assert.equal(view.calls.slow?.status, "running");
+  } finally {
+    release();
+    await step;
+  }
 });

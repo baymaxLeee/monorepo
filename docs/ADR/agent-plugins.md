@@ -42,7 +42,7 @@ Admin 随发行包提供 `knowledge@platform` 与 `canvas@platform` 两个系统
 - `canvas@platform` 的 MCP inventory 只有只读 `get_canvas_context`；
 - 旧 Canvas 更新、节点生成、故事板提交和 Runtime 内建 Knowledge search 不保留 alias 或 fallback。
 
-桌面端“此计算机 → 插件”允许通过原生目录选择器导入单个插件包。安装只发布在当前身份的本机目录中，新会话可以独立勾选个人插件和可在本机运行的平台插件。云端请求只携带平台选择。本机支持 Agent Plugins v1 的 `plugin.json` 与 Codex 的 `.codex-plugin/plugin.json`、Skill 正文和 `references/` 文本、HTTP MCP。导入时做静态校验。勾选后才向服务获取工具清单，权限以外部未知副作用处理。插件目录和 MCP headers 只供本机宿主读取。命令 Hooks、Apps 和 stdio MCP 尚无本机执行适配。
+桌面端“此计算机 → 插件”允许通过原生目录选择器导入单个插件包。安装只发布在当前身份的本机目录中，新会话可以独立勾选个人插件和可在本机运行的平台插件。云端请求只携带平台选择。本机支持 根清单与插件子目录中的清单、Skill 正文和 `references/` 文本、HTTP MCP。导入时做静态校验。勾选后才向服务获取工具清单，权限以外部未知副作用处理。插件目录和 MCP headers 只供本机宿主读取。命令 Hooks、Apps 和 stdio MCP 尚无本机执行适配。
 
 ## Turn resolve 与执行生命周期
 
@@ -69,24 +69,15 @@ Desktop bridge 暴露原生安装与列表能力，返回 ID 和显示名。创�
 
 ## 取舍与一手依据
 
-本次决策按本地 Codex checkout `1145028ae4` 做了聚焦源码追踪。以下是已验证的源码事实：
-
-- `codex-rs/plugin/src/load_outcome.rs` 只有 enabled 且无 load error 的插件为 active；`codex-rs/core/src/config/mod.rs::to_mcp_config_with_plugin_registrations` 将 active plugin 的 MCP registration 装配进有效 catalog，不要求每个 Thread 再做产品选择。
-- `codex-rs/core-plugins/src/manager.rs::plugins_for_config` 缓存 effective plugin load outcome；安装元数据变更清空 loaded cache，remote installation cache 另有明确刷新窗口。
-- `codex-rs/core/src/session/mcp_refresh.rs` 与 session MCP 路径把配置变化标记为 dirty，在安全边界串行刷新现存 session 的 MCP runtime，而不是在每个 model step 重扫安装目录。
-- Codex 的 `prepare_mcp_tool_approval` 在分发前调用 `mcp_permission_prompt_is_auto_approved`，对 `Never + Disabled` 跳过提示。本仓库不把这两个底层维度暴露为产品字段，而由单一 `full-access` mode 派生 disabled profile 和免 review 语义；插件授权仍归安装、Turn grant 与资源服务。
-
-本地 Pi checkout `edfe6b2ef322` 也做了聚焦追踪：`packages/coding-agent/src/extensions/mcp/config.ts` 在 session 边界合并 global/project MCP 配置；`extensions/mcp/index.ts` 的 `session_start` 只为 enabled servers 建连接并把工具注册到 session registry；`extensions/mcp/runtime.ts` 在连接后缓存 inventory，只在 `notifications/tools/list_changed` 或显式 reconnect 时刷新。`packages/agent/src/agent-loop.ts` 在执行工具前运行 `beforeToolCall`，宿主可以在 MCP 请求发出前拦截调用。本仓库把这道判断固化为共享 Runtime 的 Call admission 与持久 `Interaction`，而不是把 AI SDK `toolApproval` 当作授权权威。Pi 没有本仓库的 Admin/workspace 安装 authority，因此这里只采用其“有效配置先解析、执行状态机消费已注册工具”的生命周期证据，不把本地配置文件模型误称为分布式产品方案。
-
-由这些事实推导出的产品原则是“安装与启用属于配置，运行时消费 effective capability catalog”。本仓库是 Admin、Chat、Runtime 分布式服务，不能照搬 Codex 进程内回调和长生命周期 MCP session。这里有意采用 Chat workspace 配置缓存加 Admin revision compare-and-refresh；Runtime 仍按 Turn 持有并清理 MCP client，因为 lease、审批恢复和 crash recovery 都以 Turn 为权威。这一段是本仓库差异，不声称是 Codex 原实现。
+Admin 管理安装和启用，Chat 按 workspace revision 刷新缓存。Runtime 按 Turn 持有并清理 MCP client。
 
 Vercel AI SDK 的官方 `ToolLoopAgent`/`generateText` 接口把 `tools`、`activeTools`、`prepareStep` 和 `toolSearch` 作为模型调用与工具装配原语，不提供 Admin installation、workspace configuration、跨进程 Interaction 或 durable execution 的产品状态管理。本仓库因此在每个模型 Step 前完成配置解析与 Turn snapshot 冻结，用 AI SDK 生成原生 tool parts，再把本地 Call 的 admission、审批、执行、暂停和恢复交给共享 Runtime。deferred tool search 与 `@ai-sdk/mcp` Streamable HTTP client 仍使用官方实现。外部配置 URL 按官方 MCP 安全指南通过 `transport.fetch` 使用 guarded transport，而不把 `redirect: "error"` 误当成 DNS/私网防护。参考 [AI SDK ToolLoopAgent](https://ai-sdk.dev/docs/reference/ai-sdk-core/tool-loop-agent) 与 [AI SDK MCP tools](https://ai-sdk.dev/docs/ai-sdk-core/mcp-tools#securing-remote-server-urls)。
 
-插件限定名与能力投影同时对照 [Codex plugin render](https://github.com/openai/codex/blob/d1d1ba0b837d34f314b7f469896e8babbc91f949/codex-rs/core/src/plugins/render.rs)。本仓库用完整市场 ID 作命名空间，Admin 发布不可变版本，执行宿主按 Turn 获取连接。
+本仓库用完整市场 ID 作命名空间，Admin 发布不可变版本，执行宿主按 Turn 获取连接。
 
-Codex 的公共插件目录和个人/仓库 marketplace 可以并存。云端插件由管理员在工作区管理；个人插件可在本机导入。[官方插件打包与 marketplace 指南](https://developers.openai.com/plugins/build/plugins)
+云端插件由管理员在工作区管理；个人插件可在本机导入。[官方插件打包与 marketplace 指南](https://developers.openai.com/plugins/build/plugins)
 
-本设计采用本地及当前 upstream Codex 中 stable plugin identity、manifest/load outcome、capability projection、MCP binding 与 Turn-owned cleanup 的职责形态，并保持 Codex Thread/Turn/Item 的冻结上下文原则；参考 [Codex app server](https://developers.openai.com/codex/app-server/) 和 [Codex harness](https://openai.com/index/unlocking-the-codex-harness/)。Anthropic 的 [plugin model](https://code.claude.com/docs/en/plugins/overview) 用于交叉检查“一个可安装包贡献 Skills与 MCP”的产品边界；实际协议与执行使用官方 [MCP SDK](https://modelcontextprotocol.io/docs/sdk) 和 AI SDK，不复制供应商私有 prompt、wire format、marketplace 实现或许可证受限代码。
+Anthropic 的 [plugin model](https://code.claude.com/docs/en/plugins/overview) 用于交叉检查“一个可安装包贡献 Skills与 MCP”的产品边界；实际协议与执行使用官方 [MCP SDK](https://modelcontextprotocol.io/docs/sdk) 和 AI SDK，不复制供应商私有 prompt、wire format、marketplace 实现或许可证受限代码。
 
 被否决：Runtime 内硬编码 Knowledge/Canvas clients、Chat/renderer 保存 URL/token、Admin 执行 MCP、服务启动时隐式 seed、每插件一个 Agent、运行中热替换 release、自动重试非幂等 MCP 调用、把远端 annotations 当权限，以及为旧数据库或旧 tool name 保留双写/alias。
 

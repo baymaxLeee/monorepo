@@ -6,6 +6,7 @@ import {
   emptySessionView,
   foldLine,
   RuntimeSessionPositionConflictError,
+  RuntimeSessionExecution,
   StoredRuntimeSession,
   toRuntimeSessionCommit,
   transition,
@@ -178,6 +179,80 @@ test("spawn commits Task and ChildSession, returns immediately, and leaves the c
   assert.deepEqual(kicks, [receipt.taskId]);
 });
 
+test("journal replay admits one Task after generic execution already started the Call", async () => {
+  const session = await fixture();
+  await session.transition({ at: "2026-12-02T00:00:01.000Z", commitId: "generic-call-start" }, () =>
+    transition([
+      {
+        type: "call.started",
+        data: { callId: "spawn-call", clearedBy: { policy: "cloud:ask-for-approval" } },
+      },
+      {
+        type: "attempt.prepared",
+        data: {
+          attemptId: "spawn-call:attempt:1",
+          authorityDigest: "authority",
+          callId: "spawn-call",
+          ordinal: 1,
+          policyRevision: "policy",
+          sandboxProfile: ":workspace",
+          turnAttemptEpoch: 1,
+          workspaceGeneration: "1",
+        },
+      },
+      { type: "attempt.started", data: { attemptId: "spawn-call:attempt:1" } },
+      {
+        type: "effect.claimed",
+        data: {
+          attemptId: "spawn-call:attempt:1",
+          callId: "spawn-call",
+          effectClass: "write",
+          effectId: "spawn-call:effect:1",
+          inputDigest: "effect-input",
+          operationId: "spawn-call",
+        },
+      },
+    ]),
+  );
+  const kicked: string[] = [];
+  const port = createSessionDelegationPort(
+    { sessionId: "parent", turnId: "turn", attemptEpoch: 1 },
+    { kick: ({ taskId }) => kicked.push(taskId), interrupt: async () => "interrupted" },
+    session,
+  );
+  const command = {
+    callId: "spawn-call",
+    taskName: "worker",
+    message: "research",
+    forkTurns: "none" as const,
+    context: { runId: "turn", sessionId: "parent" },
+  };
+
+  const first = await port.spawn(command);
+  const replay = await port.spawn(command);
+
+  const execution = new RuntimeSessionExecution(
+    session.forTurnAttempt("turn", 1),
+    "turn",
+    1,
+    "catalog",
+    "policy",
+    ":workspace",
+    "1",
+  );
+  await execution.settleCallExecution({ callId: command.callId, outcome: "completed", output: first });
+
+  assert.deepEqual(replay, first);
+  assert.deepEqual(kicked, [first.taskId]);
+  const view = (await session.load()).view;
+  assert.equal(view.calls[command.callId]?.status, "running");
+  assert.equal(view.calls[command.callId]?.taskId, first.taskId);
+  assert.equal(view.attempts["spawn-call:attempt:1"]?.outcome, "completed");
+  assert.equal(view.effects["spawn-call:effect:1"]?.outcome, "completed");
+  assert.equal(view.tasks[first.taskId]?.status, "running");
+  assert.equal(view.childSessions[first.childSessionId]?.deliveries?.length, 1);
+});
+
 test("independent spawn calls admit parallel child tasks without waiting for either child", async () => {
   const session = await fixture();
   const kicked: string[] = [];
@@ -317,6 +392,42 @@ test("child result settlement closes the parent Task and Call exactly once", asy
   const view = (await session.load()).view;
   assert.equal(view.tasks[receipt.taskId]?.status, "ended");
   assert.equal(view.calls["spawn-call"]?.status, "settled");
+});
+
+test("child failure settles a durable failed CallResult and ends the Task", async () => {
+  const session = await fixture();
+  const port = createSessionDelegationPort(
+    { sessionId: "parent", turnId: "turn", attemptEpoch: 1 },
+    { kick() {}, interrupt: async () => "interrupted" },
+    session,
+  );
+  const receipt = await port.spawn({
+    callId: "spawn-call",
+    taskName: "worker",
+    message: "research",
+    forkTurns: "none",
+    context: { runId: "turn", sessionId: "parent" },
+  });
+  const work = await loadDelegatedTaskWork("parent", receipt.taskId, session);
+  assert.ok(work);
+
+  await settleDelegatedTask(
+    work,
+    { outcome: "failed", error: { code: "CHILD_FAILED", message: "child failed", name: "Error" } },
+    {
+      session: () => session,
+      latestAttempt: async () => ({ attemptEpoch: 1n, nextSettingsRevision: 1n, workspaceGeneration: "1" }),
+      now: () => new Date("2026-12-02T00:00:04.000Z"),
+      ownerToken: () => "owner-token",
+    },
+  );
+
+  const view = (await session.load()).view;
+  assert.equal(view.tasks[receipt.taskId]?.status, "ended");
+  assert.equal(view.tasks[receipt.taskId]?.outcome, "failed");
+  assert.equal(view.calls["spawn-call"]?.status, "settled");
+  assert.equal(view.calls["spawn-call"]?.outcome, "failed");
+  assert.equal(view.calls["spawn-call"]?.error?.code, "CHILD_FAILED");
 });
 
 test("wait_agent observes persisted activity and otherwise reaches its timeout", async () => {

@@ -1,4 +1,3 @@
-// Adapted from Vercel Eve f96304c724dc; modified for Project Monorepo.
 export function displayName(identifier: string): string {
   const words = lastSegment(identifier)
     .replace(/([a-z0-9])([A-Z])/gu, "$1 $2")

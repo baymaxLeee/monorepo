@@ -29,6 +29,7 @@ import {
   sessions,
 } from "../infrastructure/persistence/schema.js";
 import { PostgresRuntimeSessionJournal } from "../infrastructure/persistence/session-journal.js";
+import { sessionFileUrl } from "./agent/context/file-parts.js";
 import { coordinateCloudWorkspaceUserEdit } from "./cloud-workspace-edit.js";
 import { ConflictError, NotFoundError } from "./errors.js";
 import { assertEditableFileSize } from "./file-edit-limits.js";
@@ -170,10 +171,14 @@ function toSession(row: SessionRecord): Session {
 }
 
 /** Product transport wrapper over the shared Runtime presentation projection. */
-export async function projectSessionUiMessages(view: SessionView): Promise<AnyUIMessage[]> {
+export async function projectSessionUiMessages(
+  sessionId: string,
+  view: SessionView,
+  providers?: ReadonlyMap<number, string>,
+): Promise<AnyUIMessage[]> {
   return projectSessionUIMessages(view, {
-    resolveUserFileUrl: (part) =>
-      part.ref === undefined ? undefined : `/api/chat-server/sessions/files/${encodeURIComponent(part.ref)}/content`,
+    providerForRevision: (revision) => providers?.get(revision),
+    resolveUserFileUrl: (part) => (part.ref === undefined ? undefined : sessionFileUrl(sessionId, part.ref)),
   });
 }
 
@@ -323,10 +328,17 @@ export async function submitSessionInteractionResponse(
   return { ...result, token: { ...result.token, attemptEpoch: existing.attemptEpoch } };
 }
 
-export async function listMessages(sessionId: string): Promise<Message[]> {
-  const projection = await runtimeSession(sessionId).load();
-  const view = projection.view;
-  const ui = await projectSessionUiMessages(view);
+export async function listMessages(sessionId: string, snapshot?: SessionView): Promise<Message[]> {
+  const view = snapshot ?? (await runtimeSession(sessionId).load()).view;
+  const settings = await getDb()
+    .select({ revision: sessionSettings.revision, providerId: sessionSettings.providerId })
+    .from(sessionSettings)
+    .where(eq(sessionSettings.sessionId, sessionId));
+  const ui = await projectSessionUiMessages(
+    sessionId,
+    view,
+    new Map(settings.map((row) => [Number(row.revision), row.providerId])),
+  );
   const result: Message[] = [];
   let parent: string | null = null;
   for (const message of ui) {
@@ -346,12 +358,6 @@ export async function listMessages(sessionId: string): Promise<Message[]> {
           : turn.outcome === "completed"
             ? "ok"
             : "failed";
-    const latestModelRun =
-      turn === undefined
-        ? undefined
-        : Object.values(view.modelRuns)
-            .filter((run) => "turnId" in run.owner && run.owner.turnId === turn.turnId)
-            .sort((left, right) => right.introducedAt - left.introducedAt)[0];
     const createdAt = turn?.startedAt ?? delivery?.startedAt ?? importedBy?.startedAt ?? new Date(0).toISOString();
     result.push({
       id: message.id,
@@ -360,17 +366,7 @@ export async function listMessages(sessionId: string): Promise<Message[]> {
       content: {
         version: 2,
         parts: message.parts,
-        ...(turn === undefined
-          ? {}
-          : {
-              metadata: {
-                runId: turn.turnId,
-                status: status === "ok" ? "completed" : status === "streaming" ? "streaming" : turn.outcome,
-                responseId: latestModelRun?.generationId ?? null,
-                startedAt: turn.startedAt,
-                ...(turn.endedAt ? { completedAt: turn.endedAt } : {}),
-              },
-            }),
+        ...(message.metadata !== undefined && { metadata: message.metadata as Record<string, unknown> }),
       },
       status,
       parent_message_id: parent,
@@ -401,7 +397,7 @@ export async function getSession(sessionId: string): Promise<SessionDetail> {
       .orderBy(desc(sessionTurnAttempts.startedAt))
       .limit(1),
   ]);
-  const messages = await listMessages(sessionId);
+  const messages = await listMessages(sessionId, projection.view);
   const activeTurn = projection.view.session.latestTurnId
     ? projection.view.turns[projection.view.session.latestTurnId]
     : undefined;
@@ -409,6 +405,7 @@ export async function getSession(sessionId: string): Promise<SessionDetail> {
   const attempt = latestAttempt[0]?.turnId === active ? latestAttempt[0] : null;
   return {
     ...toSession(row),
+    revision: projection.position,
     messages,
     branches: [],
     history_cursor: null,
@@ -444,6 +441,7 @@ type ImportedPart = NonNullable<NonNullable<ConsumedDelivery["history"]>[number]
 
 function importedParts(message: Message): ImportedPart[] {
   return message.content.parts.flatMap((part): ImportedPart[] => {
+    if (part.type === "step-start") return [part];
     if (part.type === "text") return [{ type: "text" as const, text: part.text }];
     if (part.type === "file") {
       return [
@@ -506,6 +504,9 @@ export async function forkSessionFromHistory(
           role: message.role === "assistant" ? "assistant" : "user",
           text: textFromParts(message.content.parts),
           parts: importedParts(message),
+          ...(message.role === "assistant" && {
+            metadata: { fork: { conversationId: source.id, messageId: message.id } },
+          }),
         })),
         parts: [],
       },

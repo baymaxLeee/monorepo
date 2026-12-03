@@ -1,4 +1,3 @@
-// Adapted from Vercel Eve f96304c724dc; modified for Project Monorepo.
 /**
  * JSON-serializable primitive values that can safely cross workflow and step boundaries.
  */

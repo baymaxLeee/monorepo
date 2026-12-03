@@ -1,4 +1,3 @@
-// Adapted from Vercel Eve f96304c724dc; modified for Project Monorepo.
 import type { ModelMessage } from "ai";
 
 import type { Fact, Progress } from "#protocol/session-events/facts.js";

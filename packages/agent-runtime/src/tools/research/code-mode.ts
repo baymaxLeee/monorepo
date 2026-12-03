@@ -1,9 +1,7 @@
-import { DIRECT_TOOL_CALL, experimental_codeModeTool as codeModeTool } from "@ai-sdk/code-mode";
+import { experimental_codeModeTool as codeModeTool } from "@ai-sdk/code-mode";
 import type { ToolSet } from "ai";
 
 import { defineAgentTool, transformToolPreservingCaller } from "../core/manifest.js";
-
-export { DIRECT_TOOL_CALL };
 
 const CODE_MODE_WALL_CLOCK_LIMIT_MS = 2_147_483_647;
 

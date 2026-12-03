@@ -25,11 +25,6 @@ import type { AuthorizationMode } from "../../components/ExecutionPolicy";
 import { useAgentRunInputs } from "../../hooks/useAgentRunInputs";
 import { useConversationChat } from "../../hooks/useConversationChat";
 import { useForkConversation } from "../../hooks/useForkConversation";
-import {
-  type InteractionPresentationBinding,
-  type SubmitInteractionResponse,
-  useInteractionResponseController,
-} from "../../hooks/useInteractionResponseController";
 import type { ChatUIMessage } from "../../lib/chat-message";
 import { validateConversationMessages } from "../../lib/conversation-messages";
 import { buildUserFilePart } from "../../lib/file-parts";
@@ -57,8 +52,6 @@ export function ChatSession({
   requestBody = EMPTY_REQUEST_BODY,
   clientToolExecutor,
   preparePageContext,
-  interactionBindings,
-  submitInteractionResponse,
 }: {
   conversationId: string;
   headerAction?: ReactNode;
@@ -67,8 +60,6 @@ export function ChatSession({
   requestBody?: Record<string, unknown>;
   clientToolExecutor?: ClientToolExecutor;
   preparePageContext?: PreparePageContext;
-  interactionBindings?: readonly InteractionPresentationBinding[];
-  submitInteractionResponse?: SubmitInteractionResponse;
 }) {
   const forkConversation = useForkConversation(id);
   const [activatedSkillName, setActivatedSkillName] = useState<string | null>(null);
@@ -152,12 +143,9 @@ export function ChatSession({
     return list;
   }, []);
 
-  const interactionController = useInteractionResponseController({
-    conversationId: id,
-    bindings: interactionBindings,
-    submitInteractionResponse,
-  });
   const {
+    interactionController,
+    resumeOnLoad,
     chat,
     detail,
     loading,
@@ -176,7 +164,7 @@ export function ChatSession({
     retryRequest,
     stopRun,
     selectHistory,
-  } = useConversationChat(id, clientToolExecutor, interactionController);
+  } = useConversationChat(id, clientToolExecutor);
   const { sendMessage, regenerate } = chat;
   const [pageToolWaiting, setPageToolWaiting] = useState(false);
   const [status, setStatus] = useState<typeof chat.status>(chat.status);
@@ -414,7 +402,7 @@ export function ChatSession({
       title={detail?.title ?? "新对话"}
       onFork={forkConversation}
       chat={chat}
-      resume={!loading && detail?.id === id && Boolean(detail.active_run_id)}
+      resume={!loading && detail?.id === id && resumeOnLoad}
       runActive={runActive}
       conversationId={id}
       loading={loading}

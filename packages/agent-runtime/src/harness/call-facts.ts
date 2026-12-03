@@ -1,5 +1,4 @@
 import { defined, fact } from "#harness/facts.js";
-// Adapted from Vercel Eve f96304c724dc; modified for Project Monorepo.
 import { canonicalDigest } from "#protocol/canonical.js";
 import type { Cause, ErrorInfo, JsonObject, JsonValue } from "#protocol/session-events/envelope.js";
 import type { FactOf, Progress } from "#protocol/session-events/facts.js";

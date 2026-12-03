@@ -1,4 +1,3 @@
-// Adapted from Vercel Eve f96304c724dc; modified for Project Monorepo.
 import { describe, expect, it } from "vitest";
 
 import type { StoredLine } from "#protocol/session-events/envelope.js";
@@ -122,7 +121,7 @@ describe("where a call stands", () => {
     expect(ended("rejected")).toBe("rejected");
     expect(ended("interrupted")).toBe("cancelled");
     expect(ended("abandoned")).toBe("cancelled");
-    expect(ended("an-outcome-a-newer-eve-adds")).toBe("failed");
+    expect(ended("a-future-outcome")).toBe("failed");
   });
 
   it("is blocked while its task's question waits, and running once it's answered", () => {

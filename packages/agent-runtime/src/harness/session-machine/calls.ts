@@ -1,4 +1,3 @@
-// Adapted from Vercel Eve f96304c724dc; modified for Project Monorepo.
 import { callRequested, callSettled, callStarted } from "#harness/call-facts.js";
 import type { Clearance } from "#harness/clearance.js";
 import type { Commit } from "#harness/types.js";

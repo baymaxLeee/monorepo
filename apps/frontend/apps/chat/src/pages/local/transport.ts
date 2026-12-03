@@ -110,6 +110,7 @@ export async function attachLocalStream(bridge: DesktopBridge, id: string, signa
 }
 
 export class LocalChatTransport implements ChatTransport<ChatUIMessage> {
+  readonly resumeStreamIsReplay = true;
   private subscription?: AbortController;
   private initial: Awaited<ReturnType<typeof attachLocalStream>> | null = null;
   constructor(

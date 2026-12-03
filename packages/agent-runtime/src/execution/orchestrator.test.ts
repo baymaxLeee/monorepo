@@ -9,11 +9,6 @@ import { SessionServices } from "./session-services.js";
 
 const workspace = compilePermissionProfile(":workspace", { workspaceRoot: "/workspace" }).profile;
 
-/** Behavioral ports from Codex `request_permissions.rs`,
- * `request_permissions_tool.rs`, `unified_exec_stdin_approval.rs`, and the
- * approval matrix. These exercise this runtime's native AI SDK approval
- * boundary instead of reproducing Codex's Rust harness or response types. */
-
 function reviewer(
   decision: ApprovalReviewDecision | Error,
   requests: Parameters<ApprovalReviewer["review"]>[0][] = [],

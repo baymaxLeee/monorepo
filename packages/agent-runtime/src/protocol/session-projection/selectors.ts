@@ -1,4 +1,3 @@
-// Adapted from Vercel Eve f96304c724dc; modified for Project Monorepo.
 import type { ErrorInfo } from "#protocol/session-events/envelope.js";
 import type { CallOwner, Capability } from "#protocol/session-events/families/call.js";
 import type { InteractionSubject } from "#protocol/session-events/families/interaction.js";
@@ -335,7 +334,7 @@ export function callLabel(
 }
 
 /**
- * Whether readers showing activity show a call, from its capability or observation: not eve's task
+ * Whether readers showing activity show a call, from its capability or observation: not the runtime's task
  * controls, and not a call whose tool set `label: false`.
  */
 export function showsActivity(call: Pick<Capability, "kind" | "hidden">): boolean {

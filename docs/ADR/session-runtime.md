@@ -4,7 +4,7 @@
 
 决策键：如何让交互式 Agent loop、消息、Sandbox 与 detached durable Job 具有一个 owner，同时保持执行恢复与高权限计算的进程隔离？
 
-本文按 Eve、Codex、AI SDK 与本仓库源码重新建模，不把当前 PostgreSQL/SQLite 表形状当作前置约束。工具执行与审批的精确状态机由 [工具执行、授权与阻塞交互](tool-execution-and-interactions.md)定义。
+工具执行与审批的精确状态机由 [工具执行、授权与阻塞交互](tool-execution-and-interactions.md)定义。
 
 ## 决定
 
@@ -127,9 +127,9 @@ Cloud PostgreSQL 与 Desktop SQLite 共享以下核心语义和同名核心列�
 
 该 JSON contract 是跨宿主持久化 parity 的唯一清单； [`schema.ts`](../../apps/backend/services/runtime/src/infrastructure/persistence/schema.ts)和 [`journal.ts`](../../apps/frontend/apps/desktop/electron/runtime/journal.ts)分别实现 PostgreSQL 与 SQLite 物理类型、索引和事务，但不能新增宿主私有的核心状态或改变状态枚举。每个核心表/列、主外键和关键转换都必须由 contract test 同时约束两端；host-only 表只能引用核心身份，不能反向成为 Turn/Call/Interaction 真源。
 
-Eve 没有可直接复制的应用级 SQL DDL。其 Workflow checkpoint 保存可恢复私有状态，append-only session stream 是公开生命周期事实，`protocol/session-projection/tables.ts` 把事件投影为 Session、Delivery、Turn、ModelRun、ContentPart、Call、CallResult、ExecutionAttempt、Effect、Interaction、Response、PermissionGrant、Task、ChildSession 和 ContextChange。本项目复用这组语义而不是复制 Workflow World 的物理表：
+Session 的追加日志记录生命周期事实。读取端按事件顺序还原下列关系投影。
 
-| Eve projection      | 本项目关系 owner                             |
+| Session projection      | 本项目关系 owner                             |
 | ------------------- | -------------------------------------------- |
 | Session             | `sessions`                                   |
 | Delivery            | `deliveries`                                 |
@@ -143,7 +143,7 @@ Eve 没有可直接复制的应用级 SQL DDL。其 Workflow checkpoint 保存�
 | Child               | `child_sessions` + `child_deliveries`        |
 | Change              | `context_changes`；checkpoint 只保存恢复快照 |
 
-Codex 所需但 Eve projection 没有单独表达的执行细节由 `execution_attempts`、 `permission_grants` 和 `effects` 补充。它们扩展 Call 执行语义，不建立第二份 Session 或 transcript authority。
+Call 的执行细节由 `execution_attempts`、 `permission_grants` 和 `effects` 补充。它们扩展 Call 执行语义，不建立第二份 Session 或 transcript authority。
 
 `session_settings` 是 provider/model/reasoning/authorization 的不可变事实序列；Session current、Turn next-Run 与已执行 ModelRun 分别以显式指针绑定精确 revision，任何 owner 都不通过最大 revision 猜测当前值。`content_parts` 是 Runtime 正文的精确关系投影；UIMessage 与 transcript 只允许是从 commit stream 重建的读取投影，不能接收业务写入，也不建立旧 Item authority 表。普通 assistant UIMessage 的模型归因从 ModelRun settings 读取；feedback 只保存必要的不可变归因快照，不从 UIMessage metadata 回退。Cloud 只增加 lease、execution/workspace/file/outbox/task 等分布式协调表；Desktop 的本地状态只保存 host-specific metadata，Turn/Call/Interaction 状态从共享核心事实派生。
 
@@ -238,10 +238,8 @@ durable Job 必须能跨正常部署继续：绑定 definition/release，兼容�
 
 ## 公开实践与适用边界
 
-- [Codex App Server](https://openai.com/index/unlocking-the-codex-harness/)：借鉴 Thread/Turn/Item、稳定 Item 生命周期与服务端会话历史；不推导跨进程透明恢复或固定进程数。
 - [Anthropic Managed Agents](https://www.anthropic.com/research/managed-agents)：借鉴 Session、harness、Sandbox 的生命周期分离；会话聚合与计算隔离可以同时成立，不照搬托管内部保证。
 - [AI SDK](https://ai-sdk.dev/docs/agents/overview)：复用模型/provider、标准消息、ToolCall、ToolResult、provider tool 与 UI stream 原语；本地工具执行和 durable Interaction 由 shared Runtime 拥有。
-- [Vercel Eve](https://vercel.com/blog/introducing-eve)：验证 durable Session/Turn/Step（映射为本项目 ModelRun）、parked work 和 Runtime-owned local-call execution；不复制其部署或产品协议。
 - [Workflow 幂等](https://workflow-sdk.dev/docs/foundations/idempotency)、[版本管理](https://workflow-sdk.dev/docs/foundations/versioning)：区分 run 去重与副作用幂等；接口必须核对安装版本，托管版本路由不能套用于自托管 World。
 - [Postgres World](https://github.com/vercel/workflow/blob/main/packages/world-postgres/README.md)、[Hono integration](https://workflow-sdk.dev/docs/getting-started/hono)：验证自托管鉴权、shutdown、重投与官方构建路径。
 

@@ -111,9 +111,11 @@ export interface LocalStream {
   thread: LocalThread;
   segment: { id: string; chunks: UIMessageChunk[]; nextIndex: number } | null;
 }
+export type LocalThreadState = Omit<LocalThread, "messages" | "branches" | "historyCursor">;
+
 export type DesktopEvent =
   | { type: "stream"; threadId: string; segmentId: string; index: number; chunk: UIMessageChunk | null }
-  | { type: "thread"; thread: LocalThread }
+  | { type: "thread"; thread: LocalThreadState }
   | { type: "files"; threadId: string; paths: string[] }
   | { type: "runtime-ready" }
   | { type: "runtime-error"; message: string };

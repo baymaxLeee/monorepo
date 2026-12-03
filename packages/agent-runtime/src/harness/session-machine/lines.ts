@@ -1,4 +1,3 @@
-// Adapted from Vercel Eve f96304c724dc; modified for Project Monorepo.
 import { createStreamChecker, type Violation } from "#protocol/session-events/checker.js";
 import type { CommitLine } from "#protocol/session-events/envelope.js";
 import type { Fact } from "#protocol/session-events/facts.js";

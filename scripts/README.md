@@ -251,8 +251,7 @@ Override them when needed with `LOCAL_IMAGE_GOPROXY`, `LOCAL_IMAGE_GOSUMDB`,
 endpoints, never credentials. Corepack defaults to the official npm registry
 because mirrors that return relative tarball URLs are not Corepack-compatible.
 
-The design applies [OpenAI Codex testing and review guidance](https://learn.chatgpt.com/guides/best-practices#improve-reliability-with-testing-and-review)
-and [Claude Code's distinction between instructions and enforced checks](https://code.claude.com/docs/en/best-practices).
+The design applies [Claude Code's distinction between instructions and enforced checks](https://code.claude.com/docs/en/best-practices).
 Acceptance-driven iteration and resumable evidence follow
 [Anthropic's agent harness guidance](https://www.anthropic.com/engineering/effective-harnesses-for-long-running-agents).
 Repository commands enforce pass/fail; the agent diagnoses and repairs failures.

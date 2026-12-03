@@ -65,9 +65,9 @@ migrations/
   批量大小和对账条件；完成后才允许后续 schema 收缩，不能占用 DDL 长事务。
 
 采用 [Goose 官方 Go 迁移 API](https://github.com/pressly/goose/blob/v3.26.0/migration.go)
-复用事务执行能力。[OpenAI Codex](https://github.com/openai/codex/blob/main/codex-rs/state/src/migrations.rs)
-采用 SQLx 迁移与 checksum 校验；[Anthropic email-agent 示例](https://github.com/anthropics/claude-agent-sdk-demos/blob/main/email-agent/database/migrations/README.md)
-采用增量 SQL。这些实现支持版本化与数据保护方向，不代表两家公司规定了本项目的目录布局。
+复用事务执行能力。
+[Anthropic email-agent 示例](https://github.com/anthropics/claude-agent-sdk-demos/blob/main/email-agent/database/migrations/README.md)
+采用增量 SQL。
 
 ## 每版本 checksum 清单
 

@@ -46,9 +46,8 @@
 ### 3.3 行业实现
 
 - MCP 将 API 失败、输入校验和业务失败作为 `CallToolResult.isError=true` 返回，使模型能够读取原因并自我修正；未知工具和协议损坏才属于协议错误。
-- Codex Agent Loop 将每次工具输出追加到下一次推理输入，模型基于 observation 继续尝试或结束。
 - Claude/MCP Tool Result 同样区分普通工具失败与取消/协议失败。
-- Cursor/Codex 的用户可见重试表现为新的工具调用，而不是在 Agent Harness 中生成一条用户无法理解的隐藏执行链。
+- 用户可见重试表现为新的工具调用，而不是在 Agent Harness 中生成一条用户无法理解的隐藏执行链。
 
 结论：沿用 AI SDK 原生 Loop 和 UIMessage tool parts，只统一工具输出值与边界异常，不发明第二套编排协议。
 
@@ -469,7 +468,7 @@ Tool part 即使是 `output-available`，只要 outcome `ok:false`，UI 使用 `
 2. `knowledge_search`：覆盖 `TransportError.body` 提取与结构化 ToolIssue。
 3. 若必须在薄片阶段冻结 partial 契约，再加入 `generate_images`；否则 partial 随 Phase 2 图片迁移验收，不伪造视频/搜索的 partial 场景。
 
-一路打通 wrapper → normalizer → 持久化（`output_json` + error 摘要分离）→ 前端 `parseToolOutcome` → 卡片 → trace，手工验收通过后再进入 Phase 2。这是 Codex/Cursor “先薄片跑通再铺开” 的做法，能在改动 8+ 工具前暴露 envelope 设计漏洞，避免协议未验证就大规模返工。
+一路打通 wrapper → normalizer → 持久化（`output_json` + error 摘要分离）→ 前端 `parseToolOutcome` → 卡片 → trace，手工验收通过后再进入 Phase 2。这样能在改动 8+ 工具前暴露 envelope 设计漏洞，避免协议未验证就大规模返工。
 
 完成标准：这两个工具的 success/progress/failure/Abort 路径在真实 UI 与持久化上正确；`generate_images` 迁移后再验收 partial。
 

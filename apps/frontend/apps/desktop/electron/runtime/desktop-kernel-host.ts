@@ -25,7 +25,7 @@ import {
   projectRuntimeContext,
   resolveContextWindow,
   RUNTIME_CONTEXT_PROJECTION_VERSION,
-  projectToolSources,
+  ModelRunPreview,
   restoreToolLoadout,
   runtimeTokenUsage,
   RuntimeContextChangeExecution,
@@ -53,7 +53,7 @@ import {
   type StoredRuntimeSession,
   type Usage,
 } from "@repo/agent-runtime";
-import type { ToolSet, UIMessage, UIMessageChunk } from "ai";
+import { type ToolSet, type UIMessage, type UIMessageChunk } from "ai";
 
 import type { LocalThread } from "../../contracts/bridge.generated";
 import type { InferenceConfig, ReasoningEffort } from "../../contracts/inference.generated";
@@ -617,24 +617,20 @@ export class DesktopKernelHost implements SessionKernelHost, AsyncDisposable {
         });
         const result = await agent.stream({ messages: [...messages], abortSignal: runSignal });
         const stream = result.toUIMessageStream({
-          originalMessages: this.#input.thread.messages,
+          sendSources: true,
+          sendStart: false,
+          sendFinish: false,
           generateMessageId: () => this.#input.thread.turnId!,
-          messageMetadata: ({ part }) => ({
-            runId: this.#input.thread.turnId,
-            providerId: this.#config.providerId,
-            model: this.#config.model,
-            status: part.type === "start" ? "streaming" : "completed",
-            historyRevision: 0,
-          }),
           onError: (error) => (error instanceof Error ? error.message : String(error)),
         });
+        const preview = new ModelRunPreview(`${this.#input.thread.turnId}:model:${stepNumber}`, this.#input.emit);
         await stream.pipeTo(
           new WritableStream<UIMessageChunk>({
-            write: (chunk) => this.#input.emit(chunk),
+            write: (chunk) => preview.write(chunk),
           }),
         );
         if (step === undefined) throw new Error("single Desktop ModelRun ended without a provider step result");
-        const modelResult = this.#modelResult(stepNumber, step);
+        const modelResult = this.#modelResult(stepNumber, step, preview);
         if (modelResult.usage && modelResult.usage.inputTokens > 0) {
           publishContextUsage(modelResult.usage.inputTokens, false);
         }
@@ -827,7 +823,10 @@ export class DesktopKernelHost implements SessionKernelHost, AsyncDisposable {
       },
       decision,
       effectInput: { toolName: call.capability.name, input },
-      concurrency: "exclusive",
+      concurrency: this.#tools.manifests.find((manifest) => manifest.name === call.capability.name)?.planning
+        .parallelizable
+        ? "shared"
+        : "exclusive",
       execute: async (signal?: AbortSignal) => {
         if (!definition.execute) {
           throw new Error(`Client Call ${callId} must be settled by an Interaction response`);
@@ -847,25 +846,6 @@ export class DesktopKernelHost implements SessionKernelHost, AsyncDisposable {
           if (isAsyncIterable(value)) for await (const item of value) output = item;
           else output = await value;
           const modelOutput = await modelOutputForTool(definition, callId, input, output);
-          for (const source of projectToolSources(definition.metadata, output)) {
-            this.#input.emit(
-              source.sourceType === "url"
-                ? {
-                    type: "source-url",
-                    sourceId: source.id,
-                    url: source.url,
-                    title: source.title,
-                  }
-                : {
-                    type: "source-document",
-                    sourceId: source.id,
-                    mediaType: source.mediaType,
-                    title: source.title,
-                    filename: source.filename,
-                    providerMetadata: source.providerMetadata,
-                  },
-            );
-          }
           const denial = sandboxDeniedSettlement(call.capability.name, input, output);
           if (denial !== undefined) return { callId, ...denial, modelOutput };
           const semanticError = isToolOutcome(output) && output.ok === false ? output.error : undefined;
@@ -904,8 +884,10 @@ export class DesktopKernelHost implements SessionKernelHost, AsyncDisposable {
     await this.#resources.disposeAsync();
   }
 
-  #modelResult(stepNumber: number, event: ModelStepEvent): RuntimeModelRunResult {
+  #modelResult(stepNumber: number, event: ModelStepEvent, preview: ModelRunPreview): RuntimeModelRunResult {
     const parts: NonNullable<RuntimeModelRunResult["parts"]>[number][] = [];
+    let fileOrdinal = 0;
+    const reasoning = preview.reasoningIds();
     for (const [ordinal, part] of event.content.entries()) {
       if (part.type === "tool-call") {
         const toolMetadata = part.toolMetadata ?? this.#tools.tools[part.toolName]?.metadata;
@@ -923,7 +905,7 @@ export class DesktopKernelHost implements SessionKernelHost, AsyncDisposable {
         parts.push({
           type: "call",
           call,
-          ...(call.executionOwner === "client"
+          ...(call.executionOwner === "client" && call.name === "ask_user"
             ? {
                 approval: {
                   interactionId: `interaction_${canonicalDigest({
@@ -935,10 +917,7 @@ export class DesktopKernelHost implements SessionKernelHost, AsyncDisposable {
                   subjectRevision: 1,
                   request: {
                     kind: "question" as const,
-                    prompt:
-                      call.name === "ask_user"
-                        ? "Answer the requested questions."
-                        : `Complete ${call.name} in the client.`,
+                    prompt: "Answer the requested questions.",
                   },
                   authority: { toolName: call.name, input: call.input },
                   action: call.input,
@@ -951,22 +930,35 @@ export class DesktopKernelHost implements SessionKernelHost, AsyncDisposable {
       const content: RuntimeRecordedContent | undefined =
         part.type === "text" || part.type === "reasoning"
           ? {
-              partId: `${this.#input.thread.turnId}:model:${stepNumber}:content:${ordinal}`,
+              partId:
+                part.type === "reasoning"
+                  ? reasoning.shift()!
+                  : `${this.#input.thread.turnId}:model:${stepNumber}:content:${ordinal}`,
               kind: part.type,
               phase: "reply",
               value: part.text,
               ordinal,
               providerOptions: freezeProviderOptions(part.providerMetadata),
             }
-          : part.type === "source"
+          : part.type === "file" || part.type === "reasoning-file"
             ? {
                 partId: `${this.#input.thread.turnId}:model:${stepNumber}:content:${ordinal}`,
-                kind: "source",
+                kind: part.type,
                 phase: "reply",
-                value: part,
+                value: preview.file(fileOrdinal++),
+                mediaType: part.file.mediaType,
                 ordinal,
+                providerOptions: freezeProviderOptions(part.providerMetadata),
               }
-            : undefined;
+            : part.type === "source"
+              ? {
+                  partId: `${this.#input.thread.turnId}:model:${stepNumber}:content:${ordinal}`,
+                  kind: "source",
+                  phase: "reply",
+                  value: part,
+                  ordinal,
+                }
+              : undefined;
       if (content) parts.push({ type: "content", content });
     }
     return {

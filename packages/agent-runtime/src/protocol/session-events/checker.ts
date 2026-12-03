@@ -3,7 +3,6 @@ import { copyView, emptySessionView, foldReceivedEvent } from "../session-projec
 import { activeTurn, interactionOwner, subjectTurn, waiting } from "../session-projection/selectors.js";
 import type { InteractionRow, SessionView } from "../session-projection/tables.js";
 import { type Family as TreeFamily, isOpen, openUnder, type Ref, refOf, rowOf } from "../session-projection/tree.js";
-// Adapted from Vercel Eve f96304c724dc; modified for Project Monorepo.
 import { FACT_CATALOG, isFactType, isKnownOutcome, isProgressType, isTerminalType, type Family } from "./catalog.js";
 import type { StoredLine } from "./envelope.js";
 import type { Fact, Progress } from "./facts.js";

@@ -1,5 +1,4 @@
 import { canonicalDigest } from "#protocol/canonical.js";
-// Adapted from Vercel Eve f96304c724dc; modified for Project Monorepo.
 import type { Cause, ErrorInfo, UserPart } from "#protocol/session-events/envelope.js";
 import type { Fact } from "#protocol/session-events/facts.js";
 import type { DeliveryAdmittedData, ImportedMessage } from "#protocol/session-events/families/delivery.js";

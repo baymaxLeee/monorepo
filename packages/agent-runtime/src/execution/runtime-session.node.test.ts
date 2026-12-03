@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { callRequested } from "../harness/call-facts.js";
 import { fact, transition } from "../harness/session-machine/commit.js";
 import { emptySessionView, foldLine } from "../protocol/session-projection/index.js";
 import type { SessionView } from "../protocol/session-projection/tables.js";
+import { resolveInteractionResponse } from "./interaction-response.js";
 import {
   RuntimeSessionPositionConflictError,
   type AppendCommitResult,
@@ -306,5 +308,158 @@ test("Interaction settlement and replacement physical owner commit together with
     ),
     RuntimeInteractionResponseStaleError,
   );
+  assert.equal(store.attempts.length, 1);
+});
+
+test("ask_user accepts only raw complete answers and owns the CallResult in response admission", async () => {
+  const store = new MemoryStore();
+  const session = new StoredRuntimeSession("session", store);
+  await session.transition({ at: "2026-12-02T00:00:00.000Z", commitId: "waiting-question" }, () =>
+    transition([
+      fact("session.started", {}),
+      fact("turn.started", { cause: { policy: "test" }, follows: null, turnId: "turn" }),
+      fact("model.requested", { modelRunId: "model", owner: { turnId: "turn" }, settingsRevision: 1 }),
+      fact("model.started", { attempt: 0, modelId: "model", modelRunId: "model" }),
+      callRequested({
+        callId: "ask",
+        capability: { kind: "tool", name: "ask_user" },
+        catalogRevision: "catalog",
+        executionOwner: "client",
+        input: {
+          questions: [
+            {
+              id: "scope",
+              header: "Scope",
+              question: "Which scope should I use?",
+              options: [{ label: "Shared", description: "Use the shared Runtime scope." }],
+            },
+          ],
+        },
+        ordinal: 0,
+        owner: { modelRunId: "model" },
+      }),
+      fact("interaction.opened", {
+        interactionId: "question",
+        request: { kind: "question", prompt: "Answer the requested questions." },
+        subject: { callId: "ask" },
+        subjectRevision: 1,
+      }),
+      fact("model.settled", { modelRunId: "model", outcome: "completed" }),
+    ]),
+  );
+
+  const attempt: RuntimeTurnAttemptRecord = {
+    turnId: "turn",
+    attemptEpoch: 2,
+    operation: "interaction-response",
+    ownerToken: "owner-2",
+    historyRevision: 1,
+    settingsRevision: 1,
+    nextSettingsRevision: 1,
+    workspaceGeneration: "workspace-2",
+    status: "running",
+    startedAt: "2026-12-02T00:00:01.000Z",
+  };
+  const questionView = (await session.load()).view;
+  const clientExecutionView: SessionView = {
+    ...questionView,
+    calls: {
+      ...questionView.calls,
+      ask: {
+        ...questionView.calls.ask!,
+        capability: { ...questionView.calls.ask!.capability, name: "snapshot" },
+      },
+    },
+  };
+  assert.throws(
+    () =>
+      resolveInteractionResponse(clientExecutionView, {
+        deliveryId: "delivery-client",
+        idempotencyKey: "client-result",
+        interactionId: "question",
+        responseId: "response-client",
+        subjectRevision: 1,
+        value: { data: [] },
+      }),
+    /question Interaction can settle only the shared ask_user Call/,
+  );
+  await assert.rejects(
+    session.respondToInteractionWithTurnAttempt(
+      {
+        idempotencyKey: "wrapped",
+        interactionId: "question",
+        subjectRevision: 1,
+        value: {
+          data: {
+            ok: true,
+            status: "completed",
+            data: { answers: { scope: { answers: ["Shared"] } } },
+          },
+        },
+      },
+      { principal: { id: "user", type: "user" }, source: { channel: "test" } },
+      attempt,
+    ),
+    /ask_user response is invalid/,
+  );
+  assert.equal(store.attempts.length, 0);
+
+  await assert.rejects(
+    session.respondToInteractionWithTurnAttempt(
+      {
+        idempotencyKey: "incomplete",
+        interactionId: "question",
+        subjectRevision: 1,
+        value: { data: { answers: {} } },
+      },
+      { principal: { id: "user", type: "user" }, source: { channel: "test" } },
+      attempt,
+    ),
+    /answer every requested question/,
+  );
+  assert.equal(store.attempts.length, 0);
+
+  await session.respondToInteractionWithTurnAttempt(
+    {
+      idempotencyKey: "raw-answer",
+      interactionId: "question",
+      subjectRevision: 1,
+      value: { data: { answers: { scope: { answers: ["Shared"] } } } },
+    },
+    { principal: { id: "user", type: "user" }, source: { channel: "test" } },
+    attempt,
+  );
+
+  const view = (await session.load()).view;
+  assert.equal(view.interactions.question?.outcome, "accepted");
+  assert.equal(view.calls.ask?.outcome, "completed");
+  assert.deepEqual(view.calls.ask?.output, {
+    ok: true,
+    status: "completed",
+    data: { answers: { scope: { answers: ["Shared"] } } },
+  });
+  assert.deepEqual(view.calls.ask?.modelOutput, {
+    type: "text",
+    value: JSON.stringify({ answers: { scope: { answers: ["Shared"] } } }),
+  });
+  assert.equal(Object.keys(view.attempts).length, 0);
+  assert.equal(Object.keys(view.effects).length, 0);
+  assert.deepEqual(store.attempts, [attempt]);
+
+  const commitCount = store.commits.length;
+  await assert.rejects(
+    session.respondToInteractionWithTurnAttempt(
+      {
+        idempotencyKey: "stale-answer",
+        interactionId: "question",
+        subjectRevision: 1,
+        value: { data: { answers: { scope: { answers: ["Shared"] } } } },
+      },
+      { principal: { id: "user", type: "user" }, source: { channel: "test" } },
+      { ...attempt, attemptEpoch: 3, ownerToken: "owner-3" },
+    ),
+    RuntimeInteractionResponseStaleError,
+  );
+  assert.equal(store.commits.length, commitCount);
   assert.equal(store.attempts.length, 1);
 });

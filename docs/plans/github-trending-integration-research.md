@@ -13,7 +13,7 @@
 - 无成见：先判断"项目已有的是否够用"，只保留补空白或显著增强的，拒绝重复造轮子。
 - 官方优先：AI 决策以 AI SDK v7 官方能力为准（`ToolLoopAgent` / UIMessage / telemetry），耐久任务使用 Workflow DevKit 固定 functions。
 - 单 agent 优先：拒绝 role-play 多 agent 编排框架。
-- 复制标杆：优先采纳 Claude Code / Codex / Cursor / Vercel AI SDK 已验证的形态。
+- 复制标杆：优先采纳 Claude Code / Cursor / Vercel AI SDK 已验证的形态。
 - 无历史包袱：能对齐官方标准就对齐，不加兼容层。
 
 ## 二、现状快照（决定"什么才算空白"）
