@@ -95,7 +95,7 @@ export {
   withToolExposure,
 } from "./tools/core/manifest.js";
 export { AgentToolRegistry, AgentToolRouter, type ToolRoutingMode } from "./tools/core/registry.js";
-export { restoreToolLoadout } from "./tools/core/loadout.js";
+export { projectModelCatalog } from "./tools/core/loadout.js";
 export type * from "./tools/core/types.js";
 export * from "./tools/core/outcome.js";
 export {
@@ -371,3 +371,5 @@ export { modelRunOutcome } from "./session/execution.js";
 export { turnInputs } from "./protocol/session-projection/selectors.js";
 
 export { callModelRun } from "./protocol/session-projection/selectors.js";
+
+export { recordModelResult, type ModelStepEvent } from "./execution/session/model-result.js";

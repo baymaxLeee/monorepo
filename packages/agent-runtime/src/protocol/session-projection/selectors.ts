@@ -603,3 +603,12 @@ function sameSubject(a: InteractionSubject, b: InteractionSubject): boolean {
   const [bKey, bValue] = Object.entries(b)[0] ?? [];
   return aKey === bKey && aValue === bValue;
 }
+
+export function openingDelivery(view: SessionView, turnId: string, seen = new Set<string>()): DeliveryRow | undefined {
+  if (seen.has(turnId)) throw new Error(`Runtime Turn cause cycle at ${turnId}`);
+  seen.add(turnId);
+  const turn = view.turns[turnId];
+  if (turn === undefined) return undefined;
+  if ("deliveryId" in turn.cause) return view.deliveries[turn.cause.deliveryId];
+  return "turnId" in turn.cause ? openingDelivery(view, turn.cause.turnId, seen) : undefined;
+}

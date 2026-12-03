@@ -1,25 +1,68 @@
-import { getToolName, isToolUIPart, type UIMessage } from "ai";
+import { asSchema, type ToolSet } from "ai";
 
-function loadedNames(output: unknown): string[] {
-  if (!output || typeof output !== "object") return [];
-  if ("data" in output) return loadedNames(output.data);
-  if ("value" in output) return loadedNames(output.value);
-  if (!("tools" in output) || !Array.isArray(output.tools)) return [];
-  return output.tools.flatMap((tool) =>
-    tool && typeof tool === "object" && "name" in tool && typeof tool.name === "string" ? [tool.name] : [],
-  );
-}
+import { canonicalDigest } from "../../protocol/canonical.js";
+import { callTurn, conversation, openingDelivery } from "../../protocol/session-projection/selectors.js";
+import type { SessionView } from "../../protocol/session-projection/tables.js";
+import type { AgentToolRouter } from "./registry.js";
 
-/** Replays client-side tool-search discoveries in transcript order. The returned
- * order is append-only and is used as the schema order on the next Turn. */
-export function restoreToolLoadout(messages: readonly UIMessage[]): string[] {
-  const loaded = new Set<string>();
-  for (const message of messages) {
-    if (message.role !== "assistant") continue;
-    for (const part of message.parts) {
-      if (!isToolUIPart(part) || getToolName(part) !== "tool_search" || part.state !== "output-available") continue;
-      for (const name of loadedNames(part.output)) loaded.add(name);
+function discoveredTools(view: SessionView, before: number): string[] {
+  const turns = new Set(conversation(view).map((turn) => turn.turnId));
+  const discoveries: { position: number; index: number; output: unknown }[] = [];
+  for (const turnId of turns) {
+    const initial = openingDelivery(view, turnId);
+    if (!initial || initial.introducedAt >= before) continue;
+    for (const message of initial.history ?? []) {
+      if (message.role !== "assistant") continue;
+      for (const part of message.parts ?? []) {
+        if (part.type === "tool" && part.name === "tool_search" && part.error === undefined)
+          discoveries.push({ position: initial.introducedAt, index: initial.introducedIndex, output: part.output });
+      }
     }
   }
-  return [...loaded];
+  for (const call of Object.values(view.calls)) {
+    if (
+      call.capability.name === "tool_search" &&
+      call.outcome === "completed" &&
+      call.closedAt !== undefined &&
+      call.closedAt < before &&
+      turns.has(callTurn(view, call) ?? "")
+    ) {
+      discoveries.push({ position: call.closedAt, index: call.closedIndex!, output: call.output });
+    }
+  }
+  const names = new Set<string>();
+  for (const { output } of discoveries.sort((a, b) => a.position - b.position || a.index - b.index)) {
+    if (!output || typeof output !== "object" || !("tools" in output) || !Array.isArray(output.tools)) continue;
+    for (const entry of output.tools) if (entry && typeof entry.name === "string") names.add(entry.name);
+  }
+  return [...names];
+}
+
+/** Freeze the schema surface for one sampling request from the committed Session view. */
+export async function projectModelCatalog(
+  catalog: Pick<AgentToolRouter, "tools" | "toolOrder" | "manifests">,
+  view: SessionView,
+  before = view.position,
+) {
+  const discovered = discoveredTools(view, before);
+  const direct = catalog.toolOrder.filter((name) => !catalog.tools[name]?.deferLoading);
+  const loaded = discovered.filter((name) => catalog.toolOrder.includes(name) && catalog.tools[name]?.deferLoading);
+  const toolOrder = [...direct, ...loaded];
+  const tools: ToolSet = Object.fromEntries(
+    toolOrder.map((name) => {
+      const { deferLoading: _deferred, ...definition } = catalog.tools[name]!;
+      return [name, definition];
+    }),
+  );
+  const contracts = await Promise.all(
+    catalog.manifests.map(async (manifest) => ({
+      name: manifest.name,
+      exposure: manifest.exposure,
+      planning: manifest.planning,
+      policy: manifest.policy,
+      description: manifest.tool?.description,
+      schema: manifest.tool && (await asSchema(manifest.tool.inputSchema).jsonSchema),
+    })),
+  );
+  return { tools, activeTools: toolOrder, toolOrder, digest: canonicalDigest({ contracts, toolOrder }) };
 }

@@ -1168,7 +1168,6 @@ CREATE TABLE public.session_artifact_occurrences (
     attempt_epoch bigint NOT NULL CHECK (attempt_epoch >= 0),
     call_id varchar(128) NOT NULL,
     artifact_index integer NOT NULL CHECK (artifact_index >= 0),
-    workspace_effect_id varchar(64) NOT NULL,
     file_id varchar(32) NOT NULL,
     asset_id uuid NOT NULL,
     revision_id uuid NOT NULL,
@@ -1186,9 +1185,6 @@ CREATE TABLE public.session_artifact_occurrences (
     CONSTRAINT fk_session_artifact_occurrences_file
         FOREIGN KEY (session_id, file_id)
         REFERENCES public.session_files(session_id, id) ON DELETE CASCADE,
-    CONSTRAINT fk_session_artifact_occurrences_workspace_effect
-        FOREIGN KEY (session_id, turn_id, workspace_effect_id)
-        REFERENCES public.session_workspace_effects(session_id, turn_id, id),
     CONSTRAINT artifact_occurrences_sha256_check CHECK (sha256 ~ '^[a-f0-9]{64}$')
 );
 

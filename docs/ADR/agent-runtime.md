@@ -119,7 +119,7 @@ compaction 只替换 model projection，不删除 canonical history。失败必�
 
 一个工具只有一份共享 name、schema、description、policy、planning metadata、UI metadata 和 terminal outcome。Cloud/Desktop 分别注入 implementation port，不能复制近似 manifest。
 
-小核心是 exposure contract，不是固定工具名单：初始 ModelRun 保留完成读、改、执行、检索、规划、澄清所需的稳定能力；其余通过 `tool_search` 延迟加载。catalog 在 Turn/ModelRun boundary 冻结并持久化 digest，恢复时重建相同 loadout。延迟加载不改变 approval、execution 或可用权限。
+小核心是 exposure contract，不是固定工具名单：初始 ModelRun 保留完成读、改、执行、检索、规划、澄清所需的稳定能力；其余通过 `tool_search` 延迟加载。catalog 在 Turn/ModelRun boundary 冻结并持久化 digest，恢复时重建相同 loadout。共享内核从选中分支的已提交 CallResult 和导入历史恢复发现顺序，把允许暴露的定义交给本次单步采样。恢复校验使用边界的历史位置。工具搜索由 Runtime executor 执行。
 
 工具按执行 owner 分三类：
 
@@ -133,7 +133,7 @@ compaction 只替换 model projection，不删除 canonical history。失败必�
 
 模型与工具继续投影为官方 AI SDK UIMessage parts；自定义 `data-*` 只表达官方原语没有覆盖的持久产品事实，并遵守 [Chat UIMessage stream contract](../../schemas/streaming/chat-uimessage-stream.md)。
 
-一个逻辑 Turn 对应一个稳定 assistant UIMessage 容器。Call 的 requested/started/progress/ settled 和 Interaction 的 opened/settled 可以跨 HTTP 连接持续，但重连只能从 journal/materialized snapshot 恢复，客户端不能覆盖服务器已提交的 tool part 或 `toolCallId`。
+一个逻辑 Turn 对应一个稳定 assistant UIMessage 容器。时间线保留各次采样的过程输出，Turn 终结直接提交当前投影的 reply。Call 的 requested/started/progress/ settled 和 Interaction 的 opened/settled 可以跨 HTTP 连接持续，但重连只能从 journal/materialized snapshot 恢复，客户端不能覆盖服务器已提交的 tool part 或 `toolCallId`。
 
 页面切换只释放订阅；显式 Stop 才取消 Turn。早到、重复或属于旧 attempt 的 settlement 必须幂等拒绝或返回原结果。
 

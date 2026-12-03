@@ -16,8 +16,6 @@ import {
   createModelStreamRetryPolicy,
   createPortableToolRegistry,
   ExecPolicy,
-  freezeProviderOptions,
-  providerToolSettlements,
   freezeToolResultOutput,
   isToolOutcome,
   permissionProfileForAuthorizationMode,
@@ -26,9 +24,10 @@ import {
   projectSessionUIMessages,
   resolveContextWindow,
   RUNTIME_CONTEXT_PROJECTION_VERSION,
-  modelRunOutcome,
+  recordModelResult,
+  type ModelStepEvent,
   ModelRunPreview,
-  restoreToolLoadout,
+  projectModelCatalog,
   runtimeTokenUsage,
   RuntimeContextChangeExecution,
   SessionExecution,
@@ -36,7 +35,6 @@ import {
   toolPolicyFromMetadata,
   AtomicToolExecutor,
   type AgentPluginContext,
-  type AgentToolManifest,
   type ApprovalReviewRequest,
   type DelegationControlPort,
   type ContextCompactionEvent,
@@ -47,20 +45,17 @@ import {
   type SessionServices,
   type ResolvedTurnPluginSnapshot,
   type RuntimeModelRunResult,
-  type RuntimeRecordedCall,
-  type RuntimeRecordedContent,
   type SessionCallPlan,
   type SessionHostPorts,
   type SessionProgramScope,
   type StoredRuntimeSession,
-  type Usage,
 } from "@repo/agent-runtime";
 import { type ModelMessage, type ToolSet, type UIMessage, type UIMessageChunk } from "ai";
 
 import type { LocalSessionSnapshot } from "../../contracts/bridge.generated";
 import type { InferenceConfig, ReasoningEffort } from "../../contracts/inference.generated";
 import { attachmentDirectory } from "./attachments";
-import { localExecutionTools } from "./execution-tools";
+import { localExecutionEnvironment, localExecutionTools } from "./execution-tools";
 import type { LocalJournal, LocalTurnRecoveryBoundary } from "./journal";
 import { resolveDesktopPlugins } from "./local-plugins";
 import {
@@ -71,13 +66,6 @@ import {
 } from "./media-tools";
 import { relayModel, type RelayCall } from "./relay-model";
 import type { LocalWorkspaces } from "./workspace";
-
-interface ModelStepEvent {
-  readonly content: readonly any[];
-  readonly finishReason: string;
-  readonly response: { readonly id: string };
-  readonly usage: unknown;
-}
 
 export interface DesktopKernelHostInput {
   readonly sessionSnapshot: LocalSessionSnapshot;
@@ -128,18 +116,6 @@ function errorInfo(error: unknown, code = "DESKTOP_TOOL_FAILED"): ErrorInfo {
     : { code, message: typeof error === "string" ? error : String(error) };
 }
 
-function runtimeUsage(usage: unknown): Usage {
-  const value = usage && typeof usage === "object" ? (usage as Record<string, unknown>) : {};
-  const input = value.inputTokenDetails as Record<string, unknown> | undefined;
-  const number = (candidate: unknown) => (typeof candidate === "number" && Number.isFinite(candidate) ? candidate : 0);
-  return {
-    inputTokens: number(value.inputTokens),
-    outputTokens: number(value.outputTokens),
-    cacheReadTokens: number(input?.cacheReadTokens),
-    cacheWriteTokens: number(input?.cacheWriteTokens),
-  };
-}
-
 function effectClass(metadata: unknown): "read" | "write" | "destructive" | "unknown" {
   const effect = toolPolicyFromMetadata(metadata)?.effect;
   if (effect === "none" || effect === "read") return "read";
@@ -182,15 +158,11 @@ async function modelOutputForTool(definition: ToolSet[string], callId: string, i
 export class DesktopKernelHost implements SessionHostPorts, AsyncDisposable {
   readonly #input: DesktopKernelHostInput;
   readonly #resources = new AsyncDisposableStack();
-  #tools: ReturnType<typeof buildAgentToolRouter>;
+  readonly #tools: ReturnType<typeof buildAgentToolRouter>;
   readonly #executor: AtomicToolExecutor;
-  readonly #staticManifests: AgentToolManifest[];
-  readonly #pluginManifests: AgentToolManifest[];
   readonly #instructionSkills: NonNullable<InstructionContributions["skills"]>;
-  readonly #attachmentRoot: string;
   readonly #reviewerBinding: { model: ReturnType<typeof relayModel> };
   #instructions: string;
-  readonly #catalogRevision: string;
   readonly #workspaceGeneration: string;
   #config: InferenceConfig;
   #preparedSettingsRevision: number;
@@ -200,29 +172,21 @@ export class DesktopKernelHost implements SessionHostPorts, AsyncDisposable {
   private constructor(
     input: DesktopKernelHostInput,
     tools: ReturnType<typeof buildAgentToolRouter>,
-    staticManifests: AgentToolManifest[],
-    pluginManifests: AgentToolManifest[],
     executor: AtomicToolExecutor,
     config: InferenceConfig,
     settingsRevision: number,
     instructions: string,
     instructionSkills: NonNullable<InstructionContributions["skills"]>,
-    attachmentRoot: string,
     reviewerBinding: { model: ReturnType<typeof relayModel> },
-    catalogRevision: string,
   ) {
     this.#input = input;
     this.#tools = tools;
-    this.#staticManifests = staticManifests;
-    this.#pluginManifests = pluginManifests;
     this.#executor = executor;
     this.#config = config;
     this.#preparedSettingsRevision = settingsRevision;
     this.#instructions = instructions;
     this.#instructionSkills = instructionSkills;
-    this.#attachmentRoot = attachmentRoot;
     this.#reviewerBinding = reviewerBinding;
-    this.#catalogRevision = catalogRevision;
     this.#workspaceGeneration = canonicalDigest(input.sessionSnapshot.workspace);
   }
 
@@ -337,9 +301,7 @@ export class DesktopKernelHost implements SessionHostPorts, AsyncDisposable {
       attachmentRoot,
     );
     const staticManifests = [...portable.manifests, ...media];
-    const tools = buildAgentToolRouter([...staticManifests, ...executionManifests], pluginSet.manifests, {
-      loadedTools: [],
-    });
+    const tools = buildAgentToolRouter([...staticManifests, ...executionManifests], pluginSet.manifests);
     const instructions = buildInstructionPlan({
       modelInstructions: config.instructions,
       input: { memories: [] },
@@ -349,22 +311,19 @@ export class DesktopKernelHost implements SessionHostPorts, AsyncDisposable {
     const host = new DesktopKernelHost(
       input,
       tools,
-      staticManifests,
-      pluginSet.manifests,
       executor,
       config,
       settings.revision,
       instructions,
       portable.skills,
-      attachmentRoot,
       reviewerBinding,
-      catalogRevision,
     );
     hostRef.current = host;
     host.#resources.defer(() => pluginSet.dispose());
     host.#resources.defer(() => executor.close());
     try {
-      if (input.recoveryBoundary) host.validateRecoveryBinding(await host.recoveryBinding());
+      if (input.recoveryBoundary)
+        host.validateRecoveryBinding(await host.recoveryBinding(input.recoveryBoundary.historyRevision));
       else await host.persistRecoveryBoundary(-1, null);
       return host;
     } catch (error) {
@@ -390,7 +349,7 @@ export class DesktopKernelHost implements SessionHostPorts, AsyncDisposable {
         this.#input.session.forTurnAttempt(turnId, this.#input.attemptEpoch),
         turnId,
         this.#input.attemptEpoch,
-        this.#catalogRevision,
+        (callId && view.calls[callId]?.catalogRevision) || (await projectModelCatalog(this.#tools, view)).digest,
         `settings:${settings.revision}`,
         permissionProfileIdForAuthorizationMode(settings.authorizationMode),
         this.#workspaceGeneration,
@@ -430,17 +389,11 @@ export class DesktopKernelHost implements SessionHostPorts, AsyncDisposable {
       workspaceRoot: this.#input.sessionSnapshot.workspace,
     });
     const permission = permissionProfileForAuthorizationMode(settings.authorizationMode, workspacePermission.profile);
-    const { environment, executionManifests } = localExecutionTools(
+    const environment = localExecutionEnvironment(
       { workspace: this.#input.sessionSnapshot.workspace, authorizationMode: settings.authorizationMode },
-      this.#input.workspaces,
       { id: permissionProfileIdForAuthorizationMode(settings.authorizationMode), profile: permission },
-      this.#executor,
-      this.#attachmentRoot,
     );
-    const loadedTools = restoreToolLoadout(projectSessionUIMessages(scope.view));
-    this.#tools = buildAgentToolRouter([...this.#staticManifests, ...executionManifests], this.#pluginManifests, {
-      loadedTools,
-    });
+    const modelCatalog = await projectModelCatalog(this.#tools, scope.view);
     this.#instructions = buildInstructionPlan({
       modelInstructions: this.#config.instructions,
       input: { memories: [] },
@@ -482,13 +435,13 @@ export class DesktopKernelHost implements SessionHostPorts, AsyncDisposable {
       context: {
         generation: {
           instructionDigest: canonicalDigest(this.#instructions),
-          toolCatalogDigest: this.#catalogRevision,
+          toolCatalogDigest: modelCatalog.digest,
           workspaceDigest: this.#workspaceGeneration,
           compactorVersion: RUNTIME_CONTEXT_PROJECTION_VERSION,
         },
         stored,
         model,
-        tools: this.#tools.tools,
+        tools: modelCatalog.tools,
         limits: this.#config,
         compactionRetry: retry,
         instructions: this.#instructions,
@@ -535,15 +488,15 @@ export class DesktopKernelHost implements SessionHostPorts, AsyncDisposable {
         const agent = createModelRun({
           id: "desktop-model-run",
           model,
-          tools: this.#tools.tools,
-          activeTools: this.#tools.activeTools,
-          toolOrder: this.#tools.toolOrder,
+          tools: modelCatalog.tools,
+          activeTools: modelCatalog.activeTools,
+          toolOrder: modelCatalog.toolOrder,
           maxOutputTokens: this.#config.maxOutputTokens,
           maxRetries: 0,
           middleware: [modelRetry.middleware],
           instructions: this.#instructions,
           onStepEnd: (event) => {
-            step = event as unknown as ModelStepEvent;
+            step = event;
           },
         });
         const result = await agent.stream({ messages, abortSignal: runSignal });
@@ -561,7 +514,14 @@ export class DesktopKernelHost implements SessionHostPorts, AsyncDisposable {
         );
         await preview.publish(stream, signal);
         if (step === undefined) throw new Error("single Desktop ModelRun ended without a provider step result");
-        const modelResult = this.#modelResult(stepNumber, step, preview);
+        const modelResult = recordModelResult(
+          this.#input.sessionSnapshot.id,
+          this.#input.sessionSnapshot.turnId!,
+          stepNumber,
+          step,
+          preview,
+          modelCatalog.tools,
+        );
         if (modelResult.usage && modelResult.usage.inputTokens > 0) {
           publishContextUsage(modelResult.usage.inputTokens, false);
         }
@@ -609,13 +569,13 @@ export class DesktopKernelHost implements SessionHostPorts, AsyncDisposable {
     return tracked.value;
   }
 
-  private async recoveryBinding() {
+  private async recoveryBinding(before?: number) {
     const projection = await this.#input.session.load();
     return {
       sourceHistoryRevision: projection.position,
       sourceHistoryDigest: canonicalDigest(projectSessionUIMessages(projection.view)),
       instructionDigest: canonicalDigest(this.#instructions),
-      toolCatalogDigest: this.#catalogRevision,
+      toolCatalogDigest: (await projectModelCatalog(this.#tools, projection.view, before)).digest,
       workspaceDigest: this.#workspaceGeneration,
       compactorVersion: RUNTIME_CONTEXT_PROJECTION_VERSION,
       remoteBinding: null,
@@ -781,94 +741,5 @@ export class DesktopKernelHost implements SessionHostPorts, AsyncDisposable {
 
   async [Symbol.asyncDispose]() {
     await this.#resources.disposeAsync();
-  }
-
-  #modelResult(stepNumber: number, event: ModelStepEvent, preview: ModelRunPreview): RuntimeModelRunResult {
-    const parts: NonNullable<RuntimeModelRunResult["parts"]>[number][] = [];
-    let fileOrdinal = 0;
-    const reasoning = preview.reasoningIds();
-    const settlements = providerToolSettlements(event.content);
-    for (const [ordinal, part] of event.content.entries()) {
-      if (part.type === "tool-call") {
-        const toolMetadata = part.toolMetadata ?? this.#tools.tools[part.toolName]?.metadata;
-        const policy = toolPolicyFromMetadata(toolMetadata);
-        const call: RuntimeRecordedCall = {
-          callId: part.toolCallId,
-          name: part.toolName,
-          input: part.input,
-          ordinal,
-          label: part.title,
-          inputError:
-            part.dynamic === true && part.invalid === true ? errorInfo(part.error, "INVALID_TOOL_INPUT") : undefined,
-          executionOwner: part.providerExecuted ? "provider" : policy?.execution === "client" ? "client" : "runtime",
-          providerOptions: freezeProviderOptions(part.providerMetadata),
-          toolMetadata,
-        };
-        parts.push({
-          type: "call",
-          call,
-          providerSettlement: settlements.get(call.callId),
-          ...(call.executionOwner === "client" && !call.inputError && call.name === "ask_user"
-            ? {
-                interaction: {
-                  interactionId: `interaction_${canonicalDigest({
-                    sessionId: this.#input.sessionSnapshot.id,
-                    turnId: this.#input.sessionSnapshot.turnId,
-                    callId: call.callId,
-                  })}`,
-                  call,
-                  subjectRevision: 1,
-                  request: {
-                    kind: "question" as const,
-                    prompt: "Answer the requested questions.",
-                  },
-                },
-              }
-            : {}),
-        });
-        continue;
-      }
-      const content: RuntimeRecordedContent | undefined =
-        part.type === "text" || part.type === "reasoning"
-          ? {
-              partId:
-                part.type === "reasoning"
-                  ? reasoning.shift()!
-                  : `${this.#input.sessionSnapshot.turnId}:model:${stepNumber}:content:${ordinal}`,
-              kind: part.type,
-              phase: "reply",
-              value: part.text,
-              ordinal,
-              providerOptions: freezeProviderOptions(part.providerMetadata),
-            }
-          : part.type === "file" || part.type === "reasoning-file"
-            ? {
-                partId: `${this.#input.sessionSnapshot.turnId}:model:${stepNumber}:content:${ordinal}`,
-                kind: part.type,
-                phase: "reply",
-                value: preview.file(fileOrdinal++),
-                mediaType: part.file.mediaType,
-                ordinal,
-                providerOptions: freezeProviderOptions(part.providerMetadata),
-              }
-            : part.type === "source"
-              ? {
-                  partId: `${this.#input.sessionSnapshot.turnId}:model:${stepNumber}:content:${ordinal}`,
-                  kind: "source",
-                  phase: "reply",
-                  value: part,
-                  ordinal,
-                }
-              : undefined;
-      if (content) parts.push({ type: "content", content });
-    }
-    return {
-      stepNumber,
-      finishReason: event.finishReason,
-      generationId: event.response.id,
-      outcome: modelRunOutcome(event.finishReason),
-      parts,
-      usage: runtimeUsage(event.usage),
-    };
   }
 }

@@ -1,27 +1,33 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { generateText, isStepCount, tool, type ToolSet } from "ai";
+import { tool, type Tool } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { z } from "zod";
 
-import { manifestsToTools } from "../core/manifest.js";
-import { createToolSearchManifest } from "./tool-search.js";
+import { createModelRun } from "../../execution/session/model-call.js";
+import { emptySessionView, foldLine } from "../../protocol/session-projection/fold.js";
+import { buildAgentToolRouter } from "../core/catalog.js";
+import { projectModelCatalog } from "../core/loadout.js";
+import { defineAgentTool, withToolExposure } from "../core/manifest.js";
 
-test("native tool search discovers deferred tools without activating excluded tools", async () => {
-  const deferred = tool({
-    description: "Read a public page",
-    deferLoading: true,
-    inputSchema: z.object({}),
-    execute: async () => "page",
-  });
+test("only a committed discovery exposes a deferred schema in a fresh ModelRun", async () => {
+  const optional = withToolExposure(
+    defineAgentTool(
+      "image",
+      tool({ description: "Generate an image", inputSchema: z.object({}) }),
+      { capability: "media", effect: "add", execution: "inline", trust: "closed" },
+      { summary: "Generate image" },
+    ),
+    "deferred",
+  );
+  const router = buildAgentToolRouter([optional], []);
+  const view = emptySessionView();
+  const initial = await projectModelCatalog(router, view);
   const model = new MockLanguageModelV4({
     doGenerate: async () => ({
-      content:
-        model.doGenerateCalls.length === 1
-          ? [{ type: "tool-call", toolCallId: "search", toolName: "tool_search", input: '{"query":"public page"}' }]
-          : [{ type: "text", text: "done" }],
-      finishReason: { unified: model.doGenerateCalls.length === 1 ? "tool-calls" : "stop", raw: undefined },
+      content: [{ type: "tool-call", toolCallId: "c", toolName: "tool_search", input: '{"query":"image"}' }],
+      finishReason: { unified: "tool-calls", raw: undefined },
       usage: {
         inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
         outputTokens: { total: 1, text: 1, reasoning: 0 },
@@ -29,20 +35,33 @@ test("native tool search discovers deferred tools without activating excluded to
       warnings: [],
     }),
   });
-  const tools: ToolSet = { ...manifestsToTools([createToolSearchManifest()]), web_fetch: deferred, excluded: deferred };
-  const result = await generateText({
-    model,
-    tools,
-    activeTools: ["tool_search", "web_fetch"],
-    prompt: "Find a tool to read a public page",
-    stopWhen: isStepCount(2),
-  });
-  assert.deepEqual(
-    model.doGenerateCalls[0].tools?.map((item) => item.name),
-    ["tool_search"],
+  const result = await createModelRun({ model, ...initial }).generate({ prompt: "Find image" });
+  assert.equal(result.toolResults.length, 0);
+  assert.ok(!model.doGenerateCalls[0].tools?.some((t) => t.name === "image"));
+  const output = await (router.tools.tool_search as Tool<{ query: string }, unknown>).execute!(
+    { query: "image" },
+    { toolCallId: "c", messages: [], context: {} },
   );
-  assert.deepEqual(model.doGenerateCalls[1].tools?.map((item) => item.name).sort(), ["tool_search", "web_fetch"]);
-  assert.deepEqual(result.steps[0].toolResults[0].output, {
-    tools: [{ name: "web_fetch", description: "Read a public page" }],
-  });
+  assert.deepEqual(
+    (output as { tools: { name: string }[] }).tools.map((t) => t.name),
+    ["image"],
+  );
+  const imported = { role: "assistant", text: "", parts: [{ type: "tool", name: "tool_search", output }] };
+  foldLine(
+    view,
+    {
+      at: new Date().toISOString(),
+      facts: [
+        { type: "session.started", data: {} },
+        { type: "delivery.admitted", data: { deliveryId: "d", history: [imported] } },
+        { type: "turn.started", data: { turnId: "t", cause: { deliveryId: "d" }, follows: null } },
+        { type: "delivery.consumed", data: { turnId: "t", deliveryId: "d", parts: [], history: [imported] } },
+      ],
+    } as Parameters<typeof foldLine>[1],
+    0,
+  );
+  const next = await projectModelCatalog(router, view);
+  await createModelRun({ model, ...next }).generate({ prompt: "Next request" });
+  assert.ok(model.doGenerateCalls[1].tools?.some((t) => t.name === "image"));
+  assert.notEqual(initial.digest, next.digest);
 });

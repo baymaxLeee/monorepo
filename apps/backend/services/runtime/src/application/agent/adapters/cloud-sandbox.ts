@@ -25,7 +25,6 @@ import {
   deleteWorkspaceSessionFile,
   listSessionFiles,
   publishSessionFile,
-  recordArtifactOccurrence,
   saveSessionFile,
   type SessionFile,
 } from "../../session-files.js";
@@ -60,7 +59,6 @@ export interface SandboxDependencies {
   publish: typeof publishSessionFile;
   update: typeof saveSessionFile;
   delete: typeof deleteWorkspaceSessionFile;
-  occurrence: typeof recordArtifactOccurrence;
   execution: SandboxExecutionLifecycle;
 }
 
@@ -73,7 +71,6 @@ const defaults: SandboxDependencies = {
   publish: publishSessionFile,
   update: saveSessionFile,
   delete: deleteWorkspaceSessionFile,
-  occurrence: recordArtifactOccurrence,
   execution: sandboxExecutionLifecycle,
 };
 
@@ -982,12 +979,9 @@ rm -- ${shellQuote(absolute)}`,
       .slice(0, 32);
     const effectId = createHash("sha256").update(`artifact-workspace-effect:${occurrenceId}`).digest("hex");
     const occurrence = {
-      sessionId: this.context.sessionId,
-      sandboxAttempt: this.context,
       occurrenceId,
       callId: publication.toolCallId,
       artifactIndex: publication.artifactIndex,
-      workspaceEffectId: effectId,
     };
     const workspaceEffect = {
       id: effectId,
@@ -1009,6 +1003,7 @@ rm -- ${shellQuote(absolute)}`,
           writerId: this.context.runId,
           sandboxAttempt: this.context,
           workspaceEffect,
+          publication: occurrence,
         },
         async (idempotencyKey, current, claim) => {
           const storage = this.deps.asset();
@@ -1037,7 +1032,6 @@ rm -- ${shellQuote(absolute)}`,
           }
         },
       );
-      await this.deps.occurrence(occurrence, file);
       return publishedFileResult(file, true);
     }
     const body = await this.deps.sandbox().download(session.id, this.scope, path, this.operationSignal(signal));
@@ -1067,8 +1061,8 @@ rm -- ${shellQuote(absolute)}`,
         writerId: this.context.runId,
         sandboxAttempt: this.context,
         workspaceEffect,
+        publication: occurrence,
       });
-      await this.deps.occurrence(occurrence, file);
       return publishedFileResult(file, false);
     } finally {
       if (!body.locked) await body.cancel().catch(() => {});

@@ -18,7 +18,7 @@
     "tags": {
       "app": {
         "dependencies": {
-          "allow": ["ui", "data", "runtime", "util", "feature"]
+          "allow": ["ui", "data", "runtime", "runtime-core", "util", "feature"]
         },
         "dependents": {
           "allow": []
@@ -31,10 +31,15 @@
       },
       "data": {
         "dependencies": {
-          "allow": ["runtime", "util"]
+          "allow": ["runtime", "runtime-core", "util"]
         }
       },
       "runtime": {
+        "dependencies": {
+          "allow": ["runtime-core", "util"]
+        }
+      },
+      "runtime-core": {
         "dependencies": {
           "allow": ["util"]
         }
@@ -46,7 +51,7 @@
       },
       "feature": {
         "dependencies": {
-          "allow": ["ui", "data", "runtime", "util"]
+          "allow": ["ui", "data", "runtime", "runtime-core", "util"]
         }
       }
     }

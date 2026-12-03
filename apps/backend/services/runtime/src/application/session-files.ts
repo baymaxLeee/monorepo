@@ -44,6 +44,7 @@ type FileScope = {
   sessionId: string;
   sandboxAttempt?: WorkspaceAttempt;
   workspaceEffect?: WorkspaceEffectContext;
+  publication?: ArtifactOccurrenceContext;
 };
 
 export interface WorkspaceEffectContext {
@@ -56,7 +57,6 @@ export interface ArtifactOccurrenceContext {
   occurrenceId: string;
   callId: string;
   artifactIndex: number;
-  workspaceEffectId: string;
 }
 
 type ChatTransaction = Parameters<Parameters<ReturnType<typeof getDb>["transaction"]>[0]>[0];
@@ -329,6 +329,7 @@ export async function publishSessionFile(
       }
       const file = toSessionFile(existing);
       await recordWorkspaceEffect(tx, input, "create", null, file);
+      await recordArtifactOccurrence(tx, input, file);
       if (input.sandboxAttempt && input.checkedOut !== false)
         await recordWorkspaceCheckout(input.sessionId, input.sandboxAttempt, file, tx);
       return file;
@@ -379,6 +380,7 @@ export async function publishSessionFile(
       .where(eq(sessions.id, input.sessionId));
     const file = toSessionFile(row);
     await recordWorkspaceEffect(tx, input, "create", null, file);
+    await recordArtifactOccurrence(tx, input, file);
     if (input.sandboxAttempt && input.checkedOut !== false)
       await recordWorkspaceCheckout(input.sessionId, input.sandboxAttempt, file, tx);
     return file;
@@ -532,6 +534,7 @@ async function prepareSessionFileSave(input: SessionFileSaveInput): Promise<Save
       return { kind: "conflict", currentEtag: current.etag };
     }
     if (row.sha256 === input.contentSha256) {
+      await recordArtifactOccurrence(tx, input, current);
       await tx
         .update(sessionFileSaveOperations)
         .set({ status: "succeeded", leaseUntil: null, resultJson: { ...current }, updatedAt: now })
@@ -658,6 +661,7 @@ export async function saveSessionFile(
     if (!updated) throw new Error("session file update returned no row");
     const file = toSessionFile(updated);
     await recordWorkspaceEffect(tx, input, "update", toSessionFile(row), file);
+    await recordArtifactOccurrence(tx, input, file);
     const claimRows = await tx
       .update(assetClaimIntents)
       .set({
@@ -740,71 +744,55 @@ export async function deleteWorkspaceSessionFile(
   });
 }
 
-export async function recordArtifactOccurrence(
-  input: FileScope & ArtifactOccurrenceContext,
-  file: SessionFile,
-): Promise<void> {
+async function recordArtifactOccurrence(tx: ChatTransaction, input: FileScope, file: SessionFile): Promise<void> {
+  const publication = input.publication;
+  if (!publication) return;
   if (!input.sandboxAttempt) throw new Error("artifact occurrence requires a sandbox attempt");
   if (
-    !/^[a-f0-9]{32}$/u.test(input.occurrenceId) ||
-    input.callId.length < 1 ||
-    input.callId.length > 128 ||
-    !Number.isSafeInteger(input.artifactIndex) ||
-    input.artifactIndex < 0
+    !/^[a-f0-9]{32}$/u.test(publication.occurrenceId) ||
+    publication.callId.length < 1 ||
+    publication.callId.length > 128 ||
+    !Number.isSafeInteger(publication.artifactIndex) ||
+    publication.artifactIndex < 0
   ) {
     throw new RequestError("invalid artifact occurrence identity");
   }
-  await getDb().transaction(async (tx) => {
-    await lockFileWriter(tx, input);
-    const [effect] = await tx
-      .select({ id: sessionWorkspaceEffects.id })
-      .from(sessionWorkspaceEffects)
-      .where(
-        and(
-          eq(sessionWorkspaceEffects.sessionId, input.sessionId),
-          eq(sessionWorkspaceEffects.turnId, input.sandboxAttempt!.runId),
-          eq(sessionWorkspaceEffects.id, input.workspaceEffectId),
-        ),
-      );
-    if (!effect) throw new Error("artifact publication requires its committed workspace effect");
-    await tx
-      .insert(sessionArtifactOccurrences)
-      .values({
-        id: input.occurrenceId,
-        sessionId: input.sessionId,
-        turnId: input.sandboxAttempt!.runId,
-        attemptEpoch: BigInt(input.sandboxAttempt!.attemptEpoch),
-        callId: input.callId,
-        artifactIndex: input.artifactIndex,
-        workspaceEffectId: effect.id,
-        fileId: file.id,
-        assetId: file.asset_id,
-        revisionId: file.revision_id,
-        sha256: file.sha256,
-        workspacePath: file.workspace_path,
-        createdAt: new Date(),
-      })
-      .onConflictDoNothing({ target: sessionArtifactOccurrences.id });
-    const [stored] = await tx
-      .select()
-      .from(sessionArtifactOccurrences)
-      .where(eq(sessionArtifactOccurrences.id, input.occurrenceId));
-    if (
-      !stored ||
-      stored.sessionId !== input.sessionId ||
-      stored.turnId !== input.sandboxAttempt!.runId ||
-      stored.attemptEpoch !== BigInt(input.sandboxAttempt!.attemptEpoch) ||
-      stored.callId !== input.callId ||
-      stored.artifactIndex !== input.artifactIndex ||
-      stored.fileId !== file.id ||
-      stored.assetId !== file.asset_id ||
-      stored.revisionId !== file.revision_id ||
-      stored.sha256 !== file.sha256 ||
-      stored.workspacePath !== file.workspace_path
-    ) {
-      throw new ConflictError("artifact occurrence identity was already used for a different revision");
-    }
-  });
+  await tx
+    .insert(sessionArtifactOccurrences)
+    .values({
+      id: publication.occurrenceId,
+      sessionId: input.sessionId,
+      turnId: input.sandboxAttempt!.runId,
+      attemptEpoch: BigInt(input.sandboxAttempt!.attemptEpoch),
+      callId: publication.callId,
+      artifactIndex: publication.artifactIndex,
+      fileId: file.id,
+      assetId: file.asset_id,
+      revisionId: file.revision_id,
+      sha256: file.sha256,
+      workspacePath: file.workspace_path,
+      createdAt: new Date(),
+    })
+    .onConflictDoNothing({ target: sessionArtifactOccurrences.id });
+  const [stored] = await tx
+    .select()
+    .from(sessionArtifactOccurrences)
+    .where(eq(sessionArtifactOccurrences.id, publication.occurrenceId));
+  if (
+    !stored ||
+    stored.sessionId !== input.sessionId ||
+    stored.turnId !== input.sandboxAttempt!.runId ||
+    stored.attemptEpoch !== BigInt(input.sandboxAttempt!.attemptEpoch) ||
+    stored.callId !== publication.callId ||
+    stored.artifactIndex !== publication.artifactIndex ||
+    stored.fileId !== file.id ||
+    stored.assetId !== file.asset_id ||
+    stored.revisionId !== file.revision_id ||
+    stored.sha256 !== file.sha256 ||
+    stored.workspacePath !== file.workspace_path
+  ) {
+    throw new ConflictError("artifact occurrence identity was already used for a different revision");
+  }
 }
 
 export async function releaseSessionFileClaims(tx: ChatTransaction, scope: FileScope): Promise<void> {

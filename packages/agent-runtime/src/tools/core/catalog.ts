@@ -64,7 +64,7 @@ export function createPortableToolRegistry<CONTEXT extends Record<string, unknow
 export function buildAgentToolRouter(
   builtins: AgentToolManifest[],
   plugins: AgentToolManifest[],
-  options: { mode?: ToolRoutingMode; loadedTools?: readonly string[]; effectJournal?: ToolEffectJournal } = {},
+  options: { mode?: ToolRoutingMode; effectJournal?: ToolEffectJournal } = {},
 ) {
   const registry = new AgentToolRegistry();
   registry.registerAll(builtins);

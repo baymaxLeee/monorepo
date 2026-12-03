@@ -42,9 +42,7 @@ export class AgentToolRegistry {
     for (const manifest of manifests) this.register(manifest);
   }
 
-  finalize(
-    options: { mode?: ToolRoutingMode; loadedTools?: readonly string[]; effectJournal?: ToolEffectJournal } = {},
-  ): AgentToolRouter {
+  finalize(options: { mode?: ToolRoutingMode; effectJournal?: ToolEffectJournal } = {}): AgentToolRouter {
     return new AgentToolRouter([...this.#entries.values()], options);
   }
 }
@@ -67,28 +65,19 @@ export class AgentToolRouter {
 
   constructor(
     input: readonly AgentToolManifest[],
-    options: { mode?: ToolRoutingMode; loadedTools?: readonly string[]; effectJournal?: ToolEffectJournal } = {},
+    options: { mode?: ToolRoutingMode; effectJournal?: ToolEffectJournal } = {},
   ) {
     const mode = options.mode ?? "code-mode";
-    const loadedOrder = [...new Set(options.loadedTools ?? [])];
-    const loaded = new Set(loadedOrder);
     const available = input
       .filter((manifest) => manifest.tool && manifest.availability === "available")
-      .map((manifest) => {
-        const exposure = exposureForMode(manifest, mode);
-        if (!loaded.has(manifest.name)) return { ...manifest, exposure };
-        if (exposure === "deferred") return { ...manifest, exposure: "direct" as const };
-        if (exposure === "deferred-model-only") return { ...manifest, exposure: "direct-model-only" as const };
-        return { ...manifest, exposure };
-      });
+      .map((manifest) => ({ ...manifest, exposure: exposureForMode(manifest, mode) }));
     const searchable = available.filter((manifest) => DEFERRED_EXPOSURES.has(manifest.exposure));
     const withoutSearch = available.filter((manifest) => manifest.name !== "tool_search");
     const withSearch = [...withoutSearch, createToolSearchManifest(searchable)];
     this.manifests = withSearch.map(exposeDefinition);
     this.tools = manifestsToTools(this.manifests, options.effectJournal);
     this.activeTools = this.manifests.filter(({ exposure }) => directCaller(exposure)).map(({ name }) => name);
-    const loadedActive = loadedOrder.filter((name) => this.activeTools.includes(name));
-    this.toolOrder = [...this.activeTools.filter((name) => !loaded.has(name)), ...loadedActive];
+    this.toolOrder = this.activeTools;
     this.toolSources = new Map(this.manifests.map(({ name, policy }) => [name, policy.source]));
     const eligible: ToolSet = {};
     for (const { name, exposure, policy } of this.manifests) {

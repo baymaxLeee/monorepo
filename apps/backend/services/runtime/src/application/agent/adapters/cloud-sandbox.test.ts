@@ -216,12 +216,6 @@ function fixture() {
       return saved;
     },
     delete: async () => {},
-    occurrence: async (input, file) => {
-      calls.push("occurrence");
-      assert.equal(input.sessionId, context.sessionId);
-      assert.equal(input.sandboxAttempt?.runId, context.runId);
-      assert.equal(file.revision_id.length > 0, true);
-    },
     execution: {
       restoring: async (scope) => {
         executionStates.push("restoring");
@@ -273,7 +267,7 @@ test("lazy run allocation is single-flight; session files hydrate before executi
   assert.ok(!f.calls.includes("publish"));
   const saved = await run.save("/workspace/outputs/output.bin", { toolCallId: "save", artifactIndex: 0 });
   assert.equal(saved.file_id, "saved");
-  assert.deepEqual(f.calls.slice(-3), ["upload", "publish", "occurrence"]);
+  assert.deepEqual(f.calls.slice(-2), ["upload", "publish"]);
   await Promise.all([run.dispose(), run.dispose()]);
   assert.equal(f.calls.filter((c) => c === "destroy").length, 0);
   assert.equal(f.calls.filter((c) => c === "retain").length, 1);

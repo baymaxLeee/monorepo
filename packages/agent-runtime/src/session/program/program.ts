@@ -297,16 +297,7 @@ export class SessionProgram {
     action: Extract<SessionAction, { readonly type: "complete-turn" }>,
     view: Readonly<SessionView>,
   ) {
-    const reply = Object.values(view.contentParts)
-      .filter((part) => {
-        if (part.turnId === action.turnId) return true;
-        if (part.modelRunId === undefined) return false;
-        const owner = view.modelRuns[part.modelRunId]?.owner;
-        return owner !== undefined && "turnId" in owner && owner.turnId === action.turnId;
-      })
-      .filter((part) => part.phase === "reply")
-      .sort((left, right) => (left.ordinal ?? left.introducedAt) - (right.ordinal ?? right.introducedAt))
-      .map(({ partId }) => partId);
+    const reply = view.turns[action.turnId]!.reply ?? [];
     return settleOwnedTurn(this.session, this.owner, { status: "completed", position: view.position, reply });
   }
 }

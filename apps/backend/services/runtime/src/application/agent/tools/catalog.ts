@@ -1,5 +1,3 @@
-import { createHash } from "node:crypto";
-
 import {
   PluginManager,
   type AgentPluginContext,
@@ -47,20 +45,6 @@ export interface PluginSkillAssetLoader {
   loadBody(skill: ResolvedPluginSkillContribution, context: HostPluginContext): Promise<string>;
 }
 
-function catalogDigest(manifests: AgentToolManifest[]): string {
-  const projection = manifests
-    .map((manifest) => ({
-      name: manifest.name,
-      availability: manifest.availability,
-      policy: manifest.policy,
-      planning: manifest.planning,
-      description: manifest.tool?.description ?? null,
-      deferred: manifest.tool && "deferLoading" in manifest.tool ? manifest.tool.deferLoading === true : false,
-    }))
-    .sort((left, right) => left.name.localeCompare(right.name));
-  return createHash("sha256").update(JSON.stringify(projection)).digest("hex");
-}
-
 function domainManifests(): AgentToolManifest[] {
   return createMediaToolManifests();
 }
@@ -86,7 +70,6 @@ export class ToolCatalog {
     authorizationMode: AuthorizationMode = "ask-for-approval",
     clientCapabilities: { uiAgent?: boolean } = {},
     routing: {
-      loadedTools?: readonly string[];
       approvalReviewModel?: ApprovalReviewModelRunner;
     } = {},
   ) {
@@ -134,12 +117,10 @@ export class ToolCatalog {
     const catalog = buildAgentToolRouter(
       [...portableTools.manifests, ...domainManifests(), ...cloudAdapters.manifests],
       pluginSet.manifests,
-      routing,
     );
     const resources = acquired.move();
     return {
       ...catalog,
-      catalogDigest: catalogDigest(catalog.manifests),
       activatedSkill,
       contributions: { skills: [...portableTools.skills] },
       environment: cloudAdapters.environment,

@@ -7,6 +7,7 @@ import { and, eq } from "drizzle-orm";
 import { getDb, getSql } from "../infrastructure/persistence/index.js";
 import {
   assetClaimIntents,
+  sessionArtifactOccurrences,
   sessionCommits,
   sessionFiles,
   sessionFileSaveOperations,
@@ -68,8 +69,8 @@ test("session file save CAS, idempotency, no-op, and Claim switch", { timeout: 2
       await tx.insert(sessionSettings).values({
         sessionId,
         revision: 1n,
-        providerId: "",
-        model: "",
+        providerId: "test-provider",
+        model: "test-model",
         reasoningEffort: "medium",
         authorizationMode: "ask-for-approval",
         createdAt: now,
@@ -296,6 +297,26 @@ test("session file save CAS, idempotency, no-op, and Claim switch", { timeout: 2
         heartbeatAt: new Date(),
         expiresAt: new Date(Date.now() + 60_000),
       });
+    const publish = {
+      sessionId: seeded.sessionId,
+      fileId: seeded.fileId,
+      expectedEtag: etag("1"),
+      contentSha256: sha("old\n"),
+      operationId: "present-existing",
+      writerType: "agent" as const,
+      writerId: turnId,
+      sandboxAttempt: { runId: turnId, attemptEpoch: "1" },
+      publication: { occurrenceId: id(), callId: "publish", artifactIndex: 0 },
+    };
+    for (let retry = 0; retry < 2; retry++) {
+      await saveSessionFile(publish, async () => assert.fail("unchanged publication uploaded bytes"));
+    }
+    const rows = await getDb()
+      .select()
+      .from(sessionArtifactOccurrences)
+      .where(eq(sessionArtifactOccurrences.sessionId, seeded.sessionId));
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].revisionId, seeded.revisionId);
     let uploaded = false;
     const saved = await saveSessionFile(
       {

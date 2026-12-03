@@ -10,7 +10,6 @@ import {
   type AuthorizationMode,
   type ResponseValue,
   type SessionContextSnapshot,
-  restoreToolLoadout,
 } from "@repo/agent-runtime";
 import { createUIMessageStream, type UIMessage, validateUIMessages } from "ai";
 
@@ -509,7 +508,6 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
           pluginSnapshot,
           instructionInput: loadInstructionContext(input.capabilities.memories),
           activeSkillName,
-          loadedToolNames: restoreToolLoadout(modelUiMessages),
           delegation,
           toolCatalog,
           signal: runSignal,

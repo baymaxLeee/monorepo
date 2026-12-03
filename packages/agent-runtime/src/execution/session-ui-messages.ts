@@ -3,7 +3,13 @@ import { getToolName, isToolUIPart, type UIMessageChunk, type ProviderMetadata, 
 
 import type { JsonObject, JsonValue, UserPart } from "../protocol/session-events/index.js";
 import { eventsOfLine } from "../protocol/session-lines.js";
-import { callTurn, contentPartTurn, conversation, isTurnFollowUp } from "../protocol/session-projection/selectors.js";
+import {
+  callTurn,
+  contentPartTurn,
+  conversation,
+  isTurnFollowUp,
+  openingDelivery,
+} from "../protocol/session-projection/selectors.js";
 import type {
   CallRow,
   ContentPartRow,
@@ -303,7 +309,7 @@ function contentParts(row: ContentPartRow, options: SessionUIMessageProjectionOp
 }
 
 function companionParts(call: CallRow): RuntimeUIMessage["parts"] {
-  if (call.status !== "settled" || call.outcome !== "completed") return [];
+  if (call.status !== "settled") return [];
   const metadata = call.capability.metadata;
   return [
     ...projectToolSources(metadata, call.output).map((source): RuntimeUIMessage["parts"][number] =>
@@ -338,7 +344,7 @@ function turnCompanions(view: SessionView, turnId: string): Map<string, RuntimeU
     .filter((row) => row.kind === "source" && contentPartTurn(view, row) === turnId)
     .sort((a, b) => a.introducedAt - b.introducedAt || a.introducedIndex - b.introducedIndex);
   const settled = Object.values(view.calls)
-    .filter((call) => call.outcome === "completed" && callTurn(view, call) === turnId)
+    .filter((call) => call.status === "settled" && callTurn(view, call) === turnId)
     .sort((a, b) => a.closedAt! - b.closedAt! || a.closedIndex! - b.closedIndex!);
   const seen = new Set<string>();
   const result = new Map<string, RuntimeUIMessage["parts"]>();
@@ -386,15 +392,6 @@ function materializeParts(placed: PlacedPart[]): RuntimeUIMessage["parts"] {
 
 function selectedTurns(view: SessionView): ReadonlySet<string> {
   return new Set(conversation(view).map((turn) => turn.turnId));
-}
-
-function openingDelivery(view: SessionView, turnId: string, seen = new Set<string>()): DeliveryRow | undefined {
-  if (seen.has(turnId)) throw new Error(`Runtime Turn cause cycle at ${turnId}`);
-  seen.add(turnId);
-  const turn = view.turns[turnId];
-  if (turn === undefined) return undefined;
-  if ("deliveryId" in turn.cause) return view.deliveries[turn.cause.deliveryId];
-  return "turnId" in turn.cause ? openingDelivery(view, turn.cause.turnId, seen) : undefined;
 }
 
 /** Canonical journal-to-UI projection shared by Cloud and Desktop. */

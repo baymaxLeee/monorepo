@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { agentTools } from "@ui-sdk/core/agent";
-import { asSchema, generateText, isStepCount, tool, type Tool } from "ai";
+import { asSchema, generateText, tool, type Tool } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { z } from "zod";
 
+import { emptySessionView } from "../../protocol/session-projection/fold.js";
 import type { DelegationControlPort } from "../delegation/task-control.js";
 import { buildAgentToolRouter, createPortableToolRegistry } from "./catalog.js";
+import { projectModelCatalog } from "./loadout.js";
 import { defineAgentTool, withToolExposure } from "./manifest.js";
 import { AgentToolRegistry } from "./registry.js";
 
@@ -132,28 +134,6 @@ test("router finalization keeps direct, deferred, model-only, code-mode-only and
   assert.ok(router.activeTools.includes("tool_search"));
 });
 
-test("restored discoveries load once and append their schemas after the hot surface", () => {
-  const hot = defineAgentTool(
-    "hot",
-    tool({ description: "hot", inputSchema: z.object({}) }),
-    { capability: "search", effect: "read", execution: "inline", trust: "open-world" },
-    { summary: "hot" },
-  );
-  const optional = withToolExposure(
-    defineAgentTool(
-      "optional",
-      tool({ description: "optional", inputSchema: z.object({}) }),
-      { capability: "search", effect: "read", execution: "inline", trust: "open-world" },
-      { summary: "optional" },
-    ),
-    "deferred",
-  );
-  const router = buildAgentToolRouter([hot, optional], [], { loadedTools: ["optional"] });
-  assert.equal(router.tools.optional?.deferLoading, undefined);
-  assert.equal("tool_search" in router.tools, true);
-  assert.deepEqual(router.toolOrder, ["ask_user", "hot", "tool_search", "optional"]);
-});
-
 test("UI agent bridge tools are opt-in for a turn", async () => {
   const ordinary = createPortableToolRegistry({ delegation, webSearch });
   assert.equal(
@@ -193,26 +173,20 @@ test("the first model request advertises research strategies and searchable tool
   const unavailable = { ...image, name: "unavailable_video", tool: undefined };
   const compiled = buildAgentToolRouter([...registry.manifests, image, unavailable], [plugin]);
   const probe = new MockLanguageModelV4({
-    doGenerate: async () => {
-      const first = probe.doGenerateCalls.length === 1;
-      return {
-        content: first
-          ? [{ type: "tool-call", toolCallId: "search", toolName: "tool_search", input: '{"query":"generate_images"}' }]
-          : [{ type: "text", text: "done" }],
-        finishReason: { unified: first ? "tool-calls" : "stop", raw: undefined },
-        usage: {
-          inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
-          outputTokens: { total: 1, text: 1, reasoning: 0 },
-        },
-        warnings: [],
-      };
-    },
+    doGenerate: async () => ({
+      content: [{ type: "text", text: "done" }],
+      finishReason: { unified: "stop", raw: undefined },
+      usage: {
+        inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
+        outputTokens: { total: 1, text: 1, reasoning: 0 },
+      },
+      warnings: [],
+    }),
   });
   await generateText({
     model: probe,
-    tools: compiled.tools,
+    ...(await projectModelCatalog(compiled, emptySessionView())),
     prompt: "Research repositories and illustrate the result",
-    stopWhen: isStepCount(2),
   });
   const first = probe.doGenerateCalls[0].tools ?? [];
   assert.deepEqual(first.map((t) => t.name).sort(), [
@@ -234,7 +208,7 @@ test("the first model request advertises research strategies and searchable tool
   assert.match(search.description ?? "", /generate_images/);
   assert.match(search.description ?? "", /mcp__knowledge/);
   assert.doesNotMatch(search.description ?? "", /unavailable_video/);
-  assert.ok(probe.doGenerateCalls[1].tools?.some((t) => t.name === "generate_images"));
+  assert.equal(probe.doGenerateCalls.length, 1);
 });
 
 test("Code Mode can call scheduled catalog tools without deadlocking on its own admission", async () => {

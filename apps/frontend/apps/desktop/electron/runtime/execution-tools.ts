@@ -30,14 +30,11 @@ function networkViolationHint(command: string): SandboxViolation | undefined {
   return undefined;
 }
 
-export function localExecutionTools(
+export function localExecutionEnvironment(
   sessionSnapshot: Pick<LocalSessionSnapshot, "workspace" | "authorizationMode">,
-  workspaces: LocalWorkspaces,
   activePermission: ReturnType<typeof compilePermissionProfile>,
-  executor: AtomicToolExecutor,
-  attachmentRoot: string,
 ) {
-  const environment = {
+  return {
     location: "local",
     workspace: {
       root: sessionSnapshot.workspace,
@@ -58,6 +55,16 @@ export function localExecutionTools(
       authorizationMode: sessionSnapshot.authorizationMode,
     },
   } as const satisfies ExecutionEnvironment;
+}
+
+export function localExecutionTools(
+  sessionSnapshot: Pick<LocalSessionSnapshot, "workspace" | "authorizationMode">,
+  workspaces: LocalWorkspaces,
+  activePermission: ReturnType<typeof compilePermissionProfile>,
+  executor: AtomicToolExecutor,
+  attachmentRoot: string,
+) {
+  const environment = localExecutionEnvironment(sessionSnapshot, activePermission);
   const executionManifests = createExecutionHostManifests({
     environment,
     executor,

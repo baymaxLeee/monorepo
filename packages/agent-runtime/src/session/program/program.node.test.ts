@@ -134,7 +134,26 @@ test("Kernel completion waits for a durable auxiliary ModelRun", async () => {
         settingsRevision: 1,
       }),
       fact("model.started", { attempt: 0, modelId: "model", modelRunId: "turn-1:model:0" }),
+      fact("content.completed", {
+        modelRunId: "turn-1:model:0",
+        partId: "early",
+        kind: "text",
+        phase: "reply",
+        value: "Working",
+        ordinal: 0,
+      }),
       fact("model.settled", { modelRunId: "turn-1:model:0", outcome: "completed" }),
+      fact("model.requested", { modelRunId: "turn-1:model:1", owner: { turnId: "turn-1" }, settingsRevision: 1 }),
+      fact("model.started", { attempt: 0, modelId: "model", modelRunId: "turn-1:model:1" }),
+      fact("content.completed", {
+        modelRunId: "turn-1:model:1",
+        partId: "final",
+        kind: "text",
+        phase: "reply",
+        value: "Done",
+        ordinal: 0,
+      }),
+      fact("model.settled", { modelRunId: "turn-1:model:1", outcome: "completed" }),
     ]),
   );
   const order: string[] = [];
@@ -178,6 +197,7 @@ test("Kernel completion waits for a durable auxiliary ModelRun", async () => {
   const view = (await session.load()).view;
   assert.equal(view.contextChanges["turn-1:title"]?.status, "settled");
   assert.equal(view.modelRuns["turn-1:title:model:0"]?.status, "settled");
+  assert.deepEqual(view.turns["turn-1"]?.reply, ["final"]);
   assert.equal(view.turns["turn-1"]?.status, "settled");
 });
 

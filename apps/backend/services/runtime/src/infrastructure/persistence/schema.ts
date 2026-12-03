@@ -1265,7 +1265,6 @@ export const sessionArtifactOccurrences = pgTable(
     attemptEpoch: bigint("attempt_epoch", { mode: "bigint" }).notNull(),
     callId: varchar("call_id", { length: 128 }).notNull(),
     artifactIndex: integer("artifact_index").notNull(),
-    workspaceEffectId: varchar("workspace_effect_id", { length: 64 }).notNull(),
     fileId: varchar("file_id", { length: 32 }).notNull(),
     assetId: uuid("asset_id").notNull(),
     revisionId: uuid("revision_id").notNull(),
@@ -1289,10 +1288,6 @@ export const sessionArtifactOccurrences = pgTable(
       columns: [t.sessionId, t.fileId],
       foreignColumns: [sessionFiles.sessionId, sessionFiles.id],
     }).onDelete("cascade"),
-    foreignKey({
-      columns: [t.sessionId, t.turnId, t.workspaceEffectId],
-      foreignColumns: [sessionWorkspaceEffects.sessionId, sessionWorkspaceEffects.turnId, sessionWorkspaceEffects.id],
-    }),
   ],
 );
 
