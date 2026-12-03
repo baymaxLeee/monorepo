@@ -3,6 +3,8 @@ import { test } from "node:test";
 
 import { callRequested } from "../harness/call-facts.js";
 import { fact, transition } from "../harness/session-machine/commit.js";
+import type { InteractionResponseCommand } from "../harness/session-machine/responses.js";
+import { canonicalDigest } from "../protocol/canonical.js";
 import { emptySessionView, foldLine } from "../protocol/session-projection/index.js";
 import type { SessionView } from "../protocol/session-projection/tables.js";
 import { resolveInteractionResponse } from "./interaction-response.js";
@@ -20,6 +22,7 @@ import {
   type RuntimeTurnAttemptSettlement,
 } from "./journal.js";
 import { RuntimeInteractionResponseStaleError, RuntimeSession, StoredRuntimeSession } from "./runtime-session.js";
+import { RuntimeSessionExecution } from "./session-execution.js";
 
 class ConflictingJournal implements RuntimeSessionJournal<SessionView> {
   private readonly view = emptySessionView();
@@ -147,6 +150,217 @@ class MemoryStore implements RuntimeSessionStore<SessionView> {
     return expectedRevision + 1;
   }
 }
+
+test("accepted request_permissions executes its grant after approval in the response commit", async () => {
+  const store = new MemoryStore();
+  const writer = new StoredRuntimeSession("session", store);
+  const input = {
+    file_system: { write: ["/workspace/output.txt"] },
+    justification: "Write the requested output.",
+    scope: "session" as const,
+  };
+  const authority = { file_system: input.file_system };
+  await writer.transition({ commitId: "permission-request", at: "2026-12-02T00:00:00.000Z" }, () =>
+    transition([
+      fact("session.started", {}),
+      fact("turn.started", { turnId: "turn", follows: null, cause: { policy: "test" } }),
+      callRequested({
+        callId: "permissions",
+        owner: { turnId: "turn" },
+        capability: { kind: "tool", name: "request_permissions" },
+        input,
+        catalogRevision: "catalog",
+        executionOwner: "runtime",
+        ordinal: 0,
+      }),
+      fact("interaction.opened", {
+        interactionId: "permission-approval",
+        permissionBinding: {
+          authority,
+          authorityDigest: canonicalDigest(authority),
+          policyRevision: "policy",
+          scope: input.scope,
+        },
+        request: {
+          kind: "permission-grant",
+          prompt: input.justification,
+          display: "confirmation",
+          options: [
+            { id: "accept", label: "Allow", style: "primary" },
+            { id: "decline", label: "Deny", style: "default" },
+          ],
+        },
+        subject: { callId: "permissions" },
+        subjectRevision: 1,
+      }),
+    ]),
+  );
+
+  // A response is always handled by a fresh physical host/session instance;
+  // no planning-time JavaScript state is available here.
+  const resumed = new StoredRuntimeSession("session", store);
+  const commitCount = store.commits.length;
+  await resumed.respondToInteraction(
+    {
+      idempotencyKey: "permission-click",
+      interactionId: "permission-approval",
+      subjectRevision: 1,
+      value: { optionId: "accept" },
+    },
+    { principal: { id: "user", type: "user" }, source: { channel: "test" } },
+    "2026-12-02T00:00:01.000Z",
+  );
+
+  const view = (await resumed.load()).view;
+  const grants = Object.values(view.permissionGrants);
+  assert.equal(store.commits.length, commitCount + 1);
+  assert.equal(grants.length, 1);
+  assert.equal(grants[0]?.sourceInteractionId, "permission-approval");
+  assert.deepEqual(grants[0]?.authority, authority);
+  assert.equal(view.calls.permissions?.outcome, "completed");
+  assert.deepEqual(view.calls.permissions?.modelOutput, {
+    type: "json",
+    value: { scope: input.scope, permissions: authority },
+  });
+  assert.equal(Object.keys(view.attempts).length, 0);
+  assert.equal(Object.keys(view.effects).length, 0);
+
+  assert.deepEqual(
+    await resumed.respondToInteraction(
+      {
+        idempotencyKey: "permission-click",
+        interactionId: "permission-approval",
+        subjectRevision: 1,
+        value: { optionId: "accept" },
+      },
+      { principal: { id: "user", type: "user" }, source: { channel: "test" } },
+      "2026-12-02T00:00:02.000Z",
+    ),
+    { type: "replayed", replayOf: Object.values(view.responses)[0]!.responseId },
+  );
+  assert.equal(store.commits.length, commitCount + 1);
+});
+
+test("client result admission settles its claimed Effect, Attempt and Call in one commit", async () => {
+  for (const failed of [false, true]) {
+    const store = new MemoryStore();
+    const session = new StoredRuntimeSession("session", store);
+    await session.transition({ commitId: "open", at: "2026-12-02T00:00:00.000Z" }, () =>
+      transition([
+        fact("session.started", {}),
+        fact("turn.started", { turnId: "turn", follows: null, cause: { policy: "test" } }),
+        callRequested({
+          callId: "client",
+          owner: { turnId: "turn" },
+          capability: { kind: "tool", name: "snapshot" },
+          input: {},
+          catalogRevision: "catalog",
+          executionOwner: "client",
+          ordinal: 0,
+        }),
+      ]),
+    );
+    const execution = new RuntimeSessionExecution(
+      session.forTurnAttempt("turn", 1),
+      "turn",
+      1,
+      "catalog",
+      "policy",
+      "browser",
+      "workspace",
+    );
+    const plan = {
+      callId: "client",
+      authority: {},
+      action: {},
+      operationId: "client",
+      policy: "policy",
+      effectClass: "read" as const,
+    };
+    await execution.startCallExecution(plan);
+    await execution.claimCallEffect({ ...plan, effectInput: {} });
+    const before = (await session.load()).view;
+    const interaction = Object.values(before.interactions)[0]!;
+    const attempt = Object.values(before.attempts)[0]!;
+    const effect = Object.values(before.effects)[0]!;
+    const response: InteractionResponseCommand = {
+      interactionId: interaction.interactionId,
+      subjectRevision: interaction.subjectRevision,
+      idempotencyKey: "result",
+      value: {
+        data: failed
+          ? { ok: false, status: "failed", error: { message: "page closed" } }
+          : { ok: true, status: "completed", data: [] },
+      },
+    };
+    const owner: RuntimeTurnAttemptRecord = {
+      turnId: "turn",
+      attemptEpoch: 2,
+      operation: "interaction-response",
+      ownerToken: "owner-2",
+      historyRevision: before.position,
+      settingsRevision: 1,
+      nextSettingsRevision: 1,
+      workspaceGeneration: "workspace",
+      status: "running",
+      startedAt: "2026-12-02T00:00:01.000Z",
+    };
+    const delivery = { principal: { type: "user" as const, id: "user" }, source: { channel: "test" } };
+    const count = store.commits.length;
+    await assert.rejects(
+      session.respondToInteractionWithTurnAttempt(
+        { ...response, value: { data: { ok: true, status: "completed", data: "invalid snapshot" } } },
+        delivery,
+        owner,
+      ),
+      /客户端工具响应无效/,
+    );
+    assert.equal(store.commits.length, count);
+    assert.equal(store.attempts.length, 0);
+    assert.throws(
+      () =>
+        resolveInteractionResponse(
+          { ...before, effects: { [effect.effectId]: { ...effect, status: "settled", outcome: "unknown" } } },
+          { ...response, responseId: "response", deliveryId: "delivery" },
+        ),
+      /does not own the claimed execution/,
+    );
+    await session.respondToInteractionWithTurnAttempt(response, delivery, owner);
+    const after = (await session.load()).view;
+    assert.equal(store.commits.length, count + 1);
+    await assert.rejects(
+      session.respondToInteractionWithTurnAttempt(
+        {
+          ...response,
+          value: {
+            data: { ok: true, status: "completed", data: [{ ref: "other", component: "button", actions: [] }] },
+          },
+        },
+        delivery,
+        owner,
+      ),
+      /idempotency key was reused/,
+    );
+    assert.equal(after.interactions[interaction.interactionId]?.status, "settled");
+    assert.equal(after.effects[effect.effectId]?.outcome, failed ? "failed" : "completed");
+    assert.equal(after.attempts[attempt.attemptId]?.outcome, failed ? "failed" : "completed");
+    assert.equal(after.calls.client?.outcome, failed ? "failed" : "completed");
+    assert.deepEqual(
+      after.calls.client?.modelOutput,
+      failed ? { type: "error-text", value: "page closed" } : { type: "json", value: [] },
+    );
+    assert.equal((await session.respondToInteractionWithTurnAttempt(response, delivery, owner)).type, "replayed");
+    assert.equal(store.commits.length, count + 1);
+    await assert.rejects(
+      session.respondToInteractionWithTurnAttempt({ ...response, idempotencyKey: "late" }, delivery, {
+        ...owner,
+        attemptEpoch: 3,
+      }),
+      RuntimeInteractionResponseStaleError,
+    );
+    assert.equal(store.attempts.length, 1);
+  }
+});
 
 test("RuntimeSession cascades terminal ownership before the host sees the commit", async () => {
   const store = new MemoryStore();

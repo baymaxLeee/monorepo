@@ -462,6 +462,9 @@ func TestAgentPluginResolveRequiresWorkspaceRole(t *testing.T) {
 		t.Fatal(err)
 	}
 	actor.WorkspaceRole = ""
+	if _, err := service.Resolve(t.Context(), actor, nil); err != nil {
+		t.Fatalf("resolve empty activation set: %v", err)
+	}
 	if _, err := service.Resolve(context.Background(), actor, []domain.AgentPluginActivation{{
 		PluginID: manifest.ID, Bindings: map[string]string{"project_id": "p", "canvas_id": "c"},
 	}}); err == nil {

@@ -397,7 +397,7 @@ async function projectModelRun(
       type: "tool-call",
       toolCallId: call.callId,
       toolName: call.capability.name,
-      input: structuredClone(call.input ?? {}),
+      input: structuredClone(call.inputError ? call.inputSchemaInput : (call.input ?? {})),
       ...(callMetadata === undefined ? {} : { providerOptions: callMetadata }),
       ...(call.executionOwner === "provider" ? { providerExecuted: true } : {}),
     });

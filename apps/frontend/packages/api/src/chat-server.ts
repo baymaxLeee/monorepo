@@ -675,6 +675,26 @@ export interface CreateConversationInput {
   title?: string;
 }
 
+export type DelegatedTaskTraceToolsItem = {
+  error: string;
+  id: string;
+  input: unknown | null;
+  label: string;
+  name: string;
+  output: unknown | null;
+  status: string;
+};
+
+export interface DelegatedTaskTrace {
+  error: string;
+  model: string;
+  name: string;
+  report: string;
+  status: string;
+  steps: number;
+  tools: DelegatedTaskTraceToolsItem[];
+}
+
 export interface DeletedMemory {
   deleted: boolean;
 }
@@ -1783,6 +1803,17 @@ export const getConversationAgentTrace = (
   );
 };
 
+export const getConversationDelegatedTaskTrace = (
+  conversationId: string,
+  taskId: string,
+  options?: SecondParameter<typeof apiMutator<DelegatedTaskTrace>>,
+) => {
+  return apiMutator<DelegatedTaskTrace>(
+    { url: `/api/chat-server/conversations/${conversationId}/agents/tasks/${taskId}/trace`, method: "GET" },
+    options,
+  );
+};
+
 export const completeConversationAttachment = (
   conversationId: string,
   completeConversationAttachmentBody: CompleteConversationAttachmentBody,
@@ -2147,6 +2178,9 @@ export type SubmitConversationAgentRunInputResult = NonNullable<
 >;
 export type GetConversationAgentRunInputResult = NonNullable<Awaited<ReturnType<typeof getConversationAgentRunInput>>>;
 export type GetConversationAgentTraceResult = NonNullable<Awaited<ReturnType<typeof getConversationAgentTrace>>>;
+export type GetConversationDelegatedTaskTraceResult = NonNullable<
+  Awaited<ReturnType<typeof getConversationDelegatedTaskTrace>>
+>;
 export type CompleteConversationAttachmentResult = NonNullable<
   Awaited<ReturnType<typeof completeConversationAttachment>>
 >;

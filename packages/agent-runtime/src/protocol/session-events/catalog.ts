@@ -158,6 +158,8 @@ export const FACT_CATALOG: { readonly [TType in Fact["type"]]: FactDescriptor } 
   "response.submitted": { family: "response", idField: "responseId", role: "introduces" },
   "session.ended": { family: "session", idField: "", role: "terminal" },
   "session.started": { family: "session", idField: "", role: "introduces" },
+  "task.idled": { family: "task", idField: "taskId", role: "updates" },
+  "task.resumed": { family: "task", idField: "taskId", role: "updates" },
   "task.ended": { family: "task", idField: "taskId", role: "terminal" },
   "task.started": { family: "task", idField: "taskId", role: "introduces" },
   "turn.paused": { family: "turn", idField: "turnId", role: "updates" },

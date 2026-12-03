@@ -288,6 +288,53 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     expect(part?.text.length).toBe(17 * delta.length);
   });
 
+  it("returns an invalid tool input to the model while its valid sibling executes once", async () => {
+    const search = vi.fn(async ({ query }: { query: string }) => ({ query, untrusted: true as const, results: [] }));
+    let steps = 0;
+    const { runtime, thread } = await fixture(
+      async (request) => {
+        if (steps++ === 0)
+          return reply([
+            { type: "tool-call", toolName: "bash", toolCallId: "bad-command", input: '{"cmd":42}' },
+            { type: "tool-call", toolName: "ask_user", toolCallId: "invalid", input: '{"unexpected":true}' },
+            { type: "tool-call", toolName: "web_search", toolCallId: "valid", input: '{"query":"example"}' },
+          ]);
+        expect(request.options.prompt).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              role: "tool",
+              content: expect.arrayContaining([
+                expect.objectContaining({
+                  toolCallId: "bad-command",
+                  output: expect.objectContaining({ type: "error-text" }),
+                }),
+                expect.objectContaining({
+                  toolCallId: "invalid",
+                  output: expect.objectContaining({ type: "error-text" }),
+                }),
+                expect.objectContaining({ toolCallId: "valid" }),
+              ]),
+            }),
+          ]),
+        );
+        return reply(text());
+      },
+      { webSearch: search },
+    );
+    await runtime.send(thread.id, user("test batch"), randomUUID());
+    const completed = await done(runtime, thread.id);
+    expect(completed.status).toBe("idle");
+    expect(steps).toBe(2);
+    expect(search).toHaveBeenCalledTimes(1);
+    expect(completed.messages.at(-1)?.parts).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ toolCallId: "bad-command", state: "output-error", input: { cmd: 42 } }),
+        expect.objectContaining({ toolCallId: "invalid", state: "output-error" }),
+        expect.objectContaining({ toolCallId: "valid", state: "output-available" }),
+      ]),
+    );
+  });
+
   it("streams web search sources and restores them from the local journal", async () => {
     const url = "https://docs.astro.build/en/install-and-setup/";
     const live: unknown[] = [];
@@ -947,6 +994,91 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     expect(toolSearchDescription).toContain("generate_images");
     expect(toolSearchDescription).toContain("generate_video");
     expect(JSON.stringify(requests[0].options.prompt)).not.toContain("工作区内容已变化");
+  });
+
+  it("runs a spawned child as a full peer agent with the same development tools", async () => {
+    const childRequests: InferenceRequest[] = [];
+    let parentStep = 0;
+    let childStep = 0;
+    const f = await fixture(async (request) => {
+      const prompt = JSON.stringify(request.options.prompt);
+      if (prompt.includes("create child-marker.txt") && !prompt.includes("delegate the implementation")) {
+        childRequests.push(request);
+        childStep += 1;
+        return childStep === 1 || childStep === 3
+          ? reply([
+              {
+                type: "tool-call",
+                toolCallId: childStep === 1 ? "child-patch" : "child-followup-patch",
+                toolName: "apply_patch",
+                input: JSON.stringify(
+                  childStep === 1
+                    ? "*** Begin Patch\n*** Add File: child-marker.txt\n+created by child\n*** End Patch"
+                    : "*** Begin Patch\n*** Add File: followup-marker.txt\n+created by resumed child\n*** End Patch",
+                ),
+              },
+            ])
+          : reply(text());
+      }
+      parentStep += 1;
+      return parentStep === 1 || parentStep === 3
+        ? reply([
+            {
+              type: "tool-call",
+              toolCallId: parentStep === 1 ? "spawn-developer" : "followup-developer",
+              toolName: parentStep === 1 ? "spawn_agent" : "followup_task",
+              input: JSON.stringify({
+                ...(parentStep === 1 ? { task_name: "developer", fork_turns: "none" } : { target: "developer" }),
+                message:
+                  parentStep === 1
+                    ? "create child-marker.txt with the requested content"
+                    : "create followup-marker.txt from the follow-up",
+              }),
+            },
+          ])
+        : reply(text());
+    });
+
+    await f.runtime.setAuthorizationMode(f.thread.id, "full-access");
+    await f.runtime.send(f.thread.id, user("delegate the implementation"), randomUUID());
+    await expect
+      .poll(() => Object.values(f.runtime.store.view(f.thread.id).childSessions).length, { timeout: 8000 })
+      .toBe(1);
+    const parentView = f.runtime.store.view(f.thread.id);
+    const childSessionId = Object.values(parentView.childSessions)[0]?.sessionId;
+    expect(childSessionId).toBeDefined();
+    if (!childSessionId) throw new Error("missing durable ChildSession");
+    const completedChild = await done(f.runtime, childSessionId);
+    expect(completedChild.status).toBe("idle");
+    expect(completedChild.error).toBeNull();
+    expect(childRequests.length).toBeGreaterThanOrEqual(2);
+    expect(JSON.stringify(completedChild.messages)).toContain('"type":"tool-apply_patch"');
+    const childPatch = completedChild.messages
+      .flatMap((message) => message.parts)
+      .find((part) => part.type === "tool-apply_patch");
+    expect(childPatch).toMatchObject({ state: "output-available", output: { ok: true, status: "completed" } });
+    await expect
+      .poll(() => readFile(join(f.thread.workspace, "child-marker.txt"), "utf8").catch(() => ""), { timeout: 8000 })
+      .toBe("created by child\n");
+
+    const childTools = childRequests[0]?.options.tools?.map((candidate) => candidate.name) ?? [];
+    expect(childTools).toEqual(
+      expect.arrayContaining(["bash", "read_file", "apply_patch", "write_file", "spawn_agent", "wait_agent"]),
+    );
+    expect(f.runtime.store.thread(childSessionId).workspace).toBe(f.thread.workspace);
+    expect(f.runtime.store.thread(childSessionId).authorizationMode).toBe("full-access");
+
+    await expect
+      .poll(() => f.runtime.store.view(f.thread.id).tasks[Object.keys(parentView.tasks)[0]!]?.status)
+      .toBe("idle");
+    await done(f.runtime, f.thread.id);
+    await f.runtime.send(f.thread.id, user("ask the existing developer to continue"), randomUUID());
+    await expect.poll(() => childRequests.length, { timeout: 8000 }).toBeGreaterThanOrEqual(4);
+    await expect
+      .poll(() => readFile(join(f.thread.workspace, "followup-marker.txt"), "utf8").catch(() => ""), { timeout: 8000 })
+      .toBe("created by resumed child\n");
+    expect(Object.values(f.runtime.store.view(f.thread.id).childSessions)).toHaveLength(1);
+    expect(f.runtime.store.thread(childSessionId).id).toBe(childSessionId);
   });
 
   it("discovers the same deferred media tools in a local turn", async () => {

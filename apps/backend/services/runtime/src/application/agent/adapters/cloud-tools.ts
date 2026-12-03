@@ -1,5 +1,5 @@
 import {
-  ToolOrchestrator,
+  AtomicToolExecutor,
   type SandboxViolation,
   createExecutionHostManifests,
   createUploadArtifactsTool,
@@ -12,9 +12,9 @@ import {
   permissionProfileSummary,
   type AuthorizationMode,
   type ApprovalReviewer,
+  type PermissionGrantRow,
   type PermissionProfile,
 } from "@repo/agent-runtime";
-import type { UIMessage } from "ai";
 
 import { artifactToolContextSchema } from "../tools/context.js";
 import { requireRunSandbox } from "./cloud-sandbox.js";
@@ -70,7 +70,7 @@ function networkViolationHint(command: string): SandboxViolation | undefined {
 
 export async function createCloudToolAdapters(
   authorizationMode: AuthorizationMode = "ask-for-approval",
-  permissionHistory?: readonly UIMessage[],
+  permissionGrants?: readonly PermissionGrantRow[],
   approvalReviewer?: ApprovalReviewer,
 ) {
   const workspacePermissionProfile = cloudWorkspacePermissionProfile();
@@ -83,11 +83,11 @@ export async function createCloudToolAdapters(
       authorizationMode,
     },
   };
-  const orchestrator = new ToolOrchestrator({
+  const executor = new AtomicToolExecutor({
     authorizationMode,
     workspacePermissionProfile,
     networkPermissionRequests: "enabled",
-    permissionHistory,
+    permissionGrants,
     approvalReviewer,
     fileSystemPolicy: {
       workspaceRoot: "/workspace",
@@ -98,7 +98,7 @@ export async function createCloudToolAdapters(
   const manifests = createExecutionHostManifests(
     {
       environment,
-      orchestrator,
+      executor,
       run: async (input, attempt, options, io) => {
         options.abortSignal?.throwIfAborted();
         return requireRunSandbox(options.experimental_sandbox).runAttempt(attempt, {
@@ -152,7 +152,7 @@ export async function createCloudToolAdapters(
   return {
     environment,
     activateAuthorizationMode: async (mode: AuthorizationMode) => {
-      await orchestrator.activateAuthorizationMode(mode);
+      await executor.activateAuthorizationMode(mode);
       const profile = permissionProfileForAuthorizationMode(mode, workspacePermissionProfile);
       environment.permissions = {
         profileId: permissionProfileIdForAuthorizationMode(mode),
@@ -162,9 +162,10 @@ export async function createCloudToolAdapters(
       return profile;
     },
     manifests,
+    executor,
     permissionProfile,
-    processManager: orchestrator.services.processes,
-    toolApproval: orchestrator.toolApproval,
-    dispose: async () => orchestrator.close(),
+    processManager: executor.services.processes,
+    reviewTool: executor.reviewTool,
+    dispose: async () => executor.close(),
   };
 }

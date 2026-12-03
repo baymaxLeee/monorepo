@@ -57,23 +57,23 @@ test("text deltas do not update an unchanged sibling tool part", async () => {
   expect(renders.toolPart).not.toHaveBeenCalled();
 });
 
-test("text deltas do not update an unchanged source list", async () => {
+test("feedback updates do not rerender a completed source list", async () => {
   const source = {
     type: "source-url",
     sourceId: "docs",
     url: "https://example.com/docs",
     title: "Docs",
   } as const;
-  const message = (text: string): ChatUIMessage => ({
+  const message: ChatUIMessage = {
     id: "reply",
     role: "assistant",
-    parts: [{ ...source }, { type: "text", text, state: "streaming" }],
-  });
+    parts: [{ ...source }, { type: "text", text: "answer" }],
+  };
 
-  const view = render(<ChatMessageView {...props} message={message("first")} />);
+  const view = render(<ChatMessageView {...props} message={message} streaming={false} busy={false} rating="up" />);
   await screen.findByText("查看 1 个来源");
   renders.sources.mockClear();
-  view.rerender(<ChatMessageView {...props} message={message("next")} />);
+  view.rerender(<ChatMessageView {...props} message={message} streaming={false} busy={false} rating="down" />);
 
   expect(renders.sources).not.toHaveBeenCalled();
 });

@@ -173,7 +173,7 @@ export function ChatMessageView({
                 />
               ),
           )}
-          {showFooter && !isUser && (
+          {showFooter && !isUser && !streaming && (
             <StableSources
               sources={sources}
               resolveSourceHref={resolveSourceHref}

@@ -80,13 +80,7 @@ export function ConversationListPage() {
         if (!bridge) throw new Error("本地会话需要桌面应用");
         if (localAvailable !== true) throw new Error("本地执行环境不可用");
         if (!project) throw new Error("请先选择项目");
-        const thread = await bridge.createThread(
-          project,
-          selectedModelId,
-          reasoningEffort,
-          authorizationMode,
-          [],
-        );
+        const thread = await bridge.createThread(project, selectedModelId, reasoningEffort, authorizationMode, []);
         try {
           const parts = await localPromptMessageParts(value, (file) => bridge.referenceFile(thread.id, file));
           await bridge.send(thread.id, parts, randomId());

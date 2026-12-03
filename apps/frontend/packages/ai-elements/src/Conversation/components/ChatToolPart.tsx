@@ -31,10 +31,12 @@ import { useToolDisclosure } from "./useToolDisclosure";
 
 export function ChatToolPart({
   part,
+  conversationId,
   interactionBinding,
   interactionController,
 }: {
   part: Extract<UIMessage["parts"][number], { toolCallId: string }>;
+  conversationId?: string;
   interactionBinding?: InteractionPresentationBinding;
   interactionController?: InteractionResponseController;
 }) {
@@ -143,7 +145,7 @@ export function ChatToolPart({
   }
 
   if (kind === "subagent") {
-    return <ChatSubagents part={part} />;
+    return <ChatSubagents conversationId={conversationId} part={part} />;
   }
 
   const app = readMCPAppView(part);

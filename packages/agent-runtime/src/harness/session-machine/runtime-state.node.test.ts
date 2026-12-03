@@ -9,7 +9,7 @@ import { toCommitLine, toRuntimeSessionCommit, transition, type Transition } fro
 import { claimEffect, settleEffect } from "./effects.js";
 import { grantPermission } from "./permissions.js";
 import { admitAndSettleResponse, settleResponse, submitResponse } from "./responses.js";
-import { settleTask, startTask, taskResultValue } from "./tasks.js";
+import { completeTaskAssignment, startTask } from "./tasks.js";
 import { admitAndReceive, cancelTurn, completeTurn, join, receive } from "./transitions.js";
 
 const at = "2026-12-02T00:00:00.000Z";
@@ -126,7 +126,7 @@ test("ordinary text and file steering joins the active logical Turn", () => {
   ]);
 });
 
-test("a spawned Task returns a receipt without settling its Call and delivers its result once", () => {
+test("a spawned Task returns a receipt settling its Call and delivers its result once", () => {
   const view = emptySessionView();
   applyFacts(view, [
     { data: {}, type: "session.started" },
@@ -171,26 +171,24 @@ test("a spawned Task returns a receipt without settling its Call and delivers it
     }),
   );
 
-  assert.equal(view.calls["call-1"]?.status, "running");
+  assert.equal(view.calls["call-1"]?.status, "settled");
   assert.equal(view.calls["call-1"]?.taskId, "task-1");
   assert.equal(view.tasks["task-1"]?.status, "running");
   assert.equal(view.childSessions["child-session-1"]?.deliveries?.[0]?.deliveryId, "child-delivery-1");
-  assert.throws(() => completeTurn(view, "turn-1"), /still owns open work/);
+  assert.doesNotThrow(() => completeTurn(view, "turn-1"));
 
   apply(
     view,
-    settleTask(view, {
-      callIds: ["call-1"],
+    completeTaskAssignment(view, {
       deliveryId: "task-result-1",
-      endTask: true,
       result: { outcome: "completed", output: { summary: "done" } },
       taskId: "task-1",
     }),
   );
 
   assert.equal(view.calls["call-1"]?.status, "settled");
-  assert.equal(view.tasks["task-1"]?.status, "ended");
-  assert.deepEqual(taskResultValue(view, "task-result-1"), { summary: "done" });
+  assert.equal(view.tasks["task-1"]?.status, "idle");
+  assert.equal(view.deliveries["task-result-1"]?.status, "admitted");
   assert.throws(() => completeTurn(view, "turn-1"), /still owns open work/);
 
   apply(
@@ -198,7 +196,7 @@ test("a spawned Task returns a receipt without settling its Call and delivers it
     join(view, [
       {
         deliveryId: "task-result-1",
-        parts: [{ kind: "text", text: JSON.stringify(taskResultValue(view, "task-result-1")) }],
+        parts: [{ kind: "text", text: "done" }],
       },
     ]),
   );
@@ -303,6 +301,7 @@ test("cancelling a Turn closes every owned execution entity exactly once", () =>
     { data: { callId: "call-1", clearedBy: { policy: "workspace" } }, type: "call.started" },
     {
       data: {
+        actionDigest: "action-1",
         attemptId: "attempt-1",
         authorityDigest: "authority-1",
         callId: "call-1",
@@ -371,6 +370,7 @@ test("effect claims replay terminal work and reconcile an unknown outcome", () =
     { data: { callId: "call-1", clearedBy: { policy: "workspace" } }, type: "call.started" },
     {
       data: {
+        actionDigest: "action-1",
         attemptId: "attempt-1",
         authorityDigest: "authority-1",
         callId: "call-1",
@@ -420,6 +420,7 @@ test("Permission Grants only derive from an accepted permission-grant Interactio
       data: {
         interactionId: "permission-1",
         permissionBinding: {
+          authority,
           authorityDigest: canonicalDigest(authority),
           policyRevision: "policy-1",
           scope: "turn",
@@ -448,21 +449,15 @@ test("Permission Grants only derive from an accepted permission-grant Interactio
   assert.throws(
     () =>
       grantPermission(view, {
-        authority,
         grantId: "wrong-grant",
-        policyRevision: "policy-1",
-        scope: "session",
-        sourceInteractionId: "permission-1",
+        sourceInteractionId: "missing-interaction",
       }),
     /exact accepted permission-grant Interaction/,
   );
   apply(
     view,
     grantPermission(view, {
-      authority,
       grantId: "grant-1",
-      policyRevision: "policy-1",
-      scope: "turn",
       sourceInteractionId: "permission-1",
     }),
   );

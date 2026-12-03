@@ -1,125 +1,80 @@
-import { canonicalDigest } from "../../protocol/canonical.js";
 import type { ErrorInfo, JsonValue } from "../../protocol/session-events/index.js";
 import type { SessionView } from "../../protocol/session-projection/tables.js";
+import {
+  permissionsForSandboxViolation,
+  type AtomicSandboxRetry,
+  type SandboxViolation,
+} from "../atomic-tool-executor.js";
 
-export type SandboxViolation =
-  | { readonly type: "file-system"; readonly operation: "read" | "write"; readonly path: string }
-  | { readonly type: "network"; readonly host: string; readonly port: number; readonly protocol: "http" | "https" };
-
-export interface SandboxRetryPlan {
-  readonly input: Readonly<Record<string, unknown>>;
-  readonly retryId: string;
-  readonly violation: SandboxViolation;
-  readonly authority: Readonly<{ toolName: "bash"; input: Readonly<Record<string, unknown>> }>;
-}
+export type SandboxRetryPlan = AtomicSandboxRetry;
 
 export interface SandboxDeniedSettlement {
-  readonly outcome: "sandbox-denied";
+  readonly outcome: "sandbox-denied" | "failed";
   readonly output: unknown;
   readonly error: ErrorInfo;
   readonly violation: JsonValue;
-  readonly requiredAuthorityDigest: string;
 }
 
 /**
- * Retry only the denied command and
- * request the smallest authority described by the typed sandbox violation.
- * The model cannot replace a network denial with unrestricted filesystem
- * access, or widen an exact path denial to a broader root.
+ * Rebuild the one permitted escalation from durable typed denial evidence. The
+ * model never supplies retry lineage or authority. A second denied Attempt is
+ * terminal and therefore cannot produce another retry plan.
  */
 export function sandboxRetryForCall(view: Readonly<SessionView>, callId: string): SandboxRetryPlan | undefined {
   const call = view.calls[callId];
-  const originalInput: unknown = call?.input;
-  if (call?.capability.name !== "bash" || !isRecord(originalInput) || typeof originalInput.command !== "string") {
-    return undefined;
-  }
+  if (call?.capability.name !== "bash" || call.status === "settled") return undefined;
   const denial = Object.values(view.attempts)
     .filter((attempt) => attempt.callId === callId && attempt.outcome === "sandbox-denied")
     .sort((left, right) => right.ordinal - left.ordinal)[0];
   if (denial === undefined) return undefined;
-  const evidence = denialEvidence(denial.output);
-  if (evidence === undefined) {
+  if (denial.ordinal !== 1) {
+    throw new Error(`Sandbox denial for Call ${callId} exceeded the single escalation Attempt`);
+  }
+  const violation = sandboxViolation(denial.violation);
+  if (violation === undefined) {
     throw new Error(`Sandbox denial for Call ${callId} has no typed retry evidence`);
   }
-  const additionalPermissions =
-    evidence.violation.type === "network"
-      ? { network: { enabled: true as const } }
-      : {
-          file_system:
-            evidence.violation.operation === "read"
-              ? { read: [evidence.violation.path] }
-              : { write: [evidence.violation.path] },
-        };
-  const input = Object.freeze({
-    ...originalInput,
-    additional_permissions: additionalPermissions,
-    justification: denialReason(evidence.violation),
-    retry_of: evidence.retryId,
-    sandbox_permissions: "with_additional_permissions" as const,
+  if (violation.type === "network") {
+    throw new Error(`Network sandbox denial for Call ${callId} cannot be retried without endpoint-scoped enforcement`);
+  }
+  return Object.freeze({
+    deniedAttemptId: denial.attemptId,
+    additionalPermissions: permissionsForSandboxViolation(violation),
+    violation,
   });
-  return {
-    authority: Object.freeze({ toolName: "bash", input }),
-    input,
-    retryId: evidence.retryId,
-    violation: evidence.violation,
-  };
 }
 
-/** Convert a model-visible Bash denial into the durable Attempt outcome used by
- * SessionKernel. Returns undefined for ordinary semantic tool failures. */
+/** Convert a host Bash denial into the durable Attempt outcome. Only the first
+ * restricted Attempt remains retryable; a retry denial or full-access denial
+ * settles the Call as failed. */
 export function sandboxDeniedSettlement(
   toolName: string,
-  originalInput: unknown,
   output: unknown,
+  disposition: "retry-exact-file-with-approval" | "terminal",
 ): SandboxDeniedSettlement | undefined {
   if (toolName !== "bash") return undefined;
-  const evidence = denialEvidence(output);
-  if (evidence === undefined) return undefined;
-  const base = isRecord(originalInput) ? originalInput : {};
-  const additionalPermissions =
-    evidence.violation.type === "network"
-      ? { network: { enabled: true as const } }
-      : {
-          file_system:
-            evidence.violation.operation === "read"
-              ? { read: [evidence.violation.path] }
-              : { write: [evidence.violation.path] },
-        };
-  const retryInput = {
-    ...base,
-    additional_permissions: additionalPermissions,
-    justification: denialReason(evidence.violation),
-    retry_of: evidence.retryId,
-    sandbox_permissions: "with_additional_permissions",
-  };
+  const violation = sandboxViolationFromOutput(output);
+  if (violation === undefined) return undefined;
   const message =
     isRecord(output) && isRecord(output.error) && typeof output.error.message === "string"
       ? output.error.message
       : "Sandbox denied command execution";
   return {
     error: { code: "SANDBOX_DENIED", message },
-    outcome: "sandbox-denied",
+    outcome:
+      disposition === "retry-exact-file-with-approval" && violation.type === "file-system"
+        ? "sandbox-denied"
+        : "failed",
     output,
-    requiredAuthorityDigest: canonicalDigest({ toolName: "bash", input: retryInput }),
-    violation: evidence.violation,
+    violation,
   };
 }
 
-function denialReason(violation: SandboxViolation): string {
-  return violation.type === "network"
-    ? `Retry requires network access to ${violation.host}:${violation.port}.`
-    : `Retry requires ${violation.operation} access to ${violation.path}.`;
-}
-
-function denialEvidence(
-  output: unknown,
-): { readonly retryId: string; readonly violation: SandboxViolation } | undefined {
+function sandboxViolationFromOutput(output: unknown): SandboxViolation | undefined {
   if (!isRecord(output) || !isRecord(output.error) || output.error.code !== "SANDBOX_DENIED") return undefined;
   if (!isRecord(output.data) || !isRecord(output.data.termination)) return undefined;
   const termination = output.data.termination;
-  if (termination.type !== "sandbox-violation" || typeof termination.retryId !== "string") return undefined;
-  const violation = sandboxViolation(termination.violation);
-  return violation === undefined ? undefined : { retryId: termination.retryId, violation };
+  return termination.type === "sandbox-violation" ? sandboxViolation(termination.violation) : undefined;
 }
 
 function sandboxViolation(value: unknown): SandboxViolation | undefined {

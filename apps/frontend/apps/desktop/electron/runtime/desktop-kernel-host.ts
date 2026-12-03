@@ -3,10 +3,10 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 import {
+  activePermissionGrants,
   buildAgentToolRouter,
   buildInstructionPlan,
   appendWorkspaceChangeEvent,
-  canonicalApprovalRequest,
   canonicalDigest,
   compilePermissionProfile,
   createMediaToolManifests,
@@ -16,6 +16,7 @@ import {
   createPortableToolRegistry,
   ExecPolicy,
   freezeProviderOptions,
+  providerToolSettlements,
   freezeToolResultOutput,
   isToolOutcome,
   permissionProfileForAuthorizationMode,
@@ -34,12 +35,13 @@ import {
   sandboxRetryForCall,
   SessionKernel,
   toolPolicyFromMetadata,
-  ToolOrchestrator,
+  AtomicToolExecutor,
   type AgentPluginContext,
   type AgentToolManifest,
   type ApprovalReviewRequest,
+  type DelegationControlPort,
   type ErrorInfo,
-  type ExecutionPolicyDecision,
+  type ExecutionPermit,
   type InstructionContributions,
   type ResolvedPluginSet,
   type SessionServices,
@@ -93,6 +95,9 @@ export interface DesktopKernelHostInput {
     load(snapshot: ResolvedTurnPluginSnapshot, context: AgentPluginContext): Promise<ResolvedPluginSet>;
   };
   readonly services: SessionServices;
+  /** The same durable Task/ChildSession port used by every local Session,
+   * including Sessions that were themselves spawned as children. */
+  readonly delegation: DelegationControlPort<Record<string, never>>;
   config(providerId: string, reasoningEffort: ReasoningEffort, signal: AbortSignal): Promise<InferenceConfig>;
   readonly resolvePlugins: Parameters<typeof resolveDesktopPlugins>[3];
   readonly webSearch: Parameters<typeof createPortableToolRegistry>[0]["webSearch"];
@@ -144,16 +149,6 @@ function effectClass(metadata: unknown): "read" | "write" | "destructive" | "unk
   return effect === "destructive" ? "destructive" : "unknown";
 }
 
-function normalizedApproval(status: unknown): { readonly type: string; readonly reason?: string } {
-  if (status === undefined || status === "not-applicable") return { type: "not-applicable" };
-  if (typeof status === "string") return { type: status };
-  if (status && typeof status === "object" && typeof (status as { type?: unknown }).type === "string") {
-    const value = status as { type: string; reason?: unknown };
-    return { type: value.type, ...(typeof value.reason === "string" ? { reason: value.reason } : {}) };
-  }
-  return { type: "denied", reason: "tool policy returned an invalid decision" };
-}
-
 function isAsyncIterable(value: unknown): value is AsyncIterable<unknown> {
   return value !== null && typeof value === "object" && Symbol.asyncIterator in value;
 }
@@ -190,7 +185,7 @@ export class DesktopKernelHost implements SessionKernelHost, AsyncDisposable {
   readonly #input: DesktopKernelHostInput;
   readonly #resources = new AsyncDisposableStack();
   #tools: ReturnType<typeof buildAgentToolRouter>;
-  readonly #orchestrator: ToolOrchestrator;
+  readonly #executor: AtomicToolExecutor;
   readonly #staticManifests: AgentToolManifest[];
   readonly #pluginManifests: AgentToolManifest[];
   readonly #instructionSkills: NonNullable<InstructionContributions["skills"]>;
@@ -211,7 +206,7 @@ export class DesktopKernelHost implements SessionKernelHost, AsyncDisposable {
     tools: ReturnType<typeof buildAgentToolRouter>,
     staticManifests: AgentToolManifest[],
     pluginManifests: AgentToolManifest[],
-    orchestrator: ToolOrchestrator,
+    executor: AtomicToolExecutor,
     config: InferenceConfig,
     instructions: string,
     instructionSkills: NonNullable<InstructionContributions["skills"]>,
@@ -225,7 +220,7 @@ export class DesktopKernelHost implements SessionKernelHost, AsyncDisposable {
     this.#tools = tools;
     this.#staticManifests = staticManifests;
     this.#pluginManifests = pluginManifests;
-    this.#orchestrator = orchestrator;
+    this.#executor = executor;
     this.#config = config;
     this.#preparedSettingsRevision = input.store.settings(input.thread.id).revision;
     this.#instructions = instructions;
@@ -277,19 +272,7 @@ export class DesktopKernelHost implements SessionKernelHost, AsyncDisposable {
       throw new Error("本地执行尚未配置插件 Skill asset loader");
     }
     const portable = createPortableToolRegistry({
-      delegation: {
-        spawn: async () => {
-          throw new Error("Desktop durable delegation is unavailable");
-        },
-        send: async () => {
-          throw new Error("Desktop durable delegation is unavailable");
-        },
-        wait: async () => ({ status: "timeout" as const, tasks: [] }),
-        interrupt: async () => {
-          throw new Error("Desktop durable delegation is unavailable");
-        },
-        list: async () => ({ tasks: [] }),
-      },
+      delegation: input.delegation,
       webSearch: input.webSearch,
       uiAgent: input.thread.clientCapabilities?.uiAgent === "ui-sdk",
       skillSource: { skills: [...bodies.values()] },
@@ -331,9 +314,9 @@ export class DesktopKernelHost implements SessionKernelHost, AsyncDisposable {
     });
     const workspacePermission = compilePermissionProfile(":workspace", { workspaceRoot: input.thread.workspace });
     const permission = permissionProfileForAuthorizationMode(settings.authorizationMode, workspacePermission.profile);
-    const orchestrator = new ToolOrchestrator({
-      continuation: input.thread.messages.at(-1),
-      permissionHistory: input.thread.messages,
+    const permissionGrants = activePermissionGrants((await input.session.load()).view, turnId);
+    const executor = new AtomicToolExecutor({
+      permissionGrants,
       authorizationMode: settings.authorizationMode,
       workspacePermissionProfile: workspacePermission.profile,
       networkPermissionRequests: "enabled",
@@ -357,7 +340,7 @@ export class DesktopKernelHost implements SessionKernelHost, AsyncDisposable {
       { workspace: input.thread.workspace, authorizationMode: settings.authorizationMode },
       input.workspaces,
       { id: permissionProfileIdForAuthorizationMode(settings.authorizationMode), profile: permission },
-      orchestrator,
+      executor,
       attachmentRoot,
     );
     const staticManifests = [...portable.manifests, ...media];
@@ -375,7 +358,7 @@ export class DesktopKernelHost implements SessionKernelHost, AsyncDisposable {
       tools,
       staticManifests,
       pluginSet.manifests,
-      orchestrator,
+      executor,
       config,
       instructions,
       portable.skills,
@@ -387,7 +370,7 @@ export class DesktopKernelHost implements SessionKernelHost, AsyncDisposable {
     );
     hostRef.current = host;
     host.#resources.defer(() => pluginSet.dispose());
-    host.#resources.defer(() => orchestrator.close());
+    host.#resources.defer(() => executor.close());
     try {
       await host.persistRecoveryBoundary(-1, input.recoveryBoundary?.modelRunId ?? null);
       return host;
@@ -439,7 +422,7 @@ export class DesktopKernelHost implements SessionKernelHost, AsyncDisposable {
       );
     }
     if (this.#authorizationMode !== settings.authorizationMode) {
-      await this.#orchestrator.activateAuthorizationMode(settings.authorizationMode);
+      await this.#executor.activateAuthorizationMode(settings.authorizationMode);
       this.#authorizationMode = settings.authorizationMode;
     }
     const workspacePermission = compilePermissionProfile(":workspace", {
@@ -450,7 +433,7 @@ export class DesktopKernelHost implements SessionKernelHost, AsyncDisposable {
       { workspace: this.#input.thread.workspace, authorizationMode: settings.authorizationMode },
       this.#input.workspaces,
       { id: permissionProfileIdForAuthorizationMode(settings.authorizationMode), profile: permission },
-      this.#orchestrator,
+      this.#executor,
       this.#attachmentRoot,
     );
     const loadedTools = restoreToolLoadout(projectSessionUIMessages(scope.view));
@@ -755,98 +738,88 @@ export class DesktopKernelHost implements SessionKernelHost, AsyncDisposable {
   async planCall(callId: string, scope: SessionStepScope): Promise<SessionKernelCallPlan> {
     const call = scope.view.calls[callId];
     if (!call) throw new Error(`Call ${callId} does not exist`);
-    const frozenApproval = SessionKernel.acceptedCallApproval(scope.view, callId);
-    const frozenSettingsRevision = frozenApproval?.approvalPlan?.policyRevision.match(/^settings:(\d+)$/)?.[1];
-    const executionSettings = frozenSettingsRevision
-      ? this.#input.store.settings(this.#input.thread.id, Number(frozenSettingsRevision))
-      : this.#input.store.settings(this.#input.thread.id);
-    if (this.#authorizationMode !== executionSettings.authorizationMode) {
-      await this.#orchestrator.activateAuthorizationMode(executionSettings.authorizationMode);
+    const executionSettings = this.#input.store.settings(this.#input.thread.id);
+    const accepted = SessionKernel.acceptedCallApproval(scope.view, callId);
+    if (accepted === undefined && this.#authorizationMode !== executionSettings.authorizationMode) {
+      await this.#executor.activateAuthorizationMode(executionSettings.authorizationMode);
       this.#authorizationMode = executionSettings.authorizationMode;
     }
     const definition = this.#tools.tools[call.capability.name] as
       | (ToolSet[string] & { execute?: (input: unknown, options: Record<string, unknown>) => unknown })
       | undefined;
     if (!definition) throw new Error(`Desktop tool ${call.capability.name} is unavailable`);
-    if (!definition.execute && call.executionOwner !== "client") {
+    if (!definition.execute && call.executionOwner !== "client" && call.capability.name !== "request_permissions") {
       throw new Error(`Desktop tool ${call.capability.name} is not executable`);
     }
     const messages = await projectSessionModelMessages(scope.view);
     const retry = sandboxRetryForCall(scope.view, callId);
-    const input = structuredClone(retry?.input ?? call.input ?? {});
-    const approval =
-      call.executionOwner === "client"
-        ? { type: "not-applicable" as const }
-        : normalizedApproval(
-            await this.#orchestrator.toolApproval({
-              toolCall: {
-                type: "tool-call",
-                dynamic: true,
-                toolCallId: call.callId,
-                toolName: call.capability.name,
-                input,
-                toolMetadata: call.capability.metadata,
-              },
-              messages,
-              tools: this.#tools.tools,
-              toolsContext: {},
-              runtimeContext: {},
-            } as never),
-          );
-    const policy = `desktop:${executionSettings.authorizationMode}`;
-    const decision: ExecutionPolicyDecision =
-      frozenApproval !== undefined || approval.type === "not-applicable"
-        ? { type: "allow", policy }
-        : approval.type === "user-approval"
-          ? {
-              type: "approval",
-              interactionId: `approval_${canonicalDigest({
-                callId,
-                authority: retry?.authority ?? { toolName: call.capability.name, input },
-                policy,
-              })}`,
-              subjectRevision: 1,
-              request: canonicalApprovalRequest(approval.reason ?? `Allow ${call.capability.name}?`),
-            }
-          : { type: "deny", policy, reason: approval.reason ?? "tool execution denied by policy" };
+    const frozen = accepted?.approvalPlan;
+    const policyRevision = frozen?.policyRevision ?? `settings:${executionSettings.revision}`;
+    const atomic =
+      accepted && frozen
+        ? {
+            action: frozen.action,
+            authority: frozen.authority,
+            input: call.input ?? {},
+            sandboxDenial: frozen.sandboxDenial,
+            decision: {
+              type: "approval" as const,
+              interactionId: accepted.interactionId,
+              subjectRevision: accepted.subjectRevision,
+              request: accepted.request,
+              ...(accepted.expiresAt === undefined ? {} : { expiresAt: accepted.expiresAt }),
+            },
+          }
+        : await this.#executor.planCall({
+            callId,
+            toolName: call.capability.name,
+            input: call.input ?? {},
+            toolMetadata: call.capability.metadata,
+            messages,
+            policyRevision,
+            ...(retry ? { retry } : {}),
+          });
     return {
       execution: {
         callId,
         ...(this.#policyReviewChangeIds.has(callId)
           ? { policyReviewChangeId: this.#policyReviewChangeIds.get(callId)! }
           : {}),
-        authority: retry?.authority ?? { toolName: call.capability.name, input },
-        action: input,
+        authority: atomic.authority,
+        action: atomic.action,
         effectClass: effectClass(definition.metadata),
-        operationId: retry === undefined ? callId : `${callId}:retry:${retry.retryId}`,
-        policy,
+        operationId: retry === undefined ? callId : `${callId}:retry:${retry.deniedAttemptId}`,
+        policy: policyRevision,
+        sandboxDenial: atomic.sandboxDenial,
       },
-      decision,
-      effectInput: { toolName: call.capability.name, input },
+      decision: atomic.decision,
+      effectInput: { toolName: call.capability.name, input: atomic.input },
       concurrency: this.#tools.manifests.find((manifest) => manifest.name === call.capability.name)?.planning
         .parallelizable
         ? "shared"
         : "exclusive",
-      execute: async (signal?: AbortSignal) => {
+      execute: async (permit: ExecutionPermit, signal?: AbortSignal) => {
         if (!definition.execute) {
           throw new Error(`Client Call ${callId} must be settled by an Interaction response`);
         }
         try {
-          const value = definition.execute!(input, {
+          this.#executor.assertExecutionPermit(permit, atomic);
+          const value = definition.execute!(atomic.input, {
             abortSignal: signal,
             context: {
               runId: this.#input.thread.turnId,
               attemptEpoch: String(this.#input.attemptEpoch),
               sessionId: this.#input.thread.id,
             },
+            executionPermit: permit,
             messages,
             toolCallId: callId,
           });
           let output: unknown;
           if (isAsyncIterable(value)) for await (const item of value) output = item;
           else output = await value;
-          const modelOutput = await modelOutputForTool(definition, callId, input, output);
-          const denial = sandboxDeniedSettlement(call.capability.name, input, output);
+          const modelOutput = await modelOutputForTool(definition, callId, atomic.input, output);
+          const denial = sandboxDeniedSettlement(call.capability.name, output, atomic.sandboxDenial);
           if (denial !== undefined) return { callId, ...denial, modelOutput };
           const semanticError = isToolOutcome(output) && output.ok === false ? output.error : undefined;
           return {
@@ -888,6 +861,7 @@ export class DesktopKernelHost implements SessionKernelHost, AsyncDisposable {
     const parts: NonNullable<RuntimeModelRunResult["parts"]>[number][] = [];
     let fileOrdinal = 0;
     const reasoning = preview.reasoningIds();
+    const settlements = providerToolSettlements(event.content);
     for (const [ordinal, part] of event.content.entries()) {
       if (part.type === "tool-call") {
         const toolMetadata = part.toolMetadata ?? this.#tools.tools[part.toolName]?.metadata;
@@ -898,6 +872,8 @@ export class DesktopKernelHost implements SessionKernelHost, AsyncDisposable {
           input: part.input,
           ordinal,
           label: part.title,
+          inputError:
+            part.dynamic === true && part.invalid === true ? errorInfo(part.error, "INVALID_TOOL_INPUT") : undefined,
           executionOwner: part.providerExecuted ? "provider" : policy?.execution === "client" ? "client" : "runtime",
           providerOptions: freezeProviderOptions(part.providerMetadata),
           toolMetadata,
@@ -905,9 +881,10 @@ export class DesktopKernelHost implements SessionKernelHost, AsyncDisposable {
         parts.push({
           type: "call",
           call,
-          ...(call.executionOwner === "client" && call.name === "ask_user"
+          providerSettlement: settlements.get(call.callId),
+          ...(call.executionOwner === "client" && !call.inputError && call.name === "ask_user"
             ? {
-                approval: {
+                interaction: {
                   interactionId: `interaction_${canonicalDigest({
                     sessionId: this.#input.thread.id,
                     turnId: this.#input.thread.turnId,
@@ -919,8 +896,6 @@ export class DesktopKernelHost implements SessionKernelHost, AsyncDisposable {
                     kind: "question" as const,
                     prompt: "Answer the requested questions.",
                   },
-                  authority: { toolName: call.name, input: call.input },
-                  action: call.input,
                 },
               }
             : {}),

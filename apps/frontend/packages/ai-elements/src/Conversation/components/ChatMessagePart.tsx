@@ -182,6 +182,7 @@ export const ChatMessagePart = memo(function ChatMessagePart({
         }
       >
         <ToolPartView
+          conversationId={conversationId}
           part={part}
           interactionBinding={interactionBinding}
           interactionController={interactionController}

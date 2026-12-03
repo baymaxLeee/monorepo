@@ -38,6 +38,77 @@ function row(
 }
 
 describe("the Runtime persistence projection", () => {
+  it("persists the exact approval execution plan beside its binding", () => {
+    const view = emptySessionView();
+    const action = { command: "publish" };
+    const authority = { network: false, write: ["release.txt"] };
+    const commit = toRuntimeSessionCommit(
+      transition([
+        fact("session.started", {}),
+        fact("turn.started", { turnId: "turn-1", cause: { policy: "test" }, follows: null }),
+        fact("model.requested", {
+          modelRunId: "run-1",
+          owner: { turnId: "turn-1" },
+          settingsRevision: 1,
+        }),
+        fact("model.started", { modelRunId: "run-1", modelId: "model", attempt: 0 }),
+        fact("call.requested", {
+          callId: "call-1",
+          owner: { modelRunId: "run-1" },
+          capability: { kind: "tool", name: "bash" },
+          input: action,
+          inputDigest: canonicalDigest(action),
+          catalogRevision: "catalog-1",
+          executionOwner: "runtime",
+          ordinal: 0,
+        }),
+        fact("interaction.opened", {
+          interactionId: "approval-1",
+          subject: { callId: "call-1" },
+          subjectRevision: 0,
+          request: { kind: "approval", prompt: "Publish?" },
+          approvalBinding: {
+            callId: "call-1",
+            inputDigest: canonicalDigest(action),
+            actionDigest: canonicalDigest(action),
+            authorityDigest: canonicalDigest(authority),
+            policyRevision: "policy-1",
+          },
+          approvalPlan: {
+            action,
+            authority,
+            policyRevision: "policy-1",
+            sandboxDenial: "retry-exact-file-with-approval",
+            sandboxProfile: "workspace-write",
+            workspaceGeneration: "workspace-1",
+          },
+        }),
+      ]),
+      { at: "2026-12-02T00:00:00.000Z", commitId: "approval" },
+    );
+    foldLine(view, commit.line, 0);
+
+    const interaction = projectRuntimePersistence("session-1", view, new Map())
+      .find(({ table }) => table === "session_interactions")
+      ?.records.find((record) => record.id === "approval-1");
+
+    expect(interaction).toMatchObject({
+      approval_binding_json: {
+        actionDigest: canonicalDigest(action),
+        authorityDigest: canonicalDigest(authority),
+        policyRevision: "policy-1",
+      },
+      approval_plan_json: {
+        action,
+        authority,
+        policyRevision: "policy-1",
+        sandboxDenial: "retry-exact-file-with-approval",
+        sandboxProfile: "workspace-write",
+        workspaceGeneration: "workspace-1",
+      },
+    });
+  });
+
   it("projects the Session view into contract rows with exact provenance and JSON-native values", () => {
     const view = emptySessionView();
     const opening = toRuntimeSessionCommit(
@@ -87,6 +158,7 @@ describe("the Runtime persistence projection", () => {
           taskId: "task-1",
         }),
         fact("attempt.prepared", {
+          actionDigest: "action-1",
           attemptId: "attempt-1",
           callId: "call-1",
           ordinal: 1,

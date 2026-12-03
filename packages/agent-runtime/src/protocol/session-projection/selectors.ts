@@ -91,8 +91,7 @@ export function callOutputSource(view: SessionView, callId: string): CallRow | u
 }
 
 export function isWorking(view: SessionView, taskId: string): boolean {
-  if (view.session.status === "ended" || view.tasks[taskId]?.status !== "running") return false;
-  return Object.values(view.calls).some((row) => row.status !== "settled" && callTask(view, row) === taskId);
+  return view.session.status !== "ended" && view.tasks[taskId]?.status === "running";
 }
 
 export function tasks(
@@ -108,7 +107,7 @@ export function tasks(
       case "working":
         return isWorking(view, row.taskId);
       case "idle":
-        return row.status === "running" && !isWorking(view, row.taskId);
+        return row.status === "idle";
     }
   });
 }
@@ -485,7 +484,7 @@ export function openWork(
     for (const task of Object.values(view.tasks)) {
       const starter = view.calls[task.startedBy.callId];
       if (
-        task.status !== "ended" &&
+        task.status === "running" &&
         starter !== undefined &&
         callTurn(view, starter) === ref.id &&
         !present.has(`task:${task.taskId}`)

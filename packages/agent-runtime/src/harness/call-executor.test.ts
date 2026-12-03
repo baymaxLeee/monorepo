@@ -53,6 +53,7 @@ function executionPlan(authority: unknown) {
     authority,
     callId: "call",
     policyRevision: "policy-1",
+    sandboxDenial: "retry-exact-file-with-approval" as const,
     sandboxProfile: "workspace-network",
     workspaceGeneration: "workspace-1",
   };
@@ -100,6 +101,7 @@ test("approval planning opens an exact interaction without starting execution", 
 
   assert.equal(view.calls.call?.status, "requested");
   assert.equal(view.interactions.approval?.status, "open");
+  assert.equal(view.interactions.approval?.approvalPlan?.sandboxDenial, "retry-exact-file-with-approval");
   assert.deepEqual(Object.keys(view.attempts), []);
 });
 
@@ -157,7 +159,7 @@ test("a restricted approval cannot authorize an elevated retry", () => {
   );
 });
 
-test("a sandbox denial settles only the attempt and leaves the call retryable", () => {
+test("an exact filesystem denial settles only the attempt and leaves the call retryable", () => {
   const view = requestedCall();
   apply(
     view,
@@ -172,8 +174,8 @@ test("a sandbox denial settles only the attempt and leaves the call retryable", 
     view,
     settleExecutionAttempt(view, "attempt", {
       outcome: "sandbox-denied",
-      requiredAuthorityDigest: canonicalDigest({ network: true }),
-      violation: { host: "example.com", type: "network" },
+      requiredAuthorityDigest: canonicalDigest({ file_system: { write: ["/private/output.txt"] } }),
+      violation: { operation: "write", path: "/private/output.txt", type: "file-system" },
     }),
   );
 

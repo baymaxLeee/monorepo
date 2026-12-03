@@ -153,7 +153,7 @@ async function fixture() {
   return session;
 }
 
-test("spawn commits Task and ChildSession, returns immediately, and leaves the canonical Call running", async () => {
+test("spawn commits Task and ChildSession, returns immediately, and settles the admission Call", async () => {
   const session = await fixture();
   const kicks: string[] = [];
   const scheduler: DelegationSchedulerPort = {
@@ -173,7 +173,7 @@ test("spawn commits Task and ChildSession, returns immediately, and leaves the c
     context: { runId: "turn", sessionId: "parent" },
   });
   const view = (await session.load()).view;
-  assert.equal(view.calls["spawn-call"]?.status, "running");
+  assert.equal(view.calls["spawn-call"]?.status, "settled");
   assert.equal(view.tasks[receipt.taskId]?.status, "running");
   assert.equal(receipt.childSessionId, Object.values(view.childSessions)[0]?.sessionId);
   assert.deepEqual(kicks, [receipt.taskId]);
@@ -190,6 +190,7 @@ test("journal replay admits one Task after generic execution already started the
       {
         type: "attempt.prepared",
         data: {
+          actionDigest: "action",
           attemptId: "spawn-call:attempt:1",
           authorityDigest: "authority",
           callId: "spawn-call",
@@ -245,7 +246,7 @@ test("journal replay admits one Task after generic execution already started the
   assert.deepEqual(replay, first);
   assert.deepEqual(kicked, [first.taskId]);
   const view = (await session.load()).view;
-  assert.equal(view.calls[command.callId]?.status, "running");
+  assert.equal(view.calls[command.callId]?.status, "settled");
   assert.equal(view.calls[command.callId]?.taskId, first.taskId);
   assert.equal(view.attempts["spawn-call:attempt:1"]?.outcome, "completed");
   assert.equal(view.effects["spawn-call:effect:1"]?.outcome, "completed");
@@ -320,8 +321,8 @@ test("send_message and followup_task persist child activity before rescheduling 
   const view = (await session.load()).view;
   const child = view.childSessions[receipt.childSessionId];
   assert.equal(child?.deliveries?.length, 3);
-  assert.equal(view.calls["send-call"]?.status, "running");
-  assert.equal(view.calls["followup-call"]?.status, "running");
+  assert.equal(view.calls["send-call"]?.status, "settled");
+  assert.equal(view.calls["followup-call"]?.status, "settled");
   assert.deepEqual(kicked, [receipt.taskId, receipt.taskId, receipt.taskId]);
 });
 
@@ -363,7 +364,7 @@ test("restart reconciliation discovers persisted work and schedules it without a
   assert.deepEqual(scheduled, [{ parentSessionId: "parent", taskId: receipt.taskId }]);
 });
 
-test("child result settlement closes the parent Task and Call exactly once", async () => {
+test("child result settlement idles the durable Task exactly once", async () => {
   const session = await fixture();
   const port = createSessionDelegationPort(
     { sessionId: "parent", turnId: "turn", attemptEpoch: 1 },
@@ -379,22 +380,14 @@ test("child result settlement closes the parent Task and Call exactly once", asy
   });
   const work = await loadDelegatedTaskWork("parent", receipt.taskId, session);
   assert.ok(work);
-  const deps = {
-    session: () => session,
-    latestAttempt: async () => ({ attemptEpoch: 1n, nextSettingsRevision: 1n, workspaceGeneration: "1" }),
-    now: () => new Date("2026-12-02T00:00:03.000Z"),
-    ownerToken: () => "owner-token",
-  };
-  const first = await settleDelegatedTask(work, { outcome: "completed", output: { text: "done" } }, deps);
-  const duplicate = await settleDelegatedTask(work, { outcome: "completed", output: { text: "done" } }, deps);
-  assert.deepEqual(first, { sessionId: "parent", runId: "turn", attemptEpoch: 2n });
-  assert.equal(duplicate, null);
+  assert.equal(await settleDelegatedTask(work, { outcome: "completed", output: { text: "done" } }, session), true);
+  assert.equal(await settleDelegatedTask(work, { outcome: "completed", output: { text: "done" } }, session), false);
   const view = (await session.load()).view;
-  assert.equal(view.tasks[receipt.taskId]?.status, "ended");
+  assert.equal(view.tasks[receipt.taskId]?.status, "idle");
   assert.equal(view.calls["spawn-call"]?.status, "settled");
 });
 
-test("child failure settles a durable failed CallResult and ends the Task", async () => {
+test("child failure reports the assignment and leaves the durable Task addressable", async () => {
   const session = await fixture();
   const port = createSessionDelegationPort(
     { sessionId: "parent", turnId: "turn", attemptEpoch: 1 },
@@ -414,20 +407,57 @@ test("child failure settles a durable failed CallResult and ends the Task", asyn
   await settleDelegatedTask(
     work,
     { outcome: "failed", error: { code: "CHILD_FAILED", message: "child failed", name: "Error" } },
-    {
-      session: () => session,
-      latestAttempt: async () => ({ attemptEpoch: 1n, nextSettingsRevision: 1n, workspaceGeneration: "1" }),
-      now: () => new Date("2026-12-02T00:00:04.000Z"),
-      ownerToken: () => "owner-token",
-    },
+    session,
   );
 
   const view = (await session.load()).view;
-  assert.equal(view.tasks[receipt.taskId]?.status, "ended");
+  assert.equal(view.tasks[receipt.taskId]?.status, "idle");
   assert.equal(view.tasks[receipt.taskId]?.outcome, "failed");
   assert.equal(view.calls["spawn-call"]?.status, "settled");
-  assert.equal(view.calls["spawn-call"]?.outcome, "failed");
-  assert.equal(view.calls["spawn-call"]?.error?.code, "CHILD_FAILED");
+  assert.equal(view.calls["spawn-call"]?.outcome, "completed");
+  assert.equal(view.tasks[receipt.taskId]?.error?.code, "CHILD_FAILED");
+});
+
+test("follow-up resumes the same ChildSession after an assignment completed", async () => {
+  const session = await fixture();
+  const kicked: string[] = [];
+  const port = createSessionDelegationPort(
+    { sessionId: "parent", turnId: "turn", attemptEpoch: 1 },
+    { kick: ({ taskId }) => kicked.push(taskId), interrupt: async () => "interrupted" },
+    session,
+  );
+  const receipt = await port.spawn({
+    callId: "spawn-call",
+    taskName: "worker",
+    message: "research",
+    forkTurns: "none",
+    context: { runId: "turn", sessionId: "parent" },
+  });
+  const first = await loadDelegatedTaskWork("parent", receipt.taskId, session);
+  assert.ok(first);
+  assert.equal(await settleDelegatedTask(first, { outcome: "completed", output: { text: "first" } }, session), true);
+
+  assert.deepEqual(
+    await port.send({
+      callId: "followup-call",
+      target: receipt.taskId,
+      message: "continue",
+      mode: "follow-up",
+      context: { runId: "turn", sessionId: "parent" },
+    }),
+    { taskId: receipt.taskId, status: "triggered" },
+  );
+  const resumed = await loadDelegatedTaskWork("parent", receipt.taskId, session);
+  assert.ok(resumed);
+  assert.equal(resumed.childSessionId, receipt.childSessionId);
+  assert.equal(resumed.deliveries.length, 2);
+  assert.equal((await session.load()).view.tasks[receipt.taskId]?.status, "running");
+  assert.equal(await settleDelegatedTask(resumed, { outcome: "completed", output: { text: "second" } }, session), true);
+
+  const view = (await session.load()).view;
+  assert.equal(view.tasks[receipt.taskId]?.status, "idle");
+  assert.equal(Object.values(view.deliveries).filter((delivery) => "taskId" in (delivery.source ?? {})).length, 2);
+  assert.deepEqual(kicked, [receipt.taskId, receipt.taskId]);
 });
 
 test("wait_agent observes persisted activity and otherwise reaches its timeout", async () => {
@@ -525,7 +555,6 @@ test("interrupt_agent enters the persisted Task Call before invoking child clean
     }),
     { taskId: receipt.taskId, status: "interrupted" },
   );
-  assert.equal((await session.load()).view.calls["interrupt-call"]?.status, "running");
   assert.deepEqual(interrupted, {
     parentSessionId: "parent",
     taskId: receipt.taskId,

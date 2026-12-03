@@ -1,6 +1,6 @@
 # 工具执行、授权与阻塞交互
 
-状态：**accepted and implemented**。冻结 Kernel、checked journal boundary、Cloud/Desktop action drivers 与统一 approval continuation 已实现。AI SDK 直执行本地工具、模型可见 `retry_of`、Cloud/Desktop 分叉 approval continuation 和旧数据库字段均不是兼容边界，禁止恢复。
+状态：**accepted and implemented**。冻结 Kernel、checked journal boundary、AtomicToolExecutor、durable ApprovalPlan/ExecutionPermit 与 Cloud/Desktop host ports 已实现。AI SDK 直执行本地工具、模型可见 `retry_of`、Cloud/Desktop 分叉审批状态机和旧数据库字段均不是兼容边界，禁止恢复。
 
 决策键：一个模型产生的工具调用如何在 Cloud 与 Desktop 上经过策略、审批、沙箱、重试、取消和进程恢复，同时只向模型提交一次最终结果？
 
@@ -15,8 +15,8 @@ Turn
   └─ ModelRun N
       ├─ one model call
       ├─ zero or more immutable ToolCalls
+      │   ├─ optional pre-execution Interaction
       │   └─ zero or more ExecutionAttempts
-      │       └─ optional blocking Interaction
       └─ exactly one terminal ToolResult per ToolCall
           ↓
         ModelRun N+1
@@ -55,9 +55,9 @@ ToolCall 是模型产生的不可变意图，至少固定：
 
 ### ExecutionAttempt
 
-Attempt 是 ToolCall 的一次具体执行，固定执行 owner、authority digest、sandbox profile、workspace generation 和 attempt ordinal。一个 Call 可以先有受限 Attempt，再因 typed sandbox denial 创建权限更大的 Attempt；它们仍只结算一个 Call。
+Attempt 是 ToolCall 的一次具体执行，固定 execution action digest、authority digest、policy revision、sandbox profile、workspace generation、physical owner epoch 和 attempt ordinal。Interaction 尚未接受时不得创建 Attempt；每个 Attempt 都必须由 shared Runtime 签发的 ExecutionPermit 启动。一个 Call 可以先有受限 Attempt，再因 host 可精确实施的 typed filesystem denial 创建 exact-path authority 的 Attempt；它们仍只结算一个 Call。
 
-普通非零退出和工具业务错误直接结算，不自动提权。只有宿主返回结构化、可归因且可由新增 authority 覆盖的 denial，executor 才能准备下一 Attempt。
+普通非零退出和工具业务错误直接结算，不自动提权。只有宿主返回结构化、可归因且可由 exact-path authority 覆盖的 filesystem denial，executor 才能准备下一 Attempt。Cloud/Desktop 尚不能实施 endpoint-scoped network authority，因此 network denial 直接 terminal。
 
 ### ToolCallResult
 
@@ -72,19 +72,23 @@ Interaction 是阻塞人或客户端输入的统一外壳，kind 至少包括：
 - `sign-in`：外部连接需要认证；
 - `budget`：继续执行需要显式资源确认。
 
+模型生成的本地工具参数未通过校验时，Runtime 在同一条 ModelRun 提交中记录 Call 请求与失败结果，将具体校验错误交给下一次采样。该 Call 不创建 Interaction、Attempt 或 Effect，同批其他 Call 继续按各自策略执行。Cloud 与 Desktop 仅将 SDK 标记为 `providerExecuted` 的结果归入供应商结算。
+
 Interaction 必须有唯一 subject，指向 Call、Attempt、Turn、Task 或 Response；opened 与 settled 都是持久事实。settlement 采用 accepted、declined、invalid、failed、withdrawn、interrupted、abandoned 或 expired 等明确终态。批准不是工具结果，问题回答也不是权限授予。
 
 ### Clearance 与 PermissionGrant
 
-Clearance 是从已接受 approval Interaction、当前 policy 与精确 Action 派生的单次内存执行凭据，绑定：
+ApprovalPlan 在打开 Interaction 时冻结 action、authority、policy revision、sandbox denial disposition、sandbox profile 和 workspace generation。审批等待期间修改下一步设置不会扩张或改写该计划；接受后只能恢复这份 exact plan，binding 漂移必须重新审批。
+
+Clearance 是从已接受 approval Interaction 与其精确 ApprovalPlan 派生的单次内存执行依据，绑定：
 
 ```text
 call_id + input_digest + authority_digest + policy_revision
 ```
 
-它不能跨调用复用。Clearance 不是独立可写的持久实体；ExecutionAttempt 保存其来源 Interaction 和 authority/policy digest 作为审计与恢复事实。执行器在调用 host implementation 前必须重新构造并验证 Clearance，避免 approval 与 clearance 两个 owner 漂移。
+它不能跨调用复用。Clearance 不是独立可写的持久实体；ExecutionAttempt 保存 action/authority/policy digest 与来源 Interaction 作为审计和恢复事实。Attempt running 后，Runtime 才签发进程内、不可伪造且不可序列化复用的 ExecutionPermit；AtomicToolExecutor 和 host implementation 都必须消费并复核该 permit。审批、clearance、permit 因而只有同一个 durable owner。
 
-PermissionGrant 是 Turn 或 Session 范围的后续能力，例如精确文件路径或宿主可实施的 HTTP(S) target。`request_permissions` 可以产生 Grant，但 Grant 不直接结算发起它之后的任意 ToolCall；每次调用仍重新经过 policy。自然语言中的“我授权了”不产生 Grant。
+PermissionGrant 是 Turn 或 Session 范围的后续能力，例如精确文件路径或宿主明确声明可实施的 HTTP(S) network authority。`request_permissions` 可以产生 Grant，但 Grant 不直接结算发起它之后的任意 ToolCall；每次调用仍重新经过 policy。自然语言中的“我授权了”不产生 Grant。
 
 ### ToolEffect
 
@@ -95,12 +99,12 @@ PermissionGrant 是 Turn 或 Session 范围的后续能力，例如精确文件�
 本地调用的规范路径是：
 
 1. 持久化 ToolCall，校验当前 tool schema 和 catalog revision；
-2. policy 组合 authorization mode、exec policy、已有 Grant 和目标 authority；
-3. 无需人审时签发 Clearance；需要人审时持久化 Interaction，并在工具启动前 park Turn；
-4. settlement 到达后重新校验响应者、Call input、当前 schema 与当前 policy；
-5. 签发与精确 Action 绑定的 Clearance，claim ToolEffect，创建 Attempt；
-6. host adapter 执行并发布 started/progress/settled；
-7. typed sandbox denial 可以准备新的 authority 和新的 approval Interaction；批准前不启动升级 Attempt；
+2. AtomicToolExecutor 在 host I/O 之前组合 authorization mode、exec policy、已有 Grant 和目标 authority，产出 exact action/authority 与 policy decision；
+3. 无需人审时创建 Attempt；需要人审时先持久化完整 ApprovalPlan 和 Interaction，并在工具启动前 park Turn，此时 execute 次数与 Attempt 数都为零；
+4. settlement 到达后重新校验响应者、Call input、Interaction revision、frozen binding、tool availability 与 recovery owner；不得用当前更宽设置重算 authority；
+5. 接受时从 exact ApprovalPlan 重建 Clearance，创建 Attempt、claim ToolEffect 并签发 ExecutionPermit；拒绝时直接结算 Call，execute 次数保持为零；
+6. host adapter 只在持有有效 permit 时执行并发布 started/progress/settled；
+7. typed filesystem denial 可以准备 exact-path authority 和新的 approval Interaction；批准前不启动升级 Attempt。network denial 在 endpoint enforcement 实现前直接 terminal；
 8. Call 最终只产生一个模型可见 ToolResult；随后 Runtime 才进入下一 ModelRun。
 
 同一 ModelRun 中互不冲突的调用可以并行。一个 Call 等待审批时，已获准且不依赖它的调用可以完成；ModelRun 产生的所有调用均 terminal 或明确转为 detached task 后才能进入下一模型采样。
@@ -110,7 +114,7 @@ PermissionGrant 是 Turn 或 Session 范围的后续能力，例如精确文件�
 三档是同一个 policy engine 的 profile，不是三套执行器：
 
 - `ask-for-approval`：本地动作需要新增 authority 时询问；provider 原生搜索不伪装成 Bash 提权。
-- `risk-based-approval`：reviewer 对精确 Action 自动评估，安全动作直接签发 Clearance，风险、不确定或扩大 authority 的动作询问用户。
+- `risk-based-approval`：reviewer 对精确 Action 自动评估，包括 `request_permissions`；可 approve、deny 或 escalate。普通工具只有 approve 直接进入 Attempt；permission request 的 approve 原子结算该 Call、deny 拒绝、escalate 才打开人工 Grant Interaction；reviewer 故障 fail closed。
 - `full-access`：跳过普通人工审批，但仍保留 Call/Attempt journal、效果 claim、取消、宿主隔离和部署级网络策略。
 
 Cloud 的 full access 表示“宿主受管运行环境可以实施的最大权限”，不能通过关闭强制隔离来实现。Desktop 也不能退化为 Electron main 的不受限 `fs`/child process。
@@ -120,6 +124,7 @@ Cloud 的 full access 表示“宿主受管运行环境可以实施的最大权�
 - `web_search`、provider `web_fetch` 等 provider-executed tools 留在 AI SDK/provider 调用内，不建立虚假的本地 Sandbox Attempt。
 - Bash、文件、workspace、artifact 和宿主插件等 local tools 由 Runtime executor 执行。
 - 浏览器/client tool 仍使用官方 AI SDK tool part，但其 request 和 result 必须由 Runtime journal 持有；客户端只能 settlement 当前 waiting Call，不能覆盖完整 assistant message。
+- 普通 client Call 在同一次 Effect claim 提交中创建 `client-result` 绑定，绑定身份包含 ExecutionAttempt，revision 为该 Attempt ordinal。共享结果 admission 校验当前 running Attempt、claimed Effect、绑定的提交位置和工具输入/输出 schema，并在同一 semantic commit 中结算 Response、Interaction、Effect、Attempt 与 Call；成功和失败结果均由共享 Runtime 投影。Cloud/Desktop 不再在响应提交后另行结算 Call。`ask_user` 保持 question/Response，无 ExecutionAttempt 或 Effect。
 - detached Workflow tool 由本地 Call 提交稳定 Job 后等待或返回 receipt；Workflow 不是第二个 Agent loop。
 
 ## 暂停、恢复、取消与失败
@@ -163,7 +168,10 @@ Reset 范围与重建路径由 [Session Runtime](session-runtime.md) 定义。Ch
 
 - AI SDK：复用官方模型、消息、tool part、provider tool 和 UI stream 原语；有意不采用其 local `execute` 作为本项目持久执行 owner。官方 [Manual Agent Loop](https://ai-sdk.dev/cookbook/node/manual-agent-loop) 明确把“完整控制工具执行”作为手动 loop 的适用场景。
 - Anthropic [How tool use works](https://platform.claude.com/docs/en/agents-and-tools/tool-use/how-tool-use-works) 同样把 client tool 定义为“模型发出结构化请求，应用执行并回填结果”，把 web search/fetch 等 server tool 留给 provider；[Computer use security](https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool) 要求隔离环境并对具有现实后果或需要明确同意的动作请求人工确认。这些资料用于交叉检查 owner 与安全边界，不引入 Anthropic wire format。
+- Eve `packages/eve/src/harness/call-executor.ts::executeToolCall` 与 `packages/eve/src/harness/tools.ts::invokeTool` 证明 clearance 必须在 invoke 前重建并消费；本项目保留该 invariant，但把其进程内 projection 提升为 durable Call/Attempt/Interaction journal。
+- Codex `codex-rs/core/src/tools/orchestrator.rs::ToolOrchestrator::run`、`tools/approvals.rs::ApprovalAction/request_approval` 与 `tools/sandboxing.rs::SandboxAttempt` 的顺序是 exact approval → restricted attempt → typed denial → exact escalation approval → one retry；`tools/network_approval.rs` 以 environment、host、protocol、port 作为动态网络 authority key。本项目将可实施的执行语义移植到 TypeScript AtomicToolExecutor；有意偏离处是审批与 Attempt 必须跨 Cloud worker/Desktop restart 持久恢复，模型看不到 retry lineage，且在两端具备 endpoint enforcement 前 network denial 不升级而直接 terminal。
+- pi `packages/agent/src/agent-loop.ts::prepareToolCall/executePreparedToolCall` 证明 schema validation 与 `beforeToolCall` preflight 必须先于任何 `tool.execute`，并先完成并行批次的全部 preflight；其 hook 和 loop 是进程内机制，本项目不采用它作为审批或恢复真源。
 
 ## 验证边界
 
-最低测试必须覆盖：批准前不启动、批准后原 Call 只执行一次、恢复时 schema/policy recheck、错误 Clearance 拒绝、受限批准不授权升级 Attempt、allow-once/session 隔离、并行调用等待、取消清理、worker 重启恢复、未知 effect 不重放、Cloud/Desktop 三档 parity、provider tool 互操作和标准 UIMessage 投影。
+最低测试必须覆盖：批准前零 Attempt/零 execute、decline 零 execute、fresh session/executor 接受后原 Call 只执行一次、frozen binding 漂移拒绝、伪造 permit 拒绝、typed filesystem denial 只有一次 exact-path retry、network denial terminal、risk-based `request_permissions` reviewer 的 approve/deny/escalate、Turn/Session Grant 隔离、幂等响应与 effect replay、并行调用等待、取消清理、worker/desktop 重启恢复、未知 effect 不重放、Cloud/Desktop 三档 parity、provider tool 互操作和标准 UIMessage 投影。

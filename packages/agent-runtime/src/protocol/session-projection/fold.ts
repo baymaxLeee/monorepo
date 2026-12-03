@@ -318,6 +318,8 @@ const LIFECYCLE: Partial<
   "response.admitted": { from: "submitted", status: "admitted", table: "responses" },
   "response.settled": { status: "settled", table: "responses" },
   "response.submitted": { status: "submitted", table: "responses" },
+  "task.idled": { from: "running", status: "idle", table: "tasks" },
+  "task.resumed": { from: "idle", status: "running", table: "tasks" },
   "task.ended": { status: "ended", table: "tasks" },
   "task.started": { status: "running", table: "tasks" },
   "turn.settled": { rename: { cause: "endedBy" }, status: "settled", table: "turns" },
@@ -458,6 +460,17 @@ function foldSpecifics(view: MutableView, previews: MutablePreviews | undefined,
       if (call !== undefined && call.status === "running" && call.taskId === undefined) {
         view.calls[callId] = { ...call, taskId: fact.data.taskId };
       }
+      return;
+    }
+    case "task.resumed": {
+      const task = view.tasks[fact.data.taskId];
+      if (task === undefined) return;
+      view.tasks[fact.data.taskId] = {
+        ...task,
+        outcome: undefined,
+        reason: undefined,
+        error: undefined,
+      };
       return;
     }
     case "context.settled": {

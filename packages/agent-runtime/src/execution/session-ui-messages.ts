@@ -114,7 +114,7 @@ function toolPart(view: SessionView, call: CallRow): RuntimeUIMessage["parts"][n
   const base = {
     type: `tool-${call.capability.name}`,
     toolCallId: call.callId,
-    input: call.input ?? {},
+    input: call.inputError ? call.inputSchemaInput : (call.input ?? {}),
     ...(call.capability.label === undefined ? {} : { title: call.capability.label }),
     toolMetadata: metadata,
     ...(call.executionOwner === "provider" ? { providerExecuted: true } : {}),

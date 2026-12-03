@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { cp, realpath, rm, stat } from "node:fs/promises";
 
@@ -8,6 +8,7 @@ import {
   committedSessionChunks,
   SessionKernel,
   SessionKernelDriver,
+  transition,
   findAppCallback,
   callMcpAppTool,
   PluginManager,
@@ -15,17 +16,16 @@ import {
   type PluginActivation,
   type ResolvedPluginSet,
   type ResolvedTurnPluginSnapshot,
+  type DelegatedTaskSummary,
+  type DelegationControlPort,
   finalizeInterruptedMessages,
   SessionServices,
   type WebSearchInput,
   type WebSearchOutput,
   compilePermissionProfile,
   permissionProfileIdForAuthorizationMode,
-  uiAgentClientToolSchemas,
   canonicalDigest,
-  freezeToolResultOutput,
   StoredRuntimeSession,
-  RuntimeSessionExecution,
   RuntimeInteractionResponseStaleError,
   RuntimeTurnAttemptOwnershipConflictError,
   type SessionView,
@@ -213,28 +213,14 @@ function runtimeCallTurnId(view: SessionView, callId: string): string | undefine
   return "callId" in call.owner ? runtimeCallTurnId(view, call.owner.callId) : undefined;
 }
 
-function completedClientToolOutput(
-  call: SessionView["calls"][string],
-  value: LocalJsonValue | undefined,
-): LocalJsonValue {
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("客户端工具响应缺少结构化结果");
-  const outcome = value as Record<string, unknown>;
-  if (outcome.ok !== true || outcome.status !== "completed" || !("data" in outcome)) {
-    throw new Error("客户端工具响应尚未完成");
-  }
-  const schema = Object.hasOwn(uiAgentClientToolSchemas, call.capability.name)
-    ? uiAgentClientToolSchemas[call.capability.name as keyof typeof uiAgentClientToolSchemas]
-    : undefined;
-  if (!schema || !schema.input.safeParse(call.input).success || !schema.output.safeParse(outcome.data).success) {
-    throw new Error(`${call.capability.name} 客户端工具响应无效`);
-  }
-  return value;
-}
-
 function failureMessage(error: unknown, fallback: string) {
   if (error instanceof Error && error.message) return error.message;
   if (typeof error === "string" && error.trim()) return error;
   return fallback;
+}
+
+function delegatedId(prefix: string, ...parts: string[]): string {
+  return `${prefix}_${createHash("sha256").update(parts.join("\0")).digest("hex").slice(0, 24)}`;
 }
 
 export class DesktopSessionManager {
@@ -671,13 +657,6 @@ export class DesktopSessionManager {
             ? runtimeCallTurnId(projection.view, interaction.subject.callId)
             : undefined;
       if (!turnId) throw new Error("Interaction 缺少所属 Turn");
-      const call = "callId" in interaction.subject ? projection.view.calls[interaction.subject.callId] : undefined;
-      const clientOutput =
-        call?.executionOwner === "client" &&
-        call.capability.name !== "ask_user" &&
-        interaction.request.kind !== "approval"
-          ? completedClientToolOutput(call, command.value.data)
-          : undefined;
       const duplicate = Object.values(projection.view.responses).find(
         (response) =>
           response.interactionId === command.interactionId && response.idempotencyKey === command.idempotencyKey,
@@ -721,39 +700,10 @@ export class DesktopSessionManager {
           },
         );
         if (result.type !== "committed") return null;
-        let committed = result.projection;
-        if (
-          call?.executionOwner === "client" &&
-          call.capability.name !== "ask_user" &&
-          interaction.request.kind !== "approval"
-        ) {
-          if (clientOutput === undefined) throw new Error("客户端工具响应缺少模型可见结果");
-          const current = committed.view;
-          const running = Object.values(current.attempts).find(
-            (attempt) => attempt.callId === call.callId && attempt.status === "running",
-          );
-          if (!running) throw new Error("客户端工具缺少 Runtime Attempt");
-          const execution = new RuntimeSessionExecution(
-            session.forTurnAttempt(turnId, attemptEpoch),
-            turnId,
-            running.turnAttemptEpoch,
-            call.catalogRevision,
-            running.policyRevision,
-            running.sandboxProfile,
-            running.workspaceGeneration,
-          );
-          const settlement = await execution.settleCallExecution({
-            callId: call.callId,
-            outcome: "completed",
-            output: clientOutput,
-            modelOutput: freezeToolResultOutput({
-              type: "json",
-              value: (clientOutput as { readonly data: LocalJsonValue }).data,
-            }),
-          });
-          if (settlement.type !== "replayed") committed = settlement.projection;
-        }
-        return this.start(this.store.thread(id, committed.view), "interaction-response", { session, attemptEpoch });
+        return this.start(this.store.thread(id, result.projection.view), "interaction-response", {
+          session,
+          attemptEpoch,
+        });
       } finally {
         stopObservation();
       }
@@ -954,6 +904,303 @@ export class DesktopSessionManager {
     return { thread, prepared: { session, attemptEpoch } };
   }
 
+  private delegatedTaskSummaries(view: SessionView): DelegatedTaskSummary[] {
+    return Object.values(view.tasks).map((task) => ({
+      taskId: task.taskId,
+      name: task.name,
+      status: task.status === "running" ? "working" : task.status,
+      childSessionId: Object.values(view.childSessions).find(
+        (child) => "taskId" in child.owner && child.owner.taskId === task.taskId,
+      )?.sessionId,
+    }));
+  }
+
+  /** Bind Codex-style control tools to a homogeneous local ChildSession. The
+   * child is persisted before it is scheduled and will build the same complete
+   * tool catalog (workspace, shell, files, plugins, skills, media and further
+   * delegation) as its parent. */
+  private delegationPort(
+    owner: LocalThread,
+    session: StoredRuntimeSession,
+    attemptEpoch: number,
+  ): DelegationControlPort<Record<string, never>> {
+    const attempt = session.forTurnAttempt(owner.turnId!, attemptEpoch);
+    const taskByTarget = async (target: string) => {
+      const projection = await session.load();
+      const task =
+        projection.view.tasks[target] ??
+        Object.values(projection.view.tasks).find((candidate) => candidate.name === target);
+      if (!task) throw new Error(`delegated task ${target} does not exist`);
+      const child = Object.values(projection.view.childSessions).find(
+        (candidate) => "taskId" in candidate.owner && candidate.owner.taskId === task.taskId,
+      );
+      if (!child) throw new Error(`delegated task ${task.taskId} has no ChildSession`);
+      return { projection, task, child };
+    };
+    return {
+      spawn: async (input, signal) => {
+        signal?.throwIfAborted();
+        const taskId = delegatedId("task", owner.id, input.callId);
+        const childSessionId = delegatedId("child", owner.id, input.callId);
+        const childDeliveryId = delegatedId("delivery", childSessionId, input.callId);
+        const admitted = await attempt.transition(
+          { at: new Date().toISOString(), commitId: `${taskId}:started` },
+          (view) => {
+            const existing = view.tasks[taskId];
+            if (existing) return { replayOf: taskId };
+            return SessionKernel.startTask(view, {
+              callId: input.callId,
+              taskId,
+              kind: "agent",
+              name: input.taskName,
+              child: {
+                deliveryId: childDeliveryId,
+                name: input.taskName,
+                sessionId: childSessionId,
+                stream: childSessionId,
+              },
+            });
+          },
+        );
+        if (admitted.type === "committed") {
+          void this.launchDelegatedChild(owner, {
+            childSessionId,
+            deliveryId: childDeliveryId,
+            message: input.message,
+            forkTurns: input.forkTurns,
+          }).catch((error) => this.failDelegatedTask(owner.id, taskId, childDeliveryId, error));
+        }
+        return { taskId, childSessionId, name: input.taskName };
+      },
+      send: async (input, signal) => {
+        signal?.throwIfAborted();
+        if (input.target === "parent") {
+          const parent = this.journal.delegatedParent(owner.id);
+          if (!parent) throw new Error("This Session has no parent");
+          const deliveryId = delegatedId("agent-message", owner.id, input.callId);
+          await new StoredRuntimeSession(parent.sessionId, this.journal).transition(
+            { at: new Date().toISOString(), commitId: deliveryId },
+            (view) => {
+              if (view.deliveries[deliveryId]) return { replayOf: deliveryId };
+              const task = view.tasks[parent.taskId];
+              if (!task) throw new Error(`parent task ${parent.taskId} does not exist`);
+              return transition([
+                {
+                  type: "delivery.admitted",
+                  data: {
+                    deliveryId,
+                    source: { taskId: task.taskId, callId: task.startedBy.callId },
+                    parts: [{ kind: "text", text: `Message from ${owner.title}: ${input.message}` }],
+                    principal: { type: "agent", id: owner.id },
+                  },
+                },
+              ]);
+            },
+          );
+          return { taskId: parent.taskId, status: "queued" };
+        }
+        const { task, child } = await taskByTarget(input.target);
+        if (task.status === "ended") throw new Error(`delegated task ${task.taskId} already ended`);
+        const deliveryId = delegatedId("delivery", child.sessionId, input.callId);
+        await attempt.transition({ at: new Date().toISOString(), commitId: `${deliveryId}:sent` }, (view) =>
+          SessionKernel.startTaskCall(view, {
+            callId: input.callId,
+            taskId: task.taskId,
+            childDelivery: { deliveryId, sessionId: child.sessionId },
+            receipt: { taskId: task.taskId, status: input.mode === "follow-up" ? "triggered" : "queued" },
+          }),
+        );
+        void this.deliverDelegatedInput(child.sessionId, deliveryId, input.message, input.mode).catch((error) =>
+          this.failDelegatedTask(owner.id, task.taskId, deliveryId, error),
+        );
+        return { taskId: task.taskId, status: input.mode === "follow-up" ? "triggered" : "queued" };
+      },
+      wait: async (input, signal) => {
+        signal?.throwIfAborted();
+        const initial = await session.load();
+        const fingerprint = canonicalDigest(this.delegatedTaskSummaries(initial.view));
+        const deadline = Date.now() + (input.timeoutMs ?? 30_000);
+        while (Date.now() < deadline) {
+          await new Promise<void>((resolve, reject) => {
+            const timer = setTimeout(resolve, Math.min(100, Math.max(1, deadline - Date.now())));
+            signal?.addEventListener(
+              "abort",
+              () => {
+                clearTimeout(timer);
+                reject(signal.reason);
+              },
+              { once: true },
+            );
+          });
+          const current = await session.load();
+          if (canonicalDigest(this.delegatedTaskSummaries(current.view)) !== fingerprint) {
+            return { status: "activity", tasks: this.delegatedTaskSummaries(current.view) };
+          }
+        }
+        return { status: "timeout", tasks: this.delegatedTaskSummaries((await session.load()).view) };
+      },
+      interrupt: async (input, signal) => {
+        signal?.throwIfAborted();
+        const { task, child } = await taskByTarget(input.target);
+        if (task.status === "ended") return { taskId: task.taskId, status: "ended" };
+        await this.stop(child.sessionId).catch(() => undefined);
+        return { taskId: task.taskId, status: "interrupted" };
+      },
+      list: async (_input, signal) => {
+        signal?.throwIfAborted();
+        return { tasks: this.delegatedTaskSummaries((await session.load()).view) };
+      },
+    };
+  }
+
+  private async launchDelegatedChild(
+    parent: LocalThread,
+    input: { childSessionId: string; deliveryId: string; message: string; forkTurns: "none" | "all" },
+  ): Promise<void> {
+    const createdAt = new Date().toISOString();
+    if (!this.store.has(input.childSessionId)) {
+      const settings = this.store.settings(parent.id);
+      this.journal.createSession({ sessionId: input.childSessionId, settings, createdAt });
+      this.store.create({
+        id: input.childSessionId,
+        title: `Subagent · ${parent.title}`,
+        workspace: parent.workspace,
+        pluginActivations: structuredClone(parent.pluginActivations),
+        clientCapabilities: structuredClone(parent.clientCapabilities ?? {}),
+        contextUsage: null,
+        updatedAt: createdAt,
+      });
+    }
+    const child = this.store.thread(input.childSessionId);
+    const session = new StoredRuntimeSession(input.childSessionId, this.journal);
+    const turnId = delegatedId("turn", input.childSessionId, input.deliveryId);
+    const attemptEpoch = this.store.nextAttemptEpoch(input.childSessionId, turnId);
+    const settings = this.store.settings(input.childSessionId);
+    const admitted = await session.startTurnAttempt(
+      { at: createdAt, commitId: `${turnId}:attempt:${attemptEpoch}:started` },
+      {
+        turnId,
+        attemptEpoch,
+        operation: "delivery",
+        ownerToken: randomUUID(),
+        historyRevision: 0,
+        settingsRevision: settings.revision,
+        nextSettingsRevision: settings.revision,
+        workspaceGeneration: canonicalDigest(parent.workspace),
+        status: "running",
+        startedAt: createdAt,
+      },
+      (view) =>
+        SessionKernel.admitTurn(view, {
+          turnId,
+          delivery: {
+            deliveryId: input.deliveryId,
+            ...(input.forkTurns === "all"
+              ? { history: importedRuntimeHistory(parent.messages, parent.id) as never }
+              : {}),
+            parts: [{ kind: "text", text: input.message }],
+            principal: { type: "agent", id: parent.id },
+            source: { channel: "desktop" },
+          },
+        }),
+    );
+    if (admitted.type === "committed")
+      this.start(this.store.thread(child.id, admitted.projection.view), "delivery", { session, attemptEpoch });
+  }
+
+  private async deliverDelegatedInput(
+    childSessionId: string,
+    deliveryId: string,
+    message: string,
+    mode: "queue" | "follow-up",
+  ): Promise<void> {
+    const child = this.get(childSessionId);
+    if ((child.status === "running" || child.status === "waiting") && child.turnId) {
+      await this.submitRunInput(
+        childSessionId,
+        child.turnId,
+        [{ type: "text", text: message }],
+        deliveryId,
+        mode === "queue" ? "follow-up" : "next-turn",
+      );
+      return;
+    }
+    await this.send(childSessionId, [{ type: "text", text: message }], deliveryId, child.clientCapabilities ?? {});
+  }
+
+  private async failDelegatedTask(
+    parentSessionId: string,
+    taskId: string,
+    assignmentDeliveryId: string,
+    error: unknown,
+  ): Promise<void> {
+    const session = new StoredRuntimeSession(parentSessionId, this.journal);
+    await session.transition(
+      { at: new Date().toISOString(), commitId: `${taskId}:failed:${assignmentDeliveryId}` },
+      (view) => {
+        const task = view.tasks[taskId];
+        return !task || task.status !== "running"
+          ? { replayOf: assignmentDeliveryId }
+          : Object.values(view.childSessions)
+                .find((candidate) => "taskId" in candidate.owner && candidate.owner.taskId === taskId)
+                ?.deliveries?.at(-1)?.deliveryId !== assignmentDeliveryId
+            ? { replayOf: assignmentDeliveryId }
+            : SessionKernel.completeTaskAssignment(view, {
+                taskId,
+                deliveryId: delegatedId("task-result", parentSessionId, taskId, assignmentDeliveryId),
+                result: {
+                  outcome: "failed",
+                  error: { code: "DELEGATED_TASK_FAILED", message: failureMessage(error, "Subagent failed") },
+                },
+              });
+      },
+    );
+  }
+
+  private async settleDelegatedParent(child: LocalThread): Promise<void> {
+    const parent = this.journal.delegatedParent(child.id);
+    if (!parent || child.status === "running" || child.status === "waiting") return;
+    const childView = this.store.view(child.id);
+    const turn = child.turnId ? childView.turns[child.turnId] : undefined;
+    const assignmentDeliveryId = turn?.cause && "deliveryId" in turn.cause ? turn.cause.deliveryId : undefined;
+    if (!assignmentDeliveryId) throw new Error(`delegated child ${child.id} has no assignment Delivery`);
+    const parts = (turn?.reply ?? []).flatMap((id) => {
+      const part = childView.contentParts[id];
+      return part?.kind === "text" && typeof part.value === "string"
+        ? [{ type: "text" as const, text: part.value }]
+        : [];
+    });
+    const result =
+      child.status === "idle"
+        ? { outcome: "completed" as const, output: { childSessionId: child.id, parts } }
+        : child.status === "cancelled" || child.status === "interrupted"
+          ? { outcome: "cancelled" as const, reason: child.error ?? "child-interrupted" }
+          : {
+              outcome: "failed" as const,
+              error: { code: "DELEGATED_CHILD_FAILED", message: child.error ?? "Subagent failed" },
+            };
+    const parentSession = new StoredRuntimeSession(parent.sessionId, this.journal);
+    const committed = await parentSession.transition(
+      { at: new Date().toISOString(), commitId: `${parent.taskId}:result:${assignmentDeliveryId}` },
+      (view) => {
+        const task = view.tasks[parent.taskId];
+        return !task || task.status !== "running"
+          ? { replayOf: assignmentDeliveryId }
+          : SessionKernel.completeTaskAssignment(view, {
+              taskId: parent.taskId,
+              deliveryId: delegatedId("task-result", parent.sessionId, parent.taskId, assignmentDeliveryId),
+              result,
+            });
+      },
+    );
+    if (committed.type !== "committed" || this.active.has(parent.sessionId) || this.admissions.has(parent.sessionId))
+      return;
+    const parentThread = this.store.thread(parent.sessionId, committed.projection.view);
+    if (parentThread.status !== "idle") return;
+    const queued = await this.claimQueuedTurn(parentThread, parentSession);
+    if (queued && !this.closed) this.start(queued.thread, "delivery", queued.prepared);
+  }
+
   private async runKernel(
     thread: LocalThread,
     controller: AbortController,
@@ -985,6 +1232,7 @@ export class DesktopSessionManager {
         workspaces: this.workspaces,
         plugins: this.plugins,
         services: sessionResources.services,
+        delegation: this.delegationPort(thread, storedSession, attemptEpoch),
         config: (providerId, reasoningEffort, signal) => this.options.config(providerId, reasoningEffort, signal),
         resolvePlugins: (selection, signal) => this.options.resolvePlugins(selection, signal),
         webSearch: (input, options) => this.options.webSearch(input, options.abortSignal),
@@ -1007,6 +1255,7 @@ export class DesktopSessionManager {
       Object.assign(thread, this.store.thread(thread.id));
       thread.status = waiting ? "waiting" : "idle";
       thread.error = null;
+      await this.settleDelegatedParent(thread);
     } catch (error) {
       const abortKind = desktopRunAbortKind(controller.signal);
       if (thread.turnId) {
@@ -1050,6 +1299,7 @@ export class DesktopSessionManager {
           abortKind === "user-cancelled" ? "已停止，磁盘上的修改仍保留" : failureMessage(error, "本地运行失败");
         thread.messages = finalizeInterruptedMessages(thread.messages, thread.error);
       }
+      await this.settleDelegatedParent(thread).catch(() => undefined);
     } finally {
       stopObservation();
       try {

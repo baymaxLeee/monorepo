@@ -1,5 +1,5 @@
 import { callSettled, callStarted, toJsonValue } from "#harness/call-facts.js";
-import type { ErrorInfo, JsonValue } from "#protocol/session-events/envelope.js";
+import type { ErrorInfo } from "#protocol/session-events/envelope.js";
 import type { ClearedBy } from "#protocol/session-events/families/call.js";
 import { callTask } from "#protocol/session-projection/selectors.js";
 import type { SessionView } from "#protocol/session-projection/tables.js";
@@ -25,29 +25,14 @@ export type TaskResult =
   | { readonly outcome: "failed"; readonly error: ErrorInfo }
   | { readonly outcome: "cancelled"; readonly reason?: string };
 
-/**
- * Starts durable work without settling the canonical Call. The model-visible receipt belongs to
- * the live step only; Task, Call and ChildSession facts remain authoritative until a later result.
- */
-export function startTask(view: SessionView, input: StartTaskInput): Transition {
-  const call = view.calls[input.callId];
-  if (call === undefined || call.status === "settled") {
-    throw new Error(`Call ${input.callId} is not waiting to start`);
-  }
-  if (call.status === "running" && callTask(view, call) !== undefined) {
-    throw new Error(`Call ${input.callId} already serves Task ${callTask(view, call)}`);
-  }
-  if (view.tasks[input.taskId] !== undefined) throw new Error(`Task ${input.taskId} already exists`);
-  if (input.child !== undefined && view.childSessions[input.child.sessionId] !== undefined) {
-    throw new Error(`Child Session ${input.child.sessionId} already exists`);
-  }
+function admissionReceipt(view: SessionView, callId: string, output: unknown) {
   const admissionEffects = Object.values(view.effects).filter(
-    (effect) => effect.callId === input.callId && effect.status === "claimed",
+    (effect) => effect.callId === callId && effect.status === "claimed",
   );
   const admissionAttempts = Object.values(view.attempts).filter(
-    (attempt) => attempt.callId === input.callId && attempt.status === "running",
+    (attempt) => attempt.callId === callId && attempt.status === "running",
   );
-  return transition([
+  return [
     ...admissionEffects.map((effect) =>
       fact("effect.settled", {
         effectId: effect.effectId,
@@ -60,6 +45,23 @@ export function startTask(view: SessionView, input: StartTaskInput): Transition 
         outcome: "completed",
       }),
     ),
+    callSettled({ callId, outcome: "completed", output, modelOutput: { type: "json", value: toJsonValue(output) } }),
+  ];
+}
+
+export function startTask(view: SessionView, input: StartTaskInput): Transition {
+  const call = view.calls[input.callId];
+  if (call === undefined || call.status === "settled") {
+    throw new Error(`Call ${input.callId} is not waiting to start`);
+  }
+  if (call.status === "running" && callTask(view, call) !== undefined) {
+    throw new Error(`Call ${input.callId} already serves Task ${callTask(view, call)}`);
+  }
+  if (view.tasks[input.taskId] !== undefined) throw new Error(`Task ${input.taskId} already exists`);
+  if (input.child !== undefined && view.childSessions[input.child.sessionId] !== undefined) {
+    throw new Error(`Child Session ${input.child.sessionId} already exists`);
+  }
+  return transition([
     fact("task.started", {
       kind: input.kind,
       name: input.name,
@@ -89,6 +91,11 @@ export function startTask(view: SessionView, input: StartTaskInput): Transition 
             sessionId: input.child.sessionId,
           }),
         ]),
+    ...admissionReceipt(view, input.callId, {
+      taskId: input.taskId,
+      name: input.name,
+      childSessionId: input.child?.sessionId,
+    }),
   ]);
 }
 
@@ -98,128 +105,46 @@ export function startTaskCall(
   input: {
     readonly callId: string;
     readonly taskId: string;
-    readonly clearedBy?: ClearedBy;
-    readonly childDelivery?: { readonly sessionId: string; readonly deliveryId: string };
+    readonly childDelivery: { readonly sessionId: string; readonly deliveryId: string };
+    readonly receipt: { readonly taskId: string; readonly status: string };
   },
 ): Transition {
   const call = view.calls[input.callId];
-  if (call === undefined || call.status !== "requested") {
-    throw new Error(`Call ${input.callId} is not waiting to start`);
-  }
+  if (!call || call.status === "settled") throw new Error(`Call ${input.callId} is not active`);
   const task = view.tasks[input.taskId];
-  if (task === undefined || task.status === "ended") {
-    throw new Error(`Task ${input.taskId} is not addressable`);
-  }
+  if (!task || task.status === "ended") throw new Error(`Task ${input.taskId} is not addressable`);
   return transition([
-    callStarted(input.callId, {
-      ...(input.clearedBy === undefined ? {} : { clearedBy: input.clearedBy }),
-      taskId: input.taskId,
+    ...(task.status === "idle" ? [fact("task.resumed", { taskId: task.taskId })] : []),
+    ...(call.status === "requested" ? [callStarted(call.callId, { taskId: input.taskId })] : []),
+    fact("child.sent", {
+      callId: call.callId,
+      childDeliveryId: input.childDelivery.deliveryId,
+      sessionId: input.childDelivery.sessionId,
     }),
-    ...(input.childDelivery === undefined
-      ? []
-      : [
-          fact("child.sent", {
-            callId: input.callId,
-            childDeliveryId: input.childDelivery.deliveryId,
-            sessionId: input.childDelivery.sessionId,
-          }),
-        ]),
+    ...admissionReceipt(view, call.callId, input.receipt),
   ]);
 }
 
-/**
- * Atomically records the durable Task result, ends every currently served Call, and admits one
- * parent Delivery. The Delivery carries only the stable Task identity; its model-facing body is
- * deterministically rebuilt from the settled CallResult when consumed.
- */
-export function settleTask(
+export function completeTaskAssignment(
   view: SessionView,
-  input: {
-    readonly taskId: string;
-    readonly callIds: readonly string[];
-    readonly deliveryId: string;
-    readonly endTask: boolean;
-    readonly result: TaskResult;
-    readonly consume?: {
-      readonly turnId: string;
-      readonly parts: readonly { readonly kind: "text"; readonly text: string }[];
-    };
-  },
+  input: { taskId: string; deliveryId: string; result: TaskResult },
 ): Transition {
   const task = view.tasks[input.taskId];
-  if (task === undefined || task.status === "ended") {
-    throw new Error(`Task ${input.taskId} is not running`);
-  }
-  if (view.deliveries[input.deliveryId] !== undefined) {
-    throw new Error(`Delivery ${input.deliveryId} already exists`);
-  }
-  const seen = new Set<string>();
-  const calls = input.callIds.map((callId) => {
-    if (seen.has(callId)) throw new Error(`Call ${callId} was listed more than once`);
-    seen.add(callId);
-    const call = view.calls[callId];
-    if (call === undefined || call.status === "settled" || callTask(view, call) !== input.taskId) {
-      throw new Error(`Call ${callId} is not running for Task ${input.taskId}`);
-    }
-    return call;
-  });
-  if (calls.length === 0) throw new Error(`Task ${input.taskId} has no running Calls`);
-  const firstCallId = calls[0]!.callId;
-  const output = input.result.outcome === "completed" ? input.result.output : undefined;
+  if (!task || task.status !== "running") throw new Error(`Task ${input.taskId} is not running`);
+  const { result } = input;
   return transition([
-    ...calls.map((call, index) =>
-      callSettled({
-        callId: call.callId,
-        outcome: input.result.outcome === "cancelled" ? "interrupted" : input.result.outcome,
-        ...(input.result.outcome === "failed" ? { error: input.result.error } : {}),
-        ...(input.result.outcome === "cancelled" ? { reason: input.result.reason ?? "task-cancelled" } : {}),
-        ...(index === 0 && output !== undefined ? { output } : {}),
-        ...(index > 0 && output !== undefined ? { outputOf: { callId: firstCallId } } : {}),
-      }),
-    ),
-    ...(input.endTask
-      ? [
-          fact("task.ended", {
-            taskId: input.taskId,
-            outcome: input.result.outcome,
-            ...(input.result.outcome === "failed" ? { error: input.result.error } : {}),
-            ...(input.result.outcome === "cancelled" ? { reason: input.result.reason ?? "task-cancelled" } : {}),
-          }),
-        ]
-      : []),
+    fact("task.idled", {
+      taskId: task.taskId,
+      outcome: result.outcome,
+      ...(result.outcome === "failed" ? { error: result.error } : {}),
+      ...(result.outcome === "cancelled" ? { reason: result.reason } : {}),
+    }),
     fact("delivery.admitted", {
       deliveryId: input.deliveryId,
-      source: { callId: firstCallId, taskId: input.taskId },
+      source: { taskId: task.taskId, callId: task.startedBy.callId },
+      parts: [{ kind: "text", text: JSON.stringify({ task: task.name, ...result }) }],
     }),
-    ...(input.consume === undefined
-      ? []
-      : [
-          fact("delivery.consumed", {
-            deliveryId: input.deliveryId,
-            parts: input.consume.parts,
-            turnId: input.consume.turnId,
-          }),
-        ]),
   ]);
-}
-
-export function taskResultValue(view: SessionView, deliveryId: string): JsonValue {
-  const delivery = view.deliveries[deliveryId];
-  const source = delivery?.source;
-  if (source === undefined || !("taskId" in source)) {
-    throw new Error(`Delivery ${deliveryId} is not a Task result`);
-  }
-  const task = view.tasks[source.taskId];
-  if (task === undefined) throw new Error(`Task ${source.taskId} does not exist`);
-  const call = view.calls[source.callId];
-  if (call === undefined || call.status !== "settled") {
-    throw new Error(`Task result Delivery ${deliveryId} has no settled Call`);
-  }
-  if (call.outcome === "completed") return call.output ?? null;
-  return toJsonValue({
-    error: call.error?.message ?? call.reason ?? `Task ${source.taskId} ${call.outcome ?? "failed"}`,
-    outcome: call.outcome ?? "failed",
-  });
 }
 
 /** End an idle Task without inventing a result Delivery. */

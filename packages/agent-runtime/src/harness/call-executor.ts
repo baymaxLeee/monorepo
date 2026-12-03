@@ -13,14 +13,103 @@ export interface ExecutionPlan {
   readonly callId: string;
   readonly authority: unknown;
   readonly policyRevision: string;
+  /** Required when an approval is opened because it controls the approved attempt's terminal transition. */
+  readonly sandboxDenial?: "retry-exact-file-with-approval" | "terminal";
   readonly action: unknown;
   readonly sandboxProfile: string;
   readonly workspaceGeneration: string;
 }
 
+declare const executionPermitBrand: unique symbol;
+const issuedExecutionPermits = new WeakSet<object>();
+
+function freezePlanValue<T>(value: T): T {
+  if (value === null || typeof value !== "object") return value;
+  for (const item of Object.values(value as Record<string, unknown>)) freezePlanValue(item);
+  return Object.freeze(value);
+}
+
+/** One in-memory invocation capability minted only from a running durable
+ * Attempt. Host implementations must receive this permit before doing I/O. */
+export interface ExecutionPermit {
+  readonly attemptId: string;
+  readonly callId: string;
+  /** Exact frozen values whose digests were committed with the Attempt. They
+   * are carried to the atomic executor so an accepted approval can execute
+   * after Host settings change without recomputing authority. */
+  readonly action: unknown;
+  readonly authority: unknown;
+  readonly actionDigest: string;
+  readonly authorityDigest: string;
+  readonly policyRevision: string;
+  readonly sandboxProfile: string;
+  readonly workspaceGeneration: string;
+  readonly [executionPermitBrand]: true;
+}
+
+export function executionPermit(view: SessionView, plan: ExecutionPlan, attemptId: string): ExecutionPermit {
+  const attempt = view.attempts[attemptId];
+  const expected = binding(view, plan);
+  if (
+    attempt?.status !== "running" ||
+    attempt.callId !== plan.callId ||
+    attempt.actionDigest !== expected.actionDigest ||
+    attempt.authorityDigest !== expected.authorityDigest ||
+    attempt.policyRevision !== plan.policyRevision ||
+    attempt.sandboxProfile !== plan.sandboxProfile ||
+    attempt.workspaceGeneration !== plan.workspaceGeneration
+  ) {
+    throw new Error(`attempt ${attemptId} does not authorize this execution plan`);
+  }
+  const permit = Object.freeze({
+    attemptId,
+    callId: plan.callId,
+    action: freezePlanValue(structuredClone(plan.action)),
+    authority: freezePlanValue(structuredClone(plan.authority)),
+    actionDigest: expected.actionDigest,
+    authorityDigest: expected.authorityDigest,
+    policyRevision: plan.policyRevision,
+    sandboxProfile: plan.sandboxProfile,
+    workspaceGeneration: plan.workspaceGeneration,
+  }) as ExecutionPermit;
+  issuedExecutionPermits.add(permit);
+  return permit;
+}
+
+export function requireExecutionPermit(permit: ExecutionPermit, plan: ExecutionPlan): void {
+  const actionDigest = canonicalDigest(plan.action);
+  const authorityDigest = canonicalDigest(plan.authority);
+  if (
+    !issuedExecutionPermits.has(permit) ||
+    permit.actionDigest !== canonicalDigest(permit.action) ||
+    permit.authorityDigest !== canonicalDigest(permit.authority) ||
+    permit.callId !== plan.callId ||
+    permit.actionDigest !== actionDigest ||
+    permit.authorityDigest !== authorityDigest ||
+    permit.policyRevision !== plan.policyRevision ||
+    permit.sandboxProfile !== plan.sandboxProfile ||
+    permit.workspaceGeneration !== plan.workspaceGeneration
+  ) {
+    throw new Error("execution permit does not match the frozen execution plan");
+  }
+}
+
 export type ExecutionPolicyDecision =
   | { readonly type: "allow"; readonly policy: string }
   | { readonly type: "deny"; readonly policy: string; readonly reason: string }
+  | {
+      readonly type: "settle";
+      readonly output: JsonObject;
+      readonly modelOutput: ModelToolOutput;
+    }
+  | {
+      readonly type: "permission-grant";
+      readonly interactionId: string;
+      readonly subjectRevision: number;
+      readonly request: InteractionRequest;
+      readonly scope: "turn" | "session";
+      readonly expiresAt?: string;
+    }
   | {
       readonly type: "approval";
       readonly interactionId: string;
@@ -67,6 +156,7 @@ function startExecutionFacts(
       : []),
     fact("attempt.prepared", {
       attemptId: input.attemptId,
+      actionDigest: input.clearance.actionDigest,
       authorityDigest: input.clearance.authorityDigest,
       callId: call.callId,
       clearanceInteractionId:
@@ -96,6 +186,34 @@ export function planExecution(
   }
   const expected = binding(view, input.plan);
   switch (input.decision.type) {
+    case "settle":
+      return transition([
+        fact("call.settled", {
+          callId: call.callId,
+          outcome: "completed",
+          output: input.decision.output,
+          modelOutput: input.decision.modelOutput,
+        }),
+      ]);
+    case "permission-grant":
+      if (input.decision.request.kind !== "permission-grant") {
+        throw new Error("permission grant decision requires a permission-grant Interaction");
+      }
+      return transition([
+        fact("interaction.opened", {
+          interactionId: input.decision.interactionId,
+          permissionBinding: {
+            authority: toJsonValue(input.plan.authority),
+            authorityDigest: expected.authorityDigest,
+            policyRevision: input.plan.policyRevision,
+            scope: input.decision.scope,
+          },
+          expiresAt: input.decision.expiresAt,
+          request: input.decision.request,
+          subject: { callId: call.callId },
+          subjectRevision: input.decision.subjectRevision,
+        }),
+      ]);
     case "deny":
       return transition([
         fact("call.settled", {
@@ -107,6 +225,9 @@ export function planExecution(
         }),
       ]);
     case "approval":
+      if (input.plan.sandboxDenial === undefined) {
+        throw new Error("approval execution plan must freeze its sandbox denial disposition");
+      }
       return transition([
         fact("interaction.opened", {
           interactionId: input.decision.interactionId,
@@ -115,6 +236,7 @@ export function planExecution(
             action: toJsonValue(input.plan.action),
             authority: toJsonValue(input.plan.authority),
             policyRevision: input.plan.policyRevision,
+            sandboxDenial: input.plan.sandboxDenial,
             sandboxProfile: input.plan.sandboxProfile,
             workspaceGeneration: input.plan.workspaceGeneration,
           },

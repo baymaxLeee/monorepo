@@ -1,11 +1,13 @@
 import type { InferToolSetContext, ToolResultOutput } from "@ai-sdk/provider-utils";
 import {
+  activePermissionGrants,
   buildInstructionPlan,
   canonicalApprovalRequest,
   canonicalDigest,
   createModelRun,
   createModelStreamRetryPolicy,
   freezeProviderOptions,
+  providerToolSettlements,
   freezeToolResultOutput,
   isToolOutcome,
   projectSessionModelMessages,
@@ -22,6 +24,7 @@ import {
   type AgentToolManifest,
   type ApprovalReviewRequest,
   type ErrorInfo,
+  type ExecutionPermit,
   type ExecutionPolicyDecision,
   type RuntimeCallExecutionSettlement,
   type RuntimeModelRunResult,
@@ -80,7 +83,6 @@ export interface CloudKernelHostInput {
   readonly pluginSnapshot: Parameters<ToolCatalog["resolve"]>[2];
   readonly instructionInput: InstructionInput;
   readonly activeSkillName?: string | null;
-  readonly permissionHistory: readonly AnyUIMessage[];
   readonly loadedToolNames?: readonly string[];
   readonly delegation: Parameters<ToolCatalog["resolve"]>[1]["delegation"];
   readonly toolCatalog: ToolCatalog;
@@ -202,6 +204,7 @@ export class CloudKernelHost implements SessionKernelHost, AsyncDisposable {
 
   static async create(input: CloudKernelHostInput): Promise<CloudKernelHost> {
     let host: CloudKernelHost | undefined;
+    const permissionGrants = activePermissionGrants((await input.session.load()).view, input.lease.runId);
     const skills = input.capabilities.skills.map((skill) => ({
       id: skill.id,
       name: skill.name,
@@ -233,7 +236,7 @@ export class CloudKernelHost implements SessionKernelHost, AsyncDisposable {
       { uiAgent: input.capabilities.client?.uiAgent === "ui-sdk" },
       {
         loadedTools: input.loadedToolNames,
-        permissionHistory: input.permissionHistory,
+        permissionGrants,
         approvalReviewModel: (request, invoke) => {
           if (host === undefined) throw new Error("Cloud Kernel Host is not ready for policy review");
           return host.#runPolicyReviewModel(request, invoke);
@@ -507,78 +510,74 @@ export class CloudKernelHost implements SessionKernelHost, AsyncDisposable {
   async planCall(callId: string, scope: SessionStepScope): Promise<SessionKernelCallPlan> {
     const call = scope.view.calls[callId];
     if (call === undefined) throw new Error(`Call ${callId} does not exist`);
-    const frozenApproval = SessionKernel.acceptedCallApproval(scope.view, callId);
     const manifest = this.#catalog.manifests.find((candidate) => candidate.name === call.capability.name);
     if (!manifest?.tool) throw new Error(`Call ${callId} targets unavailable tool ${call.capability.name}`);
     const definition = this.#catalog.tools[call.capability.name] as ToolSet[string] & {
       execute?: (input: unknown, options: Record<string, unknown>) => unknown;
     };
-    if (typeof definition.execute !== "function" && call.executionOwner !== "client") {
+    if (
+      typeof definition.execute !== "function" &&
+      call.executionOwner !== "client" &&
+      call.capability.name !== "request_permissions"
+    ) {
       throw new Error(`Runtime Call ${callId} targets non-executable tool ${call.capability.name}`);
     }
     const messages = await this.#modelMessages(scope);
     const retry = sandboxRetryForCall(scope.view, callId);
-    const input = structuredClone(retry?.input ?? call.input ?? {});
-    const status =
-      call.executionOwner === "client"
-        ? { type: "not-applicable" as const }
-        : frozenApproval !== undefined
-          ? { type: "not-applicable" as const }
-          : normalizedApproval(
-              await this.#catalog.toolApproval({
-                toolCall: {
-                  type: "tool-call",
-                  toolCallId: call.callId,
-                  toolName: call.capability.name,
-                  input,
-                  toolMetadata: call.capability.metadata,
-                  dynamic: true,
-                },
-                messages,
-                tools: this.#catalog.tools,
-                toolsContext: {},
-                runtimeContext: this.#toolContext,
-              } as never),
-            );
-    const policy = `cloud:${this.#input.authorizationMode}`;
-    const decision: ExecutionPolicyDecision =
-      status.type === "not-applicable"
-        ? { type: "allow", policy }
-        : status.type === "user-approval"
-          ? {
-              type: "approval",
-              interactionId: `approval_${canonicalDigest({
-                callId,
-                authority: retry?.authority ?? { toolName: call.capability.name, input },
-                policy,
-              })}`,
-              subjectRevision: 1,
-              request: canonicalApprovalRequest(status.reason ?? `Allow ${call.capability.name}?`),
-            }
-          : { type: "deny", policy, reason: status.reason ?? "tool execution denied by policy" };
+    const accepted = SessionKernel.acceptedCallApproval(scope.view, callId);
+    const frozen = accepted?.approvalPlan;
+    const policyRevision =
+      frozen?.policyRevision ??
+      `${this.#input.authorizationMode}:${this.#input.modelRunSettings.snapshot().revision.toString()}`;
+    const atomic =
+      accepted && frozen
+        ? {
+            action: frozen.action,
+            authority: frozen.authority,
+            input: call.input ?? {},
+            sandboxDenial: frozen.sandboxDenial,
+            decision: {
+              type: "approval" as const,
+              interactionId: accepted.interactionId,
+              subjectRevision: accepted.subjectRevision,
+              request: accepted.request,
+              ...(accepted.expiresAt === undefined ? {} : { expiresAt: accepted.expiresAt }),
+            },
+          }
+        : await this.#catalog.executor.planCall({
+            callId,
+            toolName: call.capability.name,
+            input: call.input ?? {},
+            toolMetadata: call.capability.metadata,
+            messages,
+            policyRevision,
+            ...(retry ? { retry } : {}),
+          });
     return {
       execution: {
         callId,
         ...(this.#policyReviewChangeIds.has(callId)
           ? { policyReviewChangeId: this.#policyReviewChangeIds.get(callId)! }
           : {}),
-        authority: retry?.authority ?? { toolName: call.capability.name, input },
-        action: input,
+        authority: atomic.authority,
+        action: atomic.action,
         effectClass: effectClass(manifest),
-        operationId: retry === undefined ? callId : `${callId}:retry:${retry.retryId}`,
-        policy,
+        operationId: retry === undefined ? callId : `${callId}:retry:${retry.deniedAttemptId}`,
+        policy: policyRevision,
+        sandboxDenial: atomic.sandboxDenial,
       },
-      decision,
-      effectInput: { toolName: call.capability.name, input },
+      decision: atomic.decision,
+      effectInput: { toolName: call.capability.name, input: atomic.input },
       concurrency: manifest.planning.parallelizable === true ? "shared" : "exclusive",
-      execute: async (signal?: AbortSignal) => {
+      execute: async (permit: ExecutionPermit, signal?: AbortSignal) => {
         if (typeof definition.execute !== "function") {
           throw new Error(`Client Call ${callId} must be settled by an Interaction response`);
         }
         try {
-          const output = await this.#executeTool(definition, call.callId, input, messages, signal);
-          const modelOutput = await modelOutputForTool(definition, callId, input, output);
-          const denial = sandboxDeniedSettlement(call.capability.name, input, output);
+          this.#catalog.executor.assertExecutionPermit(permit, atomic);
+          const output = await this.#executeTool(definition, call.callId, atomic.input, messages, permit, signal);
+          const modelOutput = await modelOutputForTool(definition, callId, atomic.input, output);
+          const denial = sandboxDeniedSettlement(call.capability.name, output, atomic.sandboxDenial);
           if (denial !== undefined) return { callId, ...denial, modelOutput };
           const semanticError = isToolOutcome(output) && output.ok === false ? output.error : undefined;
           return {
@@ -697,6 +696,7 @@ export class CloudKernelHost implements SessionKernelHost, AsyncDisposable {
     callId: string,
     input: unknown,
     messages: readonly ModelMessage[],
+    permit: ExecutionPermit,
     signal?: AbortSignal,
   ): Promise<unknown> {
     const execute = definition.execute;
@@ -704,6 +704,7 @@ export class CloudKernelHost implements SessionKernelHost, AsyncDisposable {
     const result = execute(structuredClone(input), {
       abortSignal: signal,
       context: this.#toolContext,
+      executionPermit: permit,
       experimental_sandbox: this.#sandbox,
       messages,
       toolCallId: callId,
@@ -715,19 +716,10 @@ export class CloudKernelHost implements SessionKernelHost, AsyncDisposable {
   }
 
   #recordedModelRun(stepNumber: number, event: ModelStepEvent, preview: ModelRunPreview): RuntimeModelRunResult {
-    const providerSettlements = new Map<string, any>();
-    for (const part of event.content) {
-      if (part.type === "tool-result" && part.providerExecuted) providerSettlements.set(part.toolCallId, part);
-      if (part.type === "tool-error" && (part.providerExecuted || part.dynamic === true)) {
-        providerSettlements.set(part.toolCallId, part);
-      }
-    }
-    const parts: Array<
-      | { readonly type: "content"; readonly content: RuntimeRecordedContent }
-      | { readonly type: "call"; readonly call: RuntimeRecordedCall; readonly providerSettlement?: any }
-    > = [];
+    const parts: NonNullable<RuntimeModelRunResult["parts"]>[number][] = [];
     let fileOrdinal = 0;
     const reasoning = preview.reasoningIds();
+    const settlements = providerToolSettlements(event.content);
     for (const [ordinal, part] of event.content.entries()) {
       if (part.type === "tool-call") {
         const toolMetadata = part.toolMetadata ?? this.#catalog.tools[part.toolName]?.metadata;
@@ -745,13 +737,13 @@ export class CloudKernelHost implements SessionKernelHost, AsyncDisposable {
           providerOptions: freezeProviderOptions(part.providerMetadata),
           toolMetadata,
         };
-        const settlement = providerSettlements.get(part.toolCallId);
         parts.push({
           type: "call",
           call,
-          ...(call.executionOwner === "client" && call.name === "ask_user"
+          providerSettlement: settlements.get(call.callId),
+          ...(call.executionOwner === "client" && !call.inputError && call.name === "ask_user"
             ? {
-                approval: {
+                interaction: {
                   interactionId: `interaction_${canonicalDigest({
                     sessionId: this.#input.lease.sessionId,
                     turnId: this.#input.lease.runId,
@@ -763,30 +755,9 @@ export class CloudKernelHost implements SessionKernelHost, AsyncDisposable {
                     kind: "question" as const,
                     prompt: "Answer the requested questions.",
                   },
-                  authority: { toolName: call.name, input: call.input },
-                  action: call.input,
                 },
               }
             : {}),
-          ...(settlement === undefined
-            ? {}
-            : settlement.type === "tool-result"
-              ? {
-                  providerSettlement: {
-                    outcome: "completed",
-                    output: settlement.output,
-                    modelOutput: freezeToolResultOutput({ type: "json", value: settlement.output as never }),
-                    resultProviderOptions: freezeProviderOptions(settlement.providerMetadata),
-                  },
-                }
-              : {
-                  providerSettlement: {
-                    outcome: "failed",
-                    error: errorInfo(settlement.error, "PROVIDER_TOOL_FAILED"),
-                    modelOutput: freezeToolResultOutput({ type: "error-json", value: settlement.error as never }),
-                    resultProviderOptions: freezeProviderOptions(settlement.providerMetadata),
-                  },
-                }),
         });
         continue;
       }

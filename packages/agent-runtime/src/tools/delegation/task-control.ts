@@ -69,7 +69,7 @@ export function createDelegationControlManifests<
       "spawn_agent",
       tool({
         description:
-          "Start one independent delegated task and return immediately after its durable child session accepts the request. Call this tool multiple times in the same step to start independent work concurrently. The result arrives later; use wait_agent only when the current reply actually depends on it.",
+          "Start one independent delegated task in a durable ChildSession and return immediately after it accepts the request. The child uses the same Runtime Kernel and inherits the parent Host's available tools, workspace, permissions, provider capabilities, plugins and skills; its assignment determines whether it researches, reviews or edits. Call this tool multiple times in the same step to start independent work concurrently. The result arrives later; use wait_agent only when the current reply actually depends on it.",
         inputSchema: z.object({
           task_name: z
             .string()
@@ -114,7 +114,8 @@ export function createDelegationControlManifests<
         parallelizable: true,
         constraints: [
           "Start independent tasks with separate calls in the same model step.",
-          "The receipt is not the child result and does not settle the canonical Call.",
+          "Treat the child as a complete peer agent, not a research-only worker.",
+          "The receipt completes the spawn call. The child reports separately.",
           "Do not delegate small, sequential, or directly solvable work.",
         ],
       },
@@ -122,8 +123,7 @@ export function createDelegationControlManifests<
     defineAgentTool(
       "send_message",
       tool({
-        description:
-          "Queue a correction or steering message for an existing child task without starting a new child Turn immediately.",
+        description: "Send a message to a child task, or use target parent to report progress to the calling agent.",
         inputSchema: z.object({ target, message: z.string().min(1).max(12_000) }),
         ...withContext,
         execute: (input, options: ToolExecutionOptions<CONTEXT>) =>

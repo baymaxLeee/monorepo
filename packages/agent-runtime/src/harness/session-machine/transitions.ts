@@ -227,7 +227,7 @@ export function completeTurn(view: SessionView, turnId: string, reply?: readonly
     open.interactions.length > 0 ||
     open.responses.length > 0 ||
     open.modelRuns.length > 0 ||
-    open.tasks.length > 0
+    open.tasks.some((task) => task.kind !== "agent")
   ) {
     throw new Error(`Turn ${turnId} still owns open work`);
   }

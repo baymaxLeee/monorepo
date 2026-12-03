@@ -1,12 +1,13 @@
 import {
+  executionPermit,
   planExecution,
   resumeApprovedExecution,
   settleExecutionAttempt,
   type ExecutionPlan,
+  type ExecutionPermit,
   type ExecutionPolicyDecision,
 } from "../harness/call-executor.js";
 import { callRequested, callSettled, toJsonObject, toJsonValue } from "../harness/call-facts.js";
-import { approvalBinding } from "../harness/clearance.js";
 import { modelRunSettledFacts } from "../harness/facts.js";
 import { commitTransitions, fact, transition } from "../harness/session-machine/commit.js";
 import type { Transition } from "../harness/session-machine/commit.js";
@@ -53,13 +54,11 @@ export interface RuntimeRecordedContent {
   readonly providerOptions?: unknown;
 }
 
-export interface RuntimeApprovalRequest {
+export interface RuntimeInteractionRequest {
   readonly interactionId: string;
   readonly call: RuntimeRecordedCall;
   readonly subjectRevision: number;
   readonly request: InteractionRequest;
-  readonly authority: unknown;
-  readonly action: unknown;
 }
 
 /** Provider-owned tool execution returned atomically by the same model transport. */
@@ -83,7 +82,7 @@ export interface RuntimeModelRunResult {
     | {
         readonly type: "call";
         readonly call: RuntimeRecordedCall;
-        readonly approval?: RuntimeApprovalRequest;
+        readonly interaction?: RuntimeInteractionRequest;
         readonly providerSettlement?: RuntimeProviderCallSettlement;
       }
   )[];
@@ -102,6 +101,7 @@ export interface RuntimeCallExecutionInput {
   readonly effectClass: "read" | "write" | "destructive" | "unknown";
   readonly operationId: string;
   readonly policy: string;
+  readonly sandboxDenial?: "retry-exact-file-with-approval" | "terminal";
 }
 
 export interface RuntimeCallExecutionSettlement {
@@ -339,7 +339,7 @@ export class RuntimeSessionExecution {
                   catalogRevision: this.catalogRevision,
                   executionOwner: call.executionOwner ?? "runtime",
                   input: call.input,
-                  inputSchemaInput: call.inputSchemaInput,
+                  inputSchemaInput: call.inputError ? call.input : call.inputSchemaInput,
                   inputError: call.inputError,
                   ordinal: call.ordinal,
                   owner: { modelRunId },
@@ -347,34 +347,40 @@ export class RuntimeSessionExecution {
                 }),
               ]
             : [];
-        const approval = part.approval;
+        const interaction = part.interaction;
         responseFacts.push(...requested);
-        if (approval !== undefined && view.interactions[approval.interactionId] === undefined) {
-          if (approval.call.callId !== call.callId) {
-            throw new Error(`Approval ${approval.interactionId} does not belong to Call ${call.callId}`);
+        const providerSettlement = part.providerSettlement;
+        if (providerSettlement && call.executionOwner !== "provider") {
+          throw new Error(`Call ${call.callId} returned a provider settlement but is not provider-owned`);
+        }
+        if (call.inputError && call.executionOwner !== "provider") {
+          responseFacts.push(
+            callSettled({
+              callId: call.callId,
+              outcome: "failed",
+              error: call.inputError,
+              modelOutput: { type: "error-text", value: call.inputError.message },
+            }),
+          );
+          continue;
+        }
+        if (interaction !== undefined && view.interactions[interaction.interactionId] === undefined) {
+          if (interaction.call.callId !== call.callId) {
+            throw new Error(`Interaction ${interaction.interactionId} does not belong to Call ${call.callId}`);
           }
-          const binding = approvalBinding({
-            action: approval.action,
-            authorityDigest: canonicalInputDigest(approval.authority),
-            callId: call.callId,
-            inputDigest: canonicalInputDigest(call.input),
-            policyRevision: this.policyRevision,
-          });
+          if (interaction.request.kind === "approval" || interaction.request.kind === "permission-grant") {
+            throw new Error("Execution approvals must be planned by the AtomicToolExecutor");
+          }
           responseFacts.push(
             fact("interaction.opened", {
-              interactionId: approval.interactionId,
-              approvalBinding: binding,
-              request: approval.request,
+              interactionId: interaction.interactionId,
+              request: interaction.request,
               subject: { callId: call.callId },
-              subjectRevision: approval.subjectRevision,
+              subjectRevision: interaction.subjectRevision,
             }),
           );
         }
-        const providerSettlement = part.providerSettlement;
         if (providerSettlement === undefined) continue;
-        if (call.executionOwner !== "provider") {
-          throw new Error(`Call ${call.callId} returned a provider settlement but is not provider-owned`);
-        }
         responseFacts.push(
           callSettled({
             callId: call.callId,
@@ -437,18 +443,23 @@ export class RuntimeSessionExecution {
   }
 
   /** Persist the shared policy decision before any Host executor is invoked. */
-  planCallExecution(
+  async planCallExecution(
     input: RuntimeCallExecutionInput & {
       readonly decision: ExecutionPolicyDecision;
       readonly at?: string;
     },
   ) {
     const attemptId = input.attemptId ?? this.attemptId(input.callId);
-    const decisionId =
+    const approvalAcceptedAtPlanStart =
+      input.decision.type === "approval" &&
+      (await this.session.load()).view.interactions[input.decision.interactionId]?.outcome === "accepted";
+    const commitId =
       input.decision.type === "approval"
-        ? `${input.decision.interactionId}:${attemptId}`
-        : `${attemptId}:${input.decision.type}`;
-    return this.session.transition({ at: input.at ?? isoNow(), commitId: `${decisionId}:planned` }, (view) => {
+        ? approvalAcceptedAtPlanStart
+          ? `${attemptId}:approved-execution-planned`
+          : `${input.decision.interactionId}:approval-opened`
+        : `${attemptId}:${input.decision.type}:planned`;
+    return this.session.transition({ at: input.at ?? isoNow(), commitId }, (view) => {
       const withPolicyReviewSettlement = (planned: Transition): Transition => {
         if (input.policyReviewChangeId === undefined) return planned;
         const context = view.contextChanges[input.policyReviewChangeId];
@@ -477,40 +488,31 @@ export class RuntimeSessionExecution {
         action: input.action,
         authority: input.authority,
         callId: input.callId,
-        policyRevision: this.policyRevision,
+        policyRevision: input.policy,
+        sandboxDenial: input.sandboxDenial,
         sandboxProfile: this.sandboxProfile,
         workspaceGeneration: this.workspaceGeneration,
       };
-      const approvals = Object.values(view.interactions).filter(
-        (interaction) =>
-          interaction.request.kind === "approval" &&
-          "callId" in interaction.subject &&
-          interaction.subject.callId === input.callId,
-      );
-      const acceptedPlan = approvals
-        .filter((interaction) => interaction.outcome === "accepted" && interaction.approvalPlan !== undefined)
-        .sort((left, right) => left.introducedAt - right.introducedAt)
-        .at(-1)?.approvalPlan;
-      const approvedPlan: ExecutionPlan = acceptedPlan
-        ? {
-            callId: input.callId,
-            action: acceptedPlan.action,
-            authority: acceptedPlan.authority,
-            policyRevision: acceptedPlan.policyRevision,
-            sandboxProfile: acceptedPlan.sandboxProfile,
-            workspaceGeneration: acceptedPlan.workspaceGeneration,
-          }
-        : plan;
       if (input.decision.type === "approval") {
         const exact = view.interactions[input.decision.interactionId];
         if (exact?.status === "open") return { replayOf: exact.interactionId };
         if (exact?.outcome === "accepted") {
+          // Another physical owner may accept the Interaction after the
+          // pre-read above. Do not publish Attempt facts under the stable
+          // approval-opening commit identity; the next plan pass resumes it
+          // under the Attempt-owned identity.
+          if (!approvalAcceptedAtPlanStart) return { replayOf: exact.interactionId };
           return withPolicyReviewSettlement(
             resumeApprovedExecution(view, {
               attemptId,
-              plan: approvedPlan,
+              plan,
               turnAttemptEpoch: this.turnAttemptEpoch,
             }),
+          );
+        }
+        if (input.policy !== this.policyRevision) {
+          throw new Error(
+            `Call ${input.callId} policy revision ${input.policy} does not match current revision ${this.policyRevision}`,
           );
         }
         return withPolicyReviewSettlement(
@@ -522,19 +524,22 @@ export class RuntimeSessionExecution {
           }),
         );
       }
+      if (input.decision.type === "permission-grant") {
+        const exact = view.interactions[input.decision.interactionId];
+        if (exact?.status === "open") return { replayOf: exact.interactionId };
+      }
+      if (input.policy !== this.policyRevision) {
+        throw new Error(
+          `Call ${input.callId} policy revision ${input.policy} does not match current revision ${this.policyRevision}`,
+        );
+      }
       return withPolicyReviewSettlement(
-        approvals.length > 0
-          ? resumeApprovedExecution(view, {
-              attemptId,
-              plan: approvedPlan,
-              turnAttemptEpoch: this.turnAttemptEpoch,
-            })
-          : planExecution(view, {
-              attemptId,
-              decision: input.decision,
-              plan,
-              turnAttemptEpoch: this.turnAttemptEpoch,
-            }),
+        planExecution(view, {
+          attemptId,
+          decision: input.decision,
+          plan,
+          turnAttemptEpoch: this.turnAttemptEpoch,
+        }),
       );
     });
   }
@@ -569,10 +574,10 @@ export class RuntimeSessionExecution {
         return transition([
           ...current.transition.events,
           fact("interaction.opened", {
-            interactionId: `interaction_${canonicalDigest({ sessionId: this.session.sessionId, turnId: this.turnId, callId: call.callId })}`,
+            interactionId: `interaction_${canonicalDigest({ sessionId: this.session.sessionId, turnId: this.turnId, callId: call.callId, attemptId: input.attemptId ?? this.attemptId(input.callId) })}`,
             request: { kind: "client-result", prompt: `Complete ${call.capability.name} in the client.` },
             subject: { callId: call.callId },
-            subjectRevision: 1,
+            subjectRevision: view.attempts[input.attemptId ?? this.attemptId(input.callId)]!.ordinal,
           }),
         ]);
       },
@@ -587,6 +592,22 @@ export class RuntimeSessionExecution {
       operationId: input.operationId,
     });
     return current;
+  }
+
+  async permitCallExecution(input: RuntimeCallExecutionInput): Promise<ExecutionPermit> {
+    const { view } = await this.session.load();
+    return executionPermit(
+      view,
+      {
+        action: input.action,
+        authority: input.authority,
+        callId: input.callId,
+        policyRevision: input.policy,
+        sandboxProfile: this.sandboxProfile,
+        workspaceGeneration: this.workspaceGeneration,
+      },
+      input.attemptId ?? this.attemptId(input.callId),
+    );
   }
 
   settleCallExecution(input: RuntimeCallExecutionSettlement & { readonly at?: string }) {

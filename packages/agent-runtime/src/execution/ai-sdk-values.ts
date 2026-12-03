@@ -1,7 +1,9 @@
 import type { FileData, ProviderOptions, ToolResultOutput } from "@ai-sdk/provider-utils";
+import type { StepResult, ToolSet } from "ai";
 
 import { toJsonObject, toJsonValue } from "../harness/call-facts.js";
 import type { JsonObject, ModelFileData, ModelToolOutput } from "../protocol/session-events/index.js";
+import type { RuntimeProviderCallSettlement } from "./session-execution.js";
 
 function base64(data: Exclude<Extract<FileData, { readonly type: "data" }>["data"], string>): string {
   const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
@@ -109,4 +111,29 @@ export function freezeToolResultOutput(output: ToolResultOutput): ModelToolOutpu
         }),
       };
   }
+}
+
+export function providerToolSettlements(content: Readonly<StepResult<ToolSet>["content"]>) {
+  const settlements = new Map<string, RuntimeProviderCallSettlement>();
+  for (const part of content) {
+    if ((part.type !== "tool-result" && part.type !== "tool-error") || !part.providerExecuted) continue;
+    const resultProviderOptions = freezeProviderOptions(part.providerMetadata);
+    if (part.type === "tool-result") {
+      settlements.set(part.toolCallId, {
+        outcome: "completed",
+        output: part.output,
+        modelOutput: { type: "json", value: toJsonValue(part.output) },
+        resultProviderOptions,
+      });
+    } else {
+      const message = part.error instanceof Error ? part.error.message : String(part.error);
+      settlements.set(part.toolCallId, {
+        outcome: "failed",
+        error: { code: "PROVIDER_TOOL_FAILED", message },
+        modelOutput: { type: "error-json", value: part.error instanceof Error ? message : toJsonValue(part.error) },
+        resultProviderOptions,
+      });
+    }
+  }
+  return settlements;
 }

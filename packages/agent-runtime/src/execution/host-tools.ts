@@ -2,6 +2,7 @@ import { tool, type ToolExecutionOptions } from "ai";
 import { z } from "zod";
 
 import type { ExecutionEnvironment } from "../context/environment.js";
+import type { ExecutionPermit } from "../harness/call-executor.js";
 import { defineAgentTool, withToolExposure } from "../tools/core/manifest.js";
 import type { AgentToolManifest } from "../tools/core/types.js";
 import { createApplyPatchTool, type AppliedFileChange } from "../tools/files/apply-patch.js";
@@ -9,9 +10,9 @@ import { applyPatchToText } from "../tools/files/patch/file-update.js";
 import { parseApplyPatch } from "../tools/files/patch/parser.js";
 import { createReadFileTool, type TextFileSnapshot } from "../tools/files/read-file.js";
 import { createWriteFileTool, type FileWriteResult } from "../tools/files/write-file.js";
+import type { SandboxAttempt, SandboxAttemptResult, AtomicToolExecutor } from "./atomic-tool-executor.js";
 import type { ProcessIO } from "./command-sessions.js";
 import type { FileToolAuthority } from "./file-access.js";
-import type { SandboxAttempt, SandboxAttemptResult, ToolOrchestrator } from "./orchestrator.js";
 import { createRequestPermissionsTool } from "./request-permissions.js";
 import { commandForPolicy, createBashTool } from "./shell-tools.js";
 
@@ -35,7 +36,7 @@ export interface ExecutionHostFileSystem<CONTEXT extends Record<string, unknown>
 
 export interface ExecutionHost<CONTEXT extends Record<string, unknown> = Record<string, unknown>> {
   environment: ExecutionEnvironment;
-  orchestrator: ToolOrchestrator;
+  executor: AtomicToolExecutor;
   run(
     input: ReturnType<typeof commandForPolicy>,
     attempt: SandboxAttempt,
@@ -46,6 +47,16 @@ export interface ExecutionHost<CONTEXT extends Record<string, unknown> = Record<
   refreshSources?(options: ToolExecutionOptions<CONTEXT>): Promise<unknown>;
 }
 
+type AtomicExecutionOptions<CONTEXT> = ToolExecutionOptions<CONTEXT> & {
+  readonly executionPermit: ExecutionPermit;
+};
+
+function executionPermit<CONTEXT>(options: ToolExecutionOptions<CONTEXT>): ExecutionPermit {
+  const permit = (options as AtomicExecutionOptions<CONTEXT>).executionPermit;
+  if (permit === undefined) throw new Error("local tool invocation has no execution permit");
+  return permit;
+}
+
 export function createExecutionHostManifests<CONTEXT extends Record<string, unknown> = Record<string, unknown>>(
   host: ExecutionHost<CONTEXT>,
   options: { contextSchema?: z.ZodType<CONTEXT> } = {},
@@ -54,20 +65,24 @@ export function createExecutionHostManifests<CONTEXT extends Record<string, unkn
     throw new Error("execution host source refresh must match the advertised external source capability");
   }
   const manifests: AgentToolManifest[] = [
-    createBashTool(host.orchestrator.commandSessions, (args, io, execution) => {
-      const input = commandForPolicy(args);
-      return host.orchestrator.runBash(execution.toolCallId, input, (attempt) =>
-        host.run(
-          input,
-          { ...attempt, abortSignal: AbortSignal.any([attempt.abortSignal, io.signal]) },
-          execution as ToolExecutionOptions<CONTEXT>,
-          io,
-        ),
-      );
-    }),
-    createRequestPermissionsTool(host.orchestrator),
+    createBashTool(
+      host.executor.commandSessions,
+      (args, io, execution) => {
+        const input = commandForPolicy(args);
+        return host.executor.runBash(executionPermit(execution), input, (attempt) =>
+          host.run(
+            input,
+            { ...attempt, abortSignal: AbortSignal.any([attempt.abortSignal, io.signal]) },
+            execution as ToolExecutionOptions<CONTEXT>,
+            io,
+          ),
+        );
+      },
+      (execution) => host.executor.requiresTerminalInputReview(executionPermit(execution)),
+    ),
+    createRequestPermissionsTool(host.executor),
     createReadFileTool((input, execution) =>
-      host.orchestrator.runFileTool(execution.toolCallId, "read_file", input, async (authority) => {
+      host.executor.runFileTool(executionPermit(execution), "read_file", input, async (authority) => {
         const path = authority.accesses[0]?.path;
         if (!path) throw new Error("read_file admission did not resolve a path");
         const snapshot = await host.files.readText({ path }, authority, execution as ToolExecutionOptions<CONTEXT>);
@@ -91,7 +106,7 @@ export function createExecutionHostManifests<CONTEXT extends Record<string, unkn
         throw error;
       };
       try {
-        return await host.orchestrator.runFileTool(execution.toolCallId, "apply_patch", input, async (authority) => {
+        return await host.executor.runFileTool(executionPermit(execution), "apply_patch", input, async (authority) => {
           const patch = parseApplyPatch(input);
           if (patch.paths.length !== authority.accesses.length) {
             throw new Error("apply_patch admission path set changed before execution");
@@ -163,7 +178,7 @@ export function createExecutionHostManifests<CONTEXT extends Record<string, unkn
       }
     }),
     createWriteFileTool((input, execution) =>
-      host.orchestrator.runFileTool(execution.toolCallId, "write_file", input, async (authority) => {
+      host.executor.runFileTool(executionPermit(execution), "write_file", input, async (authority) => {
         const path = authority.accesses[0]?.path;
         if (!path) throw new Error("write_file admission did not resolve a path");
         return host.files.writeText(

@@ -1,4 +1,4 @@
-import type { ExecutionPolicyDecision } from "../../harness/call-executor.js";
+import type { ExecutionPermit, ExecutionPolicyDecision } from "../../harness/call-executor.js";
 import type { ErrorInfo } from "../../protocol/session-events/index.js";
 import type { EffectRow, SessionView } from "../../protocol/session-projection/tables.js";
 import type { RuntimeSession } from "../runtime-session.js";
@@ -26,7 +26,7 @@ export interface SessionKernelCallPlan {
   readonly effectInput: unknown;
   /** Only explicitly shared plans may overlap. */
   readonly concurrency: "shared" | "exclusive";
-  execute(signal?: AbortSignal): Promise<RuntimeCallExecutionSettlement>;
+  execute(permit: ExecutionPermit, signal?: AbortSignal): Promise<RuntimeCallExecutionSettlement>;
 }
 
 export interface SessionKernelHost {
@@ -168,7 +168,8 @@ export class SessionKernelDriver {
     for (const plan of plans) {
       const input = kernelExecutionInput(execution, scope.view, plan.execution);
       await execution.planCallExecution({ ...input, decision: plan.decision });
-      if (plan.decision.type === "allow") ready.push({ plan, input });
+      const current = await this.session.load();
+      if (current.view.attempts[input.attemptId!]?.status === "running") ready.push({ plan, input });
     }
     const parallel = ready.every(({ plan }) => plan.concurrency === "shared");
     const execute = async ({ plan, input }: (typeof ready)[number]) => {
@@ -188,7 +189,8 @@ export class SessionKernelDriver {
         });
       }
       if (claim.type !== "claimed") return;
-      const result = await plan.execute(scope.signal);
+      const permit = await execution.permitCallExecution(input);
+      const result = await plan.execute(permit, scope.signal);
       await execution.settleCallExecution({ ...result, attemptId: input.attemptId, effectId: input.effectId });
     };
     if (parallel) {

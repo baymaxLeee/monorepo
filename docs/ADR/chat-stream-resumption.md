@@ -22,6 +22,8 @@ active 投影不是累计 wire log：文本、reasoning 和 partial tool input d
 
 GET 的 `204` 必须由 header 区分状态。本地 hub 缺失但 PostgreSQL 仍有 running/cancel_requested Turn 时返回 `x-agent-run-state: active-detached` 和 `x-agent-run-id`；客户端只周期重试轻量 GET `/stream`，不周期读取完整会话。没有 running/cancel_requested Turn 时返回 `x-agent-run-state: idle`，客户端才一次性补读 PostgreSQL completed-step/terminal journal。orphan recovery 领取新 attempt 后建立新的 hub。live projection 的丢失只降低到 journal 恢复粒度，绝不能取消 Turn、伪造终态或阻塞 finalizer。
 
+正常 SSE 结束后，Chat 读取一次会话详情，通过 schema 校验并核对版本与当前订阅后，只更新 revision、运行状态和 Interaction bindings，不替换已增量渲染的消息，也不以临时 transport metadata 与持久 metadata 的差异阻断后续执行。若下一轮已启动，只追加该轮已持久化的用户输入，再订阅该轮完整 replay；此前消息保留原对象。已切换会话或开始新操作时丢弃迟到的读取结果。首次加载、显式历史选择以及断线/失败后的终态恢复仍可从 journal hydration。
+
 精确重复 POST 在本进程有 hub 时订阅同一 Run；若 PostgreSQL 表明 Run active 但本进程没有 hub，则返回 `409 active_run_detached` 和同一组 run headers，客户端转入上述 GET resume 探针。已结束或等待客户端输入的 Turn 返回 `409 run_settled`，客户端读取 journal。它不能返回空的成功 SSE，因为空成功无法区分“仍在别处运行”和“已经结束”。
 
 ## 生命周期与故障语义

@@ -1,5 +1,5 @@
 import {
-  type ToolOrchestrator,
+  type AtomicToolExecutor,
   type SandboxViolation,
   createExecutionHostManifests,
   canonicalizeShellCommand,
@@ -34,7 +34,7 @@ export function localExecutionTools(
   thread: Pick<LocalThread, "workspace" | "authorizationMode">,
   workspaces: LocalWorkspaces,
   activePermission: ReturnType<typeof compilePermissionProfile>,
-  orchestrator: ToolOrchestrator,
+  executor: AtomicToolExecutor,
   attachmentRoot: string,
 ) {
   const environment = {
@@ -60,7 +60,7 @@ export function localExecutionTools(
   } as const satisfies ExecutionEnvironment;
   const executionManifests = createExecutionHostManifests({
     environment,
-    orchestrator,
+    executor,
     files: {
       readText: async ({ path }, authority, options) => {
         const signal = options.abortSignal

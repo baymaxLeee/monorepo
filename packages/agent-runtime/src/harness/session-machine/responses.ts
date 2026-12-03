@@ -48,6 +48,10 @@ export function canonicalApprovalRequest(prompt: string): InteractionRequest {
   };
 }
 
+export function canonicalPermissionGrantRequest(prompt: string): InteractionRequest {
+  return { ...canonicalApprovalRequest(prompt), kind: "permission-grant" };
+}
+
 /** Stable command binding published by every host for one Interaction revision. */
 export function interactionResponseBinding(
   sessionId: string,
@@ -144,6 +148,22 @@ export function admitAndSettleResponse(
       }),
     ]);
   }
+  const permission = interaction.request.kind === "permission-grant" ? interaction.permissionBinding : undefined;
+  const permissionCallId =
+    interaction.request.kind === "permission-grant" && "callId" in interaction.subject
+      ? interaction.subject.callId
+      : undefined;
+  if (interaction.request.kind === "permission-grant") {
+    const call = permissionCallId === undefined ? undefined : view.calls[permissionCallId];
+    if (
+      permission === undefined ||
+      permission.authorityDigest !== canonicalDigest(permission.authority) ||
+      call?.capability.name !== "request_permissions" ||
+      call.status === "settled"
+    ) {
+      throw new Error("permission-grant Interaction does not own an executable request_permissions Call");
+    }
+  }
   return transition([
     fact("delivery.admitted", input.delivery),
     submitted,
@@ -179,6 +199,43 @@ export function admitAndSettleResponse(
       outcome: input.decision === "accepted" ? "applied" : "refused",
       responseId: input.responseId,
     }),
+    ...(input.decision === "accepted" && permission !== undefined && permissionCallId !== undefined
+      ? [
+          fact("permission.granted", {
+            authority: permission.authority,
+            authorityDigest: permission.authorityDigest,
+            expiresAt: interaction.expiresAt,
+            grantId: `grant_${canonicalDigest({ interactionId: interaction.interactionId, responseId: input.responseId })}`,
+            policyRevision: permission.policyRevision,
+            scope: permission.scope,
+            sourceInteractionId: interaction.interactionId,
+          }),
+          fact("call.settled", {
+            callId: permissionCallId,
+            cause: { responseId: input.responseId },
+            outcome: "completed",
+            output: { scope: permission.scope, permissions: permission.authority },
+            modelOutput: {
+              type: "json",
+              value: { scope: permission.scope, permissions: permission.authority },
+            },
+          }),
+        ]
+      : []),
+    ...(input.decision === "declined" && permissionCallId !== undefined
+      ? [
+          fact("call.settled", {
+            callId: permissionCallId,
+            cause: { responseId: input.responseId },
+            modelOutput: {
+              type: "execution-denied" as const,
+              reason: interaction.request.prompt,
+            },
+            outcome: "rejected" as const,
+            reason: "permission-grant-declined",
+          }),
+        ]
+      : []),
     fact("delivery.settled", {
       deliveryId: input.deliveryId,
       outcome: input.decision === "accepted" ? "applied" : "refused",

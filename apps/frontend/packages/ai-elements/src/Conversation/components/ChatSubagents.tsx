@@ -1,45 +1,144 @@
-import { Subagent, SubagentContent, SubagentHeader, SubagentOutput, ToolJsonBlock } from "@repo/ai-elements";
+import {
+  Subagent,
+  SubagentContent,
+  SubagentHeader,
+  SubagentOutput,
+  Task,
+  TaskDescription,
+  TaskTitle,
+  ToolJsonBlock,
+} from "@repo/ai-elements";
+import { getConversationDelegatedTaskTrace, type DelegatedTaskTrace } from "@repo/api/chat";
+import { useQuery } from "@tanstack/react-query";
 import { getToolName, type UIMessage } from "ai";
 
 import { useToolDisclosure } from "./useToolDisclosure";
 
 type ToolPart = Extract<UIMessage["parts"][number], { toolCallId: string }>;
 
-export function ChatSubagents({ part }: { part: ToolPart }) {
+function record(value: unknown): Record<string, unknown> {
+  return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
+}
+
+function activityStatus(value: string) {
+  if (value === "completed") return "completed";
+  if (["failed", "interrupted", "cancelled", "rejected", "unknown"].includes(value)) return "failed";
+  return "running";
+}
+
+export function ChildTaskTrace({
+  trace,
+  name,
+  message,
+  error,
+}: {
+  trace?: DelegatedTaskTrace;
+  name: string;
+  message?: string;
+  error?: string;
+}) {
+  const status = trace ? activityStatus(trace.status) : "pending";
+  const label =
+    trace?.status === "cancelled"
+      ? "已中断"
+      : { pending: "已派发", running: "运行中", completed: "已完成", failed: "失败" }[status];
+  const disclosure = useToolDisclosure(status === "completed" || status === "failed");
+  return (
+    <Subagent {...disclosure}>
+      <SubagentHeader
+        name={`${name} · ${label}${trace?.steps ? ` · ${trace.steps} 步` : ""}`}
+        model={trace?.model}
+        status={status}
+      />
+      <SubagentContent>
+        {message && <p className="text-xs text-muted-foreground">{message}</p>}
+        {trace?.tools.map((call) => (
+          <Task key={call.id} status={activityStatus(call.status)}>
+            <TaskTitle>{call.label || call.name}</TaskTitle>
+            <TaskDescription>{call.error || call.status}</TaskDescription>
+            {(call.input !== null || call.output !== null) && (
+              <details className="mt-1 text-xs">
+                <summary className="cursor-pointer text-muted-foreground">查看调用内容</summary>
+                {call.input !== null && <ToolJsonBlock className="mt-2" value={call.input} />}
+                {call.output !== null && <ToolJsonBlock className="mt-2" value={call.output} />}
+              </details>
+            )}
+          </Task>
+        ))}
+        {(error || trace?.error) && <p role="alert">{error || trace?.error}</p>}
+        {trace?.report && <SubagentOutput>{trace.report}</SubagentOutput>}
+      </SubagentContent>
+    </Subagent>
+  );
+}
+
+function ConnectedChildTrace({
+  conversationId,
+  taskId,
+  name,
+  message,
+}: {
+  conversationId: string;
+  taskId: string;
+  name: string;
+  message?: string;
+}) {
+  const query = useQuery({
+    queryKey: ["chat", "delegated-task", conversationId, taskId],
+    queryFn: ({ signal }) =>
+      getConversationDelegatedTaskTrace(conversationId, taskId, { signal, skipErrorNotify: true }),
+    refetchInterval: (q) => (q.state.data && q.state.data.status !== "running" ? false : 2000),
+  });
+  return (
+    <ChildTaskTrace
+      trace={query.data}
+      name={name}
+      message={message}
+      error={query.isError ? "子任务进度暂时无法读取" : undefined}
+    />
+  );
+}
+
+export function ChatSubagents({ part, conversationId }: { part: ToolPart; conversationId?: string }) {
   const name = getToolName(part);
+  const input = record(part.input);
+  const output = record(part.state === "output-available" ? part.output : undefined);
   const completed = part.state === "output-available" && !part.preliminary;
   const failed = part.state === "output-error" || part.state === "output-denied";
-  const running = part.state === "output-available" && part.preliminary;
   const disclosure = useToolDisclosure(completed || failed);
-  const status = failed ? "failed" : completed ? "completed" : running ? "running" : "pending";
-  const label = { failed: "失败", completed: "已完成", running: "运行中", pending: "待执行" }[status];
-  const value = part.state === "output-available" ? part.output : part.input;
-  const report =
-    value && typeof value === "object" && "parts" in value && Array.isArray(value.parts)
-      ? value.parts
-          .flatMap((item: unknown) =>
-            item &&
-            typeof item === "object" &&
-            "text" in item &&
-            typeof item.text === "string" &&
-            "type" in item &&
-            item.type === "text"
-              ? [item.text]
-              : [],
-          )
-          .join("\n")
-      : "";
+  const status = failed ? "failed" : completed ? "completed" : "pending";
+  const message = typeof input.message === "string" ? input.message : undefined;
+  if (name === "spawn_agent" && conversationId && typeof output.taskId === "string") {
+    return (
+      <ConnectedChildTrace
+        conversationId={conversationId}
+        taskId={output.taskId}
+        name={String(input.task_name ?? name)}
+        message={message}
+      />
+    );
+  }
+  const label = { failed: "失败", completed: "已完成", pending: "待执行" }[status];
   return (
     <Subagent {...disclosure}>
       <SubagentHeader name={`${name} · ${label}`} status={status} />
       <SubagentContent>
-        {part.state === "output-error" ? (
-          <p role="alert">{part.errorText}</p>
-        ) : report ? (
-          <SubagentOutput>{report}</SubagentOutput>
-        ) : (
-          <ToolJsonBlock value={value} />
-        )}
+        {message && <p>{message}</p>}
+        {typeof input.target === "string" && <p>{input.target}</p>}
+        {Array.isArray(output.tasks) &&
+          (output.tasks.length ? (
+            output.tasks.map((value) => {
+              const task = record(value);
+              return (
+                <Task key={String(task.taskId)} status={task.status === "ended" ? "completed" : "running"}>
+                  <TaskTitle>{String(task.name)}</TaskTitle>
+                </Task>
+              );
+            })
+          ) : (
+            <p>当前没有子任务</p>
+          ))}
+        {part.state === "output-error" && <p role="alert">{part.errorText}</p>}
       </SubagentContent>
     </Subagent>
   );

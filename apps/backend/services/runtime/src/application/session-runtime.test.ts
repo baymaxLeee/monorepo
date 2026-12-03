@@ -30,6 +30,8 @@ import {
 } from "./session-runtime.js";
 
 function approvalFacts() {
+  const action = { path: "note.md" };
+  const authority = { write: ["note.md"] };
   return [
     fact("session.started", {}),
     fact("turn.started", { cause: { policy: "test" }, follows: null, turnId: "turn" }),
@@ -47,11 +49,19 @@ function approvalFacts() {
     }),
     fact("interaction.opened", {
       approvalBinding: {
-        actionDigest: "action",
-        authorityDigest: "authority",
+        actionDigest: canonicalDigest(action),
+        authorityDigest: canonicalDigest(authority),
         callId: "call",
-        inputDigest: canonicalDigest({ path: "note.md" }),
+        inputDigest: canonicalDigest(action),
         policyRevision: "policy",
+      },
+      approvalPlan: {
+        action,
+        authority,
+        policyRevision: "policy",
+        sandboxDenial: "terminal",
+        sandboxProfile: "workspace-write",
+        workspaceGeneration: "1",
       },
       interactionId: "approval",
       request: {
@@ -353,7 +363,7 @@ test("Cloud Session execution claims a Call Effect once and requires reconciliat
     effectClass: "write" as const,
     effectInput: call.input,
     operationId: call.callId,
-    policy: "test-policy",
+    policy: "policy",
   };
   await execution.startCallExecution({ ...input, at: "2026-12-02T00:00:03.000Z" });
   assert.equal((await execution.claimCallEffect({ ...input, at: "2026-12-02T00:00:04.000Z" })).type, "claimed");

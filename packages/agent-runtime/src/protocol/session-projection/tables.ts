@@ -157,6 +157,7 @@ export interface AttemptRow extends Introduced, Ended {
   readonly callId: string;
   readonly ordinal: number;
   readonly turnAttemptEpoch: number;
+  readonly actionDigest: string;
   readonly authorityDigest: string;
   readonly policyRevision: string;
   readonly clearanceInteractionId?: string;
@@ -202,7 +203,8 @@ export interface TaskRow extends Introduced, Ended {
   readonly startedBy: { readonly callId: string };
   readonly kind: string;
   readonly name: string;
-  readonly status: "running" | "ended";
+  /** `idle` means the latest assignment settled while the durable task actor remains addressable. */
+  readonly status: "running" | "idle" | "ended";
   readonly outcome?: TaskOutcome;
   readonly reason?: string;
   readonly error?: ErrorInfo;

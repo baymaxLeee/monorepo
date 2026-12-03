@@ -39,24 +39,6 @@ function startsLogicalTurn(body: BodyInit | null | undefined) {
   }
 }
 
-// JSON object order is insignificant across SSE and the persisted projection.
-function projectionKey(messages: ChatUIMessage[]) {
-  return JSON.stringify(
-    messages.map(({ id, role, metadata, parts }) => ({
-      id,
-      role,
-      metadata,
-      parts: parts.map((part) =>
-        part.type === "text" && part.state === "done" ? { ...part, state: undefined } : part,
-      ),
-    })),
-    (_key, value: unknown) => {
-      if (!value || typeof value !== "object" || Array.isArray(value)) return value;
-      return Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
-    },
-  );
-}
-
 export function useConversationChat(id: string, executor?: ClientToolExecutor) {
   const page = useMemo(() => executor && new PageToolSession(executor), [id, executor]);
   const [detail, setDetail] = useState<ConversationDetail | null>(null);
@@ -236,8 +218,13 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
               .then(async (next) => {
                 // Keep partial output while its attempt can replay, or a POST is unclaimed.
                 const pending = transport.getPendingRequest?.();
+                const last = next.messages.at(-1);
+                const failedTurn =
+                  last?.role === "assistant" && last.status === "failed" && last.id === snapshot.at(-1)?.id;
                 const terminal =
-                  isDisconnect && !next.active_run_id && (!pending || next.revision !== pending.body.expected_revision)
+                  (isDisconnect || failedTurn) &&
+                  !next.active_run_id &&
+                  (!pending || next.revision !== pending.body.expected_revision)
                     ? await validateConversationMessages(next.messages)
                     : null;
                 if (connectedChatRef.current !== chat || chat.messages !== snapshot || isRunning(chat.status)) return;
@@ -246,7 +233,14 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
                 setActiveRunId(next.active_run_id);
                 setActiveAttemptEpoch(next.active_attempt_epoch);
                 setDetail(next);
-                if (terminal) {
+                if (terminal && isDisconnect) {
+                  transport.clearPendingRequest?.();
+                  chat.clearError();
+                  setIssue({
+                    kind: "connection",
+                    message: "连接中断时任务已结束。已保留当前流式内容，请重新同步以加载完整结果。",
+                  });
+                } else if (terminal) {
                   chat.messages = terminal;
                   transport.clearPendingRequest?.();
                   chat.clearError();
@@ -268,7 +262,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
           void getConversation(id, { skipErrorNotify: true })
             .then(async (next) => {
               const messages = await validateConversationMessages(next.messages);
-              if (connectedChatRef.current !== chat || chat.messages !== finished) return;
+              if (connectedChatRef.current !== chat || chat.messages !== finished || isRunning(chat.status)) return;
               if (next.revision < (historyRevisionRef.current ?? 0)) {
                 setIssue({ kind: "history", message: "已保存的会话版本落后于实时消息，请重新同步。" });
                 return;
@@ -278,24 +272,17 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
               setActiveRunId(next.active_run_id);
               setActiveAttemptEpoch(next.active_attempt_epoch);
               setDetail(next);
-              const nextRun = next.active_run_id && next.active_run_id !== finished.at(-1)?.id;
-              // Detail can already contain the newly claimed Turn's input and
-              // partial assistant reply. Replay owns that assistant reply.
-              const inputIndex = messages.length - (messages.at(-1)?.id === next.active_run_id ? 2 : 1);
-              const queuedInput = nextRun && messages[inputIndex]?.role === "user" ? messages[inputIndex] : undefined;
-              const persisted = queuedInput ? messages.slice(0, inputIndex) : messages;
-              const visible = next.history_cursor ? finished.slice(-persisted.length) : finished;
-              if (projectionKey(visible) !== projectionKey(persisted)) {
-                setIssue({ kind: "history", message: "实时消息与已保存的会话记录不一致，请重新同步。" });
-                return;
-              }
-              if (nextRun) {
-                if (queuedInput) chat.messages = [...finished, queuedInput];
+              // Successful streams already own the rendered messages. Refresh
+              // admission/binding state without replaying their durable history.
+              if (next.active_run_id && next.active_run_id !== finished.at(-1)?.id) {
+                const inputIndex = messages.length - (messages.at(-1)?.id === next.active_run_id ? 2 : 1);
+                const queuedInput = messages[inputIndex];
+                if (queuedInput?.role === "user") chat.messages = [...finished, queuedInput];
                 await chat.resumeStream();
               }
             })
             .catch((error: unknown) => {
-              if (connectedChatRef.current === chat && chat.messages === finished)
+              if (connectedChatRef.current === chat && chat.messages === finished && !isRunning(chat.status))
                 setIssue({ kind: "history", message: getErrorMessage(error, "消息保存状态未确认，请重新同步。") });
             });
         },

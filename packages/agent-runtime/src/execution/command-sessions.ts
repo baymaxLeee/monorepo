@@ -3,7 +3,7 @@ import { randomBytes, randomInt } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { HeadTailBuffer } from "../output-buffer.js";
-import type { OrchestratedCommandResult } from "./orchestrator.js";
+import type { AtomicCommandResult } from "./atomic-tool-executor.js";
 
 export interface RetainedOutputReference {
   /** Host-owned, model-readable path. The command sandbox must not be able to replace it. */
@@ -38,7 +38,7 @@ interface Entry {
   retainedOutput?: RetainedOutputReference;
   interaction: Promise<void>;
   streamed: boolean;
-  result?: OrchestratedCommandResult;
+  result?: AtomicCommandResult;
   error?: Error;
   done: Promise<void>;
   interactions: number;
@@ -75,7 +75,7 @@ export class CommandSessions {
 
   async start(
     options: { tty: boolean; reviewInput: boolean; yieldMs: number; tokens: number },
-    launch: (io: ProcessIO) => Promise<OrchestratedCommandResult>,
+    launch: (io: ProcessIO) => Promise<AtomicCommandResult>,
   ) {
     if (this.closed) throw new Error("Process store closed");
     this.makeRoom();
@@ -148,7 +148,7 @@ export class CommandSessions {
     requestId: string,
     yieldMs: number,
     tokens: number,
-  ): Promise<{ output: ExecCommandOutput; termination?: OrchestratedCommandResult["termination"] }> {
+  ): Promise<{ output: ExecCommandOutput; termination?: AtomicCommandResult["termination"] }> {
     const previous = entry.interaction;
     let release!: () => void;
     entry.interaction = new Promise<void>((resolve) => {

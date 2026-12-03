@@ -135,7 +135,7 @@ compaction 只替换 model projection，不删除 canonical history。失败必�
 
 `steer` 投递到当前 Turn 的下一安全 ModelRun boundary；`queue` 排在当前 Turn 后，两者不自动互换。accepted 只表示持久接收，不等于已经进入模型上下文。
 
-delegation 是父 Call 创建的 Task 与 ChildSession，ChildSession 使用同一 Runtime 状态机、context、executor 和取消语义；它不创建可配置 Agent/Bot 产品模型。`spawn_agent` 只在 ChildSession 接收首个 Delivery 后返回持久回执，结果通过父 Session 的独立 Delivery 恰好投递一次。父上下文只接收有界进度和最终结果，不能把 ChildSession 完整 transcript 再复制回父模型。
+delegation 是父 Call 创建的 Task 与 ChildSession，ChildSession 使用同一 Runtime 状态机、context、executor 和取消语义；它不创建可配置 Agent/Bot 产品模型。ChildSession 默认继承父 Host 已冻结的完整工具面、workspace、provider、授权策略、plugin/skill snapshot 和执行环境，因而可以独立调研、review、编辑和验证；角色提示或模型覆盖只能是显式 overlay，禁止用 research-only allowlist 把 child 降格成第二套 harness。递归深度等减法必须是 shared policy，并由 Cloud/Desktop 同一组契约测试证明。`spawn_agent` 只在 ChildSession 接收首个 Delivery 后返回持久回执，结果通过父 Session 的独立 Delivery 恰好投递一次。一次 assignment 完成只把 Task 持久化为 `idle`，`followup_task` 以 `task.resumed + child.sent` 原子唤醒同一个 ChildSession；只有显式终止 actor 才写 `task.ended`。父上下文只接收有界进度和每次 assignment 的最终结果，不能把 ChildSession 完整 transcript 再复制回父模型。
 
 媒体等 durable tool 可以在 host 内提交稳定 Job 并持续等待终态，或显式转为 detached task；不论内部有多少 Workflow step，模型只收到一次 terminal ToolResult。付费或不可逆操作必须有稳定 operation ID 和可查询结果，Workflow retry 不能代替业务幂等。
 

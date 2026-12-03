@@ -11,9 +11,7 @@ export function NewConversationStartControls({
   onChange: (value: AuthorizationMode) => void;
   disabled?: boolean;
 }) {
-  return (
-    <ExecutionPolicy value={authorizationMode} onChange={onChange} disabled={disabled} />
-  );
+  return <ExecutionPolicy value={authorizationMode} onChange={onChange} disabled={disabled} />;
 }
 
 export function NewConversationEndControls({

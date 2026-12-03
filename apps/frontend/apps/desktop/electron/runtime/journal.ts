@@ -35,7 +35,7 @@ import {
   type SessionView,
 } from "@repo/agent-runtime";
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 const APPLICATION_ID = 0x52545632;
 const DATABASE_NAME = "runtime-v3.sqlite";
 
@@ -196,7 +196,8 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
         id TEXT NOT NULL, session_id TEXT NOT NULL, turn_id TEXT NOT NULL, call_id TEXT NOT NULL,
         introduced_position INTEGER NOT NULL CHECK(introduced_position>=0), introduced_index INTEGER NOT NULL CHECK(introduced_index>=0),
         closed_position INTEGER, closed_index INTEGER, ordinal INTEGER NOT NULL CHECK(ordinal>0), turn_attempt_epoch INTEGER NOT NULL CHECK(turn_attempt_epoch>=0),
-        authority_digest TEXT NOT NULL, policy_revision TEXT NOT NULL, clearance_interaction_id TEXT, sandbox_profile TEXT NOT NULL,
+        action_digest TEXT NOT NULL, authority_digest TEXT NOT NULL, policy_revision TEXT NOT NULL,
+        clearance_interaction_id TEXT, sandbox_profile TEXT NOT NULL,
         workspace_generation TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('prepared','running','settled')), outcome TEXT,
         output_json TEXT CHECK(output_json IS NULL OR json_valid(output_json)), output_ref_json TEXT CHECK(output_ref_json IS NULL OR json_valid(output_ref_json)),
         error_json TEXT CHECK(error_json IS NULL OR json_valid(error_json)), violation_json TEXT CHECK(violation_json IS NULL OR json_valid(violation_json)),
@@ -225,6 +226,7 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
         closed_position INTEGER, closed_index INTEGER, subject_type TEXT NOT NULL CHECK(subject_type IN ('call','turn','task','response')), subject_id TEXT NOT NULL,
         subject_revision INTEGER NOT NULL CHECK(subject_revision>=0), request_json TEXT NOT NULL CHECK(json_valid(request_json)),
         approval_binding_json TEXT CHECK(approval_binding_json IS NULL OR json_valid(approval_binding_json)),
+        approval_plan_json TEXT CHECK(approval_plan_json IS NULL OR json_valid(approval_plan_json)),
         permission_binding_json TEXT CHECK(permission_binding_json IS NULL OR json_valid(permission_binding_json)), expires_at TEXT,
         origin_json TEXT CHECK(origin_json IS NULL OR json_valid(origin_json)), audience_json TEXT CHECK(audience_json IS NULL OR json_valid(audience_json)),
         status TEXT NOT NULL CHECK(status IN ('open','settled')), outcome TEXT, reason TEXT,
@@ -259,7 +261,7 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
         id TEXT NOT NULL, session_id TEXT NOT NULL, turn_id TEXT NOT NULL, started_by_call_id TEXT NOT NULL,
         introduced_position INTEGER NOT NULL CHECK(introduced_position>=0), introduced_index INTEGER NOT NULL CHECK(introduced_index>=0),
         closed_position INTEGER, closed_index INTEGER, kind TEXT NOT NULL, name TEXT NOT NULL,
-        status TEXT NOT NULL CHECK(status IN ('running','ended')), outcome TEXT, reason TEXT,
+        status TEXT NOT NULL CHECK(status IN ('running','idle','ended')), outcome TEXT, reason TEXT,
         error_json TEXT CHECK(error_json IS NULL OR json_valid(error_json)), started_at TEXT NOT NULL, ended_at TEXT,
         PRIMARY KEY(session_id,id), FOREIGN KEY(session_id,started_by_call_id) REFERENCES session_calls(session_id,id) ON DELETE CASCADE,
         UNIQUE(session_id,started_by_call_id), CHECK((closed_position IS NULL)=(closed_index IS NULL)),
@@ -384,6 +386,20 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
       this.db.exec("ROLLBACK");
       throw error;
     }
+  }
+
+  /** Resolve durable parent ownership without relying on an in-memory scheduler
+   * map. This is the recovery path for locally spawned ChildSessions. */
+  delegatedParent(childSessionId: string): { sessionId: string; taskId: string } | null {
+    const rows = this.db
+      .prepare(
+        `SELECT session_id,owner_id FROM session_child_sessions
+         WHERE id=? AND owner_type='task' LIMIT 2`,
+      )
+      .all(childSessionId);
+    if (rows.length > 1) throw new Error(`Child Session ${childSessionId} has ambiguous parent ownership`);
+    const row = rows[0];
+    return row ? { sessionId: String(row.session_id), taskId: String(row.owner_id) } : null;
   }
 
   appendSettings(

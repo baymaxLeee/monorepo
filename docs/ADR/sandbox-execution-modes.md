@@ -87,7 +87,7 @@ Runtime 与 Desktop 只追加宿主 implementation 和 Turn-frozen plugin manife
 由各自 execution host 实施，但共享同一 manifest、policy、Call lifecycle 和结果协议。两端都
 创建 shared `SessionKernelDriver`，不能直接创建私有 AI SDK loop、recovery loop 或 approval state machine。
 
-两端通过同一个 `ExecutionHost` 公开 `bash`、`read_file`、`apply_patch` 与 `write_file`；Cloud adapter 在存在只读外部 source 时追加 `refresh_session_sources`，并单独追加 `upload_artifacts`。Bash 以 `toolMetadata.agent.uiKind=terminal` 交给同一个 ChatStream 渲染；原生文件工具在 admission 时冻结精确路径集合，并与 Bash 一样进入下述 `ToolOrchestrator + ProcessManager`。manifest metadata 不能自行决定审批或绕过 sandbox，文件 helper 也不能从 Node `fs` 旁路这一边界。`read_file` 返回 SHA-256 和有界完整行；`write_file` 的 overwrite 强制携带该内容身份；`apply_patch` 在执行前解析全部 source/destination，用 `@@ change_context` 和单调原文件游标定位有序 hunk，只替换 add/remove 区间以保留未触碰缩进与逐行 terminator；重复上下文使用从游标起的首次匹配，EOF 标记要求尾部匹配。多文件失败或写入后取消都返回已提交变更而不虚构回滚。运行中的命令以 `session_id` 标识；同一个 `bash` 用 `session_id` 和可选 `stdin` 续接或轮询，不再公开第二个终端工具。模型用 `max_output_tokens` 指定当前读取窗口；实际截断时同一 Bash 结果附带 host-owned 完整日志路径，可按 byte offset/limit 读取。日志不进入业务 workspace，也不自动成为 artifact。Cloud 用 `upload_artifacts({ paths })` 把工作区文件提交为 Session file 并投影 `data-file`。Desktop 文件直接保留在用户选择的持久 workspace，不建立上传或文件投影协议；共享 execution-environment 要求终答用 `./` 工作区相对 Markdown 链接列出已完成成果，本地 Chat 通过既有 workspace opener 打开预览。其他服务能力由已授权 catalog 提供；能力缺失不意味着另一套工具协议。
+两端通过同一个 `ExecutionHost` 公开 `bash`、`read_file`、`apply_patch` 与 `write_file`；Cloud adapter 在存在只读外部 source 时追加 `refresh_session_sources`，并单独追加 `upload_artifacts`。Bash 以 `toolMetadata.agent.uiKind=terminal` 交给同一个 ChatStream 渲染；原生文件工具在 preflight 时冻结精确路径集合，并与 Bash 一样进入下述 `AtomicToolExecutor → ExecutionPermit → ProcessManager`。manifest metadata 不能自行决定审批或绕过 sandbox，文件 helper 也不能从 Node `fs` 旁路这一边界。`read_file` 返回 SHA-256 和有界完整行；`write_file` 的 overwrite 强制携带该内容身份；`apply_patch` 在执行前解析全部 source/destination，用 `@@ change_context` 和单调原文件游标定位有序 hunk，只替换 add/remove 区间以保留未触碰缩进与逐行 terminator；重复上下文使用从游标起的首次匹配，EOF 标记要求尾部匹配。多文件失败或写入后取消都返回已提交变更而不虚构回滚。运行中的命令以 `session_id` 标识；同一个 `bash` 用 `session_id` 和可选 `stdin` 续接或轮询，不再公开第二个终端工具。模型用 `max_output_tokens` 指定当前读取窗口；实际截断时同一 Bash 结果附带 host-owned 完整日志路径，可按 byte offset/limit 读取。日志不进入业务 workspace，也不自动成为 artifact。Cloud 用 `upload_artifacts({ paths })` 把工作区文件提交为 Session file 并投影 `data-file`。Desktop 文件直接保留在用户选择的持久 workspace，不建立上传或文件投影协议；共享 execution-environment 要求终答用 `./` 工作区相对 Markdown 链接列出已完成成果，本地 Chat 通过既有 workspace opener 打开预览。其他服务能力由已授权 catalog 提供；能力缺失不意味着另一套工具协议。
 
 上述 execution host 的基础工具还包含 `request_permissions`。它只申请当前逻辑 Turn 的精确文件或宿主可实施的网络 authority；Runtime 通过持久 grant Interaction settlement 恢复该 grant，新 Turn 必须重新申请。它不是产品授权、会话永久批准或 sandbox bypass。
 
@@ -123,7 +123,8 @@ flowchart LR
     P --> S
     S --> X[First SandboxAttempt]
     X -->|success / ordinary failure| O[Terminal result]
-    X -->|typed sandbox or network denial| R[Fresh retry approval]
+    X -->|typed filesystem denial| R[Fresh exact-path approval]
+    X -->|network denial| O
     R -->|approved| Y[One escalated attempt]
     R -->|denied / policy forbids| O
     Y --> O
@@ -137,7 +138,7 @@ flowchart LR
 - `Disabled`：明确不施加文件或网络限制，即 danger-full-access。只能由受信部署/用户设置选择，不能由仓库配置、模型参数或普通工具审批生成。Desktop 为了给 detached 后代保留可回收身份仍安装只含 ownership marker 的 permissive Seatbelt profile；该 profile 不保留 managed deny，也不改变用户 `HOME`、Keychain、网络或父进程环境能力。
 - `External`：外部环境已经实施文件隔离，Runtime 仍管理命令策略、网络、审批和进程；不得把“运行在容器里”自动当作 `external`，必须有可验证的 enforcement owner 与能力声明。
 
-内置 profile 身份严格使用 `:read-only`、`:workspace` 和 `:danger-full-access`；产品可增加命名 profile，但编译后仍必须落入上述结构。命令 denial retry 的 `AdditionalPermissionProfile` 只表达该次 retry 需要增加的路径或 `network.enabled=true`；`request_permissions` 则把同样的 overlay 授予当前逻辑 Turn，供后续多条命令或文件工具复用。两者都不修改基础 profile、不允许丢失已有 deny-read；网络开启只改变网络维度，不能顺带扩大文件权限或变成 unsandboxed execution。允许到哪些公网域名由受信部署的 egress gateway 管理，不由模型构造目标列表。project roots、home 和临时目录在真正拥有路径命名空间的 executor 端物化；controller 不能先用自己的宿主路径展开后再传给远端。
+内置 profile 身份严格使用 `:read-only`、`:workspace` 和 `:danger-full-access`；产品可增加命名 profile，但编译后仍必须落入上述结构。命令 denial retry 的 `AdditionalPermissionProfile` 只表达该次 retry 需要增加的 exact filesystem path，禁止携带 network overlay；`request_permissions` 是独立的显式授权工具，可在 Host 声明支持时把申请的 file authority 或完整 HTTP(S) network authority 授予当前逻辑 Turn/Session，供后续多条命令或文件工具复用。两者都不修改基础 profile、不允许丢失已有 deny-read；网络开启只改变网络维度，不能顺带扩大文件权限或变成 unsandboxed execution。允许到哪些公网域名由受信部署的 egress gateway 管理，不由模型构造目标列表。project roots、home 和临时目录在真正拥有路径命名空间的 executor 端物化；controller 不能先用自己的宿主路径展开后再传给远端。
 
 策略来源由低到高合并，但安全约束单调：组织 managed policy 是不可放宽的 floor；用户和会话只选择三态 `AuthorizationMode`，不能直接选择或组合内部 profile；仓库文件视为工作区不可信输入，不能启用 full access、删除 deny、配置 credential injection、指定 sandbox executable 或把自己加入允许前缀。无效、未知或平台无法实施的 profile 在任何工具执行前失败，不回落到较弱默认值。
 
@@ -171,16 +172,17 @@ reviewer 先判断证据来源，再分别给出四级 `userAuthorization` 与�
 
 ### Approval、sandbox 与 denial retry 相互独立
 
-`ToolOrchestrator` 是所有可执行工具的唯一入口，严格执行以下顺序：
+`AtomicToolExecutor` 是所有可执行工具的唯一入口，严格执行以下顺序：
 
-1. 用 frozen `PermissionProfile` 和 `ExecPolicy` 计算 `Skip | NeedsApproval | NeedsHumanApproval | Forbidden`，并在需要时先取得首次执行审批。
-2. 根据 profile、平台能力、managed network 与工具偏好选择 sandbox。选择失败即拒绝；不能把 sandbox unavailable 当作普通命令失败，也不能自动无隔离执行。
-3. 首次 attempt 默认在 sandbox 内运行。显式 allow rule 只有在 profile 不含 deny-read 且规则本身授权 bypass 时才可首轮绕过；普通用户批准不等于 bypass。
-4. executor 用 typed result 区分普通非零退出、启动错误、timeout、filesystem denial、network denial 与 sandbox unavailable。平台 adapter 可以用 OS violation 事件或 有界 exit/output signature 归类，但必须集中实现并测试后返回统一类型；orchestrator、工具和业务层不得各自用任意 stderr regex 猜测升级。
-5. 只有可升级的真实 denial 才能请求第二次审批，并展示第一次输出、被拒路径或目标 host 以及将扩大的 authority。审批续跑从可信 assistant journal 配对拒绝和已批准的工具调用，恢复的凭据绑定原命令、请求权限与调用 ID。审批通过后最多重试一次；不透明重放、循环升级和失败后自动改写命令均禁止。
-6. 若基础 profile 有 deny-read，第二次 attempt 仍在 sandbox 中，仅扩大批准的文件 write，并保留原网络模式；网络只能由独立的 network authority 开启。绝不通过 unsandboxed retry 丢失 deny-read。普通结果和第二次失败原样终止。
+1. 对模型 ToolCall 完成 schema validation，并用 frozen `PermissionProfile`、`ExecPolicy`、workspace generation 与 policy revision 规范化 exact Action/authority。此时尚未创建 Attempt，更不得调用 host。
+2. 计算 `Skip | NeedsApproval | NeedsHumanApproval | Forbidden`。需要审批时先原子持久化带完整 `ApprovalPlan` 的 Interaction；接受后按同一 action、authority、policy binding 恢复 call-bound Clearance，拒绝时直接结算 Call。审批 pending 或 declined 时 host 执行次数必须为零。
+3. 根据 frozen profile、平台能力、managed network 与工具偏好选择 sandbox，创建唯一 durable Attempt，再签发不可伪造且只供本 Attempt 消费的 `ExecutionPermit`。sandbox 选择失败即拒绝；不能把 unavailable 当作普通命令失败，也不能自动无隔离执行。
+4. 首次 Attempt 默认在 sandbox 内运行。显式 allow rule 只有在 profile 不含 deny-read 且规则本身授权 bypass 时才可首轮绕过；普通用户批准不等于 bypass。
+5. executor 用 typed result 区分普通非零退出、启动错误、timeout、filesystem denial、network denial 与 sandbox unavailable。平台 adapter 可以用 OS violation 事件或有界 exit/output signature 归类，但必须集中实现并测试后返回统一类型；executor、工具和业务层不得各自用任意 stderr regex 猜测升级。
+6. 只有 host 能精确执行的 filesystem denial 才能为同一 Call 请求一次 exact-path 审批，并持久化 denied Attempt、violation 与新增 authority。恢复凭据绑定原 Action、Call 和拒绝 Attempt；批准后创建一个新 Attempt，第二次 denial 直接终止。模型看不到也不能提交 retry lineage、sandbox disposition 或额外权限；不透明重放、循环升级和失败后自动改写命令均禁止。Cloud 与 Desktop 当前都只能实施全开或全关的 HTTP(S) 网络，尚无 `(host, protocol, port)` enforcement，因此动态 network denial 必须 terminal，不能用 `network.enabled=true` 冒充最小权限。
+7. 若基础 profile 有 deny-read，第二次 Attempt 仍在 sandbox 中，仅扩大批准的文件 write，并保留原网络模式；网络只能由独立的 network authority 开启。绝不通过 unsandboxed retry 丢失 deny-read。普通结果和第二次失败原样终止。
 
-网络审批是独立 authority。文件执行已批准不代表网络已批准；denial retry 只能请求 `network.enabled=true`，不能夹带额外文件权限或用 unsandboxed escalation 代替。Desktop 由 Seatbelt 在保留文件规则时开启网络；Cloud 由 executor 为该命令安装代理环境，并且只允许到部署级 egress gateway 的 HTTP(S) 出口。晚到的本地 broker deny 必须取消仍在运行的进程并把明确结果归到原 tool call。审批记录和 telemetry 只保存 canonical identity、决策来源、profile hash、violation 类别和耗时，不记录完整命令输出、文件内容或 secret。
+网络审批是独立 authority。文件执行已批准不代表网络已批准；模型显式调用 `request_permissions` 可以在宿主声明支持时为当前 Turn/Session 申请全 HTTP(S) network authority，但 sandbox denial 不能把某个 endpoint 的拒绝自动扩大成这项全局 authority。Desktop 由 Seatbelt 在保留文件规则时开启网络；Cloud 由 executor 为该命令安装代理环境，并且只允许到部署级 egress gateway 的 HTTP(S) 出口。未来只有两端都实现并校验 `(environment, host, protocol, port)` authority key 后，才能恢复动态 network retry。晚到的本地 broker deny 必须取消仍在运行的进程并把明确结果归到原 tool call。审批记录和 telemetry 只保存 canonical identity、决策来源、profile hash、violation 类别和耗时，不记录完整命令输出、文件内容或 secret。
 
 ### 统一 ProcessManager 与执行协议
 
@@ -192,11 +194,11 @@ reviewer 先判断证据来源，再分别给出四级 `userAuthorization` 与�
 - 父进程死亡、double-fork、setsid、TTY leader 提前退出和退出后仍持有 pipe 的后代都必须有测试；取消不能只关闭 stdin 或只杀 leader PID。
 - Desktop 命令继承可信 Electron 宿主的本机用户环境和真实 `HOME`；managed profile 只把 `TMPDIR` 指向受控 scratch，权限仍由 Seatbelt 决定。Runtime/relay 凭据不得进入该环境，控制 FD 不得传给工具进程。Cloud guest 的启动环境由 executor 单独构造，不继承 controller 或 workload identity。
 
-内置文件 helper、apply-patch 等产生文件副作用的本地执行，以及本地 MCP/hook/plugin 子进程，都必须使用同一 `ToolOrchestrator + ProcessManager + PermissionProfile`。暂未接入的可执行能力在该宿主上不可用，不能从 Electron main、Node `fs` 或普通 `child_process` 旁路。可信模型 relay 和 UI 进程不进入 guest profile，但它们也不提供任意命令/路径代理。
+内置文件 helper、apply-patch 等产生文件副作用的本地执行，以及本地 MCP/hook/plugin 子进程，都必须使用同一 `AtomicToolExecutor + ExecutionPermit + ProcessManager + PermissionProfile`。暂未接入的可执行能力在该宿主上不可用，不能从 Electron main、Node `fs` 或普通 `child_process` 旁路。可信模型 relay 和 UI 进程不进入 guest profile，但它们也不提供任意命令/路径代理。
 
 ### OS adapter、网络与凭据
 
-policy compiler 与 orchestrator 跨平台共享，只有 enforcement adapter 不同：macOS 使用 Seatbelt；Linux/WSL2 使用 bubblewrap 文件视图、独立 network namespace、`no_new_privs` 与 seccomp；Windows 必须使用经过单独验收的原生受限执行后端。云端 gVisor/Pod 是租户与宿主之间的外层边界，guest 内每条命令仍经 Linux adapter 编译权限；外层容器不能替代命令级 profile、exec policy 或 network broker。
+policy compiler 与 AtomicToolExecutor 跨平台共享，只有 enforcement adapter 不同：macOS 使用 Seatbelt；Linux/WSL2 使用 bubblewrap 文件视图、独立 network namespace、`no_new_privs` 与 seccomp；Windows 必须使用经过单独验收的原生受限执行后端。云端 gVisor/Pod 是租户与宿主之间的外层边界，guest 内每条命令仍经 Linux adapter 编译权限；外层容器不能替代命令级 profile、exec policy 或 network broker。
 
 文件与网络是两个独立且同时必需的边界。默认网络为 restricted：Desktop Seatbelt 不授予 network operation，Linux command 使用独立 network namespace。网络批准后，Desktop 只扩大 network operation；Cloud command 获得随机凭据的 loopback HTTP(S) broker，并只能在外层网络边界内到达 egress gateway。Docker guest 本身 `--network none`，broker 通过只读 Unix socket 到 gateway；Kubernetes Pod 由 default-deny NetworkPolicy/Cilium policy 只允许 DNS 与 gateway，命令开启网络后也没有直接 world route。gateway 负责部署级域名 ceiling、80/443、解析后私网/loopback/metadata 拒绝和访问审计；逐命令 broker 负责命令环境、连接归因、拒绝时终止和进程结束撤销。`HTTP_PROXY` 环境变量不是单独的隔离证明，这两层必须同时成立。通用 TCP、SOCKS 和连接时动态域名审批不进入当前权限 schema。
 
@@ -220,13 +222,13 @@ Electron 仍是现有 Platform 的宿主。Web 与 Electron 共享云端 Chat �
 - 本地 journal 的 authority 是稳定 runtime home，而不是 Electron `userData` 或应用名。默认 `~/.monorepo-agent`，绝对路径环境变量 `MONOREPO_AGENT_HOME` 可覆盖；身份分区数据库位于 `sessions/<scope>/runtime-v3.sqlite`。Desktop 与未来 CLI 只有指向同一个 runtime home 才共享本地会话；不同机器、容器或 home 自然隔离，项目文件仍以会话绑定的原目录为准。
 - `runtime-v3.sqlite` 使用与 Cloud PostgreSQL 同名的 Thread/settings/Turn/Item version/attempt/input/checkpoint/plugin snapshot/step/recovery boundary/tool effect 核心，并以 revision CAS 安装摘要；本地专属 `local_thread_state` 只保存 workspace 与展示元数据，Turn 状态从权威 Turn 行派生。它不读取或迁移旧 `runtime.sqlite`、`runtime-v1.sqlite`、`runtime-v2.sqlite`、`sessions.sqlite`；SQLite 是本项目的 journal adapter，不是 renderer 或 CLI 可绕过的权限入口。
 - Bridge v8 把用户勾选的插件 ID、来源和非秘密 bindings 放入本地 Thread，并只接收 main 与 utility process 双重校验的 有大小限制的文本和内联图片消息；远程文件 URL 与不匹配的 data URL fail closed。utility process 经受信 main/Chat/Runtime 通道解析平台插件，再合并本机安装的所选 Skills 与 HTTP MCP；去密 projection 在模型调用前落 SQLite，connection grant 只留内存并随 Turn cleanup。renderer 不接触 MCP endpoint、header 或 token。
-- 原生目录授权由 main 显示确认；账户/租户/工作区和 origin 分区保存 journal，切换身份关闭旧 runtime。没有本地记录到云端会话或 Storage 的写入路径。Bridge 只传递 `authorizationMode`；fresh SQLite journal v9 只接受三种 mode，旧 approval/profile pair、缺字段和任何非 v9 数据库都不解析，必须 reset。
+- 原生目录授权由 main 显示确认；账户/租户/工作区和 origin 分区保存 journal，切换身份关闭旧 runtime。没有本地记录到云端会话或 Storage 的写入路径。Bridge 只传递 `authorizationMode`；fresh `runtime-v3.sqlite` schema v3 只接受三种 mode，并持久化 exact ApprovalPlan、Attempt action digest 与 permission binding。旧 approval/profile pair、缺字段和任何非 v3 数据库都不解析，必须 reset。
 - macOS host 继续用现有强制隔离约束 managed Bash 和文件 helper，目录身份在每次调用前复核。
   ToolCall authority 或 Turn-scoped permission grant 只能扩大明确批准的能力，并保留其他文件与
-  网络限制；模型不再填写 `with_additional_permissions` 或 `require_escalated`。native supervisor
+  网络限制；模型不再填写 `sandbox_permissions`、`additional_permissions`、`retry_of` 或 `justification`。native supervisor
   的后代识别、父进程死亡清理与目标 OS 验证要求不变。
 - 文件工具与用户保存按同一本地目录串行；同目录至多一个活跃 Agent。普通 UTF-8 文件编辑上限 2 MiB，hash 比较拒绝旧内容覆盖，保留文件执行权限。目录观察提供变更提示，文件真实内容仍是权威来源；外部编辑器与 shell 不参与全局事务。
-- Desktop 的 `PermissionProfile` 编译为 Seatbelt 权限。`ToolOrchestrator` 按 Turn 冻结 admission，进程表由 Thread 持有。模型终端使用前台进程和真实 PTY；文件工具使用 Seatbelt file worker 与 SHA-256 条件写入。模型调用的等待时间独立于命令退出时间。文件 helper 的 deadline 为 30 秒。Desktop 和 Cloud 共用 UIMessage 回放投影，合并文本增量和工具进度。重连取快照并从该快照对应的事件序号继续订阅；历史记录由 SQLite 保存。
+- Desktop 的 `PermissionProfile` 编译为 Seatbelt 权限。`AtomicToolExecutor` 按 Call 冻结 Action/authority/policy，只有 durable Attempt 签发的 `ExecutionPermit` 能进入本地 I/O；进程表由 Thread 持有。模型终端使用前台进程和真实 PTY；文件工具使用 Seatbelt file worker 与 SHA-256 条件写入。模型调用的等待时间独立于命令退出时间。文件 helper 的 deadline 为 30 秒。Desktop 和 Cloud 共用 UIMessage 回放投影，合并文本增量和工具进度。重连取快照并从该快照对应的事件序号继续订阅；历史记录由 SQLite 保存。
 - 本地模型不使用远端 stored response lineage。shared context manager 从 SQLite canonical journal 重建已完成 model window，以最多 20,000 token 用户原文、单份有界 summary 和未采样 steering suffix 组成唯一 replacement，并 CAS 写入 checkpoint；不保留旧 assistant/tool recent tail。relay 预算不足、压缩失败或 checkpoint 冲突时本次调用失败且保留完整 journal，不能静默丢弃内容或声称无限上下文。
 - Chat relay 只做一次模型推理，验证 IAM scope、Admin 授权模型与生成参数；PostgreSQL 事务记录预留与实际 usage，未知结果保留预留用量。本地与云端共用 IAM/Admin 授权规则，不设置本地专属日额度、默认关闭开关或全局 active-request mutex；既有用量表保留用于 accounting，不承担独立配额准入。不保存 prompt、工具结果或文件。Gateway 普通请求统一使用 60 秒默认读写/上游响应头时限；流式路由取消总写入时限。relay 在等待 provider 响应头前即发送 AI SDK `stream-start`，上游静默期间每 15 秒发送 `ping`；Chat UIMessage SSE 同样在空闲约 15 秒后发送标准注释心跳。两类流的持续时间都不受公共 60 秒限制；provider 建连/响应头阶段保留 120 秒 operation-specific 硬限时，调用取消贯穿上游，输出上限 8 MiB，传输层不自动重试。
 - 工作区创建不产生虚假变更提示。真实 watcher 变更按会话和版本仅通知一次，以 `<runtime_context type="workspace_changes">` 的 user-role runtime fact 进入 transcript，不修改 system prompt，也不被当作新的产品用户请求；普通问候和能力介绍不要求读取目录。
@@ -556,7 +558,7 @@ Runtime server 数据库按 [Session Runtime 的绿地模型](session-runtime.md
 | shell wrapper、pipeline、chain 与 PATH shadowing | 先得到 canonical argv/segments 和 executable identity，再按 token rules 取最严格决策；不能通过改写空白、引号或同名二进制绕过 |
 | `ask-for-approval`、`risk-based-approval` 与 `full-access` | 三种 mode 的 review、reviewer、human-only 与显式 forbidden 行为分别可测试；批准只覆盖冻结的工具输入和 authority，不改变基础 profile |
 | `request_permissions` 批准、恢复与新 Turn | 只扩展当前逻辑 Turn；同一 Turn 的持久 Interaction settlement 恢复精确 grant，新 Turn 恢复基础 profile；protected deny 不被削弱 |
-| 命令普通失败、typed denial 与第二次失败 | 普通非零退出不升级；由 adapter 统一归类的 filesystem/network denial 才能新审批并最多重试一次；deny-read 在重试中仍有效，无业务层 stderr 猜测或循环重放 |
+| 命令普通失败、typed denial 与第二次失败 | 普通非零退出不升级；由 adapter 统一归类的 filesystem denial 才能按 exact path 新审批并最多重试一次；network denial 在 endpoint gate 实现前 terminal；deny-read 在重试中仍有效，无业务层 stderr 猜测或循环重放 |
 | Docker/Kubernetes guest 直连、gateway 绕过、私网/metadata/Unix socket 与凭据访问 | restricted command 无网络；enabled command 只能在外层边界到达 egress gateway，gateway 只允许部署策略内的公开 HTTP(S)；Docker 通过只读 Unix socket，Kubernetes 通过 default-deny NetworkPolicy/Cilium；guest 不取得宿主凭据，真实 runsc/Kubernetes 边界按上述残余范围验收 |
 | process start/stdin 重试、慢消费者、late network deny 与 Turn dispose | request ID 幂等、offset/truncation 有界；late deny 归因原 tool call 并终止完整进程树；未知结果不在新实例重放 |
 | 本地与云端执行相同命令 | authorization/review/attempt 状态语义相同，差异只在 OS adapter、外层租户隔离、workspace 持久化和产品 UI |

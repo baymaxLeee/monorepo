@@ -965,6 +965,76 @@
         ],
         "type": "object"
       },
+      "DelegatedTaskTrace": {
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "report": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "steps": {
+            "type": "integer"
+          },
+          "tools": {
+            "items": {
+              "properties": {
+                "error": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "input": {
+                  "nullable": true
+                },
+                "label": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "output": {
+                  "nullable": true
+                },
+                "status": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "label",
+                "status",
+                "input",
+                "output",
+                "error"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "status",
+          "model",
+          "steps",
+          "tools",
+          "report",
+          "error"
+        ],
+        "type": "object"
+      },
       "DeletedMemory": {
         "properties": {
           "deleted": {
@@ -3447,6 +3517,44 @@
               }
             },
             "description": "agent run step/tool-call trace"
+          }
+        }
+      }
+    },
+    "/conversations/{conversation_id}/agents/tasks/{task_id}/trace": {
+      "get": {
+        "operationId": "getConversationDelegatedTaskTrace",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "conversation_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DelegatedTaskTrace"
+                }
+              }
+            },
+            "description": "Child task activity"
+          },
+          "404": {
+            "description": "Task does not belong to this session"
           }
         }
       }

@@ -3,28 +3,8 @@ import { z } from "zod";
 
 import { defineAgentTool } from "../tools/core/manifest.js";
 import { toolBlocked, toolFailed, toolPartial } from "../tools/core/outcome.js";
+import type { AtomicCommandResult } from "./atomic-tool-executor.js";
 import type { CommandSessions, ExecCommandOutput, ProcessIO } from "./command-sessions.js";
-import type { OrchestratedCommandResult } from "./orchestrator.js";
-import type { AdditionalPermissionProfile } from "./permissions.js";
-
-const paths = z.array(z.string().min(1));
-const additionalPermissionsSchema = z
-  .strictObject({
-    file_system: z.strictObject({ read: paths.optional(), write: paths.optional() }).optional(),
-    network: z
-      .strictObject({ enabled: z.boolean() })
-      .transform((network) => (network.enabled ? { enabled: true as const } : undefined))
-      .optional(),
-  })
-  .transform(
-    ({ file_system, network }): AdditionalPermissionProfile => ({
-      ...(file_system ? { file_system } : {}),
-      ...(network ? { network } : {}),
-    }),
-  )
-  .refine((permissions) => Boolean(permissions.file_system || permissions.network), {
-    message: "request at least one additional permission",
-  });
 
 export const bashArgs = z
   .strictObject({
@@ -37,10 +17,6 @@ export const bashArgs = z
     tty: z.boolean().optional(),
     yield_time_ms: z.number().int().nonnegative().optional(),
     max_output_tokens: z.number().int().nonnegative().optional(),
-    sandbox_permissions: z.enum(["use_default", "with_additional_permissions", "require_escalated"]).optional(),
-    additional_permissions: additionalPermissionsSchema.optional(),
-    justification: z.string().trim().min(1).optional(),
-    retry_of: z.string().min(1).optional(),
   })
   .superRefine((input, context) => {
     const startsCommand = input.command !== undefined;
@@ -52,34 +28,8 @@ export const bashArgs = z
     if (startsCommand && input.stdin !== undefined) {
       context.addIssue({ code: "custom", path: ["stdin"], message: "stdin requires session_id" });
     }
-    if (
-      startsCommand &&
-      Boolean(input.additional_permissions) !== (input.sandbox_permissions === "with_additional_permissions")
-    ) {
-      context.addIssue({
-        code: "custom",
-        path: ["additional_permissions"],
-        message: "additional_permissions requires with_additional_permissions",
-      });
-    }
-    if (startsCommand && input.justification !== undefined && input.sandbox_permissions === undefined) {
-      context.addIssue({
-        code: "custom",
-        path: ["justification"],
-        message: "justification requires explicit sandbox_permissions",
-      });
-    }
     if (continuesSession) {
-      for (const field of [
-        "workdir",
-        "shell",
-        "login",
-        "tty",
-        "sandbox_permissions",
-        "additional_permissions",
-        "justification",
-        "retry_of",
-      ] as const) {
+      for (const field of ["workdir", "shell", "login", "tty"] as const) {
         if (input[field] !== undefined) {
           context.addIssue({ code: "custom", path: [field], message: `${field} applies only when starting a command` });
         }
@@ -100,16 +50,7 @@ export function commandForPolicy(input: BashArgs) {
   if (command.shell && !["/bin/bash", "/bin/sh", "/bin/zsh"].includes(command.shell)) {
     throw new Error("Unsupported shell");
   }
-  if (Boolean(command.additional_permissions) !== (command.sandbox_permissions === "with_additional_permissions")) {
-    throw new Error("additional_permissions requires with_additional_permissions");
-  }
-  if (command.justification !== undefined && command.sandbox_permissions === undefined) {
-    throw new Error("justification requires explicit sandbox_permissions");
-  }
-  return {
-    ...command,
-    sandbox_permissions: command.sandbox_permissions ?? "use_default",
-  };
+  return command;
 }
 
 function response(result: Awaited<ReturnType<CommandSessions["start"]>>) {
@@ -122,8 +63,8 @@ function response(result: Awaited<ReturnType<CommandSessions["start"]>>) {
         code: "SANDBOX_DENIED",
         source: "bash",
         message: "Sandbox denied command execution",
-        retryable: Boolean(termination.retryId),
-        details: { violation: termination.violation, retry_of: termination.retryId ?? null },
+        retryable: false,
+        details: { violation: termination.violation },
       },
     );
   if (termination.type === "sandbox-unavailable")
@@ -159,7 +100,8 @@ export function createBashTool(
     input: BashCommandArgs,
     io: ProcessIO,
     options: ToolExecutionOptions<unknown>,
-  ) => Promise<OrchestratedCommandResult>,
+  ) => Promise<AtomicCommandResult>,
+  requiresInputReview: (options: ToolExecutionOptions<unknown>) => boolean = () => false,
 ) {
   const policy = {
     capability: "files",
@@ -193,10 +135,7 @@ export function createBashTool(
             : await sessions.start(
                 {
                   tty: input.tty ?? false,
-                  reviewInput:
-                    input.sandbox_permissions === "require_escalated" ||
-                    input.sandbox_permissions === "with_additional_permissions" ||
-                    Boolean(input.shell || input.login),
+                  reviewInput: requiresInputReview(options) || Boolean(input.shell || input.login),
                   yieldMs: input.yield_time_ms ?? 10_000,
                   tokens: input.max_output_tokens ?? 10000,
                 },

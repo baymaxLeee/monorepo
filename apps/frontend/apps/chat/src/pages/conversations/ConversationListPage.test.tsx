@@ -196,13 +196,7 @@ test("Desktop starts in the selected project after switching to this computer", 
   expect(await screen.findByText("ark-model")).toBeTruthy();
   fireEvent.click(screen.getByText("发送测试"));
   await waitFor(() =>
-    expect(mocks.local).toHaveBeenCalledWith(
-      "/projects/monorepo",
-      "cloud-model",
-      "medium",
-      "ask-for-approval",
-      [],
-    ),
+    expect(mocks.local).toHaveBeenCalledWith("/projects/monorepo", "cloud-model", "medium", "ask-for-approval", []),
   );
   expect(mocks.send).toHaveBeenCalledWith("local", [{ type: "text", text: "hello" }], expect.any(String));
   expect(mocks.navigate).toHaveBeenCalledWith("/platform/chat/local/local");

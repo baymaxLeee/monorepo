@@ -1,5 +1,9 @@
-import { callSettled } from "../harness/call-facts.js";
-import { transition, type Transition } from "../harness/session-machine/commit.js";
+import { z } from "zod";
+
+import { settleExecutionAttempt } from "../harness/call-executor.js";
+import { callSettled, toJsonValue } from "../harness/call-facts.js";
+import { commitTransitions, transition, type Transition } from "../harness/session-machine/commit.js";
+import { settleEffect } from "../harness/session-machine/effects.js";
 import {
   interactionResponseDecision,
   type InteractionResponseCommand,
@@ -7,6 +11,16 @@ import {
 } from "../harness/session-machine/responses.js";
 import type { SessionView } from "../protocol/session-projection/tables.js";
 import { askUserInputSchema, askUserResponseSchema } from "../tools/interaction/ask-user.js";
+import { uiAgentClientToolSchemas } from "../tools/interaction/ui-agent.js";
+
+const clientResultSchema = z.discriminatedUnion("status", [
+  z.strictObject({ ok: z.literal(true), status: z.literal("completed"), data: z.unknown() }),
+  z.strictObject({
+    ok: z.literal(false),
+    status: z.literal("failed"),
+    error: z.strictObject({ message: z.string(), code: z.string().optional() }),
+  }),
+]);
 
 export interface ResolvedInteractionResponse {
   readonly decision: "accepted" | "declined";
@@ -30,6 +44,61 @@ export function resolveInteractionResponse(
   }
   if (interaction.status !== "open" || interaction.subjectRevision !== input.subjectRevision) {
     throw new Error("interaction response is stale");
+  }
+  if (interaction.request.kind === "client-result") {
+    if (!("callId" in interaction.subject)) throw new Error("client result must identify a Call");
+    const call = view.calls[interaction.subject.callId];
+    if (!call || call.executionOwner !== "client" || call.status !== "running" || call.capability.name === "ask_user")
+      throw new Error("client result requires a running client Call");
+    const attempts = Object.values(view.attempts).filter(
+      (attempt) => attempt.callId === call.callId && attempt.status === "running",
+    );
+    const attempt = attempts[0];
+    const effects = Object.values(view.effects).filter(
+      (effect) =>
+        effect.callId === call.callId && effect.attemptId === attempt?.attemptId && effect.status === "claimed",
+    );
+    const effect = effects[0];
+    if (
+      attempts.length !== 1 ||
+      !attempt ||
+      attempt.ordinal !== interaction.subjectRevision ||
+      effects.length !== 1 ||
+      !effect ||
+      effect.introducedAt !== interaction.introducedAt
+    )
+      throw new Error("client result does not own the claimed execution");
+    const schema = Object.hasOwn(uiAgentClientToolSchemas, call.capability.name)
+      ? uiAgentClientToolSchemas[call.capability.name as keyof typeof uiAgentClientToolSchemas]
+      : undefined;
+    const result = clientResultSchema.parse(input.value?.data);
+    if (
+      !schema ||
+      !schema.input.safeParse(call.input).success ||
+      (result.ok && !schema.output.safeParse(result.data).success)
+    )
+      throw new Error(`${call.capability.name} 客户端工具响应无效`);
+    const output = toJsonValue(result);
+    const error = result.ok
+      ? undefined
+      : { code: result.error.code ?? "CLIENT_TOOL_FAILED", message: result.error.message };
+    const outcome = result.ok ? "completed" : "failed";
+    return {
+      decision,
+      callSettlement: transition(
+        commitTransitions([
+          settleEffect(view, effect.effectId, outcome, { result: output, error }),
+          settleExecutionAttempt(view, attempt.attemptId, {
+            outcome,
+            output,
+            error,
+            modelOutput: result.ok
+              ? { type: "json", value: toJsonValue(result.data) }
+              : { type: "error-text", value: result.error.message },
+          }),
+        ]),
+      ),
+    };
   }
   if (interaction.request.kind !== "question" || !("callId" in interaction.subject)) {
     return { decision };

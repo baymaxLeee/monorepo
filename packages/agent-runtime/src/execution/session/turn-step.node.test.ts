@@ -201,9 +201,7 @@ test("ask_user admits its Response and CallResult atomically without a client At
       {
         type: "call",
         call,
-        approval: {
-          action: call.input,
-          authority: { toolName: call.name, input: call.input },
+        interaction: {
           call,
           interactionId: "interaction-1",
           request: { kind: "question", prompt: "Answer the requested questions." },
@@ -447,7 +445,7 @@ test("context compaction restores its ModelRun ordinal and interrupts an orphan 
   assert.equal(view.modelRuns["context-1:model:1"]?.outcome, "completed");
 });
 
-test("sandbox denial opens a fresh least-authority approval and retries the same Call", async () => {
+test("filesystem denial opens a fresh exact-path approval and retries the same Call", async () => {
   const session = new StoredRuntimeSession("session", new MemoryJournal());
   await session.transition({ at: "2026-12-02T00:00:00.000Z", commitId: "turn-1" }, () =>
     transition([
@@ -457,7 +455,7 @@ test("sandbox denial opens a fresh least-authority approval and retries the same
   );
   let activeExecution = execution(session, 1);
   await activeExecution.beginModelRun({ modelId: "model", settingsRevision: 1, stepNumber: 0 });
-  const input = { command: "curl https://api.example.com", sandbox_permissions: "use_default" };
+  const input = { command: "echo release > /private/output.txt" };
   await activeExecution.recordModelRun({
     finishReason: "tool-calls",
     outcome: "completed",
@@ -470,14 +468,13 @@ test("sandbox denial opens a fresh least-authority approval and retries the same
     error: {
       code: "SANDBOX_DENIED",
       message: "Sandbox denied command execution",
-      retryable: true,
+      retryable: false,
       source: "bash",
     },
     data: {
       termination: {
         type: "sandbox-violation",
-        retryId: "retry-1",
-        violation: { type: "network", host: "api.example.com", port: 443, protocol: "https" },
+        violation: { type: "file-system", operation: "write", path: "/private/output.txt" },
       },
     },
   };
@@ -488,39 +485,40 @@ test("sandbox denial opens a fresh least-authority approval and retries the same
     },
     async planCall(callId, scope) {
       const retry = sandboxRetryForCall(scope.view, callId);
-      const effectiveInput = retry?.input ?? input;
-      const accepted = SessionKernel.acceptedCallApproval(scope.view, callId) !== undefined;
+      const action = retry ? { toolName: "bash", input, sandboxRetry: retry } : { toolName: "bash", input };
+      const authority = retry
+        ? { toolName: "bash", additionalPermissions: retry.additionalPermissions }
+        : { toolName: "bash", permissionProfile: ":workspace" };
       return {
         execution: {
           callId,
-          action: effectiveInput,
-          authority: retry?.authority ?? { toolName: "bash", input: effectiveInput },
+          action,
+          authority,
           effectClass: "write",
-          operationId: retry ? `${callId}:retry:${retry.retryId}` : callId,
-          policy: "workspace",
+          operationId: retry ? `${callId}:retry:${retry.deniedAttemptId}` : callId,
+          policy: "policy",
+          sandboxDenial: retry ? "terminal" : "retry-exact-file-with-approval",
         },
-        decision:
-          retry && !accepted
-            ? {
-                type: "approval",
-                interactionId: "retry-approval",
-                subjectRevision: 1,
-                request: canonicalApprovalRequest("Allow exact network retry?"),
-              }
-            : { type: "allow", policy: "workspace" },
-        effectInput: { toolName: "bash", input: effectiveInput },
+        decision: retry
+          ? {
+              type: "approval",
+              interactionId: "retry-approval",
+              subjectRevision: 1,
+              request: canonicalApprovalRequest("Allow exact file retry?"),
+            }
+          : { type: "allow", policy: "workspace" },
+        effectInput: { toolName: "bash", action },
         concurrency: "exclusive",
         async execute() {
           executions += 1;
           if (!retry) {
             return {
               callId,
-              ...sandboxDeniedSettlement("bash", input, denialOutput)!,
+              ...sandboxDeniedSettlement("bash", denialOutput, "retry-exact-file-with-approval")!,
               modelOutput: { type: "json", value: denialOutput },
             };
           }
-          assert.deepEqual(retry.input.additional_permissions, { network: { enabled: true } });
-          assert.equal(retry.input.sandbox_permissions, "with_additional_permissions");
+          assert.deepEqual(retry.additionalPermissions, { file_system: { write: ["/private/output.txt"] } });
           return {
             callId,
             outcome: "completed",
@@ -604,7 +602,7 @@ test("a fast shared Call settles durably before its slow peer finishes", async (
     },
     async planCall(callId) {
       return {
-        execution: { callId, action: {}, authority: {}, effectClass: "read", operationId: callId, policy: "read" },
+        execution: { callId, action: {}, authority: {}, effectClass: "read", operationId: callId, policy: "policy" },
         decision: { type: "allow", policy: "read" },
         effectInput: {},
         concurrency: "shared",

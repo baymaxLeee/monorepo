@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "source": "@repo/agent-runtime SessionView and RuntimeSessionCommit",
   "columnSyntax": {
     "<logical-type>!": "required and NOT NULL",
@@ -376,6 +376,7 @@
         "closed_index": "integer?",
         "ordinal": "integer!",
         "turn_attempt_epoch": "integer!",
+        "action_digest": "string!",
         "authority_digest": "string!",
         "policy_revision": "string!",
         "clearance_interaction_id": "id?",
@@ -476,6 +477,7 @@
         "subject_revision": "integer!",
         "request_json": "json!",
         "approval_binding_json": "json?",
+        "approval_plan_json": "json?",
         "permission_binding_json": "json?",
         "expires_at": "timestamp?",
         "origin_json": "json?",
@@ -619,7 +621,7 @@
       "checks": [
         "introduced_position>=0",
         "closed_position:null-or->=introduced_position",
-        "status:running|ended",
+        "status:running|idle|ended",
         "ended=>closed_position+outcome"
       ]
     },

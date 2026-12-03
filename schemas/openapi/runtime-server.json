@@ -1186,6 +1186,44 @@
         }
       }
     },
+    "/v1/sessions/{session_id}/agents/tasks/{task_id}/trace": {
+      "get": {
+        "operationId": "getSessionDelegatedTaskTrace",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Child task activity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DelegatedTaskTrace"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Task does not belong to this session"
+          }
+        }
+      }
+    },
     "/v1/sessions/{session_id}/agents/runs/{run_id}/trace": {
       "get": {
         "operationId": "getSessionAgentTrace",
@@ -3872,6 +3910,76 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 80
+          }
+        }
+      },
+      "DelegatedTaskTrace": {
+        "type": "object",
+        "required": [
+          "name",
+          "status",
+          "model",
+          "steps",
+          "tools",
+          "report",
+          "error"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "steps": {
+            "type": "integer"
+          },
+          "report": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "name",
+                "label",
+                "status",
+                "input",
+                "output",
+                "error"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "input": {
+                  "nullable": true
+                },
+                "output": {
+                  "nullable": true
+                },
+                "error": {
+                  "type": "string"
+                }
+              }
+            }
           }
         }
       },

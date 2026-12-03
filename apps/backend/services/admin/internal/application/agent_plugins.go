@@ -413,7 +413,7 @@ func (s AgentPluginService) ResolveAtRevision(ctx context.Context, actor Actor, 
 	if err := requireAgentPluginScope(actor, true); err != nil {
 		return domain.ResolvedAgentPluginSnapshot{}, err
 	}
-	if !validHeaderValue(actor.WorkspaceRole) {
+	if len(activations) > 0 && !validHeaderValue(actor.WorkspaceRole) {
 		return domain.ResolvedAgentPluginSnapshot{}, BadRequest("workspace role is required")
 	}
 	if len(activations) > maxActiveAgentPlugins {

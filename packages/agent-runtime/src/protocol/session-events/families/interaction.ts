@@ -30,6 +30,7 @@ export interface ApprovalExecutionPlan {
   readonly action: JsonValue;
   readonly authority: JsonValue;
   readonly policyRevision: string;
+  readonly sandboxDenial: "retry-exact-file-with-approval" | "terminal";
   readonly sandboxProfile: string;
   readonly workspaceGeneration: string;
 }
@@ -37,6 +38,7 @@ export interface ApprovalExecutionPlan {
 /** The exact authority a permission-grant Interaction can create. */
 export interface PermissionBinding {
   readonly scope: "turn" | "session";
+  readonly authority: JsonValue;
   readonly authorityDigest: string;
   readonly policyRevision: string;
 }
@@ -217,12 +219,14 @@ export const interactionSchemas = {
             action: jsonValue,
             authority: jsonValue,
             policyRevision: z.string().min(1),
+            sandboxDenial: z.enum(["retry-exact-file-with-approval", "terminal"]),
             sandboxProfile: z.string().min(1),
             workspaceGeneration: z.string().min(1),
           })
           .optional(),
         permissionBinding: z
           .object({
+            authority: jsonValue,
             authorityDigest: z.string().min(1),
             policyRevision: z.string().min(1),
             scope: z.enum(["turn", "session"]),

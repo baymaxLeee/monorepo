@@ -598,10 +598,13 @@ test("an automatic rejection explains why the tool could not execute", async () 
   expect(screen.getByText("工具调用被自动拒绝。")).toBeTruthy();
 });
 
-test("sources open with one row per URL and use the hostname for untitled pages", () => {
-  render(
+test("sources wait for the reply to finish and appear with feedback actions", () => {
+  const save = vi.fn(async () => {});
+  const view = (streaming: boolean) => (
     <ChatMessageView
       {...props}
+      streaming={streaming}
+      onFeedback={save}
       message={{
         id: "sources",
         role: "assistant",
@@ -611,9 +614,16 @@ test("sources open with one row per URL and use the hostname for untitled pages"
           { type: "source-url", sourceId: "3", url: "https://docs.example.org/help" },
         ],
       }}
-    />,
+    />
   );
+  const { rerender } = render(view(true));
+  expect(screen.queryByRole("button", { name: "查看 2 个来源" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "点赞" })).toBeNull();
+
+  rerender(view(false));
   const trigger = screen.getByRole("button", { name: "查看 2 个来源" });
+  expect(screen.getByRole("button", { name: "点赞" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "点踩" })).toBeTruthy();
   expect(trigger.getAttribute("aria-expanded")).toBe("false");
   fireEvent.click(trigger);
   expect(trigger.getAttribute("aria-expanded")).toBe("true");

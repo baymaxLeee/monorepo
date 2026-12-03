@@ -1,10 +1,9 @@
 import type { Transition } from "../../harness/session-machine/commit.js";
 import {
-  settleTask,
+  completeTaskAssignment,
   startTask,
   startTaskCall,
   type StartTaskInput,
-  type TaskResult,
 } from "../../harness/session-machine/tasks.js";
 import {
   admitAndReceive,
@@ -128,21 +127,8 @@ export class SessionKernel {
     return startTaskCall(view, input);
   }
 
-  static settleTask(
-    view: SessionView,
-    input: {
-      readonly taskId: string;
-      readonly callIds: readonly string[];
-      readonly deliveryId: string;
-      readonly endTask: boolean;
-      readonly result: TaskResult;
-      readonly consume?: {
-        readonly turnId: string;
-        readonly parts: readonly { readonly kind: "text"; readonly text: string }[];
-      };
-    },
-  ): Transition {
-    return settleTask(view, input);
+  static completeTaskAssignment(view: SessionView, input: Parameters<typeof completeTaskAssignment>[1]): Transition {
+    return completeTaskAssignment(view, input);
   }
 
   static next(view: Readonly<SessionView>): SessionKernelAction {
@@ -224,8 +210,8 @@ export class SessionKernel {
     const steering = queue(view).filter(
       (delivery) =>
         delivery.source !== undefined &&
-        "control" in delivery.source &&
-        delivery.source.control === "turn-input:follow-up",
+        ("taskId" in delivery.source ||
+          ("control" in delivery.source && delivery.source.control === "turn-input:follow-up")),
     );
     if (steering.length > 0) {
       return {
@@ -253,7 +239,12 @@ export class SessionKernel {
     const issuedCalls = turnCalls(view, turnId).filter(
       (call) => "modelRunId" in call.owner && call.owner.modelRunId === latest.modelRunId,
     );
-    if (issuedCalls.length > 0) {
+    if (
+      issuedCalls.length > 0 ||
+      Object.values(view.deliveries).some(
+        (delivery) => delivery.turnId === turnId && (delivery.consumedAt ?? -1) > latest.introducedAt,
+      )
+    ) {
       return { type: "invoke-model", turnId, stepNumber: runs.length };
     }
     return { type: "complete-turn", turnId };

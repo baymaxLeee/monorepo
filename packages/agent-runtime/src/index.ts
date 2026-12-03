@@ -193,7 +193,7 @@ export {
 export { resolveInteractionResponse, type ResolvedInteractionResponse } from "./execution/interaction-response.js";
 export {
   RuntimeSessionExecution,
-  type RuntimeApprovalRequest,
+  type RuntimeInteractionRequest,
   type RuntimeProviderCallSettlement,
   type RuntimeCallExecutionInput,
   type RuntimeCallExecutionSettlement,
@@ -236,7 +236,7 @@ export {
   type RuntimeUIMessage,
   type SessionUIMessageProjectionOptions,
 } from "./execution/session-ui-messages.js";
-export { freezeProviderOptions, freezeToolResultOutput } from "./execution/ai-sdk-values.js";
+export { freezeProviderOptions, freezeToolResultOutput, providerToolSettlements } from "./execution/ai-sdk-values.js";
 export {
   isRuntimePersistenceJsonColumn,
   projectRuntimePersistence,
@@ -254,10 +254,13 @@ export { emptySessionView, foldLine, foldLines } from "./protocol/session-projec
 export type * from "./protocol/session-projection/index.js";
 export { approvalBinding, approvedClearance } from "./harness/clearance.js";
 export {
+  executionPermit,
   planExecution,
+  requireExecutionPermit,
   resumeApprovedExecution,
   settleExecutionAttempt,
   type ExecutionPlan,
+  type ExecutionPermit,
   type ExecutionPolicyDecision,
 } from "./harness/call-executor.js";
 export {
@@ -269,12 +272,13 @@ export {
   type Transition,
 } from "./harness/session-machine/commit.js";
 export { claimEffect, settleEffect, type ClaimEffectResult } from "./harness/session-machine/effects.js";
-export { grantPermission, revokePermission } from "./harness/session-machine/permissions.js";
+export { activePermissionGrants, grantPermission, revokePermission } from "./harness/session-machine/permissions.js";
 export {
   admitAndSettleResponse,
   APPROVAL_ACCEPT_OPTION_ID,
   APPROVAL_DECLINE_OPTION_ID,
   canonicalApprovalRequest,
+  canonicalPermissionGrantRequest,
   interactionResponseBinding,
   interactionResponseDecision,
   settleResponse,
@@ -299,10 +303,9 @@ export {
 } from "./harness/session-machine/transitions.js";
 export {
   endTask,
-  settleTask,
+  completeTaskAssignment,
   startTask,
   startTaskCall,
-  taskResultValue,
   type StartTaskInput,
   type TaskResult,
 } from "./harness/session-machine/tasks.js";
@@ -338,6 +341,7 @@ export { canonicalizeShellCommand, ExecPolicy, type ExecApprovalRequirement } fr
 export {
   createRequestPermissionsTool,
   permissionsFromRequest,
+  permissionAuthoritySchema,
   requestPermissionsArgs,
   type RequestPermissionsInput,
 } from "./execution/request-permissions.js";
@@ -352,16 +356,16 @@ export {
   type FileToolName,
 } from "./execution/file-access.js";
 export {
-  ToolOrchestrator,
+  AtomicToolExecutor,
   type BashExecutionInput,
   type CommandOutputMetadata,
   type CommandOutputStreamMetadata,
   type CommandTermination,
-  type OrchestratedCommandResult,
+  type AtomicCommandResult,
   type SandboxAttempt,
   type SandboxAttemptResult,
   type SandboxViolation,
-} from "./execution/orchestrator.js";
+} from "./execution/atomic-tool-executor.js";
 export {
   createExecutionHostManifests,
   type ExecutionHost,

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { approvalBinding } from "../harness/clearance.js";
+import { approvalBinding, approvedClearance } from "../harness/clearance.js";
 import { modelRunSettledFacts } from "../harness/facts.js";
 import { fact, transition } from "../harness/session-machine/commit.js";
 import {
@@ -129,7 +129,7 @@ test("policy review ContextChange settles atomically with its Call policy decisi
     callId: "call",
     effectClass: "write",
     operationId: "call",
-    policy: "risk-based",
+    policy: "policy",
     policyReviewChangeId: "review",
     decision: { type: "allow", policy: "risk-based" },
     at: "2026-12-02T00:00:01.000Z",
@@ -143,6 +143,7 @@ test("policy review ContextChange settles atomically with its Call policy decisi
 
 function approvalInteractionFacts(subjectRevision: number) {
   const input = { path: "note.txt" };
+  const authority = { write: ["note.txt"] };
   const inputDigest = canonicalDigest(input);
   return [
     fact("session.started", {}),
@@ -162,11 +163,19 @@ function approvalInteractionFacts(subjectRevision: number) {
     fact("interaction.opened", {
       approvalBinding: approvalBinding({
         action: input,
-        authorityDigest: canonicalDigest({ write: ["note.txt"] }),
+        authorityDigest: canonicalDigest(authority),
         callId: "call",
         inputDigest,
         policyRevision: "policy",
       }),
+      approvalPlan: {
+        action: input,
+        authority,
+        policyRevision: "policy",
+        sandboxDenial: "terminal",
+        sandboxProfile: "workspace-write",
+        workspaceGeneration: "1",
+      },
       interactionId: "approval",
       request: canonicalApprovalRequest("Allow write?"),
       subject: { callId: "call" },
@@ -211,7 +220,7 @@ test("RuntimeSessionExecution owns ModelRun, Call, Attempt and Effect lifecycle"
     authority: { write: ["note.txt"] },
     effectClass: "write",
     operationId: call.callId,
-    policy: "test-policy",
+    policy: "policy",
   });
   assert.equal(
     (
@@ -395,20 +404,7 @@ test("an approval cannot be bypassed and its accepted Call effect replays withou
     at: "2026-12-02T00:00:02.000Z",
     finishReason: "tool-calls",
     outcome: "completed",
-    parts: [
-      {
-        type: "call",
-        call,
-        approval: {
-          action: call.input,
-          authority,
-          call,
-          interactionId: "approval",
-          request: { kind: "approval", prompt: "Allow write_file?" },
-          subjectRevision: 1,
-        },
-      },
-    ],
+    parts: [{ type: "call", call }],
     stepNumber: 0,
   });
   const executionInput = {
@@ -417,32 +413,61 @@ test("an approval cannot be bypassed and its accepted Call effect replays withou
     callId: call.callId,
     effectClass: "write" as const,
     operationId: call.callId,
-    policy: "test-policy",
+    policy: "policy",
+    sandboxDenial: "terminal" as const,
+  };
+  const approvalDecision = {
+    type: "approval" as const,
+    interactionId: "approval",
+    subjectRevision: 1,
+    request: canonicalApprovalRequest("Allow write_file?"),
   };
 
-  await assert.rejects(
-    execution.startCallExecution({ ...executionInput, at: "2026-12-02T00:00:03.000Z" }),
-    /no accepted clearance/,
-  );
+  await execution.planCallExecution({
+    ...executionInput,
+    at: "2026-12-02T00:00:03.000Z",
+    decision: approvalDecision,
+  });
   assert.equal(Object.keys((await session.load()).view.attempts).length, 0);
 
-  await session.transition({ at: "2026-12-02T00:00:04.000Z", commitId: "approval-response" }, (view) =>
-    admitAndSettleResponse(view, {
-      decision: "accepted",
-      delivery: {
-        deliveryId: "approval-delivery",
-        principal: { id: "user", type: "user" },
-        source: { channel: "chat" },
-      },
-      deliveryId: "approval-delivery",
+  await session.respondToInteraction(
+    {
       idempotencyKey: "approval-click",
       interactionId: "approval",
-      responseId: "approval-response",
       subjectRevision: 1,
       value: { optionId: "accept" },
+    },
+    { principal: { id: "user", type: "user" }, source: { channel: "chat" } },
+    "2026-12-02T00:00:04.000Z",
+  );
+  const acceptedApproval = (await session.load()).view.interactions.approval;
+  assert.equal(acceptedApproval?.status, "settled");
+  assert.equal(acceptedApproval?.outcome, "accepted");
+  assert.equal(acceptedApproval?.approvalPlan?.sandboxDenial, "terminal");
+  assert.equal(acceptedApproval?.origin, undefined);
+  assert.ok(acceptedApproval?.cause && "responseId" in acceptedApproval.cause);
+  const acceptedResponse =
+    acceptedApproval?.cause && "responseId" in acceptedApproval.cause
+      ? (await session.load()).view.responses[acceptedApproval.cause.responseId]
+      : undefined;
+  assert.equal(acceptedResponse?.outcome, "applied");
+  assert.equal(acceptedResponse?.subjectRevision, acceptedApproval?.subjectRevision);
+  const expectedBinding = approvalBinding({
+    action: executionInput.action,
+    authorityDigest: canonicalDigest(executionInput.authority),
+    callId: executionInput.callId,
+    inputDigest: canonicalDigest(call.input),
+    policyRevision: "policy",
+  });
+  assert.deepEqual(acceptedApproval?.approvalBinding, expectedBinding);
+  assert.ok(approvedClearance((await session.load()).view, expectedBinding));
+  await assert.doesNotReject(() =>
+    execution.planCallExecution({
+      ...executionInput,
+      at: "2026-12-02T00:00:05.000Z",
+      decision: approvalDecision,
     }),
   );
-  await execution.startCallExecution({ ...executionInput, at: "2026-12-02T00:00:05.000Z" });
   assert.equal(
     (
       await execution.claimCallEffect({
@@ -461,7 +486,13 @@ test("an approval cannot be bypassed and its accepted Call effect replays withou
     output: { ok: true },
   });
 
-  await execution.startCallExecution({ ...executionInput, at: "2026-12-02T00:00:08.000Z" });
+  await assert.doesNotReject(() =>
+    execution.planCallExecution({
+      ...executionInput,
+      at: "2026-12-02T00:00:08.000Z",
+      decision: approvalDecision,
+    }),
+  );
   assert.deepEqual(
     await execution.claimCallEffect({
       ...executionInput,

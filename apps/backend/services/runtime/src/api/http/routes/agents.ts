@@ -13,6 +13,7 @@ import {
   listAgentRunInputs,
 } from "../../../application/agent/index.js";
 import type { TurnCapabilities } from "../../../application/agent/runs/capabilities.js";
+import { delegatedTaskTrace } from "../../../application/agent/runs/delegation.js";
 import type { ToolCatalog } from "../../../application/agent/tools/catalog.js";
 import { RequestError } from "../../../application/errors.js";
 import { callSessionAppTool } from "../../../application/mcp-app-call.js";
@@ -192,6 +193,10 @@ export function createAgentsRoutes(dependencies: { toolCatalog: ToolCatalog }) {
   );
 
   agentsRoutes.get("/:sessionId/stream", async (c) => resumeAgentRunResponse(c.req.param("sessionId")));
+
+  agentsRoutes.get("/:sessionId/agents/tasks/:taskId/trace", async (c) =>
+    c.json(await delegatedTaskTrace(c.req.param("sessionId"), c.req.param("taskId"))),
+  );
 
   agentsRoutes.get("/:sessionId/agents/runs/:runId/trace", async (c) => {
     const trace = await getAgentRunTrace(c.req.param("sessionId"), c.req.param("runId"));

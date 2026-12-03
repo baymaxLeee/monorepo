@@ -7,7 +7,7 @@ import type { JSONSchema7 } from "@ai-sdk/provider";
 import { generateText } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 
-import { ToolOrchestrator } from "../execution/orchestrator.js";
+import { AtomicToolExecutor } from "../execution/atomic-tool-executor.js";
 import { compilePermissionProfile } from "../execution/permissions.js";
 import { manifestsToTools } from "../tools/core/manifest.js";
 import { findAppCallback } from "./app-call.js";
@@ -125,11 +125,11 @@ void test("full access executes a frozen MCP search through the lazy connection"
     kind: "document-results",
     resolver: "knowledge-document",
   });
-  const orchestrator = new ToolOrchestrator({
+  const executor = new AtomicToolExecutor({
     authorizationMode: "full-access",
     workspacePermissionProfile: compilePermissionProfile(":workspace", { workspaceRoot: "/workspace" }).profile,
   });
-  t.after(() => orchestrator.close());
+  t.after(() => executor.close());
   t.after(() => loaded.dispose?.());
   const result = await generateText({
     model: new MockLanguageModelV4({
@@ -146,7 +146,7 @@ void test("full access executes a frozen MCP search through the lazy connection"
       }),
     }),
     tools: manifestsToTools([manifestTool]),
-    toolApproval: orchestrator.toolApproval,
+    toolApproval: executor.reviewTool,
     prompt: "Search for runtime",
   });
   assert.equal(connects, 1);

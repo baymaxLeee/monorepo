@@ -3,9 +3,8 @@ import { createHash } from "node:crypto";
 import {
   committedSessionChunks,
   replaySessionAssistant,
-  freezeToolResultOutput,
-  RuntimeSessionExecution,
   SessionKernelDriver,
+  transition,
   rebaseSessionContextSnapshot,
   resolveContextWindow,
   shouldResetStoredResponseLineage,
@@ -14,7 +13,9 @@ import {
   type ContextCompactionEvent,
   type ModelRetryEvent,
   type ResponseValue,
+  type RuntimeSessionProjection,
   type SessionContextSnapshot,
+  type SessionView,
   restoreToolLoadout,
 } from "@repo/agent-runtime";
 import {
@@ -121,54 +122,15 @@ export interface InteractionResponseRunDependencies {
   submit: typeof submitSessionInteractionResponse;
   loadRecovery: typeof loadClaimedTurnRecovery;
   getRun: typeof getAgentRunById;
-  settleClientCall?(
-    sessionId: string,
-    interactionId: string,
-    token: RunLeaseToken,
-    value?: ResponseValue,
-  ): Promise<void>;
   dispatch(recovery: Extract<OrphanedTurnRecovery, { state: "claimed" }>, toolCatalog: ToolCatalog): void;
   fail(token: RunLeaseToken, error: unknown): Promise<void>;
   release(token: RunLeaseToken): Promise<void>;
-}
-
-async function settleClientInteraction(
-  sessionId: string,
-  interactionId: string,
-  token: RunLeaseToken,
-  value?: ResponseValue,
-): Promise<void> {
-  const projection = await runtimeSession(sessionId).load();
-  const interaction = projection.view.interactions[interactionId];
-  const call =
-    interaction && "callId" in interaction.subject ? projection.view.calls[interaction.subject.callId] : undefined;
-  if (call?.executionOwner !== "client" || call.status === "settled") return;
-  const running = Object.values(projection.view.attempts).find(
-    (attempt) => attempt.callId === call.callId && attempt.status === "running",
-  );
-  if (!running) throw new Error(`Client Call ${call.callId} has no claimed Runtime Attempt`);
-  const clientResult = value?.data ?? null;
-  await new RuntimeSessionExecution(
-    runtimeSession(sessionId).forTurnAttempt(token.runId, Number(token.attemptEpoch)),
-    token.runId,
-    running.turnAttemptEpoch,
-    call.catalogRevision,
-    running.policyRevision,
-    running.sandboxProfile,
-    running.workspaceGeneration,
-  ).settleCallExecution({
-    callId: call.callId,
-    outcome: "completed",
-    output: clientResult,
-    modelOutput: freezeToolResultOutput({ type: "json", value: clientResult }),
-  });
 }
 
 const interactionResponseRunDefaults: InteractionResponseRunDependencies = {
   submit: submitSessionInteractionResponse,
   loadRecovery: loadClaimedTurnRecovery,
   getRun: getAgentRunById,
-  settleClientCall: settleClientInteraction,
   dispatch(recovery, toolCatalog) {
     const key = interactionAttemptKey(recovery.token);
     if (dispatchedInteractionAttempts.has(key)) return;
@@ -206,7 +168,6 @@ export async function createInteractionResponse(
     }
   }
   try {
-    await deps.settleClientCall?.(sessionId, command.interactionId, admitted.token, command.value);
     const recovery = await deps.loadRecovery(admitted.token);
     deps.dispatch(recovery, toolCatalog);
   } catch (error) {
@@ -252,78 +213,106 @@ async function settleDelegatedParent(
     | { outcome: "failed"; error: { code: string; message: string; name?: string } }
     | { outcome: "cancelled"; reason: string },
   toolCatalog: ToolCatalog,
+  capabilities?: TurnCapabilities,
 ): Promise<boolean> {
-  const token = await settleDelegatedTask(work, result);
-  if (!token) return false;
-  const recovery = await loadClaimedTurnRecovery(token);
-  interactionResponseRunDefaults.dispatch(recovery, toolCatalog);
-  return true;
+  const committed = await settleDelegatedTask(work, result);
+  if (committed)
+    await dispatchQueuedSession(work.parentSessionId, toolCatalog, async (providerId) => {
+      if (capabilities?.provider.id === providerId) return capabilities;
+      const boundary = await latestTurnRecoveryBoundary(work.parentSessionId, work.parentTurnId);
+      return renewTurnCapabilities(
+        await delegationCapabilityOwnerSessionId(work.parentSessionId),
+        providerId,
+        boundary.snapshot.execution.pluginActivations,
+      );
+    });
+  return committed;
 }
 
-async function runDelegatedTask(parentSessionId: string, taskId: string, toolCatalog: ToolCatalog): Promise<void> {
+async function runDelegatedTask(
+  parentSessionId: string,
+  taskId: string,
+  toolCatalog: ToolCatalog,
+  inherited?: TurnCapabilities,
+): Promise<void> {
   const work = await loadDelegatedTaskWork(parentSessionId, taskId);
   if (!work) return;
   try {
     await ensureDelegatedChildSession(work);
     const boundary = await latestTurnRecoveryBoundary(work.parentSessionId, work.parentTurnId);
-    const capabilities = await renewTurnCapabilities(
-      work.parentSessionId,
-      boundary.snapshot.execution.providerBinding.id,
-      boundary.snapshot.execution.pluginActivations,
-    );
+    const capabilities =
+      inherited ??
+      (await renewTurnCapabilities(
+        await delegationCapabilityOwnerSessionId(work.parentSessionId),
+        boundary.snapshot.execution.providerBinding.id,
+        boundary.snapshot.execution.pluginActivations,
+      ));
+    let parts: { type: "text"; text: string }[] = [];
     for (const delivery of work.deliveries) {
-      const child = await runtimeSession(work.childSessionId).load();
-      const turnId = delegatedTurnId(work.childSessionId, delivery.childDeliveryId);
-      if (child.view.turns[turnId]?.status === "settled") continue;
-      const response = await createAgentRunResponse(
-        work.childSessionId,
-        [
+      const child: RuntimeSessionProjection<SessionView> = await runtimeSession(work.childSessionId).load();
+      const inbox: SessionView["deliveries"][string] | undefined = child.view.deliveries[delivery.childDeliveryId];
+      if (inbox?.status === "admitted") return;
+      const turnId = inbox?.turnId ?? delegatedTurnId(work.childSessionId, delivery.childDeliveryId);
+      if (!inbox && child.view.turns[turnId]?.status !== "settled") {
+        const response = await createAgentRunResponse(
+          work.childSessionId,
+          [
+            {
+              id: delegatedMessageId(delivery.childDeliveryId),
+              role: "user",
+              parts: [{ type: "text", text: delivery.message }],
+            },
+          ],
           {
-            id: delegatedMessageId(delivery.childDeliveryId),
-            role: "user",
-            parts: [{ type: "text", text: delivery.message }],
+            capabilities,
+            trigger: "submit-message",
+            expectedRevision: child.position,
+            requestId: delivery.childDeliveryId,
+            generateTitle: false,
           },
-        ],
-        {
-          capabilities,
-          trigger: "submit-message",
-          expectedRevision: child.position,
-          requestId: delivery.childDeliveryId,
-          generateTitle: false,
-        },
-        toolCatalog,
-      );
-      if (response.status === 200) await response.arrayBuffer();
-      else if (response.status !== 409) throw new Error(`delegated child admission failed (HTTP ${response.status})`);
+          toolCatalog,
+        );
+        if (response.status === 200) await response.arrayBuffer();
+        else if (response.status !== 409) throw new Error(`delegated child admission failed (HTTP ${response.status})`);
+      }
       const updated = await runtimeSession(work.childSessionId).load();
       const childTurn = updated.view.turns[turnId];
       if (childTurn?.status !== "settled") return;
       if (childTurn.outcome !== "completed") {
         await settleDelegatedParent(
           work,
-          {
-            outcome: "failed",
-            error: {
-              code: "DELEGATED_CHILD_FAILED",
-              message: childTurn.error?.message ?? `delegated child Turn ${childTurn.outcome ?? "failed"}`,
-            },
-          },
+          childTurn.outcome === "cancelled"
+            ? { outcome: "cancelled", reason: childTurn.error?.message ?? "delegated-child-cancelled" }
+            : {
+                outcome: "failed",
+                error: {
+                  code: "DELEGATED_CHILD_FAILED",
+                  message: childTurn.error?.message ?? `delegated child Turn ${childTurn.outcome ?? "failed"}`,
+                },
+              },
           toolCatalog,
+          capabilities,
         );
         return;
       }
+      parts = (childTurn.reply ?? []).flatMap((id) => {
+        const part = updated.view.contentParts[id];
+        return part?.kind === "text" && typeof part.value === "string"
+          ? [{ type: "text" as const, text: part.value }]
+          : [];
+      });
     }
-    const latest = (await listMessages(work.childSessionId)).filter((message) => message.role === "assistant").at(-1);
     await settleDelegatedParent(
       work,
       {
         outcome: "completed",
         output: {
           childSessionId: work.childSessionId,
-          parts: latest?.content.parts ?? [],
+          parts,
         },
       },
       toolCatalog,
+      capabilities,
     );
   } catch (error) {
     await settleDelegatedParent(
@@ -333,6 +322,7 @@ async function runDelegatedTask(parentSessionId: string, taskId: string, toolCat
         error: { code: "DELEGATED_TASK_FAILED", message: error instanceof Error ? error.message : String(error) },
       },
       toolCatalog,
+      inherited,
     ).catch((settlementError) =>
       logger.error({ err: settlementError, parentSessionId, taskId }, "failed to settle delegated task"),
     );
@@ -340,19 +330,54 @@ async function runDelegatedTask(parentSessionId: string, taskId: string, toolCat
   }
 }
 
-function scheduleDelegatedTask(parentSessionId: string, taskId: string, toolCatalog: ToolCatalog): void {
+function scheduleDelegatedTask(
+  parentSessionId: string,
+  taskId: string,
+  toolCatalog: ToolCatalog,
+  inherited?: TurnCapabilities,
+): void {
   const key = `${parentSessionId}\0${taskId}`;
   if (dispatchedDelegatedTasks.has(key)) return;
   const running = Promise.resolve()
-    .then(() => runDelegatedTask(parentSessionId, taskId, toolCatalog))
+    .then(() => runDelegatedTask(parentSessionId, taskId, toolCatalog, inherited))
     .catch((error) => logger.error({ err: error, parentSessionId, taskId }, "delegated task execution failed"))
     .finally(() => dispatchedDelegatedTasks.delete(key));
   dispatchedDelegatedTasks.set(key, running);
 }
 
-function delegationScheduler(toolCatalog: ToolCatalog): DelegationSchedulerPort {
+function delegationScheduler(toolCatalog: ToolCatalog, capabilities: TurnCapabilities): DelegationSchedulerPort {
   return {
-    kick: ({ parentSessionId, taskId }) => scheduleDelegatedTask(parentSessionId, taskId, toolCatalog),
+    kick: ({ parentSessionId, taskId }) => scheduleDelegatedTask(parentSessionId, taskId, toolCatalog, capabilities),
+    async steer({ childSessionId, deliveryId, message }) {
+      const child = await getSessionRecord(childSessionId).catch((error) => {
+        if (error instanceof NotFoundError) return null;
+        throw error;
+      });
+      if (!child) return;
+      await runtimeSession(childSessionId).transition(
+        { at: new Date().toISOString(), commitId: deliveryId },
+        (view) => {
+          const active = view.session.latestTurnId && view.turns[view.session.latestTurnId];
+          if (
+            !active ||
+            active.status !== "running" ||
+            active.turnId.startsWith("fork:") ||
+            view.deliveries[deliveryId]
+          )
+            return { replayOf: deliveryId };
+          return transition([
+            {
+              type: "delivery.admitted",
+              data: {
+                deliveryId,
+                source: { control: "turn-input:follow-up" },
+                parts: [{ kind: "text", text: message }],
+              },
+            },
+          ]);
+        },
+      );
+    },
     async interrupt({ parentSessionId, taskId, childSessionId }) {
       const child = await getSessionRecord(childSessionId).catch((error) => {
         if (error instanceof NotFoundError) return null;
@@ -367,7 +392,12 @@ function delegationScheduler(toolCatalog: ToolCatalog): DelegationSchedulerPort 
       }
       const work = await loadDelegatedTaskWork(parentSessionId, taskId);
       if (!work) return "ended";
-      await settleDelegatedParent(work, { outcome: "cancelled", reason: "parent-interrupted" }, toolCatalog);
+      await settleDelegatedParent(
+        work,
+        { outcome: "cancelled", reason: "parent-interrupted" },
+        toolCatalog,
+        capabilities,
+      );
       return child ? "interrupted" : "idle";
     },
   };
@@ -684,7 +714,7 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
   const kernelSession = runtimeSession(session.id);
   const delegation = createSessionDelegationPort(
     { sessionId: session.id, turnId: runId, attemptEpoch: Number(leaseToken.attemptEpoch) },
-    delegationScheduler(toolCatalog),
+    delegationScheduler(toolCatalog, input.capabilities),
     kernelSession,
   );
   let host: CloudKernelHost | undefined;
@@ -729,7 +759,6 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
           pluginSnapshot,
           instructionInput: loadInstructionContext(input.capabilities.memories),
           activeSkillName,
-          permissionHistory: modelUiMessages,
           loadedToolNames: restoreToolLoadout(modelUiMessages),
           delegation,
           toolCatalog,
@@ -876,19 +905,27 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
 }
 
 async function dispatchQueuedAgentRun(previous: ClaimedAgentRunExecution): Promise<void> {
-  const claim = await claimQueuedSessionTurn(previous.session.id);
+  return dispatchQueuedSession(previous.session.id, previous.toolCatalog, async (providerId) => {
+    if (previous.provider.id === providerId) return previous.input.capabilities;
+    const activations = previous.input.capabilities.plugins.plugins.map(({ activation }) => activation);
+    const renewed = await renewTurnCapabilities(
+      await delegationCapabilityOwnerSessionId(previous.session.id),
+      providerId,
+      activations,
+    );
+    return { ...renewed, client: previous.input.capabilities.client };
+  });
+}
+
+async function dispatchQueuedSession(
+  sessionId: string,
+  toolCatalog: ToolCatalog,
+  authorize: (providerId: string) => Promise<TurnCapabilities>,
+): Promise<void> {
+  const claim = await claimQueuedSessionTurn(sessionId);
   if (!claim) return;
   try {
-    const sameProvider =
-      previous.provider.id === claim.session.providerId && previous.provider.model === claim.session.model;
-    const pluginActivations = previous.input.capabilities.plugins.plugins.map(({ activation }) => activation);
-    const renewed = sameProvider
-      ? previous.input.capabilities
-      : await renewTurnCapabilities(claim.session.id, claim.session.providerId, pluginActivations);
-    const capabilities: TurnCapabilities = {
-      ...renewed,
-      ...(previous.input.capabilities.client ? { client: previous.input.capabilities.client } : {}),
-    };
+    const capabilities = await authorize(claim.session.providerId);
     const response = await executeClaimedAgentRunResponse({
       session: claim.session,
       provider: capabilities.provider,
@@ -902,7 +939,7 @@ async function dispatchQueuedAgentRun(previous: ClaimedAgentRunExecution): Promi
         requestId: `queued-${claim.token.runId}`,
         generateTitle: false,
       },
-      toolCatalog: previous.toolCatalog,
+      toolCatalog,
       authorizationMode: claim.settings.authorizationMode as AuthorizationMode,
     });
     void response

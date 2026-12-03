@@ -285,38 +285,50 @@ describe("createStreamChecker", () => {
   });
 
   it("refuses an approval decided apart from the rest of its batch", () => {
-    const approval = (callId: string, interactionId: string) => [
-      {
-        data: {
-          callId,
-          capability: { kind: "tool", name: "deploy" },
-          catalogRevision: "catalog-1",
-          executionOwner: "runtime",
-          input: {},
-          inputDigest: canonicalDigest({}),
-          ordinal: Number(callId.at(-1) ?? 0),
-          owner: { modelRunId: "run_0" },
-        },
-        scope: run,
-        type: "call.requested",
-      },
-      {
-        data: {
-          approvalBinding: {
-            actionDigest: "action-1",
-            authorityDigest: "authority-1",
+    const approval = (callId: string, interactionId: string) => {
+      const action = { command: "deploy" };
+      const authority = { network: false };
+      return [
+        {
+          data: {
             callId,
+            capability: { kind: "tool", name: "deploy" },
+            catalogRevision: "catalog-1",
+            executionOwner: "runtime",
+            input: {},
             inputDigest: canonicalDigest({}),
-            policyRevision: "policy-1",
+            ordinal: Number(callId.at(-1) ?? 0),
+            owner: { modelRunId: "run_0" },
           },
-          interactionId,
-          request: { kind: "approval", prompt: "Deploy?" },
-          subject: { callId },
-          subjectRevision: 0,
+          scope: run,
+          type: "call.requested",
         },
-        type: "interaction.opened",
-      },
-    ];
+        {
+          data: {
+            approvalBinding: {
+              actionDigest: canonicalDigest(action),
+              authorityDigest: canonicalDigest(authority),
+              callId,
+              inputDigest: canonicalDigest({}),
+              policyRevision: "policy-1",
+            },
+            approvalPlan: {
+              action,
+              authority,
+              policyRevision: "policy-1",
+              sandboxDenial: "terminal",
+              sandboxProfile: "workspace-write",
+              workspaceGeneration: "workspace-1",
+            },
+            interactionId,
+            request: { kind: "approval", prompt: "Deploy?" },
+            subject: { callId },
+            subjectRevision: 0,
+          },
+          type: "interaction.opened",
+        },
+      ];
+    };
     const lines = repliedTurn().slice(0, 4);
     lines.push(
       ...commits(
@@ -362,23 +374,35 @@ describe("createStreamChecker", () => {
       scope: run,
       type: "call.requested",
     });
-    const asked = (callId: string, interactionId: string, origin?: object) => ({
-      data: {
-        approvalBinding: {
-          actionDigest: "action-1",
-          authorityDigest: "authority-1",
-          callId,
-          inputDigest: canonicalDigest({}),
-          policyRevision: "policy-1",
+    const asked = (callId: string, interactionId: string, origin?: object) => {
+      const action = { command: "deploy" };
+      const authority = { network: false };
+      return {
+        data: {
+          approvalBinding: {
+            actionDigest: canonicalDigest(action),
+            authorityDigest: canonicalDigest(authority),
+            callId,
+            inputDigest: canonicalDigest({}),
+            policyRevision: "policy-1",
+          },
+          approvalPlan: {
+            action,
+            authority,
+            policyRevision: "policy-1",
+            sandboxDenial: "terminal" as const,
+            sandboxProfile: "workspace-write",
+            workspaceGeneration: "workspace-1",
+          },
+          interactionId,
+          ...(origin !== undefined && { origin }),
+          request: { kind: "approval", prompt: "Deploy?" },
+          subject: { callId },
+          subjectRevision: 0,
         },
-        interactionId,
-        ...(origin !== undefined && { origin }),
-        request: { kind: "approval", prompt: "Deploy?" },
-        subject: { callId },
-        subjectRevision: 0,
-      },
-      type: "interaction.opened",
-    });
+        type: "interaction.opened",
+      };
+    };
     const settled = (interactionId: string, outcome: string) => {
       if (outcome !== "accepted" && outcome !== "declined") {
         return [{ data: { interactionId, outcome }, type: "interaction.settled" }];
@@ -416,6 +440,37 @@ describe("createStreamChecker", () => {
       type: "call.started",
     });
     const rules = (...lines: unknown[][]) => rulesOf([...repliedTurn().slice(0, 4), ...commits(...lines)]);
+
+    it("requires the exact frozen action, authority, and policy reviewed by the person", () => {
+      const valid = asked("c_0", "i_0");
+      const plan = valid.data.approvalPlan;
+      const invalidPlans = [
+        undefined,
+        { ...plan, action: { command: "different" } },
+        { ...plan, authority: { network: true } },
+        { ...plan, policyRevision: "policy-2" },
+      ];
+
+      for (const approvalPlan of invalidPlans) {
+        expect(rules([requested("c_0"), { ...valid, data: { ...valid.data, approvalPlan } }])).toEqual([
+          "approval-binding",
+        ]);
+      }
+    });
+
+    it("rejects approval execution bindings on non-approval Interactions", () => {
+      const approval = asked("c_0", "i_0");
+      const question = {
+        ...approval,
+        data: {
+          ...approval.data,
+          request: { kind: "question", prompt: "Which environment?" },
+          subject: { turnId: "turn_0" },
+        },
+      };
+
+      expect(rules([question])).toEqual(["approval-binding"]);
+    });
 
     it("starts once its approval is accepted, cleared by it", () => {
       expect(
@@ -518,6 +573,7 @@ describe("createStreamChecker", () => {
             data: {
               interactionId: "permission_0",
               permissionBinding: {
+                authority: approvedAuthority,
                 authorityDigest: canonicalDigest(approvedAuthority),
                 policyRevision: "policy-1",
                 scope: "turn",

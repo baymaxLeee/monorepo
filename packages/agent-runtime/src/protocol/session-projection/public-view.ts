@@ -277,8 +277,8 @@ export function task(view: SessionView, taskId: string): TaskObservation | undef
 }
 
 /**
- * Background tasks, optionally by status: `working` while a call inside them runs, `idle` while
- * running with no call in flight, or `ended`.
+ * Background tasks, optionally by status: `working` while an assignment runs, `idle` while the
+ * durable actor is addressable between assignments, or `ended` after explicit termination.
  */
 export function tasks(
   view: SessionView,

@@ -13,9 +13,9 @@ import {
   type ApprovalReviewModelRunner,
   type AuthorizationMode,
   type DelegationControlPort,
+  type PermissionGrantRow,
   createModelApprovalReviewer,
 } from "@repo/agent-runtime";
-import type { UIMessage } from "ai";
 
 import type { LanguageProviderSnapshot } from "#runtime/provider-model";
 import { createProviderModelBinding, type ReasoningEffort } from "#runtime/provider-model";
@@ -88,7 +88,7 @@ export class ToolCatalog {
     clientCapabilities: { uiAgent?: boolean } = {},
     routing: {
       loadedTools?: readonly string[];
-      permissionHistory?: readonly UIMessage[];
+      permissionGrants?: readonly PermissionGrantRow[];
       approvalReviewModel?: ApprovalReviewModelRunner;
     } = {},
   ) {
@@ -103,7 +103,7 @@ export class ToolCatalog {
           () => context.signal,
         )
       : undefined;
-    const cloudAdapters = await createCloudToolAdapters(authorizationMode, routing.permissionHistory, approvalReviewer);
+    const cloudAdapters = await createCloudToolAdapters(authorizationMode, routing.permissionGrants, approvalReviewer);
     acquired.defer(cloudAdapters.dispose);
     const pluginSet = await this.#plugins.load(pluginSnapshot, context);
     acquired.defer(pluginSet.dispose);
@@ -145,6 +145,7 @@ export class ToolCatalog {
       activatedSkill,
       contributions: { skills: [...portableTools.skills] },
       environment: cloudAdapters.environment,
+      executor: cloudAdapters.executor,
       activateAuthorizationMode: cloudAdapters.activateAuthorizationMode,
       setTextProvider: (provider: LanguageProviderSnapshot, reasoningEffort?: ReasoningEffort) => {
         reviewerModel = createProviderModelBinding(provider, {
@@ -154,7 +155,7 @@ export class ToolCatalog {
       },
       permissionProfile: cloudAdapters.permissionProfile,
       processManager: cloudAdapters.processManager,
-      toolApproval: cloudAdapters.toolApproval,
+      reviewTool: cloudAdapters.reviewTool,
       dispose: () => resources.disposeAsync(),
     };
   }

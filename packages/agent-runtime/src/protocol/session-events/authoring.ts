@@ -36,6 +36,8 @@ export const authoringEventTypes = [
   "response.admitted",
   "response.settled",
   "child.opened",
+  "task.idled",
+  "task.resumed",
   "task.ended",
   "task.started",
 ] as const satisfies readonly (FactType | ProgressType)[];

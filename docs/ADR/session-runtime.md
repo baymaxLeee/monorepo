@@ -46,7 +46,7 @@ Worker 不可用时，普通 Turn 和 inline tools 仍可运行。确定未受�
 
 Job admission 与 dispatch intent 必须在同一 Runtime 事务提交；worker 用持久派发记录恢复启动。`start()` 异常可能表示结果未知，不能直接记为确定失败。run 绑定在等待期间持续有效；重复 run 的唯一 claim 不能代替同一 run 内每次副作用的取消、冻结 execution capability 与幂等检查。完成/失败通过幂等 settlement 写入业务状态，reconciler 修复引擎终态与业务未收口的窗口，不能仅依赖内存 completion watcher。
 
-审批和外部结果先结算持久 Interaction，再恢复 parked Turn；早到 decision、重复 settlement 和丢响应都按 subject/idempotency 对账。敏感副作用实际执行前重新验证 Call、Clearance、冻结 capability 的 operation/resource binding 与取消状态。产品用户授权由上层 App 在签发 capability 前完成，Runtime 不在恢复中反查 tenant、workspace 或用户。未知付费结果进入 reconciliation，不能由默认 retry 再次收费。
+审批和外部结果先结算持久 Interaction，再恢复 parked Turn；早到 decision、重复 settlement 和丢响应都按 subject/idempotency 对账。敏感副作用实际执行前重新验证 Call、accepted ApprovalPlan、Clearance、ExecutionPermit、冻结 capability 的 operation/resource binding 与取消状态。产品用户授权由上层 App 在签发 capability 前完成，Runtime 不在恢复中反查 tenant、workspace 或用户。未知付费结果进入 reconciliation，不能由默认 retry 再次收费。
 
 ## Session 与 Chat 边界
 
@@ -111,7 +111,7 @@ workspace 是 Session 的持久文件状态，guest 是临时计算资源。物�
 
 ### Runtime server 数据库采用绿地建模
 
-Runtime PostgreSQL 只有 fresh `v1.0.0.0` baseline。它一次建立 logical Turn/physical owner、immutable settings、ModelRun、ContentPart、recovery boundary、Call、CallResult、ExecutionAttempt、Interaction、Response、PermissionGrant、Effect、Task、ChildSession、ContextChange、workspace/finalization 与 artifact facts；不存在运行时兼容链。Clearance 从已接受 Interaction 与当前 policy 派生，不另建可写真源。
+Runtime PostgreSQL 只有 fresh `v1.0.0.0` baseline。它一次建立 logical Turn/physical owner、immutable settings、ModelRun、ContentPart、recovery boundary、Call、CallResult、ExecutionAttempt、Interaction、Response、PermissionGrant、Effect、Task、ChildSession、ContextChange、workspace/finalization 与 artifact facts；不存在运行时兼容链。ApprovalPlan 在 Interaction 打开时冻结 exact action/authority/policy/sandbox binding；Clearance 从已接受 Interaction 与该 binding 派生，running Attempt 再签发进程内 ExecutionPermit，三者都不另建可写真源。
 
 Cloud PostgreSQL 与 Desktop SQLite 共享以下核心语义和同名核心列；可执行清单由 [`schemas/runtime/persistence-core.json`](../../schemas/runtime/persistence-core.json)在实现阶段同步：
 

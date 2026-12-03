@@ -2,6 +2,17 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { asSchema } from "@ai-sdk/provider-utils";
+import {
+  canonicalDigest,
+  emptySessionView,
+  executionPermit,
+  fact,
+  foldLine,
+  planExecution,
+  toCommitLine,
+  transition,
+  type ExecutionPermit,
+} from "@repo/agent-runtime";
 import type { Tool, ToolExecutionOptions } from "ai";
 
 import { CLOUD_EXECUTION_ENVIRONMENT, createCloudToolAdapters } from "./cloud-tools.js";
@@ -21,6 +32,51 @@ function staticDescription(definition: { description?: unknown } | undefined): s
 }
 
 const options = { toolCallId: "runtime-test", messages: [], context: undefined };
+
+async function durableCloudPermit(
+  runtime: Awaited<ReturnType<typeof createCloudToolAdapters>>,
+  input: { command: string },
+): Promise<ExecutionPermit> {
+  const view = emptySessionView();
+  const apply = (change: ReturnType<typeof transition>) =>
+    foldLine(view, toCommitLine(change, "2026-12-03T00:00:00.000Z"), view.position);
+  apply(
+    transition([
+      fact("session.started", {}),
+      fact("turn.started", { cause: { policy: "test" }, follows: null, turnId: "turn" }),
+      fact("model.requested", { modelRunId: "model", owner: { turnId: "turn" }, settingsRevision: 1 }),
+      fact("call.requested", {
+        callId: "runtime-test",
+        capability: { kind: "tool", name: "bash" },
+        catalogRevision: "catalog",
+        executionOwner: "runtime",
+        input,
+        inputDigest: canonicalDigest(input),
+        ordinal: 0,
+        owner: { modelRunId: "model" },
+      }),
+    ]),
+  );
+  const atomic = await runtime.executor.planCall({
+    callId: "runtime-test",
+    toolName: "bash",
+    input,
+    messages: [],
+    policyRevision: "policy",
+  });
+  assert.equal(atomic.decision.type, "allow");
+  const plan = {
+    action: atomic.action,
+    authority: atomic.authority,
+    callId: "runtime-test",
+    policyRevision: "policy",
+    sandboxDenial: atomic.sandboxDenial,
+    sandboxProfile: "workspace",
+    workspaceGeneration: "generation",
+  } as const;
+  apply(planExecution(view, { attemptId: "attempt", decision: atomic.decision, plan, turnAttemptEpoch: 1 }));
+  return executionPermit(view, plan, "attempt");
+}
 
 test("cloud artifact schema has a strict-provider-compatible object root", async () => {
   const runtime = await createCloudToolAdapters();
@@ -64,12 +120,10 @@ test("cloud Bash adapter propagates cancellation", async () => {
   const runtime = await createCloudToolAdapters();
   const bash = executable(runtime, "bash");
   const signal = AbortSignal.abort(new DOMException("Stopped", "AbortError"));
-  const input = { command: "echo ignored", sandbox_permissions: "use_default" };
-  await runtime.toolApproval({
-    toolCall: { toolCallId: "runtime-test", toolName: "bash", input },
-    messages: [],
-  } as never);
-  await assert.rejects(async () => bash(input, { ...options, abortSignal: signal }), {
+  const input = { command: "echo ignored" };
+  await assert.rejects(async () => bash(input, { ...options, abortSignal: signal }), /has no execution permit/);
+  const permit = await durableCloudPermit(runtime, input);
+  await assert.rejects(async () => bash(input, { ...options, abortSignal: signal, executionPermit: permit } as never), {
     name: "AbortError",
   });
 });

@@ -114,21 +114,38 @@ test("real SDK text deltas update the Chat instance without rendering its owner"
   await act(async () => {
     sent = chat.sendMessage({ text: "hello" });
   });
-  await chunk({ type: "start", messageId: "assistant" });
+  await chunk({
+    type: "start",
+    messageId: "assistant",
+    messageMetadata: {
+      runId: "assistant",
+      providerId: "provider",
+      model: "model",
+      status: "streaming",
+      historyRevision: 1,
+    },
+  });
   await chunk({ type: "text-start", id: "text" });
   for (let i = 0; i < 10; i++) await chunk({ type: "text-delta", id: "text", delta: "token" });
   expect(chat.messages.at(-1)?.parts).toContainEqual(expect.objectContaining({ text: "token".repeat(10) }));
   expect(view.renders).not.toHaveBeenCalled();
   expect(view.result.current.chat).toBe(chat);
   await chunk({ type: "text-end", id: "text" });
-  await chunk({ type: "finish" });
+  await chunk({ type: "finish", messageMetadata: { status: "completed" } });
   const streamed = chat.messages;
   mocks.fetch.mockResolvedValueOnce({
     id: "one",
     revision: 1,
     active_run_id: null,
     interaction_bindings: [],
-    messages: streamed.map(({ id, role, parts }) => ({ id, role, content: { parts } })),
+    messages: streamed.map(({ id, role, parts, metadata }) => ({
+      id: role === "user" ? "journal-delivery" : id,
+      role,
+      content: {
+        parts,
+        ...(metadata && { metadata: { ...metadata, responseId: "provider-response", durationMs: 100 } }),
+      },
+    })),
   });
   await act(async () => {
     mocks.controller!.close();
@@ -136,10 +153,11 @@ test("real SDK text deltas update the Chat instance without rendering its owner"
   });
   expect(mocks.fetch).toHaveBeenCalledTimes(2);
   expect(chat.messages).toBe(streamed);
+  expect(chat.messages.at(-1)?.parts).toEqual(streamed.at(-1)?.parts);
   expect(view.result.current.issue).toBeNull();
 });
 
-test("a completed Turn hydrates and reconnects to the Kernel-claimed queued Turn", async () => {
+test("a completed Turn preserves prior messages and reconnects to the Kernel-claimed queued Turn", async () => {
   const view = await mount();
   const chat = view.result.current.chat;
   let sent: Promise<void>;
@@ -316,7 +334,7 @@ test("session settings notice clears only after the selected settings are captur
   expect(view.result.current.sessionSettingsNotice).toBeNull();
 });
 
-test("client-tool pauses report a divergent snapshot and preserve the streamed call", async () => {
+test("a finished segment preserves the live tool call without replacing it from history", async () => {
   const view = await mount();
   let sent: Promise<void>;
   await act(async () => {
@@ -348,8 +366,11 @@ test("client-tool pauses report a divergent snapshot and preserve the streamed c
     await sent!;
   });
   expect(mocks.fetch).toHaveBeenCalledTimes(2);
-  expect(view.result.current.issue?.kind).toBe("history");
-  expect(view.result.current.chat.messages.at(-1)?.id).toBe("assistant");
+  expect(view.result.current.issue).toBeNull();
+  expect(view.result.current.chat.messages.at(-1)).toMatchObject({
+    id: "assistant",
+    parts: [expect.objectContaining({ toolCallId: "ask", state: "input-available" })],
+  });
 });
 
 test("loading resumes a persisted run once; unmount disconnects without server cancellation", async () => {
@@ -594,7 +615,47 @@ test("network disconnect preserves the partial reply and authoritative active ru
   expect(view.result.current.detail?.active_run_id).not.toBeNull();
 });
 
-test("disconnect after server completion restores the terminal journal", async () => {
+test("an SSE error for a failed Turn restores committed history and discards uncommitted tool previews", async () => {
+  const view = await mount();
+  const chat = view.result.current.chat;
+  let sent!: Promise<void>;
+  await act(async () => {
+    sent = chat.sendMessage({ text: "try it" });
+  });
+  await chunk({ type: "start", messageId: "assistant" });
+  await chunk({ type: "tool-input-start", toolCallId: "preview", toolName: "bash" });
+  mocks.fetch.mockResolvedValueOnce({
+    id: "one",
+    revision: 3,
+    active_run_id: null,
+    messages: [
+      {
+        id: "assistant",
+        role: "assistant",
+        status: "failed",
+        content: {
+          parts: [{ type: "step-start" }],
+          metadata: {
+            runId: "assistant",
+            providerId: "provider",
+            model: "model",
+            status: "failed",
+            historyRevision: 1,
+          },
+        },
+      },
+    ],
+  });
+  await act(async () => {
+    mocks.controller!.enqueue({ type: "error", errorText: "model failed" });
+    mocks.controller!.close();
+    await sent;
+  });
+  await waitFor(() => expect(chat.messages.at(-1)?.metadata?.status).toBe("failed"));
+  expect(chat.messages.at(-1)?.parts).toEqual([{ type: "step-start" }]);
+  expect(view.result.current.issue).toBeNull();
+});
+test("disconnect after server completion preserves streamed content until explicit resync", async () => {
   const view = await mount();
   const chat = view.result.current.chat;
   let sent!: Promise<void>;
@@ -614,7 +675,8 @@ test("disconnect after server completion restores the terminal journal", async (
     mocks.controller!.error(new TypeError("fetch failed"));
     await sent;
   });
-  await waitFor(() => expect(chat.messages.at(-1)?.parts).toEqual([{ type: "text", text: "complete" }]));
+  await waitFor(() => expect(view.result.current.issue?.kind).toBe("connection"));
+  expect(chat.messages.at(-1)?.parts).toEqual([{ type: "text", text: "part", state: "streaming" }]);
   expect(mocks.reconnect).not.toHaveBeenCalled();
 });
 

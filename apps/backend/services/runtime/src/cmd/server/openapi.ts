@@ -465,6 +465,16 @@ const openapi = {
         },
       },
     },
+    "/sessions/{session_id}/agents/tasks/{task_id}/trace": {
+      get: {
+        operationId: "getSessionDelegatedTaskTrace",
+        parameters: [pathParam, { ...pathParam, name: "task_id" }],
+        responses: {
+          "200": jsonResponse("Child task activity", ref("DelegatedTaskTrace")),
+          "404": { description: "Task does not belong to this session" },
+        },
+      },
+    },
     "/sessions/{session_id}/agents/runs/{run_id}/trace": {
       get: {
         operationId: "getSessionAgentTrace",
@@ -1079,6 +1089,34 @@ const openapi = {
           content: { type: "string" },
           expected_etag: { type: "string", pattern: '^"[a-f0-9]{32}"$' },
           operation_id: { type: "string", minLength: 1, maxLength: 80 },
+        },
+      },
+      DelegatedTaskTrace: {
+        type: "object",
+        required: ["name", "status", "model", "steps", "tools", "report", "error"],
+        properties: {
+          name: { type: "string" },
+          status: { type: "string" },
+          model: { type: "string" },
+          steps: { type: "integer" },
+          report: { type: "string" },
+          error: { type: "string" },
+          tools: {
+            type: "array",
+            items: {
+              type: "object",
+              required: ["id", "name", "label", "status", "input", "output", "error"],
+              properties: {
+                id: { type: "string" },
+                name: { type: "string" },
+                label: { type: "string" },
+                status: { type: "string" },
+                input: { nullable: true },
+                output: { nullable: true },
+                error: { type: "string" },
+              },
+            },
+          },
         },
       },
       AgentRunTrace: {

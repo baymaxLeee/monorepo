@@ -84,13 +84,13 @@ export interface DeliveryObservation extends ObservationTiming {
   readonly parts?: readonly UserPart[];
 }
 
-/** A background task started by a call, with whether it is still running and how it ended. */
+/** A durable background task, including assignment-complete idle state and final termination. */
 export interface TaskObservation extends ObservationTiming {
   readonly taskId: string;
   readonly callId: string;
   readonly name: string;
   readonly kind: string;
-  readonly status: "running" | "ended";
+  readonly status: "running" | "idle" | "ended";
   readonly outcome?: TaskOutcome;
   readonly reason?: string;
   readonly error?: ErrorInfo;

@@ -38,7 +38,13 @@ async function run(input: {
   const absolute = resolve(input.root, input.path);
   const root =
     readOnly && input.attachmentRoot && within(input.attachmentRoot, absolute) ? input.attachmentRoot : input.root;
-  const path = await safePath(root, absolute, input.operation === "write");
+  let path: string;
+  try {
+    path = await safePath(root, absolute, input.operation === "write");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT" && input.operation === "readOptional") return null;
+    throw error;
+  }
   if (input.operation === "list") {
     const items = await readdir(path, { withFileTypes: true });
     return items

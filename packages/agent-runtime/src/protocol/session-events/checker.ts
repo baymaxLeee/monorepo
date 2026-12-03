@@ -213,6 +213,10 @@ export function createStreamChecker(
       if (view.tasks[fact.data.taskId]?.status === "ended")
         fail("serves-running-task", `call.started names task "${fact.data.taskId}" after it ended.`);
     }
+    if (fact.type === "task.idled" && view.tasks[fact.data.taskId]?.status !== "running")
+      fail("one-terminal", `task.idled names task "${fact.data.taskId}" while it is not running.`);
+    if (fact.type === "task.resumed" && view.tasks[fact.data.taskId]?.status !== "idle")
+      fail("one-terminal", `task.resumed names task "${fact.data.taskId}" while it is not idle.`);
     const family = TREE_FAMILY[descriptor.family];
     const id = data[descriptor.idField];
     if (family === undefined || typeof id !== "string") return undefined;
@@ -306,8 +310,19 @@ export function createStreamChecker(
         return;
       }
       case "interaction.opened": {
+        const hasApprovalExecutionBinding =
+          fact.data.approvalBinding !== undefined || fact.data.approvalPlan !== undefined;
         if (fact.data.request.kind === "permission-grant") {
-          if (fact.data.permissionBinding === undefined) {
+          if (hasApprovalExecutionBinding) {
+            fail(
+              "approval-binding",
+              `permission interaction "${fact.data.interactionId}" carries an approval execution binding.`,
+            );
+          }
+          if (
+            fact.data.permissionBinding === undefined ||
+            fact.data.permissionBinding.authorityDigest !== canonicalDigest(fact.data.permissionBinding.authority)
+          ) {
             fail(
               "permission-source",
               `permission interaction "${fact.data.interactionId}" has no exact authority binding.`,
@@ -315,17 +330,45 @@ export function createStreamChecker(
           }
           return;
         }
-        if (fact.data.request.kind !== "approval") return;
+        if (fact.data.request.kind !== "approval") {
+          if (hasApprovalExecutionBinding) {
+            fail(
+              "approval-binding",
+              `non-approval interaction "${fact.data.interactionId}" carries an approval execution binding.`,
+            );
+          }
+          if (fact.data.permissionBinding !== undefined) {
+            fail(
+              "permission-source",
+              `non-permission interaction "${fact.data.interactionId}" carries a permission authority binding.`,
+            );
+          }
+          return;
+        }
         const binding = fact.data.approvalBinding;
+        const plan = fact.data.approvalPlan;
         const callId = "callId" in fact.data.subject ? fact.data.subject.callId : undefined;
         const call = callId === undefined ? undefined : view.calls[callId];
         if (
           binding === undefined ||
+          plan === undefined ||
           call === undefined ||
           binding.callId !== callId ||
-          binding.inputDigest !== call.inputDigest
+          binding.inputDigest !== call.inputDigest ||
+          binding.actionDigest !== canonicalDigest(plan.action) ||
+          binding.authorityDigest !== canonicalDigest(plan.authority) ||
+          binding.policyRevision !== plan.policyRevision
         ) {
-          fail("approval-binding", `approval "${fact.data.interactionId}" is not bound to the exact Call input.`);
+          fail(
+            "approval-binding",
+            `approval "${fact.data.interactionId}" is not bound to the exact Call input and frozen execution plan.`,
+          );
+        }
+        if (fact.data.permissionBinding !== undefined) {
+          fail(
+            "permission-source",
+            `approval interaction "${fact.data.interactionId}" carries a permission authority binding.`,
+          );
         }
         return;
       }
@@ -397,6 +440,7 @@ export function createStreamChecker(
             approval?.status !== "settled" ||
             approval.outcome !== "accepted" ||
             approval.approvalBinding?.callId !== fact.data.callId ||
+            approval.approvalBinding.actionDigest !== fact.data.actionDigest ||
             approval.approvalBinding.authorityDigest !== fact.data.authorityDigest ||
             approval.approvalBinding.policyRevision !== fact.data.policyRevision
           ) {
@@ -441,6 +485,7 @@ export function createStreamChecker(
           response?.status !== "settled" ||
           response.outcome !== "applied" ||
           interaction.permissionBinding?.scope !== fact.data.scope ||
+          canonicalDigest(interaction.permissionBinding.authority) !== fact.data.authorityDigest ||
           interaction.permissionBinding.authorityDigest !== fact.data.authorityDigest ||
           interaction.permissionBinding.policyRevision !== fact.data.policyRevision ||
           fact.data.authorityDigest !== canonicalDigest(fact.data.authority)

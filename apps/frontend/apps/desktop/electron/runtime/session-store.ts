@@ -166,6 +166,10 @@ export class DesktopSessionStore {
       );
   }
 
+  has(id: string): boolean {
+    return this.host.prepare("SELECT 1 FROM host_sessions WHERE session_id=?").get(id) !== undefined;
+  }
+
   update(id: string, patch: Partial<Omit<HostSession, "id">>): void {
     const current = this.hostSession(id);
     const next = { ...current, ...patch, id };

@@ -8,6 +8,7 @@ export interface AttemptPreparedData {
   readonly callId: string;
   readonly ordinal: number;
   readonly turnAttemptEpoch: number;
+  readonly actionDigest: string;
   readonly authorityDigest: string;
   readonly policyRevision: string;
   readonly clearanceInteractionId?: string;
@@ -42,6 +43,7 @@ export const attemptSchemas = {
     conforming<AttemptPreparedData>()(
       z.object({
         attemptId: id,
+        actionDigest: z.string().min(1),
         authorityDigest: z.string().min(1),
         callId: id,
         clearanceInteractionId: id.optional(),

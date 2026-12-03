@@ -190,6 +190,7 @@ it("commits one canonical Session line and every projection atomically", async (
       }),
       fact("call.started", { callId: "call-1", clearedBy: { policy: "workspace" }, taskId: "task-1" }),
       fact("attempt.prepared", {
+        actionDigest: "action-1",
         attemptId: "attempt-1",
         callId: "call-1",
         ordinal: 1,
@@ -636,7 +637,7 @@ it("fails closed on position, digest, identity, and obsolete schemas", async () 
   expect(() => new LocalJournal(path)).toThrow("显式重置");
 
   const historical = openDatabase(path);
-  historical.exec("PRAGMA user_version=2; PRAGMA application_id=0");
+  historical.exec(`PRAGMA user_version=2; PRAGMA application_id=${0x52545632}`);
   historical.close();
   expect(() => new LocalJournal(path)).toThrow("显式重置");
 });

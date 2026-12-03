@@ -9,7 +9,7 @@
 首次执行需要隔离环境的本地 ToolCall 时懒创建一个 run 沙箱。Runtime 从精确 Storage revision 恢复可编辑的会话产物与 Plan，并将用户附件写入只读 `/workspace/sources/attachments/<upload-id>/<filename>`。显式刷新来源时，Knowledge 原件导入 `sources/documents/`。`sources/workspace-manifest.json` 记录 file id、路径、revision、可编辑状态和 ETag。除 `.home` 和 `sources` 外的业务树可写。进程的 cwd 和环境变量不跨命令继承，文件在同一 run 内保留。
 
 - `bash`：唯一模型可见的 shell 工具。`{command,workdir?}` 通过当前 run 的官方 AI SDK `SandboxSession.run` 启动；未终止时返回 `session_id`，后续仍用 `bash({session_id,stdin?})` 写入或轮询。Stop 传播 AbortSignal，输出按模型提供的 token budget 保留首尾和遗漏元数据；截断且宿主已保留完整输出时，结果携带日志路径，可用 Bash 按字节分段读取。见[命令会话测试](../../packages/agent-runtime/src/execution/command-sessions.test.ts)。
-- `read_file`、`apply_patch`、`write_file`：模型可见的原生 UTF-8 文件工具。shared execution host 在执行前解析并冻结精确路径集合，拒绝 workspace escape、受保护路径和 profile 未授权访问；Cloud adapter 通过条件 upload/delete contract 执行，SHA-256 不匹配时拒绝过期覆盖。它们与 Bash 共用 Turn 级 `ToolOrchestrator + ProcessManager`、process identity 和 AbortSignal，不从 Runtime Node `fs` 旁路。
+- `read_file`、`apply_patch`、`write_file`：模型可见的原生 UTF-8 文件工具。shared execution host 在执行前解析并冻结精确路径集合，拒绝 workspace escape、受保护路径和 profile 未授权访问；Cloud adapter 通过条件 upload/delete contract 执行，SHA-256 不匹配时拒绝过期覆盖。它们与 Bash 共用 Turn 级 `AtomicToolExecutor + ProcessManager`、不可伪造的 `ExecutionPermit`、process identity 和 AbortSignal，不从 Runtime Node `fs` 旁路。
 - SDK sandbox adapter 同时实现 binary/text read/write 和 `spawn`。SDK 可写业务树但不能写 `.home/sources`；当前 transport 不支持 writable spawn stdin，必须在启动前明确拒绝 `stdin: true`。
 - 首次需要工作区的 Bash 或文件工具自动导入当前会话 source；`refresh_session_sources` 只导入并返回本轮其他工具随后新增或更新的路径，并通过 `tool_search` 按需加载。
 - run finalizer 先停止所有写进程并取得按 path/size/SHA-256 排序的完整业务文件清单，再自动提交新增、修改和删除。修改追加同一 Asset 的不可变 revision；删除写 tombstone 并推进路径 generation；同路径重建产生新文件身份。watcher 不是完整性依据。
@@ -28,14 +28,18 @@
 
 命令 ID 在 guest 内去重；同 ID 同参数的重试先返回原进程结果，不受后来取得的编辑锁或 guest closing 状态影响；新命令仍被锁/关闭状态拒绝，同 ID 异参始终拒绝。这只在原 guest 尚存时成立，销毁后不能通过重建 guest 重放未知命令。stdin 请求 ID 防止重复写入。有界 stdout/stderr 环形缓存返回逐流 truncated 与单调绝对 offset，避免无限日志占用内存；Runtime 将这些事实继续传到 Bash 结果，不能按保留 tail 低报原始规模。工具不自动重试命令。超时封闭该 workspace，由 supervisor 清理所有 guest UID 的进程，包含脱离原进程组的子孙；随后收取已保留输出并删除资源。supervisor 的独立 TTL、Docker auto-remove、Pod activeDeadlineSeconds 与控制服务回收扫描共同处理 Runtime/控制器进程丢失。
 
-实例级隔离与 guest 进程监督之外，命令级执行内核也已接入。共享 runtime 以冻结的三态 `AuthorizationMode`、由其派生的 `PermissionProfile` 和 canonical `ExecPolicy` 计算 requirement，所有 Bash 经 `ToolOrchestrator` 生成 typed `SandboxAttempt`；Cloud Bash、模型文件工具与 SDK file/process helper 共用一个 Turn 级 `ProcessManager`。`process_id + entry_id` 防止 ID 复用后的 stale handle，Turn close 会停止 admission、终止已登记执行并拒绝迟到成功。产品只持久化 `ask-for-approval | risk-based-approval | full-access`；旧双字段、原始命令 regex 和旧执行入口已删除。
+实例级隔离与 guest 进程监督之外，命令级执行内核也已接入。共享 runtime 以冻结的三态 `AuthorizationMode`、由其派生的 `PermissionProfile` 和 canonical `ExecPolicy` 计算 requirement；`AtomicToolExecutor` 是唯一原子执行 owner。它先冻结 action、authority、policy revision、sandbox disposition 与 workspace binding，需要审批时把完整 `ApprovalPlan` 写入 journal；只有 reviewer 直接批准，或对应 durable Interaction 被接受后，Session Kernel 才能为 exact plan 重建一次 `ExecutionPermit` 并调用 Host。pending、decline、stale response 和 binding 漂移都不能进入执行。`request_permissions` 在 risk-based 模式先经过同一个自动 reviewer：approve 直接结算原 Call，deny 拒绝，escalate 才打开人工 permission Interaction。
+
+Cloud Bash、模型文件工具与 SDK file/process helper 共用一个 Turn 级 `ProcessManager`。`process_id + entry_id` 防止 ID 复用后的 stale handle，Turn close 会停止 admission、终止已登记执行并拒绝迟到成功。产品只持久化 `ask-for-approval | risk-based-approval | full-access`；旧双字段、进程内 admission/retry Map、模型可见 retry lineage、原始命令 regex 和旧执行入口已删除。
 
 Runtime Sandbox wire contract 强制传递 execution attempt、permission profile、process identity 和
 可选 violation hint；终态区分 `exit | timeout | start-error | sandbox-unavailable |
-sandbox-violation`。普通非零退出不会升级。typed filesystem/network denial 返回 shared executor，
-由同一个 ToolCall 准备新的 authority、Interaction 和 ExecutionAttempt；它不向模型发放 `retryId`
-或要求第二个 ToolCall。普通批准不解除隔离；扩大 authority 时仍保留更具体的 read/deny 和未被
-批准的网络限制。
+sandbox-violation`。普通非零退出不会升级。typed filesystem denial 返回 shared executor 后，只能由
+同一个 ToolCall 针对被拒绝的 exact path 准备一次新 authority、Interaction 和 ExecutionAttempt；
+它不向模型发放 `retryId` 或要求第二个 ToolCall。普通批准不解除隔离，扩大 filesystem authority 时
+仍保留更具体的 read/deny 和网络限制。Cloud 与 Desktop 当前都不能按 host/protocol/port 执行
+endpoint-scoped network authority，因此 network denial 是 terminal；不得把一个 endpoint 的拒绝
+扩大成整个 retry Attempt 的 unrestricted HTTP(S)。
 
 guest runner 默认以只读根启动 bubblewrap，按路径具体度应用 read/write/deny mount，清理代理与动态链接器环境，并拒绝位于可写父目录下但尚不存在的 deny path，避免命令创建后绕过。profile 的 root authority 只作为基础 mount 安装一次；即使批准后的 attempt 把 root 扩为 write，随后安装的独立 `/proc`、`/dev`、可写 `/tmp` 与更具体 deny mount 也不会被再次覆盖。网络 profile 只有 `restricted | enabled`：restricted command 使用独立 network namespace；enabled command 由可信 runner 建立带随机 Basic token 的逐命令 HTTP(S) broker，并通过 `SANDBOX_EGRESS_GATEWAY` 连接部署级 gateway。broker 拒绝会记录 typed network violation、终止原命令，进程结束或取消时关闭 listener 与活动连接。Docker guest 本身使用 `--network none`，gateway endpoint 是只读 Unix socket；Kubernetes Pod 由 default-deny NetworkPolicy/Cilium policy 限制为只可访问 DNS 与 gateway Service，endpoint 是 HTTP proxy URL。网络批准不改变 bubblewrap 文件视图，也不支持任意 TCP/SOCKS。
 
@@ -84,10 +88,12 @@ CI 分别应用执行 namespace 和业务 overlay，并 pin manager/runtime/prox
 
 ## 依据与验证边界
 
-物理隔离继续采用现有 OS/guest、文件/网络双边界和凭据外置方案。本轮绿地改造只替换其上层
-Call/Attempt/Interaction owner：三态用户授权、reviewer、Turn/Session permission grant 和网络
-authority 统一由 shared Runtime 状态机驱动，Sandbox adapter 只实施已验证的 attempt。当前代码
-尚未完成这项 owner 迁移，不得把既有模型二次调用路径视为终态。未完成的生产隔离验收和公开
-实践证据继续见 [Sandbox 双模式 ADR](../ADR/sandbox-execution-modes.md#公开实践与证据边界)。
+物理隔离继续采用现有 OS/guest、文件/网络双边界和凭据外置方案。本轮绿地改造已替换其上层
+Call/Attempt/Interaction owner：三态用户授权、reviewer、Turn/Session permission grant 和 exact
+filesystem retry authority 统一由 shared Runtime 状态机驱动，Sandbox adapter 只实施持有
+`ExecutionPermit` 的 attempt。Cloud/Desktop 的原生进程树终止、OS sandbox driver 和 endpoint-level
+network enforcement 仍属于 Host 验证边界；shared Kernel 的测试不能替代这些平台验收。未完成的
+生产隔离验收和公开实践证据继续见
+[Sandbox 双模式 ADR](../ADR/sandbox-execution-modes.md#公开实践与证据边界)。
 
 `just test backend/runtime` 验证监督与授权；`just test-sandbox-integration` 实际执行镜像、文件往返、PTY、出口允许/拒绝、命令去重、超时脱离进程清理及 controller 替换。单元测试、runc 实测、runsc 实测与集群故障测试分别提供证据，不互相替代。上线前须在目标集群验证节点访问阻断、配额、Pod/控制器故障与滚动升级，并使用生产镜像跑负载测试。

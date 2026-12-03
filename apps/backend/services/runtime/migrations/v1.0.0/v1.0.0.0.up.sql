@@ -250,6 +250,7 @@ CREATE TABLE public.session_execution_attempts (
     closed_index bigint,
     ordinal bigint NOT NULL,
     turn_attempt_epoch bigint NOT NULL,
+    action_digest text NOT NULL,
     authority_digest text NOT NULL,
     policy_revision text NOT NULL,
     clearance_interaction_id text,
@@ -318,6 +319,7 @@ CREATE TABLE public.session_interactions (
     subject_revision bigint NOT NULL,
     request_json jsonb NOT NULL,
     approval_binding_json jsonb,
+    approval_plan_json jsonb,
     permission_binding_json jsonb,
     expires_at timestamptz,
     origin_json jsonb,
@@ -418,7 +420,7 @@ CREATE TABLE public.session_tasks (
     CONSTRAINT ck_session_tasks_1 CHECK (introduced_position >= 0 AND introduced_index >= 0),
     CONSTRAINT ck_session_tasks_2 CHECK ((closed_position IS NULL) = (closed_index IS NULL)),
     CONSTRAINT ck_session_tasks_3 CHECK (closed_position IS NULL OR (closed_position, closed_index) >= (introduced_position, introduced_index)),
-    CONSTRAINT ck_session_tasks_4 CHECK (status IN ('running', 'ended')),
+    CONSTRAINT ck_session_tasks_4 CHECK (status IN ('running', 'idle', 'ended')),
     CONSTRAINT ck_session_tasks_5 CHECK (status <> 'ended' OR (closed_position IS NOT NULL AND outcome IS NOT NULL))
 );
 
