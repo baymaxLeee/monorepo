@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 5,
   "source": "@repo/agent-runtime SessionView and RuntimeSessionCommit",
   "columnSyntax": {
     "<logical-type>!": "required and NOT NULL",
@@ -190,6 +190,8 @@
         "session_id": "id!",
         "owner_type": "string!",
         "owner_id": "id!",
+        "continuation_json": "json?",
+        "continuation_json": "json?",
         "settings_revision": "integer!",
         "introduced_position": "integer!",
         "introduced_index": "integer!",
@@ -555,7 +557,7 @@
         "id": "id!",
         "session_id": "id!",
         "turn_id": "id!",
-        "source_interaction_id": "id!",
+        "source_call_id": "id!",
         "introduced_position": "integer!",
         "introduced_index": "integer!",
         "closed_position": "integer?",
@@ -573,13 +575,13 @@
       "primaryKey": ["session_id", "id"],
       "foreignKeys": [
         {
-          "columns": ["session_id", "source_interaction_id"],
-          "table": "session_interactions",
+          "columns": ["session_id", "source_call_id"],
+          "table": "session_calls",
           "target": ["session_id", "id"],
           "onDelete": "cascade"
         }
       ],
-      "uniques": [["session_id", "source_interaction_id"]],
+      "uniques": [["session_id", "source_call_id"]],
       "checks": [
         "introduced_position>=0",
         "closed_position:null-or->=introduced_position",
@@ -636,7 +638,6 @@
         "introduced_position": "integer!",
         "introduced_index": "integer!",
         "name": "string!",
-        "stream": "string!",
         "created_at": "timestamp!"
       },
       "primaryKey": ["session_id", "id"],

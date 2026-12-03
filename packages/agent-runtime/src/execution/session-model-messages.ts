@@ -1,7 +1,6 @@
 import type { FileData, ProviderOptions, ToolResultOutput } from "@ai-sdk/provider-utils";
 import type { AssistantContent, FilePart, ModelMessage, TextPart, ToolContent, UserContent } from "ai";
 
-import { assertAnswersFollowCalls } from "../harness/session-machine/history.js";
 import type {
   ImportedMessage,
   ImportedPart,
@@ -21,6 +20,7 @@ import type {
   ModelRunRow,
   SessionView,
 } from "../protocol/session-projection/tables.js";
+import { assertAnswersFollowCalls } from "../session/machine/history.js";
 
 type AssistantPart = Exclude<AssistantContent, string>[number];
 

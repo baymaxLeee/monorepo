@@ -4,11 +4,7 @@ import test from "node:test";
 
 import { mcpAppClientCapabilities, type createMCPClient, type MCPClient } from "@ai-sdk/mcp";
 import type { JSONSchema7 } from "@ai-sdk/provider";
-import { generateText } from "ai";
-import { MockLanguageModelV4 } from "ai/test";
 
-import { AtomicToolExecutor } from "../execution/atomic-tool-executor.js";
-import { compilePermissionProfile } from "../execution/permissions.js";
 import { manifestsToTools } from "../tools/core/manifest.js";
 import { findAppCallback } from "./app-call.js";
 import { loadMcpServer } from "./mcp.js";
@@ -96,7 +92,7 @@ function resolved() {
   };
 }
 
-void test("full access executes a frozen MCP search through the lazy connection", async (t) => {
+void test("the MCP manifest executes its resolved search through the lazy connection", async (t) => {
   let connects = 0;
   let closes = 0;
   const calls: unknown[] = [];
@@ -125,30 +121,13 @@ void test("full access executes a frozen MCP search through the lazy connection"
     kind: "document-results",
     resolver: "knowledge-document",
   });
-  const executor = new AtomicToolExecutor({
-    authorizationMode: "full-access",
-    workspacePermissionProfile: compilePermissionProfile(":workspace", { workspaceRoot: "/workspace" }).profile,
-  });
-  t.after(() => executor.close());
   t.after(() => loaded.dispose?.());
-  const result = await generateText({
-    model: new MockLanguageModelV4({
-      doGenerate: async () => ({
-        content: [
-          { type: "tool-call", toolCallId: "search", toolName: manifestTool.name, input: '{"query":"runtime"}' },
-        ],
-        finishReason: { unified: "tool-calls", raw: undefined },
-        usage: {
-          inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
-          outputTokens: { total: 1, text: 1, reasoning: 0 },
-        },
-        warnings: [],
-      }),
-    }),
-    tools: manifestsToTools([manifestTool]),
-    toolApproval: executor.reviewTool,
-    prompt: "Search for runtime",
-  });
+  const definition = manifestsToTools([manifestTool])[manifestTool.name]!;
+  assert.ok(definition.execute);
+  const result = await definition.execute(
+    { query: "runtime" },
+    { toolCallId: "search", messages: [], context: undefined },
+  );
   assert.equal(connects, 1);
   assert.equal((transport as { fetch?: unknown } | undefined)?.fetch, undefined);
   assert.equal(calls.length, 1);
@@ -159,7 +138,7 @@ void test("full access executes a frozen MCP search through the lazy connection"
     arguments: { query: "runtime" },
     options: { signal: call.options.signal },
   });
-  assert.deepEqual(result.toolResults[0]?.output, {
+  assert.deepEqual(result, {
     ok: true,
     status: "completed",
     data: { content: [{ type: "text", text: "found" }] },

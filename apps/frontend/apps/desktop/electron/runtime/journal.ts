@@ -5,6 +5,9 @@ import { DatabaseSync } from "node:sqlite";
 
 import {
   canonicalDigest,
+  SessionRecovery,
+  sessionCanProgress,
+  type RecoveryClaim,
   emptySessionView,
   foldLine,
   isRuntimePersistenceJsonColumn,
@@ -35,7 +38,7 @@ import {
   type SessionView,
 } from "@repo/agent-runtime";
 
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 5;
 const APPLICATION_ID = 0x52545632;
 const DATABASE_NAME = "runtime-v3.sqlite";
 
@@ -48,6 +51,7 @@ export interface LocalTurnRecoveryBoundary extends RuntimeContextCheckpointBindi
   readonly turnId: string;
   readonly attemptEpoch: number;
   readonly stepIndex: number;
+  readonly settingsRevision: number;
   readonly modelRunId: string | null;
   readonly historyRevision: number;
   readonly snapshot: PersistedTurnRecoverySnapshot;
@@ -135,6 +139,7 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
       CREATE TABLE session_model_runs (
         id TEXT NOT NULL, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
         owner_type TEXT NOT NULL CHECK(owner_type IN ('turn','context_change')), owner_id TEXT NOT NULL,
+        continuation_json TEXT CHECK(continuation_json IS NULL OR json_valid(continuation_json)),
         settings_revision INTEGER NOT NULL CHECK(settings_revision>0),
         introduced_position INTEGER NOT NULL CHECK(introduced_position>=0), introduced_index INTEGER NOT NULL CHECK(introduced_index>=0),
         closed_position INTEGER, closed_index INTEGER, status TEXT NOT NULL CHECK(status IN ('requested','running','settled')),
@@ -248,13 +253,13 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
         CHECK(status!='settled' OR (closed_position IS NOT NULL AND outcome IS NOT NULL))
       );
       CREATE TABLE session_permission_grants (
-        id TEXT NOT NULL, session_id TEXT NOT NULL, turn_id TEXT NOT NULL, source_interaction_id TEXT NOT NULL,
+        id TEXT NOT NULL, session_id TEXT NOT NULL, turn_id TEXT NOT NULL, source_call_id TEXT NOT NULL,
         introduced_position INTEGER NOT NULL CHECK(introduced_position>=0), introduced_index INTEGER NOT NULL CHECK(introduced_index>=0),
         closed_position INTEGER, closed_index INTEGER, scope TEXT NOT NULL CHECK(scope IN ('turn','session')),
         authority_json TEXT NOT NULL CHECK(json_valid(authority_json)), authority_digest TEXT NOT NULL, policy_revision TEXT NOT NULL,
         status TEXT NOT NULL CHECK(status IN ('active','revoked')), expires_at TEXT, reason TEXT, started_at TEXT NOT NULL, ended_at TEXT,
-        PRIMARY KEY(session_id,id), FOREIGN KEY(session_id,source_interaction_id) REFERENCES session_interactions(session_id,id) ON DELETE CASCADE,
-        UNIQUE(session_id,source_interaction_id), CHECK((closed_position IS NULL)=(closed_index IS NULL)),
+        PRIMARY KEY(session_id,id), FOREIGN KEY(session_id,source_call_id) REFERENCES session_calls(session_id,id) ON DELETE CASCADE,
+        UNIQUE(session_id,source_call_id), CHECK((closed_position IS NULL)=(closed_index IS NULL)),
         CHECK(closed_position IS NULL OR closed_position>=introduced_position), CHECK(status!='revoked' OR closed_position IS NOT NULL)
       );
       CREATE TABLE session_tasks (
@@ -271,7 +276,7 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
         id TEXT NOT NULL, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, turn_id TEXT NOT NULL,
         owner_type TEXT NOT NULL CHECK(owner_type IN ('call','task')), owner_id TEXT NOT NULL,
         introduced_position INTEGER NOT NULL CHECK(introduced_position>=0), introduced_index INTEGER NOT NULL CHECK(introduced_index>=0),
-        name TEXT NOT NULL, stream TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(session_id,id), UNIQUE(session_id,owner_type,owner_id)
+        name TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(session_id,id), UNIQUE(session_id,owner_type,owner_id)
       );
       CREATE TABLE session_child_deliveries (
         session_id TEXT NOT NULL, child_session_id TEXT NOT NULL, child_delivery_id TEXT NOT NULL, call_id TEXT NOT NULL,
@@ -553,14 +558,14 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
     return this.appendTransaction(sessionId, expectedPosition, commit, { type: "checkpoint", input });
   }
 
-  /** Host-only physical settlement after SessionKernel has committed the
+  /** Host-only physical settlement after SessionCommands has committed the
    * logical Turn outcome. This does not append semantic facts. */
   settlePhysicalTurnAttempt(
     sessionId: string,
     turnId: string,
     attemptEpoch: number,
     input: {
-      readonly status: "waiting" | "completed" | "failed" | "cancelled" | "interrupted";
+      readonly status: "waiting" | "interrupted";
       readonly error?: unknown;
     },
   ): void {
@@ -600,21 +605,8 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
       if (commitPosition < 0) throw new Error("Runtime recovery boundary requires a committed Session state");
       const value = {
         ...input,
-        settingsRevision: Number(owner.settings_revision),
         commitPosition,
       };
-      const existing = this.db
-        .prepare(`SELECT * FROM session_turn_recovery_boundaries
-          WHERE session_id=? AND turn_id=? AND attempt_epoch=? AND boundary_ordinal=?`)
-        .get(input.sessionId, input.turnId, input.attemptEpoch, input.stepIndex);
-      if (existing) {
-        const current = this.recoveryBoundary(existing);
-        if (canonicalDigest(current) !== canonicalDigest(input)) {
-          throw new Error("Runtime recovery boundary identity conflict");
-        }
-        this.db.exec("COMMIT");
-        return;
-      }
       this.db
         .prepare(`INSERT INTO session_turn_recovery_boundaries(
           session_id,turn_id,attempt_epoch,boundary_ordinal,model_run_id,commit_position,settings_revision,
@@ -654,23 +646,13 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
     return row ? this.recoveryBoundary(row) : null;
   }
 
-  latestInterruptedTurnAttemptEpoch(sessionId: string, turnId: string): number {
-    const row = this.db
-      .prepare(`SELECT attempt_epoch,status FROM session_turn_attempts
-        WHERE session_id=? AND turn_id=? ORDER BY attempt_epoch DESC LIMIT 1`)
-      .get(sessionId, turnId);
-    if (!row || String(row.status) !== "interrupted") {
-      throw new Error("Desktop recovery refusal requires the latest Turn attempt to be interrupted");
-    }
-    return Number(row.attempt_epoch);
-  }
-
   private recoveryBoundary(row: Record<string, unknown>): LocalTurnRecoveryBoundary {
     return {
       sessionId: String(row.session_id),
       turnId: String(row.turn_id),
       attemptEpoch: Number(row.attempt_epoch),
       stepIndex: Number(row.boundary_ordinal),
+      settingsRevision: Number(row.settings_revision),
       modelRunId: row.model_run_id == null ? null : String(row.model_run_id),
       historyRevision: Number(row.history_revision),
       sourceHistoryRevision: Number(row.history_revision),
@@ -685,47 +667,56 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
   }
 
   /** Fence the crashed Desktop writer and install one replacement physical
-   * owner. Logical recovery still re-enters SessionKernelDriver. */
+   * owner. Logical recovery still re-enters SessionProgram. */
   claimRecoveryAttempt(input: {
     readonly sessionId: string;
     readonly turnId: string;
     readonly settingsRevision: number;
     readonly workspaceGeneration: string;
     readonly startedAt: string;
-  }): { readonly attemptEpoch: number; readonly boundary: LocalTurnRecoveryBoundary } {
-    let committed = false;
+  }): RecoveryClaim<number, { readonly boundary: LocalTurnRecoveryBoundary }> {
     this.db.exec("BEGIN IMMEDIATE");
     try {
       const row = this.db
-        .prepare(`SELECT max(attempt_epoch) AS epoch FROM session_turn_attempts
-          WHERE session_id=? AND turn_id=?`)
+        .prepare(`SELECT attempt_epoch AS epoch,status,error_json FROM session_turn_attempts
+          WHERE session_id=? AND turn_id=? ORDER BY attempt_epoch DESC LIMIT 1`)
         .get(input.sessionId, input.turnId);
-      const previous = Number(row?.epoch ?? 0);
+      if (!row) throw new Error("Turn has no physical owner");
+      const previous = Number(row.epoch);
       const boundaryRow = this.db
         .prepare(`SELECT * FROM session_turn_recovery_boundaries
           WHERE session_id=? AND turn_id=? AND attempt_epoch=?
           ORDER BY boundary_ordinal DESC LIMIT 1`)
         .get(input.sessionId, input.turnId, previous);
-      if (!boundaryRow) {
+      const classification = SessionRecovery.classify({
+        status: String(row.status),
+        previousError: row.error_json ? JSON.parse(String(row.error_json)) : null,
+        boundary: boundaryRow && this.recoveryBoundary(boundaryRow),
+        canProgress:
+          row.status !== "waiting" || sessionCanProgress(this.loadProjection(input.sessionId).view, input.turnId),
+      });
+      if (classification.state === "stable") {
+        this.db.exec("COMMIT");
+        return classification;
+      }
+      if (classification.state === "interrupted") {
+        const { settlement } = classification;
+        const reason =
+          settlement.status === "failed"
+            ? settlement.error
+            : { code: "RECOVERY_CANCELLED", message: settlement.reason };
         this.db
           .prepare(`UPDATE session_turn_attempts SET status='interrupted',ended_at=?,error_json=?
-            WHERE session_id=? AND turn_id=? AND attempt_epoch=?`)
-          .run(
-            input.startedAt,
-            JSON.stringify({ code: "RECOVERY_BOUNDARY_MISSING", message: "Desktop recovery boundary is missing" }),
-            input.sessionId,
-            input.turnId,
-            previous,
-          );
+          WHERE session_id=? AND turn_id=? AND attempt_epoch=?`)
+          .run(input.startedAt, JSON.stringify(reason), input.sessionId, input.turnId, previous);
         this.db.exec("COMMIT");
-        committed = true;
-        throw new Error("Desktop recovery boundary is missing; refusing to replay the Turn");
+        return { ...classification, token: previous };
       }
-      const boundary = this.recoveryBoundary(boundaryRow);
+      const boundary = classification.boundary;
       this.db
         .prepare(`UPDATE session_turn_attempts SET status='interrupted',ended_at=?,
           error_json=? WHERE session_id=? AND turn_id=? AND attempt_epoch=?
-          AND status IN ('preparing','running','cancelling')`)
+          AND status IN ('preparing','running','waiting','cancelling')`)
         .run(
           input.startedAt,
           JSON.stringify({ code: "ATTEMPT_INTERRUPTED", message: "Desktop process restarted" }),
@@ -745,8 +736,8 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
           attemptEpoch,
           "recovery",
           randomUUID(),
-          0,
-          input.settingsRevision,
+          boundary.historyRevision,
+          Number(boundaryRow!.settings_revision),
           input.settingsRevision,
           input.workspaceGeneration,
           "running",
@@ -764,10 +755,9 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
           WHERE session_id=? AND turn_id=? AND attempt_epoch=? AND boundary_ordinal=?`)
         .run(attemptEpoch, input.startedAt, input.sessionId, input.turnId, previous, boundary.stepIndex);
       this.db.exec("COMMIT");
-      committed = true;
-      return { attemptEpoch, boundary: { ...boundary, attemptEpoch, stepIndex: -1 } };
+      return { state: "claimed", token: attemptEpoch, boundary: { ...boundary, attemptEpoch, stepIndex: -1 } };
     } catch (error) {
-      if (!committed) this.db.exec("ROLLBACK");
+      this.db.exec("ROLLBACK");
       throw error;
     }
   }
@@ -793,8 +783,7 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
       const duplicate = this.db
         .prepare("SELECT digest FROM session_commits WHERE session_id=? AND commit_id=?")
         .get(sessionId, commit.commitId);
-      if (duplicate) {
-        if (duplicate.digest !== commit.digest) throw new Error("Runtime Session commit identity conflict");
+      if (duplicate?.digest === commit.digest) {
         const projection = this.loadProjection(sessionId);
         this.db.exec("COMMIT");
         return { type: "already-committed", projection };
@@ -804,6 +793,7 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
       const position = Number(session.next_commit_position);
       if (position !== expectedPosition)
         throw new RuntimeSessionPositionConflictError(sessionId, expectedPosition, position);
+      if (duplicate) throw new Error("Runtime Session commit identity conflict");
       if (turnAttempt?.type === "write") {
         const owner = this.db
           .prepare(`SELECT attempt_epoch,status FROM session_turn_attempts
@@ -862,13 +852,37 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
             attempt.status,
             attempt.startedAt,
           );
+        if (attempt.operation === "interaction-response") {
+          const inherited = this.db
+            .prepare(`INSERT INTO session_turn_recovery_boundaries(
+            session_id,turn_id,attempt_epoch,boundary_ordinal,model_run_id,commit_position,settings_revision,
+            history_revision,history_digest,instruction_digest,tool_catalog_digest,workspace_digest,
+            compactor_version,remote_binding_json,snapshot_json,created_at)
+            SELECT b.session_id,b.turn_id,?,-1,b.model_run_id,?,b.settings_revision,
+              b.history_revision,b.history_digest,b.instruction_digest,b.tool_catalog_digest,b.workspace_digest,
+              b.compactor_version,b.remote_binding_json,json_set(b.snapshot_json,'$.execution.operation','interaction-response'),?
+              FROM session_turn_recovery_boundaries b JOIN session_turn_attempts a USING (session_id,turn_id,attempt_epoch)
+              WHERE b.session_id=? AND b.turn_id=? AND b.attempt_epoch=? AND a.status='waiting'
+              ORDER BY b.boundary_ordinal DESC LIMIT 1`)
+            .run(
+              attempt.attemptEpoch,
+              position,
+              attempt.startedAt,
+              sessionId,
+              attempt.turnId,
+              attempt.attemptEpoch - 1,
+            );
+          if (!inherited.changes)
+            throw new RuntimeTurnAttemptOwnershipConflictError(sessionId, attempt, "active-write");
+        }
       } else if (turnAttempt?.type === "settle") {
         const settlement = turnAttempt.settlement;
         const updated = this.db
           .prepare(`UPDATE session_turn_attempts
             SET status=?,error_json=?,ended_at=?
             WHERE session_id=? AND turn_id=? AND attempt_epoch=?
-              AND status IN ('preparing','running','waiting','cancelling')`)
+              AND status IN ('preparing','running','waiting','cancelling')
+              AND attempt_epoch = (SELECT MAX(attempt_epoch) FROM session_turn_attempts WHERE session_id=? AND turn_id=?)`)
           .run(
             settlement.status,
             settlement.error === undefined ? null : JSON.stringify(settlement.error),
@@ -876,14 +890,17 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
             sessionId,
             settlement.turnId,
             settlement.attemptEpoch,
+            sessionId,
+            settlement.turnId,
           );
-        if (updated.changes !== 1) throw new Error("Runtime Turn attempt settlement lost ownership");
+        if (updated.changes !== 1)
+          throw new RuntimeTurnAttemptOwnershipConflictError(sessionId, settlement, "active-write");
       } else if (turnAttempt?.type === "checkpoint") {
         const { binding, changeId, checkpoint, coveredTurnId } = turnAttempt.input;
         const owner = this.db
           .prepare(`SELECT attempt_epoch,status FROM session_turn_attempts
             WHERE session_id=? AND turn_id=? ORDER BY attempt_epoch DESC LIMIT 1`)
-          .get(sessionId, coveredTurnId);
+          .get(sessionId, turnAttempt.input.turnId);
         if (
           !owner ||
           Number(owner.attempt_epoch) !== turnAttempt.input.turnAttemptEpoch ||
@@ -939,13 +956,48 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
     }
   }
 
-  private loadProjection(sessionId: string): RuntimeSessionProjection<SessionView> {
+  settings(id: string, revision?: number): RuntimeSessionSettings & { revision: number } {
+    const row =
+      revision === undefined
+        ? this.db
+            .prepare(`SELECT s.current_settings_revision AS revision,x.provider_id,x.model,x.reasoning_effort,x.authorization_mode
+          FROM sessions s JOIN session_settings x ON x.session_id=s.id AND x.revision=s.current_settings_revision WHERE s.id=?`)
+            .get(id)
+        : this.db
+            .prepare(
+              `SELECT revision,provider_id,model,reasoning_effort,authorization_mode FROM session_settings WHERE session_id=? AND revision=?`,
+            )
+            .get(id, revision);
+    if (!row) throw new Error(`Runtime Session ${id} does not exist`);
+    return {
+      revision: Number(row.revision),
+      providerId: String(row.provider_id),
+      model: String(row.model),
+      reasoningEffort: row.reasoning_effort == null ? null : String(row.reasoning_effort),
+      authorizationMode: row.authorization_mode as RuntimeSessionSettings["authorizationMode"],
+    };
+  }
+
+  nextAttemptEpoch(id: string, turnId: string): number {
+    const row = this.db
+      .prepare("SELECT max(attempt_epoch) AS epoch FROM session_turn_attempts WHERE session_id=? AND turn_id=?")
+      .get(id, turnId);
+    return row?.epoch == null ? 0 : Number(row.epoch) + 1;
+  }
+  deleteSession(id: string): void {
+    this.db.prepare("DELETE FROM sessions WHERE id=?").run(id);
+  }
+
+  loadProjection(sessionId: string, beforePosition?: number): RuntimeSessionProjection<SessionView> {
     const session = this.db.prepare("SELECT next_commit_position FROM sessions WHERE id=?").get(sessionId);
     if (!session) throw new Error(`Runtime Session ${sessionId} does not exist`);
+    const position = beforePosition ?? Number(session.next_commit_position);
     const view = emptySessionView();
     const rows = this.db
-      .prepare("SELECT position,digest,line_json FROM session_commits WHERE session_id=? ORDER BY position")
-      .all(sessionId);
+      .prepare(
+        "SELECT position,digest,line_json FROM session_commits WHERE session_id=? AND position<? ORDER BY position",
+      )
+      .all(sessionId, position);
     for (const [expected, row] of rows.entries()) {
       const position = Number(row.position);
       if (position !== expected) throw new Error(`Runtime Session ${sessionId} commit positions are not contiguous`);
@@ -954,7 +1006,6 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
         throw new Error(`Runtime Session ${sessionId} commit ${position} is corrupt`);
       foldLine(view, line, position);
     }
-    const position = Number(session.next_commit_position);
     if (view.position !== position) throw new Error(`Runtime Session ${sessionId} projection position is inconsistent`);
     return { sessionId, position, view };
   }

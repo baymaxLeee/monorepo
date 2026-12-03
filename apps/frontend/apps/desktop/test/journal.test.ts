@@ -7,9 +7,10 @@ import { DatabaseSync } from "node:sqlite";
 import {
   admitAndReceive,
   canonicalDigest,
+  failTurn,
   completeTurn,
   fact,
-  SessionKernel,
+  SessionCommands,
   StoredRuntimeSession,
   RuntimeTurnAttemptOwnershipConflictError,
   toRuntimeSessionCommit,
@@ -70,7 +71,7 @@ function createSession(journal: LocalJournal, sessionId: string): void {
   });
 }
 
-it("installs exactly the v2 Runtime persistence contract", async () => {
+it("installs exactly the shared Runtime persistence contract", async () => {
   const path = await directory("runtime-contract-");
   const journal = new LocalJournal(path);
   journal.close();
@@ -217,14 +218,14 @@ it("commits one canonical Session line and every projection atomically", async (
       }),
       fact("permission.granted", {
         grantId: "grant-1",
-        sourceInteractionId: "interaction-1",
+        sourceCallId: "call-1",
         scope: "turn",
         authority: { paths: ["a.txt"] },
         authorityDigest: "authority-1",
         policyRevision: "policy-1",
       }),
       fact("task.started", { taskId: "task-1", startedBy: { callId: "call-1" }, kind: "agent", name: "helper" }),
-      fact("child.opened", { sessionId: "child-1", owner: { taskId: "task-1" }, name: "helper", stream: "/child-1" }),
+      fact("child.opened", { sessionId: "child-1", owner: { taskId: "task-1" }, name: "helper" }),
       fact("child.sent", { sessionId: "child-1", childDeliveryId: "child-delivery-1", callId: "call-1" }),
       fact("context.started", { changeId: "change-1", kind: "compaction", turnId: "turn-1" }),
     ]),
@@ -432,6 +433,7 @@ it("persists a recovery boundary before replay and fences the replacement attemp
       }),
   );
   journal.persistTurnRecoveryBoundary({
+    settingsRevision: 1,
     sessionId,
     turnId,
     attemptEpoch: 0,
@@ -469,12 +471,13 @@ it("persists a recovery boundary before replay and fences the replacement attemp
     startedAt: "2026-12-02T00:00:02.000Z",
   });
   expect(claimed).toMatchObject({
-    attemptEpoch: 1,
+    state: "claimed",
+    token: 1,
     boundary: { attemptEpoch: 1, stepIndex: -1, sourceHistoryDigest: "history-1" },
   });
   await expect(
     session.forTurnAttempt(turnId, 0).transition({ at: "2026-12-02T00:00:03.000Z", commitId: "stale-writer" }, (view) =>
-      SessionKernel.admitTurnInput(view, {
+      SessionCommands.admitTurnInput(view, {
         turnId,
         deliveryId: "stale-delivery",
         mode: "follow-up",
@@ -488,7 +491,7 @@ it("persists a recovery boundary before replay and fences the replacement attemp
       { turnId, attemptEpoch: 0 },
       { at: "2026-12-02T00:00:03.500Z", commitId: "stale-recovery-refusal" },
       (view) =>
-        SessionKernel.failTurn(view, turnId, {
+        failTurn(view, turnId, {
           code: "STALE_RECOVERY_REFUSAL",
           message: "must not beat the replacement owner",
         }),
@@ -497,7 +500,7 @@ it("persists a recovery boundary before replay and fences the replacement attemp
   await session
     .forTurnAttempt(turnId, 1)
     .transition({ at: "2026-12-02T00:00:04.000Z", commitId: "current-writer" }, (view) =>
-      SessionKernel.admitTurnInput(view, {
+      SessionCommands.admitTurnInput(view, {
         turnId,
         deliveryId: "current-delivery",
         mode: "follow-up",
@@ -571,7 +574,7 @@ it("refuses recovery without a durable boundary and interrupts the orphan", asyn
       }),
   );
 
-  expect(() =>
+  expect(
     journal.claimRecoveryAttempt({
       sessionId,
       turnId,
@@ -579,16 +582,19 @@ it("refuses recovery without a durable boundary and interrupts the orphan", asyn
       workspaceGeneration: "workspace-1",
       startedAt: "2026-12-02T00:00:02.000Z",
     }),
-  ).toThrow("refusing to replay");
+  ).toMatchObject({
+    state: "interrupted",
+    token: 0,
+    settlement: { status: "failed", error: { code: "RECOVERY_BOUNDARY_MISSING" } },
+  });
 
-  expect(journal.latestInterruptedTurnAttemptEpoch(sessionId, turnId)).toBe(0);
   await session.transitionAfterTurnAttemptInterruption(
     { turnId, attemptEpoch: 0 },
     { at: "2026-12-02T00:00:03.000Z", commitId: "missing-boundary-recovery-refused" },
     (view) =>
-      SessionKernel.failTurn(view, turnId, {
+      failTurn(view, turnId, {
         code: "DESKTOP_RECOVERY_REFUSED",
-        message: "Desktop recovery boundary is missing",
+        message: "Turn has no durable recovery boundary; refusing to replay",
       }),
   );
   expect((await session.load()).view.turns[turnId]).toMatchObject({ status: "settled", outcome: "failed" });
@@ -600,7 +606,7 @@ it("refuses recovery without a durable boundary and interrupts the orphan", asyn
         status: "interrupted",
         error_json: JSON.stringify({
           code: "RECOVERY_BOUNDARY_MISSING",
-          message: "Desktop recovery boundary is missing",
+          message: "Turn has no durable recovery boundary; refusing to replay",
         }),
       },
     );
@@ -624,10 +630,13 @@ it("fails closed on position, digest, identity, and obsolete schemas", async () 
   await expect(journal.append("session-1", 1, commit)).rejects.toThrow("position conflict");
   await expect(journal.append("session-1", 0, { ...commit, digest: "wrong" })).rejects.toThrow("digest is invalid");
   await journal.append("session-1", 0, commit);
+  expect(journal.loadProjection("session-1", 0).view.session.status).toBe("new");
   const conflicting = toRuntimeSessionCommit(
     transition([fact("turn.started", { turnId: "turn-1", cause: { policy: "system" }, follows: null })]),
     { at: "2026-12-02T00:00:02.000Z", commitId: "commit-1" },
   );
+  await expect(journal.append("session-1", 0, commit)).resolves.toMatchObject({ type: "already-committed" });
+  await expect(journal.append("session-1", 0, conflicting)).rejects.toThrow("position conflict");
   await expect(journal.append("session-1", 1, conflicting)).rejects.toThrow("identity conflict");
   journal.close();
 

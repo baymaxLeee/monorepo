@@ -7,7 +7,7 @@ export type PermissionGrantScope = "turn" | "session";
 
 export interface PermissionGrantedData {
   readonly grantId: string;
-  readonly sourceInteractionId: string;
+  readonly sourceCallId: string;
   readonly scope: PermissionGrantScope;
   readonly authority: JsonValue;
   readonly authorityDigest: string;
@@ -35,7 +35,7 @@ export const permissionSchemas = {
         grantId: id,
         policyRevision: z.string().min(1),
         scope: known<PermissionGrantScope>(),
-        sourceInteractionId: id,
+        sourceCallId: id,
       }),
     ),
   ),

@@ -2,11 +2,17 @@ import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 
 import {
+  settleOwnedTurn,
+  runtimeErrorInfo,
   normalizePersistedTurnPluginSnapshot,
+  bootQueuedOwner,
+  SessionRecovery,
+  sessionCanProgress,
+  type RecoveryClaim,
+  type RuntimeSessionCommit,
   RuntimeTurnAttemptOwnershipConflictError,
-  SessionKernel,
+  SessionCommands,
   toPersistedTurnPluginSnapshot,
-  type ErrorInfo,
   type PersistedTurnPluginSnapshot,
   type PersistedTurnRecoverySnapshot,
   type ResolvedTurnPluginSnapshot,
@@ -14,10 +20,14 @@ import {
   type SessionView,
   type UserPart,
 } from "@repo/agent-runtime";
-import { and, desc, eq, gt, inArray, isNull, lte, or } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull, lte, or, notExists } from "drizzle-orm";
 
 import { getDb } from "../../../infrastructure/persistence/index.js";
 import {
+  sessionCommits,
+  sessionDeliveries,
+  sessionChildSessions,
+  sessionModelRuns,
   sessionSettings,
   sessionTurnAttempts,
   sessionTurnLeases,
@@ -26,6 +36,7 @@ import {
   sessionTurns,
   sessions,
 } from "../../../infrastructure/persistence/schema.js";
+import { foldStoredCommits } from "../../../infrastructure/persistence/session-journal.js";
 import { ConflictError, NotFoundError } from "../../errors.js";
 import type { ModelRunSettings } from "../../model-run-settings.js";
 import { getSessionRecord, runtimeSession, type SessionRecord } from "../../session-runtime.js";
@@ -62,21 +73,13 @@ export interface TurnRecoveryBoundary {
   snapshot: PersistedTurnRecoverySnapshot;
 }
 
-export type OrphanedTurnRecovery =
-  | {
-      state: "claimed";
-      token: RunLeaseToken;
-      boundary: TurnRecoveryBoundary;
-      modelRunSettings: ModelRunSettings;
-    }
-  | { state: "stable" }
-  | {
-      state: "interrupted";
-      token: RunLeaseToken;
-      settlement:
-        | { readonly status: "cancelled"; readonly reason: string }
-        | { readonly status: "failed"; readonly error: ErrorInfo };
-    };
+export type CloudRecoveryClaim = RecoveryClaim<
+  RunLeaseToken,
+  {
+    boundary: TurnRecoveryBoundary;
+    modelRunSettings: ModelRunSettings;
+  }
+>;
 
 export type RuntimeTransaction = Parameters<Parameters<ReturnType<typeof getDb>["transaction"]>[0]>[0];
 
@@ -97,11 +100,6 @@ function stableId(prefix: string, ...values: string[]): string {
     .update([prefix, ...values].join("\0"))
     .digest("hex")
     .slice(0, 32);
-}
-
-function errorInfo(error: unknown, code = "RUNTIME_ERROR"): ErrorInfo {
-  if (error instanceof Error) return { code, message: error.message, name: error.name };
-  return { code, message: typeof error === "string" ? error : String(error) };
 }
 
 function attemptOperation(operation: AgentRunOperation): RuntimeTurnAttemptOperation {
@@ -134,6 +132,8 @@ export async function claimSessionTurn(input: {
   readonly requestId: string;
   readonly expectedRevision: number;
   readonly operation: Exclude<AgentRunOperation, "interaction-response" | "recovery">;
+  readonly principal: NonNullable<Parameters<typeof SessionCommands.admitTurn>[1]["delivery"]["principal"]>;
+  readonly source: Parameters<typeof SessionCommands.admitTurn>[1]["delivery"]["source"];
   readonly messageId?: string;
   readonly parts?: readonly UserPart[];
 }): Promise<ClaimedSessionTurn> {
@@ -197,18 +197,18 @@ export async function claimSessionTurn(input: {
         if (activeTurn(view) !== undefined)
           throw new ConflictError("this session already has an active run", "active_run_exists");
         if (input.operation === "submit-message") {
-          return SessionKernel.admitTurn(view, {
+          return SessionCommands.admitTurn(view, {
             turnId: runId,
             delivery: {
               deliveryId,
               parts,
-              principal: { id: "conversation-user", type: "user" },
-              source: { channel: "chat" },
+              principal: input.principal,
+              source: input.source,
             },
           });
         }
         if (input.operation === "regenerate-message") {
-          return SessionKernel.admitTurn(view, {
+          return SessionCommands.admitTurn(view, {
             turnId: runId,
             follows: targetTurn?.follows ?? null,
             delivery: {
@@ -217,19 +217,19 @@ export async function claimSessionTurn(input: {
                 targetTurn && "deliveryId" in targetTurn.cause
                   ? (view.deliveries[targetTurn.cause.deliveryId]?.parts ?? [])
                   : [],
-              principal: { id: "conversation-user", type: "user" },
+              principal: input.principal,
               source: { control: `regenerate:${targetTurn?.turnId ?? input.messageId}` },
             },
           });
         }
-        return SessionKernel.admitTurn(view, {
+        return SessionCommands.admitTurn(view, {
           turnId: runId,
           follows: targetTurn?.follows ?? null,
           delivery: {
             deliveryId,
             parts,
-            principal: { id: "conversation-user", type: "user" },
-            source: { channel: "chat" },
+            principal: input.principal,
+            source: input.source,
           },
         });
       },
@@ -260,46 +260,24 @@ export async function claimSessionTurn(input: {
 /** Atomically bind the oldest queued Delivery to a fresh logical Turn and
  * physical owner. The shared Kernel chooses the Delivery; Cloud only installs
  * the fenced attempt required to execute that decision. */
-export async function claimQueuedSessionTurn(sessionId: string): Promise<ClaimedSessionTurn | null> {
+export async function bootCloudTurn(sessionId: string): Promise<ClaimedSessionTurn | null> {
   const session = await getSessionRecord(sessionId);
-  const stored = runtimeSession(sessionId);
-  const loaded = await stored.load();
-  const action = SessionKernel.next(loaded.view);
-  if (action.type !== "start-turn") return null;
-  const runId = stableId("queued-turn", sessionId, ...action.deliveryIds);
-  const attemptEpoch = 1n;
-  const startedAt = new Date().toISOString();
-  const workspaceGeneration = await nextWorkspaceGeneration(sessionId);
-  try {
-    await stored.startTurnAttempt(
-      { at: startedAt, commitId: `${runId}:queued` },
-      {
-        turnId: runId,
-        attemptEpoch: Number(attemptEpoch),
-        operation: "delivery",
-        ownerToken: randomUUID(),
-        historyRevision: loaded.position,
-        settingsRevision: Number(session.currentSettingsRevision),
-        nextSettingsRevision: Number(session.currentSettingsRevision),
-        workspaceGeneration,
-        status: "running",
-        startedAt,
-      },
-      (view) => SessionKernel.claimQueuedTurn(view, { turnId: runId, deliveryIds: action.deliveryIds }),
-    );
-  } catch (error) {
-    if (error instanceof ConflictError) throw error;
-    if (error && typeof error === "object" && "code" in error && error.code === "23505") return null;
-    throw error;
-  }
+  const claimed = await bootQueuedOwner(runtimeSession(sessionId), async () => ({
+    ownerToken: randomUUID(),
+    settingsRevision: Number(session.currentSettingsRevision),
+    workspaceGeneration: await nextWorkspaceGeneration(sessionId),
+  }));
+  if (!claimed) return null;
+  const { attempt } = claimed;
+  const token = { sessionId, runId: attempt.turnId, attemptEpoch: BigInt(attempt.attemptEpoch) };
   return {
     session,
-    token: { sessionId, runId, attemptEpoch },
-    startedAt,
-    historyRevision: loaded.position,
+    token,
+    startedAt: attempt.startedAt,
+    historyRevision: attempt.historyRevision,
     settings: { reasoningEffort: session.reasoningEffort, authorizationMode: session.authorizationMode },
-    modelRunSettings: modelRunSettings(session, runId, attemptEpoch),
-    workspaceGeneration,
+    modelRunSettings: modelRunSettings(session, token.runId, token.attemptEpoch),
+    workspaceGeneration: attempt.workspaceGeneration,
     duplicate: false,
     streaming: true,
   };
@@ -377,49 +355,26 @@ export async function releaseRunLease(token: RunLeaseToken): Promise<void> {
 export async function settleSessionTurnAttempt(
   token: RunLeaseToken,
   input:
-    | { readonly status: "completed" }
-    | { readonly status: "waiting"; readonly interactionIds: readonly string[] }
     | { readonly status: "failed"; readonly error: unknown }
     | { readonly status: "cancelled"; readonly reason: string },
 ): Promise<void> {
-  const at = new Date().toISOString();
-  const settlement = {
-    turnId: token.runId,
-    attemptEpoch: Number(token.attemptEpoch),
-    endedAt: at,
-    status: input.status,
-    ...(input.status === "failed" ? { error: errorInfo(input.error) } : {}),
-  } as const;
-  await runtimeSession(token.sessionId).settleTurnAttempt(
-    { at, commitId: `${token.runId}:attempt:${token.attemptEpoch.toString()}:${input.status}` },
-    settlement,
-    (view) => {
-      const attempt = view.turns[token.runId];
-      if (!attempt || attempt.status === "settled") return { replayOf: token.runId };
-      if (input.status === "completed") return SessionKernel.completeTurn(view, token.runId);
-      if (input.status === "waiting") return SessionKernel.pauseTurn(token.runId, input.interactionIds);
-      if (input.status === "cancelled") return SessionKernel.cancelTurn(view, token.runId, input.reason);
-      return SessionKernel.failTurn(view, token.runId, errorInfo(input.error));
-    },
+  await settleOwnedTurn(
+    runtimeSession(token.sessionId),
+    { turnId: token.runId, attemptEpoch: Number(token.attemptEpoch) },
+    input.status === "failed" ? { status: "failed", error: runtimeErrorInfo(input.error) } : input,
   );
 }
 
-/** Settle only the host-owned physical attempt. The Session Kernel has already
- * committed the logical Turn outcome (or deliberately left it waiting). */
-export async function settlePhysicalTurnAttempt(
-  token: RunLeaseToken,
-  input:
-    | { readonly status: "completed" | "waiting" | "cancelled" }
-    | { readonly status: "failed"; readonly error: unknown },
-): Promise<void> {
+/** Park a physical writer. The journal owns the open condition. */
+export async function parkTurnAttempt(token: RunLeaseToken): Promise<void> {
   await getDb().transaction(async (tx) => {
     await requireOwnedAttempt(tx, token);
     const updated = await tx
       .update(sessionTurnAttempts)
       .set({
-        status: input.status,
+        status: "waiting",
         endedAt: new Date(),
-        errorJson: input.status === "failed" ? errorInfo(input.error) : null,
+        errorJson: null,
       })
       .where(
         and(
@@ -461,6 +416,33 @@ export async function cancelWaitingAgentRun(
   return "cancelled";
 }
 
+/** Sessions left between a completed Turn and the claim of its queued successor. Delegated inboxes are driven by the parent. */
+export async function listQueuedSessions() {
+  const db = getDb();
+  return db
+    .selectDistinct({ id: sessionDeliveries.sessionId })
+    .from(sessionDeliveries)
+    .innerJoin(sessions, eq(sessions.id, sessionDeliveries.sessionId))
+    .where(
+      and(
+        eq(sessionDeliveries.status, "admitted"),
+        eq(sessions.status, "open"),
+        notExists(
+          db
+            .select({ id: sessionTurns.id })
+            .from(sessionTurns)
+            .where(and(eq(sessionTurns.sessionId, sessions.id), eq(sessionTurns.status, "running"))),
+        ),
+        notExists(
+          db
+            .select({ id: sessionChildSessions.id })
+            .from(sessionChildSessions)
+            .where(eq(sessionChildSessions.id, sessions.id)),
+        ),
+      ),
+    );
+}
+
 export async function listOrphanedRuns(now = new Date()): Promise<Array<{ id: string; sessionId: string }>> {
   return getDb()
     .select({ id: sessionTurns.id, sessionId: sessionTurns.sessionId })
@@ -479,8 +461,8 @@ export async function listOrphanedRuns(now = new Date()): Promise<Array<{ id: st
 
 /** Fence an orphaned physical writer. A committed recovery boundary creates a
  * replacement attempt even when an Effect is unresolved: the replacement
- * re-enters SessionKernel and reconciles the claim before doing new work. */
-export async function claimOrphanedTurnRecovery(runId: string, now = new Date()): Promise<OrphanedTurnRecovery | null> {
+ * re-enters SessionCommands and reconciles the claim before doing new work. */
+export async function claimCloudTurnRecovery(runId: string, now = new Date()): Promise<CloudRecoveryClaim | null> {
   return getDb().transaction(async (tx) => {
     const [turn] = await tx.select().from(sessionTurns).where(eq(sessionTurns.id, runId)).for("update");
     if (!turn || turn.status !== "running") return null;
@@ -498,7 +480,7 @@ export async function claimOrphanedTurnRecovery(runId: string, now = new Date())
       .limit(1)
       .for("update");
     if (!attempt) throw new Error(`Session Turn ${runId} has no physical attempt`);
-    if (attempt.status === "waiting") return { state: "stable" };
+
     const [boundary] = await tx
       .select()
       .from(sessionTurnRecoveryBoundaries)
@@ -516,30 +498,51 @@ export async function claimOrphanedTurnRecovery(runId: string, now = new Date())
         .delete(sessionTurnLeases)
         .where(and(eq(sessionTurnLeases.sessionId, turn.sessionId), eq(sessionTurnLeases.turnId, runId)));
     }
-    if (attempt.status === "cancelling" || attempt.status === "interrupted" || !boundary) {
-      const previousError =
-        attempt.errorJson && typeof attempt.errorJson === "object"
-          ? (attempt.errorJson as { code?: unknown; message?: unknown })
-          : undefined;
-      const cancelled = attempt.status === "cancelling" || previousError?.code === "RECOVERY_CANCELLED";
-      const failure = cancelled
-        ? undefined
-        : {
-            code: "RECOVERY_BOUNDARY_MISSING",
-            message:
-              typeof previousError?.message === "string"
-                ? previousError.message
-                : "orphaned Turn has no recovery boundary",
-          };
+    const rows =
+      attempt.status === "waiting"
+        ? await tx
+            .select({
+              position: sessionCommits.position,
+              digest: sessionCommits.digest,
+              line_json: sessionCommits.lineJson,
+            })
+            .from(sessionCommits)
+            .where(eq(sessionCommits.sessionId, turn.sessionId))
+            .orderBy(sessionCommits.position)
+        : undefined;
+    const recovery = SessionRecovery.classify({
+      boundary,
+      status: attempt.status,
+      previousError: attempt.errorJson,
+      canProgress: rows
+        ? sessionCanProgress(
+            foldStoredCommits(
+              turn.sessionId,
+              rows as Array<{
+                position: number;
+                digest: string;
+                line_json: RuntimeSessionCommit["line"];
+              }>,
+            ),
+            runId,
+          )
+        : true,
+    });
+    if (recovery.state === "stable") return recovery;
+    if (recovery.state === "interrupted") {
+      const { settlement } = recovery;
       await tx
         .update(sessionTurnAttempts)
         .set({
           status: "interrupted",
           endedAt: now,
-          errorJson: {
-            code: cancelled ? "RECOVERY_CANCELLED" : failure!.code,
-            message: cancelled ? "orphaned Turn was cancelled" : failure!.message,
-          },
+          errorJson:
+            settlement.status === "failed"
+              ? settlement.error
+              : {
+                  code: "RECOVERY_CANCELLED",
+                  message: settlement.reason,
+                },
         })
         .where(
           and(
@@ -551,9 +554,7 @@ export async function claimOrphanedTurnRecovery(runId: string, now = new Date())
       return {
         state: "interrupted",
         token: { sessionId: turn.sessionId, runId, attemptEpoch: attempt.attemptEpoch },
-        settlement: cancelled
-          ? { status: "cancelled", reason: "user-cancelled-during-recovery" }
-          : { status: "failed", error: failure! },
+        settlement,
       };
     }
     const attemptEpoch = attempt.attemptEpoch + 1n;
@@ -574,9 +575,9 @@ export async function claimOrphanedTurnRecovery(runId: string, now = new Date())
       attemptEpoch,
       operation: "recovery",
       ownerToken: randomUUID(),
-      historyRevision: boundary.historyRevision,
-      settingsRevision: boundary.settingsRevision,
-      nextSettingsRevision: boundary.settingsRevision,
+      historyRevision: recovery.boundary.historyRevision,
+      settingsRevision: recovery.boundary.settingsRevision,
+      nextSettingsRevision: recovery.boundary.settingsRevision,
       workspaceGeneration,
       status: "running",
       startedAt: now,
@@ -584,7 +585,7 @@ export async function claimOrphanedTurnRecovery(runId: string, now = new Date())
     const [copied] = await tx
       .insert(sessionTurnRecoveryBoundaries)
       .values({
-        ...boundary,
+        ...recovery.boundary,
         attemptEpoch,
         boundaryOrdinal: -1,
         createdAt: now,
@@ -602,7 +603,10 @@ export async function claimOrphanedTurnRecovery(runId: string, now = new Date())
       .select()
       .from(sessionSettings)
       .where(
-        and(eq(sessionSettings.sessionId, turn.sessionId), eq(sessionSettings.revision, boundary.settingsRevision)),
+        and(
+          eq(sessionSettings.sessionId, turn.sessionId),
+          eq(sessionSettings.revision, recovery.boundary.settingsRevision),
+        ),
       );
     if (!settings) throw new Error("recovery settings revision does not exist");
     return {
@@ -626,22 +630,13 @@ export async function claimOrphanedTurnRecovery(runId: string, now = new Date())
 /** Commit the Kernel terminal outcome only while the interrupted attempt is
  * still the latest physical owner. A concurrently admitted replacement wins. */
 export async function settleInterruptedTurnRecovery(
-  recovery: Extract<OrphanedTurnRecovery, { state: "interrupted" }>,
+  recovery: Extract<CloudRecoveryClaim, { state: "interrupted" }>,
 ): Promise<void> {
   const { settlement, token } = recovery;
-  const at = new Date().toISOString();
-  await runtimeSession(token.sessionId).transitionAfterTurnAttemptInterruption(
+  await SessionRecovery.settle(
+    runtimeSession(token.sessionId),
     { turnId: token.runId, attemptEpoch: Number(token.attemptEpoch) },
-    {
-      at,
-      commitId: `${token.runId}:attempt:${token.attemptEpoch.toString()}:recovery-refused`,
-    },
-    (view) =>
-      view.turns[token.runId]?.status === "settled"
-        ? { replayOf: token.runId }
-        : settlement.status === "cancelled"
-          ? SessionKernel.cancelTurn(view, token.runId, settlement.reason)
-          : SessionKernel.failTurn(view, token.runId, settlement.error),
+    settlement,
   );
 }
 
@@ -650,7 +645,7 @@ export async function settleInterruptedTurnRecovery(
  * persisted-owner lookup and never creates another attempt. */
 export async function loadClaimedTurnRecovery(
   token: RunLeaseToken,
-): Promise<Extract<OrphanedTurnRecovery, { state: "claimed" }>> {
+): Promise<Extract<CloudRecoveryClaim, { state: "claimed" }>> {
   await assertRunLease(token);
   const [boundary] = await getDb()
     .select()
@@ -858,6 +853,21 @@ export async function persistTurnRecoveryBoundary(
     if (!attempt || input.sessionId !== token.sessionId) throw new ConflictError("recovery boundary mismatch");
     const commitPosition = input.historyRevision - 1;
     if (commitPosition < 0) throw new Error("Runtime recovery boundary requires a committed Session state");
+    // A later ModelRun may have consumed newer settings than the physical owner.
+    const [modelSettings] = input.modelRunId
+      ? await tx
+          .select({ revision: sessionModelRuns.settingsRevision, reasoningEffort: sessionSettings.reasoningEffort })
+          .from(sessionModelRuns)
+          .innerJoin(
+            sessionSettings,
+            and(
+              eq(sessionSettings.sessionId, sessionModelRuns.sessionId),
+              eq(sessionSettings.revision, sessionModelRuns.settingsRevision),
+            ),
+          )
+          .where(and(eq(sessionModelRuns.sessionId, token.sessionId), eq(sessionModelRuns.id, input.modelRunId)))
+      : [];
+    if (input.modelRunId && !modelSettings) throw new ConflictError("recovery boundary requires its recorded ModelRun");
     const value = {
       sessionId: token.sessionId,
       turnId: token.runId,
@@ -866,31 +876,24 @@ export async function persistTurnRecoveryBoundary(
       modelRunId: input.modelRunId ?? null,
       commitPosition,
       historyRevision: BigInt(input.historyRevision),
-      settingsRevision: attempt.settingsRevision,
+      settingsRevision: modelSettings ? modelSettings.revision : attempt.settingsRevision,
       historyDigest: input.historyDigest,
       instructionDigest: input.instructionDigest,
       toolCatalogDigest: input.toolCatalogDigest,
       workspaceDigest: input.workspaceDigest,
       compactorVersion: input.compactorVersion,
       remoteBindingJson: input.remoteBinding,
-      snapshot: input.snapshot,
+      snapshot: modelSettings
+        ? {
+            ...input.snapshot,
+            execution: { ...input.snapshot.execution, reasoningEffort: modelSettings.reasoningEffort ?? "none" },
+          }
+        : input.snapshot,
       createdAt: new Date(),
     };
-    const inserted = await tx.insert(sessionTurnRecoveryBoundaries).values(value).onConflictDoNothing().returning();
-    if (inserted[0]) return recoveryBoundary(inserted[0]);
-    const [existing] = await tx
-      .select()
-      .from(sessionTurnRecoveryBoundaries)
-      .where(
-        and(
-          eq(sessionTurnRecoveryBoundaries.sessionId, token.sessionId),
-          eq(sessionTurnRecoveryBoundaries.turnId, token.runId),
-          eq(sessionTurnRecoveryBoundaries.attemptEpoch, token.attemptEpoch),
-          eq(sessionTurnRecoveryBoundaries.boundaryOrdinal, value.boundaryOrdinal),
-        ),
-      );
-    if (!existing) throw new Error("Turn recovery boundary could not be persisted");
-    return recoveryBoundary(existing);
+    const [boundary] = await tx.insert(sessionTurnRecoveryBoundaries).values(value).returning();
+    if (!boundary) throw new Error("Turn recovery boundary was not persisted");
+    return recoveryBoundary(boundary);
   });
 }
 

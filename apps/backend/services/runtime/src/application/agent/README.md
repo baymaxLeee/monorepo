@@ -16,7 +16,7 @@ agent/
 ## Runtime policy
 
 - `runs/run.ts` 只调度 physical attempt、live stream 与 capability lifetime；`runs/cloud-kernel-host.ts` 只提供 model transport、effect executor、sandbox 和 observation ports。两者都不得决定下一个语义步骤。
-- `SessionKernel.next()` 与 `SessionKernelDriver` 是唯一 Turn/ModelRun/Call/Interaction owner。AI SDK adapter 每次只执行一个已由 Kernel 开始并 claim 的 ModelRun；不得在 Backend 恢复私有 loop、context compactor、input queue 或 semantic fact authoring。
+- `SessionProgram.run()` 是唯一 Turn/ModelRun/Call/Interaction owner。AI SDK adapter 每次只执行一个已由 Kernel 开始并 claim 的 ModelRun；不得在 Backend 恢复私有 loop、context compactor、input queue 或 semantic fact authoring。
 - 必须跨进程、部署、重试或长期等待恢复的工作交给 Runtime worker Workflow。普通 Bash、文件修改、artifact 发布和短时 tools 留在交互 Turn；Turn 本身不是 Workflow run。
 - Runtime 与 Desktop 使用 shared portable registry，再追加各自真实 host/领域 manifests。重名能力拒绝启动，不通过 profile 裁剪或替换公共工具。
 - Knowledge、Canvas 与外部 MCP 都从 Admin 的 workspace installation 解析为 Turn snapshot；Runtime 不固定绑定 platform plugins，也不 import 它们的业务 client。MCP connection 只由 shared `PluginManager` 在执行宿主内创建。

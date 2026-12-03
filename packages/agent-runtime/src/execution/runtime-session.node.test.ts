@@ -1,13 +1,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { callRequested } from "../harness/call-facts.js";
-import { fact, transition } from "../harness/session-machine/commit.js";
-import type { InteractionResponseCommand } from "../harness/session-machine/responses.js";
 import { canonicalDigest } from "../protocol/canonical.js";
 import { emptySessionView, foldLine } from "../protocol/session-projection/index.js";
 import type { SessionView } from "../protocol/session-projection/tables.js";
-import { resolveInteractionResponse } from "./interaction-response.js";
+import { SessionExecution } from "../session/execution.js";
+import { importedSessionHistory, importSessionFork } from "../session/history.js";
+import { resolveInteractionResponse } from "../session/interaction-response.js";
+import {
+  RuntimeInteractionResponseStaleError,
+  RuntimeSession,
+  StoredRuntimeSession,
+} from "../session/journal-session.js";
+import { callRequested } from "../session/machine/call-facts.js";
+import { fact, transition } from "../session/machine/commit.js";
+import type { InteractionResponseCommand } from "../session/machine/responses.js";
 import {
   RuntimeSessionPositionConflictError,
   type AppendCommitResult,
@@ -21,8 +28,6 @@ import {
   type RuntimeTurnAttemptRecord,
   type RuntimeTurnAttemptSettlement,
 } from "./journal.js";
-import { RuntimeInteractionResponseStaleError, RuntimeSession, StoredRuntimeSession } from "./runtime-session.js";
-import { RuntimeSessionExecution } from "./session-execution.js";
 
 class ConflictingJournal implements RuntimeSessionJournal<SessionView> {
   private readonly view = emptySessionView();
@@ -163,7 +168,9 @@ test("accepted request_permissions executes its grant after approval in the resp
   await writer.transition({ commitId: "permission-request", at: "2026-12-02T00:00:00.000Z" }, () =>
     transition([
       fact("session.started", {}),
-      fact("turn.started", { turnId: "turn", follows: null, cause: { policy: "test" } }),
+      fact("delivery.admitted", { deliveryId: "requester", principal: { type: "user", id: "user" } }),
+      fact("turn.started", { turnId: "turn", follows: null, cause: { deliveryId: "requester" } }),
+      fact("delivery.consumed", { deliveryId: "requester", turnId: "turn", parts: [] }),
       callRequested({
         callId: "permissions",
         owner: { turnId: "turn" },
@@ -215,7 +222,7 @@ test("accepted request_permissions executes its grant after approval in the resp
   const grants = Object.values(view.permissionGrants);
   assert.equal(store.commits.length, commitCount + 1);
   assert.equal(grants.length, 1);
-  assert.equal(grants[0]?.sourceInteractionId, "permission-approval");
+  assert.equal(grants[0]?.sourceCallId, "permissions");
   assert.deepEqual(grants[0]?.authority, authority);
   assert.equal(view.calls.permissions?.outcome, "completed");
   assert.deepEqual(view.calls.permissions?.modelOutput, {
@@ -248,7 +255,9 @@ test("client result admission settles its claimed Effect, Attempt and Call in on
     await session.transition({ commitId: "open", at: "2026-12-02T00:00:00.000Z" }, () =>
       transition([
         fact("session.started", {}),
-        fact("turn.started", { turnId: "turn", follows: null, cause: { policy: "test" } }),
+        fact("delivery.admitted", { deliveryId: "requester", principal: { type: "user", id: "user" } }),
+        fact("turn.started", { turnId: "turn", follows: null, cause: { deliveryId: "requester" } }),
+        fact("delivery.consumed", { deliveryId: "requester", turnId: "turn", parts: [] }),
         callRequested({
           callId: "client",
           owner: { turnId: "turn" },
@@ -260,7 +269,7 @@ test("client result admission settles its claimed Effect, Attempt and Call in on
         }),
       ]),
     );
-    const execution = new RuntimeSessionExecution(
+    const execution = new SessionExecution(
       session.forTurnAttempt("turn", 1),
       "turn",
       1,
@@ -428,6 +437,7 @@ test("Context checkpoint settles an existing ContextChange in the same store com
   );
   const checkpoint: RuntimeContextCheckpointRecord = {
     changeId: "context",
+    turnId: "turn",
     coveredTurnId: "turn",
     turnAttemptEpoch: 3,
     triggerInputTokens: 42_000,
@@ -465,7 +475,9 @@ test("Interaction settlement and replacement physical owner commit together with
   await session.transition({ at: "2026-12-02T00:00:00.000Z", commitId: "waiting" }, () =>
     transition([
       fact("session.started", {}),
-      fact("turn.started", { cause: { policy: "test" }, follows: null, turnId: "turn" }),
+      fact("delivery.admitted", { deliveryId: "requester", principal: { type: "user", id: "user" } }),
+      fact("turn.started", { cause: { deliveryId: "requester" }, follows: null, turnId: "turn" }),
+      fact("delivery.consumed", { deliveryId: "requester", turnId: "turn", parts: [] }),
       fact("interaction.opened", {
         interactionId: "approval",
         request: {
@@ -531,7 +543,9 @@ test("ask_user accepts only raw complete answers and owns the CallResult in resp
   await session.transition({ at: "2026-12-02T00:00:00.000Z", commitId: "waiting-question" }, () =>
     transition([
       fact("session.started", {}),
-      fact("turn.started", { cause: { policy: "test" }, follows: null, turnId: "turn" }),
+      fact("delivery.admitted", { deliveryId: "requester", principal: { type: "user", id: "user" } }),
+      fact("turn.started", { cause: { deliveryId: "requester" }, follows: null, turnId: "turn" }),
+      fact("delivery.consumed", { deliveryId: "requester", turnId: "turn", parts: [] }),
       fact("model.requested", { modelRunId: "model", owner: { turnId: "turn" }, settingsRevision: 1 }),
       fact("model.started", { attempt: 0, modelId: "model", modelRunId: "model" }),
       callRequested({
@@ -676,4 +690,45 @@ test("ask_user accepts only raw complete answers and owns the CallResult in resp
   );
   assert.equal(store.commits.length, commitCount);
   assert.equal(store.attempts.length, 1);
+});
+
+test("a fork atomically imports one immutable transcript without admitting executable work", async () => {
+  const session = new RuntimeSession("forked", new MemoryStore());
+  const principal = { type: "user" as const, id: "owner" };
+  const history = importedSessionHistory(
+    [
+      {
+        id: "question",
+        role: "user",
+        parts: [{ type: "file", mediaType: "image/png", url: "data:image/png;base64,aA==" }],
+      },
+      {
+        id: "answer",
+        role: "assistant",
+        parts: [
+          {
+            type: "dynamic-tool",
+            toolName: "lookup",
+            toolCallId: "source-call",
+            state: "output-available",
+            input: {},
+            output: "found",
+          },
+        ],
+      },
+    ],
+    "original",
+  );
+  assert.deepEqual(history[0]?.parts, [
+    { type: "file", mediaType: "image/png", filename: undefined, unavailable: true },
+  ]);
+  assert.deepEqual(history[1]?.parts, [{ type: "tool", name: "lookup", input: {}, output: "found" }]);
+  await importSessionFork(session, history, principal);
+  assert.equal((await importSessionFork(session, history, principal)).type, "replayed");
+  await assert.rejects(importSessionFork(session, [], principal), /different history/);
+  const { view, position } = await session.load();
+  assert.equal(position, 1);
+  assert.equal(view.turns["fork:forked"]?.outcome, "completed");
+  assert.equal(view.deliveries["fork-delivery:forked"]?.outcome, "handled");
+  assert.deepEqual(Object.keys(view.calls), []);
 });

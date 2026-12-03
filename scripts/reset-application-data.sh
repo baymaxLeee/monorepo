@@ -7,6 +7,8 @@ STORAGE_DATA_DIR="$ROOT/apps/backend/services/storage/data"
 
 cd "$ROOT"
 
+node apps/frontend/apps/desktop/scripts/reset-dev-data.mjs
+
 echo "→ destroying every local Compose datastore and schema"
 docker compose --profile observability --profile sandbox down -v --remove-orphans
 

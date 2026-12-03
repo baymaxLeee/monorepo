@@ -4,6 +4,7 @@ import test from "node:test";
 import { asSchema } from "@ai-sdk/provider-utils";
 import {
   canonicalDigest,
+  claimEffect,
   emptySessionView,
   executionPermit,
   fact,
@@ -57,13 +58,7 @@ async function durableCloudPermit(
       }),
     ]),
   );
-  const atomic = await runtime.executor.planCall({
-    callId: "runtime-test",
-    toolName: "bash",
-    input,
-    messages: [],
-    policyRevision: "policy",
-  });
+  const atomic = await runtime.executor.planCall(view, "runtime-test", [], "policy");
   assert.equal(atomic.decision.type, "allow");
   const plan = {
     action: atomic.action,
@@ -75,7 +70,17 @@ async function durableCloudPermit(
     workspaceGeneration: "generation",
   } as const;
   apply(planExecution(view, { attemptId: "attempt", decision: atomic.decision, plan, turnAttemptEpoch: 1 }));
-  return executionPermit(view, plan, "attempt");
+  const claim = claimEffect(view, {
+    effectId: "effect",
+    attemptId: "attempt",
+    callId: plan.callId,
+    operationId: plan.callId,
+    effectClass: "write",
+    effectInput: input,
+  });
+  assert.equal(claim.type, "claimed");
+  apply(claim.transition);
+  return executionPermit(view, plan, "attempt", "effect");
 }
 
 test("cloud artifact schema has a strict-provider-compatible object root", async () => {

@@ -1,32 +1,20 @@
-import { createHash } from "node:crypto";
-
 import {
+  canonicalDigest,
   committedSessionChunks,
+  reconcileTask,
+  type DelegationSchedulerPort,
   replaySessionAssistant,
-  SessionKernelDriver,
-  transition,
-  rebaseSessionContextSnapshot,
+  SessionProgram,
   resolveContextWindow,
-  shouldResetStoredResponseLineage,
   resolveTurnPluginSnapshot,
   type AuthorizationMode,
-  type ContextCompactionEvent,
-  type ModelRetryEvent,
   type ResponseValue,
-  type RuntimeSessionProjection,
   type SessionContextSnapshot,
-  type SessionView,
   restoreToolLoadout,
 } from "@repo/agent-runtime";
-import {
-  createUIMessageStream,
-  createUIMessageStreamResponse,
-  type UIMessage,
-  type Experimental_SteeringMessageUIPart,
-  validateUIMessages,
-} from "ai";
+import { createUIMessageStream, type UIMessage, validateUIMessages } from "ai";
 
-import { isArkStoredResponseReference, type ReasoningEffort } from "#runtime/provider-model";
+import { type ReasoningEffort } from "#runtime/provider-model";
 
 import { getServerSettings } from "../../../config/server.js";
 import {
@@ -36,17 +24,18 @@ import {
 import { renewTurnCapabilities } from "../../../infrastructure/clients/step-provider.js";
 import { logger } from "../../../infrastructure/observability/logger.js";
 import { NotFoundError, RequestError } from "../../errors.js";
-import { trackModelRunSettings, type ModelRunSettings } from "../../model-run-settings.js";
-import { getSessionAttachment } from "../../session-files.js";
+import { trackModelRunSettings } from "../../model-run-settings.js";
 import {
   getSessionRecord,
-  forkSessionFromHistory,
+  createChildStore,
+  findStoredChild,
+  readForkHistory,
   listMessages,
   runtimeSession,
   submitSessionInteractionResponse,
   type Message,
 } from "../../session-runtime.js";
-import { chatDataSchemas, chatMessageMetadataSchema, type ChatUIDataTypes } from "../chat-ui-schema.js";
+import { chatDataSchemas, chatMessageMetadataSchema } from "../chat-ui-schema.js";
 import type { ContextCategoryId } from "../context/context-snapshot.js";
 import {
   activatedSkillNameFromParts,
@@ -55,8 +44,7 @@ import {
   sessionFileUrl,
 } from "../context/file-parts.js";
 import { loadInstructionContext } from "../context/instruction-loader.js";
-import { CONTEXT_COMPACTOR_VERSION, projectModelContext } from "../context/model-context.js";
-import { transformFilePartsForModel } from "../context/model-files.js";
+import { CONTEXT_COMPACTOR_VERSION } from "../context/model-context.js";
 import {
   activeRunStreamResponse,
   detachedActiveRunResponse,
@@ -71,16 +59,15 @@ import { CloudKernelHost } from "./cloud-kernel-host.js";
 import {
   createSessionDelegationPort,
   delegationCapabilityOwnerSessionId,
-  listRunningDelegatedTasks,
-  loadDelegatedTaskWork,
-  settleDelegatedTask,
-  type DelegationSchedulerPort,
-  type DelegatedTaskWork,
+  listDelegatedTaskWork,
+  delegatedParent,
 } from "./delegation.js";
-import { abortRun, cancelRun, registerRunController, releaseRun, runAbortKind } from "./lease.js";
-import { compactHistoricalSkillOutputs } from "./model-history.js";
+import { cancelRun, registerRunController, releaseRun, runAbortKind } from "./lease.js";
 import {
-  claimQueuedSessionTurn,
+  listQueuedSessions,
+  bootCloudTurn,
+  claimCloudTurnRecovery,
+  settleInterruptedTurnRecovery,
   claimSessionTurn,
   getAgentRunById,
   loadClaimedTurnRecovery,
@@ -90,13 +77,12 @@ import {
   readAgentRunPluginSnapshot,
   type AgentRunOperation,
   type ClaimedSessionTurn,
-  type OrphanedTurnRecovery,
+  type CloudRecoveryClaim,
   type RunLeaseToken,
   type TurnRecoveryBoundary,
-  settlePhysicalTurnAttempt,
+  parkTurnAttempt,
   settleSessionTurnAttempt,
 } from "./physical.js";
-import { terminalStreamError } from "./stream-outcome.js";
 
 export interface RunAgentInput {
   reasoningEffort: ReasoningEffort;
@@ -111,18 +97,10 @@ export interface RunAgentInput {
 
 type AnyUIMessage = UIMessage<unknown, any, any>;
 
-const dispatchedInteractionAttempts = new Map<string, Promise<void>>();
-const dispatchedDelegatedTasks = new Map<string, Promise<void>>();
-
-function interactionAttemptKey(token: RunLeaseToken): string {
-  return `${token.sessionId}\0${token.runId}\0${token.attemptEpoch.toString()}`;
-}
-
 export interface InteractionResponseRunDependencies {
   submit: typeof submitSessionInteractionResponse;
   loadRecovery: typeof loadClaimedTurnRecovery;
-  getRun: typeof getAgentRunById;
-  dispatch(recovery: Extract<OrphanedTurnRecovery, { state: "claimed" }>, toolCatalog: ToolCatalog): void;
+  dispatch(recovery: Extract<CloudRecoveryClaim, { state: "claimed" }>, toolCatalog: ToolCatalog): void;
   fail(token: RunLeaseToken, error: unknown): Promise<void>;
   release(token: RunLeaseToken): Promise<void>;
 }
@@ -130,23 +108,17 @@ export interface InteractionResponseRunDependencies {
 const interactionResponseRunDefaults: InteractionResponseRunDependencies = {
   submit: submitSessionInteractionResponse,
   loadRecovery: loadClaimedTurnRecovery,
-  getRun: getAgentRunById,
   dispatch(recovery, toolCatalog) {
-    const key = interactionAttemptKey(recovery.token);
-    if (dispatchedInteractionAttempts.has(key)) return;
-    const running = Promise.resolve()
-      .then(() => resumeClaimedAgentRun(recovery, toolCatalog))
-      .catch((error) => logger.error({ err: error, runId: recovery.token.runId }, "Interaction response run failed"))
-      .finally(() => dispatchedInteractionAttempts.delete(key));
-    dispatchedInteractionAttempts.set(key, running);
+    void resumeClaimedAgentRun(recovery, toolCatalog).catch((error) =>
+      logger.error({ err: error, runId: recovery.token.runId }, "Interaction response run failed"),
+    );
   },
   fail: async (token, error) => settleSessionTurnAttempt(token, { status: "failed", error }),
   release: releaseRun,
 };
 
 /** Admit a durable Interaction response, then dispatch the exact physical
- * attempt installed by that transaction. Replays can only redispatch the same
- * still-running owner and never create another attempt. */
+ * attempt installed by that transaction. Only the winning commit dispatches. */
 export async function createInteractionResponse(
   sessionId: string,
   command: {
@@ -160,174 +132,47 @@ export async function createInteractionResponse(
   deps: InteractionResponseRunDependencies = interactionResponseRunDefaults,
 ) {
   const admitted = await deps.submit(sessionId, command, responder);
-  if (!admitted.admitted) {
-    const run = await deps.getRun(admitted.token.runId, admitted.token.sessionId);
-    if (!run || !["preparing", "running"].includes(run.status)) {
-      const { admitted: _admitted, token: _token, ...result } = admitted;
-      return result;
-    }
+  const token = admitted.token;
+  if (!admitted.admitted || !token) {
+    const { token: _token, admitted: _admitted, ...result } = admitted;
+    return result;
   }
   try {
-    const recovery = await deps.loadRecovery(admitted.token);
+    const recovery = await deps.loadRecovery(token);
     deps.dispatch(recovery, toolCatalog);
   } catch (error) {
     await deps
-      .fail(admitted.token, error)
+      .fail(token, error)
       .catch((finishError) =>
-        logger.error(
-          { err: finishError, runId: admitted.token.runId },
-          "failed to terminalize Interaction response attempt",
-        ),
+        logger.error({ err: finishError, runId: token.runId }, "failed to terminalize Interaction response attempt"),
       );
-    await deps.release(admitted.token).catch(() => undefined);
+    await deps.release(token).catch(() => undefined);
     throw error;
   }
   const { admitted: _admitted, token: _token, ...result } = admitted;
   return result;
 }
 
-function delegatedTurnId(sessionId: string, requestId: string): string {
-  return createHash("sha256").update(["turn", sessionId, requestId].join("\0")).digest("hex").slice(0, 32);
-}
-
-function delegatedMessageId(childDeliveryId: string): string {
-  return createHash("sha256").update(`delegation-message\0${childDeliveryId}`).digest("hex").slice(0, 32);
-}
-
-async function ensureDelegatedChildSession(work: DelegatedTaskWork): Promise<void> {
-  try {
-    await getSessionRecord(work.childSessionId);
+async function wakeCloudSession(sessionId: string, toolCatalog: ToolCatalog, inherited?: TurnCapabilities) {
+  const { view } = await runtimeSession(sessionId).load();
+  const active = view.session.latestTurnId;
+  if (active && view.turns[active]?.status === "running") {
+    await wakeSessionTurn(active, toolCatalog);
     return;
-  } catch (error) {
-    if (!(error instanceof NotFoundError)) throw error;
   }
-  const source = await getSessionRecord(work.parentSessionId);
-  const history = work.forkTurns === "all" ? await listMessages(work.parentSessionId) : [];
-  await forkSessionFromHistory(source, work.childSessionId, history);
-}
-
-async function settleDelegatedParent(
-  work: DelegatedTaskWork,
-  result:
-    | { outcome: "completed"; output: unknown }
-    | { outcome: "failed"; error: { code: string; message: string; name?: string } }
-    | { outcome: "cancelled"; reason: string },
-  toolCatalog: ToolCatalog,
-  capabilities?: TurnCapabilities,
-): Promise<boolean> {
-  const committed = await settleDelegatedTask(work, result);
-  if (committed)
-    await dispatchQueuedSession(work.parentSessionId, toolCatalog, async (providerId) => {
-      if (capabilities?.provider.id === providerId) return capabilities;
-      const boundary = await latestTurnRecoveryBoundary(work.parentSessionId, work.parentTurnId);
-      return renewTurnCapabilities(
-        await delegationCapabilityOwnerSessionId(work.parentSessionId),
-        providerId,
-        boundary.snapshot.execution.pluginActivations,
-      );
-    });
-  return committed;
-}
-
-async function runDelegatedTask(
-  parentSessionId: string,
-  taskId: string,
-  toolCatalog: ToolCatalog,
-  inherited?: TurnCapabilities,
-): Promise<void> {
-  const work = await loadDelegatedTaskWork(parentSessionId, taskId);
-  if (!work) return;
-  try {
-    await ensureDelegatedChildSession(work);
-    const boundary = await latestTurnRecoveryBoundary(work.parentSessionId, work.parentTurnId);
-    const capabilities =
-      inherited ??
-      (await renewTurnCapabilities(
-        await delegationCapabilityOwnerSessionId(work.parentSessionId),
-        boundary.snapshot.execution.providerBinding.id,
-        boundary.snapshot.execution.pluginActivations,
-      ));
-    let parts: { type: "text"; text: string }[] = [];
-    for (const delivery of work.deliveries) {
-      const child: RuntimeSessionProjection<SessionView> = await runtimeSession(work.childSessionId).load();
-      const inbox: SessionView["deliveries"][string] | undefined = child.view.deliveries[delivery.childDeliveryId];
-      if (inbox?.status === "admitted") return;
-      const turnId = inbox?.turnId ?? delegatedTurnId(work.childSessionId, delivery.childDeliveryId);
-      if (!inbox && child.view.turns[turnId]?.status !== "settled") {
-        const response = await createAgentRunResponse(
-          work.childSessionId,
-          [
-            {
-              id: delegatedMessageId(delivery.childDeliveryId),
-              role: "user",
-              parts: [{ type: "text", text: delivery.message }],
-            },
-          ],
-          {
-            capabilities,
-            trigger: "submit-message",
-            expectedRevision: child.position,
-            requestId: delivery.childDeliveryId,
-            generateTitle: false,
-          },
-          toolCatalog,
-        );
-        if (response.status === 200) await response.arrayBuffer();
-        else if (response.status !== 409) throw new Error(`delegated child admission failed (HTTP ${response.status})`);
-      }
-      const updated = await runtimeSession(work.childSessionId).load();
-      const childTurn = updated.view.turns[turnId];
-      if (childTurn?.status !== "settled") return;
-      if (childTurn.outcome !== "completed") {
-        await settleDelegatedParent(
-          work,
-          childTurn.outcome === "cancelled"
-            ? { outcome: "cancelled", reason: childTurn.error?.message ?? "delegated-child-cancelled" }
-            : {
-                outcome: "failed",
-                error: {
-                  code: "DELEGATED_CHILD_FAILED",
-                  message: childTurn.error?.message ?? `delegated child Turn ${childTurn.outcome ?? "failed"}`,
-                },
-              },
-          toolCatalog,
-          capabilities,
-        );
-        return;
-      }
-      parts = (childTurn.reply ?? []).flatMap((id) => {
-        const part = updated.view.contentParts[id];
-        return part?.kind === "text" && typeof part.value === "string"
-          ? [{ type: "text" as const, text: part.value }]
-          : [];
-      });
-    }
-    await settleDelegatedParent(
-      work,
-      {
-        outcome: "completed",
-        output: {
-          childSessionId: work.childSessionId,
-          parts,
-        },
-      },
-      toolCatalog,
-      capabilities,
+  await dispatchQueuedSession(sessionId, toolCatalog, async (providerId) => {
+    if (inherited?.provider.id === providerId) return inherited;
+    const parent = await delegatedParent(sessionId);
+    const owner = parent ? await runtimeSession(parent.sessionId).load() : { view };
+    const turnId = parent ? owner.view.session.latestTurnId : active;
+    if (!turnId) throw new Error("Queued Turn has no capability source");
+    const boundary = await latestTurnRecoveryBoundary(parent?.sessionId ?? sessionId, turnId);
+    return renewTurnCapabilities(
+      await delegationCapabilityOwnerSessionId(sessionId),
+      providerId,
+      boundary.snapshot.execution.pluginActivations,
     );
-  } catch (error) {
-    await settleDelegatedParent(
-      work,
-      {
-        outcome: "failed",
-        error: { code: "DELEGATED_TASK_FAILED", message: error instanceof Error ? error.message : String(error) },
-      },
-      toolCatalog,
-      inherited,
-    ).catch((settlementError) =>
-      logger.error({ err: settlementError, parentSessionId, taskId }, "failed to settle delegated task"),
-    );
-    throw error;
-  }
+  });
 }
 
 function scheduleDelegatedTask(
@@ -335,71 +180,29 @@ function scheduleDelegatedTask(
   taskId: string,
   toolCatalog: ToolCatalog,
   inherited?: TurnCapabilities,
-): void {
-  const key = `${parentSessionId}\0${taskId}`;
-  if (dispatchedDelegatedTasks.has(key)) return;
-  const running = Promise.resolve()
-    .then(() => runDelegatedTask(parentSessionId, taskId, toolCatalog, inherited))
-    .catch((error) => logger.error({ err: error, parentSessionId, taskId }, "delegated task execution failed"))
-    .finally(() => dispatchedDelegatedTasks.delete(key));
-  dispatchedDelegatedTasks.set(key, running);
+) {
+  void reconcileTask(runtimeSession(parentSessionId), taskId, {
+    async openChild(work) {
+      const source = await getSessionRecord(parentSessionId);
+      const existing = await getSessionRecord(work.childSessionId).catch((error) => {
+        if (error instanceof NotFoundError) return null;
+        throw error;
+      });
+      if (!existing) await createChildStore(source, work.childSessionId);
+      return runtimeSession(work.childSessionId);
+    },
+    readForkHistory,
+    wake: (id) => wakeCloudSession(id, toolCatalog, inherited),
+    findChild: findStoredChild,
+    cancelTurn: async (id, turnId) => {
+      await cancelRun(id, turnId);
+    },
+  }).catch((error) => logger.error({ err: error, parentSessionId, taskId }, "delegation reconciliation failed"));
 }
 
 function delegationScheduler(toolCatalog: ToolCatalog, capabilities: TurnCapabilities): DelegationSchedulerPort {
   return {
     kick: ({ parentSessionId, taskId }) => scheduleDelegatedTask(parentSessionId, taskId, toolCatalog, capabilities),
-    async steer({ childSessionId, deliveryId, message }) {
-      const child = await getSessionRecord(childSessionId).catch((error) => {
-        if (error instanceof NotFoundError) return null;
-        throw error;
-      });
-      if (!child) return;
-      await runtimeSession(childSessionId).transition(
-        { at: new Date().toISOString(), commitId: deliveryId },
-        (view) => {
-          const active = view.session.latestTurnId && view.turns[view.session.latestTurnId];
-          if (
-            !active ||
-            active.status !== "running" ||
-            active.turnId.startsWith("fork:") ||
-            view.deliveries[deliveryId]
-          )
-            return { replayOf: deliveryId };
-          return transition([
-            {
-              type: "delivery.admitted",
-              data: {
-                deliveryId,
-                source: { control: "turn-input:follow-up" },
-                parts: [{ kind: "text", text: message }],
-              },
-            },
-          ]);
-        },
-      );
-    },
-    async interrupt({ parentSessionId, taskId, childSessionId }) {
-      const child = await getSessionRecord(childSessionId).catch((error) => {
-        if (error instanceof NotFoundError) return null;
-        throw error;
-      });
-      if (child) {
-        const projection = await runtimeSession(childSessionId).load();
-        const activeTurnId = projection.view.session.latestTurnId;
-        if (activeTurnId && projection.view.turns[activeTurnId]?.status === "running") {
-          await cancelRun(childSessionId, activeTurnId);
-        }
-      }
-      const work = await loadDelegatedTaskWork(parentSessionId, taskId);
-      if (!work) return "ended";
-      await settleDelegatedParent(
-        work,
-        { outcome: "cancelled", reason: "parent-interrupted" },
-        toolCatalog,
-        capabilities,
-      );
-      return child ? "interrupted" : "idle";
-    },
   };
 }
 
@@ -408,40 +211,32 @@ export async function reconcileDelegatedTasks(
   deps: {
     list(): Promise<Array<{ parentSessionId: string; taskId: string }>>;
     schedule(parentSessionId: string, taskId: string, toolCatalog: ToolCatalog): void;
-  } = { list: listRunningDelegatedTasks, schedule: scheduleDelegatedTask },
+  } = { list: listDelegatedTaskWork, schedule: scheduleDelegatedTask },
 ): Promise<void> {
   for (const task of await deps.list()) {
     deps.schedule(task.parentSessionId, task.taskId, toolCatalog);
   }
 }
 
-export function startDelegationReconciler(toolCatalog: ToolCatalog, intervalMs = 1_000): () => void {
+export async function wakePendingSessions(toolCatalog: ToolCatalog) {
+  await Promise.all(
+    (await listQueuedSessions()).map(({ id }) =>
+      wakeCloudSession(id, toolCatalog).catch((error) =>
+        logger.error({ err: error, sessionId: id }, "Queued Session wake failed"),
+      ),
+    ),
+  );
+  await reconcileDelegatedTasks(toolCatalog);
+}
+
+export function startSessionReconciler(toolCatalog: ToolCatalog, intervalMs = 1_000): () => void {
   const timer = setInterval(() => {
-    void reconcileDelegatedTasks(toolCatalog).catch((error) =>
+    void wakePendingSessions(toolCatalog).catch((error) =>
       logger.error({ err: error }, "delegation reconciliation failed"),
     );
   }, intervalMs);
   timer.unref?.();
   return () => clearInterval(timer);
-}
-
-function canonicalValue(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(canonicalValue);
-  if (value && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>)
-        .filter(([, child]) => child !== undefined)
-        .sort(([left], [right]) => left.localeCompare(right))
-        .map(([key, child]) => [key, canonicalValue(child)]),
-    );
-  }
-  return value;
-}
-
-function stableDigest(value: unknown): string {
-  return createHash("sha256")
-    .update(JSON.stringify(canonicalValue(value)))
-    .digest("hex");
 }
 
 function describeStreamError(error: unknown): string {
@@ -495,14 +290,6 @@ function assertUserSubmissionParts(message: AnyUIMessage): void {
   }
 }
 
-function serializeMessageContent(message: AnyUIMessage): Message["content"] {
-  const metadata =
-    message.metadata && typeof message.metadata === "object"
-      ? (message.metadata as Record<string, unknown>)
-      : undefined;
-  return { version: 2, parts: message.parts, ...(metadata ? { metadata } : {}) };
-}
-
 function partsFromPersistedContent(content: Message["content"]): AnyUIMessage["parts"] | null {
   if (content && typeof content === "object" && Array.isArray(content.parts)) {
     return content.parts as AnyUIMessage["parts"];
@@ -527,50 +314,10 @@ export function persistedMessagesToModelUiMessages(messages: Message[]): AnyUIMe
     .map(persistedMessageToUiMessage);
 }
 
-export function removeStoredResponseReferences(
-  messages: AnyUIMessage[],
-  isStoredReference: (part: AnyUIMessage["parts"][number]) => boolean,
-): AnyUIMessage[] {
-  return messages.map((message) => ({
-    ...message,
-    parts: message.parts.flatMap((part): AnyUIMessage["parts"] => {
-      if (isStoredReference(part)) {
-        return [];
-      }
-      if (!("providerMetadata" in part)) {
-        return [part];
-      }
-      const { providerMetadata: _providerMetadata, ...rest } = part;
-      return [rest];
-    }),
-  }));
-}
-
-export function isStoredResponseLineageCurrent(messages: AnyUIMessage[], outputMessageId: string): boolean {
-  for (let index = messages.length - 1; index >= 0; index--) {
-    const message = messages[index];
-    if (message?.role === "assistant") return message.id === outputMessageId;
-  }
-  return false;
-}
-
-export async function finalizeAfterAgentDisposal<T>(input: {
-  dispose: () => Promise<void>;
-  finalize: (disposalError: unknown | null) => Promise<T>;
-}): Promise<{ finalized: T; disposalError: unknown | null }> {
-  let disposalError: unknown | null = null;
-  try {
-    await input.dispose();
-  } catch (error) {
-    disposalError = error;
-  }
-  return { finalized: await input.finalize(disposalError), disposalError };
-}
-
 export async function createAgentRunResponse(
   sessionId: string,
   uiMessagesInput: unknown[],
-  input: Omit<RunAgentInput, "reasoningEffort">,
+  input: Omit<RunAgentInput, "reasoningEffort"> & Pick<Parameters<typeof claimSessionTurn>[0], "principal" | "source">,
   toolCatalog: ToolCatalog,
 ): Promise<Response> {
   const provider = input.capabilities.provider;
@@ -618,6 +365,8 @@ export async function createAgentRunResponse(
   const claim = await claimSessionTurn({
     sessionId: session.id,
     requestId: input.requestId,
+    principal: input.principal,
+    source: input.source,
     expectedRevision: input.expectedRevision,
     operation,
     ...(input.messageId ? { messageId: input.messageId } : {}),
@@ -716,9 +465,10 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
     { sessionId: session.id, turnId: runId, attemptEpoch: Number(leaseToken.attemptEpoch) },
     delegationScheduler(toolCatalog, input.capabilities),
     kernelSession,
+    (id) => wakeCloudSession(id, toolCatalog, input.capabilities),
   );
   let host: CloudKernelHost | undefined;
-  let driver: SessionKernelDriver | undefined;
+
   let terminalized = false;
 
   const uiStream = createUIMessageStream<AnyUIMessage>({
@@ -765,7 +515,6 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
           signal: runSignal,
           originalMessages: modelUiMessages,
           assistantMessageId: runId,
-          workspaceGeneration: claim.workspaceGeneration,
           ...(shouldGenerateTitle
             ? {
                 conversationTitle: {
@@ -793,17 +542,7 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
           },
           emitContextCompaction: (event) =>
             writer.write({ type: "data-context-compaction", data: event, transient: true }),
-          ...(execution.resume
-            ? {
-                expectedContextGeneration: {
-                  instructionDigest: execution.resume.boundary.instructionDigest,
-                  toolCatalogDigest: execution.resume.boundary.toolCatalogDigest,
-                  workspaceDigest: execution.resume.boundary.workspaceDigest,
-                  compactorVersion: execution.resume.boundary.compactorVersion,
-                  remoteBinding: execution.resume.boundary.remoteBinding,
-                },
-              }
-            : {}),
+          expectedContextGeneration: execution.resume?.boundary,
           persistModelRunBoundary: ({ stepIndex, modelRunId, binding }) =>
             persistTurnRecoveryBoundary(leaseToken, {
               sessionId: session.id,
@@ -813,57 +552,53 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
               snapshot: recoverySnapshot,
             }).then(() => undefined),
         });
-        const recoveryBinding = await host.recoveryBinding();
-        await persistTurnRecoveryBoundary(leaseToken, {
-          sessionId: session.id,
-          ...recoveryBinding,
-          snapshot: recoverySnapshot,
-        });
-        driver = new SessionKernelDriver(kernelSession, host);
+        if (!execution.resume)
+          await persistTurnRecoveryBoundary(leaseToken, {
+            sessionId: session.id,
+            ...(await host.recoveryBinding()),
+            snapshot: recoverySnapshot,
+          });
+        const driver = new SessionProgram(
+          kernelSession,
+          { turnId: runId, attemptEpoch: Number(leaseToken.attemptEpoch) },
+          host,
+        );
         const result = await driver.run(runSignal);
-        const waiting =
-          result.action.type === "wait-interaction" ||
-          result.action.type === "wait-client" ||
-          result.action.type === "wait-execution";
-        await settlePhysicalTurnAttempt(leaseToken, { status: waiting ? "waiting" : "completed" });
+        if (result.status === "waiting") await parkTurnAttempt(leaseToken);
         terminalized = true;
         const projection = await runtimeSession(session.id).load();
         const latestRun = Object.values(projection.view.modelRuns)
           .filter((candidate) => "turnId" in candidate.owner && candidate.owner.turnId === runId)
           .sort((left, right) => right.introducedAt - left.introducedAt)[0];
-        writer.setOutcome({ status: "completed" });
+        writer.setOutcome(
+          result.status === "cancelled"
+            ? { status: "aborted" }
+            : result.status === "failed"
+              ? { status: "failed", error: result.error.message }
+              : { status: "completed" },
+        );
         writer.write({
           type: "finish",
           finishReason:
-            latestRun?.finishReason === "stop" ||
-            latestRun?.finishReason === "length" ||
-            latestRun?.finishReason === "content-filter" ||
-            latestRun?.finishReason === "tool-calls" ||
-            latestRun?.finishReason === "error" ||
-            latestRun?.finishReason === "other"
-              ? latestRun.finishReason
-              : waiting
-                ? "tool-calls"
-                : "stop",
+            result.status === "failed"
+              ? "error"
+              : latestRun?.finishReason === "stop" ||
+                  latestRun?.finishReason === "length" ||
+                  latestRun?.finishReason === "content-filter" ||
+                  latestRun?.finishReason === "tool-calls" ||
+                  latestRun?.finishReason === "error" ||
+                  latestRun?.finishReason === "other"
+                ? latestRun.finishReason
+                : result.status === "waiting"
+                  ? "tool-calls"
+                  : "stop",
           messageMetadata: (await listMessages(session.id, projection.view)).find((message) => message.id === runId)
             ?.content.metadata,
         });
       } catch (error) {
         const failure = error instanceof Error ? error : new Error(String(error));
         const abortKind = runAbortKind(runSignal);
-        if (driver) {
-          if (abortKind === "user-cancelled") await driver.cancel(runId, "user-cancelled").catch(() => undefined);
-          else if (abortKind !== "ownership-lost")
-            await driver
-              .fail(runId, { code: "RUNTIME_ERROR", message: failure.message, name: failure.name })
-              .catch(() => undefined);
-          if (abortKind !== "ownership-lost") {
-            await settlePhysicalTurnAttempt(
-              leaseToken,
-              abortKind === "user-cancelled" ? { status: "cancelled" } : { status: "failed", error: failure },
-            ).catch(() => undefined);
-          }
-        } else if (abortKind !== "ownership-lost") {
+        if (abortKind !== "ownership-lost") {
           await settleSessionTurnAttempt(
             leaseToken,
             abortKind === "user-cancelled"
@@ -878,10 +613,13 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
         throw failure;
       } finally {
         stopObservation();
-        await host?.[Symbol.asyncDispose]();
+        await host?.[Symbol.asyncDispose]().catch((error) =>
+          logger.error({ err: error, runId }, "Turn host cleanup failed"),
+        );
         modelRunSettings.close();
         await releaseRun(leaseToken).catch((error) => logger.error({ err: error, runId }, "lease release failed"));
         if (terminalized) {
+          await wakeSessionTurn(runId, toolCatalog);
           await dispatchQueuedAgentRun(execution).catch((error) =>
             logger.error({ err: error, sessionId: session.id, runId }, "queued Session Turn dispatch failed"),
           );
@@ -895,7 +633,7 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
   void liveStream
     .consume(uiStream, async (error) => {
       if (!terminalized) {
-        await settlePhysicalTurnAttempt(leaseToken, { status: "failed", error }).catch(() => undefined);
+        await settleSessionTurnAttempt(leaseToken, { status: "failed", error }).catch(() => undefined);
         await releaseRun(leaseToken).catch(() => undefined);
       }
     })
@@ -917,12 +655,21 @@ async function dispatchQueuedAgentRun(previous: ClaimedAgentRunExecution): Promi
   });
 }
 
+export async function wakeSessionTurn(runId: string, toolCatalog: ToolCatalog) {
+  const claim = await claimCloudTurnRecovery(runId);
+  if (claim?.state === "claimed") {
+    void resumeClaimedAgentRun(claim, toolCatalog).catch((error) =>
+      logger.error({ err: error, runId }, "Turn wake failed"),
+    );
+  } else if (claim?.state === "interrupted") await settleInterruptedTurnRecovery(claim);
+}
+
 async function dispatchQueuedSession(
   sessionId: string,
   toolCatalog: ToolCatalog,
   authorize: (providerId: string) => Promise<TurnCapabilities>,
 ): Promise<void> {
-  const claim = await claimQueuedSessionTurn(sessionId);
+  const claim = await bootCloudTurn(sessionId);
   if (!claim) return;
   try {
     const capabilities = await authorize(claim.session.providerId);
@@ -1017,7 +764,7 @@ const claimedRecoveryDefaults: ClaimedRecoveryDependencies = {
 /** Re-enter only a transactionally claimed physical attempt. Secret-bearing
  * capabilities are renewed through Chat's workload-authenticated owner map. */
 export async function resumeClaimedAgentRun(
-  recovery: Extract<OrphanedTurnRecovery, { state: "claimed" }>,
+  recovery: Extract<CloudRecoveryClaim, { state: "claimed" }>,
   toolCatalog: ToolCatalog,
   deps: ClaimedRecoveryDependencies = claimedRecoveryDefaults,
 ): Promise<void> {
@@ -1046,7 +793,7 @@ export async function resumeClaimedAgentRun(
     if (!run || run.sessionId !== boundary.sessionId) {
       throw new Error("turn recovery run no longer matches its recovery boundary");
     }
-    if (stableDigest(providerResumeBinding(provider)) !== stableDigest(execution.providerBinding)) {
+    if (canonicalDigest(providerResumeBinding(provider)) !== canonicalDigest(execution.providerBinding)) {
       throw new Error("turn recovery provider binding changed after the attempt was admitted");
     }
     const resumedOperation: Exclude<AgentRunOperation, "recovery"> =
@@ -1067,9 +814,9 @@ export async function resumeClaimedAgentRun(
           reasoningEffort: execution.reasoningEffort,
           authorizationMode: execution.authorizationMode,
         },
+        workspaceGeneration: run.workspaceGeneration,
         modelRunSettings: recovery.modelRunSettings,
         historyRevision: boundary.historyRevision,
-        workspaceGeneration: run.workspaceGeneration,
         streaming: true,
       },
       operation: resumedOperation,

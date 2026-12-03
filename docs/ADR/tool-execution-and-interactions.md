@@ -35,6 +35,17 @@ Turn
 | Chat backend | 产品授权、capability 冻结、conversation→Session 映射、认证代理 | 工具 schema、调用或审批 journal |
 | Chat UI | 官方 tool part 与 Interaction 的统一显示和响应 | 从文本推断授权、直接提交 server tool result |
 
+实现沿以下边界组织，Cloud 与 Desktop 共用同一入口。
+
+| 模块 | 职责 |
+| --- | --- |
+| [atomic/executor](../../packages/agent-runtime/src/execution/atomic/executor.ts) | 从 durable Call 选择首次执行、恢复同一批准或按首次拒绝提权 |
+| [atomic/plan](../../packages/agent-runtime/src/execution/atomic/plan.ts) 与 [policy](../../packages/agent-runtime/src/execution/atomic/policy/tool-policy.ts) | 一次算出 action、实际权限及审批要求，冻结后交给人工或 reviewer |
+| [Session machine](../../packages/agent-runtime/src/session/machine/attempts.ts) 与 [permit](../../packages/agent-runtime/src/execution/atomic/permit.ts) | machine 写 Attempt 状态。permit 模块核对 journal 中的 running Attempt 和 claimed Effect 并签发执行凭证 |
+| [effects/invoke](../../packages/agent-runtime/src/execution/effects/invoke.ts) | 校验 permit 并调用宿主提供的 Bash 或文件 I/O |
+| [process](../../packages/agent-runtime/src/execution/process/command-sessions.ts) | 管理进程实例、输出窗口、取消和串行 stdin，依据启动快照审核后续输入 |
+| [tools/execution](../../packages/agent-runtime/src/tools/execution/shell-tools.ts) | 定义模型看到的工具参数、说明与结果格式 |
+
 ## 持久事实
 
 Runtime 生命周期采用 append-only commit stream。一次合法 transition 产生一组有序 facts，并作为一个不可拆分的 commit 追加到 `session_commits`；`position` 只在同一 Session 内单调递增，`committed_at` 仅用于展示和耗时，不能参与排序。Cloud PostgreSQL 与 Desktop SQLite 都必须在同一数据库事务中追加 commit 并更新关系投影。
@@ -57,6 +68,8 @@ ToolCall 是模型产生的不可变意图，至少固定：
 
 Attempt 是 ToolCall 的一次具体执行，固定 execution action digest、authority digest、policy revision、sandbox profile、workspace generation、physical owner epoch 和 attempt ordinal。Interaction 尚未接受时不得创建 Attempt；每个 Attempt 都必须由 shared Runtime 签发的 ExecutionPermit 启动。一个 Call 可以先有受限 Attempt，再因 host 可精确实施的 typed filesystem denial 创建 exact-path authority 的 Attempt；它们仍只结算一个 Call。
 
+原 Attempt 的 Call、action digest、authority digest、policy revision 与 workspace 身份共同约束唯一的升级。人工确认显示请求新增的文件读写权限；自动 reviewer 审核冻结的 action、执行权限与 policy revision。原审批在创建 Attempt 时消费。Cloud 的 workspace 身份来自当前 live 文件清单及其内容摘要，数据库另以物理 generation 对写入做 fencing。
+
 普通非零退出和工具业务错误直接结算，不自动提权。只有宿主返回结构化、可归因且可由 exact-path authority 覆盖的 filesystem denial，executor 才能准备下一 Attempt。Cloud/Desktop 尚不能实施 endpoint-scoped network authority，因此 network denial 直接 terminal。
 
 ### ToolCallResult
@@ -74,7 +87,7 @@ Interaction 是阻塞人或客户端输入的统一外壳，kind 至少包括：
 
 模型生成的本地工具参数未通过校验时，Runtime 在同一条 ModelRun 提交中记录 Call 请求与失败结果，将具体校验错误交给下一次采样。该 Call 不创建 Interaction、Attempt 或 Effect，同批其他 Call 继续按各自策略执行。Cloud 与 Desktop 仅将 SDK 标记为 `providerExecuted` 的结果归入供应商结算。
 
-Interaction 必须有唯一 subject，指向 Call、Attempt、Turn、Task 或 Response；opened 与 settled 都是持久事实。settlement 采用 accepted、declined、invalid、failed、withdrawn、interrupted、abandoned 或 expired 等明确终态。批准不是工具结果，问题回答也不是权限授予。
+Interaction 必须有唯一 subject，指向 Call、Attempt、Turn、Task 或 Response；opened 与 settled 都是持久事实。settlement 采用 accepted、declined、invalid、failed、withdrawn、interrupted、abandoned 或 expired 等明确终态。Interaction 打开时从启动 Turn 的 Delivery 冻结 requester，委派 Turn 使用父请求的身份。响应的 principal type、id、issuer 必须全部匹配。未授权提交在同一 commit 记录 refused Response 和 Delivery，保留原等待状态。响应去重键绑定 Session、Interaction 和 principal。只有实际结算 Interaction 的 Response 可以认领恢复轮次，Cloud 重放通过该 Response 的 journal 位置定位原物理 owner。PostgreSQL 和 SQLite 在同一个事务中继承紧邻的 waiting attempt 的恢复快照并认领下一 epoch。恢复入口核对原快照。后续 ModelRun 用自己记录的 settings revision 写入新的恢复边界。
 
 ### Clearance 与 PermissionGrant
 
@@ -86,9 +99,9 @@ Clearance 是从已接受 approval Interaction 与其精确 ApprovalPlan 派生�
 call_id + input_digest + authority_digest + policy_revision
 ```
 
-它不能跨调用复用。Clearance 不是独立可写的持久实体；ExecutionAttempt 保存 action/authority/policy digest 与来源 Interaction 作为审计和恢复事实。Attempt running 后，Runtime 才签发进程内、不可伪造且不可序列化复用的 ExecutionPermit；AtomicToolExecutor 和 host implementation 都必须消费并复核该 permit。审批、clearance、permit 因而只有同一个 durable owner。
+它不能跨调用复用。Clearance 不是独立可写的持久实体；ExecutionAttempt 保存 action/authority/policy digest 与来源 Interaction 作为审计和恢复事实。Attempt running 且对应 Effect 已 claim 后，Runtime 才签发进程内、不可伪造且不可序列化复用的 ExecutionPermit；AtomicToolExecutor 和 host implementation 都必须消费并复核该 permit。审批、clearance、permit 因而只有同一个 durable owner。
 
-PermissionGrant 是 Turn 或 Session 范围的后续能力，例如精确文件路径或宿主明确声明可实施的 HTTP(S) network authority。`request_permissions` 可以产生 Grant，但 Grant 不直接结算发起它之后的任意 ToolCall；每次调用仍重新经过 policy。自然语言中的“我授权了”不产生 Grant。
+PermissionGrant 是 Turn 或 Session 范围的后续能力，例如精确文件路径或宿主明确声明可实施的 HTTP(S) network authority。`request_permissions` 可以产生 Grant，但 Grant 不直接结算发起它之后的任意 ToolCall；每次调用仍重新经过 policy。Grant 的唯一来源是已完成的权限 Call。人工决定通过 Call 的 response cause 追溯到 Interaction，自动决定保留 policy revision。Desktop 从签发 Call 的 ModelRun 读取设置版本，采样期间更新的设置从下一次采样生效。
 
 ### ToolEffect
 
@@ -109,12 +122,14 @@ PermissionGrant 是 Turn 或 Session 范围的后续能力，例如精确文件�
 
 同一 ModelRun 中互不冲突的调用可以并行。一个 Call 等待审批时，已获准且不依赖它的调用可以完成；ModelRun 产生的所有调用均 terminal 或明确转为 detached task 后才能进入下一模型采样。
 
+保留的终端由共享 executor 保存进程实例身份、原 Call/Attempt、启动命令和工作目录、工作区、实际沙箱和权限。后续 Bash Call 为本次 stdin 或 poll 取得自己的 permit。stdin 的审核以启动时的实际权限为准，权限变化或保留了额外授权时重新评估，无法施加当前禁止读取的路径时直接拒绝。输入在进程队列内再次检查实例和取消信号。
+
 ## 三档授权
 
 三档是同一个 policy engine 的 profile，不是三套执行器：
 
 - `ask-for-approval`：本地动作需要新增 authority 时询问；provider 原生搜索不伪装成 Bash 提权。
-- `risk-based-approval`：reviewer 对精确 Action 自动评估，包括 `request_permissions`；可 approve、deny 或 escalate。普通工具只有 approve 直接进入 Attempt；permission request 的 approve 原子结算该 Call、deny 拒绝、escalate 才打开人工 Grant Interaction；reviewer 故障 fail closed。
+- `risk-based-approval`：reviewer 对精确 Action 自动评估，包括 `request_permissions`；可 approve、deny 或 escalate。普通工具只有 approve 直接进入 Attempt；permission request 的 approve 在同一 commit 结算该 Call 并按请求 scope 授权，后续 Call 从 journal 读取有效 grant、deny 拒绝、escalate 才打开人工 Grant Interaction；reviewer 故障 fail closed。
 - `full-access`：跳过普通人工审批，但仍保留 Call/Attempt journal、效果 claim、取消、宿主隔离和部署级网络策略。
 
 Cloud 的 full access 表示“宿主受管运行环境可以实施的最大权限”，不能通过关闭强制隔离来实现。Desktop 也不能退化为 Electron main 的不受限 `fs`/child process。
@@ -170,6 +185,8 @@ Reset 范围与重建路径由 [Session Runtime](session-runtime.md) 定义。Ch
 - Anthropic [How tool use works](https://platform.claude.com/docs/en/agents-and-tools/tool-use/how-tool-use-works) 同样把 client tool 定义为“模型发出结构化请求，应用执行并回填结果”，把 web search/fetch 等 server tool 留给 provider；[Computer use security](https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool) 要求隔离环境并对具有现实后果或需要明确同意的动作请求人工确认。这些资料用于交叉检查 owner 与安全边界，不引入 Anthropic wire format。
 - Eve `packages/eve/src/harness/call-executor.ts::executeToolCall` 与 `packages/eve/src/harness/tools.ts::invokeTool` 证明 clearance 必须在 invoke 前重建并消费；本项目保留该 invariant，但把其进程内 projection 提升为 durable Call/Attempt/Interaction journal。
 - Codex `codex-rs/core/src/tools/orchestrator.rs::ToolOrchestrator::run`、`tools/approvals.rs::ApprovalAction/request_approval` 与 `tools/sandboxing.rs::SandboxAttempt` 的顺序是 exact approval → restricted attempt → typed denial → exact escalation approval → one retry；`tools/network_approval.rs` 以 environment、host、protocol、port 作为动态网络 authority key。本项目将可实施的执行语义移植到 TypeScript AtomicToolExecutor；有意偏离处是审批与 Attempt 必须跨 Cloud worker/Desktop restart 持久恢复，模型看不到 retry lineage，且在两端具备 endpoint enforcement 前 network denial 不升级而直接 terminal。
+- Codex `codex-rs/core/src/unified_exec/stdin_approval.rs::TerminalPermissions::review_requirement` 与 `ProcessEntry::stdin_approval` 区分可重新评估的权限变化与旧进程无法执行的读取禁令。`unified_exec/process_manager.rs::write_stdin_inner` 在审批后重新核对进程。这里用共享 Bash 工具的 `session_id` 表达同一交互，宿主只负责实际启动和 I/O。
+- Eve `packages/eve/src/approval/requester-only.ts` 按 principal 的 type、id、issuer 校验原请求人。本项目在 Session journal 中冻结身份与拒绝结果，两端共享 admission。
 - pi `packages/agent/src/agent-loop.ts::prepareToolCall/executePreparedToolCall` 证明 schema validation 与 `beforeToolCall` preflight 必须先于任何 `tool.execute`，并先完成并行批次的全部 preflight；其 hook 和 loop 是进程内机制，本项目不采用它作为审批或恢复真源。
 
 ## 验证边界

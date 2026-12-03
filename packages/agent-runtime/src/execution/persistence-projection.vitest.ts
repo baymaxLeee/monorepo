@@ -3,9 +3,9 @@ import { resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { fact, toRuntimeSessionCommit, transition } from "../harness/session-machine/commit.js";
 import { canonicalDigest } from "../protocol/canonical.js";
 import { emptySessionView, foldLine } from "../protocol/session-projection/index.js";
+import { fact, toRuntimeSessionCommit, transition } from "../session/machine/commit.js";
 import {
   projectRuntimePersistence,
   runtimeChildDeliveryCoordinateKey,
@@ -185,7 +185,7 @@ describe("the Runtime persistence projection", () => {
         }),
         fact("permission.granted", {
           grantId: "grant-1",
-          sourceInteractionId: "interaction-1",
+          sourceCallId: "call-1",
           scope: "turn",
           authority: { paths: ["a.txt"] },
           authorityDigest: "authority-1",
@@ -201,7 +201,6 @@ describe("the Runtime persistence projection", () => {
           sessionId: "child-1",
           owner: { taskId: "task-1" },
           name: "helper",
-          stream: "/child-1",
         }),
         fact("child.sent", {
           sessionId: "child-1",

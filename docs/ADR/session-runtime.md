@@ -14,7 +14,7 @@ Runtime 使用一个镜像、三个显式 command 入口。结构参照 Canvas �
 
 | 角色 | 端口 | 核心职责 | 隔离原因 |
 | --- | --: | --- | --- |
-| `runtime-server` | 8015 | Hono API、Session/messages、shared `SessionKernel` host、ModelRun、local calls、stream/interaction | 交互主路径；状态机在 shared package，不存在独立 `runtime-agent` |
+| `runtime-server` | 8015 | Hono API、Session/messages、shared `SessionProgram` host、ModelRun、local calls、stream/interaction | 交互主路径；状态机在 shared package，不存在独立 `runtime-agent` |
 | `runtime-worker` | 8011 | Nitro + Workflow，执行 detached durable Job、等待、重试和恢复 | 独立扩缩、部署恢复和长任务资源预算 |
 | `runtime-sandbox` | 8014 | 创建、限制、查询与回收 Docker/Kubernetes guest | 单独 ServiceAccount/容器权限；不持有业务或 provider 凭据 |
 
@@ -25,7 +25,7 @@ Runtime 使用一个镜像、三个显式 command 入口。结构参照 Canvas �
 ```mermaid
 flowchart LR
   Web[Web Chat] --> Chat[chat BFF]
-  Chat --> Server[runtime-server\nHono + SessionKernel host]
+  Chat --> Server[runtime-server\nHono + SessionProgram host]
   Server --> DB[(runtime DB)]
   Server --> Worker[runtime-worker\nNitro + Workflow]
   Worker --> DB
@@ -36,7 +36,7 @@ flowchart LR
 
 ## 交互 loop 与 Workflow 边界
 
-每个 Turn 由 shared `SessionKernel` 的 durable projection 驱动，不是 Workflow run。`SessionKernel.next()` 是唯一 next-action owner；每个 `invoke-model` action 只调用一次 AI SDK 模型采样，再把官方 ToolCall part 接纳为 Runtime Call，由下一次 Kernel decision 调度 executor。AI SDK 内部的 `step` 只存在于 model adapter 边界，不拥有循环，也不进入 Runtime 领域或表名。AI SDK/provider 自己完成 provider tools，本地工具和阻塞 Interaction 则由 shared Runtime 持久化、调度和恢复。Host 只实现 journal、model transport、Effect executor、lease/fencing 和 UI sink；Delivery、context projection/compaction、tool admission 与 semantic finalization 由 shared Kernel 拥有。浏览器断线只影响订阅，不改变已经受理的 Turn。
+每个 Turn 由 shared `SessionProgram` 的 durable projection 驱动，不是 Workflow run。`SessionProgram.next()` 是唯一 next-action owner；每个 `invoke-model` action 只调用一次 AI SDK 模型采样，再把官方 ToolCall part 接纳为 Runtime Call，由下一次 Kernel decision 调度 executor。AI SDK 内部的 `step` 只存在于 model adapter 边界，不拥有循环，也不进入 Runtime 领域或表名。AI SDK/provider 自己完成 provider tools，本地工具和阻塞 Interaction 则由 shared Runtime 持久化、调度和恢复。Host 只实现 journal、model transport、Effect executor、lease/fencing 和 UI sink；Delivery、context projection/compaction、tool admission 与 semantic finalization 由 shared Kernel 拥有。浏览器断线只影响订阅，不改变已经受理的 Turn。
 
 Workflow 只用于必须跨进程、重启、部署或长等待继续的 durable operation；它不承载整个 Agent loop。durable operation 可以被 detached Job 消费，也可以由当前 tool call 持续附着直到终态。图片和视频生成采用后者：`generate_images` / `generate_video` 用稳定 owner identity 提交一次任务，断流后读取同一任务并重新订阅，直到生成结果发布为普通 Session file 才向模型一次性返回终态 `ToolOutcome`；它们没有模型可见的进度协议。模型在调用前用 `ask_user` 补齐缺失选择；Runtime 不再维护 storyboard、production projection、审批工作台或“提交后先跳过工具结果”的特殊路径。不得为了“可能耗时”把普通工具或整个 Agent loop 包进 Workflow，也不引入 `WorkflowAgent`。
 
@@ -91,7 +91,7 @@ Call 的稳定身份是 `(turn_id, call_id)`。executor 在进入 host code 前�
 2. 旧 attempt 必须通过 exact epoch 的原子 ownership check 提交 interrupted/refused terminal facts；
 3. 已存在 replacement attempt 时，旧 controller 的 semantic terminal write 被拒绝，但旧 Sandbox 清理仍继续；
 4. outcome-unknown Effect 进入明确 reconciliation/terminal state，绝不猜测或重放副作用；
-5. 恢复只加载最新 projection 并重新进入同一个 `SessionKernelDriver`；Kernel 决定 `invoke-model`、`execute-call`、`await-interaction` 或终结 Turn。
+5. 恢复只加载最新 projection 并重新进入同一个 `SessionProgram`；Kernel 决定 `invoke-model`、`execute-call`、`await-interaction` 或终结 Turn。
 
 恢复 runner 只接受已经事务 claim 的 physical attempt。它要求上层宿主续期 `TurnCapabilities`，并在 context projection 前验证 provider、plugin、skill、instruction、tool catalog、workspace、compactor 和 remote generation。它不透明续接旧 JavaScript、provider stream、进程或 shell，也不产生 `resume-next-step` / `regenerate-model` 私有命令。
 

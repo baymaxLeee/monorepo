@@ -366,9 +366,13 @@ func productName(value string) string {
 func projectRuntimeContract(value any) any {
 	switch typed := value.(type) {
 	case []any:
-		result := make([]any, len(typed))
-		for index, child := range typed {
-			result[index] = projectRuntimeContract(child)
+		result := make([]any, 0, len(typed))
+		for _, child := range typed {
+			parameter := object(child)
+			if parameter["in"] == "header" && parameter["name"] == "X-Authenticated-User-ID" {
+				continue
+			}
+			result = append(result, projectRuntimeContract(child))
 		}
 		return result
 	case map[string]any:

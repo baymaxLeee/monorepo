@@ -1,7 +1,7 @@
 import { z } from "zod";
 
-import { cause, conforming, envelopeOf, id, jsonValue, known } from "../common.js";
-import type { Cause, Envelope, JsonValue } from "../envelope.js";
+import { cause, conforming, envelopeOf, id, jsonValue, known, principal } from "../common.js";
+import type { Cause, Envelope, JsonValue, Principal } from "../envelope.js";
 
 /** What an interaction is about. */
 export type InteractionSubject =
@@ -126,7 +126,7 @@ export interface InteractionOpenedData {
   /** The child session's request this one relays. */
   readonly origin?: InteractionOrigin;
   /** Who the request is for, such as the principal that started a sign-in. */
-  readonly audience?: { readonly principalIds: readonly string[] };
+  readonly audience?: { readonly principals: readonly Principal[] };
 }
 
 /** How an interaction ended, as recorded on `interaction.settled`. */
@@ -204,7 +204,7 @@ export const interactionSchemas = {
     "interaction.opened",
     conforming<InteractionOpenedData>()(
       z.object({
-        audience: z.object({ principalIds: z.array(z.string()) }).optional(),
+        audience: z.object({ principals: z.array(principal) }).optional(),
         approvalBinding: z
           .object({
             actionDigest: z.string().min(1),

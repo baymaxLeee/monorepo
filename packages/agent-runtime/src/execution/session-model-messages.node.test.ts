@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { fact, toCommitLine, transition } from "../harness/session-machine/commit.js";
 import { canonicalDigest } from "../protocol/canonical.js";
 import { emptySessionView, foldLine } from "../protocol/session-projection/index.js";
 import type { SessionView } from "../protocol/session-projection/tables.js";
+import { fact, toCommitLine, transition } from "../session/machine/commit.js";
 import { assertSessionReadyForModel, projectSessionModelMessages } from "./session-model-messages.js";
 
 const at = "2026-12-02T00:00:00.000Z";

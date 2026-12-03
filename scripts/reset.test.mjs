@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, cpSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
@@ -95,4 +95,59 @@ test("reset rejects unknown targets and unsafe remotes", (context) => {
   assert.match(unknown.stderr, /Usage:/);
   assert.equal(unsafe.status, 2);
   assert.match(unsafe.stderr, /unsafe VPS remote/);
+});
+
+test("dev reset clears Desktop and Storage before rebuilding from seeds", (context) => {
+  const setup = fixture();
+  context.after(setup.cleanup);
+  const repository = resolve(dirname(setup.script), "..");
+  const temporary = dirname(repository);
+  const userHome = join(temporary, "user");
+  const profile =
+    process.platform === "darwin"
+      ? join(userHome, "Library/Application Support/desktop")
+      : join(userHome, ".config/desktop");
+  const runtime = join(userHome, ".monorepo-agent");
+  const storage = join(repository, "apps/backend/services/storage/data");
+  const project = join(userHome, "project");
+  for (const directory of [runtime, profile, storage, project]) {
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(join(directory, "sentinel"), "existing");
+  }
+
+  cpSync(join(root, "scripts/reset-application-data.sh"), join(repository, "scripts/reset-application-data.sh"));
+  const desktop = "apps/frontend/apps/desktop";
+  cpSync(join(root, desktop, "scripts/reset-dev-data.mjs"), join(repository, desktop, "scripts/reset-dev-data.mjs"));
+  cpSync(join(root, desktop, "electron/runtime-home.ts"), join(repository, desktop, "electron/runtime-home.ts"));
+  cpSync(join(root, desktop, "package.json"), join(repository, desktop, "package.json"));
+  for (const executable of [
+    "bin/docker",
+    "repo/scripts/wait-for-postgres.sh",
+    "repo/scripts/workflow-postgres-bootstrap.sh",
+    "repo/scripts/db-bootstrap.sh",
+  ]) {
+    writeFileSync(join(temporary, executable), '#!/bin/sh\necho "$0 $*" >> "$RESET_TEST_LOG"\n', { mode: 0o755 });
+  }
+  const env = { ...setup.env, HOME: userHome, XDG_CONFIG_HOME: join(userHome, ".config"), MONOREPO_AGENT_HOME: "" };
+  const reset = (overrides = {}) =>
+    spawnSync(setup.script, ["dev"], { encoding: "utf8", env: { ...env, ...overrides } });
+  assert.notEqual(reset({ MONOREPO_AGENT_HOME: "relative" }).status, 0);
+  writeFileSync(join(profile, "SingletonLock"), "busy");
+  assert.match(reset().stderr, /Quit Desktop/);
+  rmSync(join(profile, "SingletonLock"));
+  assert.equal(existsSync(setup.log), false);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const result = reset();
+    assert.equal(result.status, 0, result.stderr);
+    for (const directory of [runtime, profile, storage]) assert.equal(existsSync(join(directory, "sentinel")), false);
+    assert.equal(existsSync(join(project, "sentinel")), true);
+  }
+  const identity = join(project, "sessions", "a".repeat(64));
+  mkdirSync(identity, { recursive: true });
+  writeFileSync(join(identity, "runtime-v3.sqlite"), "old schema");
+  const custom = reset({ MONOREPO_AGENT_HOME: project });
+  assert.equal(custom.status, 0, custom.stderr);
+  assert.equal(existsSync(identity), false);
+  assert.equal(existsSync(join(project, "sentinel")), true);
+  assert.match(readFileSync(setup.log, "utf8"), /db-bootstrap.sh/);
 });

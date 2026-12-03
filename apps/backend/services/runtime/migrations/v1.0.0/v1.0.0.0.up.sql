@@ -122,6 +122,7 @@ CREATE TABLE public.session_model_runs (
     session_id text NOT NULL,
     owner_type text NOT NULL,
     owner_id text NOT NULL,
+    continuation_json jsonb,
     settings_revision bigint NOT NULL,
     introduced_position bigint NOT NULL,
     introduced_index bigint NOT NULL,
@@ -374,7 +375,7 @@ CREATE TABLE public.session_permission_grants (
     id text NOT NULL,
     session_id text NOT NULL,
     turn_id text NOT NULL,
-    source_interaction_id text NOT NULL,
+    source_call_id text NOT NULL,
     introduced_position bigint NOT NULL,
     introduced_index bigint NOT NULL,
     closed_position bigint,
@@ -389,7 +390,7 @@ CREATE TABLE public.session_permission_grants (
     started_at timestamptz NOT NULL,
     ended_at timestamptz,
     CONSTRAINT pk_permission_grants PRIMARY KEY (session_id, id),
-    CONSTRAINT ux_session_permission_grants_1 UNIQUE (session_id, source_interaction_id),
+    CONSTRAINT ux_session_permission_grants_1 UNIQUE (session_id, source_call_id),
     CONSTRAINT ck_session_permission_grants_1 CHECK (introduced_position >= 0 AND introduced_index >= 0),
     CONSTRAINT ck_session_permission_grants_2 CHECK ((closed_position IS NULL) = (closed_index IS NULL)),
     CONSTRAINT ck_session_permission_grants_3 CHECK (closed_position IS NULL OR (closed_position, closed_index) >= (introduced_position, introduced_index)),
@@ -433,7 +434,6 @@ CREATE TABLE public.session_child_sessions (
     introduced_position bigint NOT NULL,
     introduced_index bigint NOT NULL,
     name text NOT NULL,
-    stream text NOT NULL,
     created_at timestamptz NOT NULL,
     CONSTRAINT pk_child_sessions PRIMARY KEY (session_id, id),
     CONSTRAINT ux_session_child_sessions_1 UNIQUE (session_id, owner_type, owner_id),
@@ -802,8 +802,8 @@ ALTER TABLE public.session_responses
 
 ALTER TABLE public.session_permission_grants
     ADD CONSTRAINT fk_session_permission_grants_1
-    FOREIGN KEY (session_id, source_interaction_id)
-    REFERENCES public.session_interactions (session_id, id) ON DELETE CASCADE;
+    FOREIGN KEY (session_id, source_call_id)
+    REFERENCES public.session_calls (session_id, id) ON DELETE CASCADE;
 
 ALTER TABLE public.session_permission_grants
     ADD CONSTRAINT fk_session_permission_grants_introduced_position_commit

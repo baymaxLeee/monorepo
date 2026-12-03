@@ -3,14 +3,10 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import {
-  canonicalDigest,
-  emptySessionView,
-  foldLine,
+  turnInputs,
   projectRuntimeUserParts,
   projectSessionInteractionBindings,
   projectSessionUIMessages,
-  type RuntimeSessionCommit,
-  type RuntimeSessionSettings,
   type SessionView,
 } from "@repo/agent-runtime";
 
@@ -23,8 +19,8 @@ import type {
   LocalThreadPage,
   ThreadListQuery,
 } from "../../contracts/bridge.generated";
+import type { LocalJournal } from "./journal.js";
 
-const RUNTIME_DATABASE = "runtime-v3.sqlite";
 const HOST_DATABASE = "desktop-host.sqlite";
 
 interface HostSession {
@@ -133,12 +129,13 @@ function historyBranches(view: SessionView): LocalThread["branches"] {
 
 /** Read projection plus Desktop-only metadata. It never writes Runtime semantic state. */
 export class DesktopSessionStore {
-  private readonly runtime: DatabaseSync;
   private readonly host: DatabaseSync;
 
-  constructor(directory: string) {
+  constructor(
+    directory: string,
+    private readonly journal: LocalJournal,
+  ) {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
-    this.runtime = new DatabaseSync(join(directory, RUNTIME_DATABASE));
     this.host = new DatabaseSync(join(directory, HOST_DATABASE));
     this.host.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
       CREATE TABLE IF NOT EXISTS host_sessions (
@@ -188,52 +185,13 @@ export class DesktopSessionStore {
       );
   }
 
-  settings(id: string, revision?: number): RuntimeSessionSettings & { revision: number } {
-    const row =
-      revision === undefined
-        ? this.runtime
-            .prepare(`SELECT s.current_settings_revision AS revision,x.provider_id,x.model,x.reasoning_effort,x.authorization_mode
-          FROM sessions s JOIN session_settings x ON x.session_id=s.id AND x.revision=s.current_settings_revision WHERE s.id=?`)
-            .get(id)
-        : this.runtime
-            .prepare(
-              `SELECT revision,provider_id,model,reasoning_effort,authorization_mode FROM session_settings WHERE session_id=? AND revision=?`,
-            )
-            .get(id, revision);
-    if (!row) throw new Error(`Runtime Session ${id} does not exist`);
-    return {
-      revision: Number(row.revision),
-      providerId: String(row.provider_id),
-      model: String(row.model),
-      reasoningEffort: row.reasoning_effort == null ? null : String(row.reasoning_effort),
-      authorizationMode: row.authorization_mode as RuntimeSessionSettings["authorizationMode"],
-    };
-  }
-
-  view(id: string): SessionView {
-    const session = this.runtime.prepare("SELECT next_commit_position FROM sessions WHERE id=?").get(id);
-    if (!session) throw new Error(`Runtime Session ${id} does not exist`);
-    const view = emptySessionView();
-    const rows = this.runtime
-      .prepare("SELECT position,digest,line_json FROM session_commits WHERE session_id=? ORDER BY position")
-      .all(id);
-    for (const [expected, row] of rows.entries()) {
-      if (Number(row.position) !== expected)
-        throw new Error(`Runtime Session ${id} commit positions are not contiguous`);
-      const line = json<RuntimeSessionCommit["line"]>(row.line_json);
-      if (canonicalDigest(line) !== row.digest) throw new Error(`Runtime Session ${id} commit ${expected} is corrupt`);
-      foldLine(view, line, expected);
-    }
-    return view;
-  }
-
-  thread(id: string, view = this.view(id)): LocalThread {
+  thread(id: string, view = this.journal.loadProjection(id).view): LocalThread {
     const host = this.hostSession(id);
-    const settings = this.settings(id);
+    const settings = this.journal.settings(id);
     const allTurns = Object.values(view.turns).sort((a, b) => a.introducedAt - b.introducedAt);
     const turns = selectedTurns(view);
     const messages = projectSessionUIMessages(view, {
-      providerForRevision: (revision) => this.settings(id, revision).providerId,
+      providerForRevision: (revision) => this.journal.settings(id, revision).providerId,
     });
     const active = allTurns.findLast((turn) => turn.status === "running");
     const latest = turns.at(-1);
@@ -249,29 +207,19 @@ export class DesktopSessionStore {
           ? "error"
           : "idle";
     const projectedTurnId = active?.turnId ?? latest?.turnId;
-    const pendingInputs: LocalPendingInput[] = Object.values(view.deliveries)
-      .filter((entry) => {
-        if (!entry.source || !("control" in entry.source)) return false;
-        if (entry.status === "settled" && entry.outcome === "handled") return false;
-        if (entry.turnId === projectedTurnId) return true;
-        return (
-          active !== undefined &&
-          entry.status === "admitted" &&
-          (entry.source.control === "turn-input:follow-up" || entry.source.control === "turn-input:next-turn")
-        );
-      })
-      .map((entry) => ({
-        id: entry.deliveryId,
-        turnId: entry.turnId ?? active?.turnId ?? "",
-        text: entry.parts?.map((part) => (part.kind === "text" ? part.text : "")).join("\n") ?? "",
-        parts: projectRuntimeUserParts(entry.parts ?? []) as never,
-        mode:
-          entry.source && "control" in entry.source && entry.source.control === "turn-input:next-turn"
-            ? "next-turn"
-            : "follow-up",
-        state: entry.status === "admitted" ? "accepted" : entry.status === "consumed" ? "delivered" : "not_delivered",
-        reason: entry.reason,
-      }));
+    const pendingInputs: LocalPendingInput[] = projectedTurnId
+      ? turnInputs(view, projectedTurnId)
+          .filter(({ delivery }) => delivery.outcome !== "handled")
+          .map(({ delivery, mode, state }) => ({
+            id: delivery.deliveryId,
+            turnId: projectedTurnId,
+            mode,
+            state,
+            reason: delivery.reason,
+            text: delivery.parts?.map((part) => (part.kind === "text" ? part.text : "")).join("\n") ?? "",
+            parts: projectRuntimeUserParts(delivery.parts ?? []) as never,
+          }))
+      : [];
     return {
       id,
       mode: "local",
@@ -293,6 +241,13 @@ export class DesktopSessionStore {
       branches: historyBranches(view),
       historyCursor: null,
     };
+  }
+
+  sessionIds(): string[] {
+    return this.host
+      .prepare("SELECT session_id FROM host_sessions")
+      .all()
+      .map((row) => String(row.session_id));
   }
 
   list(query: ThreadListQuery = {}): LocalThreadPage {
@@ -333,19 +288,12 @@ export class DesktopSessionStore {
       .all(workspace)
       .map((row) => String(row.session_id));
   }
-  nextAttemptEpoch(id: string, turnId: string): number {
-    const row = this.runtime
-      .prepare("SELECT max(attempt_epoch) AS epoch FROM session_turn_attempts WHERE session_id=? AND turn_id=?")
-      .get(id, turnId);
-    return row?.epoch == null ? 0 : Number(row.epoch) + 1;
-  }
   remove(id: string): void {
     this.host.prepare("DELETE FROM host_sessions WHERE session_id=?").run(id);
-    this.runtime.prepare("DELETE FROM sessions WHERE id=?").run(id);
+    this.journal.deleteSession(id);
   }
   close(): void {
     this.host.close();
-    this.runtime.close();
   }
 
   private hostSession(id: string): HostSession {

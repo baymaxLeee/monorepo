@@ -454,6 +454,7 @@ func (service *Service) ProxyConversation(ctx context.Context, scope AuthContext
 	}
 	response, err := service.runtime.Do(ctx, RuntimeRequest{
 		Method: method, Path: runtimePath(*product, suffix) + querySuffix(rawQuery), Headers: headers, Body: requestBody,
+		AuthenticatedUserID: scope.UserID,
 	})
 	if err != nil {
 		return nil, err

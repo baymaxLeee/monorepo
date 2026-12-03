@@ -1,11 +1,6 @@
 import type { JSONObject } from "@ai-sdk/provider";
 import { getToolName, isToolUIPart, type UIMessageChunk, type ProviderMetadata, type UIMessage } from "ai";
 
-import {
-  APPROVAL_ACCEPT_OPTION_ID,
-  APPROVAL_DECLINE_OPTION_ID,
-  interactionResponseBinding,
-} from "../harness/session-machine/responses.js";
 import type { JsonObject, JsonValue, UserPart } from "../protocol/session-events/index.js";
 import { eventsOfLine } from "../protocol/session-lines.js";
 import { callTurn, contentPartTurn, conversation } from "../protocol/session-projection/selectors.js";
@@ -16,6 +11,11 @@ import type {
   InteractionRow,
   SessionView,
 } from "../protocol/session-projection/tables.js";
+import {
+  APPROVAL_ACCEPT_OPTION_ID,
+  APPROVAL_DECLINE_OPTION_ID,
+  interactionResponseBinding,
+} from "../session/machine/responses.js";
 import { fileDataChunks } from "../tools/publication/artifacts.js";
 import { projectToolSources } from "../tools/research/source-stream.js";
 import type { RuntimeSessionCommit } from "./journal.js";

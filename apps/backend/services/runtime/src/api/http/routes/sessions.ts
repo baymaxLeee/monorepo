@@ -4,6 +4,7 @@ import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 
 import { createInteractionResponse, getSessionContext } from "../../../application/agent/index.js";
+import { cancelRun } from "../../../application/agent/runs/lease.js";
 import type { ToolCatalog } from "../../../application/agent/tools/catalog.js";
 import { editableFileByteLimit } from "../../../application/file-edit-limits.js";
 import { completeSessionAttachment, prepareSessionAttachment } from "../../../application/session-attachments.js";
@@ -255,7 +256,9 @@ export function createSessionsRoutes(dependencies: { toolCatalog: ToolCatalog })
   );
 
   sessionsRoutes.delete("/:sessionId", async (c) => {
-    await deleteSession(c.req.param("sessionId"));
+    await deleteSession(c.req.param("sessionId"), async (id, turnId) => {
+      await cancelRun(id, turnId);
+    });
     return c.body(null, 204);
   });
 

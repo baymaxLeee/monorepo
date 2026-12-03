@@ -12,7 +12,6 @@ import {
   permissionProfileSummary,
   type AuthorizationMode,
   type ApprovalReviewer,
-  type PermissionGrantRow,
   type PermissionProfile,
 } from "@repo/agent-runtime";
 
@@ -70,7 +69,6 @@ function networkViolationHint(command: string): SandboxViolation | undefined {
 
 export async function createCloudToolAdapters(
   authorizationMode: AuthorizationMode = "ask-for-approval",
-  permissionGrants?: readonly PermissionGrantRow[],
   approvalReviewer?: ApprovalReviewer,
 ) {
   const workspacePermissionProfile = cloudWorkspacePermissionProfile();
@@ -87,7 +85,6 @@ export async function createCloudToolAdapters(
     authorizationMode,
     workspacePermissionProfile,
     networkPermissionRequests: "enabled",
-    permissionGrants,
     approvalReviewer,
     fileSystemPolicy: {
       workspaceRoot: "/workspace",
@@ -164,8 +161,7 @@ export async function createCloudToolAdapters(
     manifests,
     executor,
     permissionProfile,
-    processManager: executor.services.processes,
-    reviewTool: executor.reviewTool,
+    processManager: executor.effects.services.processes,
     dispose: async () => executor.close(),
   };
 }

@@ -10,8 +10,9 @@ import type { Envelope, JsonObject, JsonValue, Principal, UserPart } from "../en
  * `child.sent`.
  */
 export type DeliverySource =
-  | { readonly channel: string; readonly scheduleId?: string; readonly hook?: string }
+  | { readonly channel: string; readonly scheduleId?: string; readonly hook?: string; readonly onBehalfOf?: Principal }
   | { readonly control: string }
+  | { readonly turnInput: "follow-up" | "next-turn"; readonly targetTurnId: string }
   | { readonly taskId: string; readonly callId: string }
   | { readonly callback: string };
 
@@ -137,8 +138,10 @@ const deliverySource = conforming<DeliverySource>()(
       channel: z.string(),
       scheduleId: z.string().optional(),
       hook: z.string().optional(),
+      onBehalfOf: principal.optional(),
     }),
     z.object({ control: z.string() }),
+    z.object({ turnInput: z.enum(["follow-up", "next-turn"]), targetTurnId: id }),
     z.object({ callId: id, taskId: id }),
     z.object({ callback: z.string() }),
   ]),

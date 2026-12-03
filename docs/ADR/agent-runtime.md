@@ -1,6 +1,6 @@
 # Agent Runtime 内核与宿主
 
-状态：**accepted; shared kernel and journals implemented, host migration in progress**。本文定义 Cloud Runtime 与 Desktop 共用 Agent 内核的终态。冻结内核已经实现；仍在迁移的宿主代码中存在的 AI SDK approval continuation 和旧 Thread 仓储必须原地删除，不能被当作兼容边界。
+状态：已采纳。Cloud Runtime 和 Desktop 通过共享 Session Program 执行 Turn，PostgreSQL 与 SQLite 共同遵循持久层契约。
 
 决策键：如何保持一个 Turn 内连续的模型—工具循环，同时让 Cloud/Desktop 共享同一上下文、工具、授权、暂停恢复和流协议？
 
@@ -32,7 +32,7 @@ Workflow 只承载 detached durable Job 或工具内部可查询的长任务，�
 
 `@repo/agent-runtime` 拥有：
 
-- `SessionKernel`、ModelRun action loop、Delivery admission/consumption、取消与资源释放；
+- `SessionProgram`、ModelRun action loop、Delivery admission/consumption、取消与资源释放；
 - canonical journal 到 model context 的投影、预算和 compaction；
 - tool manifest、catalog、exposure、search、scheduler 与 outcome；
 - local ToolCall executor、approval policy、Interaction、Clearance、PermissionGrant；
@@ -96,7 +96,13 @@ PostgreSQL/SQLite journal 是唯一可重建事实源。provider response ID、R
 - started 且结果未知的副作用进入 reconciliation 或 interrupted，绝不盲目重放；
 - 旧 owner 的迟到写入由 attempt fencing 拒绝。
 
-恢复加载同一 Session journal 投影并重新调用 `SessionKernel.next()`；Kernel 只返回下一项显式 action，Host 不生成私有恢复命令。ModelRun、Call、Interaction 和 Turn 的恢复与正常执行共用同一 driver，不恢复旧 JavaScript 指令位置、provider stream、PID、Sandbox 或终端。Cloud 与 Desktop 只恢复 physical attempt/lease ownership；宿主差异不能改变可恢复状态集合。
+`session/program` 拥有 Turn 主循环。空闲 Session 由 `bootQueuedOwner` 一次领取 Delivery 并建立 physical attempt。已有 Turn 由 `SessionRecovery.classify` 判断是否可恢复，随后进入 `SessionProgram.run()`。等待中的用户纠偏、Interaction 回复和子任务结果都通过 journal 唤醒同一 Turn。主模型遇到 length 最多续写三次，每次请求记录原因与序号。运行中的子任务持有其 assignment 所属 Turn。取消沿着这次 assignment 传到子 Session，空闲 actor 可接收后续 Turn 的指令。
+
+子任务设置 `fork_turns=all` 时，首次 Delivery 从 `child.opened` 之前的父会话 journal 前缀导入历史。延迟调度和崩溃恢复使用同一个位置。
+
+`settleOwnedTurn` 在一笔事务中写入 Turn 终态和 physical attempt 终态，并校验当前执行权。投影位置已变化时，完成动作重新读取 journal。`prepareSessionModelContext` 统一判断压缩条件，checkpoint 记录所覆盖的历史，写入权限取自当前 Turn。Cloud 和 Desktop 提供 provider、checkpoint 读取、文件读取和存储事务。
+
+Eve 源码基线为 `f96304c724dc9a86b0f3eeffe7ad97bfb17901c4`。对应的执行入口包括 `runPreparedSession`、`bootInitialOwner`、`recoverInterruptedStep` 与 `finalizeSession`。Eve 的 Workflow 睡眠、handoff 和发布由本仓库的持久 inbox、物理 attempt 与 stream sink 承担。
 
 ## Context、instructions 与 compaction
 
@@ -135,7 +141,7 @@ compaction 只替换 model projection，不删除 canonical history。失败必�
 
 `steer` 投递到当前 Turn 的下一安全 ModelRun boundary；`queue` 排在当前 Turn 后，两者不自动互换。accepted 只表示持久接收，不等于已经进入模型上下文。
 
-delegation 是父 Call 创建的 Task 与 ChildSession，ChildSession 使用同一 Runtime 状态机、context、executor 和取消语义；它不创建可配置 Agent/Bot 产品模型。ChildSession 默认继承父 Host 已冻结的完整工具面、workspace、provider、授权策略、plugin/skill snapshot 和执行环境，因而可以独立调研、review、编辑和验证；角色提示或模型覆盖只能是显式 overlay，禁止用 research-only allowlist 把 child 降格成第二套 harness。递归深度等减法必须是 shared policy，并由 Cloud/Desktop 同一组契约测试证明。`spawn_agent` 只在 ChildSession 接收首个 Delivery 后返回持久回执，结果通过父 Session 的独立 Delivery 恰好投递一次。一次 assignment 完成只把 Task 持久化为 `idle`，`followup_task` 以 `task.resumed + child.sent` 原子唤醒同一个 ChildSession；只有显式终止 actor 才写 `task.ended`。父上下文只接收有界进度和每次 assignment 的最终结果，不能把 ChildSession 完整 transcript 再复制回父模型。
+delegation 是父 Call 创建的 Task 与 ChildSession，ChildSession 使用同一 Runtime 状态机、context、executor 和取消语义；它不创建可配置 Agent/Bot 产品模型。ChildSession 默认继承父 Host 已冻结的完整工具面、workspace、provider、授权策略、plugin/skill snapshot 和执行环境，因而可以独立调研、review、编辑和验证；角色提示或模型覆盖只能是显式 overlay，禁止用 research-only allowlist 把 child 降格成第二套 harness。递归深度等减法必须是 shared policy，并由 Cloud/Desktop 同一组契约测试证明。`spawn_agent` 在父 Session 的同一次提交中记录 Task、ChildSession、首个 `child.sent` 和 Call 回执。调度器按这个 Delivery ID 将请求写入子会话。子任务完成后，父会话接收一次独立的结果 Delivery。一次 assignment 完成只把 Task 持久化为 `idle`，`followup_task` 以 `task.resumed + child.sent` 原子唤醒同一个 ChildSession；只有显式终止 actor 才写 `task.ended`。父上下文只接收有界进度和每次 assignment 的最终结果，不能把 ChildSession 完整 transcript 再复制回父模型。
 
 媒体等 durable tool 可以在 host 内提交稳定 Job 并持续等待终态，或显式转为 detached task；不论内部有多少 Workflow step，模型只收到一次 terminal ToolResult。付费或不可逆操作必须有稳定 operation ID 和可查询结果，Workflow retry 不能代替业务幂等。
 

@@ -7,7 +7,7 @@ import {
   fact,
   foldLine,
   RuntimeSession,
-  RuntimeSessionExecution,
+  SessionExecution,
   RuntimeInteractionResponseStaleError,
   RuntimeSessionPositionConflictError,
   StoredRuntimeSession,
@@ -64,6 +64,7 @@ function approvalFacts() {
         workspaceGeneration: "1",
       },
       interactionId: "approval",
+      audience: { principals: [{ id: "user", type: "user" }] },
       request: {
         display: "confirmation",
         kind: "approval",
@@ -207,7 +208,48 @@ test("Interaction response atomically admits one replacement attempt and replays
   assert.equal(journal.attempts.length, 1);
   assert.equal(journal.attempts[0]?.turnId, "turn");
   assert.equal(journal.attempts[0]?.operation, "interaction-response");
+  assert.equal(first.responsePosition, duplicate.responsePosition);
+  assert.equal(journal.attempts[0]?.historyRevision, first.responsePosition);
   assert.equal(Object.keys((await session.load()).view.responses).length, 1);
+});
+
+test("a refused responder leaves approval open without acquiring a physical owner or consuming the user response key", async () => {
+  const { binding, journal, session } = await storedApprovalSession("responder-fence");
+  const command = {
+    interactionId: "approval",
+    subjectRevision: binding.subject_revision,
+    idempotencyKey: binding.idempotency_key,
+    value: { optionId: "accept" },
+  };
+  const attempt = {
+    turnId: "turn",
+    attemptEpoch: 1,
+    operation: "interaction-response" as const,
+    ownerToken: "owner",
+    historyRevision: 1,
+    settingsRevision: 1,
+    nextSettingsRevision: 1,
+    workspaceGeneration: "1",
+    status: "running" as const,
+    startedAt: "2026-12-02T00:00:01.000Z",
+  };
+  const denied = { principal: { type: "user", id: "outsider" } };
+  await session.respondToInteractionWithTurnAttempt(command, denied, attempt);
+  const view = (await session.load()).view;
+  assert.equal(view.interactions.approval?.status, "open");
+  assert.equal(Object.values(view.responses)[0]?.outcome, "refused");
+  assert.equal(journal.attempts.length, 0);
+  assert.equal((await session.respondToInteractionWithTurnAttempt(command, denied, attempt)).type, "replayed");
+  await session.respondToInteractionWithTurnAttempt(command, { principal: { type: "user", id: "user" } }, attempt);
+  assert.equal((await session.load()).view.interactions.approval?.outcome, "accepted");
+  const late = await session.respondToInteractionWithTurnAttempt(
+    { ...command, idempotencyKey: "later" },
+    denied,
+    attempt,
+  );
+  assert.equal(late.settledInteraction, false);
+  assert.equal(late.response.outcome, "refused");
+  assert.equal(journal.attempts.length, 1);
 });
 
 test("stale Interaction response has no replacement attempt side effect", async () => {
@@ -302,7 +344,7 @@ test("Interaction responses accept, replay duplicates, and settle stale retries 
     "2026-12-02T00:00:02.000Z",
   );
   view = (await session.load()).view;
-  const stale = Object.values(view.responses).find((response) => response.idempotencyKey === "stale-response");
+  const stale = Object.values(view.responses).find((response) => response.outcome === "stale");
   assert.equal(stale?.outcome, "stale");
   assert.equal(view.deliveries[stale!.deliveryId]?.outcome, "ignored");
   assert.equal(view.interactions.approval?.outcome, "accepted");
@@ -338,7 +380,7 @@ test("Cloud Session execution claims a Call Effect once and requires reconciliat
       fact("turn.started", { cause: { policy: "test" }, follows: null, turnId: "turn" }),
     ]),
   );
-  const execution = new RuntimeSessionExecution(
+  const execution = new SessionExecution(
     session.forTurnAttempt("turn", 1),
     "turn",
     1,

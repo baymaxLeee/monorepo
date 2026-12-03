@@ -13,7 +13,6 @@ import {
   type ApprovalReviewModelRunner,
   type AuthorizationMode,
   type DelegationControlPort,
-  type PermissionGrantRow,
   createModelApprovalReviewer,
 } from "@repo/agent-runtime";
 
@@ -88,7 +87,6 @@ export class ToolCatalog {
     clientCapabilities: { uiAgent?: boolean } = {},
     routing: {
       loadedTools?: readonly string[];
-      permissionGrants?: readonly PermissionGrantRow[];
       approvalReviewModel?: ApprovalReviewModelRunner;
     } = {},
   ) {
@@ -103,7 +101,7 @@ export class ToolCatalog {
           () => context.signal,
         )
       : undefined;
-    const cloudAdapters = await createCloudToolAdapters(authorizationMode, routing.permissionGrants, approvalReviewer);
+    const cloudAdapters = await createCloudToolAdapters(authorizationMode, approvalReviewer);
     acquired.defer(cloudAdapters.dispose);
     const pluginSet = await this.#plugins.load(pluginSnapshot, context);
     acquired.defer(pluginSet.dispose);
@@ -155,7 +153,6 @@ export class ToolCatalog {
       },
       permissionProfile: cloudAdapters.permissionProfile,
       processManager: cloudAdapters.processManager,
-      reviewTool: cloudAdapters.reviewTool,
       dispose: () => resources.disposeAsync(),
     };
   }

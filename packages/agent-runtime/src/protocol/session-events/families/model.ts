@@ -8,6 +8,7 @@ export type ModelOwner = { readonly turnId: string } | { readonly changeId: stri
 
 /** The payload of `model.requested`: a model run is introduced for its owner. */
 export interface ModelRequestedData {
+  readonly continuation?: { readonly reason: "length"; readonly ordinal: number };
   readonly modelRunId: string;
   readonly owner: ModelOwner;
   /** Immutable Session settings revision captured for this ModelRun. */
@@ -68,7 +69,12 @@ export const modelSchemas = {
   "model.requested": envelopeOf(
     "model.requested",
     conforming<ModelRequestedData>()(
-      z.object({ owner, modelRunId: id, settingsRevision: z.number().int().positive() }),
+      z.object({
+        owner,
+        modelRunId: id,
+        settingsRevision: z.number().int().positive(),
+        continuation: z.object({ reason: z.literal("length"), ordinal: z.number().int().positive() }).optional(),
+      }),
     ),
   ),
   "model.retried": envelopeOf(

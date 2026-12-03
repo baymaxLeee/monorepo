@@ -64,7 +64,7 @@ export function createToolSearchManifest(deferred: readonly AgentToolManifest[] 
       ...definition,
       description,
       metadata: { agent: { ...policy } },
-      // A durable SessionKernel executes calls outside the SDK generation.
+      // A durable SessionProgram executes calls outside the SDK generation.
       // Preserve the SDK tool-search markers while providing the same bound
       // result shape for the Host effect executor.
       execute: async ({ query }: { query: string }) => {

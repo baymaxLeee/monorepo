@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { conversationTitlePart, generateConversationTitlePart, sanitizeConversationTitle } from "./generator.js";
+import { conversationTitlePart, generateConversationTitle, sanitizeConversationTitle } from "./generator.js";
 
 const provider = {
   id: "provider-id",
@@ -57,23 +57,17 @@ test("conversation title is bounded by Unicode characters", () => {
 
 test("conversation title retries a transient model disconnect at the current call", async (t) => {
   let calls = 0;
-  let modelRuns = 0;
   t.mock.method(globalThis, "fetch", async () => {
     calls++;
     if (calls === 1) throw Object.assign(new Error("socket reset"), { code: "ECONNRESET" });
     return titleResponse("修复长会话可靠性");
   });
 
-  const part = await generateConversationTitlePart({
+  const part = await generateConversationTitle({
     provider,
     userText: "请修复长会话可靠性",
-    runModel: (invoke) => {
-      modelRuns++;
-      return invoke();
-    },
   });
 
   assert.equal(calls, 2);
-  assert.equal(modelRuns, 1);
-  assert.deepEqual(part, conversationTitlePart("修复长会话可靠性"));
+  assert.equal(part.title, "修复长会话可靠性");
 });

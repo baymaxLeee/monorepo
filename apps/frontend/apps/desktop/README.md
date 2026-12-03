@@ -23,7 +23,7 @@ MONOREPO_AGENT_HOME=/absolute/path/to/agent-home just app
 
 Chat 侧栏在“最近”上方按项目分组展示本地会话，“最近”按更新时间合并本地与云端会话。同一本地会话在两处共用路由、操作菜单和删除结果。会话通过 `/local/:id` controller 打开，但复用 `ConversationSessionView`、`ChatStream`、`ChatPrompt` 与 composer controls；不恢复工作区/文件侧栏、第二套会话 UI 或 Desktop inspector。此前旧 schema 的本地 SQLite 会话不迁移、不列出、不暴露兼容入口。
 
-本地 journal 不归属于某个 Electron 应用名。默认 runtime home 是 `~/.monorepo-agent`，新 Thread/Turn/Item 数据库位于 `sessions/<identity-scope>/runtime-v3.sqlite`，只接受空库或 `user_version=11`；可通过绝对路径环境变量 `MONOREPO_AGENT_HOME` 覆盖，供同机 Desktop 与未来 CLI 指向同一 authority。这个 schema 是零兼容切换：旧 `runtime.sqlite`、`runtime-v1.sqlite`、`runtime-v2.sqlite`、`sessions.sqlite` 与旧 Electron `userData/local/<scope>` 不读取、不导入，也不由应用自动覆盖或删除。日常 Agent 操作不得进入 runtime home 或 Electron `userData`；用户明确要求重置本地 Desktop 数据时，可以在解析并校验精确目录后清理这两个目录。
+本地 journal 不归属于某个 Electron 应用名。默认 runtime home 是 `~/.monorepo-agent`，新 Thread/Turn/Item 数据库位于 `sessions/<identity-scope>/runtime-v3.sqlite`；可通过绝对路径环境变量 `MONOREPO_AGENT_HOME` 覆盖，供同机 Desktop 与未来 CLI 指向同一 authority。这个 schema 是零兼容切换：旧 `runtime.sqlite`、`runtime-v1.sqlite`、`runtime-v2.sqlite`、`sessions.sqlite` 与旧 Electron `userData/local/<scope>` 不读取、不导入，也不由应用自动覆盖或删除。退出 Desktop 后执行 `just reset dev` 会清空开发版 Electron 配置和默认 runtime home，并按 seed 重建本地后端。若启动时设置了 `MONOREPO_AGENT_HOME`，重置时传入同一值，只清除该目录下的全部会话身份分区。下次启动需要重新登录。日常 Agent 操作不得进入 runtime home 或 Electron `userData`；用户明确要求重置本地 Desktop 数据时，可以在解析并校验精确目录后清理这两个目录。
 
 在“此计算机 → 插件 → 导入本地插件…”选择插件包根目录。导入器会读取包内的 `plugin.json` 清单。导入会创建当前账号和工作区的本机副本。新会话可同时勾选该插件和 Admin 已开放的本机可用插件。个人插件默认未勾选，支持 Skill 正文、`references/` 文本资源和 HTTP MCP。平台系统插件及含平台 Skill 的 release 仍在云端运行。
 
@@ -41,7 +41,7 @@ Chat 部署需应用新增版本化迁移。本地和云端共用 IAM 身份与 
 
 utility runtime 意外退出时，main 只启动一次替代进程并重新打开同一 scope 的 SQLite journal；出错中的 IPC 明确失败且不自动重放，恢复完成后页面重载权威会话。替代进程再次退出则 fail closed，要求重启应用，避免崩溃循环。
 
-Agent 核心与云端共用 `@repo/agent-runtime` 的 `SessionKernel`、Delivery inbox、context manager、Call scheduler 和 AI SDK 单 ModelRun adapter。`electron/runtime/session-manager.ts` 只装配本地 journal、工作区、relay、sandbox、physical ownership 和流订阅，并驱动 Kernel action；文件操作使用同一个 Bash manifest、ToolOutcome 与终端 UI，不维护本地专属文件工具。审批响应、待审批判断及取消/异常退出后的工具终态复用共享 lifecycle；本地 IPC 与云端 SSE 只是 transport adapter，不产生第二套 Agent 协议。
+Agent 核心与云端共用 `@repo/agent-runtime` 的 `SessionProgram`、Delivery inbox、context manager、Call scheduler 和 AI SDK 单 ModelRun adapter。`electron/runtime/session-manager.ts` 只装配本地 journal、工作区、relay、sandbox、physical ownership 和流订阅，并驱动 Kernel action；文件操作使用同一个 Bash manifest、ToolOutcome 与终端 UI，不维护本地专属文件工具。审批响应、待审批判断及取消/异常退出后的工具终态复用共享 lifecycle；本地 IPC 与云端 SSE 只是 transport adapter，不产生第二套 Agent 协议。
 
 插件 catalog/release/installation/activation 与凭据边界见 [Agent plugin ADR](../../../../docs/ADR/agent-plugins.md)。
 

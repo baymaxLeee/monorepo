@@ -3,7 +3,7 @@ import test from "node:test";
 
 import type { ToolCatalog } from "../tools/catalog.js";
 import type { TurnCapabilities } from "./capabilities.js";
-import type { OrphanedTurnRecovery, TurnRecoveryBoundary } from "./physical.js";
+import type { CloudRecoveryClaim, TurnRecoveryBoundary } from "./physical.js";
 import {
   createInteractionResponse,
   resumeClaimedAgentRun,
@@ -51,7 +51,7 @@ const boundary: TurnRecoveryBoundary = {
   },
 };
 
-const recovery = (): Extract<OrphanedTurnRecovery, { state: "claimed" }> => ({
+const recovery = (): Extract<CloudRecoveryClaim, { state: "claimed" }> => ({
   state: "claimed",
   token: { sessionId: boundary.sessionId, runId: boundary.runId, attemptEpoch: boundary.attemptEpoch },
   boundary,
@@ -205,7 +205,7 @@ test("response drain failure terminalizes and releases the recovered attempt", a
 });
 
 test("Interaction response dispatches the atomically admitted physical attempt", async () => {
-  let dispatched: OrphanedTurnRecovery | undefined;
+  let dispatched: CloudRecoveryClaim | undefined;
   const deps: InteractionResponseRunDependencies = {
     submit: async () => ({
       admitted: true,
@@ -215,7 +215,6 @@ test("Interaction response dispatches the atomically admitted physical attempt",
       token: recovery().token,
     }),
     loadRecovery: async () => recovery(),
-    getRun: async () => null,
     dispatch: (claimed) => {
       dispatched = claimed;
     },
@@ -247,7 +246,6 @@ test("duplicate Interaction response returns the same result without scheduling 
       loads++;
       return recovery();
     },
-    getRun: async () => ({ status: "completed" }) as never,
     dispatch: () => assert.fail("terminal duplicate must not dispatch"),
     fail: async () => assert.fail("terminal duplicate must not fail"),
     release: async () => assert.fail("terminal duplicate must not release"),
@@ -279,7 +277,6 @@ test("Interaction scheduling failure terminalizes and releases the admitted atte
     loadRecovery: async () => {
       throw new Error("scheduler unavailable");
     },
-    getRun: async () => null,
     dispatch: () => assert.fail("failed recovery load must not dispatch"),
     fail: async () => {
       failed++;

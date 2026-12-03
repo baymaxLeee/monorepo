@@ -193,6 +193,7 @@ export function projectRuntimePersistence(
         owner_type: ownerType === "change" ? "context_change" : ownerType,
         owner_id: ownerId,
         settings_revision: row.settingsRevision,
+        continuation_json: value(row.continuation),
         introduced_position: row.introducedAt,
         introduced_index: row.introducedIndex,
         closed_position: row.closedAt ?? null,
@@ -349,8 +350,8 @@ export function projectRuntimePersistence(
     tables.session_permission_grants.push({
       id: row.grantId,
       session_id: sessionId,
-      turn_id: turnForInteraction(view, row.sourceInteractionId),
-      source_interaction_id: row.sourceInteractionId,
+      turn_id: turnForCall(view, row.sourceCallId),
+      source_call_id: row.sourceCallId,
       introduced_position: row.introducedAt,
       introduced_index: row.introducedIndex,
       closed_position: row.closedAt ?? null,
@@ -401,7 +402,6 @@ export function projectRuntimePersistence(
       introduced_position: row.introducedAt,
       introduced_index: row.introducedIndex,
       name: row.name,
-      stream: row.stream,
       created_at: row.startedAt,
     });
     for (const delivery of row.deliveries ?? []) {

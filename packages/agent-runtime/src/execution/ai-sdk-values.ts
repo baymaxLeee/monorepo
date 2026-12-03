@@ -1,9 +1,9 @@
 import type { FileData, ProviderOptions, ToolResultOutput } from "@ai-sdk/provider-utils";
 import type { StepResult, ToolSet } from "ai";
 
-import { toJsonObject, toJsonValue } from "../harness/call-facts.js";
 import type { JsonObject, ModelFileData, ModelToolOutput } from "../protocol/session-events/index.js";
-import type { RuntimeProviderCallSettlement } from "./session-execution.js";
+import type { RuntimeProviderCallSettlement } from "../session/execution.js";
+import { toJsonObject, toJsonValue } from "../session/machine/call-facts.js";
 
 function base64(data: Exclude<Extract<FileData, { readonly type: "data" }>["data"], string>): string {
   const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);

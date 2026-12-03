@@ -280,8 +280,10 @@ Repository commands enforce pass/fail; the agent diagnoses and repairs failures.
   removes runtime data but never prunes or deletes Docker images.
 - `reset-application-data.sh`: local full-volume reset owner. It recreates every
   service database plus the Workflow database, clears Storage/Redis/ClickHouse
-  state, then reconstructs IAM and Admin from their reviewed seeds. Use it via
-  `just reset dev`.
+  state, then reconstructs IAM and Admin from their reviewed seeds. Quit Desktop
+  before running `just reset dev`. The command also erases the development
+  Electron profile and local Runtime data for all identities without a backup.
+  If Desktop uses `MONOREPO_AGENT_HOME`, pass the same setting to reset.
 - `dev-preflight.sh`: checks that local infra and frontend dependencies exist
   before starting the dev stack, including caller/receiver service credentials.
 - `sync-dev-service-identities.py`: safely migrates retired shared local caller

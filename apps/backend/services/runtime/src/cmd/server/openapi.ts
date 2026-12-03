@@ -13,6 +13,13 @@ const inferenceDefinitions = Object.fromEntries(
 );
 delete inferenceJson.definitions;
 
+const authenticatedUserParam = {
+  name: "X-Authenticated-User-ID",
+  in: "header",
+  required: true,
+  schema: { type: "string", minLength: 1 },
+};
+
 const pathParam = {
   name: "session_id",
   in: "path",
@@ -119,16 +126,7 @@ const openapi = {
         operationId: "respondToSessionInteraction",
         description:
           "Settle one durable Interaction response and atomically admit the replacement physical attempt for the same logical Turn.",
-        parameters: [
-          pathParam,
-          interactionIdPathParam,
-          {
-            name: "X-Authenticated-User-ID",
-            in: "header",
-            required: true,
-            schema: { type: "string", minLength: 1 },
-          },
-        ],
+        parameters: [pathParam, interactionIdPathParam, authenticatedUserParam],
         requestBody: {
           required: true,
           content: { "application/json": { schema: ref("InteractionResponseInput") } },
@@ -320,9 +318,10 @@ const openapi = {
       },
       post: {
         operationId: "startSessionStream",
-        parameters: [pathParam],
+        parameters: [pathParam, authenticatedUserParam],
         requestBody: { required: true, content: { "application/json": { schema: ref("AgentRunRequest") } } },
         responses: {
+          "401": { description: "Authenticated requester is required" },
           "200": {
             description: "start Session Kernel UI message stream",
             content: { "text/event-stream": { schema: { type: "string" } } },
@@ -487,12 +486,13 @@ const openapi = {
     "/sessions/{session_id}/agents/runs/{run_id}/inputs": {
       post: {
         operationId: "submitSessionAgentRunInput",
-        parameters: [pathParam, runPathParam],
+        parameters: [pathParam, runPathParam, authenticatedUserParam],
         requestBody: {
           required: true,
           content: { "application/json": { schema: ref("AgentRunInput") } },
         },
         responses: {
+          "401": { description: "Authenticated requester is required" },
           "202": jsonResponse("input admitted for the active run", ref("AgentRunInputStatus")),
           "409": { description: "the expected run is no longer active" },
         },

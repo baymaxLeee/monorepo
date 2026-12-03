@@ -321,6 +321,7 @@ describe("createStreamChecker", () => {
               workspaceGeneration: "workspace-1",
             },
             interactionId,
+            audience: { principals: [{ id: "user", type: "user" }] },
             request: { kind: "approval", prompt: "Deploy?" },
             subject: { callId },
             subjectRevision: 0,
@@ -334,7 +335,7 @@ describe("createStreamChecker", () => {
       ...commits(
         [...approval("c_0", "i_0"), ...approval("c_1", "i_1")],
         [
-          { data: { deliveryId: "d_i_0" }, type: "delivery.admitted" },
+          { data: { deliveryId: "d_i_0", principal: { id: "user", type: "user" } }, type: "delivery.admitted" },
           {
             data: {
               deliveryId: "d_i_0",
@@ -396,6 +397,7 @@ describe("createStreamChecker", () => {
           },
           interactionId,
           ...(origin !== undefined && { origin }),
+          audience: { principals: [{ id: "user", type: "user" }] },
           request: { kind: "approval", prompt: "Deploy?" },
           subject: { callId },
           subjectRevision: 0,
@@ -411,7 +413,7 @@ describe("createStreamChecker", () => {
       const responseId = `r_${interactionId}`;
       const value = { optionId: outcome === "accepted" ? "allow" : "deny" };
       return [
-        { data: { deliveryId }, type: "delivery.admitted" },
+        { data: { deliveryId, principal: { id: "user", type: "user" } }, type: "delivery.admitted" },
         {
           data: {
             deliveryId,
@@ -549,6 +551,7 @@ describe("createStreamChecker", () => {
         {
           data: {
             interactionId: "permission_0",
+            audience: { principals: [{ id: "user", type: "user" }] },
             request: { kind: "permission-grant", prompt: "Allow network?" },
             subject: { turnId: "turn_0" },
             subjectRevision: 0,
@@ -570,6 +573,10 @@ describe("createStreamChecker", () => {
       ...commits(
         [
           {
+            type: "call.requested",
+            data: { callId: "call_0", owner: run, capability: { kind: "tool", name: "request_permissions" } },
+          },
+          {
             data: {
               interactionId: "permission_0",
               permissionBinding: {
@@ -578,14 +585,18 @@ describe("createStreamChecker", () => {
                 policyRevision: "policy-1",
                 scope: "turn",
               },
+              audience: { principals: [{ id: "user", type: "user" }] },
               request: { kind: "permission-grant", prompt: "Allow network?" },
-              subject: { turnId: "turn_0" },
+              subject: { callId: "call_0" },
               subjectRevision: 0,
             },
             scope: turn,
             type: "interaction.opened",
           },
-          { data: { deliveryId: "permission_delivery" }, type: "delivery.admitted" },
+          {
+            data: { deliveryId: "permission_delivery", principal: { id: "user", type: "user" } },
+            type: "delivery.admitted",
+          },
           {
             data: {
               deliveryId: "permission_delivery",
@@ -611,13 +622,22 @@ describe("createStreamChecker", () => {
         ],
         [
           {
+            type: "call.settled",
+            data: {
+              callId: "call_0",
+              outcome: "completed",
+              cause: { responseId: "permission_response" },
+              output: { scope: "turn", permissions: grantedAuthority },
+            },
+          },
+          {
             data: {
               authority: grantedAuthority,
               authorityDigest: canonicalDigest(grantedAuthority),
               grantId: "grant_0",
               policyRevision: "policy-1",
               scope: "turn",
-              sourceInteractionId: "permission_0",
+              sourceCallId: "call_0",
             },
             type: "permission.granted",
           },

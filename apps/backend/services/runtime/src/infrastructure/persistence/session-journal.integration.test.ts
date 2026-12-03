@@ -4,13 +4,21 @@ import { after, test } from "node:test";
 
 import {
   admitAndReceive,
-  SessionKernel,
+  cancelTurn,
+  SessionCommands,
   StoredRuntimeSession,
   toRuntimeSessionCommit,
   transition,
 } from "@repo/agent-runtime";
 
-import { persistTurnRecoveryBoundary } from "../../application/agent/runs/physical.js";
+import {
+  bootCloudTurn,
+  claimCloudTurnRecovery,
+  parkTurnAttempt,
+  persistTurnRecoveryBoundary,
+  releaseRunLease,
+} from "../../application/agent/runs/physical.js";
+import { submitSessionInteractionResponse } from "../../application/session-runtime.js";
 import { closeSql, getDb, getSql } from "./index.js";
 import { PostgresRuntimeSessionJournal } from "./session-journal.js";
 
@@ -61,6 +69,7 @@ test("PostgreSQL Session journal commits once and projects the same Session fact
     assert.equal(second.projection.position, 2);
     assert.equal(second.projection.view.turns[turnId]?.status, "running");
 
+    assert.equal((await journal.load(sessionId, 1)).view.turns[turnId], undefined);
     const duplicate = await journal.append(sessionId, 0, start);
     assert.equal(duplicate.type, "already-committed");
     assert.equal(duplicate.projection.position, 2);
@@ -173,33 +182,7 @@ test("PostgreSQL Session journal commits once and projects the same Session fact
         }),
     );
     if (ownedStart.type === "replayed") assert.fail("fresh Turn attempt unexpectedly replayed");
-    const recoveryBoundary = await persistTurnRecoveryBoundary(
-      { sessionId: ownedSessionId, runId: ownedTurnId, attemptEpoch: 0n },
-      {
-        sessionId: ownedSessionId,
-        historyRevision: ownedStart.projection.position,
-        historyDigest: "1".repeat(64),
-        instructionDigest: "2".repeat(64),
-        toolCatalogDigest: "3".repeat(64),
-        workspaceDigest: "4".repeat(64),
-        compactorVersion: "runtime-context-projection-v2",
-        remoteBinding: null,
-        snapshot: {
-          schemaVersion: 1,
-          execution: {
-            operation: "delivery",
-            reasoningEffort: "medium",
-            authorizationMode: "ask-for-approval",
-            pluginActivations: [],
-            skills: [],
-            generateTitle: false,
-            activeSkillName: null,
-            instructions: null,
-            providerBinding: { id: "provider", model: "model", supportsImageInput: false },
-          },
-        },
-      },
-    );
+    const recoveryBoundary = await initialBoundary(ownedSessionId, ownedTurnId, ownedStart.projection.position);
     assert.equal(recoveryBoundary.historyRevision, 1);
     const [storedBoundary] = await getSql()<
       { commit_position: number; history_revision: number }[]
@@ -213,10 +196,32 @@ test("PostgreSQL Session journal commits once and projects the same Session fact
       },
       { commit_position: 0, history_revision: 1 },
     );
+    await journal.appendSettings(ownedSessionId, 1, {
+      providerId: "provider",
+      model: "model",
+      reasoningEffort: "high",
+      authorizationMode: "ask-for-approval",
+    });
+    const resumedModel = "owned-model";
+    await owned.forTurnAttempt(ownedTurnId, 0).transition({ at: ownedStartedAt, commitId: "model-revision-2" }, () =>
+      transition([
+        {
+          type: "model.requested",
+          data: { modelRunId: resumedModel, owner: { turnId: ownedTurnId }, settingsRevision: 2 },
+        },
+        { type: "model.started", data: { modelRunId: resumedModel, modelId: "model", attempt: 0 } },
+      ]),
+    );
+    const nextBoundary = await persistTurnRecoveryBoundary(
+      { sessionId: ownedSessionId, runId: ownedTurnId, attemptEpoch: 0n },
+      { ...recoveryBoundary, stepIndex: 0, modelRunId: resumedModel, historyRevision: (await owned.load()).position },
+    );
+    assert.equal(nextBoundary.settingsRevision, 2n);
+    assert.equal(nextBoundary.snapshot.execution.reasoningEffort, "high");
     await owned
       .forTurnAttempt(ownedTurnId, 0)
       .transition({ at: new Date().toISOString(), commitId: "owned-turn:current-writer" }, (view) =>
-        SessionKernel.admitTurnInput(view, {
+        SessionCommands.admitTurnInput(view, {
           turnId: ownedTurnId,
           deliveryId: "owned-follow-up",
           mode: "follow-up",
@@ -233,7 +238,7 @@ test("PostgreSQL Session journal commits once and projects the same Session fact
       owned
         .forTurnAttempt(ownedTurnId, 0)
         .transition({ at: new Date().toISOString(), commitId: "owned-turn:expired-writer" }, (view) =>
-          SessionKernel.admitTurnInput(view, {
+          SessionCommands.admitTurnInput(view, {
             turnId: ownedTurnId,
             deliveryId: "expired-follow-up",
             mode: "follow-up",
@@ -243,16 +248,22 @@ test("PostgreSQL Session journal commits once and projects the same Session fact
         ),
       /lost physical Turn ownership/,
     );
-    await owned.settleTurnAttempt(
-      { at: "2026-12-02T00:00:03.000Z", commitId: "owned-turn:settle" },
-      {
-        attemptEpoch: 0,
-        endedAt: "2026-12-02T00:00:03.000Z",
-        status: "cancelled",
-        turnId: ownedTurnId,
-      },
-      (view) => SessionKernel.cancelTurn(view, ownedTurnId, "test-complete"),
-    );
+    const settle = () =>
+      owned.settleTurnAttempt(
+        { at: "2026-12-02T00:00:03.000Z", commitId: "owned-turn:settle" },
+        {
+          attemptEpoch: 0,
+          endedAt: "2026-12-02T00:00:03.000Z",
+          status: "cancelled",
+          turnId: ownedTurnId,
+        },
+        (view) => cancelTurn(view, ownedTurnId, "test-complete"),
+      );
+    await assert.rejects(settle(), /lost physical Turn ownership/);
+    assert.equal((await owned.load()).view.turns[ownedTurnId]?.status, "running");
+    await getSql()`UPDATE session_turn_leases SET expires_at=NOW() + INTERVAL '1 minute'
+      WHERE session_id=${ownedSessionId} AND turn_id=${ownedTurnId} AND attempt_epoch=0`;
+    await settle();
     const [ownedAttempt] = await getSql()<
       {
         semantic_status: string;
@@ -275,3 +286,155 @@ test("PostgreSQL Session journal commits once and projects the same Session fact
     await getSql()`DELETE FROM sessions WHERE id = ${sessionId}`;
   }
 });
+
+function initialBoundary(sessionId: string, turnId: string, position: number, attemptEpoch = 0n) {
+  return persistTurnRecoveryBoundary(
+    { sessionId, runId: turnId, attemptEpoch },
+    {
+      sessionId,
+      historyRevision: position,
+      historyDigest: "1".repeat(64),
+      instructionDigest: "2".repeat(64),
+      toolCatalogDigest: "3".repeat(64),
+      workspaceDigest: "4".repeat(64),
+      compactorVersion: "runtime-context-projection-v2",
+      remoteBinding: null,
+      snapshot: {
+        schemaVersion: 1,
+        execution: {
+          operation: "delivery",
+          reasoningEffort: "medium",
+          authorizationMode: "ask-for-approval",
+          pluginActivations: [],
+          skills: [],
+          generateTitle: false,
+          activeSkillName: null,
+          instructions: null,
+          providerBinding: { id: "provider", model: "model", supportsImageInput: false },
+        },
+      },
+    },
+  );
+}
+
+test("PostgreSQL replays only the physical owner admitted by this response", { skip: !enabled }, async () => {
+  const sessionId = `session-${randomUUID()}`;
+  const turnId = `turn-${randomUUID()}`;
+  const journal = new PostgresRuntimeSessionJournal();
+  const session = new StoredRuntimeSession(sessionId, journal);
+  const at = new Date().toISOString();
+  const requester = { principalId: "user", channel: "chat" };
+  await journal.createSession({
+    sessionId,
+    settings: {
+      providerId: "provider",
+      model: "model",
+      reasoningEffort: "medium",
+      authorizationMode: "ask-for-approval",
+    },
+    createdAt: at,
+  });
+  try {
+    await session.startTurnAttempt(
+      { at, commitId: "start" },
+      {
+        turnId,
+        attemptEpoch: 0,
+        historyRevision: 0,
+        nextSettingsRevision: 1,
+        operation: "delivery",
+        ownerToken: randomUUID(),
+        settingsRevision: 1,
+        startedAt: at,
+        status: "running",
+        workspaceGeneration: "0",
+      },
+      (view) =>
+        admitAndReceive(view, {
+          delivery: { deliveryId: "request", principal: { type: "user", id: "user" }, parts: [] },
+          turnId,
+        }),
+    );
+    await initialBoundary(sessionId, turnId, (await session.load()).position);
+    const question = async (attemptEpoch: number) => {
+      const interactionId = `question-${attemptEpoch}`;
+      await session.forTurnAttempt(turnId, attemptEpoch).transition({ at, commitId: interactionId }, () =>
+        transition([
+          {
+            type: "interaction.opened",
+            data: {
+              interactionId,
+              subject: { turnId },
+              subjectRevision: 1,
+              request: { kind: "question", prompt: "Continue?" },
+            },
+          },
+        ]),
+      );
+      return { interactionId, idempotencyKey: interactionId, subjectRevision: 1, value: { text: "yes" } };
+    };
+    const first = await question(0);
+    const refused = await submitSessionInteractionResponse(sessionId, first, { ...requester, principalId: "outsider" });
+    assert.equal(refused.outcome, "refused");
+    assert.equal(refused.token, null);
+    await assert.rejects(submitSessionInteractionResponse(sessionId, first, requester), /active execution owner/);
+    assert.equal((await session.load()).view.interactions[first.interactionId]?.status, "open");
+    await parkTurnAttempt({ sessionId, runId: turnId, attemptEpoch: 0n });
+    assert.equal((await submitSessionInteractionResponse(sessionId, first, requester)).token?.attemptEpoch, 1n);
+    await releaseRunLease({ sessionId, runId: turnId, attemptEpoch: 0n });
+    const leases = await getSql()`SELECT attempt_epoch FROM session_turn_leases WHERE session_id = ${sessionId}`;
+    assert.equal(Number(leases[0]?.attempt_epoch), 1);
+    const replay = await submitSessionInteractionResponse(sessionId, first, requester);
+    assert.equal(replay.admitted, false);
+    assert.equal(replay.token?.attemptEpoch, 1n);
+    const second = await question(1);
+    await parkTurnAttempt({ sessionId, runId: turnId, attemptEpoch: 1n });
+    assert.equal((await submitSessionInteractionResponse(sessionId, second, requester)).token?.attemptEpoch, 2n);
+    assert.equal((await submitSessionInteractionResponse(sessionId, first, requester)).token, null);
+    assert.equal((await session.load()).view.interactions[first.interactionId]?.outcome, "accepted");
+  } finally {
+    await getSql().begin(async (sql) => {
+      await sql`DELETE FROM session_responses WHERE session_id = ${sessionId}`;
+      await sql`DELETE FROM sessions WHERE id = ${sessionId}`;
+    });
+  }
+});
+
+test(
+  "concurrent PostgreSQL queue consumers elect one owner and wake the same parked Turn",
+  { skip: !enabled },
+  async () => {
+    const sessionId = `queue-${randomUUID()}`;
+    const journal = new PostgresRuntimeSessionJournal();
+    const session = new StoredRuntimeSession(sessionId, journal);
+    try {
+      await journal.createSession({
+        sessionId,
+        settings: { providerId: "provider", model: "model", authorizationMode: "ask-for-approval" },
+      });
+      await session.transition({ at: new Date().toISOString(), commitId: "inbox" }, () =>
+        transition([
+          { type: "session.started", data: {} },
+          { type: "delivery.admitted", data: { deliveryId: "queued", parts: [{ kind: "text", text: "test" }] } },
+        ]),
+      );
+      const contenders = await Promise.all(Array.from({ length: 4 }, () => bootCloudTurn(sessionId)));
+      const claims = contenders.filter((c) => c !== null);
+      assert.equal(claims.length, 1);
+      const token = claims[0]!.token;
+      await initialBoundary(sessionId, token.runId, (await session.load()).position, token.attemptEpoch);
+      await parkTurnAttempt(token);
+      await releaseRunLease(token);
+      const wake = await claimCloudTurnRecovery(token.runId);
+      assert.equal(wake?.state, "claimed");
+      if (wake?.state !== "claimed") assert.fail("missing recovery owner");
+      assert.equal(wake.token.attemptEpoch, token.attemptEpoch + 1n);
+      const rows = await getSql()`SELECT id FROM session_turns WHERE session_id=${sessionId}`;
+      assert.equal(rows.length, 1);
+      const view = (await session.load()).view;
+      assert.equal(view.deliveries.queued?.turnId, token.runId);
+    } finally {
+      await getSql()`DELETE FROM sessions WHERE id=${sessionId}`;
+    }
+  },
+);

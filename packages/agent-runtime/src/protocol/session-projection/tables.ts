@@ -29,6 +29,8 @@ import type { RuntimeIdentity, SessionOutcome } from "#protocol/session-events/f
 import type { TaskOutcome } from "#protocol/session-events/families/task.js";
 import type { TurnOutcome } from "#protocol/session-events/families/turn.js";
 
+import type { ModelRequestedData } from "../session-events/families/model.js";
+
 /** Where and when a row's entity was introduced. */
 export interface Introduced {
   /** The position of the line that introduced it. */
@@ -92,6 +94,7 @@ export interface TurnRow extends Introduced, Ended {
 }
 
 export interface ModelRunRow extends Introduced, Ended {
+  readonly continuation?: ModelRequestedData["continuation"];
   readonly modelRunId: string;
   readonly owner: ModelOwner;
   readonly settingsRevision: number;
@@ -188,7 +191,7 @@ export interface EffectRow extends Introduced, Ended {
 
 export interface PermissionGrantRow extends Introduced, Ended {
   readonly grantId: string;
-  readonly sourceInteractionId: string;
+  readonly sourceCallId: string;
   readonly scope: "turn" | "session";
   readonly authority: JsonValue;
   readonly authorityDigest: string;

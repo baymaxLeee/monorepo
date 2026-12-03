@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { fact, toRuntimeSessionCommit, transition } from "../harness/session-machine/commit.js";
 import { canonicalDigest } from "../protocol/canonical.js";
 import { emptySessionView, foldLine } from "../protocol/session-projection/index.js";
 import type { SessionView } from "../protocol/session-projection/tables.js";
+import { fact, toRuntimeSessionCommit, transition } from "../session/machine/commit.js";
 import {
   committedSessionChunks,
   projectSessionInteractionBindings,

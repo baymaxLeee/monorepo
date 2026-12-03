@@ -1,17 +1,19 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { approvalBinding, approvedClearance } from "../harness/clearance.js";
-import { modelRunSettledFacts } from "../harness/facts.js";
-import { fact, transition } from "../harness/session-machine/commit.js";
+import { canonicalDigest } from "../protocol/canonical.js";
+import { emptySessionView, foldLine } from "../protocol/session-projection/index.js";
+import type { SessionView } from "../protocol/session-projection/tables.js";
+import { SessionExecution } from "../session/execution.js";
+import { StoredRuntimeSession } from "../session/journal-session.js";
+import { approvalBinding, approvedClearance } from "../session/machine/clearance.js";
+import { fact, transition } from "../session/machine/commit.js";
+import { modelRunSettledFacts } from "../session/machine/facts.js";
 import {
   admitAndSettleResponse,
   canonicalApprovalRequest,
   interactionResponseBinding,
-} from "../harness/session-machine/responses.js";
-import { canonicalDigest } from "../protocol/canonical.js";
-import { emptySessionView, foldLine } from "../protocol/session-projection/index.js";
-import type { SessionView } from "../protocol/session-projection/tables.js";
+} from "../session/machine/responses.js";
 import {
   RuntimeSessionPositionConflictError,
   type AppendCommitResult,
@@ -23,8 +25,6 @@ import {
   type CreateRuntimeSessionInput,
   type RuntimeSessionProjection,
 } from "./journal.js";
-import { StoredRuntimeSession } from "./runtime-session.js";
-import { RuntimeSessionExecution } from "./session-execution.js";
 
 class MemoryJournal implements RuntimeSessionStore<SessionView> {
   private readonly view = emptySessionView();
@@ -113,7 +113,7 @@ test("policy review ContextChange settles atomically with its Call policy decisi
       ...modelRunSettledFacts({ modelRunId: "review:model:0", outcome: "completed" }),
     ]),
   );
-  const execution = new RuntimeSessionExecution(
+  const execution = new SessionExecution(
     session.forTurnAttempt("turn", 1),
     "turn",
     1,
@@ -147,7 +147,9 @@ function approvalInteractionFacts(subjectRevision: number) {
   const inputDigest = canonicalDigest(input);
   return [
     fact("session.started", {}),
-    fact("turn.started", { cause: { policy: "test" }, follows: null, turnId: "turn" }),
+    fact("delivery.admitted", { deliveryId: "requester", principal: { type: "user", id: "user" } }),
+    fact("turn.started", { cause: { deliveryId: "requester" }, follows: null, turnId: "turn" }),
+    fact("delivery.consumed", { deliveryId: "requester", turnId: "turn", parts: [] }),
     fact("model.requested", { modelRunId: "model", owner: { turnId: "turn" }, settingsRevision: 1 }),
     fact("model.started", { attempt: 0, modelId: "test-model", modelRunId: "model" }),
     fact("call.requested", {
@@ -184,7 +186,7 @@ function approvalInteractionFacts(subjectRevision: number) {
   ];
 }
 
-test("RuntimeSessionExecution owns ModelRun, Call, Attempt and Effect lifecycle", async () => {
+test("SessionExecution owns ModelRun, Call, Attempt and Effect lifecycle", async () => {
   const journal = new MemoryJournal();
   const session = new StoredRuntimeSession("session", journal);
   await session.transition({ at: "2026-12-02T00:00:00.000Z", commitId: "turn" }, () =>
@@ -196,7 +198,7 @@ test("RuntimeSessionExecution owns ModelRun, Call, Attempt and Effect lifecycle"
       },
     ]),
   );
-  const execution = new RuntimeSessionExecution(
+  const execution = new SessionExecution(
     session.forTurnAttempt("turn", 1),
     "turn",
     1,
@@ -275,7 +277,7 @@ test("a replacement physical attempt resumes the same logical ModelRun identity"
       fact("turn.started", { cause: { policy: "test" }, follows: null, turnId: "turn" }),
     ]),
   );
-  const first = new RuntimeSessionExecution(
+  const first = new SessionExecution(
     session.forTurnAttempt("turn", 1),
     "turn",
     1,
@@ -290,7 +292,7 @@ test("a replacement physical attempt resumes the same logical ModelRun identity"
     settingsRevision: 1,
     stepNumber: 0,
   });
-  const replacement = new RuntimeSessionExecution(
+  const replacement = new SessionExecution(
     session.forTurnAttempt("turn", 2),
     "turn",
     2,
@@ -377,13 +379,14 @@ test("an approval cannot be bypassed and its accepted Call effect replays withou
   await session.transition({ at: "2026-12-02T00:00:00.000Z", commitId: "turn" }, () =>
     transition([
       fact("session.started", {}),
+      fact("delivery.admitted", { deliveryId: "requester", principal: { type: "user", id: "user" } }),
       {
-        data: { cause: { policy: "test" }, follows: null, turnId: "turn" },
+        data: { cause: { deliveryId: "requester" }, follows: null, turnId: "turn" },
         type: "turn.started",
       },
     ]),
   );
-  const execution = new RuntimeSessionExecution(
+  const execution = new SessionExecution(
     session.forTurnAttempt("turn", 1),
     "turn",
     1,

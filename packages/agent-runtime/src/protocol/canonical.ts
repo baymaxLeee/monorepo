@@ -29,3 +29,14 @@ export function canonicalDigest(value: unknown): string {
     .update(JSON.stringify(canonicalValue(value, new Set())))
     .digest("hex");
 }
+
+function freezeValue<T>(value: T): T {
+  if (!value || typeof value !== "object") return value;
+  for (const item of Object.values(value as Record<string, unknown>)) freezeValue(item);
+  return Object.freeze(value);
+}
+
+/** Copy a policy value before it crosses an asynchronous review or host boundary. */
+export function frozenSnapshot<T>(value: T): T {
+  return freezeValue(structuredClone(value));
+}

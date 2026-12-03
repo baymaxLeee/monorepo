@@ -7,7 +7,6 @@ import {
   RUNTIME_PERSISTENCE_PRIMARY_KEYS,
   runtimeChildDeliveryCoordinateKey,
   type AppendCommitResult,
-  type AuthorizationMode,
   type RuntimePersistenceRecord,
   type RuntimePersistenceValue,
   type RuntimeSessionCommit,
@@ -86,17 +85,17 @@ function childDeliveryCoordinates(rows: readonly StoredCommitRow[]) {
   return coordinates;
 }
 
-async function readCommitRows(sql: QuerySql, sessionId: string): Promise<StoredCommitRow[]> {
+async function readCommitRows(sql: QuerySql, sessionId: string, position: number): Promise<StoredCommitRow[]> {
   const rows = await sql<StoredCommitRow[]>`
     SELECT position, digest, line_json
     FROM session_commits
-    WHERE session_id = ${sessionId}
+    WHERE session_id = ${sessionId} AND position < ${position}
     ORDER BY position
   `;
   return [...rows];
 }
 
-function foldStoredCommits(sessionId: string, rows: readonly StoredCommitRow[]): SessionView {
+export function foldStoredCommits(sessionId: string, rows: readonly StoredCommitRow[]): SessionView {
   const view = emptySessionView();
   for (const [expected, row] of rows.entries()) {
     if (Number(row.position) !== expected) {
@@ -113,6 +112,7 @@ function foldStoredCommits(sessionId: string, rows: readonly StoredCommitRow[]):
 async function loadProjection(
   sql: QuerySql,
   sessionId: string,
+  beforePosition?: number,
 ): Promise<{ readonly projection: RuntimeSessionProjection<SessionView>; readonly commits: StoredCommitRow[] }> {
   const [session] = await sql<{ next_commit_position: number }[]>`
     SELECT next_commit_position
@@ -120,9 +120,9 @@ async function loadProjection(
     WHERE id = ${sessionId}
   `;
   if (!session) throw new Error(`Runtime Session ${sessionId} does not exist`);
-  const commits = await readCommitRows(sql, sessionId);
+  const position = beforePosition ?? Number(session.next_commit_position);
+  const commits = await readCommitRows(sql, sessionId, position);
   const view = foldStoredCommits(sessionId, commits);
-  const position = Number(session.next_commit_position);
   if (view.position !== position) {
     throw new Error(`Runtime Session ${sessionId} projection position is inconsistent`);
   }
@@ -246,10 +246,10 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
     });
   }
 
-  async load(sessionId: string): Promise<RuntimeSessionProjection<SessionView>> {
+  async load(sessionId: string, beforePosition?: number): Promise<RuntimeSessionProjection<SessionView>> {
     return getSql().begin(
       "isolation level repeatable read read only",
-      async (sql) => (await loadProjection(sql, sessionId)).projection,
+      async (sql) => (await loadProjection(sql, sessionId, beforePosition)).projection,
     );
   }
 
@@ -321,16 +321,6 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
     if (canonicalDigest(commit.line) !== commit.digest) throw new Error("Runtime Session commit digest is invalid");
     return getSql().begin(async (sql) => {
       await sql`SET CONSTRAINTS ALL DEFERRED`;
-      const [duplicate] = await sql<{ digest: string }[]>`
-        SELECT digest
-        FROM session_commits
-        WHERE session_id = ${sessionId} AND commit_id = ${commit.commitId}
-      `;
-      if (duplicate) {
-        if (duplicate.digest !== commit.digest) throw new Error("Runtime Session commit identity conflict");
-        return { type: "already-committed", projection: (await loadProjection(sql, sessionId)).projection };
-      }
-
       const [session] = await sql<
         { next_commit_position: number; current_settings_revision: number; created_at: string }[]
       >`
@@ -340,10 +330,20 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
         FOR UPDATE
       `;
       if (!session) throw new Error(`Runtime Session ${sessionId} does not exist`);
+      const [duplicate] = await sql<{ digest: string }[]>`
+        SELECT digest
+        FROM session_commits
+        WHERE session_id = ${sessionId} AND commit_id = ${commit.commitId}
+      `;
+      if (duplicate?.digest === commit.digest) {
+        return { type: "already-committed", projection: (await loadProjection(sql, sessionId)).projection };
+      }
       const position = Number(session.next_commit_position);
       if (position !== expectedPosition) {
         throw new RuntimeSessionPositionConflictError(sessionId, expectedPosition, position);
       }
+
+      if (duplicate) throw new Error("Runtime Session commit identity conflict");
 
       if (turnAttempt?.type === "write") {
         const ownership = turnAttempt.ownership;
@@ -417,55 +417,42 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
              NULL, ${attempt.startedAt}, NULL)
         `;
         if (attempt.operation === "interaction-response") {
-          const [boundary] = await sql<
-            {
-              history_digest: string;
-              boundary_ordinal: number;
-              model_run_id: string | null;
-              instruction_digest: string;
-              tool_catalog_digest: string;
-              workspace_digest: string;
-              compactor_version: string;
-              remote_binding_json: postgres.JSONValue | null;
-              snapshot_json: postgres.JSONValue;
-            }[]
-          >`
-            SELECT boundary_ordinal, model_run_id, history_digest, instruction_digest, tool_catalog_digest, workspace_digest,
-                   compactor_version, remote_binding_json, snapshot_json
-            FROM session_turn_recovery_boundaries
-            WHERE session_id = ${sessionId} AND turn_id = ${attempt.turnId}
-            ORDER BY attempt_epoch DESC, boundary_ordinal DESC
-            LIMIT 1
-          `;
-          if (!boundary) throw new Error("Interaction response Turn has no recovery boundary");
-          const snapshot = structuredClone(boundary.snapshot_json) as {
-            execution?: { operation?: string };
-          };
-          if (!snapshot.execution) throw new Error("Interaction response recovery snapshot has no execution binding");
-          snapshot.execution.operation = "interaction-response";
-          await sql`
+          const inherited = await sql`
             INSERT INTO session_turn_recovery_boundaries
               (session_id, turn_id, attempt_epoch, boundary_ordinal, model_run_id, commit_position,
-               history_revision, settings_revision, history_digest, instruction_digest,
-               tool_catalog_digest, workspace_digest, compactor_version, remote_binding_json,
-               snapshot_json, created_at)
-            VALUES
-              (${sessionId}, ${attempt.turnId}, ${attempt.attemptEpoch}, ${boundary.boundary_ordinal},
-               ${boundary.model_run_id}, ${position},
-               ${attempt.historyRevision}, ${attempt.settingsRevision}, ${boundary.history_digest},
-               ${boundary.instruction_digest}, ${boundary.tool_catalog_digest}, ${boundary.workspace_digest},
-               ${boundary.compactor_version}, ${boundary.remote_binding_json === null ? null : jsonParameter(sql, boundary.remote_binding_json)}::jsonb,
-               ${jsonParameter(sql, snapshot as postgres.JSONValue)}::jsonb, ${attempt.startedAt})
+               history_revision, settings_revision, history_digest, instruction_digest, tool_catalog_digest,
+               workspace_digest, compactor_version, remote_binding_json, snapshot_json, created_at)
+            SELECT b.session_id, b.turn_id, ${attempt.attemptEpoch}, -1, b.model_run_id, ${position},
+                   b.history_revision, b.settings_revision, b.history_digest, b.instruction_digest, b.tool_catalog_digest,
+                   b.workspace_digest, b.compactor_version, b.remote_binding_json,
+                   jsonb_set(b.snapshot_json, '{execution,operation}', '"interaction-response"'), ${attempt.startedAt}
+            FROM session_turn_recovery_boundaries b
+            JOIN session_turn_attempts a USING (session_id, turn_id, attempt_epoch)
+            WHERE b.session_id = ${sessionId} AND b.turn_id = ${attempt.turnId}
+              AND b.attempt_epoch = ${attempt.attemptEpoch - 1} AND a.status = 'waiting'
+            ORDER BY b.boundary_ordinal DESC LIMIT 1
+            RETURNING attempt_epoch
           `;
+          if (!inherited.length) throw new RuntimeTurnAttemptOwnershipConflictError(sessionId, attempt, "active-write");
         }
         const leaseStartedAt = new Date(attempt.startedAt);
-        await sql`
+        // While the parked owner is draining its transport, the response can
+        // transfer exactly its lease. A later release fences by epoch.
+        const lease = await sql`
           INSERT INTO session_turn_leases
             (session_id, turn_id, attempt_epoch, input_boundary_closed, heartbeat_at, expires_at)
           VALUES
             (${sessionId}, ${attempt.turnId}, ${attempt.attemptEpoch}, FALSE, ${attempt.startedAt},
              ${new Date(leaseStartedAt.getTime() + RUN_LEASE_MS).toISOString()})
+          ON CONFLICT (session_id) DO UPDATE SET
+            turn_id = EXCLUDED.turn_id, attempt_epoch = EXCLUDED.attempt_epoch,
+            input_boundary_closed = FALSE, heartbeat_at = EXCLUDED.heartbeat_at, expires_at = EXCLUDED.expires_at
+          WHERE ${attempt.operation === "interaction-response"}
+            AND session_turn_leases.turn_id = EXCLUDED.turn_id
+            AND session_turn_leases.attempt_epoch = EXCLUDED.attempt_epoch - 1
+          RETURNING attempt_epoch
         `;
+        if (!lease.length) throw new RuntimeTurnAttemptOwnershipConflictError(sessionId, attempt, "active-write");
       } else if (turnAttempt?.type === "settle") {
         const settlement = turnAttempt.settlement;
         const updated = await sql<{ turn_id: string }[]>`
@@ -477,9 +464,15 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
             AND turn_id = ${settlement.turnId}
             AND attempt_epoch = ${settlement.attemptEpoch}
             AND status IN ('preparing', 'running', 'waiting', 'cancelling')
+            AND attempt_epoch = (SELECT MAX(attempt_epoch) FROM session_turn_attempts
+              WHERE session_id = ${sessionId} AND turn_id = ${settlement.turnId})
+            AND (status = 'waiting' OR EXISTS (SELECT 1 FROM session_turn_leases AS lease
+              WHERE lease.session_id = ${sessionId} AND lease.turn_id = ${settlement.turnId}
+                AND lease.attempt_epoch = ${settlement.attemptEpoch} AND lease.expires_at > NOW()))
           RETURNING turn_id
         `;
-        if (updated.length !== 1) throw new Error("Runtime Turn attempt settlement lost ownership");
+        if (updated.length !== 1)
+          throw new RuntimeTurnAttemptOwnershipConflictError(sessionId, settlement, "active-write");
       } else if (turnAttempt?.type === "checkpoint") {
         const record = turnAttempt.checkpoint;
         const [owner] = await sql<{ attempt_epoch: number; status: string }[]>`
@@ -489,7 +482,7 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
             ON lease.session_id = attempt.session_id
            AND lease.turn_id = attempt.turn_id
            AND lease.attempt_epoch = attempt.attempt_epoch
-          WHERE attempt.session_id = ${sessionId} AND attempt.turn_id = ${record.coveredTurnId}
+          WHERE attempt.session_id = ${sessionId} AND attempt.turn_id = ${record.turnId}
             AND lease.expires_at > NOW()
           ORDER BY attempt.attempt_epoch DESC
           LIMIT 1

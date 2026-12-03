@@ -3,7 +3,7 @@
 Follow the current [Agent Runtime decision](../../docs/ADR/agent-runtime.md). This
 portable package is consumed by Runtime server and the Electron utility process.
 
-- Own the only durable `SessionKernel` and Turn/ModelRun/Call/Interaction state
+- Own the only durable `SessionProgram` and Turn/ModelRun/Call/Interaction state
   machine, AI SDK single-ModelRun adapter, delivery inbox,
   context/instruction projection, tool manifest/outcome,
   local Call executor, execution authority, Interaction/approval policy and

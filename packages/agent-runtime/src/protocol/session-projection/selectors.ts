@@ -2,7 +2,16 @@ import type { ErrorInfo } from "#protocol/session-events/envelope.js";
 import type { CallOwner, Capability } from "#protocol/session-events/families/call.js";
 import type { InteractionSubject } from "#protocol/session-events/families/interaction.js";
 import { displayTitle } from "#protocol/session-projection/display-name.js";
-import { type Family, isOpen, openUnder, ownerOf, type Ref, refOf, rowOf } from "#protocol/session-projection/tree.js";
+import {
+  type Family,
+  isOpen,
+  openUnder,
+  ownerOf,
+  type Ref,
+  refOf,
+  rowOf,
+  turnOf,
+} from "#protocol/session-projection/tree.js";
 
 import type {
   CallRow,
@@ -143,6 +152,21 @@ export function answeredInteractionIds(view: SessionView): ReadonlySet<string> {
       .filter((row) => row.status === "admitted")
       .map((row) => row.interactionId),
   );
+}
+
+/** Input status remains addressable by the Turn it was submitted against, even after a queued successor consumes it. */
+export function turnInputs(view: SessionView, turnId: string) {
+  return Object.values(view.deliveries).flatMap((delivery) => {
+    const source = delivery.source;
+    if (!source || !("turnInput" in source) || source.targetTurnId !== turnId) return [];
+    const state =
+      delivery.status === "admitted"
+        ? ("accepted" as const)
+        : delivery.status === "consumed" || delivery.outcome === "handled"
+          ? ("delivered" as const)
+          : ("not_delivered" as const);
+    return [{ delivery, mode: source.turnInput, state }];
+  });
 }
 
 export function queue(view: SessionView): readonly DeliveryRow[] {
@@ -398,12 +422,46 @@ function callOwnerRoot(view: SessionView, entry: CallRow): CallOwner | undefined
   return undefined;
 }
 
+/** Authenticated requester of the Delivery that started this Turn, including delegated work. */
+export function turnRequester(view: SessionView, turnId: string) {
+  const cause = view.turns[turnId]?.cause;
+  const delivery = cause && "deliveryId" in cause ? view.deliveries[cause.deliveryId] : undefined;
+  if (delivery?.principal?.type === "user") return delivery.principal;
+  if (
+    delivery?.principal?.type === "agent" &&
+    delivery.source &&
+    "channel" in delivery.source &&
+    delivery.source.onBehalfOf?.type === "user"
+  )
+    return delivery.source.onBehalfOf;
+  return undefined;
+}
+
+export function responderInAudience(interaction: InteractionRow, responder: DeliveryRow["principal"]): boolean {
+  return Boolean(
+    responder &&
+    interaction.audience?.principals.some(
+      (principal) =>
+        principal.id === responder.id && principal.type === responder.type && principal.issuer === responder.issuer,
+    ),
+  );
+}
+
 export function callTurn(view: SessionView, entry: CallRow): string | undefined {
   const owner = callOwnerRoot(view, entry);
   if (owner === undefined) return undefined;
   if ("turnId" in owner) return owner.turnId;
   if (!("modelRunId" in owner)) return undefined;
   return view.modelRuns[owner.modelRunId] === undefined ? undefined : modelRunTurn(view, owner.modelRunId);
+}
+
+/** An actor belongs to the Session. Its most recent assignment holds the Turn of the dispatching Call. */
+export function taskAssignmentTurn(view: SessionView, task: TaskRow): string | undefined {
+  const child = Object.values(view.childSessions).find(
+    (row) => "taskId" in row.owner && row.owner.taskId === task.taskId,
+  );
+  const call = view.calls[child?.deliveries?.at(-1)?.callId ?? task.startedBy.callId];
+  return call && callTurn(view, call);
 }
 
 export function callTask(view: SessionView, entry: CallRow): string | undefined {
@@ -473,27 +531,6 @@ export function openWork(
   const ref = "session" in owner ? "session" : refOf(owner)!;
   const open = openUnder(view, ref);
   if (ref !== "session" && ref.family !== "turn" && isOpen(view, ref)) open.push(ref);
-  if (ref !== "session" && ref.family === "turn") {
-    const present = new Set(open.map((entry) => `${entry.family}:${entry.id}`));
-    for (const call of Object.values(view.calls)) {
-      if (call.status !== "settled" && callTurn(view, call) === ref.id && !present.has(`call:${call.callId}`)) {
-        open.push({ family: "call", id: call.callId });
-        present.add(`call:${call.callId}`);
-      }
-    }
-    for (const task of Object.values(view.tasks)) {
-      const starter = view.calls[task.startedBy.callId];
-      if (
-        task.status === "running" &&
-        starter !== undefined &&
-        callTurn(view, starter) === ref.id &&
-        !present.has(`task:${task.taskId}`)
-      ) {
-        open.push({ family: "task", id: task.taskId });
-        present.add(`task:${task.taskId}`);
-      }
-    }
-  }
   const rows = <F extends Family>(family: F) =>
     open.flatMap((entry) => {
       const row = entry.family === family ? rowOf(view, family, entry.id) : undefined;
@@ -522,24 +559,27 @@ export function openWork(
       : []),
   ];
   return {
-    calls: rows("call"),
+    calls:
+      ref !== "session" && ref.family === "turn"
+        ? Object.values(view.calls).filter((call) => call.status !== "settled" && callTurn(view, call) === ref.id)
+        : rows("call"),
     contextChanges: rows("contextChange"),
     deliveries,
     interactions: rows("interaction"),
     responses: rows("response"),
     modelRuns: rows("modelRun"),
-    tasks: rows("task"),
+    tasks:
+      ref !== "session" && ref.family === "turn"
+        ? Object.values(view.tasks).filter(
+            (task) => task.status === "running" && taskAssignmentTurn(view, task) === ref.id,
+          )
+        : rows("task"),
   };
 }
 
-export function subjectTurn(view: SessionView, entry: InteractionRow): string | undefined {
-  const { subject } = entry;
-  if ("turnId" in subject) return subject.turnId;
-  if ("callId" in subject) {
-    const callRow = view.calls[subject.callId];
-    return callRow === undefined ? undefined : callTurn(view, callRow);
-  }
-  return undefined;
+export function subjectTurn(view: SessionView, entry: Pick<InteractionRow, "subject">): string | undefined {
+  const ref = refOf(entry.subject);
+  return ref && turnOf(view, ref);
 }
 
 function sameSubject(a: InteractionSubject, b: InteractionSubject): boolean {

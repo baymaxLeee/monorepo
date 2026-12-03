@@ -295,6 +295,7 @@ export const sessionModelRuns = pgTable(
       .references(() => sessions.id, { onDelete: "cascade" }),
     ownerType: text("owner_type").notNull(),
     ownerId: text("owner_id").notNull(),
+    continuationJson: jsonb("continuation_json").$type<{ reason: "length"; ordinal: number }>(),
     settingsRevision: bigint("settings_revision", { mode: "bigint" }).notNull(),
     status: text("status").notNull(),
     ordinal: bigint("ordinal", { mode: "number" }),
@@ -770,7 +771,7 @@ export const sessionPermissionGrants = pgTable(
       .notNull()
       .references(() => sessions.id, { onDelete: "cascade" }),
     turnId: text("turn_id").notNull(),
-    sourceInteractionId: text("source_interaction_id").notNull(),
+    sourceCallId: text("source_call_id").notNull(),
     scope: text("scope").notNull(),
     authorityJson: jsonb("authority_json").$type<unknown>().notNull(),
     authorityDigest: text("authority_digest").notNull(),
@@ -787,11 +788,11 @@ export const sessionPermissionGrants = pgTable(
   },
   (t) => [
     primaryKey({ columns: [t.sessionId, t.id] }),
-    uniqueIndex("ux_session_permission_grants_source").on(t.sessionId, t.sourceInteractionId),
+    uniqueIndex("ux_session_permission_grants_source").on(t.sessionId, t.sourceCallId),
     foreignKey({ columns: [t.sessionId, t.turnId], foreignColumns: [sessionTurns.sessionId, sessionTurns.id] }),
     foreignKey({
-      columns: [t.sessionId, t.sourceInteractionId],
-      foreignColumns: [sessionInteractions.sessionId, sessionInteractions.id],
+      columns: [t.sessionId, t.sourceCallId],
+      foreignColumns: [sessionCalls.sessionId, sessionCalls.id],
     }).onDelete("cascade"),
     foreignKey({
       columns: [t.sessionId, t.introducedPosition],
@@ -895,7 +896,6 @@ export const sessionChildSessions = pgTable(
     ownerType: text("owner_type").notNull(),
     ownerId: text("owner_id").notNull(),
     name: text("name").notNull(),
-    stream: text("stream").notNull(),
     introducedPosition: bigint("introduced_position", { mode: "number" }).notNull(),
     introducedIndex: bigint("introduced_index", { mode: "number" }).notNull(),
     createdAt: timestamp("created_at", { mode: "date", withTimezone: true, precision: 6 }).notNull(),

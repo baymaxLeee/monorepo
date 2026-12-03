@@ -1,10 +1,10 @@
 import {
   reconcileOrphanedRuns,
-  reconcileDelegatedTasks,
+  wakePendingSessions,
   reconcileSandboxExecutions,
   resumeClaimedAgentRun,
   startOrphanRunReconciler,
-  startDelegationReconciler,
+  startSessionReconciler,
   startSandboxExecutionReconciler,
 } from "../application/agent/index.js";
 import type { ToolCatalog } from "../application/agent/tools/catalog.js";
@@ -19,10 +19,10 @@ export async function bootstrapServer(toolCatalog: ToolCatalog): Promise<void> {
     const recoverClaimed = (recovery: Parameters<typeof resumeClaimedAgentRun>[0]) =>
       resumeClaimedAgentRun(recovery, toolCatalog);
     await reconcileOrphanedRuns(recoverClaimed);
-    await reconcileDelegatedTasks(toolCatalog);
+    await wakePendingSessions(toolCatalog);
     await reconcileSandboxExecutions();
     startOrphanRunReconciler(recoverClaimed);
-    startDelegationReconciler(toolCatalog);
+    startSessionReconciler(toolCatalog);
     startSandboxExecutionReconciler();
     startAssetClaimRelay();
     markBootReady();

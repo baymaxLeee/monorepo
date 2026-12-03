@@ -14,6 +14,7 @@ import {
 } from "../../../application/agent/index.js";
 import type { TurnCapabilities } from "../../../application/agent/runs/capabilities.js";
 import { delegatedTaskTrace } from "../../../application/agent/runs/delegation.js";
+import { wakeSessionTurn } from "../../../application/agent/runs/run.js";
 import type { ToolCatalog } from "../../../application/agent/tools/catalog.js";
 import { RequestError } from "../../../application/errors.js";
 import { callSessionAppTool } from "../../../application/mcp-app-call.js";
@@ -176,11 +177,15 @@ export function createAgentsRoutes(dependencies: { toolCatalog: ToolCatalog }) {
         ...payload.capabilities,
         ...(payload.client_capabilities?.ui_agent ? { client: { uiAgent: payload.client_capabilities.ui_agent } } : {}),
       } satisfies TurnCapabilities;
+      const principalId = c.req.header("X-Authenticated-User-ID");
+      if (!principalId) return c.json({ code: "unauthorized", message: "authenticated requester is required" }, 401);
       return createAgentRunResponse(
         sessionId,
         [payload.message],
         {
           capabilities,
+          principal: { type: "user", id: principalId },
+          source: { channel: "chat" },
           trigger: payload.trigger,
           messageId: payload.messageId,
           expectedRevision: payload.expected_revision,
@@ -208,16 +213,20 @@ export function createAgentsRoutes(dependencies: { toolCatalog: ToolCatalog }) {
     const runId = c.req.param("runId");
     const payload = c.req.valid("json");
     if (payload.expected_run_id !== runId) throw new RequestError("expected agent run does not match route");
+    const principalId = c.req.header("X-Authenticated-User-ID");
+    if (!principalId) return c.json({ code: "unauthorized", message: "authenticated requester is required" }, 401);
     const input = await acceptAgentRunInput(
       {
         sessionId,
         runId,
+        principalId,
         clientMessageId: payload.client_message_id,
         mode: payload.mode,
         parts: payload.parts,
       },
       c.req.raw.signal,
     );
+    if (payload.mode === "follow-up") await wakeSessionTurn(runId, dependencies.toolCatalog);
     return c.json(input, 202);
   });
 

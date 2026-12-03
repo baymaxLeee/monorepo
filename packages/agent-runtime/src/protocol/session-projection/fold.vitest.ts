@@ -108,7 +108,7 @@ describe("the shared fold", () => {
           { type: "session.started", data: {} },
           {
             type: "delivery.admitted",
-            data: { deliveryId: "steer", parts, source: { control: "turn-input:follow-up" } },
+            data: { deliveryId: "steer", parts, source: { turnInput: "follow-up", targetTurnId: "turn-1" } },
           },
         ],
       },
@@ -478,7 +478,7 @@ describe("the shared fold", () => {
             type: "call.requested",
           },
           {
-            data: { name: "helper", owner: { callId: "c_0" }, sessionId: "child", stream: "" },
+            data: { name: "helper", owner: { callId: "c_0" }, sessionId: "child" },
             scope,
             type: "child.opened",
           },

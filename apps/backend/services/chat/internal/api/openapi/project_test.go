@@ -77,6 +77,15 @@ func TestProjectionPublishesInteractionTransport(t *testing.T) {
 		t.Fatal(err)
 	}
 	paths := object(contract["paths"])
+	for path, item := range paths {
+		for _, raw := range object(item) {
+			for _, parameter := range array(object(raw)["parameters"]) {
+				if object(parameter)["name"] == "X-Authenticated-User-ID" {
+					t.Fatalf("Chat exposes its internal Runtime identity header on %s", path)
+				}
+			}
+		}
+	}
 	operation := object(object(paths["/conversations/{conversation_id}/interactions/{interaction_id}/responses"])["post"])
 	if len(operation) == 0 {
 		t.Fatal("structured conversation Interaction response operation is missing")

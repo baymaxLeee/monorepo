@@ -1,8 +1,7 @@
 import type { InferToolSetContext, ToolResultOutput } from "@ai-sdk/provider-utils";
 import {
-  activePermissionGrants,
+  assertPermittedAction,
   buildInstructionPlan,
-  canonicalApprovalRequest,
   canonicalDigest,
   createModelRun,
   createModelStreamRetryPolicy,
@@ -12,12 +11,11 @@ import {
   isToolOutcome,
   projectSessionModelMessages,
   projectSessionUIMessages,
+  modelRunOutcome,
   ModelRunPreview,
   RuntimeContextChangeExecution,
-  RuntimeSessionExecution,
+  SessionExecution,
   sandboxDeniedSettlement,
-  sandboxRetryForCall,
-  SessionKernel,
   toolPolicyFromMetadata,
   runtimeTokenUsage,
   type ContextCompactionEvent,
@@ -25,15 +23,13 @@ import {
   type ApprovalReviewRequest,
   type ErrorInfo,
   type ExecutionPermit,
-  type ExecutionPolicyDecision,
-  type RuntimeCallExecutionSettlement,
   type RuntimeModelRunResult,
   type ModelRetryEvent,
   type RuntimeRecordedCall,
   type RuntimeRecordedContent,
-  type SessionKernelCallPlan,
-  type SessionKernelHost,
-  type SessionStepScope,
+  type SessionCallPlan,
+  type SessionHostPorts,
+  type SessionProgramScope,
   type StoredRuntimeSession,
   type Usage,
 } from "@repo/agent-runtime";
@@ -43,7 +39,6 @@ import type { ModelMessage, ToolSet, UIMessage, UIMessageChunk } from "ai";
 import type { ReasoningEffort } from "#runtime/provider-model";
 
 import { storageClient } from "../../../infrastructure/clients/storage.js";
-import type { MediaCapabilities } from "../../../infrastructure/provider/capability.js";
 import { createInferenceModel } from "../../inference/provider.js";
 import type { ModelRunSettingsReader } from "../../model-run-settings.js";
 import { getSessionAttachment, getSessionFile } from "../../session-files.js";
@@ -51,13 +46,15 @@ import { RunSandbox } from "../adapters/cloud-sandbox.js";
 import { sessionFileIdFromUrl } from "../context/file-parts.js";
 import {
   assertContextGeneration,
-  projectModelContext,
+  loadContextCheckpoint,
   resolveContextProjectionBinding,
+  workspaceContentDigest,
   type ContextProjectionBinding,
   type ExpectedContextGeneration,
 } from "../context/model-context.js";
+import { transformFilePartsForModel } from "../context/model-files.js";
 import { createPublishedAgentPartStream } from "../streams/native-parts.js";
-import { generateConversationTitlePart, type ConversationTitlePart } from "../title/generator.js";
+import { generateConversationTitle, conversationTitlePart, type ConversationTitlePart } from "../title/generator.js";
 import type { ToolCatalog } from "../tools/catalog.js";
 import type { RuntimeProviderCapability, TurnCapabilities } from "./capabilities.js";
 import type { RunLeaseToken } from "./physical.js";
@@ -89,7 +86,6 @@ export interface CloudKernelHostInput {
   readonly signal: AbortSignal;
   readonly originalMessages: readonly AnyUIMessage[];
   readonly assistantMessageId: string;
-  readonly workspaceGeneration: string;
   readonly conversationTitle?: {
     readonly userText: string;
     emit(part: ConversationTitlePart): void;
@@ -149,16 +145,6 @@ function effectClass(manifest: AgentToolManifest): "read" | "write" | "destructi
   }
 }
 
-function normalizedApproval(status: unknown): { readonly type: string; readonly reason?: string } {
-  if (status === undefined || status === "not-applicable") return { type: "not-applicable" };
-  if (typeof status === "string") return { type: status };
-  if (status && typeof status === "object" && typeof (status as { type?: unknown }).type === "string") {
-    const value = status as { type: string; reason?: unknown };
-    return { type: value.type, ...(typeof value.reason === "string" ? { reason: value.reason } : {}) };
-  }
-  return { type: "denied", reason: "tool policy returned an invalid decision" };
-}
-
 async function modelOutputForTool(definition: ToolSet[string], toolCallId: string, input: unknown, output: unknown) {
   const converted = definition.toModelOutput
     ? await definition.toModelOutput({ toolCallId, input, output })
@@ -173,8 +159,8 @@ function isAsyncIterable(value: unknown): value is AsyncIterable<unknown> {
 }
 
 /** Cloud owns transports and resources only. Every semantic decision and fact
- * is delegated to SessionKernelDriver and RuntimeSessionExecution. */
-export class CloudKernelHost implements SessionKernelHost, AsyncDisposable {
+ * is delegated to SessionProgram and SessionExecution. */
+export class CloudKernelHost implements SessionHostPorts, AsyncDisposable {
   readonly #input: CloudKernelHostInput;
   readonly #catalog: ResolvedCatalog;
   readonly #sandbox: RunSandbox;
@@ -204,7 +190,6 @@ export class CloudKernelHost implements SessionKernelHost, AsyncDisposable {
 
   static async create(input: CloudKernelHostInput): Promise<CloudKernelHost> {
     let host: CloudKernelHost | undefined;
-    const permissionGrants = activePermissionGrants((await input.session.load()).view, input.lease.runId);
     const skills = input.capabilities.skills.map((skill) => ({
       id: skill.id,
       name: skill.name,
@@ -236,7 +221,6 @@ export class CloudKernelHost implements SessionKernelHost, AsyncDisposable {
       { uiAgent: input.capabilities.client?.uiAgent === "ui-sdk" },
       {
         loadedTools: input.loadedToolNames,
-        permissionGrants,
         approvalReviewModel: (request, invoke) => {
           if (host === undefined) throw new Error("Cloud Kernel Host is not ready for policy review");
           return host.#runPolicyReviewModel(request, invoke);
@@ -264,6 +248,8 @@ export class CloudKernelHost implements SessionKernelHost, AsyncDisposable {
         environment: catalog.environment,
       }).render();
       host = new CloudKernelHost(input, catalog, sandbox, instructions, toolContext);
+      if (input.expectedContextGeneration)
+        assertContextGeneration(await host.recoveryBinding(), input.expectedContextGeneration);
       return host;
     } catch (error) {
       await Promise.allSettled([sandbox.dispose(), catalog.dispose()]);
@@ -271,19 +257,32 @@ export class CloudKernelHost implements SessionKernelHost, AsyncDisposable {
     }
   }
 
-  async bindExecution(turnId: string): Promise<{ readonly execution: RuntimeSessionExecution }> {
+  get titleModel() {
+    const title = this.#input.conversationTitle;
+    if (!title || title.userText.trim().length < 2) return undefined;
+    return {
+      modelId: this.#provider.model,
+      settingsRevision: Number(this.#input.modelRunSettings.snapshot().revision),
+      claim: async (modelRunId: string) => this.#claimProviderBoundary(modelRunId, await this.recoveryBinding()),
+      invoke: () =>
+        generateConversationTitle({ provider: this.#provider, userText: title.userText, signal: this.#input.signal }),
+      publish: (value: string) => title.emit(conversationTitlePart(value)),
+    };
+  }
+
+  async bindExecution(turnId: string): Promise<{ readonly execution: SessionExecution }> {
     if (turnId !== this.#input.lease.runId) {
       throw new Error(`physical attempt ${this.#input.lease.runId} cannot execute Turn ${turnId}`);
     }
     return {
-      execution: new RuntimeSessionExecution(
+      execution: new SessionExecution(
         this.#input.session.forTurnAttempt(turnId, Number(this.#input.lease.attemptEpoch)),
         turnId,
         Number(this.#input.lease.attemptEpoch),
         this.#catalog.catalogDigest,
         `${this.#input.authorizationMode}:${this.#input.modelRunSettings.snapshot().revision.toString()}`,
         this.#catalog.environment.permissions.profileId,
-        this.#input.workspaceGeneration,
+        await workspaceContentDigest(this.#input.lease.sessionId),
       ),
     };
   }
@@ -291,18 +290,16 @@ export class CloudKernelHost implements SessionKernelHost, AsyncDisposable {
   async recoveryBinding(): Promise<ContextProjectionBinding> {
     const projection = await this.#input.session.load();
     const messages = projectSessionUIMessages(projection.view) as AnyUIMessage[];
-    const binding = await resolveContextProjectionBinding({
+    return resolveContextProjectionBinding({
       sessionId: this.#input.lease.sessionId,
       historyRevision: projection.position,
       historyDigest: canonicalDigest(messages),
       instructionDigest: canonicalDigest(this.#instructions),
       toolCatalogDigest: this.#catalog.catalogDigest,
     });
-    assertContextGeneration(binding, this.#input.expectedContextGeneration);
-    return binding;
   }
 
-  async prepareModelRun(_action: Parameters<SessionKernelHost["prepareModelRun"]>[0], scope: SessionStepScope) {
+  async modelTransport(_action: Parameters<SessionHostPorts["modelTransport"]>[0], scope: SessionProgramScope) {
     const selected = this.#input.modelRunSettings.snapshot();
     if (selected.providerId !== this.#provider.id || selected.model !== this.#provider.model) {
       throw new Error("model settings changed without renewing the admitted provider capability");
@@ -315,90 +312,12 @@ export class CloudKernelHost implements SessionKernelHost, AsyncDisposable {
       signal: runSignal,
       emit: this.#input.emitModelRetry,
     });
-    const uiMessages = projectSessionUIMessages(scope.view) as AnyUIMessage[];
-    const contextChangeId = `context_${canonicalDigest({
-      attemptEpoch: this.#input.lease.attemptEpoch.toString(),
-      historyRevision: scope.view.position,
-      sessionId: this.#input.lease.sessionId,
-      turnId: this.#input.lease.runId,
-    })}`;
-    let latestContextTokens = 0;
-    const contextChange = new RuntimeContextChangeExecution(
-      this.#input.session.forTurnAttempt(this.#input.lease.runId, Number(this.#input.lease.attemptEpoch)),
-      contextChangeId,
-      this.#input.lease.runId,
-      { kind: "compaction", triggerInputTokens: () => latestContextTokens },
-    );
-    const contextUsage: number[] = [];
-    const completedToolCallIds = Object.values(scope.view.calls)
-      .filter((call) => call.status === "settled")
-      .map((call) => call.callId);
-    const projected = await projectModelContext({
-      owner: this.#input.lease,
-      sessionId: this.#input.lease.sessionId,
-      provider: this.#provider,
-      compactionModel: binding.model,
-      historyRevision: scope.view.position,
-      historyDigest: canonicalDigest(uiMessages),
-      instructionDigest: canonicalDigest(this.#instructions),
-      toolCatalogDigest: this.#catalog.catalogDigest,
-      abortSignal: runSignal,
-      messages: uiMessages,
-      tools: this.#catalog.tools,
-      instructions: this.#instructions,
-      compactionRetry: retry,
-      runCompactionModel: (invoke) =>
-        contextChange.runModel({
-          modelId: this.#provider.model,
-          settingsRevision: Number(selected.revision),
-          claim: async (modelRunId) => this.#claimProviderBoundary(modelRunId, await this.recoveryBinding()),
-          invoke,
-        }),
-      onContextUsage: (activeContextTokens) => {
-        latestContextTokens = activeContextTokens;
-        contextUsage.push(activeContextTokens);
-      },
-      onCompaction: this.#input.emitContextCompaction,
-      ...(completedToolCallIds.length > 0
-        ? { stepCheckpoint: { assistantId: this.#input.assistantMessageId, completedToolCallIds } }
-        : {}),
-      resolveCheckpointIdentity: (coveredThroughMessageId) => ({
-        contextChangeId,
-        coveredTurnId:
-          scope.view.turns[coveredThroughMessageId]?.turnId ??
-          scope.view.deliveries[coveredThroughMessageId]?.turnId ??
-          this.#input.lease.runId,
-      }),
-      commitCheckpoint: async ({ checkpoint, identity, binding: checkpointBinding }) => {
-        const at = new Date().toISOString();
-        await this.#input.session.commitContextCheckpoint(
-          { at, commitId: `${identity.contextChangeId}:completed` },
-          {
-            changeId: identity.contextChangeId,
-            coveredTurnId: identity.coveredTurnId,
-            turnAttemptEpoch: Number(this.#input.lease.attemptEpoch),
-            triggerInputTokens: latestContextTokens,
-            checkpoint,
-            binding: {
-              sourceHistoryRevision: checkpointBinding.historyRevision,
-              sourceHistoryDigest: checkpointBinding.historyDigest,
-              instructionDigest: checkpointBinding.instructionDigest,
-              toolCatalogDigest: checkpointBinding.toolCatalogDigest,
-              workspaceDigest: checkpointBinding.workspaceDigest,
-              compactorVersion: checkpointBinding.compactorVersion,
-              remoteBinding: checkpointBinding.remoteBinding,
-            },
-          },
-        );
-      },
-      expectedGeneration: this.#input.expectedContextGeneration,
-    });
-    for (const activeContextTokens of contextUsage) {
-      this.#input.emitContextUsage?.(activeContextTokens, this.#provider, projected.compacted);
-    }
-    const messages = projected.messages;
+    const [generation, stored] = await Promise.all([
+      this.recoveryBinding(),
+      loadContextCheckpoint(this.#input.lease.sessionId),
+    ]);
     const stepNumber =
-      _action.type === "invoke-model" ? _action.stepNumber : (scope.view.modelRuns[_action.modelRunId]?.ordinal ?? 0);
+      _action.type === "resume-model" ? (scope.view.modelRuns[_action.modelRunId]?.ordinal ?? 0) : _action.stepNumber;
     const toolsContext = Object.fromEntries(
       Object.entries(this.#catalog.tools)
         .filter(([, definition]) => "contextSchema" in definition && definition.contextSchema)
@@ -408,7 +327,25 @@ export class CloudKernelHost implements SessionKernelHost, AsyncDisposable {
       modelId: this.#provider.model,
       settingsRevision: Number(selected.revision),
       claim: async (modelRunId: string) => this.#claimProviderBoundary(modelRunId, await this.recoveryBinding()),
-      invoke: async (signal?: AbortSignal): Promise<RuntimeModelRunResult> => {
+      context: {
+        generation,
+        stored,
+        model: binding.model,
+        limits: this.#provider,
+        tools: this.#catalog.tools,
+        instructions: this.#instructions,
+        compactionRetry: retry,
+        onCompaction: this.#input.emitContextCompaction,
+        prepareRecent: (messages: AnyUIMessage[]) =>
+          transformFilePartsForModel(messages, {
+            sessionId: this.#input.lease.sessionId,
+            supportsImageInput: this.#provider.supportsImageInput,
+            signal: runSignal,
+          }),
+        onUsage: (tokens: number, compacted: boolean) =>
+          this.#input.emitContextUsage?.(tokens, this.#provider, compacted),
+      },
+      invoke: async (messages: ModelMessage[], signal?: AbortSignal): Promise<RuntimeModelRunResult> => {
         let step: ModelStepEvent | undefined;
         const runSignal = signal ?? this.#input.signal;
         const modelRetry = createModelStreamRetryPolicy({
@@ -431,7 +368,7 @@ export class CloudKernelHost implements SessionKernelHost, AsyncDisposable {
           },
         });
         const result = await agent.stream({
-          messages: [...messages],
+          messages,
           abortSignal: runSignal,
           experimental_sandbox: this.#sandbox,
         });
@@ -507,7 +444,7 @@ export class CloudKernelHost implements SessionKernelHost, AsyncDisposable {
     return tracked.value;
   }
 
-  async planCall(callId: string, scope: SessionStepScope): Promise<SessionKernelCallPlan> {
+  async planCall(callId: string, scope: SessionProgramScope): Promise<SessionCallPlan> {
     const call = scope.view.calls[callId];
     if (call === undefined) throw new Error(`Call ${callId} does not exist`);
     const manifest = this.#catalog.manifests.find((candidate) => candidate.name === call.capability.name);
@@ -523,36 +460,12 @@ export class CloudKernelHost implements SessionKernelHost, AsyncDisposable {
       throw new Error(`Runtime Call ${callId} targets non-executable tool ${call.capability.name}`);
     }
     const messages = await this.#modelMessages(scope);
-    const retry = sandboxRetryForCall(scope.view, callId);
-    const accepted = SessionKernel.acceptedCallApproval(scope.view, callId);
-    const frozen = accepted?.approvalPlan;
-    const policyRevision =
-      frozen?.policyRevision ??
-      `${this.#input.authorizationMode}:${this.#input.modelRunSettings.snapshot().revision.toString()}`;
-    const atomic =
-      accepted && frozen
-        ? {
-            action: frozen.action,
-            authority: frozen.authority,
-            input: call.input ?? {},
-            sandboxDenial: frozen.sandboxDenial,
-            decision: {
-              type: "approval" as const,
-              interactionId: accepted.interactionId,
-              subjectRevision: accepted.subjectRevision,
-              request: accepted.request,
-              ...(accepted.expiresAt === undefined ? {} : { expiresAt: accepted.expiresAt }),
-            },
-          }
-        : await this.#catalog.executor.planCall({
-            callId,
-            toolName: call.capability.name,
-            input: call.input ?? {},
-            toolMetadata: call.capability.metadata,
-            messages,
-            policyRevision,
-            ...(retry ? { retry } : {}),
-          });
+    const atomic = await this.#catalog.executor.planCall(
+      scope.view,
+      callId,
+      messages,
+      `${this.#input.authorizationMode}:${this.#input.modelRunSettings.snapshot().revision}`,
+    );
     return {
       execution: {
         callId,
@@ -562,8 +475,8 @@ export class CloudKernelHost implements SessionKernelHost, AsyncDisposable {
         authority: atomic.authority,
         action: atomic.action,
         effectClass: effectClass(manifest),
-        operationId: retry === undefined ? callId : `${callId}:retry:${retry.deniedAttemptId}`,
-        policy: policyRevision,
+        operationId: atomic.operationId,
+        policy: atomic.policyRevision,
         sandboxDenial: atomic.sandboxDenial,
       },
       decision: atomic.decision,
@@ -574,7 +487,7 @@ export class CloudKernelHost implements SessionKernelHost, AsyncDisposable {
           throw new Error(`Client Call ${callId} must be settled by an Interaction response`);
         }
         try {
-          this.#catalog.executor.assertExecutionPermit(permit, atomic);
+          assertPermittedAction(permit, callId, atomic);
           const output = await this.#executeTool(definition, call.callId, atomic.input, messages, permit, signal);
           const modelOutput = await modelOutputForTool(definition, callId, atomic.input, output);
           const denial = sandboxDeniedSettlement(call.capability.name, output, atomic.sandboxDenial);
@@ -602,48 +515,7 @@ export class CloudKernelHost implements SessionKernelHost, AsyncDisposable {
     };
   }
 
-  async beforeCompleteTurn(
-    action: Extract<Parameters<NonNullable<SessionKernelHost["beforeCompleteTurn"]>>[0], { type: "complete-turn" }>,
-  ): Promise<void> {
-    const title = this.#input.conversationTitle;
-    if (title === undefined || title.userText.trim().length < 2) return;
-    const changeId = `conversation-title_${canonicalDigest({
-      sessionId: this.#input.lease.sessionId,
-      source: title.userText,
-      turnId: action.turnId,
-    })}`;
-    const existing = (await this.#input.session.load()).view.contextChanges[changeId];
-    if (existing?.status === "settled") return;
-    const selected = this.#input.modelRunSettings.snapshot();
-    const context = new RuntimeContextChangeExecution(
-      this.#input.session.forTurnAttempt(action.turnId, Number(this.#input.lease.attemptEpoch)),
-      changeId,
-      action.turnId,
-      { kind: "conversation-title" },
-    );
-    const part = await generateConversationTitlePart({
-      provider: this.#provider,
-      userText: title.userText,
-      signal: this.#input.signal,
-      runModel: async (invoke) => {
-        const tracked = await context.runModel({
-          modelId: this.#provider.model,
-          settingsRevision: Number(selected.revision),
-          claim: async (modelRunId) => this.#claimProviderBoundary(modelRunId, await this.recoveryBinding()),
-          invoke: async () => {
-            const value = await invoke();
-            return { usage: runtimeTokenUsage(value.usage), value };
-          },
-        });
-        return tracked.value;
-      },
-    });
-    if (part !== null) title.emit(part);
-    const projection = await this.#input.session.load();
-    if (projection.view.contextChanges[changeId]?.status === "running") await context.complete();
-  }
-
-  async reconcileEffect(effect: Parameters<SessionKernelHost["reconcileEffect"]>[0]) {
+  async reconcileEffect(effect: Parameters<SessionHostPorts["reconcileEffect"]>[0]) {
     return {
       callId: effect.callId,
       outcome: "unknown" as const,
@@ -662,7 +534,7 @@ export class CloudKernelHost implements SessionKernelHost, AsyncDisposable {
     if (failures.length > 0) throw new AggregateError(failures, "Cloud Kernel Host cleanup failed");
   }
 
-  async #modelMessages(scope: SessionStepScope): Promise<readonly ModelMessage[]> {
+  async #modelMessages(scope: SessionProgramScope): Promise<readonly ModelMessage[]> {
     const signal = scope.signal ?? this.#input.signal;
     return projectSessionModelMessages(scope.view, {
       resolveFile: async (request) => {
@@ -800,8 +672,7 @@ export class CloudKernelHost implements SessionKernelHost, AsyncDisposable {
       stepNumber,
       finishReason: event.finishReason,
       generationId: event.response.id,
-      outcome:
-        event.finishReason === "interrupted" ? "interrupted" : event.finishReason === "error" ? "failed" : "completed",
+      outcome: modelRunOutcome(event.finishReason),
       parts,
       usage: runtimeUsage(event.usage),
     };

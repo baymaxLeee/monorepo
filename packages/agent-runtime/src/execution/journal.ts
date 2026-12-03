@@ -4,7 +4,7 @@ import type { CommitLine, ErrorInfo, Fact, Progress, StoredLine } from "../proto
 export interface RuntimeSessionCommit {
   /** Stable across retries of this logical write. */
   readonly commitId: string;
-  /** Canonical digest of `line`; the same id with another digest must fail closed. */
+  /** Canonical digest of `line`. A stale writer recomputes on the latest position. Reusing an id with different content at the current position fails. */
   readonly digest: string;
   readonly line: CommitLine<Fact>;
 }
@@ -78,6 +78,7 @@ export interface RuntimeContextCheckpointBinding {
 
 export interface RuntimeContextCheckpointRecord {
   readonly changeId: string;
+  readonly turnId: string;
   readonly coveredTurnId: string | null;
   readonly turnAttemptEpoch: number;
   readonly triggerInputTokens: number;

@@ -1,7 +1,8 @@
+export { importedSessionHistory, importSessionFork } from "./session/history.js";
 export { ActiveStreamProjection } from "./projection/active-stream.js";
 export { projectToolSources } from "./tools/research/source-stream.js";
 export { createModelRun } from "./execution/session/model-call.js";
-export { RuntimeContextChangeExecution } from "./execution/session/context-change.js";
+export { RuntimeContextChangeExecution } from "./session/context-execution.js";
 export type { ModelRunSettings } from "./execution/session/model-call-settings.js";
 export {
   StoredResponseChain,
@@ -17,7 +18,7 @@ export { remoteCheckpointSchema } from "./context/remote-compaction.js";
 export {
   RUNTIME_CONTEXT_PROJECTION_VERSION,
   type PersistedTurnRecoverySnapshot,
-} from "./execution/session/recovery.js";
+} from "./session/recovery/checkpoint.js";
 export {
   finalizeInterruptedMessages,
   finalizeInterruptedParts,
@@ -155,14 +156,10 @@ export {
 
 export {
   createModelApprovalReviewer,
-  type ApprovalReviewDecision,
   type ApprovalReviewModelRunner,
-  type ApprovalReviewOutcome,
   type ApprovalReviewRequest,
   type ApprovalReviewer,
-  type ApprovalRiskLevel,
-  type UserAuthorization,
-} from "./execution/approval-reviewer.js";
+} from "./execution/atomic/approval-reviewer.js";
 export { canonicalDigest } from "./protocol/canonical.js";
 export type {
   AppendCommitResult,
@@ -189,10 +186,10 @@ export {
   StoredRuntimeSession,
   type RuntimeSessionTransition,
   type RuntimeSessionTransitionInput,
-} from "./execution/runtime-session.js";
-export { resolveInteractionResponse, type ResolvedInteractionResponse } from "./execution/interaction-response.js";
+} from "./session/journal-session.js";
+export { resolveInteractionResponse, type ResolvedInteractionResponse } from "./session/interaction-response.js";
 export {
-  RuntimeSessionExecution,
+  SessionExecution,
   type RuntimeInteractionRequest,
   type RuntimeProviderCallSettlement,
   type RuntimeCallExecutionInput,
@@ -200,22 +197,35 @@ export {
   type RuntimeModelRunResult,
   type RuntimeRecordedCall,
   type RuntimeRecordedContent,
-} from "./execution/session-execution.js";
-export { SessionKernel, type SessionKernelAction } from "./execution/session/decision.js";
+} from "./session/execution.js";
+export { SessionCommands } from "./session/commands.js";
 export {
-  sandboxDeniedSettlement,
-  sandboxRetryForCall,
-  type SandboxDeniedSettlement,
-  type SandboxRetryPlan,
-} from "./execution/session/sandbox-retry.js";
+  LENGTH_CONTINUATION_PROMPT,
+  MAX_LENGTH_CONTINUATIONS,
+  type SessionAction,
+} from "./session/program/decision.js";
+export { sandboxDeniedSettlement, type SandboxViolation } from "./execution/atomic/escalation.js";
 export {
-  SessionKernelDriver,
-  type SessionKernelCallPlan,
-  type SessionKernelExecutionBinding,
-  type SessionKernelHost,
-  type SessionKernelStepResult,
-  type SessionStepScope,
-} from "./execution/session/turn-step.js";
+  SessionRecovery,
+  sessionCanProgress,
+  type RecoveryClaim,
+  type RecoverySettlement,
+} from "./session/recovery/interrupted-step.js";
+export { delegatedTaskControls, type DelegationSchedulerPort } from "./session/tasks/controls.js";
+export {
+  reconcileTask,
+  loadDelegatedTaskWork,
+  settleDelegatedTask,
+  type DelegatedTaskWork,
+} from "./session/tasks/scheduler.js";
+export { bootQueuedOwner } from "./session/program/owner-boot.js";
+export { SessionProgram, type SessionProgramStep } from "./session/program/program.js";
+export type {
+  SessionCallPlan,
+  SessionExecutionBinding,
+  SessionHostPorts,
+  SessionProgramScope,
+} from "./session/program/ports.js";
 export {
   assertSessionCallOwnership,
   assertSessionReadyForModel,
@@ -252,17 +262,12 @@ export {
 export type * from "./protocol/session-events/index.js";
 export { emptySessionView, foldLine, foldLines } from "./protocol/session-projection/index.js";
 export type * from "./protocol/session-projection/index.js";
-export { approvalBinding, approvedClearance } from "./harness/clearance.js";
 export {
   executionPermit,
-  planExecution,
-  requireExecutionPermit,
-  resumeApprovedExecution,
-  settleExecutionAttempt,
-  type ExecutionPlan,
+  assertPermittedAction,
   type ExecutionPermit,
   type ExecutionPolicyDecision,
-} from "./harness/call-executor.js";
+} from "./execution/atomic/permit.js";
 export {
   commitTransitions,
   fact,
@@ -270,9 +275,9 @@ export {
   toRuntimeSessionCommit,
   transition,
   type Transition,
-} from "./harness/session-machine/commit.js";
-export { claimEffect, settleEffect, type ClaimEffectResult } from "./harness/session-machine/effects.js";
-export { activePermissionGrants, grantPermission, revokePermission } from "./harness/session-machine/permissions.js";
+} from "./session/machine/commit.js";
+export { claimEffect, settleEffect, type ClaimEffectResult } from "./session/machine/effects.js";
+export { activePermissionGrants, revokePermission } from "./session/machine/permissions.js";
 export {
   admitAndSettleResponse,
   APPROVAL_ACCEPT_OPTION_ID,
@@ -281,105 +286,54 @@ export {
   canonicalPermissionGrantRequest,
   interactionResponseBinding,
   interactionResponseDecision,
-  settleResponse,
-  submitResponse,
   type AdmittedInteractionResponseCommand,
   type InteractionResponseCommand,
   type InteractionResponseBinding,
   type InteractionResponseIdentity,
-} from "./harness/session-machine/responses.js";
+} from "./session/machine/responses.js";
 export {
   admitAndReceive,
   admitTurnInput,
   cancelTurn,
   completeTurn,
   failTurn,
-  join,
-  pauseTurn,
   receive,
   selectSessionHistory,
   type ConsumedDelivery,
   type NewTurnDelivery,
-} from "./harness/session-machine/transitions.js";
+} from "./session/machine/transitions.js";
 export {
-  endTask,
   completeTaskAssignment,
   startTask,
   startTaskCall,
   type StartTaskInput,
   type TaskResult,
-} from "./harness/session-machine/tasks.js";
+} from "./session/machine/tasks.js";
 export {
-  compileAuthorizationMode,
-  CompiledAuthorizationMode,
   permissionProfileIdForAuthorizationMode,
   permissionProfileForAuthorizationMode,
   type AuthorizationMode,
-  type AuthorizationReviewDisposition,
-  type AuthorizationReviewKind,
-} from "./execution/authorization-mode.js";
+} from "./execution/atomic/policy/authorization-mode.js";
 export {
   applyAdditionalPermissions,
   clonePermissionProfile,
   compilePermissionProfile,
-  permissionProfileForEscalatedCommand,
-  permissionProfileHasDeniedReads,
   permissionProfileSummary,
-  BUILT_IN_PERMISSION_PROFILE_DANGER_FULL_ACCESS,
-  BUILT_IN_PERMISSION_PROFILE_READ_ONLY,
-  BUILT_IN_PERMISSION_PROFILE_WORKSPACE,
-  type ActivePermissionProfile,
-  type AdditionalPermissionProfile,
-  type BuiltInPermissionProfileId,
-  type FileSystemPermissionEntry,
-  type NetworkSandboxPolicy,
   type PermissionProfile,
-  type PermissionProfileId,
-  type SandboxPermissions,
-} from "./execution/permissions.js";
-export { canonicalizeShellCommand, ExecPolicy, type ExecApprovalRequirement } from "./execution/exec-policy.js";
+} from "./execution/atomic/policy/permissions.js";
+export { canonicalizeShellCommand, ExecPolicy } from "./execution/atomic/policy/exec-policy.js";
+
+export { permissionProfileFileAccess } from "./execution/atomic/policy/file-access.js";
+export { AtomicToolExecutor } from "./execution/atomic/executor.js";
 export {
-  createRequestPermissionsTool,
-  permissionsFromRequest,
-  permissionAuthoritySchema,
-  requestPermissionsArgs,
-  type RequestPermissionsInput,
-} from "./execution/request-permissions.js";
-export {
-  fileToolAccesses,
-  permissionProfileFileAccess,
-  permissionProfileForFileAccesses,
-  type FileAccess,
-  type FileAccessDecision,
-  type FileSystemPolicy,
-  type FileToolAuthority,
-  type FileToolName,
-} from "./execution/file-access.js";
-export {
-  AtomicToolExecutor,
-  type BashExecutionInput,
   type CommandOutputMetadata,
-  type CommandOutputStreamMetadata,
-  type CommandTermination,
-  type AtomicCommandResult,
   type SandboxAttempt,
   type SandboxAttemptResult,
-  type SandboxViolation,
-} from "./execution/atomic-tool-executor.js";
-export {
-  createExecutionHostManifests,
-  type ExecutionHost,
-  type ExecutionHostFileSystem,
-} from "./execution/host-tools.js";
-export { SessionServices } from "./execution/session-services.js";
-export { ProcessManager, type ProcessIdentity, type ProcessState } from "./execution/process-manager.js";
-export {
-  CommandSessions,
-  type ExecCommandOutput,
-  type ProcessIO,
-  type RetainedOutputReference,
-} from "./execution/command-sessions.js";
-export { bashArgs, commandForPolicy, type BashArgs, type BashCommandArgs } from "./execution/shell-tools.js";
+} from "./execution/process/sandbox-attempt.js";
+export { createExecutionHostManifests } from "./execution/effects/host-tools.js";
+export { SessionServices } from "./execution/process/session-services.js";
+export { ProcessManager } from "./execution/process/process-manager.js";
+export { type ProcessIO } from "./execution/process/command-sessions.js";
 
 export { findAppCallback, callMcpAppTool } from "./plugins/app-call.js";
 export { PluginManager } from "./plugins/manager.js";
@@ -402,3 +356,16 @@ export { escapeXmlText } from "./context/instructions/xml.js";
 export type { Experimental_SteeringOutcome as RuntimeInputOutcome } from "ai";
 
 export { startTurnTimer } from "./execution/timing.js";
+
+export { turnRequester, subjectTurn } from "./protocol/session-projection/selectors.js";
+
+export { planExecution } from "./session/machine/attempts.js";
+
+export { finalizeSessionTree, type SessionCleanupHost, settleOwnedTurn } from "./session/program/finalization.js";
+export { errorInfo as runtimeErrorInfo } from "./session/machine/facts.js";
+
+export { modelRunOutcome } from "./session/execution.js";
+
+export { turnInputs } from "./protocol/session-projection/selectors.js";
+
+export { callModelRun } from "./protocol/session-projection/selectors.js";

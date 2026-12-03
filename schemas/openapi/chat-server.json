@@ -3432,6 +3432,9 @@
             },
             "description": "input admitted for the active run"
           },
+          "401": {
+            "description": "Authenticated requester is required"
+          },
           "409": {
             "description": "the expected run is no longer active"
           }
@@ -4130,15 +4133,6 @@
               "minLength": 1,
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "X-Authenticated-User-ID",
-            "required": true,
-            "schema": {
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "requestBody": {
@@ -4377,6 +4371,9 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "Authenticated requester is required"
           },
           "409": {
             "content": {

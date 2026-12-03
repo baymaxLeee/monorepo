@@ -753,6 +753,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "X-Authenticated-User-ID",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "requestBody": {
@@ -797,6 +806,9 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "Authenticated requester is required"
           },
           "409": {
             "description": "the request was already claimed; resume a detached Turn or read the settled journal",
@@ -1278,6 +1290,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "X-Authenticated-User-ID",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "requestBody": {
@@ -1300,6 +1321,9 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "Authenticated requester is required"
           },
           "409": {
             "description": "the expected run is no longer active"

@@ -1,6 +1,12 @@
 import { canonicalDigest } from "../canonical.js";
 import { copyView, emptySessionView, foldReceivedEvent } from "../session-projection/fold.js";
-import { activeTurn, interactionOwner, subjectTurn, waiting } from "../session-projection/selectors.js";
+import {
+  activeTurn,
+  interactionOwner,
+  responderInAudience,
+  subjectTurn,
+  waiting,
+} from "../session-projection/selectors.js";
 import type { InteractionRow, SessionView } from "../session-projection/tables.js";
 import { type Family as TreeFamily, isOpen, openUnder, type Ref, refOf, rowOf } from "../session-projection/tree.js";
 import { FACT_CATALOG, isFactType, isKnownOutcome, isProgressType, isTerminalType, type Family } from "./catalog.js";
@@ -78,7 +84,7 @@ const ID_FIELDS: Readonly<Record<string, TreeFamily>> = {
   taskId: "task",
   turnId: "turn",
   clearanceInteractionId: "interaction",
-  sourceInteractionId: "interaction",
+  sourceCallId: "call",
 };
 
 function referencesOf(data: Readonly<Record<string, unknown>>, ownId: string): Ref[] {
@@ -397,6 +403,7 @@ export function createStreamChecker(
         if (
           response === undefined ||
           interaction?.status !== "open" ||
+          !responderInAudience(interaction, view.deliveries[response.deliveryId]?.principal) ||
           response.subjectRevision !== interaction.subjectRevision
         ) {
           fail("response-fence", `response "${fact.data.responseId}" was admitted outside its open subject revision.`);
@@ -439,6 +446,9 @@ export function createStreamChecker(
           if (
             approval?.status !== "settled" ||
             approval.outcome !== "accepted" ||
+            attempts.some((attempt) => attempt.clearanceInteractionId === fact.data.clearanceInteractionId) ||
+            approval.approvalPlan?.workspaceGeneration !== fact.data.workspaceGeneration ||
+            approval.approvalPlan.sandboxProfile !== fact.data.sandboxProfile ||
             approval.approvalBinding?.callId !== fact.data.callId ||
             approval.approvalBinding.actionDigest !== fact.data.actionDigest ||
             approval.approvalBinding.authorityDigest !== fact.data.authorityDigest ||
@@ -472,18 +482,36 @@ export function createStreamChecker(
         return;
       }
       case "permission.granted": {
-        const interaction = view.interactions[fact.data.sourceInteractionId];
-        const responseId =
-          interaction?.cause !== undefined && "responseId" in interaction.cause
-            ? interaction.cause.responseId
-            : undefined;
-        const response = responseId === undefined ? undefined : view.responses[responseId];
+        const call = view.calls[fact.data.sourceCallId];
         if (
+          call?.capability.name !== "request_permissions" ||
+          call.outcome !== "completed" ||
+          !call.cause ||
+          canonicalDigest(call.output ?? null) !==
+            canonicalDigest({ scope: fact.data.scope, permissions: fact.data.authority }) ||
+          canonicalDigest(fact.data.authority) !== fact.data.authorityDigest
+        ) {
+          fail("permission-source", "grant requires its settled permission Call");
+          return;
+        }
+        if ("policy" in call.cause) {
+          if (call.cause.policy !== fact.data.policyRevision) fail("permission-source", "grant policy mismatch");
+          return;
+        }
+        const accepted = "responseId" in call.cause && view.responses[call.cause.responseId];
+        const interaction = accepted ? view.interactions[accepted.interactionId] : undefined;
+        if (
+          !accepted ||
+          accepted.status !== "settled" ||
+          accepted.outcome !== "applied" ||
           interaction?.request.kind !== "permission-grant" ||
           interaction.status !== "settled" ||
           interaction.outcome !== "accepted" ||
-          response?.status !== "settled" ||
-          response.outcome !== "applied" ||
+          !("callId" in interaction.subject) ||
+          interaction.subject.callId !== call.callId ||
+          !interaction.cause ||
+          !("responseId" in interaction.cause) ||
+          interaction.cause.responseId !== accepted.responseId ||
           interaction.permissionBinding?.scope !== fact.data.scope ||
           canonicalDigest(interaction.permissionBinding.authority) !== fact.data.authorityDigest ||
           interaction.permissionBinding.authorityDigest !== fact.data.authorityDigest ||

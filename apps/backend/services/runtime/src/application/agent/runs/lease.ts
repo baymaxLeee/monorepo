@@ -17,13 +17,13 @@ import { RUN_LEASE_MS } from "./lease-policy.js";
 import {
   assertRunLease,
   cancelWaitingAgentRun,
-  claimOrphanedTurnRecovery,
+  claimCloudTurnRecovery,
   getAgentRunById,
   interruptRuns,
   listOrphanedRuns,
   requestAgentRunCancellation,
   settleInterruptedTurnRecovery,
-  type OrphanedTurnRecovery,
+  type CloudRecoveryClaim,
   type RunLeaseToken,
 } from "./physical.js";
 import { markSandboxExecutionsReleasing, reconcileSandboxExecutions } from "./sandbox-executions.js";
@@ -267,21 +267,19 @@ export async function cancelRun(sessionId: string, runId: string): Promise<boole
   return false;
 }
 
-export type ClaimedTurnRecoveryRunner = (
-  recovery: Extract<OrphanedTurnRecovery, { state: "claimed" }>,
-) => Promise<void>;
+export type ClaimedTurnRecoveryRunner = (recovery: Extract<CloudRecoveryClaim, { state: "claimed" }>) => Promise<void>;
 
 interface OrphanRunReconcilerDependencies {
   list(now: Date): ReturnType<typeof listOrphanedRuns>;
-  claim(runId: string, now: Date): ReturnType<typeof claimOrphanedTurnRecovery>;
+  claim(runId: string, now: Date): ReturnType<typeof claimCloudTurnRecovery>;
   markReleasing(input: Array<{ sessionId: string; turnId: string }>): Promise<void>;
   reconcileSandboxes(): Promise<void>;
-  settleInterrupted(recovery: Extract<OrphanedTurnRecovery, { state: "interrupted" }>): Promise<void>;
+  settleInterrupted(recovery: Extract<CloudRecoveryClaim, { state: "interrupted" }>): Promise<void>;
 }
 
 const orphanRunReconcilerDefaults: OrphanRunReconcilerDependencies = {
   list: listOrphanedRuns,
-  claim: claimOrphanedTurnRecovery,
+  claim: claimCloudTurnRecovery,
   markReleasing: markSandboxExecutionsReleasing,
   reconcileSandboxes: reconcileSandboxExecutions,
   settleInterrupted: settleInterruptedTurnRecovery,
@@ -298,7 +296,7 @@ export async function reconcileOrphanedRuns(
   }
   const outcomes = await Promise.all(orphaned.map(async (run) => ({ run, recovery: await deps.claim(run.id, now) })));
   const interrupted = outcomes.filter(
-    (outcome): outcome is typeof outcome & { recovery: Extract<OrphanedTurnRecovery, { state: "interrupted" }> } =>
+    (outcome): outcome is typeof outcome & { recovery: Extract<CloudRecoveryClaim, { state: "interrupted" }> } =>
       outcome.recovery?.state === "interrupted",
   );
   const claimed = outcomes.flatMap((outcome) => (outcome.recovery?.state === "claimed" ? [outcome.recovery] : []));

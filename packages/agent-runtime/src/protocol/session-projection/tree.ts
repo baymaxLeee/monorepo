@@ -127,8 +127,8 @@ export function parentOf(view: SessionView, ref: Ref): Ref | undefined {
       return attemptId === undefined ? undefined : { family: "attempt", id: attemptId };
     }
     case "permission": {
-      const interactionId = rowOf(view, "permission", ref.id)?.sourceInteractionId;
-      return interactionId === undefined ? undefined : { family: "interaction", id: interactionId };
+      const callId = rowOf(view, "permission", ref.id)?.sourceCallId;
+      return callId === undefined ? undefined : { family: "call", id: callId };
     }
     case "interaction":
       return refOf(rowOf(view, "interaction", ref.id)?.subject);
@@ -147,8 +147,8 @@ export function parentOf(view: SessionView, ref: Ref): Ref | undefined {
       if (row?.modelRunId !== undefined) return { family: "modelRun", id: row.modelRunId };
       return row?.turnId === undefined ? undefined : { family: "turn", id: row.turnId };
     }
-    case "turn":
     case "task":
+    case "turn":
       return undefined;
   }
 }
