@@ -101,7 +101,7 @@ call_id + input_digest + authority_digest + policy_revision
 
 它不能跨调用复用。Clearance 不是独立可写的持久实体；ExecutionAttempt 保存 action/authority/policy digest 与来源 Interaction 作为审计和恢复事实。Attempt running 且对应 Effect 已 claim 后，Runtime 才签发进程内、不可伪造且不可序列化复用的 ExecutionPermit；AtomicToolExecutor 和 host implementation 都必须消费并复核该 permit。审批、clearance、permit 因而只有同一个 durable owner。
 
-PermissionGrant 是 Turn 或 Session 范围的后续能力，例如精确文件路径或宿主明确声明可实施的 HTTP(S) network authority。`request_permissions` 可以产生 Grant，但 Grant 不直接结算发起它之后的任意 ToolCall；每次调用仍重新经过 policy。Grant 的唯一来源是已完成的权限 Call。人工决定通过 Call 的 response cause 追溯到 Interaction，自动决定保留 policy revision。Desktop 从签发 Call 的 ModelRun 读取设置版本，采样期间更新的设置从下一次采样生效。
+PermissionGrant 是 Turn 或 Session 范围的后续能力，例如精确文件路径或宿主明确声明可实施的 HTTP(S) network authority。`request_permissions` 按 Codex 的 `protocol/src/request_permissions.rs` 接收 `permissions` 和可选 `reason`，授权时长由审批响应选择，默认为当前 Turn。Grant 不直接结算发起它之后的任意 ToolCall；每次调用仍重新经过 policy。Grant 的唯一来源是已完成的权限 Call。人工决定通过 Call 的 response cause 追溯到 Interaction，自动决定保留 policy revision。Cloud 和 Desktop 均从签发 Call 的 ModelRun 读取设置版本，采样期间更新的设置从下一次采样生效。
 
 ### ToolEffect
 
@@ -120,7 +120,7 @@ PermissionGrant 是 Turn 或 Session 范围的后续能力，例如精确文件�
 7. typed filesystem denial 可以准备 exact-path authority 和新的 approval Interaction；批准前不启动升级 Attempt。network denial 在 endpoint enforcement 实现前直接 terminal；
 8. Call 最终只产生一个模型可见 ToolResult；随后 Runtime 才进入下一 ModelRun。
 
-同一 ModelRun 中互不冲突的调用可以并行。一个 Call 等待审批时，已获准且不依赖它的调用可以完成；ModelRun 产生的所有调用均 terminal 或明确转为 detached task 后才能进入下一模型采样。
+同一 ModelRun 中互不冲突的调用可以并行。共享 Runtime 先执行同批已获准的独立调用，再为待审批动作冻结 workspace 并打开 Interaction。云端交还独占 guest 前先发布它的文件修改，后续执行由新 attempt 接手。若子任务仍在使用 guest，则在同一 guest 上等待该审批，即使最后一个子任务先结束也保留它。ModelRun 产生的所有调用均 terminal 或明确转为 detached task 后才能进入下一模型采样。
 
 保留的终端由共享 executor 保存进程实例身份、原 Call/Attempt、启动命令和工作目录、工作区、实际沙箱和权限。后续 Bash Call 为本次 stdin 或 poll 取得自己的 permit。stdin 的审核以启动时的实际权限为准，权限变化或保留了额外授权时重新评估，无法施加当前禁止读取的路径时直接拒绝。输入在进程队列内再次检查实例和取消信号。
 
@@ -129,7 +129,7 @@ PermissionGrant 是 Turn 或 Session 范围的后续能力，例如精确文件�
 三档是同一个 policy engine 的 profile，不是三套执行器：
 
 - `ask-for-approval`：本地动作需要新增 authority 时询问；provider 原生搜索不伪装成 Bash 提权。
-- `risk-based-approval`：reviewer 对精确 Action 自动评估，包括 `request_permissions`；可 approve、deny 或 escalate。普通工具只有 approve 直接进入 Attempt；permission request 的 approve 在同一 commit 结算该 Call 并按请求 scope 授权，后续 Call 从 journal 读取有效 grant、deny 拒绝、escalate 才打开人工 Grant Interaction；reviewer 故障 fail closed。
+- `risk-based-approval`：reviewer 对精确 Action 自动评估，包括 `request_permissions`；可 approve、deny 或 escalate。approve 允许普通工具进入 Attempt。对 permission request，approve 在同一 commit 结算 Call 并授予当前 Turn 权限。后续 Call 从 journal 读取有效 grant。deny 拒绝请求，escalate 打开人工 Grant Interaction。跨 Turn 授权须由用户明确批准 Session scope。reviewer 故障时拒绝请求。
 - `full-access`：跳过普通人工审批，但仍保留 Call/Attempt journal、效果 claim、取消、宿主隔离和部署级网络策略。
 
 Cloud 的 full access 表示“宿主受管运行环境可以实施的最大权限”，不能通过关闭强制隔离来实现。Desktop 也不能退化为 Electron main 的不受限 `fs`/child process。

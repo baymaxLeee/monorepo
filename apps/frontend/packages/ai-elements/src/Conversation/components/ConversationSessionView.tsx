@@ -1,11 +1,20 @@
 import type { PromptInputRef } from "@repo/ai-elements/prompt-input";
 import { Button } from "@repo/design-system";
 import { getDesktopBridge } from "@repo/runtime/desktop";
-import { type MouseEvent, type RefObject, type ComponentProps, type ReactNode, useCallback, useState } from "react";
+import {
+  type MouseEvent,
+  type RefObject,
+  type ComponentProps,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useState,
+} from "react";
 
 import { useMessageFeedback } from "../hooks/useMessageFeedback";
 import { useSourceAction } from "../hooks/useSourceAction";
 import { MCPAppContext, type createMCPAppContext } from "../lib/mcp-app-context";
+import { ConversationHostContext, type ConversationHost } from "../lib/session-host";
 import { ChatImagePreview } from "./ChatImagePreview";
 import type { ActiveTodoList } from "./ChatPlanState";
 import { ChatStream } from "./ChatStream";
@@ -25,7 +34,7 @@ function openDesktopLink(event: MouseEvent<HTMLDivElement>) {
 }
 
 export function ConversationSessionView({
-  feedbackMode,
+  host,
   verifyFeedbackReply,
   title,
   headerAction,
@@ -33,11 +42,12 @@ export function ConversationSessionView({
   composer,
   overlay,
   pendingInputs,
+  onPendingInputsDelivered,
   promptRef,
   appContext,
   ...stream
 }: Omit<ComponentProps<typeof ChatStream>, "onFeedback" | "ratings"> & {
-  feedbackMode: "local" | "cloud";
+  host: ConversationHost;
   verifyFeedbackReply?: Parameters<typeof useMessageFeedback>[2];
   title: string;
   headerAction?: ReactNode;
@@ -50,7 +60,12 @@ export function ConversationSessionView({
 }) {
   const [activePlan, setActivePlan] = useState<ActivePlanState | null>(null);
   const conversationId = stream.conversationId;
-  const feedback = useMessageFeedback(feedbackMode, conversationId, verifyFeedbackReply);
+  const [deliveredIds, setDeliveredIds] = useState<ReadonlySet<string>>(() => new Set());
+  const outstanding = pendingInputs?.filter((input) => !deliveredIds.has(input.id));
+  useEffect(() => {
+    if (pendingInputs?.some((input) => deliveredIds.has(input.id))) onPendingInputsDelivered?.(deliveredIds);
+  }, [pendingInputs, deliveredIds, onPendingInputsDelivered]);
+  const feedback = useMessageFeedback(host.kind, conversationId, verifyFeedbackReply);
   const onActivePlanChange = useCallback(
     (plan: ActiveTodoList | null) => {
       setActivePlan((current) => {
@@ -75,19 +90,22 @@ export function ConversationSessionView({
       ) : (
         <h1 className="sr-only">{title}</h1>
       )}
-      <MCPAppContext.Provider value={appContext}>
-        <MCPAppComposer.Provider value={promptRef}>
-          <ChatStream
-            inputReceipts={pendingInputs?.filter((input) => input.state === "not_delivered")}
-            resolveSourceAction={resolveSourceAction}
-            {...stream}
-            ratings={feedback.query.data?.ratings}
-            onFeedback={feedback.query.data ? feedback.save : undefined}
-            onActivePlanChange={onActivePlanChange}
-          />
-        </MCPAppComposer.Provider>
-      </MCPAppContext.Provider>
-      <PendingInputStack inputs={pendingInputs?.filter((input) => input.state === "accepted") ?? []} />
+      <ConversationHostContext.Provider value={host}>
+        <MCPAppContext.Provider value={appContext}>
+          <MCPAppComposer.Provider value={promptRef}>
+            <ChatStream
+              inputReceipts={outstanding?.filter((input) => input.state === "not_delivered")}
+              resolveSourceAction={resolveSourceAction}
+              {...stream}
+              onPendingInputsDelivered={setDeliveredIds}
+              ratings={feedback.query.data?.ratings}
+              onFeedback={feedback.query.data ? feedback.save : undefined}
+              onActivePlanChange={onActivePlanChange}
+            />
+          </MCPAppComposer.Provider>
+        </MCPAppContext.Provider>
+      </ConversationHostContext.Provider>
+      <PendingInputStack inputs={outstanding?.filter((input) => input.state === "accepted") ?? []} />
       {feedback.query.isError && (
         <div role="alert" className="mx-auto flex items-center gap-2 text-sm">
           读取评价失败

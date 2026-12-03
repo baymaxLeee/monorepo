@@ -1,6 +1,8 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 
+import { ConversationHostContext } from "../lib/session-host";
 import { ChatSubagents, ChildTaskTrace } from "./ChatSubagents";
 
 test("spawn is pending until the child starts", () => {
@@ -62,4 +64,35 @@ test("a developer task renders the model, steps, tool activity and final report"
   expect(screen.getByText("Run focused tests")).toBeTruthy();
   expect(screen.getByText("查看调用内容")).toBeTruthy();
   expect(screen.getByText("测试通过")).toBeTruthy();
+});
+
+test("a local spawn reads its trace through the owning Desktop session", async () => {
+  const getDelegatedTaskTrace = vi.fn().mockResolvedValue({
+    name: "worker",
+    status: "cancelled",
+    model: "test",
+    steps: 1,
+    report: "",
+    tools: [],
+    error: "",
+  });
+  const client = new QueryClient();
+  render(
+    <QueryClientProvider client={client}>
+      <ConversationHostContext.Provider value={{ kind: "local", bridge: { getDelegatedTaskTrace } }}>
+        <ChatSubagents
+          conversationId="parent"
+          part={{
+            type: "tool-spawn_agent",
+            toolCallId: "spawn",
+            state: "output-available",
+            input: { task_name: "worker" },
+            output: { taskId: "task" },
+          }}
+        />
+      </ConversationHostContext.Provider>
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByRole("button", { name: /worker · 已中断 · 1 步/ })).toBeTruthy();
+  expect(getDelegatedTaskTrace).toHaveBeenCalledWith("parent", "task");
 });

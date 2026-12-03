@@ -128,3 +128,14 @@ func TestClientPropagatesCallerCancellation(t *testing.T) {
 		t.Fatal("inner request did not stop after caller cancellation")
 	}
 }
+
+func TestUnavailableRuntimeIsReportedAsAnUpstreamOutage(t *testing.T) {
+	server := httptest.NewServer(http.NotFoundHandler())
+	server.Close()
+	client := New(server.URL, "token")
+	_, err := client.Do(context.Background(), application.RuntimeRequest{Method: http.MethodPost, Path: "/local-inference/stream"})
+	var failure *application.Error
+	if !errors.As(err, &failure) || failure.Status != http.StatusServiceUnavailable || failure.Code != "runtime_unavailable" {
+		t.Fatalf("relay error = %v", err)
+	}
+}

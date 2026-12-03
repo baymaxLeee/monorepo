@@ -1,7 +1,7 @@
 import { allowArtifactNavigation } from "@repo/ai-elements/conversation/store/artifactNavigationGuard";
 import { create } from "zustand";
 
-export type LocalArtifact = { threadId: string; path: string };
+export type LocalArtifact = { sessionId: string; path: string };
 
 export const useLocalArtifact = create<{ selected: LocalArtifact | null }>(() => ({ selected: null }));
 

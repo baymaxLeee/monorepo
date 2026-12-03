@@ -12,8 +12,8 @@ type FileReadProcess = ReturnType<typeof spawn> & {
   stdout: NonNullable<ReturnType<typeof spawn>["stdout"]>;
   stderr: NonNullable<ReturnType<typeof spawn>["stderr"]>;
 };
-export function resourceName(scope: Pick<Scope, "session_id">): string {
-  const values = [scope.session_id];
+export function resourceName(scope: Pick<Scope, "session_id" | "environment">): string {
+  const values = [scope.environment?.session_id ?? scope.session_id];
   return `sandbox-${createHash("sha256").update(JSON.stringify(values)).digest("hex").slice(0, 40)}`;
 }
 
@@ -68,6 +68,11 @@ export class Engine {
   private creationTail: Promise<unknown> = Promise.resolve();
   private async admittedCreate(scope: Scope, signal?: AbortSignal) {
     signal?.throwIfAborted();
+    if (scope.environment) {
+      const id = resourceName(scope);
+      await this.assertOwner(id, scope.environment);
+      return this.bind(id, scope);
+    }
     const resources = await this.list();
     signal?.throwIfAborted();
     const existing = resources.find((resource) => resource.name === resourceName(scope));
@@ -160,7 +165,7 @@ export class Engine {
     }
     return JSON.parse(value) as Record<string, string>;
   }
-  private async assertResourceOwner(id: string, scope: Pick<Scope, "session_id">): Promise<number> {
+  private async assertResourceOwner(id: string, scope: Pick<Scope, "session_id" | "environment">): Promise<number> {
     if (id !== resourceName(scope)) throw new Error("sandbox scope mismatch");
     const labels = await this.inspect(id);
     if (labels[LABEL] !== "true" || labels[`${LABEL}.owner`] !== id) throw new Error("sandbox ownership mismatch");
@@ -421,7 +426,7 @@ export class Engine {
     await this.scopedControl(id, scope, { op: "destroy_scope" }, "resource");
     // Delete by the unforgeable scoped name; succeeds even when initialization
     // never completed. The manager namespace is dedicated to these resources.
-    await this.remove(id);
+    if (!scope.environment) await this.remove(id);
   }
   async list(): Promise<Array<{ name: string; labels: Record<string, string> }>> {
     if (this.config.backend === "docker") {

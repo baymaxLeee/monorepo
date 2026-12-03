@@ -94,7 +94,7 @@ function InteractionSessionView({
   });
   return (
     <ConversationSessionView
-      feedbackMode="cloud"
+      host={{ kind: "cloud" }}
       title="会话"
       chat={{} as Chat<ChatUIMessage>}
       interactionController={interactionController}
@@ -111,7 +111,7 @@ function InteractionSessionView({
 test("steering, settings, compaction and the collapsed todo survive transcript updates together", () => {
   render(
     <ConversationSessionView
-      feedbackMode="cloud"
+      host={{ kind: "cloud" }}
       title="会话"
       chat={{} as Chat<ChatUIMessage>}
       conversationId="conversation"

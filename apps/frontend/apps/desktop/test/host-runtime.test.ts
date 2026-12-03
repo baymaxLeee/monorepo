@@ -162,6 +162,30 @@ it("reads a long relay response across HTTP chunks and releases it at the native
   expect(child.messages).toHaveLength(12);
 });
 
+it("passes a temporarily unavailable inference relay to the kernel retry policy", async () => {
+  const child = new FakeUtilityProcess();
+  electron.fork.mockReturnValue(child);
+  new RuntimeHost(
+    "/app",
+    vi.fn().mockResolvedValue(Response.json({ code: "runtime_unavailable" }, { status: 503 })),
+    vi.fn(),
+  );
+  child.emit("message", { type: "inference", id: "offline", body: {} });
+  await vi.waitFor(() =>
+    expect(child.messages[0]).toMatchObject({
+      type: "inference-part",
+      part: {
+        type: "error",
+        error: {
+          code: "model_connection_failed",
+          reason: "provider_unavailable",
+          retryable: true,
+        },
+      },
+    }),
+  );
+});
+
 it("preserves a rejected inference response instead of reporting a model protocol error", async () => {
   const child = new FakeUtilityProcess();
   electron.fork.mockReturnValue(child);

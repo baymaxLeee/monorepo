@@ -11,7 +11,9 @@ import {
 import { getConversationDelegatedTaskTrace, type DelegatedTaskTrace } from "@repo/api/chat";
 import { useQuery } from "@tanstack/react-query";
 import { getToolName, type UIMessage } from "ai";
+import { useContext, useEffect, useRef } from "react";
 
+import { ConversationHostContext, SessionGeneratingContext } from "../lib/session-host";
 import { useToolDisclosure } from "./useToolDisclosure";
 
 type ToolPart = Extract<UIMessage["parts"][number], { toolCallId: string }>;
@@ -83,12 +85,23 @@ function ConnectedChildTrace({
   name: string;
   message?: string;
 }) {
+  const host = useContext(ConversationHostContext);
+  const generating = useContext(SessionGeneratingContext);
+  const wasGenerating = useRef(generating);
+  if (!host) throw new Error("缺少会话来源");
   const query = useQuery({
-    queryKey: ["chat", "delegated-task", conversationId, taskId],
+    queryKey: ["chat", host.kind, "delegated-task", conversationId, taskId],
     queryFn: ({ signal }) =>
-      getConversationDelegatedTaskTrace(conversationId, taskId, { signal, skipErrorNotify: true }),
-    refetchInterval: (q) => (q.state.data && q.state.data.status !== "running" ? false : 2000),
+      host.kind === "local"
+        ? host.bridge.getDelegatedTaskTrace(conversationId, taskId)
+        : getConversationDelegatedTaskTrace(conversationId, taskId, { signal, skipErrorNotify: true }),
+    refetchInterval: (q) => (!generating && q.state.data && q.state.data.status !== "running" ? false : 2000),
   });
+  const { refetch } = query;
+  useEffect(() => {
+    if (wasGenerating.current && !generating) void refetch();
+    wasGenerating.current = generating;
+  }, [generating, refetch]);
   return (
     <ChildTaskTrace
       trace={query.data}

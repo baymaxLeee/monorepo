@@ -16,6 +16,7 @@
     "zustand": "catalog:"
   },
   "devDependencies": {
+    "@repo/agent-runtime": "workspace:*",
     "@repo/shared": "workspace:*",
     "@typescript/native": "catalog:",
     "ai": "catalog:",

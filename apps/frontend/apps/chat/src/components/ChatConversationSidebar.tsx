@@ -8,7 +8,7 @@ import {
   Skeleton,
   useSidebar,
 } from "@repo/design-system";
-import { getDesktopBridge, type LocalThreadSummary } from "@repo/runtime/desktop";
+import { getDesktopBridge, type LocalSessionSummary } from "@repo/runtime/desktop";
 import { CloudIcon, PanelLeftCloseIcon, SquarePenIcon } from "lucide-react";
 import { memo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
@@ -30,18 +30,18 @@ export const ChatConversationSidebar = memo(function ChatConversationSidebar() {
   const openTrace = useChatStore((s) => s.openTracePanel);
   const closeMobile = () => setOpenMobile(false);
   const local = useLocalHistory(desktop);
-  const localItem = (thread: LocalThreadSummary) => {
-    const href = `/platform/chat/local/${thread.id}`;
+  const localItem = (sessionSnapshot: LocalSessionSummary) => {
+    const href = `/platform/chat/local/${sessionSnapshot.id}`;
     return {
       key: href,
       href,
-      title: thread.title,
+      title: sessionSnapshot.title,
       active: history.pathname === href,
-      workspace: thread.workspace,
-      updatedAt: thread.updatedAt,
+      workspace: sessionSnapshot.workspace,
+      updatedAt: sessionSnapshot.updatedAt,
       actions: (
         <ChatConversationActions
-          conversation={thread}
+          conversation={sessionSnapshot}
           nativeConfirmation
           onDelete={local.remove}
           onExport={local.download}
@@ -49,7 +49,7 @@ export const ChatConversationSidebar = memo(function ChatConversationSidebar() {
       ),
     };
   };
-  const localItems = local.threads.map(localItem);
+  const localItems = local.sessions.map(localItem);
   const cloudItems = (history.conversations ?? []).map((item) => {
     const href = `/platform/chat/conversations/${item.id}`;
     return {
@@ -157,7 +157,7 @@ export const ChatConversationSidebar = memo(function ChatConversationSidebar() {
                     const next = visible + HISTORY_PAGE_SIZE;
                     await Promise.all([
                       history.hasMore && (history.conversations?.length ?? 0) < next && history.loadMore(),
-                      local.hasMore && local.threads.length < next && local.loadMore(),
+                      local.hasMore && local.sessions.length < next && local.loadMore(),
                     ]);
                     setVisible(next);
                   }

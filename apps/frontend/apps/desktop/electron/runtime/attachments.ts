@@ -20,8 +20,8 @@ export const importAttachmentRequest = z.strictObject({
   bytes: z.instanceof(Uint8Array).refine((bytes) => bytes.byteLength <= MAX_FILE_BYTES),
 });
 
-export function attachmentDirectory(directory: string, threadId: string) {
-  return join(directory, "attachments", threadId);
+export function attachmentDirectory(directory: string, sessionId: string) {
+  return join(directory, "attachments", sessionId);
 }
 
 export async function selectedWorkspacePath(workspace: string, path: string, protectedPaths: string[]) {

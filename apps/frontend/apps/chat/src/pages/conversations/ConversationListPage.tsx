@@ -80,15 +80,21 @@ export function ConversationListPage() {
         if (!bridge) throw new Error("本地会话需要桌面应用");
         if (localAvailable !== true) throw new Error("本地执行环境不可用");
         if (!project) throw new Error("请先选择项目");
-        const thread = await bridge.createThread(project, selectedModelId, reasoningEffort, authorizationMode, []);
+        const sessionSnapshot = await bridge.createSession(
+          project,
+          selectedModelId,
+          reasoningEffort,
+          authorizationMode,
+          [],
+        );
         try {
-          const parts = await localPromptMessageParts(value, (file) => bridge.referenceFile(thread.id, file));
-          await bridge.send(thread.id, parts, randomId());
+          const parts = await localPromptMessageParts(value, (file) => bridge.referenceFile(sessionSnapshot.id, file));
+          await bridge.send(sessionSnapshot.id, parts, randomId());
         } catch (cause) {
-          await bridge.removeThread(thread.id).catch(() => {});
+          await bridge.removeSession(sessionSnapshot.id).catch(() => {});
           throw cause;
         }
-        void navigate(`/platform/chat/local/${thread.id}`);
+        void navigate(`/platform/chat/local/${sessionSnapshot.id}`);
         return;
       }
       const settings = JSON.stringify([selectedModelId, reasoningEffort, authorizationMode]);

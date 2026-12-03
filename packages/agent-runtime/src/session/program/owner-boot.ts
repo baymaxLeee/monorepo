@@ -1,15 +1,14 @@
 import type { RuntimeTurnAttemptRecord } from "../../execution/journal.js";
-import { canonicalDigest } from "../../protocol/canonical.js";
-import { activeTurn, queue } from "../../protocol/session-projection/selectors.js";
+import { activeTurn, canStartTurn, queue } from "../../protocol/session-projection/selectors.js";
 import type { SessionView } from "../../protocol/session-projection/tables.js";
 import type { StoredRuntimeSession } from "../journal-session.js";
-import { receive } from "../machine/transitions.js";
+import { receive, turnIdForDelivery } from "../machine/transitions.js";
 
 type PhysicalOwner = Pick<RuntimeTurnAttemptRecord, "ownerToken" | "settingsRevision" | "workspaceGeneration">;
 
 function nextDelivery(view: SessionView) {
   if (view.session.status !== "open" || activeTurn(view)) return undefined;
-  return queue(view)[0];
+  return queue(view).find(canStartTurn);
 }
 
 /** Eve's owner boot, backed by the host journal's atomic Turn/attempt claim.
@@ -21,7 +20,7 @@ export async function bootQueuedOwner(
   const loaded = await session.load();
   const delivery = nextDelivery(loaded.view);
   if (!delivery) return null;
-  const turnId = canonicalDigest({ sessionId: session.sessionId, deliveryId: delivery.deliveryId });
+  const turnId = turnIdForDelivery(session.sessionId, delivery.deliveryId);
   const physical = await prepareOwner();
   const startedAt = new Date().toISOString();
   const attempt: RuntimeTurnAttemptRecord = {

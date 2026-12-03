@@ -3,7 +3,7 @@ import { getToolName, isToolUIPart, type UIMessageChunk, type ProviderMetadata, 
 
 import type { JsonObject, JsonValue, UserPart } from "../protocol/session-events/index.js";
 import { eventsOfLine } from "../protocol/session-lines.js";
-import { callTurn, contentPartTurn, conversation } from "../protocol/session-projection/selectors.js";
+import { callTurn, contentPartTurn, conversation, isTurnFollowUp } from "../protocol/session-projection/selectors.js";
 import type {
   CallRow,
   ContentPartRow,
@@ -16,6 +16,7 @@ import {
   APPROVAL_DECLINE_OPTION_ID,
   interactionResponseBinding,
 } from "../session/machine/responses.js";
+import { GenerationSteered } from "../session/program/generation-steering.js";
 import { fileDataChunks } from "../tools/publication/artifacts.js";
 import { projectToolSources } from "../tools/research/source-stream.js";
 import type { RuntimeSessionCommit } from "./journal.js";
@@ -96,11 +97,15 @@ function importedMessages(delivery: DeliveryRow): RuntimeUIMessage[] {
   });
 }
 
+function requestsApproval(request: InteractionRow["request"]): boolean {
+  return request.kind === "approval" || request.kind === "permission-grant";
+}
+
 function approvalForCall(view: SessionView, callId: string): InteractionRow | undefined {
   return Object.values(view.interactions)
     .filter(
       (interaction) =>
-        interaction.request.kind === "approval" &&
+        requestsApproval(interaction.request) &&
         "callId" in interaction.subject &&
         interaction.subject.callId === callId,
     )
@@ -406,8 +411,7 @@ export function projectSessionUIMessages(
           (left.consumedAt ?? left.introducedAt) - (right.consumedAt ?? right.introducedAt) ||
           (left.consumedIndex ?? left.introducedIndex) - (right.consumedIndex ?? right.introducedIndex),
       );
-    const inheritedInitial = openingDelivery(view, turn.turnId);
-    const initial = inheritedInitial ?? deliveries[0];
+    const initial = openingDelivery(view, turn.turnId);
     if (initial !== undefined) {
       messages.push(...importedMessages(initial));
       if ((initial.parts?.length ?? 0) > 0) {
@@ -432,7 +436,7 @@ export function projectSessionUIMessages(
       }
     }
     for (const delivery of deliveries) {
-      if (delivery === initial || (delivery.parts?.length ?? 0) === 0) continue;
+      if (delivery === initial || !isTurnFollowUp(delivery.source, turn.turnId) || !delivery.parts?.length) continue;
       if (
         delivery.status === "settled" &&
         (delivery.outcome === "ignored" || delivery.outcome === "refused" || delivery.outcome === "failed")
@@ -542,7 +546,7 @@ export function projectSessionInteractionBindings(
     const response = interactionResponseBinding(sessionId, interaction);
     const optionIds = new Set(interaction.request.options?.map((option) => option.id) ?? []);
     const approvalOptions =
-      interaction.request.kind === "approval" &&
+      requestsApproval(interaction.request) &&
       optionIds.has(APPROVAL_ACCEPT_OPTION_ID) &&
       optionIds.has(APPROVAL_DECLINE_OPTION_ID)
         ? {
@@ -634,9 +638,35 @@ export class ModelRunPreview {
   constructor(
     private readonly modelRunId: string,
     private readonly emit: (chunk: UIMessageChunk) => void,
+    private readonly onOutput?: () => void,
   ) {}
 
-  write(chunk: UIMessageChunk) {
+  async publish(stream: ReadableStream<UIMessageChunk>, signal: AbortSignal) {
+    let stepStarted = false;
+    try {
+      await stream.pipeTo(
+        new WritableStream({
+          write: (chunk) => {
+            if (signal.reason instanceof GenerationSteered) return;
+            if (chunk.type === "start-step") stepStarted = true;
+            this.write(chunk);
+          },
+        }),
+      );
+    } finally {
+      if (stepStarted && signal.reason instanceof GenerationSteered) this.emit({ type: "reset-step" });
+    }
+  }
+
+  private write(chunk: UIMessageChunk) {
+    if (
+      (chunk.type === "text-delta" && chunk.delta.length > 0) ||
+      chunk.type.startsWith("tool-") ||
+      chunk.type === "file" ||
+      chunk.type === "source-url" ||
+      chunk.type === "source-document"
+    )
+      this.onOutput?.();
     if (chunk.type === "reset-step") {
       this.inputStarted.clear();
       this.reasoning.clear();
@@ -688,7 +718,7 @@ export function* committedSessionChunks(
   for (const event of eventsOfLine(commit.line, view.position - 1, commit.line.at)) {
     if (event.type === "delivery.consumed") {
       const { deliveryId, parts } = event.data;
-      if (event.data.turnId === turnId && parts.length && deliveryId !== openingDelivery(view, turnId)?.deliveryId) {
+      if (event.data.turnId === turnId && parts.length && isTurnFollowUp(view.deliveries[deliveryId]?.source, turnId)) {
         yield {
           type: "steering-message",
           id: deliveryId,
@@ -711,7 +741,7 @@ export function* committedSessionChunks(
     }
     if (event.type === "interaction.opened" || event.type === "interaction.settled") {
       const interaction = view.interactions[event.data.interactionId];
-      if (!interaction || interaction.request.kind !== "approval" || !("callId" in interaction.subject)) continue;
+      if (!interaction || !requestsApproval(interaction.request) || !("callId" in interaction.subject)) continue;
       const call = view.calls[interaction.subject.callId];
       if (!call || callTurn(view, call) !== turnId) continue;
       if (event.type === "interaction.opened") {

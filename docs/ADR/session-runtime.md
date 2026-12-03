@@ -77,7 +77,9 @@ Runtime 必须提供按 Session 查询持久化 messages 的能力，包含稳�
 
 materialized step snapshot、分支 revision 与终态必须一致衔接；查询竞争通过下一次权威补读覆盖，不从不完整 delta 猜测消息。Session revision 保护历史结构，不能让每个 token/Job 进度推进用户命令的共同前置条件。幂等查询先于新操作的版本检查，同键异参拒绝。
 
-同一 Session 最多一个 active Turn。steer 进入明确目标 Turn 的 inbox，queue 等待后续 Turn，二者不自动互换；accepted 不等于 delivered。待答工具或 Interaction 恢复同一 Turn。客户端只提交当前 waiting subject 的结构化 settlement，不能提交 server tool result、完整 assistant message 或覆盖 `toolCallId`。已提交的 UIMessage parts 始终以 journal 为权威。进程失联后旧 owner 的迟到写入由租约/执行代际拒绝。
+同一 Session 最多一个 active Turn。直接发送、排队领取和分叉导入都由共享核心根据 Session 与 Delivery 生成 32 位 Turn ID。回执进入父 Session 的收件箱，在父 Turn 的 Call 和 Interaction 处理完后送入模型。父 Turn 已结束时，回执等待下一次显式输入。每个 Turn 的首次可见回复前，定向补充可中断尚未发出工具调用的采样。Turn 结束后，两端都由共享领取逻辑检查队列。steer 进入明确目标 Turn 的 inbox，queue 等待后续 Turn，二者不自动互换；accepted 不等于 delivered。待答工具或 Interaction 恢复同一 Turn。客户端只提交当前 waiting subject 的结构化 settlement，不能提交 server tool result、完整 assistant message 或覆盖 `toolCallId`。已提交的 UIMessage parts 始终以 journal 为权威。进程失联后旧 owner 的迟到写入由租约/执行代际拒绝。
+
+上述投递边界沿用 Eve `f96304c72` 的 `harness/kernel.ts` 和 `harness/generation-steering.ts`：已发布的回复保护当前 Turn，工具输入保护当前采样。Agent 回执采用 Codex `1145028ae4` 的默认唤醒语义，`core/src/agent/control/completion.rs` 发出的结果带 `trigger_turn=false`，`core/src/session/input_queue.rs` 将其保留在邮箱。Codex 在 `core/src/context_manager/normalize.rs` 为中断的工具调用配对模型输出。本项目以 journal 为恢复依据。Runtime 撤下未返回工具结果的 Call 时，在结算提交中记录中止原因；重建模型历史时，同一 Call ID 的工具结果取该原因。已有工具执行结果保留其冻结的模型输出。
 
 一个用户任务始终保持唯一 `turns.id`。Interaction settlement 不新建 Turn，也不依赖浏览器重放 assistant message；它唤醒持久 parked work，并在需要新进程 owner 时追加 `turn_attempts.attempt_epoch`。`model_runs` 与 `calls` 保存模型签发事实， `execution_attempts` 保存实际执行 owner 和 authority。lease、execution 和 workspace writer 绑定当前物理 attempt；只有匹配 subject、clearance 和 epoch 的 settlement 可以推进 waiting Turn。
 
@@ -104,6 +106,10 @@ Desktop 使用 SQLite 实现同一 journal 与 interrupted-attempt ownership con
 controller 通过 Docker 或 Kubernetes adapter 管理 guest。生产 K8s 使用 gVisor、独立执行 namespace、网络策略、配额和 egress proxy；缺失隔离条件时启动/执行失败，不回退宿主机。未来若需要预热池、跨节点调度、快照迁移或高密度编排，可在同一 role contract 后替换 Go control plane；Go 组件仍是计算 adapter，不成为 Session 或 Agent owner。
 
 workspace 是 Session 的持久文件状态，guest 是临时计算资源。物理 guest 可在成功 finalization 后短时 retained，但执行权从不跨 attempt：Session 原子递增 `workspace_generation`，guest 的 process/file/snapshot/retain/destroy control 必须在同一操作内校验 `{ session_id, run_id, attempt_epoch, workspace_generation }`。命令以稳定 operation ID 创建/查询，响应丢失先查原命令；checkpoint 必须协调活跃写入。Job 如需文件计算，使用不可变输入与独立输出区，发布时按路径/revision CAS，冲突保留候选结果，不能覆盖用户或前台的新修改。
+
+云端委派沿用 Codex 的执行环境继承。根 Session 持有实际 guest，子任务和孙任务带自己的 Turn attempt 加入该 guest，共用同一个工作目录。每个成员的命令、取消和释放按自己的 attempt 校验。根 Session 负责工作区恢复与最终发布，子任务持有环境期间根 owner 可以等待 journal 活动。发给活跃 owner 的 Interaction 回复直接投递，已经停驻的 Turn 在回复事务里取得新的物理 owner。
+
+`wait_agent` 从当前 journal 位置订阅输入。投递给当前 Turn 的 follow-up 或子任务寄回的消息可以唤醒等待。排到下一轮的用户消息保留在队列中。
 
 清理责任必须持久化，server/controller 重启后仍能完成 finalization、retain 或 fenced destroy。成功路径冻结 workspace、提交 Storage/effect、`retain_scope` 后，attempt 才能以 `retained` 终态释放；保存或 retain 失败保持 `finalizing` 供 reconciler 重试。物理硬期限与容量回收仍有界，达到期限不得伪造保存成功。关闭 Session 拒绝新输入与 Job，取消未完成执行，保留历史和资产；删除是独立操作。fork 只复制完整历史切点及对应文件快照，不复制 guest、live Job、审批授权或副作用执行权。
 
@@ -155,7 +161,7 @@ Call 的执行细节由 `execution_attempts`、 `permission_grants` 和 `effects
 | `session_settings` | current | owner-attributed immutable revision；Session current、attempt next-step 与已执行 ModelRun 分别以显式 FK 指针绑定精确 revision |
 | `turns` | target core fact | Session 内的逻辑用户任务及终态；waiting 从 open Interaction 派生，数据库只允许一个 running Turn |
 | `turn_attempts` | current | 每次物理 owner 的单调 epoch、request/fingerprint、operation、history binding、waiting/终态 |
-| `turn_recovery_boundaries` | current | attempt-entry 与每个 model-step 的不可变、无 secret reconstruction snapshot；绑定 execution/capability digest 与 history/instruction/catalog/workspace/compactor/remote generation |
+| `turn_recovery_boundaries` | current | attempt 入口、每次模型调用前和等待交接时的不可变、无 secret reconstruction snapshot；绑定 execution/capability digest 与 history/instruction/catalog/workspace/compactor/remote generation |
 | `model_runs` | target core fact | 一次模型采样及其冻结 settings revision、请求和终态；物理恢复 owner 不改写该事实 |
 | `content_parts` | target core fact | Run 或 Turn 产生的完整 text/reasoning/result/file Part；流式 delta 不是恢复真源 |
 | `deliveries` | target core fact | message/answer/control 的 admitted/consumed/settled 生命周期；消费前可以没有 Turn，settlement 精确关联 subject |
@@ -174,7 +180,7 @@ Call 的执行细节由 `execution_attempts`、 `permission_grants` 和 `effects
 
 当前由数据库约束/事务承担的不变量包括：每个 Session 至多一个 `waiting/running/cancel_requested` logical Turn；每个 Turn 的 attempt epoch 唯一且递增；每个需要 guest 的 attempt 原子取得更大的 Session workspace generation；lease、step 和 Sandbox 精确绑定 attempt；tool-call identity 只在 logical Turn 内稳定且输入不可变；live workspace path 在 Session 内唯一，旧 writer/attempt 不能推进当前文件；artifact occurrence 只能引用同 Turn 已提交的 workspace effect；只有持有完整 immutable boundary 且 generation 未漂移的 replay-safe attempt 才能 claim recovery。跨 Storage/Sandbox/Workflow 的结果继续通过 intent + reconciliation 收敛，不伪造跨服务事务。
 
-`recovery boundary` 是以上权威行在 attempt admission 与每次 ModelRun 前冻结的 reconstruction snapshot，不复制 UIMessage transcript 或第二份可变状态机。恢复时交叉核对 Turn/attempt/journal/effect 与最后一个完整 boundary，并在进入模型前重新计算 context generation；stream chunk、Redis replay、provider response id、PID 与 Sandbox session id 都不能成为恢复真源。UIMessage 从 commit、Delivery、ContentPart、Call 与 CallResult 投影；客户端不能反向写入这份投影。
+`recovery boundary` 是以上权威行在 attempt admission、每次 ModelRun 前及物理 attempt 进入等待时冻结的 reconstruction snapshot，不复制 UIMessage transcript 或第二份可变状态机。云端先完成 sandbox 文件发布，再将当前历史和文件摘要与 waiting 状态写入同一事务。响应接手时继承这个等待点。恢复时交叉核对 Turn/attempt/journal/effect 与最后一个完整 boundary，并在进入模型前重新计算 context generation；stream chunk、Redis replay、provider response id、PID 与 Sandbox session id 都不能成为恢复真源。UIMessage 从 commit、Delivery、ContentPart、Call 与 CallResult 投影；客户端不能反向写入这份投影。
 
 一个用户任务只有一个 `turns.id`。Interaction settlement 沿用该身份；只有更换物理 owner 时才追加 `turn_attempts`。`model_runs`、`calls`、`execution_attempts` 和 `effects` 不允许恢复时把 terminal row 重置为 running；相同 identity 的异参写入直接冲突，unknown effect 只有对账或显式新操作可以推进。
 

@@ -1,7 +1,6 @@
 import { tool } from "ai";
 import { z } from "zod";
 
-import type { AdditionalPermissionProfile } from "../../execution/atomic/policy/permissions.js";
 import { defineAgentTool } from "../core/manifest.js";
 
 const paths = z.array(z.string().min(1)).min(1).max(32);
@@ -19,26 +18,12 @@ export const permissionAuthoritySchema = z
     message: "permission authority must include file or network access",
   });
 
-export const requestPermissionsArgs = z
-  .strictObject({
-    file_system: z.strictObject({ read: paths.optional(), write: paths.optional() }).optional(),
-    network: networkPermission.optional(),
-    justification: z.string().trim().min(1).max(2000),
-    scope: z.enum(["turn", "session"]).default("session"),
-  })
-  .transform(({ network, ...input }) => ({ ...input, ...(network ? { network } : {}) }))
-  .refine((input) => Boolean(input.file_system || input.network), {
-    message: "request at least one file or network permission",
-  });
+export const requestPermissionsArgs = z.strictObject({
+  permissions: permissionAuthoritySchema,
+  reason: z.string().trim().min(1).max(2000).optional(),
+});
 
 export type RequestPermissionsInput = z.infer<typeof requestPermissionsArgs>;
-
-export function permissionsFromRequest(input: RequestPermissionsInput): AdditionalPermissionProfile {
-  return {
-    ...(input.file_system ? { file_system: input.file_system } : {}),
-    ...(input.network ? { network: input.network } : {}),
-  };
-}
 
 export function createRequestPermissionsTool(network: "enabled" | "unsupported") {
   const supportsNetwork = network !== "unsupported";
@@ -47,7 +32,7 @@ export function createRequestPermissionsTool(network: "enabled" | "unsupported")
   return defineAgentTool(
     "request_permissions",
     tool({
-      description: `Request additional file authority${networkDescription}. Session grants are reused by later turns in this session; use scope \"turn\" only for one-off authority. Use absolute file paths.`,
+      description: `Request additional file authority${networkDescription}. The approval response sets the grant duration. Use absolute file paths.`,
       inputSchema: requestPermissionsArgs,
     }),
     {
@@ -58,7 +43,7 @@ export function createRequestPermissionsTool(network: "enabled" | "unsupported")
     },
     {
       summary: `Request reusable ${supportsNetwork ? "file or network" : "file"} authority before an operation needs it.`,
-      constraints: ["Authority cannot weaken protected-path denies. Use turn scope for one-off access."],
+      constraints: ["Authority cannot weaken protected-path denies."],
     },
   );
 }

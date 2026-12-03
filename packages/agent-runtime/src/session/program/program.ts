@@ -6,6 +6,7 @@ import type { RuntimeCallExecutionInput, RuntimeCallExecutionSettlement, Session
 import type { StoredRuntimeSession } from "../journal-session.js";
 import { LENGTH_CONTINUATION_PROMPT, decideSessionAction, type SessionAction } from "./decision.js";
 import { settleOwnedTurn } from "./finalization.js";
+import { sampleWithSteering } from "./generation-steering.js";
 import { prepareSessionModelContext } from "./model-context.js";
 import type { SessionCallPlan, SessionHostPorts, SessionProgramScope } from "./ports.js";
 
@@ -53,8 +54,25 @@ export class SessionProgram {
       case "wait-interaction":
       case "wait-client":
       case "wait-execution":
-      case "wait-tasks":
+      case "wait-tasks": {
+        const approvalOnAttachedWorkspace =
+          this.host.workspaceAttached &&
+          action.type === "wait-interaction" &&
+          action.interactionIds.some((id) => scope.view.interactions[id]?.approvalPlan !== undefined);
+        if (
+          this.host.waitWithDelegatedEnvironment &&
+          (approvalOnAttachedWorkspace || Object.values(scope.view.tasks).some((task) => task.status === "running"))
+        ) {
+          await this.host.waitWithDelegatedEnvironment(scope);
+          return { type: "recheck", action };
+        }
         return { type: "waiting", action };
+      }
+      case "receive-task-messages": {
+        const { execution } = await this.host.bindExecution(action.turnId, scope.view);
+        await execution.receiveTaskMessages(action.deliveryIds);
+        return { type: "progressed", action };
+      }
       case "apply-steering":
         await this.applySteering(action, scope.view);
         return { type: "progressed", action };
@@ -64,8 +82,7 @@ export class SessionProgram {
         await this.invokeModel(action, scope);
         return { type: "progressed", action };
       case "execute-calls":
-        await this.executeCalls(action, scope);
-        return { type: "progressed", action };
+        return { type: await this.executeCalls(action, scope), action };
       case "dispatch-client":
         await this.dispatchClientCalls(action, scope);
         return { type: "progressed", action };
@@ -104,7 +121,13 @@ export class SessionProgram {
         );
         try {
           const result = await change.runModel({ ...transport, completesChange: true });
-          if (result.title) transport.publish(result.title);
+          if (result.title) {
+            try {
+              transport.publish(result.title);
+            } catch {
+              // Title publication is a best-effort UI notification after the durable settlement.
+            }
+          }
         } catch (error) {
           signal?.throwIfAborted();
           if ((await this.session.load()).view.contextChanges[action.changeId]?.outcome !== "failed") throw error;
@@ -173,24 +196,41 @@ export class SessionProgram {
     const continuation =
       action.type === "continue-model" || scope.view.modelRuns[modelRunId]?.continuation !== undefined;
     if (continuation) messages.push({ role: "user", content: LENGTH_CONTINUATION_PROMPT });
-    const result = await run.invoke(messages, scope.signal);
-    await execution.recordModelRun(result);
+    const result = await sampleWithSteering(this.session, scope, action.turnId, (signal, onOutput) =>
+      run.invoke(messages, signal, onOutput),
+    );
+    await execution.recordModelRun(
+      result ?? {
+        stepNumber: action.type === "resume-model" ? scope.view.modelRuns[modelRunId]!.ordinal! : action.stepNumber,
+        outcome: "interrupted",
+        finishReason: "steered",
+      },
+    );
   }
 
   private async executeCalls(
     action: Extract<SessionAction, { readonly type: "execute-calls" }>,
     scope: SessionProgramScope,
-  ): Promise<void> {
-    const { execution } = await this.host.bindExecution(action.turnId, scope.view);
+  ): Promise<"progressed" | "waiting"> {
     const plans = await Promise.all(action.callIds.map((callId) => this.host.planCall(callId, scope)));
-    const ready: Array<{ readonly plan: SessionCallPlan; readonly input: RuntimeCallExecutionInput }> = [];
-    for (const plan of plans) {
+    const approvals: SessionCallPlan[] = [];
+    const ready: Array<{ execution: SessionExecution; plan: SessionCallPlan; input: RuntimeCallExecutionInput }> = [];
+    const prepare = async (plan: SessionCallPlan) => {
+      const { execution } = await this.host.bindExecution(action.turnId, scope.view, plan.execution.callId);
       const input = executionInput(execution, scope.view, plan.execution);
       await execution.planCallExecution({ ...input, decision: plan.decision });
+      return { execution, plan, input };
+    };
+    for (const plan of plans) {
+      if (plan.decision.type === "approval" && !scope.view.interactions[plan.decision.interactionId]) {
+        approvals.push(plan);
+        continue;
+      }
+      const prepared = await prepare(plan);
       const current = await this.session.load();
-      if (current.view.attempts[input.attemptId!]?.status === "running") ready.push({ plan, input });
+      if (current.view.attempts[prepared.input.attemptId!]?.status === "running") ready.push(prepared);
     }
-    const execute = async ({ plan, input }: (typeof ready)[number]) => {
+    const execute = async ({ execution, plan, input }: (typeof ready)[number]) => {
       scope.signal?.throwIfAborted();
       const claim = await execution.claimCallEffect({ ...input, effectInput: plan.effectInput });
       if (claim.type === "replay") {
@@ -214,14 +254,25 @@ export class SessionProgram {
     } else {
       for (const call of ready) await execute(call);
     }
+
+    if (!approvals.length) return "progressed";
+    scope.signal?.throwIfAborted();
+    // A sibling can both edit the workspace and lend it to a newly spawned task.
+    const { view } = await this.session.load();
+    const release =
+      this.host.releaseWorkspaceForApproval && !Object.values(view.tasks).some((task) => task.status === "running");
+    if (release) await this.host.releaseWorkspaceForApproval!();
+    for (const approval of approvals) await prepare(approval);
+    // Once released, even an immediate response must execute on a fresh owner.
+    return release ? "waiting" : "progressed";
   }
 
   private async dispatchClientCalls(
     action: Extract<SessionAction, { readonly type: "dispatch-client" }>,
     scope: SessionProgramScope,
   ): Promise<void> {
-    const { execution } = await this.host.bindExecution(action.turnId, scope.view);
     for (const callId of action.callIds) {
+      const { execution } = await this.host.bindExecution(action.turnId, scope.view, callId);
       const plan = await this.host.planCall(callId, scope);
       const input = executionInput(execution, scope.view, plan.execution);
       await execution.planCallExecution({ ...input, decision: { type: "allow", policy: "kernel-client-dispatch" } });

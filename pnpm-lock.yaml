@@ -1434,6 +1434,9 @@ importers:
         specifier: ^5.0.2
         version: 5.0.14(@types/react@19.3.0)(immer@11.1.18)(react@19.3.0)(use-sync-external-store@1.7.0(react@19.3.0))
     devDependencies:
+      '@repo/agent-runtime':
+        specifier: workspace:*
+        version: link:../../../../packages/agent-runtime
       '@repo/shared':
         specifier: workspace:*
         version: link:../shared

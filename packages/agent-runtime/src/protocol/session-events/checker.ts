@@ -13,6 +13,7 @@ import { FACT_CATALOG, isFactType, isKnownOutcome, isProgressType, isTerminalTyp
 import type { StoredLine } from "./envelope.js";
 import type { Fact, Progress } from "./facts.js";
 import type { CallStartedData } from "./families/call.js";
+import { approvedGrantScope } from "./families/permission.js";
 
 /** A way a session stream broke the event contract: where it happened, which rule, and why. */
 export interface Violation {
@@ -495,7 +496,8 @@ export function createStreamChecker(
           return;
         }
         if ("policy" in call.cause) {
-          if (call.cause.policy !== fact.data.policyRevision) fail("permission-source", "grant policy mismatch");
+          if (call.cause.policy !== fact.data.policyRevision || fact.data.scope !== "turn")
+            fail("permission-source", "automatic grant must match its policy and Turn");
           return;
         }
         const accepted = "responseId" in call.cause && view.responses[call.cause.responseId];
@@ -512,7 +514,8 @@ export function createStreamChecker(
           !interaction.cause ||
           !("responseId" in interaction.cause) ||
           interaction.cause.responseId !== accepted.responseId ||
-          interaction.permissionBinding?.scope !== fact.data.scope ||
+          !interaction.permissionBinding ||
+          approvedGrantScope(accepted.value?.data) !== fact.data.scope ||
           canonicalDigest(interaction.permissionBinding.authority) !== fact.data.authorityDigest ||
           interaction.permissionBinding.authorityDigest !== fact.data.authorityDigest ||
           interaction.permissionBinding.policyRevision !== fact.data.policyRevision ||

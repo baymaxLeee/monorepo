@@ -144,6 +144,9 @@ test("steering preempts blocked Calls and Interactions", () => {
     },
   });
 
+  Object.assign(view.deliveries.steer!, { source: { taskId: "task", callId: "spawn" } });
+  assert.equal(decideSessionAction(view).type, "wait-interaction");
+  Object.assign(view.deliveries.steer!, { source: { turnInput: "follow-up", targetTurnId: "turn-1" } });
   assert.deepEqual(decideSessionAction(view), {
     callIds: ["call-1"],
     deliveryIds: ["steer"],

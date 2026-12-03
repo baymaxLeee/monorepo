@@ -6,7 +6,13 @@ import { z } from "zod";
 
 import { inferenceConfigSchema } from "../contracts/inference.generated";
 import { appToolCall, cancelAppCall } from "./local-app-call";
-import { historyRequest, parseLocalUserMessageParts } from "./local-user-message";
+import {
+  historyRequest,
+  messageReference,
+  messageTargetRequest,
+  taskTraceRequest,
+  parseLocalUserMessageParts,
+} from "./local-user-message";
 import { importAttachmentRequest, workspaceFileRequest } from "./runtime/attachments";
 import { remoteMediaResultSchema } from "./runtime/media-tools";
 import { DesktopSessionManager } from "./runtime/session-manager";
@@ -167,15 +173,19 @@ async function dispatch(method: string, payload: unknown) {
       return runtime.openStream(idSchema.parse(payload));
     case "get": {
       const { id } = z.strictObject({ id: idSchema, cursor: z.string().min(1).max(128).optional() }).parse(payload);
-      return runtime.store.thread(id);
+      return runtime.store.snapshot(id);
+    }
+    case "getDelegatedTaskTrace": {
+      const p = taskTraceRequest.parse(payload);
+      return runtime.getDelegatedTaskTrace(p.id, p.taskId);
     }
     case "getFeedbackTarget": {
-      const p = z.strictObject({ id: idSchema, target: idSchema }).parse(payload);
+      const p = messageTargetRequest.parse(payload);
       return runtime.getFeedbackTarget(p.id, p.target);
     }
-    case "forkThread": {
-      const p = z.strictObject({ id: idSchema, target: idSchema }).parse(payload);
-      return runtime.forkThread(p.id, p.target);
+    case "forkSession": {
+      const p = messageTargetRequest.parse(payload);
+      return runtime.forkSession(p.id, p.target);
     }
     case "changeHistory": {
       const p = historyRequest.parse(payload);
@@ -215,7 +225,7 @@ async function dispatch(method: string, payload: unknown) {
       const p = z
         .object({
           id: idSchema,
-          expectedTurnId: idSchema,
+          expectedTurnId: messageReference,
           messageId: idSchema,
           parts: z.unknown().transform(parseLocalUserMessageParts),
           mode: z.enum(["follow-up", "next-turn"]),

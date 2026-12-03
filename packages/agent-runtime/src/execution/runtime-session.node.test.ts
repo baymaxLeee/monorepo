@@ -160,11 +160,10 @@ test("accepted request_permissions executes its grant after approval in the resp
   const store = new MemoryStore();
   const writer = new StoredRuntimeSession("session", store);
   const input = {
-    file_system: { write: ["/workspace/output.txt"] },
-    justification: "Write the requested output.",
-    scope: "session" as const,
+    permissions: { file_system: { write: ["/workspace/output.txt"] } },
+    reason: "Write the requested output.",
   };
-  const authority = { file_system: input.file_system };
+  const authority = input.permissions;
   await writer.transition({ commitId: "permission-request", at: "2026-12-02T00:00:00.000Z" }, () =>
     transition([
       fact("session.started", {}),
@@ -186,11 +185,10 @@ test("accepted request_permissions executes its grant after approval in the resp
           authority,
           authorityDigest: canonicalDigest(authority),
           policyRevision: "policy",
-          scope: input.scope,
         },
         request: {
           kind: "permission-grant",
-          prompt: input.justification,
+          prompt: input.reason,
           display: "confirmation",
           options: [
             { id: "accept", label: "Allow", style: "primary" },
@@ -212,7 +210,7 @@ test("accepted request_permissions executes its grant after approval in the resp
       idempotencyKey: "permission-click",
       interactionId: "permission-approval",
       subjectRevision: 1,
-      value: { optionId: "accept" },
+      value: { optionId: "accept", data: { scope: "session" } },
     },
     { principal: { id: "user", type: "user" }, source: { channel: "test" } },
     "2026-12-02T00:00:01.000Z",
@@ -227,7 +225,7 @@ test("accepted request_permissions executes its grant after approval in the resp
   assert.equal(view.calls.permissions?.outcome, "completed");
   assert.deepEqual(view.calls.permissions?.modelOutput, {
     type: "json",
-    value: { scope: input.scope, permissions: authority },
+    value: { scope: "session", permissions: authority },
   });
   assert.equal(Object.keys(view.attempts).length, 0);
   assert.equal(Object.keys(view.effects).length, 0);
@@ -238,7 +236,7 @@ test("accepted request_permissions executes its grant after approval in the resp
         idempotencyKey: "permission-click",
         interactionId: "permission-approval",
         subjectRevision: 1,
-        value: { optionId: "accept" },
+        value: { optionId: "accept", data: { scope: "session" } },
       },
       { principal: { id: "user", type: "user" }, source: { channel: "test" } },
       "2026-12-02T00:00:02.000Z",
@@ -728,7 +726,8 @@ test("a fork atomically imports one immutable transcript without admitting execu
   await assert.rejects(importSessionFork(session, [], principal), /different history/);
   const { view, position } = await session.load();
   assert.equal(position, 1);
-  assert.equal(view.turns["fork:forked"]?.outcome, "completed");
+  assert.match(view.session.latestTurnId!, /^[0-9a-f]{32}$/);
+  assert.equal(view.turns[view.session.latestTurnId!]?.outcome, "completed");
   assert.equal(view.deliveries["fork-delivery:forked"]?.outcome, "handled");
   assert.deepEqual(Object.keys(view.calls), []);
 });

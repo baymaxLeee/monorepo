@@ -6,6 +6,7 @@ import { and, asc, desc, eq } from "drizzle-orm";
 import { getDb } from "../../../infrastructure/persistence/index.js";
 import { sessionContextCheckpoints, sessionFiles } from "../../../infrastructure/persistence/schema.js";
 import { ConflictError } from "../../errors.js";
+import { delegationRootSessionId } from "../runs/delegation.js";
 export const CONTEXT_COMPACTOR_VERSION = RUNTIME_CONTEXT_PROJECTION_VERSION;
 
 export interface ContextProjectionBinding {
@@ -43,6 +44,7 @@ export function assertContextGeneration(
 }
 
 export async function workspaceContentDigest(sessionId: string) {
+  const rootSessionId = await delegationRootSessionId(sessionId);
   const workspaceRows = await getDb()
     .select({
       path: sessionFiles.workspacePath,
@@ -51,7 +53,7 @@ export async function workspaceContentDigest(sessionId: string) {
       sha256: sessionFiles.sha256,
     })
     .from(sessionFiles)
-    .where(and(eq(sessionFiles.sessionId, sessionId), eq(sessionFiles.workspaceState, "live")))
+    .where(and(eq(sessionFiles.sessionId, rootSessionId), eq(sessionFiles.workspaceState, "live")))
     .orderBy(asc(sessionFiles.workspacePath));
   return createHash("sha256")
     .update(

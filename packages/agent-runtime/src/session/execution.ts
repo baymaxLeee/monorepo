@@ -23,7 +23,7 @@ import { commitTransitions, fact, transition } from "./machine/commit.js";
 import type { Transition } from "./machine/commit.js";
 import { claimEffect, settleEffect, type ClaimEffectResult } from "./machine/effects.js";
 import { modelRunSettledFacts } from "./machine/facts.js";
-import { steer } from "./machine/transitions.js";
+import { receiveTaskMessages, steer } from "./machine/transitions.js";
 
 export interface RuntimeRecordedCall {
   readonly callId: string;
@@ -165,6 +165,13 @@ export class SessionExecution {
     readonly workspaceGeneration: string,
   ) {}
 
+  receiveTaskMessages(deliveryIds: readonly string[]) {
+    return this.session.transition(
+      { at: isoNow(), commitId: `${this.turnId}:task-inbox:${canonicalDigest(deliveryIds)}` },
+      (view) => receiveTaskMessages(view, this.turnId, deliveryIds),
+    );
+  }
+
   steerTurn(
     input: {
       readonly deliveryIds: readonly string[];
@@ -174,16 +181,7 @@ export class SessionExecution {
     at = isoNow(),
   ) {
     return this.session.transition({ at, commitId: `${this.turnId}:steer:${canonicalDigest(input)}` }, (view) =>
-      steer(view, {
-        turnId: this.turnId,
-        callIds: input.callIds,
-        interactionIds: input.interactionIds,
-        deliveries: input.deliveryIds.map((deliveryId) => {
-          const delivery = view.deliveries[deliveryId];
-          if (delivery === undefined) throw new Error(`Delivery ${deliveryId} is not admitted`);
-          return { deliveryId, history: delivery.history, parts: delivery.parts ?? [] };
-        }),
-      }),
+      steer(view, { ...input, turnId: this.turnId }),
     );
   }
 

@@ -1065,6 +1065,7 @@ CREATE TABLE public.session_turn_sandbox_executions (
     workspace_generation bigint NOT NULL CHECK (workspace_generation > 0),
     session_id text NOT NULL REFERENCES public.sessions(id) ON DELETE CASCADE,
     state varchar(20) NOT NULL,
+    environment jsonb,
     sandbox_id varchar(128),
     expires_at timestamptz,
     last_error text,

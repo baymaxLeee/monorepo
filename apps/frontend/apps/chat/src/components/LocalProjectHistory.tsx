@@ -1,9 +1,9 @@
 import { Button } from "@repo/design-system";
-import type { DesktopBridge, LocalThreadSummary, ThreadListQuery } from "@repo/runtime/desktop";
+import type { DesktopBridge, LocalSessionSummary, SessionListQuery } from "@repo/runtime/desktop";
 import { ChevronDownIcon, FolderClosedIcon, FolderOpenIcon } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 
-import { localThreadQueries } from "../hooks/localHistoryQueries";
+import { localSessionQueries } from "../hooks/localHistoryQueries";
 import { useCursorList } from "../hooks/useCursorList";
 import { ConversationHistoryList, type ConversationHistoryItem } from "./ConversationHistoryList";
 
@@ -15,7 +15,7 @@ export interface ProjectHistoryItem extends ConversationHistoryItem {
 const PROJECT_PAGE_SIZE = 40;
 type ProjectProps = {
   bridge: DesktopBridge;
-  toItem: (thread: LocalThreadSummary) => ProjectHistoryItem;
+  toItem: (sessionSnapshot: LocalSessionSummary) => ProjectHistoryItem;
   onSelect: () => void;
 };
 
@@ -28,15 +28,15 @@ function ProjectGroup({
 }: ProjectProps & { workspace: string; initiallyExpanded: boolean }) {
   const [expanded, setExpanded] = useState(initiallyExpanded);
   const read = useCallback(
-    async (cursor: ThreadListQuery["cursor"] | null, signal: AbortSignal) => {
+    async (cursor: SessionListQuery["cursor"] | null, signal: AbortSignal) => {
       signal.throwIfAborted();
-      const page = await bridge.listThreads({ workspace, ...(cursor && { cursor }) });
+      const page = await bridge.listSessions({ workspace, ...(cursor && { cursor }) });
       signal.throwIfAborted();
       return { items: page.items, next: page.nextCursor };
     },
     [bridge, workspace],
   );
-  const queryKey = useMemo(() => localThreadQueries.project(workspace), [workspace]);
+  const queryKey = useMemo(() => localSessionQueries.project(workspace), [workspace]);
   const { items, hasMore, loadMore, error, retry } = useCursorList(queryKey, read, expanded);
   const name = workspace.split(/[\\/]/).filter(Boolean).at(-1) || workspace;
   const Folder = expanded ? FolderOpenIcon : FolderClosedIcon;

@@ -670,6 +670,12 @@ export interface components {
       run_id: string;
       attempt_epoch: string;
       workspace_generation: string;
+      environment?: {
+        session_id: string;
+        run_id: string;
+        attempt_epoch: string;
+        workspace_generation: string;
+      };
     };
     SandboxStart: {
       scope: {
@@ -677,6 +683,12 @@ export interface components {
         run_id: string;
         attempt_epoch: string;
         workspace_generation: string;
+        environment?: {
+          session_id: string;
+          run_id: string;
+          attempt_epoch: string;
+          workspace_generation: string;
+        };
       };
       request_id: string;
       sandbox: {
@@ -769,6 +781,12 @@ export interface components {
         run_id: string;
         attempt_epoch: string;
         workspace_generation: string;
+        environment?: {
+          session_id: string;
+          run_id: string;
+          attempt_epoch: string;
+          workspace_generation: string;
+        };
       };
       request_id: string;
       /** @default  */

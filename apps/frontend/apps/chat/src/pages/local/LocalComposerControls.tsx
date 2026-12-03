@@ -1,9 +1,9 @@
 import { ContextUsage } from "@repo/ai-elements";
 import { ChatComposerControls, ExecutionPolicy } from "@repo/ai-elements/conversation";
-import type { LocalThread } from "@repo/runtime/desktop";
+import type { LocalSessionSnapshot } from "@repo/runtime/desktop";
 
 type LocalComposerState = Pick<
-  LocalThread,
+  LocalSessionSnapshot,
   "providerId" | "reasoningEffort" | "authorizationMode" | "status" | "contextUsage"
 >;
 
@@ -14,7 +14,7 @@ export function LocalComposerStartControls({
 }: {
   state: LocalComposerState;
   busy: boolean;
-  onAuthorizationModeChange: (authorizationMode: LocalThread["authorizationMode"]) => void;
+  onAuthorizationModeChange: (authorizationMode: LocalSessionSnapshot["authorizationMode"]) => void;
 }) {
   return (
     <>
@@ -35,7 +35,7 @@ export function LocalComposerEndControls({
   fallbackModel: { id: string; model: string };
   state: LocalComposerState;
   onModelChange: (providerId: string) => void;
-  onReasoningChange: (reasoningEffort: LocalThread["reasoningEffort"]) => void;
+  onReasoningChange: (reasoningEffort: LocalSessionSnapshot["reasoningEffort"]) => void;
 }) {
   return (
     <ChatComposerControls

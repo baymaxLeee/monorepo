@@ -9,7 +9,15 @@ import { toCommitLine, toRuntimeSessionCommit, transition, type Transition } fro
 import { claimEffect, settleEffect } from "./effects.js";
 import { canonicalApprovalRequest, admitAndSettleResponse } from "./responses.js";
 import { completeTaskAssignment, startTask } from "./tasks.js";
-import { admitAndReceive, cancelTurn, completeTurn, steer, receive } from "./transitions.js";
+import {
+  admitAndReceive,
+  admitTurnInput,
+  cancelTurn,
+  completeTurn,
+  receive,
+  receiveTaskMessages,
+  steer,
+} from "./transitions.js";
 
 const at = "2026-12-02T00:00:00.000Z";
 
@@ -102,24 +110,19 @@ test("ordinary text and file steering joins the active logical Turn", () => {
       turnId: "turn-1",
     }),
   );
-  admitted(view, "delivery-2");
-  apply(
-    view,
-    steer(view, {
-      turnId: "turn-1",
-      callIds: [],
-      interactionIds: [],
-      deliveries: [
-        {
-          deliveryId: "delivery-2",
-          parts: [
-            { kind: "text", text: "also inspect this" },
-            { kind: "file", mediaType: "text/plain", ref: "file-1" },
-          ],
-        },
-      ],
-    }),
-  );
+  const followUp = admitTurnInput(view, {
+    turnId: "turn-1",
+    deliveryId: "delivery-2",
+    mode: "follow-up",
+    principal: { id: "user", type: "user" },
+    parts: [
+      { kind: "text", text: "also inspect this" },
+      { kind: "file", mediaType: "text/plain", ref: "file-1" },
+    ],
+  });
+  assert.ok(!("replayOf" in followUp));
+  apply(view, followUp);
+  apply(view, steer(view, { turnId: "turn-1", callIds: [], interactionIds: [], deliveryIds: ["delivery-2"] }));
 
   assert.equal(view.session.turnCount, 1);
   assert.equal(view.deliveries["delivery-1"]?.turnId, "turn-1");
@@ -194,20 +197,11 @@ test("a spawned Task returns a receipt settling its Call and delivers its result
   assert.equal(view.deliveries["task-result-1"]?.status, "admitted");
   assert.throws(() => completeTurn(view, "turn-1"), /still owns open work/);
 
-  apply(
-    view,
-    steer(view, {
-      turnId: "turn-1",
-      callIds: [],
-      interactionIds: [],
-      deliveries: [
-        {
-          deliveryId: "task-result-1",
-          parts: [{ kind: "text", text: "done" }],
-        },
-      ],
-    }),
+  assert.throws(
+    () => steer(view, { turnId: "turn-1", callIds: [], interactionIds: [], deliveryIds: ["task-result-1"] }),
+    /not a pending follow-up/,
   );
+  apply(view, receiveTaskMessages(view, "turn-1", ["task-result-1"]));
   apply(view, completeTurn(view, "turn-1"));
 
   assert.equal(view.deliveries["task-result-1"]?.outcome, "handled");

@@ -24,6 +24,7 @@ import time
 import uuid
 from collections import OrderedDict
 from contextlib import suppress
+from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 DENIAL_SIGNATURES = (b"permission denied", b"operation not permitted", b"read-only file system")
@@ -518,6 +519,7 @@ class Output:
 class Process:
     def __init__(self, request, root, output_root, uid, gid, output_limit, max_timeout, expire, pids):
         self.id = uuid.uuid4().hex
+        self.scope = request.get("scope")
         self.request = {
             k: request.get(k)
             for k in (
@@ -849,6 +851,14 @@ class Process:
             self.writes[key] = (identity, True)
 
 
+@dataclass
+class DelegatedLease:
+    scope: dict
+    expires_at: int
+    requests: int = 0
+    closed: bool = False
+
+
 class Runtime:
     def __init__(
         self,
@@ -873,10 +883,12 @@ class Runtime:
         self.closed = False
         self.retained = False
         self.scope = None
+        self.members = {}
         self.scope_expires_at = 0
         self.scope_requests = 0
         self.binding = False
-        self.file_reads = set()
+        self.file_reads = {}
+        self.edit_owner = None
         self.workspace_edit = None
         self.workspace_edit_wait = workspace_edit_wait
         self.temp_root = pathlib.Path(temp_root) if temp_root is not None else None
@@ -892,12 +904,14 @@ class Runtime:
                 return {"ready": not self.closed and not self.binding, "retained": self.retained}
         if op == "bind_scope":
             return self.bind_scope(request)
-        self.begin_scope_request(request)
+        member = self.begin_scope_request(request)
         try:
             return self.scoped_request(request)
         finally:
             with self.lock:
                 self.scope_requests -= 1
+                if member is not None:
+                    member.requests -= 1
 
     def bind_scope(self, request):
         scope = request["scope"]
@@ -908,6 +922,19 @@ class Runtime:
         with self.lock:
             if self.binding:
                 raise ValueError("sandbox scope is superseded by a newer workspace generation")
+            if "environment" in scope:
+                if self.closed or scope["environment"] != self.scope or scope["session_id"] == self.scope["session_id"]:
+                    raise ValueError("sandbox scope is superseded")
+                previous = self.members.get(scope["session_id"])
+                if previous and previous.scope == scope:
+                    if previous.closed:
+                        raise ValueError("sandbox scope is superseded")
+                    previous.expires_at = expires_at
+                else:
+                    if previous and (not previous.closed or generation <= int(previous.scope["workspace_generation"])):
+                        raise ValueError("previous delegated sandbox scope is active or superseded")
+                    self.members[scope["session_id"]] = DelegatedLease(scope, expires_at)
+                return {"bound": True}
             current_generation = int(self.scope["workspace_generation"]) if self.scope is not None else 0
             if self.scope == scope:
                 if self.closed:
@@ -934,6 +961,7 @@ class Runtime:
                 reset_directory(self.temp_root, uid=0, gid=0, mode=0o1777)
             reset_directory(self.output_root, uid=0, gid=0)
             with self.lock:
+                self.members.clear()
                 self.processes.clear()
                 self.requests.clear()
                 self.scope = scope
@@ -949,17 +977,45 @@ class Runtime:
 
     def begin_scope_request(self, request):
         with self.lock:
-            if self.binding or request.get("scope") != self.scope:
+            scope = request.get("scope") or {}
+            member = None
+            deadline = self.scope_expires_at
+            if "environment" in scope:
+                member = self.members.get(scope["session_id"])
+                if self.closed or not member or member.scope != scope or member.closed:
+                    raise ValueError("sandbox scope is superseded")
+                deadline = min(deadline, member.expires_at)
+            elif scope != self.scope:
                 raise ValueError("sandbox scope is superseded by a newer workspace generation")
-            if not request.get("allow_expired", False) and int(time.time() * 1000) >= self.scope_expires_at:
+            if self.binding:
+                raise ValueError("sandbox scope is superseded by a newer workspace generation")
+            if not request.get("allow_expired", False) and int(time.time() * 1000) >= deadline:
                 raise ValueError("sandbox compute deadline expired")
             self.scope_requests += 1
+            if member is not None:
+                member.requests += 1
+            return member
 
     def scoped_request(self, request):
         op = request["op"]
         if op == "assert_scope":
             return {"bound": True}
+        scope = request["scope"]
+        if "environment" in scope and op in {"snapshot", "retain_scope"}:
+            raise ValueError("only the environment owner can finalize the workspace")
         if op == "destroy_scope":
+            if "environment" in scope:
+                with self.lock:
+                    member = self.members[scope["session_id"]]
+                    if member.requests > 1 or self.edit_owner == scope or scope in self.file_reads.values():
+                        raise ValueError("workspace operation in progress")
+                    member.closed = True
+                    processes = [p for p in self.processes.values() if p.scope == scope]
+                for process in processes:
+                    process.kill()
+                for process in processes:
+                    process.waiter.join(timeout=5)
+                return {"destroying": True}
             self.close()
             return {"destroying": True}
         if op == "retain_scope":
@@ -996,22 +1052,27 @@ class Runtime:
                     raise ValueError("workspace edit in progress")
                 if any(process.termination is None for process in self.processes.values()):
                     raise ValueError("workspace has an active process")
-                self.file_reads.add(token)
+                if token in self.file_reads and self.file_reads[token] != scope:
+                    raise ValueError("workspace read token mismatch")
+                self.file_reads[token] = scope
             return {"token": token}
         if op == "end_file_read":
             with self.lock:
-                self.file_reads.discard(request["token"])
+                token = request["token"]
+                if self.file_reads.get(token) == scope:
+                    del self.file_reads[token]
             return {"released": True}
         if op == "begin_workspace_edit":
             with self.lock:
                 if self.closed:
                     raise ValueError("sandbox is closing")
                 token = request["token"]
-                if self.workspace_edit not in (None, token):
+                if self.workspace_edit is not None and (self.workspace_edit != token or self.edit_owner != scope):
                     raise ValueError("workspace edit already in progress")
                 if self.file_reads:
                     raise ValueError("workspace read in progress")
                 self.workspace_edit = token
+                self.edit_owner = scope
             deadline = time.monotonic() + self.workspace_edit_wait
             while True:
                 with self.lock:
@@ -1020,18 +1081,20 @@ class Runtime:
                     if time.monotonic() >= deadline:
                         if self.workspace_edit == token:
                             self.workspace_edit = None
+                            self.edit_owner = None
                         raise ValueError("workspace has an active process")
                 time.sleep(0.05)
         if op == "end_workspace_edit":
             with self.lock:
                 token = request["token"]
-                if self.workspace_edit not in (None, token):
+                if self.workspace_edit is not None and (self.workspace_edit != token or self.edit_owner != scope):
                     raise ValueError("workspace edit token mismatch")
                 self.workspace_edit = None
+                self.edit_owner = None
             return {"released": True}
         if op == "start":
             with self.lock:
-                key = request["request_id"]
+                key = (scope["session_id"], scope["run_id"], scope["attempt_epoch"], request["request_id"])
                 if key in self.requests:
                     process = self.processes.get(self.requests[key])
                     if process is None:
@@ -1069,7 +1132,7 @@ class Runtime:
         else:
             with self.lock:
                 process = self.processes.get(request.get("session_id"))
-                if process is None:
+                if process is None or process.scope != scope:
                     raise ValueError("unknown process session")
                 self.processes.move_to_end(process.id)
             if op == "write":

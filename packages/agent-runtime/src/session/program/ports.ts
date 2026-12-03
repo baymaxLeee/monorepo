@@ -42,7 +42,12 @@ export interface SessionHostPorts {
     invoke(): Promise<{ title: string; usage: RuntimeTokenUsage }>;
     publish(title: string): void;
   };
-  bindExecution(turnId: string, view: Readonly<SessionView>): Promise<SessionExecutionBinding>;
+  readonly workspaceAttached?: boolean;
+  /** Publish edits and release an attempt-scoped workspace before freezing an approval. */
+  releaseWorkspaceForApproval?(): Promise<void>;
+  /** Keep a lent physical environment attached until the next committed Session change. */
+  waitWithDelegatedEnvironment?(scope: SessionProgramScope): Promise<void>;
+  bindExecution(turnId: string, view: Readonly<SessionView>, callId?: string): Promise<SessionExecutionBinding>;
   modelTransport(
     action: Extract<SessionAction, { readonly type: "invoke-model" | "continue-model" | "resume-model" }>,
     scope: SessionProgramScope,
@@ -51,7 +56,7 @@ export interface SessionHostPorts {
     readonly settingsRevision: number;
     claim(modelRunId: string): Promise<void>;
     readonly context: SessionModelContext;
-    invoke(messages: ModelMessage[], signal?: AbortSignal): Promise<RuntimeModelRunResult>;
+    invoke(messages: ModelMessage[], signal: AbortSignal, onOutput: () => void): Promise<RuntimeModelRunResult>;
   }>;
   planCall(callId: string, scope: SessionProgramScope): Promise<SessionCallPlan>;
   reconcileEffect(effect: EffectRow, scope: SessionProgramScope): Promise<RuntimeCallExecutionSettlement>;

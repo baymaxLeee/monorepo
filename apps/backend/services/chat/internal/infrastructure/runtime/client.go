@@ -47,5 +47,9 @@ func (client *Client) Do(ctx context.Context, request application.RuntimeRequest
 	}
 	upstream.Header.Set("X-Caller-Service", "chat")
 	upstream.Header.Set("X-Internal-Token", client.internalToken)
-	return client.httpClient.Do(upstream)
+	response, err := client.httpClient.Do(upstream)
+	if err != nil && ctx.Err() == nil {
+		return nil, &application.Error{Status: http.StatusServiceUnavailable, Code: "runtime_unavailable", Message: "Runtime is temporarily unavailable"}
+	}
+	return response, err
 }

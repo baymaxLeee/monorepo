@@ -126,8 +126,8 @@ describe.skipIf(process.platform !== "darwin")("macOS OS boundary and process ow
     expect(text).toContain("answer=hello");
   });
 
-  it("retains complete streamed bytes in a thread-private read-only output file", async () => {
-    const attachmentRoot = join(sandbox.options.root, "control", "attachments", "retained-thread");
+  it("retains complete streamed bytes in a session-private read-only output file", async () => {
+    const attachmentRoot = join(sandbox.options.root, "control", "attachments", "retained-session");
     const complete = "x".repeat(100000);
     await mkdir(attachmentRoot, { recursive: true });
     let preview = "";
@@ -396,10 +396,10 @@ describe.skipIf(process.platform !== "darwin")("macOS OS boundary and process ow
     }
   });
 
-  it("keeps thread sources isolated in managed mode and removes file restrictions in full-access mode", async () => {
+  it("keeps session sources isolated in managed mode and removes file restrictions in full-access mode", async () => {
     const control = join(sandbox.options.root, "control");
-    const root = join(control, "attachments", "thread-a");
-    const sibling = join(control, "attachments", "thread-b");
+    const root = join(control, "attachments", "session-a");
+    const sibling = join(control, "attachments", "session-b");
     await Promise.all([mkdir(root, { recursive: true }), mkdir(sibling, { recursive: true })]);
     const source = join(root, "source.txt");
     const other = join(sibling, "source.txt");

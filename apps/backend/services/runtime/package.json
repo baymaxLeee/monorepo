@@ -23,6 +23,7 @@
     "lint": "pnpm --dir ../../../.. lint:ts apps/backend/services/runtime && pnpm --dir ../../../.. exec oxfmt --check 'apps/backend/services/runtime/**/*.{js,mjs,cjs,jsx,ts,tsx,mts,cts,json,jsonc}' && node node_modules/@typescript/native/bin/tsc -p tsconfig.json --noEmit",
     "gen-openapi": "tsx src/cmd/server/openapi.ts",
     "test": "node --import tsx --test",
+    "test:delegation-integration": "node --import tsx --test sandbox-assets/integration/delegation.ts",
     "test:sandbox-integration": "node --import tsx --test sandbox-assets/integration/docker.ts",
     "typecheck": "node node_modules/@typescript/native/bin/tsc -p tsconfig.json --noEmit"
   },

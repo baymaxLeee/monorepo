@@ -10,6 +10,7 @@ import {
   sessionFileSaveOperations,
   sessions,
   sessionTurnLeases,
+  sessionTurnSandboxExecutions,
   sessionTurns,
   sessionWorkspaceEffects,
 } from "../infrastructure/persistence/schema.js";
@@ -137,6 +138,24 @@ async function lockFileWriter(tx: ChatTransaction, scope: FileScope) {
   const [session] = await tx.select({ id: sessions.id }).from(sessions).where(scopeCondition(scope)).for("update");
   if (!session) throw new NotFoundError(`session ${scope.sessionId} not found`);
   if (!scope.sandboxAttempt) return;
+  if (scope.workspaceEffect?.producer === "workspace-finalizer") {
+    // The Turn may have already parked or settled. The finalizer owns its frozen
+    // guest until the sandbox execution is released, including crash recovery.
+    const [execution] = await tx
+      .select({ state: sessionTurnSandboxExecutions.state })
+      .from(sessionTurnSandboxExecutions)
+      .where(
+        and(
+          eq(sessionTurnSandboxExecutions.sessionId, scope.sessionId),
+          eq(sessionTurnSandboxExecutions.turnId, scope.sandboxAttempt.runId),
+          eq(sessionTurnSandboxExecutions.attemptEpoch, BigInt(scope.sandboxAttempt.attemptEpoch)),
+          eq(sessionTurnSandboxExecutions.state, "finalizing"),
+        ),
+      )
+      .for("share");
+    if (!execution) throw new ConflictError("workspace finalizer has been superseded", "workspace_writer_superseded");
+    return;
+  }
   const [owner] = await tx
     .select({ id: sessionTurns.id })
     .from(sessionTurns)

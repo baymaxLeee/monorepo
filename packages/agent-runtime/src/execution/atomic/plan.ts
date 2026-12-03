@@ -2,7 +2,7 @@ import type { ModelMessage } from "ai";
 
 import { canonicalDigest, frozenSnapshot } from "../../protocol/canonical.js";
 import { canonicalApprovalRequest, canonicalPermissionGrantRequest } from "../../session/machine/responses.js";
-import { permissionsFromRequest, requestPermissionsArgs } from "../../tools/execution/request-permissions.js";
+import { requestPermissionsArgs } from "../../tools/execution/request-permissions.js";
 import { bashArgs, commandForPolicy } from "../../tools/execution/shell-tools.js";
 import type { CommandSessions } from "../process/command-sessions.js";
 import { terminalAuthority, stdinRequirement } from "../process/stdin-approval.js";
@@ -117,7 +117,7 @@ export async function planToolCall(
   if (toolName === "request_permissions") {
     if (call.retry) throw new Error("request_permissions cannot be a sandbox retry");
     const request = requestPermissionsArgs.parse(input);
-    const authority = frozenSnapshot(permissionsFromRequest(request));
+    const authority = frozenSnapshot(request.permissions);
     const status = await review({
       action: input,
       authority,
@@ -125,22 +125,20 @@ export async function planToolCall(
       category: "permission-request",
     });
     const decision: ExecutionPolicyDecision =
-      status.type === "approved" || status.type === "not-applicable"
-        ? { type: "grant", scope: request.scope }
-        : status.type === "user-approval"
-          ? {
-              type: "permission-grant",
-              scope: request.scope,
-              subjectRevision: 1,
-              interactionId: `permission_${canonicalDigest({ callId, authority, policyRevision, scope: request.scope })}`,
-              request: canonicalPermissionGrantRequest(
-                [
-                  status.reason ?? request.justification,
-                  `Permissions (${request.scope}): ${JSON.stringify(authority)}`,
-                ].join("\n"),
-              ),
-            }
-          : { type: "deny", policy: policyRevision, reason: status.reason ?? "permission request denied by policy" };
+      status.type === "approved"
+        ? { type: "grant" }
+        : status.type === "not-applicable"
+          ? { type: "permissions-covered" }
+          : status.type === "user-approval"
+            ? {
+                type: "permission-grant",
+                subjectRevision: 1,
+                interactionId: `permission_${canonicalDigest({ callId, authority, policyRevision })}`,
+                request: canonicalPermissionGrantRequest(
+                  [status.reason ?? request.reason, `Permissions: ${JSON.stringify(authority)}`].join("\n"),
+                ),
+              }
+            : { type: "deny", policy: policyRevision, reason: status.reason ?? "permission request denied by policy" };
     return { action: input, authority, input, decision, sandboxDenial: "terminal" };
   }
   let candidate: ProposedAction;

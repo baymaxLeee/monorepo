@@ -128,7 +128,8 @@ export class RuntimeTurnAttemptOwnershipConflictError extends Error {
 export interface RuntimeSessionJournal<TView = unknown> {
   load(sessionId: string): Promise<RuntimeSessionProjection<TView>>;
   append(sessionId: string, expectedPosition: number, commit: RuntimeSessionCommit): Promise<AppendCommitResult<TView>>;
-  subscribe?(sessionId: string, afterPosition: number, signal?: AbortSignal): AsyncIterable<StoredLine<Fact, Progress>>;
+  /** Tail durable lines starting at the next unread zero-based position. */
+  subscribe?(sessionId: string, fromPosition: number, signal?: AbortSignal): AsyncIterable<StoredLine<Fact, Progress>>;
 }
 
 /** Shared physical store implemented by Cloud PostgreSQL and Desktop SQLite.

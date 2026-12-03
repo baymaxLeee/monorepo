@@ -8,17 +8,17 @@ if (process.isMainFrame && expected && location.origin === decodeURIComponent(ex
   const call = <T>(method: string, payload?: unknown): Promise<T> =>
     ipcRenderer.invoke("desktop:invoke", method, payload);
   const bridge: DesktopBridge = {
-    version: 12,
+    version: 13,
     info: () => call("info"),
     bindSession: (accessToken, expiresAt) => call("bindSession", { accessToken, expiresAt }),
     clearSession: () => call("clearSession"),
     refreshSession: () => call("refreshSession"),
     importLocalPlugin: () => call("importLocalPlugin"),
     listLocalPlugins: () => call("listLocalPlugins"),
-    listThreads: (query = {}) => call("list", query),
+    listSessions: (query = {}) => call("list", query),
     listProjects: () => call("projects"),
     selectWorkspace: () => call("selectWorkspace"),
-    createThread: (workspace, providerId, reasoningEffort, authorizationMode, pluginActivations) =>
+    createSession: (workspace, providerId, reasoningEffort, authorizationMode, pluginActivations) =>
       call("create", {
         workspace,
         providerId,
@@ -39,9 +39,10 @@ if (process.isMainFrame && expected && location.origin === decodeURIComponent(ex
         bytes: new Uint8Array(await file.arrayBuffer()),
       });
     },
+    getDelegatedTaskTrace: (id, taskId) => call("getDelegatedTaskTrace", { id, taskId }),
     getFeedbackTarget: (id, target) => call("getFeedbackTarget", { id, target }),
-    getThread: (id, cursor) => call("get", { id, cursor }),
-    forkThread: (id, target) => call("forkThread", { id, target }),
+    getSession: (id, cursor) => call("get", { id, cursor }),
+    forkSession: (id, target) => call("forkSession", { id, target }),
     changeHistory: (id, expectedLeaf, action, clientCapabilities) =>
       call("changeHistory", { id, expectedLeaf, action, clientCapabilities }),
     callAppTool: (id, requestId, toolCallId, name, args) =>
@@ -55,7 +56,7 @@ if (process.isMainFrame && expected && location.origin === decodeURIComponent(ex
     setAuthorizationMode: (id, authorizationMode) => call("setAuthorizationMode", { id, authorizationMode }),
     setModelBinding: (id, providerId, reasoningEffort) => call("setModelBinding", { id, providerId, reasoningEffort }),
     stop: (id) => call("stop", id),
-    removeThread: (id) => call("remove", id),
+    removeSession: (id) => call("remove", id),
     listFiles: (id, path) => call("listFiles", { id, path }),
     readFile: (id, path) => call("readFile", { id, path }),
     writeFile: (id, path, content, expectedHash) => call("writeFile", { id, path, content, expectedHash }),

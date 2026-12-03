@@ -71,6 +71,7 @@ const defaults: CloudWorkspaceEditDependencies = {
         run_id: row.execution.turnId,
         attempt_epoch: row.execution.attemptEpoch.toString(),
         workspace_generation: row.execution.workspaceGeneration.toString(),
+        ...(row.execution.environment && { environment: row.execution.environment }),
       },
     };
   },

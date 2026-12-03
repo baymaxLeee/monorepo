@@ -35,6 +35,7 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
     "---\nname: style\ndescription: Style guide\n---\nUse short sentences.",
   );
   let calls = 0;
+  let delegateNext = false;
   const server = createServer((request, response) => {
     if (request.url === "/") {
       response.setHeader("Content-Type", "text/html");
@@ -112,20 +113,29 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
       request.resume();
       const parts = [
         { type: "stream-start", warnings: [] },
-        ...(calls++ === 0
+        ...(delegateNext
           ? [
               {
                 type: "tool-call",
-                toolCallId: "write",
-                toolName: "bash",
-                input: JSON.stringify({ command: "node nested-node.cjs > demo.js" }),
+                toolCallId: "delegate",
+                toolName: "spawn_agent",
+                input: JSON.stringify({ task_name: "smoke_child", message: "Report done", fork_turns: "none" }),
               },
             ]
-          : [
-              { type: "text-start", id: "text" },
-              { type: "text-delta", id: "text", delta: "done" },
-              { type: "text-end", id: "text" },
-            ]),
+          : calls++ === 0
+            ? [
+                {
+                  type: "tool-call",
+                  toolCallId: "write",
+                  toolName: "bash",
+                  input: JSON.stringify({ command: "node nested-node.cjs > demo.js" }),
+                },
+              ]
+            : [
+                { type: "text-start", id: "text" },
+                { type: "text-delta", id: "text", delta: "done" },
+                { type: "text-end", id: "text" },
+              ]),
         {
           type: "finish",
           finishReason: { unified: "stop", raw: "stop" },
@@ -135,6 +145,7 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
           },
         },
       ];
+      delegateNext = false;
       response.setHeader("Content-Type", "application/x-ndjson");
       response.end(parts.map((part) => JSON.stringify(part)).join("\n") + "\n");
       return;
@@ -179,18 +190,18 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
     await execute('fetch("/api/iam-server/test-login", { method: "POST", credentials: "include" })');
     assert.equal((await execute("desktop.refreshSession()")).accessToken, "fixture-token");
     await assert.rejects(
-      execute(`desktop.createThread(${JSON.stringify(workspace)}, "provider", "medium", "ask-for-approval", [])`),
+      execute(`desktop.createSession(${JSON.stringify(workspace)}, "provider", "medium", "ask-for-approval", [])`),
     );
     const installed = await execute("desktop.importLocalPlugin()");
     assert.deepEqual(installed, { pluginId: "style@local", displayName: "style" });
     assert.deepEqual(await execute("desktop.listLocalPlugins()"), [installed]);
     const selectedWorkspace = await execute("desktop.selectWorkspace()");
     assert.equal(selectedWorkspace, workspace);
-    const thread = await execute(
-      `desktop.createThread(${JSON.stringify(workspace)}, "provider", "medium", "ask-for-approval", [{pluginId: "style@local", origin: "local"}])`,
+    const sessionSnapshot = await execute(
+      `desktop.createSession(${JSON.stringify(workspace)}, "provider", "medium", "ask-for-approval", [{pluginId: "style@local", origin: "local"}])`,
     );
-    assert.equal(thread.mode, "local");
-    const projectFile = join(thread.workspace, "原件.txt");
+    assert.equal(sessionSnapshot.mode, "local");
+    const projectFile = join(sessionSnapshot.workspace, "原件.txt");
     await writeFile(projectFile, "workspace original");
     const externalFile = join(directory, "原件.txt");
     await writeFile(externalFile, "external original");
@@ -208,7 +219,7 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
     const reference = async (path) => {
       await debuggerAPI.sendCommand("DOM.setFileInputFiles", { nodeId, files: [path] });
       return execute(
-        `desktop.referenceFile(${JSON.stringify(thread.id)}, document.querySelector('#attachment').files[0])`,
+        `desktop.referenceFile(${JSON.stringify(sessionSnapshot.id)}, document.querySelector('#attachment').files[0])`,
       );
     };
     assert.equal(await reference(projectFile), "原件.txt");
@@ -217,32 +228,68 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
     debuggerAPI.detach();
     assert.equal(window.isVisible(), false);
     await execute(
-      `desktop.send(${JSON.stringify(thread.id)}, [{ type: "text", text: "create file" }], ${JSON.stringify(randomUUID())})`,
+      `desktop.send(${JSON.stringify(sessionSnapshot.id)}, [{ type: "text", text: "create file" }], ${JSON.stringify(randomUUID())})`,
     );
     let state;
     for (let i = 0; i < 200; i++) {
-      state = await execute(`desktop.getThread(${JSON.stringify(thread.id)})`);
+      state = await execute(`desktop.getSession(${JSON.stringify(sessionSnapshot.id)})`);
       if (state.status !== "running") break;
       await delay(50);
     }
     assert.equal(state.status, "idle", state.error ?? "Local assistant did not finish");
     assert.equal(await readFile(join(workspace, "demo.js"), "utf8"), "agent content");
-    const file = await execute(`desktop.readFile(${JSON.stringify(thread.id)}, "demo.js")`);
+    const file = await execute(`desktop.readFile(${JSON.stringify(sessionSnapshot.id)}, "demo.js")`);
     await execute(
-      `desktop.writeFile(${JSON.stringify(thread.id)}, "demo.js", "user edit", ${JSON.stringify(file.hash)})`,
+      `desktop.writeFile(${JSON.stringify(sessionSnapshot.id)}, "demo.js", "user edit", ${JSON.stringify(file.hash)})`,
     );
     assert.equal(await readFile(join(workspace, "demo.js"), "utf8"), "user edit");
     await assert.rejects(
-      execute(`desktop.writeFile(${JSON.stringify(thread.id)}, "demo.js", "stale", ${JSON.stringify(file.hash)})`),
+      execute(
+        `desktop.writeFile(${JSON.stringify(sessionSnapshot.id)}, "demo.js", "stale", ${JSON.stringify(file.hash)})`,
+      ),
     );
     await new Promise((resolve) => {
       window.webContents.once("did-finish-load", resolve);
       window.webContents.reload();
     });
-    const restored = await execute(`desktop.getThread(${JSON.stringify(thread.id)})`);
+    const restored = await execute(`desktop.getSession(${JSON.stringify(sessionSnapshot.id)})`);
     assert.equal(restored.messages.length, state.messages.length);
+    const feedback = await execute(
+      `desktop.getFeedbackTarget(${JSON.stringify(sessionSnapshot.id)}, ${JSON.stringify(state.turnId)})`,
+    );
+    assert.equal(feedback.turn_id, state.turnId);
+    const parentId = JSON.stringify(sessionSnapshot.id);
+    await execute(
+      `window.sessionEvents = []; desktop.subscribe(e => window.sessionEvents.push(e.type === "session-updated" ? e.sessionSnapshot.id : e.sessionId)); true`,
+    );
+    delegateNext = true;
+    await execute(
+      `desktop.send(${parentId}, [{ type: "text", text: "Delegate a short task" }], ${JSON.stringify(randomUUID())})`,
+    );
+    let trace;
+    for (let i = 0; i < 200; i++) {
+      const parent = await execute(`desktop.getSession(${parentId})`);
+      const spawn = parent.messages
+        .flatMap((message) => message.parts)
+        .find((part) => part.type === "tool-spawn_agent" && part.output?.taskId);
+      if (spawn) {
+        trace = await execute(`desktop.getDelegatedTaskTrace(${parentId}, ${JSON.stringify(spawn.output.taskId)})`);
+        if (trace.status === "completed" && parent.status === "idle") break;
+      }
+      await delay(50);
+    }
+    assert.equal(trace?.status, "completed");
+    assert.equal(trace.report, "done");
+    for (const query of [{}, { workspace: sessionSnapshot.workspace }]) {
+      const page = await execute(`desktop.listSessions(${JSON.stringify(query)})`);
+      assert.deepEqual(
+        page.items.map((item) => item.id),
+        [sessionSnapshot.id],
+      );
+    }
+    assert.deepEqual(await execute("Array.from(new Set(window.sessionEvents.filter(Boolean)))"), [sessionSnapshot.id]);
     await execute("desktop.clearSession()");
-    await assert.rejects(execute("desktop.listThreads()"));
+    await assert.rejects(execute("desktop.listSessions()"));
     process.stdout.write("ELECTRON_LOCAL_E2E_PASS\n");
   } catch (error) {
     process.stderr.write(String(error.stack ?? error));

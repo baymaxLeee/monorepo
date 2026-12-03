@@ -37,10 +37,10 @@ vi.mock("@repo/ai-elements/conversation/lib/upload-conversation-file", () => ({
 }));
 vi.mock("@repo/runtime/desktop", () => {
   const bridge = {
-    createThread: mocks.local,
+    createSession: mocks.local,
     info: mocks.info,
     listProjects: mocks.list,
-    removeThread: mocks.remove,
+    removeSession: mocks.remove,
     selectWorkspace: mocks.selectWorkspace,
     send: mocks.send,
   };
@@ -203,7 +203,7 @@ test("Desktop starts in the selected project after switching to this computer", 
   expect(mocks.create).not.toHaveBeenCalled();
 });
 
-test("Desktop removes a newly created local thread when its first message is rejected", async () => {
+test("Desktop removes a newly created local sessionSnapshot when its first message is rejected", async () => {
   mocks.desktop = true;
   mocks.send.mockRejectedValue(new Error("本地运行时不可用"));
   render(

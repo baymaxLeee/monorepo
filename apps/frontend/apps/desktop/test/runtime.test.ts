@@ -91,9 +91,17 @@ async function fixture(
   };
   const runtime = new DesktopSessionManager(options);
   runtimes.push(runtime);
-  const thread = await runtime.create(workspace, "provider", "medium", "ask-for-approval", pluginActivations);
-  return { runtime, thread, options };
+  const sessionSnapshot = await runtime.create(workspace, "provider", "medium", "ask-for-approval", pluginActivations);
+  return { runtime, sessionSnapshot, options };
 }
+function gate() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((open) => {
+    resolve = open;
+  });
+  return { promise, resolve };
+}
+
 async function done(runtime: DesktopSessionManager, id: string) {
   await expect.poll(() => runtime.get(id).status, { timeout: 8000 }).not.toBe("running");
   return runtime.get(id);
@@ -115,18 +123,18 @@ function reviewedBashCall(): DesktopSessionOptions["call"] {
     .mockImplementation(async () => reply(text()));
 }
 
-function pendingApproval(thread: ReturnType<DesktopSessionManager["get"]>) {
-  for (const { parts } of thread.messages) {
+function pendingApproval(sessionSnapshot: ReturnType<DesktopSessionManager["get"]>) {
+  for (const { parts } of sessionSnapshot.messages) {
     for (const part of parts) if (isToolUIPart(part) && part.state === "approval-requested") return part.approval.id;
   }
   throw new Error("missing approval");
 }
 
 function interactionFor(
-  thread: ReturnType<DesktopSessionManager["get"]>,
-  predicate: (binding: (typeof thread.interactionBindings)[number]) => boolean,
+  sessionSnapshot: ReturnType<DesktopSessionManager["get"]>,
+  predicate: (binding: (typeof sessionSnapshot.interactionBindings)[number]) => boolean,
 ) {
-  const binding = thread.interactionBindings.find(predicate);
+  const binding = sessionSnapshot.interactionBindings.find(predicate);
   if (!binding) throw new Error("missing projected Interaction binding");
   return binding;
 }
@@ -195,29 +203,31 @@ function docsSnapshot(): ResolvedTurnPluginSnapshot {
 describe.skipIf(process.platform !== "darwin")("local assistant owns execution and recovery", () => {
   it("publishes the durable delivery and its segment together at the first running event", async () => {
     let first: ReturnType<DesktopSessionManager["openStream"]> | undefined;
-    const { runtime, thread } = await fixture(async () => reply(text()), {
+    const { runtime, sessionSnapshot } = await fixture(async () => reply(text()), {
       emit(event) {
-        if (!first && event.type === "thread" && event.thread.status === "running") {
-          expectTypeOf<Extract<keyof typeof event.thread, "messages" | "historyCursor" | "branches">>().toBeNever();
-          expect(event.thread).not.toHaveProperty("messages");
-          expect(event.thread).not.toHaveProperty("branches");
-          expect(event.thread).not.toHaveProperty("historyCursor");
-          first = runtime.openStream(event.thread.id);
+        if (!first && event.type === "session-updated" && event.sessionSnapshot.status === "running") {
+          expectTypeOf<
+            Extract<keyof typeof event.sessionSnapshot, "messages" | "historyCursor" | "branches">
+          >().toBeNever();
+          expect(event.sessionSnapshot).not.toHaveProperty("messages");
+          expect(event.sessionSnapshot).not.toHaveProperty("branches");
+          expect(event.sessionSnapshot).not.toHaveProperty("historyCursor");
+          first = runtime.openStream(event.sessionSnapshot.id);
         }
       },
     });
-    const segment = await runtime.send(thread.id, user("first"), "prompt");
-    expect(runtime.store.thread(thread.id).messages[0]?.id).toBe("prompt");
-    expect(first?.thread.messages[0]?.id).toBe("prompt");
+    const segment = await runtime.send(sessionSnapshot.id, user("first"), "prompt");
+    expect(runtime.store.snapshot(sessionSnapshot.id).messages[0]?.id).toBe("prompt");
+    expect(first?.sessionSnapshot.messages[0]?.id).toBe("prompt");
     expect(first?.segment?.id).toBe(segment);
-    expect(runtime.get(thread.id).title).toBe("first");
-    await done(runtime, thread.id);
+    expect(runtime.get(sessionSnapshot.id).title).toBe("first");
+    await done(runtime, sessionSnapshot.id);
   });
 
   it("drains admission before shutdown and grants only one concurrent send an attempt", async () => {
-    const { runtime, options, thread } = await fixture(async () => reply(text()));
-    const accepted = runtime.send(thread.id, user("first"), "first");
-    const rejected = runtime.send(thread.id, user("second"), "second");
+    const { runtime, options, sessionSnapshot } = await fixture(async () => reply(text()));
+    const accepted = runtime.send(sessionSnapshot.id, user("first"), "first");
+    const rejected = runtime.send(sessionSnapshot.id, user("second"), "second");
     const closing = runtime.close();
     runtimes.splice(runtimes.indexOf(runtime), 1);
     await expect(rejected).rejects.toThrow();
@@ -225,18 +235,18 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     await closing;
     const db = new DatabaseSync(join(options.directory, "runtime-v3.sqlite"), { readOnly: true });
     try {
-      expect(db.prepare("SELECT status FROM session_turn_attempts WHERE session_id=?").all(thread.id)).toEqual([
-        { status: "interrupted" },
-      ]);
+      expect(db.prepare("SELECT status FROM session_turn_attempts WHERE session_id=?").all(sessionSnapshot.id)).toEqual(
+        [{ status: "interrupted" }],
+      );
     } finally {
       db.close();
     }
     const reopened = new DesktopSessionManager(options);
     runtimes.push(reopened);
-    await done(reopened, thread.id);
+    await done(reopened, sessionSnapshot.id);
     expect(
       reopened
-        .get(thread.id)
+        .get(sessionSnapshot.id)
         .messages.filter((message) => message.role === "user")
         .map((message) => message.id),
     ).toEqual(["first"]);
@@ -255,34 +265,34 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
         { type: "text-end", id: "long" },
       ]),
     );
-    const { runtime, thread, options } = await fixture(call, {
+    const { runtime, sessionSnapshot, options } = await fixture(call, {
       emit(event) {
         if (event.type !== "stream") return;
         if (event.chunk?.type === "text-delta") liveDeltas++;
         if (event.chunk === null) endIndex = event.index;
         else lastLiveIndex = event.index;
         if (event.chunk?.type === "text-end") {
-          const segment = runtime.openStream(thread.id).segment!;
+          const segment = runtime.openStream(sessionSnapshot.id).segment!;
           projectedDeltas = segment.chunks.filter((chunk) => chunk.type === "text-delta").length;
           expect(segment.nextIndex).toBe(event.index + 1);
         }
       },
     });
-    await runtime.send(thread.id, user("long response"), randomUUID());
-    const completed = await done(runtime, thread.id);
+    await runtime.send(sessionSnapshot.id, user("long response"), randomUUID());
+    const completed = await done(runtime, sessionSnapshot.id);
     expect(completed.error).toBeNull();
     expect(completed.status).toBe("idle");
     expect(call).toHaveBeenCalledTimes(1);
     expect(liveDeltas).toBe(17);
     expect(projectedDeltas).toBe(1);
     expect(endIndex).toBe(lastLiveIndex + 1);
-    expect(runtime.openStream(thread.id).segment).toBeNull();
+    expect(runtime.openStream(sessionSnapshot.id).segment).toBeNull();
     await runtime.close();
     runtimes.splice(runtimes.indexOf(runtime), 1);
     const reopened = new DesktopSessionManager(options);
     runtimes.push(reopened);
     const part = reopened
-      .get(thread.id)
+      .get(sessionSnapshot.id)
       .messages.at(-1)
       ?.parts.find((part) => part.type === "text");
     expect(part?.text.length).toBe(17 * delta.length);
@@ -291,7 +301,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
   it("returns an invalid tool input to the model while its valid sibling executes once", async () => {
     const search = vi.fn(async ({ query }: { query: string }) => ({ query, untrusted: true as const, results: [] }));
     let steps = 0;
-    const { runtime, thread } = await fixture(
+    const { runtime, sessionSnapshot } = await fixture(
       async (request) => {
         if (steps++ === 0)
           return reply([
@@ -321,8 +331,8 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       },
       { webSearch: search },
     );
-    await runtime.send(thread.id, user("test batch"), randomUUID());
-    const completed = await done(runtime, thread.id);
+    await runtime.send(sessionSnapshot.id, user("test batch"), randomUUID());
+    const completed = await done(runtime, sessionSnapshot.id);
     expect(completed.status).toBe("idle");
     expect(steps).toBe(2);
     expect(search).toHaveBeenCalledTimes(1);
@@ -340,7 +350,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     const live: unknown[] = [];
     const frames: UIMessageChunk[] = [];
     let calls = 0;
-    const { runtime, thread, options } = await fixture(
+    const { runtime, sessionSnapshot, options } = await fixture(
       async () =>
         calls++ === 0
           ? reply([
@@ -364,8 +374,8 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
         },
       },
     );
-    await runtime.send(thread.id, user("Search for Astro"), randomUUID());
-    const completed = await done(runtime, thread.id);
+    await runtime.send(sessionSnapshot.id, user("Search for Astro"), randomUUID());
+    const completed = await done(runtime, sessionSnapshot.id);
     expect(completed.status).toBe("idle");
     expect(live).toEqual([expect.objectContaining({ type: "source-url", url, title: "Install Astro" })]);
     const stream = new ReadableStream<UIMessageChunk>({
@@ -385,37 +395,41 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     runtimes.splice(runtimes.indexOf(runtime), 1);
     const reopened = new DesktopSessionManager(options);
     runtimes.push(reopened);
-    expect(reopened.get(thread.id).messages.at(-1)?.parts).toEqual(expect.arrayContaining(live));
+    expect(reopened.get(sessionSnapshot.id).messages.at(-1)?.parts).toEqual(expect.arrayContaining(live));
   });
 
   it("keeps edited prompts and regenerated answers selectable after reopening and forks the selected path", async () => {
-    const { runtime, thread, options } = await fixture(async () => reply(text()));
+    const { runtime, sessionSnapshot, options } = await fixture(async () => reply(text()));
     const prompt = randomUUID();
-    await runtime.send(thread.id, user("原问题"), prompt);
-    const original = (await done(runtime, thread.id)).messages;
+    await runtime.send(sessionSnapshot.id, user("原问题"), prompt);
+    const original = (await done(runtime, sessionSnapshot.id)).messages;
     const first = original.at(-1)!.id;
-    await runtime.changeHistory(thread.id, first, { type: "regenerate", target: first });
-    const regenerated = await done(runtime, thread.id);
+    await runtime.changeHistory(sessionSnapshot.id, first, { type: "regenerate", target: first });
+    const regenerated = await done(runtime, sessionSnapshot.id);
     const regeneratedPrompt = regenerated.messages[0]!.id;
     const second = regenerated.messages.at(-1)!.id;
     expect(regenerated.messages.map((m) => m.id)).toEqual([regeneratedPrompt, second]);
     expect(regenerated.messages[0]?.parts).toEqual(user("原问题"));
     expect(regenerated.branches[0]?.candidates.map((c) => c.message_id)).toEqual([first, second]);
-    await expect(runtime.changeHistory(thread.id, first, { type: "select", target: first })).rejects.toThrow(
+    await expect(runtime.changeHistory(sessionSnapshot.id, first, { type: "select", target: first })).rejects.toThrow(
       "历史已变化",
     );
-    await runtime.changeHistory(thread.id, second, { type: "edit", target: regeneratedPrompt, parts: user("新问题") });
-    const edited = await done(runtime, thread.id);
+    await runtime.changeHistory(sessionSnapshot.id, second, {
+      type: "edit",
+      target: regeneratedPrompt,
+      parts: user("新问题"),
+    });
+    const edited = await done(runtime, sessionSnapshot.id);
     expect(edited.messages[0]?.parts).toEqual(user("新问题"));
-    await runtime.changeHistory(thread.id, edited.messages.at(-1)!.id, { type: "select", target: second });
-    await runtime.changeHistory(thread.id, second, { type: "select", target: first });
-    const fork = await runtime.forkThread(thread.id, first);
+    await runtime.changeHistory(sessionSnapshot.id, edited.messages.at(-1)!.id, { type: "select", target: second });
+    await runtime.changeHistory(sessionSnapshot.id, second, { type: "select", target: first });
+    const fork = await runtime.forkSession(sessionSnapshot.id, first);
     expect(runtime.journal.loadProjection(fork).position).toBe(1);
     const forked = runtime.get(fork).messages;
     expect(forked.slice(0, -1)).toEqual(
       original.map((message) =>
         message.role === "assistant"
-          ? { ...message, metadata: { fork: { conversationId: thread.id, messageId: message.id } } }
+          ? { ...message, metadata: { fork: { conversationId: sessionSnapshot.id, messageId: message.id } } }
           : message,
       ),
     );
@@ -424,8 +438,8 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     runtimes.splice(runtimes.indexOf(runtime), 1);
     const reopened = new DesktopSessionManager(options);
     runtimes.push(reopened);
-    expect(reopened.get(thread.id).messages).toEqual(original);
-    expect(reopened.get(thread.id).branches).toHaveLength(2);
+    expect(reopened.get(sessionSnapshot.id).messages).toEqual(original);
+    expect(reopened.get(sessionSnapshot.id).branches).toHaveLength(2);
   });
 
   it("retries a connection-only model failure three times and reports recovery", async () => {
@@ -454,8 +468,8 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       { emit: (event) => events.push(event), waitForModelRetry: async () => {} },
     );
 
-    await f.runtime.send(f.thread.id, user("first"), randomUUID());
-    const completed = await done(f.runtime, f.thread.id);
+    await f.runtime.send(f.sessionSnapshot.id, user("first"), randomUUID());
+    const completed = await done(f.runtime, f.sessionSnapshot.id);
     expect(completed.status).toBe("idle");
     expect(calls).toBe(4);
     expect(
@@ -497,8 +511,8 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       { emit: (event) => events.push(event), waitForModelRetry: async () => {} },
     );
 
-    await f.runtime.send(f.thread.id, user("first"), randomUUID());
-    const completed = await done(f.runtime, f.thread.id);
+    await f.runtime.send(f.sessionSnapshot.id, user("first"), randomUUID());
+    const completed = await done(f.runtime, f.sessionSnapshot.id);
     expect(completed.status).toBe("error");
     expect(completed.error).toContain("模型连接被重置");
     expect(calls).toBe(1);
@@ -533,8 +547,8 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       { emit: (event) => events.push(event), waitForModelRetry: async () => {} },
     );
 
-    await f.runtime.send(f.thread.id, user("first"), randomUUID());
-    const failed = await done(f.runtime, f.thread.id);
+    await f.runtime.send(f.sessionSnapshot.id, user("first"), randomUUID());
+    const failed = await done(f.runtime, f.sessionSnapshot.id);
     expect(failed.status).toBe("error");
     expect(failed.error).toContain("模型连接被重置");
     expect(calls).toBe(4);
@@ -545,8 +559,8 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       }),
     ).toEqual(["retrying", "retrying", "retrying", "failed"]);
 
-    await f.runtime.send(f.thread.id, user("continue"), randomUUID());
-    const recovered = await done(f.runtime, f.thread.id);
+    await f.runtime.send(f.sessionSnapshot.id, user("continue"), randomUUID());
+    const recovered = await done(f.runtime, f.sessionSnapshot.id);
     expect(recovered.status).toBe("idle");
     expect(calls).toBe(5);
     expect(recovered.messages.filter((message) => message.role === "user")).toHaveLength(2);
@@ -574,8 +588,8 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       });
     });
 
-    await f.runtime.send(f.thread.id, user("first"), randomUUID());
-    const failed = await done(f.runtime, f.thread.id);
+    await f.runtime.send(f.sessionSnapshot.id, user("first"), randomUUID());
+    const failed = await done(f.runtime, f.sessionSnapshot.id);
     expect(failed.status).toBe("error");
     expect(failed.error).toContain("模型响应协议错误");
     expect(calls).toBe(1);
@@ -644,15 +658,15 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
         waitForModelRetry: async () => {},
       },
     );
-    await writeFile(join(f.thread.workspace, "evidence.txt"), "evidence ".repeat(1500));
-    await f.runtime.send(f.thread.id, user("read evidence"), randomUUID());
+    await writeFile(join(f.sessionSnapshot.workspace, "evidence.txt"), "evidence ".repeat(1500));
+    await f.runtime.send(f.sessionSnapshot.id, user("read evidence"), randomUUID());
     await expect
-      .poll(() => JSON.stringify(f.runtime.store.thread(f.thread.id).messages))
+      .poll(() => JSON.stringify(f.runtime.store.snapshot(f.sessionSnapshot.id).messages))
       .toContain('"state":"output-available"');
-    const compacting = f.runtime.store.thread(f.thread.id);
+    const compacting = f.runtime.store.snapshot(f.sessionSnapshot.id);
     expect(compacting.status, compacting.error ?? undefined).toBe("running");
     resume();
-    expect((await done(f.runtime, f.thread.id)).status).toBe("idle");
+    expect((await done(f.runtime, f.sessionSnapshot.id)).status).toBe("idle");
     expect(compactionCalls).toBe(2);
     expect(compactionEfforts).toEqual(["medium", "medium"]);
     expect(
@@ -687,7 +701,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       (event, index) => index < compactionStarted && event.type === "usage" && event.usedTokens >= 2_000,
     );
     expect(usageBeforeCompaction).toBeGreaterThanOrEqual(0);
-    const projection = f.runtime.journal.loadProjection(f.thread.id).view;
+    const projection = f.runtime.journal.loadProjection(f.sessionSnapshot.id).view;
     const contextRuns = Object.values(projection.modelRuns).filter((run) => "changeId" in run.owner);
     expect(contextRuns).toHaveLength(1);
     expect(contextRuns[0]).toMatchObject({ status: "settled", outcome: "completed" });
@@ -720,15 +734,15 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       });
     const f = await fixture(call, { config });
 
-    await f.runtime.send(f.thread.id, user("must not reach transport"), randomUUID());
-    const failed = await done(f.runtime, f.thread.id);
+    await f.runtime.send(f.sessionSnapshot.id, user("must not reach transport"), randomUUID());
+    const failed = await done(f.runtime, f.sessionSnapshot.id);
 
     expect(failed.status).toBe("error");
     expect(failed.error).toContain("model settings changed without renewing the admitted provider capability");
     expect(config).toHaveBeenCalledTimes(2);
     expect(call).not.toHaveBeenCalled();
-    expect(f.runtime.journal.settings(f.thread.id)).toMatchObject({ providerId: "provider", model: "test" });
-    expect(Object.values(f.runtime.journal.loadProjection(f.thread.id).view.modelRuns)).toHaveLength(0);
+    expect(f.runtime.journal.settings(f.sessionSnapshot.id)).toMatchObject({ providerId: "provider", model: "test" });
+    expect(Object.values(f.runtime.journal.loadProjection(f.sessionSnapshot.id).view.modelRuns)).toHaveLength(0);
   });
 
   it("switches the actual model, effort and tool policy at the next sample of the same Turn", async () => {
@@ -778,7 +792,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       },
       { emit: (event) => events.push(event) },
     );
-    const { id, workspace } = f.thread;
+    const { id, workspace } = f.sessionSnapshot;
     await writeFile(join(workspace, "notes.txt"), "original");
     await f.runtime.send(id, user("inspect"), randomUUID());
     await entered;
@@ -863,9 +877,9 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
           : text(),
       );
     });
-    await writeFile(join(f.thread.workspace, "notes.txt"), "original");
-    await f.runtime.send(f.thread.id, user("inspect"), randomUUID());
-    await done(f.runtime, f.thread.id);
+    await writeFile(join(f.sessionSnapshot.workspace, "notes.txt"), "original");
+    await f.runtime.send(f.sessionSnapshot.id, user("inspect"), randomUUID());
+    await done(f.runtime, f.sessionSnapshot.id);
 
     expect(requests).toHaveLength(2);
     expect(f.options.config).toHaveBeenCalledTimes(2);
@@ -894,7 +908,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       { resolvePlugins: resolvePlatform },
       [{ pluginId: platform.plugins[0].manifest.id }, { origin: "local", pluginId: "writing@local" }],
     );
-    const root = join(f.thread.workspace, "writing-source");
+    const root = join(f.sessionSnapshot.workspace, "writing-source");
     await mkdir(join(root, ".codex-plugin"), { recursive: true });
     await mkdir(join(root, "skills", "proofread"), { recursive: true });
     await writeFile(join(root, ".codex-plugin/plugin.json"), JSON.stringify({ name: "writing", version: "1.0.0" }));
@@ -905,9 +919,9 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     const installed = await importLocalPlugin(f.options.directory, root);
     expect(await listLocalPlugins(f.options.directory)).toEqual([installed]);
     await rm(root, { recursive: true });
-    await f.runtime.send(f.thread.id, user("proofread"), randomUUID());
-    const thread = await done(f.runtime, f.thread.id);
-    expect(thread.status).toBe("idle");
+    await f.runtime.send(f.sessionSnapshot.id, user("proofread"), randomUUID());
+    const sessionSnapshot = await done(f.runtime, f.sessionSnapshot.id);
+    expect(sessionSnapshot.status).toBe("idle");
     expect(JSON.stringify(requests[0]?.options.prompt)).toContain("writing@local:proofread");
     expect(JSON.stringify(requests[1]?.options.prompt)).toContain("Use the local spelling guide.");
     expect(JSON.stringify(resolvePlatform.mock.calls)).not.toContain("writing@local");
@@ -968,8 +982,8 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       [{ pluginId: manifest.id }],
     );
 
-    await f.runtime.send(f.thread.id, user("search"), randomUUID());
-    expect((await done(f.runtime, f.thread.id)).status).toBe("idle");
+    await f.runtime.send(f.sessionSnapshot.id, user("search"), randomUUID());
+    expect((await done(f.runtime, f.sessionSnapshot.id)).status).toBe("idle");
     expect(requests).toHaveLength(2);
     expect(requests[0].options.tools?.map((candidate) => candidate.name)).not.toContain("mcp__docs__search");
     expect(requests[1].options.tools?.map((candidate) => candidate.name)).toContain("mcp__docs__search");
@@ -982,8 +996,8 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       requests.push(request);
       return reply(text());
     });
-    await f.runtime.send(f.thread.id, user("你能帮我干啥？"), randomUUID());
-    expect((await done(f.runtime, f.thread.id)).status).toBe("idle");
+    await f.runtime.send(f.sessionSnapshot.id, user("你能帮我干啥？"), randomUUID());
+    expect((await done(f.runtime, f.sessionSnapshot.id)).status).toBe("idle");
     expect(requests).toHaveLength(1);
     const initialTools = requests[0].options.tools?.map((candidate) => candidate.name) ?? [];
     expect(initialTools).toEqual(expect.arrayContaining(["bash", "read_file", "apply_patch", "write_file"]));
@@ -1001,56 +1015,60 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
   });
 
   it("runs a spawned child as a full peer agent with the same development tools", async () => {
+    const events: DesktopEvent[] = [];
     const childRequests: InferenceRequest[] = [];
     let parentStep = 0;
     let childStep = 0;
-    const f = await fixture(async (request) => {
-      const prompt = JSON.stringify(request.options.prompt);
-      if (prompt.includes("create child-marker.txt") && !prompt.includes("delegate the implementation")) {
-        childRequests.push(request);
-        childStep += 1;
-        return childStep === 1 || childStep === 3
+    const f = await fixture(
+      async (request) => {
+        const prompt = JSON.stringify(request.options.prompt);
+        if (prompt.includes("create child-marker.txt") && !prompt.includes("delegate the implementation")) {
+          childRequests.push(request);
+          childStep += 1;
+          return childStep === 1 || childStep === 3
+            ? reply([
+                {
+                  type: "tool-call",
+                  toolCallId: childStep === 1 ? "child-patch" : "child-followup-patch",
+                  toolName: "apply_patch",
+                  input: JSON.stringify(
+                    childStep === 1
+                      ? "*** Begin Patch\n*** Add File: child-marker.txt\n+created by child\n*** End Patch"
+                      : "*** Begin Patch\n*** Add File: followup-marker.txt\n+created by resumed child\n*** End Patch",
+                  ),
+                },
+              ])
+            : reply(text());
+        }
+        parentStep += 1;
+        return parentStep === 1 || parentStep === 3
           ? reply([
               {
                 type: "tool-call",
-                toolCallId: childStep === 1 ? "child-patch" : "child-followup-patch",
-                toolName: "apply_patch",
-                input: JSON.stringify(
-                  childStep === 1
-                    ? "*** Begin Patch\n*** Add File: child-marker.txt\n+created by child\n*** End Patch"
-                    : "*** Begin Patch\n*** Add File: followup-marker.txt\n+created by resumed child\n*** End Patch",
-                ),
+                toolCallId: parentStep === 1 ? "spawn-developer" : "followup-developer",
+                toolName: parentStep === 1 ? "spawn_agent" : "followup_task",
+                input: JSON.stringify({
+                  ...(parentStep === 1 ? { task_name: "developer", fork_turns: "none" } : { target: "developer" }),
+                  message:
+                    parentStep === 1
+                      ? "create child-marker.txt with the requested content"
+                      : "create followup-marker.txt from the follow-up",
+                }),
               },
             ])
           : reply(text());
-      }
-      parentStep += 1;
-      return parentStep === 1 || parentStep === 3
-        ? reply([
-            {
-              type: "tool-call",
-              toolCallId: parentStep === 1 ? "spawn-developer" : "followup-developer",
-              toolName: parentStep === 1 ? "spawn_agent" : "followup_task",
-              input: JSON.stringify({
-                ...(parentStep === 1 ? { task_name: "developer", fork_turns: "none" } : { target: "developer" }),
-                message:
-                  parentStep === 1
-                    ? "create child-marker.txt with the requested content"
-                    : "create followup-marker.txt from the follow-up",
-              }),
-            },
-          ])
-        : reply(text());
-    });
+      },
+      { emit: (event) => events.push(event) },
+    );
 
-    await f.runtime.setAuthorizationMode(f.thread.id, "full-access");
-    await f.runtime.send(f.thread.id, user("delegate the implementation"), randomUUID());
+    await f.runtime.setAuthorizationMode(f.sessionSnapshot.id, "full-access");
+    await f.runtime.send(f.sessionSnapshot.id, user("delegate the implementation"), randomUUID());
     await expect
-      .poll(() => Object.values(f.runtime.journal.loadProjection(f.thread.id).view.childSessions).length, {
+      .poll(() => Object.values(f.runtime.journal.loadProjection(f.sessionSnapshot.id).view.childSessions).length, {
         timeout: 8000,
       })
       .toBe(1);
-    const parentView = f.runtime.journal.loadProjection(f.thread.id).view;
+    const parentView = f.runtime.journal.loadProjection(f.sessionSnapshot.id).view;
     const childSessionId = Object.values(parentView.childSessions)[0]?.sessionId;
     expect(childSessionId).toBeDefined();
     if (!childSessionId) throw new Error("missing durable ChildSession");
@@ -1064,27 +1082,55 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       .find((part) => part.type === "tool-apply_patch");
     expect(childPatch).toMatchObject({ state: "output-available", output: { ok: true, status: "completed" } });
     await expect
-      .poll(() => readFile(join(f.thread.workspace, "child-marker.txt"), "utf8").catch(() => ""), { timeout: 8000 })
+      .poll(() => readFile(join(f.sessionSnapshot.workspace, "child-marker.txt"), "utf8").catch(() => ""), {
+        timeout: 8000,
+      })
       .toBe("created by child\n");
 
     const childTools = childRequests[0]?.options.tools?.map((candidate) => candidate.name) ?? [];
     expect(childTools).toEqual(
       expect.arrayContaining(["bash", "read_file", "apply_patch", "write_file", "spawn_agent", "wait_agent"]),
     );
-    expect(f.runtime.store.thread(childSessionId).workspace).toBe(f.thread.workspace);
-    expect(f.runtime.store.thread(childSessionId).authorizationMode).toBe("full-access");
+    expect(f.runtime.store.snapshot(childSessionId).workspace).toBe(f.sessionSnapshot.workspace);
+    expect(f.runtime.store.snapshot(childSessionId).authorizationMode).toBe("full-access");
 
     await expect
-      .poll(() => f.runtime.journal.loadProjection(f.thread.id).view.tasks[Object.keys(parentView.tasks)[0]!]?.status)
+      .poll(
+        () =>
+          f.runtime.journal.loadProjection(f.sessionSnapshot.id).view.tasks[Object.keys(parentView.tasks)[0]!]?.status,
+      )
       .toBe("idle");
-    await done(f.runtime, f.thread.id);
-    await f.runtime.send(f.thread.id, user("ask the existing developer to continue"), randomUUID());
+    await done(f.runtime, f.sessionSnapshot.id);
+    await f.runtime.send(f.sessionSnapshot.id, user("ask the existing developer to continue"), randomUUID());
     await expect.poll(() => childRequests.length, { timeout: 8000 }).toBeGreaterThanOrEqual(4);
     await expect
-      .poll(() => readFile(join(f.thread.workspace, "followup-marker.txt"), "utf8").catch(() => ""), { timeout: 8000 })
+      .poll(() => readFile(join(f.sessionSnapshot.workspace, "followup-marker.txt"), "utf8").catch(() => ""), {
+        timeout: 8000,
+      })
       .toBe("created by resumed child\n");
-    expect(Object.values(f.runtime.journal.loadProjection(f.thread.id).view.childSessions)).toHaveLength(1);
-    expect(f.runtime.store.thread(childSessionId).id).toBe(childSessionId);
+    expect(Object.values(f.runtime.journal.loadProjection(f.sessionSnapshot.id).view.childSessions)).toHaveLength(1);
+    expect(f.runtime.store.snapshot(childSessionId).id).toBe(childSessionId);
+    for (const query of [{}, { workspace: f.sessionSnapshot.workspace }]) {
+      expect(f.runtime.store.list(query).items.map((sessionSnapshot) => sessionSnapshot.id)).toEqual([
+        f.sessionSnapshot.id,
+      ]);
+    }
+    expect(
+      events.some((event) =>
+        event.type === "session-updated"
+          ? event.sessionSnapshot.id === childSessionId
+          : "sessionId" in event && event.sessionId === childSessionId,
+      ),
+    ).toBe(false);
+    const taskId = Object.keys(parentView.tasks)[0]!;
+    const trace = await f.runtime.getDelegatedTaskTrace(f.sessionSnapshot.id, taskId);
+    expect(trace.tools.map((call) => call.name)).toContain("apply_patch");
+    expect(trace.name).toBe("developer");
+    await expect(f.runtime.getDelegatedTaskTrace(f.sessionSnapshot.id, "unknown")).rejects.toThrow();
+    await done(f.runtime, f.sessionSnapshot.id);
+    await f.runtime.remove(f.sessionSnapshot.id);
+    expect(f.runtime.store.list().items).toHaveLength(0);
+    expect(f.runtime.store.has(childSessionId)).toBe(false);
   });
 
   it("discovers the same deferred media tools in a local turn", async () => {
@@ -1104,8 +1150,8 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
           : text(),
       );
     });
-    await f.runtime.send(f.thread.id, user("你支持生图和视频吗？"), randomUUID());
-    expect((await done(f.runtime, f.thread.id)).status).toBe("idle");
+    await f.runtime.send(f.sessionSnapshot.id, user("你支持生图和视频吗？"), randomUUID());
+    expect((await done(f.runtime, f.sessionSnapshot.id)).status).toBe("idle");
     expect(requests).toHaveLength(2);
     expect(requests[0].options.tools?.map((candidate) => candidate.name)).not.toContain("generate_images");
     expect(requests[1].options.tools?.map((candidate) => candidate.name)).toEqual(
@@ -1198,11 +1244,15 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       },
       { media },
     );
-    const referencePath = join(f.thread.workspace, "reference.png");
+    const referencePath = join(f.sessionSnapshot.workspace, "reference.png");
     await writeFile(referencePath, referenceBytes);
 
-    await f.runtime.send(f.thread.id, user("生成一张夕阳图片，然后用它生成视频；参考图在 reference.png"), randomUUID());
-    const completed = await done(f.runtime, f.thread.id);
+    await f.runtime.send(
+      f.sessionSnapshot.id,
+      user("生成一张夕阳图片，然后用它生成视频；参考图在 reference.png"),
+      randomUUID(),
+    );
+    const completed = await done(f.runtime, f.sessionSnapshot.id);
     expect(completed.status).toBe("idle");
     expect(media).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1296,17 +1346,17 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
         : reply(text());
     });
 
-    await f.runtime.send(f.thread.id, user("创建应用"), randomUUID());
-    const waiting = await done(f.runtime, f.thread.id);
+    await f.runtime.send(f.sessionSnapshot.id, user("创建应用"), randomUUID());
+    const waiting = await done(f.runtime, f.sessionSnapshot.id);
     expect(waiting.status).toBe("waiting");
     expect(requests[0]?.options.tools?.map((candidate) => candidate.name)).toContain("ask_user");
     const turnId = waiting.turnId;
     const persisted = waiting.messages.at(-1);
     if (!turnId || persisted?.role !== "assistant") throw new Error("missing pending interaction turn");
-    await submitClientOutput(f.runtime, f.thread.id, "ask-framework", {
+    await submitClientOutput(f.runtime, f.sessionSnapshot.id, "ask-framework", {
       answers: { framework: { answers: ["React"] } },
     });
-    const completed = await done(f.runtime, f.thread.id);
+    const completed = await done(f.runtime, f.sessionSnapshot.id);
     expect(completed.status).toBe("idle");
     expect(completed.turnId).toBe(turnId);
     expect(JSON.stringify(requests[1]?.options.prompt)).toContain("React");
@@ -1327,8 +1377,8 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
           ])
         : reply(text());
     });
-    await f.runtime.send(f.thread.id, user("读取并配置页面"), randomUUID(), { uiAgent: "ui-sdk" });
-    const waiting = await done(f.runtime, f.thread.id);
+    await f.runtime.send(f.sessionSnapshot.id, user("读取并配置页面"), randomUUID(), { uiAgent: "ui-sdk" });
+    const waiting = await done(f.runtime, f.sessionSnapshot.id);
     expect(waiting.status).toBe("waiting");
     expect(requests[0]?.options.tools?.map((tool) => tool.name)).toEqual(
       expect.arrayContaining(["snapshot", "query", "act"]),
@@ -1350,26 +1400,26 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       state: "output-available",
       output: { ok: true, status: "completed", data: "not-a-snapshot" },
     });
-    await expect(submitClientOutput(f.runtime, f.thread.id, "page-snapshot", invalidPending.output)).rejects.toThrow(
-      "snapshot 客户端工具响应无效",
-    );
-    expect(f.runtime.get(f.thread.id).status).toBe("waiting");
+    await expect(
+      submitClientOutput(f.runtime, f.sessionSnapshot.id, "page-snapshot", invalidPending.output),
+    ).rejects.toThrow("snapshot 客户端工具响应无效");
+    expect(f.runtime.get(f.sessionSnapshot.id).status).toBe("waiting");
 
     Object.assign(pending, {
       state: "output-available",
       output: { ok: true, status: "completed", data: [] },
     });
 
-    await submitClientOutput(f.runtime, f.thread.id, "page-snapshot", pending.output);
-    const completed = await done(f.runtime, f.thread.id);
+    await submitClientOutput(f.runtime, f.sessionSnapshot.id, "page-snapshot", pending.output);
+    const completed = await done(f.runtime, f.sessionSnapshot.id);
     expect(completed.status).toBe("idle");
     expect(completed.turnId).toBe(turnId);
     expect(completed.messages.filter((message) => message.role === "user")).toHaveLength(1);
     expect(JSON.stringify(requests[1]?.options.prompt)).toContain("page-snapshot");
     expect(JSON.stringify(requests[1]?.options.prompt)).toContain('"value":[]');
 
-    await f.runtime.send(f.thread.id, user("普通下一轮"), randomUUID());
-    await done(f.runtime, f.thread.id);
+    await f.runtime.send(f.sessionSnapshot.id, user("普通下一轮"), randomUUID());
+    await done(f.runtime, f.sessionSnapshot.id);
     expect(requests[2]?.options.tools?.map((tool) => tool.name)).not.toEqual(
       expect.arrayContaining(["snapshot", "query", "act"]),
     );
@@ -1396,10 +1446,10 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     f.options.emit = (event) => {
       if (event.type === "files") notified = true;
     };
-    await writeFile(join(f.thread.workspace, "external.txt"), "changed");
+    await writeFile(join(f.sessionSnapshot.workspace, "external.txt"), "changed");
     await expect.poll(() => notified).toBe(true);
-    await f.runtime.send(f.thread.id, user("查看文件"), randomUUID());
-    expect((await done(f.runtime, f.thread.id)).status).toBe("idle");
+    await f.runtime.send(f.sessionSnapshot.id, user("查看文件"), randomUUID());
+    expect((await done(f.runtime, f.sessionSnapshot.id)).status).toBe("idle");
     expect(requests).toHaveLength(3);
     expect(JSON.stringify(requests[0].options.prompt)).toContain("external.txt");
     for (const request of requests.slice(1))
@@ -1430,12 +1480,12 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       );
     });
 
-    await f.runtime.send(f.thread.id, user("write both files"), randomUUID());
-    const completed = await done(f.runtime, f.thread.id);
+    await f.runtime.send(f.sessionSnapshot.id, user("write both files"), randomUUID());
+    const completed = await done(f.runtime, f.sessionSnapshot.id);
 
     expect(completed.status).toBe("idle");
-    expect(await readFile(join(f.thread.workspace, "first.txt"), "utf8")).toBe("first");
-    expect(await readFile(join(f.thread.workspace, "second.txt"), "utf8")).toBe("second");
+    expect(await readFile(join(f.sessionSnapshot.workspace, "first.txt"), "utf8")).toBe("first");
+    expect(await readFile(join(f.sessionSnapshot.workspace, "second.txt"), "utf8")).toBe("second");
     expect(JSON.stringify(completed.messages)).not.toContain("工作区在推理后发生变化");
     const nextPrompt = JSON.stringify(requests[1]?.options.prompt);
     expect(nextPrompt).toContain('runtime_context type=\\"workspace_changes\\"');
@@ -1443,7 +1493,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     expect(nextPrompt).toContain("second.txt");
   });
 
-  it("retains a real PTY between turns and isolates its handle from another thread sharing the workspace", async () => {
+  it("retains a real PTY between turns and isolates its handle from another sessionSnapshot sharing the workspace", async () => {
     let nextCall: LanguageModelV4StreamPart | undefined = {
       type: "tool-call",
       toolCallId: "open",
@@ -1455,15 +1505,15 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       nextCall = undefined;
       return reply(call ? [call] : text());
     });
-    await f.runtime.send(f.thread.id, user("打开终端"), randomUUID());
-    const first = await done(f.runtime, f.thread.id);
+    await f.runtime.send(f.sessionSnapshot.id, user("打开终端"), randomUUID());
+    const first = await done(f.runtime, f.sessionSnapshot.id);
     const opened = first.messages
       .flatMap((message) => message.parts)
       .find((part) => isToolUIPart(part) && part.toolCallId === "open");
     if (!opened || !isToolUIPart(opened) || opened.state !== "output-available") throw new Error("missing exec result");
     const { data } = opened.output as { data: { session_id: number } };
     expect(data.session_id).toEqual(expect.any(Number));
-    const other = await f.runtime.create(f.thread.workspace, "provider", "medium", "ask-for-approval", []);
+    const other = await f.runtime.create(f.sessionSnapshot.workspace, "provider", "medium", "ask-for-approval", []);
     const write = (id: string, stdin: string): LanguageModelV4StreamPart => ({
       type: "tool-call",
       toolCallId: id,
@@ -1479,14 +1529,14 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       state: "output-error",
       errorText: expect.stringContaining("Unknown process session"),
     });
-    nextCall = write("resume", "same-thread\n\u0004");
-    await f.runtime.send(f.thread.id, user("继续终端"), randomUUID());
-    const resumed = (await done(f.runtime, f.thread.id)).messages
+    nextCall = write("resume", "same-sessionSnapshot\n\u0004");
+    await f.runtime.send(f.sessionSnapshot.id, user("继续终端"), randomUUID());
+    const resumed = (await done(f.runtime, f.sessionSnapshot.id)).messages
       .flatMap((message) => message.parts)
       .find((part) => isToolUIPart(part) && part.toolCallId === "resume");
     expect(resumed).toMatchObject({
       state: "output-available",
-      output: { data: { exit_code: 0, output: expect.stringContaining("same-thread") } },
+      output: { data: { exit_code: 0, output: expect.stringContaining("same-sessionSnapshot") } },
     });
   });
 
@@ -1498,14 +1548,14 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
           releases.push(() => resolve(reply(text())));
         }),
     );
-    const other = await f.runtime.create(f.thread.workspace, "provider", "medium", "ask-for-approval", []);
+    const other = await f.runtime.create(f.sessionSnapshot.workspace, "provider", "medium", "ask-for-approval", []);
 
-    await f.runtime.send(f.thread.id, user("first"), randomUUID());
+    await f.runtime.send(f.sessionSnapshot.id, user("first"), randomUUID());
     await f.runtime.send(other.id, user("second"), randomUUID());
     await expect.poll(() => releases.length).toBe(2);
 
     for (const release of releases) release();
-    expect((await done(f.runtime, f.thread.id)).status).toBe("idle");
+    expect((await done(f.runtime, f.sessionSnapshot.id)).status).toBe("idle");
     expect((await done(f.runtime, other.id)).status).toBe("idle");
   });
 
@@ -1526,17 +1576,17 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
           : text(),
       );
     });
-    await f.runtime.send(f.thread.id, user("create"), randomUUID());
-    expect((await done(f.runtime, f.thread.id)).status).toBe("idle");
-    expect(await readFile(join(f.thread.workspace, "demo.js"), "utf8")).toBe("one");
+    await f.runtime.send(f.sessionSnapshot.id, user("create"), randomUUID());
+    expect((await done(f.runtime, f.sessionSnapshot.id)).status).toBe("idle");
+    expect(await readFile(join(f.sessionSnapshot.workspace, "demo.js"), "utf8")).toBe("one");
     let edited = false;
     f.options.emit = (event) => {
       if (event.type === "files" && event.paths.includes("demo.js")) edited = true;
     };
-    await writeFile(join(f.thread.workspace, "demo.js"), "user edited");
+    await writeFile(join(f.sessionSnapshot.workspace, "demo.js"), "user edited");
     await expect.poll(() => edited).toBe(true);
-    await f.runtime.send(f.thread.id, user("check edits"), randomUUID());
-    expect((await done(f.runtime, f.thread.id)).status).toBe("idle");
+    await f.runtime.send(f.sessionSnapshot.id, user("check edits"), randomUUID());
+    expect((await done(f.runtime, f.sessionSnapshot.id)).status).toBe("idle");
     const nextPromptText =
       requests
         .at(-1)
@@ -1552,8 +1602,8 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     runtimes.splice(runtimes.indexOf(f.runtime), 1);
     const reopened = new DesktopSessionManager(f.options);
     runtimes.push(reopened);
-    expect(reopened.get(f.thread.id).messages.filter((message) => message.role === "user")).toHaveLength(2);
-    expect(await readFile(join(f.thread.workspace, "demo.js"), "utf8")).toBe("user edited");
+    expect(reopened.get(f.sessionSnapshot.id).messages.filter((message) => message.role === "user")).toHaveLength(2);
+    expect(await readFile(join(f.sessionSnapshot.workspace, "demo.js"), "utf8")).toBe("user edited");
   });
 
   it("executes model-visible read, CAS overwrite, and patch tools through the Seatbelt file worker", async () => {
@@ -1617,14 +1667,14 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       }
     });
 
-    await f.runtime.send(f.thread.id, user("safely update the file"), randomUUID());
-    const completed = await done(f.runtime, f.thread.id);
+    await f.runtime.send(f.sessionSnapshot.id, user("safely update the file"), randomUUID());
+    const completed = await done(f.runtime, f.sessionSnapshot.id);
 
     expect(completed.status).toBe("idle");
     expect(requests).toHaveLength(6);
     expect(JSON.stringify(requests[2].options.prompt)).toContain(alphaHash);
     expect(JSON.stringify(requests[2].options.prompt)).toContain("alpha");
-    expect(await readFile(join(f.thread.workspace, "notes.txt"), "utf8")).toBe("gamma\n");
+    expect(await readFile(join(f.sessionSnapshot.workspace, "notes.txt"), "utf8")).toBe("gamma\n");
     expect(JSON.stringify(completed.messages)).toContain('"type":"tool-read_file"');
     expect(JSON.stringify(completed.messages)).toContain('"type":"tool-write_file"');
     expect(JSON.stringify(completed.messages)).toContain('"type":"tool-apply_patch"');
@@ -1632,7 +1682,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
 
   it("accepts an immediate live approval while ignoring a stale earlier tool snapshot", async () => {
     const streams: Extract<DesktopEvent, { type: "stream" }>[] = [];
-    let live: Extract<DesktopEvent, { type: "thread" }> | undefined;
+    let live: Extract<DesktopEvent, { type: "session-updated" }> | undefined;
     const reviewed = reviewedBashCall();
     const call = vi
       .fn<DesktopSessionOptions["call"]>()
@@ -1642,21 +1692,21 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
         ]),
       )
       .mockImplementation(reviewed);
-    const { runtime, thread } = await fixture(call, {
+    const { runtime, sessionSnapshot } = await fixture(call, {
       emit(event) {
         if (event.type === "stream") streams.push(event);
-        if (event.type === "thread" && event.thread.status === "waiting") live = event;
+        if (event.type === "session-updated" && event.sessionSnapshot.status === "waiting") live = event;
       },
     });
-    await runtime.send(thread.id, user("check and clean up"), randomUUID());
-    await done(runtime, thread.id);
-    const turnId = live?.thread.turnId;
+    await runtime.send(sessionSnapshot.id, user("check and clean up"), randomUUID());
+    await done(runtime, sessionSnapshot.id);
+    const turnId = live?.sessionSnapshot.turnId;
     if (!live || !turnId) throw new Error("missing live approval");
-    const waiting = runtime.openStream(thread.id);
+    const waiting = runtime.openStream(sessionSnapshot.id);
     expect(waiting.segment?.chunks.some((chunk) => chunk.type === "tool-approval-request")).toBe(true);
     expect(streams.some((event) => event.chunk === null)).toBe(false);
-    await submitApproval(runtime, thread.id, true);
-    const completed = await done(runtime, thread.id);
+    await submitApproval(runtime, sessionSnapshot.id, true);
+    const completed = await done(runtime, sessionSnapshot.id);
     expect(new Set(streams.map((event) => event.segmentId))).toEqual(new Set([waiting.segment!.id]));
     expect(streams.filter((event) => event.chunk === null)).toHaveLength(1);
     expect(streams.some((event) => event.chunk?.type === "tool-output-available")).toBe(true);
@@ -1670,7 +1720,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     });
     let recovered: UIMessage | undefined;
     for await (const message of readUIMessageStream({
-      message: waiting.thread.messages.at(-1),
+      message: waiting.sessionSnapshot.messages.at(-1),
       stream,
       terminateOnError: true,
     }))
@@ -1687,14 +1737,14 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     expect(resultIndex).toBeLessThan(streams.findIndex((event) => event.chunk?.type === "text-delta"));
     expect(completed.status).toBe("idle");
     expect(JSON.stringify(completed.messages)).not.toContain('"output":"changed"');
-    expect(await submitApproval(runtime, thread.id, true)).toBeNull();
-    expect(await readFile(join(thread.workspace, "marker.txt"), "utf8")).toBe("x");
+    expect(await submitApproval(runtime, sessionSnapshot.id, true)).toBeNull();
+    expect(await readFile(join(sessionSnapshot.workspace, "marker.txt"), "utf8")).toBe("x");
   });
 
   it.each([false, true])("resumes the approved call with its frozen snapshot (restart=%s)", async (restart) => {
     const call = vi.mocked(reviewedBashCall());
     const f = await fixture(call);
-    const id = f.thread.id;
+    const id = f.sessionSnapshot.id;
     await f.runtime.send(id, user("clean up"), randomUUID());
     const waiting = await done(f.runtime, id);
     expect(waiting.status).toBe("waiting");
@@ -1709,7 +1759,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       runtime = new DesktopSessionManager(f.options);
       runtimes.push(runtime);
       const restored = runtime.openStream(id);
-      expect(restored.thread.messages.map((message) => message.role)).toEqual(["user"]);
+      expect(restored.sessionSnapshot.messages.map((message) => message.role)).toEqual(["user"]);
       expect(restored.segment?.chunks.filter((chunk) => chunk.type === "tool-approval-request")).toEqual([
         expect.objectContaining({ approvalId }),
       ]);
@@ -1747,7 +1797,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     } finally {
       db.close();
     }
-    expect(await readFile(join(f.thread.workspace, "marker.txt"), "utf8")).toBe("x");
+    expect(await readFile(join(f.sessionSnapshot.workspace, "marker.txt"), "utf8")).toBe("x");
   });
 
   it.each([false, true])("refreshes grants only for the frozen MCP configuration (changed=%s)", async (changed) => {
@@ -1778,12 +1828,12 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       { resolvePlugins: resolver, pluginLoader: { load } },
       original.plugins.map((plugin) => plugin.activation),
     );
-    await f.runtime.send(f.thread.id, user("run"), randomUUID());
-    const waiting = await done(f.runtime, f.thread.id);
+    await f.runtime.send(f.sessionSnapshot.id, user("run"), randomUUID());
+    const waiting = await done(f.runtime, f.sessionSnapshot.id);
     if (!waiting.turnId) throw new Error("missing approval Turn");
-    await submitApproval(f.runtime, f.thread.id, true);
-    const completed = await done(f.runtime, f.thread.id);
-    const marker = join(f.thread.workspace, "marker.txt");
+    await submitApproval(f.runtime, f.sessionSnapshot.id, true);
+    const completed = await done(f.runtime, f.sessionSnapshot.id);
+    const marker = join(f.sessionSnapshot.workspace, "marker.txt");
     if (changed) {
       expect(completed.status).toBe("error");
       expect(load).toHaveBeenCalledTimes(1);
@@ -1814,10 +1864,10 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
           : text(),
       ),
     );
-    await f.runtime.send(f.thread.id, user("run"), randomUUID());
-    const completed = await done(f.runtime, f.thread.id);
+    await f.runtime.send(f.sessionSnapshot.id, user("run"), randomUUID());
+    const completed = await done(f.runtime, f.sessionSnapshot.id);
     expect(completed.status).toBe("idle");
-    expect(await readFile(join(f.thread.workspace, "result.txt"), "utf8")).toBe("allowed");
+    expect(await readFile(join(f.sessionSnapshot.workspace, "result.txt"), "utf8")).toBe("allowed");
     const part = completed.messages.flatMap((message) => message.parts).find((part) => isToolUIPart(part));
     expect(part).toMatchObject({
       state: "output-available",
@@ -1843,7 +1893,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
         ? reply([{ type: "tool-call", toolCallId: randomUUID(), toolName, input: JSON.stringify(input) }])
         : reply(text());
     });
-    const { id, workspace } = f.thread;
+    const { id, workspace } = f.sessionSnapshot;
     const workspacePath = join(workspace, "notes.txt");
     await writeFile(workspacePath, "original");
     expect(await f.runtime.workspaceFilePath(id, workspacePath)).toBe("notes.txt");
@@ -1863,7 +1913,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     const steps = f.runtime.get(id).messages.flatMap((m) => m.parts);
     const command = steps.find((p) => p.type === "tool-bash");
     expect(JSON.stringify(command)).toContain(token);
-    expect(f.runtime.store.thread(id).messages[0]?.parts).toEqual(user(JSON.stringify(source)));
+    expect(f.runtime.store.snapshot(id).messages[0]?.parts).toEqual(user(JSON.stringify(source)));
     await f.runtime.close();
     runtimes.splice(runtimes.indexOf(f.runtime), 1);
     const reopened = new DesktopSessionManager(f.options);
@@ -1884,8 +1934,8 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       requests.push(request);
       return reply(text());
     });
-    await f.runtime.send(f.thread.id, user("create"), randomUUID());
-    const completed = await done(f.runtime, f.thread.id);
+    await f.runtime.send(f.sessionSnapshot.id, user("create"), randomUUID());
+    const completed = await done(f.runtime, f.sessionSnapshot.id);
     expect(completed.status).toBe("idle");
     expect(requests).toHaveLength(1);
     expect(requests[0]?.options.tools?.map((candidate) => candidate.name)).not.toContain("upload_artifacts");
@@ -1896,29 +1946,37 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
 
   it("admits a running supplement into the next SDK step and persists the official part", async () => {
     const requests: InferenceRequest[] = [];
-    const f = await fixture(async (request) => {
-      requests.push(request);
-      return reply(
-        requests.length === 1
-          ? [
-              {
-                type: "tool-call",
-                toolCallId: "pause",
-                toolName: "bash",
-                input: JSON.stringify({ command: "sleep 0.2" }),
-              },
-            ]
-          : text(),
-      );
-    });
-    await f.runtime.send(f.thread.id, user("start"), randomUUID());
+    const events: DesktopEvent[] = [];
+    let pendingAtNextSample: string[] | undefined;
+    const f = await fixture(
+      async (request) => {
+        requests.push(request);
+        if (requests.length === 2) {
+          pendingAtNextSample = f.runtime.get(f.sessionSnapshot.id).pendingInputs.map((input) => input.id);
+        }
+        return reply(
+          requests.length === 1
+            ? [
+                {
+                  type: "tool-call",
+                  toolCallId: "pause",
+                  toolName: "bash",
+                  input: JSON.stringify({ command: "sleep 0.2" }),
+                },
+              ]
+            : text(),
+        );
+      },
+      { emit: (event) => events.push(event) },
+    );
+    await f.runtime.send(f.sessionSnapshot.id, user("start"), randomUUID());
     await expect.poll(() => requests.length).toBe(1);
-    const active = f.runtime.get(f.thread.id);
+    const active = f.runtime.get(f.sessionSnapshot.id);
     expect(active.turnId).toBeTruthy();
     const messageId = randomUUID();
     expect(
       await f.runtime.submitRunInput(
-        f.thread.id,
+        f.sessionSnapshot.id,
         active.turnId!,
         [
           ...user("use the updated requirement"),
@@ -1932,7 +1990,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       turnId: active.turnId,
     });
 
-    const completed = await done(f.runtime, f.thread.id);
+    const completed = await done(f.runtime, f.sessionSnapshot.id);
     expect(JSON.stringify(requests[1]?.options.prompt)).toContain("use the updated requirement");
     expect(
       completed.messages.flatMap((message) => message.parts).find((part) => part.type === "steering-message"),
@@ -1944,7 +2002,152 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
         { type: "file", mediaType: "image/png", filename: "detail.png", url: "data:image/png;base64,AQID" },
       ],
     });
+    expect(
+      events.filter(
+        (event) => event.type === "stream" && event.chunk?.type === "steering-message" && event.chunk.id === messageId,
+      ),
+    ).toHaveLength(1);
+    expect(pendingAtNextSample).toEqual([]);
     expect(completed.pendingInputs).toEqual([]);
+  });
+
+  it.each(["failed", "cancelled"] as const)("starts the queued Turn after a %s Turn", async (outcome) => {
+    const entered = gate();
+    const release = gate();
+    let calls = 0;
+    const f = await fixture(async () => {
+      if (++calls === 1) {
+        entered.resolve();
+        await release.promise;
+        throw new Error("first provider call failed");
+      }
+      return reply(text());
+    });
+    const { id } = f.sessionSnapshot;
+    const queued = randomUUID();
+    await f.runtime.send(id, user("first"), randomUUID());
+    await entered.promise;
+    const first = f.runtime.get(id).turnId!;
+    try {
+      await f.runtime.submitRunInput(id, first, user("next"), queued, "next-turn");
+      if (outcome === "cancelled") {
+        const stopped = f.runtime.stop(id);
+        release.resolve();
+        await stopped;
+      }
+    } finally {
+      release.resolve();
+    }
+    await expect.poll(() => f.runtime.journal.loadProjection(id).view.deliveries[queued]?.outcome).toBe("handled");
+    expect(f.runtime.journal.loadProjection(id).view.turns[first]?.outcome).toBe(outcome);
+    expect(calls).toBe(2);
+  });
+
+  it("redirects a model before its first reply without waiting for the old provider", async () => {
+    const entered = gate();
+    const release = gate();
+    const requests: InferenceRequest[] = [];
+    let originalSignal: AbortSignal | undefined;
+    const f = await fixture(async (request, signal) => {
+      requests.push(request);
+      if (requests.length === 1) {
+        originalSignal = signal;
+        entered.resolve();
+        await Promise.race([
+          release.promise,
+          new Promise<void>((resolve) => {
+            signal?.addEventListener("abort", () => resolve(), { once: true });
+          }),
+        ]);
+      }
+      return reply(text());
+    });
+    const { id } = f.sessionSnapshot;
+    await f.runtime.send(id, user("draft"), randomUUID());
+    await entered.promise;
+    const turnId = f.runtime.get(id).turnId!;
+    try {
+      await f.runtime.submitRunInput(id, turnId, user("change the draft"), randomUUID(), "follow-up");
+      await expect.poll(() => f.runtime.get(id).status).toBe("idle");
+      expect(originalSignal?.aborted).toBe(true);
+      expect(requests).toHaveLength(2);
+      expect(JSON.stringify(requests[1]?.options.prompt)).toContain("change the draft");
+      expect(f.runtime.get(id).turnId).toBe(turnId);
+    } finally {
+      release.resolve();
+    }
+  });
+
+  it("keeps a later sample once an earlier step of the Turn has published text", async () => {
+    const entered = gate();
+    const release = gate();
+    const requests: InferenceRequest[] = [];
+    let secondSignal: AbortSignal | undefined;
+    const f = await fixture(async (request, signal) => {
+      requests.push(request);
+      if (requests.length === 1)
+        return reply([...text(), { type: "tool-call", toolCallId: "list", toolName: "list_agents", input: "{}" }]);
+      if (requests.length === 2) {
+        secondSignal = signal;
+        entered.resolve();
+        await release.promise;
+      }
+      return reply(text());
+    });
+    const { id } = f.sessionSnapshot;
+    await f.runtime.send(id, user("first"), randomUUID());
+    await entered.promise;
+    try {
+      await f.runtime.submitRunInput(id, f.runtime.get(id).turnId!, user("also check this"), randomUUID(), "follow-up");
+      expect(secondSignal?.aborted).toBe(false);
+    } finally {
+      release.resolve();
+    }
+    expect((await done(f.runtime, id)).status).toBe("idle");
+    expect(requests).toHaveLength(3);
+    expect(JSON.stringify(requests[2]?.options.prompt)).toContain("also check this");
+  });
+
+  it("keeps the streaming reply when a follow-up arrives after its first text", async () => {
+    const output = gate();
+    const release = gate();
+    const requests: InferenceRequest[] = [];
+    let originalSignal: AbortSignal | undefined;
+    const f = await fixture(
+      async (request, signal) => {
+        requests.push(request);
+        if (requests.length > 1) return reply(text());
+        originalSignal = signal;
+        return new ReadableStream<LanguageModelV4StreamPart>({
+          async start(controller) {
+            controller.enqueue({ type: "stream-start", warnings: [] });
+            controller.enqueue({ type: "text-start", id: "first" });
+            controller.enqueue({ type: "text-delta", id: "first", delta: "first reply" });
+            await release.promise;
+            controller.enqueue({ type: "text-end", id: "first" });
+            controller.enqueue(finish);
+            controller.close();
+          },
+        });
+      },
+      {
+        emit(event) {
+          if (event.type === "stream" && event.chunk?.type === "text-delta") output.resolve();
+        },
+      },
+    );
+    const { id } = f.sessionSnapshot;
+    await f.runtime.send(id, user("first"), randomUUID());
+    await output.promise;
+    try {
+      await f.runtime.submitRunInput(id, f.runtime.get(id).turnId!, user("follow-up"), randomUUID(), "follow-up");
+      expect(originalSignal?.aborted).toBe(false);
+    } finally {
+      release.resolve();
+    }
+    expect((await done(f.runtime, id)).status).toBe("idle");
+    expect(requests).toHaveLength(2);
+    expect(JSON.stringify(requests[1]?.options.prompt)).toContain("first reply");
   });
 
   it("claims a queued next-turn as a fresh physical attempt after the current Turn settles", async () => {
@@ -1964,13 +2167,13 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
           : text(),
       );
     });
-    await f.runtime.send(f.thread.id, user("finish the first task"), randomUUID());
+    await f.runtime.send(f.sessionSnapshot.id, user("finish the first task"), randomUUID());
     await expect.poll(() => requests.length).toBe(1);
-    const firstTurnId = f.runtime.get(f.thread.id).turnId!;
+    const firstTurnId = f.runtime.get(f.sessionSnapshot.id).turnId!;
     const queuedId = randomUUID();
     await expect(
       f.runtime.submitRunInput(
-        f.thread.id,
+        f.sessionSnapshot.id,
         firstTurnId,
         user("start the queued task only after the first answer"),
         queuedId,
@@ -1979,8 +2182,8 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     ).resolves.toEqual({ admission: "accepted", turnId: firstTurnId });
 
     await expect.poll(() => requests.length, { timeout: 8000 }).toBe(3);
-    await expect.poll(() => f.runtime.get(f.thread.id).status, { timeout: 8000 }).toBe("idle");
-    const completed = f.runtime.get(f.thread.id);
+    await expect.poll(() => f.runtime.get(f.sessionSnapshot.id).status, { timeout: 8000 }).toBe("idle");
+    const completed = f.runtime.get(f.sessionSnapshot.id);
     expect(completed.turnId).not.toBe(firstTurnId);
     expect(completed.pendingInputs).toEqual([]);
     expect(completed.messages.filter((message) => message.role === "user")).toHaveLength(2);
@@ -1995,7 +2198,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       prompts.push(request);
       return reviewed(request, signal);
     });
-    const id = f.thread.id;
+    const id = f.sessionSnapshot.id;
     await f.runtime.send(id, user("review the command"), randomUUID());
     const waiting = await done(f.runtime, id);
     expect(waiting.status).toBe("waiting");
@@ -2040,20 +2243,20 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
           },
         }),
     );
-    await f.runtime.send(f.thread.id, user("wait"), randomUUID());
-    await expect.poll(() => f.runtime.openStream(f.thread.id).segment).not.toBe(null);
-    const active = f.runtime.get(f.thread.id);
+    await f.runtime.send(f.sessionSnapshot.id, user("wait"), randomUUID());
+    await expect.poll(() => f.runtime.openStream(f.sessionSnapshot.id).segment).not.toBe(null);
+    const active = f.runtime.get(f.sessionSnapshot.id);
     const supplementId = randomUUID();
     await f.runtime.submitRunInput(
-      f.thread.id,
+      f.sessionSnapshot.id,
       active.turnId!,
       user("do not replay me as a new turn"),
       supplementId,
       "follow-up",
     );
-    await f.runtime.stop(f.thread.id);
-    expect(f.runtime.get(f.thread.id).status).toBe("cancelled");
-    const interrupted = f.runtime.get(f.thread.id);
+    await f.runtime.stop(f.sessionSnapshot.id);
+    expect(f.runtime.get(f.sessionSnapshot.id).status).toBe("cancelled");
+    const interrupted = f.runtime.get(f.sessionSnapshot.id);
     expect(interrupted.pendingInputs).toContainEqual(
       expect.objectContaining({ id: supplementId, state: "not_delivered", reason: "aborted" }),
     );
@@ -2062,6 +2265,6 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     runtimes.splice(runtimes.indexOf(f.runtime), 1);
     const reopened = new DesktopSessionManager(f.options);
     runtimes.push(reopened);
-    expect(reopened.get(f.thread.id).status).toBe("cancelled");
+    expect(reopened.get(f.sessionSnapshot.id).status).toBe("cancelled");
   });
 });

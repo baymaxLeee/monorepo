@@ -166,6 +166,23 @@ test("required approval submits its exact accept and decline options", async () 
   expect(submitInteraction).toHaveBeenCalledWith(bindingFor("message", "declined"), { optionId: "deny" });
 });
 
+test("a session permission grant comes from the user's explicit approval choice", async () => {
+  submitInteraction.mockClear();
+  render(
+    message({
+      ...running,
+      toolName: "request_permissions",
+      state: "approval-requested",
+      approval: { id: "permission" },
+    }),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "允许本会话" }));
+  expect(submitInteraction).toHaveBeenCalledWith(bindingFor("message", running.toolCallId), {
+    optionId: "allow",
+    data: { scope: "session" },
+  });
+});
+
 test("an approval without an exact display binding is not actionable", async () => {
   render(
     <ChatMessageView

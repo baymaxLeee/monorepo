@@ -395,7 +395,7 @@ export function ChatSession({
   );
   return (
     <ConversationSessionView
-      feedbackMode="cloud"
+      host={{ kind: "cloud" }}
       promptRef={promptRef}
       appContext={appContext}
       headerAction={headerAction}

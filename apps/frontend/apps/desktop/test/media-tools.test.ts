@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import type { LocalThread } from "../contracts/bridge.generated";
+import type { LocalSessionSnapshot } from "../contracts/bridge.generated";
 import { resolveLocalMediaReferences } from "../electron/runtime/media-tools";
 
 const temporaryDirectories: string[] = [];
@@ -24,10 +24,10 @@ describe("local media references", () => {
     const path = join(attachmentRoot, "reference.wav");
     const bytes = Buffer.from("RIFF-reference-audio");
     await writeFile(path, bytes);
-    const thread = { workspace, messages: [] } as unknown as LocalThread;
+    const sessionSnapshot = { workspace, messages: [] } as unknown as LocalSessionSnapshot;
 
     await expect(
-      resolveLocalMediaReferences(thread, [path], ["image/", "video/", "audio/"], attachmentRoot),
+      resolveLocalMediaReferences(sessionSnapshot, [path], ["image/", "video/", "audio/"], attachmentRoot),
     ).resolves.toEqual([
       {
         path: await realpath(path),
@@ -37,7 +37,7 @@ describe("local media references", () => {
         sha256: createHash("sha256").update(bytes).digest("hex"),
       },
     ]);
-    await expect(resolveLocalMediaReferences(thread, [path], ["image/"], attachmentRoot)).rejects.toThrow(
+    await expect(resolveLocalMediaReferences(sessionSnapshot, [path], ["image/"], attachmentRoot)).rejects.toThrow(
       "不适用于当前工具",
     );
   });

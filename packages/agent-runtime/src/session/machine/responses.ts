@@ -1,6 +1,7 @@
 import { canonicalDigest } from "#protocol/canonical.js";
 import type { DeliveryAdmittedData } from "#protocol/session-events/families/delivery.js";
 import type { InteractionRequest } from "#protocol/session-events/families/interaction.js";
+import { approvedGrantScope } from "#protocol/session-events/families/permission.js";
 import type { ResponseValue } from "#protocol/session-events/families/response.js";
 import { responderInAudience } from "#protocol/session-projection/selectors.js";
 import type { SessionView } from "#protocol/session-projection/tables.js";
@@ -158,6 +159,8 @@ export function admitAndSettleResponse(
   }
   const decision = interactionResponseDecision(view, input);
   const permission = interaction.request.kind === "permission-grant" ? interaction.permissionBinding : undefined;
+  const scope = approvedGrantScope(input.value?.data);
+  if (permission && decision === "accepted" && !scope) throw new Error("Invalid permission grant scope");
   const permissionCallId =
     interaction.request.kind === "permission-grant" && "callId" in interaction.subject
       ? interaction.subject.callId
@@ -208,9 +211,9 @@ export function admitAndSettleResponse(
       outcome: decision === "accepted" ? "applied" : "refused",
       responseId: input.responseId,
     }),
-    ...(decision === "accepted" && permission !== undefined && permissionCallId !== undefined
+    ...(decision === "accepted" && permission !== undefined && scope !== undefined && permissionCallId !== undefined
       ? grantPermission(
-          { ...permission, sourceCallId: permissionCallId, expiresAt: interaction.expiresAt },
+          { ...permission, scope, sourceCallId: permissionCallId, expiresAt: interaction.expiresAt },
           { responseId: input.responseId },
         )
       : []),

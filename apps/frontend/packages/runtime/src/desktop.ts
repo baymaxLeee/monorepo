@@ -6,14 +6,14 @@ export type {
   LocalDirectoryEntry,
   LocalFile,
   LocalUserMessagePart,
-  LocalThread,
-  LocalThreadSummary,
-  LocalThreadPage,
-  ThreadListQuery,
+  LocalSessionSnapshot,
+  LocalSessionSummary,
+  LocalSessionPage,
+  SessionListQuery,
   LocalStream,
 } from "./generated/desktop";
 
 export function getDesktopBridge(): DesktopBridge | null {
   const bridge = (globalThis as typeof globalThis & { desktop?: DesktopBridge }).desktop;
-  return bridge?.version === 12 ? bridge : null;
+  return bridge?.version === 13 ? bridge : null;
 }

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { setTimeout as delay } from "node:timers/promises";
 
-import type { SessionView } from "../../protocol/session-projection/tables.js";
+import { isTaskMessage, isTurnFollowUp } from "../../protocol/session-projection/selectors.js";
+import type { DeliveryRow, SessionView } from "../../protocol/session-projection/tables.js";
 import type { DelegatedTaskSummary, DelegationControlPort } from "../../tools/delegation/task-control.js";
 import { SessionCommands } from "../commands.js";
 import type { StoredRuntimeSession } from "../journal-session.js";
@@ -27,17 +27,10 @@ export interface DelegationSchedulerPort {
   kick(input: { parentSessionId: string; taskId: string }): void;
 }
 
-function waitFingerprint(view: SessionView): string {
-  return JSON.stringify({
-    tasks: Object.values(view.tasks).map(({ taskId, status, outcome }) => ({ taskId, status, outcome })),
-    inbox: Object.values(view.deliveries)
-      .filter((d) => d.status === "admitted")
-      .map((d) => d.deliveryId),
-    children: Object.values(view.childSessions).map(({ sessionId, deliveries }) => ({
-      sessionId,
-      deliveries: (deliveries ?? []).map(({ deliveryId }) => deliveryId),
-    })),
-  });
+function inputActivity(source: DeliveryRow["source"], turnId: string) {
+  if (isTurnFollowUp(source, turnId)) return "input";
+  if (isTaskMessage(source)) return "activity";
+  return undefined;
 }
 
 export function delegatedTaskControls<C extends Record<string, unknown>>(
@@ -161,37 +154,35 @@ export function delegatedTaskControls<C extends Record<string, unknown>>(
     async wait(input, signal) {
       signal?.throwIfAborted();
       const initial = await session.load();
-      if (
-        Object.values(initial.view.deliveries).some((d) => d.status === "admitted" && d.source && "taskId" in d.source)
-      )
-        return { status: "activity", tasks: summary(initial.view) };
-      if (
-        Object.values(initial.view.deliveries).some(
-          (row) => row.status === "admitted" && row.principal?.type === "user",
-        )
-      ) {
-        return { status: "input", tasks: summary(initial.view) };
+      signal?.throwIfAborted();
+      const pending = Object.values(initial.view.deliveries)
+        .filter((row) => row.status === "admitted")
+        .map((row) => inputActivity(row.source, owner.turnId))
+        .find((activity) => activity !== undefined);
+      if (pending) return { status: pending, tasks: summary(initial.view) };
+
+      const stop = new AbortController();
+      const watching = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
+      const timeout = setTimeout(() => stop.abort(), input.timeoutMs ?? 30_000);
+      let status: "activity" | "input" | "timeout" = "timeout";
+      try {
+        await session.observeJournal(initial.position, watching, (line) => {
+          for (const fact of line.facts) {
+            if (fact.type !== "delivery.admitted") continue;
+            const activity = inputActivity(fact.data.source, owner.turnId);
+            if (activity) {
+              status = activity;
+              stop.abort();
+              break;
+            }
+          }
+        });
+        signal?.throwIfAborted();
+        return { status, tasks: summary((await session.load()).view) };
+      } finally {
+        clearTimeout(timeout);
+        stop.abort();
       }
-      const fingerprint = waitFingerprint(initial.view);
-      const userDeliveries = new Set(
-        Object.values(initial.view.deliveries)
-          .filter((delivery) => delivery.principal?.type === "user")
-          .map((delivery) => delivery.deliveryId),
-      );
-      const timeoutMs = input.timeoutMs ?? 30_000;
-      const deadline = Date.now() + timeoutMs;
-      while (Date.now() < deadline) {
-        await delay(Math.min(100, Math.max(1, deadline - Date.now())), undefined, { signal });
-        const current = await session.load();
-        const newInput = Object.values(current.view.deliveries).some(
-          (delivery) => delivery.principal?.type === "user" && !userDeliveries.has(delivery.deliveryId),
-        );
-        if (newInput) return { status: "input", tasks: summary(current.view) };
-        if (waitFingerprint(current.view) !== fingerprint) {
-          return { status: "activity", tasks: summary(current.view) };
-        }
-      }
-      return { status: "timeout", tasks: summary((await session.load()).view) };
     },
 
     async interrupt(input, signal) {

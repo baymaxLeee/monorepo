@@ -2,7 +2,9 @@ import type { InferToolSetContext, ToolResultOutput } from "@ai-sdk/provider-uti
 import {
   assertPermittedAction,
   buildInstructionPlan,
+  callModelRun,
   canonicalDigest,
+  permissionProfileIdForAuthorizationMode,
   createModelRun,
   createModelStreamRetryPolicy,
   freezeProviderOptions,
@@ -40,7 +42,7 @@ import type { ReasoningEffort } from "#runtime/provider-model";
 
 import { storageClient } from "../../../infrastructure/clients/storage.js";
 import { createInferenceModel } from "../../inference/provider.js";
-import type { ModelRunSettingsReader } from "../../model-run-settings.js";
+import type { ModelRunSettings, ModelRunSettingsReader } from "../../model-run-settings.js";
 import { getSessionAttachment, getSessionFile } from "../../session-files.js";
 import { RunSandbox } from "../adapters/cloud-sandbox.js";
 import { sessionFileIdFromUrl } from "../context/file-parts.js";
@@ -57,7 +59,7 @@ import { createPublishedAgentPartStream } from "../streams/native-parts.js";
 import { generateConversationTitle, conversationTitlePart, type ConversationTitlePart } from "../title/generator.js";
 import type { ToolCatalog } from "../tools/catalog.js";
 import type { RuntimeProviderCapability, TurnCapabilities } from "./capabilities.js";
-import type { RunLeaseToken } from "./physical.js";
+import { currentModelRunSettings, type RunLeaseToken } from "./physical.js";
 
 type AnyUIMessage = UIMessage<unknown, any, any>;
 
@@ -168,6 +170,7 @@ export class CloudKernelHost implements SessionHostPorts, AsyncDisposable {
   readonly #toolContext: Record<string, unknown>;
   #provider: RuntimeProviderCapability;
   #reasoningEffort: ReasoningEffort;
+  #preparedSettings: ModelRunSettings;
   #providerBoundaryOrdinal = 0;
   readonly #policyReviewChangeIds = new Map<string, string>();
   #disposed = false;
@@ -185,7 +188,8 @@ export class CloudKernelHost implements SessionHostPorts, AsyncDisposable {
     this.#instructions = instructions;
     this.#toolContext = toolContext;
     this.#provider = input.provider;
-    this.#reasoningEffort = input.modelRunSettings.snapshot().reasoningEffort as ReasoningEffort;
+    this.#preparedSettings = input.modelRunSettings.snapshot();
+    this.#reasoningEffort = this.#preparedSettings.reasoningEffort;
   }
 
   static async create(input: CloudKernelHostInput): Promise<CloudKernelHost> {
@@ -213,7 +217,17 @@ export class CloudKernelHost implements SessionHostPorts, AsyncDisposable {
       {
         textProvider: input.provider,
         media: input.capabilities.media,
-        delegation: input.delegation,
+        delegation: {
+          ...input.delegation,
+          async spawn(command, signal) {
+            await sandbox.ensure(signal);
+            return input.delegation.spawn(command, signal);
+          },
+          async send(command, signal) {
+            if (command.target !== "parent") await sandbox.ensure(signal);
+            return input.delegation.send(command, signal);
+          },
+        },
       },
       input.pluginSnapshot,
       { activeSkillName: input.activeSkillName, skills },
@@ -242,6 +256,9 @@ export class CloudKernelHost implements SessionHostPorts, AsyncDisposable {
     );
     try {
       await sandbox.observeWorkspaceBaseline();
+      if (Object.values((await input.session.load()).view.tasks).some((task) => task.status === "running")) {
+        await sandbox.ensure(input.signal);
+      }
       const instructions = buildInstructionPlan({
         input: { ...input.instructionInput, activatedSkill: catalog.activatedSkill },
         contributions: catalog.contributions,
@@ -270,18 +287,52 @@ export class CloudKernelHost implements SessionHostPorts, AsyncDisposable {
     };
   }
 
-  async bindExecution(turnId: string): Promise<{ readonly execution: SessionExecution }> {
+  async #settingsAt(revision: number | undefined) {
+    if (revision === undefined || BigInt(revision) === this.#preparedSettings.revision) return this.#preparedSettings;
+    return currentModelRunSettings(this.#input.lease, revision);
+  }
+
+  #callSettings(view: SessionProgramScope["view"], callId?: string) {
+    const issuer = callId && callModelRun(view, view.calls[callId]!);
+    return this.#settingsAt(issuer ? view.modelRuns[issuer]!.settingsRevision : undefined);
+  }
+
+  get workspaceAttached() {
+    return this.#sandbox.attached;
+  }
+
+  releaseWorkspaceForApproval() {
+    return this.#sandbox.dispose();
+  }
+
+  async waitWithDelegatedEnvironment(scope: SessionProgramScope) {
+    const stop = new AbortController();
+    const signal = AbortSignal.any([this.#input.signal, stop.signal]);
+    try {
+      await this.#input.session.observeJournal(scope.view.position, signal, () => stop.abort());
+      this.#input.signal.throwIfAborted();
+    } finally {
+      stop.abort();
+    }
+  }
+
+  async bindExecution(
+    turnId: string,
+    view: SessionProgramScope["view"],
+    callId?: string,
+  ): Promise<{ readonly execution: SessionExecution }> {
     if (turnId !== this.#input.lease.runId) {
       throw new Error(`physical attempt ${this.#input.lease.runId} cannot execute Turn ${turnId}`);
     }
+    const settings = await this.#callSettings(view, callId);
     return {
       execution: new SessionExecution(
         this.#input.session.forTurnAttempt(turnId, Number(this.#input.lease.attemptEpoch)),
         turnId,
         Number(this.#input.lease.attemptEpoch),
         this.#catalog.catalogDigest,
-        `${this.#input.authorizationMode}:${this.#input.modelRunSettings.snapshot().revision.toString()}`,
-        this.#catalog.environment.permissions.profileId,
+        `${settings.authorizationMode}:${settings.revision}`,
+        permissionProfileIdForAuthorizationMode(settings.authorizationMode),
         await workspaceContentDigest(this.#input.lease.sessionId),
       ),
     };
@@ -300,11 +351,16 @@ export class CloudKernelHost implements SessionHostPorts, AsyncDisposable {
   }
 
   async modelTransport(_action: Parameters<SessionHostPorts["modelTransport"]>[0], scope: SessionProgramScope) {
-    const selected = this.#input.modelRunSettings.snapshot();
+    const selected =
+      _action.type === "resume-model"
+        ? await this.#settingsAt(scope.view.modelRuns[_action.modelRunId]!.settingsRevision)
+        : this.#input.modelRunSettings.snapshot();
     if (selected.providerId !== this.#provider.id || selected.model !== this.#provider.model) {
       throw new Error("model settings changed without renewing the admitted provider capability");
     }
-    this.#reasoningEffort = selected.reasoningEffort as ReasoningEffort;
+    this.#preparedSettings = selected;
+    this.#sandbox.setHelperPermissionProfile(await this.#catalog.activateAuthorizationMode(selected.authorizationMode));
+    this.#reasoningEffort = selected.reasoningEffort;
     this.#catalog.setTextProvider(this.#provider, this.#reasoningEffort);
     const binding = createInferenceModel(this.#provider, this.#reasoningEffort);
     const runSignal = scope.signal ?? this.#input.signal;
@@ -345,7 +401,11 @@ export class CloudKernelHost implements SessionHostPorts, AsyncDisposable {
         onUsage: (tokens: number, compacted: boolean) =>
           this.#input.emitContextUsage?.(tokens, this.#provider, compacted),
       },
-      invoke: async (messages: ModelMessage[], signal?: AbortSignal): Promise<RuntimeModelRunResult> => {
+      invoke: async (
+        messages: ModelMessage[],
+        signal: AbortSignal,
+        onOutput: () => void,
+      ): Promise<RuntimeModelRunResult> => {
         let step: ModelStepEvent | undefined;
         const runSignal = signal ?? this.#input.signal;
         const modelRetry = createModelStreamRetryPolicy({
@@ -391,11 +451,9 @@ export class CloudKernelHost implements SessionHostPorts, AsyncDisposable {
         const preview = new ModelRunPreview(
           `${this.#input.lease.runId}:model:${stepNumber}`,
           this.#input.publishModelChunk,
+          onOutput,
         );
-        await Promise.all([
-          published.stream.pipeTo(new WritableStream({ write: (chunk) => preview.write(chunk) })),
-          published.end,
-        ]);
+        await Promise.all([preview.publish(published.stream, signal), published.end]);
         if (step === undefined) throw new Error("single ModelRun ended without a provider step result");
         await this.#input.onModelEnd?.({
           finishReason: step.finishReason,
@@ -416,12 +474,13 @@ export class CloudKernelHost implements SessionHostPorts, AsyncDisposable {
     request: ApprovalReviewRequest,
     invoke: () => Promise<T>,
   ): Promise<T> {
-    const selected = this.#input.modelRunSettings.snapshot();
+    const { view } = await this.#input.session.load();
+    const selected = await this.#callSettings(view, request.toolCallId);
     const changeId = `policy-review_${canonicalDigest({
       action: request.action,
       callId: request.toolCallId,
       category: request.category,
-      policyRevision: `${this.#input.authorizationMode}:${selected.revision.toString()}`,
+      policyRevision: request.action.policyRevision,
       reason: request.reason,
       turnId: this.#input.lease.runId,
     })}`;
@@ -459,12 +518,14 @@ export class CloudKernelHost implements SessionHostPorts, AsyncDisposable {
     ) {
       throw new Error(`Runtime Call ${callId} targets non-executable tool ${call.capability.name}`);
     }
+    const settings = await this.#callSettings(scope.view, callId);
     const messages = await this.#modelMessages(scope);
     const atomic = await this.#catalog.executor.planCall(
       scope.view,
       callId,
       messages,
-      `${this.#input.authorizationMode}:${this.#input.modelRunSettings.snapshot().revision}`,
+      `${settings.authorizationMode}:${settings.revision}`,
+      settings.authorizationMode,
     );
     return {
       execution: {

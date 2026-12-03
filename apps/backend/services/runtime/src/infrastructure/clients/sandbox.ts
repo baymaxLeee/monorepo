@@ -11,29 +11,14 @@ import {
 
 import { getServerSettings } from "../../config/server.js";
 
-export interface SandboxScope {
-  session_id: string;
-  run_id: string;
-  attempt_epoch: string;
-  workspace_generation: string;
-}
-
-export type SandboxAttemptScope = Omit<SandboxScope, "workspace_generation">;
-
-function transportScope(scope: SandboxScope): TransportSandboxScope {
-  return {
-    session_id: scope.session_id,
-    run_id: scope.run_id,
-    attempt_epoch: scope.attempt_epoch,
-    workspace_generation: scope.workspace_generation,
-  };
-}
+export type SandboxScope = TransportSandboxScope;
+export type SandboxAttemptScope = Pick<SandboxScope, "session_id" | "run_id" | "attempt_epoch">;
 
 export class RuntimeSandboxAdapter {
   constructor(private readonly client: RuntimeSandboxClient) {}
 
   create(scope: SandboxScope): Promise<SandboxSession> {
-    return this.client.create(transportScope(scope));
+    return this.client.create(scope);
   }
 
   start(
@@ -41,7 +26,7 @@ export class RuntimeSandboxAdapter {
     input: Omit<SandboxStart, "scope"> & { scope: SandboxScope },
     signal?: AbortSignal,
   ): Promise<SandboxProcess> {
-    return this.client.start(id, { ...input, scope: transportScope(input.scope) }, signal);
+    return this.client.start(id, input, signal);
   }
 
   write(
@@ -50,35 +35,35 @@ export class RuntimeSandboxAdapter {
     input: Omit<SandboxContinue, "scope"> & { scope: SandboxScope },
     signal?: AbortSignal,
   ): Promise<SandboxProcess> {
-    return this.client.write(id, processId, { ...input, scope: transportScope(input.scope) }, signal);
+    return this.client.write(id, processId, input, signal);
   }
 
   cancel(id: string, processId: string, scope: SandboxScope): Promise<SandboxProcess> {
-    return this.client.cancel(id, processId, transportScope(scope));
+    return this.client.cancel(id, processId, scope);
   }
 
   destroy(scope: SandboxScope): Promise<{ destroyed: boolean }> {
-    return this.client.destroy(transportScope(scope));
+    return this.client.destroy(scope);
   }
 
   snapshot(id: string, scope: SandboxScope): Promise<SandboxWorkspaceSnapshot> {
-    return this.client.snapshot(id, transportScope(scope));
+    return this.client.snapshot(id, scope);
   }
 
   inventory(id: string, scope: SandboxScope): Promise<SandboxWorkspaceSnapshot> {
-    return this.client.inventory(id, transportScope(scope));
+    return this.client.inventory(id, scope);
   }
 
   retain(id: string, scope: SandboxScope): Promise<{ retained: boolean }> {
-    return this.client.retain(id, transportScope(scope));
+    return this.client.retain(id, scope);
   }
 
   acquireWorkspaceEdit(id: string, scope: SandboxScope, token?: string): Promise<{ token: string }> {
-    return this.client.acquireWorkspaceEdit(id, transportScope(scope), token);
+    return this.client.acquireWorkspaceEdit(id, scope, token);
   }
 
   releaseWorkspaceEdit(id: string, scope: SandboxScope, token: string): Promise<{ released: boolean }> {
-    return this.client.releaseWorkspaceEdit(id, transportScope(scope), token);
+    return this.client.releaseWorkspaceEdit(id, scope, token);
   }
 
   upload(
@@ -90,11 +75,11 @@ export class RuntimeSandboxAdapter {
     workspaceEditToken?: string,
     conditions?: { mode?: "create" | "overwrite"; expectedSha256?: string },
   ): Promise<void> {
-    return this.client.upload(id, transportScope(scope), path, body, signal, workspaceEditToken, conditions);
+    return this.client.upload(id, scope, path, body, signal, workspaceEditToken, conditions);
   }
 
   download(id: string, scope: SandboxScope, path: string, signal?: AbortSignal): Promise<ReadableStream<Uint8Array>> {
-    return this.client.download(id, transportScope(scope), path, signal);
+    return this.client.download(id, scope, path, signal);
   }
 
   deleteFile(
@@ -104,7 +89,7 @@ export class RuntimeSandboxAdapter {
     expectedSha256: string,
     signal?: AbortSignal,
   ): Promise<void> {
-    return this.client.deleteFile(id, transportScope(scope), path, expectedSha256, signal);
+    return this.client.deleteFile(id, scope, path, expectedSha256, signal);
   }
 }
 

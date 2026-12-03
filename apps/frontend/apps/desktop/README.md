@@ -19,11 +19,11 @@ MONOREPO_AGENT_HOME=/absolute/path/to/agent-home just app
 
 `just app` 本地模式托管根目录 `just dev` 的完整 Web 栈，在 Platform 可访问后启动 Electron；关闭 Electron 或按 Ctrl+C 会停止该次启动的开发栈。`just dev` 仍只启动 Web。`just app vps` 默认连接 `http://124.222.245.5:8080/`，也可通过 `DESKTOP_PLATFORM_URL` 指定其他 Platform 根地址；远程 HTTP 只在显式选择 VPS 模式时允许。应用不提供浏览器通用文件或命令接口。当前包会做完整 ad-hoc 签名和签名校验，但未使用 Developer ID、hardened runtime 或 Apple 公证，因此是可安装的内部正式构建，不是可对外无提示分发的 macOS 公证版本。
 
-登录后，Desktop App 与 Web 共享云端会话、历史、Artifact/视频 inspector 和 `/conversations/*` 路由。桌面端新会话 editor 通过上下文栏选择“此计算机”或“云端”，本地模式再选择经过 native 授权的项目。云端继续使用统一 Conversation/Storage 上传；本地 `+` 选择的文件作为受限 AI SDK `file` parts 进入本地 thread，不创建云端 conversation 或 Storage 文档。
+登录后，Desktop App 与 Web 共享云端会话、历史、Artifact/视频 inspector 和 `/conversations/*` 路由。桌面端新会话 editor 通过上下文栏选择“此计算机”或“云端”，本地模式再选择经过 native 授权的项目。云端继续使用统一 Conversation/Storage 上传；本地 `+` 选择的文件作为受限 AI SDK `file` parts 进入本地 Session，不创建云端 conversation 或 Storage 文档。
 
-Chat 侧栏在“最近”上方按项目分组展示本地会话，“最近”按更新时间合并本地与云端会话。同一本地会话在两处共用路由、操作菜单和删除结果。会话通过 `/local/:id` controller 打开，但复用 `ConversationSessionView`、`ChatStream`、`ChatPrompt` 与 composer controls；不恢复工作区/文件侧栏、第二套会话 UI 或 Desktop inspector。此前旧 schema 的本地 SQLite 会话不迁移、不列出、不暴露兼容入口。
+Desktop 依据 journal 中的父子归属向 Chat 发布交互会话。委派任务的进度通过父会话与任务标识读取，子会话的独立消息流和状态留在宿主内部。Chat 侧栏在“最近”上方按项目分组展示本地会话，“最近”按更新时间合并本地与云端会话。同一本地会话在两处共用路由、操作菜单和删除结果。会话通过 `/local/:id` controller 打开，但复用 `ConversationSessionView`、`ChatStream`、`ChatPrompt` 与 composer controls；不恢复工作区/文件侧栏、第二套会话 UI 或 Desktop inspector。此前旧 schema 的本地 SQLite 会话不迁移、不列出、不暴露兼容入口。
 
-本地 journal 不归属于某个 Electron 应用名。默认 runtime home 是 `~/.monorepo-agent`，新 Thread/Turn/Item 数据库位于 `sessions/<identity-scope>/runtime-v3.sqlite`；可通过绝对路径环境变量 `MONOREPO_AGENT_HOME` 覆盖，供同机 Desktop 与未来 CLI 指向同一 authority。这个 schema 是零兼容切换：旧 `runtime.sqlite`、`runtime-v1.sqlite`、`runtime-v2.sqlite`、`sessions.sqlite` 与旧 Electron `userData/local/<scope>` 不读取、不导入，也不由应用自动覆盖或删除。退出 Desktop 后执行 `just reset dev` 会清空开发版 Electron 配置和默认 runtime home，并按 seed 重建本地后端。若启动时设置了 `MONOREPO_AGENT_HOME`，重置时传入同一值，只清除该目录下的全部会话身份分区。下次启动需要重新登录。日常 Agent 操作不得进入 runtime home 或 Electron `userData`；用户明确要求重置本地 Desktop 数据时，可以在解析并校验精确目录后清理这两个目录。
+本地 journal 不归属于某个 Electron 应用名。默认 runtime home 是 `~/.monorepo-agent`，新 Session/Turn 数据库位于 `sessions/<identity-scope>/runtime-v3.sqlite`；可通过绝对路径环境变量 `MONOREPO_AGENT_HOME` 覆盖，供同机 Desktop 与未来 CLI 指向同一 authority。这个 schema 是零兼容切换：旧 `runtime.sqlite`、`runtime-v1.sqlite`、`runtime-v2.sqlite`、`sessions.sqlite` 与旧 Electron `userData/local/<scope>` 不读取、不导入，也不由应用自动覆盖或删除。退出 Desktop 后执行 `just reset dev` 会清空开发版 Electron 配置和默认 runtime home，并按 seed 重建本地后端。若启动时设置了 `MONOREPO_AGENT_HOME`，重置时传入同一值，只清除该目录下的全部会话身份分区。下次启动需要重新登录。日常 Agent 操作不得进入 runtime home 或 Electron `userData`；用户明确要求重置本地 Desktop 数据时，可以在解析并校验精确目录后清理这两个目录。
 
 在“此计算机 → 插件 → 导入本地插件…”选择插件包根目录。导入器会读取包内的 `plugin.json` 清单。导入会创建当前账号和工作区的本机副本。新会话可同时勾选该插件和 Admin 已开放的本机可用插件。个人插件默认未勾选，支持 Skill 正文、`references/` 文本资源和 HTTP MCP。平台系统插件及含平台 Skill 的 release 仍在云端运行。
 
@@ -37,7 +37,7 @@ Chat 部署需应用新增版本化迁移。本地和云端共用 IAM 身份与 
 
 “请求批准”把 reviewable action 交给用户；“帮我批准”使用无工具、不可改变执行 authority 的独立 reviewer 自动批准或拒绝，并把不确定动作转给用户；forced deletion 等人工专属规则始终由用户确认。reviewer 故障不会放行动作。“完全访问权限”解除 managed 文件与网络隔离，但仍执行最终危险命令 admission。
 
-关闭/重载页面只断开订阅；“停止”会取消执行；退出应用会清理任务。异常退出后终止未完成工具，不自动重放副作用。目录监听提示 Agent 重读变更；文件每次读写仍受 OS 边界和内容 hash 保护。既有本地会话不迁移到云端；当前新会话流程创建的本地 thread 只在创建后直接打开，不进入共享云端历史列表。
+关闭/重载页面只断开订阅；“停止”会取消执行；退出应用会清理任务。异常退出后终止未完成工具，不自动重放副作用。目录监听提示 Agent 重读变更；文件每次读写仍受 OS 边界和内容 hash 保护。既有本地会话不迁移到云端；当前新会话流程创建的本地 Session 只在创建后直接打开，不进入共享云端历史列表。
 
 utility runtime 意外退出时，main 只启动一次替代进程并重新打开同一 scope 的 SQLite journal；出错中的 IPC 明确失败且不自动重放，恢复完成后页面重载权威会话。替代进程再次退出则 fail closed，要求重启应用，避免崩溃循环。
 

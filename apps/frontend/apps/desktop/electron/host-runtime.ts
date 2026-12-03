@@ -63,6 +63,8 @@ async function rejectedResponseMessage(response: Response) {
 }
 
 async function rejectedInferenceError(response: Response): Promise<InferenceRelayError> {
+  // HTTP errors from the relay precede model output. The Session owns retries.
+  if ([502, 503, 504].includes(response.status)) return safeInferenceError(classifyModelNetworkFailure(response));
   return {
     code: "model_request_rejected",
     message: await rejectedResponseMessage(response),

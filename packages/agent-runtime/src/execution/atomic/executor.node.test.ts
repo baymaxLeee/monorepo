@@ -173,6 +173,7 @@ async function respond(
   plan: AtomicCallPlan,
   optionId: "accept" | "decline",
   idempotencyKey: string,
+  scope?: "turn" | "session",
 ) {
   assert.equal(plan.decision.type === "approval" || plan.decision.type === "permission-grant", true);
   if (plan.decision.type !== "approval" && plan.decision.type !== "permission-grant") return;
@@ -181,7 +182,7 @@ async function respond(
       idempotencyKey,
       interactionId: plan.decision.interactionId,
       subjectRevision: plan.decision.subjectRevision,
-      value: { optionId },
+      value: { optionId, ...(scope && { data: { scope } }) },
     },
     { principal: { id: "user", type: "user" }, source: { channel: "test" } },
     "2026-12-03T00:00:01.000Z",
@@ -312,9 +313,8 @@ test("risk-based approval maps reviewer approve, deny, and escalate before execu
 
 test("risk-based request_permissions maps reviewer approve, deny, and escalate before granting authority", async () => {
   const input = {
-    file_system: { write: ["/release/approved.txt"] },
-    justification: "Publish the requested release file.",
-    scope: "turn" as const,
+    permissions: { file_system: { write: ["/release/approved.txt"] } },
+    reason: "Publish the requested release file.",
   };
   for (const [outcome, expected] of [
     ["approve", "grant"],
@@ -723,12 +723,30 @@ test("a forged TypeScript permit cannot reach host I/O", async () => {
   await executor.close();
 });
 
+test("already covered authority settles the permission request without creating a reusable grant", async () => {
+  const input = {
+    permissions: { file_system: { write: ["/workspace/notes.txt"] } },
+    reason: "Update a workspace note.",
+  };
+  const { session } = await callFixture(input, "request_permissions");
+  const executor = atomicExecutor("full-access");
+  try {
+    const plan = await executor.planCall((await session.load()).view, "call", [], "policy");
+    await execution(session, 1).planCallExecution({ ...executionInput(plan), decision: plan.decision });
+    const { view } = await session.load();
+    assert.equal(view.calls.call?.outcome, "completed");
+    assert.deepEqual(Object.keys(view.permissionGrants), []);
+    assert.deepEqual(view.calls.call?.output, { scope: "turn", permissions: {} });
+  } finally {
+    await executor.close();
+  }
+});
+
 test("request_permissions grants are absent before approval and obey turn/session scope", async () => {
   for (const scope of ["turn", "session"] as const) {
     const input = {
-      file_system: { write: ["/workspace/output.txt"] },
-      justification: `Write output for this ${scope}.`,
-      scope,
+      permissions: { file_system: { write: ["/workspace/output.txt"] } },
+      reason: "Write the requested output.",
     };
     const { session } = await callFixture(input, "request_permissions");
     const executor = atomicExecutor("ask-for-approval");
@@ -738,7 +756,7 @@ test("request_permissions grants are absent before approval and obey turn/sessio
     await current.planCallExecution({ ...executionInput(plan), decision: plan.decision });
     assert.equal(Object.keys((await session.load()).view.permissionGrants).length, 0);
     assert.equal(Object.keys((await session.load()).view.attempts).length, 0);
-    await respond(session, plan, "accept", `accept-${scope}-grant`);
+    await respond(session, plan, "accept", `accept-${scope}-grant`, scope);
 
     const view = (await session.load()).view;
     assert.equal(view.calls.call?.outcome, "completed");

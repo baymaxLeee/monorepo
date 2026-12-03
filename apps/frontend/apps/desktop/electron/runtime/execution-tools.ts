@@ -7,7 +7,7 @@ import {
   type compilePermissionProfile,
 } from "@repo/agent-runtime";
 
-import type { LocalThread } from "../../contracts/bridge.generated";
+import type { LocalSessionSnapshot } from "../../contracts/bridge.generated";
 import type { LocalWorkspaces } from "./workspace";
 
 function networkViolationHint(command: string): SandboxViolation | undefined {
@@ -31,7 +31,7 @@ function networkViolationHint(command: string): SandboxViolation | undefined {
 }
 
 export function localExecutionTools(
-  thread: Pick<LocalThread, "workspace" | "authorizationMode">,
+  sessionSnapshot: Pick<LocalSessionSnapshot, "workspace" | "authorizationMode">,
   workspaces: LocalWorkspaces,
   activePermission: ReturnType<typeof compilePermissionProfile>,
   executor: AtomicToolExecutor,
@@ -40,7 +40,7 @@ export function localExecutionTools(
   const environment = {
     location: "local",
     workspace: {
-      root: thread.workspace,
+      root: sessionSnapshot.workspace,
       access: "read-write",
       isolation: "direct",
       persistence: "host",
@@ -55,7 +55,7 @@ export function localExecutionTools(
     permissions: {
       profileId: activePermission.id,
       enforcement: activePermission.profile.type,
-      authorizationMode: thread.authorizationMode,
+      authorizationMode: sessionSnapshot.authorizationMode,
     },
   } as const satisfies ExecutionEnvironment;
   const executionManifests = createExecutionHostManifests({
@@ -66,7 +66,7 @@ export function localExecutionTools(
         const signal = options.abortSignal
           ? AbortSignal.any([options.abortSignal, authority.abortSignal])
           : authority.abortSignal;
-        const result = await workspaces.access(thread.workspace, (current) =>
+        const result = await workspaces.access(sessionSnapshot.workspace, (current) =>
           current.sandbox.file(
             authority.permissionProfile,
             { operation: "readOptional", path },
@@ -93,7 +93,7 @@ export function localExecutionTools(
         const signal = options.abortSignal
           ? AbortSignal.any([options.abortSignal, authority.abortSignal])
           : authority.abortSignal;
-        const result = await workspaces.access(thread.workspace, async (current) => {
+        const result = await workspaces.access(sessionSnapshot.workspace, async (current) => {
           const written = await current.sandbox.file(
             authority.permissionProfile,
             {
@@ -132,7 +132,7 @@ export function localExecutionTools(
         const signal = options.abortSignal
           ? AbortSignal.any([options.abortSignal, authority.abortSignal])
           : authority.abortSignal;
-        await workspaces.access(thread.workspace, async (current) => {
+        await workspaces.access(sessionSnapshot.workspace, async (current) => {
           await current.sandbox.file(
             authority.permissionProfile,
             { operation: "delete", path, expectedHash: expectedSha256 },
@@ -149,7 +149,7 @@ export function localExecutionTools(
     },
     run: async (input, attempt, options, io) => {
       options.abortSignal?.throwIfAborted();
-      const { w, running } = await workspaces.access(thread.workspace, async (w) => {
+      const { w, running } = await workspaces.access(sessionSnapshot.workspace, async (w) => {
         const running = w.sandbox.execute(
           { ...attempt, attachmentRoot },
           input.shell ?? w.sandbox.shell,

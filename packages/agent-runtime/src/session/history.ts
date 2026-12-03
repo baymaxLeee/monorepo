@@ -6,7 +6,7 @@ import type { ImportedMessage, ImportedPart } from "../protocol/session-events/f
 import type { RuntimeSession } from "./journal-session.js";
 import { toJsonObject, toJsonValue } from "./machine/call-facts.js";
 import { fact, transition } from "./machine/commit.js";
-import { admitAndReceive } from "./machine/transitions.js";
+import { admitAndReceive, turnIdForDelivery } from "./machine/transitions.js";
 
 function importPart(part: UIMessage["parts"][number]): ImportedPart[] {
   if (part.type === "step-start") return [part];
@@ -58,8 +58,8 @@ export function importSessionFork(
   principal: Principal,
   at = new Date().toISOString(),
 ) {
-  const turnId = `fork:${session.sessionId}`;
   const deliveryId = `fork-delivery:${session.sessionId}`;
+  const turnId = turnIdForDelivery(session.sessionId, deliveryId);
   return session.transition({ at, commitId: `${turnId}:imported` }, (view) => {
     const previous = view.deliveries[deliveryId];
     if (previous) {

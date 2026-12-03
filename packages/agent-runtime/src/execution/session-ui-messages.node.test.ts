@@ -5,6 +5,7 @@ import { canonicalDigest } from "../protocol/canonical.js";
 import { emptySessionView, foldLine } from "../protocol/session-projection/index.js";
 import type { SessionView } from "../protocol/session-projection/tables.js";
 import { fact, toRuntimeSessionCommit, transition } from "../session/machine/commit.js";
+import { projectSessionModelMessages } from "./session-model-messages.js";
 import {
   committedSessionChunks,
   projectSessionInteractionBindings,
@@ -18,6 +19,39 @@ function apply(view: SessionView, facts: Parameters<typeof transition>[0]) {
   foldLine(view, commit.line, view.position);
   return [...committedSessionChunks(commit, view, "turn")];
 }
+
+void test("task deliveries reach the model without generating a user message or a steering frame", async () => {
+  const view = emptySessionView();
+  apply(view, [fact("session.started", {})]);
+  const taskDelivery = (id: string) =>
+    fact("delivery.admitted", {
+      deliveryId: id,
+      source: { taskId: "child", callId: "spawn" },
+    });
+  const consume = (id: string) =>
+    fact("delivery.consumed", {
+      deliveryId: id,
+      parts: [{ kind: "text", text: id }],
+      turnId: "turn",
+    });
+  const frames = apply(view, [
+    taskDelivery("queued-result"),
+    fact("turn.started", { cause: { policy: "test" }, follows: null, turnId: "turn" }),
+    consume("queued-result"),
+    taskDelivery("later-result"),
+    consume("later-result"),
+  ]);
+  assert.deepEqual(
+    frames.filter((frame) => frame.type === "steering-message"),
+    [],
+  );
+  assert.deepEqual(projectSessionUIMessages(view), [{ id: "turn", role: "assistant", parts: [] }]);
+  const messages = await projectSessionModelMessages(view);
+  assert.deepEqual(
+    messages.map(({ content }) => content),
+    ["queued-result", "later-result"].map((text) => [{ type: "text", text }]),
+  );
+});
 
 void test("projects one stable Turn message with ordered content, calls, steering, and exact metadata", () => {
   const view = emptySessionView();
@@ -75,7 +109,7 @@ void test("projects one stable Turn message with ordered content, calls, steerin
     fact("model.settled", { modelRunId: "model", outcome: "completed" }),
   ]);
   const steering = apply(view, [
-    fact("delivery.admitted", { deliveryId: "steer", source: { control: "steer" } }),
+    fact("delivery.admitted", { deliveryId: "steer", source: { turnInput: "follow-up", targetTurnId: "turn" } }),
     fact("delivery.consumed", {
       deliveryId: "steer",
       parts: [{ kind: "text", text: "keep it short" }],

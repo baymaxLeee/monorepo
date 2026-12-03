@@ -59,12 +59,43 @@ export interface LocalTurnRecoveryBoundary extends RuntimeContextCheckpointBindi
 
 /** Greenfield SQLite implementation of the shared Runtime Session journal. */
 export class LocalJournal implements RuntimeSessionStore<SessionView> {
+  readonly databasePath: string;
   private readonly db: DatabaseSync;
+  private readonly committed = new EventTarget();
+
+  async *subscribe(sessionId: string, fromPosition: number, signal?: AbortSignal) {
+    const read = this.db.prepare(
+      "SELECT position,line_json FROM session_commits WHERE session_id=? AND position>=? ORDER BY position LIMIT 64",
+    );
+    let position = fromPosition;
+    let notify: (() => void) | undefined;
+    const wake = () => notify?.();
+    this.committed.addEventListener(sessionId, wake);
+    signal?.addEventListener("abort", wake);
+    try {
+      while (!signal?.aborted) {
+        const changed = new Promise<void>((resolve) => {
+          notify = resolve;
+        });
+        const rows = read.all(sessionId, position);
+        for (const row of rows) {
+          if (signal?.aborted) return;
+          position = Number(row.position) + 1;
+          yield JSON.parse(String(row.line_json)) as RuntimeSessionCommit["line"];
+        }
+        if (rows.length < 64 && !signal?.aborted) await changed;
+      }
+    } finally {
+      this.committed.removeEventListener(sessionId, wake);
+      signal?.removeEventListener("abort", wake);
+    }
+  }
 
   constructor(directory: string) {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     chmodSync(directory, 0o700);
-    this.db = new DatabaseSync(join(directory, DATABASE_NAME));
+    this.databasePath = join(directory, DATABASE_NAME);
+    this.db = new DatabaseSync(this.databasePath);
     this.db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;");
     const version = Number(this.db.prepare("PRAGMA user_version").get()?.user_version ?? 0);
     const applicationId = Number(this.db.prepare("PRAGMA application_id").get()?.application_id ?? 0);
@@ -946,6 +977,7 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
         }
       }
       this.db.exec("COMMIT");
+      this.committed.dispatchEvent(new Event(sessionId));
       return {
         type: "committed",
         projection: { sessionId, position: projection.view.position, view: projection.view },
@@ -983,9 +1015,6 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
       .prepare("SELECT max(attempt_epoch) AS epoch FROM session_turn_attempts WHERE session_id=? AND turn_id=?")
       .get(id, turnId);
     return row?.epoch == null ? 0 : Number(row.epoch) + 1;
-  }
-  deleteSession(id: string): void {
-    this.db.prepare("DELETE FROM sessions WHERE id=?").run(id);
   }
 
   loadProjection(sessionId: string, beforePosition?: number): RuntimeSessionProjection<SessionView> {

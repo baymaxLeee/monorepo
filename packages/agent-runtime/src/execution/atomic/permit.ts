@@ -78,16 +78,13 @@ export function executionPermit(
 export type ExecutionPolicyDecision =
   | { readonly type: "allow"; readonly policy: string }
   | { readonly type: "deny"; readonly policy: string; readonly reason: string }
-  | {
-      readonly type: "grant";
-      readonly scope: "turn" | "session";
-    }
+  | { readonly type: "grant" }
+  | { readonly type: "permissions-covered" }
   | {
       readonly type: "permission-grant";
       readonly interactionId: string;
       readonly subjectRevision: number;
       readonly request: InteractionRequest;
-      readonly scope: "turn" | "session";
       readonly expiresAt?: string;
     }
   | {

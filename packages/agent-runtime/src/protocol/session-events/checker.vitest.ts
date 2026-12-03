@@ -583,7 +583,6 @@ describe("createStreamChecker", () => {
                 authority: approvedAuthority,
                 authorityDigest: canonicalDigest(approvedAuthority),
                 policyRevision: "policy-1",
-                scope: "turn",
               },
               audience: { principals: [{ id: "user", type: "user" }] },
               request: { kind: "permission-grant", prompt: "Allow network?" },

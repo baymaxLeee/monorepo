@@ -14,6 +14,9 @@ import {
 import {
   bootCloudTurn,
   claimCloudTurnRecovery,
+  currentModelRunSettings,
+  latestTurnRecoveryBoundary,
+  listQueuedSessions,
   parkTurnAttempt,
   persistTurnRecoveryBoundary,
   releaseRunLease,
@@ -317,6 +320,49 @@ function initialBoundary(sessionId: string, turnId: string, position: number, at
   );
 }
 
+test(
+  "a remote journal reader observes committed input and releases its idle subscription on abort",
+  { skip: !enabled, timeout: 10000 },
+  async () => {
+    const journal = new PostgresRuntimeSessionJournal();
+    const sessionId = randomUUID();
+    const controller = new AbortController();
+    const reader = journal.subscribe(sessionId, 0, controller.signal);
+    try {
+      await journal.createSession({
+        sessionId,
+        settings: { providerId: "provider", model: "model", authorizationMode: "ask-for-approval" },
+      });
+      const session = new StoredRuntimeSession(sessionId, new PostgresRuntimeSessionJournal());
+      await session.transition({ at: new Date().toISOString(), commitId: "initial" }, (view) =>
+        admitAndReceive(view, {
+          turnId: "turn",
+          delivery: { deliveryId: "initial", parts: [{ kind: "text", text: "first" }] },
+        }),
+      );
+      assert.equal((await reader.next()).value?.facts[0]?.type, "session.started");
+      const pending = reader.next();
+      await session.transition({ at: new Date().toISOString(), commitId: "input" }, (view) =>
+        SessionCommands.admitTurnInput(view, {
+          turnId: "turn",
+          deliveryId: "followup",
+          mode: "follow-up",
+          principal: { type: "user", id: "user" },
+          parts: [{ kind: "text", text: "changed" }],
+        }),
+      );
+      assert.equal((await pending).value?.facts[0]?.type, "delivery.admitted");
+      const idle = reader.next();
+      controller.abort();
+      assert.equal((await idle).done, true);
+    } finally {
+      controller.abort();
+      await reader.return();
+      await getSql()`DELETE FROM sessions WHERE id = ${sessionId}`;
+    }
+  },
+);
+
 test("PostgreSQL replays only the physical owner admitted by this response", { skip: !enabled }, async () => {
   const sessionId = `session-${randomUUID()}`;
   const turnId = `turn-${randomUUID()}`;
@@ -355,9 +401,8 @@ test("PostgreSQL replays only the physical owner admitted by this response", { s
           turnId,
         }),
     );
-    await initialBoundary(sessionId, turnId, (await session.load()).position);
-    const question = async (attemptEpoch: number) => {
-      const interactionId = `question-${attemptEpoch}`;
+    const entry = await initialBoundary(sessionId, turnId, (await session.load()).position);
+    const question = async (attemptEpoch: number, interactionId = `question-${attemptEpoch}`) => {
       await session.forTurnAttempt(turnId, attemptEpoch).transition({ at, commitId: interactionId }, () =>
         transition([
           {
@@ -373,14 +418,22 @@ test("PostgreSQL replays only the physical owner admitted by this response", { s
       );
       return { interactionId, idempotencyKey: interactionId, subjectRevision: 1, value: { text: "yes" } };
     };
-    const first = await question(0);
-    const refused = await submitSessionInteractionResponse(sessionId, first, { ...requester, principalId: "outsider" });
+    const live = await question(0, "live");
+    const refused = await submitSessionInteractionResponse(sessionId, live, { ...requester, principalId: "outsider" });
     assert.equal(refused.outcome, "refused");
     assert.equal(refused.token, null);
-    await assert.rejects(submitSessionInteractionResponse(sessionId, first, requester), /active execution owner/);
-    assert.equal((await session.load()).view.interactions[first.interactionId]?.status, "open");
-    await parkTurnAttempt({ sessionId, runId: turnId, attemptEpoch: 0n });
+    const answered = await submitSessionInteractionResponse(sessionId, live, requester);
+    assert.equal(answered.token, null);
+    assert.equal((await session.load()).view.interactions[live.interactionId]?.status, "settled");
+    const first = await question(0);
+    const postWrite = { ...entry, workspaceDigest: "5".repeat(64), historyRevision: (await session.load()).position };
+    await parkTurnAttempt({ sessionId, runId: turnId, attemptEpoch: 0n }, postWrite);
     assert.equal((await submitSessionInteractionResponse(sessionId, first, requester)).token?.attemptEpoch, 1n);
+    const inherited = await latestTurnRecoveryBoundary(sessionId, turnId);
+    assert.equal(inherited.workspaceDigest, postWrite.workspaceDigest);
+    assert.equal(inherited.historyRevision, postWrite.historyRevision);
+    assert.equal(inherited.settingsRevision, entry.settingsRevision);
+    assert.equal(inherited.snapshot.execution.operation, "interaction-response");
     await releaseRunLease({ sessionId, runId: turnId, attemptEpoch: 0n });
     const leases = await getSql()`SELECT attempt_epoch FROM session_turn_leases WHERE session_id = ${sessionId}`;
     assert.equal(Number(leases[0]?.attempt_epoch), 1);
@@ -388,7 +441,10 @@ test("PostgreSQL replays only the physical owner admitted by this response", { s
     assert.equal(replay.admitted, false);
     assert.equal(replay.token?.attemptEpoch, 1n);
     const second = await question(1);
-    await parkTurnAttempt({ sessionId, runId: turnId, attemptEpoch: 1n });
+    await parkTurnAttempt(
+      { sessionId, runId: turnId, attemptEpoch: 1n },
+      { ...inherited, historyRevision: (await session.load()).position },
+    );
     assert.equal((await submitSessionInteractionResponse(sessionId, second, requester)).token?.attemptEpoch, 2n);
     assert.equal((await submitSessionInteractionResponse(sessionId, first, requester)).token, null);
     assert.equal((await session.load()).view.interactions[first.interactionId]?.outcome, "accepted");
@@ -412,18 +468,48 @@ test(
         sessionId,
         settings: { providerId: "provider", model: "model", authorizationMode: "ask-for-approval" },
       });
-      await session.transition({ at: new Date().toISOString(), commitId: "inbox" }, () =>
+      await session.transition({ at: new Date().toISOString(), commitId: "mail" }, () =>
         transition([
           { type: "session.started", data: {} },
+          {
+            type: "delivery.admitted",
+            data: {
+              deliveryId: "mail",
+              source: { taskId: "child", callId: "spawn" },
+              parts: [{ kind: "text", text: "done" }],
+            },
+          },
+        ]),
+      );
+      assert.equal(
+        (await listQueuedSessions()).some(({ id }) => id === sessionId),
+        false,
+      );
+      assert.equal(await bootCloudTurn(sessionId), null);
+      await session.transition({ at: new Date().toISOString(), commitId: "inbox" }, () =>
+        transition([
           { type: "delivery.admitted", data: { deliveryId: "queued", parts: [{ kind: "text", text: "test" }] } },
         ]),
       );
+      assert.ok((await listQueuedSessions()).some(({ id }) => id === sessionId));
       const contenders = await Promise.all(Array.from({ length: 4 }, () => bootCloudTurn(sessionId)));
       const claims = contenders.filter((c) => c !== null);
       assert.equal(claims.length, 1);
       const token = claims[0]!.token;
-      await initialBoundary(sessionId, token.runId, (await session.load()).position, token.attemptEpoch);
-      await parkTurnAttempt(token);
+      const revised = await journal.appendSettings(sessionId, 1, {
+        providerId: "provider",
+        model: "model",
+        authorizationMode: "risk-based-approval",
+      });
+      assert.equal((await currentModelRunSettings(token, 1)).authorizationMode, "ask-for-approval");
+      assert.equal((await currentModelRunSettings(token, revised)).authorizationMode, "risk-based-approval");
+      const boundary = await initialBoundary(
+        sessionId,
+        token.runId,
+        (await session.load()).position,
+        token.attemptEpoch,
+      );
+      await parkTurnAttempt(token, boundary);
       await releaseRunLease(token);
       const wake = await claimCloudTurnRecovery(token.runId);
       assert.equal(wake?.state, "claimed");

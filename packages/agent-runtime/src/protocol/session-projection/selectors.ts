@@ -26,6 +26,22 @@ import type {
   TurnRow,
 } from "./tables.js";
 
+export function isTurnFollowUp(source: DeliveryRow["source"], turnId: string) {
+  return (
+    source !== undefined && "turnInput" in source && source.turnInput === "follow-up" && source.targetTurnId === turnId
+  );
+}
+
+export function isTaskMessage(source: DeliveryRow["source"]): boolean {
+  return source !== undefined && "taskId" in source;
+}
+
+/** Task mail waits for an active Turn. Directed follow-ups belong to their existing Turn. */
+export function canStartTurn(delivery: DeliveryRow): boolean {
+  const { source } = delivery;
+  return !isTaskMessage(source) && !(source && "turnInput" in source && source.turnInput === "follow-up");
+}
+
 export function activeTurn(view: SessionView): TurnRow | undefined {
   if (view.session.status === "ended") return undefined;
   const latest = view.session.latestTurnId;
@@ -181,7 +197,7 @@ export function idle(view: SessionView): boolean {
   const active = activeTurn(view);
   if (active !== undefined && waiting(view, active.turnId)?.on !== "interaction") return false;
   if (Object.values(view.contextChanges).some((row) => row.status === "running")) return false;
-  if (queue(view).length > 0) return false;
+  if (queue(view).some(canStartTurn)) return false;
   return !Object.keys(view.tasks).some((taskId) => isWorking(view, taskId));
 }
 

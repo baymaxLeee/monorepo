@@ -4,6 +4,7 @@ import { type ComponentProps, type Ref, memo, useDeferredValue, useEffect, useMe
 
 import type { ChatUIMessage } from "../lib/chat-message";
 import { toolUiKind } from "../lib/conversation-messages";
+import { SessionGeneratingContext } from "../lib/session-host";
 import { createSnapshotTailProjection } from "./chat-render-cache";
 import { projectMessageActiveTodoList, type ActiveTodoList } from "./ChatPlanState";
 import { ChatTranscript, type ChatTranscriptHandle } from "./ChatTranscript";
@@ -147,7 +148,7 @@ export const ChatStreamContent = memo(function ChatStreamContent({
     onActivePlanChange?.(activePlan);
   }, [activePlan?.revision, onActivePlanChange]);
   useEffect(() => {
-    if (deliveredSteeringIds.size > 0) pendingInputsDeliveredCallback.current?.(deliveredSteeringIds);
+    pendingInputsDeliveredCallback.current?.(deliveredSteeringIds);
   }, [deliveredSteeringIds]);
   const receipts = inputReceipts?.length ? (
     <details className="text-sm text-muted-foreground">
@@ -163,13 +164,15 @@ export const ChatStreamContent = memo(function ChatStreamContent({
     </details>
   ) : null;
   return (
-    <ChatTranscript
-      {...props}
-      messages={transcript.messages}
-      status={transcript.status}
-      scrollRef={scrollRef}
-      footer={receipts}
-    />
+    <SessionGeneratingContext.Provider value={status === "streaming" || status === "submitted"}>
+      <ChatTranscript
+        {...props}
+        messages={transcript.messages}
+        status={transcript.status}
+        scrollRef={scrollRef}
+        footer={receipts}
+      />
+    </SessionGeneratingContext.Provider>
   );
 });
 

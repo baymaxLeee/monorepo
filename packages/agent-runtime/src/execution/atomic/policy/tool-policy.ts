@@ -3,7 +3,6 @@ import type { PermissionGrantRow } from "../../../protocol/session-projection/ta
 import { toolPolicyFromMetadata } from "../../../tools/core/manifest.js";
 import {
   permissionAuthoritySchema,
-  permissionsFromRequest,
   type RequestPermissionsInput,
 } from "../../../tools/execution/request-permissions.js";
 import type { BashCommandArgs } from "../../../tools/execution/shell-tools.js";
@@ -123,7 +122,7 @@ export class ToolPolicy {
   }
 
   permissionRequest(request: RequestPermissionsInput): ExecApprovalRequirement {
-    const additional = permissionsFromRequest(request);
+    const additional = request.permissions;
     if (additional.network && this.settings.networkPermissionRequests === "unsupported")
       return { type: "forbidden", reason: "this execution host cannot grant network access" };
     if (this.profile.type === "external")
@@ -133,7 +132,7 @@ export class ToolPolicy {
       this.validate(this.profile, additional);
       if (canonicalDigest(applyAdditionalPermissions(this.profile, additional)) === canonicalDigest(this.profile))
         return allowed;
-      return this.prompt("permission-request", request.justification);
+      return this.prompt("permission-request", request.reason ?? "Additional permissions requested");
     } catch (error) {
       return { type: "forbidden", reason: error instanceof Error ? error.message : "permission request failed" };
     }

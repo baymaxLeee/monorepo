@@ -54,7 +54,7 @@ function normalizedRelayStream(stream: ReadableStream<LanguageModelV4StreamPart>
 function transportOptions(options: LanguageModelV4CallOptions) {
   const { prompt, tools, toolChoice, temperature, topP, reasoning, responseFormat, maxOutputTokens } = options;
   // SDK provider metadata can contain response identifiers. The local journal
-  // supplies the complete context; do not turn a local thread into remote state.
+  // supplies the complete context; do not turn a local session into remote state.
   return JSON.parse(
     JSON.stringify(
       { prompt, tools, toolChoice, temperature, topP, reasoning, responseFormat, maxOutputTokens },

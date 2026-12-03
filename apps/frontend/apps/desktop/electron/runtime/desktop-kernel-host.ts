@@ -57,7 +57,7 @@ import {
 } from "@repo/agent-runtime";
 import { type ModelMessage, type ToolSet, type UIMessage, type UIMessageChunk } from "ai";
 
-import type { LocalThread } from "../../contracts/bridge.generated";
+import type { LocalSessionSnapshot } from "../../contracts/bridge.generated";
 import type { InferenceConfig, ReasoningEffort } from "../../contracts/inference.generated";
 import { attachmentDirectory } from "./attachments";
 import { localExecutionTools } from "./execution-tools";
@@ -80,7 +80,7 @@ interface ModelStepEvent {
 }
 
 export interface DesktopKernelHostInput {
-  readonly thread: LocalThread;
+  readonly sessionSnapshot: LocalSessionSnapshot;
   readonly session: StoredRuntimeSession;
   readonly attemptEpoch: number;
   readonly operation: "delivery" | "interaction-response" | "regenerate";
@@ -223,23 +223,23 @@ export class DesktopKernelHost implements SessionHostPorts, AsyncDisposable {
     this.#attachmentRoot = attachmentRoot;
     this.#reviewerBinding = reviewerBinding;
     this.#catalogRevision = catalogRevision;
-    this.#workspaceGeneration = canonicalDigest(input.thread.workspace);
+    this.#workspaceGeneration = canonicalDigest(input.sessionSnapshot.workspace);
   }
 
   static async create(input: DesktopKernelHostInput): Promise<DesktopKernelHost> {
     const hostRef: { current?: DesktopKernelHost } = {};
-    const settings = input.journal.settings(input.thread.id, input.recoveryBoundary?.settingsRevision);
+    const settings = input.journal.settings(input.sessionSnapshot.id, input.recoveryBoundary?.settingsRevision);
     const reasoningEffort = (settings.reasoningEffort ?? "none") as ReasoningEffort;
     const config = await input.config(settings.providerId, reasoningEffort, input.signal);
     assertFrozenDesktopProvider(settings, config);
     const reviewerBinding = { model: relayModel(config, input.call) };
-    const turnId = input.thread.turnId;
+    const turnId = input.sessionSnapshot.turnId;
     if (!turnId) throw new Error("本地轮次缺少标识");
-    const frozenPluginSnapshot = input.journal.turnPluginSnapshot(input.thread.id, turnId);
+    const frozenPluginSnapshot = input.journal.turnPluginSnapshot(input.sessionSnapshot.id, turnId);
     const { snapshot, bodies } = await resolveDesktopPlugins(
       input.directory,
       frozenPluginSnapshot,
-      input.thread.pluginActivations,
+      input.sessionSnapshot.pluginActivations,
       input.resolvePlugins,
       input.signal,
     );
@@ -253,7 +253,7 @@ export class DesktopKernelHost implements SessionHostPorts, AsyncDisposable {
       })),
     );
     input.journal.saveTurnPluginSnapshot({
-      sessionId: input.thread.id,
+      sessionId: input.sessionSnapshot.id,
       turnId,
       attemptEpoch: input.attemptEpoch,
       catalogRevision,
@@ -267,19 +267,19 @@ export class DesktopKernelHost implements SessionHostPorts, AsyncDisposable {
     const portable = createPortableToolRegistry({
       delegation: input.delegation,
       webSearch: input.webSearch,
-      uiAgent: input.thread.clientCapabilities?.uiAgent === "ui-sdk",
+      uiAgent: input.sessionSnapshot.clientCapabilities?.uiAgent === "ui-sdk",
       skillSource: { skills: [...bodies.values()] },
     });
-    const attachmentRoot = attachmentDirectory(input.directory, input.thread.id);
+    const attachmentRoot = attachmentDirectory(input.directory, input.sessionSnapshot.id);
     const mediaOwnerRef = (callId: string) =>
       createHash("sha256")
-        .update(JSON.stringify([input.thread.id, turnId, callId]))
+        .update(JSON.stringify([input.sessionSnapshot.id, turnId, callId]))
         .digest("hex");
     const media = createMediaToolManifests({
       generateImages: async (request, options) => {
         const ownerRef = mediaOwnerRef(options.toolCallId);
         const references = await resolveLocalMediaReferences(
-          input.thread,
+          input.sessionSnapshot,
           request.reference_paths,
           ["image/"],
           attachmentRoot,
@@ -288,12 +288,12 @@ export class DesktopKernelHost implements SessionHostPorts, AsyncDisposable {
           { tool: "generate_images", ownerRef, input: request, references },
           options.abortSignal,
         );
-        return persistRemoteMedia(input.thread, ownerRef, remote, request, options.abortSignal);
+        return persistRemoteMedia(input.sessionSnapshot, ownerRef, remote, request, options.abortSignal);
       },
       generateVideo: async (request, options) => {
         const ownerRef = mediaOwnerRef(options.toolCallId);
         const references = await resolveLocalMediaReferences(
-          input.thread,
+          input.sessionSnapshot,
           request.reference_paths,
           ["image/", "video/", "audio/"],
           attachmentRoot,
@@ -302,10 +302,12 @@ export class DesktopKernelHost implements SessionHostPorts, AsyncDisposable {
           { tool: "generate_video", ownerRef, input: request, references },
           options.abortSignal,
         );
-        return persistRemoteMedia(input.thread, ownerRef, remote, request, options.abortSignal);
+        return persistRemoteMedia(input.sessionSnapshot, ownerRef, remote, request, options.abortSignal);
       },
     });
-    const workspacePermission = compilePermissionProfile(":workspace", { workspaceRoot: input.thread.workspace });
+    const workspacePermission = compilePermissionProfile(":workspace", {
+      workspaceRoot: input.sessionSnapshot.workspace,
+    });
     const permission = permissionProfileForAuthorizationMode(settings.authorizationMode, workspacePermission.profile);
     const executor = new AtomicToolExecutor({
       authorizationMode: settings.authorizationMode,
@@ -313,7 +315,7 @@ export class DesktopKernelHost implements SessionHostPorts, AsyncDisposable {
       networkPermissionRequests: "enabled",
       fileSystemPolicy: {
         workspaceRoot: "/",
-        workingDirectory: input.thread.workspace,
+        workingDirectory: input.sessionSnapshot.workspace,
         immutableWriteRoots: [...input.controlDirectories],
       },
       execPolicy: new ExecPolicy(),
@@ -328,7 +330,7 @@ export class DesktopKernelHost implements SessionHostPorts, AsyncDisposable {
       sessionServices: input.services,
     });
     const { environment, executionManifests } = localExecutionTools(
-      { workspace: input.thread.workspace, authorizationMode: settings.authorizationMode },
+      { workspace: input.sessionSnapshot.workspace, authorizationMode: settings.authorizationMode },
       input.workspaces,
       { id: permissionProfileIdForAuthorizationMode(settings.authorizationMode), profile: permission },
       executor,
@@ -371,9 +373,18 @@ export class DesktopKernelHost implements SessionHostPorts, AsyncDisposable {
     }
   }
 
-  async bindExecution(turnId: string) {
-    if (turnId !== this.#input.thread.turnId) throw new Error("physical Desktop attempt changed Turn identity");
-    const settings = this.#input.journal.settings(this.#input.thread.id, this.#preparedSettingsRevision);
+  #callSettings(view: SessionProgramScope["view"], callId?: string) {
+    const issuer = callId && callModelRun(view, view.calls[callId]!);
+    return this.#input.journal.settings(
+      this.#input.sessionSnapshot.id,
+      issuer ? view.modelRuns[issuer]!.settingsRevision : this.#preparedSettingsRevision,
+    );
+  }
+
+  async bindExecution(turnId: string, view: SessionProgramScope["view"], callId?: string) {
+    if (turnId !== this.#input.sessionSnapshot.turnId)
+      throw new Error("physical Desktop attempt changed Turn identity");
+    const settings = this.#callSettings(view, callId);
     return {
       execution: new SessionExecution(
         this.#input.session.forTurnAttempt(turnId, this.#input.attemptEpoch),
@@ -390,7 +401,7 @@ export class DesktopKernelHost implements SessionHostPorts, AsyncDisposable {
   async modelTransport(_action: Parameters<SessionHostPorts["modelTransport"]>[0], scope: SessionProgramScope) {
     const revision =
       _action.type === "resume-model" ? scope.view.modelRuns[_action.modelRunId]!.settingsRevision : undefined;
-    const settings = this.#input.journal.settings(this.#input.thread.id, revision);
+    const settings = this.#input.journal.settings(this.#input.sessionSnapshot.id, revision);
     const reasoningEffort = (settings.reasoningEffort ?? "none") as ReasoningEffort;
     const runSignal = scope.signal ?? this.#input.signal;
     if (this.#preparedSettingsRevision !== settings.revision) {
@@ -416,11 +427,11 @@ export class DesktopKernelHost implements SessionHostPorts, AsyncDisposable {
     }
     await this.#executor.activateAuthorizationMode(settings.authorizationMode);
     const workspacePermission = compilePermissionProfile(":workspace", {
-      workspaceRoot: this.#input.thread.workspace,
+      workspaceRoot: this.#input.sessionSnapshot.workspace,
     });
     const permission = permissionProfileForAuthorizationMode(settings.authorizationMode, workspacePermission.profile);
     const { environment, executionManifests } = localExecutionTools(
-      { workspace: this.#input.thread.workspace, authorizationMode: settings.authorizationMode },
+      { workspace: this.#input.sessionSnapshot.workspace, authorizationMode: settings.authorizationMode },
       this.#input.workspaces,
       { id: permissionProfileIdForAuthorizationMode(settings.authorizationMode), profile: permission },
       this.#executor,
@@ -448,7 +459,7 @@ export class DesktopKernelHost implements SessionHostPorts, AsyncDisposable {
           }
         : {}),
     });
-    const stored = this.#input.journal.contextCheckpoint(this.#input.thread.id);
+    const stored = this.#input.journal.contextCheckpoint(this.#input.sessionSnapshot.id);
     let compacted = false;
     const publishContextUsage = (usedTokens: number, estimated = true) => {
       const value = {
@@ -459,7 +470,7 @@ export class DesktopKernelHost implements SessionHostPorts, AsyncDisposable {
         compacted,
         categories: [{ id: "conversation" as const, tokens: usedTokens }],
       };
-      this.#input.thread.contextUsage = value;
+      this.#input.sessionSnapshot.contextUsage = value;
       this.#input.emit({ type: "data-context-usage", data: value, transient: true } as UIMessageChunk, "context-usage");
     };
     const stepNumber =
@@ -492,10 +503,14 @@ export class DesktopKernelHost implements SessionHostPorts, AsyncDisposable {
             "context-compaction",
           ),
       },
-      invoke: async (messages: ModelMessage[], signal?: AbortSignal): Promise<RuntimeModelRunResult> => {
+      invoke: async (
+        messages: ModelMessage[],
+        signal: AbortSignal,
+        onOutput: () => void,
+      ): Promise<RuntimeModelRunResult> => {
         const workspaceObservation = await this.#input.workspaces.observe(
-          this.#input.thread.workspace,
-          this.#input.thread.id,
+          this.#input.sessionSnapshot.workspace,
+          this.#input.sessionSnapshot.id,
         );
         if (workspaceObservation.paths.length > 0) {
           messages = appendWorkspaceChangeEvent(messages, [...workspaceObservation.paths]);
@@ -536,15 +551,15 @@ export class DesktopKernelHost implements SessionHostPorts, AsyncDisposable {
           sendSources: true,
           sendStart: false,
           sendFinish: false,
-          generateMessageId: () => this.#input.thread.turnId!,
+          generateMessageId: () => this.#input.sessionSnapshot.turnId!,
           onError: (error) => (error instanceof Error ? error.message : String(error)),
         });
-        const preview = new ModelRunPreview(`${this.#input.thread.turnId}:model:${stepNumber}`, this.#input.emit);
-        await stream.pipeTo(
-          new WritableStream<UIMessageChunk>({
-            write: (chunk) => preview.write(chunk),
-          }),
+        const preview = new ModelRunPreview(
+          `${this.#input.sessionSnapshot.turnId}:model:${stepNumber}`,
+          this.#input.emit,
+          onOutput,
         );
+        await preview.publish(stream, signal);
         if (step === undefined) throw new Error("single Desktop ModelRun ended without a provider step result");
         const modelResult = this.#modelResult(stepNumber, step, preview);
         if (modelResult.usage && modelResult.usage.inputTokens > 0) {
@@ -563,8 +578,9 @@ export class DesktopKernelHost implements SessionHostPorts, AsyncDisposable {
     request: ApprovalReviewRequest,
     invoke: () => Promise<T>,
   ): Promise<T> {
-    const settings = this.#input.journal.settings(this.#input.thread.id, this.#preparedSettingsRevision);
-    const turnId = this.#input.thread.turnId;
+    const { view } = await this.#input.session.load();
+    const settings = this.#callSettings(view, request.toolCallId);
+    const turnId = this.#input.sessionSnapshot.turnId;
     if (!turnId) throw new Error("Desktop policy review requires an active Turn");
     const changeId = `policy-review_${canonicalDigest({
       action: request.action,
@@ -631,12 +647,12 @@ export class DesktopKernelHost implements SessionHostPorts, AsyncDisposable {
   }
 
   private async persistRecoveryBoundary(stepIndex: number, modelRunId: string | null): Promise<void> {
-    const turnId = this.#input.thread.turnId;
+    const turnId = this.#input.sessionSnapshot.turnId;
     if (!turnId) throw new Error("Desktop recovery boundary requires an active Turn");
     const binding = await this.recoveryBinding();
-    const settings = this.#input.journal.settings(this.#input.thread.id, this.#preparedSettingsRevision);
+    const settings = this.#input.journal.settings(this.#input.sessionSnapshot.id, this.#preparedSettingsRevision);
     this.#input.journal.persistTurnRecoveryBoundary({
-      sessionId: this.#input.thread.id,
+      sessionId: this.#input.sessionSnapshot.id,
       turnId,
       attemptEpoch: this.#input.attemptEpoch,
       stepIndex,
@@ -650,11 +666,13 @@ export class DesktopKernelHost implements SessionHostPorts, AsyncDisposable {
           operation: this.#input.operation,
           reasoningEffort: settings.reasoningEffort ?? "none",
           authorizationMode: settings.authorizationMode,
-          pluginActivations: this.#input.thread.pluginActivations as never,
+          pluginActivations: this.#input.sessionSnapshot.pluginActivations as never,
           skills: [],
           generateTitle: false,
           activeSkillName: null,
-          clientCapabilities: this.#input.thread.clientCapabilities as Readonly<Record<string, unknown>> | undefined,
+          clientCapabilities: this.#input.sessionSnapshot.clientCapabilities as
+            | Readonly<Record<string, unknown>>
+            | undefined,
           instructions: null,
           providerBinding: {
             id: this.#config.providerId,
@@ -671,9 +689,7 @@ export class DesktopKernelHost implements SessionHostPorts, AsyncDisposable {
   async planCall(callId: string, scope: SessionProgramScope): Promise<SessionCallPlan> {
     const call = scope.view.calls[callId];
     if (!call) throw new Error(`Call ${callId} does not exist`);
-    const issuer = callModelRun(scope.view, call);
-    const revision = issuer ? scope.view.modelRuns[issuer]!.settingsRevision : this.#preparedSettingsRevision;
-    const executionSettings = this.#input.journal.settings(this.#input.thread.id, revision);
+    const executionSettings = this.#callSettings(scope.view, callId);
     const definition = this.#tools.tools[call.capability.name] as
       | (ToolSet[string] & { execute?: (input: unknown, options: Record<string, unknown>) => unknown })
       | undefined;
@@ -717,9 +733,9 @@ export class DesktopKernelHost implements SessionHostPorts, AsyncDisposable {
           const value = definition.execute!(atomic.input, {
             abortSignal: signal,
             context: {
-              runId: this.#input.thread.turnId,
+              runId: this.#input.sessionSnapshot.turnId,
               attemptEpoch: String(this.#input.attemptEpoch),
-              sessionId: this.#input.thread.id,
+              sessionId: this.#input.sessionSnapshot.id,
             },
             executionPermit: permit,
             messages,
@@ -796,8 +812,8 @@ export class DesktopKernelHost implements SessionHostPorts, AsyncDisposable {
             ? {
                 interaction: {
                   interactionId: `interaction_${canonicalDigest({
-                    sessionId: this.#input.thread.id,
-                    turnId: this.#input.thread.turnId,
+                    sessionId: this.#input.sessionSnapshot.id,
+                    turnId: this.#input.sessionSnapshot.turnId,
                     callId: call.callId,
                   })}`,
                   call,
@@ -818,7 +834,7 @@ export class DesktopKernelHost implements SessionHostPorts, AsyncDisposable {
               partId:
                 part.type === "reasoning"
                   ? reasoning.shift()!
-                  : `${this.#input.thread.turnId}:model:${stepNumber}:content:${ordinal}`,
+                  : `${this.#input.sessionSnapshot.turnId}:model:${stepNumber}:content:${ordinal}`,
               kind: part.type,
               phase: "reply",
               value: part.text,
@@ -827,7 +843,7 @@ export class DesktopKernelHost implements SessionHostPorts, AsyncDisposable {
             }
           : part.type === "file" || part.type === "reasoning-file"
             ? {
-                partId: `${this.#input.thread.turnId}:model:${stepNumber}:content:${ordinal}`,
+                partId: `${this.#input.sessionSnapshot.turnId}:model:${stepNumber}:content:${ordinal}`,
                 kind: part.type,
                 phase: "reply",
                 value: preview.file(fileOrdinal++),
@@ -837,7 +853,7 @@ export class DesktopKernelHost implements SessionHostPorts, AsyncDisposable {
               }
             : part.type === "source"
               ? {
-                  partId: `${this.#input.thread.turnId}:model:${stepNumber}:content:${ordinal}`,
+                  partId: `${this.#input.sessionSnapshot.turnId}:model:${stepNumber}:content:${ordinal}`,
                   kind: "source",
                   phase: "reply",
                   value: part,

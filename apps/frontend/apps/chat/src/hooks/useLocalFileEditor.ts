@@ -8,7 +8,7 @@ import type { DesktopBridge, LocalFile } from "@repo/runtime/desktop";
 import { getErrorMessage } from "@repo/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-export function useLocalFileEditor(bridge: DesktopBridge, threadId: string, path: string) {
+export function useLocalFileEditor(bridge: DesktopBridge, sessionId: string, path: string) {
   const [file, setFile] = useState<LocalFile | null>(null);
   const [savedContent, setSavedContent] = useState("");
   const [draft, setDraft] = useState("");
@@ -35,7 +35,7 @@ export function useLocalFileEditor(bridge: DesktopBridge, threadId: string, path
     setError(null);
     setLoading(true);
     void bridge
-      .readFile(threadId, path)
+      .readFile(sessionId, path)
       .then((loaded) => {
         if (generation.current !== current) return;
         const content = loaded.kind === "text" ? loaded.content : "";
@@ -55,7 +55,7 @@ export function useLocalFileEditor(bridge: DesktopBridge, threadId: string, path
     return () => {
       ++generation.current;
     };
-  }, [bridge, threadId, path, reload]);
+  }, [bridge, sessionId, path, reload]);
 
   const beginEditing = useCallback(async () => {
     if (state.current.file?.kind === "text") setEditing(true);
@@ -72,7 +72,7 @@ export function useLocalFileEditor(bridge: DesktopBridge, threadId: string, path
     setSaveState("saving");
     setError(null);
     const task = bridge
-      .writeFile(threadId, path, savedDraft, expectedHash)
+      .writeFile(sessionId, path, savedDraft, expectedHash)
       .then((result) => {
         if (generation.current !== currentGeneration) return false;
         const updated: LocalFile = { ...textFile, content: savedDraft, hash: result.hash };
@@ -95,7 +95,7 @@ export function useLocalFileEditor(bridge: DesktopBridge, threadId: string, path
       });
     pending.current = task;
     return task;
-  }, [bridge, path, threadId]);
+  }, [bridge, path, sessionId]);
   const requestNavigation = useCallback(async (): Promise<boolean> => {
     if (pending.current) await pending.current;
     if (!state.current.file || state.current.draft === state.current.saved) return true;
@@ -117,7 +117,7 @@ export function useLocalFileEditor(bridge: DesktopBridge, threadId: string, path
       bridge.subscribe((event) => {
         if (
           event.type !== "files" ||
-          event.threadId !== threadId ||
+          event.sessionId !== sessionId ||
           (!event.paths.includes(path) && !event.paths.includes("."))
         ) {
           return;
@@ -128,7 +128,7 @@ export function useLocalFileEditor(bridge: DesktopBridge, threadId: string, path
         }
         setReload((value) => value + 1);
       }),
-    [bridge, path, threadId],
+    [bridge, path, sessionId],
   );
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {

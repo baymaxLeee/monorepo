@@ -103,7 +103,7 @@ export class SandboxLease {
     await this.opening?.catch(() => undefined);
     if (!this.reserved) return;
     const scope = this.scope;
-    if (this.active) {
+    if (this.active && !scope.environment) {
       try {
         await journal.finalizing(scope);
         const finalization = await persist(this.active.id, scope);

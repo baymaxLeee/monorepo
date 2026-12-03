@@ -1,7 +1,17 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { hostname, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -135,7 +145,17 @@ test("dev reset clears Desktop and Storage before rebuilding from seeds", (conte
   writeFileSync(join(profile, "SingletonLock"), "busy");
   assert.match(reset().stderr, /Quit Desktop/);
   rmSync(join(profile, "SingletonLock"));
+  const lock = join(profile, "SingletonLock");
+  const exited = spawnSync(process.execPath, ["-e", ""]);
+  assert.equal(exited.status, 0);
+  for (const owner of [`${hostname()}-${process.pid}`, `other-${hostname()}-${exited.pid}`, "unknown"]) {
+    symlinkSync(owner, lock);
+    assert.match(reset().stderr, /Quit Desktop/);
+    assert.equal(existsSync(join(profile, "sentinel")), true);
+    rmSync(lock);
+  }
   assert.equal(existsSync(setup.log), false);
+  symlinkSync(`${hostname()}-${exited.pid}`, lock);
   for (let attempt = 0; attempt < 2; attempt++) {
     const result = reset();
     assert.equal(result.status, 0, result.stderr);

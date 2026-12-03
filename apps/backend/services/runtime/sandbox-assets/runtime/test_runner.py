@@ -81,6 +81,25 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(result["stderr"], "error")
         self.assertEqual(self.start("cat notes")["stdout"], "hello")
 
+    def test_delegated_attempt_shares_files_and_releases_only_its_own_processes(self):
+        member = {**self.scope, "session_id": "child", "run_id": "child-turn", "environment": self.scope}
+        self.start("printf parent > notes")
+        self.request({"op": "bind_scope", "scope": member, "expires_at": int(time.time() * 1000) + 60000})
+        result = self.start("cat notes; printf child >> notes", scope=member)
+        self.assertEqual(result["stdout"], "parent")
+        self.assertEqual(self.start("cat notes")["stdout"], "parentchild")
+        with self.assertRaisesRegex(ValueError, "unknown process"):
+            self.request({"op": "poll", "session_id": result["session_id"]})
+        parent_process = self.start("sleep 30", yield_time_ms=0)
+        child_process = self.start("sleep 30", scope=member, yield_time_ms=0)
+        self.request({"op": "destroy_scope", "scope": member})
+        self.assertIsNotNone(self.runtime.processes[child_process["session_id"]].termination)
+        self.assertIsNone(self.request({"op": "poll", "session_id": parent_process["session_id"]})["termination"])
+        self.request({"op": "cancel", "session_id": parent_process["session_id"]})
+        with self.assertRaisesRegex(ValueError, "superseded"):
+            self.start("true", scope=member)
+        self.assertEqual(self.start("cat notes")["stdout"], "parentchild")
+
     def test_rejects_commands_without_an_explicit_sandbox_attempt(self):
         with self.assertRaisesRegex(ValueError, "sandbox attempt is required"):
             self.request({"op": "start", "request_id": "missing", "command": "true"})

@@ -71,6 +71,31 @@ function createSession(journal: LocalJournal, sessionId: string): void {
   });
 }
 
+it("replays committed input then wakes an idle reader for a separate Session writer", async () => {
+  const journal = new LocalJournal(await directory("runtime-input-watch-"));
+  const controller = new AbortController();
+  try {
+    createSession(journal, "parent");
+    const writer = new StoredRuntimeSession("parent", journal);
+    await writer.transition({ at: new Date().toISOString(), commitId: "start" }, () =>
+      transition([{ type: "session.started", data: {} }]),
+    );
+    const reader = journal.subscribe("parent", 0, controller.signal);
+    expect((await reader.next()).value?.facts[0]?.type).toBe("session.started");
+    const next = reader.next();
+    await writer.transition({ at: new Date().toISOString(), commitId: "mail" }, () =>
+      transition([{ type: "delivery.admitted", data: { deliveryId: "mail" } }]),
+    );
+    expect((await next).value?.facts[0]?.type).toBe("delivery.admitted");
+    const idle = reader.next();
+    controller.abort();
+    expect((await idle).done).toBe(true);
+  } finally {
+    controller.abort();
+    journal.close();
+  }
+});
+
 it("installs exactly the shared Runtime persistence contract", async () => {
   const path = await directory("runtime-contract-");
   const journal = new LocalJournal(path);
@@ -148,7 +173,7 @@ it("installs exactly the shared Runtime persistence contract", async () => {
       .all()
       .map((row) => String(row.sql))
       .join("\n");
-    expect(ddl).not.toMatch(/\bthreads?\b|thread_|threadId|\bitems?\b|item_/);
+    expect(ddl).not.toMatch(/\bthreads?\b|thread_|sessionId|\bitems?\b|item_/);
   } finally {
     database.close();
   }

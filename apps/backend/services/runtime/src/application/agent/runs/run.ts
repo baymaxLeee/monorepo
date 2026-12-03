@@ -58,7 +58,7 @@ import type { RuntimeProviderCapability, TurnCapabilities } from "./capabilities
 import { CloudKernelHost } from "./cloud-kernel-host.js";
 import {
   createSessionDelegationPort,
-  delegationCapabilityOwnerSessionId,
+  delegationRootSessionId,
   listDelegatedTaskWork,
   delegatedParent,
 } from "./delegation.js";
@@ -168,7 +168,7 @@ async function wakeCloudSession(sessionId: string, toolCatalog: ToolCatalog, inh
     if (!turnId) throw new Error("Queued Turn has no capability source");
     const boundary = await latestTurnRecoveryBoundary(parent?.sessionId ?? sessionId, turnId);
     return renewTurnCapabilities(
-      await delegationCapabilityOwnerSessionId(sessionId),
+      await delegationRootSessionId(sessionId),
       providerId,
       boundary.snapshot.execution.pluginActivations,
     );
@@ -564,7 +564,10 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
           host,
         );
         const result = await driver.run(runSignal);
-        if (result.status === "waiting") await parkTurnAttempt(leaseToken);
+        if (result.status === "waiting") {
+          await host[Symbol.asyncDispose]();
+          await parkTurnAttempt(leaseToken, await host.recoveryBinding());
+        }
         terminalized = true;
         const projection = await runtimeSession(session.id).load();
         const latestRun = Object.values(projection.view.modelRuns)
@@ -647,7 +650,7 @@ async function dispatchQueuedAgentRun(previous: ClaimedAgentRunExecution): Promi
     if (previous.provider.id === providerId) return previous.input.capabilities;
     const activations = previous.input.capabilities.plugins.plugins.map(({ activation }) => activation);
     const renewed = await renewTurnCapabilities(
-      await delegationCapabilityOwnerSessionId(previous.session.id),
+      await delegationRootSessionId(previous.session.id),
       providerId,
       activations,
     );
@@ -747,7 +750,7 @@ const claimedRecoveryDefaults: ClaimedRecoveryDependencies = {
   getSession: getSessionRecord,
   getRun: getAgentRunById,
   renewCapabilities: async (boundary) => {
-    const ownerSessionId = await delegationCapabilityOwnerSessionId(boundary.sessionId);
+    const ownerSessionId = await delegationRootSessionId(boundary.sessionId);
     return renewTurnCapabilities(
       ownerSessionId,
       boundary.snapshot.execution.providerBinding.id,

@@ -37,7 +37,6 @@ export interface ApprovalExecutionPlan {
 
 /** The exact authority a permission-grant Interaction can create. */
 export interface PermissionBinding {
-  readonly scope: "turn" | "session";
   readonly authority: JsonValue;
   readonly authorityDigest: string;
   readonly policyRevision: string;
@@ -229,7 +228,6 @@ export const interactionSchemas = {
             authority: jsonValue,
             authorityDigest: z.string().min(1),
             policyRevision: z.string().min(1),
-            scope: z.enum(["turn", "session"]),
           })
           .optional(),
         expiresAt: z.string().optional(),

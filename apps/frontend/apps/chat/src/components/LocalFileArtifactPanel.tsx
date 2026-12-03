@@ -7,16 +7,16 @@ import { useLocalFileEditor } from "../hooks/useLocalFileEditor";
 
 export function LocalFileArtifactPanel({
   bridge,
-  threadId,
+  sessionId,
   path,
   onClose,
 }: {
   bridge: DesktopBridge;
-  threadId: string;
+  sessionId: string;
   path: string;
   onClose: () => void;
 }) {
-  const { file, savedContent, editor } = useLocalFileEditor(bridge, threadId, path);
+  const { file, savedContent, editor } = useLocalFileEditor(bridge, sessionId, path);
   const filename = path.split("/").at(-1) ?? path;
   const previewKind = resolveArtifactPreviewKind(undefined, file?.mediaType, filename);
   const binaryPreviewable = ["image", "video", "audio", "pdf"].includes(previewKind);
@@ -39,7 +39,7 @@ export function LocalFileArtifactPanel({
       file={
         file
           ? {
-              id: `${threadId}:${path}`,
+              id: `${sessionId}:${path}`,
               title: filename,
               filename,
               mimeType: file.mediaType,

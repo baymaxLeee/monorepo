@@ -152,6 +152,42 @@ async function upsert(sql: QuerySql, table: string, primaryKey: readonly string[
 
 /** PostgreSQL implementation of the one authoritative Runtime Session commit journal. */
 export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<SessionView> {
+  async *subscribe(sessionId: string, fromPosition: number, signal?: AbortSignal) {
+    const sql = getSql();
+    let onChange: (() => void) | undefined;
+    const wake = () => onChange?.();
+    const listener = await sql.listen(
+      "runtime_session_commit",
+      (id) => {
+        if (id === sessionId) wake();
+      },
+      wake,
+    );
+    signal?.addEventListener("abort", wake);
+    try {
+      let position = fromPosition;
+      while (!signal?.aborted) {
+        const notified = new Promise<void>((resolve) => {
+          onChange = resolve;
+        });
+        const rows = await sql<Pick<StoredCommitRow, "position" | "line_json">[]>`
+          SELECT position, line_json FROM session_commits
+          WHERE session_id = ${sessionId} AND position >= ${position}
+          ORDER BY position LIMIT 64
+        `;
+        for (const row of rows) {
+          if (signal?.aborted) return;
+          position = Number(row.position) + 1;
+          yield row.line_json;
+        }
+        if (rows.length < 64 && !signal?.aborted) await notified;
+      }
+    } finally {
+      signal?.removeEventListener("abort", wake);
+      await listener.unlisten();
+    }
+  }
+
   async createSession(input: CreateRuntimeSessionInput): Promise<void> {
     const at = input.createdAt ?? new Date().toISOString();
     await getSql().begin(async (sql) => {
@@ -324,7 +360,7 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
       const [session] = await sql<
         { next_commit_position: number; current_settings_revision: number; created_at: string }[]
       >`
-        SELECT next_commit_position, current_settings_revision, created_at
+        SELECT next_commit_position, current_settings_revision, created_at::text AS created_at
         FROM sessions
         WHERE id = ${sessionId}
         FOR UPDATE
@@ -361,7 +397,7 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
             AND lease.expires_at > NOW()
           FOR UPDATE OF attempt, lease
         `;
-        if (!owner) throw new Error("Runtime semantic write lost physical Turn ownership");
+        if (!owner) throw new RuntimeTurnAttemptOwnershipConflictError(sessionId, ownership, "active-write");
       }
 
       if (turnAttempt?.type === "interrupted") {
@@ -397,7 +433,7 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
           const record: Record<string, RuntimePersistenceValue> = { ...source };
           if (projection.table === "sessions") {
             record.current_settings_revision = Number(session.current_settings_revision);
-            record.created_at = String(session.created_at);
+            record.created_at = session.created_at;
             record.updated_at = commit.line.at;
           }
           await upsert(sql, projection.table, projection.primaryKey, record);
@@ -534,6 +570,7 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
           if (updated.length !== 1) throw new Error("session context checkpoint revision conflict");
         }
       }
+      await sql`SELECT pg_notify(\'runtime_session_commit\', ${sessionId})`;
       return {
         type: "committed",
         projection: {

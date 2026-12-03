@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull, lte, or, sql } from "drizzle-orm";
 
 import type { SandboxSession } from "#runtime/transport";
 
@@ -17,6 +17,7 @@ import {
   type WorkspaceFinalizationSummary,
   workspaceFinalizationIsObsolete,
 } from "../../cloud-workspace.js";
+import { delegationRootSessionId } from "./delegation.js";
 
 export interface SandboxTerminalRecord {
   outcome: "retained" | "destroyed" | "resource_missing" | "superseded";
@@ -39,6 +40,7 @@ function errorMessage(error: unknown): string | null {
 
 export const sandboxExecutionLifecycle: SandboxExecutionLifecycle = {
   async restoring(scope) {
+    const rootSessionId = await delegationRootSessionId(scope.session_id);
     return getDb().transaction(async (tx) => {
       const [attempt] = await tx
         .select({
@@ -59,8 +61,44 @@ export const sandboxExecutionLifecycle: SandboxExecutionLifecycle = {
       }
       const workspaceGeneration = BigInt(attempt.workspaceGeneration);
       if (workspaceGeneration <= 0n) throw new Error("sandbox Turn attempt has no workspace generation");
+      let environment: SandboxScope["environment"];
+      if (rootSessionId !== scope.session_id) {
+        const [execution] = await tx
+          .select({
+            turnId: sessionTurnSandboxExecutions.turnId,
+            attemptEpoch: sessionTurnSandboxExecutions.attemptEpoch,
+            workspaceGeneration: sessionTurnSandboxExecutions.workspaceGeneration,
+          })
+          .from(sessionTurnSandboxExecutions)
+          .innerJoin(
+            sessionTurnLeases,
+            and(
+              eq(sessionTurnLeases.sessionId, sessionTurnSandboxExecutions.sessionId),
+              eq(sessionTurnLeases.turnId, sessionTurnSandboxExecutions.turnId),
+              eq(sessionTurnLeases.attemptEpoch, sessionTurnSandboxExecutions.attemptEpoch),
+            ),
+          )
+          .where(
+            and(
+              eq(sessionTurnSandboxExecutions.sessionId, rootSessionId),
+              eq(sessionTurnSandboxExecutions.state, "active"),
+              gt(sessionTurnLeases.expiresAt, new Date()),
+            ),
+          )
+          .orderBy(desc(sessionTurnSandboxExecutions.workspaceGeneration))
+          .limit(1)
+          .for("share", { of: sessionTurnSandboxExecutions });
+        if (!execution) throw new Error("Delegated workspace has no active environment owner");
+        environment = {
+          session_id: rootSessionId,
+          run_id: execution.turnId,
+          attempt_epoch: execution.attemptEpoch.toString(),
+          workspace_generation: execution.workspaceGeneration.toString(),
+        };
+      }
       const boundScope: SandboxScope = {
         ...scope,
+        ...(environment && { environment }),
         workspace_generation: workspaceGeneration.toString(),
       };
       const now = new Date();
@@ -68,6 +106,7 @@ export const sandboxExecutionLifecycle: SandboxExecutionLifecycle = {
         turnId: scope.run_id,
         attemptEpoch: BigInt(scope.attempt_epoch),
         workspaceGeneration,
+        environment,
         sessionId: scope.session_id,
         state: "restoring",
         createdAt: now,
@@ -180,7 +219,7 @@ export interface SandboxExecutionReconcilerDependencies {
   failed(scope: SandboxScope, error: unknown): Promise<void>;
 }
 
-export const sandboxExecutionReconciliationState = sql`CASE WHEN ${sessionTurnSandboxExecutions.state} IN ('active', 'finalizing') AND ${sessionTurnSandboxExecutions.sandboxId} IS NOT NULL THEN 'finalizing' ELSE 'releasing' END`;
+export const sandboxExecutionReconciliationState = sql`CASE WHEN ${sessionTurnSandboxExecutions.state} IN ('active', 'finalizing') AND ${sessionTurnSandboxExecutions.environment} IS NULL AND ${sessionTurnSandboxExecutions.sandboxId} IS NOT NULL THEN 'finalizing' ELSE 'releasing' END`;
 
 const reconcilerDefaults: SandboxExecutionReconcilerDependencies = {
   async list() {
@@ -233,9 +272,13 @@ const reconcilerDefaults: SandboxExecutionReconcilerDependencies = {
         run_id: row.turnId,
         attempt_epoch: row.attemptEpoch.toString(),
         workspace_generation: row.workspaceGeneration.toString(),
+        ...(row.environment && { environment: row.environment }),
       },
       sandboxId: row.sandboxId,
-      state: (row.state === "active" || row.state === "finalizing") && row.sandboxId ? "finalizing" : "releasing",
+      state:
+        !row.environment && (row.state === "active" || row.state === "finalizing") && row.sandboxId
+          ? "finalizing"
+          : "releasing",
     }));
   },
   async finalize(scope, sandboxId) {

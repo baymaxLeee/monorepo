@@ -1,16 +1,18 @@
 import type { DesktopEvent } from "@repo/runtime/desktop";
 
-export function localSessionState(thread: Extract<DesktopEvent, { type: "thread" }>["thread"]) {
+export function localSessionState(
+  sessionSnapshot: Extract<DesktopEvent, { type: "session-updated" }>["sessionSnapshot"],
+) {
   return {
-    title: thread.title,
-    status: thread.status,
-    turnId: thread.turnId,
-    error: thread.error,
-    pendingInputs: thread.pendingInputs,
-    providerId: thread.providerId,
-    reasoningEffort: thread.reasoningEffort,
-    contextUsage: thread.contextUsage,
-    interactionBindings: thread.interactionBindings,
-    authorizationMode: thread.authorizationMode,
+    title: sessionSnapshot.title,
+    status: sessionSnapshot.status,
+    turnId: sessionSnapshot.turnId,
+    error: sessionSnapshot.error,
+    pendingInputs: sessionSnapshot.pendingInputs,
+    providerId: sessionSnapshot.providerId,
+    reasoningEffort: sessionSnapshot.reasoningEffort,
+    contextUsage: sessionSnapshot.contextUsage,
+    interactionBindings: sessionSnapshot.interactionBindings,
+    authorizationMode: sessionSnapshot.authorizationMode,
   };
 }

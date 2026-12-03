@@ -1,13 +1,13 @@
 import { downloadConversationMarkdown } from "@repo/ai-elements/conversation/lib/download-conversation";
-import type { DesktopBridge, ThreadListQuery } from "@repo/runtime/desktop";
+import type { DesktopBridge, SessionListQuery } from "@repo/runtime/desktop";
 import { getErrorMessage } from "@repo/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
-import { localThreadQueries } from "./localHistoryQueries";
+import { localSessionQueries } from "./localHistoryQueries";
 import { mutateCursorListQueries, useCursorList } from "./useCursorList";
-type Cursor = NonNullable<ThreadListQuery["cursor"]>;
+type Cursor = NonNullable<SessionListQuery["cursor"]>;
 
 export function useLocalHistory(bridge: DesktopBridge | null) {
   const client = useQueryClient();
@@ -21,13 +21,13 @@ export function useLocalHistory(bridge: DesktopBridge | null) {
   const read = useCallback(
     async (cursor: Cursor | null, signal: AbortSignal) => {
       signal.throwIfAborted();
-      const page = await bridge!.listThreads(cursor ? { cursor } : {});
+      const page = await bridge!.listSessions(cursor ? { cursor } : {});
       signal.throwIfAborted();
       return { items: page.items, next: page.nextCursor };
     },
     [bridge],
   );
-  const page = useCursorList(localThreadQueries.list, read, enabled && !!bridge);
+  const page = useCursorList(localSessionQueries.list, read, enabled && !!bridge);
   const { mutate } = page;
   useEffect(() => {
     let live = true;
@@ -49,15 +49,15 @@ export function useLocalHistory(bridge: DesktopBridge | null) {
     const off = bridge.subscribe((event) => {
       if (event.type === "runtime-ready") {
         void load();
-        void client.resetQueries({ queryKey: localThreadQueries.root });
+        void client.resetQueries({ queryKey: localSessionQueries.root });
       }
-      if (event.type === "thread") {
-        const { id, workspace, title, updatedAt } = event.thread;
+      if (event.type === "session-updated") {
+        const { id, workspace, title, updatedAt } = event.sessionSnapshot;
         const summary = { id, workspace, title, updatedAt };
-        mutate((rows) => [summary, ...(rows ?? []).filter((thread) => thread.id !== id)]);
-        void mutateCursorListQueries(client, localThreadQueries.project(workspace), (rows) => [
+        mutate((rows) => [summary, ...(rows ?? []).filter((sessionSnapshot) => sessionSnapshot.id !== id)]);
+        void mutateCursorListQueries(client, localSessionQueries.project(workspace), (rows) => [
           summary,
-          ...rows.filter((thread) => thread.id !== id),
+          ...rows.filter((sessionSnapshot) => sessionSnapshot.id !== id),
         ]);
         setProjects((names) =>
           names[0] === workspace ? names : [workspace, ...names.filter((name) => name !== workspace)],
@@ -71,8 +71,10 @@ export function useLocalHistory(bridge: DesktopBridge | null) {
   }, [bridge, client, mutate]);
   async function remove(id: string) {
     if (!bridge) throw new Error("本地会话不可用");
-    if (!(await bridge.removeThread(id))) return;
-    await mutateCursorListQueries(client, localThreadQueries.root, (rows) => rows.filter((thread) => thread.id !== id));
+    if (!(await bridge.removeSession(id))) return;
+    await mutateCursorListQueries(client, localSessionQueries.root, (rows) =>
+      rows.filter((sessionSnapshot) => sessionSnapshot.id !== id),
+    );
     if (currentPath.current === `/platform/chat/local/${id}`) void navigate("/platform/chat/conversations");
     try {
       setProjects(await bridge.listProjects());
@@ -83,17 +85,17 @@ export function useLocalHistory(bridge: DesktopBridge | null) {
   }
   async function download(id: string) {
     if (!bridge) throw new Error("本地会话不可用");
-    let thread = await bridge.getThread(id);
-    const title = thread.title.replace(/[\\/:*?"<>|]/g, "-").trim();
-    const pages = [thread.messages];
-    while (thread.historyCursor) {
-      thread = await bridge.getThread(id, thread.historyCursor);
-      pages.push(thread.messages);
+    let sessionSnapshot = await bridge.getSession(id);
+    const title = sessionSnapshot.title.replace(/[\\/:*?"<>|]/g, "-").trim();
+    const pages = [sessionSnapshot.messages];
+    while (sessionSnapshot.historyCursor) {
+      sessionSnapshot = await bridge.getSession(id, sessionSnapshot.historyCursor);
+      pages.push(sessionSnapshot.messages);
     }
     downloadConversationMarkdown(pages.reverse().flat(), `${title || "conversation"}.md`);
   }
   return {
-    threads: page.items ?? [],
+    sessions: page.items ?? [],
     projects,
     remove,
     download,
@@ -109,7 +111,7 @@ export function useLocalHistory(bridge: DesktopBridge | null) {
         },
         (cause: unknown) => setProjectError(getErrorMessage(cause)),
       );
-      void client.resetQueries({ queryKey: localThreadQueries.root });
+      void client.resetQueries({ queryKey: localSessionQueries.root });
     },
   };
 }

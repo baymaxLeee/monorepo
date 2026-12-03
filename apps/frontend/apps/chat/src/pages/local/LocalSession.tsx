@@ -21,7 +21,7 @@ import { useRunInputSubmission } from "@repo/ai-elements/conversation/hooks/useR
 import type { PromptInputRef, PromptInputValue } from "@repo/ai-elements/prompt-input";
 import { listProviders, type ModelProvider } from "@repo/api/admin";
 import { getLocalInferenceConfig, type GetLocalInferenceConfig200 } from "@repo/api/chat";
-import type { DesktopBridge, LocalThread } from "@repo/runtime/desktop";
+import type { DesktopBridge, LocalSessionSnapshot } from "@repo/runtime/desktop";
 import { getErrorMessage, randomId } from "@repo/shared";
 import { getToolName, isToolUIPart } from "ai";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -71,7 +71,7 @@ export function LocalSession({
   onOpenFork,
 }: {
   bridge: DesktopBridge;
-  initial: LocalThread;
+  initial: LocalSessionSnapshot;
   headerAction?: ReactNode;
   transport: LocalChatTransport;
   clientToolExecutor?: ClientToolExecutor;
@@ -158,7 +158,7 @@ export function LocalSession({
             part.data.contextWindow !== null &&
             part.data.autoCompactAt !== null
           ) {
-            const contextUsage: NonNullable<LocalThread["contextUsage"]> = {
+            const contextUsage: NonNullable<LocalSessionSnapshot["contextUsage"]> = {
               ...part.data,
               contextWindow: part.data.contextWindow,
               autoCompactAt: part.data.autoCompactAt,
@@ -203,10 +203,15 @@ export function LocalSession({
   }, [state.providerId, state.reasoningEffort]);
 
   useEffect(() => {
-    const applyThread = (thread: Parameters<typeof localSessionState>[0]) => {
-      if (thread.status === "cancelled" || thread.status === "error" || thread.status === "interrupted") page?.stop();
-      setState(localSessionState(thread));
-      if (thread.status !== "running") {
+    const applySession = (sessionSnapshot: Parameters<typeof localSessionState>[0]) => {
+      if (
+        sessionSnapshot.status === "cancelled" ||
+        sessionSnapshot.status === "error" ||
+        sessionSnapshot.status === "interrupted"
+      )
+        page?.stop();
+      setState(localSessionState(sessionSnapshot));
+      if (sessionSnapshot.status !== "running") {
         setModelRetry(null);
         setContextCompaction(null);
       }
@@ -217,16 +222,16 @@ export function LocalSession({
         setError(null);
         void transport
           .load()
-          .then(async (thread) => {
-            chat.messages = thread.messages as ChatUIMessage[];
-            setHistory({ branches: thread.branches, historyCursor: thread.historyCursor });
-            applyThread(thread);
+          .then(async (sessionSnapshot) => {
+            chat.messages = sessionSnapshot.messages as ChatUIMessage[];
+            setHistory({ branches: sessionSnapshot.branches, historyCursor: sessionSnapshot.historyCursor });
+            applySession(sessionSnapshot);
             await chat.resumeStream();
           })
           .catch((cause) => setError(getErrorMessage(cause)));
       }
-      if (event.type === "thread" && event.thread.id === initial.id) {
-        applyThread(event.thread);
+      if (event.type === "session-updated" && event.sessionSnapshot.id === initial.id) {
+        applySession(event.sessionSnapshot);
       }
     });
     return () => {
@@ -238,19 +243,19 @@ export function LocalSession({
   }, [bridge, chat, initial.id, transport, page]);
 
   const openWorkspaceFile = useCallback(
-    (path: string) => void selectLocalArtifact({ threadId: initial.id, path }),
+    (path: string) => void selectLocalArtifact({ sessionId: initial.id, path }),
     [initial.id],
   );
   useEffect(
     () => () => {
-      if (useLocalArtifact.getState().selected?.threadId === initial.id) useLocalArtifact.setState({ selected: null });
+      if (useLocalArtifact.getState().selected?.sessionId === initial.id) useLocalArtifact.setState({ selected: null });
     },
     [initial.id],
   );
 
   const busy = state.status === "running" || status === "streaming" || status === "submitted";
   const updateModelBinding = useCallback(
-    async (providerId: string, reasoningEffort: LocalThread["reasoningEffort"]) => {
+    async (providerId: string, reasoningEffort: LocalSessionSnapshot["reasoningEffort"]) => {
       setError(null);
       try {
         await bridge.setModelBinding(initial.id, providerId, reasoningEffort);
@@ -262,7 +267,7 @@ export function LocalSession({
     [bridge, initial.id],
   );
   const updateAuthorizationMode = useCallback(
-    async (authorizationMode: LocalThread["authorizationMode"]) => {
+    async (authorizationMode: LocalSessionSnapshot["authorizationMode"]) => {
       setError(null);
       try {
         await bridge.setAuthorizationMode(initial.id, authorizationMode);
@@ -335,7 +340,7 @@ export function LocalSession({
   const readHistory = useCallback(
     async (cursor: string, signal: AbortSignal) => {
       signal.throwIfAborted();
-      const page = await bridge.getThread(initial.id, cursor);
+      const page = await bridge.getSession(initial.id, cursor);
       signal.throwIfAborted();
       return {
         messages: page.messages as ChatUIMessage[],
@@ -358,7 +363,7 @@ export function LocalSession({
         />
       )}
       <ConversationSessionView
-        feedbackMode="local"
+        host={{ kind: "local", bridge }}
         verifyFeedbackReply={verifyFeedbackReply}
         promptRef={promptRef}
         appContext={appContext}
@@ -374,7 +379,7 @@ export function LocalSession({
         branches={history.branches}
         historyCursor={history.historyCursor}
         readHistory={readHistory}
-        onFork={onOpenFork ? async (target) => onOpenFork(await bridge.forkThread(initial.id, target)) : undefined}
+        onFork={onOpenFork ? async (target) => onOpenFork(await bridge.forkSession(initial.id, target)) : undefined}
         onEditMessage={(target, parts) => changeHistory({ type: "edit", target, parts: localUIMessageParts(parts) })}
         onRegenerate={(target) => changeHistory({ type: "regenerate", target })}
         onSelectBranch={(target) => changeHistory({ type: "select", target })}

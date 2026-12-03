@@ -6,6 +6,7 @@ import {
   runtimeErrorInfo,
   normalizePersistedTurnPluginSnapshot,
   bootQueuedOwner,
+  turnIdForDelivery,
   SessionRecovery,
   sessionCanProgress,
   type RecoveryClaim,
@@ -20,7 +21,7 @@ import {
   type SessionView,
   type UserPart,
 } from "@repo/agent-runtime";
-import { and, desc, eq, gt, inArray, isNull, lte, or, notExists } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull, lte, or, notExists, sql } from "drizzle-orm";
 
 import { getDb } from "../../../infrastructure/persistence/index.js";
 import {
@@ -138,8 +139,8 @@ export async function claimSessionTurn(input: {
   readonly parts?: readonly UserPart[];
 }): Promise<ClaimedSessionTurn> {
   const session = await getSessionRecord(input.sessionId);
-  const runId = stableId("turn", input.sessionId, input.requestId);
   const deliveryId = stableId("delivery", input.sessionId, input.requestId);
+  const runId = turnIdForDelivery(input.sessionId, deliveryId);
   const stored = runtimeSession(input.sessionId);
   const loaded = await stored.load();
   const existing = loaded.view.turns[runId];
@@ -366,9 +367,34 @@ export async function settleSessionTurnAttempt(
 }
 
 /** Park a physical writer. The journal owns the open condition. */
-export async function parkTurnAttempt(token: RunLeaseToken): Promise<void> {
-  await getDb().transaction(async (tx) => {
-    await requireOwnedAttempt(tx, token);
+export async function parkTurnAttempt(
+  token: RunLeaseToken,
+  binding: Pick<TurnRecoveryBoundary, "historyRevision" | "historyDigest" | "workspaceDigest">,
+): Promise<void> {
+  await withRunLease(token, async (tx) => {
+    const [previous] = await tx
+      .select()
+      .from(sessionTurnRecoveryBoundaries)
+      .where(
+        and(
+          eq(sessionTurnRecoveryBoundaries.sessionId, token.sessionId),
+          eq(sessionTurnRecoveryBoundaries.turnId, token.runId),
+          eq(sessionTurnRecoveryBoundaries.attemptEpoch, token.attemptEpoch),
+        ),
+      )
+      .orderBy(desc(sessionTurnRecoveryBoundaries.boundaryOrdinal))
+      .limit(1);
+    if (!previous) throw new Error("Cannot park a Turn without its recovery settings");
+    await tx.insert(sessionTurnRecoveryBoundaries).values({
+      ...previous,
+      boundaryOrdinal: previous.boundaryOrdinal + 1,
+      modelRunId: null,
+      historyRevision: BigInt(binding.historyRevision),
+      commitPosition: binding.historyRevision - 1,
+      historyDigest: binding.historyDigest,
+      workspaceDigest: binding.workspaceDigest,
+      createdAt: new Date(),
+    });
     const updated = await tx
       .update(sessionTurnAttempts)
       .set({
@@ -381,7 +407,7 @@ export async function parkTurnAttempt(token: RunLeaseToken): Promise<void> {
           eq(sessionTurnAttempts.sessionId, token.sessionId),
           eq(sessionTurnAttempts.turnId, token.runId),
           eq(sessionTurnAttempts.attemptEpoch, token.attemptEpoch),
-          inArray(sessionTurnAttempts.status, ["preparing", "running", "waiting", "cancelling"]),
+          inArray(sessionTurnAttempts.status, ["preparing", "running", "cancelling"]),
         ),
       )
       .returning({ turnId: sessionTurnAttempts.turnId });
@@ -426,6 +452,8 @@ export async function listQueuedSessions() {
     .where(
       and(
         eq(sessionDeliveries.status, "admitted"),
+        sql`(${sessionDeliveries.sourceJson} ->> 'taskId') IS NULL`,
+        sql`(${sessionDeliveries.sourceJson} ->> 'turnInput') IS DISTINCT FROM 'follow-up'`,
         eq(sessions.status, "open"),
         notExists(
           db
@@ -897,7 +925,7 @@ export async function persistTurnRecoveryBoundary(
   });
 }
 
-export async function currentModelRunSettings(token: RunLeaseToken): Promise<ModelRunSettings> {
+export async function currentModelRunSettings(token: RunLeaseToken, revision?: number): Promise<ModelRunSettings> {
   const [row] = await getDb()
     .select({ attempt: sessionTurnAttempts, settings: sessionSettings })
     .from(sessionTurnAttempts)
@@ -905,7 +933,10 @@ export async function currentModelRunSettings(token: RunLeaseToken): Promise<Mod
       sessionSettings,
       and(
         eq(sessionSettings.sessionId, sessionTurnAttempts.sessionId),
-        eq(sessionSettings.revision, sessionTurnAttempts.nextSettingsRevision),
+        eq(
+          sessionSettings.revision,
+          revision === undefined ? sessionTurnAttempts.nextSettingsRevision : BigInt(revision),
+        ),
       ),
     )
     .where(

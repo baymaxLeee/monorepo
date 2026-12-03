@@ -51,7 +51,7 @@ const processTerminationSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("sandbox-unavailable"), message: z.string().min(1).max(4096) }).strict(),
   z.object({ type: z.literal("sandbox-violation"), violation: sandboxViolationSchema }).strict(),
 ]);
-export const scopeSchema = z
+const attemptScopeSchema = z
   .object({
     session_id: identity,
     run_id: identity,
@@ -65,6 +65,7 @@ export const scopeSchema = z
       .max(20),
   })
   .strict();
+export const scopeSchema = attemptScopeSchema.extend({ environment: attemptScopeSchema.optional() });
 export type Scope = z.infer<typeof scopeSchema>;
 export const startSchema = z
   .object({

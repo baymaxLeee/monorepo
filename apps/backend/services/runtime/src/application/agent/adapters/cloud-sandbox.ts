@@ -201,12 +201,16 @@ export class RunSandbox implements Experimental_SandboxSession {
       scope,
       client: deps.sandbox,
       journal: deps.execution,
-      restore: (id, boundScope) => this.hydrate(id, boundScope),
+      restore: (id, boundScope) => this.hydrate(id, boundScope, true),
       persist: (id, boundScope) =>
         persistCloudWorkspace({ ...this.context, workspaceGeneration: boundScope.workspace_generation }, id, this.deps),
       stopProcesses: () => this.helperProcesses.closeAll(),
       owner: ownerSignal,
     });
+  }
+
+  get attached() {
+    return this.lease.attached;
   }
 
   setHelperPermissionProfile(profile: PermissionProfile) {
@@ -225,13 +229,20 @@ export class RunSandbox implements Experimental_SandboxSession {
     return this.lease.open(signal);
   }
 
-  private async hydrate(id: string, scope: SandboxScope = this.scope) {
+  private async visibleFiles(scope: SandboxScope) {
+    const own = this.deps.files({ sessionId: this.context.sessionId });
+    if (!scope.environment) return own;
+    const [inherited, local] = await Promise.all([this.deps.files({ sessionId: scope.environment.session_id }), own]);
+    return [...inherited, ...local];
+  }
+
+  private async hydrate(id: string, scope: SandboxScope = this.scope, opening = false) {
     const signal = this.lease.signal;
     const client = this.deps.sandbox();
     const imported: Array<{ path: string; document_id?: string; file_id?: string }> = [];
     const [files, inventory] = await Promise.all([
-      this.deps.files({ sessionId: this.context.sessionId }),
-      client.inventory(id, scope),
+      this.visibleFiles(scope),
+      scope.environment ? { files: [] } : client.inventory(id, scope),
     ]);
     const remaining = new Map(inventory.files.map((entry) => [entry.path, entry]));
     for (const file of files) {
@@ -243,6 +254,15 @@ export class RunSandbox implements Experimental_SandboxSession {
       const existing = remaining.get(path);
       remaining.delete(path);
       if (this.sources.get(key)?.fingerprint === fingerprint) continue;
+      if (
+        scope.environment &&
+        (file.session_id !== this.context.sessionId || !file.workspace_path.startsWith(ATTACHMENT_ROOT))
+      ) {
+        // The root owns the live tree, including uncommitted edits to published files.
+        this.sources.set(key, { fingerprint, source });
+        imported.push(source);
+        continue;
+      }
       if (existing?.sha256 !== file.sha256 || existing.size !== file.size) {
         const body = await this.deps.asset().content({
           assetId: file.asset_id,
@@ -261,7 +281,7 @@ export class RunSandbox implements Experimental_SandboxSession {
       }
       imported.push(source);
     }
-    for (const stale of remaining.values()) {
+    for (const stale of opening ? remaining.values() : []) {
       signal.throwIfAborted();
       await client.deleteFile(id, scope, stale.path, stale.sha256, signal);
     }
@@ -279,7 +299,7 @@ export class RunSandbox implements Experimental_SandboxSession {
       null,
       2,
     )}\n`;
-    if (files.length > 0 && manifest !== this.sourceManifest) {
+    if (!scope.environment && files.length > 0 && manifest !== this.sourceManifest) {
       await client.upload(id, scope, "sources/workspace-manifest.json", new Blob([manifest]).stream(), signal);
       this.sourceManifest = manifest;
     }
@@ -743,7 +763,7 @@ rm -- ${shellQuote(absolute)}`,
     signal?: AbortSignal,
   ) {
     const session = await this.ensure(signal);
-    const files = await this.deps.files({ sessionId: this.context.sessionId });
+    const files = await this.visibleFiles(this.scope);
     const byPath = new Map(
       files.filter((file) => file.workspace_state === "live").map((file) => [file.workspace_path, file]),
     );

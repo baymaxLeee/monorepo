@@ -1,9 +1,9 @@
-import type { DesktopBridge, DesktopEvent, LocalStream, LocalThread } from "@repo/runtime/desktop";
+import type { DesktopBridge, DesktopEvent, LocalStream, LocalSessionSnapshot } from "@repo/runtime/desktop";
 import { describe, expect, test, vi } from "vitest";
 
 import { attachLocalStream, LocalChatTransport } from "./transport";
 
-const thread = {
+const sessionSnapshot = {
   id: "local",
   mode: "local",
   title: "Local",
@@ -22,11 +22,11 @@ const thread = {
   messages: [],
   branches: [],
   historyCursor: null,
-} satisfies LocalThread;
+} satisfies LocalSessionSnapshot;
 
 function snapshot(): LocalStream {
   return {
-    thread,
+    sessionSnapshot,
     segment: {
       id: "segment",
       chunks: [{ type: "start", messageId: "assistant" }],
@@ -41,7 +41,7 @@ function fixture(value: LocalStream) {
     const chunks = value.segment?.chunks ?? [];
     for (const [index, chunk] of [...chunks, null].entries()) {
       for (const notify of listeners)
-        notify({ type: "stream", threadId: thread.id, segmentId: "admitted", index, chunk });
+        notify({ type: "stream", sessionId: sessionSnapshot.id, segmentId: "admitted", index, chunk });
     }
     return "admitted";
   }
@@ -51,7 +51,7 @@ function fixture(value: LocalStream) {
       return () => listeners.delete(listener);
     },
     openStream: vi.fn(async () => value),
-    getThread: vi.fn(async () => value.thread),
+    getSession: vi.fn(async () => value.sessionSnapshot),
     send: vi.fn(admit),
     stop: vi.fn(async () => {}),
   } as unknown as DesktopBridge;
@@ -69,22 +69,22 @@ describe("native UIMessage IPC transport", () => {
     const value = snapshot();
     value.segment = null;
     const f = fixture(value);
-    const transport = new LocalChatTransport(f.bridge, thread.id);
+    const transport = new LocalChatTransport(f.bridge, sessionSnapshot.id);
     vi.mocked(f.bridge.send).mockImplementation(async () => {
-      f.emit({ type: "stream", threadId: thread.id, segmentId: "old", index: 0, chunk: null });
+      f.emit({ type: "stream", sessionId: sessionSnapshot.id, segmentId: "old", index: 0, chunk: null });
       f.emit({
         type: "stream",
-        threadId: thread.id,
+        sessionId: sessionSnapshot.id,
         segmentId: "new",
         index: 0,
         chunk: { type: "start", messageId: "answer" },
       });
-      f.emit({ type: "stream", threadId: thread.id, segmentId: "new", index: 1, chunk: null });
+      f.emit({ type: "stream", sessionId: sessionSnapshot.id, segmentId: "new", index: 1, chunk: null });
       return "new";
     });
     const stream = await transport.sendMessages({
       trigger: "submit-message",
-      chatId: thread.id,
+      chatId: sessionSnapshot.id,
       messageId: "message",
       abortSignal: undefined,
       messages: [{ id: "message", role: "user", parts: [{ type: "text", text: "fast" }] }],
@@ -100,11 +100,11 @@ describe("native UIMessage IPC transport", () => {
     const value = snapshot();
     value.segment = null;
     const f = fixture(value);
-    const transport = new LocalChatTransport(f.bridge, thread.id);
+    const transport = new LocalChatTransport(f.bridge, sessionSnapshot.id);
 
     const stream = await transport.sendMessages({
       trigger: "submit-message",
-      chatId: thread.id,
+      chatId: sessionSnapshot.id,
       messageId: "message",
       messages: [
         {
@@ -120,7 +120,7 @@ describe("native UIMessage IPC transport", () => {
     });
 
     expect(f.bridge.send).toHaveBeenCalledWith(
-      thread.id,
+      sessionSnapshot.id,
       [
         { type: "text", text: "检查附件" },
         { type: "file", mediaType: "text/plain", filename: "brief.txt", url: "data:text/plain;base64,aGVsbG8=" },
@@ -134,17 +134,17 @@ describe("native UIMessage IPC transport", () => {
     const value = snapshot();
     value.segment = null;
     const f = fixture(value);
-    const transport = new LocalChatTransport(f.bridge, thread.id, true);
+    const transport = new LocalChatTransport(f.bridge, sessionSnapshot.id, true);
 
     await transport.sendMessages({
       trigger: "submit-message",
-      chatId: thread.id,
+      chatId: sessionSnapshot.id,
       messageId: "message",
       messages: [{ id: "message", role: "user", parts: [{ type: "text", text: "配置页面" }] }],
       abortSignal: undefined,
     });
 
-    expect(f.bridge.send).toHaveBeenCalledWith(thread.id, [{ type: "text", text: "配置页面" }], "message", {
+    expect(f.bridge.send).toHaveBeenCalledWith(sessionSnapshot.id, [{ type: "text", text: "配置页面" }], "message", {
       uiAgent: "ui-sdk",
     });
   });
@@ -153,12 +153,12 @@ describe("native UIMessage IPC transport", () => {
     const value = snapshot();
     value.segment = null;
     const f = fixture(value);
-    const transport = new LocalChatTransport(f.bridge, thread.id);
+    const transport = new LocalChatTransport(f.bridge, sessionSnapshot.id);
 
     await expect(
       transport.sendMessages({
         trigger: "submit-message",
-        chatId: thread.id,
+        chatId: sessionSnapshot.id,
         messageId: "assistant",
         messages: [{ id: "assistant", role: "assistant", parts: [{ type: "text", text: "do not replay" }] }],
         abortSignal: undefined,
@@ -171,25 +171,31 @@ describe("native UIMessage IPC transport", () => {
     value.segment!.nextIndex = 8;
     const f = fixture(value);
     vi.mocked(f.bridge.openStream).mockImplementation(async () => {
-      f.emit({ type: "stream", threadId: thread.id, segmentId: "segment", index: 7, chunk: value.segment!.chunks[0]! });
       f.emit({
         type: "stream",
-        threadId: thread.id,
+        sessionId: sessionSnapshot.id,
+        segmentId: "segment",
+        index: 7,
+        chunk: value.segment!.chunks[0]!,
+      });
+      f.emit({
+        type: "stream",
+        sessionId: sessionSnapshot.id,
         segmentId: "segment",
         index: 8,
         chunk: { type: "text-start", id: "text" },
       });
       return value;
     });
-    const connection = await attachLocalStream(f.bridge, thread.id);
+    const connection = await attachLocalStream(f.bridge, sessionSnapshot.id);
     f.emit({
       type: "stream",
-      threadId: thread.id,
+      sessionId: sessionSnapshot.id,
       segmentId: "segment",
       index: 9,
       chunk: { type: "text-delta", id: "text", delta: "你好" },
     });
-    f.emit({ type: "stream", threadId: thread.id, segmentId: "segment", index: 10, chunk: null });
+    f.emit({ type: "stream", sessionId: sessionSnapshot.id, segmentId: "segment", index: 10, chunk: null });
     const reader = connection.stream!.getReader();
     const chunks = [];
     for (;;) {
@@ -203,7 +209,7 @@ describe("native UIMessage IPC transport", () => {
 
   test("renderer detachment closes only its subscriber", async () => {
     const f = fixture(snapshot());
-    const connection = await attachLocalStream(f.bridge, thread.id);
+    const connection = await attachLocalStream(f.bridge, sessionSnapshot.id);
     connection.dispose();
     expect(f.listeners.size).toBe(0);
     expect(f.bridge.stop).not.toHaveBeenCalled();
@@ -214,7 +220,7 @@ describe("native UIMessage IPC transport", () => {
 
   test("disposing the transport detaches a replay already handed to the renderer", async () => {
     const f = fixture(snapshot());
-    const transport = new LocalChatTransport(f.bridge, thread.id);
+    const transport = new LocalChatTransport(f.bridge, sessionSnapshot.id);
     await transport.load();
     const stream = await transport.reconnectToStream();
     const reader = stream!.getReader();
@@ -227,10 +233,10 @@ describe("native UIMessage IPC transport", () => {
 
   test("refuses missing chunks", async () => {
     const f = fixture(snapshot());
-    const connection = await attachLocalStream(f.bridge, thread.id);
+    const connection = await attachLocalStream(f.bridge, sessionSnapshot.id);
     const reader = connection.stream!.getReader();
     await reader.read();
-    f.emit({ type: "stream", threadId: thread.id, segmentId: "segment", index: 4, chunk: null });
+    f.emit({ type: "stream", sessionId: sessionSnapshot.id, segmentId: "segment", index: 4, chunk: null });
     await expect(reader.read()).rejects.toThrow("缺失");
     expect(f.listeners.size).toBe(0);
   });
@@ -239,8 +245,8 @@ describe("native UIMessage IPC transport", () => {
     const value = snapshot();
     value.segment = null;
     const f = fixture(value);
-    const transport = new LocalChatTransport(f.bridge, thread.id);
-    expect(await transport.load()).toEqual(thread);
+    const transport = new LocalChatTransport(f.bridge, sessionSnapshot.id);
+    expect(await transport.load()).toEqual(sessionSnapshot);
     expect(await transport.reconnectToStream()).toBe(null);
     expect(f.listeners.size).toBe(0);
   });

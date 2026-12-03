@@ -1,6 +1,8 @@
 import type { ErrorInfo } from "../../protocol/session-events/envelope.js";
 import {
   activeTurn,
+  isTurnFollowUp,
+  isTaskMessage,
   taskAssignmentTurn,
   callTurn,
   openInteractions,
@@ -21,6 +23,7 @@ export type SessionAction =
       readonly callIds: readonly string[];
       readonly interactionIds: readonly string[];
     }
+  | { readonly type: "receive-task-messages"; readonly turnId: string; readonly deliveryIds: readonly string[] }
   | { readonly type: "invoke-model"; readonly turnId: string; readonly stepNumber: number }
   | {
       readonly type: "continue-model";
@@ -69,10 +72,11 @@ export function decideSessionAction(view: Readonly<SessionView>, titleRequested 
 
   const runs = modelRunsForTurn(view, turnId);
   const latest = runs.at(-1);
-  if (latest?.status === "settled" && latest.outcome === "interrupted") {
+  const steered = latest?.outcome === "interrupted" && latest.finishReason === "steered";
+  if (!steered && latest?.status === "settled" && latest.outcome === "interrupted") {
     return { type: "cancel-turn", turnId, reason: latest.error?.message ?? "provider-interrupted" };
   }
-  if (latest?.status === "settled" && latest.outcome !== "completed") {
+  if (!steered && latest?.status === "settled" && latest.outcome !== "completed") {
     return {
       type: "fail-turn",
       turnId,
@@ -87,14 +91,8 @@ export function decideSessionAction(view: Readonly<SessionView>, titleRequested 
 
   // Eve admits steering while the Turn is blocked. The Program atomically
   // consumes the Delivery and supersedes the work it interrupts.
-  const steering = queue(view).filter(
-    (delivery) =>
-      delivery.source !== undefined &&
-      ("taskId" in delivery.source ||
-        ("turnInput" in delivery.source &&
-          delivery.source.turnInput === "follow-up" &&
-          delivery.source.targetTurnId === turnId)),
-  );
+  const inbox = queue(view);
+  const steering = inbox.filter(({ source }) => isTurnFollowUp(source, turnId));
   if (steering.length > 0) {
     const interactions = openInteractions(view).filter((entry) => ownsTurn(view, entry.subject, turnId));
     return {
@@ -167,6 +165,10 @@ export function decideSessionAction(view: Readonly<SessionView>, titleRequested 
   if (activeClient.length > 0)
     return { type: "wait-client", turnId, callIds: activeClient.map(({ callId }) => callId) };
   if (calls.length > 0) return { type: "wait-execution", turnId, callIds: calls.map(({ callId }) => callId) };
+
+  const taskMessages = inbox.filter(({ source }) => isTaskMessage(source));
+  if (taskMessages.length)
+    return { type: "receive-task-messages", turnId, deliveryIds: taskMessages.map((d) => d.deliveryId) };
 
   if (latest === undefined) return { type: "invoke-model", turnId, stepNumber: 0 };
   if (latest.status === "requested") {

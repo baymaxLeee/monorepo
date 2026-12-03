@@ -33,26 +33,28 @@ function renderSidebar() {
 }
 
 test("desktop groups local conversations by project above recent history", async () => {
-  const listeners = new Set<(event: { type: "thread"; thread: (typeof threads)[number] }) => void>();
-  const threads = Array.from({ length: 7 }, (_, i) => ({
+  const listeners = new Set<(event: { type: "session-updated"; sessionSnapshot: (typeof sessions)[number] }) => void>();
+  const sessions = Array.from({ length: 7 }, (_, i) => ({
     id: String(i),
     title: `会话 ${i}`,
     updatedAt: i === 0 ? "2026-01-03T00:00:00Z" : "2026-01-01T00:00:00Z",
     workspace: i < 6 ? "/projects/monorepo" : "/projects/magico",
   }));
-  const subscribe = vi.fn((listener: (event: { type: "thread"; thread: (typeof threads)[number] }) => void) => {
-    listeners.add(listener);
-    return () => listeners.delete(listener);
-  });
+  const subscribe = vi.fn(
+    (listener: (event: { type: "session-updated"; sessionSnapshot: (typeof sessions)[number] }) => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  );
   vi.stubGlobal("desktop", {
-    version: 12,
+    version: 13,
     info: async () => ({ localAvailable: true }),
     listProjects: async () => ["/projects/monorepo", "/projects/magico"],
-    listThreads: async ({ workspace, cursor }: { workspace?: string; cursor?: unknown } = {}) => ({
+    listSessions: async ({ workspace, cursor }: { workspace?: string; cursor?: unknown } = {}) => ({
       items: workspace
-        ? threads.filter((t) => t.workspace === workspace).slice(cursor ? 5 : 0, cursor ? 10 : 5)
-        : threads,
-      nextCursor: workspace && !cursor ? { updatedAt: threads[4]!.updatedAt, id: "4" } : null,
+        ? sessions.filter((t) => t.workspace === workspace).slice(cursor ? 5 : 0, cursor ? 10 : 5)
+        : sessions,
+      nextCursor: workspace && !cursor ? { updatedAt: sessions[4]!.updatedAt, id: "4" } : null,
     }),
     subscribe,
   });
@@ -86,8 +88,8 @@ test("desktop groups local conversations by project above recent history", async
   act(() => {
     for (const listener of listeners)
       listener({
-        type: "thread",
-        thread: {
+        type: "session-updated",
+        sessionSnapshot: {
           id: "8",
           title: "会话 8",
           updatedAt: "2026-01-04T00:00:00Z",
@@ -119,20 +121,20 @@ test("web renders recent history without the desktop projects section", () => {
 test.each([false, true])(
   "native deletion updates both views only after confirmation (confirmed=%s)",
   async (confirmed) => {
-    const thread = { id: "0", title: "本地测试", workspace: "/project", updatedAt: "2026-01-03T00:00:00Z" };
+    const sessionSnapshot = { id: "0", title: "本地测试", workspace: "/project", updatedAt: "2026-01-03T00:00:00Z" };
     const retained = { id: "1", title: "保留会话", workspace: "/project", updatedAt: "2026-01-02T00:00:00Z" };
-    let threads = [thread, retained];
-    const removeThread = vi.fn(async () => {
-      if (confirmed) threads = [retained];
+    let sessions = [sessionSnapshot, retained];
+    const removeSession = vi.fn(async () => {
+      if (confirmed) sessions = [retained];
       return confirmed;
     });
-    const listThreads = vi.fn(async () => ({ items: threads, nextCursor: null }));
+    const listSessions = vi.fn(async () => ({ items: sessions, nextCursor: null }));
     vi.stubGlobal("desktop", {
-      version: 12,
+      version: 13,
       info: async () => ({ localAvailable: true }),
-      listProjects: async () => [...new Set(threads.map((t) => t.workspace))],
-      listThreads,
-      removeThread,
+      listProjects: async () => [...new Set(sessions.map((t) => t.workspace))],
+      listSessions,
+      removeSession,
       subscribe: () => () => {},
     });
     renderSidebar();
@@ -142,7 +144,7 @@ test.each([false, true])(
     expect(screen.queryByRole("menuitem", { name: "执行轨迹" })).toBeNull();
     fireEvent.click(screen.getByRole("menuitem", { name: "删除会话" }));
     await waitFor(() => expect(screen.queryAllByRole("link", { name: "本地测试" })).toHaveLength(confirmed ? 0 : 2));
-    expect(removeThread).toHaveBeenCalledExactlyOnceWith("0");
+    expect(removeSession).toHaveBeenCalledExactlyOnceWith("0");
     expect(screen.queryAllByRole("link", { name: "本地测试" })).toHaveLength(confirmed ? 0 : 2);
     expect(screen.getAllByRole("link", { name: "保留会话" })).toHaveLength(2);
     expect(screen.getByRole("link", { name: "云端，云端会话" })).toBeTruthy();

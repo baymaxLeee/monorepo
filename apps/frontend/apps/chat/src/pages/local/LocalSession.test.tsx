@@ -1,6 +1,6 @@
 import type * as ConversationModule from "@repo/ai-elements/conversation";
 import type { PromptInputRef, PromptInputValue } from "@repo/ai-elements/prompt-input";
-import type { DesktopBridge, DesktopEvent, LocalStream, LocalThread } from "@repo/runtime/desktop";
+import type { DesktopBridge, DesktopEvent, LocalStream, LocalSessionSnapshot } from "@repo/runtime/desktop";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode, Ref } from "react";
 import { beforeEach, expect, test, vi } from "vitest";
@@ -39,7 +39,7 @@ const sessionViewApi = vi.hoisted(() => ({
 }));
 
 vi.mock("@repo/ai-elements", () => ({
-  ContextUsage: ({ value }: { value?: LocalThread["contextUsage"] }) => (
+  ContextUsage: ({ value }: { value?: LocalSessionSnapshot["contextUsage"] }) => (
     <span data-testid="local-context-usage">
       {value ? `${value.usedTokens}:${value.estimated ? "estimated" : "confirmed"}` : "empty"}
     </span>
@@ -165,8 +165,8 @@ vi.mock("@repo/ai-elements/conversation", async (importOriginal) => ({
   ),
 }));
 
-function fixture(status: LocalThread["status"] = "idle", segment: LocalStream["segment"] = null) {
-  const thread: LocalThread = {
+function fixture(status: LocalSessionSnapshot["status"] = "idle", segment: LocalStream["segment"] = null) {
+  const sessionSnapshot: LocalSessionSnapshot = {
     id: "local",
     mode: "local",
     title: "Local",
@@ -198,21 +198,27 @@ function fixture(status: LocalThread["status"] = "idle", segment: LocalStream["s
     }),
     stop: vi.fn(async () => {}),
     send: vi.fn(async () => {
-      thread.turnId = "turn";
+      sessionSnapshot.turnId = "turn";
       for (const [index, chunk] of [...(segment?.chunks ?? []), null].entries()) {
         for (const listener of listeners)
-          listener({ type: "stream", threadId: thread.id, segmentId: "admitted", index, chunk });
+          listener({ type: "stream", sessionId: sessionSnapshot.id, segmentId: "admitted", index, chunk });
       }
       return "admitted";
     }),
-    getThread: vi.fn(async () => thread),
+    getSession: vi.fn(async () => sessionSnapshot),
     submitRunInput: vi.fn(async () => ({ admission: "accepted", turnId: "turn" })),
     setModelBinding: vi.fn(async () => {}),
     setAuthorizationMode: vi.fn(async () => {}),
-    openStream: vi.fn(async () => ({ thread, segment })),
+    openStream: vi.fn(async () => ({ sessionSnapshot, segment })),
   } as unknown as DesktopBridge;
-  const transport = new LocalChatTransport(bridge, thread.id);
-  return { thread, bridge, transport, off, emit: (event: DesktopEvent) => listeners.forEach((next) => next(event)) };
+  const transport = new LocalChatTransport(bridge, sessionSnapshot.id);
+  return {
+    sessionSnapshot,
+    bridge,
+    transport,
+    off,
+    emit: (event: DesktopEvent) => listeners.forEach((next) => next(event)),
+  };
 }
 
 beforeEach(() => {
@@ -234,20 +240,20 @@ test("running, waiting and idle shell events preserve incrementally rendered mes
       { type: "text-end", id: "text" },
     ],
   });
-  render(<LocalSession bridge={f.bridge} initial={f.thread} transport={f.transport} />);
+  render(<LocalSession bridge={f.bridge} initial={f.sessionSnapshot} transport={f.transport} />);
   fireEvent.click(screen.getByText("发送测试"));
   await waitFor(() => expect(JSON.stringify(sessionViewApi.chat?.messages)).toContain("partial"));
   const messages = sessionViewApi.chat!.messages;
-  const { messages: _messages, branches: _branches, historyCursor: _cursor, ...shell } = f.thread;
+  const { messages: _messages, branches: _branches, historyCursor: _cursor, ...shell } = f.sessionSnapshot;
   for (const status of ["running", "waiting", "running", "idle"] as const) {
-    act(() => f.emit({ type: "thread", thread: { ...shell, status } }));
+    act(() => f.emit({ type: "session-updated", sessionSnapshot: { ...shell, status } }));
     expect(sessionViewApi.chat!.messages).toBe(messages);
   }
 });
 
 test("keeps the transcript pending while the native runtime is active", () => {
   const f = fixture("running");
-  render(<LocalSession bridge={f.bridge} initial={f.thread} transport={f.transport} />);
+  render(<LocalSession bridge={f.bridge} initial={f.sessionSnapshot} transport={f.transport} />);
 
   expect(sessionViewApi.runActive).toBe(true);
 });
@@ -268,13 +274,13 @@ test("executes an Agent UI client tool and continues the waiting native turn", a
       { type: "finish" },
     ],
   });
-  const transport = new LocalChatTransport(f.bridge, f.thread.id, true);
+  const transport = new LocalChatTransport(f.bridge, f.sessionSnapshot.id, true);
   const execute = vi.fn(async () => []);
   const submitInteractionResponse = vi.fn(async () => {});
   render(
     <LocalSession
       bridge={f.bridge}
-      initial={f.thread}
+      initial={f.sessionSnapshot}
       transport={transport}
       clientToolExecutor={execute}
       submitInteractionResponse={submitInteractionResponse}
@@ -284,9 +290,9 @@ test("executes an Agent UI client tool and continues the waiting native turn", a
   await waitFor(() => expect(JSON.stringify(sessionViewApi.chat?.messages)).toContain("snapshot-call"));
   act(() =>
     f.emit({
-      type: "thread",
-      thread: {
-        ...f.thread,
+      type: "session-updated",
+      sessionSnapshot: {
+        ...f.sessionSnapshot,
         status: "waiting",
         interactionBindings: [
           {
@@ -324,7 +330,7 @@ test("shows each model reconnect attempt and clears the hint after recovery", as
       },
     ],
   });
-  render(<LocalSession bridge={f.bridge} initial={f.thread} transport={f.transport} />);
+  render(<LocalSession bridge={f.bridge} initial={f.sessionSnapshot} transport={f.transport} />);
 
   act(() => {
     void sessionViewApi.chat?.resumeStream();
@@ -334,7 +340,7 @@ test("shows each model reconnect attempt and clears the hint after recovery", as
   act(() => {
     f.emit({
       type: "stream",
-      threadId: "local",
+      sessionId: "local",
       segmentId: "segment",
       index: 1,
       chunk: {
@@ -343,7 +349,7 @@ test("shows each model reconnect attempt and clears the hint after recovery", as
         transient: true,
       },
     });
-    f.emit({ type: "stream", threadId: "local", segmentId: "segment", index: 2, chunk: null });
+    f.emit({ type: "stream", sessionId: "local", segmentId: "segment", index: 2, chunk: null });
   });
   await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
 });
@@ -360,7 +366,7 @@ test("shows automatic context compaction until the shared runtime completes it",
       },
     ],
   });
-  render(<LocalSession bridge={f.bridge} initial={f.thread} transport={f.transport} />);
+  render(<LocalSession bridge={f.bridge} initial={f.sessionSnapshot} transport={f.transport} />);
 
   act(() => {
     void sessionViewApi.chat?.resumeStream();
@@ -370,7 +376,7 @@ test("shows automatic context compaction until the shared runtime completes it",
   act(() => {
     f.emit({
       type: "stream",
-      threadId: "local",
+      sessionId: "local",
       segmentId: "segment",
       index: 1,
       chunk: {
@@ -401,7 +407,7 @@ test("hides the live session settings notice once the next model step captures t
       },
     ],
   });
-  render(<LocalSession bridge={f.bridge} initial={f.thread} transport={f.transport} />);
+  render(<LocalSession bridge={f.bridge} initial={f.sessionSnapshot} transport={f.transport} />);
 
   act(() => {
     void sessionViewApi.chat?.resumeStream();
@@ -411,7 +417,7 @@ test("hides the live session settings notice once the next model step captures t
   act(() => {
     f.emit({
       type: "stream",
-      threadId: "local",
+      sessionId: "local",
       segmentId: "segment",
       index: 1,
       chunk: {
@@ -453,7 +459,7 @@ test("stacks pending settings and context compaction in the shared runtime statu
       },
     ],
   });
-  render(<LocalSession bridge={f.bridge} initial={f.thread} transport={f.transport} />);
+  render(<LocalSession bridge={f.bridge} initial={f.sessionSnapshot} transport={f.transport} />);
 
   act(() => {
     void sessionViewApi.chat?.resumeStream();
@@ -487,7 +493,7 @@ test("updates context usage from each live model-step snapshot", async () => {
       },
     ],
   });
-  render(<LocalSession bridge={f.bridge} initial={f.thread} transport={f.transport} />);
+  render(<LocalSession bridge={f.bridge} initial={f.sessionSnapshot} transport={f.transport} />);
 
   act(() => {
     void sessionViewApi.chat?.resumeStream();
@@ -497,7 +503,7 @@ test("updates context usage from each live model-step snapshot", async () => {
   act(() => {
     f.emit({
       type: "stream",
-      threadId: "local",
+      sessionId: "local",
       segmentId: "segment",
       index: 1,
       chunk: {
@@ -519,7 +525,7 @@ test("updates context usage from each live model-step snapshot", async () => {
 
 test("uses the shared session composer and sends native local message parts", async () => {
   const f = fixture();
-  render(<LocalSession bridge={f.bridge} initial={f.thread} transport={f.transport} />);
+  render(<LocalSession bridge={f.bridge} initial={f.sessionSnapshot} transport={f.transport} />);
 
   expect(screen.getByText("发送消息或创建任务…")).toBeTruthy();
   expect(screen.getByTestId("local-context-usage")).toBeTruthy();
@@ -534,7 +540,7 @@ test("uses the shared session composer and sends native local message parts", as
 
 test("running input is admitted as a follow-up without creating another turn", async () => {
   const f = fixture("running");
-  render(<LocalSession bridge={f.bridge} initial={f.thread} transport={f.transport} />);
+  render(<LocalSession bridge={f.bridge} initial={f.sessionSnapshot} transport={f.transport} />);
 
   expect(screen.getByText("补充当前任务…")).toBeTruthy();
   expect(screen.getByTestId("composer-loading").textContent).toBe("true");
@@ -557,7 +563,7 @@ test.each(["idle", "running", "waiting"] as const)(
   "updates local settings through the bridge while %s",
   async (status) => {
     const f = fixture(status);
-    render(<LocalSession bridge={f.bridge} initial={f.thread} transport={f.transport} />);
+    render(<LocalSession bridge={f.bridge} initial={f.sessionSnapshot} transport={f.transport} />);
     await screen.findByText(/模型 test-model/);
     expect(screen.getByRole("button", { name: "添加附件" })).toBeTruthy();
 
@@ -572,7 +578,7 @@ test.each(["idle", "running", "waiting"] as const)(
 
 test("shared tool approval submits the projected interaction response", async () => {
   const f = fixture("waiting");
-  f.thread.messages = [
+  f.sessionSnapshot.messages = [
     {
       id: "assistant",
       role: "assistant",
@@ -591,7 +597,7 @@ test("shared tool approval submits the projected interaction response", async ()
   render(
     <LocalSession
       bridge={f.bridge}
-      initial={f.thread}
+      initial={f.sessionSnapshot}
       transport={f.transport}
       interactionBindings={[
         {
@@ -620,7 +626,7 @@ test("shared tool approval submits the projected interaction response", async ()
 
 test("provides the shared interaction controller while the native turn is waiting", () => {
   const f = fixture("waiting");
-  render(<LocalSession bridge={f.bridge} initial={f.thread} transport={f.transport} />);
+  render(<LocalSession bridge={f.bridge} initial={f.sessionSnapshot} transport={f.transport} />);
 
   expect(sessionViewApi.interactionController).not.toBeNull();
   expect(sessionViewApi.interactionController?.bindingFor("assistant", "shell")).toBeUndefined();
@@ -628,7 +634,7 @@ test("provides the shared interaction controller while the native turn is waitin
 
 test("runtime recovery reloads persisted state and navigation only detaches", async () => {
   const f = fixture();
-  const view = render(<LocalSession bridge={f.bridge} initial={f.thread} transport={f.transport} />);
+  const view = render(<LocalSession bridge={f.bridge} initial={f.sessionSnapshot} transport={f.transport} />);
 
   act(() => f.emit({ type: "runtime-error", message: "正在恢复" }));
   expect(screen.getByRole("alert").textContent).toContain("正在恢复");
@@ -643,10 +649,10 @@ test("runtime recovery reloads persisted state and navigation only detaches", as
 
 test("enables published workspace files in a local session", async () => {
   const f = fixture("running");
-  render(<LocalSession bridge={f.bridge} initial={f.thread} transport={f.transport} />);
+  render(<LocalSession bridge={f.bridge} initial={f.sessionSnapshot} transport={f.transport} />);
   fireEvent.click(screen.getByRole("button", { name: "report.md" }));
   await waitFor(() =>
-    expect(useLocalArtifact.getState().selected).toEqual({ threadId: f.thread.id, path: "report.md" }),
+    expect(useLocalArtifact.getState().selected).toEqual({ sessionId: f.sessionSnapshot.id, path: "report.md" }),
   );
 });
 
@@ -676,8 +682,8 @@ test("stopping the native turn also aborts its page permission and suppresses co
   render(
     <LocalSession
       bridge={f.bridge}
-      initial={f.thread}
-      transport={new LocalChatTransport(f.bridge, f.thread.id, true)}
+      initial={f.sessionSnapshot}
+      transport={new LocalChatTransport(f.bridge, f.sessionSnapshot.id, true)}
       clientToolExecutor={execute}
       interactionBindings={[
         {
@@ -696,6 +702,6 @@ test("stopping the native turn also aborts its page permission and suppresses co
   await waitFor(() => expect(execute).toHaveBeenCalledOnce());
   fireEvent.click(screen.getByText("停止测试"));
   expect(execute.mock.calls[0]?.[2].signal.aborted).toBe(true);
-  expect(f.bridge.stop).toHaveBeenCalledWith(f.thread.id);
+  expect(f.bridge.stop).toHaveBeenCalledWith(f.sessionSnapshot.id);
   expect(submitInteractionResponse).not.toHaveBeenCalled();
 });

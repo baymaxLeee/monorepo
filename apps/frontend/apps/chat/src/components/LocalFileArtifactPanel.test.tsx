@@ -44,13 +44,13 @@ it("opens Markdown directly in the editor and saves to the selected workspace fi
     writeFile,
     subscribe: () => () => {},
   } as unknown as DesktopBridge;
-  render(<LocalFileArtifactPanel bridge={bridge} threadId="thread" path="reports/report.md" onClose={vi.fn()} />);
+  render(<LocalFileArtifactPanel bridge={bridge} sessionId="session" path="reports/report.md" onClose={vi.fn()} />);
   const editor = await screen.findByRole("textbox", { name: "Markdown 内容" });
   expect((editor as HTMLTextAreaElement).value).toBe("# Original");
   fireEvent.change(editor, { target: { value: "# Updated" } });
   fireEvent.click(screen.getByRole("button", { name: "保存文件" }));
   await screen.findByText("已保存");
-  expect(writeFile).toHaveBeenCalledWith("thread", "reports/report.md", "# Updated", "original");
+  expect(writeFile).toHaveBeenCalledWith("session", "reports/report.md", "# Updated", "original");
 });
 
 it("uses the shared artifact UI while reading and saving through the local bridge", async () => {
@@ -71,7 +71,7 @@ it("uses the shared artifact UI while reading and saving through the local bridg
       element: (
         <>
           <Link to="/next">切换会话</Link>
-          <LocalFileArtifactPanel bridge={bridge} threadId="thread" path="src/demo.js" onClose={vi.fn()} />
+          <LocalFileArtifactPanel bridge={bridge} sessionId="session" path="src/demo.js" onClose={vi.fn()} />
         </>
       ),
     },
@@ -84,7 +84,7 @@ it("uses the shared artifact UI while reading and saving through the local bridg
   fireEvent.click(screen.getByRole("button", { name: "保存文件" }));
   await screen.findByRole("alert");
 
-  expect(writeFile).toHaveBeenCalledWith("thread", "src/demo.js", "my draft", "original-hash");
+  expect(writeFile).toHaveBeenCalledWith("session", "src/demo.js", "my draft", "original-hash");
   expect((editor as HTMLTextAreaElement).value).toBe("my draft");
   fireEvent.click(screen.getByRole("link", { name: "切换会话" }));
   await screen.findByRole("alertdialog");
@@ -104,7 +104,7 @@ it("renders local HTML through the same sandboxed artifact preview", async () =>
     subscribe: () => () => {},
   } as unknown as DesktopBridge;
 
-  render(<LocalFileArtifactPanel bridge={bridge} threadId="thread" path="report.html" onClose={vi.fn()} />);
+  render(<LocalFileArtifactPanel bridge={bridge} sessionId="session" path="report.html" onClose={vi.fn()} />);
 
   const frame = await screen.findByTitle("report.html");
   expect(frame.getAttribute("srcdoc")).toContain("Local report");
@@ -125,7 +125,12 @@ it("renders a generated local PNG through a revocable Blob URL without treating 
   } as unknown as DesktopBridge;
 
   const view = render(
-    <LocalFileArtifactPanel bridge={bridge} threadId="thread" path="generated-media/generated.png" onClose={vi.fn()} />,
+    <LocalFileArtifactPanel
+      bridge={bridge}
+      sessionId="session"
+      path="generated-media/generated.png"
+      onClose={vi.fn()}
+    />,
   );
 
   const image = await screen.findByRole("img", { name: "generated.png" });
@@ -147,7 +152,7 @@ it("keeps an Office binary out of the text editor and reports that no built-in p
     subscribe: () => () => {},
   } as unknown as DesktopBridge;
 
-  render(<LocalFileArtifactPanel bridge={bridge} threadId="thread" path="reports/report.xlsx" onClose={vi.fn()} />);
+  render(<LocalFileArtifactPanel bridge={bridge} sessionId="session" path="reports/report.xlsx" onClose={vi.fn()} />);
 
   expect(await screen.findByText("暂不支持预览此文件类型")).toBeTruthy();
   expect(screen.queryByRole("textbox")).toBeNull();
@@ -170,10 +175,10 @@ it("keeps a local draft when the file changes on disk", async () => {
     }),
   } as unknown as DesktopBridge;
 
-  render(<LocalFileArtifactPanel bridge={bridge} threadId="thread" path="demo.js" onClose={vi.fn()} />);
+  render(<LocalFileArtifactPanel bridge={bridge} sessionId="session" path="demo.js" onClose={vi.fn()} />);
   await screen.findByRole("textbox", { name: "文件内容" });
   fireEvent.change(screen.getByRole("textbox", { name: "文件内容" }), { target: { value: "draft" } });
-  notify({ type: "files", threadId: "thread", paths: ["demo.js"] });
+  notify({ type: "files", sessionId: "session", paths: ["demo.js"] });
 
   expect((await screen.findByRole("alert")).textContent).toContain("草稿已保留");
   expect((screen.getByRole("textbox", { name: "文件内容" }) as HTMLTextAreaElement).value).toBe("draft");

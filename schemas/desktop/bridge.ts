@@ -1,3 +1,4 @@
+import type { DelegatedTaskTrace } from "@repo/agent-runtime";
 import type { UIMessage, UIMessageChunk } from "ai";
 
 export type LocalReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
@@ -64,16 +65,16 @@ export interface LocalInteractionResponseCommand {
   value: { optionId?: string; text?: string; data?: LocalJsonValue };
 }
 
-export type LocalThreadSummary = Pick<LocalThread, "id" | "title" | "workspace" | "updatedAt">;
-export interface ThreadListQuery {
+export type LocalSessionSummary = Pick<LocalSessionSnapshot, "id" | "title" | "workspace" | "updatedAt">;
+export interface SessionListQuery {
   workspace?: string;
   cursor?: { updatedAt: string; id: string };
 }
-export interface LocalThreadPage {
-  items: LocalThreadSummary[];
-  nextCursor: NonNullable<ThreadListQuery["cursor"]> | null;
+export interface LocalSessionPage {
+  items: LocalSessionSummary[];
+  nextCursor: NonNullable<SessionListQuery["cursor"]> | null;
 }
-export interface LocalThread {
+export interface LocalSessionSnapshot {
   historyCursor: string | null;
   branches: Array<{
     parent_message_id: string | null;
@@ -107,45 +108,46 @@ export interface LocalDirectoryEntry {
   symlink: boolean;
 }
 export interface LocalStream {
-  thread: LocalThread;
+  sessionSnapshot: LocalSessionSnapshot;
   segment: { id: string; chunks: UIMessageChunk[]; nextIndex: number } | null;
 }
-export type LocalThreadState = Omit<LocalThread, "messages" | "branches" | "historyCursor">;
+export type LocalSessionState = Omit<LocalSessionSnapshot, "messages" | "branches" | "historyCursor">;
 
 export type DesktopEvent =
-  | { type: "stream"; threadId: string; segmentId: string; index: number; chunk: UIMessageChunk | null }
-  | { type: "thread"; thread: LocalThreadState }
-  | { type: "files"; threadId: string; paths: string[] }
+  | { type: "stream"; sessionId: string; segmentId: string; index: number; chunk: UIMessageChunk | null }
+  | { type: "session-updated"; sessionSnapshot: LocalSessionState }
+  | { type: "files"; sessionId: string; paths: string[] }
   | { type: "runtime-ready" }
   | { type: "runtime-error"; message: string };
 
 // Only these capabilities cross preload. No arbitrary channel, path grant,
 // process spawn, fetch URL or provider credential is exposed to page code.
 export interface DesktopBridge {
-  readonly version: 12;
+  readonly version: 13;
   info(): Promise<{ platform: string; localAvailable: boolean; origin: string }>;
   bindSession(accessToken: string, expiresAt: string): Promise<void>;
   clearSession(): Promise<void>;
   refreshSession(): Promise<unknown>;
   listLocalPlugins(): Promise<InstalledLocalPlugin[]>;
   importLocalPlugin(): Promise<InstalledLocalPlugin | null>;
-  listThreads(query?: ThreadListQuery): Promise<LocalThreadPage>;
+  listSessions(query?: SessionListQuery): Promise<LocalSessionPage>;
   listProjects(): Promise<string[]>;
   selectWorkspace(): Promise<string | null>;
-  createThread(
+  createSession(
     workspace: string,
     providerId: string,
     reasoningEffort: LocalReasoningEffort,
     authorizationMode: LocalAuthorizationMode,
     pluginActivations: LocalPluginActivation[],
-  ): Promise<LocalThread>;
+  ): Promise<LocalSessionSnapshot>;
   referenceFile(id: string, file: File): Promise<string>;
+  getDelegatedTaskTrace(sessionId: string, taskId: string): Promise<DelegatedTaskTrace>;
   getFeedbackTarget(
     id: string,
     target: string,
   ): Promise<{ turn_id: string | null; provider_id: string | null; model: string | null }>;
-  getThread(id: string, cursor?: string): Promise<LocalThread>;
-  forkThread(id: string, target: string): Promise<string>;
+  getSession(id: string, cursor?: string): Promise<LocalSessionSnapshot>;
+  forkSession(id: string, target: string): Promise<string>;
   changeHistory(
     id: string,
     expectedLeaf: string,
@@ -180,7 +182,7 @@ export interface DesktopBridge {
   setAuthorizationMode(id: string, authorizationMode: LocalAuthorizationMode): Promise<void>;
   setModelBinding(id: string, providerId: string, reasoningEffort: LocalReasoningEffort): Promise<void>;
   stop(id: string): Promise<void>;
-  removeThread(id: string): Promise<boolean>;
+  removeSession(id: string): Promise<boolean>;
   listFiles(id: string, path: string): Promise<LocalDirectoryEntry[]>;
   readFile(id: string, path: string): Promise<LocalFile>;
   writeFile(id: string, path: string, content: string, expectedHash: string | null): Promise<{ hash: string }>;

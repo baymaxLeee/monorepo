@@ -123,10 +123,20 @@ function toolOutput(value: ModelToolOutput): ToolResultOutput {
   };
 }
 
-async function frozenCallOutput(
+async function modelCallOutput(
   call: CallRow,
   options: SessionModelMessageProjectionOptions,
 ): Promise<ToolResultOutput> {
+  // A lifecycle closure has a reason but no tool execution result to convert.
+  if (
+    (call.outcome === "abandoned" || call.outcome === "interrupted") &&
+    call.reason !== undefined &&
+    call.terminalAttemptId === undefined &&
+    call.modelOutput === undefined &&
+    call.modelOutputRef === undefined
+  ) {
+    return { type: "error-text", value: call.reason };
+  }
   const frozen =
     call.modelOutput ??
     (call.modelOutputRef === undefined
@@ -432,7 +442,7 @@ async function projectModelRun(
       type: "tool-result" as const,
       toolCallId: call.callId,
       toolName: call.capability.name,
-      output: await frozenCallOutput(call, options),
+      output: await modelCallOutput(call, options),
       ...(call.resultProviderOptions === undefined
         ? {}
         : { providerOptions: providerOptions(call.resultProviderOptions) }),

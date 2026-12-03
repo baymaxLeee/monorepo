@@ -92,8 +92,21 @@ export function ChatToolPart({
                       })
                     }
                   >
-                    允许
+                    {toolName === "request_permissions" ? "允许本轮" : "允许"}
                   </ConfirmationAction>
+                  {toolName === "request_permissions" && (
+                    <ConfirmationAction
+                      variant="outline"
+                      onClick={() =>
+                        void interactionController.submit(interactionBinding, {
+                          optionId: interactionBinding.approvalOptions!.acceptOptionId,
+                          data: { scope: "session" },
+                        })
+                      }
+                    >
+                      允许本会话
+                    </ConfirmationAction>
+                  )}
                 </ConfirmationActions>
               </ConfirmationRequest>
             </Confirmation>

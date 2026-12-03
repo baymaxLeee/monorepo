@@ -1,5 +1,5 @@
-import { existsSync, lstatSync, readdirSync, rmSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync, lstatSync, readdirSync, readlinkSync, rmSync } from "node:fs";
+import { homedir, hostname } from "node:os";
 import { isAbsolute, join } from "node:path";
 
 import { resolveRuntimeHome, scopedSessionDirectory } from "../electron/runtime-home.ts";
@@ -13,7 +13,20 @@ const config =
     : process.env.XDG_CONFIG_HOME || join(home, ".config");
 if (!isAbsolute(config)) throw new Error("Desktop configuration directory must be absolute");
 const profile = join(config, manifest.productName || manifest.name);
-if (lstatSync(join(profile, "SingletonLock"), { throwIfNoEntry: false })) {
+function hasStaleLocalOwner(lock) {
+  const owner = /^(.*)-([1-9][0-9]*)$/.exec(readlinkSync(lock));
+  if (!owner || owner[1] !== hostname()) return false;
+  try {
+    process.kill(Number(owner[2]), 0);
+    return false;
+  } catch (error) {
+    return error.code === "ESRCH";
+  }
+}
+
+const lock = join(profile, "SingletonLock");
+const stat = lstatSync(lock, { throwIfNoEntry: false });
+if (stat && !(stat.isSymbolicLink() && hasStaleLocalOwner(lock))) {
   throw new Error(`Quit Desktop before resetting its profile: ${profile}`);
 }
 

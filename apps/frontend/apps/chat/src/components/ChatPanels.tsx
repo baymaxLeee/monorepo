@@ -55,7 +55,7 @@ export function ChatPanels() {
   const { pathname } = useLocation();
   const cloudInspectorOpen = useChatStore((s) => s.artifactPreview.open);
   const localMatch = useMatch("/platform/chat/local/:id");
-  const localFile = useLocalArtifact((s) => (s.selected?.threadId === localMatch?.params.id ? s.selected : null));
+  const localFile = useLocalArtifact((s) => (s.selected?.sessionId === localMatch?.params.id ? s.selected : null));
   const wideQuery = useMemo(() => window.matchMedia("(min-width: 1024px)"), []);
   const wide = useSyncExternalStore(
     useCallback(

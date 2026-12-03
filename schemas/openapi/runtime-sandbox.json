@@ -838,6 +838,38 @@
             "type": "string",
             "maxLength": 20,
             "pattern": "^[1-9][0-9]*$"
+          },
+          "environment": {
+            "type": "object",
+            "properties": {
+              "session_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "run_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "attempt_epoch": {
+                "type": "string",
+                "maxLength": 20,
+                "pattern": "^[1-9][0-9]*$"
+              },
+              "workspace_generation": {
+                "type": "string",
+                "maxLength": 20,
+                "pattern": "^[1-9][0-9]*$"
+              }
+            },
+            "required": [
+              "session_id",
+              "run_id",
+              "attempt_epoch",
+              "workspace_generation"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -874,6 +906,38 @@
                 "type": "string",
                 "maxLength": 20,
                 "pattern": "^[1-9][0-9]*$"
+              },
+              "environment": {
+                "type": "object",
+                "properties": {
+                  "session_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "run_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "attempt_epoch": {
+                    "type": "string",
+                    "maxLength": 20,
+                    "pattern": "^[1-9][0-9]*$"
+                  },
+                  "workspace_generation": {
+                    "type": "string",
+                    "maxLength": 20,
+                    "pattern": "^[1-9][0-9]*$"
+                  }
+                },
+                "required": [
+                  "session_id",
+                  "run_id",
+                  "attempt_epoch",
+                  "workspace_generation"
+                ],
+                "additionalProperties": false
               }
             },
             "required": [
@@ -1244,6 +1308,38 @@
                 "type": "string",
                 "maxLength": 20,
                 "pattern": "^[1-9][0-9]*$"
+              },
+              "environment": {
+                "type": "object",
+                "properties": {
+                  "session_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "run_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "attempt_epoch": {
+                    "type": "string",
+                    "maxLength": 20,
+                    "pattern": "^[1-9][0-9]*$"
+                  },
+                  "workspace_generation": {
+                    "type": "string",
+                    "maxLength": 20,
+                    "pattern": "^[1-9][0-9]*$"
+                  }
+                },
+                "required": [
+                  "session_id",
+                  "run_id",
+                  "attempt_epoch",
+                  "workspace_generation"
+                ],
+                "additionalProperties": false
               }
             },
             "required": [

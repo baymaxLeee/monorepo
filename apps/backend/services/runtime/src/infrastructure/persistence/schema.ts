@@ -17,6 +17,8 @@ import {
   varchar,
 } from "drizzle-orm/pg-core";
 
+import type { SandboxScope } from "#runtime/transport";
+
 export interface PersistedWorkspaceFinalizationSummary {
   manifestSha256: string;
   files: number;
@@ -1013,7 +1015,7 @@ export const sessionTurnPluginSnapshots = pgTable(
 );
 
 /** Frozen, non-secret reconstruction facts. boundaryOrdinal -1 is the attempt-entry
- * boundary; non-negative rows are exact ModelRun boundaries. */
+ * boundary. Later rows mark ModelRun entry or physical suspension (no modelRunId). */
 export const sessionTurnRecoveryBoundaries = pgTable(
   "session_turn_recovery_boundaries",
   {
@@ -1129,6 +1131,7 @@ export const sessionTurnSandboxExecutions = pgTable(
       .notNull()
       .references(() => sessions.id, { onDelete: "cascade" }),
     state: varchar("state", { length: 20 }).notNull(),
+    environment: jsonb("environment").$type<NonNullable<SandboxScope["environment"]>>(),
     sandboxId: varchar("sandbox_id", { length: 128 }),
     expiresAt: timestamp("expires_at", { mode: "date", withTimezone: true, precision: 6 }),
     lastError: text("last_error"),

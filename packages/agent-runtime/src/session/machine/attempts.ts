@@ -62,13 +62,26 @@ export function planExecution(
   }
   const expected = executionBinding(view, input.plan);
   switch (input.decision.type) {
+    case "permissions-covered": {
+      if (call.capability.name !== "request_permissions") throw new Error("unexpected permission request");
+      const output = { permissions: {}, scope: "turn" };
+      return transition([
+        fact("call.settled", {
+          callId: call.callId,
+          outcome: "completed",
+          cause: { policy: input.plan.policyRevision },
+          output,
+          modelOutput: { type: "json", value: output },
+        }),
+      ]);
+    }
     case "grant":
       if (call.capability.name !== "request_permissions") throw new Error("unexpected permission grant");
       return transition(
         grantPermission(
           {
             sourceCallId: call.callId,
-            scope: input.decision.scope,
+            scope: "turn",
             authority: toJsonValue(input.plan.authority),
             authorityDigest: expected.authorityDigest,
             policyRevision: input.plan.policyRevision,
@@ -87,7 +100,6 @@ export function planExecution(
             authority: toJsonValue(input.plan.authority),
             authorityDigest: expected.authorityDigest,
             policyRevision: input.plan.policyRevision,
-            scope: input.decision.scope,
           },
           expiresAt: input.decision.expiresAt,
           request: input.decision.request,
@@ -198,7 +210,11 @@ export function settleExecutionAttempt(
       outcome: callOutcome,
       output: outcome.output === undefined ? undefined : toJsonValue(outcome.output),
       outputRef: outcome.outputRef,
-      modelOutput,
+      modelOutput:
+        modelOutput ??
+        (modelOutputRef === undefined && callOutcome !== "completed"
+          ? { type: "error-text", value: outcome.error?.message ?? callOutcome }
+          : undefined),
       modelOutputRef,
       resultProviderOptions,
       reason: outcome.outcome === "unknown" ? "execution-outcome-unknown" : undefined,

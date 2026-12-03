@@ -189,7 +189,7 @@ test("Interaction response atomically admits one replacement attempt and replays
       command,
       delivery: { principal: { id: "user", type: "user" }, source: { channel: "chat" } },
       session,
-      createAttempt: ({ turnId, position }) => ({
+      selectOwner: ({ turnId, position }) => ({
         attemptEpoch: epoch++,
         historyRevision: position,
         nextSettingsRevision: 1,
@@ -264,7 +264,7 @@ test("stale Interaction response has no replacement attempt side effect", async 
       },
       delivery: { principal: { id: "user", type: "user" }, source: { channel: "chat" } },
       session,
-      createAttempt: ({ turnId, position }) => ({
+      selectOwner: ({ turnId, position }) => ({
         attemptEpoch: 1,
         historyRevision: position,
         nextSettingsRevision: 1,

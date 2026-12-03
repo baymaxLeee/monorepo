@@ -11,19 +11,19 @@ import { useCallback, useMemo } from "react";
 
 export function useMessageFeedback(
   mode: "cloud" | "local",
-  threadId: string,
+  sessionId: string,
   verifyReply?: (id: string) => Promise<SetMessageFeedbackBody["local_target"] | void>,
 ) {
   const user = usePlatformStore((state) => state.user);
   const workspace = user?.activeWorkspace;
   const key = useMemo(
-    () => ["message-feedback", user?.id, workspace?.tenantId, workspace?.workspaceId, mode, threadId],
-    [user?.id, workspace?.tenantId, workspace?.workspaceId, mode, threadId],
+    () => ["message-feedback", user?.id, workspace?.tenantId, workspace?.workspaceId, mode, sessionId],
+    [user?.id, workspace?.tenantId, workspace?.workspaceId, mode, sessionId],
   );
   const client = useQueryClient();
   const query = useQuery({
     queryKey: key,
-    queryFn: ({ signal }) => listMessageFeedback(mode, threadId, { signal, skipErrorNotify: true }),
+    queryFn: ({ signal }) => listMessageFeedback(mode, sessionId, { signal, skipErrorNotify: true }),
     staleTime: 0,
     refetchOnWindowFocus: true,
   });
@@ -32,7 +32,7 @@ export function useMessageFeedback(
       const localTarget = await verifyReply?.(messageId);
       await setMessageFeedback(
         mode,
-        threadId,
+        sessionId,
         { message_id: messageId, rating: rating ?? "clear", ...(localTarget ? { local_target: localTarget } : {}) },
         { skipErrorNotify: true },
       );

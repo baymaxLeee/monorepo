@@ -12,7 +12,7 @@ import {
 } from "@repo/agent-runtime";
 import { z } from "zod";
 
-import type { LocalThread } from "../../contracts/bridge.generated";
+import type { LocalSessionSnapshot } from "../../contracts/bridge.generated";
 import { MAX_FILE_BYTES } from "../local-user-message";
 import { within } from "../sandbox";
 import { localFileMediaType } from "./media-types";
@@ -74,8 +74,8 @@ export const remoteMediaRequestSchema = z.discriminatedUnion("tool", [
   }),
 ]);
 
-async function fileReference(thread: LocalThread, candidate: string, attachmentRoot: string) {
-  const workspace = await realpath(thread.workspace);
+async function fileReference(sessionSnapshot: LocalSessionSnapshot, candidate: string, attachmentRoot: string) {
+  const workspace = await realpath(sessionSnapshot.workspace);
   const requestedPath = isAbsolute(candidate) ? candidate : resolve(workspace, candidate);
   let path: string;
   try {
@@ -114,14 +114,14 @@ async function fileReference(thread: LocalThread, candidate: string, attachmentR
 }
 
 export async function resolveLocalMediaReferences(
-  thread: LocalThread,
+  sessionSnapshot: LocalSessionSnapshot,
   paths: string[],
   acceptedMediaPrefixes: readonly string[],
   attachmentRoot: string,
 ) {
   return Promise.all(
     [...new Set(paths)].map(async (path): Promise<RemoteMediaReference> => {
-      const reference = await fileReference(thread, path, attachmentRoot);
+      const reference = await fileReference(sessionSnapshot, path, attachmentRoot);
       if (!reference) throw new Error(`找不到本地参考媒体 ${path}`);
       if (!acceptedMediaPrefixes.some((prefix) => reference.mediaType.startsWith(prefix))) {
         throw new Error(`本地参考媒体 ${path} 的类型 ${reference.mediaType} 不适用于当前工具`);
@@ -139,16 +139,16 @@ function safeFilename(value: string, index: number): string {
 }
 
 async function persistRemoteFile(
-  thread: LocalThread,
+  sessionSnapshot: LocalSessionSnapshot,
   operationRef: string,
   file: z.infer<typeof remoteFileSchema>,
   filename: string,
   signal?: AbortSignal,
 ) {
   signal?.throwIfAborted();
-  const turnId = thread.turnId;
+  const turnId = sessionSnapshot.turnId;
   if (!turnId) throw new Error("本地媒体生成缺少轮次标识");
-  const workspace = await realpath(thread.workspace);
+  const workspace = await realpath(sessionSnapshot.workspace);
   if (!/^[a-f0-9]{64}$/.test(operationRef)) throw new Error("本地媒体操作标识无效");
   const directory = join(workspace, "generated-media", turnId, operationRef.slice(0, 16));
   await mkdir(directory, { recursive: true, mode: 0o700 });
@@ -208,7 +208,7 @@ async function persistRemoteFile(
 }
 
 export async function persistRemoteMedia(
-  thread: LocalThread,
+  sessionSnapshot: LocalSessionSnapshot,
   operationRef: string,
   remote: RemoteMediaResult,
   input: GenerateImagesInput | GenerateVideoInput,
@@ -231,7 +231,9 @@ export async function persistRemoteMedia(
     return candidate;
   });
   const files = await Promise.all(
-    remote.files.map((file, index) => persistRemoteFile(thread, operationRef, file, filenames[index]!, signal)),
+    remote.files.map((file, index) =>
+      persistRemoteFile(sessionSnapshot, operationRef, file, filenames[index]!, signal),
+    ),
   );
   const expectsImages = "prompts" in input;
   if ((expectsImages && remote.kind !== "image") || (!expectsImages && remote.kind !== "video")) {

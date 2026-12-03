@@ -22,6 +22,7 @@ import { SessionExecution } from "../execution.js";
 import { StoredRuntimeSession } from "../journal-session.js";
 import { fact, transition } from "../machine/commit.js";
 import { canonicalApprovalRequest } from "../machine/responses.js";
+import { decideSessionAction } from "./decision.js";
 import { bootQueuedOwner } from "./owner-boot.js";
 import type { SessionHostPorts } from "./ports.js";
 import { SessionProgram } from "./program.js";
@@ -80,7 +81,7 @@ class MemoryJournal implements RuntimeSessionStore<SessionView> {
   }
 }
 
-function execution(session: StoredRuntimeSession, turnAttemptEpoch = 1) {
+function execution(session: StoredRuntimeSession, turnAttemptEpoch = 1, workspaceGeneration = "workspace-1") {
   return new SessionExecution(
     session.forTurnAttempt("turn-1", turnAttemptEpoch),
     "turn-1",
@@ -88,7 +89,7 @@ function execution(session: StoredRuntimeSession, turnAttemptEpoch = 1) {
     "catalog",
     "policy",
     "workspace-write",
-    "workspace-1",
+    workspaceGeneration,
   );
 }
 
@@ -165,6 +166,7 @@ test("Kernel completion waits for a durable auxiliary ModelRun", async () => {
       },
       publish() {
         order.push("emit");
+        throw new Error("title subscriber disconnected");
       },
     },
   };
@@ -322,6 +324,38 @@ test("ask_user admits its Response and CallResult atomically without a client At
   assert.equal(view.modelRuns["turn-1:model:1"]?.outcome, "completed");
 });
 
+test("late task mail waits for a new input, then joins its Turn without owning a physical attempt", async () => {
+  const session = new StoredRuntimeSession("session", new MemoryJournal());
+  const at = "2026-12-02T00:00:00.000Z";
+  await session.transition({ at, commitId: "mail" }, () =>
+    transition([
+      fact("session.started", {}),
+      fact("delivery.admitted", {
+        deliveryId: "mail",
+        source: { taskId: "worker", callId: "spawn" },
+        parts: [{ kind: "text", text: "result" }],
+      }),
+    ]),
+  );
+  const owner = { ownerToken: "owner", settingsRevision: 1, workspaceGeneration: "ws" };
+  assert.equal(await bootQueuedOwner(session, () => assert.fail("mail started a Turn")), null);
+  await session.transition({ at, commitId: "input" }, () =>
+    transition([
+      fact("delivery.admitted", {
+        deliveryId: "input",
+        source: { channel: "chat" },
+        parts: [{ kind: "text", text: "continue" }],
+      }),
+    ]),
+  );
+  const claim = await bootQueuedOwner(session, () => owner);
+  assert.ok(claim);
+  const { turnId } = claim.attempt;
+  assert.deepEqual(claim.projection.view.turns[turnId]?.cause, { deliveryId: "input" });
+  const next = decideSessionAction(claim.projection.view);
+  assert.deepEqual(next, { type: "receive-task-messages", turnId, deliveryIds: ["mail"] });
+});
+
 test("driver stops after completing its Turn and leaves an ordinary queued delivery untouched", async () => {
   const session = new StoredRuntimeSession("session", new MemoryJournal());
   await session.transition({ at: "2026-12-02T00:00:00.000Z", commitId: "ready" }, () =>
@@ -377,6 +411,7 @@ test("driver stops after completing its Turn and leaves an ordinary queued deliv
   const claims = (await Promise.all([boot(), boot()])).filter((claim) => claim !== null);
   assert.equal(claims.length, 1);
   const turnId = claims[0]!.attempt.turnId;
+  assert.match(turnId, /^[0-9a-f]{32}$/);
   view = (await session.load()).view;
   assert.equal(view.turns[turnId]?.status, "running");
   assert.equal(view.deliveries["queued-delivery"]?.turnId, turnId);
@@ -588,6 +623,102 @@ test("filesystem denial opens a fresh exact-path approval and retries the same C
   assert.equal(Object.values(view.attempts).length, 2);
   assert.equal(Object.values(view.effects).length, 2);
   assert.equal(executions, 2);
+});
+
+test("approval resumes once against the workspace published by its sibling Call", async () => {
+  const session = new StoredRuntimeSession("session", new MemoryJournal());
+  await session.transition({ at: new Date().toISOString(), commitId: "open" }, () =>
+    transition([
+      fact("session.started", {}),
+      fact("delivery.admitted", { deliveryId: "requester", principal: { type: "user", id: "user" } }),
+      fact("turn.started", { cause: { deliveryId: "requester" }, follows: null, turnId: "turn-1" }),
+      fact("delivery.consumed", { deliveryId: "requester", turnId: "turn-1", parts: [] }),
+    ]),
+  );
+  const writer = execution(session);
+  await writer.beginModelRun({ modelId: "model", settingsRevision: 1, stepNumber: 0 });
+  await writer.recordModelRun({
+    finishReason: "tool-calls",
+    outcome: "completed",
+    stepNumber: 0,
+    parts: ["bash", "write_file"].map((name, ordinal) => ({
+      type: "call",
+      call: { callId: name, name, input: {}, ordinal },
+    })),
+  });
+  const invoked: string[] = [];
+  let generation = "before-write";
+  const host: SessionHostPorts = {
+    async releaseWorkspaceForApproval() {
+      assert.deepEqual(invoked, ["write_file"]);
+      assert.equal((await session.load()).view.interactions.approval, undefined);
+      generation = "published-write";
+    },
+    async bindExecution() {
+      return { execution: execution(session, epoch, generation) };
+    },
+    async modelTransport() {
+      throw new Error("unexpected model");
+    },
+    async reconcileEffect() {
+      throw new Error("unexpected reconciliation");
+    },
+    async planCall(callId) {
+      return {
+        execution: {
+          callId,
+          action: {},
+          authority: {},
+          effectClass: "write",
+          operationId: callId,
+          policy: "policy",
+          sandboxDenial: "terminal",
+        },
+        decision:
+          callId === "bash"
+            ? {
+                type: "approval",
+                interactionId: "approval",
+                subjectRevision: 1,
+                request: canonicalApprovalRequest("Run Bash?"),
+              }
+            : { type: "allow", policy: "write" },
+        effectInput: {},
+        concurrency: "exclusive",
+        async execute() {
+          invoked.push(callId);
+          return { callId, outcome: "completed", output: "ok", modelOutput: { type: "text", value: "ok" } };
+        },
+      };
+    },
+  };
+  let epoch = 1;
+  const owner = () => new SessionProgram(session, { turnId: "turn-1", attemptEpoch: epoch }, host);
+  const parked = await owner().next();
+  assert.equal((await session.load()).view.interactions.approval?.approvalPlan?.workspaceGeneration, "published-write");
+  assert.equal(parked.type, "waiting");
+  assert.deepEqual(invoked, ["write_file"]);
+  // A lent guest can still be attached after the last child finishes.
+  const retained = new SessionProgram(
+    session,
+    { turnId: "turn-1", attemptEpoch: epoch },
+    {
+      ...host,
+      workspaceAttached: true,
+      async waitWithDelegatedEnvironment(scope) {
+        assert.equal(scope.action.type, "wait-interaction");
+      },
+    },
+  );
+  assert.equal((await retained.next()).type, "recheck");
+  await session.respondToInteraction(
+    { idempotencyKey: "accept", interactionId: "approval", subjectRevision: 1, value: { optionId: "accept" } },
+    { principal: { id: "user", type: "user" }, source: { channel: "test" } },
+  );
+  epoch++;
+  await owner().next();
+  assert.deepEqual(invoked, ["write_file", "bash"]);
+  assert.equal((await session.load()).view.calls.bash?.outcome, "completed");
 });
 
 test("a fast shared Call settles durably before its slow peer finishes", async () => {

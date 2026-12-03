@@ -5,6 +5,14 @@ import type { Envelope, JsonValue } from "../envelope.js";
 
 export type PermissionGrantScope = "turn" | "session";
 
+/** Scope belongs to the approver's response. The default is the current Turn. */
+export function approvedGrantScope(data: JsonValue | undefined): PermissionGrantScope | undefined {
+  if (data === undefined) return "turn";
+  if (data === null || typeof data !== "object" || Array.isArray(data)) return undefined;
+  if (!("scope" in data) || data.scope === "turn") return "turn";
+  return data.scope === "session" ? "session" : undefined;
+}
+
 export interface PermissionGrantedData {
   readonly grantId: string;
   readonly sourceCallId: string;

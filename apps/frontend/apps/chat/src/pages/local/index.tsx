@@ -1,5 +1,5 @@
 import { Skeleton } from "@repo/design-system";
-import { getDesktopBridge, type LocalThread } from "@repo/runtime/desktop";
+import { getDesktopBridge, type LocalSessionSnapshot } from "@repo/runtime/desktop";
 import { getErrorMessage } from "@repo/shared";
 import { type ReactNode, useEffect, useState } from "react";
 import { Navigate, useNavigate, useParams } from "react-router-dom";
@@ -10,17 +10,17 @@ import { LocalChatTransport } from "./transport";
 
 interface LocalSessionRenderProps {
   bridge: NonNullable<ReturnType<typeof getDesktopBridge>>;
-  thread: LocalThread;
+  sessionSnapshot: LocalSessionSnapshot;
   transport: LocalChatTransport;
   onOpenFork: (id: string) => void;
 }
 
-const renderDefaultSession = ({ bridge, thread, transport, onOpenFork }: LocalSessionRenderProps) => (
+const renderDefaultSession = ({ bridge, sessionSnapshot, transport, onOpenFork }: LocalSessionRenderProps) => (
   <LocalSession
-    key={thread.id}
+    key={sessionSnapshot.id}
     headerAction={<AgentUILink />}
     bridge={bridge}
-    initial={thread}
+    initial={sessionSnapshot}
     transport={transport}
     onOpenFork={onOpenFork}
   />
@@ -36,7 +36,9 @@ export function LocalSessionRoute({
   const bridge = getDesktopBridge();
   const { id } = useParams();
   const navigate = useNavigate();
-  const [loaded, setLoaded] = useState<{ thread: LocalThread; transport: LocalChatTransport } | null>(null);
+  const [loaded, setLoaded] = useState<{ sessionSnapshot: LocalSessionSnapshot; transport: LocalChatTransport } | null>(
+    null,
+  );
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -49,11 +51,11 @@ export function LocalSessionRoute({
     const load = () =>
       void transport
         .load()
-        .then((thread) => {
+        .then((sessionSnapshot) => {
           if (mounted) {
             activeLoaded = true;
             setError(null);
-            setLoaded({ thread, transport });
+            setLoaded({ sessionSnapshot, transport });
           } else transport.dispose();
         })
         .catch((cause) => {
@@ -84,10 +86,10 @@ export function LocalSessionRoute({
         <p role="alert" className="p-4 text-sm text-destructive">
           {error}
         </p>
-      ) : loaded?.thread.id === id ? (
+      ) : loaded?.sessionSnapshot.id === id ? (
         renderSession({
           bridge,
-          thread: loaded.thread,
+          sessionSnapshot: loaded.sessionSnapshot,
           transport: loaded.transport,
           onOpenFork: (next) => void navigate(`/platform/chat/local/${next}${uiAgent ? "/agent-ui" : ""}`),
         })

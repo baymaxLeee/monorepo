@@ -9,7 +9,13 @@ import { DesktopAuth } from "./auth";
 import { APP_ORIGIN, APP_SCHEME, APP_URL, registerEmbeddedPlatform } from "./embedded-platform";
 import { RuntimeHost } from "./host-runtime";
 import { appToolCall, cancelAppCall } from "./local-app-call";
-import { historyRequest, parseLocalUserMessageParts } from "./local-user-message";
+import {
+  historyRequest,
+  messageReference,
+  messageTargetRequest,
+  taskTraceRequest,
+  parseLocalUserMessageParts,
+} from "./local-user-message";
 import { selectPlatform } from "./platform-selector";
 import { type PackagedPlatform, platformLaunch, platformUrl } from "./platform-url";
 import { resolveRuntimeHome, scopedSessionDirectory } from "./runtime-home";
@@ -228,7 +234,7 @@ async function start() {
       case "stop":
         return scopedCall(method, id.parse(payload));
       case "remove": {
-        const threadId = id.parse(payload);
+        const sessionId = id.parse(payload);
         const confirmed = await dialog.showMessageBox(window, {
           type: "question",
           message: "删除本地会话记录？工作目录中的文件会保留。",
@@ -237,14 +243,16 @@ async function start() {
           cancelId: 0,
         });
         if (confirmed.response !== 1) return false;
-        await scopedCall("remove", threadId);
+        await scopedCall("remove", sessionId);
         return true;
       }
       case "changeHistory":
         return scopedCall(method, historyRequest.parse(payload));
+      case "getDelegatedTaskTrace":
+        return scopedCall(method, taskTraceRequest.parse(payload));
       case "getFeedbackTarget":
-      case "forkThread":
-        return scopedCall(method, z.strictObject({ id, target: id }).parse(payload));
+      case "forkSession":
+        return scopedCall(method, messageTargetRequest.parse(payload));
       case "send":
         return scopedCall("send", {
           ...z
@@ -282,7 +290,7 @@ async function start() {
           z
             .strictObject({
               id,
-              expectedTurnId: id,
+              expectedTurnId: messageReference,
               messageId: id,
               parts: z.unknown().transform(parseLocalUserMessageParts),
               mode: z.enum(["follow-up", "next-turn"]),

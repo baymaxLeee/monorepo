@@ -14,6 +14,7 @@ import {
   importedSessionHistory,
   type ResponseValue,
   type RuntimeTurnAttemptRecord,
+  type RuntimeTurnAttemptOwnership,
   type SessionView,
 } from "@repo/agent-runtime";
 import type { UIMessage } from "ai";
@@ -204,6 +205,8 @@ export function projectInteractionBindings(sessionId: string, view: SessionView)
   }));
 }
 
+type InteractionOwner = RuntimeTurnAttemptRecord | RuntimeTurnAttemptOwnership;
+
 export async function admitSessionInteractionResponse(input: {
   session: StoredRuntimeSession;
   command: {
@@ -216,10 +219,7 @@ export async function admitSessionInteractionResponse(input: {
     principal: { id: string; type: "user" };
     source: { channel: string };
   };
-  createAttempt(input: {
-    turnId: string;
-    position: number;
-  }): Promise<RuntimeTurnAttemptRecord> | RuntimeTurnAttemptRecord;
+  selectOwner(input: { turnId: string; position: number }): Promise<InteractionOwner> | InteractionOwner;
 }) {
   const before = await input.session.load();
   const interaction = before.view.interactions[input.command.interactionId];
@@ -227,13 +227,8 @@ export async function admitSessionInteractionResponse(input: {
   if (turnId === undefined) {
     throw new RuntimeInteractionResponseStaleError(input.command.interactionId, input.command.subjectRevision);
   }
-  const attempt = await input.createAttempt({ turnId, position: before.position });
-  const result = await input.session.respondToInteractionWithTurnAttempt(
-    input.command,
-    input.delivery,
-    attempt,
-    attempt.startedAt,
-  );
+  const attempt = await input.selectOwner({ turnId, position: before.position });
+  const result = await input.session.respondToInteractionWithTurnAttempt(input.command, input.delivery, attempt);
   const { projection, response } = result;
   return {
     admitted: result.type === "committed",
@@ -241,13 +236,14 @@ export async function admitSessionInteractionResponse(input: {
     response_id: response.responseId,
     revision: projection.position,
     responsePosition: response.introducedAt,
-    token: !result.settledInteraction
-      ? null
-      : {
-          sessionId: projection.sessionId,
-          runId: attempt.turnId,
-          attemptEpoch: BigInt(attempt.attemptEpoch),
-        },
+    token:
+      !result.settledInteraction || (result.type === "committed" && !("operation" in attempt))
+        ? null
+        : {
+            sessionId: projection.sessionId,
+            runId: attempt.turnId,
+            attemptEpoch: BigInt(attempt.attemptEpoch),
+          },
   };
 }
 
@@ -272,7 +268,7 @@ export async function submitSessionInteractionResponse(
         principal: { id: responder.principalId, type: "user" },
         source: { channel: responder.channel },
       },
-      createAttempt: async ({ turnId, position }) => {
+      selectOwner: async ({ turnId, position }) => {
         const [latest] = await getDb()
           .select()
           .from(sessionTurnAttempts)
@@ -280,6 +276,7 @@ export async function submitSessionInteractionResponse(
           .orderBy(desc(sessionTurnAttempts.attemptEpoch))
           .limit(1);
         if (latest === undefined) throw new Error(`Session Turn ${turnId} has no physical attempt`);
+        if (latest.status === "running") return { turnId, attemptEpoch: Number(latest.attemptEpoch) };
         const attemptEpoch = latest.attemptEpoch + 1n;
         return {
           turnId,

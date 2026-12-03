@@ -12,7 +12,7 @@ it("routes the packaged host shell and MFE resources inside the signed bundle", 
     kind: "file",
     path: path.join(root, "platform/index.html"),
   });
-  expect(resolveEmbeddedRequest(root, "app://platform/platform/chat/thread")).toEqual({
+  expect(resolveEmbeddedRequest(root, "app://platform/platform/chat/session")).toEqual({
     kind: "file",
     path: path.join(root, "platform/index.html"),
   });
@@ -27,9 +27,9 @@ it("routes the packaged host shell and MFE resources inside the signed bundle", 
 });
 
 it("keeps API requests remote and rejects other hosts or traversal", () => {
-  expect(resolveEmbeddedRequest(root, "app://platform/api/chat-server/threads?q=1")).toEqual({
+  expect(resolveEmbeddedRequest(root, "app://platform/api/chat-server/sessions?q=1")).toEqual({
     kind: "api",
-    path: "/api/chat-server/threads?q=1",
+    path: "/api/chat-server/sessions?q=1",
   });
   expect(resolveEmbeddedRequest(root, "app://other/main.js")).toEqual({ kind: "reject", status: 404 });
   expect(resolveEmbeddedRequest(root, "app://platform/mfe-chat/%2e%2e/secret.js")).toEqual({

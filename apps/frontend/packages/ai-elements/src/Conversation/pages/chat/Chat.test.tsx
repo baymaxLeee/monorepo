@@ -694,6 +694,44 @@ test("a running submission clears only after durable admission and renders in th
   expect(screen.queryByLabelText("待发送消息")).toBeNull();
 });
 
+test.each(["submit", "restore"])(
+  "a late %s receipt cannot requeue a supplement already in the transcript",
+  async (source) => {
+    const receipt = {
+      clientMessageId: "early-steer",
+      runId: "run",
+      mode: "follow-up",
+      text: "补充输入",
+      state: "accepted",
+      stepNumber: null,
+      reason: null,
+    };
+    let release!: () => void;
+    const delay = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    if (source === "submit") state.submitInput.mockReturnValue(delay.then(() => receipt));
+    else state.listInputs.mockReturnValue(delay.then(() => [receipt]));
+    await mount();
+    if (source === "submit") {
+      fireEvent.click(screen.getByRole("button", { name: "发送补充" }));
+      await waitFor(() => expect(state.submitInput).toHaveBeenCalledOnce());
+    }
+    state.messages = [
+      {
+        id: "assistant",
+        role: "assistant",
+        parts: [
+          { type: "steering-message", id: receipt.clientMessageId, parts: [{ type: "text", text: receipt.text }] },
+        ],
+      },
+    ];
+    await publish();
+    await act(async () => release());
+    expect(screen.queryByLabelText("待发送消息")).toBeNull();
+  },
+);
+
 test("keeps checking an unchanged pending receipt until delivery is confirmed", async () => {
   const pending = {
     clientMessageId: "queued",

@@ -483,12 +483,9 @@ test("wait_agent observes persisted activity and otherwise reaches its timeout",
     forkTurns: "none",
     context: { runId: "turn", sessionId: "parent" },
   });
-  const waiting = port.wait({
-    callId: "wait-call",
-    timeoutMs: 500,
-    context: { runId: "turn", sessionId: "parent" },
-  });
-  await session.transition({ at: "2026-12-02T00:00:01.000Z", commitId: "activity" }, () =>
+  const args = { callId: "wait", timeoutMs: 15, context: { runId: "turn", sessionId: "parent" } };
+  const waiting = port.wait(args);
+  await session.transition({ at: "2026-12-02T00:00:01.000Z", commitId: "outgoing" }, () =>
     transition([
       {
         type: "child.sent",
@@ -496,20 +493,21 @@ test("wait_agent observes persisted activity and otherwise reaches its timeout",
       },
     ]),
   );
-  assert.equal((await waiting).status, "activity");
-  assert.equal(
-    (
-      await port.wait({
-        callId: "wait-call-2",
-        timeoutMs: 5,
-        context: { runId: "turn", sessionId: "parent" },
-      })
-    ).status,
-    "timeout",
+  assert.equal((await waiting).status, "timeout");
+  const incoming = port.wait({ ...args, timeoutMs: 500 });
+  await session.transition({ at: "2026-12-02T00:00:02.000Z", commitId: "incoming" }, () =>
+    transition([
+      {
+        type: "delivery.admitted",
+        data: { deliveryId: "mail", source: { taskId: receipt.taskId, callId: "spawn-call" } },
+      },
+    ]),
   );
+  assert.equal((await incoming).status, "activity");
+  assert.equal((await port.wait(args)).status, "activity");
 });
 
-test("wait_agent returns input when a new durable user Delivery arrives", async () => {
+test("wait_agent only wakes for steering addressed to its current Turn", async () => {
   const session = await fixture();
   const port = createSessionDelegationPort(
     { sessionId: "parent", turnId: "turn", attemptEpoch: 1 },
@@ -517,23 +515,29 @@ test("wait_agent returns input when a new durable user Delivery arrives", async 
     session,
     async () => {},
   );
-  await port.spawn({
-    callId: "spawn-call",
-    taskName: "worker",
-    message: "research",
-    forkTurns: "none",
-    context: { runId: "turn", sessionId: "parent" },
-  });
-  const waiting = port.wait({ callId: "wait", timeoutMs: 500, context: { runId: "turn", sessionId: "parent" } });
-  await session.transition({ at: "2026-12-02T00:00:02.000Z", commitId: "user-input" }, () =>
-    transition([
-      {
-        type: "delivery.admitted",
-        data: { deliveryId: "user-input", principal: { id: "user", type: "user" }, source: { channel: "chat" } },
-      },
-    ]),
-  );
-  assert.equal((await waiting).status, "input");
+  const args = { callId: "wait", timeoutMs: 15, context: { runId: "turn", sessionId: "parent" } };
+  const admit = (mode: "follow-up" | "next-turn") =>
+    session.transition({ at: "2026-12-02T00:00:02.000Z", commitId: mode }, (view) =>
+      SessionCommands.admitTurnInput(view, {
+        deliveryId: mode,
+        turnId: "turn",
+        mode,
+        principal: { id: "user", type: "user" },
+        parts: [{ kind: "text", text: mode }],
+      }),
+    );
+  const waiting = port.wait(args);
+  await admit("next-turn");
+  assert.equal((await waiting).status, "timeout");
+  assert.equal((await port.wait(args)).status, "timeout");
+  const controller = new AbortController();
+  const cancelled = port.wait({ ...args, timeoutMs: 500 }, controller.signal);
+  controller.abort();
+  await assert.rejects(cancelled, { name: "AbortError" });
+  const steering = port.wait({ ...args, timeoutMs: 500 });
+  await admit("follow-up");
+  assert.equal((await steering).status, "input");
+  assert.equal((await port.wait(args)).status, "input");
 });
 
 test("interrupt_agent enters the persisted Task Call before invoking child cleanup", async () => {

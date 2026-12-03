@@ -211,6 +211,7 @@ export {
   type RecoveryClaim,
   type RecoverySettlement,
 } from "./session/recovery/interrupted-step.js";
+export { readDelegatedTaskTrace, type DelegatedTaskTrace } from "./session/tasks/trace.js";
 export { delegatedTaskControls, type DelegationSchedulerPort } from "./session/tasks/controls.js";
 export {
   reconcileTask,
@@ -218,6 +219,7 @@ export {
   settleDelegatedTask,
   type DelegatedTaskWork,
 } from "./session/tasks/scheduler.js";
+export { turnIdForDelivery } from "./session/machine/transitions.js";
 export { bootQueuedOwner } from "./session/program/owner-boot.js";
 export { SessionProgram, type SessionProgramStep } from "./session/program/program.js";
 export type {

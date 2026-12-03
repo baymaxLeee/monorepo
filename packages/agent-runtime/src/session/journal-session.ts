@@ -49,6 +49,29 @@ export class RuntimeSession {
     return () => this.observers.delete(observer);
   }
 
+  async observeJournal(
+    fromPosition: number,
+    signal: AbortSignal,
+    onCommit: (line: RuntimeSessionCommit["line"]) => void,
+  ) {
+    if (this.journal.subscribe) {
+      for await (const line of this.journal.subscribe(this.sessionId, fromPosition, signal)) {
+        if ("facts" in line && !signal.aborted) onCommit(line);
+      }
+      return;
+    }
+    // In-memory journals can publish directly through their Session writer.
+    if (signal.aborted) return;
+    const stop = this.observeCommits((commit) => onCommit(commit.line));
+    try {
+      await new Promise<void>((resolve) => {
+        signal.addEventListener("abort", () => resolve(), { once: true });
+      });
+    } finally {
+      stop();
+    }
+  }
+
   protected published(commit: RuntimeSessionCommit, result: AppendCommitResult<SessionView>) {
     if (result.type === "committed") {
       for (const observer of this.observers) observer(commit, result.projection.view);
@@ -123,7 +146,7 @@ function responseTransition(
   command: InteractionResponseCommand,
   identity: ReturnType<typeof interactionResponseIdentity>,
   delivery: Omit<DeliveryAdmittedData, "deliveryId">,
-  attempt?: RuntimeTurnAttemptRecord,
+  attempt?: RuntimeTurnAttemptOwnership,
 ) {
   const response = admitAndSettleResponse(view, {
     ...command,
@@ -184,16 +207,15 @@ export class StoredRuntimeSession extends RuntimeSession {
   }
 
   /**
-   * Settle one Interaction and admit the replacement physical owner in the
-   * same host transaction. Waiting never creates another logical Turn.
+   * Deliver to the current physical owner, or atomically resume a parked Turn.
    */
   respondToInteractionWithTurnAttempt(
     command: InteractionResponseCommand,
     delivery: Omit<DeliveryAdmittedData, "deliveryId">,
-    attempt: RuntimeTurnAttemptRecord,
-    at = attempt.startedAt,
+    attempt: RuntimeTurnAttemptRecord | RuntimeTurnAttemptOwnership,
+    at = "startedAt" in attempt ? attempt.startedAt : new Date().toISOString(),
   ) {
-    if (attempt.operation !== "interaction-response") {
+    if ("operation" in attempt && attempt.operation !== "interaction-response") {
       throw new Error("Interaction response must admit an interaction-response Turn attempt");
     }
     const identity = interactionResponseIdentity(this.sessionId, command, delivery.principal);
@@ -201,13 +223,16 @@ export class StoredRuntimeSession extends RuntimeSession {
       const result = await this.writeWithAttempt(
         { at, commitId: `${identity.responseId}:settled` },
         (view) => responseTransition(view, command, identity, delivery, attempt),
-        (position, commit) =>
-          commit.line.facts.some((event) => event.type === "interaction.settled")
-            ? this.store.appendWithTurnAttempt(this.sessionId, position, commit, {
-                ...attempt,
-                historyRevision: position,
-              })
-            : this.store.append(this.sessionId, position, commit),
+        (position, commit) => {
+          if (!commit.line.facts.some((event) => event.type === "interaction.settled"))
+            return this.store.append(this.sessionId, position, commit);
+          if (!("operation" in attempt))
+            return this.store.appendForTurnAttempt(this.sessionId, position, commit, attempt);
+          return this.store.appendWithTurnAttempt(this.sessionId, position, commit, {
+            ...attempt,
+            historyRevision: position,
+          });
+        },
       );
       const projection = "projection" in result ? result.projection : await this.load();
       const response = projection.view.responses[identity.responseId];

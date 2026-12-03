@@ -4,6 +4,7 @@ import test from "node:test";
 import { canonicalDigest } from "../protocol/canonical.js";
 import { emptySessionView, foldLine } from "../protocol/session-projection/index.js";
 import type { SessionView } from "../protocol/session-projection/tables.js";
+import { closeUnder, supersede } from "../session/machine/cascade.js";
 import { fact, toCommitLine, transition } from "../session/machine/commit.js";
 import { assertSessionReadyForModel, projectSessionModelMessages } from "./session-model-messages.js";
 
@@ -88,6 +89,56 @@ test("projects active Turn ancestry, tool results, and steering in model order",
     },
     { role: "user", content: [{ type: "text", text: "also add a title" }] },
   ]);
+});
+
+test("replays interrupted and superseded Calls from their durable closure reason", async () => {
+  for (const outcome of ["abandoned", "interrupted"] as const) {
+    const view = emptySessionView();
+    apply(view, [
+      fact("session.started", {}),
+      fact("turn.started", { cause: { policy: "test" }, follows: null, turnId: "turn" }),
+      fact("model.requested", { modelRunId: "m", owner: { turnId: "turn" }, settingsRevision: 1 }),
+      fact("model.started", { attempt: 0, modelId: "model", modelRunId: "m" }),
+      fact("call.requested", {
+        callId: "list",
+        capability: { kind: "tool", name: "list_agents" },
+        catalogRevision: "tools",
+        executionOwner: "runtime",
+        input: {},
+        inputDigest: canonicalDigest({}),
+        ordinal: 0,
+        owner: { modelRunId: "m" },
+      }),
+      fact("model.settled", { modelRunId: "m", outcome: "completed" }),
+    ]);
+    const missingExecutionResult = structuredClone(view);
+    apply(missingExecutionResult, [fact("call.settled", { callId: "list", outcome: "completed" })]);
+    await assert.rejects(projectSessionModelMessages(missingExecutionResult), /no frozen model output/);
+    const expected = outcome === "abandoned" ? "steered" : "turn-cancelled";
+    const replay = structuredClone(view);
+    apply(replay, [fact("call.settled", { callId: "list", outcome, reason: expected })]);
+    apply(
+      view,
+      outcome === "abandoned"
+        ? supersede(view, (ref) => ref.family === "call", "steered")
+        : closeUnder(view, { family: "turn", id: "turn" }, "turn-cancelled"),
+    );
+    assert.equal(view.calls.list?.outcome, outcome);
+
+    const messages = await projectSessionModelMessages(view);
+    assert.deepEqual(await projectSessionModelMessages(replay), messages);
+    assert.deepEqual(messages.at(-1), {
+      role: "tool",
+      content: [
+        {
+          type: "tool-result",
+          toolCallId: "list",
+          toolName: "list_agents",
+          output: { type: "error-text", value: expected },
+        },
+      ],
+    });
+  }
 });
 
 test("local approval acceptance blocks the next model until Runtime settles the Call", async () => {

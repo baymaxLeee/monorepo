@@ -1,5 +1,5 @@
 import type { ChatUIMessage } from "@repo/ai-elements/conversation";
-import type { DesktopBridge, DesktopEvent, LocalStream, LocalThread } from "@repo/runtime/desktop";
+import type { DesktopBridge, DesktopEvent, LocalStream, LocalSessionSnapshot } from "@repo/runtime/desktop";
 import type { ChatTransport, UIMessageChunk } from "ai";
 
 import { localUIMessageParts } from "./local-user-message";
@@ -27,7 +27,7 @@ async function connectLocalStream<T extends { segment: StreamCursor | null }>(
       failure = event.message;
       fail?.(event.message);
     }
-    if (event.type === "stream" && event.threadId === id) {
+    if (event.type === "stream" && event.sessionId === id) {
       if (receive) receive(event);
       else pending.push(event);
     }
@@ -106,7 +106,7 @@ async function connectLocalStream<T extends { segment: StreamCursor | null }>(
 
 export async function attachLocalStream(bridge: DesktopBridge, id: string, signal?: AbortSignal) {
   const { snapshot, stream, dispose } = await connectLocalStream(bridge, id, () => bridge.openStream(id), signal);
-  return { thread: snapshot.thread, stream, dispose };
+  return { sessionSnapshot: snapshot.sessionSnapshot, stream, dispose };
 }
 
 export class LocalChatTransport implements ChatTransport<ChatUIMessage> {
@@ -123,12 +123,12 @@ export class LocalChatTransport implements ChatTransport<ChatUIMessage> {
     this.subscription = new AbortController();
     return parent ? AbortSignal.any([parent, this.subscription.signal]) : this.subscription.signal;
   }
-  async load(): Promise<LocalThread> {
+  async load(): Promise<LocalSessionSnapshot> {
     const signal = this.subscribe();
     const connection = await attachLocalStream(this.bridge, this.id, signal);
     signal.throwIfAborted();
     this.initial = connection;
-    return this.initial.thread;
+    return this.initial.sessionSnapshot;
   }
   async sendMessages(options: Parameters<ChatTransport<ChatUIMessage>["sendMessages"]>[0]) {
     if (options.trigger !== "submit-message") throw new Error("本地会话不支持重新生成已执行的工具");

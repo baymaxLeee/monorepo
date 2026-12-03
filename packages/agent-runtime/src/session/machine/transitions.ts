@@ -8,11 +8,16 @@ import type {
   SessionPredecessor,
   TraceContext,
 } from "#protocol/session-events/families/session.js";
-import { activeTurn, openWork } from "#protocol/session-projection/selectors.js";
+import { activeTurn, isTaskMessage, isTurnFollowUp, openWork } from "#protocol/session-projection/selectors.js";
 import type { SessionView } from "#protocol/session-projection/tables.js";
 
 import { closeUnder, supersede } from "./cascade.js";
 import { fact, transition, type Transition } from "./commit.js";
+
+/** Public Turn identity for a delivery, shared by direct admission, queue and history import. */
+export function turnIdForDelivery(sessionId: string, deliveryId: string): string {
+  return canonicalDigest({ sessionId, deliveryId }).slice(0, 32);
+}
 
 export interface ConsumedDelivery {
   readonly deliveryId: string;
@@ -189,6 +194,20 @@ export function selectSessionHistory(
   ]);
 }
 
+/** Task activity enters model context after outstanding Calls and Interactions reach a boundary. */
+export function receiveTaskMessages(view: SessionView, turnId: string, deliveryIds: readonly string[]): Transition {
+  if (activeTurn(view)?.turnId !== turnId) throw new Error(`Turn ${turnId} is not active`);
+  return transition(
+    deliveryIds.map((deliveryId) => {
+      const delivery = view.deliveries[deliveryId];
+      if (delivery?.status !== "admitted" || !isTaskMessage(delivery.source)) {
+        throw new Error(`Task Delivery ${deliveryId} is not waiting`);
+      }
+      return consumed({ deliveryId, parts: delivery.parts ?? [], history: delivery.history }, turnId);
+    }),
+  );
+}
+
 /**
  * Admit steering at a Turn boundary. The interrupted work is closed in the
  * same semantic commit that consumes the steering Delivery, so recovery can
@@ -198,13 +217,21 @@ export function steer(
   view: SessionView,
   input: {
     readonly turnId: string;
-    readonly deliveries: readonly ConsumedDelivery[];
+    readonly deliveryIds: readonly string[];
     readonly callIds: readonly string[];
     readonly interactionIds: readonly string[];
   },
 ): Transition {
   const turn = activeTurn(view);
   if (turn?.turnId !== input.turnId) throw new Error(`Turn ${input.turnId} is not active`);
+  const deliveries = input.deliveryIds.map((deliveryId) => {
+    const delivery = view.deliveries[deliveryId];
+    if (delivery?.status !== "admitted" || !isTurnFollowUp(delivery.source, input.turnId)) {
+      throw new Error(`Delivery ${deliveryId} is not a pending follow-up for Turn ${input.turnId}`);
+    }
+    return consumed({ deliveryId, parts: delivery.parts ?? [], history: delivery.history }, input.turnId);
+  });
+  if (!deliveries.length) throw new Error("Steering requires a pending follow-up");
   const closing = supersede(
     view,
     (ref) =>
@@ -212,10 +239,7 @@ export function steer(
       (ref.family === "call" && input.callIds.includes(ref.id)),
     "steered",
   );
-  return transition([
-    ...closing,
-    ...waitingDeliveries(view, input.deliveries).map((delivery) => consumed(delivery, input.turnId)),
-  ]);
+  return transition([...closing, ...deliveries]);
 }
 
 function settleConsumedDeliveries(view: SessionView, turnId: string): Fact[] {
