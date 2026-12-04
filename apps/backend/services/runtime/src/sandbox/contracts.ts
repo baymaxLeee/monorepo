@@ -43,6 +43,7 @@ export const sandboxAttemptSchema = z
   .object({
     attempt: z.union([z.literal(1), z.literal(2)]),
     sandboxed: z.boolean(),
+    review_network: z.literal(true).optional(),
     permission_profile: permissionProfileSchema,
     process: processIdentitySchema,
   })
@@ -107,6 +108,8 @@ export const continueSchema = z
   .object({
     scope: scopeSchema,
     request_id: identity,
+    network_decision: z.object({ id: identity, allow: z.boolean() }).strict().optional(),
+    observed_network_review: identity.optional(),
     chars: z.string().max(65536).default(""),
     stdin_base64: z.base64().max(65536).optional(),
     close_stdin: z.boolean().optional(),
@@ -120,6 +123,16 @@ export const processSchema = z.object({
   stdout: z.string(),
   stderr: z.string(),
   termination: processTerminationSchema.nullable(),
+  network_review: z
+    .object({
+      id: identity,
+      environment_id: identity,
+      host: z.string().min(1).max(253),
+      port: z.number().int().min(1).max(65535),
+      protocol: z.enum(["http", "https"]),
+    })
+    .strict()
+    .optional(),
   stdout_offset: z.number(),
   stderr_offset: z.number(),
   stdout_truncated: z.boolean().optional(),

@@ -145,6 +145,7 @@ export function ChatSession({
 
   const {
     interactionController,
+    refreshApprovalBindings,
     resumeOnLoad,
     chat,
     detail,
@@ -411,6 +412,7 @@ export function ChatSession({
       readHistory={readHistory}
       pendingInputs={pendingInputs}
       interactionController={interactionController}
+      onApprovalWaiting={refreshApprovalBindings}
       onPageToolWaiting={setPageToolWaiting}
       onPendingInputsDelivered={acknowledgeDeliveredRunInputs}
       scrollRef={conversationScrollRef}

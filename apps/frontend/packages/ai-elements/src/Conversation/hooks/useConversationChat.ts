@@ -310,6 +310,20 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
     [detail?.id, detail?.interaction_bindings, id],
   );
 
+  const refreshApprovalBindings = useCallback(async () => {
+    try {
+      const next = await getConversation(id, { skipErrorNotify: true });
+      if (connectedChatRef.current !== chat) return;
+      setDetail((current) =>
+        current?.id === id && current.revision <= next.revision
+          ? { ...current, revision: next.revision, interaction_bindings: next.interaction_bindings }
+          : current,
+      );
+    } catch (error) {
+      if (connectedChatRef.current === chat) setIssue({ kind: "connection", message: getErrorMessage(error) });
+    }
+  }, [id, chat]);
+
   const submitResponse = useCallback<SubmitInteractionResponse>(
     async (command) => {
       if (connectedChatRef.current !== chat) return false;
@@ -339,7 +353,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
           setIssue({ kind: "history", message: `Runtime 未接受响应（${response.outcome}），请重新同步。` });
           return false;
         }
-        await chat.resumeStream();
+        if (!isRunning(chat.status)) await chat.resumeStream();
         return true;
       } catch (error) {
         if (connectedChatRef.current === chat) {
@@ -605,6 +619,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
   return {
     chat,
     interactionController,
+    refreshApprovalBindings,
     resumeOnLoad,
     detail,
     loading,

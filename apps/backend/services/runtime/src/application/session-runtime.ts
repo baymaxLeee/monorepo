@@ -231,7 +231,13 @@ export async function admitSessionInteractionResponse(input: {
   if (turnId === undefined) {
     throw new RuntimeInteractionResponseStaleError(input.command.interactionId, input.command.subjectRevision);
   }
-  const attempt = await input.selectOwner({ turnId, position: before.position });
+  const networkTarget = interaction?.request.networkTarget;
+  const running = networkTarget && before.view.attempts[networkTarget.attemptId];
+  if (networkTarget && !running)
+    throw new RuntimeInteractionResponseStaleError(input.command.interactionId, input.command.subjectRevision);
+  const attempt = running
+    ? { turnId, attemptEpoch: running.turnAttemptEpoch }
+    : await input.selectOwner({ turnId, position: before.position });
   const result = await input.session.respondToInteractionWithTurnAttempt(input.command, input.delivery, attempt);
   const { projection, response } = result;
   return {
@@ -241,7 +247,7 @@ export async function admitSessionInteractionResponse(input: {
     revision: projection.position,
     responsePosition: response.introducedAt,
     token:
-      !result.settledInteraction || (result.type === "committed" && !("operation" in attempt))
+      networkTarget || !result.settledInteraction || (result.type === "committed" && !("operation" in attempt))
         ? null
         : {
             sessionId: projection.sessionId,

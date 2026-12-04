@@ -121,7 +121,7 @@ test("an approval remains open while the transport is ready", async () => {
         toolCallId: "approval",
         state: "approval-requested",
         input: { path: "report.md" },
-        approval: { id: "approval" },
+        approval: { id: "interaction" },
       },
     ],
   };

@@ -153,7 +153,7 @@ reviewer 先判断证据来源，再分别给出四级 `userAuthorization` 与�
 4. 首次 Attempt 默认在 sandbox 内运行。显式 allow rule 只有在 profile 不含 deny-read 且规则本身授权 bypass 时才可首轮绕过；普通用户批准不等于 bypass。
 5. executor 用 typed result 区分普通非零退出、启动错误、timeout、filesystem denial、network denial 与 sandbox unavailable。平台 adapter 可以用 OS violation 事件或有界 exit/output signature 归类，但必须集中实现并测试后返回统一类型；executor、工具和业务层不得各自用任意 stderr regex 猜测升级。
 6. 已经返回的 sandbox 拒绝按失败结算。命令可能在拒绝前写过文件；新授权不能证明重跑安全。
-7. Desktop 前台 Bash 发起 HTTP 或 CONNECT 时，代理把待决定的目标与当前执行中的 Attempt 绑定，按环境、协议、主机和端口通过 journal 请求审批。允许一次只放行这次连接，会话允许可在同一策略下复用。拒绝、取消和连接关闭结束等待。私有地址不通过这个对话框放行。Cloud gateway 执行冻结的 endpoint policy，目前没有回调到同一现场审批流程。
+7. 前台 Bash 发起 HTTP 或 CONNECT 时，代理把待决定的目标与当前执行中的 Attempt 绑定，按环境、协议、主机和端口通过 journal 请求审批。允许一次只放行这次连接，会话允许可在同一策略下复用。拒绝、取消和连接关闭结束等待。私有地址不通过这个对话框放行。Cloud 逐命令 broker 通过原进程的查询接口报告待审连接 ID；Runtime 从同一 journal 取得答复，broker 只将该答复应用到仍在等待的原连接。出口网关继续按部署策略校验签名。
 
 ### 统一 ProcessManager 与执行协议
 

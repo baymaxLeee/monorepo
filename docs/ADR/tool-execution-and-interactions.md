@@ -89,7 +89,7 @@ Host completed evidence 必须同时保存 raw output 与冻结后的 `modelOutp
 
 ## Eve、Codex 与 pi 的取舍
 
-源码基线由 [`upstream/source-manifest.json`](../../packages/agent-runtime/upstream/source-manifest.json) 固定：Eve `2a0e63c445d502e17a79aa1aa5fcaa980373b3d7`，Codex `8e5955ebab2f6a9d8a7d531cd2791d478d44b5ac`。复制源码只作 oracle，不形成第二个可运行 loop。
+源码基线由 [Eve 会话清单](../../packages/agent-runtime/src/session/program/eve-source-manifest.json)与 [Codex 执行清单](../../packages/agent-runtime/src/execution/source-manifest.json) 固定：Eve `2a0e63c445d502e17a79aa1aa5fcaa980373b3d7`，Codex `8e5955ebab2f6a9d8a7d531cd2791d478d44b5ac`。复制源码只作 oracle，不形成第二个可运行 loop。
 
 - Eve 提供 generation steering、settled-input filtering、interrupted-step 和 durable compaction boundary 的语义；本项目把其进程内 session 投影提升为 journal。
 - Codex 提供 exact action/authority approval、hard denial、permit-before-I/O、retained terminal identity、cancellation-aware wait、context overflow 与 replacement 安装规则；Rust executor 语义移植到 TypeScript，但不会移植 TUI/account/config shell。

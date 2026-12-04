@@ -694,6 +694,8 @@ export interface components {
       sandbox: {
         attempt: 1 | 2;
         sandboxed: boolean;
+        /** @constant */
+        review_network?: true;
         permission_profile:
           | {
               /** @constant */
@@ -789,6 +791,11 @@ export interface components {
         };
       };
       request_id: string;
+      network_decision?: {
+        id: string;
+        allow: boolean;
+      };
+      observed_network_review?: string;
       /** @default  */
       chars: string;
       /** Format: base64 */
@@ -850,6 +857,14 @@ export interface components {
               }
           )
         | null;
+      network_review?: {
+        id: string;
+        environment_id: string;
+        host: string;
+        port: number;
+        /** @enum {string} */
+        protocol: "http" | "https";
+      };
       stdout_offset: number;
       stderr_offset: number;
       stdout_truncated?: boolean;

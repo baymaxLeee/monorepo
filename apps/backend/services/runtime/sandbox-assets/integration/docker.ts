@@ -201,20 +201,52 @@ test(
       });
       assert.equal(exitCode(echoed), 0);
       assert.deepEqual(Buffer.from(echoed.stdout, "base64"), Buffer.from(binary));
-      await t.test("approved public HTTPS through the sandbox proxy", async () => {
-        const allow = await client.start(id, {
-          scope,
-          command: "curl -fsS --max-time 8 https://example.com -o /tmp/egress.html && head -c 100 /tmp/egress.html",
-          request_id: randomUUID(),
-          workdir: "/workspace/work",
-          env: {},
-          tty: false,
-          yield_time_ms: 10_000,
-          timeout_ms: 10_000,
-          sandbox: sandbox(true),
-        });
-        assert.equal(exitCode(allow), 0, allow.stderr);
-        assert.ok(allow.stdout.length > 0, allow.stderr);
+      await t.test("live HTTP and CONNECT decisions release only the original cloud connection", async () => {
+        for (const [protocol, allow] of [
+          ["https", false],
+          ["https", true],
+          ["http", true],
+        ] as const) {
+          const marker = "review-" + randomUUID();
+          const pending = await client.start(id, {
+            scope,
+            request_id: randomUUID(),
+            env: {},
+            workdir: "/workspace/work",
+            tty: false,
+            command: `echo once >> ${marker}; curl -fsS --max-time 15 ${protocol}://example.com -o /dev/null -w '%{http_code}'`,
+            yield_time_ms: 10_000,
+            timeout_ms: 20_000,
+            sandbox: { ...sandbox(), review_network: true },
+          });
+          assert.equal(pending.termination, null, pending.stderr);
+          const review = pending.network_review;
+          assert.ok(review, "the actual CONNECT must wait for a decision");
+          assert.deepEqual(
+            [review.host, review.port, review.protocol],
+            ["example.com", protocol === "https" ? 443 : 80, protocol],
+          );
+          const response = {
+            scope,
+            request_id: randomUUID(),
+            chars: "",
+            yield_time_ms: 10_000,
+            stdout_offset: pending.stdout_offset,
+            stderr_offset: pending.stderr_offset,
+            network_decision: { id: review.id, allow },
+          };
+          let result = await client.write(id, pending.session_id, response);
+          while (!result.termination) {
+            assert.equal(result.network_review, undefined, "the original decision released the connection");
+            result = await client.write(id, pending.session_id, response);
+          }
+          if (allow) {
+            assert.equal(exitCode(result), 0, result.stderr);
+            assert.equal(result.stdout, "200");
+          } else assert.equal(result.termination?.type, "sandbox-violation");
+          assert.deepEqual(await client.write(id, pending.session_id, response), result);
+          assert.equal((await start(`cat ${marker}`)).stdout, "once\n");
+        }
       });
       const denied = await start("curl -fsS --max-time 5 http://169.254.169.254/latest/meta-data", {
         yield_time_ms: 10000,

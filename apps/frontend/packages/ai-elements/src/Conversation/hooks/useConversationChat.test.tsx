@@ -680,6 +680,53 @@ test("disconnect after server completion preserves streamed content until explic
   expect(mocks.reconnect).not.toHaveBeenCalled();
 });
 
+test("a live approval fetches its binding and submits without reconnecting the running command", async () => {
+  const view = await mount();
+  const chat = view.result.current.chat;
+  let sent!: Promise<void>;
+  await act(async () => {
+    sent = chat.sendMessage({ text: "curl example.com" });
+  });
+  await chunk({ type: "start", messageId: "assistant" });
+  await chunk({
+    type: "tool-input-available",
+    toolName: "bash",
+    toolCallId: "bash",
+    input: { command: "curl example.com" },
+  });
+  await chunk({ type: "tool-approval-request", toolCallId: "bash", approvalId: "network" });
+  mocks.fetch.mockResolvedValueOnce({
+    id: "one",
+    revision: 2,
+    interaction_bindings: [
+      {
+        assistant_message_id: "assistant",
+        tool_call_id: "bash",
+        interaction_id: "network",
+        status: "open",
+        subject_revision: 1,
+        idempotency_key: "respond",
+        approval_options: { accept_option_id: "accept", decline_option_id: "decline" },
+      },
+    ],
+  });
+  await act(() => view.result.current.refreshApprovalBindings());
+  const controller = view.result.current.interactionController;
+  const binding = controller.bindingFor("assistant", "bash")!;
+  mocks.respond.mockResolvedValueOnce({ outcome: "applied" });
+  await act(() => controller.submit(binding, { optionId: "accept" }));
+  expect(mocks.respond).toHaveBeenCalledWith("one", "network", {
+    subject_revision: 1,
+    idempotency_key: "respond",
+    value: { optionId: "accept" },
+  });
+  expect(mocks.reconnect).not.toHaveBeenCalled();
+  await act(async () => {
+    mocks.controller!.close();
+    await sent;
+  });
+});
+
 test.each(["stale", "conflict", "refused"] as const)(
   "Runtime response %s retires only its exact binding",
   async (outcome) => {

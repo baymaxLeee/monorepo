@@ -252,6 +252,81 @@ function fixture() {
   };
 }
 
+test("Cloud reviews the actual connection on the original process and withdraws a disconnected request", async () => {
+  for (const disconnect of [false, true]) {
+    const f = fixture();
+    const start = f.client.start;
+    const network_review = {
+      id: "socket",
+      environment_id: "cloud",
+      host: "example.com",
+      port: 443,
+      protocol: "https",
+    } as const;
+    const process = {
+      session_id: "original",
+      termination: null,
+      stdout_offset: 0,
+      stderr_offset: 0,
+      stdout: "",
+      stderr: "",
+      truncated: false,
+    };
+    f.client.start = async (...args) => {
+      assert.equal(args[1].sandbox.review_network, true);
+      await start(...args);
+      return { ...process, network_review };
+    };
+    let reviews = 0;
+    let withdrawn = false;
+    let decisions = 0;
+    let resolve!: (decision: boolean) => void;
+    const promise = new Promise<boolean>((done) => {
+      resolve = done;
+    });
+    f.client.write = async (_id, processId, input) => {
+      assert.equal(processId, "original");
+      if (input.network_decision) {
+        assert.deepEqual(input.network_decision, { id: "socket", allow: true });
+        decisions++;
+      } else {
+        assert.equal(input.observed_network_review, "socket");
+        if (!disconnect) {
+          resolve(true);
+          return { ...process, network_review };
+        }
+      }
+      return { ...process, termination: { type: "exit", exit_code: disconnect ? 28 : 0 } };
+    };
+    const run = new RunSandbox(context, f.deps);
+    const result = await run.runAttempt(
+      {
+        ...attempt(),
+        reviewNetwork: async (target, signal) => {
+          reviews++;
+          assert.deepEqual(target, { environmentId: "cloud", host: "example.com", port: 443, protocol: "https" });
+          signal.addEventListener(
+            "abort",
+            () => {
+              withdrawn = true;
+              resolve(false);
+            },
+            { once: true },
+          );
+          return promise;
+        },
+      },
+      { command: "curl https://example.com" },
+    );
+    assert.equal(result.type, "exit");
+    assert.equal(reviews, 1);
+    assert.equal(decisions, disconnect ? 0 : 1);
+    if (disconnect) assert.ok(withdrawn);
+    assert.equal(f.calls.filter((c) => c === "start").length, 1);
+    await run.dispose();
+  }
+});
+
 test("lazy run allocation is single-flight; session files hydrate before execution and publish explicitly", async () => {
   const f = fixture();
   const source = sessionFile();

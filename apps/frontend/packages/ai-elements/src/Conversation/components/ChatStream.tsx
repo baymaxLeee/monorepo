@@ -16,6 +16,7 @@ type ChatStreamProps = Omit<ComponentProps<typeof ChatTranscript>, "messages" | 
   scrollRef?: Ref<ChatTranscriptHandle>;
   onStatusChange: (status: Chat<ChatUIMessage>["status"]) => void;
   onCanvasChange?: () => void;
+  onApprovalWaiting?: () => void;
   onPageToolWaiting?: (waiting: boolean) => void;
   onActivePlanChange?: (plan: ActiveTodoList | null) => void;
   onPendingInputsDelivered?: (ids: ReadonlySet<string>) => void;
@@ -83,6 +84,7 @@ export const ChatStreamContent = memo(function ChatStreamContent({
   resume = false,
   onStatusChange,
   onCanvasChange,
+  onApprovalWaiting,
   onPageToolWaiting,
   onActivePlanChange,
   onPendingInputsDelivered,
@@ -117,6 +119,14 @@ export const ChatStreamContent = memo(function ChatStreamContent({
   );
   const deliveredSteeringIds = projectDeliveredSteeringIds(messages);
   const last = messages.at(-1);
+  const openApprovals = last?.parts.flatMap((part) =>
+    isToolUIPart(part) && part.state === "approval-requested" && !part.approval.isAutomatic ? [part.approval.id] : [],
+  );
+  const pendingApprovalIds =
+    status === "streaming" && openApprovals?.length ? JSON.stringify(openApprovals) : undefined;
+  useEffect(() => {
+    if (pendingApprovalIds) onApprovalWaiting?.();
+  }, [pendingApprovalIds, onApprovalWaiting]);
   const waiting =
     !!onPageToolWaiting &&
     last?.role === "assistant" &&

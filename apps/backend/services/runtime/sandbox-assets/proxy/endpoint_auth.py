@@ -22,7 +22,9 @@ def decode(token):
 
 
 def decide(line):
-    token, method, host, port = line.rstrip("\n").split(" ", 3)
+    token, method, host, port, acl = line.split()
+    if acl != "endpoint" or method == "-":
+        return "ERR"
     protocol = "https" if method.upper() == "CONNECT" else "http"
     approved = decode(token)
     actual = (protocol, host.lower().rstrip("."), int(port))
@@ -35,7 +37,7 @@ def main():
     for line in sys.stdin:
         try:
             result = decide(line)
-        except (KeyError, UnicodeError, ValueError):
+        except ValueError:
             result = "ERR"
         print(result, flush=True)
 

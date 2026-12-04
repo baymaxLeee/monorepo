@@ -63,6 +63,7 @@ export function ChatToolPart({
           {part.approval.isAutomatic ? (
             <div className="text-xs text-muted-foreground">正在检查工具授权策略…</div>
           ) : !interactionBinding ||
+            interactionBinding.interactionId !== part.approval.id ||
             !interactionController ||
             !interactionBinding.approvalOptions ||
             !interactionController.canSubmit(interactionBinding) ? (

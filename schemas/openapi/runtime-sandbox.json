@@ -971,6 +971,10 @@
               "sandboxed": {
                 "type": "boolean"
               },
+              "review_network": {
+                "type": "boolean",
+                "const": true
+              },
               "permission_profile": {
                 "oneOf": [
                   {
@@ -1381,6 +1385,29 @@
             "minLength": 1,
             "maxLength": 128
           },
+          "network_decision": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "allow": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "allow"
+            ],
+            "additionalProperties": false
+          },
+          "observed_network_review": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
           "chars": {
             "default": "",
             "type": "string",
@@ -1604,6 +1631,46 @@
                 "type": "null"
               }
             ]
+          },
+          "network_review": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "environment_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "host": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 253
+              },
+              "port": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65535
+              },
+              "protocol": {
+                "type": "string",
+                "enum": [
+                  "http",
+                  "https"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "environment_id",
+              "host",
+              "port",
+              "protocol"
+            ],
+            "additionalProperties": false
           },
           "stdout_offset": {
             "type": "number"

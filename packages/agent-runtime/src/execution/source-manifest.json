@@ -32,6 +32,6 @@
     "Session journal owns durable semantic state",
     "Cloud PostgreSQL and Desktop SQLite own physical operation evidence",
     "Retained process handles are scoped by Session services instead of Codex thread-local state",
-    "Desktop HTTP/CONNECT uses a journal Interaction to review a live foreground connection. Cloud egress does not supply an inline review callback."
+    "Desktop and Cloud foreground HTTP/CONNECT use the same journal Interaction. Cloud transports the live broker connection ID in process snapshots and applies the decision before issuing its endpoint capability."
   ]
 }

@@ -196,7 +196,7 @@ def parse_egress_gateway(value):
 
 
 class CommandEgressBroker:
-    def __init__(self, upstream, auth_secret, policy, on_denied):
+    def __init__(self, upstream, auth_secret, policy, on_denied, review=None):
         self.upstream = parse_egress_gateway(upstream)
         if len(auth_secret) < 32:
             raise ValueError("sandbox egress authentication secret is unavailable")
@@ -207,6 +207,7 @@ class CommandEgressBroker:
             (normalized_host(endpoint["host"]), endpoint["port"], endpoint["protocol"])
             for endpoint in policy.get("endpoints", [])
         }
+        self.review = review
         self.on_denied = on_denied
         self.token = uuid.uuid4().hex
         self.violation = None
@@ -317,7 +318,11 @@ class CommandEgressBroker:
             if not 1 <= port <= 65535:
                 self.deny(connection, host, port, protocol)
                 return
-            if not self.public and (host, port, protocol) not in self.endpoints:
+            if (
+                not self.public
+                and (host, port, protocol) not in self.endpoints
+                and (self.review is None or not self.review(connection, self.environment_id, host, port, protocol))
+            ):
                 self.deny(connection, host, port, protocol)
                 return
             forwarded.append(f"X-Sandbox-Endpoint-Authorization: {self.endpoint_token(host, port, protocol)}".encode())
@@ -562,6 +567,9 @@ class Process:
             )
         }
         self.condition = threading.Condition()
+        self.review_lock = threading.Lock()
+        self.network_review = None
+        self.network_answer = None
         self.stdin_lock = threading.Lock()
         self.writes = {}
         self.stdout = Output(output_limit)
@@ -631,6 +639,7 @@ class Process:
                     os.environ.get("SANDBOX_EGRESS_AUTH_SECRET", ""),
                     network,
                     self.kill,
+                    self.review_connection if sandbox.get("review_network") else None,
                 )
                 for key in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
                     env[key] = self.egress_broker.url
@@ -804,10 +813,53 @@ class Process:
             self.termination = termination
             self.condition.notify_all()
 
+    def review_connection(self, connection, environment_id, host, port, protocol):
+        # The socket is the physical operation. A decision can release only its
+        # original waiter, even if the controller repeats its last poll.
+        closed = select.poll()
+        closed.register(connection, select.POLLHUP | getattr(select, "POLLRDHUP", 0))
+        with self.review_lock, self.condition:
+            if closed.poll(0):
+                raise ConnectionAbortedError
+            self.network_review = {
+                "id": uuid.uuid4().hex,
+                "environment_id": environment_id,
+                "host": host,
+                "port": port,
+                "protocol": protocol,
+            }
+            self.network_answer = None
+            self.condition.notify_all()
+            try:
+                while self.network_answer is None:
+                    if closed.poll(0):
+                        raise ConnectionAbortedError
+                    self.condition.wait(0.1)
+                return self.network_answer
+            finally:
+                self.network_review = None
+                self.network_answer = None
+                self.condition.notify_all()
+
     def snapshot(self, request):
         with self.condition:
+            decision = request.get("network_decision")
+            if (
+                decision
+                and self.network_review
+                and self.network_review["id"] == decision["id"]
+                and self.network_answer is None
+            ):
+                self.network_answer = decision["allow"]
+                self.condition.notify_all()
+            observed = request.get("observed_network_review")
             self.condition.wait_for(
-                lambda: self.termination is not None, timeout=min(10000, request.get("yield_time_ms", 0)) / 1000
+                lambda: (
+                    self.termination is not None
+                    or (self.network_review["id"] if self.network_review and self.network_answer is None else None)
+                    != observed
+                ),
+                timeout=min(10000, request.get("yield_time_ms", 0)) / 1000,
             )
             binary = self.request["binary_io"]
             out, out_cursor, out_truncated = self.stdout.read(request.get("stdout_offset", 0), binary)
@@ -823,6 +875,8 @@ class Process:
                 "stderr_truncated": err_truncated,
                 "truncated": out_truncated or err_truncated,
             }
+            if self.network_review and self.network_answer is None and self.termination is None:
+                result["network_review"] = self.network_review.copy()
             if self.retained_output_path is not None and self.retention_error is None:
                 result["retained_output_path"] = str(self.retained_output_path)
             return result

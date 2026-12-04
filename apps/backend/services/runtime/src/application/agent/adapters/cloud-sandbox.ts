@@ -105,6 +105,7 @@ function transportSandboxAttempt(attempt: SandboxAttempt) {
   return {
     attempt: attempt.attempt,
     sandboxed: attempt.sandboxed,
+    ...(attempt.reviewNetwork ? { review_network: true as const } : {}),
     permission_profile:
       attempt.permissionProfile.type === "managed"
         ? {
@@ -389,31 +390,40 @@ export class RunSandbox implements Experimental_SandboxSession {
       ? AbortSignal.any([attempt.abortSignal, options.abortSignal])
       : attempt.abortSignal;
     const signal = this.operationSignal(attemptSignal);
-    const session = await this.ensure(attemptSignal);
     const client = this.deps.sandbox();
-    let process = await client.start(
-      session.id,
-      {
-        command:
-          options.shell || options.login
-            ? `exec ${shellQuote(options.shell ?? "/bin/bash")} ${options.login ? "-lc" : "-c"} ${shellQuote(options.command)}`
-            : options.command,
-        workdir: options.workingDirectory ?? "/workspace/work",
-        env: options.env ?? {},
-        tty: options.io?.tty ?? false,
-        retain_output: Boolean(options.io),
-        yield_time_ms: options.io ? 0 : 10_000,
-        ...(options.timeoutMs !== undefined
-          ? { timeout_ms: options.timeoutMs }
-          : options.io
-            ? {}
-            : { timeout_ms: 120_000 }),
-        scope: this.scope,
-        request_id: randomBytes(16).toString("hex"),
-        sandbox: transportSandboxAttempt(attempt),
-      },
-      signal,
-    );
+    const launch = (async () => {
+      const session = await this.ensure(attemptSignal);
+      const process = await client.start(
+        session.id,
+        {
+          command:
+            options.shell || options.login
+              ? `exec ${shellQuote(options.shell ?? "/bin/bash")} ${options.login ? "-lc" : "-c"} ${shellQuote(options.command)}`
+              : options.command,
+          workdir: options.workingDirectory ?? "/workspace/work",
+          env: options.env ?? {},
+          tty: options.io?.tty ?? false,
+          retain_output: Boolean(options.io),
+          yield_time_ms: options.io ? (attempt.reviewNetwork ? 250 : 0) : 10_000,
+          ...(options.timeoutMs !== undefined
+            ? { timeout_ms: options.timeoutMs }
+            : options.io
+              ? {}
+              : { timeout_ms: 120_000 }),
+          scope: this.scope,
+          request_id: randomBytes(16).toString("hex"),
+          sandbox: transportSandboxAttempt(attempt),
+        },
+        signal,
+      );
+      return { session, process };
+    })();
+    // A cold guest can take longer to start than the model's output yield.
+    const started = await (attempt.reviewNetwork && options.io?.holdForReview
+      ? options.io.holdForReview(launch)
+      : launch);
+    const { session } = started;
+    let { process } = started;
     const output = {
       stdout: "",
       stderr: "",
@@ -447,9 +457,39 @@ export class RunSandbox implements Experimental_SandboxSession {
           signal,
         );
       });
+    let pending: { id: string; stop: AbortController; done: Promise<void>; allow?: boolean } | undefined;
     try {
       while (process.termination === null) {
-        signal?.throwIfAborted();
+        signal.throwIfAborted();
+        const target = process.network_review;
+        if (pending && pending.id !== target?.id) {
+          pending.stop.abort();
+          await pending.done;
+          pending = undefined;
+        }
+        if (target && !pending) {
+          const stop = new AbortController();
+          const review = { id: target.id, stop, done: Promise.resolve(), allow: undefined as boolean | undefined };
+          pending = review;
+          const endpoint = {
+            environmentId: target.environment_id,
+            host: target.host,
+            port: target.port,
+            protocol: target.protocol,
+          };
+          review.done = Promise.resolve(
+            target.environment_id === attempt.environmentId && attempt.reviewNetwork
+              ? attempt.reviewNetwork(endpoint, AbortSignal.any([signal, stop.signal]))
+              : false,
+          ).then(
+            (allow) => {
+              review.allow = allow;
+            },
+            () => {
+              review.allow = false;
+            },
+          );
+        }
         process = await client.write(
           session.id,
           process.session_id,
@@ -457,7 +497,12 @@ export class RunSandbox implements Experimental_SandboxSession {
             scope: this.scope,
             request_id: randomBytes(16).toString("hex"),
             chars: "",
-            yield_time_ms: options.io ? 250 : 10_000,
+            ...(pending?.allow !== undefined
+              ? { network_decision: { id: pending.id, allow: pending.allow } }
+              : pending
+                ? { observed_network_review: pending.id }
+                : {}),
+            yield_time_ms: options.io || pending ? 250 : 10_000,
             stdout_offset: process.stdout_offset,
             stderr_offset: process.stderr_offset,
           },
@@ -466,7 +511,12 @@ export class RunSandbox implements Experimental_SandboxSession {
         capture(process);
       }
     } finally {
-      if (process.termination === null) await client.cancel(session.id, processId, this.scope);
+      pending?.stop.abort();
+      try {
+        if (process.termination === null) await client.cancel(session.id, processId, this.scope);
+      } finally {
+        await pending?.done;
+      }
     }
     const termination = process.termination;
     switch (termination.type) {

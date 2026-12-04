@@ -102,7 +102,7 @@ PostgreSQL/SQLite journal 是唯一可重建事实源。provider response ID、R
 
 `settleOwnedTurn` 在一笔事务中写入 Turn 终态和 physical attempt 终态，并校验当前执行权。投影位置已变化时，完成动作重新读取 journal。`prepareSessionModelContext` 统一判断压缩条件，checkpoint 记录所覆盖的历史，写入权限取自当前 Turn。Cloud 和 Desktop 提供 provider、checkpoint 读取、文件读取和存储事务。
 
-Eve 源码基线为 `2a0e63c445d502e17a79aa1aa5fcaa980373b3d7`。generation steering、interrupted attempt/step 与 compaction 源码已按 [`packages/agent-runtime/upstream/source-manifest.json`](../../packages/agent-runtime/upstream/source-manifest.json) 固定；本仓库复用其“从已提交事实恢复下一步”的语义，但由 journal、物理 attempt 与 stream sink 取代进程内 session、Workflow 睡眠和 handoff。
+Eve 源码基线为 `2a0e63c445d502e17a79aa1aa5fcaa980373b3d7`。generation steering、interrupted attempt/step 与 compaction 源码已按 [Eve 源码清单](../../packages/agent-runtime/src/session/program/eve-source-manifest.json) 固定；本仓库复用其“从已提交事实恢复下一步”的语义，但由 journal、物理 attempt 与 stream sink 取代进程内 session、Workflow 睡眠和 handoff。
 
 ## Context、instructions 与 compaction
 

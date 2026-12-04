@@ -154,13 +154,18 @@ test("completion closes a tool even after a user opened it", async () => {
 
 test("required approval submits its exact accept and decline options", async () => {
   submitInteraction.mockClear();
-  const view = render(message({ ...running, state: "approval-requested", approval: { id: "approval" } }));
+  const view = render(message({ ...running, state: "approval-requested", approval: { id: "interaction-tool" } }));
   fireEvent.click(await screen.findByRole("button", { name: "允许" }));
   expect(submitInteraction).toHaveBeenCalledWith(bindingFor("message", "tool"), { optionId: "allow" });
 
   submitInteraction.mockClear();
   view.rerender(
-    message({ ...running, toolCallId: "declined", state: "approval-requested", approval: { id: "second" } }),
+    message({
+      ...running,
+      toolCallId: "declined",
+      state: "approval-requested",
+      approval: { id: "interaction-declined" },
+    }),
   );
   fireEvent.click(await screen.findByRole("button", { name: "拒绝" }));
   expect(submitInteraction).toHaveBeenCalledWith(bindingFor("message", "declined"), { optionId: "deny" });
@@ -168,7 +173,7 @@ test("required approval submits its exact accept and decline options", async () 
 
 test("a regular tool approval can grant its endpoint for the session", async () => {
   submitInteraction.mockClear();
-  render(message({ ...running, state: "approval-requested", approval: { id: "approval" } }));
+  render(message({ ...running, state: "approval-requested", approval: { id: "interaction-tool" } }));
   fireEvent.click(await screen.findByRole("button", { name: "允许本会话" }));
   expect(submitInteraction).toHaveBeenCalledWith(bindingFor("message", "tool"), { optionId: "allow-session" });
 });
@@ -180,7 +185,7 @@ test("a session permission grant comes from the user's explicit approval choice"
       ...running,
       toolName: "request_permissions",
       state: "approval-requested",
-      approval: { id: "permission" },
+      approval: { id: "interaction-tool" },
     }),
   );
   fireEvent.click(await screen.findByRole("button", { name: "允许本会话" }));
@@ -188,6 +193,11 @@ test("a session permission grant comes from the user's explicit approval choice"
     optionId: "allow",
     data: { scope: "session" },
   });
+});
+
+test("a previous approval for the same Bash card cannot answer a new connection", () => {
+  render(message({ ...running, state: "approval-requested", approval: { id: "next-connection" } }));
+  expect(screen.queryByRole("button", { name: "允许" })).toBeNull();
 });
 
 test("an approval without an exact display binding is not actionable", async () => {
@@ -198,7 +208,7 @@ test("an approval without an exact display binding is not actionable", async () 
       message={{
         id: "message",
         role: "assistant",
-        parts: [{ ...running, state: "approval-requested", approval: { id: "approval" } }],
+        parts: [{ ...running, state: "approval-requested", approval: { id: "interaction-tool" } }],
       }}
     />,
   );
@@ -287,7 +297,7 @@ test("successful todo snapshots leave the transcript while approval remains acti
             state: "approval-requested",
             input: {},
             toolMetadata: { agent: { uiKind: "todo-list" } },
-            approval: { id: "todo-approval" },
+            approval: { id: "interaction-awaiting-approval" },
           },
         ],
       }}
