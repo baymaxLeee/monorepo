@@ -461,10 +461,7 @@ test("PostgreSQL replays only the physical owner admitted by this response", { s
     assert.equal((await submitSessionInteractionResponse(sessionId, first, requester)).token, null);
     assert.equal((await session.load()).view.interactions[first.interactionId]?.outcome, "accepted");
   } finally {
-    await getSql().begin(async (sql) => {
-      await sql`DELETE FROM session_responses WHERE session_id = ${sessionId}`;
-      await sql`DELETE FROM sessions WHERE id = ${sessionId}`;
-    });
+    await getSql()`DELETE FROM sessions WHERE id = ${sessionId}`;
   }
 });
 

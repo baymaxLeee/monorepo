@@ -36,7 +36,7 @@ RETURNING *;
 -- name: RecordConversationSagaFailure :one
 UPDATE conversations
 SET attempt_count = attempt_count + 1,
-    next_attempt_at = $1 + (
+    next_attempt_at = $1::timestamptz + (
         LEAST(300, power(2, LEAST(attempt_count, 8))::integer) * INTERVAL '1 second'
     ),
     last_error = $2,
