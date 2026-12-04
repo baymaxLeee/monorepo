@@ -56,18 +56,18 @@ Runtime 内部 API 以 `/v1/sessions` 为根，由受信上层 App 的 workload 
 
 Chat 继续向浏览器提供 `/conversations` 产品 API：
 
-- 创建 product conversation 时先创建 Runtime Session，再保存本地映射；
+- 创建时，Chat 先在本地预留产品会话并保存 Runtime 请求，取得 Session ID 后绑定映射；
 - 查询和所有 conversation 子资源按映射转发；Chat 在边界把 Session 标识、资源 URL 和上下文分类投影为 conversation-facing wire contract，不能把 `runtime_session_id` 暴露给浏览器；
 - Chat 负责列表、手动命名和项目/Canvas 绑定。共享 Runtime 在接收首条用户消息的同一笔提交里记录 `session.title-set`，两端从该事件读取自动标题。
-- fork 先让 Runtime 复制 Session 历史与文件快照，再为新 Session 建立 product conversation 映射；对浏览器只返回新的 conversation ID；
+- 分叉沿用同一预留与绑定流程，持久化请求指向源 Session 和消息。浏览器收到新 conversation ID 及来源标识；
 - Chat 不持久化 messages、run journal、tool execution、Sandbox 或 Job；
 - Chat 或其他产品宿主负责解析 Admin/Knowledge/Storage/Canvas 的业务授权，并向 Runtime 投影短期 capability；Runtime worker/sandbox 只消费 tenant-neutral 的 Session/资源能力。
 
-Chat 与 Runtime 使用独立 PostgreSQL database，并明确禁止通过 XA/2PC、共享数据库或跨库事务把两个服务重新耦合。创建是一段最终一致的业务流程：Chat 使用稳定 `request_id` 调用 Runtime 创建/返回同一 Session，再幂等写入本地映射；响应丢失按原键重试。进程若在 Runtime 成功后、本地映射提交前崩溃，当前实现仍需要识别并回收孤立 Session；它尚未持久化 create/delete saga。未来增强方向是 Chat 本地持久化 intent/outbox、补偿和 reconciliation，不是追求跨库 ACID。删除先请求 Runtime，再删除本地映射，未知结果必须沿原身份对账，不能先删映射而失去 Runtime 清理责任。
+Chat 与 Runtime 分别提交各自的 PostgreSQL 事务。创建和分叉按原请求键重试，Chat 从预留记录读取请求并绑定 Runtime 返回的 Session。删除先将本地映射置为 `deleting`，收到 Runtime 的 2xx 或 404 后才删除映射。远端结果未知时保留意图并记录错误，同一请求可以继续处理。这些顺序由 [Chat 用例](../../apps/backend/services/chat/internal/application/service.go)和[失败与重试测试](../../apps/backend/services/chat/internal/application/service_saga_test.go)约束。
 
 手动标题优先于 Runtime 自动标题。自动标题取首条消息的文本或附件名，最多 80 个 Unicode 码点。Runtime 的 Session 投影随 journal 提交一起持久化。此处采用 Eve `execution/session/turn-step.ts` 的首条输入命名时机，以及 Codex `state/src/extract.rs::apply_user_message` 的默认标题语义。Codex `thread_set_name_response_inner` 和 Pi `AgentSession.setSessionName` 均先记录名称再向订阅者通知。这里将自动命名明确记录为 journal 事件，传输沿用现有的标题通知。产品宿主在每次 Agent run 前解析业务资源、模型、skills 与 plugins，把结果投影为 tenant-neutral 的 `TurnCapabilities = { provider, media, plugins, skills, memories, client? }`；其中 `memories` 只是上层已授权内容的冻结投影，不携带用户身份，`client` 只声明该 Turn 可用的非授权性浏览器执行端（例如可信顶层页面的 UI SDK bridge）。Runtime 只冻结并消费这份执行 capability，不把 `project_id`、`canvas_id` 或其他业务 binding 升级为 Session 元数据。产品 conversation 的创建/删除/查询始终经上层已授权映射，禁止直接信任客户端传入的 `runtime_session_id`。
 
-本次绿地重构的 reset 边界只包含 Runtime PostgreSQL database 与 Desktop Runtime SQLite。该边界明确放弃历史数据和 upgrade compatibility，因此 Runtime migration history 原地聚合为唯一 fresh `v1.0.0.0` baseline，Desktop 只接受按新 schema 创建的空库；旧 step、旧字段、旧表、双读和数据搬迁都不保留。IAM、Admin、Chat、Canvas、Storage、Workflow World 及其他 database 不在 reset 范围。运行时代码不自行 drop 数据，实际 reset 仍由显式操作执行；外部资产和未决副作用由各自 owner 对账。
+Runtime PostgreSQL 与 Desktop SQLite 的基线重建范围仅限各自的执行数据库。当前部署使用 [Runtime 版本迁移](../../apps/backend/services/runtime/migrations)，已有数据库按已执行步骤升级。Desktop 打开既有 journal 时核验应用标识和 schema 版本，遇到不兼容的库会报错，保留原文件。
 
 ## Messages 查询与交互恢复
 
@@ -81,9 +81,9 @@ materialized step snapshot、分支 revision 与终态必须一致衔接；查�
 
 上述投递边界沿用 Eve `f96304c72` 的 `harness/kernel.ts` 和 `harness/generation-steering.ts`：已发布的回复保护当前 Turn，工具输入保护当前采样。Agent 回执采用 Codex `1145028ae4` 的默认唤醒语义，`core/src/agent/control/completion.rs` 发出的结果带 `trigger_turn=false`，`core/src/session/input_queue.rs` 将其保留在邮箱。Codex 在 `core/src/context_manager/normalize.rs` 为中断的工具调用配对模型输出。本项目以 journal 为恢复依据。Runtime 撤下未返回工具结果的 Call 时，在结算提交中记录中止原因；重建模型历史时，同一 Call ID 的工具结果取该原因。已有工具执行结果保留其冻结的模型输出。
 
-一个用户任务始终保持唯一 `turns.id`。Interaction settlement 不新建 Turn，也不依赖浏览器重放 assistant message；它唤醒持久 parked work，并在需要新进程 owner 时追加 `turn_attempts.attempt_epoch`。`model_runs` 与 `calls` 保存模型签发事实， `execution_attempts` 保存实际执行 owner 和 authority。lease、execution 和 workspace writer 绑定当前物理 attempt；只有匹配 subject、clearance 和 epoch 的 settlement 可以推进 waiting Turn。
+一个用户任务始终保持唯一 `session_turns.id`。Interaction settlement 不新建 Turn，也不依赖浏览器重放 assistant message；它唤醒持久 parked work，并在需要新进程 owner 时追加 `session_turn_attempts.attempt_epoch`。`session_model_runs` 与 `session_calls` 保存模型签发事实， `session_execution_attempts` 保存实际执行 owner 和 authority。lease、execution 和 workspace writer 绑定当前物理 attempt；只有匹配 subject、clearance 和 epoch 的 settlement 可以推进 waiting Turn。
 
-每个 attempt 在执行前写入不可变、无 secret 的 `turn_recovery_boundaries`：`step_index=-1` 是 attempt 入口，非负值是在每次模型请求前冻结的精确 step。它绑定 Session、history item/revision/digest、instruction/tool catalog/workspace digest、compactor version、remote binding，以及 provider/model、operation、reasoning、skills/plugin activation、单一 `authorizationMode`、非授权性 client capability 和 assistant item identity。tenant/workspace/user、派生的 sandbox profile 或产品 auth scope 不进入 boundary；secret-bearing capability 由宿主在恢复前重新解析或签发。
+每个 attempt 在执行前写入不可变、无 secret 的 `session_turn_recovery_boundaries`：`boundary_ordinal=-1` 是 attempt 入口，非负值是在每次模型请求前冻结的精确 step。它绑定 Session、history item/revision/digest、instruction/tool catalog/workspace digest、compactor version、remote binding，以及 provider/model、operation、reasoning、skills/plugin activation、单一 `authorizationMode`、非授权性 client capability 和 assistant item identity。tenant/workspace/user、派生的 sandbox profile 或产品 auth scope 不进入 boundary；secret-bearing capability 由宿主在恢复前重新解析或签发。
 
 Call 的稳定身份是 `(turn_id, call_id)`。executor 在进入 host code 前以当前 lease 原子 claim effect，并把 execution attempt 关联到不可变 Call。完整 canonical input digest 负责身份判等，redacted input 只用于观察。completed Call 可跨物理 attempt 返回已持久化结果；tool/input/authority 不一致直接冲突，任何结果未知的 started effect 都不能执行第二次。
 
@@ -117,66 +117,13 @@ workspace 是 Session 的持久文件状态，guest 是临时计算资源。物�
 
 ### Runtime server 数据库采用绿地建模
 
-Runtime PostgreSQL 只有 fresh `v1.0.0.0` baseline。它一次建立 logical Turn/physical owner、immutable settings、ModelRun、ContentPart、recovery boundary、Call、CallResult、ExecutionAttempt、Interaction、Response、PermissionGrant、Effect、Task、ChildSession、ContextChange、workspace/finalization 与 artifact facts；不存在运行时兼容链。ApprovalPlan 在 Interaction 打开时冻结 exact action/authority/policy/sandbox binding；Clearance 从已接受 Interaction 与该 binding 派生，running Attempt 再签发进程内 ExecutionPermit，三者都不另建可写真源。
+Runtime PostgreSQL 从 `v1.0.0.0` 基线顺序应用版本迁移。它一次建立 logical Turn/physical owner、immutable settings、ModelRun、ContentPart、recovery boundary、Call、CallResult、ExecutionAttempt、Interaction、Response、PermissionGrant、Effect、Task、ChildSession、ContextChange、workspace/finalization 与 artifact facts；不存在运行时兼容链。ApprovalPlan 在 Interaction 打开时冻结 exact action/authority/policy/sandbox binding；Clearance 从已接受 Interaction 与该 binding 派生，running Attempt 再签发进程内 ExecutionPermit，三者都不另建可写真源。
 
-Cloud PostgreSQL 与 Desktop SQLite 共享以下核心语义和同名核心列；可执行清单由 [`schemas/runtime/persistence-core.json`](../../schemas/runtime/persistence-core.json)在实现阶段同步：
+云端 PostgreSQL 和桌面 SQLite 使用同一份[持久化契约](../../schemas/runtime/persistence-core.json)。`session_commits` 按 Session 内的位置追加，一次状态转换的事实在同一事务提交。Turn、ModelRun、Call、Interaction 和正文的关系投影随提交更新。UIMessage 和 transcript 从这些事实重建。
 
-- `session_commits` 是 append-only 生命周期真源；一次 session-machine transition 的 facts 必须作为一个不可拆分 commit 追加；
-- 其他 Turn/ModelRun/ContentPart/Call/ExecutionAttempt/Interaction 核心表是与 commit 同事务更新、可由 commit stream 重建的查询投影，业务代码不得绕过 commit writer 直接修改投影；
+Session 当前设置、Turn 下一次采样的设置和已执行 ModelRun 的设置分别绑定明确的 revision。Web 端一次设置请求在同一事务内追加设置并推进有效指针，历史回复的模型归因由生成它的 ModelRun 决定。
 
-- Session、settings、Turn、Delivery、ModelRun、ContentPart 与 context checkpoint；
-- physical `turn_attempts` 和 per-model-call `model_runs`；
-- immutable `calls` 与 `execution_attempts`；
-- `interactions`、`responses`、`permission_grants`；
-- `effects` 与 `turn_recovery_boundaries`；
-- plugin/tool catalog snapshot。
-
-该 JSON contract 是跨宿主持久化 parity 的唯一清单； [`schema.ts`](../../apps/backend/services/runtime/src/infrastructure/persistence/schema.ts)和 [`journal.ts`](../../apps/frontend/apps/desktop/electron/runtime/journal.ts)分别实现 PostgreSQL 与 SQLite 物理类型、索引和事务，但不能新增宿主私有的核心状态或改变状态枚举。每个核心表/列、主外键和关键转换都必须由 contract test 同时约束两端；host-only 表只能引用核心身份，不能反向成为 Turn/Call/Interaction 真源。
-
-Session 的追加日志记录生命周期事实。读取端按事件顺序还原下列关系投影。
-
-| Session projection      | 本项目关系 owner                             |
-| ------------------- | -------------------------------------------- |
-| Session             | `sessions`                                   |
-| Delivery            | `deliveries`                                 |
-| Turn                | `turns`                                      |
-| Run（一次模型调用） | `model_runs`                                 |
-| Part                | `content_parts`                              |
-| Call                | `calls`                                      |
-| Interaction         | `interactions`                               |
-| Response            | `responses`                                  |
-| Task                | `tasks` 与父 `calls`                         |
-| Child               | `child_sessions` + `child_deliveries`        |
-| Change              | `context_changes`；checkpoint 只保存恢复快照 |
-
-Call 的执行细节由 `execution_attempts`、 `permission_grants` 和 `effects` 补充。它们扩展 Call 执行语义，不建立第二份 Session 或 transcript authority。
-
-`session_settings` 是 provider/model/reasoning/authorization 的不可变事实序列；Session current、Turn next-Run 与已执行 ModelRun 分别以显式指针绑定精确 revision，任何 owner 都不通过最大 revision 猜测当前值。 Web Chat 每次修改设置只提交一次会话请求。Cloud 在同一事务内追加 revision，并推进 Session current 与有效租约持有者的 next-Run 指针。`content_parts` 是 Runtime 正文的精确关系投影；UIMessage 与 transcript 只允许是从 commit stream 重建的读取投影，不能接收业务写入，也不建立旧 Item authority 表。普通 assistant UIMessage 的模型归因从 ModelRun settings 读取；feedback 只保存必要的不可变归因快照，不从 UIMessage metadata 回退。Cloud 只增加 lease、execution/workspace/file/outbox/task 等分布式协调表；Desktop 的本地状态只保存 host-specific metadata，Turn/Call/Interaction 状态从共享核心事实派生。
-
-聚合保持小而明确，不建设通用 event store。下表中的名字就是绿地终态名字；实现不得再用 Thread/Item/tool-prefixed aliases，也不得用双读或映射层保留旧词汇：
-
-| 逻辑对象 | 状态 | 持久语义 |
-| --- | --- | --- |
-| `sessions` | target core fact | current settings、selected Turn 与 commit cursor；UIMessage 是由 commits 重建的读投影，执行设置与宿主 mode 不重复存入 Session 行 |
-| `session_settings` | current | owner-attributed immutable revision；Session current、attempt next-step 与已执行 ModelRun 分别以显式 FK 指针绑定精确 revision |
-| `turns` | target core fact | Session 内的逻辑用户任务及终态；waiting 从 open Interaction 派生，数据库只允许一个 running Turn |
-| `turn_attempts` | current | 每次物理 owner 的单调 epoch、request/fingerprint、operation、history binding、waiting/终态 |
-| `turn_recovery_boundaries` | current | attempt 入口、每次模型调用前和等待交接时的不可变、无 secret reconstruction snapshot；绑定 execution/capability digest 与 history/instruction/catalog/workspace/compactor/remote generation |
-| `model_runs` | target core fact | 一次模型采样及其冻结 settings revision、请求和终态；物理恢复 owner 不改写该事实 |
-| `content_parts` | target core fact | Run 或 Turn 产生的完整 text/reasoning/result/file Part；流式 delta 不是恢复真源 |
-| `deliveries` | target core fact | message/answer/control 的 admitted/consumed/settled 生命周期；消费前可以没有 Turn，settlement 精确关联 subject |
-| `calls` | target core fact | `(turn_id, call_id)`、不可变 owner、tool、canonical input/digest、catalog revision、`runtime | client | provider` 执行 owner；持久后不可改写 |
-| `execution_attempts` | target core fact | 同一 Call 的受限/升级执行、authority/policy digest、clearance 来源 Interaction、physical owner、started/settled outcome |
-| `interactions` | target core fact | approval/question/sign-in/budget 的 subject、opened/settled facts 与 responder；park/resume 的唯一外部输入边界 |
-| `responses` | target core fact | 响应的 submitted/admitted/settled 生命周期、responder 与 outcome；重复或旧响应不能改写 Interaction |
-| `permission_grants` | target core fact | Turn/Session 范围的精确 authority 与撤销/过期；不等同 Call approval |
-| `effects` | target core fact | Call 的稳定 operation、claim、effect class、外部关联、completed/failed/unknown 与唯一 terminal result |
-| `context_checkpoints` | current | coverage/revision、source history revision/digest、instruction/catalog/workspace digest、compactor version、remote binding 与 estimated usage；不单独证明 effect 可恢复 |
-| `turn_leases` | current | 精确绑定当前 attempt 的 fencing token；过期只表示 owner 可替换，不表示副作用安全重放 |
-| Workspace file / save operation | current with limits | `session_files` 和 `session_file_save_operations` 拥有 stable path、content/path generation、etag、tombstone/save identity；recovery boundary 绑定当前 live workspace digest，跨 Storage 未决写回仍由 reconciliation 收敛 |
-| `workspace_effects` | current | 每个 attempt 对稳定文件的 immutable create/update/delete；固定 producer、tool call、base/result revision、path generation，不是通用 event store |
-| `artifact_occurrences` | current in Cloud | 一次显式 Agent publication 由 `(turn, attempt, tool_call_id, artifact_index)` 唯一定位，在文件保存事务中记录精确的 file、asset/revision/hash/path；仅属内部审计，不进入 public/shared file contract，Desktop 不复制该 ledger |
-| Sandbox attempt (`turn_sandbox_executions`) | current | 精确所属 `(turn_id, attempt_epoch, workspace_generation)`、restoring/active/finalizing/releasing、finalization summary、`retained | destroyed | resource_missing | superseded` 终态与持久 cleanup responsibility |
+契约列出共享表、列、物理类型和事实顺序。云端另保存租约、工作区文件、沙箱归属和产物发布记录。显式发布由 Turn、attempt、tool call 和产物序号定位，文件保存事务记录对应的不可变 Storage revision。跨服务保存失败由文件所属流程对账。核对两端实现可从 [PostgreSQL 契约测试](../../apps/backend/services/runtime/src/infrastructure/persistence/schema-contract.test.ts)和 [Desktop journal 测试](../../apps/frontend/apps/desktop/test/journal.test.ts)进入。
 
 当前由数据库约束/事务承担的不变量包括：每个 Session 至多一个 `waiting/running/cancel_requested` logical Turn；每个 Turn 的 attempt epoch 唯一且递增；每个需要 guest 的 attempt 原子取得更大的 Session workspace generation；lease、step 和 Sandbox 精确绑定 attempt；tool-call identity 只在 logical Turn 内稳定且输入不可变；live workspace path 在 Session 内唯一，旧 writer/attempt 不能推进当前文件；artifact occurrence 在受执行权保护的事务中记录发布的文件版本，发布内容相同的文件复用既有 revision；只有持有完整 immutable boundary 且 generation 未漂移的 replay-safe attempt 才能 claim recovery。跨 Storage/Sandbox/Workflow 的结果继续通过 intent + reconciliation 收敛，不伪造跨服务事务。
 
@@ -184,11 +131,11 @@ Cloud 恢复事务与 journal 写入事务都先锁定同一条 Session，再读
 
 `recovery boundary` 是以上权威行在 attempt admission、每次 ModelRun 前及物理 attempt 进入等待时冻结的 reconstruction snapshot，不复制 UIMessage transcript 或第二份可变状态机。云端先完成 sandbox 文件发布，再将当前历史和文件摘要与 waiting 状态写入同一事务。响应接手时继承这个等待点。恢复时交叉核对 Turn/attempt/journal/effect 与最后一个完整 boundary，并在进入模型前重新计算 context generation；stream chunk、Redis replay、provider response id、PID 与 Sandbox session id 都不能成为恢复真源。UIMessage 从 commit、Delivery、ContentPart、Call 与 CallResult 投影；客户端不能反向写入这份投影。
 
-一个用户任务只有一个 `turns.id`。Interaction settlement 沿用该身份；只有更换物理 owner 时才追加 `turn_attempts`。`model_runs`、`calls`、`execution_attempts` 和 `effects` 不允许恢复时把 terminal row 重置为 running；相同 identity 的异参写入直接冲突，unknown effect 只有对账或显式新操作可以推进。
+一个用户任务只有一个 `session_turns.id`。Interaction settlement 沿用该身份；只有更换物理 owner 时才追加 `session_turn_attempts`。`session_model_runs`、`session_calls`、`session_execution_attempts` 和 `session_effects` 不允许恢复时把 terminal row 重置为 running；相同 identity 的异参写入直接冲突，unknown effect 只有对账或显式新操作可以推进。
 
-本次明确授权的绿地范围以 fresh baseline 和确定性重建替代历史升级：Runtime PostgreSQL 删除并重建该 service 自有 database，Desktop 删除并重建当前身份分区的 Runtime SQLite。checksum 由唯一 `.0` 源重新生成，不能伪造已删除 step 的历史。这个授权不扩展到其他 service/database，也不授权应用启动时隐式清库；新基线建立后，后续变更重新遵循 append-only migration contract。
+Chat 的数据库保存产品映射、用户记忆和消息评价，详见 [Chat 业务说明](../微服务/chat.md)。
 
-Chat 只保留产品映射 schema。Workflow 使用自管理 PostgreSQL World 和官方 schema setup；Runtime 业务迁移与 World migration 分开执行、备份和恢复。
+Workflow 使用自管理 PostgreSQL World 和官方 schema setup；Runtime 业务迁移与 World migration 分开执行、备份和恢复。
 
 同一 Runtime image 必须同时包含：
 
@@ -238,9 +185,9 @@ durable Job 必须能跨正常部署继续：绑定 definition/release，兼容�
 
 完成门槛包括 Runtime/Chat tests 与 builds、三份 OpenAPI contract、transport codegen、fresh migration integration、service graph、K8s render、Single-VPS Compose、同一 Linux image 启动三个角色。类型检查或 mock 单测不能替代 Workflow World、Docker/gVisor/Kubernetes 与多进程故障验证。
 
-当前实现已要求 Chat 与 Runtime 复用稳定 `request_id`。Runtime 先按 workload caller 与请求键查询既有 Session：同键同 canonical fingerprint 返回原结果，同键异参明确冲突；该键不含 tenant/workspace/user，也不把 workspace 当进程锁、并发锁或请求唯一键。durable task 的 `(owner_service, owner_ref)` 同时绑定 type 与规范化 payload。业务 task row 也是持久 dispatch intent：`start()` 结果未知时保持 queued，周期恢复可启动候选 run，首个 `claimTaskStep` 原子绑定唯一 run，其他候选在副作用前失败。仍待补齐的 Session 边界是：Chat 尚未把创建/删除意图作为可恢复状态持久化，当前依靠稳定请求键重试和后续孤立 Session 回收收敛。该缺口应通过本地 saga 状态、reconciliation 和 cleanup 修复；跨数据库 ACID 不是目标，也不是完成标准。
+当前实现已要求 Chat 与 Runtime 复用稳定 `request_id`。Runtime 先按 workload caller 与请求键查询既有 Session：同键同 canonical fingerprint 返回原结果，同键异参明确冲突；该键不含 tenant/workspace/user，也不把 workspace 当进程锁、并发锁或请求唯一键。durable task 的 `(owner_service, owner_ref)` 同时绑定 type 与规范化 payload。业务 task row 也是持久 dispatch intent：`start()` 结果未知时保持 queued，周期恢复可启动候选 run，首个 `claimTaskStep` 原子绑定唯一 run，其他候选在副作用前失败。
 
-当前本地证据覆盖 Runtime/Chat 单测、两者构建、三份 OpenAPI/codegen、全仓 lint/typecheck、migration checksum、service graph、Kubernetes render 与 Single-VPS Compose 解析。Runtime 测试中的 PostgreSQL integration case 在未启用集成环境时跳过；真实 Postgres World 恢复、Docker/gVisor/Kubernetes guest 生命周期和同一 Linux image 三入口启动仍是部署验收项，不能由本地类型检查替代。
+PostgreSQL integration case 需要启用集成环境。真实 Postgres World 恢复、Docker/gVisor/Kubernetes guest 生命周期和同一 Linux image 三入口启动属于部署验收项。
 
 最低故障验收覆盖：创建映射中途崩溃、同键异参、跨 Session 引用、分页与追加竞争、断线后 step 补读、steer 与终态竞争、旧 owner 迟到写入、start 丢响应、step 重投、早到审批、取消/成功竞争、文件 CAS 冲突、保存失败回收及跨版本恢复。文档检查不能替代这些实现测试。
 

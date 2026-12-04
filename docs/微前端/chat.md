@@ -5,7 +5,7 @@
 ## 核心约定
 
 - 消息流使用 AI SDK v7 `useChat` + `DefaultChatTransport`，直接消费原生UIMessage SSE parts。
-- 交互只有 Send/Stop：持久化消息加载并确认 `active_run_id` 后才调用 `resumeStream()`；空闲会话不做探针。`GET /conversations/{id}/stream` 先完整 replay 当前 active message 的语义投影，再接同一 Run 的 live tail；`204 active-detached` 只以 2 秒起步、最长 30 秒退避重试轻量 GET，不轮询完整会话，`204 idle` 才一次性回退 PostgreSQL completed-step journal。重复 POST 遇到 `409 active_run_detached` 时转入同一 GET resume 流程。
+- 恢复云端消息流时，持久化消息加载并确认 `active_run_id` 后才调用 `resumeStream()`；空闲会话不做探针。`GET /conversations/{id}/stream` 先完整 replay 当前 active message 的语义投影，再接同一 Run 的 live tail；`204 active-detached` 只以 2 秒起步、最长 30 秒退避重试轻量 GET，不轮询完整会话，`204 idle` 才一次性回退 PostgreSQL completed-step journal。重复 POST 遇到 `409 active_run_detached` 时转入同一 GET resume 流程。
 - 云端和本地输入框在执行中及等待工具响应时均可修改模型、推理深度与授权策略。菜单显示已保存的选择。同一 Turn 下一次调用模型时读取最新选择，也接收已送达的补充输入。当前模型请求及其待审批工具调用沿用发起时的设置。
 - Stop 同时调用 `useChat.stop()` 与 run cancel API；前者断开本地 subscriber，后者才终止服务端 Agent。浏览器断连本身不再等价于 Stop。
 - cancel API 返回后重新读取持久化消息；未完成的 HTML/image/video/tool 卡片使用 `output-error`，todo 使用 `cancelled`，不得从历史消息继续渲染 loading。
@@ -15,7 +15,8 @@
 - active POST 与恢复 GET 返回 `x-agent-run-id`，用于 Stop 和执行轨迹查询；无本地 hub 时同时用 `x-agent-run-state: active-detached|idle` 消除 204 歧义。stream 内容仍完全遵循 AI SDK UIMessage 协议。
 - Cloud Plan 由 `tool-upload_artifacts` 批量结果投影成 `data-file`，携带稳定的运行时文件引用；后续 run 从服务端会话历史和 conversation-file registry 恢复。后端把该不可变 Plan 导入 `/workspace/sources/saved/<file_id>/`，runtime contract 要求先用 Bash 完整读取。Desktop Plan 直接保存在用户选择的本地 workspace，不经过上传或 `data-file`。执行结束后按钮变为“再次执行”而不是永久禁用，后续点击仍携带稳定 id，不依赖长对话里的旧计划内容。
 - `generate_images`、`generate_video` 和 Cloud `upload_artifacts` 的官方 tool output 保持普通工具生命周期；流层把其中已持久化的文件逐个投影为 `data-file` 正文 file tag，不再渲染图片/视频专用预览卡，也不复制成原生 `file` part。点击 tag 后统一由 Cloud 或本地 ArtifactPanel 预览、下载及在支持时编辑。Desktop 不注册上传工具；其他本地成果仍用 `./` 工作区相对 Markdown 链接打开同一面板。
-- HTML artifact 使用独立右侧普通 iframe，按浏览器原生语义开放脚本、模块、表单、存储、导航、Canvas/WebGL、Worker、媒体和交互能力，不维护 sandbox allow-list。完整正文经 Chat 的鉴权 file delivery facade 按需加载，不进入聊天消息。Markdown/Plan file id 在同一面板只读渲染。
+- 右侧面板按需取得会话文件。已存储的 HTML 加载为沙箱 iframe 的 `srcDoc`，签名资源 URL 用作相对路径的基准。预览允许脚本执行，隔离宿主页面的同源权限。具体边界由[预览组件](../../apps/frontend/packages/ai-elements/src/AiChat/artifact.tsx)和[预览测试](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatArtifactPreview.test.tsx)约束。
+
 - 图片和视频 Workflow 只返回内部 Ark 临时 URL；Cloud 在生成工具内写入 active sandbox 并走一次统一 artifact publication，Desktop 原子写入 workspace。URL 不进入会话，文件发布后投影统一文件引用，模型可引用该文件继续生成其他媒体。
 
 普通 CRUD 使用 `@repo/api`；禁止跨 MFE import，跨域通信使用 `@repo/runtime` 事件总线。

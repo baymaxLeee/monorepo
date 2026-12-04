@@ -50,7 +50,7 @@ active strong/snapshot Claim，或仍有效的 upload lease；仅知道 Asset/Re
 
 Agent 用 Bash 在稳定路径操作文件，通过 `upload_artifacts({ paths })` 按路径批量交付。宿主解析身份与版本，保留既有文件的并发校验。云端收尾自动持久化草稿，下一轮按原路径恢复。外部原件保留在只读 `sources/`。大文本的可选预览不阻断原件发布下载。执行资源与网络边界见 [Sandbox](../微服务/sandbox.md)。
 
-普通文件由主 Agent 在 Sandbox 中完成并逐个发布。HTML 内容与脚本归产物本身；预览宿主不按页数裁剪或改写模型文档。iframe 使用存储服务临时 URL 加载 HTML 并允许脚本执行，通过不授予 allow-same-origin 隔离宿主页面权限。
+普通文件由主 Agent 在 Sandbox 中完成并逐个发布。HTML 内容与脚本归产物本身；预览宿主不按页数裁剪或改写模型文档。预览按需读取存储的 HTML，以签名资源 URL 为相对路径基准，在允许脚本执行的隔离 iframe 中呈现。[预览行为测试](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatDocumentArtifactPanel.test.tsx)
 
 HTML 的浏览器依赖由产物作者负责交付。Bash 中安装包或访问 CDN 成功不代表预览浏览器能够访问；保存单个 HTML 也不会发布工作目录里的相邻文件。除平台明确提供的 runtime 外，优先将固定版本依赖打包并把必要 JS/CSS/资源内联到 HTML，同时处理传递 import、CSS url()、字体、worker 与 WASM；无法自包含的外部依赖须明确保留其联网要求。可选字体/样式提供本地退化，不臆造平台 runtime 地址。宿主不自动改写 HTML、代理任意 CDN 或放宽 iframe 隔离。此交付边界参考 OpenAI 的[嵌入式 UI 打包方式](https://developers.openai.com/plugins/build/chatgpt-ui#bundle-for-the-iframe)；执行环境联网权限与浏览器资源可达性是两个独立条件。
 
@@ -64,7 +64,7 @@ Storage 不提供仅依赖工作区身份、workload 身份或裸资源 ID 的�
 可以直接签发，但不能跳过 Claim。Capability 绑定 Asset、revision、可选变换、过期时间与 HMAC。
 浏览器直接访问 Storage 的 capability URL；Knowledge 不签名、不代理原件或媒体字节。
 
-ChatArtifactPreview 统一处理 URL 获取、文本下载、请求取消、失败展示与续签；HTML 使用沙箱 iframe 的 src，图片、音视频和 PDF 直接使用 URL，音视频使用 HTTP Range。Markdown 只读快照使用 Streamdown，其他文本/代码使用只读 CodeEditor，保持原始文本而不将 JSON 转换为对象。原件下载直接交给浏览器并使用 attachment disposition。Chat 会话文件透传 asset_id/revision_id，由 Runtime 验证会话权限后请求 Storage 签发；editable_source 标记的 Knowledge Markdown 从 Storage 加载原文交给 MarkdownEditor，编辑提交仍由 Knowledge 的文档接口负责。
+ChatArtifactPreview 统一处理 URL 获取、文本下载、请求取消、失败展示与续签；已存储的 HTML 通过沙箱 iframe 的 `srcDoc` 呈现，图片、音视频和 PDF 直接使用 URL，音视频使用 HTTP Range。Markdown 只读快照使用 Streamdown，其他文本/代码使用只读 CodeEditor，保持原始文本而不将 JSON 转换为对象。原件下载直接交给浏览器并使用 attachment disposition。Chat 会话文件透传 asset_id/revision_id，由 Runtime 验证会话权限后请求 Storage 签发；editable_source 标记的 Knowledge Markdown 从 Storage 加载原文交给 MarkdownEditor，编辑提交仍由 Knowledge 的文档接口负责。
 
 删除或分支会话只处理 Runtime 自己的 `session_file` 与 Claim intent；Knowledge source 文档拥有
 独立生命周期，不再通过旧内部 RPC 复制、清理或暂存媒体。Knowledge 在 source ingest 请求内同步

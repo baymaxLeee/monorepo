@@ -4,7 +4,7 @@
 
 ## 决策与事实源
 
-一次提交仍发布一个可回滚的 `sha-<commit>` 原子 release，但不再重建所有镜像。
+触发镜像工作流的提交使用一个可回滚的 `sha-<commit 前八位>` 标签发布整套镜像。仅修改 `docs/` 的 main push 不匹配该工作流的路径过滤器。
 [image-plan.mjs](../../scripts/image-plan.mjs) 是镜像清单、build context 和源码影响关系的
 事实源；[build-images](../../.github/workflows/build-images.yml) 只消费其动态 matrix。
 
@@ -26,13 +26,13 @@
 
 ## 发布和部署生命周期
 
-`build-images` 先通过 backend、frontend、tooling 与 contract gates，再并行 build/reuse，最终
+`build-images` 并行运行质量检查（`just ci-code`）与镜像计划，两者成功后启动所需的 build/reuse 作业，最终
 验证 GHCR 原子 release。它保存包含精确 commit、tag、build/reuse 集合的 `image-plan` artifact。
 
 [mirror-images](../../.github/workflows/mirror-images.yml) 只在 GHCR release 成功后运行。变更镜像
 从 GHCR 复制到运营配置的 OCI registry；未变化镜像在目标 registry 内 manifest retag。国内
 registry 的带宽和限流因此不阻塞 GHCR 构建，但仍是使用该 registry 自动部署前的强制门禁。
-现有 `TCR_*` 变量是运营 registry 的外部配置接口，host 可以是 TCR 或其他兼容 registry。
+`MIRROR_NAMESPACE` 启用镜像同步，`MIRROR_HOST` 指定兼容 registry，认证使用 `MIRROR_USERNAME` 和 `MIRROR_PASSWORD`。[Single-VPS 配置](../../infra/single-vps/README.md)
 
 [deploy-single-vps](../../.github/workflows/deploy-single-vps.yml) 从 mirror workflow artifact 读取原始
 commit 和 image tag，不使用可能已经前移的默认分支 HEAD。Compose 继续消费一个 `IMAGE_TAG`；

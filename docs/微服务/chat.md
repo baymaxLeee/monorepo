@@ -22,7 +22,7 @@ infrastructure 负责数据库与内部 HTTP adapter。Chat 变薄只减少业�
 Workflow。Chat 的执行类路由校验 product conversation scope 后，以 `X-Caller-Service: chat`
 调用 Runtime `/v1/sessions`，把模型、Media、plugin、Skill 与 Memory 解析为冻结的 tenant-neutral
 Turn capability，并透明转发响应流和取消信号。proxy adapter 不向 Runtime 转发任何 `X-Auth-*`；
-它只透传 `Content-Type`、`traceparent` 与 `tracestate`，并始终覆盖调用方传入的
+有需要时，Chat 从已鉴权的 scope 单独设置 `X-Authenticated-User-ID`。客户端请求头只透传 `Content-Type`、`traceparent` 与 `tracestate`，并始终覆盖调用方传入的
 `X-Caller-Service`、`X-Internal-Token`，避免浏览器输入伪造 workload identity。
 
 ## 数据与 API
@@ -34,8 +34,9 @@ Chat PostgreSQL 保存产品会话及其 Runtime 映射（`conversations`）和�
 
 写票、改票和撤销在同一事务中更新 `message_feedback_outbox`。配置 ClickHouse 导出的环境由 Chat 后台批量投递；不可用时保留待发送记录。分析读取 `chat_analytics.message_feedback`，该视图按版本取最新评分并排除撤销，含投票的云端会话删除后也会移除相应评分。该表独立于 OTel trace 保留策略。
 
-- `POST /conversations`：先创建 Runtime Session，再写入 product mapping；
-- `GET/PATCH/DELETE /conversations/{id}`：先按用户、tenant、workspace 校验本地映射，再读取或修改 Runtime Session；
+- `POST /conversations`：先持久化带请求键的产品会话和 Runtime 请求，再绑定返回的 Session ID；分叉沿用同一流程；
+- `GET/PATCH /conversations/{id}`：按用户、tenant、workspace 查询产品会话；详情合并 Runtime 投影，手动标题写入 Chat；
+- `DELETE /conversations/{id}`：先保存删除意图，Runtime 确认成功或返回 404 后才移除映射。失败保留意图，重试仍定位同一 Session；
 - `/conversations/{id}/*` 执行路由：把 product id 映射为 Runtime Session id 后流式代理；
 - `/memories/*`：由 Chat 保存 tenant/workspace/user-scoped 产品 Memory，并在 Turn 开始时投影为冻结内容；
 - `/local-inference/*`：保留 Web wire surface，Chat 完成业务授权与 provider/plugin capability 解析，Desktop Runtime 只消费 tenant-neutral 结果。
@@ -43,4 +44,4 @@ Chat PostgreSQL 保存产品会话及其 Runtime 映射（`conversations`）和�
 Chat 对外保留 `/conversations` 契约；Runtime 内部契约使用 `/v1/sessions`。边界、生命周期和三角色
 部署见 [Session Runtime ADR](../ADR/session-runtime.md)。
 
-验证：`just test backend/chat`、`just lint chat`、`just build chat`、`just sync` 和 `just check-repo`。
+验证：`just test backend/chat`、`just build chat`、`just sync` 和 `just check-repo`。

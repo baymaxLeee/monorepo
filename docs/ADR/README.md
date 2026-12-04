@@ -11,9 +11,9 @@
 | Go workspace、统一依赖、sqlc/pgx 与 AI-native 技术基线 | [go-service-platform](go-service-platform.md) |
 | Node.js、Python、Go 服务的内部 API 契约、生成 client 与 transport policy | [inner-api-transport](inner-api-transport.md) |
 | 主 Agent 的 Turn/Step、上下文、工具 catalog 与流 | [agent-runtime](agent-runtime.md) |
-| ToolCall、执行 Attempt、阻塞 Interaction、授权与恢复（绿地终态，实施中） | [tool-execution-and-interactions](tool-execution-and-interactions.md) |
+| ToolCall、执行 Attempt、阻塞 Interaction、授权与恢复 | [tool-execution-and-interactions](tool-execution-and-interactions.md) |
 | Agent 插件的 catalog、release、installation、activation、Turn snapshot 与 MCP 生命周期 | [agent-plugins](agent-plugins.md) |
-| Runtime App Server：统一 Session journal、Cloud/Desktop 持久化语义与 durable Job（绿地终态，实施中） | [session-runtime](session-runtime.md) |
+| Runtime App Server：统一 Session journal、Cloud/Desktop 持久化语义与 durable Job | [session-runtime](session-runtime.md) |
 | 本地/云端 Sandbox、文件、attempt fencing 与恢复边界 | [sandbox-execution-modes](sandbox-execution-modes.md) |
 | Chat UIMessage 协议、消息操作与呈现 | [chat-ui-protocol](chat-ui-protocol.md) |
 | Chat 活跃流的 materialized snapshot、live subscription 与 journal fallback | [chat-stream-resumption](chat-stream-resumption.md) |

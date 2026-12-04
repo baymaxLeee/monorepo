@@ -29,10 +29,7 @@ Storage 的 PostgreSQL database/role 与服务同名为 `storage`。字节卷使
 旧迁移器。大规模回填由数据所属服务实现可重入批处理，不占用发布 DDL 长事务。
 具体协议、恢复边界及验证入口见 [数据库迁移规范](../开发规范/database-migrations.md)。
 
-Admin、Canvas、Chat、Knowledge、Runtime、Storage 的一次性 v1 重构是已明确授权的
-fresh baseline 例外：这些服务只保留 `v1.0.0.0`，不读取旧 migration history 或业务数据。
-Canvas 事件表与触发器直接属于基线；Chat/Runtime 边界见
-[Session Runtime](session-runtime.md)。基线落地后的变更重新遵循不可变追加规则。
+Admin、Canvas、Chat、Knowledge、Runtime、Storage 的 v1 重构以 `v1.0.0.0` 建立基线。此后按服务追加步骤，部署以该服务版本目录中的 `checksums.yaml` 为准。例如 [Chat](../../apps/backend/services/chat/migrations/v1.0.0/checksums.yaml) 已追加评价和会话数据变更，[Runtime](../../apps/backend/services/runtime/migrations/v1.0.0/checksums.yaml) 已追加 Session 删除约束。
 
 ## 部署与密钥
 

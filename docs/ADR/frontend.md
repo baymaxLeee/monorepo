@@ -2,7 +2,7 @@
 
 状态：当前。React + Rspack + Module Federation，按真实 workspace 包名消费能力。
 
-Platform 是唯一用户入口、RouterProvider 和身份/应用准入边界。Remotes 暴露相对 `RouteObject[]`，页面 lazy module 导出 Component，不另建 Router。Admin 应用注册中心提供 base path、remote name、expose key 和 manifest entry；Platform 按导航发现/挂载路由，不静态导入 remote 业务代码。
+Platform 是 Web 与 Electron 共用的渲染入口、RouterProvider 和身份/应用准入边界。Remotes 暴露相对 `RouteObject[]`，页面 lazy module 导出 Component，不另建 Router。Admin 应用注册中心提供 base path、remote name、expose key 和 manifest entry；Platform 按导航发现/挂载路由，不静态导入 remote 业务代码。
 
 认证和 workspace/app 策略在 host router 执行，可见页面外壳由各 remote 自己拥有。拓扑按页面生命周期缓存；scope 切换重新判断访问权，不重复注册 remote。新增应用和可见性扩大在刷新后生效。
 
@@ -12,7 +12,7 @@ Platform 是唯一用户入口、RouterProvider 和身份/应用准入边界。R
 
 前端通用资源统一由 `@repo/shared` 发布：根入口只包含浏览器安全的运行时工具； `/typescript-config` 发布 TS7 基线；`/rspack` 与 `/mf-shared` 仅供 Node 构建配置使用。物理合包不改变这些入口的运行环境，浏览器源码不得导入构建期子路径。
 
-Host 提供 React、Router 与需要跨 MFE 身份一致的运行时单例；remote 不打包这些依赖的 fallback。UI/API 能力包保持普通 workspace 依赖，按需 tree-shake。重型编辑器/预览/终端通过子路径懒加载。共享清单以 [mf-shared](../../apps/frontend/packages/shared/config/mf-shared.mjs) 为准。
+Host 提供 React、Router 与需要跨 MFE 身份一致的运行时单例；remote 不打包这些依赖的 fallback。编辑器运行时由 remote 按需提供，具体共享方式由同一份构建配置决定。UI/API 能力包保持普通 workspace 依赖，按需 tree-shake。重型编辑器/预览/终端通过子路径懒加载。共享清单以 [mf-shared](../../apps/frontend/packages/shared/config/mf-shared.mjs) 为准。
 
 普通 API 经 `@repo/api` 的 axios 单例执行认证、refresh/retry 和错误通知；流式请求经 authFetch。根 `just sync` 从各服务 OpenAPI 直接生成 `packages/api/src/<service>-server.ts`（每服务一个文件，包含 operation、interface 和 enum）以及根入口，不经过模板或手写 facade。应用从 `@repo/api/<service>` 消费生成 API；只有认证刷新、SSE、blob、redirect/signed URL 等 OpenAPI 客户端不能替代的传输行为保留显式运行时代码。业务层不重复全局错误 toast。UI primitives 不反向依赖 API 或 runtime，业务 orchestration 放 feature/app。
 

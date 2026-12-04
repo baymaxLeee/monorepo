@@ -2,7 +2,7 @@
 
 Web 请求从 Platform 经过 Gateway 进入产品服务。以对话为例，Chat 校验会话权限，
 将产品 conversation 映射到云端 Runtime Session，代理消息流和取消请求。桌面本地
-执行由 Electron utility process 承载，与云端共用 Runtime 内核。
+执行由 Electron utility process 承载，与云端共用 Runtime 内核。本地 journal 使用 SQLite，云端 journal 使用 Runtime PostgreSQL。Chat 单独保存产品会话及其创建、分叉、删除意图。[会话边界](../ADR/session-runtime.md#session-与-chat-边界)
 
 | 查什么 | 事实源 |
 |---|---|

@@ -5,29 +5,7 @@
 Module Federation 2.0 + Rspack，配合 React Router data router。platform 是
 唯一浏览器入口和唯一 `RouterProvider`，按需加载多个 mfe-\* remote。
 
-```
-platform (host @ :3000)
-  ├── loads → admin  (remote @ :3001)  routes: /platform/admin/*
-  ├── loads → chat   (remote @ :3005)  routes: /platform/chat/*
-  └── loads → canvas (remote @ :3006)  routes: /platform/canvas/*
-```
-
-Capability packages（next-forge 风格，非业务服务模板）：
-`@repo/design-system` / `@repo/ai-elements` / `@repo/editors` / `@repo/viewers` /
-`@repo/api` / `@repo/runtime` / `@repo/shared`。拆包基线见
-`docs/baselines/`。
-
-## 现有模块
-
-| 模块      | 端口 | 路由                                                  | 后端          |
-| --------- | ---- | ----------------------------------------------------- | ------------- |
-| platform  | 3000 | `/`、`/login`、`/platform/*`                          | n/a           |
-| admin     | 3001 | 仅提供 `mf-manifest.json` / `remoteEntry.js` / chunks | admin service |
-| chat      | 3005 | 仅提供 `mf-manifest.json` / `remoteEntry.js` / chunks | chat service  |
-| canvas    | 3006 | 仅提供 `mf-manifest.json` / `remoteEntry.js` / chunks | canvas service |
-
-用户入口只有 platform。remote app 可以独立部署、独立启动 dev server，但 remote
-root URL 不是业务入口，也不提供状态页；本地与生产都通过 platform 路由渲染业务页面。
+Platform 从 Admin 应用注册中心取得 remote 的 manifest 和挂载路径。Admin、Chat 和 Canvas 独立构建，业务页面由 Platform 按导航加载。Electron 开发模式可加载 Platform URL，打包版从包内加载 Platform 和 remotes，两种入口复用同一套路由。[注册中心适配](../../apps/frontend/apps/platform/src/router/app-registry.ts) · [桌面发行说明](../../apps/frontend/apps/desktop/README.md)
 
 ## 通用规则
 
@@ -36,8 +14,7 @@ root URL 不是业务入口，也不提供状态页；本地与生产都通过 p
 - MFE 之间禁止互相 import(走 `@repo/runtime` 事件总线)。该约束由 `turbo boundaries`
   的 `app` tag 规则强制执行（`dependents.allow: []`），不只是文档约定
 - API 调用必须走 `@repo/api`(自动生成的类型化客户端从包入口统一导出)
-- platform 提供共享单例: react / react-dom / react-router-dom / zustand /
-  @tanstack/react-query / sonner / @repo/runtime / @repo/shared / @repo/observability
+- Platform 提供 React、Router 和跨应用共享的状态与运行时依赖。编辑器运行时由使用它的 remote 按需提供，具体分组见 [buildShared](../../apps/frontend/packages/shared/config/mf-shared.mjs)。
 - UI 包(`@repo/design-system` / `ai-elements` / `editors` / `viewers`)**不进 MF shared**,
   保持普通 workspace 依赖,让每个 app 按需 tree-shake
 - remote 使用 `import: false` 消费共享依赖，不打包 React、Router 或平台基础包的 fallback
@@ -86,4 +63,4 @@ platform Layout 订阅子应用路由状态。
 
 ## 添加新 MFE
 
-参见 `.agents/playbooks/new-mfe.md`。
+见[新增微前端 playbook](../../.agents/playbooks/new-mfe.md)。

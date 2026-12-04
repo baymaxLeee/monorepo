@@ -5,10 +5,8 @@
 
 ## Owner / 责任范围
 
-- DB 表：`model_providers`、`skills`、`skill_nodes`、`skill_published_nodes`、
-  `agent_plugin_catalog`、`agent_plugin_releases`、`agent_plugin_workspace_states`、
-  `agent_plugin_installations`（外加
-  `migration` 单行版本表）
+- Admin 拥有应用注册、模型 Provider、Skill 编辑与发布、插件目录与安装、Canvas 设置和权益包。表结构与资源清理意图见 [Admin 迁移](../../apps/backend/services/admin/migrations)，对应 HTTP 用例见[路由装配](../../apps/backend/services/admin/internal/api/http/router.go)。
+
 - 公开 HTTP API（gateway 前置鉴权，路径 `/api/admin-server/*`）：
   - `/providers` —— LLM Provider 管理（CRUD、`set-default`、`test`）
   - `/skills` —— Skill 工作区、文件懒加载、验证与发布

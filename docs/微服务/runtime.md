@@ -11,7 +11,7 @@
 
 Chat 只持有 Web 产品 conversation 元数据与 Runtime Session 映射。Runtime 业务数据使用 PostgreSQL `runtime`；Workflow World 使用独立的 `workflow` database 和官方迁移，不作为业务查询接口。
 
-绿地终态保持一个用户任务一个 logical `turns.id`。模型 Step、immutable ToolCall、
+一个用户任务在会话内保持同一逻辑 Turn ID。模型 Step、immutable ToolCall、
 ExecutionAttempt、Interaction/Response、PermissionGrant 与 ToolEffect 分别持久化；approval settlement
 唤醒原 Call，不由客户端重放 assistant message，也不要求模型产生权限重试调用。Call 在进入
 host code 前原子 claim effect，结果未知时 fail closed。
@@ -20,8 +20,7 @@ Cloud PostgreSQL 与 Desktop SQLite 以
 [`persistence-core.json`](../../schemas/runtime/persistence-core.json)共享同一核心模型；Cloud 只增加
 分布式 lease/workspace 协调，Desktop 只增加本地 host metadata。shared recovery classifier 从
 完整 model boundary、Call/Attempt/Interaction 和 effect facts 判定重新采样、恢复本地调用、保持
-等待、对账或中断。Runtime 不凭 Session 反查 tenant/workspace/user。绿地建模不保留旧 API/
-旧表双轨；fresh `v1.0.0.0` 与新 SQLite schema 由显式 reset 重建。详见
+等待、对账或中断。Runtime 不凭 Session 反查 tenant/workspace/user。云端按服务迁移目录顺序升级，Desktop 在打开既有 journal 时检查 schema 版本和应用标识。详见
 [交互恢复](../ADR/session-runtime.md#messages-查询与交互恢复)、
 [greenfield schema](../ADR/session-runtime.md#runtime-server-数据库采用绿地建模)和
 [工具执行](../ADR/tool-execution-and-interactions.md)。

@@ -17,9 +17,9 @@
   和 trace 传播。
 - 日志关联与跨服务 trace 统一使用 W3C `traceparent`；gateway 生成或透传后
   写回响应并继续传给下游服务，不维护私有 trace header。
-- 单 VPS 观测底座为 ClickHouse + OpenTelemetry Collector（docs/ADR/operations.md）。
-  第一版 trace 优先、7 天 TTL，不逐条保存 SSE token chunk，不默认保存完整
-  prompt / response 正文。
+## Telemetry
+
+前端观测 SDK 把 RUM 事件写入 `/rum/batch`，Telemetry 在 PostgreSQL 保存事件并提供错误与性能查询。运维 trace 通过 Collector 导入 ClickHouse，Telemetry 的 `/ops/traces` 读取这条链路。排查缺失事件时，应按数据类型定位存储和采集入口。[Telemetry 路由](../../apps/backend/services/telemetry/internal/api/http/router.go) · [单 VPS Collector 配置](../../infra/single-vps/otel-collector.yaml)
 
 ## 服务文档
 

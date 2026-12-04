@@ -20,9 +20,9 @@ active 投影不是累计 wire log：文本、reasoning 和 partial tool input d
 
 本仓库保持唯一共享 Runtime Turn/Step 状态机和官方 UIMessage transport；AI SDK 负责单个模型 Step 与消息原语，不拥有跨 Step 的持久执行状态。AI SDK `DefaultChatTransport` 的默认 replay 模式要求从 `start` 开始的完整 stream；裁掉头部后的 Redis tail 不是合法 replay。Runtime 因此将活动 Turn 的 journal 快照投影为官方 UIMessage chunks 的 materialized projection，而不是引入自定义 cursor、客户端 merge 协议或第二套 tool/message 状态机。projection 只负责 live 连接交接，不参与执行准入、取消、finalization 或 cold recovery。
 
-GET 的 `204` 必须由 header 区分状态。本地 hub 缺失但 PostgreSQL 仍有 running/cancel_requested Turn 时返回 `x-agent-run-state: active-detached` 和 `x-agent-run-id`；客户端只周期重试轻量 GET `/stream`，不周期读取完整会话。没有 running/cancel_requested Turn 时返回 `x-agent-run-state: idle`，客户端才一次性补读 PostgreSQL completed-step/terminal journal。orphan recovery 领取新 attempt 后建立新的 hub。live projection 的丢失只降低到 journal 恢复粒度，绝不能取消 Turn、伪造终态或阻塞 finalizer。
+GET 的 `204` 必须由 header 区分状态。最新 Turn 正在运行、对应 attempt 可跟踪，但本进程没有该 attempt 的 hub 时返回 `x-agent-run-state: active-detached` 和 `x-agent-run-id`；客户端只周期重试轻量 GET `/stream`，不周期读取完整会话。没有可接入的运行中 attempt（包括等待交互）时返回 `x-agent-run-state: idle`，客户端才一次性补读 PostgreSQL completed-step/terminal journal。orphan recovery 领取新 attempt 后建立新的 hub。live projection 的丢失只降低到 journal 恢复粒度，绝不能取消 Turn、伪造终态或阻塞 finalizer。
 
-正常 SSE 结束后，Chat 读取一次会话详情，通过 schema 校验并核对版本与当前订阅后，只更新 revision、运行状态和 Interaction bindings，不替换已增量渲染的消息，也不以临时 transport metadata 与持久 metadata 的差异阻断后续执行。若下一轮已启动，只追加该轮已持久化的用户输入，再订阅该轮完整 replay；此前消息保留原对象。已切换会话或开始新操作时丢弃迟到的读取结果。首次加载、显式历史选择以及断线/失败后的终态恢复仍可从 journal hydration。
+正常 SSE 结束后，Chat 读取一次会话详情，通过 schema 校验并核对版本与当前订阅后，只更新 revision、运行状态和 Interaction bindings，不替换已增量渲染的消息，也不以临时 transport metadata 与持久 metadata 的差异阻断后续执行。若下一轮已启动，只追加该轮已持久化的用户输入，再订阅该轮完整 replay；此前消息保留原对象。同一 Turn 已进入更高的 attempt epoch 时也重新订阅，避免漏掉交接后的输出。已切换会话或开始新操作时丢弃迟到的读取结果。首次加载、显式历史选择以及断线/失败后的终态恢复仍可从 journal hydration。
 
 精确重复 POST 在本进程有 hub 时订阅同一 Run；若 PostgreSQL 表明 Run active 但本进程没有 hub，则返回 `409 active_run_detached` 和同一组 run headers，客户端转入上述 GET resume 探针。已结束或等待客户端输入的 Turn 返回 `409 run_settled`，客户端读取 journal。它不能返回空的成功 SSE，因为空成功无法区分“仍在别处运行”和“已经结束”。
 
@@ -40,11 +40,12 @@ GET /stream
   -> atomically snapshot active semantic chunks and register subscriber
   -> replay from start, then forward the same Run's live tail
   -> active Turn but no local hub: 204 active-detached, retry lightweight GET
-  -> no unfinished Turn: 204 idle, hydrate PostgreSQL journal once
+  -> no streamable attempt (including waiting): 204 idle, hydrate PostgreSQL journal once
 
 duplicate POST
   -> local hub exists: subscribe to the same Run
   -> active Turn but no local hub: 409 active_run_detached, then use GET resume
+  -> previously accepted request has settled: 409 run_settled, hydrate journal
 ```
 
 浏览器断线不是用户取消。只有显式 Stop、服务端取消或执行故障传播 Run AbortSignal。Runtime 进程在终态提交前消失时，lease/orphan recovery 根据 attempt envelope、journal step 和 effect 事实恢复或解释为 interrupted；stream chunk、HTTP subscriber 和 Redis key 都不是恢复输入。

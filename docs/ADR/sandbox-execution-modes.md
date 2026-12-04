@@ -379,7 +379,7 @@ Storage 不决定业务文件的“当前内容”。跨服务不假设数据库
 
 ### Greenfield schema
 
-Runtime server 数据库按 [Session Runtime 的绿地模型](session-runtime.md#runtime-server-数据库采用绿地建模) 维护稳定 workspace path、Session 单调 `workspace_generation`、tombstone、Asset/revision 引用与 execution fencing。唯一 fresh `v1.0.0.0` baseline 同时建立 `turn_sandbox_executions` 的 attempt/generation、finalization summary 和 terminal outcome，`workspace_effects` 的 immutable create/update/delete，以及 `artifact_occurrences` 对文件和不可变 Storage revision/hash/path 的精确关联；不存在 `.1/.2` 双轨或旧 sandbox contract。路径从创建时即经过安全分量、长度和唯一性校验；同名文件不能静默覆盖。
+Runtime server 数据库按 [Session Runtime 的绿地模型](session-runtime.md#runtime-server-数据库采用绿地建模) 维护稳定 workspace path、Session 单调 `workspace_generation`、tombstone、Asset/revision 引用与 execution fencing。初始基线建立 `session_turn_sandbox_executions` 的 attempt/generation、finalization summary 和 terminal outcome，`session_workspace_effects` 的 immutable create/update/delete，以及 `session_artifact_occurrences` 对文件和不可变 Storage revision/hash/path 的精确关联。路径从创建时即经过安全分量、长度和唯一性校验；同名文件不能静默覆盖。
 
 ## 用户编辑与 Agent 感知
 
@@ -486,7 +486,7 @@ Runtime server 数据库按 [Session Runtime 的绿地模型](session-runtime.md
 - Cloud [Session journal](../../apps/backend/services/runtime/src/infrastructure/persistence/session-journal.ts) 与 Desktop [journal](../../apps/frontend/apps/desktop/electron/runtime/journal.ts) 都在进入 host code 前原子 claim Effect，并从同一 semantic commit journal 重放 completed 结果；完整 canonical input digest/tool identity 改变会拒绝，redacted input 只供观察，结果未知的 claimed Effect 必须 reconciliation，不能再次执行。shared [recovery classifier](../../packages/agent-runtime/src/session/recovery/interrupted-step.ts) 只从 Session projection 输出恢复 action；两端按 action 原子 claim 新 physical attempt 并重新进入同一 Kernel，Cloud 额外先清理旧 Sandbox 并校验 generation。
 - [Desktop sandbox](../../apps/frontend/apps/desktop/electron/sandbox.ts) 从 attempt profile 编译 Seatbelt，只允许随机 localhost proxy port；[Desktop network proxy](../../apps/frontend/apps/desktop/electron/runtime/network-proxy.ts) 对真实 HTTP/CONNECT 请求实施 managed/public endpoint policy。[Cloud sandbox contract](../../apps/backend/services/runtime/src/sandbox/contracts.ts) 强制携带 attempt、sandboxed、permission profile、process identity 和 `managed(endpoints) | public` network policy。Linux [runner](../../apps/backend/services/runtime/sandbox-assets/runtime/runner.py) 从只读根构造 bubblewrap 文件视图，并启动随机 Basic-token 的逐命令 broker；broker 校验 endpoint 后签发短期 HMAC capability，[gateway ACL helper](../../apps/backend/services/runtime/sandbox-assets/proxy/endpoint_auth.py) 再核对 protocol、host、port 与 expiry。broker 拒绝立即记录带 environment 的 typed violation 并终止原进程；进程完成后关闭所有 broker 连接。不存在的 deny path 若位于可写父目录下会在启动前 fail closed。Docker 的 `seccomp=unconfined + systempaths=unconfined` 与 Kubernetes 的 `seccompProfile: Unconfined + procMount: Unmasked` 只服务于不含 `SYS_ADMIN` 的 trusted runner 启动 user/mount/PID namespace 和 fresh procfs；bubblewrap 随后清空 capabilities，guest helper 在 `exec bash` 前设置 `PR_SET_NO_NEW_PRIVS` 并加载命令级 libseccomp。两种网络 policy 都拒绝 ptrace、跨进程内存、keyring request 与 io_uring；任一加固步骤失败都返回 `sandbox-unavailable`，不执行命令。
 
-旧枚举、raw-command regex、schema 和 UI 值已经删除；不双读、不保留旧执行入口。PostgreSQL 由唯一 fresh `v1.0.0.0` 直接创建 `authorization_mode` 与 immutable `session_settings`，SQLite v11 也只创建三档 mode；两端都不执行旧 pair 转换，非 fresh/非 v11 数据必须在明确范围内 reset。云端 run/workspace lifecycle、本地 Thread/Turn/journal、Storage 文件权威、guest runner 的幂等与清理机制继续保留，并从 orchestrator 接收 frozen authorization 和 attempt authority。
+云端授权设置随 Runtime 版本迁移建立；Desktop 按[共享持久化契约](../../schemas/runtime/persistence-core.json)安装本地 journal。打开已有库时检查应用标识和版本，不兼容的库会报错并保留文件。
 
 当前残余边界不是兼容工作：
 
@@ -499,7 +499,7 @@ Runtime server 数据库按 [Session Runtime 的绿地模型](session-runtime.md
 
 所有权落点：Runtime 负责云端 Session、消息、文件路径/引用、Agent loop、durable Job 与编辑协调；Admin 保留配置和 provider secret；Gateway 仅执行认证与路由；Storage 负责内容与保留；Runtime sandbox role 负责云端实例、进程及文件桥；本地运行时负责本地会话、Agent loop、工具及 OS 隔离。Chat 只保留 Web 产品投影。前端消费明确的文件和执行结果；新增流字段须遵守 [UIMessage 契约](../../schemas/streaming/chat-uimessage-stream.md)。
 
-整体重构不保留旧会话/run 混合语义、旧 API、旧工具调用形式、临时目录布局或旧 sandbox 状态的兼容层。Runtime server 的唯一 baseline 直接定义 settings/Turn/attempt/effect、Session workspace generation、Sandbox terminal ledger、workspace effect 与 artifact occurrence；Desktop v11 直接定义同一十二表核心。Chat 仍只保存产品映射，运行时本身不偷偷清库。
+Cloud 的工作区、沙箱终态与产物发布记录由 Runtime 持久化，Desktop 的本地存储边界见 [Session Runtime](session-runtime.md#runtime-server-数据库采用绿地建模)。
 
 | 验收场景 | 应观察到的结果 |
 | --- | --- |

@@ -4,7 +4,7 @@
 `just push` 检查工作树、提交、远端 main 祖先关系和目标分支能否快进，
 再推送固定 SHA。这样可以复用开发期间的验证，也防止把检查之后移动的 HEAD 当作发布对象。
 
-远端 build-images 对推送的 SHA 执行 `just ci-code`。本地需要诊断时，
+触发 [build-images](../../.github/workflows/build-images.yml) 时，远端对该 SHA 执行 `just ci-code`。本地需要诊断时，
 `just ci-plan` 展示影响范围，`just ci` 执行检查并留下日志。排查质量、
 镜像发布和部署问题时，分别核对对应 job 的结果。
 

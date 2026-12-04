@@ -79,12 +79,4 @@ Runtime sandbox role 单独持有容器/Pod 控制权限，runtime-server 只持
 
 ## Agent harness 的共享判断
 
-| 能力 | 真实消费者 | 决策 |
-| --- | --- | --- |
-| SDK 主循环、固定提示词组装、step 策略 | Runtime server、Electron utility host | 共享 `packages/agent-runtime` 实现，不维护本地专属循环 |
-| Tool manifest、ToolOutcome、Bash 定义、审批策略 | 同上，结果由同一 Chat UI 消费 | 共享实现；环境只注入命令执行适配器，UI 不按执行位置分支 |
-| IAM、模型凭据与转发 | Runtime 模型访问层、Electron relay transport | Runtime 解析服务端凭据，Electron 仅消费受限推理协议；不将身份/数据库抽进 harness |
-| 工作区与消息持久化 | 云端 Storage/PostgreSQL、本地磁盘/SQLite | 各宿主负责 I/O 和清理，保留文件与会话；不复制 Agent 决策策略 |
-
-共享包由根 pnpm workspace 管理；Runtime server 与 Electron 都通过声明的 `workspace:*` 依赖消费。包只依赖 SDK 和 schema 基础设施，不引用服务、Electron 或数据库；根 Turbo 边界把它标记为 runtime capability。
-库的消费者必须通过声明依赖进入 affected checks 和镜像构建计划。
+Cloud Runtime server 和 Electron utility process 都通过 `@repo/agent-runtime` 的 `createSessionRuntime` 组装交互内核。宿主负责模型传输、工作区、持久化和进程资源。共享包通过 workspace 依赖进入两端的测试与构建选择。执行所有权和宿主接口由 [Agent Runtime ADR](agent-runtime.md)维护。
