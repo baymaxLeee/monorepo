@@ -1,14 +1,22 @@
 import type { AuthSession, AuthUser } from "@repo/api/iam";
-import { getDesktopBridge } from "@repo/runtime/desktop";
 
 type StoredAuthSession = AuthSession;
 type StoredAuthUser = AuthUser;
-const sessionState = {
-  accessToken: null as string | null,
-  expiresAt: null as string | null,
-  currentUserStorage: null as string | null,
-  currentUser: null as AuthUser | null,
-};
+interface SessionState {
+  accessToken: string | null;
+  expiresAt: string | null;
+  currentUserStorage: string | null;
+  currentUser: AuthUser | null;
+}
+
+const SESSION_STATE = Symbol.for("@repo/platform/session-state");
+const sharedGlobal = globalThis as typeof globalThis & { [SESSION_STATE]?: SessionState };
+const sessionState = (sharedGlobal[SESSION_STATE] ??= {
+  accessToken: null,
+  expiresAt: null,
+  currentUserStorage: null,
+  currentUser: null,
+});
 
 const LEGACY_ACCESS_TOKEN_KEY = "platform.access_token";
 const LEGACY_EXPIRES_AT_KEY = "platform.access_token_expires_at";
@@ -63,12 +71,6 @@ export function commitSession<T extends StoredAuthSession>(session: T): T {
   sessionState.currentUserStorage = JSON.stringify(sessionState.currentUser);
   writeStorage(USER_KEY, sessionState.currentUserStorage);
   notifySessionChange(sessionState.currentUser);
-  void getDesktopBridge()
-    ?.bindSession(session.accessToken, session.expiresAt)
-    .catch(() => {
-      // The native host retains the failed binding result and rejects local
-      // operations. Web authentication remains usable for cloud conversations.
-    });
   return session;
 }
 
@@ -80,9 +82,6 @@ export function clearSession(): void {
   purgeLegacyTokenKeys();
   writeStorage(USER_KEY, null);
   notifySessionChange(null);
-  void getDesktopBridge()
-    ?.clearSession()
-    .catch(() => undefined);
 }
 
 function purgeLegacyTokenKeys(): void {

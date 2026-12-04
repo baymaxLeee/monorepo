@@ -76,12 +76,12 @@ export interface FileTab {
 export type FileChange = FileChangeCreate | FileChangeDelete | FileChangeRename | FileChangeMove | FileChangeUpdate;
 
 export interface FileWorkspaceRef {
-  /** 获取当前完整文件树 */
+  /** 获取当前完整文件树快照 */
   getTree: () => FileNode[];
   /** 对比基线树与当前树，返回最小变更集 */
   getChanges: () => FileChange[];
-  /** 将当前树设为新的基线（保存成功后调用，避免重复上报已保存的变更） */
-  resetBaseline: () => void;
+  /** 服务端确认一项变更后，仅将该变更推进到已保存基线。 */
+  commitChange: (change: FileChange) => void;
 }
 
 /**

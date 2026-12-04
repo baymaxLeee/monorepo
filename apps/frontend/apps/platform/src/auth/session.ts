@@ -28,48 +28,115 @@ export function onSessionChange(handler: (user: AuthUser | null) => void): () =>
   return onTransportSessionChange(handler);
 }
 
+interface SessionCoordinator {
+  epoch: number;
+  desktopMutation: Promise<void>;
+  refreshPromise: Promise<AuthSession | null> | null;
+}
+
+const SESSION_COORDINATOR = Symbol.for("@repo/platform/session-coordinator");
+const sharedGlobal = globalThis as typeof globalThis & { [SESSION_COORDINATOR]?: SessionCoordinator };
+const coordinator = (sharedGlobal[SESSION_COORDINATOR] ??= {
+  epoch: 0,
+  desktopMutation: Promise.resolve(),
+  refreshPromise: null,
+});
+
+function beginSessionOperation(): number {
+  coordinator.epoch += 1;
+  return coordinator.epoch;
+}
+
+function staleSessionOperation(): DOMException {
+  return new DOMException("Session operation was superseded", "AbortError");
+}
+
+function syncDesktopSession(epoch: number, session: AuthSession | null): Promise<void> {
+  coordinator.desktopMutation = coordinator.desktopMutation.then(async () => {
+    if (epoch !== coordinator.epoch) return;
+    const desktop = getDesktopBridge();
+    if (!desktop) return;
+    try {
+      if (session) {
+        await desktop.bindSession(session.accessToken, session.expiresAt);
+      } else {
+        await desktop.clearSession();
+      }
+    } catch {
+      // The native host retains its failed binding result and rejects local
+      // operations. Web authentication remains usable for cloud conversations.
+    }
+  });
+  return coordinator.desktopMutation;
+}
+
+async function commitCurrentSession(epoch: number, session: AuthSession): Promise<AuthSession> {
+  if (epoch !== coordinator.epoch) throw staleSessionOperation();
+  commitSession(session);
+  await syncDesktopSession(epoch, session);
+  if (epoch !== coordinator.epoch) throw staleSessionOperation();
+  return session;
+}
+
 export async function register(input: RegisterInput): Promise<AuthSession> {
-  return commitSession(await registerRequest(input));
+  const epoch = beginSessionOperation();
+  return commitCurrentSession(epoch, await registerRequest(input));
 }
 
 export async function login(input: LoginInput): Promise<AuthSession> {
-  return commitSession(await loginRequest(input));
+  const epoch = beginSessionOperation();
+  return commitCurrentSession(epoch, await loginRequest(input));
 }
 
 export async function logout(): Promise<void> {
+  const epoch = beginSessionOperation();
   try {
     await logoutRequest();
   } finally {
-    clearSession();
+    if (epoch === coordinator.epoch) {
+      clearSession();
+      await syncDesktopSession(epoch, null);
+    }
   }
 }
 
-let refreshPromise: Promise<AuthSession | null> | null = null;
-
 export async function refreshSession(): Promise<AuthSession | null> {
-  if (refreshPromise) return refreshPromise;
-  refreshPromise = (async () => {
+  if (coordinator.refreshPromise) return coordinator.refreshPromise;
+  const epoch = beginSessionOperation();
+  coordinator.refreshPromise = (async () => {
     const desktop = getDesktopBridge();
     // Native refresh remains the owner when running in the desktop host.
     try {
       const session = desktop
         ? ((await desktop.refreshSession()) as AuthSession)
         : await refreshSessionRequest({ skipErrorNotify: true });
-      return commitSession(session);
+      return await commitCurrentSession(epoch, session);
     } catch {
-      clearSession();
+      if (epoch === coordinator.epoch) {
+        clearSession();
+        await syncDesktopSession(epoch, null);
+      }
       return null;
     }
   })().finally(() => {
-    refreshPromise = null;
+    coordinator.refreshPromise = null;
   });
-  return refreshPromise;
+  return coordinator.refreshPromise;
 }
 
 /** Bind the session to a different active workspace (must be an active membership).
  * Rotates the refresh token and returns a freshly scoped session. */
 export async function switchActiveWorkspace({ workspaceId }: { workspaceId: string }): Promise<AuthSession> {
-  return commitSession(await switchActiveWorkspaceRequest({ workspaceId }));
+  const expectedUserId = getCurrentUser<AuthUser>()?.id;
+  const epoch = beginSessionOperation();
+  const session = await switchActiveWorkspaceRequest({ workspaceId });
+  if (
+    (expectedUserId !== undefined && session.user.id !== expectedUserId) ||
+    session.user.activeWorkspace?.workspaceId !== workspaceId
+  ) {
+    throw new Error("工作区切换响应与当前会话不匹配");
+  }
+  return commitCurrentSession(epoch, session);
 }
 
 export async function bootstrapSession(): Promise<AuthUser | null> {

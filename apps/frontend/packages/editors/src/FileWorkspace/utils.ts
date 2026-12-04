@@ -86,6 +86,59 @@ export function patchNode(tree: FileNode[], id: string, patch: Partial<FileNode>
   });
 }
 
+function removeNode(tree: FileNode[], id: string): { tree: FileNode[]; node: FileNode | null } {
+  for (let index = 0; index < tree.length; index++) {
+    const candidate = tree[index]!;
+    if (candidate.id === id) {
+      return { tree: [...tree.slice(0, index), ...tree.slice(index + 1)], node: candidate };
+    }
+    if (candidate.children) {
+      const removed = removeNode(candidate.children, id);
+      if (removed.node) {
+        const next = [...tree];
+        next[index] = { ...candidate, children: removed.tree };
+        return { tree: next, node: removed.node };
+      }
+    }
+  }
+  return { tree, node: null };
+}
+
+function insertNode(tree: FileNode[], parentId: string | null, node: FileNode): FileNode[] {
+  if (parentId === null) return [...tree, { ...node, parent_id: null }];
+  return tree.map((candidate) => {
+    if (candidate.id === parentId) {
+      return { ...candidate, children: [...(candidate.children ?? []), { ...node, parent_id: parentId }] };
+    }
+    return candidate.children ? { ...candidate, children: insertNode(candidate.children, parentId, node) } : candidate;
+  });
+}
+
+/** Advance a persisted baseline by exactly one server-confirmed change. */
+export function applyFileChange(tree: FileNode[], change: FileChange): FileNode[] {
+  switch (change.action) {
+    case ChangeAction.CREATE:
+      return insertNode(tree, change.parent_id, {
+        id: change.id,
+        name: change.name,
+        type: change.type,
+        parent_id: change.parent_id,
+        ...(change.type === "directory" ? { children: [] } : {}),
+        ...(change.content === undefined ? {} : { content: change.content }),
+      });
+    case ChangeAction.DELETE:
+      return removeNode(tree, change.id).tree;
+    case ChangeAction.RENAME:
+      return patchNode(tree, change.id, { name: change.name });
+    case ChangeAction.UPDATE:
+      return patchNode(tree, change.id, { content: change.content });
+    case ChangeAction.MOVE: {
+      const removed = removeNode(tree, change.id);
+      return removed.node ? insertNode(removed.tree, change.parent_id, removed.node) : tree;
+    }
+  }
+}
+
 /**
  * 对比基线树与当前树，生成最小 FileChange 变更集。
  * DELETE 只报告被删除子树的根节点；CREATE 按父→子排序确保可顺序重放。

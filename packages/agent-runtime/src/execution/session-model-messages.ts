@@ -159,16 +159,6 @@ async function modelCallOutput(
   call: CallRow,
   options: SessionModelMessageProjectionOptions,
 ): Promise<ToolResultOutput> {
-  // A lifecycle closure has a reason but no tool execution result to convert.
-  if (
-    (call.outcome === "abandoned" || call.outcome === "interrupted") &&
-    call.reason !== undefined &&
-    call.terminalAttemptId === undefined &&
-    call.modelOutput === undefined &&
-    call.modelOutputRef === undefined
-  ) {
-    return { type: "error-text", value: call.reason };
-  }
   const frozen =
     call.modelOutput ??
     (call.modelOutputRef === undefined

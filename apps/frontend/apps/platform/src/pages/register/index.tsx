@@ -52,7 +52,7 @@ type RegisterValues = z.infer<typeof registerSchema>;
 function RegisterPage() {
   const navigate = useNavigate();
   const setUser = usePlatformStore((state) => state.setUser);
-  const lastCheckedName = useRef<string | null>(null);
+  const nameValidationRef = useRef(0);
   const [workspaces, setWorkspaces] = useState<WorkspaceSummary[]>([]);
   const [workspacesError, setWorkspacesError] = useState<string | null>(null);
   const form = useForm<RegisterValues>({
@@ -87,6 +87,7 @@ function RegisterPage() {
   }, []);
 
   async function validateNameAvailable(name: string) {
+    const validation = ++nameValidationRef.current;
     const normalized = name.trim().toLowerCase();
     const parsedName = registerSchema.shape.name.safeParse(name);
     if (!parsedName.success) {
@@ -98,7 +99,9 @@ function RegisterPage() {
 
     try {
       const result = await checkAccountAvailability({ account: normalized });
-      lastCheckedName.current = normalized;
+      if (validation !== nameValidationRef.current || form.getValues("name").trim().toLowerCase() !== normalized) {
+        return false;
+      }
       if (!result.available) {
         form.setError("name", { message: "名称已被使用" });
         return false;
@@ -106,18 +109,18 @@ function RegisterPage() {
       form.clearErrors("name");
       return true;
     } catch (err) {
-      form.setError("name", { message: getErrorMessage(err, "名称校验失败") });
+      if (validation === nameValidationRef.current && form.getValues("name").trim().toLowerCase() === normalized) {
+        form.setError("name", { message: getErrorMessage(err, "名称校验失败") });
+      }
       return false;
     }
   }
 
   async function onSubmit(values: RegisterValues) {
     const normalizedName = values.name.trim().toLowerCase();
-    if (lastCheckedName.current !== normalizedName) {
-      const available = await validateNameAvailable(values.name);
-      if (!available) {
-        return;
-      }
+    const available = await validateNameAvailable(values.name);
+    if (!available) {
+      return;
     }
 
     try {
@@ -172,7 +175,7 @@ function RegisterPage() {
                         void validateNameAvailable(event.target.value);
                       }}
                       onChange={(event) => {
-                        lastCheckedName.current = null;
+                        nameValidationRef.current += 1;
                         field.onChange(event);
                       }}
                     />

@@ -71,9 +71,11 @@ hostExecutionId + hostIncarnation + hostCapabilityDigest
 | 无 Host record，Effect 仍 claimed          | `not-started`，结算为 interrupted；不在恢复函数里偷偷执行 |
 | 当前可查询 owner 仍 running                | 等待同一 owner                                            |
 | completed / failed / cancelled             | 使用已存证据提交唯一 CallResult                           |
-| 旧 incarnation running、身份冲突或证据缺失 | `unknown`，禁止盲目重放                                   |
+| 旧 incarnation running、身份冲突或证据缺失 | `unknown`，禁止盲目重放；冻结结果要求模型先检查操作是否已发生 |
 
 Host completed evidence 必须同时保存 raw output 与冻结后的 `modelOutput`。正常执行、恢复、模型历史和 compaction 都读取同一 `modelOutput`；工具升级或 UI 转换不能重写过去模型看到的结果。
+
+模型签发的 `call.settled` 必须携带 `modelOutput`、`modelOutputRef` 或同批 `outputOf`；共享 checker 在 journal append 前拒绝缺失结果的 commit。journal-native denial、级联 interruption/abandonment 和 Host recovery 都在各自 canonical producer 处冻结结果，模型投影不为缺失结果增加 legacy fallback。
 
 安全重放只允许有以下任一证据：明确 `not-started` 且旧请求不会迟到、同一 provider operation key 有可靠 dedupe、或操作已证明纯且无副作用。sandbox denial 可能发生在部分写入之后，因此本 Runtime 把它作为 terminal failure；新增 authority 不会自动重跑原命令。用户若要继续，由后续 ModelRun 产生新 Call。
 
@@ -81,7 +83,7 @@ Host completed evidence 必须同时保存 raw output 与冻结后的 `modelOutp
 
 - provider tool 由 provider/AI SDK 结算，不伪造本地 Attempt/Effect；
 - local shell/file/plugin/media tool 使用上述完整链路；
-- delegation 等 journal-native control 直接通过 Session machine 提交语义事实，不伪造物理 Attempt/Effect；
+- delegation 等 journal-native control 直接通过 Session machine 提交语义事实，不伪造物理 Attempt/Effect；`wait_agent` 与 `interrupt_agent` 统一记录为 `control` capability；
 - client tool 仍使用 frozen plan、Attempt 与 Effect，结构化 response 原子结算；
 - `ask_user` 是 question Interaction，不创建执行 Attempt。
 

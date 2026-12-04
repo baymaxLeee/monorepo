@@ -31,7 +31,21 @@ export function useCanvasEditor({
   const editingItemRef = useRef<canvasnode.CanvasNode | undefined>(undefined);
   const editingDraftRef = useRef("");
   const editorClosingRef = useRef<Promise<boolean> | undefined>(undefined);
+  const editorOperationRef = useRef<Promise<void> | undefined>(undefined);
   const editorRequestRef = useRef(0);
+
+  const runEditorOperation = useCallback(async (operation: () => Promise<void>) => {
+    if (editorOperationRef.current) return;
+    setEditorSaving(true);
+    const pending = Promise.resolve().then(operation);
+    editorOperationRef.current = pending;
+    try {
+      await pending;
+    } finally {
+      if (editorOperationRef.current === pending) editorOperationRef.current = undefined;
+      setEditorSaving(false);
+    }
+  }, []);
 
   useEffect(() => {
     const deletedNodeIDs = new Set(graphNodes.filter(isDeletedReferenceNode).map((item) => item.NodeID));
@@ -54,18 +68,19 @@ export function useCanvasEditor({
   }, [patchNode]);
 
   const saveWithoutClosing = useCallback(async () => {
-    if (editorSaving) return;
-    setEditorSaving(true);
-    try {
+    await runEditorOperation(async () => {
       await frameSwapRef.current;
       await saveEditingNode();
-    } finally {
-      setEditorSaving(false);
-    }
-  }, [editorSaving, saveEditingNode]);
+    });
+  }, [runEditorOperation, saveEditingNode]);
 
   const closeEditingSession = useCallback(async () => {
     if (editorClosingRef.current) return editorClosingRef.current;
+    try {
+      await editorOperationRef.current;
+    } catch {
+      return false;
+    }
     const item = editingItemRef.current;
     if (!item) return true;
 
@@ -143,41 +158,38 @@ export function useCanvasEditor({
   const generateFromEditor = useCallback(
     async (item: canvasnode.CanvasNode) => {
       if (isDeletedReferenceNode(item) || frameSwapRef.current) return;
-      setEditorSaving(true);
-      try {
+      await runEditorOperation(async () => {
         if (item.ActiveTaskRunID) return;
         const saved = await saveEditingNode();
         if (saved) await generateNode(saved);
-      } finally {
-        setEditorSaving(false);
-      }
+      });
     },
-    [generateNode, saveEditingNode],
+    [generateNode, runEditorOperation, saveEditingNode],
   );
 
   const cancelGeneration = useCallback(
     async (item: canvasnode.CanvasNode) => {
-      setEditorSaving(true);
-      try {
+      await runEditorOperation(async () => {
         await cancelNodeGeneration(item);
-      } finally {
-        setEditorSaving(false);
-      }
+      });
     },
-    [cancelNodeGeneration],
+    [cancelNodeGeneration, runEditorOperation],
   );
 
   const swapFrames = useCallback(
     (item: canvasnode.CanvasNode) => {
-      if (frameSwapRef.current || editorSaving || item.ActiveTaskRunID) return;
-      setEditorSaving(true);
-      const pending = swapNodeFrames(item).finally(() => {
-        frameSwapRef.current = undefined;
-        setEditorSaving(false);
+      if (frameSwapRef.current || editorOperationRef.current || item.ActiveTaskRunID) return;
+      void runEditorOperation(async () => {
+        const pending = swapNodeFrames(item);
+        frameSwapRef.current = pending;
+        try {
+          await pending;
+        } finally {
+          frameSwapRef.current = undefined;
+        }
       });
-      frameSwapRef.current = pending;
     },
-    [editorSaving, swapNodeFrames],
+    [runEditorOperation, swapNodeFrames],
   );
 
   const editingContextValue = useMemo<CanvasEditingContextValue>(

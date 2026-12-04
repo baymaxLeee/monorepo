@@ -87,6 +87,8 @@ ModelRun 是一次模型采样及其产生的 Calls 集合。进入每个 ModelR
 
 PostgreSQL/SQLite journal 是唯一可重建事实源。provider response ID、Redis、浏览器 snapshot、内存中的 AI SDK agent、Promise、stream writer 和进程句柄都不是历史 authority。
 
+journal 每个位置只保存一个原子 `CommitLine<Fact>`；不存在 `ProgressLine`、`content.delta`、`call.input` 或 `call.progress` 并行协议。实时 text/reasoning/tool-input delta 由 AI SDK `UIMessageChunk` stream 和 `ActiveStreamProjection` 拥有，可以在订阅断开后从当前 materialized live snapshot 重接，但不能参与语义恢复。完成的 ContentPart、CallResult、Interaction 和 Delivery 才进入 journal。
+
 每个 ModelRun 在模型请求前提交 recovery boundary；模型响应完成后提交 ContentPart/Call facts；Call started 前再提交 effect claim 和 Attempt。Runtime 只从完整 boundary 恢复：
 
 - 完整模型输入但未产生语义输出，可以显式重新采样；
@@ -95,6 +97,8 @@ PostgreSQL/SQLite journal 是唯一可重建事实源。provider response ID、R
 - completed Call 复用唯一 terminal result；
 - started 且结果未知的副作用进入 reconciliation 或 interrupted，绝不盲目重放；
 - 旧 owner 的迟到写入由 attempt fencing 拒绝。
+
+模型签发的 Call 结算时必须已经冻结 `modelOutput`、`modelOutputRef` 或同批 `outputOf`；checker 在 commit 进入 journal 前拒绝缺失结果的结算，历史投影继续 fail closed。Host evidence 为 `unknown` 时，该 Call 的冻结错误结果必须说明操作可能已经发生，并要求模型在重复前先检查。该说明属于 canonical CallResult，不另写 Eve 风格聚合 history note。
 
 `session/program` 拥有 Turn 主循环。空闲 Session 由 `bootQueuedOwner` 一次领取 Delivery 并建立 physical attempt。已有 Turn 由 `SessionRecovery.classify` 判断是否可恢复，随后进入 `SessionProgram.run()`；同一 Turn 最多容忍 Eve 基线定义的三次基础设施中断，次数来自持久化 physical attempt，而不是进程内计数。等待中的用户纠偏、Interaction 回复和子任务结果都通过 journal 唤醒同一 Turn。主模型遇到 length 最多续写三次，每次请求记录原因与序号。运行中的子任务持有其 assignment 所属 Turn。取消沿着这次 assignment 传到子 Session，空闲 actor 可接收后续 Turn 的指令。
 
@@ -135,7 +139,7 @@ compaction 只替换 model projection，不删除 canonical history。主模型�
 
 模型与工具继续投影为官方 AI SDK UIMessage parts；自定义 `data-*` 只表达官方原语没有覆盖的持久产品事实，并遵守 [Chat UIMessage stream contract](../../schemas/streaming/chat-uimessage-stream.md)。
 
-一个逻辑 Turn 对应一个稳定 assistant UIMessage 容器。时间线保留各次采样的过程输出，Turn 终结直接提交当前投影的 reply。Call 的 requested/started/progress/ settled 和 Interaction 的 opened/settled 可以跨 HTTP 连接持续，但重连只能从 journal/materialized snapshot 恢复，客户端不能覆盖服务器已提交的 tool part 或 `toolCallId`。
+一个逻辑 Turn 对应一个稳定 assistant UIMessage 容器。时间线保留各次采样的过程输出，Turn 终结直接提交当前投影的 reply。Call 的 requested/started/settled 和 Interaction 的 opened/settled 是 durable facts；运行中的 token 与 tool-input preview 只存在于 AI SDK live stream。重连先读取当前 materialized live snapshot，进程恢复则只从 journal 重建已提交状态；客户端不能覆盖服务器已提交的 tool part 或 `toolCallId`。
 
 页面切换只释放订阅；显式 Stop 才取消 Turn。早到、重复或属于旧 attempt 的 settlement 必须幂等拒绝或返回原结果。
 

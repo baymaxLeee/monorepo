@@ -1,4 +1,4 @@
-import type { Fact, Progress } from "./facts.js";
+import type { Fact } from "./facts.js";
 import type { AttemptOutcome } from "./families/attempt.js";
 import type { CallOutcome } from "./families/call.js";
 import type { ContextOutcome } from "./families/context.js";
@@ -167,35 +167,16 @@ export const FACT_CATALOG: { readonly [TType in Fact["type"]]: FactDescriptor } 
   "task.resumed": { family: "task", idField: "taskId", role: "updates" },
   "task.ended": { family: "task", idField: "taskId", role: "terminal" },
   "task.started": { family: "task", idField: "taskId", role: "introduces" },
-  "turn.paused": { family: "turn", idField: "turnId", role: "updates" },
   "turn.settled": { family: "turn", idField: "turnId", role: "terminal" },
   "turn.started": { family: "turn", idField: "turnId", role: "introduces" },
   "usage.recorded": { family: "usage", idField: "", role: "record" },
 };
 
-/** How a progress record type maps to its family and the field naming the entity it previews. */
-export interface ProgressDescriptor {
-  readonly family: Family;
-  readonly idField: string;
-}
-
-export const PROGRESS_CATALOG: { readonly [TType in Progress["type"]]: ProgressDescriptor } = {
-  "call.input": { family: "call", idField: "callId" },
-  "call.progress": { family: "call", idField: "callId" },
-  "content.delta": { family: "content", idField: "partId" },
-};
-
 /** The `type` of any fact the session stream records, such as `turn.started`. */
 export type FactType = Fact["type"];
-/** The `type` of any progress record, such as `content.delta`. */
-export type ProgressType = Progress["type"];
 
 export function isFactType(type: unknown): type is FactType {
   return typeof type === "string" && Object.hasOwn(FACT_CATALOG, type);
-}
-
-export function isProgressType(type: unknown): type is ProgressType {
-  return typeof type === "string" && Object.hasOwn(PROGRESS_CATALOG, type);
 }
 
 export function isTerminalType(type: unknown): type is TerminalType {

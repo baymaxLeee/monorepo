@@ -13,18 +13,6 @@ export interface TurnStartedData {
   readonly trace?: TraceContext;
 }
 
-/**
- * The turn waits on interactions: answers, approvals, or sign-ins that resume its work.
- * The session announces it in the commit that leaves the turn so, and again when someone new
- * is asked. A reader following the stream from a cursor stops here without folding what came
- * before; one that folds reads the same from `waiting(view, turnId)`. Nothing announces the turn
- * going on: its next model run or consumed delivery shows it.
- */
-export interface TurnPausedData {
-  readonly turnId: string;
-  readonly awaiting: readonly { readonly interactionId: string }[];
-}
-
 /** How a turn ended, as recorded on `turn.settled`. */
 export type TurnOutcome = "completed" | "failed" | "cancelled";
 
@@ -42,16 +30,10 @@ export interface TurnSettledData {
 export type TurnStarted = Envelope<"turn.started", TurnStartedData>;
 /** The terminal fact of a turn. */
 export type TurnSettled = Envelope<"turn.settled", TurnSettledData>;
-/** The fact recording that a turn waits on interactions. */
-export type TurnPaused = Envelope<"turn.paused", TurnPausedData>;
 /** Any fact in the `turn` family. */
-export type TurnFact = TurnStarted | TurnPaused | TurnSettled;
+export type TurnFact = TurnStarted | TurnSettled;
 
 export const turnSchemas = {
-  "turn.paused": envelopeOf(
-    "turn.paused",
-    conforming<TurnPausedData>()(z.object({ awaiting: z.array(z.object({ interactionId: id })), turnId: id })),
-  ),
   "turn.settled": envelopeOf(
     "turn.settled",
     conforming<TurnSettledData>()(

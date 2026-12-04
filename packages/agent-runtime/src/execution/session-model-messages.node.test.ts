@@ -116,7 +116,14 @@ test("replays interrupted and superseded Calls from their durable closure reason
     await assert.rejects(projectSessionModelMessages(missingExecutionResult), /no frozen model output/);
     const expected = outcome === "abandoned" ? "steered" : "turn-cancelled";
     const replay = structuredClone(view);
-    apply(replay, [fact("call.settled", { callId: "list", outcome, reason: expected })]);
+    apply(replay, [
+      fact("call.settled", {
+        callId: "list",
+        modelOutput: { type: "error-text", value: expected },
+        outcome,
+        reason: expected,
+      }),
+    ]);
     apply(
       view,
       outcome === "abandoned"

@@ -1,8 +1,5 @@
-/**
- * One line of a session stream: a commit, which holds every fact of one transition, or one
- * progress record. A line's zero-based index in the stream is its position, and its identity.
- */
-export type StoredLine<TFact = unknown, TProgress = unknown> = CommitLine<TFact> | ProgressLine<TProgress>;
+/** One atomic session commit. Its zero-based journal index is its position and identity. */
+export type StoredLine<TFact = unknown> = CommitLine<TFact>;
 
 /** Every fact one transition recorded, in order, with the time the writer wrote them. */
 export interface CommitLine<TFact = unknown> {
@@ -10,11 +7,6 @@ export interface CommitLine<TFact = unknown> {
   readonly at: string;
   /** Never empty. A fact may reference an entity an earlier fact in the same line introduced. */
   readonly facts: readonly TFact[];
-}
-
-/** A preview of a value a later fact completes. Any progress record may be missing. */
-export interface ProgressLine<TProgress = unknown> {
-  readonly progress: TProgress;
 }
 
 /**
@@ -28,7 +20,7 @@ export interface Scope {
   readonly changeId?: string;
 }
 
-/** A fact or progress record: its type (`family.verb`), its owners, and its payload. */
+/** A fact: its type (`family.verb`), its owners, and its payload. */
 export interface Envelope<TType extends string, TData> {
   readonly type: TType;
   readonly scope?: Scope;

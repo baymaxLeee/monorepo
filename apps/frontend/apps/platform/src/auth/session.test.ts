@@ -79,7 +79,20 @@ it("commits registration and workspace rotation through Platform actions", async
   const app = await host();
   await app.auth.register({ account: "user", password: "password", displayName: "User", email: "user@example.test" });
   app.api.apiHttp.defaults.adapter = async (config) => ({
-    data: { ...session, accessToken: "workspace-token" },
+    data: {
+      ...session,
+      accessToken: "workspace-token",
+      user: {
+        ...session.user,
+        activeWorkspace: {
+          role: "member",
+          status: "active",
+          tenantId: "tenant",
+          workspaceId: "workspace",
+          workspaceName: "Workspace",
+        },
+      },
+    },
     status: 200,
     statusText: "OK",
     headers: {},
@@ -97,6 +110,69 @@ it("clears host credentials even when the logout request fails", async () => {
   };
   await expect(runtime.getPlatformAuth()!.logout()).rejects.toThrow("offline");
   expect(runtime.getPlatformAuth()!.getAccessToken()).toBeNull();
+});
+
+it("does not let an in-flight refresh restore a logged-out session", async () => {
+  const app = await host();
+  let resolveRefresh!: (value: AuthSession) => void;
+  app.api.apiHttp.defaults.adapter = vi.fn(
+    (config) =>
+      new Promise((resolve) => {
+        if (config.url?.endsWith("/refresh")) {
+          resolveRefresh = (value) => resolve({ data: value, status: 200, statusText: "OK", headers: {}, config });
+          return;
+        }
+        resolve({ data: {}, status: 200, statusText: "OK", headers: {}, config });
+      }),
+  ) as NonNullable<typeof app.api.apiHttp.defaults.adapter>;
+
+  const refresh = app.auth.refreshSession();
+  await vi.waitFor(() => expect(resolveRefresh).toBeTypeOf("function"));
+  await app.auth.logout();
+  resolveRefresh(session);
+
+  expect(await refresh).toBeNull();
+  expect(runtime.getPlatformAuth()!.getAccessToken()).toBeNull();
+});
+
+it("keeps the newest workspace switch when responses arrive out of order", async () => {
+  const app = await host();
+  await app.auth.login({ account: "user", password: "password" });
+  const pending = new Map<string, (value: AuthSession) => void>();
+  app.api.apiHttp.defaults.adapter = vi.fn(
+    (config) =>
+      new Promise((resolve) => {
+        const data = typeof config.data === "string" ? JSON.parse(config.data) : config.data;
+        const workspaceId = data.workspaceId as string;
+        pending.set(workspaceId, (value) =>
+          resolve({ data: value, status: 200, statusText: "OK", headers: {}, config }),
+        );
+      }),
+  ) as NonNullable<typeof app.api.apiHttp.defaults.adapter>;
+  const switched = (workspaceId: string, accessToken: string): AuthSession => ({
+    ...session,
+    accessToken,
+    user: {
+      ...session.user,
+      activeWorkspace: {
+        role: "member",
+        status: "active",
+        tenantId: "tenant",
+        workspaceId,
+        workspaceName: workspaceId,
+      },
+    },
+  });
+
+  const first = app.auth.switchActiveWorkspace({ workspaceId: "first" });
+  const second = app.auth.switchActiveWorkspace({ workspaceId: "second" });
+  await vi.waitFor(() => expect(pending.size).toBe(2));
+  pending.get("second")!(switched("second", "second-token"));
+  await second;
+  pending.get("first")!(switched("first", "first-token"));
+
+  await expect(first).rejects.toMatchObject({ name: "AbortError" });
+  expect(runtime.getPlatformAuth()!.getAccessToken()).toBe("second-token");
 });
 
 it("refreshes generated-only clients and streaming requests through Platform", async () => {

@@ -66,22 +66,16 @@ test("authorization modes derive approval behavior without changing explicit har
   );
 });
 
-test("nested shells and sandbox escalation cannot bypass explicit forbidden rules", () => {
+test("nested shells cannot bypass explicit forbidden rules", () => {
   const policy = new ExecPolicy([{ prefix: ["deploy", "prod"], decision: "forbidden", reason: "owner policy" }]);
-  for (const [command, additionalPermissions] of [
-    ["bash -lc 'deploy prod'", undefined],
-    ["deploy prod", { file_system: { write: ["/workspace/release"] } }],
-  ] satisfies [string, { file_system: { write: string[] } } | undefined][]) {
-    assert.deepEqual(
-      policy.requirement({
-        command,
-        authorizationMode: "risk-based-approval",
-        permissionProfile: workspace,
-        additionalPermissions,
-      }),
-      { type: "forbidden", reason: "owner policy" },
-    );
-  }
+  assert.deepEqual(
+    policy.requirement({
+      command: "bash -lc 'deploy prod'",
+      authorizationMode: "risk-based-approval",
+      permissionProfile: workspace,
+    }),
+    { type: "forbidden", reason: "owner policy" },
+  );
 });
 
 test("risk-based approval delegates reviewable rules but keeps dangerous commands human-only", () => {
@@ -99,15 +93,6 @@ test("risk-based approval delegates reviewable rules but keeps dangerous command
       command: "rm -rf build",
       authorizationMode: "risk-based-approval",
       permissionProfile: workspace,
-    }).type,
-    "needs-human-approval",
-  );
-  assert.equal(
-    policy.requirement({
-      command: "rm -rf build",
-      authorizationMode: "risk-based-approval",
-      permissionProfile: workspace,
-      additionalPermissions: { file_system: { write: ["/workspace/build"] } },
     }).type,
     "needs-human-approval",
   );
@@ -246,32 +231,4 @@ test("heredoc payloads and empty shell scripts do not create false dangerous-com
       { type: "skip", bypassSandbox: false, reason: null },
     );
   }
-});
-
-test("sandbox expansion follows the selected product mode", () => {
-  const policy = new ExecPolicy();
-  assert.equal(
-    policy.requirement({
-      command: "curl https://api.example.com",
-      authorizationMode: "ask-for-approval",
-      permissionProfile: workspace,
-
-      additionalPermissions: {
-        network: { endpoints: [{ environmentId: "test", host: "api.example.com", port: 443, protocol: "https" }] },
-      },
-    }).type,
-    "needs-human-approval",
-  );
-  assert.equal(
-    policy.requirement({
-      command: "curl https://api.example.com",
-      authorizationMode: "risk-based-approval",
-      permissionProfile: workspace,
-
-      additionalPermissions: {
-        network: { endpoints: [{ environmentId: "test", host: "api.example.com", port: 443, protocol: "https" }] },
-      },
-    }).type,
-    "needs-approval",
-  );
 });

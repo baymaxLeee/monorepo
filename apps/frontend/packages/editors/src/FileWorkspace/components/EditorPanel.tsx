@@ -52,6 +52,17 @@ export const EditorPanel: React.FC<EditorPanelProps> = ({
     [file, onContentChange],
   );
 
+  const focusTab = useCallback(
+    (id: string) => {
+      onTabSelect(id);
+      requestAnimationFrame(() => {
+        const tab = tabBarRef.current?.querySelector<HTMLElement>(`[data-tab-id="${CSS.escape(id)}"]`);
+        tab?.focus();
+      });
+    },
+    [onTabSelect],
+  );
+
   if (!tabs.length) {
     return (
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -69,6 +80,8 @@ export const EditorPanel: React.FC<EditorPanelProps> = ({
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div
         ref={tabBarRef}
+        role="tablist"
+        aria-label="已打开文件"
         className={cn(
           "flex h-8 shrink-0 overflow-x-auto overflow-y-hidden border-b bg-muted/40",
           "[scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
@@ -79,25 +92,42 @@ export const EditorPanel: React.FC<EditorPanelProps> = ({
           return (
             <div
               key={tab.id}
-              role="tab"
-              tabIndex={0}
-              aria-selected={active}
-              data-tab-id={tab.id}
               className={cn(
                 "relative flex h-8 max-w-48 shrink-0 cursor-default items-center gap-2 border-r px-3 text-sm transition-colors",
                 active
                   ? "bg-background text-foreground after:absolute after:-bottom-px after:inset-x-0 after:h-px after:bg-background"
                   : "text-muted-foreground hover:bg-muted",
               )}
-              onClick={() => onTabSelect(tab.id)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  onTabSelect(tab.id);
-                }
-              }}
             >
-              <span className="min-w-0 max-w-36 overflow-hidden text-ellipsis whitespace-nowrap">{tab.name}</span>
+              <button
+                id={`file-workspace-tab-${tab.id}`}
+                type="button"
+                role="tab"
+                tabIndex={active ? 0 : -1}
+                aria-selected={active}
+                aria-controls="file-workspace-editor-panel"
+                data-tab-id={tab.id}
+                className="min-w-0 max-w-36 overflow-hidden text-ellipsis whitespace-nowrap outline-none"
+                onClick={() => onTabSelect(tab.id)}
+                onKeyDown={(event) => {
+                  const index = tabs.findIndex((candidate) => candidate.id === tab.id);
+                  const next =
+                    event.key === "ArrowRight"
+                      ? tabs[(index + 1) % tabs.length]
+                      : event.key === "ArrowLeft"
+                        ? tabs[(index - 1 + tabs.length) % tabs.length]
+                        : event.key === "Home"
+                          ? tabs[0]
+                          : event.key === "End"
+                            ? tabs[tabs.length - 1]
+                            : undefined;
+                  if (!next) return;
+                  event.preventDefault();
+                  focusTab(next.id);
+                }}
+              >
+                {tab.name}
+              </button>
               <button
                 type="button"
                 aria-label="关闭"
@@ -113,7 +143,12 @@ export const EditorPanel: React.FC<EditorPanelProps> = ({
           );
         })}
       </div>
-      <div className="relative min-h-0 flex-1 overflow-hidden">
+      <div
+        id="file-workspace-editor-panel"
+        role="tabpanel"
+        aria-labelledby={activeFileId ? `file-workspace-tab-${activeFileId}` : undefined}
+        className="relative min-h-0 flex-1 overflow-hidden"
+      >
         {loading && (
           <div className="absolute inset-0 z-10 flex items-center justify-center bg-background/75 text-sm text-muted-foreground">
             <p>加载中...</p>

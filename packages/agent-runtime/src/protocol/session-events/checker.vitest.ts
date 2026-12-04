@@ -206,6 +206,34 @@ describe("createStreamChecker", () => {
     expect(rulesOf([...lines.slice(0, 5), ...commits([retried(0)])])).toEqual(["one-terminal"]);
   });
 
+  it("refuses to settle a model-issued call without one frozen model output", () => {
+    const lines = [
+      ...repliedTurn().slice(0, 4),
+      ...commits([
+        {
+          data: {
+            callId: "call_0",
+            capability: { kind: "tool", name: "spawn_agent" },
+            catalogRevision: "catalog",
+            executionOwner: "runtime",
+            input: {},
+            inputDigest: canonicalDigest({}),
+            ordinal: 0,
+            owner: { modelRunId: "run_0" },
+          },
+          scope: run,
+          type: "call.requested",
+        },
+        {
+          data: { callId: "call_0", outcome: "rejected" },
+          scope: run,
+          type: "call.settled",
+        },
+      ]),
+    ];
+    expect(rulesOf(lines)).toContain("model-output");
+  });
+
   it("refuses a second open turn and facts after the session ended", () => {
     const second = commits([
       {
@@ -226,36 +254,6 @@ describe("createStreamChecker", () => {
   it("refuses an empty commit and passes facts it doesn't know", () => {
     expect(rulesOf([...repliedTurn(), { at, facts: [] }])).toEqual(["envelope"]);
     expect(rulesOf([...repliedTurn(), ...commits([{ data: {}, type: "future.thing" }])])).toEqual([]);
-  });
-
-  it("refuses a delta for a part that already completed, or one announced outside a run", () => {
-    const late: StoredLine = {
-      progress: { data: { delta: "x", partId: "p_0" }, scope: run, type: "content.delta" },
-    };
-    expect(rulesOf([...repliedTurn(), late])).toEqual(["progress"]);
-
-    const stray: StoredLine = {
-      progress: {
-        data: { delta: "x", kind: "text", partId: "p_9" },
-        scope: run,
-        type: "content.delta",
-      },
-    };
-    expect(rulesOf([...repliedTurn(), stray])).toEqual(["progress"]);
-  });
-
-  it("refuses a pause on someone the turn doesn't wait on", () => {
-    const lines = repliedTurn().slice(0, 4);
-    lines.push(
-      ...commits([
-        {
-          data: { awaiting: [{ interactionId: "i_0" }], turnId: "turn_0" },
-          scope: turn,
-          type: "turn.paused",
-        },
-      ]),
-    );
-    expect(rulesOf(lines)).toEqual(["paused-on-person", "paused-on-person"]);
   });
 
   it("refuses a call served by a task that ended", () => {
@@ -622,6 +620,7 @@ describe("createStreamChecker", () => {
             type: "call.settled",
             data: {
               callId: "call_0",
+              modelOutput: { type: "json", value: { scope: "turn", permissions: grantedAuthority } },
               outcome: "completed",
               cause: { responseId: "permission_response" },
               output: { scope: "turn", permissions: grantedAuthority },

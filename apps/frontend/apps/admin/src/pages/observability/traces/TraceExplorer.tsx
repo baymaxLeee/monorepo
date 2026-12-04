@@ -112,19 +112,20 @@ function TraceList({
         </TableHeader>
         <TableBody>
           {items.map((trace) => (
-            <TableRow
-              key={trace.trace_id}
-              className={selectedTraceId === trace.trace_id ? "bg-muted/60" : ""}
-              onClick={() => onSelect(trace.trace_id)}
-            >
+            <TableRow key={trace.trace_id} className={selectedTraceId === trace.trace_id ? "bg-muted/60" : ""}>
               <TableCell className="whitespace-nowrap">{formatTraceTime(trace.started_at)}</TableCell>
               <TableCell>
-                <div className="space-y-1">
+                <button
+                  type="button"
+                  aria-pressed={selectedTraceId === trace.trace_id}
+                  className="block max-w-52 space-y-1 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  onClick={() => onSelect(trace.trace_id)}
+                >
                   <InlineCode>{shortTraceId(trace.trace_id)}</InlineCode>
-                  <div className="max-w-52 truncate text-xs text-muted-foreground">
+                  <span className="block max-w-52 truncate text-xs text-muted-foreground">
                     {trace.root_span_name ?? "root span 未知"}
-                  </div>
-                </div>
+                  </span>
+                </button>
               </TableCell>
               <TableCell>
                 <div className="flex max-w-48 flex-wrap gap-1">

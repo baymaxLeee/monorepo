@@ -92,7 +92,6 @@ function applyLine(view: SessionView, line: StoredLine, position: number, option
   if (position < state.position) return;
   if (options.retention === "operational") prune(state, options.keep);
   state.position = position + 1;
-  if ("progress" in line) return;
   if (!Array.isArray(line.facts)) return;
   for (const [index, fact] of line.facts.entries()) {
     foldFact(state, fact, { at: line.at, index, position }, write);

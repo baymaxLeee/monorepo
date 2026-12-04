@@ -1,5 +1,5 @@
 import { toast } from "@repo/design-system";
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 
 import type { canvasnode } from "@/domain";
 
@@ -10,9 +10,11 @@ import { isDeletedReferenceNode } from "../graph/canvasNodeHelpers";
 export function useCanvasGeneration({ canvasId, projectId }: { canvasId: string; projectId: string }) {
   const enqueue = useStudioStore((state) => state.enqueue);
   const [pending, setPending] = useState<ReadonlySet<string>>(() => new Set());
+  const pendingRef = useRef(new Set<string>());
   const generateNode = useCallback(
     async (item: canvasnode.CanvasNode) => {
-      if (isDeletedReferenceNode(item) || item.ActiveTaskRunID || pending.has(item.NodeID)) return;
+      if (isDeletedReferenceNode(item) || item.ActiveTaskRunID || pendingRef.current.has(item.NodeID)) return;
+      pendingRef.current.add(item.NodeID);
       setPending((current) => new Set(current).add(item.NodeID));
       try {
         await enqueue(() =>
@@ -21,6 +23,7 @@ export function useCanvasGeneration({ canvasId, projectId }: { canvasId: string;
       } catch {
         // The API already reports command errors; a rejected command is not a task failure.
       } finally {
+        pendingRef.current.delete(item.NodeID);
         setPending((current) => {
           const next = new Set(current);
           next.delete(item.NodeID);
@@ -28,7 +31,7 @@ export function useCanvasGeneration({ canvasId, projectId }: { canvasId: string;
         });
       }
     },
-    [canvasId, enqueue, projectId, pending],
+    [canvasId, enqueue, projectId],
   );
   const cancelNodeGeneration = useCallback(
     async (item: canvasnode.CanvasNode) => {

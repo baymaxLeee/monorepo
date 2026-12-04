@@ -190,7 +190,7 @@ function closing(
       } as Fact;
     case "call":
       return {
-        data: { callId: ref.id, outcome, reason },
+        data: { callId: ref.id, modelOutput: { type: "error-text", value: reason }, outcome, reason },
         scope,
         type: "call.settled",
       } as Fact;

@@ -474,7 +474,7 @@ test("stacks pending settings and context compaction in the shared runtime statu
   expect(status.textContent).toContain("正在压缩较早的会话历史");
 });
 
-test("updates context usage from each live model-step snapshot", async () => {
+test("updates context usage from each shared context boundary", async () => {
   const f = fixture("running", {
     id: "segment",
     nextIndex: 1,
@@ -512,7 +512,7 @@ test("updates context usage from each live model-step snapshot", async () => {
           contextWindow: 100_000,
           autoCompactAt: 90_000,
           usedTokens: 42_000,
-          estimated: false,
+          estimated: true,
           compacted: false,
           categories: [{ id: "conversation", tokens: 42_000 }],
         },
@@ -520,7 +520,7 @@ test("updates context usage from each live model-step snapshot", async () => {
       },
     });
   });
-  expect(await screen.findByText("42000:confirmed")).toBeTruthy();
+  expect(await screen.findByText("42000:estimated")).toBeTruthy();
 });
 
 test("uses the shared session composer and sends native local message parts", async () => {
@@ -575,6 +575,26 @@ test.each(["idle", "running", "waiting"] as const)(
     await waitFor(() => expect(f.bridge.setAuthorizationMode).toHaveBeenCalledWith("local", "full-access"));
   },
 );
+
+test("coalesces same-cycle model settings into the latest complete intent", async () => {
+  const f = fixture("idle");
+  let resolve!: () => void;
+  vi.mocked(f.bridge.setModelBinding).mockImplementationOnce(
+    () =>
+      new Promise<void>((done) => {
+        resolve = done;
+      }),
+  );
+  render(<LocalSession bridge={f.bridge} initial={f.sessionSnapshot} transport={f.transport} />);
+  await screen.findByText(/模型 test-model/);
+
+  fireEvent.click(screen.getByText("切换模型"));
+  fireEvent.click(screen.getByText("切换推理"));
+
+  await waitFor(() => expect(f.bridge.setModelBinding).toHaveBeenCalledWith("local", "provider-2", "high"));
+  expect(f.bridge.setModelBinding).toHaveBeenCalledTimes(1);
+  resolve();
+});
 
 test("shared tool approval submits the projected interaction response", async () => {
   const f = fixture("waiting");

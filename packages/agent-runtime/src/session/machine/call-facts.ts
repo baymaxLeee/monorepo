@@ -1,6 +1,6 @@
 import { canonicalDigest } from "#protocol/canonical.js";
 import type { Cause, ErrorInfo, JsonObject, JsonValue } from "#protocol/session-events/envelope.js";
-import type { FactOf, Progress } from "#protocol/session-events/facts.js";
+import type { FactOf } from "#protocol/session-events/facts.js";
 import type {
   CallOwner,
   Capability,
@@ -9,7 +9,7 @@ import type {
   ModelToolOutput,
 } from "#protocol/session-events/families/call.js";
 
-import { defined, fact } from "./facts.js";
+import { fact } from "./facts.js";
 
 export function callRequested(input: {
   readonly callId: string;
@@ -77,13 +77,6 @@ export function callSettled(input: {
     resultProviderOptions: toJsonObject(input.resultProviderOptions),
     terminalAttemptId: input.terminalAttemptId,
   });
-}
-
-export function callProgress(callId: string, output: unknown, label?: string): Progress {
-  return {
-    data: defined({ callId, output: toJsonValue(output), label }),
-    type: "call.progress",
-  } as Progress;
 }
 
 export function toJsonValue(value: unknown): JsonValue {

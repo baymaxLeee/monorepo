@@ -203,6 +203,21 @@ function docsSnapshot(): ResolvedTurnPluginSnapshot {
 }
 
 describe.skipIf(process.platform !== "darwin")("local assistant owns execution and recovery", () => {
+  it("publishes context usage only from the shared context engine", async () => {
+    const events: DesktopEvent[] = [];
+    const f = await fixture(async () => reply(text()), { emit: (event) => events.push(event) });
+
+    await f.runtime.send(f.sessionSnapshot.id, user("hello"), randomUUID());
+    expect((await done(f.runtime, f.sessionSnapshot.id)).status).toBe("idle");
+
+    const usage = events.flatMap((event) =>
+      event.type === "stream" && event.chunk?.type === "data-context-usage" ? [event.chunk.data] : [],
+    );
+    expect(usage).toHaveLength(1);
+    expect(usage[0]).toMatchObject({ estimated: true, compacted: false });
+    expect(usage[0]!.usedTokens).toBeGreaterThan(10);
+  });
+
   it("publishes the durable delivery and its segment together at the first running event", async () => {
     let first: ReturnType<DesktopSessionManager["openStream"]> | undefined;
     const { runtime, sessionSnapshot } = await fixture(async () => reply(text()), {

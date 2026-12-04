@@ -11,6 +11,8 @@ import { toJsonValue } from "../session/machine/call-facts.js";
 import { fact, transition } from "../session/machine/commit.js";
 import { modelRunSettledFacts } from "../session/machine/facts.js";
 import { activePermissionGrants } from "../session/machine/permissions.js";
+import type { ApprovalReviewDecision, ApprovalReviewer } from "./approval/reviewer.js";
+import { assertPermittedAction, type ExecutionPermit } from "./authorization/permit.js";
 import {
   RuntimeSessionPositionConflictError,
   type AppendCommitResult,
@@ -22,14 +24,13 @@ import {
   type RuntimeTurnAttemptRecord,
   type RuntimeTurnAttemptSettlement,
 } from "./journal.js";
-import type { ApprovalReviewDecision, ApprovalReviewer } from "./approval/reviewer.js";
-import { assertPermittedAction, type ExecutionPermit } from "./authorization/permit.js";
 import { createCodexExecutionPlane, type CodexExecutionPlane } from "./orchestrator.js";
 import type { CodexPlannedCall } from "./planning/plan.js";
 import { ExecPolicy } from "./policy/exec-policy.js";
 import { permissionProfileFileAccess } from "./policy/file-access.js";
 import { compilePermissionProfile, type PermissionProfile } from "./policy/permissions.js";
 import { sandboxDeniedSettlement, type SandboxViolation } from "./sandbox/escalation.js";
+import { projectSessionModelMessages } from "./session-model-messages.js";
 
 const workspace = compilePermissionProfile(":workspace", { workspaceRoot: "/workspace" }).profile;
 
@@ -677,6 +678,48 @@ test("journal-native delegation settles without a physical Attempt or Effect", a
   await executionPlane.close();
 });
 
+test("journal-native policy rejection freezes a model-visible denial", async () => {
+  const { session } = await callFixture({ task_name: "child", message: "work" }, "spawn_agent");
+  const executionPlane = codexExecutor("ask-for-approval");
+  const view = (await session.load()).view;
+  await executionPlane.execute(
+    ["call"],
+    "turn",
+    { action: { type: "execute-calls", turnId: "turn", callIds: ["call"] }, view },
+    {
+      async resolveCall() {
+        return {
+          callId: "call",
+          toolName: "spawn_agent",
+          messages: [],
+          policyRevision: "policy",
+          authorizationMode: "ask-for-approval",
+          effectClass: "write",
+          concurrency: "shared",
+          executionKind: "journal-native",
+          async invokeJournal() {
+            throw new Error("a rejected journal-native Call must not run");
+          },
+        };
+      },
+      async inspectEffect() {
+        throw new Error("journal-native control has no physical Effect");
+      },
+    },
+    {
+      bindExecution: async () => execution(session, 1),
+      loadView: async () => (await session.load()).view,
+    },
+  );
+  const settled = (await session.load()).view;
+  assert.deepEqual(settled.calls.call?.modelOutput, {
+    type: "execution-denied",
+    reason: "Journal-native controls cannot suspend behind execution approval",
+  });
+  await assert.doesNotReject(projectSessionModelMessages(settled));
+  await executionPlane.close();
+});
+
 test("recovery preserves a completed operation's business failure and frozen model output", async () => {
   const input = { command: "echo run" };
   const { session } = await callFixture(input);
@@ -717,5 +760,45 @@ test("recovery preserves a completed operation's business failure and frozen mod
   const settled = (await session.load()).view.calls.call;
   assert.equal(settled?.outcome, "failed");
   assert.deepEqual(settled?.modelOutput, modelOutput);
+  await executionPlane.close();
+});
+
+test("recovery tells the model that an unknown operation may already have taken effect", async () => {
+  const input = { command: "touch release.txt" };
+  const { session } = await callFixture(input);
+  const executionPlane = codexExecutor("full-access");
+  const view = (await session.load()).view;
+  const planned = await executionPlane.freezePlan(view, "call", [], "policy");
+  const active = execution(session, 1);
+  const executionRequest = executionInput(planned);
+  await active.planCallExecution({ ...executionRequest, decision: planned.decision });
+  assert.equal((await active.claimCallEffect({ ...executionRequest, effectInput: input })).type, "claimed");
+  const effect = Object.values((await session.load()).view.effects)[0]!;
+  await executionPlane.reconcile(
+    effect,
+    {
+      action: { type: "reconcile-effect", turnId: "turn", callId: "call", effectId: effect.effectId },
+      view: (await session.load()).view,
+    },
+    {
+      async resolveCall() {
+        throw new Error("recovery must use durable operation evidence");
+      },
+      async inspectEffect() {
+        return {
+          state: "unknown" as const,
+          reason: { code: "HOST_OPERATION_INTERRUPTED", message: "The previous Host stopped." },
+        };
+      },
+    },
+    active,
+  );
+  const settled = (await session.load()).view.calls.call;
+  assert.equal(settled?.outcome, "abandoned");
+  assert.equal(settled?.modelOutput?.type, "error-text");
+  assert.match(
+    settled?.modelOutput?.type === "error-text" ? settled.modelOutput.value : "",
+    /may already have taken effect.*check whether it already happened/i,
+  );
   await executionPlane.close();
 });

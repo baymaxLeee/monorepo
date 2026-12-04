@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 
 import { isTaskMessage, isTurnFollowUp } from "../../protocol/session-projection/selectors.js";
 import type { DeliveryRow, SessionView } from "../../protocol/session-projection/tables.js";
+import { TASK_INTERRUPT_TOOL_NAME } from "../../protocol/task-tools.js";
 import type { DelegatedTaskSummary, DelegationControlPort } from "../../tools/delegation/task-control.js";
 import { SessionCommands } from "../commands.js";
 import type { StoredRuntimeSession } from "../journal-session.js";
@@ -203,7 +204,7 @@ export function delegatedTaskControls<C extends Record<string, unknown>>(
           return { replayOf: task.taskId };
         }
         const call = view.calls[input.callId];
-        if (call?.capability.name !== "interrupt_agent") throw new Error("Interrupt requires its admitted Call");
+        if (call?.capability.name !== TASK_INTERRUPT_TOOL_NAME) throw new Error("Interrupt requires its admitted Call");
         return SessionCommands.startTaskCall(view, {
           callId: input.callId,
           taskId: task.taskId,

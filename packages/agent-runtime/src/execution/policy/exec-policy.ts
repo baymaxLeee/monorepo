@@ -4,11 +4,7 @@ import {
   type AuthorizationMode,
   type CompiledAuthorizationMode,
 } from "./authorization-mode.js";
-import {
-  permissionProfileHasDeniedReads,
-  type AdditionalPermissionProfile,
-  type PermissionProfile,
-} from "./permissions.js";
+import { permissionProfileHasDeniedReads, type PermissionProfile } from "./permissions.js";
 
 export type ExecPolicyDecision = "allow" | "prompt" | "prompt-user" | "forbidden";
 
@@ -401,7 +397,6 @@ export class ExecPolicy {
     command: string;
     authorizationMode: AuthorizationMode;
     permissionProfile: PermissionProfile;
-    additionalPermissions?: AdditionalPermissionProfile;
   }): ExecApprovalRequirement {
     const authorization = compileAuthorizationMode(input.authorizationMode);
     const canonical = canonicalizeShellCommand(input.command);
@@ -456,22 +451,6 @@ export class ExecPolicy {
       }
     }
 
-    // Owner/admin forbids are terminal. An approval for broader sandbox access
-    // must never turn a forbidden command into an executable command.
-    if (commandRequirement.type === "forbidden") return commandRequirement;
-    if (!input.additionalPermissions || input.permissionProfile.type === "disabled") {
-      return commandRequirement;
-    }
-
-    const sandboxDisposition = authorization.review("sandbox-escalation");
-    const sandboxRequirement: ExecApprovalRequirement =
-      sandboxDisposition === "allow"
-        ? { type: "skip", bypassSandbox: false, reason: null }
-        : sandboxDisposition === "prompt-user"
-          ? { type: "needs-human-approval", reason: "command requests additional sandbox authority" }
-          : { type: "needs-approval", reason: "command requests additional sandbox authority" };
-    if (commandRequirement.type === "needs-human-approval") return commandRequirement;
-    if (sandboxRequirement.type !== "skip") return sandboxRequirement;
     return commandRequirement;
   }
 }

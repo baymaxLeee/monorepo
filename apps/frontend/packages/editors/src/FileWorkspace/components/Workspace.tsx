@@ -1,5 +1,5 @@
+import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@repo/design-system";
 import { cn } from "@repo/shared";
-import type React from "react";
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 
 import {
@@ -10,7 +10,7 @@ import {
   type FileWorkspaceProps,
   type FileWorkspaceRef,
 } from "../interface";
-import { buildNodeMap, cloneTree, diffTree, isFileContentPending, patchNode } from "../utils";
+import { applyFileChange, buildNodeMap, cloneTree, diffTree, isFileContentPending, patchNode } from "../utils";
 import { EditorPanel } from "./EditorPanel";
 import { FileTree } from "./FileTree";
 
@@ -34,8 +34,7 @@ export const FileWorkspace = forwardRef<FileWorkspaceRef, FileWorkspaceProps>(
     const [tree, setTree] = useState<FileNode[]>(initialValue);
     const [activeFileId, setActiveFileId] = useState<string | null>(null);
     const [tabs, setTabs] = useState<FileTab[]>([]);
-    const [loadingId, setLoadingId] = useState<string | null>(null);
-    const [sidebarWidth, setSidebarWidth] = useState(240);
+    const [loadingIds, setLoadingIds] = useState<Set<string>>(() => new Set());
     const [fileTreeKey, setFileTreeKey] = useState(0);
 
     const nodeMapRef = useRef(buildNodeMap(initialValue));
@@ -43,8 +42,8 @@ export const FileWorkspace = forwardRef<FileWorkspaceRef, FileWorkspaceProps>(
     const treeRef = useRef(tree);
     treeRef.current = tree;
 
-    const loadedRef = useRef(new Set<string>());
-    const resizingRef = useRef(false);
+    const loadPromisesRef = useRef(new Map<string, Promise<void>>());
+    const workspaceGenerationRef = useRef(0);
 
     const activeFile = activeFileId ? (nodeMapRef.current.get(activeFileId) ?? null) : null;
 
@@ -70,12 +69,13 @@ export const FileWorkspace = forwardRef<FileWorkspaceRef, FileWorkspaceProps>(
         const newMap = buildNodeMap(value);
         nodeMapRef.current = newMap;
         baselineRef.current = cloneTree(value);
-        loadedRef.current = new Set();
+        workspaceGenerationRef.current += 1;
+        loadPromisesRef.current = new Map();
         defaultExpandedIdsRef.current = computeExpandedIds(newMap, defaultSelectedFileId);
         setTree(value);
         setActiveFileId(null);
         setTabs([]);
-        setLoadingId(null);
+        setLoadingIds(new Set());
         setFileTreeKey((k) => k + 1);
       },
       [defaultSelectedFileId, computeExpandedIds],
@@ -104,24 +104,33 @@ export const FileWorkspace = forwardRef<FileWorkspaceRef, FileWorkspaceProps>(
         setActiveFileId(id);
         setTabs((prev) => (prev.some((t) => t.id === id) ? prev : [...prev, { id, name: node.name }]));
 
-        if (onLoadContent && !loadedRef.current.has(id) && isFileContentPending(node)) {
-          loadedRef.current.add(id);
-          setLoadingId(id);
-          try {
-            const content = await onLoadContent(id);
-            nodeMapRef.current.set(id, {
-              ...nodeMapRef.current.get(id)!,
-              content,
-            });
-            setTree((prev) => patchNode(prev, id, { content }));
-            baselineRef.current = patchNode(baselineRef.current, id, {
-              content,
-            });
-          } catch {
-            loadedRef.current.delete(id);
-          } finally {
-            setLoadingId((prev) => (prev === id ? null : prev));
+        if (onLoadContent && isFileContentPending(node)) {
+          let load = loadPromisesRef.current.get(id);
+          if (!load) {
+            const generation = workspaceGenerationRef.current;
+            setLoadingIds((current) => new Set(current).add(id));
+            load = onLoadContent(id)
+              .then((content) => {
+                if (generation !== workspaceGenerationRef.current) return;
+                const current = nodeMapRef.current.get(id);
+                if (!current || !isFileContentPending(current)) return;
+                nodeMapRef.current.set(id, { ...current, content });
+                setTree((prev) => patchNode(prev, id, { content }));
+                baselineRef.current = patchNode(baselineRef.current, id, { content });
+              })
+              .catch(() => undefined)
+              .finally(() => {
+                if (loadPromisesRef.current.get(id) !== load) return;
+                loadPromisesRef.current.delete(id);
+                setLoadingIds((current) => {
+                  const next = new Set(current);
+                  next.delete(id);
+                  return next;
+                });
+              });
+            loadPromisesRef.current.set(id, load);
           }
+          await load;
         }
       },
       [onLoadContent],
@@ -172,7 +181,6 @@ export const FileWorkspace = forwardRef<FileWorkspaceRef, FileWorkspaceProps>(
               ...(change.type === "directory" ? { children: [] } : {}),
             };
             map.set(change.id, newNode);
-            loadedRef.current.add(change.id);
             if (change.parent_id) {
               const parent = map.get(change.parent_id);
               if (parent) {
@@ -243,35 +251,12 @@ export const FileWorkspace = forwardRef<FileWorkspaceRef, FileWorkspaceProps>(
     );
 
     useImperativeHandle(ref, () => ({
-      getTree: () => treeRef.current,
+      getTree: () => cloneTree(treeRef.current),
       getChanges: () => diffTree(baselineRef.current, treeRef.current),
-      resetBaseline: () => {
-        baselineRef.current = cloneTree(treeRef.current);
+      commitChange: (change) => {
+        baselineRef.current = applyFileChange(baselineRef.current, change);
       },
     }));
-
-    const handleResizeStart = useCallback(
-      (e: React.MouseEvent) => {
-        e.preventDefault();
-        resizingRef.current = true;
-        const startX = e.clientX;
-        const startW = sidebarWidth;
-        const onMove = (ev: MouseEvent) => {
-          if (!resizingRef.current) {
-            return;
-          }
-          setSidebarWidth(Math.max(160, Math.min(480, startW + ev.clientX - startX)));
-        };
-        const onUp = () => {
-          resizingRef.current = false;
-          document.removeEventListener("mousemove", onMove);
-          document.removeEventListener("mouseup", onUp);
-        };
-        document.addEventListener("mousemove", onMove);
-        document.addEventListener("mouseup", onUp);
-      },
-      [sidebarWidth],
-    );
 
     return (
       <div
@@ -281,39 +266,45 @@ export const FileWorkspace = forwardRef<FileWorkspaceRef, FileWorkspaceProps>(
         )}
         style={{ height, ...style }}
       >
-        <div className="flex shrink-0 flex-col overflow-hidden bg-background" style={{ width: sidebarWidth }}>
-          <FileTree
-            key={fileTreeKey}
-            tree={tree}
-            nodeMap={nodeMapRef.current}
-            defaultExpandedIds={defaultExpandedIdsRef.current}
-            activeFileId={activeFileId}
-            onSelectFile={handleSelectFile}
-            onTreeChange={handleTreeChange}
-            readOnly={readOnly}
-          />
-        </div>
-        <button
-          type="button"
-          aria-label="调整侧栏宽度"
-          className="group relative z-10 w-px shrink-0 cursor-col-resize border-0 bg-border p-0"
-          onMouseDown={handleResizeStart}
-        >
-          <span className="pointer-events-none absolute inset-y-0 -left-px w-0.5 bg-transparent transition-colors group-hover:bg-ring group-active:bg-ring" />
-        </button>
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <EditorPanel
-            tabs={tabs}
-            activeFileId={activeFileId}
-            file={activeFile}
-            loading={loadingId === activeFileId && loadingId !== null}
-            onTabSelect={setActiveFileId}
-            onTabClose={handleTabClose}
-            onContentChange={handleContentChange}
-            readOnly={readOnly || activeFile?.contentReadOnly === true}
-            codeEditorProps={codeEditorProps}
-          />
-        </div>
+        <ResizablePanelGroup orientation="horizontal">
+          <ResizablePanel
+            id="file-tree"
+            defaultSize="15rem"
+            minSize="10rem"
+            maxSize="30rem"
+            className="flex min-w-0 flex-col overflow-hidden bg-background"
+            groupResizeBehavior="preserve-pixel-size"
+          >
+            <FileTree
+              key={fileTreeKey}
+              tree={tree}
+              nodeMap={nodeMapRef.current}
+              defaultExpandedIds={defaultExpandedIdsRef.current}
+              activeFileId={activeFileId}
+              onSelectFile={handleSelectFile}
+              onTreeChange={handleTreeChange}
+              readOnly={readOnly}
+            />
+          </ResizablePanel>
+          <ResizableHandle aria-label="调整侧栏宽度" />
+          <ResizablePanel id="file-editor" minSize="20rem" className="flex min-h-0 min-w-0 flex-col">
+            <EditorPanel
+              tabs={tabs}
+              activeFileId={activeFileId}
+              file={activeFile}
+              loading={activeFileId !== null && loadingIds.has(activeFileId)}
+              onTabSelect={setActiveFileId}
+              onTabClose={handleTabClose}
+              onContentChange={handleContentChange}
+              readOnly={
+                readOnly ||
+                activeFile?.contentReadOnly === true ||
+                (activeFileId !== null && loadingIds.has(activeFileId))
+              }
+              codeEditorProps={codeEditorProps}
+            />
+          </ResizablePanel>
+        </ResizablePanelGroup>
       </div>
     );
   },

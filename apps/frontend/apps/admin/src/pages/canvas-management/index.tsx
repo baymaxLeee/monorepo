@@ -25,7 +25,7 @@ import {
   SelectValue,
   Skeleton,
 } from "@repo/design-system";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useAdminIdentity } from "../../identity";
 import { ProjectDetails } from "./ProjectDetails";
@@ -39,8 +39,13 @@ export function Component() {
   const [attempt, setAttempt] = useState(0);
   const [dialog, setDialog] = useState<CanvasProjectDetail | null | undefined>(undefined);
   const [deleting, setDeleting] = useState<CanvasProjectSummary | null>(null);
+  const projectIdRef = useRef(projectId);
+  const editRequestRef = useRef(0);
+  projectIdRef.current = projectId;
   useEffect(() => {
     let active = true;
+    editRequestRef.current += 1;
+    setDialog(undefined);
     setProjects(null);
     setProjectId("");
     setFailed(false);
@@ -66,6 +71,14 @@ export function Component() {
       active = false;
     };
   }, [activeWorkspaceId, attempt]);
+  async function editProject() {
+    const requestedProjectId = projectIdRef.current;
+    const request = ++editRequestRef.current;
+    const response = await canvasAdminGetProject(requestedProjectId);
+    if (request === editRequestRef.current && projectIdRef.current === requestedProjectId) {
+      setDialog(response.project);
+    }
+  }
   const projectItems = (projects ?? []).map((item) => ({ value: item.project_id, label: item.name }));
   return (
     <Page>
@@ -85,7 +98,11 @@ export function Component() {
             <Select
               items={projectItems}
               value={projectId || null}
-              onValueChange={(value) => value !== null && setProjectId(value)}
+              onValueChange={(value) => {
+                if (value === null) return;
+                editRequestRef.current += 1;
+                setProjectId(value);
+              }}
             >
               <SelectTrigger aria-label="当前创作项目" className="w-80">
                 <SelectValue placeholder="选择项目" />
@@ -100,10 +117,7 @@ export function Component() {
             </Select>
             {isWorkspaceAdmin ? (
               <>
-                <Button
-                  variant="outline"
-                  onClick={() => void canvasAdminGetProject(projectId).then((response) => setDialog(response.project))}
-                >
+                <Button variant="outline" onClick={() => void editProject()}>
                   编辑项目
                 </Button>
                 <Button

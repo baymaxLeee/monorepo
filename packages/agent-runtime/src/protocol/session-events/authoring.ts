@@ -1,4 +1,4 @@
-import type { FactType, ProgressType } from "./catalog.js";
+import type { FactType } from "./catalog.js";
 
 export const authoringEventTypes = [
   "session.started",
@@ -8,18 +8,14 @@ export const authoringEventTypes = [
   "delivery.consumed",
   "delivery.settled",
   "turn.started",
-  "turn.paused",
   "turn.settled",
   "model.requested",
   "model.started",
   "model.retried",
   "model.settled",
-  "content.delta",
   "content.completed",
-  "call.input",
   "call.requested",
   "call.started",
-  "call.progress",
   "call.settled",
   "attempt.prepared",
   "attempt.started",
@@ -41,6 +37,6 @@ export const authoringEventTypes = [
   "task.resumed",
   "task.ended",
   "task.started",
-] as const satisfies readonly (FactType | ProgressType)[];
+] as const satisfies readonly FactType[];
 
 export type AuthoringEventType = (typeof authoringEventTypes)[number];

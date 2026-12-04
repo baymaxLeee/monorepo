@@ -31,3 +31,30 @@ it("releases pending after a rejected command without writing formal state or le
   });
   expect(store.getState().nodes).toBe(before);
 });
+
+it("atomically rejects duplicate generation commands in the same render", async () => {
+  vi.mocked(StartCanvasNodeGeneration).mockClear();
+  const store = createStudioStore();
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <StudioStoreProvider store={store}>{children}</StudioStoreProvider>
+  );
+  const { result } = renderHook(() => useCanvasGeneration({ canvasId: "c", projectId: "p" }), { wrapper });
+  const node = { NodeID: "n", Type: canvasnode.CanvasNodeType.TEXT_GENERATION } as canvasnode.CanvasNode;
+  let resolve!: () => void;
+  vi.mocked(StartCanvasNodeGeneration).mockImplementationOnce(
+    () =>
+      new Promise<{ TaskRunID: string }>((done) => {
+        resolve = () => done({ TaskRunID: "task" });
+      }),
+  );
+
+  await act(async () => {
+    const first = result.current.generateNode(node);
+    const duplicate = result.current.generateNode(node);
+    await expect(duplicate).resolves.toBeUndefined();
+    resolve();
+    await first;
+  });
+
+  expect(StartCanvasNodeGeneration).toHaveBeenCalledTimes(1);
+});

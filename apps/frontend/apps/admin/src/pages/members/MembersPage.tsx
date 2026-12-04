@@ -40,6 +40,7 @@ import {
   toast,
 } from "@repo/design-system";
 import { getErrorMessage } from "@repo/shared";
+import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useState } from "react";
 
 import { useAdminIdentity } from "../../identity";
@@ -73,9 +74,6 @@ export function MembersPage() {
   const [workspaceOptions, setWorkspaceOptions] = useState<WorkspaceAdminView[]>([]);
   const [pickedWorkspaceId, setPickedWorkspaceId] = useState<string | null>(null);
   const [status, setStatus] = useState<StatusFilter>("pending");
-  const [members, setMembers] = useState<WorkspaceMemberView[] | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [busyUser, setBusyUser] = useState<string | null>(null);
 
   // super_admin may inspect any workspace's roster (read-only oversight) via the
@@ -101,24 +99,18 @@ export function MembersPage() {
       });
   }, [isSuperAdmin, activeWorkspaceId]);
 
+  const membersQuery = useQuery({
+    queryKey: ["admin", "workspace-members", workspaceId, status],
+    queryFn: ({ signal }) =>
+      listWorkspaceMembers(workspaceId!, status ? { status } : undefined, { signal, skipErrorNotify: true }),
+    enabled: canViewMembers && Boolean(workspaceId),
+  });
+  const members = membersQuery.data ?? null;
+  const loading = membersQuery.isFetching;
+  const error = membersQuery.error ? getErrorMessage(membersQuery.error) : null;
   const load = useCallback(() => {
-    if (!workspaceId) {
-      setMembers(null);
-      return;
-    }
-    setLoading(true);
-    setError(null);
-    listWorkspaceMembers(workspaceId, status ? { status } : undefined, { skipErrorNotify: true })
-      .then(setMembers)
-      .catch((e) => setError(getErrorMessage(e)))
-      .finally(() => setLoading(false));
-  }, [workspaceId, status]);
-
-  useEffect(() => {
-    if (canViewMembers) {
-      load();
-    }
-  }, [canViewMembers, load]);
+    void membersQuery.refetch();
+  }, [membersQuery.refetch]);
 
   if (!canViewMembers) {
     return (
@@ -142,7 +134,7 @@ export function MembersPage() {
     try {
       await fn();
       toast.add({ type: "success", title: ok });
-      load();
+      await membersQuery.refetch();
     } catch {
     } finally {
       setBusyUser(null);

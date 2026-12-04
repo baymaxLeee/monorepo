@@ -101,15 +101,6 @@ export interface Capability {
  */
 export type ExecutionOwner = "runtime" | "client" | "provider";
 
-/** A preview of a call's input as the model writes it. The first record announces the call. */
-export interface CallInputData {
-  readonly callId: string;
-  /** On the announcing record only: the entry the model calls, and what it invokes. */
-  readonly name?: string;
-  readonly kind?: CapabilityKind;
-  readonly delta: string;
-}
-
 /** The payload of `call.requested`: a call is introduced, with what asked for it, what it invokes, and its input. */
 export interface CallRequestedData {
   readonly callId: string;
@@ -140,14 +131,6 @@ export interface CallStartedData {
   readonly taskId?: string;
 }
 
-/** A bounded snapshot of a call's output so far; the latest replaces earlier ones. */
-export interface CallProgressData {
-  readonly callId: string;
-  readonly output: JsonValue;
-  /** The call's label for this output, from the tool. */
-  readonly label?: string;
-}
-
 /** How a call ended, as recorded on `call.settled`. */
 export type CallOutcome = "completed" | "failed" | "rejected" | "interrupted" | "abandoned";
 
@@ -174,20 +157,14 @@ export interface CallSettledData {
   readonly label?: string;
 }
 
-/** A progress record previewing a call's input as the model writes it. */
-export type CallInput = Envelope<"call.input", CallInputData>;
 /** The fact that introduces a call. */
 export type CallRequested = Envelope<"call.requested", CallRequestedData>;
 /** The fact recording that a call started running. */
 export type CallStarted = Envelope<"call.started", CallStartedData>;
-/** A progress record with a snapshot of a call's output so far. */
-export type CallProgress = Envelope<"call.progress", CallProgressData>;
 /** The terminal fact of a call. */
 export type CallSettled = Envelope<"call.settled", CallSettledData>;
 /** Any fact in the `call` family. */
 export type CallFact = CallRequested | CallStarted | CallSettled;
-/** Any progress record in the `call` family. */
-export type CallProgressRecord = CallInput | CallProgress;
 
 const owner = conforming<CallOwner>()(
   z.union([z.object({ modelRunId: id }), z.object({ callId: id }), z.object({ turnId: id })]),
@@ -328,23 +305,5 @@ export const callSchemas = {
     conforming<CallStartedData>()(
       z.object({ callId: id, clearedBy: clearedBySchema.optional(), taskId: id.optional() }),
     ),
-  ),
-};
-
-export const callProgressSchemas = {
-  "call.input": envelopeOf(
-    "call.input",
-    conforming<CallInputData>()(
-      z.object({
-        callId: id,
-        delta: z.string(),
-        kind: known<CapabilityKind>().optional(),
-        name: z.string().optional(),
-      }),
-    ),
-  ),
-  "call.progress": envelopeOf(
-    "call.progress",
-    conforming<CallProgressData>()(z.object({ callId: id, output: jsonValue, label: z.string().optional() })),
   ),
 };

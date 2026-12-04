@@ -22,6 +22,21 @@ const node = (id: string): CanvasNode => ({
   incoming_edges: [],
 });
 
+it("keeps the store snapshot stable when selecting the active shot again", () => {
+  const store = createStudioStore();
+  const before = store.getState();
+  let notifications = 0;
+  const unsubscribe = store.subscribe(() => {
+    notifications += 1;
+  });
+
+  store.getState().setActiveShot("");
+
+  expect(store.getState()).toBe(before);
+  expect(notifications).toBe(0);
+  unsubscribe();
+});
+
 it("keeps edit drafts local while connected media and reviews follow SSE", () => {
   const store = createStudioStore();
   const source = { ...node("source"), asset_id: "asset" };

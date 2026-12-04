@@ -20,7 +20,6 @@ export class GenerationSteering {
   private readonly controller = new AbortController();
   private active = false;
   private callInputStarted = false;
-  private effectsStarted = false;
   private readonly steeringSignal: AbortSignal;
   readonly signal: AbortSignal;
   outputStarted: boolean;
@@ -54,11 +53,6 @@ export class GenerationSteering {
 
   end(): void {
     this.active = false;
-  }
-
-  protectToolExecution(): void {
-    this.check();
-    this.effectsStarted = true;
   }
 
   beforeChunk(chunk: UIMessageChunk): void {
@@ -98,13 +92,7 @@ export class GenerationSteering {
   }
 
   private readonly onSteering = (): void => {
-    if (
-      this.active &&
-      !this.effectsStarted &&
-      !this.outputStarted &&
-      !this.callInputStarted &&
-      this.steeringSignal.aborted
-    ) {
+    if (this.active && !this.outputStarted && !this.callInputStarted && this.steeringSignal.aborted) {
       this.controller.abort(new GenerationSteered());
     }
   };

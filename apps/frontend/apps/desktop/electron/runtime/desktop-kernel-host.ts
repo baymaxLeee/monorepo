@@ -392,12 +392,12 @@ export class DesktopKernelHost
         : {}),
     });
     let compacted = false;
-    const publishContextUsage = (usedTokens: number, estimated = true) => {
+    const publishContextUsage = (usedTokens: number) => {
       const value = {
         contextWindow: this.#config.contextWindow,
         autoCompactAt: resolveContextWindow(this.#config).compactAt,
         usedTokens,
-        estimated,
+        estimated: true,
         compacted,
         categories: [{ id: "conversation" as const, tokens: usedTokens }],
       };
@@ -500,9 +500,6 @@ export class DesktopKernelHost
           preview,
           modelCatalog.tools,
         );
-        if (modelResult.usage && modelResult.usage.inputTokens > 0) {
-          publishContextUsage(modelResult.usage.inputTokens, false);
-        }
         return modelResult;
       },
     };

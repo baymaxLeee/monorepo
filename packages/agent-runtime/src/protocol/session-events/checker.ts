@@ -1,17 +1,11 @@
 import { canonicalDigest } from "../canonical.js";
 import { copyView, emptySessionView, foldReceivedEvent } from "../session-projection/fold.js";
-import {
-  activeTurn,
-  interactionOwner,
-  responderInAudience,
-  subjectTurn,
-  waiting,
-} from "../session-projection/selectors.js";
+import { activeTurn, responderInAudience, waiting } from "../session-projection/selectors.js";
 import type { InteractionRow, SessionView } from "../session-projection/tables.js";
 import { type Family as TreeFamily, isOpen, openUnder, type Ref, refOf, rowOf } from "../session-projection/tree.js";
-import { FACT_CATALOG, isFactType, isKnownOutcome, isProgressType, isTerminalType, type Family } from "./catalog.js";
+import { FACT_CATALOG, isFactType, isKnownOutcome, isTerminalType, type Family } from "./catalog.js";
 import type { StoredLine } from "./envelope.js";
-import type { Fact, Progress } from "./facts.js";
+import type { Fact } from "./facts.js";
 import type { CallStartedData } from "./families/call.js";
 import { approvedGrantScope } from "./families/permission.js";
 
@@ -19,7 +13,7 @@ import { approvedGrantScope } from "./families/permission.js";
 export interface Violation {
   /** The position of the line that broke the rule. */
   readonly position: number;
-  /** The fact's index in its commit; absent for a progress record or the whole line. */
+  /** The fact's index in its commit; absent for the whole line. */
   readonly index?: number;
   readonly type?: string;
   readonly rule: ViolationRule;
@@ -38,12 +32,12 @@ export type ViolationRule =
   | "after-session-end"
   | "one-open-turn"
   | "attempts"
-  | "progress"
   | "paused-on-person"
   | "serves-running-task"
   | "batch-settles-together"
   | "cleared-before-start"
   | "call-intent"
+  | "model-output"
   | "model-output-order"
   | "approval-binding"
   | "response-fence"
@@ -104,13 +98,11 @@ function referencesOf(data: Readonly<Record<string, unknown>>, ownId: string): R
 
 export function createStreamChecker(
   options: {
-    readonly validate?: (record: unknown, kind: "fact" | "progress") => string | undefined;
+    readonly validate?: (record: unknown) => string | undefined;
     readonly seed?: SessionView;
   } = {},
 ): StreamChecker {
   const view = options.seed === undefined ? emptySessionView() : copyView(options.seed);
-  const announcedParts = new Set<string>();
-  const announcedCalls = new Set<string>();
   let lastPosition = view.position - 1;
 
   return {
@@ -125,11 +117,6 @@ export function createStreamChecker(
         at: { readonly index?: number; readonly type?: string } = {},
       ) => violations.push({ message, position, rule, ...at });
 
-      if ("progress" in line) {
-        checkProgress(line.progress, report);
-        foldReceivedEvent(view, { meta: { position: { index: 0, line: position } }, type: "" });
-        return violations;
-      }
       if (!Array.isArray(line.facts) || line.facts.length === 0) {
         report("envelope", "A commit holds at least one fact.");
         return violations;
@@ -146,7 +133,7 @@ export function createStreamChecker(
         }
         if (fact.type.split(".").length !== 2) fail("envelope", `"${fact.type}" isn't family.verb.`);
         if (isFactType(fact.type)) {
-          const invalid = options.validate?.(fact, "fact");
+          const invalid = options.validate?.(fact);
           if (invalid !== undefined) {
             fail("schema", invalid);
             return;
@@ -205,17 +192,19 @@ export function createStreamChecker(
       if (open !== undefined)
         fail("one-open-turn", `turn ${String(data.turnId)} started while turn ${open.turnId} is open.`);
     }
-    if (fact.type === "turn.paused") {
-      for (const { interactionId } of fact.data.awaiting) {
-        const row = view.interactions[interactionId];
-        const under =
-          row !== undefined &&
-          (interactionOwner(view, row).turnId === fact.data.turnId || subjectTurn(view, row) === fact.data.turnId);
-        if (row?.status !== "open" || !under)
-          fail("paused-on-person", `turn.paused awaits "${interactionId}", not open under its turn.`);
+    if (fact.type === "call.started") checkCleared(fact.data, fail);
+    if (fact.type === "call.settled") {
+      const call = view.calls[fact.data.callId];
+      if (
+        call !== undefined &&
+        "modelRunId" in call.owner &&
+        fact.data.modelOutput === undefined &&
+        fact.data.modelOutputRef === undefined &&
+        fact.data.outputOf === undefined
+      ) {
+        fail("model-output", `model-issued call "${fact.data.callId}" settles without one frozen model output.`);
       }
     }
-    if (fact.type === "call.started") checkCleared(fact.data, fail);
     if (fact.type === "call.started" && fact.data.taskId !== undefined) {
       if (view.tasks[fact.data.taskId]?.status === "ended")
         fail("serves-running-task", `call.started names task "${fact.data.taskId}" after it ended.`);
@@ -558,9 +547,7 @@ export function createStreamChecker(
   ): void {
     facts.forEach((fact, index) => {
       const turnId =
-        fact?.type === "turn.paused" || (fact?.type === "delivery.settled" && fact.data.outcome === "awaiting-input")
-          ? fact.data.turnId
-          : undefined;
+        fact?.type === "delivery.settled" && fact.data.outcome === "awaiting-input" ? fact.data.turnId : undefined;
       if (turnId !== undefined && waiting(view, turnId)?.on !== "interaction")
         report("paused-on-person", `${fact.type} announces a wait turn ${turnId} doesn't have.`, {
           index,
@@ -617,60 +604,5 @@ export function createStreamChecker(
       fail("attempts", `run "${modelRunId}" starts attempt ${attempt} after attempt ${current}.`);
     if (fact.type === "model.retried" && attempt !== current)
       fail("attempts", `run "${modelRunId}" retries attempt ${attempt}, but its current is ${current}.`);
-  }
-
-  function checkProgress(
-    raw: unknown,
-    report: (rule: ViolationRule, message: string, at?: { readonly type?: string }) => void,
-  ): void {
-    const progress = raw as Progress;
-    if (progress === null || typeof progress !== "object" || !isProgressType(progress.type)) return;
-    const at = { type: progress.type };
-    const invalid = options.validate?.(progress, "progress");
-    if (invalid !== undefined) {
-      report("schema", invalid, at);
-      return;
-    }
-    if (view.session.status === "ended") {
-      report("after-session-end", `${progress.type} follows session.ended.`, at);
-      return;
-    }
-    switch (progress.type) {
-      case "content.delta": {
-        const { partId, kind } = progress.data;
-        if (view.contentParts[partId] !== undefined) {
-          report("progress", `content.delta for part "${partId}" after it completed.`, at);
-        } else if (!announcedParts.has(partId)) {
-          if (kind === undefined) {
-            report("progress", `content.delta for unannounced part "${partId}" has no kind.`, at);
-          }
-          const modelRunId = progress.scope?.modelRunId;
-          if (modelRunId === undefined || !isOpen(view, { family: "modelRun", id: modelRunId })) {
-            report("progress", `content.delta announces part "${partId}" outside an open run.`, at);
-          }
-          announcedParts.add(partId);
-        }
-        return;
-      }
-      case "call.input": {
-        const { callId, name } = progress.data;
-        const call = view.calls[callId];
-        if (call !== undefined && call.status === "settled") {
-          report("progress", `call.input for call "${callId}" after it settled.`, at);
-        } else if (call === undefined && !announcedCalls.has(callId)) {
-          if (name === undefined) {
-            report("progress", `call.input for unannounced call "${callId}" has no name.`, at);
-          }
-          announcedCalls.add(callId);
-        }
-        return;
-      }
-      case "call.progress": {
-        if (!isOpen(view, { family: "call", id: progress.data.callId })) {
-          report("progress", `call.progress for call "${progress.data.callId}" that isn't running.`, at);
-        }
-        return;
-      }
-    }
   }
 }

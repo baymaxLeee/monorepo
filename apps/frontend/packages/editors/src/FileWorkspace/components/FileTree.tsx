@@ -1,10 +1,9 @@
-import { toast } from "@repo/design-system";
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger, toast } from "@repo/design-system";
 import { FileIcon } from "@repo/design-system/file-icon";
 import { Input } from "@repo/design-system/shadcn/input";
 import { cn } from "@repo/shared";
 import { FilePlus, FolderClosed, FolderOpen, FolderPlus, Search, X } from "lucide-react";
 import React, { useCallback, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { v4 as uuidv4 } from "uuid";
 
 import { ChangeAction, type FileChange, type FileNode } from "../interface";
@@ -18,8 +17,6 @@ const NODE_ICON_CLS =
   "mr-1 flex shrink-0 items-center justify-center [&_svg]:size-5 [&_svg]:stroke-2 [&:has(svg.lucide-folder)]:text-[#f3c623] [&:has(svg.lucide-folder-open)]:text-[#f3c623] [&:has(svg.lucide-file-text)]:text-link";
 const SEARCH_ITEM_CLS = "h-7 gap-1 whitespace-nowrap px-3 text-foreground hover:bg-muted";
 const SEARCH_ITEM_ACTIVE = "bg-accent text-accent-foreground";
-const MENU_ITEM_CLS =
-  "cursor-default px-4 py-1.5 text-xs transition-colors hover:bg-accent hover:text-accent-foreground";
 
 function activateTreeNode(event: React.KeyboardEvent, action: () => void): void {
   if (event.key === "Enter" || event.key === " ") {
@@ -27,7 +24,6 @@ function activateTreeNode(event: React.KeyboardEvent, action: () => void): void 
     action();
   }
 }
-const MENU_ITEM_DANGER = "text-destructive hover:bg-destructive/10 hover:text-destructive";
 
 function buildDirPath(nodeMap: Map<string, FileNode>, node: FileNode): string {
   const parts: string[] = [];
@@ -65,9 +61,7 @@ interface FileTreeProps {
   readOnly?: boolean;
 }
 
-interface ContextMenu {
-  x: number;
-  y: number;
+interface MenuTarget {
   targetId: string | null;
   targetType: "file" | "directory";
 }
@@ -88,11 +82,39 @@ export const FileTree: React.FC<FileTreeProps> = ({
   readOnly,
 }) => {
   const [expanded, setExpanded] = useState<Set<string>>(() => defaultExpandedIds ?? new Set());
-  const [menu, setMenu] = useState<ContextMenu | null>(null);
+  const [menu, setMenu] = useState<MenuTarget | null>(null);
   const [input, setInput] = useState<InlineInput | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
   const [nameError, setNameError] = useState<string | null>(null);
   const [searchKeyword, setSearchKeyword] = useState("");
+  const [focusedTreeId, setFocusedTreeId] = useState<string | null>(activeFileId);
+  const treeRef = useRef<HTMLDivElement>(null);
+
+  const visibleTreeIds = useMemo(() => {
+    const ids: string[] = [];
+    const visit = (nodes: FileNode[]) => {
+      for (const node of nodes) {
+        ids.push(node.id);
+        if (node.type === "directory" && expanded.has(node.id) && node.children) visit(node.children);
+      }
+    };
+    visit(tree);
+    return ids;
+  }, [expanded, tree]);
+
+  React.useEffect(() => {
+    if (focusedTreeId && visibleTreeIds.includes(focusedTreeId)) return;
+    setFocusedTreeId(
+      activeFileId && visibleTreeIds.includes(activeFileId) ? activeFileId : (visibleTreeIds[0] ?? null),
+    );
+  }, [activeFileId, focusedTreeId, visibleTreeIds]);
+
+  const focusTreeNode = useCallback((id: string) => {
+    setFocusedTreeId(id);
+    requestAnimationFrame(() => {
+      treeRef.current?.querySelector<HTMLElement>(`[data-tree-node-id="${CSS.escape(id)}"]`)?.focus();
+    });
+  }, []);
 
   const searchResults = useMemo(() => {
     const kw = searchKeyword.trim().toLowerCase();
@@ -123,21 +145,6 @@ export const FileTree: React.FC<FileTreeProps> = ({
 
   const closeMenu = useCallback(() => setMenu(null), []);
 
-  const menuRef = React.useRef<HTMLDivElement>(null);
-  React.useEffect(() => {
-    if (!menu) {
-      return;
-    }
-    const handler = (e: MouseEvent) => {
-      if (menuRef.current?.contains(e.target as Node)) {
-        return;
-      }
-      setMenu(null);
-    };
-    document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
-  }, [menu]);
-
   const toggle = useCallback((id: string) => {
     setExpanded((s) => {
       const n = new Set(s);
@@ -147,15 +154,11 @@ export const FileTree: React.FC<FileTreeProps> = ({
   }, []);
 
   const onCtxMenu = useCallback(
-    (e: React.MouseEvent, node?: FileNode) => {
+    (node?: FileNode) => {
       if (readOnly) {
         return;
       }
-      e.preventDefault();
-      e.stopPropagation();
       setMenu({
-        x: e.clientX,
-        y: e.clientY,
         targetId: node?.id ?? null,
         targetType: node?.type ?? "directory",
       });
@@ -438,12 +441,51 @@ export const FileTree: React.FC<FileTreeProps> = ({
           )}
           style={{ paddingLeft: depth * 16 + 8 }}
           role="treeitem"
-          tabIndex={0}
+          tabIndex={focusedTreeId === node.id ? 0 : -1}
+          data-tree-node-id={node.id}
           aria-selected={node.id === activeFileId}
           aria-expanded={isDir ? isOpen : undefined}
-          onClick={() => (isDir ? toggle(node.id) : onSelectFile(node.id))}
-          onKeyDown={(event) => activateTreeNode(event, () => (isDir ? toggle(node.id) : onSelectFile(node.id)))}
-          onContextMenu={(e) => onCtxMenu(e, node)}
+          onFocus={() => setFocusedTreeId(node.id)}
+          onClick={() => {
+            setFocusedTreeId(node.id);
+            isDir ? toggle(node.id) : onSelectFile(node.id);
+          }}
+          onKeyDown={(event) => {
+            const index = visibleTreeIds.indexOf(node.id);
+            const adjacent =
+              event.key === "ArrowDown"
+                ? visibleTreeIds[index + 1]
+                : event.key === "ArrowUp"
+                  ? visibleTreeIds[index - 1]
+                  : event.key === "Home"
+                    ? visibleTreeIds[0]
+                    : event.key === "End"
+                      ? visibleTreeIds[visibleTreeIds.length - 1]
+                      : undefined;
+            if (adjacent) {
+              event.preventDefault();
+              focusTreeNode(adjacent);
+              return;
+            }
+            if (event.key === "ArrowRight" && isDir) {
+              event.preventDefault();
+              if (!isOpen) toggle(node.id);
+              else if (node.children?.[0]) focusTreeNode(node.children[0].id);
+              return;
+            }
+            if (event.key === "ArrowLeft") {
+              if (isDir && isOpen) {
+                event.preventDefault();
+                toggle(node.id);
+              } else if (node.parent_id) {
+                event.preventDefault();
+                focusTreeNode(node.parent_id);
+              }
+              return;
+            }
+            activateTreeNode(event, () => (isDir ? toggle(node.id) : onSelectFile(node.id)));
+          }}
+          onContextMenu={() => onCtxMenu(node)}
           draggable={!readOnly}
           onDragStart={(e) => onDragStart(e, node.id)}
           onDragOver={(e) => onDragOver(e, node)}
@@ -540,110 +582,87 @@ export const FileTree: React.FC<FileTreeProps> = ({
         </div>
       </div>
 
-      <div
-        className="min-h-0 flex-1 select-none overflow-hidden bg-background"
-        role="tree"
-        onContextMenu={(e) => onCtxMenu(e)}
-        onDragOver={(e) => {
-          e.preventDefault();
-          e.dataTransfer.dropEffect = "move";
-        }}
-        onDrop={(e) => onDrop(e, null)}
-      >
-        {searchResults ? (
-          <div className="scrollbar-thin h-full overflow-y-auto overflow-x-hidden py-1">
-            {searchResults.length === 0 ? (
-              <div className="px-3 py-8 text-center text-xs text-muted-foreground">未找到匹配的文件</div>
-            ) : (
-              searchResults.map(({ node, dirPath }) => (
-                <button
-                  key={node.id}
-                  type="button"
-                  className={cn(
-                    NODE_BASE,
-                    SEARCH_ITEM_CLS,
-                    "w-full text-left",
-                    node.id === activeFileId && SEARCH_ITEM_ACTIVE,
-                  )}
-                  onClick={() => onSelectFile(node.id)}
-                >
+      <ContextMenu onOpenChange={(open) => !open && closeMenu()}>
+        <ContextMenuTrigger
+          render={
+            <div
+              ref={treeRef}
+              className="min-h-0 flex-1 select-none overflow-hidden bg-background"
+              role={searchResults ? undefined : "tree"}
+              onContextMenu={(event) => {
+                if (!(event.target instanceof Element) || !event.target.closest("[data-tree-node-id]")) onCtxMenu();
+              }}
+              onDragOver={(event) => {
+                event.preventDefault();
+                event.dataTransfer.dropEffect = "move";
+              }}
+              onDrop={(event) => onDrop(event, null)}
+            />
+          }
+        >
+          {searchResults ? (
+            <div className="scrollbar-thin h-full overflow-y-auto overflow-x-hidden py-1">
+              {searchResults.length === 0 ? (
+                <div className="px-3 py-8 text-center text-xs text-muted-foreground">未找到匹配的文件</div>
+              ) : (
+                searchResults.map(({ node, dirPath }) => (
+                  <button
+                    key={node.id}
+                    type="button"
+                    className={cn(
+                      NODE_BASE,
+                      SEARCH_ITEM_CLS,
+                      "w-full text-left",
+                      node.id === activeFileId && SEARCH_ITEM_ACTIVE,
+                    )}
+                    onClick={() => onSelectFile(node.id)}
+                  >
+                    <span className={NODE_ICON_CLS}>
+                      <FileIcon filename={node.name} />
+                    </span>
+                    <span className="shrink-0 text-sm">{highlightMatch(node.name, searchKeyword.trim())}</span>
+                    {dirPath && (
+                      <span className="ml-1 overflow-hidden text-ellipsis text-xs text-muted-foreground">
+                        {dirPath}
+                      </span>
+                    )}
+                  </button>
+                ))
+              )}
+            </div>
+          ) : (
+            <div className="scrollbar-thin h-full overflow-y-auto overflow-x-hidden py-1">
+              {tree.map((n) => renderNode(n, 0))}
+              {input && !input.renameId && !input.parent_id && (
+                <div className={cn(NODE_BASE, TREE_NODE_CLS)} style={{ paddingLeft: 8 }}>
                   <span className={NODE_ICON_CLS}>
-                    <FileIcon filename={node.name} />
+                    {input.type === "directory" ? <FolderClosed className="size-4" /> : <FileIcon filename="" />}
                   </span>
-                  <span className="shrink-0 text-sm">{highlightMatch(node.name, searchKeyword.trim())}</span>
-                  {dirPath && (
-                    <span className="ml-1 overflow-hidden text-ellipsis text-xs text-muted-foreground">{dirPath}</span>
-                  )}
-                </button>
-              ))
-            )}
-          </div>
-        ) : (
-          <div className="scrollbar-thin h-full overflow-y-auto overflow-x-hidden py-1">
-            {tree.map((n) => renderNode(n, 0))}
-            {input && !input.renameId && !input.parent_id && (
-              <div className={cn(NODE_BASE, TREE_NODE_CLS)} style={{ paddingLeft: 8 }}>
-                <span className={NODE_ICON_CLS}>
-                  {input.type === "directory" ? <FolderClosed className="size-4" /> : <FileIcon filename="" />}
-                </span>
-                {renderInput()}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-
-      {menu &&
-        createPortal(
-          <div
-            ref={menuRef}
-            role="menu"
-            className="fixed z-[9999] min-w-36 rounded-md border bg-popover py-1 text-popover-foreground shadow-md"
-            style={{ top: menu.y, left: menu.x }}
-          >
+                  {renderInput()}
+                </div>
+              )}
+            </div>
+          )}
+        </ContextMenuTrigger>
+        {menu && (
+          <ContextMenuContent>
             {menu.targetType === "directory" && (
               <>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className={cn(MENU_ITEM_CLS, "block w-full text-left")}
-                  onClick={() => startCreate(menu.targetId, "file")}
-                >
-                  新建文件
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className={cn(MENU_ITEM_CLS, "block w-full text-left")}
-                  onClick={() => startCreate(menu.targetId, "directory")}
-                >
-                  新建文件夹
-                </button>
+                <ContextMenuItem onClick={() => startCreate(menu.targetId, "file")}>新建文件</ContextMenuItem>
+                <ContextMenuItem onClick={() => startCreate(menu.targetId, "directory")}>新建文件夹</ContextMenuItem>
               </>
             )}
             {menu.targetId !== null && (
               <>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className={cn(MENU_ITEM_CLS, "block w-full text-left")}
-                  onClick={() => startRename(menu.targetId!)}
-                >
-                  重命名
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className={cn(MENU_ITEM_CLS, MENU_ITEM_DANGER, "block w-full text-left")}
-                  onClick={() => handleDelete(menu.targetId!)}
-                >
+                <ContextMenuItem onClick={() => startRename(menu.targetId!)}>重命名</ContextMenuItem>
+                <ContextMenuItem variant="destructive" onClick={() => handleDelete(menu.targetId!)}>
                   删除
-                </button>
+                </ContextMenuItem>
               </>
             )}
-          </div>,
-          document.body,
+          </ContextMenuContent>
         )}
+      </ContextMenu>
     </>
   );
 };

@@ -248,10 +248,13 @@ export function createStudioStore() {
     setAssetsPanelOpen: (assetsPanelOpen) => set({ assetsPanelOpen }),
     requestCanvasLayout: (layoutRequest) => set({ layoutRequest }),
     setActiveShot: (activeShotId) =>
-      set((state) => ({
-        activeShotId,
-        activeAssets: activeShotId ? assetsForShot(state.nodes, state.assetDrafts, activeShotId) : [],
-      })),
+      set((state) => {
+        if (state.activeShotId === activeShotId) return state;
+        return {
+          activeShotId,
+          activeAssets: activeShotId ? assetsForShot(state.nodes, state.assetDrafts, activeShotId) : [],
+        };
+      }),
     beginDraft: (shotId) =>
       set((state) => {
         if (!shotId || state.assetDrafts.has(shotId)) return state;

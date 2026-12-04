@@ -133,6 +133,7 @@ function StudioContent() {
   const studioActions = studioStore.getState();
   const assetStore = studioActions;
   const mutationCoordinator = studioActions;
+  const setActiveShot = useStudioStore((state) => state.setActiveShot);
   const assets = useStudioStore((state) => state.activeAssets);
   const canvas = useStudioStore((state) => state.canvas);
   const studioReady = useStudioStore((state) => state.studioReady);
@@ -300,9 +301,9 @@ function StudioContent() {
   const selectShot = useCallback(
     (id: string) => {
       setSelectedShotId(id);
-      assetStore.setActiveShot(id);
+      setActiveShot(id);
     },
-    [assetStore],
+    [setActiveShot],
   );
 
   useEffect(() => {
@@ -1917,7 +1918,7 @@ function StudioContent() {
 
   return (
     <section
-      className="relative flex h-full min-w-[1440px] min-h-0 flex-col overflow-hidden bg-background"
+      className="relative flex h-full min-w-0 min-h-0 flex-col overflow-hidden bg-background"
       onPointerDownCapture={(event) => {
         const target = event.target;
         if (
@@ -1983,6 +1984,7 @@ function StudioContent() {
         <div className="relative flex min-h-0 flex-1">
           <div
             aria-hidden={!assetsOpen}
+            inert={!assetsOpen || undefined}
             className={`box-border flex min-h-0 shrink-0 flex-col overflow-hidden bg-background transition-[width] duration-300 ease-in-out ${
               view === "canvas" ? "absolute inset-y-0 left-0 z-10" : "relative"
             } ${assetsOpen ? "w-[300px]" : "w-0 pointer-events-none"}`}
@@ -2030,6 +2032,7 @@ function StudioContent() {
             {studioReady ? (
               <div
                 aria-hidden={view !== "canvas"}
+                inert={view !== "canvas" || undefined}
                 className={`flex min-w-0 min-h-0 flex-1 ${
                   view === "canvas" ? "" : "absolute inset-0 opacity-0 pointer-events-none"
                 }`}

@@ -27,20 +27,21 @@ import {
   PageTitle,
   toast,
 } from "@repo/design-system";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useAdminIdentity } from "../../identity";
 
 const SUPER_ADMIN = "super_admin";
+type RoleTarget = { userId: string; roles: PlatformRole[] };
 
 export function PlatformRolesPage() {
   const { isSuperAdmin } = useAdminIdentity();
   const [allRoles, setAllRoles] = useState<PlatformRole[]>([]);
   const [userId, setUserId] = useState("");
-  const [queried, setQueried] = useState<string | null>(null);
-  const [userRoles, setUserRoles] = useState<PlatformRole[] | null>(null);
+  const [target, setTarget] = useState<RoleTarget | null>(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
+  const operationRef = useRef(0);
 
   useEffect(() => {
     if (!isSuperAdmin) {
@@ -71,7 +72,7 @@ export function PlatformRolesPage() {
   }
 
   const superRole = allRoles.find((r) => r.name === SUPER_ADMIN);
-  const hasSuper = userRoles?.some((r) => r.name === SUPER_ADMIN) ?? false;
+  const hasSuper = target?.roles.some((r) => r.name === SUPER_ADMIN) ?? false;
 
   async function query() {
     const id = userId.trim();
@@ -79,35 +80,41 @@ export function PlatformRolesPage() {
       toast.add({ type: "error", title: "请输入用户 ID" });
       return;
     }
+    const operation = ++operationRef.current;
+    setBusy(false);
     setLoading(true);
     try {
-      setUserRoles(await listUserPlatformRoles(id));
-      setQueried(id);
+      const roles = await listUserPlatformRoles(id);
+      if (operation === operationRef.current) setTarget({ userId: id, roles });
     } catch {
-      setUserRoles(null);
-      setQueried(null);
+      if (operation === operationRef.current) setTarget(null);
     } finally {
-      setLoading(false);
+      if (operation === operationRef.current) setLoading(false);
     }
   }
 
   async function toggleSuper() {
-    if (!queried || !superRole) {
+    if (!target || !superRole) {
       return;
     }
+    const operationTarget = target;
+    const operation = ++operationRef.current;
     setBusy(true);
     try {
       if (hasSuper) {
-        await removeUserRole(queried, superRole.id);
+        await removeUserRole(operationTarget.userId, superRole.id);
         toast.add({ type: "success", title: "已撤销 super_admin" });
       } else {
-        await assignUserRole(queried, { roleId: superRole.id });
+        await assignUserRole(operationTarget.userId, { roleId: superRole.id });
         toast.add({ type: "success", title: "已授予 super_admin" });
       }
-      setUserRoles(await listUserPlatformRoles(queried));
+      const roles = await listUserPlatformRoles(operationTarget.userId);
+      if (operation === operationRef.current) {
+        setTarget({ userId: operationTarget.userId, roles });
+      }
     } catch {
     } finally {
-      setBusy(false);
+      if (operation === operationRef.current) setBusy(false);
     }
   }
 
@@ -141,12 +148,12 @@ export function PlatformRolesPage() {
             </Button>
           </div>
 
-          {userRoles && (
+          {target && (
             <div className="space-y-3 border-t pt-4">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-sm text-muted-foreground">当前角色：</span>
-                {userRoles.length > 0 ? (
-                  userRoles.map((r) => (
+                {target.roles.length > 0 ? (
+                  target.roles.map((r) => (
                     <Badge key={r.id} variant="outline">
                       {r.name}
                     </Badge>
@@ -159,7 +166,7 @@ export function PlatformRolesPage() {
                 type="button"
                 variant={hasSuper ? "destructive" : "default"}
                 onClick={toggleSuper}
-                disabled={busy || !superRole}
+                disabled={busy || loading || !superRole}
               >
                 {hasSuper ? "撤销 super_admin" : "授予 super_admin"}
               </Button>

@@ -32,6 +32,8 @@ import { localPromptMessageParts, localUIMessageParts } from "./local-user-messa
 import { LocalComposerEndControls, LocalComposerStartControls } from "./LocalComposerControls";
 import type { LocalChatTransport } from "./transport";
 
+type LocalSettings = Pick<LocalSessionSnapshot, "providerId" | "reasoningEffort" | "authorizationMode">;
+
 function LocalPageResponses({
   chat,
   bindings,
@@ -109,6 +111,15 @@ export function LocalSession({
   const [page] = useState(() => clientToolExecutor && new PageToolSession(clientToolExecutor));
   const [history, setHistory] = useState(() => ({ branches: initial.branches, historyCursor: initial.historyCursor }));
   const [state, setState] = useState(() => localSessionState(initial));
+  const settingsAppliedRef = useRef<LocalSettings>({
+    providerId: initial.providerId,
+    reasoningEffort: initial.reasoningEffort,
+    authorizationMode: initial.authorizationMode,
+  });
+  const settingsDesiredRef = useRef<LocalSettings>({ ...settingsAppliedRef.current });
+  const settingsWriteRef = useRef<Promise<void>>(Promise.resolve());
+  const settingsQueuedRef = useRef(0);
+  const settingsRevisionRef = useRef(-1n);
   const submitNativeInteraction = useCallback<SubmitInteractionResponse>(
     async (command) => {
       await bridge.submitInteractionResponse(
@@ -139,13 +150,18 @@ export function LocalSession({
           if (part.type === "data-context-compaction")
             setContextCompaction(part.data.state === "completed" ? null : part.data);
           if (part.type === "data-session-settings") {
+            const revision = BigInt(part.data.settingsRevision);
+            if (revision < settingsRevisionRef.current) return;
+            settingsRevisionRef.current = revision;
+            const incoming: LocalSettings = {
+              providerId: part.data.providerId,
+              reasoningEffort: part.data.reasoningEffort,
+              authorizationMode: part.data.authorizationMode,
+            };
+            settingsAppliedRef.current = incoming;
+            if (settingsQueuedRef.current === 0) settingsDesiredRef.current = incoming;
             if (part.data.effectiveAt === "next-step") {
-              setState((current) => ({
-                ...current,
-                providerId: part.data.providerId,
-                reasoningEffort: part.data.reasoningEffort,
-                authorizationMode: part.data.authorizationMode,
-              }));
+              if (settingsQueuedRef.current === 0) setState((current) => ({ ...current, ...incoming }));
             }
             const current = sessionSettingsNoticeRef.current;
             const next = nextSessionSettingsNotice(current, part.data);
@@ -254,27 +270,43 @@ export function LocalSession({
   );
 
   const busy = state.status === "running" || status === "streaming" || status === "submitted";
-  const updateModelBinding = useCallback(
-    async (providerId: string, reasoningEffort: LocalSessionSnapshot["reasoningEffort"]) => {
+  const updateSettings = useCallback(
+    (patch: Partial<LocalSettings>) => {
+      const desired = { ...settingsDesiredRef.current, ...patch };
+      settingsDesiredRef.current = desired;
+      settingsQueuedRef.current += 1;
       setError(null);
-      try {
-        await bridge.setModelBinding(initial.id, providerId, reasoningEffort);
-        setState((current) => ({ ...current, providerId, reasoningEffort }));
-      } catch (cause) {
-        setError(getErrorMessage(cause));
-      }
-    },
-    [bridge, initial.id],
-  );
-  const updateAuthorizationMode = useCallback(
-    async (authorizationMode: LocalSessionSnapshot["authorizationMode"]) => {
-      setError(null);
-      try {
-        await bridge.setAuthorizationMode(initial.id, authorizationMode);
-        setState((current) => ({ ...current, authorizationMode }));
-      } catch (cause) {
-        setError(getErrorMessage(cause));
-      }
+      setState((current) => ({ ...current, ...desired }));
+      const write = settingsWriteRef.current.then(async () => {
+        const target = settingsDesiredRef.current;
+        let applied = settingsAppliedRef.current;
+        try {
+          if (applied.providerId !== target.providerId || applied.reasoningEffort !== target.reasoningEffort) {
+            await bridge.setModelBinding(initial.id, target.providerId, target.reasoningEffort);
+            applied = {
+              ...settingsAppliedRef.current,
+              providerId: target.providerId,
+              reasoningEffort: target.reasoningEffort,
+            };
+            settingsAppliedRef.current = applied;
+          }
+          if (applied.authorizationMode !== target.authorizationMode) {
+            await bridge.setAuthorizationMode(initial.id, target.authorizationMode);
+            settingsAppliedRef.current = {
+              ...settingsAppliedRef.current,
+              authorizationMode: target.authorizationMode,
+            };
+          }
+        } catch (cause) {
+          if (target === settingsDesiredRef.current) {
+            setState((current) => ({ ...current, ...settingsAppliedRef.current }));
+            setError(getErrorMessage(cause));
+          }
+        } finally {
+          settingsQueuedRef.current -= 1;
+        }
+      });
+      settingsWriteRef.current = write.catch(() => undefined);
     },
     [bridge, initial.id],
   );
@@ -426,7 +458,7 @@ export function LocalSession({
               <LocalComposerStartControls
                 state={state}
                 busy={busy}
-                onAuthorizationModeChange={(authorizationMode) => void updateAuthorizationMode(authorizationMode)}
+                onAuthorizationModeChange={(authorizationMode) => updateSettings({ authorizationMode })}
               />
             )}
             footerEndRender={() => (
@@ -437,8 +469,8 @@ export function LocalSession({
                   model: inferenceConfig?.model ?? "推理模型",
                 }}
                 state={state}
-                onModelChange={(providerId) => void updateModelBinding(providerId, state.reasoningEffort)}
-                onReasoningChange={(reasoningEffort) => void updateModelBinding(state.providerId, reasoningEffort)}
+                onModelChange={(providerId) => updateSettings({ providerId })}
+                onReasoningChange={(reasoningEffort) => updateSettings({ reasoningEffort })}
               />
             )}
           />

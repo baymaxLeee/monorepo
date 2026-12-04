@@ -37,6 +37,7 @@ import {
   toast,
 } from "@repo/design-system";
 import { getErrorMessage, randomId } from "@repo/shared";
+import { useQuery } from "@tanstack/react-query";
 import { Trash2Icon, UploadIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -80,39 +81,28 @@ function isIndexInFlight(doc: Document): boolean {
 }
 
 export function KnowledgeBasePage() {
-  const [docs, setDocs] = useState<Document[] | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [uploading, setUploading] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  const documentsQuery = useQuery({
+    queryKey: ["admin", "knowledge-documents", "source"],
+    queryFn: ({ signal }) => listMyDocuments({ kind: "source" }, { signal, skipErrorNotify: true }),
+    refetchInterval: (query) => (query.state.data?.some(isIndexInFlight) ? 3000 : false),
+  });
+  const docs = documentsQuery.data ?? null;
+  const loading = documentsQuery.isPending;
+  const error = documentsQuery.error ? getErrorMessage(documentsQuery.error) : null;
   const load = useCallback(() => {
-    setLoading(true);
-    setError(null);
-    listMyDocuments({ kind: "source" }, { skipErrorNotify: true })
-      .then((rows) => {
-        setDocs(rows);
-        setSelected(new Set());
-      })
-      .catch((e) => setError(getErrorMessage(e)))
-      .finally(() => setLoading(false));
-  }, []);
+    void documentsQuery.refetch();
+  }, [documentsQuery.refetch]);
 
   useEffect(() => {
-    load();
-  }, [load]);
-
-  // Indexing runs in the background after import; silently poll while any row is
-  // still pending/indexing so the badge flips to "可检索" without a manual refresh.
-  useEffect(() => {
-    if (!docs?.some(isIndexInFlight)) {
-      return;
-    }
-    const timer = setInterval(load, 3000);
-    return () => clearInterval(timer);
-  }, [docs, load]);
+    if (!docs) return;
+    const existing = new Set(docs.map((document) => document.id));
+    setSelected((current) => new Set([...current].filter((id) => existing.has(id))));
+  }, [docs]);
 
   async function handleFiles(fileList: FileList | null) {
     if (!fileList || fileList.length === 0) {
@@ -244,7 +234,7 @@ export function KnowledgeBasePage() {
           </PageDescription>
         </PageHeaderContent>
         <PageActions>
-          <Button variant="outline" onClick={load} disabled={loading}>
+          <Button variant="outline" onClick={load} disabled={documentsQuery.isFetching}>
             刷新
           </Button>
           <Button variant="outline" onClick={removeSelected} disabled={selected.size === 0}>

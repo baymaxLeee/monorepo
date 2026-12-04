@@ -1,5 +1,6 @@
 import type { ImportedMessage } from "../../protocol/session-events/families/delivery.js";
 import { activeTurn, turnRequester, taskAssignmentTurn } from "../../protocol/session-projection/selectors.js";
+import { TASK_INTERRUPT_TOOL_NAME } from "../../protocol/task-tools.js";
 import { SessionCommands } from "../commands.js";
 import type { StoredRuntimeSession } from "../journal-session.js";
 import { fact, transition } from "../machine/commit.js";
@@ -43,7 +44,7 @@ export async function loadDelegatedTaskWork(
     forkPosition: spawn?.fork_turns === "all" ? child.introducedAt : null,
     deliveries: (child.deliveries ?? []).map((delivery) => {
       const call = view.calls[delivery.callId];
-      if (call?.capability.name === "interrupt_agent")
+      if (call?.capability.name === TASK_INTERRUPT_TOOL_NAME)
         return { callId: delivery.callId, childDeliveryId: delivery.deliveryId };
       const input = call?.input as { message?: unknown } | undefined;
       if (typeof input?.message !== "string" || input.message.length === 0) {
@@ -133,7 +134,7 @@ export async function reconcileTask(parent: StoredRuntimeSession, taskId: string
         current.deliveries[id] || current.session.status === "ended"
           ? { replayOf: id }
           : transition([
-              fact("delivery.admitted", { deliveryId: id, source: { control: "interrupt_agent" } }),
+              fact("delivery.admitted", { deliveryId: id, source: { control: TASK_INTERRUPT_TOOL_NAME } }),
               fact("delivery.settled", { deliveryId: id, outcome: "applied" }),
             ]),
       );

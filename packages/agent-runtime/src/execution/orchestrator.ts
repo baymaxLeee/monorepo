@@ -354,17 +354,19 @@ class CodexToolOrchestrator implements CodexExecutionPlane {
       if (runtime.executionKind === "journal-native") {
         if (plan.decision.type !== "allow") {
           const execution = await dependencies.bindExecution(turnId, scope.view, plan.execution.callId);
+          const reason =
+            plan.decision.type === "deny"
+              ? plan.decision.reason
+              : "Journal-native controls cannot suspend behind execution approval";
           await execution.settleCallWithoutExecution({
             callId: plan.execution.callId,
             outcome: "rejected",
             source: "policy",
             error: {
               code: "JOURNAL_NATIVE_CALL_REJECTED",
-              message:
-                plan.decision.type === "deny"
-                  ? plan.decision.reason
-                  : "Journal-native controls cannot suspend behind execution approval",
+              message: reason,
             },
+            modelOutput: { type: "execution-denied", reason },
           });
           continue;
         }
@@ -491,7 +493,18 @@ class CodexToolOrchestrator implements CodexExecutionPlane {
       case "running":
         return "running";
       case "unknown":
-        settlement = { callId: effect.callId, outcome: "unknown", error: inspection.reason };
+        settlement = {
+          callId: effect.callId,
+          outcome: "unknown",
+          error: inspection.reason,
+          modelOutput: {
+            type: "error-text",
+            value: [
+              inspection.reason.message,
+              "This operation may already have taken effect. Before repeating it, check whether it already happened.",
+            ].join(" "),
+          },
+        };
         break;
     }
     await execution.settleCallExecution({ ...settlement, attemptId: effect.attemptId, effectId: effect.effectId });

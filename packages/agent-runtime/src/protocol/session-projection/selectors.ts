@@ -12,6 +12,7 @@ import {
   rowOf,
   turnOf,
 } from "#protocol/session-projection/tree.js";
+import { TASK_INTERRUPT_TOOL_NAME, TASK_WAIT_TOOL_NAME } from "#protocol/task-tools.js";
 
 import type {
   CallRow,
@@ -270,13 +271,16 @@ export function waiting(view: SessionView, turnId: string): Waiting | undefined 
   if (
     !signInHolds &&
     calls.some(
-      (entry) => entry.taskId === undefined && entry.capability.name !== "eve__task_wait" && !asked.has(entry.callId),
+      (entry) =>
+        entry.taskId === undefined && entry.capability.name !== TASK_WAIT_TOOL_NAME && !asked.has(entry.callId),
     )
   )
     return { on: "session" };
   const pending = turnCalls.filter((entry) => entry.status === "requested" && !asked.has(entry.callId));
   if (pending.some((entry) => approved.has(entry.callId))) return { on: "session" };
-  if (pending.some((entry) => entry.capability.kind === "control" && entry.capability.name === "eve__task_cancel"))
+  if (
+    pending.some((entry) => entry.capability.kind === "control" && entry.capability.name === TASK_INTERRUPT_TOOL_NAME)
+  )
     return { on: "session" };
   if (pending.length > 0 && calls.length === 0) return { on: "session" };
   const interactionsWaiting = openInteractions(view).filter(
@@ -289,7 +293,7 @@ export function waiting(view: SessionView, turnId: string): Waiting | undefined 
   if (interactionsWaiting.length > 0) return { interactions: interactionsWaiting, on: "interaction" };
   if (calls.length > 0) {
     const taskIds = new Set(calls.flatMap((call) => call.taskId ?? []));
-    if (calls.some((call) => call.capability.name === "eve__task_wait"))
+    if (calls.some((call) => call.capability.name === TASK_WAIT_TOOL_NAME))
       for (const task of tasks(view, { status: "working" })) taskIds.add(task.taskId);
     return {
       on: "work",

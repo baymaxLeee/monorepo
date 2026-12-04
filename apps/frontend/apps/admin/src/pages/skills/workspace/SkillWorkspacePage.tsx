@@ -67,9 +67,10 @@ export function SkillWorkspacePage() {
   const navigate = useNavigate();
   const workspaceRef = useRef<FileWorkspaceRef>(null);
   const etagsRef = useRef(new Map<string, string>());
+  const saveRef = useRef<Promise<number> | null>(null);
+  const workspaceSeqRef = useRef(1);
   const [skill, setSkill] = useState<Skill | null>(null);
   const [tree, setTree] = useState<FileNode[] | null>(null);
-  const [workspaceSeq, setWorkspaceSeq] = useState(1);
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -91,7 +92,7 @@ export function SkillWorkspacePage() {
       etagsRef.current = etags;
       setSkill(detail);
       setTree(editorTree(workspace.tree));
-      setWorkspaceSeq(workspace.workspace_seq);
+      workspaceSeqRef.current = workspace.workspace_seq;
       setDirty(false);
     } catch (reason) {
       setError(getErrorMessage(reason));
@@ -137,28 +138,38 @@ export function SkillWorkspacePage() {
   }, []);
 
   async function save(options?: { silent?: boolean }): Promise<number> {
-    const changes = workspaceRef.current?.getChanges() ?? [];
-    if (!changes.length) {
-      return workspaceSeq;
-    }
-    let nextWorkspaceSeq = workspaceSeq;
-    for (const change of changes) {
-      const result = await persistChange(change);
-      nextWorkspaceSeq = result.workspace_seq;
-      if (result.etag) {
-        etagsRef.current.set(result.node_id, result.etag);
-      } else {
-        etagsRef.current.delete(result.node_id);
+    if (saveRef.current) return saveRef.current;
+    const pending = (async () => {
+      const workspace = workspaceRef.current;
+      const changes = workspace?.getChanges() ?? [];
+      if (!changes.length) {
+        return workspaceSeqRef.current;
       }
+      let nextWorkspaceSeq = workspaceSeqRef.current;
+      for (const change of changes) {
+        const result = await persistChange(change);
+        nextWorkspaceSeq = result.workspace_seq;
+        if (result.etag) {
+          etagsRef.current.set(result.node_id, result.etag);
+        } else {
+          etagsRef.current.delete(result.node_id);
+        }
+        workspace?.commitChange(change);
+      }
+      workspaceSeqRef.current = nextWorkspaceSeq;
+      setDirty((workspace?.getChanges().length ?? 0) > 0);
+      setSkill(await getSkill(id));
+      if (!options?.silent) {
+        toast.add({ type: "success", title: "工作区已保存" });
+      }
+      return nextWorkspaceSeq;
+    })();
+    saveRef.current = pending;
+    try {
+      return await pending;
+    } finally {
+      if (saveRef.current === pending) saveRef.current = null;
     }
-    setWorkspaceSeq(nextWorkspaceSeq);
-    workspaceRef.current?.resetBaseline();
-    setDirty(false);
-    setSkill(await getSkill(id));
-    if (!options?.silent) {
-      toast.add({ type: "success", title: "工作区已保存" });
-    }
-    return nextWorkspaceSeq;
   }
 
   function etag(nodeId: string): string {
@@ -232,7 +243,7 @@ export function SkillWorkspacePage() {
         const result = await importSkillArchive(id, {
           client_ref: clientRef,
           upload_session_id: plan.upload_session_id,
-          base_workspace_seq: workspaceSeq,
+          base_workspace_seq: workspaceSeqRef.current,
         });
         await load();
         toast.add({ type: "success", title: `已导入 ${result.imported_files} 个文件` });

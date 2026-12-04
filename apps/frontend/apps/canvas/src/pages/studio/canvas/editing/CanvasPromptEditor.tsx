@@ -280,10 +280,13 @@ export function CanvasPromptEditor({
 
   return (
     <>
-      {renderEditor(false)}
-      <GenerationEditorDialog onClose={() => setExpanded(false)} visible={expanded}>
-        {renderEditor(true)}
-      </GenerationEditorDialog>
+      {expanded ? (
+        <GenerationEditorDialog onClose={() => setExpanded(false)} visible>
+          {renderEditor(true)}
+        </GenerationEditorDialog>
+      ) : (
+        renderEditor(false)
+      )}
     </>
   );
 }

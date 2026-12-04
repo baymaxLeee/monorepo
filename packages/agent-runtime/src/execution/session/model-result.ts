@@ -2,6 +2,7 @@ import type { StepResult, ToolSet } from "ai";
 
 import { canonicalDigest } from "../../protocol/canonical.js";
 import type { Usage } from "../../protocol/session-events/envelope.js";
+import { taskToolKind } from "../../protocol/task-tools.js";
 import {
   modelRunOutcome,
   type RuntimeRecordedCall,
@@ -53,7 +54,7 @@ export function recordModelResult(
                 message: part.error instanceof Error ? part.error.message : String(part.error),
               }
             : undefined,
-        kind: "tool",
+        kind: taskToolKind(part.toolName),
         label: part.title,
         name: part.toolName,
         ordinal,

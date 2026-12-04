@@ -287,7 +287,7 @@ describe("the shared fold", () => {
     expect(view.position).toBe(lines.length);
   });
 
-  it("preserves authored call labels through progress and settlement", () => {
+  it("preserves authored call labels through settlement", () => {
     const view = emptySessionView();
     foldLines(
       view,
@@ -305,12 +305,6 @@ describe("the shared fold", () => {
               },
             },
           ],
-        },
-        {
-          progress: {
-            type: "call.progress",
-            data: { callId: "c_0", output: "partial", label: "Searching" },
-          },
         },
       ],
       0,
@@ -529,7 +523,7 @@ describe("the shared fold", () => {
     expect(view.calls.c_0).toBeUndefined();
   });
 
-  it("keeps a paused turn's input until the next turn starts", () => {
+  it("keeps a waiting turn's input until the next turn starts", () => {
     const parts: UserPart[] = [{ kind: "text", text: "Release version 1.2 for Alice." }];
     const [admitted, started] = turnLines(0, { opensSession: true, parts });
     const paused: StoredLine[] = [
@@ -547,10 +541,6 @@ describe("the shared fold", () => {
             type: "interaction.opened",
           },
           { data: { outcome: "completed", modelRunId: "run_0" }, type: "model.settled" },
-          {
-            data: { awaiting: [{ interactionId: "approval" }], turnId: "turn_0" },
-            type: "turn.paused",
-          },
           {
             data: { deliveryId: "d_0", outcome: "awaiting-input", turnId: "turn_0" },
             type: "delivery.settled",

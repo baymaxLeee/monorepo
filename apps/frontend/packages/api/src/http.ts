@@ -34,6 +34,7 @@ const NO_REFRESH_PATHS = [
   "/api/iam-server/login",
   "/api/iam-server/register",
   "/api/iam-server/refresh",
+  "/api/iam-server/logout",
   "/api/iam-server/account-availability",
 ];
 

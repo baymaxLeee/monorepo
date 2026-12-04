@@ -25,7 +25,8 @@ import {
   TableRow,
 } from "@repo/design-system";
 import { getErrorMessage } from "@repo/shared";
-import { useCallback, useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useCallback, useState } from "react";
 
 import { useAdminIdentity } from "../../identity";
 import { CreateWorkspaceDialog } from "./CreateWorkspaceDialog";
@@ -33,27 +34,21 @@ import { CreateWorkspaceAdminDialog, TransferOwnerDialog } from "./WorkspaceMemb
 
 export function WorkspacesPage() {
   const { isSuperAdmin } = useAdminIdentity();
-  const [workspaces, setWorkspaces] = useState<WorkspaceAdminView[] | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [adminFor, setAdminFor] = useState<WorkspaceAdminView | null>(null);
   const [transferFor, setTransferFor] = useState<WorkspaceAdminView | null>(null);
 
+  const workspacesQuery = useQuery({
+    queryKey: ["admin", "workspaces"],
+    queryFn: ({ signal }) => listWorkspacesForAdmin({ signal, skipErrorNotify: true }),
+    enabled: isSuperAdmin,
+  });
+  const workspaces = workspacesQuery.data ?? null;
+  const loading = workspacesQuery.isFetching;
+  const error = workspacesQuery.error ? getErrorMessage(workspacesQuery.error) : null;
   const load = useCallback(() => {
-    setLoading(true);
-    setError(null);
-    listWorkspacesForAdmin({ skipErrorNotify: true })
-      .then(setWorkspaces)
-      .catch((e) => setError(getErrorMessage(e)))
-      .finally(() => setLoading(false));
-  }, []);
-
-  useEffect(() => {
-    if (isSuperAdmin) {
-      load();
-    }
-  }, [isSuperAdmin, load]);
+    void workspacesQuery.refetch();
+  }, [workspacesQuery.refetch]);
 
   if (!isSuperAdmin) {
     return (

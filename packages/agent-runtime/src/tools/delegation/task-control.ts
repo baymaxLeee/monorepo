@@ -1,6 +1,7 @@
 import { tool, type FlexibleSchema, type ToolExecutionOptions } from "ai";
 import { z } from "zod";
 
+import { TASK_INTERRUPT_TOOL_NAME, TASK_WAIT_TOOL_NAME } from "../../protocol/task-tools.js";
 import { defineAgentTool } from "../core/manifest.js";
 
 export interface DelegatedTaskSummary {
@@ -184,7 +185,7 @@ export function createDelegationControlManifests<
       { summary: "Trigger or queue a follow-up Turn for an existing child task." },
     ),
     defineAgentTool(
-      "wait_agent",
+      TASK_WAIT_TOOL_NAME,
       tool({
         description:
           "Wait until delegated-task activity, new user input, or timeout. This never cancels a task; use it only when you cannot usefully reply before a result arrives.",
@@ -216,7 +217,7 @@ export function createDelegationControlManifests<
       { summary: "Explicitly wait for task activity without stopping background work." },
     ),
     defineAgentTool(
-      "interrupt_agent",
+      TASK_INTERRUPT_TOOL_NAME,
       tool({
         description:
           "Interrupt the current work of one child task. The child Session remains addressable unless its lifecycle has ended.",

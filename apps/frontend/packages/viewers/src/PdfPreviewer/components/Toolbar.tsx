@@ -21,7 +21,7 @@ import {
   Plus,
   RotateCw,
 } from "lucide-react";
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useMemo, useRef, useState } from "react";
 
 import type { PdfSidebarType, PdfToolbarConfig } from "../interface";
 
@@ -127,7 +127,7 @@ const PdfToolbar = ({
 
   return (
     <div
-      className="pointer-events-auto absolute left-1/2 top-3 z-20 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-md border bg-background/90 px-2 py-1 shadow-lg backdrop-blur-md"
+      className="pointer-events-auto absolute left-1/2 top-3 z-20 inline-flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-1.5 overflow-x-auto rounded-md border bg-background/90 px-2 py-1 shadow-lg backdrop-blur-md [scrollbar-width:thin]"
       data-testid="pdf-toolbar"
       role="toolbar"
     >
@@ -339,15 +339,22 @@ interface PageInputProps {
   onCommit: (page: number) => void;
 }
 
-function PageInput({ value, numPages, disabled, onCommit }: PageInputProps) {
+export function PageInput({ value, numPages, disabled, onCommit }: PageInputProps) {
   const [draft, setDraft] = useState<string>(String(value));
   const [editing, setEditing] = useState(false);
+  const cancelBlurRef = useRef(false);
 
   if (!editing && draft !== String(value)) {
     setDraft(String(value));
   }
 
   const commit = () => {
+    if (cancelBlurRef.current) {
+      cancelBlurRef.current = false;
+      setEditing(false);
+      setDraft(String(value));
+      return;
+    }
     setEditing(false);
     const parsed = Number.parseInt(draft, 10);
     if (!Number.isFinite(parsed) || parsed < 1 || (numPages > 0 && parsed > numPages)) {
@@ -379,6 +386,7 @@ function PageInput({ value, numPages, disabled, onCommit }: PageInputProps) {
             commit();
           } else if (event.key === "Escape") {
             event.preventDefault();
+            cancelBlurRef.current = true;
             setDraft(String(value));
             setEditing(false);
             (event.target as HTMLInputElement).blur();

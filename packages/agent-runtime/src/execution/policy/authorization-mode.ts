@@ -11,7 +11,6 @@ export type AuthorizationReviewKind =
   | "file-authority"
   | "mcp-tool"
   | "permission-request"
-  | "sandbox-escalation"
   | "terminal-input";
 
 export type AuthorizationReviewDisposition = "allow" | "review" | "prompt-user";

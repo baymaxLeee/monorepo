@@ -1,5 +1,5 @@
 import type { RuntimeContextCheckpointWrite } from "../context/history.js";
-import type { CommitLine, ErrorInfo, Fact, Progress, StoredLine } from "../protocol/session-events/index.js";
+import type { CommitLine, ErrorInfo, Fact, StoredLine } from "../protocol/session-events/index.js";
 
 export interface RuntimeSessionCommit {
   /** Stable across retries of this logical write. */
@@ -164,7 +164,7 @@ export interface RuntimeSessionJournal<TView = unknown> {
   load(sessionId: string): Promise<RuntimeSessionProjection<TView>>;
   append(sessionId: string, expectedPosition: number, commit: RuntimeSessionCommit): Promise<AppendCommitResult<TView>>;
   /** Tail durable lines starting at the next unread zero-based position. */
-  subscribe?(sessionId: string, fromPosition: number, signal?: AbortSignal): AsyncIterable<StoredLine<Fact, Progress>>;
+  subscribe?(sessionId: string, fromPosition: number, signal?: AbortSignal): AsyncIterable<StoredLine<Fact>>;
 }
 
 /** Shared physical store implemented by Cloud PostgreSQL and Desktop SQLite.

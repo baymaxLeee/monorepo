@@ -5,7 +5,7 @@ import type { CommitLine, Fact, FactOf } from "#protocol/session-events/index.js
 
 import type { RuntimeSessionCommit } from "../../execution/journal.js";
 import { defined } from "./facts.js";
-import type { Commit, PublishSession } from "./types.js";
+import type { Commit } from "./types.js";
 
 declare const transitionBrand: unique symbol;
 
@@ -66,10 +66,6 @@ export function toRuntimeSessionCommit(
     digest: canonicalDigest(line),
     line,
   });
-}
-
-export async function applyTransition(change: Transition, publish: PublishSession): Promise<void> {
-  if (change.events.length > 0) await publish(change.events, change.messages);
 }
 
 export function committedMessages(change: Transition): readonly ModelMessage[] {

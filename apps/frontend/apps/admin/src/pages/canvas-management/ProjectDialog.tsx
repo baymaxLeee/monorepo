@@ -34,7 +34,12 @@ export function ProjectDialog({
   const [limit, setLimit] = useState(value?.usage_limit === undefined ? "" : String(value.usage_limit));
   const [saving, setSaving] = useState(false);
   useEffect(() => {
-    if (value !== undefined) void listWorkspaceMembers(workspaceId, { status: "active" }).then(setDirectory);
+    if (value === undefined) return;
+    const controller = new AbortController();
+    void listWorkspaceMembers(workspaceId, { status: "active" }, { signal: controller.signal, skipErrorNotify: true })
+      .then(setDirectory)
+      .catch(() => undefined);
+    return () => controller.abort();
   }, [value, workspaceId]);
   if (value === undefined) return null;
   const editing = value !== null;
