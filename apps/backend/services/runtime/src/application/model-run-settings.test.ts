@@ -36,11 +36,11 @@ test("active ModelRun settings target one exact physical Turn attempt", () => {
     publishModelRunSettings({ ...next, revision: 4n, turnId: randomUUID(), model: "other-turn" });
     assert.equal(tracker.snapshot(), next);
     assert.deepEqual(observed, [next]);
-    assert.ok(activeModelRunSettingsTargets().includes(`${initial.turnId}:3`));
+    assert.deepEqual(activeModelRunSettingsTargets(), [next]);
   } finally {
     tracker.close();
   }
-  assert.ok(!activeModelRunSettingsTargets().includes(`${initial.turnId}:3`));
+  assert.deepEqual(activeModelRunSettingsTargets(), []);
 });
 
 test("ModelRun settings payload preserves attempt identity and revision", () => {

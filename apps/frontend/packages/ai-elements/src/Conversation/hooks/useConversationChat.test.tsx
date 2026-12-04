@@ -107,6 +107,33 @@ async function chunk(value: UIMessageChunk) {
   });
 }
 
+test.each([false, true])("AI SDK title notification updates an automatic title only (custom=%s)", async (custom) => {
+  mocks.fetch.mockResolvedValue({
+    id: "one",
+    title: custom ? "手动命名" : "新对话",
+    has_custom_title: custom,
+    messages: [],
+    attachments: [],
+    active_run_id: null,
+    revision: 0,
+  });
+  const view = await mount();
+  const chat = view.result.current.chat;
+  await act(async () => {
+    void chat.sendMessage({ text: "测试工具" });
+  });
+  await chunk({ type: "start", messageId: "assistant" });
+  await chunk({ type: "data-conversation-title", data: { title: "测试工具" }, transient: true });
+  expect(view.result.current.detail?.title).toBe(custom ? "手动命名" : "测试工具");
+  expect(
+    chat.messages.flatMap((message) => message.parts).some((part) => part.type === "data-conversation-title"),
+  ).toBe(false);
+  expect(mocks.activity.mock.calls.some(([, update]) => update.title === "测试工具")).toBe(!custom);
+  await act(async () => {
+    mocks.controller!.close();
+  });
+});
+
 test("real SDK text deltas update the Chat instance without rendering its owner", async () => {
   const view = await mount();
   const chat = view.result.current.chat;
@@ -156,6 +183,84 @@ test("real SDK text deltas update the Chat instance without rendering its owner"
   expect(chat.messages.at(-1)?.parts).toEqual(streamed.at(-1)?.parts);
   expect(view.result.current.issue).toBeNull();
 });
+
+test.each(["ask_user", "bash"] as const)(
+  "after a %s response the same page streams the newer attempt",
+  async (tool) => {
+    const approval = tool === "bash";
+    mocks.fetch.mockResolvedValueOnce({
+      id: "one",
+      revision: 1,
+      messages: [],
+      interaction_bindings: [
+        {
+          assistant_message_id: "turn",
+          tool_call_id: "call",
+          interaction_id: "interaction",
+          subject_revision: 1,
+          idempotency_key: "response",
+          status: "open",
+          ...(approval && { approval_options: { accept_option_id: "accept", decline_option_id: "deny" } }),
+        },
+      ],
+    });
+    const view = await mount();
+    const chat = view.result.current.chat;
+    let sent!: Promise<void>;
+    await act(async () => {
+      sent = chat.sendMessage({ text: "hello" });
+      mocks.auth.mockResolvedValueOnce(
+        new Response(null, {
+          headers: { "x-agent-run-id": "turn", "x-agent-attempt-epoch": "1" },
+        }),
+      );
+      await mocks.transportFetch!("/stream", { method: "POST" });
+    });
+    await chunk({ type: "start", messageId: "turn" });
+    await chunk({ type: "tool-input-available", toolName: tool, toolCallId: "call", input: {} });
+    if (approval) await chunk({ type: "tool-approval-request", toolCallId: "call", approvalId: "interaction" });
+    mocks.respond.mockResolvedValueOnce({ outcome: "applied" });
+    const controller = view.result.current.interactionController;
+    await act(() =>
+      controller.submit(
+        controller.bindingFor("turn", "call")!,
+        approval ? { optionId: "accept" } : { data: { answers: { choice: { answers: ["yes"] } } } },
+      ),
+    );
+    expect(mocks.reconnect).not.toHaveBeenCalled();
+    await chunk({ type: "finish", finishReason: "tool-calls" });
+    mocks.fetch.mockResolvedValueOnce({
+      id: "one",
+      revision: 4,
+      active_run_id: "turn",
+      active_attempt_epoch: "2",
+      messages: [],
+    });
+    let tail!: ReadableStreamDefaultController<UIMessageChunk>;
+    mocks.reconnect.mockResolvedValueOnce(
+      new ReadableStream<UIMessageChunk>({
+        start(controller) {
+          tail = controller;
+        },
+      }),
+    );
+    await act(async () => {
+      mocks.controller!.close();
+      await sent;
+    });
+    expect(mocks.reconnect).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      tail.enqueue({ type: "start", messageId: "turn" });
+      tail.enqueue({ type: "text-start", id: "text" });
+      tail.enqueue({ type: "text-delta", id: "text", delta: "continued" });
+    });
+    expect(chat.messages.at(-1)?.parts).toContainEqual(expect.objectContaining({ text: "continued" }));
+    expect(chat.status).toBe("streaming");
+    await act(async () => {
+      tail.close();
+    });
+  },
+);
 
 test("a completed Turn preserves prior messages and reconnects to the Kernel-claimed queued Turn", async () => {
   const view = await mount();
@@ -423,7 +528,6 @@ test("a detached active stream retries GET without polling the full conversation
     await mocks.transportFetch!("/api/chat-server/conversations/one/stream", { method: "GET" });
   });
   expect(view.result.current.activeRunId).toBe("detached-run");
-  expect(view.result.current.activeAttemptEpoch).toBe("2");
   await act(async () => vi.advanceTimersByTimeAsync(2_000));
   expect(mocks.reconnect).toHaveBeenCalledOnce();
   expect(mocks.fetch).toHaveBeenCalledTimes(historyReads);
@@ -447,7 +551,6 @@ test("a duplicate POST detached from its owner resumes instead of accepting an e
     await mocks.transportFetch!("/api/chat-server/conversations/one/stream", { method: "POST" });
   });
   expect(view.result.current.activeRunId).toBe("claimed-run");
-  expect(view.result.current.activeAttemptEpoch).toBe("3");
   await act(async () => vi.advanceTimersByTimeAsync(2_000));
   expect(mocks.reconnect).toHaveBeenCalledOnce();
   expect(mocks.fetch).toHaveBeenCalledTimes(historyReads);

@@ -15,6 +15,7 @@ import {
   deleteSession,
   getSession,
   getSessionHistory,
+  getSessionTitles,
   getFeedbackTarget,
   getSessionFile,
   selectSessionHistory,
@@ -22,7 +23,6 @@ import {
   updateSessionFileContent,
   updateSessionModel,
 } from "../../../application/session-runtime.js";
-import { updateTurnSettings } from "../../../application/turn-settings.js";
 import { completeAttachmentSchema, prepareAttachmentSchema } from "../attachment-schemas.js";
 
 const reasoningEffortSchema = z.enum(["none", "minimal", "low", "medium", "high", "xhigh", "max"]);
@@ -47,21 +47,6 @@ const updateModelSchema = z
   .strict();
 
 const updateAuthorizationModeSchema = z.object({ authorization_mode: authorizationModeSchema }).strict();
-
-const updateTurnSettingsSchema = z
-  .object({
-    attempt_epoch: z.string().regex(/^[1-9]\d*$/),
-    provider_id: z.string().min(1).max(32).optional(),
-    model: z.string().min(1).max(128).optional(),
-    reasoning_effort: reasoningEffortSchema.optional(),
-    authorization_mode: authorizationModeSchema.optional(),
-  })
-  .strict()
-  .refine((value) => Object.keys(value).some((key) => key !== "attempt_epoch"), "settings patch is empty")
-  .refine(
-    (value) => (value.provider_id === undefined) === (value.model === undefined),
-    "provider_id and model must be updated together",
-  );
 
 const selectHistorySchema = z
   .object({
@@ -98,6 +83,12 @@ export function createSessionsRoutes(dependencies: { toolCatalog: ToolCatalog })
 
   sessionsRoutes.post("/", zValidator("json", createSchema), async (c) =>
     c.json(await createSession(c.req.valid("json")), 201),
+  );
+
+  sessionsRoutes.post(
+    "/titles",
+    zValidator("json", z.object({ ids: z.array(z.string().min(1)).min(1).max(100) }).strict()),
+    async (c) => c.json(await getSessionTitles(c.req.valid("json").ids)),
   );
 
   sessionsRoutes.get("/:sessionId", async (c) => c.json(await getSession(c.req.param("sessionId"))));
@@ -145,36 +136,6 @@ export function createSessionsRoutes(dependencies: { toolCatalog: ToolCatalog })
       const sessionId = c.req.param("sessionId");
       const body = c.req.valid("json");
       return c.json(await updateSessionAuthorizationMode(sessionId, body.authorization_mode));
-    },
-  );
-
-  sessionsRoutes.patch(
-    "/:sessionId/turns/:turnId/settings",
-    zValidator("json", updateTurnSettingsSchema),
-    async (c) => {
-      const body = c.req.valid("json");
-      const result = await updateTurnSettings({
-        sessionId: c.req.param("sessionId"),
-        turnId: c.req.param("turnId"),
-        attemptEpoch: BigInt(body.attempt_epoch),
-        patch:
-          body.provider_id !== undefined
-            ? {
-                providerId: body.provider_id,
-                model: body.model!,
-                ...(body.reasoning_effort !== undefined ? { reasoningEffort: body.reasoning_effort } : {}),
-                ...(body.authorization_mode !== undefined ? { authorizationMode: body.authorization_mode } : {}),
-              }
-            : {
-                ...(body.reasoning_effort !== undefined ? { reasoningEffort: body.reasoning_effort } : {}),
-                ...(body.authorization_mode !== undefined ? { authorizationMode: body.authorization_mode } : {}),
-              },
-      });
-      return c.json(
-        result.status === "applied"
-          ? { status: result.status, settings_revision: result.settings.revision.toString() }
-          : result,
-      );
     },
   );
 

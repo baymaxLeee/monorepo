@@ -43,7 +43,7 @@ func (repository *Repository) Reserve(
 	scope application.AuthContext,
 	intent application.ConversationIntent,
 ) (application.Conversation, error) {
-	title := "新对话"
+	title := ""
 	if intent.Input.Title != nil {
 		title = *intent.Input.Title
 	}
@@ -120,24 +120,24 @@ func conversationIntentMatches(existing application.Conversation, intent applica
 		(intent.LegacyCreateFingerprint != "" && existing.CreateFingerprint == intent.LegacyCreateFingerprint)
 }
 
-func (repository *Repository) BindRuntimeThread(
+func (repository *Repository) BindRuntimeSession(
 	ctx context.Context,
 	scope application.AuthContext,
 	id string,
-	runtimeThreadID string,
+	runtimeSessionID string,
 ) (application.Conversation, error) {
 	now := time.Now()
-	row, err := repository.queries.BindConversationRuntimeThread(ctx, sqlc.BindConversationRuntimeThreadParams{
-		RuntimeThreadID: &runtimeThreadID,
-		NextAttemptAt:   timestamp(now),
-		ID:              id,
-		UserID:          scope.UserID,
-		TenantID:        scope.TenantID,
-		WorkspaceID:     scope.WorkspaceID,
+	row, err := repository.queries.BindConversationRuntimeSession(ctx, sqlc.BindConversationRuntimeSessionParams{
+		RuntimeSessionID: &runtimeSessionID,
+		NextAttemptAt:    timestamp(now),
+		ID:               id,
+		UserID:           scope.UserID,
+		TenantID:         scope.TenantID,
+		WorkspaceID:      scope.WorkspaceID,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return application.Conversation{}, application.Conflict(
-			"conversation_mapping_conflict", "conversation cannot bind this Runtime Thread",
+			"conversation_mapping_conflict", "conversation cannot bind this Runtime Session",
 		)
 	}
 	if err != nil {
@@ -185,7 +185,7 @@ func (repository *Repository) List(ctx context.Context, scope application.AuthCo
 	}
 	result := make([]application.ConversationSummary, len(rows))
 	for i, row := range rows {
-		result[i] = application.ConversationSummary{ID: row.ID, Title: row.Title, UpdatedAt: row.UpdatedAt.Time.UTC()}
+		result[i] = application.ConversationSummary{RuntimeSessionID: *row.RuntimeSessionID, ID: row.ID, Title: row.Title, UpdatedAt: row.UpdatedAt.Time.UTC()}
 	}
 	return result, nil
 }
@@ -230,23 +230,6 @@ func (repository *Repository) UpdateTitle(ctx context.Context, scope application
 	return &conversation, nil
 }
 
-func (repository *Repository) UpdateTitleIfDefault(ctx context.Context, scope application.AuthContext, id, title string) (*application.Conversation, error) {
-	row, err := repository.queries.UpdateConversationTitleIfDefault(ctx, sqlc.UpdateConversationTitleIfDefaultParams{
-		Title: title, ID: id, UserID: scope.UserID, TenantID: scope.TenantID, WorkspaceID: scope.WorkspaceID,
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	conversation, err := conversationFromRow(row)
-	if err != nil {
-		return nil, err
-	}
-	return &conversation, nil
-}
-
 func (repository *Repository) BeginDelete(
 	ctx context.Context,
 	scope application.AuthContext,
@@ -276,11 +259,11 @@ func (repository *Repository) CompleteDelete(
 	ctx context.Context,
 	scope application.AuthContext,
 	id string,
-	runtimeThreadID string,
+	runtimeSessionID string,
 ) error {
 	_, err := repository.queries.CompleteConversationDelete(ctx, sqlc.CompleteConversationDeleteParams{
 		ID: id, UserID: scope.UserID, TenantID: scope.TenantID, WorkspaceID: scope.WorkspaceID,
-		RuntimeThreadID: &runtimeThreadID,
+		RuntimeSessionID: &runtimeSessionID,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		remaining, getErr := repository.Get(ctx, scope, id)
@@ -296,9 +279,9 @@ func (repository *Repository) CompleteDelete(
 }
 
 func conversationFromRow(row sqlc.Conversation) (application.Conversation, error) {
-	runtimeThreadID := ""
-	if row.RuntimeThreadID != nil {
-		runtimeThreadID = *row.RuntimeThreadID
+	runtimeSessionID := ""
+	if row.RuntimeSessionID != nil {
+		runtimeSessionID = *row.RuntimeSessionID
 	}
 	var pluginSelections []application.ConversationPluginSelection
 	if err := json.Unmarshal(row.PluginSelectionsJson, &pluginSelections); err != nil {
@@ -308,7 +291,7 @@ func conversationFromRow(row sqlc.Conversation) (application.Conversation, error
 		ID:                   row.ID,
 		State:                application.ConversationState(row.State),
 		Operation:            application.ConversationOperation(row.Operation),
-		RuntimeThreadID:      runtimeThreadID,
+		RuntimeSessionID:     runtimeSessionID,
 		CreateRequestID:      row.CreateRequestID,
 		CreateFingerprint:    row.CreateFingerprint,
 		RuntimeRequest:       append([]byte(nil), row.RuntimeRequest...),

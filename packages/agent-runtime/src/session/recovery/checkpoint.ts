@@ -10,7 +10,6 @@ export interface PersistedTurnRecoverySnapshot {
     readonly authorizationMode: AuthorizationMode;
     readonly pluginActivations: ResolvedTurnPluginSnapshot["plugins"][number]["activation"][];
     readonly skills: readonly unknown[];
-    readonly generateTitle: boolean;
     readonly activeSkillName: string | null;
     readonly clientCapabilities?: Readonly<Record<string, unknown>>;
     readonly instructions: string | null;

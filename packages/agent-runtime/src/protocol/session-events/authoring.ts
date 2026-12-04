@@ -2,6 +2,7 @@ import type { FactType, ProgressType } from "./catalog.js";
 
 export const authoringEventTypes = [
   "session.started",
+  "session.title-set",
   "session.ended",
   "delivery.admitted",
   "delivery.consumed",

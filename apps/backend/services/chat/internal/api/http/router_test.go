@@ -26,11 +26,11 @@ type feedbackRepositoryStub struct {
 	target application.FeedbackTarget
 }
 
-func (stub *feedbackRepositoryStub) ListFeedback(context.Context, application.FeedbackThread) (map[string]string, error) {
+func (stub *feedbackRepositoryStub) ListFeedback(context.Context, application.FeedbackSession) (map[string]string, error) {
 	return map[string]string{}, nil
 }
 
-func (stub *feedbackRepositoryStub) SaveFeedback(_ context.Context, _ application.FeedbackThread, _ string, _ string, target application.FeedbackTarget) error {
+func (stub *feedbackRepositoryStub) SaveFeedback(_ context.Context, _ application.FeedbackSession, _ string, _ string, target application.FeedbackTarget) error {
 	stub.target = target
 	return nil
 }
@@ -56,7 +56,7 @@ func (recorder *heartbeatRecorder) Write(value []byte) (int, error) {
 }
 
 func (r repositoryStub) StepProviderOwner(_ context.Context, sessionID string) (application.AuthContext, error) {
-	if sessionID != r.conversation.RuntimeThreadID {
+	if sessionID != r.conversation.RuntimeSessionID {
 		return application.AuthContext{}, errors.New("unknown session")
 	}
 	return application.AuthContext{UserID: r.conversation.UserID, TenantID: r.conversation.TenantID, WorkspaceID: r.conversation.WorkspaceID}, nil
@@ -66,7 +66,7 @@ func (repositoryStub) Close()                     {}
 func (repositoryStub) Reserve(context.Context, application.AuthContext, application.ConversationIntent) (application.Conversation, error) {
 	return application.Conversation{}, nil
 }
-func (repositoryStub) BindRuntimeThread(context.Context, application.AuthContext, string, string) (application.Conversation, error) {
+func (repositoryStub) BindRuntimeSession(context.Context, application.AuthContext, string, string) (application.Conversation, error) {
 	return application.Conversation{}, nil
 }
 func (repositoryStub) RecordSagaFailure(context.Context, application.AuthContext, string, application.ConversationState, error) error {
@@ -86,9 +86,6 @@ func (repositoryStub) RecordActivity(context.Context, application.AuthContext, s
 	return nil
 }
 func (repositoryStub) UpdateTitle(context.Context, application.AuthContext, string, string) (*application.Conversation, error) {
-	return nil, nil
-}
-func (repositoryStub) UpdateTitleIfDefault(context.Context, application.AuthContext, string, string) (*application.Conversation, error) {
 	return nil, nil
 }
 func (stub repositoryStub) ListActiveMemories(context.Context, application.AuthContext) ([]application.UserMemory, error) {
@@ -147,7 +144,7 @@ func (capabilityResolverStub) ResolvePlugins(context.Context, application.AuthCo
 func testRouter(runtimeResponse *http.Response) (http.Handler, *runtimeStub) {
 	conversation := application.Conversation{
 		ID: "chat-conversation", State: application.ConversationReady, Operation: application.ConversationCreate,
-		RuntimeThreadID: "runtime-thread", UserID: "user", TenantID: "tenant", WorkspaceID: "workspace",
+		RuntimeSessionID: "runtime-session", UserID: "user", TenantID: "tenant", WorkspaceID: "workspace",
 		CreatedAt: time.Now(), UpdatedAt: time.Now(),
 	}
 	runtime := &runtimeStub{response: runtimeResponse}
@@ -196,7 +193,7 @@ func TestLocalFeedbackAcceptsAdminModelIdentifierLimit(t *testing.T) {
 	model := strings.Repeat("m", 200)
 	body := strings.NewReader(`{"message_id":"assistant","rating":"up","local_target":{"turn_id":"turn","provider_id":"provider","model":"` + model + `"}}`)
 	response := httptest.NewRecorder()
-	handler.ServeHTTP(response, scopedRequest(http.MethodPut, "/feedback/local/thread", body))
+	handler.ServeHTTP(response, scopedRequest(http.MethodPut, "/feedback/local/session", body))
 	if response.Code != http.StatusNoContent {
 		t.Fatalf("response = %d %s", response.Code, response.Body.String())
 	}
@@ -208,7 +205,7 @@ func TestLocalFeedbackAcceptsAdminModelIdentifierLimit(t *testing.T) {
 func TestProductMemoryIsOwnedByChatAndScopedBeforeRuntimeProjection(t *testing.T) {
 	conversation := application.Conversation{
 		ID: "chat-conversation", State: application.ConversationReady, Operation: application.ConversationCreate,
-		RuntimeThreadID: "runtime-thread", UserID: "user", TenantID: "tenant", WorkspaceID: "workspace",
+		RuntimeSessionID: "runtime-session", UserID: "user", TenantID: "tenant", WorkspaceID: "workspace",
 		CreatedAt: time.Now(), UpdatedAt: time.Now(),
 	}
 	repository := repositoryStub{conversation: conversation, memories: []application.UserMemory{{
@@ -255,7 +252,7 @@ func TestConversationProxyPreservesSSEBytesAndMapsRuntimePath(t *testing.T) {
 	if response.Header().Get("X-Runtime-Stream") != "yes" {
 		t.Fatalf("runtime header = %q", response.Header().Get("X-Runtime-Stream"))
 	}
-	if runtime.request.Path != "/v1/sessions/runtime-thread/stream" {
+	if runtime.request.Path != "/v1/sessions/runtime-session/stream" {
 		t.Fatalf("runtime path = %q", runtime.request.Path)
 	}
 }
@@ -277,7 +274,7 @@ func TestInteractionResponseUsesMappedSessionAndAuthenticatedResponder(t *testin
 	if response.Code != http.StatusAccepted {
 		t.Fatalf("response = %d %s", response.Code, response.Body.String())
 	}
-	if runtime.request.Method != http.MethodPost || runtime.request.Path != "/v1/sessions/runtime-thread/interactions/interaction-1/responses" {
+	if runtime.request.Method != http.MethodPost || runtime.request.Path != "/v1/sessions/runtime-session/interactions/interaction-1/responses" {
 		t.Fatalf("Runtime request = %s %s", runtime.request.Method, runtime.request.Path)
 	}
 	if runtime.request.AuthenticatedUserID != "user" {
@@ -383,7 +380,7 @@ func TestInteractionResponseEscapesOpaqueInteractionID(t *testing.T) {
 	if response.Code != http.StatusAccepted {
 		t.Fatalf("response = %d %s", response.Code, response.Body.String())
 	}
-	if runtime.request.Path != "/v1/sessions/runtime-thread/interactions/interaction%3Fopaque/responses" {
+	if runtime.request.Path != "/v1/sessions/runtime-session/interactions/interaction%3Fopaque/responses" {
 		t.Fatalf("Runtime request path = %q", runtime.request.Path)
 	}
 }
@@ -415,7 +412,7 @@ func TestInteractionResponsePreservesRuntimeStatusAndBody(t *testing.T) {
 		http.StatusConflict,
 	} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
-			body := `{"outcome":"runtime","response_id":"runtime-thread","revision":4}`
+			body := `{"outcome":"runtime","response_id":"runtime-session","revision":4}`
 			handler, _ := testRouter(&http.Response{
 				StatusCode: status,
 				Header:     http.Header{"Content-Type": []string{"application/json"}},
@@ -437,23 +434,23 @@ func TestInteractionResponsePreservesRuntimeStatusAndBody(t *testing.T) {
 	}
 }
 
-func TestActiveTurnSettingsResolveAuthoritativeModelBeforeRuntimeProjection(t *testing.T) {
+func TestConversationSettingsResolveAuthoritativeModelBeforeRuntimeProjection(t *testing.T) {
 	handler, runtime := testRouter(&http.Response{
 		StatusCode: http.StatusOK,
 		Header:     http.Header{"Content-Type": []string{"application/json"}},
-		Body:       io.NopCloser(strings.NewReader(`{"status":"applied","settings_revision":"2"}`)),
+		Body:       io.NopCloser(strings.NewReader(`{}`)),
 	})
 	request := scopedRequest(
 		http.MethodPatch,
-		"/conversations/chat-conversation/turns/turn/settings",
-		strings.NewReader(`{"attempt_epoch":"1","provider_id":"browser-selection","reasoning_effort":"high"}`),
+		"/conversations/chat-conversation/model",
+		strings.NewReader(`{"provider_id":"browser-selection","reasoning_effort":"high"}`),
 	)
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
 	if response.Code != http.StatusOK {
 		t.Fatalf("response = %d %s", response.Code, response.Body.String())
 	}
-	if runtime.request.Path != "/v1/sessions/runtime-thread/turns/turn/settings" {
+	if runtime.request.Path != "/v1/sessions/runtime-session/model" {
 		t.Fatalf("runtime path = %q", runtime.request.Path)
 	}
 	var projected map[string]any
@@ -461,27 +458,10 @@ func TestActiveTurnSettingsResolveAuthoritativeModelBeforeRuntimeProjection(t *t
 		t.Fatal(err)
 	}
 	want := map[string]any{
-		"attempt_epoch": "1", "provider_id": "provider-1", "model": "model-1", "reasoning_effort": "high",
+		"provider_id": "provider-1", "model": "model-1", "reasoning_effort": "high",
 	}
 	if !reflect.DeepEqual(projected, want) {
 		t.Fatalf("projected settings = %#v, want %#v", projected, want)
-	}
-}
-
-func TestActiveTurnSettingsRejectBrowserModelOverride(t *testing.T) {
-	handler, runtime := testRouter(&http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: http.NoBody})
-	request := scopedRequest(
-		http.MethodPatch,
-		"/conversations/chat-conversation/turns/turn/settings",
-		strings.NewReader(`{"attempt_epoch":"1","provider_id":"provider-1","model":"forged"}`),
-	)
-	response := httptest.NewRecorder()
-	handler.ServeHTTP(response, request)
-	if response.Code != http.StatusBadRequest {
-		t.Fatalf("response = %d %s", response.Code, response.Body.String())
-	}
-	if runtime.request.Path != "" {
-		t.Fatalf("forged model reached Runtime at %q", runtime.request.Path)
 	}
 }
 
@@ -511,7 +491,7 @@ func TestRunInputProjectsOnlyFilesOwnedByTheConversation(t *testing.T) {
 	if err := json.NewDecoder(runtime.request.Body).Decode(&forwarded); err != nil {
 		t.Fatal(err)
 	}
-	if len(forwarded.Parts) != 2 || forwarded.Parts[0]["text"] != "review" || forwarded.Parts[1]["url"] != "/api/chat-server/sessions/runtime-thread/files/upload/content" {
+	if len(forwarded.Parts) != 2 || forwarded.Parts[0]["text"] != "review" || forwarded.Parts[1]["url"] != "/api/chat-server/sessions/runtime-session/files/upload/content" {
 		t.Fatalf("forwarded input = %#v", forwarded)
 	}
 }
@@ -762,7 +742,7 @@ func TestStepProviderRequiresRuntimeIdentityAndMappedSession(t *testing.T) {
 		caller, token, session string
 		status                 int
 	}{
-		{"chat", "runtime-test", "runtime-thread", 401}, {"runtime", "invalid", "runtime-thread", 401}, {"runtime", "runtime-test", "unknown", 500}, {"runtime", "runtime-test", "runtime-thread", 200},
+		{"chat", "runtime-test", "runtime-session", 401}, {"runtime", "invalid", "runtime-session", 401}, {"runtime", "runtime-test", "unknown", 500}, {"runtime", "runtime-test", "runtime-session", 200},
 	} {
 		request := httptest.NewRequest(http.MethodPost, "/internal/sessions/"+tc.session+"/providers/provider-1", nil)
 		request.Header.Set("X-Caller-Service", tc.caller)
@@ -785,10 +765,10 @@ func TestTurnCapabilityRenewalRequiresRuntimeIdentityAndMappedSession(t *testing
 		caller, token, session string
 		status                 int
 	}{
-		{"chat", "runtime-test", "runtime-thread", 401},
-		{"runtime", "invalid", "runtime-thread", 401},
+		{"chat", "runtime-test", "runtime-session", 401},
+		{"runtime", "invalid", "runtime-session", 401},
 		{"runtime", "runtime-test", "unknown", 500},
-		{"runtime", "runtime-test", "runtime-thread", 200},
+		{"runtime", "runtime-test", "runtime-session", 200},
 	} {
 		request := httptest.NewRequest(http.MethodPost, "/internal/sessions/"+tc.session+"/capabilities", strings.NewReader(body))
 		request.Header.Set("Content-Type", "application/json")
@@ -806,7 +786,7 @@ func TestTurnCapabilityRenewalRequiresRuntimeIdentityAndMappedSession(t *testing
 }
 
 func TestReadConversationHistoryPage(t *testing.T) {
-	handler, upstream := testRouter(&http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"messages":[{"id":"older","session_id":"runtime-thread"}],"branches":[],"history_cursor":null}`))})
+	handler, upstream := testRouter(&http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"messages":[{"id":"older","session_id":"runtime-session"}],"branches":[],"history_cursor":null}`))})
 	route := "/conversations/chat-conversation/history?cursor=older"
 	wrongScope := scopedRequest(http.MethodGet, route, nil)
 	wrongScope.Header.Set("X-Auth-Workspace-ID", "elsewhere")
@@ -817,7 +797,7 @@ func TestReadConversationHistoryPage(t *testing.T) {
 	}
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, scopedRequest(http.MethodGet, route, nil))
-	if response.Code != 200 || upstream.request.Path != "/v1/sessions/runtime-thread/history?cursor=older" || !strings.Contains(response.Body.String(), `"conversation_id":"chat-conversation"`) {
+	if response.Code != 200 || upstream.request.Path != "/v1/sessions/runtime-session/history?cursor=older" || !strings.Contains(response.Body.String(), `"conversation_id":"chat-conversation"`) {
 		t.Fatalf("history status %d, upstream %q, page %s", response.Code, upstream.request.Path, response.Body.String())
 	}
 	invalid := httptest.NewRecorder()

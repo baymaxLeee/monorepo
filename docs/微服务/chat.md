@@ -1,6 +1,6 @@
 # Chat
 
-Chat 是 Web 产品边界，不是 Agent Runtime。它保留产品 conversation 元数据、用户可见标题、
+Chat 是 Web 产品边界，不是 Agent Runtime。它保留产品 conversation 元数据、手动标题（自动标题由 Runtime 提供）、
 Canvas/Project 绑定，以及 product conversation 到 Runtime Session 的映射；messages、Turn、run
 journal、工具、文件执行、Sandbox 和 detached durable Job 都由 [Runtime](runtime.md) 持有。
 
@@ -30,7 +30,7 @@ Turn capability，并透明转发响应流和取消信号。proxy adapter 不向
 Chat PostgreSQL 保存产品会话及其 Runtime 映射（`conversations`）和用户记忆（`user_memories`）。当前 fresh baseline
 为 `v1.0.0.0`，不包含 messages、runs、files 或 durable tasks。
 
-本地和云端助手回复共享已鉴权的 `GET/PUT /feedback/{mode}/{thread_id}`。GET 批量返回当前用户的评分，PUT 按消息 ID 写入 `up`、`down` 或 `clear`。Chat 的 PostgreSQL 表 `message_feedback` 以租户、工作区、用户、执行模式、会话和消息定位一票。云端先检查会话所有权，再通过 Runtime 校验已结束的助手回复并读取生成时的模型与 Turn。本地由 Electron journal 核对消息，Chat 将其作为该用户上报的本地评价，收集标识、评分及生成时 journal 记录的 Turn、provider 和模型。旧记录缺少的归因字段为空。云端分支和本地重新生成的候选均独立计票。
+本地和云端助手回复共享已鉴权的 `GET/PUT /feedback/{mode}/{session_id}`。GET 批量返回当前用户的评分，PUT 按消息 ID 写入 `up`、`down` 或 `clear`。Chat 的 PostgreSQL 表 `message_feedback` 以租户、工作区、用户、执行模式、会话和消息定位一票。云端先检查会话所有权，再通过 Runtime 校验已结束的助手回复并读取生成时的模型与 Turn。本地由 Electron journal 核对消息，Chat 将其作为该用户上报的本地评价，收集标识、评分及生成时 journal 记录的 Turn、provider 和模型。旧记录缺少的归因字段为空。云端分支和本地重新生成的候选均独立计票。
 
 写票、改票和撤销在同一事务中更新 `message_feedback_outbox`。配置 ClickHouse 导出的环境由 Chat 后台批量投递；不可用时保留待发送记录。分析读取 `chat_analytics.message_feedback`，该视图按版本取最新评分并排除撤销，含投票的云端会话删除后也会移除相应评分。该表独立于 OTel trace 保留策略。
 

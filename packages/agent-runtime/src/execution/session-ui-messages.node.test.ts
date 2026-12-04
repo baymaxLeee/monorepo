@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { ActiveStreamProjection } from "../projection/active-stream.js";
 import { canonicalDigest } from "../protocol/canonical.js";
 import { emptySessionView, foldLine } from "../protocol/session-projection/index.js";
 import type { SessionView } from "../protocol/session-projection/tables.js";
@@ -19,6 +20,21 @@ function apply(view: SessionView, facts: Parameters<typeof transition>[0]) {
   foldLine(view, commit.line, view.position);
   return [...committedSessionChunks(commit, view, "turn")];
 }
+
+void test("the title event yields a transient live notification and a durable Session field", () => {
+  const view = emptySessionView();
+  const frames = apply(view, [
+    fact("session.started", {}),
+    fact("turn.started", { cause: { policy: "test" }, follows: null, turnId: "turn" }),
+    fact("session.title-set", { text: "工具测试", turnId: "turn" }),
+  ]);
+  const stream = new ActiveStreamProjection();
+  for (const frame of frames) stream.apply(frame);
+  assert.deepEqual(stream.snapshot(), []);
+  assert.equal(view.session.title?.text, "工具测试");
+  assert.deepEqual(frames, [{ type: "data-conversation-title", transient: true, data: { title: "工具测试" } }]);
+  assert.deepEqual(projectSessionUIMessages(view)[0]?.parts, []);
+});
 
 void test("task deliveries reach the model without generating a user message or a steering frame", async () => {
   const view = emptySessionView();

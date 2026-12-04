@@ -56,6 +56,7 @@ export interface Ended {
 }
 
 export interface SessionRow extends Ended {
+  readonly title?: { readonly text: string; readonly turnId: string };
   readonly status: "new" | "open" | "ended";
   readonly startedAt?: string;
   readonly parent?: { readonly sessionId: string; readonly callId: string };

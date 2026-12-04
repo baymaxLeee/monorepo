@@ -248,6 +248,7 @@ export {
 } from "./execution/session-model-messages.js";
 export {
   committedSessionChunks,
+  sessionTitleChunk,
   replaySessionAssistant,
   ModelRunPreview,
   projectSessionInteractionBindings,
@@ -348,11 +349,7 @@ export {
   type SandboxAttempt,
   type SandboxAttemptResult,
 } from "./execution/unified-exec/sandbox-attempt.js";
-export {
-  createCodexToolManifests,
-  type CodexHostFileSystem,
-  type CodexHostTools,
-} from "./execution/tools/registry.js";
+export { createCodexToolManifests, type CodexHostFileSystem, type CodexHostTools } from "./execution/tools/registry.js";
 export { CodexSessionServices } from "./execution/unified-exec/session-services.js";
 export { ProcessManager } from "./execution/unified-exec/process-manager.js";
 export { type ProcessIO } from "./execution/unified-exec/command-sessions.js";

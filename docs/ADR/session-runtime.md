@@ -58,14 +58,14 @@ Chat 继续向浏览器提供 `/conversations` 产品 API：
 
 - 创建 product conversation 时先创建 Runtime Session，再保存本地映射；
 - 查询和所有 conversation 子资源按映射转发；Chat 在边界把 Session 标识、资源 URL 和上下文分类投影为 conversation-facing wire contract，不能把 `runtime_session_id` 暴露给浏览器；
-- 列表、标题、项目/Canvas 绑定等产品投影留在 Chat；
+- Chat 负责列表、手动命名和项目/Canvas 绑定。共享 Runtime 在接收首条用户消息的同一笔提交里记录 `session.title-set`，两端从该事件读取自动标题。
 - fork 先让 Runtime 复制 Session 历史与文件快照，再为新 Session 建立 product conversation 映射；对浏览器只返回新的 conversation ID；
 - Chat 不持久化 messages、run journal、tool execution、Sandbox 或 Job；
 - Chat 或其他产品宿主负责解析 Admin/Knowledge/Storage/Canvas 的业务授权，并向 Runtime 投影短期 capability；Runtime worker/sandbox 只消费 tenant-neutral 的 Session/资源能力。
 
 Chat 与 Runtime 使用独立 PostgreSQL database，并明确禁止通过 XA/2PC、共享数据库或跨库事务把两个服务重新耦合。创建是一段最终一致的业务流程：Chat 使用稳定 `request_id` 调用 Runtime 创建/返回同一 Session，再幂等写入本地映射；响应丢失按原键重试。进程若在 Runtime 成功后、本地映射提交前崩溃，当前实现仍需要识别并回收孤立 Session；它尚未持久化 create/delete saga。未来增强方向是 Chat 本地持久化 intent/outbox、补偿和 reconciliation，不是追求跨库 ACID。删除先请求 Runtime，再删除本地映射，未知结果必须沿原身份对账，不能先删映射而失去 Runtime 清理责任。
 
-产品标题、项目/Canvas 绑定以 Chat/Canvas 为权威，不进入 Runtime Session 表。产品宿主在每次 Agent run 前解析业务资源、模型、skills 与 plugins，把结果投影为 tenant-neutral 的 `TurnCapabilities = { provider, media, plugins, skills, memories, client? }`；其中 `memories` 只是上层已授权内容的冻结投影，不携带用户身份，`client` 只声明该 Turn 可用的非授权性浏览器执行端（例如可信顶层页面的 UI SDK bridge）。Runtime 只冻结并消费这份执行 capability，不把 `project_id`、`canvas_id` 或其他业务 binding 升级为 Session 元数据。产品 conversation 的创建/删除/查询始终经上层已授权映射，禁止直接信任客户端传入的 `runtime_session_id`。
+手动标题优先于 Runtime 自动标题。自动标题取首条消息的文本或附件名，最多 80 个 Unicode 码点。Runtime 的 Session 投影随 journal 提交一起持久化。此处采用 Eve `execution/session/turn-step.ts` 的首条输入命名时机，以及 Codex `state/src/extract.rs::apply_user_message` 的默认标题语义。Codex `thread_set_name_response_inner` 和 Pi `AgentSession.setSessionName` 均先记录名称再向订阅者通知。这里将自动命名明确记录为 journal 事件，传输沿用现有的标题通知。产品宿主在每次 Agent run 前解析业务资源、模型、skills 与 plugins，把结果投影为 tenant-neutral 的 `TurnCapabilities = { provider, media, plugins, skills, memories, client? }`；其中 `memories` 只是上层已授权内容的冻结投影，不携带用户身份，`client` 只声明该 Turn 可用的非授权性浏览器执行端（例如可信顶层页面的 UI SDK bridge）。Runtime 只冻结并消费这份执行 capability，不把 `project_id`、`canvas_id` 或其他业务 binding 升级为 Session 元数据。产品 conversation 的创建/删除/查询始终经上层已授权映射，禁止直接信任客户端传入的 `runtime_session_id`。
 
 本次绿地重构的 reset 边界只包含 Runtime PostgreSQL database 与 Desktop Runtime SQLite。该边界明确放弃历史数据和 upgrade compatibility，因此 Runtime migration history 原地聚合为唯一 fresh `v1.0.0.0` baseline，Desktop 只接受按新 schema 创建的空库；旧 step、旧字段、旧表、双读和数据搬迁都不保留。IAM、Admin、Chat、Canvas、Storage、Workflow World 及其他 database 不在 reset 范围。运行时代码不自行 drop 数据，实际 reset 仍由显式操作执行；外部资产和未决副作用由各自 owner 对账。
 
@@ -151,7 +151,7 @@ Session 的追加日志记录生命周期事实。读取端按事件顺序还原
 
 Call 的执行细节由 `execution_attempts`、 `permission_grants` 和 `effects` 补充。它们扩展 Call 执行语义，不建立第二份 Session 或 transcript authority。
 
-`session_settings` 是 provider/model/reasoning/authorization 的不可变事实序列；Session current、Turn next-Run 与已执行 ModelRun 分别以显式指针绑定精确 revision，任何 owner 都不通过最大 revision 猜测当前值。`content_parts` 是 Runtime 正文的精确关系投影；UIMessage 与 transcript 只允许是从 commit stream 重建的读取投影，不能接收业务写入，也不建立旧 Item authority 表。普通 assistant UIMessage 的模型归因从 ModelRun settings 读取；feedback 只保存必要的不可变归因快照，不从 UIMessage metadata 回退。Cloud 只增加 lease、execution/workspace/file/outbox/task 等分布式协调表；Desktop 的本地状态只保存 host-specific metadata，Turn/Call/Interaction 状态从共享核心事实派生。
+`session_settings` 是 provider/model/reasoning/authorization 的不可变事实序列；Session current、Turn next-Run 与已执行 ModelRun 分别以显式指针绑定精确 revision，任何 owner 都不通过最大 revision 猜测当前值。 Web Chat 每次修改设置只提交一次会话请求。Cloud 在同一事务内追加 revision，并推进 Session current 与有效租约持有者的 next-Run 指针。`content_parts` 是 Runtime 正文的精确关系投影；UIMessage 与 transcript 只允许是从 commit stream 重建的读取投影，不能接收业务写入，也不建立旧 Item authority 表。普通 assistant UIMessage 的模型归因从 ModelRun settings 读取；feedback 只保存必要的不可变归因快照，不从 UIMessage metadata 回退。Cloud 只增加 lease、execution/workspace/file/outbox/task 等分布式协调表；Desktop 的本地状态只保存 host-specific metadata，Turn/Call/Interaction 状态从共享核心事实派生。
 
 聚合保持小而明确，不建设通用 event store。下表中的名字就是绿地终态名字；实现不得再用 Thread/Item/tool-prefixed aliases，也不得用双读或映射层保留旧词汇：
 

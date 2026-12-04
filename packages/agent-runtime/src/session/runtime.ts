@@ -91,7 +91,6 @@ export function createSessionRuntime(input: CreateSessionRuntimeInput): SessionR
   const program = createSessionProgram(input.session, input.owner, {
     executionPlane,
     executionHost,
-    ...(input.modelHost.titleModel ? { titleModel: input.modelHost.titleModel } : {}),
     modelTransport: input.modelHost.modelTransport.bind(input.modelHost),
     workspaceAttached: input.lifecycleHost.workspaceAttached,
     ...(input.lifecycleHost.releaseWorkspaceForApproval

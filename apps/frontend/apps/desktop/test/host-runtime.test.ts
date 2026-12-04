@@ -313,7 +313,8 @@ it("streams local reference bytes through the signed Storage upload before media
       return Response.json({ uploadId: randomUUID(), uploadUrl, completed: false });
     }
     if (target === uploadUrl) {
-      expect(Buffer.from(await new Response(init?.body).arrayBuffer())).toEqual(bytes);
+      const upload = new Request(new URL(target, "https://platform.test"), init);
+      expect(Buffer.from(await upload.arrayBuffer())).toEqual(bytes);
       return Response.json({}, { status: 201 });
     }
     return Response.json({ kind: "image", files: [], count: 1, failed: 0 });

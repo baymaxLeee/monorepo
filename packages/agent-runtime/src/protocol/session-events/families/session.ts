@@ -60,7 +60,8 @@ export type SessionStarted = Envelope<"session.started", SessionStartedData>;
 /** The terminal fact of a session stream. */
 export type SessionEnded = Envelope<"session.ended", SessionEndedData>;
 /** Any fact in the `session` family. */
-export type SessionFact = SessionStarted | SessionEnded;
+export type SessionTitleSet = Envelope<"session.title-set", { readonly text: string; readonly turnId: string }>;
+export type SessionFact = SessionStarted | SessionEnded | SessionTitleSet;
 
 export const traceContext = z.object({
   spanId: z.string(),
@@ -99,6 +100,7 @@ const sessionEndedData = conforming<SessionEndedData>()(
 );
 
 export const sessionSchemas = {
+  "session.title-set": envelopeOf("session.title-set", z.object({ text: z.string().min(1), turnId: id })),
   "session.ended": envelopeOf("session.ended", sessionEndedData),
   "session.started": envelopeOf("session.started", sessionStartedData),
 };

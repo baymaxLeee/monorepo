@@ -29,7 +29,7 @@ func ProjectRuntimeValue(product Conversation, value any) any {
 				projected[projectedKey] = child
 			case key == "id" && child == "session" && hasNumericTokens:
 				projected[projectedKey] = "conversation"
-			case child == product.RuntimeThreadID:
+			case child == product.RuntimeSessionID:
 				projected[projectedKey] = product.ID
 			default:
 				projected[projectedKey] = ProjectRuntimeValue(product, child)
@@ -37,7 +37,7 @@ func ProjectRuntimeValue(product Conversation, value any) any {
 		}
 		return projected
 	case string:
-		runtimePath := "/sessions/" + url.PathEscape(product.RuntimeThreadID)
+		runtimePath := "/sessions/" + url.PathEscape(product.RuntimeSessionID)
 		productPath := "/conversations/" + url.PathEscape(product.ID)
 		return strings.ReplaceAll(typed, runtimePath, productPath)
 	default:
@@ -61,7 +61,9 @@ func ProjectConversation(product Conversation, runtimeValue any) map[string]any 
 	projected["user_id"] = product.UserID
 	projected["tenant_id"] = product.TenantID
 	projected["workspace_id"] = product.WorkspaceID
-	projected["title"] = product.Title
+	runtimeTitle, _ := projected["title"].(string)
+	projected["title"] = displayTitle(product.Title, runtimeTitle)
+	projected["has_custom_title"] = product.Title != ""
 	projected["plugin_selections"] = clonePluginSelections(product.PluginSelections)
 	projected["created_at"] = isoMilliseconds(product.CreatedAt)
 	projected["updated_at"] = isoMilliseconds(product.UpdatedAt)
@@ -90,8 +92,7 @@ func RuntimeRunBody(product Conversation, body map[string]any, capabilities Turn
 	delete(result, "host_context")
 	delete(result, "capabilities")
 	delete(result, "plugin_activations")
-	result["id"] = product.RuntimeThreadID
-	result["generate_title"] = isAutoNamableTitle(product.Title)
+	result["id"] = product.RuntimeSessionID
 	result["capabilities"] = capabilities
 	return result, nil
 }
@@ -129,14 +130,19 @@ func runtimeFileURL(product Conversation, raw string) (string, error) {
 	if !inConversation || !content || !validFileID.MatchString(id) {
 		return "", BadRequest("file attachments must reference a file in this conversation")
 	}
-	return "/api/chat-server/sessions/" + url.PathEscape(product.RuntimeThreadID) + "/files/" + id + "/content", nil
+	return "/api/chat-server/sessions/" + url.PathEscape(product.RuntimeSessionID) + "/files/" + id + "/content", nil
 }
 
 var validFileID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,32}$`)
 
-func isAutoNamableTitle(title string) bool {
-	trimmed := strings.TrimSpace(title)
-	return trimmed == "" || trimmed == "新对话"
+func displayTitle(explicit, automatic string) string {
+	if explicit != "" {
+		return explicit
+	}
+	if automatic != "" {
+		return automatic
+	}
+	return "新对话"
 }
 
 func numericValue(value any) (float64, bool) {

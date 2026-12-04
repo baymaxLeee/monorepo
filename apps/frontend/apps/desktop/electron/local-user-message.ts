@@ -66,16 +66,3 @@ export function parseLocalUserMessageParts(value: unknown): LocalUserMessagePart
   for (const file of files) validateInlineFile(file);
   return parts;
 }
-
-export function localUserMessagePreview(parts: LocalUserMessagePart[]): string {
-  const text = parts
-    .filter((part): part is Extract<LocalUserMessagePart, { type: "text" }> => part.type === "text")
-    .map((part) => part.text.trim())
-    .filter(Boolean)
-    .join(" ");
-  if (text) return text;
-  const filenames = parts
-    .filter((part): part is Extract<LocalUserMessagePart, { type: "file" }> => part.type === "file")
-    .map((part) => part.filename ?? "附件");
-  return filenames.length > 0 ? filenames.join("、") : "新会话";
-}

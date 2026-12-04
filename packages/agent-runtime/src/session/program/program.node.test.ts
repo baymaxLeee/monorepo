@@ -23,6 +23,7 @@ import { SessionExecution } from "../execution.js";
 import { StoredRuntimeSession } from "../journal-session.js";
 import { fact, transition } from "../machine/commit.js";
 import { canonicalApprovalRequest } from "../machine/responses.js";
+import { admitAndReceive } from "../machine/transitions.js";
 import { decideSessionAction } from "./decision.js";
 import { bootQueuedOwner } from "./owner-boot.js";
 import type { SessionHostPorts } from "./ports.js";
@@ -261,7 +262,22 @@ test("the owner reports a failed provider settlement as the physical Turn outcom
   assert.equal((await session.load()).view.turns["turn-1"]?.outcome, "failed");
 });
 
-test("Kernel completion waits for a durable auxiliary ModelRun", async () => {
+test("first user delivery gives the Session a durable title before any model or tool runs", async () => {
+  const session = new StoredRuntimeSession("session", new MemoryJournal());
+  await session.transition({ at: "2026-12-02T00:00:00.000Z", commitId: "first" }, (view) =>
+    admitAndReceive(view, {
+      turnId: "turn-1",
+      delivery: {
+        deliveryId: "first",
+        principal: { type: "user", id: "user" },
+        parts: [{ kind: "text", text: " 测试  所有工具 " }],
+      },
+    }),
+  );
+  assert.deepEqual((await session.load()).view.session.title, { text: "测试 所有工具", turnId: "turn-1" });
+});
+
+test("Kernel completion selects the final reply from the last main ModelRun", async () => {
   const session = new StoredRuntimeSession("session", new MemoryJournal());
   await session.transition({ at: "2026-12-02T00:00:00.000Z", commitId: "ready" }, () =>
     transition([
@@ -295,7 +311,6 @@ test("Kernel completion waits for a durable auxiliary ModelRun", async () => {
       fact("model.settled", { modelRunId: "turn-1:model:1", outcome: "completed" }),
     ]),
   );
-  const order: string[] = [];
   const host = programTestHost({
     async bindExecution() {
       return { execution: execution(session) };
@@ -309,33 +324,12 @@ test("Kernel completion waits for a durable auxiliary ModelRun", async () => {
     async reconcileSyntheticEffect(effect) {
       return { callId: effect.callId, outcome: "unknown" };
     },
-    titleModel: {
-      modelId: "model",
-      settingsRevision: 1,
-      async claim() {
-        order.push("claim");
-      },
-      async invoke() {
-        order.push("invoke");
-        return {
-          title: "Title",
-          usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0, reasoningTokens: 0, totalTokens: 2 },
-        };
-      },
-      publish() {
-        order.push("emit");
-        throw new Error("title subscriber disconnected");
-      },
-    },
   });
 
   const result = await createSessionProgram(session, { turnId: "turn-1", attemptEpoch: 1 }, host).run();
 
   assert.equal(result.status, "completed");
-  assert.deepEqual(order, ["claim", "invoke", "emit"]);
   const view = (await session.load()).view;
-  assert.equal(view.contextChanges["turn-1:title"]?.status, "settled");
-  assert.equal(view.modelRuns["turn-1:title:model:0"]?.status, "settled");
   assert.deepEqual(view.turns["turn-1"]?.reply, ["final"]);
   assert.equal(view.turns["turn-1"]?.status, "settled");
 });

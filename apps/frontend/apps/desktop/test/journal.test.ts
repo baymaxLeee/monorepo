@@ -227,7 +227,7 @@ it("commits one canonical Session line and every projection atomically", async (
         workspaceGeneration: "workspace-1",
         plan: {
           version: "codex-execution-plan-v3",
-            executionContractRevision: "codex-execution-contract-v1",
+          executionContractRevision: "codex-execution-contract-v1",
           sessionId: "session-1",
           turnId: "turn-1",
           modelRunId: "model-1",
@@ -420,6 +420,11 @@ it("starts and settles physical Turn ownership in the same transactions as its s
   );
   let database = openDatabase(path);
   try {
+    expect(
+      database
+        .prepare("SELECT json_extract(session_json, '$.title.text') AS title FROM sessions WHERE id=?")
+        .get(sessionId)?.title,
+    ).toBe("run");
     expect(database.prepare("SELECT status FROM session_turns WHERE id=?").get(turnId)?.status).toBe("running");
     expect(
       database.prepare("SELECT status,owner_token FROM session_turn_attempts WHERE turn_id=?").get(turnId),
@@ -508,7 +513,6 @@ it("persists a recovery boundary before replay and fences the replacement attemp
         authorizationMode: "ask-for-approval",
         pluginActivations: [],
         skills: [],
-        generateTitle: false,
         activeSkillName: null,
         instructions: null,
         providerBinding: { id: "provider", model: "model", supportsImageInput: true },

@@ -44,8 +44,8 @@ func (*sagaRepositoryStub) Close()                     {}
 func (stub *sagaRepositoryStub) Reserve(_ context.Context, _ AuthContext, intent ConversationIntent) (Conversation, error) {
 	return stub.reserve(intent)
 }
-func (stub *sagaRepositoryStub) BindRuntimeThread(_ context.Context, _ AuthContext, id, threadID string) (Conversation, error) {
-	return stub.bind(id, threadID)
+func (stub *sagaRepositoryStub) BindRuntimeSession(_ context.Context, _ AuthContext, id, sessionID string) (Conversation, error) {
+	return stub.bind(id, sessionID)
 }
 func (stub *sagaRepositoryStub) RecordSagaFailure(_ context.Context, _ AuthContext, id string, state ConversationState, cause error) error {
 	return stub.recordFailure(id, state, cause)
@@ -62,14 +62,11 @@ func (*sagaRepositoryStub) RecordActivity(context.Context, AuthContext, string, 
 func (*sagaRepositoryStub) UpdateTitle(context.Context, AuthContext, string, string) (*Conversation, error) {
 	return nil, nil
 }
-func (*sagaRepositoryStub) UpdateTitleIfDefault(context.Context, AuthContext, string, string) (*Conversation, error) {
-	return nil, nil
-}
 func (stub *sagaRepositoryStub) BeginDelete(_ context.Context, _ AuthContext, id string) (*Conversation, error) {
 	return stub.beginDelete(id)
 }
-func (stub *sagaRepositoryStub) CompleteDelete(_ context.Context, _ AuthContext, id, threadID string) error {
-	return stub.complete(id, threadID)
+func (stub *sagaRepositoryStub) CompleteDelete(_ context.Context, _ AuthContext, id, sessionID string) error {
+	return stub.complete(id, sessionID)
 }
 
 type sagaRuntimeStub struct {
@@ -155,7 +152,7 @@ func runtimeJSON(status int, body string) *http.Response {
 	}
 }
 
-func TestCreateConversationReservesBeforeRuntimeAndBindsThread(t *testing.T) {
+func TestCreateConversationReservesBeforeRuntimeAndBindsSession(t *testing.T) {
 	authorizationMode := "ask-for-approval"
 	var order []string
 	var reserved Conversation
@@ -165,13 +162,13 @@ func TestCreateConversationReservesBeforeRuntimeAndBindsThread(t *testing.T) {
 			reserved = pendingConversation(intent)
 			return reserved, nil
 		},
-		bind: func(id, threadID string) (Conversation, error) {
+		bind: func(id, sessionID string) (Conversation, error) {
 			order = append(order, "bind")
-			if id != reserved.ID || threadID != "runtime-thread" {
-				t.Fatalf("bind = (%q, %q)", id, threadID)
+			if id != reserved.ID || sessionID != "runtime-session" {
+				t.Fatalf("bind = (%q, %q)", id, sessionID)
 			}
 			reserved.State = ConversationReady
-			reserved.RuntimeThreadID = threadID
+			reserved.RuntimeSessionID = sessionID
 			return reserved, nil
 		},
 		recordFailure: func(string, ConversationState, error) error {
@@ -206,7 +203,7 @@ func TestCreateConversationReservesBeforeRuntimeAndBindsThread(t *testing.T) {
 		if input.ProviderID != "provider" || input.Model != "model" {
 			t.Fatalf("Runtime provider binding = (%q, %q)", input.ProviderID, input.Model)
 		}
-		return runtimeJSON(http.StatusCreated, `{"id":"runtime-thread"}`), nil
+		return runtimeJSON(http.StatusCreated, `{"id":"runtime-session"}`), nil
 	}}
 
 	result, err := NewService(repository, runtime, sagaCapabilityResolver{}).Create(
@@ -242,9 +239,9 @@ func TestCreateCanvasConversationNormalizesProductBindingIntoPluginSelection(t *
 			reserved = pendingConversation(intent)
 			return reserved, nil
 		},
-		bind: func(_ string, threadID string) (Conversation, error) {
+		bind: func(_ string, sessionID string) (Conversation, error) {
 			reserved.State = ConversationReady
-			reserved.RuntimeThreadID = threadID
+			reserved.RuntimeSessionID = sessionID
 			return reserved, nil
 		},
 		recordFailure: func(string, ConversationState, error) error {
@@ -262,9 +259,9 @@ func TestCreateCanvasConversationNormalizesProductBindingIntoPluginSelection(t *
 			t.Fatal(err)
 		}
 		if _, exists := input["plugin_selections"]; exists {
-			t.Fatalf("Runtime Thread input leaked Chat plugin selections: %#v", input)
+			t.Fatalf("Runtime Session input leaked Chat plugin selections: %#v", input)
 		}
-		return runtimeJSON(http.StatusCreated, `{"id":"runtime-thread"}`), nil
+		return runtimeJSON(http.StatusCreated, `{"id":"runtime-session"}`), nil
 	}}
 
 	result, err := NewService(repository, runtime, sagaCapabilityResolver{}).CreateCanvas(
@@ -395,7 +392,7 @@ func TestCreateConversationPersistsRuntimeFailureWithoutBinding(t *testing.T) {
 func TestDeleteConversationKeepsIntentUntilRuntimeConfirmsAbsence(t *testing.T) {
 	order := make([]string, 0, 3)
 	ready := Conversation{
-		ID: "conversation", State: ConversationReady, Operation: ConversationCreate, RuntimeThreadID: "runtime-thread",
+		ID: "conversation", State: ConversationReady, Operation: ConversationCreate, RuntimeSessionID: "runtime-session",
 		UserID: "user", TenantID: "tenant", WorkspaceID: "workspace",
 	}
 	repository := &sagaRepositoryStub{
@@ -409,10 +406,10 @@ func TestDeleteConversationKeepsIntentUntilRuntimeConfirmsAbsence(t *testing.T) 
 			value.State = ConversationDeleting
 			return &value, nil
 		},
-		complete: func(id, threadID string) error {
+		complete: func(id, sessionID string) error {
 			order = append(order, "complete")
-			if id != ready.ID || threadID != ready.RuntimeThreadID {
-				t.Fatalf("complete = (%q, %q)", id, threadID)
+			if id != ready.ID || sessionID != ready.RuntimeSessionID {
+				t.Fatalf("complete = (%q, %q)", id, sessionID)
 			}
 			return nil
 		},
@@ -423,7 +420,7 @@ func TestDeleteConversationKeepsIntentUntilRuntimeConfirmsAbsence(t *testing.T) 
 	}
 	runtime := &sagaRuntimeStub{do: func(request RuntimeRequest) (*http.Response, error) {
 		order = append(order, "runtime")
-		if request.Method != http.MethodDelete || request.Path != "/v1/sessions/runtime-thread" {
+		if request.Method != http.MethodDelete || request.Path != "/v1/sessions/runtime-session" {
 			t.Fatalf("Runtime request = %s %s", request.Method, request.Path)
 		}
 		return &http.Response{StatusCode: http.StatusNotFound, Header: make(http.Header), Body: http.NoBody}, nil
@@ -442,7 +439,7 @@ func TestDeleteConversationKeepsIntentUntilRuntimeConfirmsAbsence(t *testing.T) 
 func TestForkConversationReservesDurableRequestBeforeRuntime(t *testing.T) {
 	order := make([]string, 0, 3)
 	source := Conversation{
-		ID: "source", State: ConversationReady, Operation: ConversationCreate, RuntimeThreadID: "source-thread",
+		ID: "source", State: ConversationReady, Operation: ConversationCreate, RuntimeSessionID: "source-session",
 		UserID: "user", TenantID: "tenant", WorkspaceID: "workspace", Title: "Source",
 		PluginBindingsSource: PluginBindingsTrustedCanvas,
 		PluginSelections: []ConversationPluginSelection{{
@@ -473,10 +470,10 @@ func TestForkConversationReservesDurableRequestBeforeRuntime(t *testing.T) {
 			reserved = pendingConversation(intent)
 			return reserved, nil
 		},
-		bind: func(id, threadID string) (Conversation, error) {
+		bind: func(id, sessionID string) (Conversation, error) {
 			order = append(order, "bind")
 			reserved.State = ConversationReady
-			reserved.RuntimeThreadID = threadID
+			reserved.RuntimeSessionID = sessionID
 			return reserved, nil
 		},
 		recordFailure: func(string, ConversationState, error) error {
@@ -486,7 +483,7 @@ func TestForkConversationReservesDurableRequestBeforeRuntime(t *testing.T) {
 	}
 	runtime := &sagaRuntimeStub{do: func(request RuntimeRequest) (*http.Response, error) {
 		order = append(order, "runtime")
-		if request.Path != "/v1/sessions/source-thread/forks" {
+		if request.Path != "/v1/sessions/source-session/forks" {
 			t.Fatalf("fork path = %q", request.Path)
 		}
 		body, err := io.ReadAll(request.Body)
@@ -500,7 +497,7 @@ func TestForkConversationReservesDurableRequestBeforeRuntime(t *testing.T) {
 		if input["message_id"] != "message" || input["request_id"] != "fork-request" {
 			t.Fatalf("fork body = %#v", input)
 		}
-		return runtimeJSON(http.StatusCreated, `{"id":"fork-thread","source_message_id":"message"}`), nil
+		return runtimeJSON(http.StatusCreated, `{"id":"fork-session","source_message_id":"message"}`), nil
 	}}
 
 	result, err := NewService(repository, runtime).Fork(
@@ -519,7 +516,7 @@ func TestForkConversationReservesDurableRequestBeforeRuntime(t *testing.T) {
 
 func TestForkConversationRejectsLegacyBindingsBeforeRuntime(t *testing.T) {
 	source := Conversation{
-		ID: "source", State: ConversationReady, RuntimeThreadID: "source-thread",
+		ID: "source", State: ConversationReady, RuntimeSessionID: "source-session",
 		PluginBindingsSource: PluginBindingsLegacy,
 		PluginSelections: []ConversationPluginSelection{{
 			PluginID: canvasPluginID,
@@ -549,7 +546,7 @@ func TestForkConversationRejectsLegacyBindingsBeforeRuntime(t *testing.T) {
 
 func TestStreamConversationRejectsLegacyBindingsBeforeRuntime(t *testing.T) {
 	product := Conversation{
-		ID: "conversation", State: ConversationReady, RuntimeThreadID: "runtime-thread",
+		ID: "conversation", State: ConversationReady, RuntimeSessionID: "runtime-session",
 		PluginBindingsSource: PluginBindingsLegacy,
 		PluginSelections: []ConversationPluginSelection{{
 			PluginID: canvasPluginID,
@@ -573,7 +570,7 @@ func TestStreamConversationRejectsLegacyBindingsBeforeRuntime(t *testing.T) {
 
 func TestGenericConversationProxyRejectsInteractionResponseBypass(t *testing.T) {
 	product := Conversation{
-		ID: "conversation", State: ConversationReady, RuntimeThreadID: "runtime-thread",
+		ID: "conversation", State: ConversationReady, RuntimeSessionID: "runtime-session",
 		UserID: "user", TenantID: "tenant", WorkspaceID: "workspace",
 	}
 	repository := &sagaRepositoryStub{get: func(string) (*Conversation, error) { return &product, nil }}

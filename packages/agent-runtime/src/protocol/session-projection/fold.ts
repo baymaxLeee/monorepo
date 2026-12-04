@@ -219,6 +219,9 @@ function foldFact(view: MutableView, previews: MutablePreviews | undefined, raw:
       view.session = { ...view.session, parent, runtime, startedAt: at.at, status: "open" };
       return;
     }
+    case "session.title-set":
+      view.session = { ...view.session, title: fact.data };
+      return;
     case "session.ended": {
       const { cause, error, outcome } = fact.data;
       if (typeof outcome !== "string") return;

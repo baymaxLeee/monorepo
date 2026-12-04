@@ -53,10 +53,24 @@ test("user delivery admission and Turn activation are one idempotent transition"
   const first = admitAndReceive(view, command);
   assert.ok(!("replayOf" in first));
   apply(view, first);
+  assert.deepEqual(
+    first.events.filter((fact) => fact.type === "session.title-set").map((fact) => fact.data),
+    [{ text: "hello", turnId: command.turnId }],
+  );
   assert.equal(view.session.status, "open");
   assert.equal(view.turns[command.turnId]?.status, "running");
   assert.equal(view.deliveries[command.delivery.deliveryId]?.turnId, command.turnId);
   assert.deepEqual(admitAndReceive(view, command), { replayOf: command.turnId });
+  apply(view, completeTurn(view, command.turnId));
+  const next = admitAndReceive(view, {
+    turnId: "next",
+    delivery: { ...command.delivery, deliveryId: "second", parts: [{ kind: "text", text: "下一条" }] },
+  });
+  assert.ok(!("replayOf" in next));
+  assert.equal(
+    next.events.some((fact) => fact.type === "session.title-set"),
+    false,
+  );
 });
 
 test("interaction delivery, response, and settlement are one idempotent transition", () => {
@@ -311,7 +325,7 @@ test("cancelling a Turn closes every owned execution entity exactly once", () =>
         workspaceGeneration: "workspace-1",
         plan: {
           version: "codex-execution-plan-v3",
-            executionContractRevision: "codex-execution-contract-v1",
+          executionContractRevision: "codex-execution-contract-v1",
           sessionId: "session-1",
           turnId: "turn-1",
           modelRunId: "run-1",
@@ -402,7 +416,7 @@ test("effect claims replay terminal work and reconcile an unknown outcome", () =
         workspaceGeneration: "workspace-1",
         plan: {
           version: "codex-execution-plan-v3",
-            executionContractRevision: "codex-execution-contract-v1",
+          executionContractRevision: "codex-execution-contract-v1",
           sessionId: "session-1",
           turnId: "turn-1",
           modelRunId: null,

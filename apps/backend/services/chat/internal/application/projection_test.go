@@ -13,7 +13,7 @@ import (
 func testConversation() Conversation {
 	return Conversation{
 		ID: "chat-conversation", State: ConversationReady, Operation: ConversationCreate,
-		RuntimeThreadID: "runtime-thread", CreateRequestID: "request-1234",
+		RuntimeSessionID: "runtime-session", CreateRequestID: "request-1234",
 		UserID: "user", TenantID: "tenant", WorkspaceID: "workspace", Title: "Product title",
 		CreatedAt: time.Date(2026, 11, 16, 0, 0, 0, 0, time.UTC), UpdatedAt: time.Date(2026, 11, 16, 0, 0, 0, 0, time.UTC),
 	}
@@ -22,8 +22,8 @@ func testConversation() Conversation {
 func TestProjectRuntimeValue(t *testing.T) {
 	product := testConversation()
 	input := map[string]any{
-		"session_id": product.RuntimeThreadID,
-		"nested":     map[string]any{"sessionId": product.RuntimeThreadID, "url": "/api/chat-server/sessions/runtime-thread/files/file/content"},
+		"session_id": product.RuntimeSessionID,
+		"nested":     map[string]any{"sessionId": product.RuntimeSessionID, "url": "/api/chat-server/sessions/runtime-session/files/file/content"},
 		"context":    map[string]any{"id": "session", "tokens": float64(42)},
 	}
 	want := map[string]any{
@@ -55,21 +55,13 @@ func TestRuntimeRunBodyRejectsMismatchedConversationAndUsesStoredPluginSelection
 		t.Fatal(err)
 	}
 	want := map[string]any{
-		"id": product.RuntimeThreadID, "request_id": "retry", "generate_title": false,
+		"id": product.RuntimeSessionID, "request_id": "retry",
 		"capabilities": capabilities,
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("run body = %#v, want %#v", got, want)
 	}
 
-	product.Title = "新对话"
-	got, err = RuntimeRunBody(product, map[string]any{"request_id": "first", "generate_title": false}, capabilities)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got["generate_title"] != true {
-		t.Fatalf("new conversation generate_title = %#v, want true", got["generate_title"])
-	}
 }
 
 func TestProjectRuntimeResponseLeavesSSEBytesUntouched(t *testing.T) {
@@ -113,7 +105,7 @@ func TestRuntimeRunBodyResolvesUserAttachmentInMappedSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := result["message"].(map[string]any)["parts"].([]any)[0].(map[string]any)["url"]
-	if got != "/api/chat-server/sessions/runtime-thread/files/upload/content" {
+	if got != "/api/chat-server/sessions/runtime-session/files/upload/content" {
 		t.Fatalf("attachment URL = %v", got)
 	}
 	for _, raw := range []string{
@@ -148,7 +140,7 @@ func TestProjectConversationPreservesRuntimeInteractionBindings(t *testing.T) {
 		"tool_call_id":         "call",
 		// Binding identifiers are opaque. Even a value equal to the mapped
 		// Runtime Session ID must not be rewritten as a product conversation ID.
-		"interaction_id":   testConversation().RuntimeThreadID,
+		"interaction_id":   testConversation().RuntimeSessionID,
 		"subject_revision": json.Number("3"),
 		"idempotency_key":  "response-key",
 		"status":           "open",

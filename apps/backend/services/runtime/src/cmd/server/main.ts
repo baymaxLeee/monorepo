@@ -12,6 +12,7 @@ import { bootstrapServer } from "../../bootstrap/server-runtime.js";
 import { getServerSettings } from "../../config/server.js";
 import { logger } from "../../infrastructure/observability/logger.js";
 import { closeSql } from "../../infrastructure/persistence/index.js";
+import { listenModelRunSettings } from "../../infrastructure/persistence/settings-listener.js";
 import { closeRedisClient } from "../../infrastructure/redis/index.js";
 
 configureOpenTelemetry("runtime");
@@ -20,6 +21,7 @@ const toolCatalog = new ToolCatalog();
 const app = createApp({ toolCatalog });
 const { port } = getServerSettings();
 
+await listenModelRunSettings();
 const server = serve({ fetch: app.fetch, port }, (info) => {
   logger.info({ port: info.port }, "listening");
 });

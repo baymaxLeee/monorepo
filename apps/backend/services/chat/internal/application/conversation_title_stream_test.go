@@ -12,7 +12,6 @@ import (
 type titleRepositoryStub struct {
 	FeedbackRepository
 	conversation Conversation
-	updates      []string
 	activity     []time.Time
 }
 
@@ -24,7 +23,7 @@ func (*titleRepositoryStub) Close()                     {}
 func (*titleRepositoryStub) Reserve(context.Context, AuthContext, ConversationIntent) (Conversation, error) {
 	return Conversation{}, nil
 }
-func (*titleRepositoryStub) BindRuntimeThread(context.Context, AuthContext, string, string) (Conversation, error) {
+func (*titleRepositoryStub) BindRuntimeSession(context.Context, AuthContext, string, string) (Conversation, error) {
 	return Conversation{}, nil
 }
 func (*titleRepositoryStub) RecordSagaFailure(context.Context, AuthContext, string, ConversationState, error) error {
@@ -43,15 +42,6 @@ func (stub *titleRepositoryStub) Get(context.Context, AuthContext, string) (*Con
 }
 func (*titleRepositoryStub) UpdateTitle(context.Context, AuthContext, string, string) (*Conversation, error) {
 	return nil, nil
-}
-func (stub *titleRepositoryStub) UpdateTitleIfDefault(_ context.Context, _ AuthContext, _ string, title string) (*Conversation, error) {
-	if !isAutoNamableTitle(stub.conversation.Title) {
-		return nil, nil
-	}
-	stub.conversation.Title = title
-	stub.updates = append(stub.updates, title)
-	value := stub.conversation
-	return &value, nil
 }
 func (*titleRepositoryStub) BeginDelete(context.Context, AuthContext, string) (*Conversation, error) {
 	return nil, nil
@@ -105,7 +95,7 @@ func (reader *chunkedReadCloser) Read(target []byte) (int, error) {
 
 func (*chunkedReadCloser) Close() error { return nil }
 
-func TestProxyConversationPersistsFirstStreamedTitleWithoutChangingSSE(t *testing.T) {
+func TestProxyConversationForwardsTitleSSEUnchanged(t *testing.T) {
 	payloadChunks := []string{
 		"data: {\"type\":\"text-delta\",\"delta\":\"hello\"}\n\n",
 		"data: {\"type\":\"data-conversation-",
@@ -115,7 +105,7 @@ func TestProxyConversationPersistsFirstStreamedTitleWithoutChangingSSE(t *testin
 	}
 	payload := strings.Join(payloadChunks, "")
 	repository := &titleRepositoryStub{conversation: Conversation{
-		ID: "conversation", State: ConversationReady, Operation: ConversationCreate, RuntimeThreadID: "thread",
+		ID: "conversation", State: ConversationReady, Operation: ConversationCreate, RuntimeSessionID: "session",
 		UserID: "user", TenantID: "tenant", WorkspaceID: "workspace",
 		Title: "新对话", CreatedAt: time.Now(), UpdatedAt: time.Now(),
 	}}
@@ -139,14 +129,29 @@ func TestProxyConversationPersistsFirstStreamedTitleWithoutChangingSSE(t *testin
 	if string(got) != payload {
 		t.Fatalf("SSE bytes changed: %q", string(got))
 	}
-	if len(repository.updates) != 1 || repository.updates[0] != "迁移遗漏修复" {
-		t.Fatalf("title updates = %#v, want one generated title", repository.updates)
+
+}
+
+func TestSessionTitlesSurviveMissedStreamAndPreserveExplicitNames(t *testing.T) {
+	service := NewService(&titleRepositoryStub{}, titleRuntimeStub{response: &http.Response{
+		StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"first":"测试所有工具","empty":null}`)),
+	}}, titleCapabilityResolverStub{})
+	items := []ConversationSummary{{RuntimeSessionID: "first"}, {RuntimeSessionID: "empty"}, {RuntimeSessionID: "custom", Title: "新对话"}}
+	if err := service.resolveTitles(t.Context(), AuthContext{}, items); err != nil {
+		t.Fatal(err)
+	}
+	if items[0].Title != "测试所有工具" || items[1].Title != "新对话" || items[2].Title != "新对话" {
+		t.Fatalf("titles = %+v", items)
+	}
+	detail := ProjectConversation(Conversation{Title: "我的标题"}, map[string]any{"title": "测试所有工具"})
+	if detail["title"] != "我的标题" || detail["has_custom_title"] != true {
+		t.Fatalf("detail = %+v", detail)
 	}
 }
 
 func TestAdmittedTurnUpdatesConversationRecency(t *testing.T) {
 	admitted := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	repository := &titleRepositoryStub{conversation: Conversation{ID: "conversation", State: ConversationReady, RuntimeThreadID: "thread", Title: "Already titled"}}
+	repository := &titleRepositoryStub{conversation: Conversation{ID: "conversation", State: ConversationReady, RuntimeSessionID: "session", Title: "Already titled"}}
 	upstream := &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: http.NoBody}
 	upstream.Header.Set("Content-Type", "text/event-stream")
 	service := NewService(repository, titleRuntimeStub{response: upstream}, titleCapabilityResolverStub{})

@@ -1,6 +1,6 @@
 -- name: ReserveConversation :one
 INSERT INTO conversations (
-    id, state, operation, runtime_thread_id, create_request_id, create_fingerprint,
+    id, state, operation, runtime_session_id, create_request_id, create_fingerprint,
     runtime_request, source_conversation_id, source_message_id,
     user_id, tenant_id, workspace_id, title, plugin_selections_json, plugin_bindings_source,
     attempt_count, next_attempt_at, last_error, created_at, updated_at
@@ -18,9 +18,9 @@ WHERE tenant_id = $1 AND workspace_id = $2 AND user_id = $3
     AND create_request_id = $4
 LIMIT 1;
 
--- name: BindConversationRuntimeThread :one
+-- name: BindConversationRuntimeSession :one
 UPDATE conversations
-SET runtime_thread_id = $1,
+SET runtime_session_id = $1,
     state = 'ready',
     attempt_count = attempt_count + 1,
     next_attempt_at = $2,
@@ -28,8 +28,8 @@ SET runtime_thread_id = $1,
     updated_at = $2
 WHERE id = $3 AND user_id = $4 AND tenant_id = $5 AND workspace_id = $6
     AND (
-        (state = 'creating' AND (runtime_thread_id IS NULL OR runtime_thread_id = $1))
-        OR (state = 'ready' AND runtime_thread_id = $1)
+        (state = 'creating' AND (runtime_session_id IS NULL OR runtime_session_id = $1))
+        OR (state = 'ready' AND runtime_session_id = $1)
     )
 RETURNING *;
 
@@ -46,7 +46,7 @@ WHERE id = $3 AND user_id = $4 AND tenant_id = $5 AND workspace_id = $6
 RETURNING *;
 
 -- name: ListConversations :many
-SELECT id, title, updated_at
+SELECT id, runtime_session_id, title, updated_at
 FROM conversations
 WHERE user_id = $1 AND tenant_id = $2 AND workspace_id = $3 AND state = 'ready'
     AND (updated_at, id) < (sqlc.arg(before_time)::timestamptz, sqlc.arg(before_id)::varchar)
@@ -68,25 +68,19 @@ UPDATE conversations SET title = $1, updated_at = NOW()
 WHERE id = $2 AND user_id = $3 AND tenant_id = $4 AND workspace_id = $5 AND state = 'ready'
 RETURNING *;
 
--- name: UpdateConversationTitleIfDefault :one
-UPDATE conversations SET title = $1, updated_at = NOW()
-WHERE id = $2 AND user_id = $3 AND tenant_id = $4 AND workspace_id = $5
-    AND state = 'ready' AND (btrim(title) = '' OR title = '新对话')
-RETURNING *;
-
 -- name: BeginConversationDelete :one
 UPDATE conversations
 SET state = 'deleting', next_attempt_at = $1, last_error = NULL, updated_at = $1
 WHERE id = $2 AND user_id = $3 AND tenant_id = $4 AND workspace_id = $5
-    AND state IN ('ready', 'deleting') AND runtime_thread_id IS NOT NULL
+    AND state IN ('ready', 'deleting') AND runtime_session_id IS NOT NULL
 RETURNING *;
 
 -- name: CompleteConversationDelete :one
 DELETE FROM conversations
 WHERE id = $1 AND user_id = $2 AND tenant_id = $3 AND workspace_id = $4
-    AND state = 'deleting' AND runtime_thread_id = $5
+    AND state = 'deleting' AND runtime_session_id = $5
 RETURNING *;
 
 -- name: GetStepProviderOwner :one
 SELECT user_id, tenant_id, workspace_id FROM conversations
-WHERE runtime_thread_id = $1 AND state = 'ready';
+WHERE runtime_session_id = $1 AND state = 'ready';

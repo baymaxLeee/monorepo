@@ -711,6 +711,14 @@ export class ModelRunPreview {
   }
 }
 
+/** The admission commit precedes stream attachment on both hosts. Publish the committed title to the initial subscriber. */
+export function sessionTitleChunk(view: SessionView, turnId: string) {
+  const title = view.session.title;
+  return title?.turnId === turnId
+    ? { type: "data-conversation-title" as const, data: { title: title.text }, transient: true as const }
+    : undefined;
+}
+
 export function* committedSessionChunks(
   commit: RuntimeSessionCommit,
   view: SessionView,
@@ -719,6 +727,11 @@ export function* committedSessionChunks(
 ): Generator<UIMessageChunk> {
   let companions: ReturnType<typeof turnCompanions> | undefined;
   for (const event of eventsOfLine(commit.line, view.position - 1, commit.line.at)) {
+    if (event.type === "session.title-set") {
+      const chunk = sessionTitleChunk(view, turnId);
+      if (chunk) yield chunk;
+      continue;
+    }
     if (event.type === "delivery.consumed") {
       const { deliveryId, parts } = event.data;
       if (event.data.turnId === turnId && parts.length && isTurnFollowUp(view.deliveries[deliveryId]?.source, turnId)) {

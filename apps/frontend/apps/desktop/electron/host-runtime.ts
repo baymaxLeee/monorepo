@@ -267,6 +267,7 @@ export class RuntimeHost {
             method: "PUT",
             headers: { "Content-Type": reference.mediaType },
             body: stream,
+            duplex: "half",
             signal,
           });
           if (!uploaded.ok) throw new Error(await rejectedResponseMessage(uploaded));

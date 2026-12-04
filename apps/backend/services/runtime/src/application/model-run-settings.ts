@@ -101,8 +101,8 @@ export function publishModelRunSettings(next: ModelRunSettings): void {
   for (const tracker of active.get(targetKey(next)) ?? []) tracker.update(next);
 }
 
-export function activeModelRunSettingsTargets(): string[] {
-  return [...active.keys()];
+export function activeModelRunSettingsTargets(): ModelRunSettings[] {
+  return [...active.values()].flatMap((trackers) => [...trackers].map((tracker) => tracker.snapshot()));
 }
 
 export function serializeModelRunSettings(settings: ModelRunSettings): string {

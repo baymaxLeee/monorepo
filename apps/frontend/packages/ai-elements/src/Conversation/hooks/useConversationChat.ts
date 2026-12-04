@@ -47,7 +47,6 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
   const [historyReady, setHistoryReady] = useState(false);
   const [historyMutationPending, setHistoryMutationPending] = useState(false);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
-  const [activeAttemptEpoch, setActiveAttemptEpoch] = useState<string | null>(null);
   const [issue, setIssue] = useState<{ kind: "connection" | "history" | "cancel"; message: string } | null>(null);
   const [modelRetry, setModelRetry] = useState<ChatUIDataTypes["model-retry"] | null>(null);
   const [contextCompaction, setContextCompaction] = useState<ChatUIDataTypes["context-compaction"] | null>(null);
@@ -57,8 +56,10 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
   const [streamProbe, setStreamProbe] = useState<{ runId: string | null; sequence: number } | null>(null);
   const streamProbeSequenceRef = useRef(0);
   const probeDelayRef = useRef(2000);
-  const titleRafRef = useRef<number | null>(null);
-  const pendingTitleRef = useRef<{ id: string; title: string } | null>(null);
+  const customTitleConversation = useRef<string | null>(null);
+  useEffect(() => {
+    customTitleConversation.current = detail?.has_custom_title ? detail.id : null;
+  }, [detail?.id, detail?.has_custom_title]);
   const historyRevisionRef = useRef<number | undefined>(undefined);
   const connectedChatRef = useRef<Chat<ChatUIMessage> | null>(null);
   const historySelectionRef = useRef(0);
@@ -82,6 +83,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
     streamProbeSequenceRef.current = 0;
     probeDelayRef.current = 2000;
   }, [id]);
+  const attachedStream = useMemo(() => ({ epoch: null as string | null }), [id]);
   const transport = useMemo(
     () =>
       createConversationTransport<ChatUIMessage>(id ?? "missing", {
@@ -90,9 +92,9 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
           const response = await authFetch(input, init);
           const runId = response.headers.get("x-agent-run-id");
           const attemptEpoch = response.headers.get("x-agent-attempt-epoch");
+          if (response.status === 200 && runId) attachedStream.epoch = attemptEpoch;
           if (runId && id) {
             setActiveRunId(runId);
-            setActiveAttemptEpoch(attemptEpoch);
             setTraceRun(id, runId);
           }
           const method = init?.method?.toUpperCase();
@@ -119,30 +121,18 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
           return response;
         },
       }),
-    [applyConversationSummary, id, setTraceRun],
+    [applyConversationSummary, attachedStream, id, setTraceRun],
   );
 
-  const scheduleConversationTitle = useCallback(
+  const applyRuntimeTitle = useCallback(
     (conversationId: string, title: string) => {
-      pendingTitleRef.current = { id: conversationId, title };
-      if (titleRafRef.current !== null) {
-        return;
-      }
-      titleRafRef.current = window.requestAnimationFrame(() => {
-        titleRafRef.current = null;
-        const pending = pendingTitleRef.current;
-        pendingTitleRef.current = null;
-        if (!pending) {
-          return;
-        }
-        setDetail((current) => {
-          if (!current || current.id !== pending.id || current.title === pending.title) {
-            return current;
-          }
-          return { ...current, title: pending.title };
-        });
-        applyConversationSummary(pending.id, { title: pending.title });
-      });
+      if (customTitleConversation.current === conversationId) return;
+      setDetail((current) =>
+        current?.id === conversationId && !current.has_custom_title && current.title !== title
+          ? { ...current, title }
+          : current,
+      );
+      applyConversationSummary(conversationId, { title });
     },
     [applyConversationSummary],
   );
@@ -198,7 +188,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
           if (!title || !id) {
             return;
           }
-          scheduleConversationTitle(id, title);
+          applyRuntimeTitle(id, title);
         },
         onFinish: ({ isDisconnect, isError, isAbort }) => {
           if (connectedChatRef.current !== chat) return;
@@ -231,7 +221,6 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
                 if (next.revision < (historyRevisionRef.current ?? 0)) return;
                 historyRevisionRef.current = next.revision;
                 setActiveRunId(next.active_run_id);
-                setActiveAttemptEpoch(next.active_attempt_epoch);
                 setDetail(next);
                 if (terminal && isDisconnect) {
                   transport.clearPendingRequest?.();
@@ -259,6 +248,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
           transport.clearPendingRequest?.();
           setIssue(null);
           const finished = chat.messages;
+          const finishedEpoch = attachedStream.epoch;
           void getConversation(id, { skipErrorNotify: true })
             .then(async (next) => {
               const messages = await validateConversationMessages(next.messages);
@@ -270,7 +260,6 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
               historyRevisionRef.current = next.revision;
               setHistoryReady(true);
               setActiveRunId(next.active_run_id);
-              setActiveAttemptEpoch(next.active_attempt_epoch);
               setDetail(next);
               // Successful streams already own the rendered messages. Refresh
               // admission/binding state without replaying their durable history.
@@ -278,6 +267,13 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
                 const inputIndex = messages.length - (messages.at(-1)?.id === next.active_run_id ? 2 : 1);
                 const queuedInput = messages[inputIndex];
                 if (queuedInput?.role === "user") chat.messages = [...finished, queuedInput];
+                await chat.resumeStream();
+              } else if (
+                next.active_run_id &&
+                finishedEpoch &&
+                next.active_attempt_epoch &&
+                BigInt(next.active_attempt_epoch) > BigInt(finishedEpoch)
+              ) {
                 await chat.resumeStream();
               }
             })
@@ -287,7 +283,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
             });
         },
       }),
-    [id, transport, page, scheduleConversationTitle, bumpTraceRefresh],
+    [id, transport, page, applyRuntimeTitle, bumpTraceRefresh, attachedStream],
   );
 
   const bindings = useMemo(
@@ -396,7 +392,6 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
       page?.stop();
       connectedChatRef.current = null;
       void chat.stop();
-      if (titleRafRef.current !== null) window.cancelAnimationFrame(titleRafRef.current);
     };
   }, [chat, page]);
 
@@ -409,7 +404,6 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
     setHistoryReady(false);
     setHistoryMutationPending(false);
     setActiveRunId(null);
-    setActiveAttemptEpoch(null);
     setDetail(null);
     setIssue(null);
     setModelRetry(null);
@@ -429,7 +423,6 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
         setResumeOnLoad(Boolean(next.active_run_id));
         setDetail(next);
         setActiveRunId(next.active_run_id);
-        setActiveAttemptEpoch(next.active_attempt_epoch);
         historyRevisionRef.current = next.revision;
         setHistoryReady(true);
         chat.messages = messages;
@@ -460,7 +453,6 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
     historyRevisionRef.current = next.revision;
     setHistoryReady(true);
     setActiveRunId(next.active_run_id);
-    setActiveAttemptEpoch(next.active_attempt_epoch);
     setDetail(next);
     const pending = transport.getPendingRequest?.();
     // An unchanged revision proves the POST was never claimed. Keep its exact
@@ -626,7 +618,6 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
     historyReady,
     historyMutationPending,
     activeRunId,
-    activeAttemptEpoch,
     issue,
     modelRetry,
     contextCompaction,

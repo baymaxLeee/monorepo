@@ -7,9 +7,9 @@ import (
 	"regexp"
 )
 
-type FeedbackThread struct {
+type FeedbackSession struct {
 	AuthContext
-	Mode, ThreadID string
+	Mode, SessionID string
 }
 
 type FeedbackTarget struct {
@@ -20,38 +20,38 @@ type FeedbackTarget struct {
 }
 
 type FeedbackRepository interface {
-	ListFeedback(context.Context, FeedbackThread) (map[string]string, error)
-	SaveFeedback(context.Context, FeedbackThread, string, string, FeedbackTarget) error
+	ListFeedback(context.Context, FeedbackSession) (map[string]string, error)
+	SaveFeedback(context.Context, FeedbackSession, string, string, FeedbackTarget) error
 }
 
 var feedbackID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
-func (service *Service) feedbackConversation(ctx context.Context, thread FeedbackThread) (*Conversation, error) {
-	if !feedbackID.MatchString(thread.ThreadID) {
-		return nil, BadRequest("invalid thread id")
+func (service *Service) feedbackConversation(ctx context.Context, scope FeedbackSession) (*Conversation, error) {
+	if !feedbackID.MatchString(scope.SessionID) {
+		return nil, BadRequest("invalid session id")
 	}
-	switch thread.Mode {
+	switch scope.Mode {
 	case "local":
 		return nil, nil
 	case "cloud":
-		return service.requireReadyConversation(ctx, thread.AuthContext, thread.ThreadID)
+		return service.requireReadyConversation(ctx, scope.AuthContext, scope.SessionID)
 	default:
 		return nil, BadRequest("invalid execution mode")
 	}
 }
 
-func (service *Service) ListFeedback(ctx context.Context, thread FeedbackThread) (map[string]string, error) {
-	if _, err := service.feedbackConversation(ctx, thread); err != nil {
+func (service *Service) ListFeedback(ctx context.Context, scope FeedbackSession) (map[string]string, error) {
+	if _, err := service.feedbackConversation(ctx, scope); err != nil {
 		return nil, err
 	}
-	return service.repository.ListFeedback(ctx, thread)
+	return service.repository.ListFeedback(ctx, scope)
 }
 
-func (service *Service) SetFeedback(ctx context.Context, thread FeedbackThread, messageID, rating string, local *FeedbackTarget) error {
+func (service *Service) SetFeedback(ctx context.Context, scope FeedbackSession, messageID, rating string, local *FeedbackTarget) error {
 	if !feedbackID.MatchString(messageID) || (rating != "up" && rating != "down" && rating != "clear") {
 		return BadRequest("invalid message feedback")
 	}
-	conversation, err := service.feedbackConversation(ctx, thread)
+	conversation, err := service.feedbackConversation(ctx, scope)
 	if err != nil {
 		return err
 	}
@@ -77,5 +77,5 @@ func (service *Service) SetFeedback(ctx context.Context, thread FeedbackThread, 
 		}
 		target.ConversationID = &conversation.ID
 	}
-	return service.repository.SaveFeedback(ctx, thread, messageID, rating, target)
+	return service.repository.SaveFeedback(ctx, scope, messageID, rating, target)
 }

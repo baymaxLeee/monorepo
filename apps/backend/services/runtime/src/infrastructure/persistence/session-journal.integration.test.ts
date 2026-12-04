@@ -23,9 +23,16 @@ import {
   persistTurnRecoveryBoundary,
   releaseRunLease,
 } from "../../application/agent/runs/physical.js";
-import { submitSessionInteractionResponse } from "../../application/session-runtime.js";
+import { trackModelRunSettings } from "../../application/model-run-settings.js";
+import {
+  getSessionTitles,
+  submitSessionInteractionResponse,
+  updateSessionAuthorizationMode,
+  updateSessionModel,
+} from "../../application/session-runtime.js";
 import { closeSql, getDb, getSql } from "./index.js";
 import { PostgresRuntimeSessionJournal } from "./session-journal.js";
+import { listenModelRunSettings } from "./settings-listener.js";
 
 const enabled = process.env.RUNTIME_POSTGRES_INTEGRATION === "1";
 
@@ -138,13 +145,13 @@ test("PostgreSQL Session journal commits once and projects the same Session fact
     assert.equal(persistedContent?.value_json, '"OK"');
 
     assert.equal(
-      await journal.appendSettings(sessionId, 1, {
+      await journal.appendSettings(sessionId, {
         providerId: "provider",
         model: "model-2",
         reasoningEffort: "high",
         authorizationMode: "risk-based-approval",
       }),
-      2,
+      true,
     );
 
     const ownedSessionId = `session-${randomUUID()}`;
@@ -187,6 +194,10 @@ test("PostgreSQL Session journal commits once and projects the same Session fact
         }),
     );
     if (ownedStart.type === "replayed") assert.fail("fresh Turn attempt unexpectedly replayed");
+    assert.deepEqual(await getSessionTitles([ownedSessionId, sessionId]), {
+      [ownedSessionId]: "run",
+      [sessionId]: null,
+    });
     const recoveryBoundary = await initialBoundary(ownedSessionId, ownedTurnId, ownedStart.projection.position);
     assert.equal(recoveryBoundary.historyRevision, 1);
     const [storedBoundary] = await getSql()<
@@ -201,7 +212,7 @@ test("PostgreSQL Session journal commits once and projects the same Session fact
       },
       { commit_position: 0, history_revision: 1 },
     );
-    await journal.appendSettings(ownedSessionId, 1, {
+    await journal.appendSettings(ownedSessionId, {
       providerId: "provider",
       model: "model",
       reasoningEffort: "high",
@@ -312,7 +323,6 @@ function initialBoundary(sessionId: string, turnId: string, position: number, at
           authorizationMode: "ask-for-approval",
           pluginActivations: [],
           skills: [],
-          generateTitle: false,
           activeSkillName: null,
           instructions: null,
           providerBinding: { id: "provider", model: "model", supportsImageInput: false },
@@ -525,13 +535,49 @@ test(
       if (writer.status === "rejected") throw writer.reason;
       if (recovery.status === "rejected") throw recovery.reason;
       assert.equal(recovery.value, null);
-      const revised = await journal.appendSettings(sessionId, 1, {
-        providerId: "provider",
-        model: "model",
+      const listener = await listenModelRunSettings();
+      const tracker = trackModelRunSettings(await currentModelRunSettings(token));
+      try {
+        const received = new Promise<void>((resolve) => {
+          tracker.subscribe(() => resolve());
+        });
+        await updateSessionModel(sessionId, {
+          providerId: "new-provider",
+          model: "new-model",
+          reasoningEffort: "high",
+        });
+        await Promise.race([
+          received,
+          delay(3000, undefined, { ref: false }).then(() => {
+            throw new Error("active Turn did not receive committed settings");
+          }),
+        ]);
+        assert.equal(tracker.snapshot().model, "new-model");
+        assert.equal(tracker.snapshot().revision, 2n);
+      } finally {
+        tracker.close();
+        await listener.unlisten();
+      }
+      const turn = { sessionId, turnId: token.runId, attemptEpoch: token.attemptEpoch };
+      await Promise.all([
+        updateSessionAuthorizationMode(sessionId, "risk-based-approval"),
+        updateSessionModel(sessionId, {
+          providerId: "second-provider",
+          model: "second-model",
+          reasoningEffort: "high",
+        }),
+      ]);
+      assert.deepEqual(await currentModelRunSettings(token), {
+        ...turn,
+        revision: 4n,
+        providerId: "second-provider",
+        model: "second-model",
+        reasoningEffort: "high",
         authorizationMode: "risk-based-approval",
       });
-      assert.equal((await currentModelRunSettings(token, 1)).authorizationMode, "ask-for-approval");
-      assert.equal((await currentModelRunSettings(token, revised)).authorizationMode, "risk-based-approval");
+      assert.equal((await currentModelRunSettings(token, 1)).providerId, "provider");
+      const [sessionSettings] = await getSql()`SELECT current_settings_revision FROM sessions WHERE id = ${sessionId}`;
+      assert.equal(Number(sessionSettings?.current_settings_revision), 4);
       const boundary = await initialBoundary(
         sessionId,
         token.runId,
@@ -544,6 +590,8 @@ test(
       assert.equal(wake?.state, "claimed");
       if (wake?.state !== "claimed") assert.fail("missing recovery owner");
       assert.equal(wake.token.attemptEpoch, token.attemptEpoch + 1n);
+      assert.equal((await currentModelRunSettings(wake.token)).revision, 4n);
+      assert.equal((await currentModelRunSettings(wake.token, 1)).model, "model");
       const rows = await getSql()`SELECT id FROM session_turns WHERE session_id=${sessionId}`;
       assert.equal(rows.length, 1);
       const view = (await session.load()).view;

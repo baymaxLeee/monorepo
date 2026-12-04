@@ -92,7 +92,7 @@ export async function acquireRunLease(sessionId: string, runId: string): Promise
       .where(and(eq(sessionTurnAttempts.sessionId, sessionId), eq(sessionTurnAttempts.turnId, runId)))
       .orderBy(desc(sessionTurnAttempts.attemptEpoch))
       .limit(1);
-    const settingsRevision = latestAttempt?.nextSettingsRevision ?? session.currentSettingsRevision;
+    const settingsRevision = session.currentSettingsRevision;
     const attemptEpoch = latestAttempt ? latestAttempt.attemptEpoch + 1n : 1n;
     const [latestWorkspace] = await tx
       .select({

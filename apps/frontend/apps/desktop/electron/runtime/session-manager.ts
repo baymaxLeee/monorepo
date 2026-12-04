@@ -6,6 +6,7 @@ import {
   ActiveStreamProjection,
   replaySessionAssistant,
   committedSessionChunks,
+  sessionTitleChunk,
   bootQueuedOwner,
   turnIdForDelivery,
   SessionRecovery,
@@ -53,7 +54,6 @@ import type {
   LocalUserMessagePart,
 } from "../../contracts/bridge.generated";
 import type { InferenceConfig, ReasoningEffort } from "../../contracts/inference.generated";
-import { localUserMessagePreview } from "../local-user-message";
 import { attachmentDirectory, selectedWorkspacePath, storeAttachment } from "./attachments";
 import { assertDesktopProviderConfig, DesktopKernelHost } from "./desktop-kernel-host";
 import { LocalJournal, type LocalTurnRecoveryBoundary } from "./journal";
@@ -124,6 +124,7 @@ function newSegment(initialPage: LocalSessionSnapshot): ActiveRun["segment"] {
 }
 
 interface PreparedTurnAttempt {
+  readonly title?: ReturnType<typeof sessionTitleChunk>;
   readonly session: StoredRuntimeSession;
   readonly attemptEpoch: number;
   readonly recoveryBoundary?: LocalTurnRecoveryBoundary;
@@ -279,7 +280,6 @@ export class DesktopSessionManager {
   private save(sessionSnapshot: LocalSessionSnapshot) {
     sessionSnapshot.updatedAt = new Date().toISOString();
     this.store.update(sessionSnapshot.id, {
-      title: sessionSnapshot.title,
       workspace: sessionSnapshot.workspace,
       pluginActivations: sessionSnapshot.pluginActivations,
       clientCapabilities: sessionSnapshot.clientCapabilities,
@@ -546,7 +546,11 @@ export class DesktopSessionManager {
       const next = this.store.snapshot(id, admitted.projection.view);
       next.contextUsage = null;
       next.clientCapabilities = structuredClone(clientCapabilities);
-      this.start(next, action.type === "edit" ? "delivery" : "regenerate", { session, attemptEpoch });
+      this.start(next, action.type === "edit" ? "delivery" : "regenerate", {
+        session,
+        attemptEpoch,
+        title: sessionTitleChunk(admitted.projection.view, turnId),
+      });
     });
   }
   async send(
@@ -592,8 +596,11 @@ export class DesktopSessionManager {
       const sessionSnapshot = this.store.snapshot(id, admitted.projection.view);
       sessionSnapshot.clientCapabilities = structuredClone(clientCapabilities);
       sessionSnapshot.error = null;
-      if (current.messages.length === 0) sessionSnapshot.title = localUserMessagePreview(parts).slice(0, 80);
-      return this.start(sessionSnapshot, "delivery", { session, attemptEpoch });
+      return this.start(sessionSnapshot, "delivery", {
+        session,
+        attemptEpoch,
+        title: sessionTitleChunk(admitted.projection.view, turnId),
+      });
     });
   }
   async submitInteractionResponse(id: string, command: LocalInteractionResponseCommand) {
@@ -777,7 +784,11 @@ export class DesktopSessionManager {
         this.save(sessionSnapshot);
       });
     this.active.set(sessionSnapshot.id, { controller, done, sessionSnapshot, segment, session, attemptEpoch });
-    if (!suspended) this.emitStreamChunk(sessionSnapshot.id, { type: "start", messageId: sessionSnapshot.turnId });
+    if (!suspended) {
+      this.emitStreamChunk(sessionSnapshot.id, { type: "start", messageId: sessionSnapshot.turnId });
+      const title = prepared.title;
+      if (title && title.data.title === sessionSnapshot.title) this.emitStreamChunk(sessionSnapshot.id, title);
+    }
     this.save(sessionSnapshot);
     void done
       .finally(() => {
@@ -825,7 +836,10 @@ export class DesktopSessionManager {
     const { attemptEpoch } = admitted.attempt;
     const sessionSnapshot = this.store.snapshot(completed.id, admitted.projection.view);
     sessionSnapshot.contextUsage = null;
-    return { sessionSnapshot, prepared: { session, attemptEpoch } };
+    return {
+      sessionSnapshot,
+      prepared: { session, attemptEpoch, title: sessionTitleChunk(admitted.projection.view, admitted.attempt.turnId) },
+    };
   }
 
   private delegationPort(

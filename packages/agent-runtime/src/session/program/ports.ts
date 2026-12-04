@@ -2,7 +2,6 @@ import type { ModelMessage, UIMessageChunk } from "ai";
 
 import type { SessionModelContext } from "../../context/engine/context-engine.js";
 import type { ExecutionEnvironment } from "../../context/environment.js";
-import type { RuntimeTokenUsage } from "../../context/usage.js";
 import type { CodexExecutionHost, CodexExecutionPlane } from "../../execution/orchestrator.js";
 import type { AuthorizationMode } from "../../execution/policy/authorization-mode.js";
 import type { SessionView } from "../../protocol/session-projection/tables.js";
@@ -29,13 +28,6 @@ export interface SessionExecutionBinding {
  * own Session progression or local tool execution.
  */
 export interface SessionModelHostPorts {
-  readonly titleModel?: {
-    readonly modelId: string;
-    readonly settingsRevision: number;
-    claim(modelRunId: string): Promise<void>;
-    invoke(): Promise<{ title: string; usage: RuntimeTokenUsage }>;
-    publish(title: string): void;
-  };
   modelTransport(
     action: Extract<SessionAction, { readonly type: "invoke-model" | "continue-model" | "resume-model" }>,
     scope: SessionProgramScope,

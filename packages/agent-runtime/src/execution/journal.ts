@@ -178,12 +178,6 @@ export interface RuntimeSessionStore<TView = unknown> extends RuntimeSessionJour
   readonly settleHostOperation?: RuntimeHostOperationStore["settleHostOperation"];
   readonly loadHostOperation?: RuntimeHostOperationStore["loadHostOperation"];
   createSession(input: CreateRuntimeSessionInput): Promise<void> | void;
-  appendSettings(
-    sessionId: string,
-    expectedRevision: number,
-    settings: RuntimeSessionSettings,
-    at?: string,
-  ): Promise<number> | number;
   appendWithTurnAttempt(
     sessionId: string,
     expectedPosition: number,

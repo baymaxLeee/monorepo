@@ -405,26 +405,6 @@
         ],
         "type": "object"
       },
-      "AppliedTurnSettingsUpdate": {
-        "additionalProperties": false,
-        "properties": {
-          "settings_revision": {
-            "pattern": "^[1-9]\\d*$",
-            "type": "string"
-          },
-          "status": {
-            "enum": [
-              "applied"
-            ],
-            "type": "string"
-          }
-        },
-        "required": [
-          "status",
-          "settings_revision"
-        ],
-        "type": "object"
-      },
       "ApprovedMemory": {
         "properties": {
           "memory": {
@@ -612,6 +592,9 @@
           "created_at": {
             "format": "date-time",
             "type": "string"
+          },
+          "has_custom_title": {
+            "type": "boolean"
           },
           "history_cursor": {
             "nullable": true,
@@ -2980,21 +2963,6 @@
         ],
         "type": "object"
       },
-      "UnavailableTurnSettingsUpdate": {
-        "additionalProperties": false,
-        "properties": {
-          "status": {
-            "enum": [
-              "target-unavailable"
-            ],
-            "type": "string"
-          }
-        },
-        "required": [
-          "status"
-        ],
-        "type": "object"
-      },
       "UpdateConversationAuthorizationModeInput": {
         "additionalProperties": false,
         "properties": {
@@ -3074,31 +3042,6 @@
             "type": "string"
           }
         },
-        "type": "object"
-      },
-      "UpdateTurnSettingsInput": {
-        "additionalProperties": false,
-        "minProperties": 2,
-        "properties": {
-          "attempt_epoch": {
-            "pattern": "^[1-9]\\d*$",
-            "type": "string"
-          },
-          "authorization_mode": {
-            "$ref": "#/components/schemas/AuthorizationMode"
-          },
-          "provider_id": {
-            "maxLength": 32,
-            "minLength": 1,
-            "type": "string"
-          },
-          "reasoning_effort": {
-            "$ref": "#/components/schemas/ReasoningEffort"
-          }
-        },
-        "required": [
-          "attempt_epoch"
-        ],
         "type": "object"
       },
       "UpdatedMemoryCandidate": {
@@ -3741,7 +3684,7 @@
                 }
               }
             },
-            "description": "authorization settings for future Turn admission"
+            "description": "authorization settings for the next model step"
           }
         }
       }
@@ -4254,7 +4197,7 @@
                 }
               }
             },
-            "description": "model and reasoning settings for future Turn admission"
+            "description": "model and reasoning settings for the next model step"
           }
         }
       }
@@ -4284,7 +4227,7 @@
             "description": "materialized active Turn snapshot followed by live UI message events",
             "headers": {
               "x-agent-attempt-epoch": {
-                "description": "Physical attempt epoch fencing settings updates for this active Turn",
+                "description": "Physical attempt epoch for this active Turn",
                 "schema": {
                   "pattern": "^[1-9]\\d*$",
                   "type": "string"
@@ -4362,7 +4305,7 @@
             "description": "start Conversation Kernel UI message stream",
             "headers": {
               "x-agent-attempt-epoch": {
-                "description": "Physical attempt epoch fencing settings updates for this active Turn",
+                "description": "Physical attempt epoch for this active Turn",
                 "schema": {
                   "pattern": "^[1-9]\\d*$",
                   "type": "string"
@@ -4434,61 +4377,7 @@
         }
       }
     },
-    "/conversations/{conversation_id}/turns/{turn_id}/settings": {
-      "patch": {
-        "operationId": "updateTurnSettings",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "conversation_id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "turn_id",
-            "required": true,
-            "schema": {
-              "maxLength": 32,
-              "minLength": 1,
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdateTurnSettingsInput"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "oneOf": [
-                    {
-                      "$ref": "#/components/schemas/AppliedTurnSettingsUpdate"
-                    },
-                    {
-                      "$ref": "#/components/schemas/UnavailableTurnSettingsUpdate"
-                    }
-                  ]
-                }
-              }
-            },
-            "description": "settings for the next model step of one exact active Turn attempt"
-          }
-        }
-      }
-    },
-    "/feedback/{mode}/{thread_id}": {
+    "/feedback/{mode}/{session_id}": {
       "get": {
         "operationId": "listMessageFeedback",
         "parameters": [
@@ -4506,7 +4395,7 @@
           },
           {
             "in": "path",
-            "name": "thread_id",
+            "name": "session_id",
             "required": true,
             "schema": {
               "type": "string"
@@ -4543,7 +4432,7 @@
           },
           {
             "in": "path",
-            "name": "thread_id",
+            "name": "session_id",
             "required": true,
             "schema": {
               "type": "string"

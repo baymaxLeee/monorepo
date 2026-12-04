@@ -12,7 +12,7 @@ type Conversation struct {
 	ID                   string
 	State                string
 	Operation            string
-	RuntimeThreadID      *string
+	RuntimeSessionID     *string
 	CreateRequestID      string
 	CreateFingerprint    string
 	RuntimeRequest       []byte

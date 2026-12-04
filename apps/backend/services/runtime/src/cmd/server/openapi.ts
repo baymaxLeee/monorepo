@@ -109,6 +109,32 @@ const openapi = {
         responses: { "201": jsonResponse("created session", ref("Session")) },
       },
     },
+    "/sessions/titles": {
+      post: {
+        operationId: "getSessionTitles",
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["ids"],
+                additionalProperties: false,
+                properties: {
+                  ids: { type: "array", minItems: 1, maxItems: 100, items: { type: "string", minLength: 1 } },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          "200": jsonResponse("session titles by ID", {
+            type: "object",
+            additionalProperties: { type: "string", nullable: true },
+          }),
+        },
+      },
+    },
     "/sessions/{session_id}": {
       get: {
         operationId: "getSession",
@@ -150,7 +176,7 @@ const openapi = {
         parameters: [pathParam],
         requestBody: { required: true, content: { "application/json": { schema: ref("UpdateSessionModelInput") } } },
         responses: {
-          "200": jsonResponse("model and reasoning settings for future Turn admission", ref("Session")),
+          "200": jsonResponse("model and reasoning settings for the next model step", ref("Session")),
         },
       },
     },
@@ -163,22 +189,7 @@ const openapi = {
           content: { "application/json": { schema: ref("UpdateSessionAuthorizationModeInput") } },
         },
         responses: {
-          "200": jsonResponse("authorization settings for future Turn admission", ref("Session")),
-        },
-      },
-    },
-    "/sessions/{session_id}/turns/{turn_id}/settings": {
-      patch: {
-        operationId: "updateTurnSettings",
-        parameters: [
-          pathParam,
-          { name: "turn_id", in: "path", required: true, schema: { type: "string", minLength: 1, maxLength: 32 } },
-        ],
-        requestBody: { required: true, content: { "application/json": { schema: ref("UpdateTurnSettingsInput") } } },
-        responses: {
-          "200": jsonResponse("settings for the next model step of one exact active Turn attempt", {
-            oneOf: [ref("AppliedTurnSettingsUpdate"), ref("UnavailableTurnSettingsUpdate")],
-          }),
+          "200": jsonResponse("authorization settings for the next model step", ref("Session")),
         },
       },
     },
@@ -292,7 +303,7 @@ const openapi = {
                 schema: { type: "string" },
               },
               "x-agent-attempt-epoch": {
-                description: "Physical attempt epoch fencing settings updates for this active Turn",
+                description: "Physical attempt epoch for this active Turn",
                 schema: { type: "string", pattern: "^[1-9]\\d*$" },
               },
             },
@@ -331,7 +342,7 @@ const openapi = {
                 schema: { type: "string" },
               },
               "x-agent-attempt-epoch": {
-                description: "Physical attempt epoch fencing settings updates for this active Turn",
+                description: "Physical attempt epoch for this active Turn",
                 schema: { type: "string", pattern: "^[1-9]\\d*$" },
               },
               "x-agent-run-started-at": {
@@ -676,33 +687,6 @@ const openapi = {
           authorization_mode: ref("AuthorizationMode"),
         },
       },
-      UpdateTurnSettingsInput: {
-        type: "object",
-        required: ["attempt_epoch"],
-        additionalProperties: false,
-        properties: {
-          attempt_epoch: { type: "string", pattern: "^[1-9]\\d*$" },
-          provider_id: { type: "string", minLength: 1, maxLength: 32 },
-          model: { type: "string", minLength: 1, maxLength: 128 },
-          reasoning_effort: ref("ReasoningEffort"),
-          authorization_mode: ref("AuthorizationMode"),
-        },
-      },
-      AppliedTurnSettingsUpdate: {
-        type: "object",
-        required: ["status", "settings_revision"],
-        additionalProperties: false,
-        properties: {
-          status: { type: "string", enum: ["applied"] },
-          settings_revision: { type: "string", pattern: "^[1-9]\\d*$" },
-        },
-      },
-      UnavailableTurnSettingsUpdate: {
-        type: "object",
-        required: ["status"],
-        additionalProperties: false,
-        properties: { status: { type: "string", enum: ["target-unavailable"] } },
-      },
       Session: {
         type: "object",
         required: [
@@ -739,7 +723,6 @@ const openapi = {
           messageId: { type: "string", minLength: 1, maxLength: 32 },
           expected_revision: { type: "integer", minimum: 0 },
           request_id: { type: "string", minLength: 8, maxLength: 64, pattern: "^[a-zA-Z0-9_-]+$" },
-          generate_title: { type: "boolean" },
           client_capabilities: {
             type: "object",
             additionalProperties: false,
@@ -939,6 +922,7 @@ const openapi = {
           "interaction_bindings",
         ],
         properties: {
+          title: { type: "string" },
           id: { type: "string" },
           model: { type: "string" },
           provider_id: { type: "string" },

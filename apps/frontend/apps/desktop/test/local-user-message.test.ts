@@ -3,7 +3,7 @@ import { Buffer } from "node:buffer";
 import { describe, expect, test } from "vitest";
 
 import type { LocalUserMessagePart } from "../contracts/bridge.generated";
-import { localUserMessagePreview, parseLocalUserMessageParts } from "../electron/local-user-message";
+import { parseLocalUserMessageParts } from "../electron/local-user-message";
 
 describe("local user message admission", () => {
   test("accepts native text and inline file parts", () => {
@@ -17,7 +17,6 @@ describe("local user message admission", () => {
       },
     ];
     expect(parseLocalUserMessageParts(parts)).toEqual(parts);
-    expect(localUserMessagePreview(parts)).toBe("检查附件");
   });
 
   test("accepts the interleaved parts produced by eight inline attachments", () => {

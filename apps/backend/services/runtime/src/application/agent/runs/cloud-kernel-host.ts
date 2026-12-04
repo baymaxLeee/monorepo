@@ -34,6 +34,7 @@ import type { ModelMessage, UIMessage, UIMessageChunk } from "ai";
 
 import type { ReasoningEffort } from "#runtime/provider-model";
 
+import { resolveStepProvider } from "../../../infrastructure/clients/step-provider.js";
 import { createInferenceModel } from "../../inference/provider.js";
 import type { ModelRunSettings, ModelRunSettingsReader } from "../../model-run-settings.js";
 import { getSessionAttachment } from "../../session-files.js";
@@ -49,7 +50,6 @@ import {
 } from "../context/model-context.js";
 import { transformFilePartsForModel } from "../context/model-files.js";
 import { createPublishedAgentPartStream } from "../streams/native-parts.js";
-import { generateConversationTitle, conversationTitlePart, type ConversationTitlePart } from "../title/generator.js";
 import type { ToolCatalog } from "../tools/catalog.js";
 import type { RuntimeProviderCapability, TurnCapabilities } from "./capabilities.js";
 import { currentModelRunSettings, type RunLeaseToken } from "./physical.js";
@@ -64,6 +64,7 @@ export interface CloudKernelHostInput {
   readonly provider: RuntimeProviderCapability;
   readonly capabilities: TurnCapabilities;
   readonly authorizationMode: Parameters<ToolCatalog["resolve"]>[4];
+  readonly capturedSettings: (settings: ModelRunSettings) => void;
   readonly modelRunSettings: ModelRunSettingsReader;
   readonly pluginSnapshot: Parameters<ToolCatalog["resolve"]>[2];
   readonly instructionInput: InstructionInput;
@@ -73,10 +74,6 @@ export interface CloudKernelHostInput {
   readonly signal: AbortSignal;
   readonly originalMessages: readonly AnyUIMessage[];
   readonly assistantMessageId: string;
-  readonly conversationTitle?: {
-    readonly userText: string;
-    emit(part: ConversationTitlePart): void;
-  };
   readonly publishModelChunk: (chunk: UIMessageChunk) => void;
   readonly emitModelRetry: (event: ModelRetryEvent) => void;
   readonly emitContextUsage?: (
@@ -87,6 +84,8 @@ export interface CloudKernelHostInput {
   readonly emitContextCompaction?: (event: ContextCompactionEvent) => void;
   readonly expectedContextGeneration?: ExpectedContextGeneration & { historyRevision: number };
   persistModelRunBoundary(input: {
+    readonly provider: RuntimeProviderCapability;
+    readonly settings: ModelRunSettings;
     readonly stepIndex: number;
     readonly modelRunId: string;
     readonly binding: ContextProjectionBinding;
@@ -218,19 +217,6 @@ export class CloudKernelHost
     }
   }
 
-  get titleModel() {
-    const title = this.#input.conversationTitle;
-    if (!title || title.userText.trim().length < 2) return undefined;
-    return {
-      modelId: this.#provider.model,
-      settingsRevision: Number(this.#input.modelRunSettings.snapshot().revision),
-      claim: async (modelRunId: string) => this.#claimProviderBoundary(modelRunId, await this.recoveryBinding()),
-      invoke: () =>
-        generateConversationTitle({ provider: this.#provider, userText: title.userText, signal: this.#input.signal }),
-      publish: (value: string) => title.emit(conversationTitlePart(value)),
-    };
-  }
-
   async #settingsAt(revision: number | undefined) {
     if (revision === undefined || BigInt(revision) === this.#preparedSettings.revision) return this.#preparedSettings;
     return currentModelRunSettings(this.#input.lease, revision);
@@ -334,8 +320,15 @@ export class CloudKernelHost
         ? await this.#settingsAt(scope.view.modelRuns[_action.modelRunId]!.settingsRevision)
         : this.#input.modelRunSettings.snapshot();
     if (selected.providerId !== this.#provider.id || selected.model !== this.#provider.model) {
-      throw new Error("model settings changed without renewing the admitted provider capability");
+      const renewed = await resolveStepProvider(
+        this.#input.lease.sessionId,
+        selected.providerId,
+        scope.signal ?? this.#input.signal,
+      );
+      if (renewed.model !== selected.model) throw new Error("authorized provider model differs from captured settings");
+      this.#provider = renewed;
     }
+    this.#input.capturedSettings(selected);
     this.#preparedSettings = selected;
     this.#sandbox.setHelperPermissionProfile(await this.#catalog.activateAuthorizationMode(selected.authorizationMode));
     this.#reasoningEffort = selected.reasoningEffort;
@@ -452,7 +445,13 @@ export class CloudKernelHost
 
   #claimProviderBoundary(modelRunId: string, binding: ContextProjectionBinding): Promise<void> {
     const stepIndex = this.#providerBoundaryOrdinal++;
-    return this.#input.persistModelRunBoundary({ stepIndex, modelRunId, binding });
+    return this.#input.persistModelRunBoundary({
+      stepIndex,
+      modelRunId,
+      binding,
+      provider: this.#provider,
+      settings: this.#preparedSettings,
+    });
   }
 
   async #runPolicyReviewModel<T extends { readonly usage: unknown }>(

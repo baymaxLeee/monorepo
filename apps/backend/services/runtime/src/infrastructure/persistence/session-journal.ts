@@ -26,6 +26,11 @@ import {
 import type postgres from "postgres";
 
 import { RUN_LEASE_MS } from "../../application/agent/runs/lease-policy.js";
+import {
+  MODEL_RUN_SETTINGS_CHANNEL,
+  serializeModelRunSettings,
+  type ModelRunSettings,
+} from "../../application/model-run-settings.js";
 import { getSql } from "./index.js";
 
 type QuerySql = postgres.Sql | postgres.TransactionSql;
@@ -307,38 +312,70 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
     });
   }
 
-  async appendSettings(
-    sessionId: string,
-    expectedRevision: number,
-    settings: RuntimeSessionSettings,
-    at = new Date().toISOString(),
-  ): Promise<number> {
+  async appendSettings(sessionId: string, patch: Partial<RuntimeSessionSettings>) {
     return getSql().begin(async (sql) => {
-      await sql`SET CONSTRAINTS ALL DEFERRED`;
-      const [current] = await sql<{ current_settings_revision: number }[]>`
-        SELECT current_settings_revision
-        FROM sessions
-        WHERE id = ${sessionId}
-        FOR UPDATE
+      const [session] = await sql<{ current_settings_revision: string }[]>`
+        SELECT current_settings_revision FROM sessions WHERE id = ${sessionId} FOR UPDATE
       `;
-      if (!current) throw new Error(`Runtime Session ${sessionId} does not exist`);
-      if (Number(current.current_settings_revision) !== expectedRevision) {
-        throw new Error(`Runtime settings revision conflict: expected ${expectedRevision}`);
-      }
-      const revision = expectedRevision + 1;
+      if (!session) return false;
+
+      const [owner] = await sql<{ turn_id: string; attempt_epoch: string }[]>`
+        SELECT attempt.turn_id, attempt.attempt_epoch
+        FROM session_turn_attempts AS attempt
+        JOIN session_turn_leases AS lease USING (session_id, turn_id, attempt_epoch)
+        WHERE attempt.session_id = ${sessionId}
+          AND attempt.status IN ('preparing', 'running')
+          AND lease.expires_at > clock_timestamp()
+        FOR UPDATE OF attempt, lease
+      `;
+      const [current] = await sql<
+        {
+          provider_id: string;
+          model: string;
+          reasoning_effort: RuntimeSessionSettings["reasoningEffort"];
+          authorization_mode: RuntimeSessionSettings["authorizationMode"];
+        }[]
+      >`
+        SELECT provider_id, model, reasoning_effort, authorization_mode FROM session_settings
+        WHERE session_id = ${sessionId} AND revision = ${session.current_settings_revision}
+      `;
+      if (!current) throw new Error(`Runtime Session ${sessionId} is missing its current settings`);
+      const revision = (BigInt(session.current_settings_revision) + 1n).toString();
+      const settings = {
+        providerId: patch.providerId ?? current.provider_id,
+        model: patch.model ?? current.model,
+        reasoningEffort: patch.reasoningEffort ?? current.reasoning_effort ?? "medium",
+        authorizationMode: patch.authorizationMode ?? current.authorization_mode,
+      };
+      const at = new Date().toISOString();
       await sql`
         INSERT INTO session_settings
           (session_id, revision, provider_id, model, reasoning_effort, authorization_mode, created_at)
         VALUES
           (${sessionId}, ${revision}, ${settings.providerId}, ${settings.model},
-           ${settings.reasoningEffort ?? null}, ${settings.authorizationMode}, ${at})
+           ${settings.reasoningEffort}, ${settings.authorizationMode}, ${at})
       `;
       await sql`
         UPDATE sessions
         SET current_settings_revision = ${revision}, updated_at = ${at}
         WHERE id = ${sessionId}
       `;
-      return revision;
+      if (owner) {
+        await sql`
+          UPDATE session_turn_attempts SET next_settings_revision = ${revision}
+          WHERE session_id = ${sessionId} AND turn_id = ${owner.turn_id} AND attempt_epoch = ${owner.attempt_epoch}
+        `;
+        const notification = serializeModelRunSettings({
+          sessionId,
+          turnId: owner.turn_id,
+          attemptEpoch: BigInt(owner.attempt_epoch),
+          revision: BigInt(revision),
+          ...settings,
+          reasoningEffort: settings.reasoningEffort as ModelRunSettings["reasoningEffort"],
+        });
+        await sql`SELECT pg_notify(${MODEL_RUN_SETTINGS_CHANNEL}, ${notification})`;
+      }
+      return true;
     });
   }
 
@@ -509,7 +546,7 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
           VALUES
             (${sessionId}, ${attempt.turnId}, ${attempt.attemptEpoch}, ${attempt.operation},
              ${attempt.ownerToken}, ${attempt.historyRevision}, ${attempt.settingsRevision},
-             ${attempt.nextSettingsRevision}, ${attempt.workspaceGeneration}, ${attempt.status},
+             ${session.current_settings_revision}, ${attempt.workspaceGeneration}, ${attempt.status},
              NULL, ${attempt.startedAt}, NULL)
         `;
         if (attempt.operation === "interaction-response") {

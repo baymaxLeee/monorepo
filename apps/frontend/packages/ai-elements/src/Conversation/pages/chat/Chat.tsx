@@ -7,7 +7,6 @@ import {
   type ReasoningEffort,
   updateConversationAuthorizationMode,
   updateConversationModel,
-  updateTurnSettings,
 } from "@repo/api/chat";
 import { toast } from "@repo/design-system";
 import { randomId } from "@repo/shared";
@@ -153,7 +152,6 @@ export function ChatSession({
     historyReady,
     historyMutationPending,
     activeRunId,
-    activeAttemptEpoch,
     issue,
     modelRetry,
     contextCompaction,
@@ -179,35 +177,18 @@ export function ChatSession({
     (issue !== null && Boolean(detail?.active_run_id));
   const updateModelBinding = useCallback(
     async (providerId: string, effort: ComposerReasoningEffort) => {
-      await Promise.all([
-        updateConversationModel(id, {
-          provider_id: providerId,
-          reasoning_effort: effort as ReasoningEffort,
-        }),
-        activeRunId && activeAttemptEpoch
-          ? updateTurnSettings(id, activeRunId, {
-              attempt_epoch: activeAttemptEpoch,
-              provider_id: providerId,
-              reasoning_effort: effort as ReasoningEffort,
-            })
-          : Promise.resolve(),
-      ]);
+      await updateConversationModel(id, {
+        provider_id: providerId,
+        reasoning_effort: effort as ReasoningEffort,
+      });
     },
-    [activeAttemptEpoch, activeRunId, id],
+    [id],
   );
   const updateAuthorizationMode = useCallback(
     async (authorizationMode: AuthorizationMode) => {
-      await Promise.all([
-        updateConversationAuthorizationMode(id, { authorization_mode: authorizationMode }),
-        activeRunId && activeAttemptEpoch
-          ? updateTurnSettings(id, activeRunId, {
-              attempt_epoch: activeAttemptEpoch,
-              authorization_mode: authorizationMode,
-            })
-          : Promise.resolve(),
-      ]);
+      await updateConversationAuthorizationMode(id, { authorization_mode: authorizationMode });
     },
-    [activeAttemptEpoch, activeRunId, id],
+    [id],
   );
   useEffect(() => {
     if (

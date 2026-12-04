@@ -10,6 +10,7 @@ import {
   duplicateActiveRunResponse,
   registerActiveRunStream,
   releaseActiveRunStream,
+  resumeActiveRunStream,
 } from "./live.js";
 
 async function finalMessage(chunks: UIMessageChunk[]): Promise<UIMessage | undefined> {
@@ -189,6 +190,24 @@ test("a detached duplicate is explicit while GET remains a resumable miss", asyn
   assert.equal(resume.headers.get("x-agent-run-state"), "active-detached");
   assert.equal(resume.headers.get("x-agent-attempt-epoch"), "2");
   assert.equal(resume.body, null);
+});
+
+test("resume only subscribes to the claimed physical attempt of the Turn", async () => {
+  const first = registerActiveRunStream("interaction", "turn", 1n);
+  try {
+    assert.equal(resumeActiveRunStream("interaction", "turn", 2n), null);
+    const next = registerActiveRunStream("interaction", "turn", 2n);
+    try {
+      releaseActiveRunStream(first);
+      const response = resumeActiveRunStream("interaction", "turn", 2n);
+      assert.equal(response?.headers.get("x-agent-attempt-epoch"), "2");
+      await response?.body?.cancel();
+    } finally {
+      releaseActiveRunStream(next);
+    }
+  } finally {
+    releaseActiveRunStream(first);
+  }
 });
 
 test("disconnecting one subscriber never cancels the active Run stream", async () => {

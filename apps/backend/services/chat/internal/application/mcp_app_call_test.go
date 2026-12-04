@@ -40,7 +40,7 @@ func (r *appCallRuntime) Do(_ context.Context, request RuntimeRequest) (*http.Re
 	return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"structuredContent":{"session_id":"upstream-field"}}`))}, nil
 }
 func TestMCPAppCallUsesCurrentProductScopeAndPreservesNativeResult(t *testing.T) {
-	repo := &titleRepositoryStub{conversation: Conversation{ID: "conversation", RuntimeThreadID: "thread", State: ConversationReady}}
+	repo := &titleRepositoryStub{conversation: Conversation{ID: "conversation", RuntimeSessionID: "session", State: ConversationReady}}
 	resolver := &appCallResolver{}
 	runtime := &appCallRuntime{}
 	service := NewService(repo, runtime, resolver)

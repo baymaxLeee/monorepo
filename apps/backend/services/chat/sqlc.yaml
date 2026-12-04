@@ -1,7 +1,9 @@
 version: "2"
 sql:
   - engine: postgresql
-    schema: "migrations/*/*.up.sql"
+    schema:
+      - "migrations/v1.0.0/v1.0.0.[0-9].up.sql"
+      - "migrations/v1.0.0/v1.0.0.[0-9][0-9].up.sql"
     queries: internal/infrastructure/persistence/sql
     gen:
       go:

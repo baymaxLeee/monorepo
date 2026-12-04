@@ -146,6 +146,52 @@
         }
       }
     },
+    "/v1/sessions/titles": {
+      "post": {
+        "operationId": "getSessionTitles",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "ids"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "ids": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 100,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "session titles by ID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string",
+                    "nullable": true
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/sessions/{session_id}": {
       "get": {
         "operationId": "getSession",
@@ -288,7 +334,7 @@
         },
         "responses": {
           "200": {
-            "description": "model and reasoning settings for future Turn admission",
+            "description": "model and reasoning settings for the next model step",
             "content": {
               "application/json": {
                 "schema": {
@@ -325,65 +371,11 @@
         },
         "responses": {
           "200": {
-            "description": "authorization settings for future Turn admission",
+            "description": "authorization settings for the next model step",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Session"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/sessions/{session_id}/turns/{turn_id}/settings": {
-      "patch": {
-        "operationId": "updateTurnSettings",
-        "parameters": [
-          {
-            "name": "session_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "turn_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 32
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdateTurnSettingsInput"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "settings for the next model step of one exact active Turn attempt",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "oneOf": [
-                    {
-                      "$ref": "#/components/schemas/AppliedTurnSettingsUpdate"
-                    },
-                    {
-                      "$ref": "#/components/schemas/UnavailableTurnSettingsUpdate"
-                    }
-                  ]
                 }
               }
             }
@@ -705,7 +697,7 @@
                 }
               },
               "x-agent-attempt-epoch": {
-                "description": "Physical attempt epoch fencing settings updates for this active Turn",
+                "description": "Physical attempt epoch for this active Turn",
                 "schema": {
                   "type": "string",
                   "pattern": "^[1-9]\\d*$"
@@ -792,7 +784,7 @@
                 }
               },
               "x-agent-attempt-epoch": {
-                "description": "Physical attempt epoch fencing settings updates for this active Turn",
+                "description": "Physical attempt epoch for this active Turn",
                 "schema": {
                   "type": "string",
                   "pattern": "^[1-9]\\d*$"
@@ -2940,70 +2932,6 @@
           }
         }
       },
-      "UpdateTurnSettingsInput": {
-        "type": "object",
-        "required": [
-          "attempt_epoch"
-        ],
-        "additionalProperties": false,
-        "properties": {
-          "attempt_epoch": {
-            "type": "string",
-            "pattern": "^[1-9]\\d*$"
-          },
-          "provider_id": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 32
-          },
-          "model": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 128
-          },
-          "reasoning_effort": {
-            "$ref": "#/components/schemas/ReasoningEffort"
-          },
-          "authorization_mode": {
-            "$ref": "#/components/schemas/AuthorizationMode"
-          }
-        }
-      },
-      "AppliedTurnSettingsUpdate": {
-        "type": "object",
-        "required": [
-          "status",
-          "settings_revision"
-        ],
-        "additionalProperties": false,
-        "properties": {
-          "status": {
-            "type": "string",
-            "enum": [
-              "applied"
-            ]
-          },
-          "settings_revision": {
-            "type": "string",
-            "pattern": "^[1-9]\\d*$"
-          }
-        }
-      },
-      "UnavailableTurnSettingsUpdate": {
-        "type": "object",
-        "required": [
-          "status"
-        ],
-        "additionalProperties": false,
-        "properties": {
-          "status": {
-            "type": "string",
-            "enum": [
-              "target-unavailable"
-            ]
-          }
-        }
-      },
       "Session": {
         "type": "object",
         "required": [
@@ -3090,9 +3018,6 @@
             "minLength": 8,
             "maxLength": 64,
             "pattern": "^[a-zA-Z0-9_-]+$"
-          },
-          "generate_title": {
-            "type": "boolean"
           },
           "client_capabilities": {
             "type": "object",
@@ -3574,6 +3499,9 @@
           "interaction_bindings"
         ],
         "properties": {
+          "title": {
+            "type": "string"
+          },
           "id": {
             "type": "string"
           },

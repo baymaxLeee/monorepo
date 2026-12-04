@@ -493,7 +493,7 @@ export async function claimCloudTurnRecovery(runId: string, now = new Date()): P
   return getDb().transaction(async (tx) => {
     // Serialize with journal writers before touching the Turn, lease or attempt.
     const [owner] = await tx
-      .select({ id: sessions.id })
+      .select({ id: sessions.id, currentSettingsRevision: sessions.currentSettingsRevision })
       .from(sessions)
       .innerJoin(sessionTurns, eq(sessionTurns.sessionId, sessions.id))
       .where(eq(sessionTurns.id, runId))
@@ -624,7 +624,7 @@ export async function claimCloudTurnRecovery(runId: string, now = new Date()): P
       ownerToken: randomUUID(),
       historyRevision: recovery.boundary.historyRevision,
       settingsRevision: recovery.boundary.settingsRevision,
-      nextSettingsRevision: recovery.boundary.settingsRevision,
+      nextSettingsRevision: owner.currentSettingsRevision,
       workspaceGeneration,
       status: "running",
       startedAt: now,

@@ -120,9 +120,9 @@ export function releaseActiveRunStream(stream: ActiveRunStream): void {
   if (activeBySession.get(stream.sessionId) === stream) activeBySession.delete(stream.sessionId);
 }
 
-export function resumeActiveRunStream(sessionId: string, runId: string): Response | null {
+export function resumeActiveRunStream(sessionId: string, runId: string, attemptEpoch: bigint): Response | null {
   const stream = activeBySession.get(sessionId);
-  if (!stream || stream.runId !== runId) return null;
+  if (!stream || stream.runId !== runId || stream.attemptEpoch !== attemptEpoch) return null;
   return createUIMessageStreamResponse({
     stream: stream.subscribe(),
     headers: { "x-agent-run-id": runId, "x-agent-attempt-epoch": stream.attemptEpoch.toString() },
@@ -146,7 +146,7 @@ export function duplicateActiveRunResponse(
   // display the same buffered calls without becoming their executor.
   if (hasPageTools)
     return detachedActiveRunResponse(runId, 409, attemptEpoch, "Reconnect to observe the active page-tool Turn.");
-  return resumeActiveRunStream(sessionId, runId) ?? detachedActiveRunResponse(runId, 409, attemptEpoch);
+  return resumeActiveRunStream(sessionId, runId, attemptEpoch) ?? detachedActiveRunResponse(runId, 409, attemptEpoch);
 }
 
 export function detachedActiveRunResponse(

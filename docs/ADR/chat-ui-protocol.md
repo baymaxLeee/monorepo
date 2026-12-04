@@ -121,7 +121,7 @@ flowchart LR
 2. **业务结构**：在 `schemas/` 维护 metadata、自有 data parts 和客户端工具输出契约，metadata/data 的运行时 schema 唯一源码为 [chat-ui.ts](../../schemas/streaming/chat-ui.ts)， `just sync` 生成双端模块，`just sync-check` 检查漂移。服务端提供 `metadataSchema/dataSchemas` 和适用的 tool schemas；客户端配置 `messageMetadataSchema/dataPartSchemas`。完整历史也通过 `validateUIMessages`；无消息的会话允许空数组，普通用户消息允许没有 metadata。有 metadata 时严格验证 run/fork 结构，不能用空数组代替失败的历史校验。
 3. **业务权限和状态**：验证消息/工具/审批所属会话、tenant/workspace、当前允许的状态转换及数据来源。结构验证通过不代表允许执行或允许覆盖已存内容。
 
-当前三个自有数据类型保留各自职责：标题为 server→client 的瞬时通知，Plan 执行为客户端持久命令引用，Skill 激活为客户端持久引用。标题的持久真相在会话记录中；不能因为该通知不落 message.parts 就丢掉会话标题。服务端也不能接受客户端伪造的标题通知或 run metadata 作为权威状态。
+当前三个自有数据类型保留各自职责：标题为 server→client 的瞬时通知，Plan 执行为客户端持久命令引用，Skill 激活为客户端持久引用。共享 Runtime 将自动标题作为 `session.title-set` 记入会话日志，并向两端投影标题通知。Chat 直接转发 SSE，列表批量读取 Runtime 标题，手动命名优先。服务端也不能接受客户端伪造的标题通知或 run metadata 作为权威状态。
 
 完整工具集合可能含运行时加载的工具。输出验证使用该次调用的权威定义/schema，不能只因历史工具当前不可调用就丢弃它的结果，也不能让客户端提供自己的验证 schema。
 

@@ -18,7 +18,7 @@ import {
   type SessionView,
 } from "@repo/agent-runtime";
 import type { UIMessage } from "ai";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 
 import type { ReasoningEffort } from "#runtime/provider-model";
 
@@ -108,6 +108,7 @@ export interface HistoryPage {
 }
 
 export interface SessionDetail extends Session, HistoryPage {
+  title?: string;
   attachments: SessionFile[];
   active_run_id: string | null;
   active_attempt_epoch: string | null;
@@ -139,6 +140,14 @@ function deterministicSessionId(requestId: string): string {
 
 export function runtimeSession(sessionId: string): StoredRuntimeSession {
   return new StoredRuntimeSession(sessionId, journal);
+}
+
+export async function getSessionTitles(ids: string[]): Promise<Record<string, string | null>> {
+  const rows = await getDb()
+    .select({ id: sessions.id, title: sql<string | null>`${sessions.sessionJson} #>> '{title,text}'` })
+    .from(sessions)
+    .where(inArray(sessions.id, ids));
+  return Object.fromEntries(rows.map(({ id, title }) => [id, title]));
 }
 
 export async function getSessionRecord(sessionId: string): Promise<SessionRecord> {
@@ -408,6 +417,7 @@ export async function getSession(sessionId: string): Promise<SessionDetail> {
   const attempt = latestAttempt[0]?.turnId === active ? latestAttempt[0] : null;
   return {
     ...toSession(row),
+    title: projection.view.session.title?.text,
     revision: projection.position,
     messages,
     branches: [],
@@ -478,15 +488,14 @@ export async function forkSessionFromHistory(
 
 async function updateSessionSettings(
   sessionId: string,
-  patch: Partial<Pick<SessionRecord, "providerId" | "model" | "reasoningEffort" | "authorizationMode">>,
+  patch: Partial<{
+    providerId: string;
+    model: string;
+    reasoningEffort: ReasoningEffort;
+    authorizationMode: AuthorizationMode;
+  }>,
 ): Promise<Session> {
-  const current = await getSessionRecord(sessionId);
-  await journal.appendSettings(sessionId, Number(current.currentSettingsRevision), {
-    providerId: patch.providerId ?? current.providerId,
-    model: patch.model ?? current.model,
-    reasoningEffort: patch.reasoningEffort ?? current.reasoningEffort,
-    authorizationMode: (patch.authorizationMode ?? current.authorizationMode) as AuthorizationMode,
-  });
+  if (!(await journal.appendSettings(sessionId, patch))) throw new NotFoundError("session not found");
   return toSession(await getSessionRecord(sessionId));
 }
 

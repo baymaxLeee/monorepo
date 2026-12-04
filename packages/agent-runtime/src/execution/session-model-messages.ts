@@ -1,6 +1,15 @@
 import type { FileData, ProviderOptions, ToolResultOutput } from "@ai-sdk/provider-utils";
 import { convertToModelMessages, type UIMessage } from "ai";
-import type { AssistantContent, FilePart, ModelMessage, TextPart, ToolContent, UserContent } from "ai";
+import type {
+  AssistantContent,
+  FilePart,
+  FileUIPart,
+  ModelMessage,
+  ReasoningFileUIPart,
+  TextPart,
+  ToolContent,
+  UserContent,
+} from "ai";
 
 import { canonicalDigest } from "../protocol/canonical.js";
 import type {
@@ -51,7 +60,7 @@ export interface SessionModelMessageProjectionOptions {
   /** Physical projection of a journal attachment, including host-authorized workspace references. */
   readonly userFileUrl?: (ref: string) => string;
   readonly prepareFile?: (
-    part: import("ai").FileUIPart | import("ai").ReasoningFileUIPart,
+    part: FileUIPart | ReasoningFileUIPart,
     role: "assistant" | "user",
   ) => Promise<Array<TextPart | FilePart | Extract<AssistantPart, { type: "reasoning-file" }>>>;
   readonly resolveFile?: (
@@ -351,7 +360,7 @@ async function contentPart(
       ...part.value,
       type: part.kind,
       mediaType: part.mediaType ?? part.value.mediaType ?? "application/octet-stream",
-    } as import("ai").FileUIPart | import("ai").ReasoningFileUIPart;
+    } as FileUIPart | ReasoningFileUIPart;
     const [file] = await options.prepareFile(input, "assistant");
     return file && { ...file, providerOptions: metadata ?? file.providerOptions };
   }

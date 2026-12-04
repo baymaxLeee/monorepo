@@ -1,6 +1,7 @@
 import {
   canonicalDigest,
   committedSessionChunks,
+  sessionTitleChunk,
   reconcileTask,
   type DelegationSchedulerPort,
   replaySessionAssistant,
@@ -23,7 +24,7 @@ import {
 import { renewTurnCapabilities } from "../../../infrastructure/clients/step-provider.js";
 import { logger } from "../../../infrastructure/observability/logger.js";
 import { NotFoundError, RequestError } from "../../errors.js";
-import { trackModelRunSettings } from "../../model-run-settings.js";
+import { publishModelRunSettings, trackModelRunSettings, type ModelRunSettings } from "../../model-run-settings.js";
 import {
   getSessionRecord,
   createChildStore,
@@ -64,6 +65,7 @@ import {
 import { cancelRun, registerRunController, releaseRun, runAbortKind } from "./lease.js";
 import {
   listQueuedSessions,
+  currentModelRunSettings,
   bootCloudTurn,
   claimCloudTurnRecovery,
   settleInterruptedTurnRecovery,
@@ -91,7 +93,6 @@ export interface RunAgentInput {
   messageId?: string;
   expectedRevision: number;
   requestId: string;
-  generateTitle?: boolean;
 }
 
 type AnyUIMessage = UIMessage<unknown, any, any>;
@@ -417,15 +418,11 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
   const leaseToken = claim.token;
   const liveStream = registerActiveRunStream(session.id, runId, leaseToken.attemptEpoch);
   const runSignal = registerRunController(leaseToken);
-  const saved = await listMessages(session.id);
+  const kernelSession = runtimeSession(session.id);
+  const { view: initialView } = await kernelSession.load();
+  const saved = await listMessages(session.id, initialView);
   const modelUiMessages = persistedMessagesToModelUiMessages(saved);
   const latestUser = [...modelUiMessages].reverse().find((message) => message.role === "user");
-  const firstUser = modelUiMessages.find((message) => message.role === "user");
-  const titleSourceText = firstUser ? textFromUiMessage(firstUser) : "";
-  const shouldGenerateTitle =
-    input.generateTitle === true &&
-    (operation === "submit-message" || operation === "edit-message") &&
-    titleSourceText.length > 0;
   const resolvedPlugins = await resolveTurnPluginSnapshot(
     await readAgentRunPluginSnapshot(leaseToken),
     input.capabilities.plugins.plugins.map(({ activation }) => activation),
@@ -450,7 +447,6 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
       authorizationMode,
       pluginActivations: input.capabilities.plugins.plugins.map(({ activation }) => activation),
       skills: frozenSkills,
-      generateTitle: input.generateTitle === true,
       activeSkillName: latestUser ? activatedSkillNameFromParts(latestUser.parts) : null,
       clientCapabilities: input.capabilities.client,
       instructions: null,
@@ -459,7 +455,6 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
   } as const;
   const modelRunSettings = trackModelRunSettings(claim.modelRunSettings);
   const activeSkillName = latestUser ? activatedSkillNameFromParts(latestUser.parts) : null;
-  const kernelSession = runtimeSession(session.id);
   const delegation = createSessionDelegationPort(
     { sessionId: session.id, turnId: runId, attemptEpoch: Number(leaseToken.attemptEpoch) },
     delegationScheduler(toolCatalog, input.capabilities),
@@ -497,7 +492,23 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
         },
       }))
         writer.write(chunk);
+      const title = sessionTitleChunk(initialView, runId);
+      if (title) writer.write(title);
       try {
+        const emitSettings = (settings: ModelRunSettings, effectiveAt: "next-step" | "current-step") =>
+          writer.write({
+            type: "data-session-settings",
+            transient: true,
+            data: {
+              providerId: settings.providerId,
+              reasoningEffort: settings.reasoningEffort,
+              authorizationMode: settings.authorizationMode,
+              settingsRevision: settings.revision.toString(),
+              effectiveAt,
+            },
+          });
+        modelRunSettings.subscribe((settings) => emitSettings(settings, "next-step"));
+        publishModelRunSettings(await currentModelRunSettings(leaseToken));
         host = await CloudKernelHost.create({
           session: kernelSession,
           lease: leaseToken,
@@ -505,6 +516,7 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
           capabilities: input.capabilities,
           authorizationMode,
           modelRunSettings,
+          capturedSettings: (settings) => emitSettings(settings, "current-step"),
           pluginSnapshot,
           instructionInput: loadInstructionContext(input.capabilities.memories),
           activeSkillName,
@@ -513,14 +525,6 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
           signal: runSignal,
           originalMessages: modelUiMessages,
           assistantMessageId: runId,
-          ...(shouldGenerateTitle
-            ? {
-                conversationTitle: {
-                  userText: titleSourceText,
-                  emit: (part) => writer.write(part),
-                },
-              }
-            : {}),
           publishModelChunk: (chunk) => writer.write(chunk),
           emitModelRetry: (event) => writer.write({ type: "data-model-retry", data: event, transient: true }),
           emitContextUsage: (usedTokens, contextProvider, compacted) => {
@@ -541,13 +545,20 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
           emitContextCompaction: (event) =>
             writer.write({ type: "data-context-compaction", data: event, transient: true }),
           expectedContextGeneration: execution.resume?.boundary,
-          persistModelRunBoundary: ({ stepIndex, modelRunId, binding }) =>
+          persistModelRunBoundary: ({ stepIndex, modelRunId, binding, provider, settings }) =>
             persistTurnRecoveryBoundary(leaseToken, {
               sessionId: session.id,
               ...binding,
               stepIndex,
               modelRunId,
-              snapshot: recoverySnapshot,
+              snapshot: {
+                ...recoverySnapshot,
+                execution: {
+                  ...recoverySnapshot.execution,
+                  authorizationMode: settings.authorizationMode,
+                  providerBinding: providerResumeBinding(provider),
+                },
+              },
             }).then(() => undefined),
         });
         if (!execution.resume)
@@ -689,7 +700,6 @@ async function dispatchQueuedSession(
         trigger: "submit-message",
         expectedRevision: claim.historyRevision,
         requestId: `queued-${claim.token.runId}`,
-        generateTitle: false,
       },
       toolCatalog,
       authorizationMode: claim.settings.authorizationMode as AuthorizationMode,
@@ -721,7 +731,10 @@ export async function resumeAgentRunResponse(sessionId: string): Promise<Respons
   if (!active || active.status === "waiting") {
     return new Response(null, { status: 204, headers: { "x-agent-run-state": "idle" } });
   }
-  return resumeActiveRunStream(sessionId, active.id) ?? detachedActiveRunResponse(active.id, 204, active.attemptEpoch);
+  return (
+    resumeActiveRunStream(sessionId, active.id, active.attemptEpoch) ??
+    detachedActiveRunResponse(active.id, 204, active.attemptEpoch)
+  );
 }
 
 const REASONING_EFFORTS = new Set<ReasoningEffort>(["none", "minimal", "low", "medium", "high", "xhigh", "max"]);
@@ -831,7 +844,6 @@ export async function resumeClaimedAgentRun(
         trigger: execution.operation === "regenerate" ? "regenerate-message" : "submit-message",
         expectedRevision: boundary.historyRevision,
         requestId: `recovery-${token.runId}-${token.attemptEpoch.toString()}`,
-        generateTitle: execution.generateTitle,
       },
       toolCatalog,
       authorizationMode: execution.authorizationMode as AuthorizationMode,

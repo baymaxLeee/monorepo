@@ -118,7 +118,6 @@ export function createAgentsRoutes(dependencies: { toolCatalog: ToolCatalog }) {
         .min(8)
         .max(64)
         .regex(/^[a-zA-Z0-9_-]+$/),
-      generate_title: z.boolean().optional(),
       client_capabilities: z
         .object({
           ui_agent: z.literal("ui-sdk").optional(),
@@ -190,7 +189,6 @@ export function createAgentsRoutes(dependencies: { toolCatalog: ToolCatalog }) {
           messageId: payload.messageId,
           expectedRevision: payload.expected_revision,
           requestId: payload.request_id,
-          generateTitle: payload.generate_title,
         },
         dependencies.toolCatalog,
       );

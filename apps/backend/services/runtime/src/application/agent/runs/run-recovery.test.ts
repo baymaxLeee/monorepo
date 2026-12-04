@@ -45,7 +45,6 @@ const boundary: TurnRecoveryBoundary = {
       authorizationMode: "ask-for-approval",
       pluginActivations: [],
       skills: [],
-      generateTitle: false,
       activeSkillName: null,
       instructions: "instructions",
       providerBinding,
@@ -148,7 +147,6 @@ test("claimed recovery reacquires authority, resumes the selected boundary, and 
       trigger: "submit-message",
       expectedRevision: 7,
       requestId: "recovery-run-2",
-      generateTitle: false,
     },
   });
 });

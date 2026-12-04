@@ -25,6 +25,7 @@ func Project(runtimeDocument []byte) ([]byte, error) {
 	for path, operation := range paths {
 		projectedPaths[sessionPath.ReplaceAllString(path, "/conversations")] = operation
 	}
+	delete(projectedPaths, "/conversations/titles")
 	contract["paths"] = projectedPaths
 	info := object(contract["info"])
 	info["title"] = "Chat Product API"
@@ -48,7 +49,6 @@ func Project(runtimeDocument []byte) ([]byte, error) {
 	// These are internal Chat -> Runtime orchestration fields. The browser-facing
 	// contract cannot override conversation-owned plugin selection or host policy.
 	agentRunProperties := object(object(schemas["AgentRunRequest"])["properties"])
-	delete(agentRunProperties, "generate_title")
 	delete(agentRunProperties, "plugin_activations")
 	delete(agentRunProperties, "host_context")
 	stringSchema := map[string]any{"type": "string"}
@@ -98,15 +98,6 @@ func Project(runtimeDocument []byte) ([]byte, error) {
 			"reasoning_effort": map[string]any{"$ref": "#/components/schemas/ReasoningEffort"},
 		},
 	}
-	schemas["UpdateTurnSettingsInput"] = map[string]any{
-		"type": "object", "required": []any{"attempt_epoch"}, "additionalProperties": false, "minProperties": float64(2),
-		"properties": map[string]any{
-			"attempt_epoch":      map[string]any{"type": "string", "pattern": `^[1-9]\d*$`},
-			"provider_id":        map[string]any{"type": "string", "minLength": float64(1), "maxLength": float64(32)},
-			"reasoning_effort":   map[string]any{"$ref": "#/components/schemas/ReasoningEffort"},
-			"authorization_mode": map[string]any{"$ref": "#/components/schemas/AuthorizationMode"},
-		},
-	}
 	schemas["Conversation"] = map[string]any{
 		"type":     "object",
 		"required": []any{"id", "user_id", "tenant_id", "workspace_id", "title", "plugin_selections", "created_at", "updated_at"},
@@ -124,6 +115,7 @@ func Project(runtimeDocument []byte) ([]byte, error) {
 	conversationDetail["required"] = append(array(conversationDetail["required"]), "title", "plugin_selections")
 	detailProperties := object(conversationDetail["properties"])
 	detailProperties["title"] = stringSchema
+	detailProperties["has_custom_title"] = map[string]any{"type": "boolean"}
 	detailProperties["plugin_selections"] = map[string]any{
 		"type": "array", "items": map[string]any{"$ref": "#/components/schemas/ConversationPluginSelection"},
 	}
@@ -243,8 +235,8 @@ func Project(runtimeDocument []byte) ([]byte, error) {
 			"model":       map[string]any{"type": "string", "maxLength": 200, "nullable": true},
 		},
 	}
-	params := []any{map[string]any{"name": "mode", "in": "path", "required": true, "schema": map[string]any{"type": "string", "enum": []string{"cloud", "local"}}}, map[string]any{"name": "thread_id", "in": "path", "required": true, "schema": stringSchema}}
-	projectedPaths["/feedback/{mode}/{thread_id}"] = map[string]any{
+	params := []any{map[string]any{"name": "mode", "in": "path", "required": true, "schema": map[string]any{"type": "string", "enum": []string{"cloud", "local"}}}, map[string]any{"name": "session_id", "in": "path", "required": true, "schema": stringSchema}}
+	projectedPaths["/feedback/{mode}/{session_id}"] = map[string]any{
 		"get": map[string]any{"operationId": "listMessageFeedback", "parameters": params, "responses": map[string]any{"200": map[string]any{"description": "Current user's ratings", "content": map[string]any{"application/json": map[string]any{"schema": map[string]any{"$ref": "#/components/schemas/MessageFeedbackList"}}}}}},
 		"put": map[string]any{"operationId": "setMessageFeedback", "parameters": params, "requestBody": map[string]any{"required": true, "content": map[string]any{"application/json": map[string]any{"schema": feedbackInput}}}, "responses": map[string]any{"204": map[string]any{"description": "Rating saved"}, "404": map[string]any{"description": "Unknown reply"}, "409": map[string]any{"description": "Unsettled reply"}}},
 	}

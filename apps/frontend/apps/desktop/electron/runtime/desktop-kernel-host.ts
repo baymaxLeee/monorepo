@@ -606,7 +606,6 @@ export class DesktopKernelHost
           authorizationMode: settings.authorizationMode,
           pluginActivations: this.#input.sessionSnapshot.pluginActivations as never,
           skills: [],
-          generateTitle: false,
           activeSkillName: null,
           clientCapabilities: this.#input.sessionSnapshot.clientCapabilities as
             | Readonly<Record<string, unknown>>

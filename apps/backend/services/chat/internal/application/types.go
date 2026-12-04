@@ -19,7 +19,7 @@ type Conversation struct {
 	ID                   string
 	State                ConversationState
 	Operation            ConversationOperation
-	RuntimeThreadID      string
+	RuntimeSessionID     string
 	CreateRequestID      string
 	CreateFingerprint    string
 	RuntimeRequest       json.RawMessage
@@ -39,9 +39,10 @@ type Conversation struct {
 }
 
 type ConversationSummary struct {
-	ID        string    `json:"id"`
-	Title     string    `json:"title"`
-	UpdatedAt time.Time `json:"updated_at"`
+	RuntimeSessionID string    `json:"-"`
+	ID               string    `json:"id"`
+	Title            string    `json:"title"`
+	UpdatedAt        time.Time `json:"updated_at"`
 }
 
 type ConversationCursor struct {
@@ -119,13 +120,12 @@ type Repository interface {
 	FeedbackRepository
 	Ping(context.Context) error
 	Reserve(context.Context, AuthContext, ConversationIntent) (Conversation, error)
-	BindRuntimeThread(context.Context, AuthContext, string, string) (Conversation, error)
+	BindRuntimeSession(context.Context, AuthContext, string, string) (Conversation, error)
 	RecordSagaFailure(context.Context, AuthContext, string, ConversationState, error) error
 	List(context.Context, AuthContext, *ConversationCursor, int32) ([]ConversationSummary, error)
 	Get(context.Context, AuthContext, string) (*Conversation, error)
 	RecordActivity(context.Context, AuthContext, string, time.Time) error
 	UpdateTitle(context.Context, AuthContext, string, string) (*Conversation, error)
-	UpdateTitleIfDefault(context.Context, AuthContext, string, string) (*Conversation, error)
 	BeginDelete(context.Context, AuthContext, string) (*Conversation, error)
 	CompleteDelete(context.Context, AuthContext, string, string) error
 	Close()

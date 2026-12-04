@@ -339,19 +339,6 @@ export interface AgentRunTrace {
   totalTokens: number | null;
 }
 
-export type AppliedTurnSettingsUpdateStatus =
-  (typeof AppliedTurnSettingsUpdateStatus)[keyof typeof AppliedTurnSettingsUpdateStatus];
-
-export const AppliedTurnSettingsUpdateStatus = {
-  applied: "applied",
-} as const;
-
-export interface AppliedTurnSettingsUpdate {
-  /** @pattern ^[1-9]\d*$ */
-  settings_revision: string;
-  status: AppliedTurnSettingsUpdateStatus;
-}
-
 export type MemoryCategory = (typeof MemoryCategory)[keyof typeof MemoryCategory];
 
 export const MemoryCategory = {
@@ -597,6 +584,7 @@ export interface ConversationDetail {
   authorization_mode: AuthorizationMode;
   branches: MessageBranchGroup[];
   created_at: string;
+  has_custom_title?: boolean;
   /** @nullable */
   history_cursor: string | null;
   id: string;
@@ -1150,17 +1138,6 @@ export interface StorageDelivery {
   url: string;
 }
 
-export type UnavailableTurnSettingsUpdateStatus =
-  (typeof UnavailableTurnSettingsUpdateStatus)[keyof typeof UnavailableTurnSettingsUpdateStatus];
-
-export const UnavailableTurnSettingsUpdateStatus = {
-  "target-unavailable": "target-unavailable",
-} as const;
-
-export interface UnavailableTurnSettingsUpdate {
-  status: UnavailableTurnSettingsUpdateStatus;
-}
-
 export interface UpdateConversationAuthorizationModeInput {
   authorization_mode: AuthorizationMode;
 }
@@ -1200,18 +1177,6 @@ export interface UpdateMemoryCandidate {
    * @maxLength 500
    */
   content?: string;
-}
-
-export interface UpdateTurnSettingsInput {
-  /** @pattern ^[1-9]\d*$ */
-  attempt_epoch: string;
-  authorization_mode?: AuthorizationMode;
-  /**
-   * @minLength 1
-   * @maxLength 32
-   */
-  provider_id?: string;
-  reasoning_effort?: ReasoningEffort;
 }
 
 export interface UpdatedMemoryCandidate {
@@ -2046,43 +2011,26 @@ export const startConversationStream = (
   );
 };
 
-export const updateTurnSettings = (
-  conversationId: string,
-  turnId: string,
-  updateTurnSettingsInput: UpdateTurnSettingsInput,
-  options?: SecondParameter<typeof apiMutator<AppliedTurnSettingsUpdate | UnavailableTurnSettingsUpdate>>,
-) => {
-  return apiMutator<AppliedTurnSettingsUpdate | UnavailableTurnSettingsUpdate>(
-    {
-      url: `/api/chat-server/conversations/${conversationId}/turns/${turnId}/settings`,
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      data: updateTurnSettingsInput,
-    },
-    options,
-  );
-};
-
 export const listMessageFeedback = (
   mode: "cloud" | "local",
-  threadId: string,
+  sessionId: string,
   options?: SecondParameter<typeof apiMutator<MessageFeedbackList>>,
 ) => {
   return apiMutator<MessageFeedbackList>(
-    { url: `/api/chat-server/feedback/${mode}/${threadId}`, method: "GET" },
+    { url: `/api/chat-server/feedback/${mode}/${sessionId}`, method: "GET" },
     options,
   );
 };
 
 export const setMessageFeedback = (
   mode: "cloud" | "local",
-  threadId: string,
+  sessionId: string,
   setMessageFeedbackBody: SetMessageFeedbackBody,
   options?: SecondParameter<typeof apiMutator<void>>,
 ) => {
   return apiMutator<void>(
     {
-      url: `/api/chat-server/feedback/${mode}/${threadId}`,
+      url: `/api/chat-server/feedback/${mode}/${sessionId}`,
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       data: setMessageFeedbackBody,
@@ -2213,7 +2161,6 @@ export type CallConversationAppToolResult = NonNullable<Awaited<ReturnType<typeo
 export type UpdateConversationModelResult = NonNullable<Awaited<ReturnType<typeof updateConversationModel>>>;
 export type ResumeConversationStreamResult = NonNullable<Awaited<ReturnType<typeof resumeConversationStream>>>;
 export type StartConversationStreamResult = NonNullable<Awaited<ReturnType<typeof startConversationStream>>>;
-export type UpdateTurnSettingsResult = NonNullable<Awaited<ReturnType<typeof updateTurnSettings>>>;
 export type ListMessageFeedbackResult = NonNullable<Awaited<ReturnType<typeof listMessageFeedback>>>;
 export type SetMessageFeedbackResult = NonNullable<Awaited<ReturnType<typeof setMessageFeedback>>>;
 export type ChatHealthzResult = NonNullable<Awaited<ReturnType<typeof chatHealthz>>>;

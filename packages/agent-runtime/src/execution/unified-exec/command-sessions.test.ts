@@ -81,7 +81,9 @@ test("concurrent terminal writes acquire the original process in FIFO order", as
 test("a long retained-process poll stops immediately when its Call is cancelled", async () => {
   const sessions = new CommandSessions();
   const first = await sessions.start({ tty: false, launch, yieldMs: 1, tokens: 100 }, async (io) => {
-    await new Promise<void>((resolve) => io.signal.addEventListener("abort", () => resolve(), { once: true }));
+    await new Promise<void>((resolve) => {
+      io.signal.addEventListener("abort", () => resolve(), { once: true });
+    });
     return { stdout: "", stderr: "", termination: { type: "exit", exitCode: 1 } };
   });
   const controller = new AbortController();

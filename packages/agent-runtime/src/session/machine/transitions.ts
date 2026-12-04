@@ -45,6 +45,18 @@ function consumed(delivery: ConsumedDelivery, turnId: string): Fact {
   });
 }
 
+function initialTitle(view: SessionView, turnId: string, delivery?: ConsumedDelivery, principal?: string): Fact[] {
+  if (view.session.title || !delivery || principal !== "user" || view.session.parent || delivery.history?.length)
+    return [];
+  const text = delivery.parts
+    .flatMap((part) => (part.kind === "text" ? [part.text] : []))
+    .join(" ")
+    .trim();
+  const filenames = delivery.parts.flatMap((part) => (part.kind === "file" ? [part.filename?.trim() || "附件"] : []));
+  const preview = (text || filenames.join("、")).replace(/\s+/gu, " ").trim();
+  return preview ? [fact("session.title-set", { text: Array.from(preview).slice(0, 80).join(""), turnId })] : [];
+}
+
 /** Start a logical Turn and consume the deliveries that caused it. */
 export function receive(
   view: SessionView,
@@ -83,6 +95,12 @@ export function receive(
       turnId: input.turnId,
     }),
     ...deliveries.map((delivery) => consumed(delivery, input.turnId)),
+    ...initialTitle(
+      view,
+      input.turnId,
+      first,
+      first && !input.parent ? view.deliveries[first.deliveryId]?.principal?.type : undefined,
+    ),
   ]);
 }
 
@@ -134,6 +152,7 @@ export function admitAndReceive(
       parts,
       turnId: input.turnId,
     }),
+    ...initialTitle(view, input.turnId, input.delivery, input.start?.parent ? undefined : principal?.type),
   ]);
 }
 

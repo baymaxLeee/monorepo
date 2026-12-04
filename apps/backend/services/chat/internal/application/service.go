@@ -99,7 +99,40 @@ func (service *Service) List(ctx context.Context, scope AuthContext, cursor stri
 		next := base64.RawURLEncoding.EncodeToString(data)
 		page.NextCursor = &next
 	}
+	if err := service.resolveTitles(ctx, scope, page.Items); err != nil {
+		return ConversationPage{}, err
+	}
 	return page, nil
+}
+
+// The repository has already scoped these IDs to the caller. Only explicit names live in Chat.
+func (service *Service) resolveTitles(ctx context.Context, scope AuthContext, items []ConversationSummary) error {
+	ids := make([]string, 0, len(items))
+	for _, item := range items {
+		if item.Title == "" {
+			ids = append(ids, item.RuntimeSessionID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	body, err := json.Marshal(map[string][]string{"ids": ids})
+	if err != nil {
+		return err
+	}
+	response, err := service.runtime.Do(ctx, RuntimeRequest{Method: http.MethodPost, Path: "/v1/sessions/titles", Headers: http.Header{"Content-Type": {"application/json"}}, Body: bytes.NewReader(body), AuthenticatedUserID: scope.UserID})
+	if err != nil {
+		return err
+	}
+	titles, err := requireRuntimeJSON(response)
+	if err != nil {
+		return err
+	}
+	for i, item := range items {
+		automatic, _ := titles[item.RuntimeSessionID].(string)
+		items[i].Title = displayTitle(item.Title, automatic)
+	}
+	return nil
 }
 
 func (service *Service) Create(ctx context.Context, scope AuthContext, headers http.Header, input CreateConversationInput) (map[string]any, error) {
@@ -234,7 +267,7 @@ func (service *Service) Delete(ctx context.Context, scope AuthContext, headers h
 	if response.Body != nil {
 		_ = response.Body.Close()
 	}
-	if err := service.repository.CompleteDelete(ctx, scope, product.ID, product.RuntimeThreadID); err != nil {
+	if err := service.repository.CompleteDelete(ctx, scope, product.ID, product.RuntimeSessionID); err != nil {
 		return service.sagaFailure(ctx, scope, *product, err)
 	}
 	return nil
@@ -260,7 +293,11 @@ func (service *Service) Fork(ctx context.Context, scope AuthContext, headers htt
 	if err != nil {
 		return nil, err
 	}
-	title := source.Title
+	summaries := []ConversationSummary{{RuntimeSessionID: source.RuntimeSessionID, Title: source.Title}}
+	if err := service.resolveTitles(ctx, scope, summaries); err != nil {
+		return nil, err
+	}
+	title := summaries[0].Title
 	runes := []rune(title)
 	if len(runes) > 190 {
 		title = string(runes[:190])
@@ -390,45 +427,6 @@ func (service *Service) ProxyConversation(ctx context.Context, scope AuthContext
 			return nil, err
 		}
 		requestBody = bytes.NewReader(encoded)
-	} else if isTurnSettingsSuffix(suffix) && method == http.MethodPatch {
-		if service.capabilities == nil {
-			return nil, errors.New("Runtime provider capability resolver is not configured")
-		}
-		var input struct {
-			AttemptEpoch      string  `json:"attempt_epoch"`
-			ProviderID        *string `json:"provider_id,omitempty"`
-			ReasoningEffort   *string `json:"reasoning_effort,omitempty"`
-			AuthorizationMode *string `json:"authorization_mode,omitempty"`
-		}
-		decoder := json.NewDecoder(body)
-		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(&input); err != nil || input.AttemptEpoch == "" ||
-			(input.ProviderID == nil && input.ReasoningEffort == nil && input.AuthorizationMode == nil) {
-			return nil, BadRequest("attempt_epoch and at least one setting are required")
-		}
-		projected := map[string]any{"attempt_epoch": input.AttemptEpoch}
-		if input.ProviderID != nil {
-			if *input.ProviderID == "" {
-				return nil, BadRequest("provider_id cannot be empty")
-			}
-			provider, err := service.capabilities.ResolveProvider(ctx, scope, input.ProviderID)
-			if err != nil {
-				return nil, err
-			}
-			projected["provider_id"] = provider.ID
-			projected["model"] = provider.Model
-		}
-		if input.ReasoningEffort != nil {
-			projected["reasoning_effort"] = *input.ReasoningEffort
-		}
-		if input.AuthorizationMode != nil {
-			projected["authorization_mode"] = *input.AuthorizationMode
-		}
-		encoded, err := json.Marshal(projected)
-		if err != nil {
-			return nil, err
-		}
-		requestBody = bytes.NewReader(encoded)
 	} else if suffix == "/model" && method == http.MethodPatch {
 		if service.capabilities == nil {
 			return nil, errors.New("Runtime provider capability resolver is not configured")
@@ -479,14 +477,8 @@ func (service *Service) ProxyConversation(ctx context.Context, scope AuthContext
 				slog.ErrorContext(ctx, "conversation activity persistence failed", "conversation_id", product.ID, "error", err)
 			}
 		}
-		service.observeConversationTitle(ctx, scope, *product, projected)
 	}
 	return projected, nil
-}
-
-func isTurnSettingsSuffix(suffix string) bool {
-	parts := strings.Split(strings.TrimPrefix(suffix, "/"), "/")
-	return len(parts) == 3 && parts[0] == "turns" && parts[1] != "" && parts[2] == "settings"
 }
 
 func isInteractionResponseSuffix(suffix string) bool {
@@ -878,12 +870,12 @@ func (service *Service) establishConversation(
 	if err != nil {
 		return Conversation{}, nil, service.sagaFailure(ctx, scope, product, err)
 	}
-	runtimeThreadID, ok := runtimeValue["id"].(string)
-	if !ok || runtimeThreadID == "" {
-		failure := errors.New("Runtime Thread response has no id")
+	runtimeSessionID, ok := runtimeValue["id"].(string)
+	if !ok || runtimeSessionID == "" {
+		failure := errors.New("Runtime Session response has no id")
 		return Conversation{}, nil, service.sagaFailure(ctx, scope, product, failure)
 	}
-	bound, err := service.repository.BindRuntimeThread(ctx, scope, product.ID, runtimeThreadID)
+	bound, err := service.repository.BindRuntimeSession(ctx, scope, product.ID, runtimeSessionID)
 	if err != nil {
 		return Conversation{}, nil, service.sagaFailure(ctx, scope, product, err)
 	}
@@ -911,7 +903,7 @@ func (service *Service) requireReadyConversation(ctx context.Context, scope Auth
 	if product.State == ConversationDeleting {
 		return nil, Conflict("conversation_deleting", "conversation is being deleted")
 	}
-	if product.State != ConversationReady || product.RuntimeThreadID == "" {
+	if product.State != ConversationReady || product.RuntimeSessionID == "" {
 		return nil, Conflict("conversation_not_ready", "conversation is not ready")
 	}
 	return product, nil
@@ -956,13 +948,13 @@ func ProjectRuntimeResponse(product Conversation, response *http.Response) (*htt
 func PublicConversation(product Conversation) map[string]any {
 	return map[string]any{
 		"id": product.ID, "user_id": product.UserID, "tenant_id": product.TenantID, "workspace_id": product.WorkspaceID,
-		"title": product.Title, "plugin_selections": clonePluginSelections(product.PluginSelections),
+		"title": displayTitle(product.Title, ""), "plugin_selections": clonePluginSelections(product.PluginSelections),
 		"created_at": isoMilliseconds(product.CreatedAt), "updated_at": isoMilliseconds(product.UpdatedAt),
 	}
 }
 
 func runtimePath(product Conversation, suffix string) string {
-	return "/v1/sessions/" + url.PathEscape(product.RuntimeThreadID) + suffix
+	return "/v1/sessions/" + url.PathEscape(product.RuntimeSessionID) + suffix
 }
 
 func querySuffix(rawQuery string) string {

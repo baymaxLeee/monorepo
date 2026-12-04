@@ -96,7 +96,6 @@ test("delegated Cloud attempts use the root's live working directory and persist
           authorizationMode: "ask-for-approval",
           pluginActivations: [],
           skills: [],
-          generateTitle: false,
           activeSkillName: null,
           instructions: null,
           providerBinding: { id: "test", model: "test", supportsImageInput: false },

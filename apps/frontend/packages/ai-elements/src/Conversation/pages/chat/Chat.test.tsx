@@ -41,7 +41,6 @@ const state = vi.hoisted(() => ({
   action: vi.fn(),
   updateModel: vi.fn(),
   updatePolicy: vi.fn(),
-  updateTurn: vi.fn(),
   attachments: [] as unknown[],
   suspendedText: null as string | null,
   pendingRender: new Promise<void>(() => {}),
@@ -107,7 +106,6 @@ vi.mock("@repo/api/chat", () => ({
   }),
   updateConversationModel: state.updateModel,
   updateConversationAuthorizationMode: state.updatePolicy,
-  updateTurnSettings: state.updateTurn,
 }));
 vi.mock("@repo/api/admin", () => ({
   listProviders: vi.fn(async () => [
@@ -306,7 +304,6 @@ beforeEach(() => {
   state.sendMessage.mockResolvedValue(undefined);
   state.updateModel.mockReset();
   state.updatePolicy.mockReset();
-  state.updateTurn.mockReset();
   state.serverActiveRunId = "run";
 });
 
@@ -851,39 +848,30 @@ test("the virtual window bounds mounted history and appending retains the readin
   expect(screen.queryByTestId("new-turn")).toBeNull();
 });
 
-test("updates the next model step while the current conversation is streaming", async () => {
+test("sends one conversation settings request per change while streaming", async () => {
   state.updateModel.mockResolvedValue(undefined);
   state.updatePolicy.mockResolvedValue(undefined);
-  state.updateTurn.mockResolvedValue({ status: "applied", settings_revision: "2" });
   await mount();
   await waitFor(() => expect((screen.getByText("选择模型") as HTMLButtonElement).disabled).toBe(false));
   fireEvent.click(screen.getByText("选择模型"));
   await waitFor(() =>
-    expect(state.updateModel).toHaveBeenCalledWith("conversation", {
+    expect(state.updateModel).toHaveBeenNthCalledWith(1, "conversation", {
       provider_id: "new-provider",
       reasoning_effort: "medium",
     }),
   );
-  expect(state.updateTurn).toHaveBeenCalledWith("conversation", "run", {
-    attempt_epoch: "1",
-    provider_id: "new-provider",
-    reasoning_effort: "medium",
-  });
   await waitFor(() => expect((screen.getByText("选择推理") as HTMLButtonElement).disabled).toBe(false));
   fireEvent.click(screen.getByText("选择推理"));
   fireEvent.click(screen.getByText("选择授权"));
   await waitFor(() =>
-    expect(state.updateModel).toHaveBeenCalledWith("conversation", {
+    expect(state.updateModel).toHaveBeenNthCalledWith(2, "conversation", {
       provider_id: "new-provider",
       reasoning_effort: "high",
     }),
   );
-  expect(state.updatePolicy).toHaveBeenCalledWith("conversation", {
+  expect(state.updatePolicy).toHaveBeenCalledExactlyOnceWith("conversation", {
     authorization_mode: "risk-based-approval",
   });
-  expect(state.updateTurn).toHaveBeenCalledWith("conversation", "run", {
-    attempt_epoch: "1",
-    authorization_mode: "risk-based-approval",
-  });
+  expect(state.updateModel).toHaveBeenCalledTimes(2);
   expect(state.sendMessage).not.toHaveBeenCalled();
 });

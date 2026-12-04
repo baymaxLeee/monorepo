@@ -43,14 +43,13 @@ export type SessionAction =
   | { readonly type: "wait-tasks"; readonly turnId: string; readonly taskIds: readonly string[] }
   | { readonly type: "cancel-turn"; readonly turnId: string; readonly reason: string }
   | { readonly type: "fail-turn"; readonly turnId: string; readonly error: ErrorInfo }
-  | { readonly type: "invoke-title-model"; readonly turnId: string; readonly changeId: string }
   | { readonly type: "complete-turn"; readonly turnId: string };
 
 /**
  * Pure Eve-style next-action reducer. It reads only the canonical projection;
  * physical ownership, transports and effects are supplied later by Host ports.
  */
-export function decideSessionAction(view: Readonly<SessionView>, titleRequested = false): SessionAction {
+export function decideSessionAction(view: Readonly<SessionView>): SessionAction {
   const turn = activeTurn(view);
   if (!turn || view.session.status !== "open") throw new Error("Turn execution requires an active owner");
 
@@ -202,10 +201,6 @@ export function decideSessionAction(view: Readonly<SessionView>, titleRequested 
         prompt: LENGTH_CONTINUATION_PROMPT,
       };
     }
-  }
-  const changeId = `${turnId}:title`;
-  if (titleRequested && view.contextChanges[changeId]?.status !== "settled") {
-    return { type: "invoke-title-model", turnId, changeId };
   }
   return { type: "complete-turn", turnId };
 }

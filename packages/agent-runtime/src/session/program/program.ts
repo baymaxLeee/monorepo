@@ -3,7 +3,6 @@ import { isContextWindowExceeded } from "../../context/overflow.js";
 import type { RuntimeTurnAttemptOwnership } from "../../execution/journal.js";
 import type { ErrorInfo } from "../../protocol/session-events/envelope.js";
 import type { SessionView } from "../../protocol/session-projection/tables.js";
-import { RuntimeContextChangeExecution } from "../context-execution.js";
 import { SessionExecution } from "../execution.js";
 import type { StoredRuntimeSession } from "../journal-session.js";
 import { LENGTH_CONTINUATION_PROMPT, decideSessionAction, type SessionAction } from "./decision.js";
@@ -50,7 +49,7 @@ class SessionProgram {
             : { type: "fail-turn", turnId, error: turn.error ?? { code: "TURN_FAILED", message: "Turn failed" } };
       return { type: "progressed", action };
     }
-    const action = decideSessionAction(projection.view, this.host.titleModel !== undefined);
+    const action = decideSessionAction(projection.view);
     const scope: SessionProgramScope = { action, signal, view: projection.view };
 
     switch (action.type) {
@@ -111,29 +110,6 @@ class SessionProgram {
             : { status: "cancelled", reason: action.reason },
         );
 
-        return { type: "progressed", action };
-      }
-      case "invoke-title-model": {
-        const transport = this.host.titleModel!;
-        const change = new RuntimeContextChangeExecution(
-          this.session.forTurnAttempt(this.owner.turnId, this.owner.attemptEpoch),
-          action.changeId,
-          action.turnId,
-          { kind: "conversation-title" },
-        );
-        try {
-          const result = await change.runModel({ ...transport, completesChange: true });
-          if (result.title) {
-            try {
-              transport.publish(result.title);
-            } catch {
-              // Title publication is a best-effort UI notification after the durable settlement.
-            }
-          }
-        } catch (error) {
-          signal?.throwIfAborted();
-          if ((await this.session.load()).view.contextChanges[action.changeId]?.outcome !== "failed") throw error;
-        }
         return { type: "progressed", action };
       }
       case "complete-turn":
