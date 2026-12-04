@@ -57,7 +57,7 @@ function approvalFacts() {
       },
       approvalPlan: {
         version: "codex-execution-plan-v3",
-            executionContractRevision: "codex-execution-contract-v1",
+        executionContractRevision: "codex-execution-contract-v1",
         sessionId: "session",
         turnId: "turn",
         modelRunId: "model",

@@ -1,8 +1,4 @@
-const CONTEXT_WINDOW_CODES = new Set([
-  "context_length_exceeded",
-  "context_window_exceeded",
-  "context_window_overflow",
-]);
+const CONTEXT_WINDOW_CODES = new Set(["context_length_exceeded", "context_window_exceeded", "context_window_overflow"]);
 
 /** Typed provider overflow classifier. Ordinary HTTP 400s and slow responses
  * are not compaction evidence. */

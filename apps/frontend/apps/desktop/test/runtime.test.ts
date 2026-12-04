@@ -12,7 +12,7 @@ import { isToolUIPart, readUIMessageStream, tool, type UIMessage, type UIMessage
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import { z } from "zod";
 
-import type { DesktopEvent, LocalPluginActivation } from "../contracts/bridge.generated";
+import type { DesktopEvent, LocalContextUsage, LocalPluginActivation } from "../contracts/bridge.generated";
 import type { InferenceRequest } from "../contracts/inference.generated";
 import { importLocalPlugin, listLocalPlugins } from "../electron/runtime/local-plugins";
 import { DesktopSessionManager, type DesktopSessionOptions } from "../electron/runtime/session-manager";
@@ -210,8 +210,10 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     await f.runtime.send(f.sessionSnapshot.id, user("hello"), randomUUID());
     expect((await done(f.runtime, f.sessionSnapshot.id)).status).toBe("idle");
 
-    const usage = events.flatMap((event) =>
-      event.type === "stream" && event.chunk?.type === "data-context-usage" ? [event.chunk.data] : [],
+    const usage = events.flatMap<LocalContextUsage>((event) =>
+      event.type === "stream" && event.chunk?.type === "data-context-usage"
+        ? [event.chunk.data as LocalContextUsage]
+        : [],
     );
     expect(usage).toHaveLength(1);
     expect(usage[0]).toMatchObject({ estimated: true, compacted: false });
@@ -244,10 +246,12 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
   it("drains admission before shutdown and grants only one concurrent send an attempt", async () => {
     const { runtime, options, sessionSnapshot } = await fixture(async () => reply(text()));
     const accepted = runtime.send(sessionSnapshot.id, user("first"), "first");
-    const rejected = runtime.send(sessionSnapshot.id, user("second"), "second");
+    const rejected = Array.from({ length: 15 }, (_, index) =>
+      runtime.send(sessionSnapshot.id, user(`rejected-${index}`), `rejected-${index}`),
+    );
     const closing = runtime.close();
     runtimes.splice(runtimes.indexOf(runtime), 1);
-    await expect(rejected).rejects.toThrow();
+    await Promise.all(rejected.map((request) => expect(request).rejects.toThrow()));
     await accepted;
     await closing;
     const db = new DatabaseSync(join(options.directory, "runtime-v3.sqlite"), { readOnly: true });

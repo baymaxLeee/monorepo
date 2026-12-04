@@ -96,6 +96,124 @@ it("replays committed input then wakes an idle reader for a separate Session wri
   }
 });
 
+it("[journal conformance] burst replay hands off to live subscription without loss or duplicate", async () => {
+  const journal = new LocalJournal(await directory("runtime-burst-subscription-"));
+  const sessionId = "session-burst-subscription";
+  const controller = new AbortController();
+  try {
+    createSession(journal, sessionId);
+    const session = new StoredRuntimeSession(sessionId, journal);
+    await session.transition({ at: "2026-12-02T00:00:01.000Z", commitId: "burst-start" }, () =>
+      transition([{ type: "session.started", data: {} }]),
+    );
+    const burstSize = 80;
+    for (let index = 0; index < burstSize; index++) {
+      await session.transition({ at: "2026-12-02T00:00:02.000Z", commitId: `burst-${index}` }, () =>
+        transition([{ type: "delivery.admitted", data: { deliveryId: `burst-${index}` } }]),
+      );
+    }
+
+    const reader = journal.subscribe(sessionId, 0, controller.signal);
+    const replayed: string[] = [];
+    for (let index = 0; index < burstSize + 1; index++) {
+      const line = (await reader.next()).value;
+      if (line?.facts[0]?.type === "delivery.admitted") replayed.push(line.facts[0].data.deliveryId);
+    }
+    expect(replayed).toEqual(Array.from({ length: burstSize }, (_, index) => `burst-${index}`));
+
+    const live = reader.next();
+    await session.transition({ at: "2026-12-02T00:00:03.000Z", commitId: "burst-live" }, () =>
+      transition([{ type: "delivery.admitted", data: { deliveryId: "burst-live" } }]),
+    );
+    expect((await live).value?.facts[0]).toMatchObject({
+      type: "delivery.admitted",
+      data: { deliveryId: "burst-live" },
+    });
+    const idle = reader.next();
+    controller.abort();
+    expect((await idle).done).toBe(true);
+    await reader.return();
+  } finally {
+    controller.abort();
+    journal.close();
+  }
+});
+
+it("[journal conformance] concurrent writers preserve one owner and every admitted delivery", async () => {
+  const path = await directory("runtime-concurrent-writers-");
+  const sessionId = "session-concurrent-writers";
+  const turnId = "turn-concurrent-writers";
+  const journal = new LocalJournal(path);
+  const writers: LocalJournal[] = [];
+  try {
+    createSession(journal, sessionId);
+    const session = new StoredRuntimeSession(sessionId, journal);
+    await session.startTurnAttempt(
+      { at: "2026-12-02T00:00:01.000Z", commitId: "concurrent-turn-started" },
+      {
+        attemptEpoch: 0,
+        historyRevision: 0,
+        nextSettingsRevision: 1,
+        operation: "delivery",
+        ownerToken: "owner-concurrent-writers",
+        settingsRevision: 1,
+        startedAt: "2026-12-02T00:00:01.000Z",
+        status: "running",
+        turnId,
+        workspaceGeneration: "workspace-1",
+      },
+      (view) =>
+        admitAndReceive(view, {
+          delivery: {
+            deliveryId: "initial",
+            parts: [{ kind: "text", text: "start" }],
+            principal: { id: "user", type: "user" },
+            source: { channel: "desktop" },
+          },
+          turnId,
+        }),
+    );
+
+    const writerCount = 16;
+    for (let index = 0; index < writerCount; index++) writers.push(new LocalJournal(path));
+    await Promise.all(
+      writers.map((writer, index) =>
+        new StoredRuntimeSession(sessionId, writer)
+          .forTurnAttempt(turnId, 0)
+          .transition({ at: "2026-12-02T00:00:02.000Z", commitId: `concurrent-writer-${index}` }, (view) =>
+            SessionCommands.admitTurnInput(view, {
+              turnId,
+              deliveryId: `concurrent-delivery-${index}`,
+              mode: "follow-up",
+              parts: [{ kind: "text", text: `input-${index}` }],
+              principal: { id: "user", type: "user" },
+            }),
+          ),
+      ),
+    );
+
+    const projection = await session.load();
+    expect(projection.position).toBe(writerCount + 1);
+    expect(Object.keys(projection.view.deliveries).filter((id) => id.startsWith("concurrent-delivery-"))).toHaveLength(
+      writerCount,
+    );
+    const database = openDatabase(path);
+    try {
+      expect(
+        database.prepare("SELECT count(*) AS count FROM session_commits WHERE session_id=?").get(sessionId)?.count,
+      ).toBe(writerCount + 1);
+      expect(
+        database.prepare("SELECT attempt_epoch,status FROM session_turn_attempts WHERE session_id=?").all(sessionId),
+      ).toEqual([{ attempt_epoch: 0, status: "running" }]);
+    } finally {
+      database.close();
+    }
+  } finally {
+    for (const writer of writers) writer.close();
+    journal.close();
+  }
+});
+
 it("installs exactly the shared Runtime persistence contract", async () => {
   const path = await directory("runtime-contract-");
   const journal = new LocalJournal(path);

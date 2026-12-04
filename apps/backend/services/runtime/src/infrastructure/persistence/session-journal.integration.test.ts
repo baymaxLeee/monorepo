@@ -418,6 +418,138 @@ test(
   },
 );
 
+test(
+  "[journal conformance] burst replay hands off to live subscription without loss or duplicate",
+  { skip: !enabled, timeout: 10000 },
+  async () => {
+    const sessionId = `burst-${randomUUID()}`;
+    const controller = new AbortController();
+    const journal = new PostgresRuntimeSessionJournal();
+    try {
+      await journal.createSession({
+        sessionId,
+        settings: { providerId: "provider", model: "model", authorizationMode: "ask-for-approval" },
+      });
+      const session = new StoredRuntimeSession(sessionId, journal);
+      await session.transition({ at: new Date().toISOString(), commitId: "burst-start" }, () =>
+        transition([{ type: "session.started", data: {} }]),
+      );
+      const burstSize = 80;
+      for (let index = 0; index < burstSize; index++) {
+        await session.transition({ at: new Date().toISOString(), commitId: `burst-${index}` }, () =>
+          transition([{ type: "delivery.admitted", data: { deliveryId: `burst-${index}` } }]),
+        );
+      }
+
+      const reader = new PostgresRuntimeSessionJournal().subscribe(sessionId, 0, controller.signal);
+      const replayed: string[] = [];
+      for (let index = 0; index < burstSize + 1; index++) {
+        const line = (await reader.next()).value;
+        if (line?.facts[0]?.type === "delivery.admitted") replayed.push(line.facts[0].data.deliveryId);
+      }
+      assert.deepEqual(
+        replayed,
+        Array.from({ length: burstSize }, (_, index) => `burst-${index}`),
+      );
+
+      const live = reader.next();
+      await session.transition({ at: new Date().toISOString(), commitId: "burst-live" }, () =>
+        transition([{ type: "delivery.admitted", data: { deliveryId: "burst-live" } }]),
+      );
+      assert.deepEqual((await live).value?.facts[0], {
+        type: "delivery.admitted",
+        data: { deliveryId: "burst-live" },
+      });
+      const idle = reader.next();
+      controller.abort();
+      assert.equal((await idle).done, true);
+      await reader.return();
+    } finally {
+      controller.abort();
+      await getSql()`DELETE FROM sessions WHERE id=${sessionId}`;
+    }
+  },
+);
+
+test(
+  "[journal conformance] concurrent writers preserve one owner and every admitted delivery",
+  { skip: !enabled },
+  async () => {
+    const sessionId = `concurrent-${randomUUID()}`;
+    const turnId = `turn-${randomUUID()}`;
+    const journal = new PostgresRuntimeSessionJournal();
+    const session = new StoredRuntimeSession(sessionId, journal);
+    const at = new Date().toISOString();
+    await journal.createSession({
+      sessionId,
+      settings: { providerId: "provider", model: "model", authorizationMode: "ask-for-approval" },
+      createdAt: at,
+    });
+    try {
+      await session.startTurnAttempt(
+        { at, commitId: "concurrent-turn-started" },
+        {
+          attemptEpoch: 0,
+          historyRevision: 0,
+          nextSettingsRevision: 1,
+          operation: "delivery",
+          ownerToken: randomUUID(),
+          settingsRevision: 1,
+          startedAt: at,
+          status: "running",
+          turnId,
+          workspaceGeneration: "workspace-1",
+        },
+        (view) =>
+          admitAndReceive(view, {
+            delivery: {
+              deliveryId: "initial",
+              parts: [{ kind: "text", text: "start" }],
+              principal: { id: "user", type: "user" },
+              source: { channel: "chat" },
+            },
+            turnId,
+          }),
+      );
+
+      const writerCount = 16;
+      await Promise.all(
+        Array.from({ length: writerCount }, (_, index) =>
+          new StoredRuntimeSession(sessionId, new PostgresRuntimeSessionJournal())
+            .forTurnAttempt(turnId, 0)
+            .transition({ at, commitId: `concurrent-writer-${index}` }, (view) =>
+              SessionCommands.admitTurnInput(view, {
+                turnId,
+                deliveryId: `concurrent-delivery-${index}`,
+                mode: "follow-up",
+                parts: [{ kind: "text", text: `input-${index}` }],
+                principal: { id: "user", type: "user" },
+              }),
+            ),
+        ),
+      );
+
+      const projection = await session.load();
+      assert.equal(projection.position, writerCount + 1);
+      assert.equal(
+        Object.keys(projection.view.deliveries).filter((id) => id.startsWith("concurrent-delivery-")).length,
+        writerCount,
+      );
+      const [commits] = await getSql()<Array<{ count: number }>>`
+        SELECT count(*)::int AS count FROM session_commits WHERE session_id=${sessionId}
+      `;
+      assert.equal(commits?.count, writerCount + 1);
+      const attempts = await getSql()<Array<{ attempt_epoch: number; status: string }>>`
+        SELECT attempt_epoch::int AS attempt_epoch,status
+        FROM session_turn_attempts WHERE session_id=${sessionId}
+      `;
+      assert.deepEqual([...attempts], [{ attempt_epoch: 0, status: "running" }]);
+    } finally {
+      await getSql()`DELETE FROM sessions WHERE id=${sessionId}`;
+    }
+  },
+);
+
 test("PostgreSQL replays only the physical owner admitted by this response", { skip: !enabled }, async () => {
   const sessionId = `session-${randomUUID()}`;
   const turnId = `turn-${randomUUID()}`;
@@ -544,7 +676,7 @@ test(
         ]),
       );
       assert.ok((await listQueuedSessions()).some(({ id }) => id === sessionId));
-      const contenders = await Promise.all(Array.from({ length: 4 }, () => bootCloudTurn(sessionId)));
+      const contenders = await Promise.all(Array.from({ length: 16 }, () => bootCloudTurn(sessionId)));
       const claims = contenders.filter((c) => c !== null);
       assert.equal(claims.length, 1);
       const token = claims[0]!.token;

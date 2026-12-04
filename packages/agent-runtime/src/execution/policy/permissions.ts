@@ -23,9 +23,7 @@ export interface NetworkEndpointAuthority {
   protocol: "http" | "https";
 }
 
-export type NetworkSandboxPolicy =
-  | { type: "managed"; endpoints: NetworkEndpointAuthority[] }
-  | { type: "public" };
+export type NetworkSandboxPolicy = { type: "managed"; endpoints: NetworkEndpointAuthority[] } | { type: "public" };
 
 export type PermissionProfile =
   | {
@@ -56,7 +54,10 @@ function normalizedAbsolutePath(path: string): string {
 export function canonicalNetworkEndpoint(endpoint: NetworkEndpointAuthority): NetworkEndpointAuthority {
   const environmentId = endpoint.environmentId.trim();
   if (!environmentId || environmentId.length > 128) throw new Error("network endpoint environment is invalid");
-  const source = endpoint.host.trim().replace(/^\[|\]$/gu, "").replace(/\.$/u, "");
+  const source = endpoint.host
+    .trim()
+    .replace(/^\[|\]$/gu, "")
+    .replace(/\.$/u, "");
   const host = domainToASCII(source).toLowerCase();
   if (!host || host.length > 253 || /[\s/?#@]/u.test(host)) throw new Error("network endpoint host is invalid");
   if (!Number.isInteger(endpoint.port) || endpoint.port < 1 || endpoint.port > 65_535) {

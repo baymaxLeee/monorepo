@@ -1,10 +1,7 @@
 import { canonicalDigest } from "../../protocol/canonical.js";
 import type { PermissionGrantRow } from "../../protocol/session-projection/tables.js";
 import { toolPolicyFromMetadata } from "../../tools/core/manifest.js";
-import {
-  permissionAuthoritySchema,
-  type RequestPermissionsInput,
-} from "../../tools/execution/request-permissions.js";
+import { permissionAuthoritySchema, type RequestPermissionsInput } from "../../tools/execution/request-permissions.js";
 import type { BashCommandArgs } from "../../tools/execution/shell-tools.js";
 import {
   compileAuthorizationMode,
