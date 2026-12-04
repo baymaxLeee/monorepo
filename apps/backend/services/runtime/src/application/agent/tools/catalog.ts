@@ -124,7 +124,7 @@ export class ToolCatalog {
       activatedSkill,
       contributions: { skills: [...portableTools.skills] },
       environment: cloudAdapters.environment,
-      executor: cloudAdapters.executor,
+      runtimeSettings: cloudAdapters.runtimeSettings,
       activateAuthorizationMode: cloudAdapters.activateAuthorizationMode,
       setTextProvider: (provider: LanguageProviderSnapshot, reasoningEffort?: ReasoningEffort) => {
         reviewerModel = createProviderModelBinding(provider, {

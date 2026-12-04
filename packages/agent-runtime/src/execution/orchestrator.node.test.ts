@@ -1,0 +1,721 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import type { ExecutionEnvironment } from "../context/environment.js";
+import { canonicalDigest } from "../protocol/canonical.js";
+import { emptySessionView, foldLine } from "../protocol/session-projection/index.js";
+import type { SessionView } from "../protocol/session-projection/tables.js";
+import { SessionExecution } from "../session/execution.js";
+import { StoredRuntimeSession } from "../session/journal-session.js";
+import { toJsonValue } from "../session/machine/call-facts.js";
+import { fact, transition } from "../session/machine/commit.js";
+import { modelRunSettledFacts } from "../session/machine/facts.js";
+import { activePermissionGrants } from "../session/machine/permissions.js";
+import {
+  RuntimeSessionPositionConflictError,
+  type AppendCommitResult,
+  type CreateRuntimeSessionInput,
+  type RuntimeSessionCommit,
+  type RuntimeSessionProjection,
+  type RuntimeSessionSettings,
+  type RuntimeSessionStore,
+  type RuntimeTurnAttemptRecord,
+  type RuntimeTurnAttemptSettlement,
+} from "./journal.js";
+import type { ApprovalReviewDecision, ApprovalReviewer } from "./approval/reviewer.js";
+import { assertPermittedAction, type ExecutionPermit } from "./authorization/permit.js";
+import { createCodexExecutionPlane, type CodexExecutionPlane } from "./orchestrator.js";
+import type { CodexPlannedCall } from "./planning/plan.js";
+import { ExecPolicy } from "./policy/exec-policy.js";
+import { permissionProfileFileAccess } from "./policy/file-access.js";
+import { compilePermissionProfile, type PermissionProfile } from "./policy/permissions.js";
+import { sandboxDeniedSettlement, type SandboxViolation } from "./sandbox/escalation.js";
+
+const workspace = compilePermissionProfile(":workspace", { workspaceRoot: "/workspace" }).profile;
+
+class MemoryJournal implements RuntimeSessionStore<SessionView> {
+  private readonly view = emptySessionView();
+  private readonly commits = new Map<string, string>();
+
+  async load(sessionId: string): Promise<RuntimeSessionProjection<SessionView>> {
+    return { sessionId, position: this.view.position, view: structuredClone(this.view) };
+  }
+
+  async append(
+    sessionId: string,
+    expectedPosition: number,
+    commit: RuntimeSessionCommit,
+  ): Promise<AppendCommitResult<SessionView>> {
+    const duplicate = this.commits.get(commit.commitId);
+    if (duplicate !== undefined) {
+      if (duplicate !== commit.digest) throw new Error("commit identity conflict");
+      return { type: "already-committed", projection: await this.load(sessionId) };
+    }
+    if (expectedPosition !== this.view.position) {
+      throw new RuntimeSessionPositionConflictError(sessionId, expectedPosition, this.view.position);
+    }
+    this.commits.set(commit.commitId, commit.digest);
+    foldLine(this.view, commit.line, this.view.position);
+    return { type: "committed", projection: await this.load(sessionId) };
+  }
+
+  createSession(_input: CreateRuntimeSessionInput): void {}
+  appendSettings(_sessionId: string, revision: number, _settings: RuntimeSessionSettings): number {
+    return revision + 1;
+  }
+  appendWithTurnAttempt(
+    sessionId: string,
+    position: number,
+    commit: RuntimeSessionCommit,
+    _attempt: RuntimeTurnAttemptRecord,
+  ) {
+    return this.append(sessionId, position, commit);
+  }
+  appendWithTurnAttemptSettlement(
+    sessionId: string,
+    position: number,
+    commit: RuntimeSessionCommit,
+    _settlement: RuntimeTurnAttemptSettlement,
+  ) {
+    return this.append(sessionId, position, commit);
+  }
+  appendForTurnAttempt(sessionId: string, position: number, commit: RuntimeSessionCommit) {
+    return this.append(sessionId, position, commit);
+  }
+  appendAfterTurnAttemptInterruption(sessionId: string, position: number, commit: RuntimeSessionCommit) {
+    return this.append(sessionId, position, commit);
+  }
+}
+
+function codexExecutor(
+  authorizationMode: "ask-for-approval" | "risk-based-approval" | "full-access",
+  options: { approvalReviewer?: ApprovalReviewer; execPolicy?: ExecPolicy } = {},
+) {
+  return createCodexExecutionPlane({
+    authorizationMode,
+    workspacePermissionProfile: workspace,
+    fileSystemPolicy: { workspaceRoot: "/workspace", workingDirectory: "/workspace" },
+    execPolicy: options.execPolicy ?? new ExecPolicy(),
+    approvalReviewer: options.approvalReviewer,
+  });
+}
+
+function reviewer(decision: ApprovalReviewDecision, requests: Parameters<ApprovalReviewer["review"]>[0][] = []) {
+  return {
+    async review(request: Parameters<ApprovalReviewer["review"]>[0]) {
+      requests.push(request);
+      return decision;
+    },
+  } satisfies ApprovalReviewer;
+}
+
+async function callFixture(input: unknown, name = "bash") {
+  const journal = new MemoryJournal();
+  const session = new StoredRuntimeSession("session", journal);
+  const jsonInput = toJsonValue(input);
+  await session.transition({ at: "2026-12-03T00:00:00.000Z", commitId: "requested-call" }, () =>
+    transition([
+      fact("session.started", {}),
+      fact("delivery.admitted", { deliveryId: "requester", principal: { type: "user", id: "user" } }),
+      fact("turn.started", { cause: { deliveryId: "requester" }, follows: null, turnId: "turn" }),
+      fact("delivery.consumed", { deliveryId: "requester", turnId: "turn", parts: [] }),
+      fact("model.requested", { modelRunId: "model", owner: { turnId: "turn" }, settingsRevision: 1 }),
+      fact("model.started", { attempt: 0, modelId: "test-model", modelRunId: "model" }),
+      fact("call.requested", {
+        callId: "call",
+        capability: { kind: "tool", name },
+        catalogRevision: "catalog",
+        executionOwner: "runtime",
+        input: jsonInput,
+        inputDigest: canonicalDigest(jsonInput),
+        ordinal: 0,
+        owner: { modelRunId: "model" },
+      }),
+      ...modelRunSettledFacts({ modelRunId: "model", outcome: "completed" }),
+    ]),
+  );
+  return { journal, session };
+}
+
+function execution(session: StoredRuntimeSession, epoch: number, policy = "policy", generation = "generation") {
+  return new SessionExecution(
+    session.forTurnAttempt("turn", epoch),
+    "turn",
+    epoch,
+    "catalog",
+    policy,
+    "workspace",
+    generation,
+    "ask-for-approval",
+    testEnvironment,
+  );
+}
+
+const testEnvironment: ExecutionEnvironment = {
+  id: "test",
+  location: "local",
+  workspace: {
+    root: "/workspace",
+    access: "read-write",
+    isolation: "direct",
+    persistence: "host",
+    externalSources: "unavailable",
+  },
+  network: { access: "disabled", protocols: [] },
+  process: { shell: true, lifetime: "session", backgroundServices: "session-scoped" },
+  deliverables: "workspace-reference",
+  permissions: { profileId: "workspace", enforcement: "managed", authorizationMode: "ask-for-approval" },
+};
+
+function executionInput(plan: CodexPlannedCall, policy = "policy", attempt = 1) {
+  return {
+    action: plan.action,
+    attemptId: `attempt-${attempt}`,
+    authority: plan.authority,
+    callId: "call",
+    effectClass: "write" as const,
+    effectId: `effect-${attempt}`,
+    operationId: attempt === 1 ? "call" : `call:retry:attempt-${attempt - 1}`,
+    policy,
+  };
+}
+
+async function respond(
+  session: StoredRuntimeSession,
+  plan: CodexPlannedCall,
+  optionId: "accept" | "decline",
+  idempotencyKey: string,
+  scope?: "turn" | "session",
+) {
+  assert.equal(plan.decision.type === "approval" || plan.decision.type === "permission-grant", true);
+  if (plan.decision.type !== "approval" && plan.decision.type !== "permission-grant") return;
+  await session.respondToInteraction(
+    {
+      idempotencyKey,
+      interactionId: plan.decision.interactionId,
+      subjectRevision: plan.decision.subjectRevision,
+      value: { optionId, ...(scope && { data: { scope } }) },
+    },
+    { principal: { id: "user", type: "user" }, source: { channel: "test" } },
+    "2026-12-03T00:00:01.000Z",
+  );
+}
+
+test("ask-for-approval invokes nothing before approval and a decline invokes nothing", async () => {
+  const input = { command: "rm -rf ./build" };
+  const { session } = await callFixture(input);
+  const executor = codexExecutor("ask-for-approval");
+  const plan = await executor.freezePlan((await session.load()).view, "call", [], "policy");
+  assert.equal(plan.decision.type, "approval");
+  const current = execution(session, 1);
+  const planned = executionInput(plan);
+  await current.planCallExecution({ ...planned, decision: plan.decision });
+
+  const invocations = 0;
+  assert.equal(Object.keys((await session.load()).view.attempts).length, 0);
+  await assert.rejects(current.permitCallExecution(planned), /not the running owner/);
+  await respond(session, plan, "decline", "decline-call");
+
+  const view = (await session.load()).view;
+  assert.equal(view.calls.call?.outcome, "rejected");
+  assert.equal(Object.keys(view.attempts).length, 0);
+  assert.equal(invocations, 0);
+  await executor.close();
+});
+
+test("an accepted approval resumes its frozen plan on a fresh session and executor exactly once", async () => {
+  const input = { command: "rm -rf ./build" };
+  const { journal, session } = await callFixture(input);
+  const firstExecutor = codexExecutor("ask-for-approval");
+  const firstPlan = await firstExecutor.freezePlan((await session.load()).view, "call", [], "policy");
+  await execution(session, 1).planCallExecution({
+    ...executionInput(firstPlan),
+    decision: firstPlan.decision,
+  });
+  await respond(session, firstPlan, "accept", "accept-call");
+  await firstExecutor.close();
+
+  const resumedSession = new StoredRuntimeSession("session", journal);
+  const resumedExecution = execution(resumedSession, 2);
+  const changed = codexExecutor("full-access");
+  const stale = await changed.freezePlan((await resumedSession.load()).view, "call", [], "changed-policy");
+  assert.equal(stale.decision.type, "deny");
+  await changed.close();
+  const resumedExecutor = codexExecutor("ask-for-approval");
+  const resumedPlan = await resumedExecutor.freezePlan((await resumedSession.load()).view, "call", [], "policy");
+  assert.ok(Object.isFrozen(resumedPlan.input));
+  assert.ok(Object.isFrozen(resumedPlan.authority));
+  assert.equal(resumedPlan.policyRevision, "policy");
+  assert.deepEqual(resumedPlan.authority, firstPlan.authority);
+  const resumedInput = executionInput(resumedPlan);
+  await resumedExecution.planCallExecution({ ...resumedInput, decision: resumedPlan.decision });
+  assert.equal((await resumedExecution.claimCallEffect({ ...resumedInput, effectInput: input })).type, "claimed");
+  const permit = await resumedExecution.permitCallExecution(resumedInput);
+  assert.throws(() => assertPermittedAction(permit, "another-call", resumedPlan), /permit does not match/);
+  assert.throws(
+    () => assertPermittedAction(permit, "call", { ...resumedPlan, authority: {} }),
+    /permit does not match/,
+  );
+  let invocations = 0;
+  const output = await resumedExecutor.tools.executeTerminal(permit, input, undefined, async (_command, attempt) => {
+    invocations += 1;
+    assert.equal(attempt.sandboxed, true);
+    return { type: "exit", exitCode: 0, stdout: "removed", stderr: "" };
+  });
+  await resumedExecution.settleCallExecution({
+    attemptId: resumedInput.attemptId,
+    callId: "call",
+    effectId: resumedInput.effectId,
+    modelOutput: { type: "json", value: { exitCode: 0, stdout: "removed" } },
+    outcome: "completed",
+    output,
+  });
+
+  const settled = (await resumedSession.load()).view;
+  assert.equal(invocations, 1);
+  assert.equal(settled.calls.call?.outcome, "completed");
+  assert.equal(Object.values(settled.attempts).length, 1);
+  assert.equal(Object.values(settled.effects).length, 1);
+
+  const replayExecution = execution(new StoredRuntimeSession("session", journal), 3);
+  await replayExecution.planCallExecution({ ...resumedInput, decision: resumedPlan.decision });
+  assert.equal((await replayExecution.claimCallEffect({ ...resumedInput, effectInput: input })).type, "replay");
+  assert.equal(invocations, 1);
+  await resumedExecutor.close();
+});
+
+test("risk-based approval maps reviewer approve, deny, and escalate before execution", async () => {
+  const policy = new ExecPolicy([{ prefix: ["echo"], decision: "prompt", reason: "rule requires review" }]);
+  for (const [outcome, expected] of [
+    ["approve", "allow"],
+    ["deny", "deny"],
+    ["escalate", "approval"],
+  ] as const) {
+    const requests: Parameters<ApprovalReviewer["review"]>[0][] = [];
+    const executor = codexExecutor("risk-based-approval", {
+      execPolicy: policy,
+      approvalReviewer: reviewer(
+        {
+          outcome,
+          riskLevel: "medium",
+          userAuthorization: "low",
+          reason: `${outcome} exact command`,
+        },
+        requests,
+      ),
+    });
+    const { session } = await callFixture({ command: "echo ok" });
+    const plan = await executor.freezePlan(
+      (await session.load()).view,
+      "call",
+      [{ role: "user", content: "echo ok" }],
+      "policy",
+    );
+    assert.equal(plan.decision.type, expected);
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0]?.category, "exec-policy-rule");
+    assert.deepEqual(requests[0]?.action, {
+      toolName: "bash",
+      action: plan.action,
+      authority: plan.authority,
+      policyRevision: "policy",
+    });
+    await executor.close();
+  }
+});
+
+test("risk-based request_permissions maps reviewer approve, deny, and escalate before granting authority", async () => {
+  const input = {
+    permissions: { file_system: { write: ["/release/approved.txt"] } },
+    reason: "Publish the requested release file.",
+  };
+  for (const [outcome, expected] of [
+    ["approve", "grant"],
+    ["deny", "deny"],
+    ["escalate", "permission-grant"],
+  ] as const) {
+    const requests: Parameters<ApprovalReviewer["review"]>[0][] = [];
+    const executor = codexExecutor("risk-based-approval", {
+      approvalReviewer: reviewer(
+        {
+          outcome,
+          riskLevel: "medium",
+          userAuthorization: "low",
+          reason: `${outcome} exact permission request`,
+        },
+        requests,
+      ),
+    });
+    const { session } = await callFixture(input, "request_permissions");
+    const plan = await executor.freezePlan(
+      (await session.load()).view,
+      "call",
+      [{ role: "user", content: "Publish the release file." }],
+      "policy",
+    );
+    assert.equal(plan.decision.type, expected);
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0]?.category, "permission-request");
+    assert.deepEqual(requests[0]?.action, {
+      toolName: "request_permissions",
+      action: plan.action,
+      authority: plan.authority,
+      policyRevision: "policy",
+    });
+    await execution(session, 1).planCallExecution({ ...executionInput(plan), decision: plan.decision });
+    const view = (await session.load()).view;
+    assert.equal(activePermissionGrants(view, "turn").length, outcome === "approve" ? 1 : 0);
+    assert.equal(activePermissionGrants(view, "other-turn").length, 0);
+    if (outcome === "approve") {
+      const args = { command: "pwd" };
+      await session.transition({ at: new Date().toISOString(), commitId: "followup" }, () =>
+        transition([
+          fact("call.requested", {
+            callId: "next",
+            capability: { kind: "tool", name: "bash" },
+            catalogRevision: "catalog",
+            executionOwner: "runtime",
+            input: args,
+            inputDigest: canonicalDigest(args),
+            ordinal: 1,
+            owner: { turnId: "turn" },
+          }),
+        ]),
+      );
+      const next = await executor.freezePlan((await session.load()).view, "next", [], "policy");
+      const owner = execution(session, 1);
+      const nextCall = {
+        ...executionInput(next),
+        callId: "next",
+        operationId: "next",
+        attemptId: "next-attempt",
+        effectId: "next-effect",
+      };
+      await owner.planCallExecution({ ...nextCall, decision: next.decision });
+      assert.equal((await owner.claimCallEffect({ ...nextCall, effectInput: args })).type, "claimed");
+      const permit = await owner.permitCallExecution(nextCall);
+      const result = await executor.tools.executeTerminal(permit, args, undefined, async (_command, attempt) => {
+        assert.equal(
+          permissionProfileFileAccess(attempt.permissionProfile, { path: "/release/approved.txt", access: "write" }),
+          "allowed",
+        );
+        assert.equal(
+          permissionProfileFileAccess(attempt.permissionProfile, { path: "/release/other.txt", access: "write" }),
+          "missing",
+        );
+        return { type: "exit", exitCode: 0, stdout: "verified", stderr: "" };
+      });
+      assert.equal(result.output.output, "verified");
+    }
+    await executor.close();
+  }
+});
+
+test("full-access keeps a dangerous command terminally denied", async () => {
+  const input = { command: "rm -rf ./build" };
+  const { session } = await callFixture(input);
+  const executor = codexExecutor("full-access");
+  const plan = await executor.freezePlan((await session.load()).view, "call", [], "policy");
+  assert.equal(plan.decision.type, "deny");
+  const current = execution(session, 1);
+  const planned = executionInput(plan);
+  await current.planCallExecution({ ...planned, decision: plan.decision });
+  const view = (await session.load()).view;
+  assert.equal(view.calls.call?.outcome, "rejected");
+  assert.equal(Object.values(view.attempts).length, 0);
+  assert.equal(Object.values(view.effects).length, 0);
+  await executor.close();
+});
+
+test("an accepted approval resumes only its durable frozen execution plan", async () => {
+  const input = { command: "rm -rf ./build" };
+  const { session } = await callFixture(input);
+  const executor = codexExecutor("ask-for-approval");
+  const plan = await executor.freezePlan((await session.load()).view, "call", [], "policy");
+  const current = execution(session, 1);
+  const planned = executionInput(plan);
+  await current.planCallExecution({ ...planned, decision: plan.decision });
+  await respond(session, plan, "accept", "accept-exact-plan");
+
+  await assert.rejects(
+    current.planCallExecution({
+      ...planned,
+      action: { changed: plan.action },
+      authority: { changed: plan.authority },
+      policy: "changed-policy",
+      operationId: "changed-operation",
+      decision: plan.decision,
+    }),
+    /active security contract/,
+  );
+  await current.planCallExecution({ ...planned, decision: plan.decision });
+  const attempt = Object.values((await session.load()).view.attempts)[0]!;
+  assert.deepEqual(attempt.plan.action, plan.action);
+  assert.deepEqual(attempt.plan.requestedAuthority, plan.authority);
+  assert.equal(attempt.plan.policyRevision, "policy");
+  assert.equal(attempt.plan.operationId, "call");
+  await executor.close();
+});
+
+test("a sandbox denial is terminal because added authority cannot prove replay is safe", async () => {
+  const input = { command: "curl https://api.example.com" };
+  const violation: SandboxViolation = {
+    type: "network",
+    environmentId: "test",
+    host: "api.example.com",
+    port: 443,
+    protocol: "https",
+  };
+  const { session } = await callFixture(input);
+  const executor = codexExecutor("ask-for-approval");
+  const plan = await executor.freezePlan((await session.load()).view, "call", [], "policy");
+  const current = execution(session, 1);
+  const planned = executionInput(plan);
+  await current.planCallExecution({ ...planned, decision: plan.decision });
+  assert.equal((await current.claimCallEffect({ ...planned, effectInput: input })).type, "claimed");
+  const permit = await current.permitCallExecution(planned);
+  const command = await executor.tools.executeTerminal(permit, input, undefined, async () => ({
+    type: "sandbox-violation",
+    violation,
+    stdout: "",
+    stderr: "network denied",
+  }));
+  const output = {
+    ok: false,
+    status: "partial",
+    error: { code: "SANDBOX_DENIED", message: "Sandbox denied command execution" },
+    data: command,
+  };
+  const denial = sandboxDeniedSettlement("bash", output);
+  assert.equal(denial?.outcome, "failed");
+  await current.settleCallExecution({
+    attemptId: planned.attemptId,
+    callId: "call",
+    effectId: planned.effectId,
+    modelOutput: { type: "json", value: toJsonValue(output) },
+    ...denial!,
+  });
+
+  const view = (await session.load()).view;
+  assert.equal(view.calls.call?.status, "settled");
+  assert.equal(view.calls.call?.outcome, "failed");
+  assert.equal(Object.values(view.attempts).length, 1);
+  await executor.close();
+});
+
+test("terminal stdin reviews the actual launch, while polling and denied-read drift have distinct outcomes", async (t) => {
+  const runtime = codexExecutor("ask-for-approval");
+  t.after(() => runtime.close());
+  const launch = {
+    callId: "launch",
+    attemptId: "launch:1",
+    command: { command: "cat", tty: true, workdir: "/workspace" },
+    workspaceGeneration: "generation",
+    sandboxed: true,
+    permissionProfile: workspace,
+    escalated: true,
+  };
+  const process = await runtime.tools.services.commands.start(
+    { tty: true, launch, tokens: 50, yieldMs: 250 },
+    async (io) => {
+      await new Promise<void>((resolve) => {
+        io.signal.addEventListener("abort", () => resolve(), { once: true });
+      });
+      return { termination: { type: "exit", exitCode: 0 }, stdout: "", stderr: "" };
+    },
+  );
+  const id = process.output.session_id!;
+  const plan = async (executor: CodexExecutionPlane, stdin: string) => {
+    const { session } = await callFixture({ session_id: id, stdin });
+    return executor.freezePlan((await session.load()).view, "call", [], "policy");
+  };
+  const reviewed = await plan(runtime, "hello\n");
+  assert.equal(reviewed.decision.type, "approval");
+  assert.match(reviewed.decision.request.prompt, /cat/);
+  assert.match(reviewed.decision.request.prompt, /hello/);
+  assert.equal((await plan(runtime, "")).decision.type, "allow");
+  assert.equal((await plan(runtime, "\0")).decision.type, "deny");
+  const tighter: PermissionProfile = {
+    type: "managed",
+    fileSystem: {
+      type: "restricted",
+      entries: [
+        { path: "/", access: "read" },
+        { path: "/workspace/private", access: "deny" },
+      ],
+    },
+    network: { type: "managed", endpoints: [] },
+  };
+  const restricted = createCodexExecutionPlane({
+    authorizationMode: "full-access",
+    sessionServices: runtime.tools.services,
+    workspacePermissionProfile: tighter,
+  });
+  const narrowed = createCodexExecutionPlane({
+    authorizationMode: "ask-for-approval",
+    sessionServices: runtime.tools.services,
+    workspacePermissionProfile: tighter,
+  });
+  assert.equal((await plan(narrowed, "hello")).decision.type, "deny");
+  assert.equal((await plan(restricted, "hello")).decision.type, "allow");
+});
+
+test("a forged TypeScript permit cannot reach host I/O", async () => {
+  const input = { command: "pwd" };
+  const { session } = await callFixture(input);
+  const executor = codexExecutor("ask-for-approval");
+  const plan = await executor.freezePlan((await session.load()).view, "call", [], "policy");
+  const forged = {
+    action: plan.action,
+    actionDigest: canonicalDigest(plan.action),
+    attemptId: "attempt",
+    authority: plan.authority,
+    authorityDigest: canonicalDigest(plan.authority),
+    callId: "call",
+    policyRevision: "policy",
+    sandboxProfile: "workspace",
+    workspaceGeneration: "generation",
+  } as unknown as ExecutionPermit;
+  let invocations = 0;
+  await assert.rejects(
+    executor.tools.executeTerminal(forged, input, undefined, async () => {
+      invocations += 1;
+      return { type: "exit", exitCode: 0, stdout: "", stderr: "" };
+    }),
+    /execution permit does not match the frozen execution plan/,
+  );
+  assert.equal(invocations, 0);
+  await executor.close();
+});
+
+test("already covered authority settles the permission request without creating a reusable grant", async () => {
+  const input = {
+    permissions: { file_system: { write: ["/workspace/notes.txt"] } },
+    reason: "Update a workspace note.",
+  };
+  const { session } = await callFixture(input, "request_permissions");
+  const executor = codexExecutor("full-access");
+  try {
+    const plan = await executor.freezePlan((await session.load()).view, "call", [], "policy");
+    await execution(session, 1).planCallExecution({ ...executionInput(plan), decision: plan.decision });
+    const { view } = await session.load();
+    assert.equal(view.calls.call?.outcome, "completed");
+    assert.deepEqual(Object.keys(view.permissionGrants), []);
+    assert.deepEqual(view.calls.call?.output, { scope: "turn", permissions: {} });
+  } finally {
+    await executor.close();
+  }
+});
+
+test("request_permissions grants are absent before approval and obey turn/session scope", async () => {
+  for (const scope of ["turn", "session"] as const) {
+    const input = {
+      permissions: { file_system: { write: ["/workspace/output.txt"] } },
+      reason: "Write the requested output.",
+    };
+    const { session } = await callFixture(input, "request_permissions");
+    const executor = codexExecutor("ask-for-approval");
+    const plan = await executor.freezePlan((await session.load()).view, "call", [], "policy");
+    assert.equal(plan.decision.type, "permission-grant");
+    const current = execution(session, 1);
+    await current.planCallExecution({ ...executionInput(plan), decision: plan.decision });
+    assert.equal(Object.keys((await session.load()).view.permissionGrants).length, 0);
+    assert.equal(Object.keys((await session.load()).view.attempts).length, 0);
+    await respond(session, plan, "accept", `accept-${scope}-grant`, scope);
+
+    const view = (await session.load()).view;
+    assert.equal(view.calls.call?.outcome, "completed");
+    assert.equal(activePermissionGrants(view, "turn").length, 1);
+    assert.equal(activePermissionGrants(view, "later-turn").length, scope === "session" ? 1 : 0);
+    assert.equal(Object.keys(view.attempts).length, 0);
+    assert.equal(Object.keys(view.effects).length, 0);
+    await executor.close();
+  }
+});
+
+test("journal-native delegation settles without a physical Attempt or Effect", async () => {
+  const { session } = await callFixture({ task_name: "child", message: "work" }, "spawn_agent");
+  const executionPlane = codexExecutor("full-access");
+  let journalInvocations = 0;
+  const view = (await session.load()).view;
+  await executionPlane.execute(
+    ["call"],
+    "turn",
+    { action: { type: "execute-calls", turnId: "turn", callIds: ["call"] }, view },
+    {
+      async resolveCall() {
+        return {
+          callId: "call",
+          toolName: "spawn_agent",
+          messages: [],
+          policyRevision: "policy",
+          authorizationMode: "full-access",
+          effectClass: "write",
+          concurrency: "shared",
+          executionKind: "journal-native",
+          async invokeJournal() {
+            journalInvocations++;
+            const output = { taskId: "task-1", childSessionId: "child-1", name: "child" };
+            return { output, modelOutput: { type: "json", value: output } };
+          },
+        };
+      },
+      async inspectEffect() {
+        throw new Error("journal-native control has no physical Effect");
+      },
+    },
+    {
+      bindExecution: async () => execution(session, 1),
+      loadView: async () => (await session.load()).view,
+    },
+  );
+  const settled = (await session.load()).view;
+  assert.equal(journalInvocations, 1);
+  assert.equal(settled.calls.call?.outcome, "completed");
+  assert.equal(Object.keys(settled.attempts).length, 0);
+  assert.equal(Object.keys(settled.effects).length, 0);
+  await executionPlane.close();
+});
+
+test("recovery preserves a completed operation's business failure and frozen model output", async () => {
+  const input = { command: "echo run" };
+  const { session } = await callFixture(input);
+  const executionPlane = codexExecutor("ask-for-approval");
+  const view = (await session.load()).view;
+  const planned = await executionPlane.freezePlan(view, "call", [], "policy");
+  const active = execution(session, 1);
+  const executionRequest = executionInput(planned);
+  await active.planCallExecution({ ...executionRequest, decision: planned.decision });
+  assert.equal((await active.claimCallEffect({ ...executionRequest, effectInput: input })).type, "claimed");
+  await active.dispatchCallEffect(executionRequest, {
+    hostExecutionId: "host:call",
+    hostIncarnation: "host",
+    hostCapabilityDigest: (await active.permitCallExecution(executionRequest)).hostCapabilityDigest,
+  });
+  const effect = Object.values((await session.load()).view.effects)[0]!;
+  const modelOutput = { type: "error-text" as const, value: "business rejected" };
+  await executionPlane.reconcile(
+    effect,
+    {
+      action: { type: "reconcile-effect", turnId: "turn", callId: "call", effectId: effect.effectId },
+      view: (await session.load()).view,
+    },
+    {
+      async resolveCall() {
+        throw new Error("recovery must use durable operation evidence");
+      },
+      async inspectEffect() {
+        return {
+          state: "completed" as const,
+          output: { ok: false, error: { code: "BUSINESS_REJECTED", message: "business rejected" } },
+          modelOutput,
+        };
+      },
+    },
+    active,
+  );
+  const settled = (await session.load()).view.calls.call;
+  assert.equal(settled?.outcome, "failed");
+  assert.deepEqual(settled?.modelOutput, modelOutput);
+  await executionPlane.close();
+});

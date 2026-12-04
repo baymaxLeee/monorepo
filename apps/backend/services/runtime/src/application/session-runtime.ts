@@ -125,6 +125,7 @@ export interface InteractionPresentationBinding {
   approval_options?: {
     accept_option_id: string;
     decline_option_id: string;
+    session_option_id?: string;
   };
 }
 
@@ -200,6 +201,9 @@ export function projectInteractionBindings(sessionId: string, view: SessionView)
           approval_options: {
             accept_option_id: binding.approvalOptions.acceptOptionId,
             decline_option_id: binding.approvalOptions.declineOptionId,
+            ...(binding.approvalOptions.sessionOptionId === undefined
+              ? {}
+              : { session_option_id: binding.approvalOptions.sessionOptionId }),
           },
         }),
   }));

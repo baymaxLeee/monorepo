@@ -1,3 +1,4 @@
+import type { ApprovalFact } from "./families/approval.js";
 import type { AttemptFact } from "./families/attempt.js";
 import type { CallFact, CallProgressRecord } from "./families/call.js";
 import type { ChildFact } from "./families/child.js";
@@ -23,6 +24,7 @@ export type Fact =
   | ContentFact
   | CallFact
   | AttemptFact
+  | ApprovalFact
   | EffectFact
   | PermissionFact
   | TaskFact

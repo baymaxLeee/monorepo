@@ -1,11 +1,12 @@
 import { canonicalDigest } from "#protocol/canonical.js";
 import type { DeliveryAdmittedData } from "#protocol/session-events/families/delivery.js";
-import type { InteractionRequest } from "#protocol/session-events/families/interaction.js";
+import type { InteractionRequest, ReviewDecision } from "#protocol/session-events/families/interaction.js";
 import { approvedGrantScope } from "#protocol/session-events/families/permission.js";
 import type { ResponseValue } from "#protocol/session-events/families/response.js";
 import { responderInAudience } from "#protocol/session-projection/selectors.js";
 import type { SessionView } from "#protocol/session-projection/tables.js";
 
+import { approvalCacheKey, approvalCacheKeyDigest } from "./clearance.js";
 import { fact, transition, type Transition } from "./commit.js";
 import { grantPermission } from "./permissions.js";
 
@@ -33,6 +34,7 @@ export interface AdmittedInteractionResponseCommand extends InteractionResponseC
 
 export const APPROVAL_ACCEPT_OPTION_ID = "accept";
 export const APPROVAL_DECLINE_OPTION_ID = "decline";
+export const APPROVAL_SESSION_OPTION_ID = "approve-for-session";
 
 /**
  * The one host-neutral approval request shape. Hosts supply only the prompt;
@@ -45,6 +47,7 @@ export function canonicalApprovalRequest(prompt: string): InteractionRequest {
     display: "confirmation",
     options: [
       { id: APPROVAL_ACCEPT_OPTION_ID, label: "Allow", style: "primary" },
+      { id: APPROVAL_SESSION_OPTION_ID, label: "Allow for session", style: "default" },
       { id: APPROVAL_DECLINE_OPTION_ID, label: "Deny", style: "default" },
     ],
   };
@@ -91,8 +94,19 @@ export function interactionResponseDecision(
     throw new Error("approval interaction does not expose the canonical accept and decline options");
   }
   if (optionId === APPROVAL_ACCEPT_OPTION_ID) return "accepted";
+  if (optionId === APPROVAL_SESSION_OPTION_ID && interaction.request.kind === "approval") return "accepted";
   if (optionId === APPROVAL_DECLINE_OPTION_ID) return "declined";
   throw new Error("approval response must select the canonical accept or decline option");
+}
+
+function approvalReviewDecision(view: SessionView, input: InteractionResponseCommand): ReviewDecision | undefined {
+  const interaction = view.interactions[input.interactionId];
+  if (interaction?.request.kind !== "approval") return undefined;
+  if (input.value?.optionId === APPROVAL_ACCEPT_OPTION_ID) return { type: "approved" };
+  if (input.value?.optionId === APPROVAL_SESSION_OPTION_ID) return { type: "approved-for-session" };
+  if (input.value?.optionId === APPROVAL_DECLINE_OPTION_ID)
+    return { type: "denied", rejection: interaction.request.prompt };
+  return undefined;
 }
 
 /**
@@ -137,6 +151,7 @@ export function admitAndSettleResponse(
     subjectRevision: input.subjectRevision,
     value: input.value,
     valueDigest,
+    reviewDecision: approvalReviewDecision(view, input),
   });
   const stale = interaction.status !== "open" || interaction.subjectRevision !== input.subjectRevision;
   const authorized = responderInAudience(interaction, input.delivery.principal);
@@ -158,6 +173,7 @@ export function admitAndSettleResponse(
     ]);
   }
   const decision = interactionResponseDecision(view, input);
+  const reviewDecision = approvalReviewDecision(view, input);
   const permission = interaction.request.kind === "permission-grant" ? interaction.permissionBinding : undefined;
   const scope = approvedGrantScope(input.value?.data);
   if (permission && decision === "accepted" && !scope) throw new Error("Invalid permission grant scope");
@@ -180,6 +196,36 @@ export function admitAndSettleResponse(
     fact("delivery.admitted", input.delivery),
     submitted,
     fact("response.admitted", { responseId: input.responseId }),
+    ...(reviewDecision?.type === "approved-for-session" &&
+    interaction.approvalBinding !== undefined &&
+    interaction.approvalPlan !== undefined
+      ? [
+          (() => {
+            const cacheKeyDigest = approvalCacheKeyDigest({
+              actionDigest: interaction.approvalBinding.actionDigest,
+              authorityDigest: interaction.approvalBinding.authorityDigest,
+              toolName: view.calls[interaction.approvalBinding.callId]?.capability.name,
+            });
+            return fact("approval.granted", {
+              grantId: `approval_${canonicalDigest({
+                cacheKeyDigest,
+                policyRevision: interaction.approvalBinding.policyRevision,
+                responseId: input.responseId,
+              })}`,
+              sourceInteractionId: interaction.interactionId,
+              sourceResponseId: input.responseId,
+              cacheKey: approvalCacheKey({
+                actionDigest: interaction.approvalBinding.actionDigest,
+                authorityDigest: interaction.approvalBinding.authorityDigest,
+                toolName: view.calls[interaction.approvalBinding.callId]?.capability.name ?? "unknown",
+              }),
+              cacheKeyDigest,
+              policyRevision: interaction.approvalBinding.policyRevision,
+              expiresAt: interaction.expiresAt,
+            });
+          })(),
+        ]
+      : []),
     fact("interaction.settled", {
       cause: { responseId: input.responseId },
       interactionId: input.interactionId,

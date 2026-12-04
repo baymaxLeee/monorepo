@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { conforming, envelopeOf, id, jsonValue, known } from "../common.js";
 import type { Envelope, JsonValue } from "../envelope.js";
+import { reviewDecisionSchema, type ReviewDecision } from "./interaction.js";
 
 /** A person's answer. A sign-in callback's response carries none: its payload stays private. */
 export interface ResponseValue {
@@ -29,6 +30,7 @@ export interface ResponseSubmittedData {
   readonly idempotencyKey: string;
   readonly valueDigest: string;
   readonly value?: ResponseValue;
+  readonly reviewDecision?: ReviewDecision;
 }
 
 /** The payload of `response.admitted`: the session accepted a submitted response. */
@@ -87,6 +89,7 @@ export const responseSchemas = {
           })
           .optional(),
         valueDigest: z.string().min(1),
+        reviewDecision: reviewDecisionSchema.optional(),
       }),
     ),
   ),

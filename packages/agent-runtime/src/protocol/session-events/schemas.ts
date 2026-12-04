@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import type { FactType, ProgressType } from "./catalog.js";
+import { approvalSchemas } from "./families/approval.js";
 import { attemptSchemas } from "./families/attempt.js";
 import { callProgressSchemas, callSchemas } from "./families/call.js";
 import { childSchemas } from "./families/child.js";
@@ -25,6 +26,7 @@ export const FACT_SCHEMAS = {
   ...contentSchemas,
   ...callSchemas,
   ...attemptSchemas,
+  ...approvalSchemas,
   ...effectSchemas,
   ...permissionSchemas,
   ...taskSchemas,

@@ -463,6 +463,7 @@ services:
       SANDBOX_RUNTIME: runsc
       SANDBOX_IMAGE: ${IMAGE_REGISTRY:?IMAGE_REGISTRY is required}/sandbox-runtime:${IMAGE_TAG:-main}
       SANDBOX_EGRESS_GATEWAY_URL: unix:///run/egress/proxy.sock
+      SANDBOX_EGRESS_AUTH_SECRET: ${SANDBOX_EGRESS_AUTH_SECRET:?SANDBOX_EGRESS_AUTH_SECRET is required}
       SANDBOX_EGRESS_SOCKET_VOLUME: monorepo-sandbox-egress
       SANDBOX_MAX_SANDBOXES: "8"
     volumes:
@@ -486,8 +487,8 @@ services:
   sandbox-proxy:
     image: ${IMAGE_REGISTRY:?IMAGE_REGISTRY is required}/sandbox-proxy:${IMAGE_TAG:-main}
     environment:
-      SANDBOX_EGRESS_MODE: ${SANDBOX_EGRESS_MODE-allowlist}
-      SANDBOX_EGRESS_EXTRA_DOMAINS: ${SANDBOX_EGRESS_EXTRA_DOMAINS:-}
+      SANDBOX_EGRESS_MODE: ${SANDBOX_EGRESS_MODE-public}
+      SANDBOX_EGRESS_AUTH_SECRET: ${SANDBOX_EGRESS_AUTH_SECRET:?SANDBOX_EGRESS_AUTH_SECRET is required}
     volumes:
       - sandbox_egress:/run/egress
     networks: [sandbox_egress]

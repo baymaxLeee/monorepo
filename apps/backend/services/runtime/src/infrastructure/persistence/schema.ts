@@ -608,6 +608,7 @@ export const sessionResponses = pgTable(
     idempotencyKey: text("idempotency_key").notNull(),
     valueDigest: text("value_digest").notNull(),
     valueJson: jsonb("value_json").$type<unknown>(),
+    reviewDecisionJson: jsonb("review_decision_json").$type<unknown>(),
     status: text("status").notNull(),
     outcome: text("outcome"),
     reason: text("reason"),
@@ -672,6 +673,8 @@ export const sessionExecutionAttempts = pgTable(
     clearanceInteractionId: text("clearance_interaction_id"),
     sandboxProfile: text("sandbox_profile").notNull(),
     workspaceGeneration: text("workspace_generation").notNull(),
+    planJson: jsonb("plan_json").$type<unknown>().notNull(),
+    hostCapabilityDigest: text("host_capability_digest").notNull(),
     status: text("status").notNull(),
     outcome: text("outcome"),
     outputJson: jsonb("output_json").$type<unknown>(),
@@ -824,6 +827,61 @@ export const sessionPermissionGrants = pgTable(
   ],
 );
 
+export const sessionApprovalGrants = pgTable(
+  "session_approval_grants",
+  {
+    id: text("id").notNull(),
+    sessionId: text("session_id")
+      .notNull()
+      .references(() => sessions.id, { onDelete: "cascade" }),
+    sourceInteractionId: text("source_interaction_id").notNull(),
+    sourceResponseId: text("source_response_id").notNull(),
+    cacheKeyJson: jsonb("cache_key_json").$type<unknown>().notNull(),
+    cacheKeyDigest: text("cache_key_digest").notNull(),
+    policyRevision: text("policy_revision").notNull(),
+    status: text("status").notNull(),
+    expiresAt: timestamp("expires_at", { mode: "date", withTimezone: true, precision: 6 }),
+    reason: text("reason"),
+    introducedPosition: bigint("introduced_position", { mode: "number" }).notNull(),
+    introducedIndex: bigint("introduced_index", { mode: "number" }).notNull(),
+    closedPosition: bigint("closed_position", { mode: "number" }),
+    closedIndex: bigint("closed_index", { mode: "number" }),
+    startedAt: timestamp("started_at", { mode: "date", withTimezone: true, precision: 6 }).notNull(),
+    endedAt: timestamp("ended_at", { mode: "date", withTimezone: true, precision: 6 }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.sessionId, t.id] }),
+    foreignKey({
+      columns: [t.sessionId, t.sourceInteractionId],
+      foreignColumns: [sessionInteractions.sessionId, sessionInteractions.id],
+    }),
+    foreignKey({
+      columns: [t.sessionId, t.sourceResponseId],
+      foreignColumns: [sessionResponses.sessionId, sessionResponses.id],
+    }),
+    foreignKey({
+      columns: [t.sessionId, t.introducedPosition],
+      foreignColumns: [sessionCommits.sessionId, sessionCommits.position],
+    }),
+    foreignKey({
+      columns: [t.sessionId, t.closedPosition],
+      foreignColumns: [sessionCommits.sessionId, sessionCommits.position],
+    }),
+    check("session_approval_grants_status_check", sql`${t.status} IN ('active', 'revoked')`),
+    check("session_approval_grants_introduced_position_check", sql`${t.introducedPosition} >= 0`),
+    check("session_approval_grants_introduced_index_check", sql`${t.introducedIndex} >= 0`),
+    check(
+      "session_approval_grants_closed_coordinate_check",
+      sql`(${t.closedPosition} IS NULL) = (${t.closedIndex} IS NULL)`,
+    ),
+    check(
+      "session_approval_grants_positions_check",
+      sql`${t.closedPosition} IS NULL OR (${t.closedPosition}, ${t.closedIndex}) >= (${t.introducedPosition}, ${t.introducedIndex})`,
+    ),
+    check("session_approval_grants_lifecycle_check", sql`${t.status} <> 'revoked' OR ${t.closedPosition} IS NOT NULL`),
+  ],
+);
+
 export const sessionEffects = pgTable(
   "session_effects",
   {
@@ -838,6 +896,12 @@ export const sessionEffects = pgTable(
     effectClass: text("effect_class").notNull(),
     inputDigest: text("input_digest").notNull(),
     status: text("status").notNull(),
+    hostExecutionId: text("host_execution_id"),
+    hostIncarnation: text("host_incarnation"),
+    hostCapabilityDigest: text("host_capability_digest"),
+    dispatchedPosition: bigint("dispatched_position", { mode: "number" }),
+    dispatchedIndex: bigint("dispatched_index", { mode: "number" }),
+    dispatchedAt: timestamp("dispatched_at", { mode: "date", withTimezone: true, precision: 6 }),
     outcome: text("outcome"),
     resultJson: jsonb("result_json").$type<unknown>(),
     errorJson: jsonb("error_json").$type<unknown>(),
@@ -851,7 +915,7 @@ export const sessionEffects = pgTable(
   },
   (t) => [
     primaryKey({ columns: [t.sessionId, t.id] }),
-    uniqueIndex("ux_session_effects_operation").on(t.sessionId, t.callId, t.operationId),
+    uniqueIndex("ux_session_effects_operation").on(t.sessionId, t.operationId),
     foreignKey({ columns: [t.sessionId, t.turnId], foreignColumns: [sessionTurns.sessionId, sessionTurns.id] }),
     foreignKey({ columns: [t.sessionId, t.callId], foreignColumns: [sessionCalls.sessionId, sessionCalls.id] }),
     foreignKey({
@@ -863,11 +927,23 @@ export const sessionEffects = pgTable(
       foreignColumns: [sessionCommits.sessionId, sessionCommits.position],
     }),
     foreignKey({
+      columns: [t.sessionId, t.dispatchedPosition],
+      foreignColumns: [sessionCommits.sessionId, sessionCommits.position],
+    }),
+    foreignKey({
       columns: [t.sessionId, t.closedPosition],
       foreignColumns: [sessionCommits.sessionId, sessionCommits.position],
     }),
     check("session_effects_class_check", sql`${t.effectClass} IN ('read', 'write', 'destructive', 'unknown')`),
-    check("session_effects_status_check", sql`${t.status} IN ('claimed', 'settled')`),
+    check("session_effects_status_check", sql`${t.status} IN ('claimed', 'dispatched', 'settled')`),
+    check(
+      "session_effects_dispatched_coordinate_check",
+      sql`(${t.dispatchedPosition} IS NULL) = (${t.dispatchedIndex} IS NULL)`,
+    ),
+    check(
+      "session_effects_dispatched_evidence_check",
+      sql`((${t.status} = 'claimed' OR (${t.status} = 'settled' AND ${t.outcome} <> 'completed')) AND ${t.hostExecutionId} IS NULL AND ${t.hostIncarnation} IS NULL AND ${t.hostCapabilityDigest} IS NULL AND ${t.dispatchedPosition} IS NULL AND ${t.dispatchedAt} IS NULL) OR (${t.status} <> 'claimed' AND ${t.hostExecutionId} IS NOT NULL AND ${t.hostIncarnation} IS NOT NULL AND ${t.hostCapabilityDigest} IS NOT NULL AND ${t.dispatchedPosition} IS NOT NULL AND ${t.dispatchedAt} IS NOT NULL)`,
+    ),
     check("session_effects_introduced_position_check", sql`${t.introducedPosition} >= 0`),
     check("session_effects_introduced_index_check", sql`${t.introducedIndex} >= 0`),
     check("session_effects_closed_index_check", sql`${t.closedIndex} IS NULL OR ${t.closedIndex} >= 0`),
@@ -884,6 +960,31 @@ export const sessionEffects = pgTable(
       "session_effects_lifecycle_check",
       sql`${t.status} <> 'settled' OR (${t.closedPosition} IS NOT NULL AND ${t.outcome} IS NOT NULL)`,
     ),
+  ],
+);
+
+export const sessionHostOperations = pgTable(
+  "session_host_operations",
+  {
+    sessionId: text("session_id")
+      .notNull()
+      .references(() => sessions.id, { onDelete: "cascade" }),
+    operationId: text("operation_id").notNull(),
+    inputDigest: text("input_digest").notNull(),
+    hostExecutionId: text("host_execution_id").notNull(),
+    hostIncarnation: text("host_incarnation").notNull(),
+    hostCapabilityDigest: text("host_capability_digest").notNull(),
+    state: text("state").notNull(),
+    outputJson: jsonb("output_json").$type<unknown>(),
+    modelOutputJson: jsonb("model_output_json").$type<unknown>(),
+    errorJson: jsonb("error_json").$type<unknown>(),
+    dispatchedAt: timestamp("dispatched_at", { mode: "date", withTimezone: true, precision: 6 }).notNull(),
+    endedAt: timestamp("ended_at", { mode: "date", withTimezone: true, precision: 6 }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.sessionId, t.operationId] }),
+    check("session_host_operations_state_check", sql`${t.state} IN ('running', 'completed', 'failed', 'cancelled')`),
+    check("session_host_operations_terminal_check", sql`${t.state} = 'running' OR ${t.endedAt} IS NOT NULL`),
   ],
 );
 

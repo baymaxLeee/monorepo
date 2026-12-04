@@ -14,6 +14,16 @@ export interface EffectClaimedData {
   readonly inputDigest: string;
 }
 
+/** Durable evidence that the Host accepted ownership of the operation. This
+ * does not claim that an external side effect definitely happened; terminal
+ * Host evidence owns that answer. */
+export interface EffectDispatchedData {
+  readonly effectId: string;
+  readonly hostExecutionId: string;
+  readonly hostIncarnation: string;
+  readonly hostCapabilityDigest: string;
+}
+
 export type EffectOutcome = "completed" | "failed" | "unknown";
 
 export interface EffectSettledData {
@@ -25,8 +35,9 @@ export interface EffectSettledData {
 }
 
 export type EffectClaimed = Envelope<"effect.claimed", EffectClaimedData>;
+export type EffectDispatched = Envelope<"effect.dispatched", EffectDispatchedData>;
 export type EffectSettled = Envelope<"effect.settled", EffectSettledData>;
-export type EffectFact = EffectClaimed | EffectSettled;
+export type EffectFact = EffectClaimed | EffectDispatched | EffectSettled;
 
 export const effectSchemas = {
   "effect.claimed": envelopeOf(
@@ -39,6 +50,17 @@ export const effectSchemas = {
         effectId: id,
         inputDigest: z.string().min(1),
         operationId: z.string().min(1),
+      }),
+    ),
+  ),
+  "effect.dispatched": envelopeOf(
+    "effect.dispatched",
+    conforming<EffectDispatchedData>()(
+      z.object({
+        effectId: id,
+        hostCapabilityDigest: z.string().min(1),
+        hostExecutionId: z.string().min(1),
+        hostIncarnation: z.string().min(1),
       }),
     ),
   ),

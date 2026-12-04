@@ -44,6 +44,7 @@ function attempt(): SandboxAttempt {
   processId++;
   return {
     attempt: 1,
+    environmentId: "cloud",
     sandboxed: true,
     permissionProfile,
     process: { processId, entryId: `cloud-test-${processId}` },

@@ -20,6 +20,7 @@ export type Family =
   | "content"
   | "call"
   | "attempt"
+  | "approval"
   | "effect"
   | "permission"
   | "task"
@@ -132,6 +133,8 @@ export const FACT_CATALOG: { readonly [TType in Fact["type"]]: FactDescriptor } 
   "attempt.prepared": { family: "attempt", idField: "attemptId", role: "introduces" },
   "attempt.settled": { family: "attempt", idField: "attemptId", role: "terminal" },
   "attempt.started": { family: "attempt", idField: "attemptId", role: "updates" },
+  "approval.granted": { family: "approval", idField: "grantId", role: "introduces" },
+  "approval.revoked": { family: "approval", idField: "grantId", role: "record" },
   "call.requested": { family: "call", idField: "callId", role: "introduces" },
   "call.settled": { family: "call", idField: "callId", role: "terminal" },
   "call.started": { family: "call", idField: "callId", role: "updates" },
@@ -144,6 +147,7 @@ export const FACT_CATALOG: { readonly [TType in Fact["type"]]: FactDescriptor } 
   "delivery.consumed": { family: "delivery", idField: "deliveryId", role: "updates" },
   "delivery.settled": { family: "delivery", idField: "deliveryId", role: "terminal" },
   "effect.claimed": { family: "effect", idField: "effectId", role: "introduces" },
+  "effect.dispatched": { family: "effect", idField: "effectId", role: "updates" },
   "effect.settled": { family: "effect", idField: "effectId", role: "terminal" },
   "interaction.opened": { family: "interaction", idField: "interactionId", role: "introduces" },
   "interaction.settled": { family: "interaction", idField: "interactionId", role: "terminal" },

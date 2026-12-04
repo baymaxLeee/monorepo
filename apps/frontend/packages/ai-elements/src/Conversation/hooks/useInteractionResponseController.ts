@@ -29,6 +29,7 @@ export interface InteractionPresentationBinding {
   readonly approvalOptions?: {
     readonly acceptOptionId: string;
     readonly declineOptionId: string;
+    readonly sessionOptionId?: string;
   };
 }
 

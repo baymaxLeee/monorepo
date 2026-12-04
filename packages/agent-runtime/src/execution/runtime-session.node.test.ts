@@ -28,6 +28,7 @@ import {
   type RuntimeTurnAttemptRecord,
   type RuntimeTurnAttemptSettlement,
 } from "./journal.js";
+import { historyPrefixDigest, sessionModelHistory } from "./session-model-messages.js";
 
 class ConflictingJournal implements RuntimeSessionJournal<SessionView> {
   private readonly view = emptySessionView();
@@ -275,6 +276,22 @@ test("client result admission settles its claimed Effect, Attempt and Call in on
       "policy",
       "browser",
       "workspace",
+      "ask-for-approval",
+      {
+        id: "test",
+        location: "local",
+        workspace: {
+          root: "/workspace",
+          access: "read-write",
+          isolation: "direct",
+          persistence: "host",
+          externalSources: "unavailable",
+        },
+        network: { access: "disabled", protocols: [] },
+        process: { shell: true, lifetime: "session", backgroundServices: "session-scoped" },
+        deliverables: "workspace-reference",
+        permissions: { profileId: "browser", enforcement: "managed", authorizationMode: "ask-for-approval" },
+      },
     );
     const plan = {
       callId: "client",
@@ -286,6 +303,12 @@ test("client result admission settles its claimed Effect, Attempt and Call in on
     };
     await execution.startCallExecution(plan);
     await execution.claimCallEffect({ ...plan, effectInput: {} });
+    const permit = await execution.permitCallExecution(plan);
+    await execution.dispatchCallEffect(plan, {
+      hostExecutionId: `test:${execution.effectId(plan.callId, 1)}`,
+      hostIncarnation: "runtime-session-test",
+      hostCapabilityDigest: permit.hostCapabilityDigest,
+    });
     const before = (await session.load()).view;
     const interaction = Object.values(before.interactions)[0]!;
     const attempt = Object.values(before.attempts)[0]!;
@@ -425,6 +448,12 @@ test("Context checkpoint settles an existing ContextChange in the same store com
     transition([
       fact("session.started", {}),
       fact("turn.started", { cause: { policy: "test" }, follows: null, turnId: "turn" }),
+      fact("delivery.admitted", { deliveryId: "message-1", principal: { type: "user", id: "user" } }),
+      fact("delivery.consumed", {
+        deliveryId: "message-1",
+        turnId: "turn",
+        parts: [{ kind: "text", text: "original" }],
+      }),
       fact("context.started", {
         changeId: "context",
         kind: "compaction",
@@ -433,6 +462,8 @@ test("Context checkpoint settles an existing ContextChange in the same store com
       }),
     ]),
   );
+  const { view: source } = await session.load();
+  const cursor = "delivery:message-1";
   const checkpoint: RuntimeContextCheckpointRecord = {
     changeId: "context",
     turnId: "turn",
@@ -441,13 +472,13 @@ test("Context checkpoint settles an existing ContextChange in the same store com
     triggerInputTokens: 42_000,
     checkpoint: {
       expectedRevision: null,
-      coveredThroughMessageId: "message-1",
+      coveredThroughMessageId: cursor,
       estimatedTokens: 1_024,
       state: { version: "runtime-context-v1", summary: "durable summary" },
     },
     binding: {
-      sourceHistoryRevision: 7,
-      sourceHistoryDigest: "history",
+      sourceHistoryRevision: source.position,
+      sourceHistoryDigest: historyPrefixDigest(sessionModelHistory(source), cursor)!,
       instructionDigest: "instructions",
       toolCatalogDigest: "catalog",
       workspaceDigest: "workspace",
@@ -455,6 +486,17 @@ test("Context checkpoint settles an existing ContextChange in the same store com
     },
   };
 
+  await assert.rejects(
+    session.commitContextCheckpoint(
+      { at: "2026-12-02T00:00:01.000Z", commitId: "stale" },
+      {
+        ...checkpoint,
+        binding: { ...checkpoint.binding, sourceHistoryDigest: "different selected prefix" },
+      },
+    ),
+    /history changed/,
+  );
+  assert.equal(store.checkpoints.length, 0);
   await session.commitContextCheckpoint({ at: "2026-12-02T00:00:01.000Z", commitId: "context:completed" }, checkpoint);
 
   assert.deepEqual(

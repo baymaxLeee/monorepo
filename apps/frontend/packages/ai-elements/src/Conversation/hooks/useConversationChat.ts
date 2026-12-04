@@ -303,6 +303,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
           approvalOptions: binding.approval_options && {
             acceptOptionId: binding.approval_options.accept_option_id,
             declineOptionId: binding.approval_options.decline_option_id,
+            sessionOptionId: binding.approval_options.session_option_id,
           },
         }),
       ),

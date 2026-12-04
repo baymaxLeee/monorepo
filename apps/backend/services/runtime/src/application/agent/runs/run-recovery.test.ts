@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { RUNTIME_CONTEXT_PROJECTION_VERSION } from "@repo/agent-runtime";
+
 import type { ToolCatalog } from "../tools/catalog.js";
 import type { TurnCapabilities } from "./capabilities.js";
 import type { CloudRecoveryClaim, TurnRecoveryBoundary } from "./physical.js";
@@ -33,7 +35,7 @@ const boundary: TurnRecoveryBoundary = {
   instructionDigest: "2".repeat(64),
   toolCatalogDigest: "3".repeat(64),
   workspaceDigest: "4".repeat(64),
-  compactorVersion: "runtime-context-projection-v2",
+  compactorVersion: RUNTIME_CONTEXT_PROJECTION_VERSION,
   remoteBinding: "remote",
   snapshot: {
     schemaVersion: 1,

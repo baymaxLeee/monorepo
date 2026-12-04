@@ -1,9 +1,12 @@
+import type { ExecutionEnvironment } from "../context/environment.js";
 import {
   executionPermit,
   type ExecutionPlan,
   type ExecutionPermit,
   type ExecutionPolicyDecision,
-} from "../execution/atomic/permit.js";
+} from "../execution/authorization/permit.js";
+import { CODEX_EXECUTION_CONTRACT_REVISION } from "../execution/contract.js";
+import type { AuthorizationMode } from "../execution/policy/authorization-mode.js";
 import { canonicalDigest } from "../protocol/canonical.js";
 import type {
   ErrorInfo,
@@ -16,12 +19,13 @@ import type {
   ValueReference,
 } from "../protocol/session-events/index.js";
 import type { SessionView } from "../protocol/session-projection/index.js";
+import { callModelRun } from "../protocol/session-projection/selectors.js";
 import type { RuntimeTurnAttemptSession } from "./journal-session.js";
 import { planExecution, resumeApprovedExecution, settleExecutionAttempt } from "./machine/attempts.js";
 import { callRequested, callSettled, toJsonObject, toJsonValue } from "./machine/call-facts.js";
 import { commitTransitions, fact, transition } from "./machine/commit.js";
 import type { Transition } from "./machine/commit.js";
-import { claimEffect, settleEffect, type ClaimEffectResult } from "./machine/effects.js";
+import { claimEffect, settleEffect, dispatchEffect, type ClaimEffectResult } from "./machine/effects.js";
 import { modelRunSettledFacts } from "./machine/facts.js";
 import { receiveTaskMessages, steer } from "./machine/transitions.js";
 
@@ -113,10 +117,10 @@ export interface RuntimeCallExecutionInput {
   readonly effectClass: "read" | "write" | "destructive" | "unknown";
   readonly operationId: string;
   readonly policy: string;
-  readonly sandboxDenial?: "retry-exact-file-with-approval" | "terminal";
 }
 
 export interface RuntimeCallExecutionSettlement {
+  readonly physicalOutcome?: "completed" | "failed" | "unknown";
   readonly callId: string;
   readonly attemptId?: string;
   readonly effectId?: string;
@@ -128,6 +132,24 @@ export interface RuntimeCallExecutionSettlement {
   readonly modelOutput?: ModelToolOutput;
   readonly modelOutputRef?: ValueReference;
   readonly resultProviderOptions?: JsonObject;
+}
+
+function requireExecutionInputMatchesAttempt(view: SessionView, attemptId: string, input: RuntimeCallExecutionInput) {
+  const attempt = view.attempts[attemptId];
+  if (attempt?.status !== "running" || attempt.callId !== input.callId) {
+    throw new Error(`Attempt ${attemptId} is not the running owner of Call ${input.callId}`);
+  }
+  const plan = attempt.plan;
+  if (
+    canonicalDigest(input.action) !== plan.actionDigest ||
+    canonicalDigest(input.authority) !== plan.authorityDigest ||
+    input.policy !== plan.policyRevision ||
+    input.operationId !== plan.operationId ||
+    input.effectClass !== plan.effectClass
+  ) {
+    throw new Error(`Attempt ${attemptId} does not match its persisted execution plan`);
+  }
+  return attempt;
 }
 
 function isoNow(): string {
@@ -163,7 +185,18 @@ export class SessionExecution {
     readonly policyRevision: string,
     readonly sandboxProfile: string,
     readonly workspaceGeneration: string,
+    readonly authorizationMode: AuthorizationMode,
+    readonly environment: ExecutionEnvironment,
   ) {}
+
+  private hostCapabilityDigest() {
+    return canonicalDigest({
+      executionContractRevision: CODEX_EXECUTION_CONTRACT_REVISION,
+      environment: this.environment,
+      policyRevision: this.policyRevision,
+      sandboxProfile: this.sandboxProfile,
+    });
+  }
 
   receiveTaskMessages(deliveryIds: readonly string[]) {
     return this.session.transition(
@@ -372,7 +405,7 @@ export class SessionExecution {
             throw new Error(`Interaction ${interaction.interactionId} does not belong to Call ${call.callId}`);
           }
           if (interaction.request.kind === "approval" || interaction.request.kind === "permission-grant") {
-            throw new Error("Execution approvals must be planned by the AtomicToolExecutor");
+            throw new Error("Execution approvals must be planned by the CodexToolOrchestrator");
           }
           responseFacts.push(
             fact("interaction.opened", {
@@ -488,21 +521,37 @@ export class SessionExecution {
       }
       if (existing !== undefined) throw new Error(`Attempt ${attemptId} is already terminal`);
       const plan: ExecutionPlan = {
+        sessionId: this.session.sessionId,
+        turnId: this.turnId,
+        modelRunId: callModelRun(view, view.calls[input.callId]!) ?? null,
         action: input.action,
         authority: input.authority,
         callId: input.callId,
         policyRevision: input.policy,
-        sandboxDenial: input.sandboxDenial,
         sandboxProfile:
           input.decision.type === "approval"
             ? (view.interactions[input.decision.interactionId]?.approvalPlan?.sandboxProfile ?? this.sandboxProfile)
             : this.sandboxProfile,
         workspaceGeneration: this.workspaceGeneration,
+        operationId: input.operationId,
+        effectClass: input.effectClass,
+        hostCapabilityDigest: this.hostCapabilityDigest(),
+        executionContractRevision: CODEX_EXECUTION_CONTRACT_REVISION,
+        authorizationMode: this.authorizationMode,
+        environment: this.environment,
       };
       if (input.decision.type === "approval") {
         const exact = view.interactions[input.decision.interactionId];
         if (exact?.status === "open") return { replayOf: exact.interactionId };
         if (exact?.outcome === "accepted") {
+          if (
+            !exact.approvalPlan ||
+            input.policy !== this.policyRevision ||
+            exact.approvalPlan.hostCapabilityDigest !== this.hostCapabilityDigest() ||
+            exact.approvalPlan.executionContractRevision !== CODEX_EXECUTION_CONTRACT_REVISION ||
+            exact.approvalPlan.operationId !== input.operationId
+          )
+            throw new Error("Approved execution no longer matches the active security contract");
           // Another physical owner may accept the Interaction after the
           // pre-read above. Do not publish Attempt facts under the stable
           // approval-opening commit identity; the next plan pass resumes it
@@ -511,7 +560,7 @@ export class SessionExecution {
           return withPolicyReviewSettlement(
             resumeApprovedExecution(view, {
               attemptId,
-              plan,
+              callId: input.callId,
               turnAttemptEpoch: this.turnAttemptEpoch,
             }),
           );
@@ -563,9 +612,11 @@ export class SessionExecution {
       operationId: input.operationId,
     });
     if (claimed.type !== "claimed") return claimed;
+    requireExecutionInputMatchesAttempt(projection.view, input.attemptId ?? this.attemptId(input.callId), input);
     const result = await this.session.transition(
       { at: input.at ?? isoNow(), commitId: `${input.effectId ?? this.effectId(input.callId)}:claimed` },
       (view) => {
+        requireExecutionInputMatchesAttempt(view, input.attemptId ?? this.attemptId(input.callId), input);
         const current = claimEffect(view, {
           attemptId: input.attemptId ?? this.attemptId(input.callId),
           callId: input.callId,
@@ -603,21 +654,30 @@ export class SessionExecution {
   async permitCallExecution(input: RuntimeCallExecutionInput): Promise<ExecutionPermit> {
     const { view } = await this.session.load();
     const attemptId = input.attemptId ?? this.attemptId(input.callId);
-    const attempt = view.attempts[attemptId];
-    return executionPermit(
-      view,
-      {
-        action: input.action,
-        authority: input.authority,
-        callId: input.callId,
-        policyRevision: input.policy,
-        sandboxProfile: attempt?.sandboxProfile ?? this.sandboxProfile,
-        sandboxDenial: input.sandboxDenial,
-        workspaceGeneration: this.workspaceGeneration,
-      },
-      attemptId,
-      input.effectId ?? this.effectId(input.callId),
-    );
+    requireExecutionInputMatchesAttempt(view, attemptId, input);
+    if (view.attempts[attemptId]?.plan.hostCapabilityDigest !== this.hostCapabilityDigest())
+      throw new Error("Execution authority changed before physical dispatch");
+    return executionPermit(view, attemptId, input.effectId ?? this.effectId(input.callId));
+  }
+
+  async dispatchCallEffect(
+    input: RuntimeCallExecutionInput & { readonly at?: string },
+    evidence: {
+      readonly hostExecutionId: string;
+      readonly hostIncarnation: string;
+      readonly hostCapabilityDigest: string;
+    },
+  ) {
+    const effectId = input.effectId ?? this.effectId(input.callId);
+    return this.session.transition({ at: input.at ?? isoNow(), commitId: `${effectId}:started` }, (view) => {
+      const effect = view.effects[effectId];
+      if (effect?.status === "dispatched") return { replayOf: effectId };
+      const attempt = requireExecutionInputMatchesAttempt(view, input.attemptId ?? this.attemptId(input.callId), input);
+      if (evidence.hostCapabilityDigest !== attempt.plan.hostCapabilityDigest) {
+        throw new Error("host start evidence does not match the frozen capability");
+      }
+      return dispatchEffect(view, effectId, evidence);
+    });
   }
 
   settleCallExecution(input: RuntimeCallExecutionSettlement & { readonly at?: string }) {
@@ -627,11 +687,12 @@ export class SessionExecution {
       if (view.attempts[attemptId]?.status === "settled") return { replayOf: attemptId };
       const effect = view.effects[effectId];
       const effectTransition: Transition | undefined =
-        effect?.status === "claimed"
+        effect?.status === "claimed" || effect?.status === "dispatched"
           ? settleEffect(
               view,
               effectId,
-              input.outcome === "completed" ? "completed" : input.outcome === "unknown" ? "unknown" : "failed",
+              input.physicalOutcome ??
+                (input.outcome === "completed" ? "completed" : input.outcome === "unknown" ? "unknown" : "failed"),
               {
                 error: input.error,
                 result: input.output === undefined ? undefined : toJsonValue(input.output),
@@ -660,6 +721,7 @@ export class SessionExecution {
       readonly outcome: "completed" | "failed" | "rejected";
       readonly at?: string;
       readonly reason?: string;
+      readonly source: "provider" | "policy" | "journal-native";
     },
   ) {
     return this.session.transition(
@@ -671,7 +733,7 @@ export class SessionExecution {
         if (Object.values(view.attempts).some((attempt) => attempt.callId === input.callId)) {
           throw new Error(`Call ${input.callId} already has a Runtime Attempt`);
         }
-        if (call.executionOwner !== "provider" && input.outcome === "completed") {
+        if (input.outcome === "completed" && call.executionOwner !== "provider" && input.source !== "journal-native") {
           throw new Error(`Runtime Call ${input.callId} cannot complete without execution`);
         }
         return transition([

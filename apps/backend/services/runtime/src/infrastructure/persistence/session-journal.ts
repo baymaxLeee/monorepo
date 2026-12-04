@@ -3,8 +3,8 @@ import {
   emptySessionView,
   foldLine,
   isRuntimePersistenceJsonColumn,
-  projectRuntimePersistence,
-  RUNTIME_PERSISTENCE_PRIMARY_KEYS,
+  projectRuntimeSessionPersistence,
+  RUNTIME_SESSION_PERSISTENCE_PRIMARY_KEYS,
   runtimeChildDeliveryCoordinateKey,
   type AppendCommitResult,
   type RuntimePersistenceRecord,
@@ -20,6 +20,7 @@ import {
   type RuntimeTurnAttemptOwnership,
   type RuntimeTurnAttemptSettlement,
   type RuntimeContextCheckpointRecord,
+  type RuntimeHostOperationRecord,
   type SessionView,
 } from "@repo/agent-runtime";
 import type postgres from "postgres";
@@ -130,7 +131,7 @@ async function loadProjection(
 }
 
 async function upsert(sql: QuerySql, table: string, primaryKey: readonly string[], source: RuntimePersistenceRecord) {
-  if (!(table in RUNTIME_PERSISTENCE_PRIMARY_KEYS)) {
+  if (!(table in RUNTIME_SESSION_PERSISTENCE_PRIMARY_KEYS)) {
     throw new Error(`Unknown Runtime persistence table ${table}`);
   }
   const columns = Object.keys(source);
@@ -152,6 +153,65 @@ async function upsert(sql: QuerySql, table: string, primaryKey: readonly string[
 
 /** PostgreSQL implementation of the one authoritative Runtime Session commit journal. */
 export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<SessionView> {
+  async dispatchHostOperation(sessionId: string, operation: RuntimeHostOperationRecord) {
+    const sql = getSql();
+    const inserted = await sql<{ operation_id: string }[]>`INSERT INTO session_host_operations(
+      session_id,operation_id,input_digest,host_execution_id,host_incarnation,host_capability_digest,state,dispatched_at
+    ) VALUES(
+      ${sessionId},${operation.operationId},${operation.inputDigest},${operation.hostExecutionId},
+      ${operation.hostIncarnation},${operation.hostCapabilityDigest},${operation.state},${operation.dispatchedAt}
+    ) ON CONFLICT(session_id,operation_id) DO NOTHING RETURNING operation_id`;
+    const stored = await this.loadHostOperation(sessionId, operation.operationId);
+    if (!stored) throw new Error("host operation insert was not persisted");
+    return { admitted: inserted.length === 1, operation: stored };
+  }
+
+  async settleHostOperation(
+    sessionId: string,
+    operationId: string,
+    owner: Pick<RuntimeHostOperationRecord, "hostExecutionId" | "hostIncarnation">,
+    settlement: Pick<RuntimeHostOperationRecord, "state" | "output" | "modelOutput" | "error" | "endedAt">,
+  ) {
+    const sql = getSql();
+    const updated = await sql<{ operation_id: string }[]>`UPDATE session_host_operations SET
+      state=${settlement.state},
+      output_json=${settlement.output === undefined ? null : jsonParameter(sql, settlement.output as postgres.JSONValue)}::jsonb,
+      model_output_json=${settlement.modelOutput === undefined ? null : jsonParameter(sql, settlement.modelOutput as postgres.JSONValue)}::jsonb,
+      error_json=${settlement.error === undefined ? null : jsonParameter(sql, settlement.error as unknown as postgres.JSONValue)}::jsonb,
+      ended_at=${settlement.endedAt ?? new Date().toISOString()}
+      WHERE session_id=${sessionId} AND operation_id=${operationId} AND state='running'
+        AND host_execution_id=${owner.hostExecutionId} AND host_incarnation=${owner.hostIncarnation}
+      RETURNING operation_id`;
+    const stored = await this.loadHostOperation(sessionId, operationId);
+    if (!stored) throw new Error(`host operation ${operationId} was not started`);
+    if (stored.hostExecutionId !== owner.hostExecutionId || stored.hostIncarnation !== owner.hostIncarnation) {
+      throw new Error("host operation terminal write lost physical owner fencing");
+    }
+    if (updated.length === 0 && stored.state !== settlement.state)
+      throw new Error("host operation is already terminal");
+    return stored;
+  }
+
+  async loadHostOperation(sessionId: string, operationId: string): Promise<RuntimeHostOperationRecord | null> {
+    const sql = getSql();
+    const [row] = await sql<Record<string, unknown>[]>`
+      SELECT * FROM session_host_operations WHERE session_id=${sessionId} AND operation_id=${operationId}`;
+    if (!row) return null;
+    return {
+      operationId: String(row.operation_id),
+      inputDigest: String(row.input_digest),
+      hostExecutionId: String(row.host_execution_id),
+      hostIncarnation: String(row.host_incarnation),
+      hostCapabilityDigest: String(row.host_capability_digest),
+      state: String(row.state) as RuntimeHostOperationRecord["state"],
+      ...(row.output_json == null ? {} : { output: row.output_json }),
+      ...(row.model_output_json == null ? {} : { modelOutput: row.model_output_json }),
+      ...(row.error_json == null ? {} : { error: row.error_json as RuntimeHostOperationRecord["error"] }),
+      dispatchedAt: new Date(String(row.dispatched_at)).toISOString(),
+      ...(row.ended_at == null ? {} : { endedAt: new Date(String(row.ended_at)).toISOString() }),
+    };
+  }
+
   async *subscribe(sessionId: string, fromPosition: number, signal?: AbortSignal) {
     const sql = getSql();
     let onChange: (() => void) | undefined;
@@ -424,7 +484,7 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
           ${jsonParameter(sql, commit.line as unknown as postgres.JSONValue)}::jsonb, ${commit.line.at})
       `;
       const commits = [...loaded.commits, { position, digest: commit.digest, line_json: commit.line }];
-      for (const projection of projectRuntimePersistence(
+      for (const projection of projectRuntimeSessionPersistence(
         sessionId,
         loaded.projection.view,
         childDeliveryCoordinates(commits),

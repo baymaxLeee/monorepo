@@ -1,4 +1,4 @@
-import type { AuthorizationMode } from "../../execution/atomic/policy/authorization-mode.js";
+import type { AuthorizationMode } from "../../execution/policy/authorization-mode.js";
 import type { ResolvedTurnPluginSnapshot } from "../../plugins/types.js";
 
 /** Durable inputs needed to re-enter the same Kernel after ownership changes. */
@@ -26,4 +26,4 @@ export interface PersistedTurnRecoverySnapshot {
   };
 }
 
-export const RUNTIME_CONTEXT_PROJECTION_VERSION = "runtime-context-projection-v2";
+export const RUNTIME_CONTEXT_PROJECTION_VERSION = "runtime-context-projection-v3";

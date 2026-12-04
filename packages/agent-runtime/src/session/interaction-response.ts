@@ -56,7 +56,7 @@ export function resolveInteractionResponse(
     const attempt = attempts[0];
     const effects = Object.values(view.effects).filter(
       (effect) =>
-        effect.callId === call.callId && effect.attemptId === attempt?.attemptId && effect.status === "claimed",
+        effect.callId === call.callId && effect.attemptId === attempt?.attemptId && effect.status === "dispatched",
     );
     const effect = effects[0];
     if (
@@ -65,7 +65,8 @@ export function resolveInteractionResponse(
       attempt.ordinal !== interaction.subjectRevision ||
       effects.length !== 1 ||
       !effect ||
-      effect.introducedAt !== interaction.introducedAt
+      effect.dispatchedPosition === undefined ||
+      effect.dispatchedPosition < effect.introducedAt
     )
       throw new Error("client result does not own the claimed execution");
     const schema = Object.hasOwn(uiAgentClientToolSchemas, call.capability.name)

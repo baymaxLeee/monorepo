@@ -24,6 +24,7 @@ describe.skipIf(process.platform !== "darwin")("macOS OS boundary and process ow
   let processId = 0;
   const attempt = (): SandboxAttempt => ({
     attempt: 1,
+    environmentId: "desktop:test",
     sandboxed: true,
     permissionProfile: profile,
     process: { processId: ++processId, entryId: `desktop-test-${processId}` },
@@ -109,7 +110,6 @@ describe.skipIf(process.platform !== "darwin")("macOS OS boundary and process ow
       undefined,
       undefined,
       5000,
-      undefined,
       {
         tty: true,
         signal: new AbortController().signal,
@@ -139,7 +139,6 @@ describe.skipIf(process.platform !== "darwin")("macOS OS boundary and process ow
       undefined,
       undefined,
       5000,
-      undefined,
       {
         tty: false,
         signal: new AbortController().signal,
@@ -210,7 +209,6 @@ describe.skipIf(process.platform !== "darwin")("macOS OS boundary and process ow
       undefined,
       5000,
       undefined,
-      undefined,
       external,
     );
     expect(restricted.type === "exit" && restricted.exitCode !== 0).toBe(true);
@@ -224,7 +222,6 @@ describe.skipIf(process.platform !== "darwin")("macOS OS boundary and process ow
       undefined,
       5000,
       undefined,
-      undefined,
       external,
     );
     expect(approved).toMatchObject({ type: "exit", exitCode: 0, stdout: `${external}\n` });
@@ -237,7 +234,6 @@ describe.skipIf(process.platform !== "darwin")("macOS OS boundary and process ow
       undefined,
       undefined,
       5000,
-      undefined,
       undefined,
       external,
     );
@@ -363,21 +359,39 @@ describe.skipIf(process.platform !== "darwin")("macOS OS boundary and process ow
       const url = `http://127.0.0.1:${address.port}`;
       expect(await (await fetch(url)).text()).toBe("reachable");
       const result = await run("/usr/bin/curl", ["--max-time", "2", url]);
-      expect(result).toMatchObject({ type: "exit" });
-      if (result.type !== "exit") throw new Error(`unexpected result: ${result.type}`);
-      expect(result.exitCode).not.toBe(0);
+      expect(result).toMatchObject({
+        type: "sandbox-violation",
+        violation: {
+          type: "network",
+          environmentId: "desktop:test",
+          host: "127.0.0.1",
+          port: address.port,
+          protocol: "http",
+        },
+      });
       expect(result.stdout).not.toContain("reachable");
       expect(hits).toBe(1);
 
-      const enabled = applyAdditionalPermissions(profile, { network: { enabled: true } });
-      const granted = await sandbox.execute({ ...attempt(), permissionProfile: enabled }, "/usr/bin/curl", [
+      const endpoint = applyAdditionalPermissions(profile, {
+        network: {
+          endpoints: [
+            {
+              environmentId: "desktop:test",
+              host: "127.0.0.1",
+              port: address.port,
+              protocol: "http",
+            },
+          ],
+        },
+      });
+      const granted = await sandbox.execute({ ...attempt(), permissionProfile: endpoint }, "/usr/bin/curl", [
         "--max-time",
         "2",
         url,
       ]);
       expect(granted).toMatchObject({ type: "exit", exitCode: 0, stdout: "reachable" });
       expect(hits).toBe(2);
-      const fileEscape = await sandbox.execute({ ...attempt(), permissionProfile: enabled }, "/bin/cat", [
+      const fileEscape = await sandbox.execute({ ...attempt(), permissionProfile: endpoint }, "/bin/cat", [
         join(directory, "secret"),
       ]);
       expect(fileEscape).toMatchObject({ type: "exit", exitCode: 1, stdout: "" });

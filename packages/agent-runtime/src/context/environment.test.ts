@@ -5,6 +5,7 @@ import type { ExecutionEnvironment } from "./environment.js";
 import { attachExecutionEnvironment } from "./environment.js";
 
 const environment = {
+  id: "cloud",
   location: "cloud",
   workspace: {
     root: "/workspace",

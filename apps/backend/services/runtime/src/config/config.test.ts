@@ -37,6 +37,7 @@ test("each process parses only its own configuration contract", () => {
     SANDBOX_BACKEND: "kubernetes",
     SANDBOX_RUNTIME: "runsc",
     SANDBOX_EGRESS_GATEWAY_URL: "http://sandbox-proxy:3128",
+    SANDBOX_EGRESS_AUTH_SECRET: strong("e"),
     POSTGRES_HOST: "invalid-for-runtime",
     EXA_API_KEY: "must-not-be-read",
   });

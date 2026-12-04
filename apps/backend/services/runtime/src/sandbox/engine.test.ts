@@ -106,12 +106,14 @@ test("Pod spec bounds compute, warm retention and finalization grace", () => {
     ENVIRONMENT: "development",
     SANDBOX_BACKEND: "kubernetes",
     SANDBOX_EGRESS_GATEWAY_URL: "http://sandbox-proxy:3128",
+    SANDBOX_EGRESS_AUTH_SECRET: "test-sandbox-egress-auth-secret-0001",
   });
   const pod = new Engine(kubernetes).pod(
     "sandbox-test",
     {},
     {
       SANDBOX_EGRESS_GATEWAY: kubernetes.egressGatewayUrl,
+      SANDBOX_EGRESS_AUTH_SECRET: kubernetes.egressAuthSecret,
     },
   );
   assert.equal(pod.spec.automountServiceAccountToken, false);
@@ -133,6 +135,10 @@ test("Pod spec bounds compute, warm retention and finalization grace", () => {
   assert.deepEqual(
     pod.spec.containers[0].env.find((entry) => entry.name === "SANDBOX_EGRESS_GATEWAY"),
     { name: "SANDBOX_EGRESS_GATEWAY", value: "http://sandbox-proxy:3128" },
+  );
+  assert.deepEqual(
+    pod.spec.containers[0].env.find((entry) => entry.name === "SANDBOX_EGRESS_AUTH_SECRET"),
+    { name: "SANDBOX_EGRESS_AUTH_SECRET", value: "test-sandbox-egress-auth-secret-0001" },
   );
 });
 

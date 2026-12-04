@@ -30,8 +30,8 @@ services:
       dockerfile: apps/backend/services/runtime/sandbox-assets/proxy/Dockerfile
     profiles: [sandbox]
     environment:
-      SANDBOX_EGRESS_MODE: ${SANDBOX_EGRESS_MODE-allowlist}
-      SANDBOX_EGRESS_EXTRA_DOMAINS: ${SANDBOX_EGRESS_EXTRA_DOMAINS:-}
+      SANDBOX_EGRESS_MODE: ${SANDBOX_EGRESS_MODE-public}
+      SANDBOX_EGRESS_AUTH_SECRET: ${SANDBOX_EGRESS_AUTH_SECRET:-dev-sandbox-egress-auth-secret-0001}
     volumes:
       - sandbox_egress:/run/egress
     networks: [sandbox_egress]

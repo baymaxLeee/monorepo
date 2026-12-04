@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import type { ModelMessage } from "ai";
+import type { ModelMessage, UIMessage } from "ai";
 
 import { resolveActiveContextTokens } from "./active-context.js";
-import { runtimeContextMessage, buildCompactionReplacement } from "./user-retention.js";
+import { runtimeContextMessage, buildCompactionReplacement } from "./compaction/replacement.js";
 
 test("local replacement bounds user history and keeps the summary after retained users", () => {
   const history: ModelMessage[] = [
@@ -47,6 +47,36 @@ test("remote replacement does not carry old plaintext beside the provider checkp
 
   assert.deepEqual(replacement.messages, [checkpoint, current]);
   assert.doesNotMatch(JSON.stringify(replacement.messages), /old secret-bearing transcript/);
+});
+
+test("local replacement retains durable file identity and MIME evidence", () => {
+  const history: UIMessage[] = [
+    {
+      id: "request",
+      role: "user",
+      parts: [
+        { type: "text", text: "use this reference" },
+        { type: "file", filename: "reference.png", mediaType: "image/png", url: "asset://revision-1" },
+      ],
+    },
+  ];
+  const replacement = buildCompactionReplacement({
+    history,
+    coveredThrough: 1,
+    compacted: runtimeContextMessage("summary"),
+    recent: [],
+    inputCapacity: 20_000,
+    retainUsers: true,
+  });
+  const retainedMessage = replacement.retained.selected[0];
+  assert.ok(retainedMessage && Array.isArray(retainedMessage.content));
+  const retainedFile = retainedMessage.content.find((part) => part.type === "file");
+  assert.equal(retainedFile?.type, "file");
+  assert.equal(String(retainedFile.data), "asset://revision-1");
+  const retained = JSON.stringify(replacement.retained.selected);
+  assert.match(retained, /reference\.png/);
+  assert.match(retained, /image\/png/);
+  assert.match(retained, /asset:\/\/revision-1/);
 });
 
 test("usage anchoring adds the unsampled tail and never undercuts the full projection", () => {

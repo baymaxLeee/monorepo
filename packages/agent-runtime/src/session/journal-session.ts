@@ -9,7 +9,9 @@ import {
   type RuntimeTurnAttemptSettlement,
   type RuntimeTurnAttemptOwnership,
   type RuntimeContextCheckpointRecord,
+  type RuntimeHostOperationStore,
 } from "../execution/journal.js";
+import { historyPrefixDigest, sessionModelHistory } from "../execution/session-model-messages.js";
 import { canonicalDigest } from "../protocol/canonical.js";
 import type { DeliveryAdmittedData } from "../protocol/session-events/families/delivery.js";
 import { subjectTurn } from "../protocol/session-projection/selectors.js";
@@ -194,6 +196,18 @@ export class StoredRuntimeSession extends RuntimeSession {
     super(sessionId, store);
   }
 
+  get operationStore(): RuntimeHostOperationStore {
+    const { dispatchHostOperation, settleHostOperation, loadHostOperation } = this.store;
+    if (!dispatchHostOperation || !settleHostOperation || !loadHostOperation) {
+      throw new Error("Runtime Session store has no durable host-operation capability");
+    }
+    return {
+      dispatchHostOperation: dispatchHostOperation.bind(this.store),
+      settleHostOperation: settleHostOperation.bind(this.store),
+      loadHostOperation: loadHostOperation.bind(this.store),
+    };
+  }
+
   startTurnAttempt(
     input: RuntimeSessionTransitionInput,
     attempt: RuntimeTurnAttemptRecord,
@@ -293,6 +307,13 @@ export class StoredRuntimeSession extends RuntimeSession {
         (view) => {
           const existing = view.contextChanges[checkpoint.changeId];
           if (existing?.status === "settled") return { replayOf: checkpoint.changeId };
+          if (
+            checkpoint.binding.sourceHistoryRevision > view.position ||
+            historyPrefixDigest(sessionModelHistory(view), checkpoint.checkpoint.coveredThroughMessageId) !==
+              checkpoint.binding.sourceHistoryDigest
+          ) {
+            throw new Error("Selected Session history changed before checkpoint installation");
+          }
           return transition([
             ...(existing === undefined
               ? [

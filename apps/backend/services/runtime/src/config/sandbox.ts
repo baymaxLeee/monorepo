@@ -7,6 +7,7 @@ export interface SandboxSettings {
   namespace: string;
   egressSocketVolume: string;
   egressGatewayUrl: string;
+  egressAuthSecret: string;
   cpu: number;
   memoryMiB: number;
   diskMiB: number;
@@ -45,6 +46,7 @@ export function getSandboxSettings(env: NodeJS.ProcessEnv = process.env): Sandbo
   const runtime = env.SANDBOX_RUNTIME ?? "runsc";
   if (runtime !== "runsc" && env.ENVIRONMENT !== "development") throw new Error("production sandboxes require runsc");
   const egressGatewayUrl = env.SANDBOX_EGRESS_GATEWAY_URL ?? "";
+  const egressAuthSecret = env.SANDBOX_EGRESS_AUTH_SECRET ?? "";
   if (backend === "docker") {
     if (egressGatewayUrl && egressGatewayUrl !== "unix:///run/egress/proxy.sock") {
       throw new Error("Docker egress must use the isolated Unix socket gateway");
@@ -72,6 +74,9 @@ export function getSandboxSettings(env: NodeJS.ProcessEnv = process.env): Sandbo
     }
   }
   if (env.ENVIRONMENT !== "development" && !egressGatewayUrl) throw new Error("sandbox egress gateway is required");
+  if (egressGatewayUrl && egressAuthSecret.length < 32) {
+    throw new Error("SANDBOX_EGRESS_AUTH_SECRET must contain at least 32 characters");
+  }
   return {
     port: positive("PORT", 8014),
     backend,
@@ -81,6 +86,7 @@ export function getSandboxSettings(env: NodeJS.ProcessEnv = process.env): Sandbo
     namespace: env.SANDBOX_NAMESPACE ?? "monorepo-sandboxes",
     egressSocketVolume: env.SANDBOX_EGRESS_SOCKET_VOLUME ?? "monorepo-sandbox-egress",
     egressGatewayUrl,
+    egressAuthSecret,
     cpu: positive("SANDBOX_CPUS", 1),
     memoryMiB: positive("SANDBOX_MEMORY_MIB", 512),
     diskMiB: positive("SANDBOX_DISK_MIB", 512),

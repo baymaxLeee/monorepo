@@ -3,7 +3,7 @@ import type { Usage } from "../protocol/session-events/envelope.js";
 import type { RuntimeTurnAttemptSession } from "./journal-session.js";
 import { fact, transition } from "./machine/commit.js";
 import { failChange, settleContextModelRun, startChange, startContextModelRun } from "./machine/context-changes.js";
-import { modelRunSettledFacts } from "./machine/facts.js";
+import { errorInfo, modelRunSettledFacts } from "./machine/facts.js";
 
 function usage(value: RuntimeTokenUsage): Usage {
   return {
@@ -72,8 +72,8 @@ export class RuntimeContextChangeExecution {
         }),
       ]);
     });
-    await input.claim(modelRunId);
     try {
+      await input.claim(modelRunId);
       const result = await input.invoke();
       await this.session.transition({ at: new Date().toISOString(), commitId: `${modelRunId}:completed` }, (view) =>
         view.modelRuns[modelRunId]?.status === "settled"
@@ -93,13 +93,24 @@ export class RuntimeContextChangeExecution {
       );
       return result;
     } catch (error) {
-      await this.session
-        .transition({ at: new Date().toISOString(), commitId: `${this.changeId}:failed` }, (view) =>
-          transition(failChange(view, { changeId: this.changeId, error })),
-        )
-        .catch(() => undefined);
+      if (this.options.kind === "compaction") {
+        await this.session.transition({ at: new Date().toISOString(), commitId: `${modelRunId}:failed` }, (view) =>
+          view.modelRuns[modelRunId]?.status === "settled"
+            ? { replayOf: modelRunId }
+            : transition(modelRunSettledFacts({ modelRunId, outcome: "failed", error: errorInfo(error) })),
+        );
+      } else await this.fail(error);
       throw error;
     }
+  }
+
+  async fail(error: unknown) {
+    if ((await this.session.load()).view.contextChanges[this.changeId]?.status !== "running") return;
+    await this.session.transition({ at: new Date().toISOString(), commitId: `${this.changeId}:failed` }, (view) =>
+      view.contextChanges[this.changeId]?.status === "settled"
+        ? { replayOf: this.changeId }
+        : transition(failChange(view, { changeId: this.changeId, error })),
+    );
   }
 
   private async allocateModelRunId(): Promise<string> {

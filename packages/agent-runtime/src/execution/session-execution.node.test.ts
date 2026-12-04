@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import type { ExecutionEnvironment } from "../context/environment.js";
 import { canonicalDigest } from "../protocol/canonical.js";
 import { emptySessionView, foldLine } from "../protocol/session-projection/index.js";
 import type { SessionView } from "../protocol/session-projection/tables.js";
@@ -25,6 +26,22 @@ import {
   type CreateRuntimeSessionInput,
   type RuntimeSessionProjection,
 } from "./journal.js";
+
+const testEnvironment: ExecutionEnvironment = {
+  id: "test",
+  location: "local",
+  workspace: {
+    root: "/workspace",
+    access: "read-write",
+    isolation: "direct",
+    persistence: "host",
+    externalSources: "unavailable",
+  },
+  network: { access: "disabled", protocols: [] },
+  process: { shell: true, lifetime: "session", backgroundServices: "session-scoped" },
+  deliverables: "workspace-reference",
+  permissions: { profileId: "workspace-write", enforcement: "managed", authorizationMode: "ask-for-approval" },
+};
 
 class MemoryJournal implements RuntimeSessionStore<SessionView> {
   private readonly view = emptySessionView();
@@ -121,6 +138,8 @@ test("policy review ContextChange settles atomically with its Call policy decisi
     "policy",
     "sandbox",
     "workspace",
+    "ask-for-approval",
+    testEnvironment,
   );
 
   await execution.planCallExecution({
@@ -171,12 +190,31 @@ function approvalInteractionFacts(subjectRevision: number) {
         policyRevision: "policy",
       }),
       approvalPlan: {
+        version: "codex-execution-plan-v3",
+            executionContractRevision: "codex-execution-contract-v1",
+        sessionId: "session",
+        turnId: "turn",
+        modelRunId: "model",
+        callId: "call",
+        tool: { name: "write_file", catalogRevision: "catalog" },
+        inputDigest,
         action: input,
+        actionDigest: canonicalDigest(input),
         authority,
+        authorityDigest: canonicalDigest(authority),
         policyRevision: "policy",
-        sandboxDenial: "terminal",
         sandboxProfile: "workspace-write",
         workspaceGeneration: "1",
+        hostCapabilityDigest: canonicalDigest({
+          catalogRevision: "catalog",
+          policyRevision: "policy",
+          sandboxProfile: "workspace-write",
+          workspaceGeneration: "1",
+        }),
+        effectClass: "write",
+        operationId: "call",
+        authorizationMode: "ask-for-approval",
+        environment: JSON.parse(JSON.stringify(testEnvironment)),
       },
       interactionId: "approval",
       request: canonicalApprovalRequest("Allow write?"),
@@ -206,6 +244,8 @@ test("SessionExecution owns ModelRun, Call, Attempt and Effect lifecycle", async
     "policy",
     "workspace-write",
     "1",
+    "ask-for-approval",
+    testEnvironment,
   );
   await execution.beginModelRun({
     at: "2026-12-02T00:00:01.000Z",
@@ -234,7 +274,7 @@ test("SessionExecution owns ModelRun, Call, Attempt and Effect lifecycle", async
         effectClass: "write",
         effectInput: call.input,
         operationId: call.callId,
-        policy: "test-policy",
+        policy: "policy",
       })
     ).type,
     "claimed",
@@ -285,6 +325,8 @@ test("a replacement physical attempt resumes the same logical ModelRun identity"
     "policy",
     "workspace-write",
     "1",
+    "ask-for-approval",
+    testEnvironment,
   );
   await first.beginModelRun({
     at: "2026-12-02T00:00:01.000Z",
@@ -300,6 +342,8 @@ test("a replacement physical attempt resumes the same logical ModelRun identity"
     "policy",
     "workspace-write",
     "1",
+    "ask-for-approval",
+    testEnvironment,
   );
   assert.equal(first.modelRunId(0), replacement.modelRunId(0));
   await replacement.resumeModelRun({
@@ -394,6 +438,8 @@ test("an approval cannot be bypassed and its accepted Call effect replays withou
     "policy",
     "workspace-write",
     "1",
+    "ask-for-approval",
+    testEnvironment,
   );
   await execution.beginModelRun({
     at: "2026-12-02T00:00:01.000Z",
@@ -417,7 +463,6 @@ test("an approval cannot be bypassed and its accepted Call effect replays withou
     effectClass: "write" as const,
     operationId: call.callId,
     policy: "policy",
-    sandboxDenial: "terminal" as const,
   };
   const approvalDecision = {
     type: "approval" as const,
@@ -446,7 +491,6 @@ test("an approval cannot be bypassed and its accepted Call effect replays withou
   const acceptedApproval = (await session.load()).view.interactions.approval;
   assert.equal(acceptedApproval?.status, "settled");
   assert.equal(acceptedApproval?.outcome, "accepted");
-  assert.equal(acceptedApproval?.approvalPlan?.sandboxDenial, "terminal");
   assert.equal(acceptedApproval?.origin, undefined);
   assert.ok(acceptedApproval?.cause && "responseId" in acceptedApproval.cause);
   const acceptedResponse =

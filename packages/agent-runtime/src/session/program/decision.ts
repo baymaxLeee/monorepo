@@ -57,11 +57,13 @@ export function decideSessionAction(view: Readonly<SessionView>, titleRequested 
   const turnId = turn.turnId;
   const calls = callsForTurn(view, turnId).filter((call) => call.status !== "settled");
 
-  // An uncertain external effect is always reconciled before any new work.
+  // A claimed or started external Effect is always reconciled before any new
+  // work. Claimed is a real crash boundary: the prior owner may have died
+  // before it could publish host start evidence.
   const effect = Object.values(view.effects)
     .filter(
       (candidate) =>
-        candidate.status === "claimed" &&
+        (candidate.status === "claimed" || candidate.status === "dispatched") &&
         view.calls[candidate.callId]?.executionOwner === "runtime" &&
         callTurn(view, view.calls[candidate.callId]!) === turnId,
     )
@@ -141,17 +143,6 @@ export function decideSessionAction(view: Readonly<SessionView>, titleRequested 
 
   const runtime = requested.filter((call) => call.executionOwner === "runtime");
   if (runtime.length > 0) return { type: "execute-calls", turnId, callIds: runtime.map(({ callId }) => callId) };
-
-  const sandboxRetries = calls.filter((call) => {
-    if (call.executionOwner !== "runtime" || call.status !== "running") return false;
-    const latest = Object.values(view.attempts)
-      .filter((attempt) => attempt.callId === call.callId)
-      .sort((left, right) => right.ordinal - left.ordinal)[0];
-    return latest?.status === "settled" && latest.outcome === "sandbox-denied";
-  });
-  if (sandboxRetries.length > 0) {
-    return { type: "execute-calls", turnId, callIds: sandboxRetries.map(({ callId }) => callId) };
-  }
 
   const unclaimed = Object.values(view.attempts).find(
     (attempt) =>

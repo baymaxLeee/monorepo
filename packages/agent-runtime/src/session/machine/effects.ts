@@ -76,8 +76,24 @@ export function settleEffect(
   } = {},
 ): Transition {
   const effect = view.effects[effectId];
-  if (effect === undefined || effect.status !== "claimed") {
-    throw new Error(`effect ${effectId} is not claimed`);
+  if (effect === undefined || (effect.status !== "claimed" && effect.status !== "dispatched")) {
+    throw new Error(`effect ${effectId} is not active`);
   }
   return transition([fact("effect.settled", { effectId, outcome, ...options })]);
+}
+
+export function dispatchEffect(
+  view: SessionView,
+  effectId: string,
+  input: {
+    readonly hostExecutionId: string;
+    readonly hostIncarnation: string;
+    readonly hostCapabilityDigest: string;
+  },
+): Transition {
+  const effect = view.effects[effectId];
+  if (effect === undefined || effect.status !== "claimed") {
+    throw new Error(`effect ${effectId} is not durably claimed`);
+  }
+  return transition([fact("effect.dispatched", { effectId, ...input })]);
 }

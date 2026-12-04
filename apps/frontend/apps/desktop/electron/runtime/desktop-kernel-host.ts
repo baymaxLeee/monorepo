@@ -4,7 +4,6 @@ import { fileURLToPath } from "node:url";
 
 import {
   callModelRun,
-  assertPermittedAction,
   buildAgentToolRouter,
   buildInstructionPlan,
   appendWorkspaceChangeEvent,
@@ -13,15 +12,16 @@ import {
   createMediaToolManifests,
   createModelApprovalReviewer,
   createModelRun,
+  executionPolicyRevision,
+  callPolicySettingsRevision,
   createModelStreamRetryPolicy,
   createPortableToolRegistry,
-  ExecPolicy,
-  freezeToolResultOutput,
-  isToolOutcome,
+  CodexOperationRegistry,
   permissionProfileForAuthorizationMode,
   permissionProfileIdForAuthorizationMode,
   projectSessionModelMessages,
-  projectSessionUIMessages,
+  sessionModelHistoryDigest,
+  modelAttachmentProjection,
   resolveContextWindow,
   RUNTIME_CONTEXT_PROJECTION_VERSION,
   recordModelResult,
@@ -30,27 +30,23 @@ import {
   projectModelCatalog,
   runtimeTokenUsage,
   RuntimeContextChangeExecution,
-  SessionExecution,
-  sandboxDeniedSettlement,
-  toolPolicyFromMetadata,
-  AtomicToolExecutor,
   type AgentPluginContext,
   type ApprovalReviewRequest,
   type DelegationControlPort,
   type ContextCompactionEvent,
-  type ErrorInfo,
-  type ExecutionPermit,
   type InstructionContributions,
   type ResolvedPluginSet,
-  type SessionServices,
+  type CodexSessionServices,
   type ResolvedTurnPluginSnapshot,
   type RuntimeModelRunResult,
-  type SessionCallPlan,
-  type SessionHostPorts,
+  type SessionRuntimeExecutionHost,
+  type SessionRuntimeFrozenSettings,
+  type SessionRuntimeLifecycleHost,
+  type SessionRuntimeModelHost,
   type SessionProgramScope,
   type StoredRuntimeSession,
 } from "@repo/agent-runtime";
-import { type ModelMessage, type ToolSet, type UIMessage, type UIMessageChunk } from "ai";
+import { type ModelMessage, type UIMessage, type UIMessageChunk } from "ai";
 
 import type { LocalSessionSnapshot } from "../../contracts/bridge.generated";
 import type { InferenceConfig, ReasoningEffort } from "../../contracts/inference.generated";
@@ -80,7 +76,7 @@ export interface DesktopKernelHostInput {
   readonly plugins: {
     load(snapshot: ResolvedTurnPluginSnapshot, context: AgentPluginContext): Promise<ResolvedPluginSet>;
   };
-  readonly services: SessionServices;
+  readonly services: CodexSessionServices;
   /** The same durable Task/ChildSession port used by every local Session,
    * including Sessions that were themselves spawned as children. */
   readonly delegation: DelegationControlPort<Record<string, never>>;
@@ -110,23 +106,6 @@ function assertFrozenDesktopProvider(
   }
 }
 
-function errorInfo(error: unknown, code = "DESKTOP_TOOL_FAILED"): ErrorInfo {
-  return error instanceof Error
-    ? { code, message: error.message, name: error.name }
-    : { code, message: typeof error === "string" ? error : String(error) };
-}
-
-function effectClass(metadata: unknown): "read" | "write" | "destructive" | "unknown" {
-  const effect = toolPolicyFromMetadata(metadata)?.effect;
-  if (effect === "none" || effect === "read") return "read";
-  if (effect === "add" || effect === "update" || effect === "write") return "write";
-  return effect === "destructive" ? "destructive" : "unknown";
-}
-
-function isAsyncIterable(value: unknown): value is AsyncIterable<unknown> {
-  return value !== null && typeof value === "object" && Symbol.asyncIterator in value;
-}
-
 async function prepareDesktopContextFiles(messages: UIMessage[], signal: AbortSignal): Promise<UIMessage[]> {
   const projectParts = async (parts: UIMessage["parts"]): Promise<UIMessage["parts"]> =>
     Promise.all(
@@ -145,21 +124,14 @@ async function prepareDesktopContextFiles(messages: UIMessage[], signal: AbortSi
   return Promise.all(messages.map(async (message) => ({ ...message, parts: await projectParts(message.parts) })));
 }
 
-async function modelOutputForTool(definition: ToolSet[string], callId: string, input: unknown, output: unknown) {
-  const converted = definition.toModelOutput
-    ? await definition.toModelOutput({ toolCallId: callId, input, output })
-    : typeof output === "string"
-      ? ({ type: "text", value: output } as const)
-      : ({ type: "json", value: output as never } as const);
-  return freezeToolResultOutput(converted as never);
-}
-
 /** Desktop transport/effect adapter. It owns no logical lifecycle. */
-export class DesktopKernelHost implements SessionHostPorts, AsyncDisposable {
+export class DesktopKernelHost
+  implements SessionRuntimeModelHost, SessionRuntimeLifecycleHost, SessionRuntimeExecutionHost, AsyncDisposable
+{
   readonly #input: DesktopKernelHostInput;
   readonly #resources = new AsyncDisposableStack();
   readonly #tools: ReturnType<typeof buildAgentToolRouter>;
-  readonly #executor: AtomicToolExecutor;
+  readonly #frozenSettings: SessionRuntimeFrozenSettings;
   readonly #instructionSkills: NonNullable<InstructionContributions["skills"]>;
   readonly #reviewerBinding: { model: ReturnType<typeof relayModel> };
   #instructions: string;
@@ -168,11 +140,12 @@ export class DesktopKernelHost implements SessionHostPorts, AsyncDisposable {
   #preparedSettingsRevision: number;
   #providerBoundaryOrdinal = 0;
   readonly #policyReviewChangeIds = new Map<string, string>();
+  readonly operations: CodexOperationRegistry;
 
   private constructor(
     input: DesktopKernelHostInput,
     tools: ReturnType<typeof buildAgentToolRouter>,
-    executor: AtomicToolExecutor,
+    frozenSettings: SessionRuntimeFrozenSettings,
     config: InferenceConfig,
     settingsRevision: number,
     instructions: string,
@@ -181,13 +154,14 @@ export class DesktopKernelHost implements SessionHostPorts, AsyncDisposable {
   ) {
     this.#input = input;
     this.#tools = tools;
-    this.#executor = executor;
+    this.#frozenSettings = frozenSettings;
     this.#config = config;
     this.#preparedSettingsRevision = settingsRevision;
     this.#instructions = instructions;
     this.#instructionSkills = instructionSkills;
     this.#reviewerBinding = reviewerBinding;
     this.#workspaceGeneration = canonicalDigest(input.sessionSnapshot.workspace);
+    this.operations = new CodexOperationRegistry(input.sessionSnapshot.id, input.session.operationStore);
   }
 
   static async create(input: DesktopKernelHostInput): Promise<DesktopKernelHost> {
@@ -273,16 +247,14 @@ export class DesktopKernelHost implements SessionHostPorts, AsyncDisposable {
       workspaceRoot: input.sessionSnapshot.workspace,
     });
     const permission = permissionProfileForAuthorizationMode(settings.authorizationMode, workspacePermission.profile);
-    const executor = new AtomicToolExecutor({
+    const frozenSettings: SessionRuntimeFrozenSettings = {
       authorizationMode: settings.authorizationMode,
       workspacePermissionProfile: workspacePermission.profile,
-      networkPermissionRequests: "enabled",
       fileSystemPolicy: {
         workspaceRoot: "/",
         workingDirectory: input.sessionSnapshot.workspace,
         immutableWriteRoots: [...input.controlDirectories],
       },
-      execPolicy: new ExecPolicy(),
       approvalReviewer: createModelApprovalReviewer(
         () => reviewerBinding.model,
         (request, invoke) => {
@@ -292,12 +264,11 @@ export class DesktopKernelHost implements SessionHostPorts, AsyncDisposable {
         () => input.signal,
       ),
       sessionServices: input.services,
-    });
+    };
     const { environment, executionManifests } = localExecutionTools(
       { workspace: input.sessionSnapshot.workspace, authorizationMode: settings.authorizationMode },
       input.workspaces,
       { id: permissionProfileIdForAuthorizationMode(settings.authorizationMode), profile: permission },
-      executor,
       attachmentRoot,
     );
     const staticManifests = [...portable.manifests, ...media];
@@ -311,7 +282,7 @@ export class DesktopKernelHost implements SessionHostPorts, AsyncDisposable {
     const host = new DesktopKernelHost(
       input,
       tools,
-      executor,
+      frozenSettings,
       config,
       settings.revision,
       instructions,
@@ -320,7 +291,6 @@ export class DesktopKernelHost implements SessionHostPorts, AsyncDisposable {
     );
     hostRef.current = host;
     host.#resources.defer(() => pluginSet.dispose());
-    host.#resources.defer(() => executor.close());
     try {
       if (input.recoveryBoundary)
         host.validateRecoveryBinding(await host.recoveryBinding(input.recoveryBoundary.historyRevision));
@@ -343,21 +313,31 @@ export class DesktopKernelHost implements SessionHostPorts, AsyncDisposable {
   async bindExecution(turnId: string, view: SessionProgramScope["view"], callId?: string) {
     if (turnId !== this.#input.sessionSnapshot.turnId)
       throw new Error("physical Desktop attempt changed Turn identity");
-    const settings = this.#callSettings(view, callId);
+    const settings = this.#input.journal.settings(
+      this.#input.sessionSnapshot.id,
+      callPolicySettingsRevision(view, callId),
+    );
     return {
-      execution: new SessionExecution(
-        this.#input.session.forTurnAttempt(turnId, this.#input.attemptEpoch),
-        turnId,
-        this.#input.attemptEpoch,
+      catalogRevision:
         (callId && view.calls[callId]?.catalogRevision) || (await projectModelCatalog(this.#tools, view)).digest,
-        `settings:${settings.revision}`,
-        permissionProfileIdForAuthorizationMode(settings.authorizationMode),
-        this.#workspaceGeneration,
+      policyRevision: executionPolicyRevision(this.frozenSettings, settings.authorizationMode),
+      sandboxProfile: permissionProfileIdForAuthorizationMode(settings.authorizationMode),
+      workspaceGeneration: this.#workspaceGeneration,
+      authorizationMode: settings.authorizationMode,
+      environment: localExecutionEnvironment(
+        { workspace: this.#input.sessionSnapshot.workspace, authorizationMode: settings.authorizationMode },
+        {
+          id: permissionProfileIdForAuthorizationMode(settings.authorizationMode),
+          profile: permissionProfileForAuthorizationMode(
+            settings.authorizationMode,
+            compilePermissionProfile(":workspace", { workspaceRoot: this.#input.sessionSnapshot.workspace }).profile,
+          ),
+        },
       ),
     };
   }
 
-  async modelTransport(_action: Parameters<SessionHostPorts["modelTransport"]>[0], scope: SessionProgramScope) {
+  async modelTransport(_action: Parameters<SessionRuntimeModelHost["modelTransport"]>[0], scope: SessionProgramScope) {
     const revision =
       _action.type === "resume-model" ? scope.view.modelRuns[_action.modelRunId]!.settingsRevision : undefined;
     const settings = this.#input.journal.settings(this.#input.sessionSnapshot.id, revision);
@@ -384,7 +364,6 @@ export class DesktopKernelHost implements SessionHostPorts, AsyncDisposable {
         "settings-current-step",
       );
     }
-    await this.#executor.activateAuthorizationMode(settings.authorizationMode);
     const workspacePermission = compilePermissionProfile(":workspace", {
       workspaceRoot: this.#input.sessionSnapshot.workspace,
     });
@@ -412,7 +391,6 @@ export class DesktopKernelHost implements SessionHostPorts, AsyncDisposable {
           }
         : {}),
     });
-    const stored = this.#input.journal.contextCheckpoint(this.#input.sessionSnapshot.id);
     let compacted = false;
     const publishContextUsage = (usedTokens: number, estimated = true) => {
       const value = {
@@ -439,13 +417,13 @@ export class DesktopKernelHost implements SessionHostPorts, AsyncDisposable {
           workspaceDigest: this.#workspaceGeneration,
           compactorVersion: RUNTIME_CONTEXT_PROJECTION_VERSION,
         },
-        stored,
+        loadCheckpoint: () => this.#input.journal.contextCheckpoint(this.#input.sessionSnapshot.id),
         model,
         tools: modelCatalog.tools,
         limits: this.#config,
         compactionRetry: retry,
         instructions: this.#instructions,
-        prepareRecent: (recent: UIMessage[]) => prepareDesktopContextFiles(recent, runSignal),
+        fileOptions: modelAttachmentProjection((files) => prepareDesktopContextFiles(files, runSignal)),
         onUsage: (tokens: number, applied: boolean) => {
           compacted = applied;
           publishContextUsage(tokens);
@@ -459,7 +437,7 @@ export class DesktopKernelHost implements SessionHostPorts, AsyncDisposable {
       invoke: async (
         messages: ModelMessage[],
         signal: AbortSignal,
-        onOutput: () => void,
+        onOutput: (chunk: UIMessageChunk) => void,
       ): Promise<RuntimeModelRunResult> => {
         const workspaceObservation = await this.#input.workspaces.observe(
           this.#input.sessionSnapshot.workspace,
@@ -573,7 +551,7 @@ export class DesktopKernelHost implements SessionHostPorts, AsyncDisposable {
     const projection = await this.#input.session.load();
     return {
       sourceHistoryRevision: projection.position,
-      sourceHistoryDigest: canonicalDigest(projectSessionUIMessages(projection.view)),
+      sourceHistoryDigest: sessionModelHistoryDigest(projection.view),
       instructionDigest: canonicalDigest(this.#instructions),
       toolCatalogDigest: (await projectModelCatalog(this.#tools, projection.view, before)).digest,
       workspaceDigest: this.#workspaceGeneration,
@@ -646,96 +624,44 @@ export class DesktopKernelHost implements SessionHostPorts, AsyncDisposable {
     });
   }
 
-  async planCall(callId: string, scope: SessionProgramScope): Promise<SessionCallPlan> {
-    const call = scope.view.calls[callId];
-    if (!call) throw new Error(`Call ${callId} does not exist`);
-    const executionSettings = this.#callSettings(scope.view, callId);
-    const definition = this.#tools.tools[call.capability.name] as
-      | (ToolSet[string] & { execute?: (input: unknown, options: Record<string, unknown>) => unknown })
-      | undefined;
-    if (!definition) throw new Error(`Desktop tool ${call.capability.name} is unavailable`);
-    if (!definition.execute && call.executionOwner !== "client" && call.capability.name !== "request_permissions") {
-      throw new Error(`Desktop tool ${call.capability.name} is not executable`);
-    }
-    const messages = await projectSessionModelMessages(scope.view);
-    const atomic = await this.#executor.planCall(
-      scope.view,
-      callId,
-      messages,
-      `settings:${executionSettings.revision}`,
-      executionSettings.authorizationMode,
+  get frozenSettings() {
+    return this.#frozenSettings;
+  }
+
+  get frozenCatalog() {
+    return { tools: this.#tools.tools, manifests: this.#tools.manifests };
+  }
+
+  async resolveContext(callId: string, scope: SessionProgramScope) {
+    const settings = this.#input.journal.settings(
+      this.#input.sessionSnapshot.id,
+      callPolicySettingsRevision(scope.view, callId),
     );
+    const catalog = await projectModelCatalog(this.#tools, scope.view);
     return {
-      execution: {
-        callId,
-        ...(this.#policyReviewChangeIds.has(callId)
-          ? { policyReviewChangeId: this.#policyReviewChangeIds.get(callId)! }
-          : {}),
-        authority: atomic.authority,
-        action: atomic.action,
-        effectClass: effectClass(definition.metadata),
-        operationId: atomic.operationId,
-        policy: atomic.policyRevision,
-        sandboxDenial: atomic.sandboxDenial,
-      },
-      decision: atomic.decision,
-      effectInput: { toolName: call.capability.name, input: atomic.input },
-      concurrency: this.#tools.manifests.find((manifest) => manifest.name === call.capability.name)?.planning
-        .parallelizable
-        ? "shared"
-        : "exclusive",
-      execute: async (permit: ExecutionPermit, signal?: AbortSignal) => {
-        if (!definition.execute) {
-          throw new Error(`Client Call ${callId} must be settled by an Interaction response`);
-        }
-        try {
-          assertPermittedAction(permit, callId, atomic);
-          const value = definition.execute!(atomic.input, {
-            abortSignal: signal,
-            context: {
-              runId: this.#input.sessionSnapshot.turnId,
-              attemptEpoch: String(this.#input.attemptEpoch),
-              sessionId: this.#input.sessionSnapshot.id,
-            },
-            executionPermit: permit,
-            messages,
-            toolCallId: callId,
-          });
-          let output: unknown;
-          if (isAsyncIterable(value)) for await (const item of value) output = item;
-          else output = await value;
-          const modelOutput = await modelOutputForTool(definition, callId, atomic.input, output);
-          const denial = sandboxDeniedSettlement(call.capability.name, output, atomic.sandboxDenial);
-          if (denial !== undefined) return { callId, ...denial, modelOutput };
-          const semanticError = isToolOutcome(output) && output.ok === false ? output.error : undefined;
-          return {
-            callId,
-            outcome: semanticError ? "failed" : "completed",
-            output,
-            ...(semanticError ? { error: { code: semanticError.code, message: semanticError.message } } : {}),
-            modelOutput,
-          };
-        } catch (error) {
-          const failure = errorInfo(error);
-          return {
-            callId,
-            outcome: signal?.aborted ? "interrupted" : "failed",
-            error: failure,
-            modelOutput: freezeToolResultOutput({ type: "error-text", value: failure.message }),
-          };
-        }
-      },
+      catalogRevision: catalog.digest,
+      messages: await projectSessionModelMessages(
+        scope.view,
+        modelAttachmentProjection((files) => prepareDesktopContextFiles(files, scope.signal ?? this.#input.signal)),
+      ),
+      policyRevision: executionPolicyRevision(this.frozenSettings, settings.authorizationMode),
+      authorizationMode: settings.authorizationMode,
+      ...(this.#policyReviewChangeIds.has(callId)
+        ? { policyReviewChangeId: this.#policyReviewChangeIds.get(callId)! }
+        : {}),
     };
   }
 
-  async reconcileEffect(effect: Parameters<SessionHostPorts["reconcileEffect"]>[0]) {
+  executionOptions({ callId, messages, signal }: Parameters<SessionRuntimeExecutionHost["executionOptions"]>[0]) {
     return {
-      callId: effect.callId,
-      outcome: "unknown" as const,
-      error: {
-        code: "EFFECT_OUTCOME_UNKNOWN",
-        message: `Effect ${effect.effectId} was claimed but its external outcome cannot be proven`,
+      abortSignal: signal,
+      context: {
+        runId: this.#input.sessionSnapshot.turnId,
+        attemptEpoch: String(this.#input.attemptEpoch),
+        sessionId: this.#input.sessionSnapshot.id,
       },
+      messages,
+      toolCallId: callId,
     };
   }
 

@@ -123,7 +123,7 @@ class RuntimeTests(unittest.TestCase):
                             {"path": str(sources), "access": "read"},
                         ],
                     },
-                    "network": {"type": "restricted"},
+                    "network": {"type": "managed", "environment_id": "test", "endpoints": []},
                 },
             },
         }
@@ -140,7 +140,7 @@ class RuntimeTests(unittest.TestCase):
             ["--ro-bind", str(sources), str(sources)],
             mounts,
         )
-        self.assertIn("--unshare-net", argv)
+        self.assertNotIn("--unshare-net", argv)
 
     def test_bubblewrap_installs_root_write_before_fixed_and_denied_mounts(self):
         denied = self.root / "secret"
@@ -160,7 +160,7 @@ class RuntimeTests(unittest.TestCase):
                             {"path": str(denied), "access": "deny"},
                         ],
                     },
-                    "network": {"type": "enabled"},
+                    "network": {"type": "public", "environment_id": "test"},
                 },
             },
         }
@@ -191,7 +191,7 @@ class RuntimeTests(unittest.TestCase):
                             {"path": str(self.root / "missing-secret"), "access": "deny"},
                         ],
                     },
-                    "network": {"type": "restricted"},
+                    "network": {"type": "managed", "environment_id": "test", "endpoints": []},
                 },
             },
         }
@@ -212,7 +212,7 @@ class RuntimeTests(unittest.TestCase):
         for syscall in ("ptrace", "process_vm_readv", "request_key", "io_uring_setup"):
             self.assertIn(syscall, proxy_rules)
 
-    def test_restricted_network_denies_inet_while_enabled_commands_use_the_local_broker(self):
+    def test_managed_network_uses_only_the_command_broker(self):
         restricted_rules = dict(command_seccomp_rules("restricted"))
         self.assertEqual(restricted_rules["socket"], ((0, SCMP_CMP_NE, socket.AF_UNIX),))
         self.assertIn("connect", restricted_rules)
@@ -224,7 +224,12 @@ class RuntimeTests(unittest.TestCase):
 
     def test_command_broker_denial_revokes_the_command_scope(self):
         revoked = threading.Event()
-        broker = CommandEgressBroker("unix:///missing/proxy.sock", revoked.set)
+        broker = CommandEgressBroker(
+            "unix:///missing/proxy.sock",
+            "test-sandbox-egress-auth-secret-0001",
+            {"type": "managed", "environment_id": "test", "endpoints": []},
+            revoked.set,
+        )
         try:
             with socket.create_connection(broker.server.server_address, timeout=1) as client:
                 client.sendall(b"GET http://example.com/ HTTP/1.1\r\nHost: example.com\r\n\r\n")
@@ -235,15 +240,21 @@ class RuntimeTests(unittest.TestCase):
             credential = base64.b64encode(f"sandbox:{broker.token}".encode()).decode()
             with socket.create_connection(broker.server.server_address, timeout=1) as client:
                 client.sendall(
-                    f"GET http://169.254.169.254/ HTTP/1.1\r\n"
-                    f"Host: 169.254.169.254\r\n"
+                    f"GET http://example.com/ HTTP/1.1\r\n"
+                    f"Host: example.com\r\n"
                     f"Proxy-Authorization: Basic {credential}\r\n\r\n".encode()
                 )
                 self.assertIn(b"403 Forbidden", client.recv(4096))
             self.assertTrue(revoked.wait(1))
             self.assertEqual(
                 broker.violation,
-                {"type": "network", "host": "169.254.169.254", "port": 80, "protocol": "http"},
+                {
+                    "type": "network",
+                    "environment_id": "test",
+                    "host": "example.com",
+                    "port": 80,
+                    "protocol": "http",
+                },
             )
         finally:
             broker.close()

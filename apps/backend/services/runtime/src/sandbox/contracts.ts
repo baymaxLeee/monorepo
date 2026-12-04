@@ -5,8 +5,24 @@ const fileSystemEntrySchema = z
   .object({ path: z.string().min(1).max(4096), access: z.enum(["read", "write", "deny"]) })
   .strict();
 const networkPolicySchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("restricted") }).strict(),
-  z.object({ type: z.literal("enabled") }).strict(),
+  z
+    .object({
+      type: z.literal("managed"),
+      environment_id: identity,
+      endpoints: z
+        .array(
+          z
+            .object({
+              host: z.string().min(1).max(253),
+              port: z.number().int().min(1).max(65535),
+              protocol: z.enum(["http", "https"]),
+            })
+            .strict(),
+        )
+        .max(64),
+    })
+    .strict(),
+  z.object({ type: z.literal("public"), environment_id: identity }).strict(),
 ]);
 export const permissionProfileSchema = z.discriminatedUnion("type", [
   z
@@ -38,6 +54,7 @@ export const sandboxViolationSchema = z.discriminatedUnion("type", [
   z
     .object({
       type: z.literal("network"),
+      environment_id: identity,
       host: z.string().min(1).max(253),
       port: z.number().int().min(1).max(65535),
       protocol: z.enum(["http", "https"]),
@@ -72,7 +89,6 @@ export const startSchema = z
     scope: scopeSchema,
     request_id: identity,
     sandbox: sandboxAttemptSchema,
-    violation_hint: sandboxViolationSchema.optional(),
     command: z.string().min(1).max(65536),
     workdir: z.string().max(1024).default("/workspace/work"),
     env: z

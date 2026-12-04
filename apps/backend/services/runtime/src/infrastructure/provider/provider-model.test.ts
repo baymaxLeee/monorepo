@@ -481,14 +481,14 @@ test("Responses compaction checkpoints round-trip through the installed SDK and 
   const binding = createProviderModelBinding({ ...provider, baseUrl: "https://api.openai.com/v1" });
   const model = binding.model;
   assert.ok(binding.remoteCompaction);
-  const messages = ["a".repeat(2000), "continue here"].map((text, i) => ({
+  const history = ["a".repeat(2000), "continue here"].map((text, i) => ({
     id: String(i),
     role: "user" as const,
-    parts: [{ type: "text" as const, text }],
+    project: async () => [{ role: "user" as const, content: text }],
   }));
   let saved: RuntimeContextCheckpointWrite | undefined;
   const projection = {
-    messages,
+    history,
     model,
     runCompactionModel,
     limits: { contextWindow: 10000, maxOutputTokens: 1000, autoCompactTokenLimit: 512 },

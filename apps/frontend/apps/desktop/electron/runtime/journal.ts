@@ -6,7 +6,6 @@ import { DatabaseSync } from "node:sqlite";
 import {
   canonicalDigest,
   SessionRecovery,
-  sessionCanProgress,
   type RecoveryClaim,
   emptySessionView,
   foldLine,
@@ -14,7 +13,7 @@ import {
   parseCheckpointState,
   normalizePersistedTurnPluginSnapshot,
   toPersistedTurnPluginSnapshot,
-  projectRuntimePersistence,
+  projectRuntimeSessionPersistence,
   runtimeChildDeliveryCoordinateKey,
   type AppendCommitResult,
   type RuntimePersistenceRecord,
@@ -29,6 +28,7 @@ import {
   type RuntimeContextCheckpoint,
   type RuntimeContextCheckpointBinding,
   type RuntimeContextCheckpointRecord,
+  type RuntimeHostOperationRecord,
   type RuntimeTurnAttemptRecord,
   type RuntimeTurnAttemptOwnership,
   type RuntimeTurnAttemptSettlement,
@@ -38,7 +38,7 @@ import {
   type SessionView,
 } from "@repo/agent-runtime";
 
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 7;
 const APPLICATION_ID = 0x52545632;
 const DATABASE_NAME = "runtime-v3.sqlite";
 
@@ -234,7 +234,9 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
         closed_position INTEGER, closed_index INTEGER, ordinal INTEGER NOT NULL CHECK(ordinal>0), turn_attempt_epoch INTEGER NOT NULL CHECK(turn_attempt_epoch>=0),
         action_digest TEXT NOT NULL, authority_digest TEXT NOT NULL, policy_revision TEXT NOT NULL,
         clearance_interaction_id TEXT, sandbox_profile TEXT NOT NULL,
-        workspace_generation TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('prepared','running','settled')), outcome TEXT,
+        workspace_generation TEXT NOT NULL, plan_json TEXT NOT NULL CHECK(json_valid(plan_json)),
+        host_capability_digest TEXT NOT NULL,
+        status TEXT NOT NULL CHECK(status IN ('prepared','running','settled')), outcome TEXT,
         output_json TEXT CHECK(output_json IS NULL OR json_valid(output_json)), output_ref_json TEXT CHECK(output_ref_json IS NULL OR json_valid(output_ref_json)),
         error_json TEXT CHECK(error_json IS NULL OR json_valid(error_json)), violation_json TEXT CHECK(violation_json IS NULL OR json_valid(violation_json)),
         required_authority_digest TEXT, started_at TEXT NOT NULL, ended_at TEXT, PRIMARY KEY(session_id,id),
@@ -248,13 +250,29 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
         introduced_position INTEGER NOT NULL CHECK(introduced_position>=0), introduced_index INTEGER NOT NULL CHECK(introduced_index>=0),
         closed_position INTEGER, closed_index INTEGER, operation_id TEXT NOT NULL,
         effect_class TEXT NOT NULL CHECK(effect_class IN ('read','write','destructive','unknown')), input_digest TEXT NOT NULL,
-        status TEXT NOT NULL CHECK(status IN ('claimed','settled')), outcome TEXT, external_ref TEXT,
+        status TEXT NOT NULL CHECK(status IN ('claimed','dispatched','settled')),
+        host_execution_id TEXT, host_incarnation TEXT, host_capability_digest TEXT,
+        dispatched_position INTEGER, dispatched_index INTEGER, dispatched_at TEXT,
+        outcome TEXT, external_ref TEXT,
         result_json TEXT CHECK(result_json IS NULL OR json_valid(result_json)), error_json TEXT CHECK(error_json IS NULL OR json_valid(error_json)),
         started_at TEXT NOT NULL, ended_at TEXT, PRIMARY KEY(session_id,id),
         FOREIGN KEY(session_id,call_id) REFERENCES session_calls(session_id,id) ON DELETE CASCADE,
-        FOREIGN KEY(session_id,execution_attempt_id) REFERENCES session_execution_attempts(session_id,id), UNIQUE(session_id,call_id,operation_id),
+        FOREIGN KEY(session_id,execution_attempt_id) REFERENCES session_execution_attempts(session_id,id), UNIQUE(session_id,operation_id),
         CHECK((closed_position IS NULL)=(closed_index IS NULL)), CHECK(closed_position IS NULL OR closed_position>=introduced_position),
+        CHECK((dispatched_position IS NULL)=(dispatched_index IS NULL)),
+        CHECK(((status='claimed' OR (status = 'settled' AND outcome <> 'completed')) AND host_execution_id IS NULL AND host_incarnation IS NULL AND host_capability_digest IS NULL AND dispatched_position IS NULL AND dispatched_at IS NULL) OR (status <> 'claimed' AND host_execution_id IS NOT NULL AND host_incarnation IS NOT NULL AND host_capability_digest IS NOT NULL AND dispatched_position IS NOT NULL AND dispatched_at IS NOT NULL)),
         CHECK(status!='settled' OR (closed_position IS NOT NULL AND outcome IS NOT NULL))
+      );
+      CREATE TABLE session_host_operations (
+        session_id TEXT NOT NULL, operation_id TEXT NOT NULL, input_digest TEXT NOT NULL,
+        host_execution_id TEXT NOT NULL, host_incarnation TEXT NOT NULL, host_capability_digest TEXT NOT NULL,
+        state TEXT NOT NULL CHECK(state IN ('running','completed','failed','cancelled')),
+        output_json TEXT CHECK(output_json IS NULL OR json_valid(output_json)),
+        model_output_json TEXT CHECK(model_output_json IS NULL OR json_valid(model_output_json)),
+        error_json TEXT CHECK(error_json IS NULL OR json_valid(error_json)),
+        dispatched_at TEXT NOT NULL, ended_at TEXT,
+        PRIMARY KEY(session_id,operation_id), FOREIGN KEY(session_id) REFERENCES sessions(id) ON DELETE CASCADE,
+        CHECK(state='running' OR ended_at IS NOT NULL)
       );
       CREATE TABLE session_interactions (
         id TEXT NOT NULL, session_id TEXT NOT NULL, turn_id TEXT NOT NULL,
@@ -277,6 +295,7 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
         introduced_position INTEGER NOT NULL CHECK(introduced_position>=0), introduced_index INTEGER NOT NULL CHECK(introduced_index>=0),
         closed_position INTEGER, closed_index INTEGER, subject_revision INTEGER NOT NULL CHECK(subject_revision>=0), idempotency_key TEXT NOT NULL,
         value_digest TEXT NOT NULL, value_json TEXT CHECK(value_json IS NULL OR json_valid(value_json)),
+        review_decision_json TEXT CHECK(review_decision_json IS NULL OR json_valid(review_decision_json)),
         status TEXT NOT NULL CHECK(status IN ('submitted','admitted','settled')), outcome TEXT, reason TEXT, started_at TEXT NOT NULL, ended_at TEXT,
         PRIMARY KEY(session_id,id), FOREIGN KEY(session_id,interaction_id) REFERENCES session_interactions(session_id,id) ON DELETE CASCADE,
         FOREIGN KEY(session_id,delivery_id) REFERENCES session_deliveries(session_id,id), UNIQUE(session_id,interaction_id,idempotency_key),
@@ -292,6 +311,17 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
         PRIMARY KEY(session_id,id), FOREIGN KEY(session_id,source_call_id) REFERENCES session_calls(session_id,id) ON DELETE CASCADE,
         UNIQUE(session_id,source_call_id), CHECK((closed_position IS NULL)=(closed_index IS NULL)),
         CHECK(closed_position IS NULL OR closed_position>=introduced_position), CHECK(status!='revoked' OR closed_position IS NOT NULL)
+      );
+      CREATE TABLE session_approval_grants (
+        id TEXT NOT NULL, session_id TEXT NOT NULL, source_interaction_id TEXT NOT NULL, source_response_id TEXT NOT NULL,
+        introduced_position INTEGER NOT NULL CHECK(introduced_position>=0), introduced_index INTEGER NOT NULL CHECK(introduced_index>=0),
+        closed_position INTEGER, closed_index INTEGER,
+        cache_key_json TEXT NOT NULL CHECK(json_valid(cache_key_json)), cache_key_digest TEXT NOT NULL, policy_revision TEXT NOT NULL,
+        status TEXT NOT NULL CHECK(status IN ('active','revoked')), expires_at TEXT, reason TEXT, started_at TEXT NOT NULL, ended_at TEXT,
+        PRIMARY KEY(session_id,id), FOREIGN KEY(session_id,source_interaction_id) REFERENCES session_interactions(session_id,id),
+        FOREIGN KEY(session_id,source_response_id) REFERENCES session_responses(session_id,id),
+        CHECK((closed_position IS NULL)=(closed_index IS NULL)), CHECK(closed_position IS NULL OR closed_position>=introduced_position),
+        CHECK(status!='revoked' OR closed_position IS NOT NULL)
       );
       CREATE TABLE session_tasks (
         id TEXT NOT NULL, session_id TEXT NOT NULL, turn_id TEXT NOT NULL, started_by_call_id TEXT NOT NULL,
@@ -589,6 +619,78 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
     return this.appendTransaction(sessionId, expectedPosition, commit, { type: "checkpoint", input });
   }
 
+  async dispatchHostOperation(sessionId: string, operation: RuntimeHostOperationRecord) {
+    const inserted = this.db
+      .prepare(`INSERT INTO session_host_operations(
+      session_id,operation_id,input_digest,host_execution_id,host_incarnation,host_capability_digest,state,dispatched_at
+    ) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(session_id,operation_id) DO NOTHING`)
+      .run(
+        sessionId,
+        operation.operationId,
+        operation.inputDigest,
+        operation.hostExecutionId,
+        operation.hostIncarnation,
+        operation.hostCapabilityDigest,
+        operation.state,
+        operation.dispatchedAt,
+      );
+    return this.loadHostOperation(sessionId, operation.operationId).then((row) => {
+      if (!row) throw new Error("host operation insert was not persisted");
+      return { admitted: inserted.changes === 1, operation: row };
+    });
+  }
+
+  async settleHostOperation(
+    sessionId: string,
+    operationId: string,
+    owner: Pick<RuntimeHostOperationRecord, "hostExecutionId" | "hostIncarnation">,
+    settlement: Pick<RuntimeHostOperationRecord, "state" | "output" | "modelOutput" | "error" | "endedAt">,
+  ) {
+    const updated = this.db
+      .prepare(`UPDATE session_host_operations SET
+      state=?,output_json=?,model_output_json=?,error_json=?,ended_at=?
+      WHERE session_id=? AND operation_id=? AND state='running'
+        AND host_execution_id=? AND host_incarnation=?`)
+      .run(
+        settlement.state,
+        settlement.output === undefined ? null : JSON.stringify(settlement.output),
+        settlement.modelOutput === undefined ? null : JSON.stringify(settlement.modelOutput),
+        settlement.error === undefined ? null : JSON.stringify(settlement.error),
+        settlement.endedAt ?? new Date().toISOString(),
+        sessionId,
+        operationId,
+        owner.hostExecutionId,
+        owner.hostIncarnation,
+      );
+    const row = await this.loadHostOperation(sessionId, operationId);
+    if (!row) throw new Error(`host operation ${operationId} was not started`);
+    if (row.hostExecutionId !== owner.hostExecutionId || row.hostIncarnation !== owner.hostIncarnation) {
+      throw new Error("host operation terminal write lost physical owner fencing");
+    }
+    if (updated.changes === 0 && row.state !== settlement.state) throw new Error("host operation is already terminal");
+    return row;
+  }
+
+  async loadHostOperation(sessionId: string, operationId: string): Promise<RuntimeHostOperationRecord | null> {
+    const row = this.db
+      .prepare(`SELECT * FROM session_host_operations WHERE session_id=? AND operation_id=?`)
+      .get(sessionId, operationId);
+    if (!row) return null;
+    return {
+      operationId: String(row.operation_id),
+      inputDigest: String(row.input_digest),
+      hostExecutionId: String(row.host_execution_id),
+      hostIncarnation: String(row.host_incarnation),
+      hostCapabilityDigest: String(row.host_capability_digest),
+      state: String(row.state) as RuntimeHostOperationRecord["state"],
+      ...(row.output_json == null ? {} : { output: JSON.parse(String(row.output_json)) }),
+      ...(row.model_output_json == null ? {} : { modelOutput: JSON.parse(String(row.model_output_json)) }),
+      ...(row.error_json == null ? {} : { error: JSON.parse(String(row.error_json)) }),
+      dispatchedAt: String(row.dispatched_at),
+      ...(row.ended_at == null ? {} : { endedAt: String(row.ended_at) }),
+    };
+  }
+
   /** Host-only physical settlement after SessionCommands has committed the
    * logical Turn outcome. This does not append semantic facts. */
   settlePhysicalTurnAttempt(
@@ -719,12 +821,17 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
           WHERE session_id=? AND turn_id=? AND attempt_epoch=?
           ORDER BY boundary_ordinal DESC LIMIT 1`)
         .get(input.sessionId, input.turnId, previous);
+      const interruptionCount = this.db
+        .prepare(`SELECT COUNT(*) AS value FROM session_turn_attempts
+          WHERE session_id=? AND turn_id=? AND status='interrupted'`)
+        .get(input.sessionId, input.turnId);
       const classification = SessionRecovery.classify({
         status: String(row.status),
+        interruptedAttempts: Number(interruptionCount?.value ?? 0),
         previousError: row.error_json ? JSON.parse(String(row.error_json)) : null,
         boundary: boundaryRow && this.recoveryBoundary(boundaryRow),
-        canProgress:
-          row.status !== "waiting" || sessionCanProgress(this.loadProjection(input.sessionId).view, input.turnId),
+        turnId: input.turnId,
+        view: row.status === "waiting" ? this.loadProjection(input.sessionId).view : undefined,
       });
       if (classification.state === "stable") {
         this.db.exec("COMMIT");
@@ -1081,7 +1188,11 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
   }
 
   private writeProjection(sessionId: string, view: SessionView, at: string): void {
-    for (const projection of projectRuntimePersistence(sessionId, view, this.childDeliveryCoordinates(sessionId))) {
+    for (const projection of projectRuntimeSessionPersistence(
+      sessionId,
+      view,
+      this.childDeliveryCoordinates(sessionId),
+    )) {
       for (const source of projection.records) {
         const record = this.sqliteRecord(source);
         if (projection.table === "sessions") {

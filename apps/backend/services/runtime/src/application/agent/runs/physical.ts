@@ -8,7 +8,6 @@ import {
   bootQueuedOwner,
   turnIdForDelivery,
   SessionRecovery,
-  sessionCanProgress,
   type RecoveryClaim,
   type RuntimeSessionCommit,
   RuntimeTurnAttemptOwnershipConflictError,
@@ -538,23 +537,32 @@ export async function claimCloudTurnRecovery(runId: string, now = new Date()): P
             .where(eq(sessionCommits.sessionId, turn.sessionId))
             .orderBy(sessionCommits.position)
         : undefined;
+    const [interruptionCount] = await tx
+      .select({ value: sql<number>`count(*)::integer` })
+      .from(sessionTurnAttempts)
+      .where(
+        and(
+          eq(sessionTurnAttempts.sessionId, turn.sessionId),
+          eq(sessionTurnAttempts.turnId, runId),
+          eq(sessionTurnAttempts.status, "interrupted"),
+        ),
+      );
     const recovery = SessionRecovery.classify({
       boundary,
+      interruptedAttempts: interruptionCount?.value ?? 0,
       status: attempt.status,
       previousError: attempt.errorJson,
-      canProgress: rows
-        ? sessionCanProgress(
-            foldStoredCommits(
-              turn.sessionId,
-              rows as Array<{
-                position: number;
-                digest: string;
-                line_json: RuntimeSessionCommit["line"];
-              }>,
-            ),
-            runId,
+      turnId: runId,
+      view: rows
+        ? foldStoredCommits(
+            turn.sessionId,
+            rows as Array<{
+              position: number;
+              digest: string;
+              line_json: RuntimeSessionCommit["line"];
+            }>,
           )
-        : true,
+        : undefined,
     });
     if (recovery.state === "stable") return recovery;
     if (recovery.state === "interrupted") {

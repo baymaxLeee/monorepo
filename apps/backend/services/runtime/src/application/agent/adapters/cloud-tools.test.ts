@@ -2,18 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { asSchema } from "@ai-sdk/provider-utils";
-import {
-  canonicalDigest,
-  claimEffect,
-  emptySessionView,
-  executionPermit,
-  fact,
-  foldLine,
-  planExecution,
-  toCommitLine,
-  transition,
-  type ExecutionPermit,
-} from "@repo/agent-runtime";
 import type { Tool, ToolExecutionOptions } from "ai";
 
 import { CLOUD_EXECUTION_ENVIRONMENT, createCloudToolAdapters } from "./cloud-tools.js";
@@ -33,55 +21,6 @@ function staticDescription(definition: { description?: unknown } | undefined): s
 }
 
 const options = { toolCallId: "runtime-test", messages: [], context: undefined };
-
-async function durableCloudPermit(
-  runtime: Awaited<ReturnType<typeof createCloudToolAdapters>>,
-  input: { command: string },
-): Promise<ExecutionPermit> {
-  const view = emptySessionView();
-  const apply = (change: ReturnType<typeof transition>) =>
-    foldLine(view, toCommitLine(change, "2026-12-03T00:00:00.000Z"), view.position);
-  apply(
-    transition([
-      fact("session.started", {}),
-      fact("turn.started", { cause: { policy: "test" }, follows: null, turnId: "turn" }),
-      fact("model.requested", { modelRunId: "model", owner: { turnId: "turn" }, settingsRevision: 1 }),
-      fact("call.requested", {
-        callId: "runtime-test",
-        capability: { kind: "tool", name: "bash" },
-        catalogRevision: "catalog",
-        executionOwner: "runtime",
-        input,
-        inputDigest: canonicalDigest(input),
-        ordinal: 0,
-        owner: { modelRunId: "model" },
-      }),
-    ]),
-  );
-  const atomic = await runtime.executor.planCall(view, "runtime-test", [], "policy");
-  assert.equal(atomic.decision.type, "allow");
-  const plan = {
-    action: atomic.action,
-    authority: atomic.authority,
-    callId: "runtime-test",
-    policyRevision: "policy",
-    sandboxDenial: atomic.sandboxDenial,
-    sandboxProfile: "workspace",
-    workspaceGeneration: "generation",
-  } as const;
-  apply(planExecution(view, { attemptId: "attempt", decision: atomic.decision, plan, turnAttemptEpoch: 1 }));
-  const claim = claimEffect(view, {
-    effectId: "effect",
-    attemptId: "attempt",
-    callId: plan.callId,
-    operationId: plan.callId,
-    effectClass: "write",
-    effectInput: input,
-  });
-  assert.equal(claim.type, "claimed");
-  apply(claim.transition);
-  return executionPermit(view, plan, "attempt", "effect");
-}
 
 test("cloud artifact schema has a strict-provider-compatible object root", async () => {
   const runtime = await createCloudToolAdapters();
@@ -121,16 +60,12 @@ test("session source refresh remains a Runtime-only incremental import adapter",
   assert.match(staticDescription(refresh?.tool), /workspace files are preserved/i);
 });
 
-test("cloud Bash adapter propagates cancellation", async () => {
+test("cloud Bash adapter cannot be invoked outside the shared Runtime", async () => {
   const runtime = await createCloudToolAdapters();
   const bash = executable(runtime, "bash");
   const signal = AbortSignal.abort(new DOMException("Stopped", "AbortError"));
   const input = { command: "echo ignored" };
   await assert.rejects(async () => bash(input, { ...options, abortSignal: signal }), /has no execution permit/);
-  const permit = await durableCloudPermit(runtime, input);
-  await assert.rejects(async () => bash(input, { ...options, abortSignal: signal, executionPermit: permit } as never), {
-    name: "AbortError",
-  });
 });
 
 test("cloud execution environment describes behavior without exposing transport details", () => {
@@ -162,10 +97,14 @@ test("cloud adapters derive sandbox enforcement from the authorization mode", as
   try {
     assert.deepEqual(unrestricted.environment.permissions, {
       profileId: ":danger-full-access",
-      enforcement: "disabled",
+      enforcement: "managed",
       authorizationMode: "full-access",
     });
-    assert.deepEqual(unrestricted.permissionProfile, { type: "disabled" });
+    assert.deepEqual(unrestricted.permissionProfile, {
+      type: "managed",
+      fileSystem: { type: "unrestricted" },
+      network: { type: "public" },
+    });
   } finally {
     await unrestricted.dispose();
   }

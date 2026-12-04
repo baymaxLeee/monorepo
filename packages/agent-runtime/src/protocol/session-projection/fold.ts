@@ -22,6 +22,7 @@ export type TableName =
   | "attempts"
   | "effects"
   | "permissionGrants"
+  | "approvalGrants"
   | "tasks"
   | "interactions"
   | "responses"
@@ -45,6 +46,7 @@ export function emptySessionView(): SessionView {
     interactions: dictionary(),
     contentParts: dictionary(),
     permissionGrants: dictionary(),
+    approvalGrants: dictionary(),
     position: 0,
     responses: dictionary(),
     modelRuns: dictionary(),
@@ -156,6 +158,7 @@ export function copyView(view: SessionView): SessionView {
     interactions: dictionary(view.interactions),
     contentParts: dictionary(view.contentParts),
     permissionGrants: dictionary(view.permissionGrants),
+    approvalGrants: dictionary(view.approvalGrants),
     responses: dictionary(view.responses),
     modelRuns: dictionary(view.modelRuns),
     tasks: dictionary(view.tasks),
@@ -254,6 +257,19 @@ function foldFact(view: MutableView, previews: MutablePreviews | undefined, raw:
       };
       return;
     }
+    case "approval.revoked": {
+      const row = view.approvalGrants[fact.data.grantId];
+      if (row === undefined || row.status === "revoked") return;
+      view.approvalGrants[row.grantId] = {
+        ...row,
+        closedAt: at.position,
+        closedIndex: at.index,
+        endedAt: at.at,
+        reason: fact.data.reason,
+        status: "revoked",
+      };
+      return;
+    }
     case "usage.recorded": {
       const { kind, owner, usage } = fact.data;
       if (usage === null || typeof usage !== "object") return;
@@ -308,6 +324,11 @@ const LIFECYCLE: Partial<
   },
   "delivery.settled": { status: "settled", table: "deliveries" },
   "effect.claimed": { status: "claimed", table: "effects" },
+  "effect.dispatched": {
+    from: "claimed",
+    status: "dispatched",
+    table: "effects",
+  },
   "effect.settled": { status: "settled", table: "effects" },
   "interaction.opened": { status: "open", table: "interactions" },
   "interaction.settled": { status: "settled", table: "interactions" },
@@ -315,6 +336,7 @@ const LIFECYCLE: Partial<
   "model.settled": { status: "settled", table: "modelRuns" },
   "model.started": { status: "running", table: "modelRuns" },
   "permission.granted": { status: "active", table: "permissionGrants" },
+  "approval.granted": { status: "active", table: "approvalGrants" },
   "response.admitted": { from: "submitted", status: "admitted", table: "responses" },
   "response.settled": { status: "settled", table: "responses" },
   "response.submitted": { status: "submitted", table: "responses" },
@@ -398,6 +420,16 @@ function foldLifecycle(
 
 function foldSpecifics(view: MutableView, previews: MutablePreviews | undefined, fact: Fact, at: At): void {
   switch (fact.type) {
+    case "effect.dispatched": {
+      const row = view.effects[fact.data.effectId]!;
+      view.effects[row.effectId] = {
+        ...row,
+        dispatchedAt: at.at,
+        dispatchedIndex: at.index,
+        dispatchedPosition: at.position,
+      };
+      return;
+    }
     case "delivery.consumed": {
       const row = view.deliveries[fact.data.deliveryId]!;
       view.deliveries[row.deliveryId] = {
@@ -594,6 +626,7 @@ function prune(view: MutableView, keep: FoldOptions["keep"]): void {
   dropWhere("interaction", view.interactions, (row) => row.status === "settled");
   dropWhere("response", view.responses, (row) => row.status === "settled");
   dropWhere("permission", view.permissionGrants, (row) => row.status === "revoked");
+  dropWhere("approval", view.approvalGrants, (row) => row.status === "revoked");
   dropWhere("contextChange", view.contextChanges, (row) => row.status === "settled");
   for (const [id, row] of Object.entries(view.childSessions)) {
     const owner = "callId" in row.owner ? view.calls[row.owner.callId] : view.tasks[row.owner.taskId];

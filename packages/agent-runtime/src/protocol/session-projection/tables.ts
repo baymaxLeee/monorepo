@@ -8,7 +8,7 @@ import type {
   UserPart,
   ValueReference,
 } from "#protocol/session-events/envelope.js";
-import type { AttemptOutcome } from "#protocol/session-events/families/attempt.js";
+import type { AttemptOutcome, FrozenExecutionPlan } from "#protocol/session-events/families/attempt.js";
 import type {
   CallOutcome,
   Capability,
@@ -22,7 +22,11 @@ import type { ContentKind, ContentPhase } from "#protocol/session-events/familie
 import type { ContextKind, ContextOutcome } from "#protocol/session-events/families/context.js";
 import type { DeliveryOutcome, DeliverySource, ImportedMessage } from "#protocol/session-events/families/delivery.js";
 import type { EffectClass, EffectOutcome } from "#protocol/session-events/families/effect.js";
-import type { InteractionOpenedData, InteractionOutcome } from "#protocol/session-events/families/interaction.js";
+import type {
+  InteractionOpenedData,
+  InteractionOutcome,
+  ReviewDecision,
+} from "#protocol/session-events/families/interaction.js";
 import type { ModelOutcome, ModelOwner } from "#protocol/session-events/families/model.js";
 import type { ResponseOutcome, ResponseValue } from "#protocol/session-events/families/response.js";
 import type { RuntimeIdentity, SessionOutcome } from "#protocol/session-events/families/session.js";
@@ -166,6 +170,7 @@ export interface AttemptRow extends Introduced, Ended {
   readonly clearanceInteractionId?: string;
   readonly sandboxProfile: string;
   readonly workspaceGeneration: string;
+  readonly plan: FrozenExecutionPlan;
   readonly status: "prepared" | "running" | "settled";
   readonly outcome?: AttemptOutcome;
   readonly output?: JsonValue;
@@ -182,7 +187,13 @@ export interface EffectRow extends Introduced, Ended {
   readonly operationId: string;
   readonly effectClass: EffectClass;
   readonly inputDigest: string;
-  readonly status: "claimed" | "settled";
+  readonly status: "claimed" | "dispatched" | "settled";
+  readonly hostExecutionId?: string;
+  readonly hostIncarnation?: string;
+  readonly hostCapabilityDigest?: string;
+  readonly dispatchedAt?: string;
+  readonly dispatchedPosition?: number;
+  readonly dispatchedIndex?: number;
   readonly outcome?: EffectOutcome;
   readonly result?: JsonValue;
   readonly error?: ErrorInfo;
@@ -198,6 +209,18 @@ export interface PermissionGrantRow extends Introduced, Ended {
   readonly policyRevision: string;
   readonly status: "active" | "revoked";
   readonly expiresAt?: string;
+  readonly reason?: string;
+}
+
+export interface ApprovalGrantRow extends Introduced, Ended {
+  readonly grantId: string;
+  readonly sourceInteractionId: string;
+  readonly sourceResponseId: string;
+  readonly cacheKey: JsonValue;
+  readonly cacheKeyDigest: string;
+  readonly policyRevision: string;
+  readonly expiresAt?: string;
+  readonly status: "active" | "revoked";
   readonly reason?: string;
 }
 
@@ -239,6 +262,7 @@ export interface ResponseRow extends Introduced, Ended {
   readonly idempotencyKey: string;
   readonly valueDigest: string;
   readonly value?: ResponseValue;
+  readonly reviewDecision?: ReviewDecision;
   readonly status: "submitted" | "admitted" | "settled";
   readonly outcome?: ResponseOutcome;
   readonly reason?: string;
@@ -278,6 +302,7 @@ export interface SessionView {
   readonly attempts: Table<AttemptRow>;
   readonly effects: Table<EffectRow>;
   readonly permissionGrants: Table<PermissionGrantRow>;
+  readonly approvalGrants: Table<ApprovalGrantRow>;
   readonly tasks: Table<TaskRow>;
   readonly interactions: Table<InteractionRow>;
   readonly responses: Table<ResponseRow>;

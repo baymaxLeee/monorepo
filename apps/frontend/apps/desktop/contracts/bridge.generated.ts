@@ -54,7 +54,7 @@ export interface LocalInteractionBinding {
   subjectRevision: number;
   idempotencyKey: string;
   status: "open" | "settled";
-  approvalOptions?: { acceptOptionId: string; declineOptionId: string };
+  approvalOptions?: { acceptOptionId: string; declineOptionId: string; sessionOptionId?: string };
 }
 
 export type LocalJsonValue = null | boolean | number | string | LocalJsonValue[] | { [key: string]: LocalJsonValue };

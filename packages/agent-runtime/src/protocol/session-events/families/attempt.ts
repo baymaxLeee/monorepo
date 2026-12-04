@@ -3,6 +3,29 @@ import { z } from "zod";
 import { conforming, envelopeOf, errorInfo, id, jsonValue, known, valueReference } from "../common.js";
 import type { Envelope, ErrorInfo, JsonValue, ValueReference } from "../envelope.js";
 
+export interface FrozenExecutionPlan {
+  readonly version: "codex-execution-plan-v3";
+  readonly sessionId: string;
+  readonly turnId: string;
+  readonly modelRunId: string | null;
+  readonly callId: string;
+  readonly tool: { readonly name: string; readonly catalogRevision: string };
+  readonly inputDigest: string;
+  readonly action: JsonValue;
+  readonly actionDigest: string;
+  readonly requestedAuthority: JsonValue;
+  readonly authorityDigest: string;
+  readonly policyRevision: string;
+  readonly sandboxProfile: string;
+  readonly workspaceGeneration: string;
+  readonly hostCapabilityDigest: string;
+  readonly executionContractRevision: string;
+  readonly effectClass: "read" | "write" | "destructive" | "unknown";
+  readonly operationId: string;
+  readonly authorizationMode: "ask-for-approval" | "risk-based-approval" | "full-access";
+  readonly environment: JsonValue;
+}
+
 export interface AttemptPreparedData {
   readonly attemptId: string;
   readonly callId: string;
@@ -14,6 +37,7 @@ export interface AttemptPreparedData {
   readonly clearanceInteractionId?: string;
   readonly sandboxProfile: string;
   readonly workspaceGeneration: string;
+  readonly plan: FrozenExecutionPlan;
 }
 
 export interface AttemptStartedData {
@@ -52,6 +76,28 @@ export const attemptSchemas = {
         sandboxProfile: z.string().min(1),
         turnAttemptEpoch: z.number().int().nonnegative(),
         workspaceGeneration: z.string().min(1),
+        plan: z.object({
+          authorizationMode: z.enum(["ask-for-approval", "risk-based-approval", "full-access"]),
+          action: jsonValue,
+          actionDigest: z.string().min(1),
+          authorityDigest: z.string().min(1),
+          callId: id,
+          effectClass: z.enum(["read", "write", "destructive", "unknown"]),
+          environment: jsonValue,
+          executionContractRevision: z.string().min(1),
+          hostCapabilityDigest: z.string().min(1),
+          inputDigest: z.string().min(1),
+          operationId: z.string().min(1),
+          modelRunId: id.nullable(),
+          policyRevision: z.string().min(1),
+          requestedAuthority: jsonValue,
+          sandboxProfile: z.string().min(1),
+          tool: z.object({ catalogRevision: z.string().min(1), name: z.string().min(1) }),
+          sessionId: id,
+          turnId: id,
+          version: z.literal("codex-execution-plan-v3"),
+          workspaceGeneration: z.string().min(1),
+        }),
       }),
     ),
   ),

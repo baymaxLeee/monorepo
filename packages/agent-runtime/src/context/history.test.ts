@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import type { LanguageModelV4, LanguageModelV4StreamPart } from "@ai-sdk/provider";
-import type { UIMessage } from "ai";
+import { convertToModelMessages, type UIMessage, type ModelMessage } from "ai";
 import { z } from "zod";
 
-import { COMPACTION_STATE_VERSION } from "./compaction.js";
+import { resolveContextWindow } from "./budget.js";
+import { COMPACTION_STATE_VERSION } from "./compaction/compactor.js";
+import { appendWorkspaceChangeEvent } from "./environment.js";
 import { projectRuntimeContext as projectRuntimeContextImpl, type RuntimeContextCheckpointWrite } from "./history.js";
 import { estimateTextTokens } from "./token-estimate.js";
 
@@ -14,11 +16,22 @@ type ContextProjectionInput = Parameters<typeof projectRuntimeContextImpl>[0];
 const directCompactionModel: ContextProjectionInput["runCompactionModel"] = (invoke) => invoke();
 
 function projectRuntimeContext(
-  input: Omit<ContextProjectionInput, "runCompactionModel"> &
-    Partial<Pick<ContextProjectionInput, "runCompactionModel">>,
+  input: Omit<ContextProjectionInput, "runCompactionModel" | "history"> & {
+    messages: UIMessage[];
+    prepareRecent?: (messages: UIMessage[]) => Promise<UIMessage[]>;
+    runCompactionModel?: ContextProjectionInput["runCompactionModel"];
+  },
 ) {
   return projectRuntimeContextImpl({
     ...input,
+    history: input.messages.map((item) => ({
+      id: item.id,
+      role: item.role === "assistant" ? "assistant" : "user",
+      async project(hydrate) {
+        const selected = hydrate && input.prepareRecent ? await input.prepareRecent([item]) : [item];
+        return convertToModelMessages(selected, { tools: input.tools });
+      },
+    })),
     runCompactionModel: input.runCompactionModel ?? directCompactionModel,
   });
 }
@@ -74,7 +87,7 @@ test("estimates nested steering attachments before recent files are prepared", a
             type: "file",
             filename: "notes.txt",
             mediaType: "text/plain",
-            url: "/api/chat-server/sessions/session/files/file/content",
+            url: "file:runtime-attachment",
           },
         ],
       },
@@ -104,6 +117,42 @@ test("estimates nested steering attachments before recent files are prepared", a
   });
 
   assert.match(JSON.stringify(result.messages), /prepared-attachment/);
+});
+
+test("local checkpoint replay rehydrates retained files through the canonical model projection", async () => {
+  const result = await projectRuntimeContext({
+    messages: [
+      {
+        id: "old",
+        role: "user",
+        parts: [
+          { type: "text", text: "use the original image" },
+          { type: "file", filename: "reference.png", mediaType: "image/png", url: "asset://revision-1" },
+        ],
+      },
+      message("recent", "continue"),
+    ],
+    model: compactionModel("unused"),
+    limits: { contextWindow: 128_000, maxOutputTokens: 1_000 },
+    checkpoint: {
+      revision: 1,
+      coveredThroughMessageId: "old",
+      state: { version: COMPACTION_STATE_VERSION, summary: "durable summary" },
+    },
+    prepareRecent: async (messages) =>
+      messages.map((item) => ({
+        ...item,
+        parts: item.parts.map((part) => (part.type === "file" ? { ...part, url: "data:image/png;base64,aA==" } : part)),
+      })),
+    saveCheckpoint: async () => assert.fail("unexpected compaction"),
+  });
+
+  const retained = result.messages[0];
+  assert.ok(retained?.role === "user" && Array.isArray(retained.content));
+  const file = retained.content.find((part) => part.type === "file");
+  assert.equal(file?.type, "file");
+  assert.equal(file.mediaType, "image/png");
+  assert.match(JSON.stringify(file.data), /aA==/);
 });
 
 test("compacts completed history, installs its checkpoint, and preserves the current input", async () => {
@@ -474,50 +523,29 @@ test("compaction retains tool call identity and the final diagnostic of a long o
   assert.doesNotMatch(transcript, /�/);
 });
 
-test("restoring a step checkpoint keeps later steps and falls back on a different branch", async () => {
-  const tool = (id: string) => ({
-    type: "tool-read" as const,
-    toolCallId: id,
-    state: "output-available" as const,
-    input: {},
-    output: id,
-  });
-  const assistant: UIMessage = {
-    id: "assistant",
-    role: "assistant",
-    parts: [{ type: "step-start" }, tool("covered-tool"), { type: "step-start" }, tool("later-tool")],
-  };
-  const project = (response: UIMessage) =>
+test("restoring a checkpoint keeps later tool steps and steering in journal order", async () => {
+  const history = [
+    message("question", "original question"),
+    message("step-a", "covered tool output"),
+    message("step-b", "later tool output"),
+    message("steer", "new user instruction"),
+  ];
+  const resume = (through: string) =>
     projectRuntimeContext({
-      messages: [message("question", "original question"), response],
-      model: compactionModel("unexpected"),
-      limits: { contextWindow: 100000, maxOutputTokens: 1000 },
+      messages: history,
+      model: compactionModel("unused"),
+      limits: compactLimits,
       checkpoint: {
         revision: 1,
-        coveredThroughMessageId: "question",
-        state: {
-          version: "step-compaction-v2",
-          assistantId: "assistant",
-          toolCallIds: ["covered-tool"],
-          compacted: { version: COMPACTION_STATE_VERSION, summary: "durable evidence" },
-        },
+        coveredThroughMessageId: through,
+        state: { version: COMPACTION_STATE_VERSION, summary: "durable evidence" },
       },
       saveCheckpoint: async () => assert.fail("unexpected compaction"),
     });
-  const restored = JSON.stringify((await project(assistant)).messages);
-  assert.match(restored, /durable evidence/);
-  assert.match(restored, /original question/);
-  assert.match(restored, /later-tool/);
-  assert.doesNotMatch(restored, /covered-tool/);
-  const branch = JSON.stringify((await project({ ...assistant, id: "sibling" })).messages);
-  assert.doesNotMatch(branch, /durable evidence/);
-  assert.match(branch, /covered-tool/);
-  const parallel = JSON.stringify(
-    (await project({ ...assistant, parts: [{ type: "step-start" }, tool("covered-tool"), tool("parallel-tool")] }))
-      .messages,
-  );
-  assert.doesNotMatch(parallel, /durable evidence/);
-  assert.match(parallel, /parallel-tool/);
+  const selected = await resume("step-a");
+  assert.match(JSON.stringify(selected.messages), /durable evidence/);
+  assert.match(JSON.stringify(selected.messages.slice(-2)), /later tool output.*new user instruction/);
+  assert.doesNotMatch(JSON.stringify((await resume("unselected-step")).messages), /durable evidence/);
 });
 
 test("replays exact user requests in order after successive compactions and checkpoint recovery", async () => {
@@ -601,37 +629,212 @@ test("remote checkpoint replay uses the provider replacement without parallel pl
   assert.deepEqual(result.messages[1], { role: "user", content: [{ type: "text", text: "重复。" }] });
 });
 
-test("replayed MCP results keep host metadata out of the model after deselecting the plugin", async () => {
-  const journal: UIMessage = {
-    id: "view",
-    role: "assistant",
-    parts: [
-      {
-        type: "dynamic-tool",
-        toolName: "mcp__knowledge__search",
-        toolCallId: "search",
-        state: "output-available",
-        input: { query: "example" },
-        toolMetadata: { agent: { source: "mcp" } },
-        output: {
-          ok: true,
-          status: "completed",
-          data: {
-            content: [{ type: "text", text: "visible-passage" }],
-            _meta: { mcpAppResource: { html: "private-html" }, account: "private-state" },
-          },
+test("a deselected plugin's frozen result reaches the model without its display metadata", async () => {
+  const evidence: ModelMessage[] = [
+    { role: "assistant", content: [{ type: "tool-call", toolCallId: "search", toolName: "search", input: {} }] },
+    {
+      role: "tool",
+      content: [
+        {
+          type: "tool-result",
+          toolCallId: "search",
+          toolName: "search",
+          output: { type: "text", value: "visible-passage" },
         },
-      },
-    ],
-  };
-  const result = await projectRuntimeContext({
-    messages: [journal],
-    model: compactionModel("summary"),
-    checkpoint: null,
+      ],
+    },
+  ];
+  const result = await projectRuntimeContextImpl({
+    model: compactionModel("unused"),
     limits: compactLimits,
-    saveCheckpoint: async () => {},
+    checkpoint: null,
+    history: [{ id: "model:1", role: "assistant", project: async () => evidence }],
+    runCompactionModel: directCompactionModel,
+    saveCheckpoint: async () => assert.fail(),
   });
-  assert.match(JSON.stringify(result.messages), /visible-passage/);
-  assert.doesNotMatch(JSON.stringify(result.messages), /private-html|private-state|_meta/);
-  assert.match(JSON.stringify(journal), /private-html/);
+  assert.deepEqual(result.messages, evidence);
+});
+
+async function projectStep(input: {
+  messages: ModelMessage[];
+  userInputs: WeakSet<ModelMessage>;
+  limits: ContextProjectionInput["limits"];
+  summarize: (prefix: string[]) => Promise<string>;
+  protectedTailLength?: number;
+  previousActiveContextTokens?: number;
+  unreportedTokens?: number;
+  onCompaction?: ContextProjectionInput["onCompaction"];
+}) {
+  const model = compactionModel("");
+  model.doStream = async (options) =>
+    compactionModel(await input.summarize([JSON.stringify(options.prompt)])).doStream(options);
+  const groups: Array<{ id: string; role: "user" | "assistant"; protected: boolean; messages: ModelMessage[] }> = [];
+  for (const [index, message] of input.messages.entries()) {
+    if (message.role === "tool") {
+      groups.at(-1)!.messages.push(message);
+      continue;
+    }
+    if (message.role === "user" && !input.userInputs.has(message)) continue;
+    groups.push({
+      id: String(index),
+      role: message.role === "user" ? "user" : "assistant",
+      protected: index >= input.messages.length - (input.protectedTailLength ?? 0),
+      messages: [message],
+    });
+  }
+  const result = await projectRuntimeContextImpl({
+    history: groups.map((group) => ({ ...group, project: async () => group.messages })),
+    model,
+    limits: input.limits,
+    checkpoint: null,
+    runCompactionModel: directCompactionModel,
+    saveCheckpoint: async () => {},
+    previousUsage: input.previousActiveContextTokens
+      ? { throughMessageId: "0", activeContextTokens: input.previousActiveContextTokens }
+      : undefined,
+    onCompaction: input.onCompaction,
+  });
+  for (const message of result.messages)
+    if (
+      message.role === "user" &&
+      input.messages.some(
+        (original) => input.userInputs.has(original) && JSON.stringify(original) === JSON.stringify(message),
+      )
+    )
+      input.userInputs.add(message);
+  return result.messages;
+}
+test("oversized tool output is summarized together with its call before the next sample", async () => {
+  const question: ModelMessage = { role: "user", content: "record the result" };
+  const messages: ModelMessage[] = [
+    question,
+    { role: "assistant", content: [{ type: "tool-call", toolCallId: "call", toolName: "read", input: {} }] },
+    {
+      role: "tool",
+      content: [
+        {
+          type: "tool-result",
+          toolCallId: "call",
+          toolName: "read",
+          output: { type: "text", value: "data ".repeat(2000) },
+        },
+      ],
+    },
+  ];
+  const replacement = await projectStep({
+    messages,
+    userInputs: new WeakSet(messages.filter((message) => message.role === "user")),
+    limits: { contextWindow: 10_000, maxOutputTokens: 1000, autoCompactTokenLimit: 2_000 },
+    summarize: async (prefix) => {
+      assert.match(prefix.join(""), /tool-call/);
+      assert.match(prefix.join(""), /tool-result/);
+      return "recorded evidence";
+    },
+  });
+  assert.deepEqual(replacement[0], question);
+  assert.match(JSON.stringify(replacement.at(-1)), /recorded evidence/);
+  assert.equal(
+    replacement.some((message) => message.role === "tool"),
+    false,
+  );
+  assert.match(JSON.stringify(replacement), /recorded evidence/);
+  assert.equal(messages.length, 3);
+});
+
+test("bounds an oversized summary before installing the compacted history", async () => {
+  const limits = { contextWindow: 15_000, maxOutputTokens: 12_000, autoCompactTokenLimit: 3_000 };
+  const events: unknown[] = [];
+  const messages: ModelMessage[] = Array.from({ length: 8 }, (_, index) => ({
+    role: "user",
+    content: `evidence-${index}-${"x".repeat(2_000)}`,
+  }));
+
+  const replacement = await projectStep({
+    messages,
+    userInputs: new WeakSet(messages.filter((message) => message.role === "user")),
+    limits,
+    summarize: async () => "摘要".repeat(8_000),
+    onCompaction: (event) => events.push(event),
+  });
+
+  const estimated = replacement.reduce((total, message) => total + estimateTextTokens(JSON.stringify(message)) + 64, 0);
+  assert.ok(estimated <= resolveContextWindow(limits).inputCapacity);
+  assert.match(JSON.stringify(replacement), /compacted_history/);
+  assert.deepEqual(events, [
+    { state: "started", phase: "history" },
+    { state: "completed", phase: "history" },
+  ]);
+});
+
+test("repeated tool steps retain user corrections and never promote runtime events or old summaries", async () => {
+  const first = "<compacted_history>literal user text</compacted_history>";
+  const correction = "Use the corrected directory";
+  const users: ModelMessage[] = [first, correction].map((content) => ({ role: "user", content }));
+  const work: ModelMessage = { role: "assistant", content: "large output ".repeat(2000) };
+  const userInputs = new WeakSet(users);
+  const compact = (messages: ModelMessage[], summary: string) =>
+    projectStep({
+      messages,
+      userInputs,
+      limits: { contextWindow: 18_000, maxOutputTokens: 1500, autoCompactTokenLimit: 3_000 },
+      summarize: async () => summary,
+    });
+  const once = await compact([...appendWorkspaceChangeEvent(users, ["outside.txt"]), work], "previous summary");
+  const twice = await compact([...once, work], "new summary");
+  assert.deepEqual(
+    twice.filter((message) => userInputs.has(message)),
+    users,
+  );
+  assert.doesNotMatch(JSON.stringify(twice), /outside.txt|previous summary/);
+});
+
+test("adds tool-tail growth after the latest confirmed model usage", async () => {
+  const messages: ModelMessage[] = [
+    { role: "user", content: "small request" },
+    {
+      role: "assistant",
+      content: [{ type: "tool-call", toolCallId: "tail", toolName: "read", input: {} }],
+    },
+    {
+      role: "tool",
+      content: [
+        {
+          type: "tool-result",
+          toolCallId: "tail",
+          toolName: "read",
+          output: { type: "text", value: "new evidence" },
+        },
+      ],
+    },
+  ];
+  let summarized = false;
+  await projectStep({
+    messages,
+    userInputs: new WeakSet(messages.filter((message) => message.role === "user")),
+    limits: { contextWindow: 10_000, maxOutputTokens: 1_000, autoCompactTokenLimit: 1_000 },
+    previousActiveContextTokens: 950,
+    unreportedTokens: 100,
+    summarize: async () => {
+      summarized = true;
+      return "summary";
+    },
+  });
+  assert.equal(summarized, true);
+});
+
+test("step compaction keeps all currently delivered supplements as the final unmodified suffix", async () => {
+  const supplements: ModelMessage[] = ["first", "first", "second"].map((content) => ({ role: "user", content }));
+  const messages: ModelMessage[] = [{ role: "assistant", content: "large output ".repeat(2000) }, ...supplements];
+  const replacement = await projectStep({
+    messages,
+    userInputs: new WeakSet(supplements),
+    limits: { contextWindow: 18_000, maxOutputTokens: 1500, autoCompactTokenLimit: 3_000 },
+    protectedTailLength: supplements.length,
+    summarize: async (prefix) => {
+      assert.doesNotMatch(prefix.join(""), /first|second/);
+      return "previous work";
+    },
+  });
+  assert.notEqual(replacement, messages);
+  assert.deepEqual(replacement.slice(1), supplements);
 });

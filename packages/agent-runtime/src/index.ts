@@ -1,3 +1,4 @@
+export { callPolicySettingsRevision, executionPolicyRevision } from "./execution/contract.js";
 export { importedSessionHistory, importSessionFork } from "./session/history.js";
 export { ActiveStreamProjection } from "./projection/active-stream.js";
 export { projectToolSources } from "./tools/research/source-stream.js";
@@ -13,8 +14,8 @@ export {
   type StoredResponseContinuationObservation,
   type StoredResponseContinuationResetReason,
 } from "./model/continuation.js";
-export type { RemoteCheckpoint, RemoteCompactionAdapter, RemoteCompactionInput } from "./context/remote-compaction.js";
-export { remoteCheckpointSchema } from "./context/remote-compaction.js";
+export type { RemoteCheckpoint, RemoteCompactionAdapter, RemoteCompactionInput } from "./context/compaction/remote.js";
+export { remoteCheckpointSchema } from "./context/compaction/remote.js";
 export {
   RUNTIME_CONTEXT_PROJECTION_VERSION,
   type PersistedTurnRecoverySnapshot,
@@ -48,10 +49,9 @@ export {
   type ActiveContextUsageBoundary,
 } from "./context/active-context.js";
 
-export type { ContextCompactionEvent, RuntimeCompactionState } from "./context/compaction.js";
-export { COMPACTION_STATE_VERSION, compactTranscript } from "./context/compaction.js";
-export { compactBeforeSampling } from "./context/step-compaction.js";
-export { isUserInput } from "./context/user-retention.js";
+export type { ContextCompactionEvent, RuntimeCompactionState } from "./context/compaction/compactor.js";
+export { COMPACTION_STATE_VERSION, compactTranscript } from "./context/compaction/compactor.js";
+export { isUserInput } from "./context/compaction/replacement.js";
 export {
   parseCheckpointState,
   projectRuntimeContext,
@@ -159,7 +159,7 @@ export {
   type ApprovalReviewModelRunner,
   type ApprovalReviewRequest,
   type ApprovalReviewer,
-} from "./execution/atomic/approval-reviewer.js";
+} from "./execution/approval/reviewer.js";
 export { canonicalDigest } from "./protocol/canonical.js";
 export type {
   AppendCommitResult,
@@ -176,6 +176,8 @@ export type {
   RuntimeTurnAttemptStatus,
   RuntimeContextCheckpointBinding,
   RuntimeContextCheckpointRecord,
+  RuntimeHostOperationRecord,
+  RuntimeHostOperationStore,
 } from "./execution/journal.js";
 export { RuntimeSessionPositionConflictError, RuntimeTurnAttemptOwnershipConflictError } from "./execution/journal.js";
 export {
@@ -204,7 +206,7 @@ export {
   MAX_LENGTH_CONTINUATIONS,
   type SessionAction,
 } from "./session/program/decision.js";
-export { sandboxDeniedSettlement, type SandboxViolation } from "./execution/atomic/escalation.js";
+export { sandboxDeniedSettlement, type SandboxViolation } from "./execution/sandbox/escalation.js";
 export {
   SessionRecovery,
   sessionCanProgress,
@@ -221,17 +223,24 @@ export {
 } from "./session/tasks/scheduler.js";
 export { turnIdForDelivery } from "./session/machine/transitions.js";
 export { bootQueuedOwner } from "./session/program/owner-boot.js";
-export { SessionProgram, type SessionProgramStep } from "./session/program/program.js";
-export type {
-  SessionCallPlan,
-  SessionExecutionBinding,
-  SessionHostPorts,
-  SessionProgramScope,
-} from "./session/program/ports.js";
+export {
+  createSessionRuntime,
+  type CreateSessionRuntimeInput,
+  type SessionRuntimeExecutionHost,
+  type SessionRuntimeFrozenCatalog,
+  type SessionRuntimeFrozenSettings,
+  type SessionRuntimeHandle,
+  type SessionRuntimeLifecycleHost,
+  type SessionRuntimeModelHost,
+} from "./session/runtime.js";
+export { CodexContextEngine, type SessionModelContext } from "./context/engine/context-engine.js";
+export type { SessionExecutionBinding, SessionProgramScope } from "./session/program/ports.js";
 export {
   assertSessionCallOwnership,
   assertSessionReadyForModel,
   projectSessionModelMessages,
+  sessionModelHistoryDigest,
+  modelAttachmentProjection,
   type RuntimeApprovalSignatureRequest,
   type RuntimeModelFile,
   type RuntimeModelFileRequest,
@@ -251,14 +260,14 @@ export {
 export { freezeProviderOptions, freezeToolResultOutput, providerToolSettlements } from "./execution/ai-sdk-values.js";
 export {
   isRuntimePersistenceJsonColumn,
-  projectRuntimePersistence,
-  RUNTIME_PERSISTENCE_PRIMARY_KEYS,
+  projectRuntimeSessionPersistence,
+  RUNTIME_SESSION_PERSISTENCE_PRIMARY_KEYS,
   runtimeChildDeliveryCoordinateKey,
   type RuntimeChildDeliveryCoordinates,
   type RuntimePersistenceCoordinate,
   type RuntimePersistenceRecord,
-  type RuntimePersistenceTableName,
-  type RuntimePersistenceTableProjection,
+  type RuntimeSessionPersistenceTableName,
+  type RuntimeSessionPersistenceTableProjection,
   type RuntimePersistenceValue,
 } from "./execution/persistence-projection.js";
 export type * from "./protocol/session-events/index.js";
@@ -269,7 +278,7 @@ export {
   assertPermittedAction,
   type ExecutionPermit,
   type ExecutionPolicyDecision,
-} from "./execution/atomic/permit.js";
+} from "./execution/authorization/permit.js";
 export {
   commitTransitions,
   fact,
@@ -315,27 +324,38 @@ export {
   permissionProfileIdForAuthorizationMode,
   permissionProfileForAuthorizationMode,
   type AuthorizationMode,
-} from "./execution/atomic/policy/authorization-mode.js";
+} from "./execution/policy/authorization-mode.js";
 export {
   applyAdditionalPermissions,
+  canonicalNetworkEndpoint,
   clonePermissionProfile,
   compilePermissionProfile,
   permissionProfileSummary,
+  type NetworkEndpointAuthority,
+  type NetworkSandboxPolicy,
   type PermissionProfile,
-} from "./execution/atomic/policy/permissions.js";
-export { canonicalizeShellCommand, ExecPolicy } from "./execution/atomic/policy/exec-policy.js";
-
-export { permissionProfileFileAccess } from "./execution/atomic/policy/file-access.js";
-export { AtomicToolExecutor } from "./execution/atomic/executor.js";
+} from "./execution/policy/permissions.js";
+export { permissionProfileFileAccess } from "./execution/policy/file-access.js";
+export type { CodexToolPlan, CodexToolRuntime, EffectInspection } from "./execution/orchestrator.js";
+export {
+  CodexOperationRegistry,
+  type HostDispatchEvidence,
+  type HostOperationAdmission,
+  type HostOperationResult,
+} from "./execution/operation-registry.js";
 export {
   type CommandOutputMetadata,
   type SandboxAttempt,
   type SandboxAttemptResult,
-} from "./execution/process/sandbox-attempt.js";
-export { createExecutionHostManifests } from "./execution/effects/host-tools.js";
-export { SessionServices } from "./execution/process/session-services.js";
-export { ProcessManager } from "./execution/process/process-manager.js";
-export { type ProcessIO } from "./execution/process/command-sessions.js";
+} from "./execution/unified-exec/sandbox-attempt.js";
+export {
+  createCodexToolManifests,
+  type CodexHostFileSystem,
+  type CodexHostTools,
+} from "./execution/tools/registry.js";
+export { CodexSessionServices } from "./execution/unified-exec/session-services.js";
+export { ProcessManager } from "./execution/unified-exec/process-manager.js";
+export { type ProcessIO } from "./execution/unified-exec/command-sessions.js";
 
 export { findAppCallback, callMcpAppTool } from "./plugins/app-call.js";
 export { PluginManager } from "./plugins/manager.js";

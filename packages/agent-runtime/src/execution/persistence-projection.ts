@@ -23,7 +23,7 @@ export interface RuntimePersistenceCoordinate {
 
 export type RuntimeChildDeliveryCoordinates = ReadonlyMap<string, RuntimePersistenceCoordinate>;
 
-export const RUNTIME_PERSISTENCE_PRIMARY_KEYS = {
+export const RUNTIME_SESSION_PERSISTENCE_PRIMARY_KEYS = {
   sessions: ["id"],
   session_commits: ["session_id", "position"],
   session_settings: ["session_id", "revision"],
@@ -38,6 +38,7 @@ export const RUNTIME_PERSISTENCE_PRIMARY_KEYS = {
   session_interactions: ["session_id", "id"],
   session_responses: ["session_id", "id"],
   session_permission_grants: ["session_id", "id"],
+  session_approval_grants: ["session_id", "id"],
   session_tasks: ["session_id", "id"],
   session_child_sessions: ["session_id", "id"],
   session_child_deliveries: ["session_id", "child_session_id", "child_delivery_id"],
@@ -48,10 +49,10 @@ export const RUNTIME_PERSISTENCE_PRIMARY_KEYS = {
   session_turn_plugin_snapshots: ["session_id", "turn_id", "attempt_epoch"],
 } as const;
 
-export type RuntimePersistenceTableName = keyof typeof RUNTIME_PERSISTENCE_PRIMARY_KEYS;
+export type RuntimeSessionPersistenceTableName = keyof typeof RUNTIME_SESSION_PERSISTENCE_PRIMARY_KEYS;
 
-export interface RuntimePersistenceTableProjection {
-  readonly table: RuntimePersistenceTableName;
+export interface RuntimeSessionPersistenceTableProjection {
+  readonly table: RuntimeSessionPersistenceTableName;
   readonly primaryKey: readonly string[];
   readonly records: readonly RuntimePersistenceRecord[];
 }
@@ -128,13 +129,13 @@ export function runtimeChildDeliveryCoordinateKey(childSessionId: string, childD
  * Journal, immutable settings, and recovery-control rows have separate owners,
  * so their contract tables are present with no fabricated records.
  */
-export function projectRuntimePersistence(
+export function projectRuntimeSessionPersistence(
   sessionId: string,
   view: SessionView,
   childDeliveryCoordinates: RuntimeChildDeliveryCoordinates,
-): readonly RuntimePersistenceTableProjection[] {
+): readonly RuntimeSessionPersistenceTableProjection[] {
   const selectedTurnId = view.selection === null ? null : (view.selection?.turnId ?? view.session.latestTurnId ?? null);
-  const tables: Record<RuntimePersistenceTableName, RuntimePersistenceRecord[]> = {
+  const tables: Record<RuntimeSessionPersistenceTableName, RuntimePersistenceRecord[]> = {
     sessions: [
       {
         id: sessionId,
@@ -236,6 +237,7 @@ export function projectRuntimePersistence(
     session_interactions: [],
     session_responses: [],
     session_permission_grants: [],
+    session_approval_grants: [],
     session_tasks: [],
     session_child_sessions: [],
     session_child_deliveries: [],
@@ -338,6 +340,7 @@ export function projectRuntimePersistence(
       idempotency_key: row.idempotencyKey,
       value_digest: row.valueDigest,
       value_json: value(row.value),
+      review_decision_json: value(row.reviewDecision),
       status: row.status,
       outcome: row.outcome ?? null,
       reason: row.reason ?? null,
@@ -359,6 +362,27 @@ export function projectRuntimePersistence(
       scope: row.scope,
       authority_json: value(row.authority),
       authority_digest: row.authorityDigest,
+      policy_revision: row.policyRevision,
+      status: row.status,
+      expires_at: row.expiresAt ?? null,
+      reason: row.reason ?? null,
+      started_at: row.startedAt,
+      ended_at: row.endedAt ?? null,
+    });
+  }
+
+  for (const row of Object.values(view.approvalGrants)) {
+    tables.session_approval_grants.push({
+      id: row.grantId,
+      session_id: sessionId,
+      source_interaction_id: row.sourceInteractionId,
+      source_response_id: row.sourceResponseId,
+      introduced_position: row.introducedAt,
+      introduced_index: row.introducedIndex,
+      closed_position: row.closedAt ?? null,
+      closed_index: row.closedIndex ?? null,
+      cache_key_json: value(row.cacheKey),
+      cache_key_digest: row.cacheKeyDigest,
       policy_revision: row.policyRevision,
       status: row.status,
       expires_at: row.expiresAt ?? null,
@@ -439,6 +463,8 @@ export function projectRuntimePersistence(
       clearance_interaction_id: row.clearanceInteractionId ?? null,
       sandbox_profile: row.sandboxProfile,
       workspace_generation: row.workspaceGeneration,
+      plan_json: value(row.plan),
+      host_capability_digest: row.plan.hostCapabilityDigest,
       status: row.status,
       outcome: row.outcome ?? null,
       output_json: value(row.output),
@@ -466,6 +492,12 @@ export function projectRuntimePersistence(
       effect_class: row.effectClass,
       input_digest: row.inputDigest,
       status: row.status,
+      host_execution_id: row.hostExecutionId ?? null,
+      host_incarnation: row.hostIncarnation ?? null,
+      host_capability_digest: row.hostCapabilityDigest ?? null,
+      dispatched_position: row.dispatchedPosition ?? null,
+      dispatched_index: row.dispatchedIndex ?? null,
+      dispatched_at: row.dispatchedAt ?? null,
       outcome: row.outcome ?? null,
       external_ref: row.externalRef ?? null,
       result_json: value(row.result),
@@ -497,9 +529,11 @@ export function projectRuntimePersistence(
     })),
   );
 
-  return (Object.keys(RUNTIME_PERSISTENCE_PRIMARY_KEYS) as RuntimePersistenceTableName[]).map((table) => ({
-    table,
-    primaryKey: RUNTIME_PERSISTENCE_PRIMARY_KEYS[table],
-    records: tables[table],
-  }));
+  return (Object.keys(RUNTIME_SESSION_PERSISTENCE_PRIMARY_KEYS) as RuntimeSessionPersistenceTableName[]).map(
+    (table) => ({
+      table,
+      primaryKey: RUNTIME_SESSION_PERSISTENCE_PRIMARY_KEYS[table],
+      records: tables[table],
+    }),
+  );
 }

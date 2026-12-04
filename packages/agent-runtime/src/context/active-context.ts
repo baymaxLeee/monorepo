@@ -7,7 +7,7 @@ export interface ActiveContextUsageBoundary {
   throughMessageId: string;
 }
 
-function serialize(message: ModelMessage) {
+export function serializeModelMessage(message: ModelMessage) {
   return JSON.stringify(message, function (this: { type?: string }, key, value: unknown) {
     if (key === "providerOptions") return undefined;
     if (
@@ -22,7 +22,7 @@ function serialize(message: ModelMessage) {
 export function estimateModelContextTokens(messages: readonly ModelMessage[]): number {
   return messages.reduce((sum, message) => {
     try {
-      return sum + estimateTextTokens(serialize(message)) + 64;
+      return sum + estimateTextTokens(serializeModelMessage(message)) + 64;
     } catch {
       return sum + 256;
     }

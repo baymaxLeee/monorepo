@@ -216,6 +216,7 @@ void test("projects an approval and its response binding from the same Interacti
         kind: "approval",
         options: [
           { id: "accept", label: "Allow" },
+          { id: "approve-for-session", label: "Allow for session" },
           { id: "decline", label: "Deny" },
         ],
         prompt: "Allow network access?",
@@ -246,7 +247,11 @@ void test("projects an approval and its response binding from the same Interacti
       subjectRevision: 2,
       idempotencyKey: bindings.at(0)?.idempotencyKey,
       status: "open",
-      approvalOptions: { acceptOptionId: "accept", declineOptionId: "decline" },
+      approvalOptions: {
+        acceptOptionId: "accept",
+        declineOptionId: "decline",
+        sessionOptionId: "approve-for-session",
+      },
     },
   ]);
 });

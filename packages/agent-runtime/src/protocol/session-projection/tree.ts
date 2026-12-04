@@ -1,6 +1,7 @@
 import { isObject } from "#protocol/session-events/json.js";
 import type {
   AttemptRow,
+  ApprovalGrantRow,
   CallRow,
   ContextChangeRow,
   ChildSessionRow,
@@ -24,6 +25,7 @@ export type Family =
   | "attempt"
   | "effect"
   | "permission"
+  | "approval"
   | "task"
   | "interaction"
   | "response"
@@ -44,6 +46,7 @@ interface Rows {
   readonly attempt: AttemptRow;
   readonly effect: EffectRow;
   readonly permission: PermissionGrantRow;
+  readonly approval: ApprovalGrantRow;
   readonly task: TaskRow;
   readonly interaction: InteractionRow;
   readonly response: ResponseRow;
@@ -62,6 +65,7 @@ const TABLES = {
   interaction: "interactions",
   contentPart: "contentParts",
   permission: "permissionGrants",
+  approval: "approvalGrants",
   response: "responses",
   modelRun: "modelRuns",
   task: "tasks",
@@ -129,6 +133,10 @@ export function parentOf(view: SessionView, ref: Ref): Ref | undefined {
     case "permission": {
       const callId = rowOf(view, "permission", ref.id)?.sourceCallId;
       return callId === undefined ? undefined : { family: "call", id: callId };
+    }
+    case "approval": {
+      const interactionId = rowOf(view, "approval", ref.id)?.sourceInteractionId;
+      return interactionId === undefined ? undefined : { family: "interaction", id: interactionId };
     }
     case "interaction":
       return refOf(rowOf(view, "interaction", ref.id)?.subject);

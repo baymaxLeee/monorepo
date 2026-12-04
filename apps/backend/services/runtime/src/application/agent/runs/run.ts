@@ -4,7 +4,7 @@ import {
   reconcileTask,
   type DelegationSchedulerPort,
   replaySessionAssistant,
-  SessionProgram,
+  createSessionRuntime,
   resolveContextWindow,
   resolveTurnPluginSnapshot,
   type AuthorizationMode,
@@ -556,12 +556,16 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
             ...(await host.recoveryBinding()),
             snapshot: recoverySnapshot,
           });
-        const driver = new SessionProgram(
-          kernelSession,
-          { turnId: runId, attemptEpoch: Number(leaseToken.attemptEpoch) },
-          host,
-        );
-        const result = await driver.run(runSignal);
+        const runtime = createSessionRuntime({
+          session: kernelSession,
+          owner: { turnId: runId, attemptEpoch: Number(leaseToken.attemptEpoch) },
+          frozenSettings: host.frozenSettings,
+          frozenCatalog: host.frozenCatalog,
+          modelHost: host,
+          executionHost: host,
+          lifecycleHost: host,
+        });
+        const result = await runtime.run(runSignal).finally(() => runtime[Symbol.asyncDispose]());
         if (result.status === "waiting") {
           await host[Symbol.asyncDispose]();
           await parkTurnAttempt(leaseToken, await host.recoveryBinding());

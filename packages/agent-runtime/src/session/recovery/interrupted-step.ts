@@ -14,6 +14,9 @@ export type RecoveryClaim<Token, Boundary> =
   | ({ readonly state: "claimed"; readonly token: Token } & Boundary)
   | { readonly state: "interrupted"; readonly token: Token; readonly settlement: RecoverySettlement };
 
+/** Eve's bound for repeated infrastructure interruption of one logical Turn. */
+export const MAX_TURN_INTERRUPTIONS = 3;
+
 export function sessionCanProgress(view: SessionView, turnId: string): boolean {
   if (view.turns[turnId]?.status !== "running") return false;
   const action = decideSessionAction(view);
@@ -33,7 +36,10 @@ export const SessionRecovery = {
     readonly status: string;
     readonly previousError: unknown;
     readonly boundary: B | null | undefined;
-    readonly canProgress: boolean;
+    /** Already-durable interrupted physical attempts for this Turn. */
+    readonly interruptedAttempts: number;
+    readonly view?: SessionView;
+    readonly turnId: string;
   }):
     | { state: "stable" }
     | { state: "resume"; boundary: B }
@@ -54,7 +60,22 @@ export const SessionRecovery = {
         },
       };
     }
-    if (input.status === "waiting" && !input.canProgress) return { state: "stable" };
+    if (input.status === "waiting" && (!input.view || !sessionCanProgress(input.view, input.turnId))) {
+      return { state: "stable" };
+    }
+    const interruptions = input.interruptedAttempts + (input.status === "interrupted" ? 0 : 1);
+    if (interruptions > MAX_TURN_INTERRUPTIONS) {
+      return {
+        state: "interrupted",
+        settlement: {
+          status: "failed",
+          error: {
+            code: "STEP_INTERRUPTED",
+            message: "This turn was interrupted too many times to continue.",
+          },
+        },
+      };
+    }
     return { state: "resume", boundary: input.boundary };
   },
 

@@ -1,8 +1,7 @@
+import { createHash } from "node:crypto";
+
 import {
-  type AtomicToolExecutor,
-  type SandboxViolation,
-  createExecutionHostManifests,
-  canonicalizeShellCommand,
+  createCodexToolManifests,
   type ExecutionEnvironment,
   type compilePermissionProfile,
 } from "@repo/agent-runtime";
@@ -10,31 +9,12 @@ import {
 import type { LocalSessionSnapshot } from "../../contracts/bridge.generated";
 import type { LocalWorkspaces } from "./workspace";
 
-function networkViolationHint(command: string): SandboxViolation | undefined {
-  const canonical = canonicalizeShellCommand(command);
-  if (!canonical.analyzable) return undefined;
-  for (const token of canonical.commands.flat()) {
-    try {
-      const url = new URL(token);
-      if (url.protocol !== "http:" && url.protocol !== "https:") continue;
-      return {
-        type: "network",
-        host: url.hostname,
-        port: url.port ? Number(url.port) : url.protocol === "https:" ? 443 : 80,
-        protocol: url.protocol === "https:" ? "https" : "http",
-      };
-    } catch {
-      // Non-URL argv tokens do not describe a network authority.
-    }
-  }
-  return undefined;
-}
-
 export function localExecutionEnvironment(
   sessionSnapshot: Pick<LocalSessionSnapshot, "workspace" | "authorizationMode">,
   activePermission: ReturnType<typeof compilePermissionProfile>,
 ) {
   return {
+    id: `desktop:${createHash("sha256").update(sessionSnapshot.workspace).digest("hex").slice(0, 32)}`,
     location: "local",
     workspace: {
       root: sessionSnapshot.workspace,
@@ -44,7 +24,12 @@ export function localExecutionEnvironment(
       externalSources: "unavailable",
     },
     network: {
-      access: activePermission.profile.type === "disabled" ? "public" : "restricted",
+      access:
+        activePermission.profile.type === "disabled"
+          ? "public"
+          : activePermission.profile.network.type === "public"
+            ? "public"
+            : "restricted",
       protocols: ["http", "https"],
     },
     process: { shell: true, lifetime: "session", backgroundServices: "session-scoped" },
@@ -61,13 +46,11 @@ export function localExecutionTools(
   sessionSnapshot: Pick<LocalSessionSnapshot, "workspace" | "authorizationMode">,
   workspaces: LocalWorkspaces,
   activePermission: ReturnType<typeof compilePermissionProfile>,
-  executor: AtomicToolExecutor,
   attachmentRoot: string,
 ) {
   const environment = localExecutionEnvironment(sessionSnapshot, activePermission);
-  const executionManifests = createExecutionHostManifests({
+  const executionManifests = createCodexToolManifests({
     environment,
-    executor,
     files: {
       readText: async ({ path }, authority, options) => {
         const signal = options.abortSignal
@@ -164,7 +147,6 @@ export function localExecutionTools(
           undefined,
           io.signal,
           undefined,
-          networkViolationHint(input.command),
           io,
           input.workdir,
         );

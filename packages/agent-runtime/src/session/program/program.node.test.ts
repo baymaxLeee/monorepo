@@ -3,11 +3,12 @@ import { test } from "node:test";
 
 import { MockLanguageModelV4 } from "ai/test";
 
-import { sandboxDeniedSettlement, sandboxRetryForCall } from "../../execution/atomic/escalation.js";
+import type { CodexExecutionPlane, CodexToolPlan } from "../../execution/orchestrator.js";
 import {
   RuntimeSessionPositionConflictError,
   type AppendCommitResult,
   type RuntimeSessionCommit,
+  type RuntimeContextCheckpointRecord,
   type RuntimeSessionStore,
   type RuntimeSessionSettings,
   type RuntimeTurnAttemptRecord,
@@ -25,7 +26,7 @@ import { canonicalApprovalRequest } from "../machine/responses.js";
 import { decideSessionAction } from "./decision.js";
 import { bootQueuedOwner } from "./owner-boot.js";
 import type { SessionHostPorts } from "./ports.js";
-import { SessionProgram } from "./program.js";
+import { createSessionProgram } from "./program.js";
 
 class MemoryJournal implements RuntimeSessionStore<SessionView> {
   private readonly view = emptySessionView();
@@ -79,6 +80,14 @@ class MemoryJournal implements RuntimeSessionStore<SessionView> {
   appendAfterTurnAttemptInterruption(sessionId: string, position: number, commit: RuntimeSessionCommit) {
     return this.append(sessionId, position, commit);
   }
+  appendWithContextCheckpoint(
+    sessionId: string,
+    position: number,
+    commit: RuntimeSessionCommit,
+    _checkpoint: RuntimeContextCheckpointRecord,
+  ) {
+    return this.append(sessionId, position, commit);
+  }
 }
 
 function execution(session: StoredRuntimeSession, turnAttemptEpoch = 1, workspaceGeneration = "workspace-1") {
@@ -90,7 +99,137 @@ function execution(session: StoredRuntimeSession, turnAttemptEpoch = 1, workspac
     "policy",
     "workspace-write",
     workspaceGeneration,
+    "ask-for-approval",
+    {
+      id: "test",
+      location: "local",
+      workspace: {
+        root: "/workspace",
+        access: "read-write",
+        isolation: "direct",
+        persistence: "host",
+        externalSources: "unavailable",
+      },
+      network: { access: "disabled", protocols: [] },
+      process: { shell: true, lifetime: "session", backgroundServices: "session-scoped" },
+      deliverables: "workspace-reference",
+      permissions: { profileId: "workspace-write", enforcement: "managed", authorizationMode: "ask-for-approval" },
+    },
   );
+}
+
+type ProgramTestHost = Omit<SessionHostPorts, "executionPlane" | "executionHost" | "bindExecution"> & {
+  bindExecution(
+    turnId: string,
+    view: Readonly<SessionView>,
+    callId?: string,
+  ): Promise<{ readonly execution: SessionExecution }>;
+  planSyntheticCall(callId: string, scope: Parameters<SessionHostPorts["modelTransport"]>[1]): Promise<CodexToolPlan>;
+  reconcileSyntheticEffect(
+    effect: SessionView["effects"][string],
+    scope: Parameters<SessionHostPorts["modelTransport"]>[1],
+  ): Promise<{ callId: string; outcome: "completed" | "failed" | "interrupted" | "unknown"; [key: string]: unknown }>;
+};
+
+/** Program tests isolate loop scheduling from the real Codex policy planner. */
+function programTestHost(host: ProgramTestHost): SessionHostPorts {
+  const executionPlane: Pick<CodexExecutionPlane, "execute" | "dispatchClient" | "reconcile"> = {
+    async execute(callIds, turnId, scope, _executionHost, dependencies) {
+      const plans = await Promise.all(callIds.map((callId) => host.planSyntheticCall(callId, scope)));
+      const approvals: CodexToolPlan[] = [];
+      const ready: Array<{ execution: SessionExecution; plan: CodexToolPlan; input: any }> = [];
+      const prepare = async (plan: CodexToolPlan) => {
+        const active = await dependencies.bindExecution(turnId, scope.view, plan.execution.callId);
+        const ordinal =
+          Object.values(scope.view.attempts).filter((attempt) => attempt.callId === plan.execution.callId).length + 1;
+        const input = {
+          ...plan.execution,
+          attemptId: active.attemptId(plan.execution.callId, ordinal),
+          effectId: active.effectId(plan.execution.callId, ordinal),
+        };
+        await active.planCallExecution({ ...input, decision: plan.decision });
+        return { execution: active, plan, input };
+      };
+      for (const plan of plans) {
+        if (plan.decision.type === "approval" && !scope.view.interactions[plan.decision.interactionId]) {
+          approvals.push(plan);
+          continue;
+        }
+        const prepared = await prepare(plan);
+        if ((await dependencies.loadView()).attempts[prepared.input.attemptId]?.status === "running") {
+          ready.push(prepared);
+        }
+      }
+      const run = async ({ execution: active, plan, input }: (typeof ready)[number]) => {
+        const claim = await active.claimCallEffect({ ...input, effectInput: plan.effectInput });
+        if (claim.type !== "claimed") return;
+        const permit = await active.permitCallExecution(input);
+        await active.dispatchCallEffect(input, {
+          hostExecutionId: `test:${input.effectId}`,
+          hostIncarnation: "program-test",
+          hostCapabilityDigest: permit.hostCapabilityDigest,
+        });
+        const result = await plan.execute(permit, scope.signal, async () => undefined);
+        await active.settleCallExecution({ ...result, attemptId: input.attemptId, effectId: input.effectId });
+      };
+      if (ready.every(({ plan }) => plan.concurrency === "shared")) await Promise.all(ready.map(run));
+      else for (const item of ready) await run(item);
+      if (!approvals.length) return "progressed" as const;
+      const current = await dependencies.loadView();
+      const release =
+        dependencies.releaseWorkspaceForApproval &&
+        !Object.values(current.tasks).some((task) => task.status === "running");
+      if (release) await dependencies.releaseWorkspaceForApproval!();
+      for (const approval of approvals) await prepare(approval);
+      return release ? ("waiting" as const) : ("progressed" as const);
+    },
+    async dispatchClient(callIds, turnId, scope, _executionHost, dependencies) {
+      for (const callId of callIds) {
+        const active = await dependencies.bindExecution(turnId, scope.view, callId);
+        const plan = await host.planSyntheticCall(callId, scope);
+        const ordinal = Object.values(scope.view.attempts).filter((attempt) => attempt.callId === callId).length + 1;
+        const input = {
+          ...plan.execution,
+          attemptId: active.attemptId(callId, ordinal),
+          effectId: active.effectId(callId, ordinal),
+        };
+        await active.planCallExecution({ ...input, decision: { type: "allow", policy: "kernel-client-dispatch" } });
+        await active.claimCallEffect({ ...input, effectInput: plan.effectInput });
+        const permit = await active.permitCallExecution(input);
+        await active.dispatchCallEffect(input, {
+          hostExecutionId: `test:${input.effectId}`,
+          hostIncarnation: "program-test-client",
+          hostCapabilityDigest: permit.hostCapabilityDigest,
+        });
+      }
+    },
+    async reconcile(effect, scope, _executionHost, active) {
+      const result = await host.reconcileSyntheticEffect(effect, scope);
+      await active.settleCallExecution({ ...result, attemptId: effect.attemptId, effectId: effect.effectId } as never);
+      return "settled" as const;
+    },
+  };
+  return {
+    ...host,
+    bindExecution: async (turnId, view, callId) => {
+      const { execution } = await host.bindExecution(turnId, view, callId);
+      return {
+        catalogRevision: execution.catalogRevision,
+        policyRevision: execution.policyRevision,
+        sandboxProfile: execution.sandboxProfile,
+        workspaceGeneration: execution.workspaceGeneration,
+        authorizationMode: execution.authorizationMode,
+        environment: execution.environment,
+      };
+    },
+    executionPlane: executionPlane as CodexExecutionPlane,
+    executionHost: {
+      resolveCall: async () => {
+        throw new Error("Program test executor owns the synthetic plan");
+      },
+      inspectEffect: async () => ({ state: "unknown", reason: { code: "TEST", message: "test" } }),
+    },
+  };
 }
 
 test("the owner reports a failed provider settlement as the physical Turn outcome", async () => {
@@ -108,15 +247,15 @@ test("the owner reports a failed provider settlement as the physical Turn outcom
   const unexpected = async (): Promise<never> => {
     throw new Error("unexpected host operation");
   };
-  const program = new SessionProgram(
+  const program = createSessionProgram(
     session,
     { turnId: "turn-1", attemptEpoch: 1 },
-    {
+    programTestHost({
       bindExecution: async () => ({ execution: execution(session) }),
       modelTransport: unexpected,
-      planCall: unexpected,
-      reconcileEffect: unexpected,
-    },
+      planSyntheticCall: unexpected,
+      reconcileSyntheticEffect: unexpected,
+    }),
   );
   assert.deepEqual(await program.run(), { status: "failed", error });
   assert.equal((await session.load()).view.turns["turn-1"]?.outcome, "failed");
@@ -157,17 +296,17 @@ test("Kernel completion waits for a durable auxiliary ModelRun", async () => {
     ]),
   );
   const order: string[] = [];
-  const host: SessionHostPorts = {
+  const host = programTestHost({
     async bindExecution() {
       return { execution: execution(session) };
     },
     async modelTransport() {
       throw new Error("main model must already be complete");
     },
-    async planCall() {
+    async planSyntheticCall() {
       throw new Error("no Calls are pending");
     },
-    async reconcileEffect(effect) {
+    async reconcileSyntheticEffect(effect) {
       return { callId: effect.callId, outcome: "unknown" };
     },
     titleModel: {
@@ -188,9 +327,9 @@ test("Kernel completion waits for a durable auxiliary ModelRun", async () => {
         throw new Error("title subscriber disconnected");
       },
     },
-  };
+  });
 
-  const result = await new SessionProgram(session, { turnId: "turn-1", attemptEpoch: 1 }, host).run();
+  const result = await createSessionProgram(session, { turnId: "turn-1", attemptEpoch: 1 }, host).run();
 
   assert.equal(result.status, "completed");
   assert.deepEqual(order, ["claim", "invoke", "emit"]);
@@ -255,11 +394,11 @@ test("ask_user admits its Response and CallResult atomically without a client At
 
   let modelClaims = 0;
   let modelInvocations = 0;
-  const host: SessionHostPorts = {
+  const host = programTestHost({
     async bindExecution() {
       return { execution: initial };
     },
-    async planCall(callId) {
+    async planSyntheticCall(callId) {
       assert.equal(callId, call.callId);
       return {
         execution: {
@@ -282,7 +421,7 @@ test("ask_user admits its Response and CallResult atomically without a client At
       modelInvocations += 1;
       return {
         context: {
-          stored: null,
+          loadCheckpoint: () => null,
           model: new MockLanguageModelV4(),
           limits: { contextWindow: 12000, maxOutputTokens: 1000 },
           generation: { instructionDigest: "i", toolCatalogDigest: "t", workspaceDigest: "w", compactorVersion: "v" },
@@ -292,7 +431,13 @@ test("ask_user admits its Response and CallResult atomically without a client At
         async claim() {
           modelClaims += 1;
         },
-        async invoke() {
+        async invoke(messages) {
+          const answer = messages.find((message) => message.role === "tool")?.content[0];
+          assert.equal(answer?.type, "tool-result");
+          assert.deepEqual(answer.output, {
+            type: "text",
+            value: JSON.stringify({ answers: { name: { answers: ["Ada"] } } }),
+          });
           return {
             stepNumber: action.type === "invoke-model" ? action.stepNumber : 1,
             finishReason: "stop",
@@ -301,11 +446,11 @@ test("ask_user admits its Response and CallResult atomically without a client At
         },
       };
     },
-    async reconcileEffect(effect) {
+    async reconcileSyntheticEffect(effect) {
       return { callId: effect.callId, outcome: "unknown" };
     },
-  };
-  const driver = new SessionProgram(session, { turnId: "turn-1", attemptEpoch: 1 }, host);
+  });
+  const driver = createSessionProgram(session, { turnId: "turn-1", attemptEpoch: 1 }, host);
 
   const waiting = await driver.next();
   assert.equal(waiting.action.type, "wait-interaction");
@@ -397,24 +542,24 @@ test("driver stops after completing its Turn and leaves an ordinary queued deliv
     ]),
   );
   let hostCalls = 0;
-  const host: SessionHostPorts = {
+  const host = programTestHost({
     async bindExecution() {
       hostCalls += 1;
       return { execution: execution(session) };
     },
-    async planCall() {
+    async planSyntheticCall() {
       throw new Error("no Call is expected");
     },
     async modelTransport() {
       hostCalls += 1;
       throw new Error("queued next Turn must not run in this physical attempt");
     },
-    async reconcileEffect() {
+    async reconcileSyntheticEffect() {
       throw new Error("no Effect is expected");
     },
-  };
+  });
 
-  const result = await new SessionProgram(session, { turnId: "turn-1", attemptEpoch: 1 }, host).run();
+  const result = await createSessionProgram(session, { turnId: "turn-1", attemptEpoch: 1 }, host).run();
   assert.equal(result.status, "completed");
   let view = (await session.load()).view;
   assert.equal(view.turns["turn-1"]?.outcome, "completed");
@@ -525,124 +670,91 @@ test("context compaction restores its ModelRun ordinal and interrupts an orphan 
   assert.equal(view.modelRuns["context-1:model:1"]?.outcome, "completed");
 });
 
-test("filesystem denial opens a fresh exact-path approval and retries the same Call", async () => {
+test("typed provider overflow compacts once and retries the same logical ModelRun", async () => {
   const session = new StoredRuntimeSession("session", new MemoryJournal());
-  await session.transition({ at: "2026-12-02T00:00:00.000Z", commitId: "turn-1" }, () =>
+  await session.transition({ at: "2026-12-02T00:00:00.000Z", commitId: "history" }, () =>
     transition([
       fact("session.started", {}),
-      fact("delivery.admitted", { deliveryId: "requester", principal: { type: "user", id: "user" } }),
-      fact("turn.started", { cause: { deliveryId: "requester" }, follows: null, turnId: "turn-1" }),
-      fact("delivery.consumed", { deliveryId: "requester", turnId: "turn-1", parts: [] }),
+      fact("turn.started", { cause: { policy: "history" }, follows: null, turnId: "old-turn" }),
+      fact("model.requested", { modelRunId: "old-model", owner: { turnId: "old-turn" }, settingsRevision: 1 }),
+      fact("model.started", { attempt: 0, modelId: "model", modelRunId: "old-model" }),
+      fact("content.completed", {
+        modelRunId: "old-model",
+        partId: "old-text",
+        kind: "text",
+        phase: "reply",
+        value: "old context that can be compacted ".repeat(100),
+        ordinal: 0,
+      }),
+      fact("model.settled", { modelRunId: "old-model", outcome: "completed", finishReason: "stop" }),
+      fact("turn.settled", { turnId: "old-turn", outcome: "completed", reply: ["old-text"] }),
+      fact("turn.started", { cause: { policy: "test" }, follows: "old-turn", turnId: "turn-1" }),
     ]),
   );
-  let activeExecution = execution(session, 1);
-  await activeExecution.beginModelRun({ modelId: "model", settingsRevision: 1, stepNumber: 0 });
-  const input = { command: "echo release > /private/output.txt" };
-  await activeExecution.recordModelRun({
-    finishReason: "tool-calls",
-    outcome: "completed",
-    parts: [{ type: "call", call: { callId: "bash-1", input, name: "bash", ordinal: 0 } }],
-    stepNumber: 0,
-  });
-  const denialOutput = {
-    ok: false,
-    status: "partial",
-    error: {
-      code: "SANDBOX_DENIED",
-      message: "Sandbox denied command execution",
-      retryable: false,
-      source: "bash",
-    },
-    data: {
-      termination: {
-        type: "sandbox-violation",
-        violation: { type: "file-system", operation: "write", path: "/private/output.txt" },
-      },
-    },
-  };
-  let executions = 0;
-  const host: SessionHostPorts = {
-    async bindExecution() {
-      return { execution: activeExecution };
-    },
-    async planCall(callId, scope) {
-      const retry = sandboxRetryForCall(scope.view, callId);
-      const action = retry ? { toolName: "bash", input, sandboxRetry: retry } : { toolName: "bash", input };
-      const authority = retry
-        ? { toolName: "bash", additionalPermissions: retry.additionalPermissions }
-        : { toolName: "bash", permissionProfile: ":workspace" };
-      return {
-        execution: {
-          callId,
-          action,
-          authority,
-          effectClass: "write",
-          operationId: retry ? `${callId}:retry:${retry.deniedAttemptId}` : callId,
-          policy: "policy",
-          sandboxDenial: retry ? "terminal" : "retry-exact-file-with-approval",
+  const compactor = new MockLanguageModelV4({
+    doStream: async () => ({
+      stream: new ReadableStream({
+        start(controller) {
+          controller.enqueue({ type: "stream-start", warnings: [] });
+          controller.enqueue({ type: "text-start", id: "summary" });
+          controller.enqueue({ type: "text-delta", id: "summary", delta: "durable compacted context" });
+          controller.enqueue({ type: "text-end", id: "summary" });
+          controller.enqueue({
+            type: "finish",
+            finishReason: { unified: "stop", raw: "stop" },
+            usage: {
+              inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
+              outputTokens: { total: 2, text: 2, reasoning: 0 },
+            },
+          });
+          controller.close();
         },
-        decision: retry
-          ? {
-              type: "approval",
-              interactionId: "retry-approval",
-              subjectRevision: 1,
-              request: canonicalApprovalRequest("Allow exact file retry?"),
-            }
-          : { type: "allow", policy: "workspace" },
-        effectInput: { toolName: "bash", action },
-        concurrency: "exclusive",
-        async execute() {
-          executions += 1;
-          if (!retry) {
-            return {
-              callId,
-              ...sandboxDeniedSettlement("bash", denialOutput, "retry-exact-file-with-approval")!,
-              modelOutput: { type: "json", value: denialOutput },
-            };
-          }
-          assert.deepEqual(retry.additionalPermissions, { file_system: { write: ["/private/output.txt"] } });
+      }),
+    }),
+  });
+  let invocations = 0;
+  const host = programTestHost({
+    bindExecution: async () => ({ execution: execution(session) }),
+    async modelTransport(action) {
+      return {
+        context: {
+          loadCheckpoint: () => null,
+          model: compactor,
+          limits: { contextWindow: 12_000, maxOutputTokens: 1_000 },
+          generation: { instructionDigest: "i", toolCatalogDigest: "t", workspaceDigest: "w", compactorVersion: "v" },
+        },
+        settingsRevision: 1,
+        modelId: "model",
+        async claim() {},
+        async invoke(messages) {
+          invocations++;
+          if (invocations === 1) throw { code: "context_length_exceeded" };
+          assert.match(JSON.stringify(messages), /durable compacted context/);
           return {
-            callId,
+            stepNumber: action.type === "resume-model" ? 0 : action.stepNumber,
             outcome: "completed",
-            output: { exitCode: 0, stdout: "ok" },
-            modelOutput: { type: "json", value: { exitCode: 0, stdout: "ok" } },
+            finishReason: "stop",
           };
         },
       };
     },
-    async modelTransport() {
-      throw new Error("model must not resume before the retry settles");
+    planSyntheticCall: async () => {
+      throw new Error("unexpected Call");
     },
-    async reconcileEffect(effect) {
-      return { callId: effect.callId, outcome: "unknown" };
+    reconcileSyntheticEffect: async () => {
+      throw new Error("unexpected Effect");
     },
-  };
-  const driver = new SessionProgram(session, { turnId: "turn-1", attemptEpoch: 1 }, host);
+  });
 
-  assert.equal((await driver.next()).action.type, "execute-calls");
-  let view = (await session.load()).view;
-  assert.equal(view.calls["bash-1"]?.status, "running");
-  assert.equal(Object.values(view.attempts)[0]?.outcome, "sandbox-denied");
-
-  assert.equal((await driver.next()).action.type, "execute-calls");
-  assert.equal((await driver.next()).action.type, "wait-interaction");
-  await session.respondToInteraction(
-    {
-      idempotencyKey: "approve-retry",
-      interactionId: "retry-approval",
-      subjectRevision: 1,
-      value: { optionId: "accept" },
-    },
-    { principal: { id: "user", type: "user" }, source: { channel: "test" } },
+  const step = await createSessionProgram(session, { turnId: "turn-1", attemptEpoch: 1 }, host).next();
+  assert.equal(step.action.type, "invoke-model");
+  assert.equal(invocations, 2);
+  const view = (await session.load()).view;
+  assert.equal(view.modelRuns["turn-1:model:0"]?.outcome, "completed");
+  assert.equal(
+    Object.values(view.contextChanges).some((change) => change.outcome === "completed"),
+    true,
   );
-  activeExecution = execution(session, 2);
-  assert.equal((await driver.next()).action.type, "execute-calls");
-
-  view = (await session.load()).view;
-  assert.equal(view.calls["bash-1"]?.outcome, "completed");
-  assert.equal(Object.values(view.attempts).length, 2);
-  assert.equal(Object.values(view.effects).length, 2);
-  assert.equal(executions, 2);
 });
 
 test("approval resumes once against the workspace published by its sibling Call", async () => {
@@ -668,7 +780,7 @@ test("approval resumes once against the workspace published by its sibling Call"
   });
   const invoked: string[] = [];
   let generation = "before-write";
-  const host: SessionHostPorts = {
+  const host = programTestHost({
     async releaseWorkspaceForApproval() {
       assert.deepEqual(invoked, ["write_file"]);
       assert.equal((await session.load()).view.interactions.approval, undefined);
@@ -680,10 +792,10 @@ test("approval resumes once against the workspace published by its sibling Call"
     async modelTransport() {
       throw new Error("unexpected model");
     },
-    async reconcileEffect() {
+    async reconcileSyntheticEffect() {
       throw new Error("unexpected reconciliation");
     },
-    async planCall(callId) {
+    async planSyntheticCall(callId) {
       return {
         execution: {
           callId,
@@ -692,7 +804,6 @@ test("approval resumes once against the workspace published by its sibling Call"
           effectClass: "write",
           operationId: callId,
           policy: "policy",
-          sandboxDenial: "terminal",
         },
         decision:
           callId === "bash"
@@ -711,15 +822,15 @@ test("approval resumes once against the workspace published by its sibling Call"
         },
       };
     },
-  };
+  });
   let epoch = 1;
-  const owner = () => new SessionProgram(session, { turnId: "turn-1", attemptEpoch: epoch }, host);
+  const owner = () => createSessionProgram(session, { turnId: "turn-1", attemptEpoch: epoch }, host);
   const parked = await owner().next();
   assert.equal((await session.load()).view.interactions.approval?.approvalPlan?.workspaceGeneration, "published-write");
   assert.equal(parked.type, "waiting");
   assert.deepEqual(invoked, ["write_file"]);
   // A lent guest can still be attached after the last child finishes.
-  const retained = new SessionProgram(
+  const retained = createSessionProgram(
     session,
     { turnId: "turn-1", attemptEpoch: epoch },
     {
@@ -768,20 +879,20 @@ test("a fast shared Call settles durably before its slow peer finishes", async (
   const returned = new Promise<void>((resolve) => {
     fast = resolve;
   });
-  const driver = new SessionProgram(
+  const driver = createSessionProgram(
     session,
     { turnId: "turn-1", attemptEpoch: 1 },
-    {
+    programTestHost({
       async bindExecution() {
         return { execution: writer };
       },
       async modelTransport() {
         throw new Error("unexpected model invocation");
       },
-      async reconcileEffect() {
+      async reconcileSyntheticEffect() {
         throw new Error("unexpected reconciliation");
       },
-      async planCall(callId) {
+      async planSyntheticCall(callId) {
         return {
           execution: { callId, action: {}, authority: {}, effectClass: "read", operationId: callId, policy: "policy" },
           decision: { type: "allow", policy: "read" },
@@ -794,7 +905,7 @@ test("a fast shared Call settles durably before its slow peer finishes", async (
           },
         };
       },
-    },
+    }),
   );
   const step = driver.next();
   try {
@@ -820,13 +931,13 @@ test("restarting the Program at every length boundary preserves the prompt and t
     ]),
   );
   const sampled: string[] = [];
-  const host: SessionHostPorts = {
+  const host = programTestHost({
     bindExecution: async () => ({ execution: execution(session) }),
     async modelTransport(action) {
       if (action.type === "resume-model") throw new Error("unexpected open sample");
       return {
         context: {
-          stored: null,
+          loadCheckpoint: () => null,
           model: new MockLanguageModelV4(),
           limits: { contextWindow: 12000, maxOutputTokens: 1000 },
           generation: { instructionDigest: "i", toolCatalogDigest: "t", workspaceDigest: "w", compactorVersion: "v" },
@@ -842,17 +953,17 @@ test("restarting the Program at every length boundary preserves the prompt and t
         },
       };
     },
-    planCall: async () => {
+    planSyntheticCall: async () => {
       throw new Error("unexpected Call");
     },
-    reconcileEffect: async () => {
+    reconcileSyntheticEffect: async () => {
       throw new Error("unexpected Effect");
     },
-  };
+  });
   for (let index = 0; index < 4; index++)
-    await new SessionProgram(session, { turnId: "turn-1", attemptEpoch: 1 }, host).next();
+    await createSessionProgram(session, { turnId: "turn-1", attemptEpoch: 1 }, host).next();
   assert.equal(
-    (await new SessionProgram(session, { turnId: "turn-1", attemptEpoch: 1 }, host).run()).status,
+    (await createSessionProgram(session, { turnId: "turn-1", attemptEpoch: 1 }, host).run()).status,
     "completed",
   );
   assert.deepEqual(

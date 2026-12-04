@@ -12,7 +12,7 @@ import {
   SessionCommands,
   importedSessionHistory,
   importSessionFork,
-  SessionProgram,
+  createSessionRuntime,
   finalizeSessionTree,
   settleOwnedTurn,
   runtimeErrorInfo,
@@ -29,7 +29,7 @@ import {
   readDelegatedTaskTrace,
   type DelegationControlPort,
   finalizeInterruptedMessages,
-  SessionServices,
+  CodexSessionServices,
   type WebSearchInput,
   type WebSearchOutput,
   compilePermissionProfile,
@@ -153,7 +153,7 @@ export class DesktopSessionManager {
   readonly store: DesktopSessionStore;
   private readonly plugins: NonNullable<DesktopSessionOptions["pluginLoader"]>;
   private readonly workspaces: LocalWorkspaces;
-  private readonly sessions = new Map<string, { policy: string; services: SessionServices }>();
+  private readonly sessions = new Map<string, { policy: string; services: CodexSessionServices }>();
   private active = new Map<string, ActiveRun>();
   private readonly admissions = new Map<string, Promise<unknown>>();
   private readonly waitingSegments = new Map<string, ActiveRun["segment"]>();
@@ -899,7 +899,7 @@ export class DesktopSessionManager {
     try {
       let sessionResources = this.sessions.get(sessionSnapshot.id);
       if (!sessionResources) {
-        sessionResources = { policy: sessionSnapshot.authorizationMode, services: new SessionServices() };
+        sessionResources = { policy: sessionSnapshot.authorizationMode, services: new CodexSessionServices() };
         this.sessions.set(sessionSnapshot.id, sessionResources);
       }
       host = await DesktopKernelHost.create({
@@ -924,8 +924,16 @@ export class DesktopSessionManager {
         waitForModelRetry: this.options.waitForModelRetry,
         recoveryBoundary,
       });
-      const driver = new SessionProgram(storedSession, { turnId: sessionSnapshot.turnId!, attemptEpoch }, host);
-      const result = await driver.run(controller.signal);
+      const runtime = createSessionRuntime({
+        session: storedSession,
+        owner: { turnId: sessionSnapshot.turnId!, attemptEpoch },
+        frozenSettings: host.frozenSettings,
+        frozenCatalog: host.frozenCatalog,
+        modelHost: host,
+        executionHost: host,
+        lifecycleHost: host,
+      });
+      const result = await runtime.run(controller.signal).finally(() => runtime[Symbol.asyncDispose]());
       if (result.status === "waiting")
         this.journal.settlePhysicalTurnAttempt(sessionSnapshot.id, sessionSnapshot.turnId!, attemptEpoch, {
           status: "waiting",

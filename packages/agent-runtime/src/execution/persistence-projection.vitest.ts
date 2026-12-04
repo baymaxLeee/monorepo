@@ -7,10 +7,10 @@ import { canonicalDigest } from "../protocol/canonical.js";
 import { emptySessionView, foldLine } from "../protocol/session-projection/index.js";
 import { fact, toRuntimeSessionCommit, transition } from "../session/machine/commit.js";
 import {
-  projectRuntimePersistence,
+  projectRuntimeSessionPersistence,
   runtimeChildDeliveryCoordinateKey,
   type RuntimePersistenceRecord,
-  type RuntimePersistenceTableName,
+  type RuntimeSessionPersistenceTableName,
 } from "./persistence-projection.js";
 
 interface PersistenceContract {
@@ -18,6 +18,7 @@ interface PersistenceContract {
     Record<
       string,
       {
+        readonly kind: string;
         readonly columns: Readonly<Record<string, string>>;
         readonly primaryKey: readonly string[];
       }
@@ -30,8 +31,8 @@ const contract = JSON.parse(
 ) as PersistenceContract;
 
 function row(
-  tables: Readonly<Record<RuntimePersistenceTableName, readonly RuntimePersistenceRecord[]>>,
-  table: RuntimePersistenceTableName,
+  tables: Readonly<Record<RuntimeSessionPersistenceTableName, readonly RuntimePersistenceRecord[]>>,
+  table: RuntimeSessionPersistenceTableName,
 ): RuntimePersistenceRecord {
   expect(tables[table], table).toHaveLength(1);
   return tables[table][0];
@@ -75,12 +76,44 @@ describe("the Runtime persistence projection", () => {
             policyRevision: "policy-1",
           },
           approvalPlan: {
+            version: "codex-execution-plan-v3",
+            executionContractRevision: "codex-execution-contract-v1",
+            sessionId: "session-1",
+            turnId: "turn-1",
+            modelRunId: "run-1",
+            callId: "call-1",
+            tool: { name: "bash", catalogRevision: "catalog-1" },
+            inputDigest: canonicalDigest(action),
             action,
+            actionDigest: canonicalDigest(action),
             authority,
+            authorityDigest: canonicalDigest(authority),
             policyRevision: "policy-1",
-            sandboxDenial: "retry-exact-file-with-approval",
             sandboxProfile: "workspace-write",
             workspaceGeneration: "workspace-1",
+            hostCapabilityDigest: "capability-1",
+            effectClass: "write",
+            operationId: "operation-1",
+            authorizationMode: "ask-for-approval",
+            environment: {
+              id: "test",
+              location: "local",
+              workspace: {
+                root: "/workspace",
+                access: "read-write",
+                isolation: "direct",
+                persistence: "host",
+                externalSources: "unavailable",
+              },
+              network: { access: "disabled", protocols: [] },
+              process: { shell: true, lifetime: "session", backgroundServices: "session-scoped" },
+              deliverables: "workspace-reference",
+              permissions: {
+                profileId: "workspace-write",
+                enforcement: "managed",
+                authorizationMode: "ask-for-approval",
+              },
+            },
           },
         }),
       ]),
@@ -88,7 +121,7 @@ describe("the Runtime persistence projection", () => {
     );
     foldLine(view, commit.line, 0);
 
-    const interaction = projectRuntimePersistence("session-1", view, new Map())
+    const interaction = projectRuntimeSessionPersistence("session-1", view, new Map())
       .find(({ table }) => table === "session_interactions")
       ?.records.find((record) => record.id === "approval-1");
 
@@ -102,7 +135,6 @@ describe("the Runtime persistence projection", () => {
         action,
         authority,
         policyRevision: "policy-1",
-        sandboxDenial: "retry-exact-file-with-approval",
         sandboxProfile: "workspace-write",
         workspaceGeneration: "workspace-1",
       },
@@ -167,6 +199,28 @@ describe("the Runtime persistence projection", () => {
           policyRevision: "policy-1",
           sandboxProfile: "workspace",
           workspaceGeneration: "workspace-1",
+          plan: {
+            version: "codex-execution-plan-v3",
+            executionContractRevision: "codex-execution-contract-v1",
+            sessionId: "session-1",
+            turnId: "turn-1",
+            modelRunId: "run-1",
+            authorizationMode: "ask-for-approval",
+            environment: { location: "local" },
+            callId: "call-1",
+            tool: { name: "write_file", catalogRevision: "catalog-1" },
+            inputDigest: canonicalDigest({ path: "a.txt" }),
+            action: { path: "a.txt" },
+            actionDigest: "action-1",
+            requestedAuthority: { path: "a.txt" },
+            authorityDigest: "authority-1",
+            policyRevision: "policy-1",
+            sandboxProfile: "workspace",
+            workspaceGeneration: "workspace-1",
+            hostCapabilityDigest: "capability-1",
+            effectClass: "write",
+            operationId: "operation-1",
+          },
         }),
         fact("attempt.started", { attemptId: "attempt-1" }),
         fact("effect.claimed", {
@@ -262,12 +316,15 @@ describe("the Runtime persistence projection", () => {
         { position: 0, index: 16, at: opening.line.at },
       ],
     ]);
-    const projections = projectRuntimePersistence("session-1", view, childCoordinates);
+    const projections = projectRuntimeSessionPersistence("session-1", view, childCoordinates);
     const tables = Object.fromEntries(
       projections.map((projection) => [projection.table, projection.records]),
-    ) as Record<RuntimePersistenceTableName, readonly RuntimePersistenceRecord[]>;
+    ) as Record<RuntimeSessionPersistenceTableName, readonly RuntimePersistenceRecord[]>;
 
-    expect(projections.map(({ table }) => table)).toEqual(Object.keys(contract.tables));
+    const sessionPersistenceTables = Object.entries(contract.tables)
+      .filter(([, table]) => table.kind !== "physical-operation-evidence")
+      .map(([name]) => name);
+    expect(projections.map(({ table }) => table)).toEqual(sessionPersistenceTables);
     for (const projection of projections) {
       expect(projection.primaryKey, `${projection.table} primary key`).toEqual(
         contract.tables[projection.table].primaryKey,

@@ -86,6 +86,41 @@ export interface RuntimeContextCheckpointRecord {
   readonly binding: RuntimeContextCheckpointBinding;
 }
 
+export interface RuntimeHostOperationRecord {
+  readonly operationId: string;
+  readonly inputDigest: string;
+  readonly hostExecutionId: string;
+  readonly hostIncarnation: string;
+  readonly hostCapabilityDigest: string;
+  readonly state: "running" | "completed" | "failed" | "cancelled";
+  readonly output?: unknown;
+  readonly modelOutput?: unknown;
+  readonly error?: ErrorInfo;
+  readonly dispatchedAt: string;
+  readonly endedAt?: string;
+}
+
+export interface RuntimeHostOperationAdmission {
+  readonly admitted: boolean;
+  readonly operation: RuntimeHostOperationRecord;
+}
+
+export type RuntimeHostOperationOwner = Pick<RuntimeHostOperationRecord, "hostExecutionId" | "hostIncarnation">;
+
+export interface RuntimeHostOperationStore {
+  dispatchHostOperation(
+    sessionId: string,
+    operation: RuntimeHostOperationRecord,
+  ): Promise<RuntimeHostOperationAdmission>;
+  settleHostOperation(
+    sessionId: string,
+    operationId: string,
+    owner: RuntimeHostOperationOwner,
+    settlement: Pick<RuntimeHostOperationRecord, "state" | "output" | "modelOutput" | "error" | "endedAt">,
+  ): Promise<RuntimeHostOperationRecord>;
+  loadHostOperation(sessionId: string, operationId: string): Promise<RuntimeHostOperationRecord | null>;
+}
+
 export interface AppendCommitResult<TView = unknown> {
   readonly type: "committed" | "already-committed";
   readonly projection: RuntimeSessionProjection<TView>;
@@ -137,6 +172,11 @@ export interface RuntimeSessionJournal<TView = unknown> {
  * their admission/settlement must commit with the corresponding Session fact
  * transition. */
 export interface RuntimeSessionStore<TView = unknown> extends RuntimeSessionJournal<TView> {
+  /** Required by production Cloud/Desktop stores. Minimal in-memory lifecycle
+   * stores used outside physical execution may omit this capability. */
+  readonly dispatchHostOperation?: RuntimeHostOperationStore["dispatchHostOperation"];
+  readonly settleHostOperation?: RuntimeHostOperationStore["settleHostOperation"];
+  readonly loadHostOperation?: RuntimeHostOperationStore["loadHostOperation"];
   createSession(input: CreateRuntimeSessionInput): Promise<void> | void;
   appendSettings(
     sessionId: string,

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { CommandSessions } from "../../execution/process/command-sessions.js";
+import { CommandSessions } from "../../execution/unified-exec/command-sessions.js";
 import { bashArgs, commandForPolicy, formatExecOutput } from "./shell-tools.js";
 
 const launch = {

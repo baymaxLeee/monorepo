@@ -210,8 +210,14 @@ test("an uncertain Effect is reconciled before steering or new work", () => {
       introducedAt: 2,
       introducedIndex: 0,
       operationId: "operation-1",
+      hostCapabilityDigest: "capability-1",
+      hostExecutionId: "host-execution-1",
+      hostIncarnation: "host-1",
+      dispatchedAt: at,
+      dispatchedIndex: 0,
+      dispatchedPosition: 3,
       startedAt: at,
-      status: "claimed",
+      status: "dispatched",
     },
   });
   Object.assign(view.deliveries, {
@@ -222,6 +228,46 @@ test("an uncertain Effect is reconciled before steering or new work", () => {
       source: { turnInput: "follow-up", targetTurnId: "turn-1" },
       startedAt: at,
       status: "admitted",
+    },
+  });
+
+  assert.deepEqual(decideSessionAction(view), {
+    callId: "call-1",
+    effectId: "effect-1",
+    turnId: "turn-1",
+    type: "reconcile-effect",
+  });
+});
+
+test("a claimed Effect is reconciled instead of parking forever after owner loss", () => {
+  const view = activeView();
+  Object.assign(view.calls, {
+    "call-1": {
+      callId: "call-1",
+      capability: { kind: "tool", name: "bash" },
+      catalogRevision: "catalog-1",
+      executionOwner: "runtime",
+      inputDigest: "input-1",
+      introducedAt: 1,
+      introducedIndex: 0,
+      ordinal: 0,
+      owner: { turnId: "turn-1" },
+      startedAt: at,
+      status: "running",
+    },
+  });
+  Object.assign(view.effects, {
+    "effect-1": {
+      attemptId: "attempt-1",
+      callId: "call-1",
+      effectClass: "write",
+      effectId: "effect-1",
+      inputDigest: "effect-input-1",
+      introducedAt: 2,
+      introducedIndex: 0,
+      operationId: "operation-1",
+      startedAt: at,
+      status: "claimed",
     },
   });
 

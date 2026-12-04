@@ -3,6 +3,29 @@ import { z } from "zod";
 import { cause, conforming, envelopeOf, id, jsonValue, known, principal } from "../common.js";
 import type { Cause, Envelope, JsonValue, Principal } from "../envelope.js";
 
+export type ReviewDecision =
+  | { readonly type: "approved" }
+  | { readonly type: "approved-for-session" }
+  | { readonly type: "approved-execpolicy-amendment"; readonly amendment: JsonValue }
+  | { readonly type: "approved-mcp-policy-amendment"; readonly amendment: JsonValue }
+  | { readonly type: "network-policy-amendment"; readonly amendment: JsonValue }
+  | { readonly type: "denied"; readonly rejection: string }
+  | { readonly type: "timed-out" }
+  | { readonly type: "abort" };
+
+export const reviewDecisionSchema = conforming<ReviewDecision>()(
+  z.discriminatedUnion("type", [
+    z.object({ type: z.literal("approved") }),
+    z.object({ type: z.literal("approved-for-session") }),
+    z.object({ amendment: jsonValue, type: z.literal("approved-execpolicy-amendment") }),
+    z.object({ amendment: jsonValue, type: z.literal("approved-mcp-policy-amendment") }),
+    z.object({ amendment: jsonValue, type: z.literal("network-policy-amendment") }),
+    z.object({ rejection: z.string(), type: z.literal("denied") }),
+    z.object({ type: z.literal("timed-out") }),
+    z.object({ type: z.literal("abort") }),
+  ]),
+);
+
 /** What an interaction is about. */
 export type InteractionSubject =
   | { readonly callId: string }
@@ -27,12 +50,26 @@ export interface ApprovalBinding {
 /** The exact execution envelope reviewed by an approval. It is persisted so
  * recovery never rebuilds authority from mutable Host settings. */
 export interface ApprovalExecutionPlan {
+  readonly version: "codex-execution-plan-v3";
+  readonly sessionId: string;
+  readonly turnId: string;
+  readonly modelRunId: string | null;
+  readonly callId: string;
+  readonly tool: { readonly name: string; readonly catalogRevision: string };
+  readonly inputDigest: string;
   readonly action: JsonValue;
+  readonly actionDigest: string;
   readonly authority: JsonValue;
+  readonly authorityDigest: string;
   readonly policyRevision: string;
-  readonly sandboxDenial: "retry-exact-file-with-approval" | "terminal";
   readonly sandboxProfile: string;
   readonly workspaceGeneration: string;
+  readonly hostCapabilityDigest: string;
+  readonly executionContractRevision: string;
+  readonly effectClass: "read" | "write" | "destructive" | "unknown";
+  readonly operationId: string;
+  readonly authorizationMode: "ask-for-approval" | "risk-based-approval" | "full-access";
+  readonly environment: JsonValue;
 }
 
 /** The exact authority a permission-grant Interaction can create. */
@@ -215,12 +252,26 @@ export const interactionSchemas = {
           .optional(),
         approvalPlan: z
           .object({
+            version: z.literal("codex-execution-plan-v3"),
+            sessionId: id,
+            turnId: id,
+            modelRunId: id.nullable(),
+            callId: id,
+            tool: z.object({ catalogRevision: z.string().min(1), name: z.string().min(1) }),
+            inputDigest: z.string().min(1),
             action: jsonValue,
+            actionDigest: z.string().min(1),
             authority: jsonValue,
+            authorityDigest: z.string().min(1),
             policyRevision: z.string().min(1),
-            sandboxDenial: z.enum(["retry-exact-file-with-approval", "terminal"]),
             sandboxProfile: z.string().min(1),
             workspaceGeneration: z.string().min(1),
+            hostCapabilityDigest: z.string().min(1),
+            effectClass: z.enum(["read", "write", "destructive", "unknown"]),
+            operationId: z.string().min(1),
+            authorizationMode: z.enum(["ask-for-approval", "risk-based-approval", "full-access"]),
+            environment: jsonValue,
+            executionContractRevision: z.string().min(1),
           })
           .optional(),
         permissionBinding: z

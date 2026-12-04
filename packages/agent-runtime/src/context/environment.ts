@@ -7,6 +7,8 @@ export type NetworkAccess = "disabled" | "restricted" | "environment" | "public"
 
 /** Immutable host facts exposed to the model for one turn. */
 export interface ExecutionEnvironment {
+  /** Stable host-owned identity used to scope physical filesystem and network authority. */
+  id: string;
   location: "local" | "cloud";
   workspace: {
     root: string;
@@ -33,6 +35,9 @@ export interface ExecutionEnvironment {
 }
 
 export function assertEnvironment(environment: ExecutionEnvironment): void {
+  if (!environment.id || environment.id.length > 128) {
+    throw new Error("execution environment identity is invalid");
+  }
   if (!environment.workspace.root.startsWith("/")) {
     throw new Error("execution environment workspace root must be absolute");
   }

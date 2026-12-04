@@ -649,7 +649,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
           providerName: "test",
           reasoningEffort: "medium",
           model: "test",
-          contextWindow: 10_000,
+          contextWindow: 48_000,
           maxOutputTokens: 1_000,
           autoCompactTokenLimit: 2_000,
           instructions: "",
@@ -837,8 +837,11 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       ["provider-2", "provider-2", "high"],
     ]);
     const attempts = Object.values((await f.runtime.journal.load(id)).view.attempts);
-    expect(attempts.find((a) => a.callId === "first")?.policyRevision).toBe("settings:1");
-    expect(attempts.find((a) => a.callId === "second")?.policyRevision).toBe("settings:3");
+    const first = attempts.find((attempt) => attempt.callId === "first");
+    const second = attempts.find((attempt) => attempt.callId === "second");
+    expect(first?.plan.authorizationMode).toBe("ask-for-approval");
+    expect(second?.plan.authorizationMode).toBe("full-access");
+    expect(first?.policyRevision).not.toBe(second?.policyRevision);
     expect(settingsAppliedBeforeSecondRequest).toBe(true);
     expect(
       events.flatMap((event) =>
@@ -1741,64 +1744,100 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     expect(await readFile(join(sessionSnapshot.workspace, "marker.txt"), "utf8")).toBe("x");
   });
 
-  it.each([false, true])("resumes the approved call with its frozen snapshot (restart=%s)", async (restart) => {
-    const call = vi.mocked(reviewedBashCall());
-    const f = await fixture(call);
-    const id = f.sessionSnapshot.id;
-    await f.runtime.send(id, user("clean up"), randomUUID());
-    const waiting = await done(f.runtime, id);
-    expect(waiting.status).toBe("waiting");
-    const approvalId = pendingApproval(waiting);
-    await f.runtime.setAuthorizationMode(id, "full-access");
-    await f.runtime.setModelBinding(id, "provider-2", "high");
-    const config = f.options.config;
-    let runtime = f.runtime;
-    if (restart) {
-      await runtime.close();
-      runtimes.splice(runtimes.indexOf(runtime), 1);
-      runtime = new DesktopSessionManager(f.options);
-      runtimes.push(runtime);
-      const restored = runtime.openStream(id);
-      expect(restored.sessionSnapshot.messages.map((message) => message.role)).toEqual(["user"]);
-      expect(restored.segment?.chunks.filter((chunk) => chunk.type === "tool-approval-request")).toEqual([
-        expect.objectContaining({ approvalId }),
-      ]);
-    }
-    if (!waiting.turnId) throw new Error("missing approval Turn");
-    const binding = interactionFor(runtime.get(id), (candidate) => candidate.interactionId === approvalId);
-    await expect(
-      runtime.submitInteractionResponse(id, {
-        interactionId: binding.interactionId,
-        subjectRevision: binding.subjectRevision + 1,
-        idempotencyKey: `${binding.idempotencyKey}:stale`,
-        value: { optionId: binding.approvalOptions!.acceptOptionId },
-      }),
-    ).rejects.toThrow("is no longer open at subject revision");
-    expect(runtime.get(id).status).toBe("waiting");
-    await submitApproval(runtime, id, true);
-    const completed = await done(runtime, id);
-    expect(completed.error).toBeNull();
-    expect(completed.status).toBe("idle");
-    expect(completed.turnId).toBe(waiting.turnId);
-    expect(config).toHaveBeenLastCalledWith("provider-2", "high", expect.any(AbortSignal));
-    expect(call.mock.calls.at(-1)?.[0]).toMatchObject({ providerId: "provider-2", reasoningEffort: "high" });
-    expect(runtime.get(id)).toMatchObject({ providerId: "provider-2", authorizationMode: "full-access" });
-    const db = new DatabaseSync(join(f.options.directory, "runtime-v3.sqlite"), { readOnly: true });
-    try {
-      const rows = db
-        .prepare(`SELECT b.boundary_ordinal AS ordinal,b.settings_revision AS revision,
+  it.each([
+    { restart: false, changePolicy: false },
+    { restart: true, changePolicy: false },
+    { restart: false, changePolicy: true },
+    { restart: true, changePolicy: true },
+  ])(
+    "binds a pending approval to execution authority across model changes (restart=$restart, changePolicy=$changePolicy)",
+    async ({ restart, changePolicy }) => {
+      const call = vi.mocked(reviewedBashCall());
+      const f = await fixture(call);
+      const id = f.sessionSnapshot.id;
+      await f.runtime.send(id, user("clean up"), randomUUID());
+      const waiting = await done(f.runtime, id);
+      expect(waiting.status).toBe("waiting");
+      const approvalId = pendingApproval(waiting);
+      if (changePolicy) await f.runtime.setAuthorizationMode(id, "full-access");
+      await f.runtime.setModelBinding(id, "provider-2", "high");
+      const config = f.options.config;
+      let runtime = f.runtime;
+      if (restart) {
+        await runtime.close();
+        runtimes.splice(runtimes.indexOf(runtime), 1);
+        runtime = new DesktopSessionManager(f.options);
+        runtimes.push(runtime);
+        const restored = runtime.openStream(id);
+        expect(restored.sessionSnapshot.messages.map((message) => message.role)).toEqual(["user"]);
+        expect(restored.segment?.chunks.filter((chunk) => chunk.type === "tool-approval-request")).toEqual([
+          expect.objectContaining({ approvalId }),
+        ]);
+      }
+      if (!waiting.turnId) throw new Error("missing approval Turn");
+      const binding = interactionFor(runtime.get(id), (candidate) => candidate.interactionId === approvalId);
+      await expect(
+        runtime.submitInteractionResponse(id, {
+          interactionId: binding.interactionId,
+          subjectRevision: binding.subjectRevision + 1,
+          idempotencyKey: `${binding.idempotencyKey}:stale`,
+          value: { optionId: binding.approvalOptions!.acceptOptionId },
+        }),
+      ).rejects.toThrow("is no longer open at subject revision");
+      expect(runtime.get(id).status).toBe("waiting");
+      await submitApproval(runtime, id, true);
+      const completed = await done(runtime, id);
+      expect(completed.error).toBeNull();
+      expect(completed.status).toBe("idle");
+      expect(completed.turnId).toBe(waiting.turnId);
+      expect(config).toHaveBeenLastCalledWith("provider-2", "high", expect.any(AbortSignal));
+      expect(call.mock.calls.at(-1)?.[0]).toMatchObject({ providerId: "provider-2", reasoningEffort: "high" });
+      expect(runtime.get(id)).toMatchObject({
+        providerId: "provider-2",
+        authorizationMode: changePolicy ? "full-access" : "ask-for-approval",
+      });
+      const db = new DatabaseSync(join(f.options.directory, "runtime-v3.sqlite"), { readOnly: true });
+      try {
+        const rows = db
+          .prepare(`SELECT b.boundary_ordinal AS ordinal,b.settings_revision AS revision,
         json_extract(b.snapshot_json,'$.execution.providerBinding.id') AS provider,
         json_extract(b.snapshot_json,'$.execution.operation') AS operation
         FROM session_turn_recovery_boundaries b WHERE b.session_id=? AND b.attempt_epoch=1
         ORDER BY b.boundary_ordinal`)
-        .all(id);
-      expect(rows[0]).toMatchObject({ ordinal: -1, revision: 1, operation: "interaction-response" });
-      expect(rows.at(-1)).toMatchObject({ revision: 3, provider: "provider-2", operation: "interaction-response" });
-    } finally {
-      db.close();
-    }
-    expect(await readFile(join(f.sessionSnapshot.workspace, "marker.txt"), "utf8")).toBe("x");
-  });
+          .all(id);
+        expect(rows[0]).toMatchObject({ ordinal: -1, revision: 1, operation: "interaction-response" });
+        expect(rows.at(-1)).toMatchObject({
+          revision: changePolicy ? 3 : 2,
+          provider: "provider-2",
+          operation: "interaction-response",
+        });
+      } finally {
+        db.close();
+      }
+      const { view } = await runtime.journal.load(id);
+      const reviewed = view.calls.reviewed;
+      const attempts = Object.values(view.attempts).filter((attempt) => attempt.callId === "reviewed");
+      const effects = Object.values(view.effects).filter((effect) => effect.callId === "reviewed");
+      expect(view.interactions[approvalId]?.outcome).toBe("accepted");
+      expect(await submitApproval(runtime, id, true)).toBeNull();
+      const marker = join(f.sessionSnapshot.workspace, "marker.txt");
+      if (changePolicy) {
+        expect(reviewed).toMatchObject({
+          outcome: "rejected",
+          error: { code: "TOOL_EXECUTION_DENIED", message: expect.stringContaining("execution policy changed") },
+          modelOutput: { type: "execution-denied" },
+        });
+        expect(attempts).toHaveLength(0);
+        expect(effects).toHaveLength(0);
+        await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" });
+      } else {
+        expect(reviewed?.outcome).toBe("completed");
+        expect(attempts).toHaveLength(1);
+        expect(effects).toHaveLength(1);
+        expect(await readFile(marker, "utf8")).toBe("x");
+      }
+    },
+  );
 
   it.each([false, true])("refreshes grants only for the frozen MCP configuration (changed=%s)", async (changed) => {
     const original = docsSnapshot();

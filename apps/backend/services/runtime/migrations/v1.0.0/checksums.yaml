@@ -2,6 +2,6 @@ version: v1.0.0
 algorithm: sha256
 steps:
     - version: v1.0.0.0
-      checksum: 531bedfc8d4a094edcfa4638abd5482465db5b7325867941086dd5883b9f5544
+      checksum: f05e30bc90528e84a2f183c57c6fb0f61ca1dad9fa4aceb9fc587e7ffda76991
       files:
-        v1.0.0.0.up.sql: f0bdb74044879858999248504b36d50727cfa6b1be4365d0e616cf9d10a345da
+        v1.0.0.0.up.sql: d09ad9bc7c64db1b2f89251aa45c1fec39bdc9cfa9e22fcd41f805ee210a3be3

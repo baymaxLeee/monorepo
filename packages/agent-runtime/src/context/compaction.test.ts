@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import type { LanguageModelV4, LanguageModelV4StreamPart } from "@ai-sdk/provider";
-import type { UIMessage } from "ai";
 
 import { createModelStreamRetryPolicy } from "../model/retry.js";
-import { compactRuntimeHistory } from "./compaction.js";
+import { serializeModelMessage } from "./active-context.js";
+import { compactTranscript } from "./compaction/compactor.js";
 
-const runModel: Parameters<typeof compactRuntimeHistory>[0]["runModel"] = (invoke) => invoke();
+const runModel: Parameters<typeof compactTranscript>[0]["runModel"] = (invoke) => invoke();
 
 const finish: LanguageModelV4StreamPart = {
   type: "finish",
@@ -45,26 +45,19 @@ test("preserves nested steering text and file metadata in compaction input", asy
     },
   };
 
-  await compactRuntimeHistory({
+  await compactTranscript({
     runModel,
     model,
     limits: { contextWindow: 2_000, maxOutputTokens: 512 },
-    messages: [
-      {
-        id: "assistant",
-        role: "assistant",
-        parts: [
-          {
-            type: "steering-message",
-            id: "supplement",
-            parts: [
-              { type: "text", text: "use the attached constraints" },
-              { type: "file", filename: "constraints.txt", mediaType: "text/plain", url: "/host/file" },
-            ],
-          },
+    transcript: [
+      serializeModelMessage({
+        role: "user",
+        content: [
+          { type: "text", text: "use the attached constraints" },
+          { type: "file", filename: "constraints.txt", mediaType: "text/plain", data: new URL("file:///host/file") },
         ],
-      },
-    ] as UIMessage[],
+      }),
+    ],
     previous: null,
   });
 
@@ -103,15 +96,12 @@ test("feeds every chunk of an oversized single message to the compactor", async 
       };
     },
   };
-  const messages: UIMessage[] = [
-    { id: "large", role: "user", parts: [{ type: "text", text: `START-${"x".repeat(6_000)}-END` }] },
-  ];
-
-  const result = await compactRuntimeHistory({
+  const transcript = [`START-${"x".repeat(6_000)}-END`];
+  const result = await compactTranscript({
     runModel,
     model,
     limits: { contextWindow: 2_000, maxOutputTokens: 512 },
-    messages,
+    transcript,
     previous: null,
   });
 
@@ -146,11 +136,11 @@ test("accepts the compactor's plain-text summary without requiring structured ou
     }),
   };
 
-  const result = await compactRuntimeHistory({
+  const result = await compactTranscript({
     runModel,
     model,
     limits: { contextWindow: 2_000, maxOutputTokens: 512 },
-    messages: [{ id: "old", role: "user", parts: [{ type: "text", text: "important history" }] }],
+    transcript: ["important history"],
     previous: null,
   });
 
@@ -184,11 +174,11 @@ test("gives reasoning and summary text the provider output budget while bounding
     },
   };
 
-  const result = await compactRuntimeHistory({
+  const result = await compactTranscript({
     runModel,
     model,
     limits: { contextWindow: 128_000, maxOutputTokens: 32_000 },
-    messages: [{ id: "old", role: "user", parts: [{ type: "text", text: "important history" }] }],
+    transcript: ["important history"],
     previous: null,
   });
 
@@ -228,15 +218,61 @@ test("retries only the interrupted compaction model call", async () => {
     },
   };
 
-  const result = await compactRuntimeHistory({
+  const result = await compactTranscript({
     runModel,
     model,
     limits: { contextWindow: 2_000, maxOutputTokens: 512 },
-    messages: [{ id: "old", role: "user", parts: [{ type: "text", text: "important history" }] }],
+    transcript: ["important history"],
     previous: null,
     retry: createModelStreamRetryPolicy({ emit: () => {}, wait: async () => {} }),
   });
 
   assert.equal(calls, 2);
   assert.equal(result.state.summary, "summary after reconnect");
+});
+
+test("typed compactor overflow drops the oldest eligible input and retries once", async () => {
+  let attempts = 0;
+  let prompt = "";
+  const model: LanguageModelV4 = {
+    specificationVersion: "v4",
+    provider: "test",
+    modelId: "compactor",
+    supportedUrls: {},
+    doGenerate: async () => {
+      throw new Error("stream only");
+    },
+    doStream: async (options) => {
+      prompt = JSON.stringify(options.prompt);
+      return {
+        stream: new ReadableStream({
+          start(controller) {
+            controller.enqueue({ type: "stream-start", warnings: [] });
+            controller.enqueue({ type: "text-start", id: "summary" });
+            controller.enqueue({ type: "text-delta", id: "summary", delta: "newer input retained" });
+            controller.enqueue({ type: "text-end", id: "summary" });
+            controller.enqueue(finish);
+            controller.close();
+          },
+        }),
+      };
+    },
+  };
+
+  const result = await compactTranscript({
+    model,
+    limits: { contextWindow: 2_000, maxOutputTokens: 512 },
+    transcript: ["discard on overflow", "must survive overflow"],
+    previous: null,
+    runModel: async (invoke) => {
+      attempts++;
+      if (attempts === 1) throw { code: "context_length_exceeded" };
+      return invoke();
+    },
+  });
+
+  assert.equal(attempts, 2);
+  assert.doesNotMatch(prompt, /discard on overflow/);
+  assert.match(prompt, /must survive overflow/);
+  assert.equal(result.state.summary, "newer input retained");
 });

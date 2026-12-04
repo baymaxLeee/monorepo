@@ -4,7 +4,6 @@ import {
   type CommandOutputMetadata,
   type SandboxAttempt,
   type SandboxAttemptResult,
-  type SandboxViolation,
   type ProcessIO,
   ProcessManager,
   workspaceMediaType,
@@ -88,6 +87,21 @@ function appendProcessOutput(
 }
 
 function transportSandboxAttempt(attempt: SandboxAttempt) {
+  const network = (profile: Extract<PermissionProfile, { type: "managed" | "external" }>) => {
+    if (profile.network.type === "public") {
+      return { type: "public" as const, environment_id: attempt.environmentId };
+    }
+    return {
+      type: "managed" as const,
+      environment_id: attempt.environmentId,
+      endpoints: profile.network.endpoints.map((endpoint) => {
+        if (endpoint.environmentId !== attempt.environmentId) {
+          throw new Error("network endpoint belongs to a different execution environment");
+        }
+        return { host: endpoint.host, port: endpoint.port, protocol: endpoint.protocol };
+      }),
+    };
+  };
   return {
     attempt: attempt.attempt,
     sandboxed: attempt.sandboxed,
@@ -102,18 +116,12 @@ function transportSandboxAttempt(attempt: SandboxAttempt) {
                     type: "restricted" as const,
                     entries: attempt.permissionProfile.fileSystem.entries.map((entry) => ({ ...entry })),
                   },
-            network:
-              attempt.permissionProfile.network.type === "enabled"
-                ? { type: "enabled" as const }
-                : { type: "restricted" as const },
+            network: network(attempt.permissionProfile),
           }
         : attempt.permissionProfile.type === "external"
           ? {
               type: "external" as const,
-              network:
-                attempt.permissionProfile.network.type === "enabled"
-                  ? { type: "enabled" as const }
-                  : { type: "restricted" as const },
+              network: network(attempt.permissionProfile),
             }
           : { type: "disabled" as const },
     process: { process_id: attempt.process.processId, entry_id: attempt.process.entryId },
@@ -375,7 +383,6 @@ export class RunSandbox implements Experimental_SandboxSession {
       env?: Record<string, string>;
       timeoutMs?: number;
       abortSignal?: AbortSignal;
-      violationHint?: SandboxViolation;
     },
   ): Promise<SandboxAttemptResult> {
     const attemptSignal = options.abortSignal
@@ -404,7 +411,6 @@ export class RunSandbox implements Experimental_SandboxSession {
         scope: this.scope,
         request_id: randomBytes(16).toString("hex"),
         sandbox: transportSandboxAttempt(attempt),
-        ...(options.violationHint ? { violation_hint: options.violationHint } : {}),
       },
       signal,
     );
@@ -472,8 +478,23 @@ export class RunSandbox implements Experimental_SandboxSession {
         return { type: "start-error", message: termination.message, ...output };
       case "sandbox-unavailable":
         return { type: "sandbox-unavailable", message: termination.message, ...output };
-      case "sandbox-violation":
-        return { type: "sandbox-violation", violation: termination.violation, ...output };
+      case "sandbox-violation": {
+        const violation = termination.violation;
+        return {
+          type: "sandbox-violation",
+          violation:
+            violation.type === "network"
+              ? {
+                  type: "network",
+                  environmentId: violation.environment_id,
+                  host: violation.host,
+                  port: violation.port,
+                  protocol: violation.protocol,
+                }
+              : violation,
+          ...output,
+        };
+      }
     }
     throw new Error("Sandbox returned an unknown process termination.");
   }
@@ -489,6 +510,7 @@ export class RunSandbox implements Experimental_SandboxSession {
       const result = await this.runAttempt(
         {
           attempt: 1,
+          environmentId: "cloud",
           sandboxed: this.helperPermissionProfile.type !== "disabled",
           permissionProfile: this.helperPermissionProfile,
           process: identity,
@@ -791,6 +813,7 @@ rm -- ${shellQuote(absolute)}`,
     this.helperProcesses.markRunning(identity, { terminate: () => controller.abort(new Error("process closed")) });
     const attempt: SandboxAttempt = {
       attempt: 1,
+      environmentId: "cloud",
       sandboxed: this.helperPermissionProfile.type !== "disabled",
       permissionProfile: this.helperPermissionProfile,
       process: identity,

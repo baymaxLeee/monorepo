@@ -1,9 +1,7 @@
 import {
-  AtomicToolExecutor,
-  type SandboxViolation,
-  createExecutionHostManifests,
+  CodexSessionServices,
+  createCodexToolManifests,
   createUploadArtifactsTool,
-  canonicalizeShellCommand,
   type ExecutionEnvironment,
   clonePermissionProfile,
   compilePermissionProfile,
@@ -19,6 +17,7 @@ import { artifactToolContextSchema } from "../tools/context.js";
 import { requireRunSandbox } from "./cloud-sandbox.js";
 
 export const CLOUD_EXECUTION_ENVIRONMENT = {
+  id: "cloud",
   location: "cloud",
   workspace: {
     root: "/workspace",
@@ -47,26 +46,6 @@ function cloudWorkspacePermissionProfile(): PermissionProfile {
   return clonePermissionProfile(profile);
 }
 
-function networkViolationHint(command: string): SandboxViolation | undefined {
-  const canonical = canonicalizeShellCommand(command);
-  if (!canonical.analyzable) return undefined;
-  for (const token of canonical.commands.flat()) {
-    try {
-      const url = new URL(token);
-      if (url.protocol !== "http:" && url.protocol !== "https:") continue;
-      return {
-        type: "network",
-        host: url.hostname,
-        port: url.port ? Number(url.port) : url.protocol === "https:" ? 443 : 80,
-        protocol: url.protocol === "https:" ? "https" : "http",
-      };
-    } catch {
-      // Non-URL argv tokens do not describe a network authority.
-    }
-  }
-  return undefined;
-}
-
 export async function createCloudToolAdapters(
   authorizationMode: AuthorizationMode = "ask-for-approval",
   approvalReviewer?: ApprovalReviewer,
@@ -81,21 +60,21 @@ export async function createCloudToolAdapters(
       authorizationMode,
     },
   };
-  const executor = new AtomicToolExecutor({
+  const sessionServices = new CodexSessionServices();
+  const runtimeSettings = {
     authorizationMode,
     workspacePermissionProfile,
-    networkPermissionRequests: "enabled",
     approvalReviewer,
+    sessionServices,
     fileSystemPolicy: {
       workspaceRoot: "/workspace",
       workingDirectory: "/workspace/work",
       immutableWriteRoots: ["/workspace/sources", "/workspace/.home"],
     },
-  });
-  const manifests = createExecutionHostManifests(
+  };
+  const manifests = createCodexToolManifests(
     {
       environment,
-      executor,
       run: async (input, attempt, options, io) => {
         options.abortSignal?.throwIfAborted();
         return requireRunSandbox(options.experimental_sandbox).runAttempt(attempt, {
@@ -105,7 +84,6 @@ export async function createCloudToolAdapters(
           io,
           workingDirectory: input.workdir ?? "/workspace/work",
           abortSignal: options.abortSignal,
-          violationHint: networkViolationHint(input.command),
         });
       },
       files: {
@@ -149,7 +127,6 @@ export async function createCloudToolAdapters(
   return {
     environment,
     activateAuthorizationMode: async (mode: AuthorizationMode) => {
-      await executor.activateAuthorizationMode(mode);
       const profile = permissionProfileForAuthorizationMode(mode, workspacePermissionProfile);
       environment.permissions = {
         profileId: permissionProfileIdForAuthorizationMode(mode),
@@ -159,9 +136,9 @@ export async function createCloudToolAdapters(
       return profile;
     },
     manifests,
-    executor,
+    runtimeSettings,
     permissionProfile,
-    processManager: executor.effects.services.processes,
-    dispose: async () => executor.close(),
+    processManager: sessionServices.processes,
+    dispose: async () => sessionServices.close(),
   };
 }

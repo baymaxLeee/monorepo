@@ -23,6 +23,7 @@ spec:
           image: ghcr.io/example/sandbox-proxy:latest
           envFrom:
             - configMapRef: { name: sandbox-egress-policy }
+            - secretRef: { name: sandbox-egress-secrets }
           ports:
             - { name: proxy, containerPort: 3128 }
           securityContext:

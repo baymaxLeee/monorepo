@@ -1,4 +1,5 @@
 import { canonicalDigest } from "#protocol/canonical.js";
+import type { JsonObject } from "#protocol/session-events/envelope.js";
 import type { ClearedBy } from "#protocol/session-events/families/call.js";
 import type { ApprovalBinding } from "#protocol/session-events/families/interaction.js";
 import type { SessionView } from "#protocol/session-projection/tables.js";
@@ -8,6 +9,30 @@ declare const clearanceBrand: unique symbol;
 export interface Clearance extends ApprovalBinding {
   readonly clearedBy: ClearedBy;
   readonly [clearanceBrand]: true;
+}
+
+export type ApprovalCacheKey = JsonObject & {
+  readonly kind: "exact-action";
+  readonly actionDigest: string;
+  readonly authorityDigest: string;
+  readonly toolName: string;
+};
+
+export function approvalCacheKey(input: {
+  readonly actionDigest: string;
+  readonly authorityDigest: string;
+  readonly toolName: string;
+}): ApprovalCacheKey {
+  return {
+    kind: "exact-action",
+    actionDigest: input.actionDigest,
+    authorityDigest: input.authorityDigest,
+    toolName: input.toolName,
+  };
+}
+
+export function approvalCacheKeyDigest(input: Parameters<typeof approvalCacheKey>[0]): string {
+  return canonicalDigest(approvalCacheKey(input));
 }
 
 export function approvalBinding(input: {

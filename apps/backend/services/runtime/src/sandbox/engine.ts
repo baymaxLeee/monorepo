@@ -221,6 +221,7 @@ export class Engine {
         this.config.ttlSeconds + this.config.warmRetentionSeconds + this.config.finalizationGraceSeconds,
       ),
       ...(this.config.egressGatewayUrl ? { SANDBOX_EGRESS_GATEWAY: this.config.egressGatewayUrl } : {}),
+      ...(this.config.egressGatewayUrl ? { SANDBOX_EGRESS_AUTH_SECRET: this.config.egressAuthSecret } : {}),
     };
     // A run has one lazy, single-flight create in Chat. A colliding resource must
     // never be replaced or adopted following an ambiguous provisioning response.

@@ -602,6 +602,7 @@ const openapi = {
         properties: {
           accept_option_id: { type: "string", minLength: 1 },
           decline_option_id: { type: "string", minLength: 1 },
+          session_option_id: { type: "string", minLength: 1 },
         },
       },
       InteractionPresentationBinding: {

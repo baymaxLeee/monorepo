@@ -107,6 +107,18 @@ export function ChatToolPart({
                       允许本会话
                     </ConfirmationAction>
                   )}
+                  {toolName !== "request_permissions" && interactionBinding.approvalOptions.sessionOptionId && (
+                    <ConfirmationAction
+                      variant="outline"
+                      onClick={() =>
+                        void interactionController.submit(interactionBinding, {
+                          optionId: interactionBinding.approvalOptions!.sessionOptionId,
+                        })
+                      }
+                    >
+                      允许本会话
+                    </ConfirmationAction>
+                  )}
                 </ConfirmationActions>
               </ConfirmationRequest>
             </Confirmation>

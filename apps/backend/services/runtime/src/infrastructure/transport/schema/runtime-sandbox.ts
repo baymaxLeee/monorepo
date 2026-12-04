@@ -715,11 +715,19 @@ export interface components {
               network:
                 | {
                     /** @constant */
-                    type: "restricted";
+                    type: "managed";
+                    environment_id: string;
+                    endpoints: {
+                      host: string;
+                      port: number;
+                      /** @enum {string} */
+                      protocol: "http" | "https";
+                    }[];
                   }
                 | {
                     /** @constant */
-                    type: "enabled";
+                    type: "public";
+                    environment_id: string;
                   };
             }
           | {
@@ -732,11 +740,19 @@ export interface components {
               network:
                 | {
                     /** @constant */
-                    type: "restricted";
+                    type: "managed";
+                    environment_id: string;
+                    endpoints: {
+                      host: string;
+                      port: number;
+                      /** @enum {string} */
+                      protocol: "http" | "https";
+                    }[];
                   }
                 | {
                     /** @constant */
-                    type: "enabled";
+                    type: "public";
+                    environment_id: string;
                   };
             };
         process: {
@@ -744,22 +760,6 @@ export interface components {
           entry_id: string;
         };
       };
-      violation_hint?:
-        | {
-            /** @constant */
-            type: "file-system";
-            /** @enum {string} */
-            operation: "read" | "write";
-            path: string;
-          }
-        | {
-            /** @constant */
-            type: "network";
-            host: string;
-            port: number;
-            /** @enum {string} */
-            protocol: "http" | "https";
-          };
       command: string;
       /** @default /workspace/work */
       workdir: string;
@@ -841,6 +841,7 @@ export interface components {
                   | {
                       /** @constant */
                       type: "network";
+                      environment_id: string;
                       host: string;
                       port: number;
                       /** @enum {string} */

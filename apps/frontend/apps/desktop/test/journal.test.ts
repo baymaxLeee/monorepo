@@ -225,6 +225,28 @@ it("commits one canonical Session line and every projection atomically", async (
         policyRevision: "policy-1",
         sandboxProfile: "workspace",
         workspaceGeneration: "workspace-1",
+        plan: {
+          version: "codex-execution-plan-v3",
+            executionContractRevision: "codex-execution-contract-v1",
+          sessionId: "session-1",
+          turnId: "turn-1",
+          modelRunId: "model-1",
+          authorizationMode: "ask-for-approval",
+          environment: { location: "local" },
+          callId: "call-1",
+          tool: { name: "write_file", catalogRevision: "catalog-1" },
+          inputDigest: canonicalDigest({ path: "a.txt" }),
+          action: { path: "a.txt" },
+          actionDigest: "action-1",
+          requestedAuthority: { paths: ["a.txt"] },
+          authorityDigest: "authority-1",
+          policyRevision: "policy-1",
+          sandboxProfile: "workspace",
+          workspaceGeneration: "workspace-1",
+          hostCapabilityDigest: "capability-1",
+          effectClass: "write",
+          operationId: "operation-1",
+        },
       }),
       fact("attempt.started", { attemptId: "attempt-1" }),
       fact("effect.claimed", {
@@ -284,6 +306,12 @@ it("commits one canonical Session line and every projection atomically", async (
 
   const settled = toRuntimeSessionCommit(
     transition([
+      fact("effect.dispatched", {
+        effectId: "effect-1",
+        hostCapabilityDigest: "capability-1",
+        hostExecutionId: "execution-1",
+        hostIncarnation: "desktop-1",
+      }),
       fact("effect.settled", { effectId: "effect-1", outcome: "completed", result: { ok: true } }),
       fact("attempt.settled", { attemptId: "attempt-1", outcome: "completed", output: { ok: true } }),
       fact("call.settled", {
@@ -319,7 +347,7 @@ it("commits one canonical Session line and every projection atomically", async (
       reopenedDatabase.prepare("SELECT settled_position,settled_index,outcome FROM session_call_results").get(),
     ).toEqual({
       settled_position: 1,
-      settled_index: 2,
+      settled_index: 3,
       outcome: "completed",
     });
     expect(
@@ -349,7 +377,7 @@ it("commits one canonical Session line and every projection atomically", async (
       status: "settled",
       outcome: "completed",
       closed_position: 1,
-      closed_index: 0,
+      closed_index: 1,
     });
     expect(reopenedDatabase.prepare("SELECT count(*) AS count FROM session_commits").get()?.count).toBe(2);
   } finally {

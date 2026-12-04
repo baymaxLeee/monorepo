@@ -135,6 +135,48 @@ test("retry policy exhausts only streamed pre-semantic failures", async () => {
   ]);
 });
 
+test("premature EOF before semantic output retries the same frozen request", async () => {
+  let calls = 0;
+  const events: unknown[] = [];
+  const policy = createModelStreamRetryPolicy({ emit: (event) => events.push(event), wait: async () => {} });
+  const model: LanguageModelV4 = {
+    specificationVersion: "v4",
+    provider: "test",
+    modelId: "test",
+    supportedUrls: {},
+    doGenerate: async () => {
+      throw new Error("stream only");
+    },
+    doStream: async () => {
+      calls++;
+      return {
+        stream: new ReadableStream<LanguageModelV4StreamPart>({
+          start(controller) {
+            controller.enqueue({ type: "stream-start", warnings: [] });
+            if (calls === 1) {
+              controller.close();
+              return;
+            }
+            controller.enqueue({ type: "text-start", id: "answer" });
+            controller.enqueue({ type: "text-delta", id: "answer", delta: "recovered" });
+            controller.enqueue({ type: "text-end", id: "answer" });
+            controller.enqueue(finish);
+            controller.close();
+          },
+        }),
+      };
+    },
+  };
+  const agent = createModelRun({ model, tools: {}, maxRetries: 0, middleware: [policy.middleware] });
+  const result = await agent.stream({ messages: [{ role: "user", content: "hello" }] });
+  await result.consumeStream();
+  assert.equal(calls, 2);
+  assert.deepEqual(events, [
+    { state: "retrying", attempt: 1, maxAttempts: 3, reason: "incomplete_stream" },
+    { state: "recovered", attempt: 1, maxAttempts: 3, reason: "incomplete_stream" },
+  ]);
+});
+
 test("cancellation interrupts retry backoff and closes the failed stream", async () => {
   const abort = new AbortController();
   let calls = 0;

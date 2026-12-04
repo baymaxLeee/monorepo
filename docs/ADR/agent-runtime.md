@@ -6,7 +6,7 @@
 
 ## 决定
 
-`@repo/agent-runtime` 是跨宿主唯一的交互 Runtime 内核。一次用户输入创建一个逻辑 Turn；Turn 由多个顺序 ModelRun 构成。每个 ModelRun 发起一次 AI SDK 模型采样，模型可以产生零到多个 ToolCall；本次 ModelRun 的 Calls 结算后进入下一 ModelRun，直到模型给出最终回复、等待外部输入、取消或失败。
+`@repo/agent-runtime` 是跨宿主唯一的交互 Runtime 内核。Cloud 与 Desktop 只能从公开的 `createSessionRuntime` 组装一个 Turn owner；`SessionProgram`、Codex execution plane、registry adapter 与 `SessionExecution` 都由该入口内部构造。一次用户输入创建一个逻辑 Turn；Turn 由多个顺序 ModelRun 构成。每个 ModelRun 发起一次 AI SDK 模型采样，模型可以产生零到多个 ToolCall；本次 ModelRun 的 Calls 结算后进入下一 ModelRun，直到模型给出最终回复、等待外部输入、取消或失败。
 
 ```text
 User input
@@ -96,13 +96,13 @@ PostgreSQL/SQLite journal 是唯一可重建事实源。provider response ID、R
 - started 且结果未知的副作用进入 reconciliation 或 interrupted，绝不盲目重放；
 - 旧 owner 的迟到写入由 attempt fencing 拒绝。
 
-`session/program` 拥有 Turn 主循环。空闲 Session 由 `bootQueuedOwner` 一次领取 Delivery 并建立 physical attempt。已有 Turn 由 `SessionRecovery.classify` 判断是否可恢复，随后进入 `SessionProgram.run()`。等待中的用户纠偏、Interaction 回复和子任务结果都通过 journal 唤醒同一 Turn。主模型遇到 length 最多续写三次，每次请求记录原因与序号。运行中的子任务持有其 assignment 所属 Turn。取消沿着这次 assignment 传到子 Session，空闲 actor 可接收后续 Turn 的指令。
+`session/program` 拥有 Turn 主循环。空闲 Session 由 `bootQueuedOwner` 一次领取 Delivery 并建立 physical attempt。已有 Turn 由 `SessionRecovery.classify` 判断是否可恢复，随后进入 `SessionProgram.run()`；同一 Turn 最多容忍 Eve 基线定义的三次基础设施中断，次数来自持久化 physical attempt，而不是进程内计数。等待中的用户纠偏、Interaction 回复和子任务结果都通过 journal 唤醒同一 Turn。主模型遇到 length 最多续写三次，每次请求记录原因与序号。运行中的子任务持有其 assignment 所属 Turn。取消沿着这次 assignment 传到子 Session，空闲 actor 可接收后续 Turn 的指令。
 
 子任务设置 `fork_turns=all` 时，首次 Delivery 从 `child.opened` 之前的父会话 journal 前缀导入历史。延迟调度和崩溃恢复使用同一个位置。
 
 `settleOwnedTurn` 在一笔事务中写入 Turn 终态和 physical attempt 终态，并校验当前执行权。投影位置已变化时，完成动作重新读取 journal。`prepareSessionModelContext` 统一判断压缩条件，checkpoint 记录所覆盖的历史，写入权限取自当前 Turn。Cloud 和 Desktop 提供 provider、checkpoint 读取、文件读取和存储事务。
 
-Eve 源码基线为 `f96304c724dc9a86b0f3eeffe7ad97bfb17901c4`。对应的执行入口包括 `runPreparedSession`、`bootInitialOwner`、`recoverInterruptedStep` 与 `finalizeSession`。Eve 的 Workflow 睡眠、handoff 和发布由本仓库的持久 inbox、物理 attempt 与 stream sink 承担。
+Eve 源码基线为 `2a0e63c445d502e17a79aa1aa5fcaa980373b3d7`。generation steering、interrupted attempt/step 与 compaction 源码已按 [`packages/agent-runtime/upstream/source-manifest.json`](../../packages/agent-runtime/upstream/source-manifest.json) 固定；本仓库复用其“从已提交事实恢复下一步”的语义，但由 journal、物理 attempt 与 stream sink 取代进程内 session、Workflow 睡眠和 handoff。
 
 ## Context、instructions 与 compaction
 
@@ -113,7 +113,9 @@ canonical journal 与 bounded model projection 分离。每次 ModelRun 从权�
 3. journal 投影、附件与当前 Turn 输入；
 4. 必要的 compaction replacement。
 
-compaction 只替换 model projection，不删除 canonical history。失败必须可见并 fail closed；provider 隐式截断和 host 各自压缩都被禁止。模型内容、工具参数和文件内容不得进入普通日志、trace 或错误上报。
+共享 Runtime 按消费顺序从 Session journal 生成模型历史。每条 Delivery 和每次 ModelRun 都有独立的历史位置，同一次 ModelRun 的工具调用与冻结的模型结果一起进入历史。正常采样、崩溃恢复和压缩都读这份历史。检查点记录实际覆盖的最后一项、前缀摘要和生成配置。写入与恢复时都核对前缀，追加在后面的输入继续保留。Cloud 和 Desktop 提供附件读取与存储。
+
+compaction 只替换 model projection，不删除 canonical history。主模型的 typed context overflow 只触发一次 forced compaction；compactor overflow 丢弃最旧 eligible input，replacement 安装校验 history/generation binding。本地 replacement 通过与当前输入相同的 Host file hydration 恢复原生 file part，不能降级为描述文件的文本；provider-native replacement 不附带旧明文历史。失败必须可见并 fail closed；provider 隐式截断和 host 各自压缩都被禁止。模型内容、工具参数和文件内容不得进入普通日志、trace 或错误上报。
 
 ## 工具 catalog 与暴露
 

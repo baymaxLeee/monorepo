@@ -55,3 +55,11 @@ patches:
       - op: replace
         path: /stringData/INTERNAL_SERVICE_TOKENS
         value: '{"runtime":"dev-runtime-internal-token"}'
+      - op: replace
+        path: /stringData/SANDBOX_EGRESS_AUTH_SECRET
+        value: dev-sandbox-egress-auth-secret-0001
+  - target: { kind: Secret, name: sandbox-egress-secrets }
+    patch: |-
+      - op: replace
+        path: /stringData/SANDBOX_EGRESS_AUTH_SECRET
+        value: dev-sandbox-egress-auth-secret-0001

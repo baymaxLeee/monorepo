@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { RUNTIME_CONTEXT_PROJECTION_VERSION } from "@repo/agent-runtime";
+
 import { ConflictError } from "../../errors.js";
 import {
   assertContextGeneration,
@@ -14,7 +16,7 @@ const binding: ContextProjectionBinding = {
   instructionDigest: "instructions",
   toolCatalogDigest: "tools",
   workspaceDigest: "workspace",
-  compactorVersion: "runtime-context-projection-v2",
+  compactorVersion: RUNTIME_CONTEXT_PROJECTION_VERSION,
   remoteBinding: "remote",
 };
 

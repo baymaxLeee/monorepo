@@ -257,6 +257,8 @@ CREATE TABLE public.session_execution_attempts (
     clearance_interaction_id text,
     sandbox_profile text NOT NULL,
     workspace_generation text NOT NULL,
+    plan_json jsonb NOT NULL,
+    host_capability_digest text NOT NULL,
     status text NOT NULL,
     outcome text,
     output_json jsonb,
@@ -291,6 +293,12 @@ CREATE TABLE public.session_effects (
     effect_class text NOT NULL,
     input_digest text NOT NULL,
     status text NOT NULL,
+    host_execution_id text,
+    host_incarnation text,
+    host_capability_digest text,
+    dispatched_position bigint,
+    dispatched_index bigint,
+    dispatched_at timestamptz,
     outcome text,
     external_ref text,
     result_json jsonb,
@@ -298,13 +306,15 @@ CREATE TABLE public.session_effects (
     started_at timestamptz NOT NULL,
     ended_at timestamptz,
     CONSTRAINT pk_effects PRIMARY KEY (session_id, id),
-    CONSTRAINT ux_session_effects_1 UNIQUE (session_id, call_id, operation_id),
+    CONSTRAINT ux_session_effects_1 UNIQUE (session_id, operation_id),
     CONSTRAINT ck_session_effects_1 CHECK (introduced_position >= 0 AND introduced_index >= 0),
     CONSTRAINT ck_session_effects_2 CHECK ((closed_position IS NULL) = (closed_index IS NULL)),
     CONSTRAINT ck_session_effects_3 CHECK (closed_position IS NULL OR (closed_position, closed_index) >= (introduced_position, introduced_index)),
     CONSTRAINT ck_session_effects_4 CHECK (effect_class IN ('read', 'write', 'destructive', 'unknown')),
-    CONSTRAINT ck_session_effects_5 CHECK (status IN ('claimed', 'settled')),
-    CONSTRAINT ck_session_effects_6 CHECK (status <> 'settled' OR (closed_position IS NOT NULL AND outcome IS NOT NULL))
+    CONSTRAINT ck_session_effects_5 CHECK (status IN ('claimed', 'dispatched', 'settled')),
+    CONSTRAINT ck_session_effects_6 CHECK (status <> 'settled' OR (closed_position IS NOT NULL AND outcome IS NOT NULL)),
+    CONSTRAINT ck_session_effects_7 CHECK ((dispatched_position IS NULL) = (dispatched_index IS NULL)),
+    CONSTRAINT ck_session_effects_8 CHECK (((status = 'claimed' OR (status = 'settled' AND outcome <> 'completed')) AND host_execution_id IS NULL AND host_incarnation IS NULL AND host_capability_digest IS NULL AND dispatched_position IS NULL AND dispatched_at IS NULL) OR (status <> 'claimed' AND host_execution_id IS NOT NULL AND host_incarnation IS NOT NULL AND host_capability_digest IS NOT NULL AND dispatched_position IS NOT NULL AND dispatched_at IS NOT NULL))
 );
 
 CREATE TABLE public.session_interactions (
@@ -356,6 +366,7 @@ CREATE TABLE public.session_responses (
     idempotency_key text NOT NULL,
     value_digest text NOT NULL,
     value_json jsonb,
+    review_decision_json jsonb,
     status text NOT NULL,
     outcome text,
     reason text,
@@ -397,6 +408,31 @@ CREATE TABLE public.session_permission_grants (
     CONSTRAINT ck_session_permission_grants_4 CHECK (scope IN ('turn', 'session')),
     CONSTRAINT ck_session_permission_grants_5 CHECK (status IN ('active', 'revoked')),
     CONSTRAINT ck_session_permission_grants_6 CHECK (status <> 'revoked' OR closed_position IS NOT NULL)
+);
+
+CREATE TABLE public.session_approval_grants (
+    id text NOT NULL,
+    session_id text NOT NULL,
+    source_interaction_id text NOT NULL,
+    source_response_id text NOT NULL,
+    introduced_position bigint NOT NULL,
+    introduced_index bigint NOT NULL,
+    closed_position bigint,
+    closed_index bigint,
+    cache_key_json jsonb NOT NULL,
+    cache_key_digest text NOT NULL,
+    policy_revision text NOT NULL,
+    status text NOT NULL,
+    expires_at timestamptz,
+    reason text,
+    started_at timestamptz NOT NULL,
+    ended_at timestamptz,
+    CONSTRAINT pk_session_approval_grants PRIMARY KEY (session_id, id),
+    CONSTRAINT ck_session_approval_grants_1 CHECK (introduced_position >= 0 AND introduced_index >= 0),
+    CONSTRAINT ck_session_approval_grants_2 CHECK ((closed_position IS NULL) = (closed_index IS NULL)),
+    CONSTRAINT ck_session_approval_grants_3 CHECK (closed_position IS NULL OR (closed_position, closed_index) >= (introduced_position, introduced_index)),
+    CONSTRAINT ck_session_approval_grants_4 CHECK (status IN ('active', 'revoked')),
+    CONSTRAINT ck_session_approval_grants_5 CHECK (status <> 'revoked' OR closed_position IS NOT NULL)
 );
 
 CREATE TABLE public.session_tasks (
@@ -478,6 +514,24 @@ CREATE TABLE public.session_context_changes (
     CONSTRAINT ck_session_context_changes_4 CHECK (status IN ('running', 'settled')),
     CONSTRAINT ck_session_context_changes_5 CHECK (NOT (selects_none AND selects_turn_id IS NOT NULL)),
     CONSTRAINT ck_session_context_changes_6 CHECK (status <> 'settled' OR (closed_position IS NOT NULL AND outcome IS NOT NULL))
+);
+
+CREATE TABLE public.session_host_operations (
+    session_id text NOT NULL,
+    operation_id text NOT NULL,
+    input_digest text NOT NULL,
+    host_execution_id text NOT NULL,
+    host_incarnation text NOT NULL,
+    host_capability_digest text NOT NULL,
+    state text NOT NULL,
+    output_json jsonb,
+    model_output_json jsonb,
+    error_json jsonb,
+    dispatched_at timestamptz NOT NULL,
+    ended_at timestamptz,
+    CONSTRAINT pk_session_host_operations PRIMARY KEY (session_id, operation_id),
+    CONSTRAINT ck_session_host_operations_state CHECK (state IN ('running', 'completed', 'failed', 'cancelled')),
+    CONSTRAINT ck_session_host_operations_terminal CHECK (state = 'running' OR ended_at IS NOT NULL)
 );
 
 CREATE TABLE public.session_turn_attempts (
@@ -761,6 +815,18 @@ ALTER TABLE public.session_effects
     REFERENCES public.session_commits (session_id, position)
     DEFERRABLE INITIALLY DEFERRED;
 
+ALTER TABLE public.session_effects
+    ADD CONSTRAINT fk_session_effects_dispatched_position_commit
+    FOREIGN KEY (session_id, dispatched_position)
+    REFERENCES public.session_commits (session_id, position)
+    DEFERRABLE INITIALLY DEFERRED;
+
+ALTER TABLE public.session_host_operations
+    ADD CONSTRAINT fk_session_host_operations_session
+    FOREIGN KEY (session_id)
+    REFERENCES public.sessions (id)
+    ON DELETE CASCADE;
+
 ALTER TABLE public.session_interactions
     ADD CONSTRAINT fk_session_interactions_1
     FOREIGN KEY (session_id, turn_id)
@@ -813,6 +879,28 @@ ALTER TABLE public.session_permission_grants
 
 ALTER TABLE public.session_permission_grants
     ADD CONSTRAINT fk_session_permission_grants_closed_position_commit
+    FOREIGN KEY (session_id, closed_position)
+    REFERENCES public.session_commits (session_id, position)
+    DEFERRABLE INITIALLY DEFERRED;
+
+ALTER TABLE public.session_approval_grants
+    ADD CONSTRAINT fk_session_approval_grants_interaction
+    FOREIGN KEY (session_id, source_interaction_id)
+    REFERENCES public.session_interactions (session_id, id);
+
+ALTER TABLE public.session_approval_grants
+    ADD CONSTRAINT fk_session_approval_grants_response
+    FOREIGN KEY (session_id, source_response_id)
+    REFERENCES public.session_responses (session_id, id);
+
+ALTER TABLE public.session_approval_grants
+    ADD CONSTRAINT fk_session_approval_grants_introduced_position_commit
+    FOREIGN KEY (session_id, introduced_position)
+    REFERENCES public.session_commits (session_id, position)
+    DEFERRABLE INITIALLY DEFERRED;
+
+ALTER TABLE public.session_approval_grants
+    ADD CONSTRAINT fk_session_approval_grants_closed_position_commit
     FOREIGN KEY (session_id, closed_position)
     REFERENCES public.session_commits (session_id, position)
     DEFERRABLE INITIALLY DEFERRED;

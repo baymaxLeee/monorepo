@@ -64,6 +64,7 @@ export function snapshotOf(
       interactions: table(view.interactions),
       contentParts: table(view.contentParts),
       permissionGrants: table(view.permissionGrants),
+      approvalGrants: table(view.approvalGrants),
       responses: table(view.responses),
       modelRuns: table(view.modelRuns),
       tasks: table(view.tasks),

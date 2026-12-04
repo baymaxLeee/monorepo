@@ -1,6 +1,8 @@
 import type { FileData, ProviderOptions, ToolResultOutput } from "@ai-sdk/provider-utils";
+import { convertToModelMessages, type UIMessage } from "ai";
 import type { AssistantContent, FilePart, ModelMessage, TextPart, ToolContent, UserContent } from "ai";
 
+import { canonicalDigest } from "../protocol/canonical.js";
 import type {
   ImportedMessage,
   ImportedPart,
@@ -11,11 +13,10 @@ import type {
   UserPart,
   ValueReference,
 } from "../protocol/session-events/index.js";
-import { callTurn, conversation, modelRunTurn } from "../protocol/session-projection/selectors.js";
+import { callTurn, conversation } from "../protocol/session-projection/selectors.js";
 import type {
   CallRow,
   ContentPartRow,
-  DeliveryRow,
   InteractionRow,
   ModelRunRow,
   SessionView,
@@ -47,6 +48,12 @@ export interface RuntimeApprovalSignatureRequest {
 }
 
 export interface SessionModelMessageProjectionOptions {
+  /** Physical projection of a journal attachment, including host-authorized workspace references. */
+  readonly userFileUrl?: (ref: string) => string;
+  readonly prepareFile?: (
+    part: import("ai").FileUIPart | import("ai").ReasoningFileUIPart,
+    role: "assistant" | "user",
+  ) => Promise<Array<TextPart | FilePart | Extract<AssistantPart, { type: "reasoning-file" }>>>;
   readonly resolveFile?: (
     input: RuntimeModelFileRequest,
   ) => Promise<RuntimeModelFile | undefined> | RuntimeModelFile | undefined;
@@ -54,6 +61,22 @@ export interface SessionModelMessageProjectionOptions {
     input: Readonly<{ call: CallRow; reference: ValueReference }>,
   ) => Promise<ModelToolOutput | undefined> | ModelToolOutput | undefined;
   readonly signApproval?: (input: RuntimeApprovalSignatureRequest) => Promise<string | undefined> | string | undefined;
+}
+
+/** Delegate only attachment hydration to the host. Calls and results remain journal-owned. */
+export function modelAttachmentProjection(
+  prepare: (messages: UIMessage[]) => Promise<UIMessage[]>,
+  userFileUrl?: (ref: string) => string,
+): SessionModelMessageProjectionOptions {
+  return {
+    userFileUrl,
+    async prepareFile(part, role) {
+      const prepared = await prepare([{ id: "attachment", role, parts: [part] }]);
+      const [message] = await convertToModelMessages(prepared);
+      if (!message || typeof message.content === "string") return [];
+      return message.content.filter((p) => p.type === "file" || p.type === "text" || p.type === "reasoning-file");
+    },
+  };
 }
 
 function ordered<T extends { readonly introducedAt: number; readonly introducedIndex: number }>(
@@ -151,17 +174,20 @@ async function modelCallOutput(
 async function projectUserPart(
   part: UserPart,
   options: SessionModelMessageProjectionOptions,
-): Promise<TextPart | FilePart | undefined> {
-  if (part.kind === "text") return { type: "text", text: part.text };
-  if (part.url !== undefined) {
-    return {
-      type: "file",
-      data: new URL(part.url),
-      filename: part.filename,
-      mediaType: part.mediaType,
-    };
+): Promise<Array<TextPart | FilePart>> {
+  if (part.kind === "text") return [{ type: "text", text: part.text }];
+  if (part.unavailable === true) return [];
+  const url = part.url ?? (part.ref && options.userFileUrl?.(part.ref));
+  if (url !== undefined) {
+    if (options.prepareFile) {
+      const prepared = await options.prepareFile(
+        { type: "file", url, filename: part.filename, mediaType: part.mediaType },
+        "user",
+      );
+      return prepared.filter((item) => item.type !== "reasoning-file");
+    }
+    return [{ type: "file", data: new URL(url), filename: part.filename, mediaType: part.mediaType }];
   }
-  if (part.unavailable === true) return undefined;
   const file = await options.resolveFile?.({
     filename: part.filename,
     mediaType: part.mediaType,
@@ -171,16 +197,14 @@ async function projectUserPart(
   if (file === undefined) {
     throw new Error(`No model file resolver handled user file ${part.ref ?? "without a ref"}`);
   }
-  return { type: "file", ...file };
+  return [{ type: "file", ...file }];
 }
 
 async function userMessage(
   parts: readonly UserPart[],
   options: SessionModelMessageProjectionOptions,
 ): Promise<ModelMessage | undefined> {
-  const content = (await Promise.all(parts.map((part) => projectUserPart(part, options)))).filter(
-    (part): part is TextPart | FilePart => part !== undefined,
-  );
+  const content = (await Promise.all(parts.map((part) => projectUserPart(part, options)))).flat();
   return content.length === 0 ? undefined : { role: "user", content };
 }
 
@@ -199,23 +223,7 @@ async function importedUserContent(
       content.push({ type: "text", text: part.text });
       continue;
     }
-    if (part.url !== undefined) {
-      content.push({
-        type: "file",
-        data: new URL(part.url),
-        filename: part.filename,
-        mediaType: part.mediaType,
-      });
-      continue;
-    }
-    if (part.unavailable === true) continue;
-    const file = await options.resolveFile?.({
-      filename: part.filename,
-      mediaType: part.mediaType,
-      source: "user",
-    });
-    if (file === undefined) throw new Error("No model file resolver handled an imported file");
-    content.push({ type: "file", ...file });
+    content.push(...(await projectUserPart({ ...part, kind: "file" }, options)));
   }
   return content;
 }
@@ -224,6 +232,7 @@ async function importedMessages(
   deliveryId: string,
   history: readonly ImportedMessage[],
   options: SessionModelMessageProjectionOptions,
+  offset = 0,
 ): Promise<ModelMessage[]> {
   const result: ModelMessage[] = [];
   for (const [messageIndex, message] of history.entries()) {
@@ -274,7 +283,7 @@ async function importedMessages(
       } else if (part.type === "tool") {
         calls.push({
           call: part,
-          toolCallId: `imported:${deliveryId}:${messageIndex}:${partIndex}`,
+          toolCallId: `imported:${deliveryId}:${offset + messageIndex}:${partIndex}`,
         });
       }
     }
@@ -329,6 +338,22 @@ async function contentPart(
       kind: custom.kind as `${string}.${string}`,
       ...(metadata === undefined ? {} : { providerOptions: metadata }),
     };
+  }
+  if (
+    (part.kind === "file" || part.kind === "reasoning-file") &&
+    part.value &&
+    typeof part.value === "object" &&
+    "url" in part.value &&
+    typeof part.value.url === "string" &&
+    options.prepareFile
+  ) {
+    const input = {
+      ...part.value,
+      type: part.kind,
+      mediaType: part.mediaType ?? part.value.mediaType ?? "application/octet-stream",
+    } as import("ai").FileUIPart | import("ai").ReasoningFileUIPart;
+    const [file] = await options.prepareFile(input, "assistant");
+    return file && { ...file, providerOptions: metadata ?? file.providerOptions };
   }
   if (part.kind === "reasoning-file" && typeof part.value === "string") {
     return {
@@ -456,60 +481,126 @@ async function projectModelRun(
   return messages;
 }
 
-async function projectDelivery(
-  delivery: DeliveryRow,
-  options: SessionModelMessageProjectionOptions,
-): Promise<ModelMessage[]> {
-  const message = await userMessage(delivery.parts ?? [], options);
-  return [
-    ...(delivery.history === undefined ? [] : await importedMessages(delivery.deliveryId, delivery.history, options)),
-    ...(message === undefined ? [] : [message]),
-  ];
+/** A checkpoint can end only after a whole input or model response (including its tool results). */
+export interface SessionHistoryItem {
+  readonly id: string;
+  readonly turnId: string;
+  readonly digest: string;
+  readonly role: "assistant" | "user";
+  project(options: SessionModelMessageProjectionOptions): Promise<ModelMessage[]>;
 }
 
-/** Rebuild the active AI SDK history from committed Session facts. */
+export function sessionModelHistory(view: SessionView): SessionHistoryItem[] {
+  const history: SessionHistoryItem[] = [];
+  for (const { turnId } of conversation(view)) {
+    const timeline = [
+      ...Object.values(view.deliveries)
+        .filter((row) => row.turnId === turnId && row.consumedAt !== undefined)
+        .map((row) => ({
+          at: row.consumedAt!,
+          index: row.consumedIndex!,
+          kind: "delivery" as const,
+          row,
+        })),
+      ...Object.values(view.modelRuns)
+        .filter((row) => "turnId" in row.owner && row.owner.turnId === turnId)
+        .map((row) => ({
+          at: row.introducedAt,
+          index: row.introducedIndex,
+          kind: "model" as const,
+          row,
+        })),
+    ].sort((a, b) => a.at - b.at || a.index - b.index);
+    for (const entry of timeline) {
+      if (entry.kind === "delivery") {
+        const delivery = entry.row;
+        for (const [index, imported] of (delivery.history ?? []).entries()) {
+          history.push({
+            id: `import:${delivery.deliveryId}:${index}`,
+            turnId,
+            role: imported.role,
+            digest: canonicalDigest(imported),
+            project: (options) => importedMessages(delivery.deliveryId, [imported], options, index),
+          });
+        }
+        if (!delivery.parts?.length) continue;
+        history.push({
+          id: `delivery:${delivery.deliveryId}`,
+          turnId,
+          role: "user",
+          digest: canonicalDigest(delivery.parts),
+          async project(options) {
+            const message = await userMessage(delivery.parts!, options);
+            return message ? [message] : [];
+          },
+        });
+      } else {
+        const run = entry.row;
+        const parts = Object.values(view.contentParts).filter((part) => part.modelRunId === run.modelRunId);
+        const calls = Object.values(view.calls).filter(
+          (call) => "modelRunId" in call.owner && call.owner.modelRunId === run.modelRunId,
+        );
+        if (!parts.length && !calls.length) continue;
+        const facts = calls.map((call) => ({
+          id: call.callId,
+          capability: call.capability,
+          ordinal: call.ordinal,
+          inputDigest: call.inputDigest,
+          inputSchemaInput: call.inputSchemaInput,
+          inputError: call.inputError,
+          executionOwner: call.executionOwner,
+          providerOptions: call.providerOptions,
+          outcome: call.outcome,
+          reason: call.reason,
+          modelOutput: call.modelOutput,
+          modelOutputRef: call.modelOutputRef,
+          resultProviderOptions: call.resultProviderOptions,
+          approval: call.executionOwner === "provider" ? approvalForCall(view, call) : undefined,
+        }));
+        history.push({
+          id: `model:${run.modelRunId}`,
+          turnId,
+          role: "assistant",
+          digest: canonicalDigest({ parts, calls: facts }),
+          project: (options) => projectModelRun(view, run, options),
+        });
+      }
+    }
+    const direct = ordered(
+      Object.values(view.contentParts).filter((part) => part.turnId === turnId && !part.modelRunId),
+    );
+    if (direct.length)
+      history.push({
+        id: `turn-content:${turnId}`,
+        turnId,
+        role: "assistant",
+        digest: canonicalDigest(direct),
+        async project(options) {
+          const parts = (await Promise.all(direct.map((part) => contentPart(part, options)))).filter(
+            (part) => part !== undefined,
+          );
+          return parts.length ? [{ role: "assistant", content: parts }] : [];
+        },
+      });
+  }
+  return history;
+}
+
+export function sessionModelHistoryDigest(view: SessionView) {
+  return canonicalDigest(sessionModelHistory(view).map(({ id, digest }) => [id, digest]));
+}
+
+export function historyPrefixDigest(history: readonly SessionHistoryItem[], through: string) {
+  const end = history.findIndex((item) => item.id === through);
+  if (end < 0) return undefined;
+  return canonicalDigest(history.slice(0, end + 1).map(({ id, digest }) => [id, digest]));
+}
+
 export async function projectSessionModelMessages(
   view: SessionView,
   options: SessionModelMessageProjectionOptions = {},
 ): Promise<readonly ModelMessage[]> {
-  const messages: ModelMessage[] = [];
-  for (const turn of conversation(view)) {
-    const deliveries = ordered(Object.values(view.deliveries).filter((delivery) => delivery.turnId === turn.turnId));
-    const modelRuns = Object.values(view.modelRuns)
-      .filter((run) => modelRunTurn(view, run.modelRunId) === turn.turnId)
-      .sort(
-        (a, b) =>
-          (a.ordinal ?? Number.MAX_SAFE_INTEGER) - (b.ordinal ?? Number.MAX_SAFE_INTEGER) ||
-          a.introducedAt - b.introducedAt ||
-          a.introducedIndex - b.introducedIndex,
-      );
-    const timeline = [
-      ...deliveries.map((row) => ({
-        at: row.consumedAt ?? row.introducedAt,
-        index: row.consumedIndex ?? row.introducedIndex,
-        kind: "delivery" as const,
-        row,
-      })),
-      ...modelRuns.map((row) => ({
-        at: row.introducedAt,
-        index: row.introducedIndex,
-        kind: "model" as const,
-        row,
-      })),
-    ].sort((a, b) => a.at - b.at || a.index - b.index || a.kind.localeCompare(b.kind));
-    for (const entry of timeline) {
-      messages.push(
-        ...(entry.kind === "delivery"
-          ? await projectDelivery(entry.row, options)
-          : await projectModelRun(view, entry.row, options)),
-      );
-    }
-    const direct = ordered(Object.values(view.contentParts).filter((part) => part.turnId === turn.turnId));
-    const directContent = (await Promise.all(direct.map((part) => contentPart(part, options)))).filter(
-      (part): part is NonNullable<typeof part> => part !== undefined,
-    );
-    if (directContent.length > 0) messages.push({ role: "assistant", content: directContent });
-  }
+  const messages = (await Promise.all(sessionModelHistory(view).map((item) => item.project(options)))).flat();
   assertAnswersFollowCalls(messages);
   return Object.freeze(messages);
 }

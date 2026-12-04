@@ -3,9 +3,11 @@ import test from "node:test";
 
 import { canonicalDigest } from "#protocol/canonical.js";
 
+import { CODEX_EXECUTION_CONTRACT_REVISION } from "../../execution/contract.js";
 import { emptySessionView, foldLine, type SessionView } from "../../protocol/session-projection/index.js";
 import { planExecution, resumeApprovedExecution, settleExecutionAttempt } from "./attempts.js";
 import { cascade } from "./cascade.js";
+import { approvalCacheKey, approvalCacheKeyDigest } from "./clearance.js";
 import { toCommitLine, transition, type Transition } from "./commit.js";
 import { admitAndSettleResponse, canonicalApprovalRequest } from "./responses.js";
 
@@ -51,13 +53,39 @@ function requestedCall(): SessionView {
 
 function executionPlan(authority: unknown) {
   return {
+    sessionId: "session",
+    turnId: "turn",
+    modelRunId: "run",
     action,
     authority,
     callId: "call",
     policyRevision: "policy-1",
-    sandboxDenial: "retry-exact-file-with-approval" as const,
     sandboxProfile: "workspace-network",
     workspaceGeneration: "workspace-1",
+    operationId: "operation-1",
+    effectClass: "write" as const,
+    hostCapabilityDigest: "capability-1",
+    executionContractRevision: CODEX_EXECUTION_CONTRACT_REVISION,
+    authorizationMode: "ask-for-approval" as const,
+    environment: {
+      id: "test",
+      location: "local" as const,
+      workspace: {
+        root: "/workspace",
+        access: "read-write" as const,
+        isolation: "direct" as const,
+        persistence: "host" as const,
+        externalSources: "unavailable" as const,
+      },
+      network: { access: "disabled" as const, protocols: [] },
+      process: { shell: true as const, lifetime: "session" as const, backgroundServices: "session-scoped" as const },
+      deliverables: "workspace-reference" as const,
+      permissions: {
+        profileId: "workspace-network",
+        enforcement: "managed" as const,
+        authorizationMode: "ask-for-approval" as const,
+      },
+    },
   };
 }
 
@@ -94,7 +122,6 @@ test("approval planning opens an exact interaction without starting execution", 
 
   assert.equal(view.calls.call?.status, "requested");
   assert.equal(view.interactions.approval?.status, "open");
-  assert.equal(view.interactions.approval?.approvalPlan?.sandboxDenial, "retry-exact-file-with-approval");
   assert.deepEqual(Object.keys(view.attempts), []);
 });
 
@@ -120,20 +147,107 @@ test("an accepted response resumes the same call as a new execution attempt", ()
     () =>
       resumeApprovedExecution(view, {
         attemptId: "wrong-workspace",
-        plan: { ...plan, workspaceGeneration: "other" },
+        callId: "missing-call",
         turnAttemptEpoch: 1,
       }),
-    /clearance/,
+    /accepted frozen execution plan/,
   );
-  apply(view, resumeApprovedExecution(view, { attemptId: "attempt", plan, turnAttemptEpoch: 1 }));
+  apply(view, resumeApprovedExecution(view, { attemptId: "attempt", callId: "call", turnAttemptEpoch: 1 }));
 
-  assert.throws(() => resumeApprovedExecution(view, { attemptId: "again", plan, turnAttemptEpoch: 2 }), /clearance/);
+  assert.throws(
+    () => resumeApprovedExecution(view, { attemptId: "again", callId: "call", turnAttemptEpoch: 2 }),
+    /frozen execution plan/,
+  );
   assert.equal(view.calls.call?.status, "running");
   assert.deepEqual(view.calls.call?.clearedBy, { interactionId: "approval" });
   assert.equal(view.attempts.attempt?.status, "running");
 });
 
-test("a restricted approval cannot authorize an elevated retry", () => {
+test("approved-for-session creates an exact approval cache grant instead of a permission grant", () => {
+  const view = requestedCall();
+  const plan = executionPlan({ network: true });
+  apply(
+    view,
+    planExecution(view, {
+      attemptId: "unused",
+      decision: {
+        interactionId: "approval",
+        request: canonicalApprovalRequest("Allow network access?"),
+        subjectRevision: 0,
+        type: "approval",
+      },
+      plan,
+      turnAttemptEpoch: 1,
+    }),
+  );
+  const response = admitAndSettleResponse(view, {
+    delivery: { deliveryId: "approval-delivery", principal: { id: "user", type: "user" } },
+    deliveryId: "approval-delivery",
+    idempotencyKey: "response-key",
+    interactionId: "approval",
+    responseId: "response",
+    subjectRevision: 0,
+    value: { optionId: "approve-for-session" },
+  });
+  if ("replayOf" in response) throw new Error("unexpected response replay");
+  apply(view, response);
+
+  assert.equal(view.responses.response?.reviewDecision?.type, "approved-for-session");
+  assert.equal(Object.values(view.approvalGrants)[0]?.status, "active");
+  assert.deepEqual(Object.keys(view.permissionGrants), []);
+
+  const firstGrant = Object.values(view.approvalGrants)[0]!;
+  const firstInteraction = view.interactions.approval!;
+  apply(
+    view,
+    transition([
+      { type: "approval.revoked", data: { grantId: firstGrant.grantId, reason: "policy-changed" } },
+      {
+        type: "interaction.opened",
+        data: {
+          interactionId: "approval-2",
+          subject: { callId: "call" },
+          subjectRevision: 0,
+          request: firstInteraction.request,
+          approvalBinding: firstInteraction.approvalBinding,
+          approvalPlan: firstInteraction.approvalPlan,
+        },
+      },
+    ]),
+  );
+  const renewed = admitAndSettleResponse(view, {
+    delivery: { deliveryId: "approval-delivery-2", principal: { id: "user", type: "user" } },
+    deliveryId: "approval-delivery-2",
+    idempotencyKey: "response-key-2",
+    interactionId: "approval-2",
+    responseId: "response-2",
+    subjectRevision: 0,
+    value: { optionId: "approve-for-session" },
+  });
+  if ("replayOf" in renewed) throw new Error("unexpected response replay");
+  apply(view, renewed);
+  const grants = Object.values(view.approvalGrants);
+  assert.equal(grants.length, 2);
+  assert.equal(grants.filter((grant) => grant.status === "active").length, 1);
+  assert.notEqual(grants[0]?.grantId, grants[1]?.grantId);
+});
+
+test("session approval cache binds the exact action and requested authority", () => {
+  const key = (action: unknown) =>
+    approvalCacheKey({ actionDigest: canonicalDigest(action), authorityDigest: "authority", toolName: "bash" });
+  const digest = (action: unknown) => approvalCacheKeyDigest(key(action));
+  assert.notEqual(digest({ command: "first" }), digest({ command: "second" }));
+  const exact = { toolName: "bash", input: { command: "rm -rf build" } };
+  assert.deepEqual(key(exact), {
+    kind: "exact-action",
+    actionDigest: canonicalDigest(exact),
+    authorityDigest: "authority",
+    toolName: "bash",
+  });
+  assert.notEqual(digest(exact), digest({ ...exact, input: { command: "rm -rf dist" } }));
+});
+
+test("approval recovery always resumes the frozen plan instead of caller authority", () => {
   const view = requestedCall();
   apply(
     view,
@@ -151,18 +265,11 @@ test("a restricted approval cannot authorize an elevated retry", () => {
   );
   acceptApproval(view);
 
-  assert.throws(
-    () =>
-      resumeApprovedExecution(view, {
-        attemptId: "attempt",
-        plan: executionPlan({ network: true }),
-        turnAttemptEpoch: 1,
-      }),
-    /no accepted clearance/,
-  );
+  apply(view, resumeApprovedExecution(view, { attemptId: "attempt", callId: "call", turnAttemptEpoch: 1 }));
+  assert.equal(view.attempts.attempt?.authorityDigest, canonicalDigest({ network: false }));
 });
 
-test("an exact filesystem denial settles only the attempt and leaves the call retryable", () => {
+test("an exact filesystem denial settles the call so its writes cannot be replayed", () => {
   const view = requestedCall();
   apply(
     view,
@@ -183,7 +290,7 @@ test("an exact filesystem denial settles only the attempt and leaves the call re
   );
 
   assert.equal(view.attempts.attempt?.status, "settled");
-  assert.equal(view.calls.call?.status, "running");
+  assert.equal(view.calls.call?.status, "settled");
 });
 
 test("successful execution settles attempt and call in one commit", () => {

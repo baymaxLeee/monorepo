@@ -4,18 +4,13 @@ import { z } from "zod";
 import { defineAgentTool } from "../core/manifest.js";
 
 const paths = z.array(z.string().min(1)).min(1).max(32);
-const networkPermission = z
-  .strictObject({ enabled: z.boolean() })
-  .transform((network) => (network.enabled ? { enabled: true as const } : undefined));
 
 export const permissionAuthoritySchema = z
   .strictObject({
-    file_system: z.strictObject({ read: paths.optional(), write: paths.optional() }).optional(),
-    network: networkPermission.optional(),
+    file_system: z.strictObject({ read: paths.optional(), write: paths.optional() }),
   })
-  .transform(({ network, ...authority }) => ({ ...authority, ...(network ? { network } : {}) }))
-  .refine((authority) => Boolean(authority.file_system || authority.network), {
-    message: "permission authority must include file or network access",
+  .refine(({ file_system }) => Boolean(file_system.read || file_system.write), {
+    message: "permission authority must include file access",
   });
 
 export const requestPermissionsArgs = z.strictObject({
@@ -25,14 +20,12 @@ export const requestPermissionsArgs = z.strictObject({
 
 export type RequestPermissionsInput = z.infer<typeof requestPermissionsArgs>;
 
-export function createRequestPermissionsTool(network: "enabled" | "unsupported") {
-  const supportsNetwork = network !== "unsupported";
-  const networkDescription =
-    network === "enabled" ? " and turn on HTTP(S) network access while retaining filesystem isolation" : "";
+export function createRequestPermissionsTool() {
   return defineAgentTool(
     "request_permissions",
     tool({
-      description: `Request additional file authority${networkDescription}. The approval response sets the grant duration. Use absolute file paths.`,
+      description:
+        "Request additional exact file authority. The approval response sets the grant duration. Use absolute file paths.",
       inputSchema: requestPermissionsArgs,
     }),
     {
@@ -42,7 +35,7 @@ export function createRequestPermissionsTool(network: "enabled" | "unsupported")
       execution: "inline",
     },
     {
-      summary: `Request reusable ${supportsNetwork ? "file or network" : "file"} authority before an operation needs it.`,
+      summary: "Request reusable file authority before an operation needs it.",
       constraints: ["Authority cannot weaken protected-path denies."],
     },
   );

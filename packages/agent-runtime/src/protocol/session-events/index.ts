@@ -4,6 +4,7 @@ export * from "./guards.js";
 export type * from "./facts.js";
 export type * from "./families/call.js";
 export type * from "./families/attempt.js";
+export type * from "./families/approval.js";
 export type * from "./families/child.js";
 export type * from "./families/content.js";
 export type * from "./families/context.js";

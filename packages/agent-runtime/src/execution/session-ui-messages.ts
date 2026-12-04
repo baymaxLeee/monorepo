@@ -20,6 +20,7 @@ import type {
 import {
   APPROVAL_ACCEPT_OPTION_ID,
   APPROVAL_DECLINE_OPTION_ID,
+  APPROVAL_SESSION_OPTION_ID,
   interactionResponseBinding,
 } from "../session/machine/responses.js";
 import { GenerationSteered } from "../session/program/generation-steering.js";
@@ -39,6 +40,7 @@ export interface RuntimeInteractionPresentationBinding {
   readonly approvalOptions?: {
     readonly acceptOptionId: string;
     readonly declineOptionId: string;
+    readonly sessionOptionId?: string;
   };
 }
 
@@ -549,6 +551,9 @@ export function projectSessionInteractionBindings(
         ? {
             acceptOptionId: APPROVAL_ACCEPT_OPTION_ID,
             declineOptionId: APPROVAL_DECLINE_OPTION_ID,
+            ...(interaction.request.kind === "approval" && optionIds.has(APPROVAL_SESSION_OPTION_ID)
+              ? { sessionOptionId: APPROVAL_SESSION_OPTION_ID }
+              : {}),
           }
         : undefined;
     return [
@@ -635,7 +640,7 @@ export class ModelRunPreview {
   constructor(
     private readonly modelRunId: string,
     private readonly emit: (chunk: UIMessageChunk) => void,
-    private readonly onOutput?: () => void,
+    private readonly onOutput?: (chunk: UIMessageChunk) => void,
   ) {}
 
   async publish(stream: ReadableStream<UIMessageChunk>, signal: AbortSignal) {
@@ -663,7 +668,7 @@ export class ModelRunPreview {
       chunk.type === "source-url" ||
       chunk.type === "source-document"
     )
-      this.onOutput?.();
+      this.onOutput?.(chunk);
     if (chunk.type === "reset-step") {
       this.inputStarted.clear();
       this.reasoning.clear();

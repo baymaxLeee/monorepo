@@ -1,0 +1,23 @@
+{
+  "upstream": "boundaryml/eve",
+  "commit": "2a0e63c445d502e17a79aa1aa5fcaa980373b3d7",
+  "files": [
+    "packages/eve/src/harness/generation-steering.ts",
+    "packages/eve/src/harness/interrupted-attempt.ts",
+    "packages/eve/src/execution/session/interrupted-step.ts",
+    "packages/eve/src/harness/compaction/strategy.ts",
+    "packages/eve/src/harness/compaction/step.ts"
+  ],
+  "targets": [
+    "generation-steering.ts",
+    "program.ts",
+    "decision.ts",
+    "../recovery/interrupted-step.ts",
+    "../../context/engine/context-engine.ts"
+  ],
+  "deviations": [
+    "Session facts and SessionProgram are the durable owner",
+    "Codex context engine owns compaction implementation details",
+    "Physical attempt fencing replaces Eve process-local attempt ownership"
+  ]
+}

@@ -1,6 +1,6 @@
 {
-  "version": 5,
-  "source": "@repo/agent-runtime SessionView and RuntimeSessionCommit",
+  "version": 7,
+  "source": "@repo/agent-runtime SessionView, RuntimeSessionCommit and RuntimeHostOperationStore",
   "columnSyntax": {
     "<logical-type>!": "required and NOT NULL",
     "<logical-type>?": "nullable"
@@ -31,12 +31,14 @@
     "session_interactions",
     "session_responses",
     "session_permission_grants",
+    "session_approval_grants",
     "session_tasks",
     "session_child_sessions",
     "session_child_deliveries",
     "session_context_changes"
   ],
   "recoveryTables": [
+    "session_host_operations",
     "session_turn_attempts",
     "session_turn_recovery_boundaries",
     "session_context_checkpoints",
@@ -384,6 +386,8 @@
         "clearance_interaction_id": "id?",
         "sandbox_profile": "string!",
         "workspace_generation": "string!",
+        "plan_json": "json!",
+        "host_capability_digest": "string!",
         "status": "string!",
         "outcome": "string?",
         "output_json": "json?",
@@ -434,6 +438,12 @@
         "effect_class": "string!",
         "input_digest": "string!",
         "status": "string!",
+        "host_execution_id": "string?",
+        "host_incarnation": "string?",
+        "host_capability_digest": "string?",
+        "dispatched_position": "integer?",
+        "dispatched_index": "integer?",
+        "dispatched_at": "timestamp?",
         "outcome": "string?",
         "external_ref": "string?",
         "result_json": "json?",
@@ -455,12 +465,13 @@
           "target": ["session_id", "id"]
         }
       ],
-      "uniques": [["session_id", "call_id", "operation_id"]],
+      "uniques": [["session_id", "operation_id"]],
       "checks": [
         "introduced_position>=0",
         "closed_position:null-or->=introduced_position",
         "effect_class:read|write|destructive|unknown",
-        "status:claimed|settled",
+        "status:claimed|dispatched|settled",
+        "dispatched=>host_execution_id+host_incarnation+host_capability_digest+dispatched_position+dispatched_at",
         "settled=>closed_position+outcome"
       ]
     },
@@ -526,6 +537,7 @@
         "idempotency_key": "string!",
         "value_digest": "string!",
         "value_json": "json?",
+        "review_decision_json": "json?",
         "status": "string!",
         "outcome": "string?",
         "reason": "string?",
@@ -589,6 +601,34 @@
         "status:active|revoked",
         "revoked=>closed_position"
       ]
+    },
+    "session_approval_grants": {
+      "kind": "semantic-projection",
+      "columns": {
+        "id": "id!",
+        "session_id": "id!",
+        "source_interaction_id": "id!",
+        "source_response_id": "id!",
+        "introduced_position": "integer!",
+        "introduced_index": "integer!",
+        "closed_position": "integer?",
+        "closed_index": "integer?",
+        "cache_key_json": "json!",
+        "cache_key_digest": "string!",
+        "policy_revision": "string!",
+        "status": "string!",
+        "expires_at": "timestamp?",
+        "reason": "string?",
+        "started_at": "timestamp!",
+        "ended_at": "timestamp?"
+      },
+      "primaryKey": ["session_id", "id"],
+      "foreignKeys": [
+        { "columns": ["session_id", "source_interaction_id"], "table": "session_interactions", "target": ["session_id", "id"] },
+        { "columns": ["session_id", "source_response_id"], "table": "session_responses", "target": ["session_id", "id"] }
+      ],
+      "uniques": [],
+      "checks": ["introduced_position>=0", "closed_position:null-or->=introduced_position", "status:active|revoked", "revoked=>closed_position"]
     },
     "session_tasks": {
       "kind": "semantic-projection",
@@ -702,6 +742,28 @@
         "not-both:selects_none|selects_turn_id",
         "settled=>closed_position+outcome"
       ]
+    },
+    "session_host_operations": {
+      "kind": "physical-operation-evidence",
+      "columns": {
+        "session_id": "id!",
+        "operation_id": "string!",
+        "input_digest": "string!",
+        "host_execution_id": "string!",
+        "host_incarnation": "string!",
+        "host_capability_digest": "string!",
+        "state": "string!",
+        "output_json": "json?",
+        "model_output_json": "json?",
+        "error_json": "json?",
+        "dispatched_at": "timestamp!",
+        "ended_at": "timestamp?"
+      },
+      "primaryKey": ["session_id", "operation_id"],
+      "foreignKeys": [
+        { "columns": ["session_id"], "table": "sessions", "target": ["id"], "onDelete": "cascade" }
+      ],
+      "checks": ["state:running|completed|failed|cancelled", "terminal=>ended_at"]
     },
     "session_turn_attempts": {
       "kind": "recovery-control",

@@ -1,15 +1,87 @@
-import { executionBinding, type ExecutionPlan, type ExecutionPolicyDecision } from "../../execution/atomic/permit.js";
+import { assertEnvironment, type ExecutionEnvironment } from "../../context/environment.js";
+import {
+  executionBinding,
+  type ExecutionPlan,
+  type ExecutionPolicyDecision,
+} from "../../execution/authorization/permit.js";
+import { CODEX_EXECUTION_CONTRACT_REVISION } from "../../execution/contract.js";
+import { canonicalDigest } from "../../protocol/canonical.js";
 import type { JsonObject, ValueReference } from "../../protocol/session-events/envelope.js";
 import type { AttemptSettledData } from "../../protocol/session-events/families/attempt.js";
 import type { ModelToolOutput } from "../../protocol/session-events/families/call.js";
+import type { ApprovalExecutionPlan } from "../../protocol/session-events/families/interaction.js";
 import type { SessionView } from "../../protocol/session-projection/tables.js";
 import { toJsonValue } from "./call-facts.js";
-import { approvedClearance, policyClearance, requireClearance, type Clearance } from "./clearance.js";
+import {
+  acceptedCallApproval,
+  approvedClearance,
+  policyClearance,
+  requireClearance,
+  type Clearance,
+} from "./clearance.js";
 import { fact, transition, type Transition } from "./commit.js";
 import { grantPermission } from "./permissions.js";
 
 function nextAttempt(view: SessionView, callId: string): number {
   return Object.values(view.attempts).filter((attempt) => attempt.callId === callId).length + 1;
+}
+
+function frozenAttemptPlan(view: SessionView, plan: ExecutionPlan) {
+  const call = view.calls[plan.callId];
+  if (!call) throw new Error(`call ${plan.callId} does not exist`);
+  return {
+    version: "codex-execution-plan-v3" as const,
+    sessionId: plan.sessionId,
+    turnId: plan.turnId,
+    modelRunId: plan.modelRunId,
+    callId: call.callId,
+    tool: { name: call.capability.name, catalogRevision: call.catalogRevision },
+    inputDigest: call.inputDigest,
+    action: toJsonValue(plan.action),
+    actionDigest: canonicalDigest(plan.action),
+    requestedAuthority: toJsonValue(plan.authority),
+    authorityDigest: canonicalDigest(plan.authority),
+    policyRevision: plan.policyRevision,
+    sandboxProfile: plan.sandboxProfile,
+    workspaceGeneration: plan.workspaceGeneration,
+    hostCapabilityDigest: plan.hostCapabilityDigest,
+    executionContractRevision: plan.executionContractRevision,
+    effectClass: plan.effectClass,
+    operationId: plan.operationId,
+    authorizationMode: plan.authorizationMode,
+    environment: toJsonValue(plan.environment),
+  };
+}
+
+function approvalExecutionPlan(view: SessionView, plan: ExecutionPlan): ApprovalExecutionPlan {
+  const frozen = frozenAttemptPlan(view, plan);
+  const { requestedAuthority, ...rest } = frozen;
+  return { ...rest, authority: requestedAuthority };
+}
+
+export function executionPlanFromApproval(plan: ApprovalExecutionPlan): ExecutionPlan {
+  if (plan.executionContractRevision !== CODEX_EXECUTION_CONTRACT_REVISION) {
+    throw new Error("approved execution contract changed before the Attempt started");
+  }
+  const environment = plan.environment as unknown as ExecutionEnvironment;
+  assertEnvironment(environment);
+  return {
+    sessionId: plan.sessionId,
+    turnId: plan.turnId,
+    modelRunId: plan.modelRunId,
+    callId: plan.callId,
+    action: plan.action,
+    authority: plan.authority,
+    policyRevision: plan.policyRevision,
+    sandboxProfile: plan.sandboxProfile,
+    workspaceGeneration: plan.workspaceGeneration,
+    operationId: plan.operationId,
+    effectClass: plan.effectClass,
+    hostCapabilityDigest: plan.hostCapabilityDigest,
+    executionContractRevision: plan.executionContractRevision,
+    authorizationMode: plan.authorizationMode,
+    environment,
+  };
 }
 
 function startExecutionFacts(
@@ -42,6 +114,7 @@ function startExecutionFacts(
       sandboxProfile: input.plan.sandboxProfile,
       turnAttemptEpoch: input.turnAttemptEpoch,
       workspaceGeneration: input.plan.workspaceGeneration,
+      plan: frozenAttemptPlan(view, input.plan),
     }),
     fact("attempt.started", { attemptId: input.attemptId }),
   ];
@@ -118,21 +191,11 @@ export function planExecution(
         }),
       ]);
     case "approval":
-      if (input.plan.sandboxDenial === undefined) {
-        throw new Error("approval execution plan must freeze its sandbox denial disposition");
-      }
       return transition([
         fact("interaction.opened", {
           interactionId: input.decision.interactionId,
           approvalBinding: expected,
-          approvalPlan: {
-            action: toJsonValue(input.plan.action),
-            authority: toJsonValue(input.plan.authority),
-            policyRevision: input.plan.policyRevision,
-            sandboxDenial: input.plan.sandboxDenial,
-            sandboxProfile: input.plan.sandboxProfile,
-            workspaceGeneration: input.plan.workspaceGeneration,
-          },
+          approvalPlan: approvalExecutionPlan(view, input.plan),
           expiresAt: input.decision.expiresAt,
           request: input.decision.request,
           subject: { callId: call.callId },
@@ -154,27 +217,18 @@ export function planExecution(
 export function resumeApprovedExecution(
   view: SessionView,
   input: {
-    readonly plan: ExecutionPlan;
+    readonly callId: string;
     readonly attemptId: string;
     readonly turnAttemptEpoch: number;
   },
 ): Transition {
-  const expected = executionBinding(view, input.plan);
+  const approved = acceptedCallApproval(view, input.callId)?.approvalPlan;
+  if (!approved) throw new Error(`call ${input.callId} has no accepted frozen execution plan`);
+  const plan = executionPlanFromApproval(approved);
+  const expected = executionBinding(view, plan);
   const clearance = approvedClearance(view, expected);
-  const approved =
-    clearance && "interactionId" in clearance.clearedBy
-      ? view.interactions[clearance.clearedBy.interactionId]?.approvalPlan
-      : undefined;
-  if (
-    !clearance ||
-    !approved ||
-    approved.workspaceGeneration !== input.plan.workspaceGeneration ||
-    approved.sandboxProfile !== input.plan.sandboxProfile ||
-    approved.sandboxDenial !== input.plan.sandboxDenial
-  ) {
-    throw new Error(`call ${input.plan.callId} has no accepted clearance for this action`);
-  }
-  return transition(startExecutionFacts(view, { ...input, clearance }));
+  if (!clearance) throw new Error(`call ${input.callId} has no accepted clearance for this action`);
+  return transition(startExecutionFacts(view, { ...input, plan, clearance }));
 }
 
 export function settleExecutionAttempt(
@@ -192,7 +246,6 @@ export function settleExecutionAttempt(
   }
   const { modelOutput, modelOutputRef, resultProviderOptions, ...attemptOutcome } = outcome;
   const settledAttempt = fact("attempt.settled", { attemptId, ...attemptOutcome });
-  if (outcome.outcome === "sandbox-denied") return transition([settledAttempt]);
 
   const callOutcome =
     outcome.outcome === "completed"

@@ -504,6 +504,8 @@ export interface InteractionApprovalOptions {
   accept_option_id: string;
   /** @minLength 1 */
   decline_option_id: string;
+  /** @minLength 1 */
+  session_option_id?: string;
 }
 
 export type InteractionPresentationBindingStatus =

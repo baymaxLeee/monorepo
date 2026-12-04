@@ -54,7 +54,8 @@ Production deployment of the full backend stack. **Do not** `kubectl apply -k` t
    | `knowledge-secrets` | `INTERNAL_API_TOKEN=$KNOWLEDGE_TOKEN`; `INTERNAL_SERVICE_TOKENS={"runtime":"$RUNTIME_TOKEN"}` |
    | `runtime-server-secrets` | `INTERNAL_API_TOKEN=$RUNTIME_TOKEN`; `INTERNAL_SERVICE_TOKENS={"chat":"$CHAT_TOKEN"}` |
    | `runtime-worker-secrets` | `INTERNAL_API_TOKEN=$RUNTIME_TOKEN`; `INTERNAL_SERVICE_TOKENS={"runtime":"$RUNTIME_TOKEN"}` |
-   | `runtime-sandbox-secrets` | `INTERNAL_SERVICE_TOKENS={"runtime":"$RUNTIME_TOKEN"}` |
+   | `runtime-sandbox-secrets` | `INTERNAL_SERVICE_TOKENS={"runtime":"$RUNTIME_TOKEN"}`; `SANDBOX_EGRESS_AUTH_SECRET=$SANDBOX_EGRESS_AUTH_SECRET` |
+   | `sandbox-egress-secrets` | `SANDBOX_EGRESS_AUTH_SECRET=$SANDBOX_EGRESS_AUTH_SECRET` (same value as Runtime Sandbox) |
    | `storage-secrets` | `INTERNAL_SERVICE_TOKENS={"admin":"$ADMIN_TOKEN","canvas":"$CANVAS_TOKEN","knowledge":"$KNOWLEDGE_TOKEN","runtime":"$RUNTIME_TOKEN"}` |
 
    Keep every Secret's existing database, signing, Redis and application keys;

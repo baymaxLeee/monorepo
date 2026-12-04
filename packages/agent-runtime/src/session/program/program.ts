@@ -1,14 +1,15 @@
+import { CodexContextEngine } from "../../context/engine/context-engine.js";
+import { isContextWindowExceeded } from "../../context/overflow.js";
 import type { RuntimeTurnAttemptOwnership } from "../../execution/journal.js";
 import type { ErrorInfo } from "../../protocol/session-events/envelope.js";
-import type { EffectRow, SessionView } from "../../protocol/session-projection/tables.js";
+import type { SessionView } from "../../protocol/session-projection/tables.js";
 import { RuntimeContextChangeExecution } from "../context-execution.js";
-import type { RuntimeCallExecutionInput, RuntimeCallExecutionSettlement, SessionExecution } from "../execution.js";
+import { SessionExecution } from "../execution.js";
 import type { StoredRuntimeSession } from "../journal-session.js";
 import { LENGTH_CONTINUATION_PROMPT, decideSessionAction, type SessionAction } from "./decision.js";
 import { settleOwnedTurn } from "./finalization.js";
 import { sampleWithSteering } from "./generation-steering.js";
-import { prepareSessionModelContext } from "./model-context.js";
-import type { SessionCallPlan, SessionHostPorts, SessionProgramScope } from "./ports.js";
+import type { SessionHostPorts, SessionProgramScope } from "./ports.js";
 
 export type TurnProgramOutcome =
   | { readonly status: "completed" | "waiting" | "cancelled" }
@@ -25,7 +26,9 @@ export type SessionProgramStep =
  * projection, commits the semantic boundary, and invokes at most one physical
  * model/effect operation. Hosts provide capabilities, never control flow.
  */
-export class SessionProgram {
+class SessionProgram {
+  private readonly contextEngine = new CodexContextEngine();
+
   constructor(
     private readonly session: StoredRuntimeSession,
     private readonly owner: RuntimeTurnAttemptOwnership,
@@ -69,7 +72,7 @@ export class SessionProgram {
         return { type: "waiting", action };
       }
       case "receive-task-messages": {
-        const { execution } = await this.host.bindExecution(action.turnId, scope.view);
+        const execution = await this.bindExecution(action.turnId, scope.view);
         await execution.receiveTaskMessages(action.deliveryIds);
         return { type: "progressed", action };
       }
@@ -87,7 +90,7 @@ export class SessionProgram {
         await this.dispatchClientCalls(action, scope);
         return { type: "progressed", action };
       case "interrupt-call": {
-        const { execution } = await this.host.bindExecution(action.turnId, scope.view);
+        const execution = await this.bindExecution(action.turnId, scope.view);
         await execution.settleCallExecution({
           callId: action.callId,
           attemptId: action.attemptId,
@@ -97,8 +100,7 @@ export class SessionProgram {
         return { type: "progressed", action };
       }
       case "reconcile-effect":
-        await this.reconcileEffect(action, scope);
-        return { type: "progressed", action };
+        return { type: (await this.reconcileEffect(action, scope)) === "running" ? "waiting" : "progressed", action };
       case "fail-turn":
       case "cancel-turn": {
         await settleOwnedTurn(
@@ -157,7 +159,7 @@ export class SessionProgram {
     action: Extract<SessionAction, { readonly type: "apply-steering" }>,
     view: Readonly<SessionView>,
   ): Promise<void> {
-    const { execution } = await this.host.bindExecution(action.turnId, view);
+    const execution = await this.bindExecution(action.turnId, view);
     await execution.steerTurn(action);
   }
 
@@ -165,12 +167,12 @@ export class SessionProgram {
     action: Extract<SessionAction, { readonly type: "invoke-model" | "continue-model" | "resume-model" }>,
     scope: SessionProgramScope,
   ): Promise<void> {
-    const [{ execution }, run] = await Promise.all([
-      this.host.bindExecution(action.turnId, scope.view),
+    const [execution, run] = await Promise.all([
+      this.bindExecution(action.turnId, scope.view),
       this.host.modelTransport(action, scope),
     ]);
     const modelRunId = action.type === "resume-model" ? action.modelRunId : execution.modelRunId(action.stepNumber);
-    const messages = await prepareSessionModelContext(
+    let messages = await this.contextEngine.prepare(
       this.session.forTurnAttempt(this.owner.turnId, this.owner.attemptEpoch),
       scope.view,
       modelRunId,
@@ -195,10 +197,37 @@ export class SessionProgram {
     await run.claim(modelRunId);
     const continuation =
       action.type === "continue-model" || scope.view.modelRuns[modelRunId]?.continuation !== undefined;
-    if (continuation) messages.push({ role: "user", content: LENGTH_CONTINUATION_PROMPT });
-    const result = await sampleWithSteering(this.session, scope, action.turnId, (signal, onOutput) =>
-      run.invoke(messages, signal, onOutput),
-    );
+    let acceptedOutput = false;
+    const sample = () =>
+      sampleWithSteering(
+        this.session,
+        scope,
+        action.turnId,
+        (signal, onOutput) =>
+          run.invoke(
+            continuation ? [...messages, { role: "user", content: LENGTH_CONTINUATION_PROMPT }] : messages,
+            signal,
+            onOutput,
+          ),
+        () => {
+          acceptedOutput = true;
+        },
+      );
+    let result: Awaited<ReturnType<typeof sample>>;
+    try {
+      result = await sample();
+    } catch (error) {
+      if (acceptedOutput || !isContextWindowExceeded(error)) throw error;
+      messages = await this.contextEngine.prepare(
+        this.session.forTurnAttempt(this.owner.turnId, this.owner.attemptEpoch),
+        (await this.session.load()).view,
+        modelRunId,
+        run,
+        scope.signal,
+        true,
+      );
+      result = await sample();
+    }
     await execution.recordModelRun(
       result ?? {
         stepNumber: action.type === "resume-model" ? scope.view.modelRuns[modelRunId]!.ordinal! : action.stepNumber,
@@ -212,85 +241,51 @@ export class SessionProgram {
     action: Extract<SessionAction, { readonly type: "execute-calls" }>,
     scope: SessionProgramScope,
   ): Promise<"progressed" | "waiting"> {
-    const plans = await Promise.all(action.callIds.map((callId) => this.host.planCall(callId, scope)));
-    const approvals: SessionCallPlan[] = [];
-    const ready: Array<{ execution: SessionExecution; plan: SessionCallPlan; input: RuntimeCallExecutionInput }> = [];
-    const prepare = async (plan: SessionCallPlan) => {
-      const { execution } = await this.host.bindExecution(action.turnId, scope.view, plan.execution.callId);
-      const input = executionInput(execution, scope.view, plan.execution);
-      await execution.planCallExecution({ ...input, decision: plan.decision });
-      return { execution, plan, input };
-    };
-    for (const plan of plans) {
-      if (plan.decision.type === "approval" && !scope.view.interactions[plan.decision.interactionId]) {
-        approvals.push(plan);
-        continue;
-      }
-      const prepared = await prepare(plan);
-      const current = await this.session.load();
-      if (current.view.attempts[prepared.input.attemptId!]?.status === "running") ready.push(prepared);
-    }
-    const execute = async ({ execution, plan, input }: (typeof ready)[number]) => {
-      scope.signal?.throwIfAborted();
-      const claim = await execution.claimCallEffect({ ...input, effectInput: plan.effectInput });
-      if (claim.type === "replay") {
-        await execution.settleCallExecution({
-          attemptId: input.attemptId,
-          callId: input.callId,
-          effectId: input.effectId,
-          outcome: claim.outcome,
-          output: claim.result,
-          error: claim.error,
-        });
-      }
-      if (claim.type !== "claimed") return;
-      const permit = await execution.permitCallExecution(input);
-      const result = await plan.execute(permit, scope.signal);
-      await execution.settleCallExecution({ ...result, attemptId: input.attemptId, effectId: input.effectId });
-    };
-    if (ready.every(({ plan }) => plan.concurrency === "shared")) {
-      const outcomes = await Promise.allSettled(ready.map(execute));
-      for (const outcome of outcomes) if (outcome.status === "rejected") throw outcome.reason;
-    } else {
-      for (const call of ready) await execute(call);
-    }
-
-    if (!approvals.length) return "progressed";
-    scope.signal?.throwIfAborted();
-    // A sibling can both edit the workspace and lend it to a newly spawned task.
-    const { view } = await this.session.load();
-    const release =
-      this.host.releaseWorkspaceForApproval && !Object.values(view.tasks).some((task) => task.status === "running");
-    if (release) await this.host.releaseWorkspaceForApproval!();
-    for (const approval of approvals) await prepare(approval);
-    // Once released, even an immediate response must execute on a fresh owner.
-    return release ? "waiting" : "progressed";
+    return this.host.executionPlane.execute(action.callIds, action.turnId, scope, this.host.executionHost, {
+      bindExecution: (turnId, view, callId) => this.bindExecution(turnId, view, callId),
+      loadView: async () => (await this.session.load()).view,
+      workspaceAttached: this.host.workspaceAttached,
+      releaseWorkspaceForApproval: this.host.releaseWorkspaceForApproval?.bind(this.host),
+    });
   }
 
   private async dispatchClientCalls(
     action: Extract<SessionAction, { readonly type: "dispatch-client" }>,
     scope: SessionProgramScope,
   ): Promise<void> {
-    for (const callId of action.callIds) {
-      const { execution } = await this.host.bindExecution(action.turnId, scope.view, callId);
-      const plan = await this.host.planCall(callId, scope);
-      const input = executionInput(execution, scope.view, plan.execution);
-      await execution.planCallExecution({ ...input, decision: { type: "allow", policy: "kernel-client-dispatch" } });
-      await execution.claimCallEffect({ ...input, effectInput: plan.effectInput });
-    }
+    // Client dispatch still uses the same frozen plan and durable Effect
+    // boundary; only the physical invocation occurs in the trusted client.
+    await this.host.executionPlane.dispatchClient(action.callIds, action.turnId, scope, this.host.executionHost, {
+      bindExecution: (turnId, view, callId) => this.bindExecution(turnId, view, callId),
+      loadView: async () => (await this.session.load()).view,
+    });
   }
 
   private async reconcileEffect(
     action: Extract<SessionAction, { readonly type: "reconcile-effect" }>,
     scope: SessionProgramScope,
-  ): Promise<void> {
+  ): Promise<"running" | "settled"> {
     const effect = scope.view.effects[action.effectId];
-    if (effect === undefined || effect.status !== "claimed") {
+    if (effect === undefined || (effect.status !== "claimed" && effect.status !== "dispatched")) {
       throw new Error(`Effect ${action.effectId} is not awaiting reconciliation`);
     }
-    const { execution } = await this.host.bindExecution(action.turnId, scope.view);
-    const settlement = await this.host.reconcileEffect(effect, scope);
-    await execution.settleCallExecution({ ...settlement, attemptId: effect.attemptId, effectId: effect.effectId });
+    const execution = await this.bindExecution(action.turnId, scope.view);
+    return this.host.executionPlane.reconcile(effect, scope, this.host.executionHost, execution);
+  }
+
+  private async bindExecution(turnId: string, view: Readonly<SessionView>, callId?: string) {
+    const binding = await this.host.bindExecution(turnId, view, callId);
+    return new SessionExecution(
+      this.session.forTurnAttempt(turnId, this.owner.attemptEpoch),
+      turnId,
+      this.owner.attemptEpoch,
+      binding.catalogRevision,
+      binding.policyRevision,
+      binding.sandboxProfile,
+      binding.workspaceGeneration,
+      binding.authorizationMode,
+      binding.environment,
+    );
   }
 
   private async completeTurn(
@@ -302,17 +297,12 @@ export class SessionProgram {
   }
 }
 
-function executionInput(
-  execution: SessionExecution,
-  view: Readonly<SessionView>,
-  input: RuntimeCallExecutionInput,
-): RuntimeCallExecutionInput {
-  const ordinal = Object.values(view.attempts).filter((attempt) => attempt.callId === input.callId).length + 1;
-  return {
-    ...input,
-    attemptId: execution.attemptId(input.callId, ordinal),
-    effectId: execution.effectId(input.callId, ordinal),
-  };
+export function createSessionProgram(
+  session: StoredRuntimeSession,
+  owner: RuntimeTurnAttemptOwnership,
+  host: SessionHostPorts,
+): SessionProgram {
+  return new SessionProgram(session, owner, host);
 }
 
-export type { RuntimeCallExecutionSettlement, EffectRow };
+export type SessionProgramHandle = SessionProgram;

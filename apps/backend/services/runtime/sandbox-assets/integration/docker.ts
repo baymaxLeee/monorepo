@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import test from "node:test";
 import { setTimeout } from "node:timers/promises";
 
@@ -19,6 +19,8 @@ const config = getSandboxSettings({
   SANDBOX_RUNTIME: process.env.SANDBOX_RUNTIME ?? "runc",
   SANDBOX_BACKEND: "docker",
   SANDBOX_EGRESS_GATEWAY_URL: "unix:///run/egress/proxy.sock",
+  SANDBOX_EGRESS_AUTH_SECRET:
+    process.env.SANDBOX_EGRESS_AUTH_SECRET ?? "dev-sandbox-egress-auth-secret-0001",
   SANDBOX_TTL_SECONDS: "120",
 });
 test(
@@ -61,7 +63,11 @@ test(
             { path: "/run/egress", access: "deny" as const },
           ],
         },
-        network: network ? ({ type: "enabled" } as const) : ({ type: "restricted" } as const),
+        network: {
+          type: "managed" as const,
+          environment_id: "integration",
+          endpoints: network ? [{ host: "example.com", port: 443, protocol: "https" as const }] : [],
+        },
       },
       process: { process_id: ++processId, entry_id: randomUUID() },
     });
@@ -257,7 +263,7 @@ test(
       assert.equal(exitCode(rebound), 0, rebound.stderr);
       assert.equal(rebound.stdout, "1777\nsecret\n");
     } finally {
-      await client.destroy(activeScope);
+      if (id) await client.destroy(activeScope);
       await new Promise<void>((resolve) => {
         server.close(() => resolve());
       });
@@ -268,7 +274,16 @@ test(
 
 test("deployed egress modes apply to environment HTTP clients and always protect metadata", async (t) => {
   const image = process.env.SANDBOX_EGRESS_GATEWAY_IMAGE ?? "local/sandbox-proxy:latest";
-  for (const mode of ["disabled", "allowlist", "public"]) {
+  const authSecret = "test-sandbox-egress-auth-secret-0001";
+  const token = (url: string) => {
+    const parsed = new URL(url);
+    const protocol = parsed.protocol === "https:" ? "https" : "http";
+    const port = Number(parsed.port || (protocol === "https" ? 443 : 80));
+    const payload = `${Math.floor(Date.now() / 1000) + 60}\n${protocol}\n${parsed.hostname}\n${port}`;
+    const encoded = Buffer.from(payload).toString("base64url");
+    return `${encoded}.${createHmac("sha256", authSecret).update(payload).digest("hex")}`;
+  };
+  for (const mode of ["disabled", "public"]) {
     await t.test(mode, async () => {
       const name = `sandbox-policy-test-${randomUUID()}`;
       await command("docker", [
@@ -284,7 +299,7 @@ test("deployed egress modes apply to environment HTTP clients and always protect
         "-e",
         `SANDBOX_EGRESS_MODE=${mode}`,
         "-e",
-        "SANDBOX_EGRESS_EXTRA_DOMAINS=example.org",
+        `SANDBOX_EGRESS_AUTH_SECRET=${authSecret}`,
         image,
       ]);
       try {
@@ -310,41 +325,25 @@ test("deployed egress modes apply to environment HTTP clients and always protect
             "curl",
             config.image,
             "-fsS",
+            "--proxy-header",
+            `X-Sandbox-Endpoint-Authorization: ${token(url)}`,
             "--max-time",
             "10",
             "-o",
             "/dev/null",
             url,
           ]);
-        const python = (url: string) =>
-          command("docker", [
-            "run",
-            "--rm",
-            "--network",
-            `container:${name}`,
-            "-e",
-            "https_proxy=http://127.0.0.1:3128",
-            "-e",
-            "http_proxy=http://127.0.0.1:3128",
-            "--entrypoint",
-            "python3",
-            config.image,
-            "-c",
-            "import sys,urllib.request; urllib.request.urlopen(sys.argv[1], timeout=10).read(1)",
-            url,
-          ]);
         await assert.rejects(curl("http://169.254.169.254/"), /requested URL returned error: 403/i);
         if (mode === "disabled")
           await assert.rejects(curl("https://example.org"), /requested URL returned error: 403/i);
-        else await Promise.all([curl("https://example.org"), python("https://example.com")]);
-        if (mode === "public") await Promise.all([curl("https://example.net"), python("https://example.com")]);
-        else await assert.rejects(curl("https://example.net"), /requested URL returned error: 403/i);
+        else await Promise.all([curl("https://example.org"), curl("https://example.com")]);
       } finally {
         await command("docker", ["rm", "-f", name]);
       }
     });
   }
-  for (const setting of ["SANDBOX_EGRESS_MODE=unknown", "SANDBOX_EGRESS_EXTRA_DOMAINS=example.org,all *"]) {
-    await assert.rejects(command("docker", ["run", "--rm", "-e", setting, image]), /Invalid SANDBOX_EGRESS/);
-  }
+  await assert.rejects(
+    command("docker", ["run", "--rm", "-e", `SANDBOX_EGRESS_AUTH_SECRET=${authSecret}`, "-e", "SANDBOX_EGRESS_MODE=unknown", image]),
+    /Invalid SANDBOX_EGRESS/,
+  );
 });

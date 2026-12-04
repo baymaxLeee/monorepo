@@ -4,6 +4,7 @@ import base64
 import ctypes
 import errno
 import hashlib
+import hmac
 import ipaddress
 import json
 import os
@@ -194,8 +195,17 @@ def parse_egress_gateway(value):
 
 
 class CommandEgressBroker:
-    def __init__(self, upstream, on_denied):
+    def __init__(self, upstream, auth_secret, policy, on_denied):
         self.upstream = parse_egress_gateway(upstream)
+        if len(auth_secret) < 32:
+            raise ValueError("sandbox egress authentication secret is unavailable")
+        self.auth_secret = auth_secret.encode()
+        self.environment_id = policy["environment_id"]
+        self.public = policy["type"] == "public"
+        self.endpoints = {
+            (normalized_host(endpoint["host"]), endpoint["port"], endpoint["protocol"])
+            for endpoint in policy.get("endpoints", [])
+        }
         self.on_denied = on_denied
         self.token = uuid.uuid4().hex
         self.violation = None
@@ -219,7 +229,13 @@ class CommandEgressBroker:
     def deny(self, connection, host, port, protocol):
         with self.lock:
             if self.violation is None:
-                self.violation = {"type": "network", "host": host, "port": port, "protocol": protocol}
+                self.violation = {
+                    "type": "network",
+                    "environment_id": self.environment_id,
+                    "host": host,
+                    "port": port,
+                    "protocol": protocol,
+                }
         with suppress(OSError):
             connection.sendall(b"HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
         self.on_denied()
@@ -239,6 +255,13 @@ class CommandEgressBroker:
             upstream.connect(address)
             return upstream
         return socket.create_connection(address, timeout=10)
+
+    def endpoint_token(self, host, port, protocol):
+        expires = int(time.time()) + 60
+        payload = f"{expires}\n{protocol}\n{host}\n{port}".encode()
+        encoded = base64.urlsafe_b64encode(payload).decode().rstrip("=")
+        signature = hmac.new(self.auth_secret, payload, hashlib.sha256).hexdigest()
+        return f"{encoded}.{signature}"
 
     def registered_handle(self, connection):
         with self.lock:
@@ -271,7 +294,7 @@ class CommandEgressBroker:
                 name, value = line.split(b":", 1)
                 key = name.decode("ascii").lower()
                 headers[key] = value.strip().decode("latin1")
-                if key != "proxy-authorization":
+                if key not in ("proxy-authorization", "x-sandbox-endpoint-authorization"):
                     forwarded.append(line)
             expected = "Basic " + base64.b64encode(f"sandbox:{self.token}".encode()).decode()
             if headers.get("proxy-authorization") != expected:
@@ -293,6 +316,10 @@ class CommandEgressBroker:
             if not 1 <= port <= 65535:
                 self.deny(connection, host, port, protocol)
                 return
+            if not self.public and (host, port, protocol) not in self.endpoints:
+                self.deny(connection, host, port, protocol)
+                return
+            forwarded.append(f"X-Sandbox-Endpoint-Authorization: {self.endpoint_token(host, port, protocol)}".encode())
             with self.connect_upstream() as upstream:
                 upstream.sendall(
                     b"\r\n".join([f"{method} {target} {version}".encode(), *forwarded]) + b"\r\n\r\n" + tail
@@ -410,9 +437,7 @@ def bwrap_argv(request, root, uid, gid, pids):
             else:
                 argv.extend(["--ro-bind", "/dev/null", str(normalized)])
     network = profile["network"]
-    network_mode = "proxy" if network["type"] == "enabled" else "restricted"
-    if network_mode == "restricted":
-        argv.append("--unshare-net")
+    network_mode = "proxy"
     argv.extend(
         [
             "--chdir",
@@ -531,7 +556,6 @@ class Process:
                 "pipe_stdin",
                 "timeout_ms",
                 "sandbox",
-                "violation_hint",
                 "retain_output",
             )
         }
@@ -594,13 +618,18 @@ class Process:
         if not isinstance(profile, dict):
             raise ValueError("permission profile is required")
         network = profile.get("network") if profile.get("type") in ("managed", "external") else None
-        if sandbox.get("sandboxed") and network and network.get("type") == "enabled":
+        if sandbox.get("sandboxed") and network and network.get("type") in ("managed", "public"):
             upstream = os.environ.get("SANDBOX_EGRESS_GATEWAY")
             if not upstream:
                 self.finish_start_error("sandbox-unavailable", "sandbox egress gateway is unavailable")
                 return
             try:
-                self.egress_broker = CommandEgressBroker(upstream, self.kill)
+                self.egress_broker = CommandEgressBroker(
+                    upstream,
+                    os.environ.get("SANDBOX_EGRESS_AUTH_SECRET", ""),
+                    network,
+                    self.kill,
+                )
                 for key in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
                     env[key] = self.egress_broker.url
                 env["NO_PROXY"] = env["no_proxy"] = ""
@@ -746,18 +775,6 @@ class Process:
                 }
             else:
                 violation = self.egress_broker.violation if self.egress_broker else None
-                hint = self.request.get("violation_hint")
-                network_error = any(
-                    signature in stderr
-                    for signature in (
-                        b"could not resolve",
-                        b"failed to connect",
-                        b"network is unreachable",
-                        b"proxy connect aborted",
-                    )
-                )
-                if code != 0 and not violation and hint and hint.get("type") == "network" and network_error:
-                    violation = hint
                 if code != 0 and not violation and any(signature in stderr for signature in DENIAL_SIGNATURES):
                     denied = next(
                         (

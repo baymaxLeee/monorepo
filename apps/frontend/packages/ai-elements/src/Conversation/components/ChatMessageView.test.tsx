@@ -26,7 +26,7 @@ const bindingFor = (assistantMessageId: string, toolCallId: string): Interaction
   subjectRevision: 1,
   idempotencyKey: `response-${toolCallId}`,
   status: "open",
-  approvalOptions: { acceptOptionId: "allow", declineOptionId: "deny" },
+  approvalOptions: { acceptOptionId: "allow", declineOptionId: "deny", sessionOptionId: "allow-session" },
 });
 const interactionController: InteractionResponseController = {
   bindingFor,
@@ -164,6 +164,13 @@ test("required approval submits its exact accept and decline options", async () 
   );
   fireEvent.click(await screen.findByRole("button", { name: "拒绝" }));
   expect(submitInteraction).toHaveBeenCalledWith(bindingFor("message", "declined"), { optionId: "deny" });
+});
+
+test("a regular tool approval can grant its endpoint for the session", async () => {
+  submitInteraction.mockClear();
+  render(message({ ...running, state: "approval-requested", approval: { id: "approval" } }));
+  fireEvent.click(await screen.findByRole("button", { name: "允许本会话" }));
+  expect(submitInteraction).toHaveBeenCalledWith(bindingFor("message", "tool"), { optionId: "allow-session" });
 });
 
 test("a session permission grant comes from the user's explicit approval choice", async () => {

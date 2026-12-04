@@ -24,7 +24,7 @@ const TREE_FAMILY: Partial<Record<string, Family>> = {
 };
 
 const ENDS_WITH: Record<
-  Exclude<Family, "childSession" | "contentPart" | "permission">,
+  Exclude<Family, "childSession" | "contentPart" | "permission" | "approval">,
   { cut: string; superseded: string }
 > = {
   attempt: { cut: "interrupted", superseded: "interrupted" },

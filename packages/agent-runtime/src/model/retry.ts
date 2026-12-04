@@ -244,9 +244,11 @@ export function createModelStreamRetryPolicy(options: {
           start(controller) {
             const pump = async () => {
               let committed = false;
+              let finished = false;
               let prelude: LanguageModelV4StreamPart[] = [];
               const resetAttempt = () => {
                 committed = false;
+                finished = false;
                 prelude = [];
               };
               const flushPrelude = () => {
@@ -279,6 +281,17 @@ export function createModelStreamRetryPolicy(options: {
                   return;
                 }
                 if (next.done) {
+                  if (!finished) {
+                    const error = {
+                      code: "INCOMPLETE_STREAM",
+                      reason: "incomplete_stream",
+                      retryable: true,
+                    };
+                    if (!committed && (await replaceAttempt(error))) continue;
+                    failActiveRetry();
+                    controller.error(error);
+                    return;
+                  }
                   flushPrelude();
                   failActiveRetry();
                   controller.close();
@@ -298,6 +311,7 @@ export function createModelStreamRetryPolicy(options: {
                   controller.error(part.error);
                   return;
                 }
+                if (part.type === "finish") finished = true;
                 if (!committed) {
                   flushPrelude();
                   committed = true;

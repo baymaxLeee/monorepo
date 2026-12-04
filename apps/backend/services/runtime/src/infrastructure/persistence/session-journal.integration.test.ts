@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, test } from "node:test";
 
+import { RUNTIME_CONTEXT_PROJECTION_VERSION } from "@repo/agent-runtime";
 import {
   admitAndReceive,
   cancelTurn,
@@ -300,7 +301,7 @@ function initialBoundary(sessionId: string, turnId: string, position: number, at
       instructionDigest: "2".repeat(64),
       toolCatalogDigest: "3".repeat(64),
       workspaceDigest: "4".repeat(64),
-      compactorVersion: "runtime-context-projection-v2",
+      compactorVersion: RUNTIME_CONTEXT_PROJECTION_VERSION,
       remoteBinding: null,
       snapshot: {
         schemaVersion: 1,
