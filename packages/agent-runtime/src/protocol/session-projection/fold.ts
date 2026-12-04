@@ -1,10 +1,10 @@
-import { FACT_CATALOG, isFactType, isProgressType } from "#protocol/session-events/catalog.js";
+import { FACT_CATALOG, isFactType } from "#protocol/session-events/catalog.js";
 import type { StoredLine, Usage } from "#protocol/session-events/envelope.js";
-import type { Fact, Progress } from "#protocol/session-events/facts.js";
+import type { Fact } from "#protocol/session-events/facts.js";
 import { isObject } from "#protocol/session-events/json.js";
 import { type Family, isOpen, parentOf, type Ref, refOf, tableOf, turnOf } from "#protocol/session-projection/tree.js";
 
-import type { CallPreview, PartPreview, SessionPreviews, SessionView, UsageTotals } from "./tables.js";
+import type { SessionView, UsageTotals } from "./tables.js";
 
 export type Retention = "complete" | "operational";
 
@@ -57,35 +57,45 @@ export function emptySessionView(): SessionView {
   };
 }
 
-export function emptyPreviews(): SessionPreviews {
-  return { calls: dictionary(), contentParts: dictionary() };
-}
-
 type Writable<T> = { -readonly [K in keyof T]: T[K] };
 type MutableTables = {
   -readonly [K in TableName]: Writable<SessionView[K]>;
 };
 type MutableView = Writable<SessionView> & MutableTables;
-type MutablePreviews = { -readonly [K in keyof SessionPreviews]: Writable<SessionPreviews[K]> };
+/** Each semantic mutation replaces a row. The journal draft also collects
+ * the final value for each touched key, including indirect reducer writes. */
+type WriteRow = <K extends TableName>(table: K, id: string, row: SessionView[K][string]) => void;
 
-export function foldLine(
-  view: SessionView,
-  line: StoredLine,
-  position: number,
-  options: FoldOptions & { readonly previews?: SessionPreviews } = {},
-): void {
+function setRow<K extends TableName>(view: SessionView, table: K, id: string, row: SessionView[K][string]): void {
+  (view[table] as Record<string, SessionView[K][string]>)[id] = row;
+}
+
+export function advanceSessionView(previous: SessionView, line: StoredLine) {
+  const view = { ...previous };
+  const changed = emptySessionView();
+  const write: WriteRow = (table, id, row) => {
+    if (view[table] === previous[table])
+      Object.assign(view, { [table]: dictionary(previous[table] as Record<string, unknown>) });
+    setRow(view, table, id, row);
+    setRow(changed, table, id, row);
+  };
+  applyLine(view, line, previous.position, {}, write);
+  return { view, changed };
+}
+
+export function foldLine(view: SessionView, line: StoredLine, position: number, options: FoldOptions = {}): void {
+  applyLine(view, line, position, options, (table, id, row) => setRow(view, table, id, row));
+}
+
+function applyLine(view: SessionView, line: StoredLine, position: number, options: FoldOptions, write: WriteRow): void {
   const state = view as MutableView;
   if (position < state.position) return;
   if (options.retention === "operational") prune(state, options.keep);
   state.position = position + 1;
-  const previews = options.previews as MutablePreviews | undefined;
-  if ("progress" in line) {
-    if (previews !== undefined) foldProgress(state, previews, line.progress);
-    return;
-  }
+  if ("progress" in line) return;
   if (!Array.isArray(line.facts)) return;
   for (const [index, fact] of line.facts.entries()) {
-    foldFact(state, previews, fact, { at: line.at, index, position });
+    foldFact(state, fact, { at: line.at, index, position }, write);
   }
 }
 
@@ -93,57 +103,13 @@ export function foldLines(
   view: SessionView,
   lines: Iterable<StoredLine>,
   startPosition: number,
-  options: FoldOptions & { readonly previews?: SessionPreviews } = {},
+  options: FoldOptions = {},
 ): void {
   let position = startPosition;
   for (const line of lines) {
     foldLine(view, line, position, options);
     position += 1;
   }
-}
-
-/** One event as a reader received it back: the record, and where its line put it. */
-export interface ReceivedEvent {
-  readonly type: string;
-  readonly data?: unknown;
-  readonly scope?: unknown;
-  readonly meta: {
-    readonly position: { readonly line: number; readonly index: number };
-    readonly at: string;
-    readonly endOfLine?: boolean;
-  };
-}
-
-export function foldEvents<TEvent extends ReceivedEvent>(
-  view: SessionView,
-  events: readonly TEvent[],
-  options: FoldOptions & { readonly previews?: SessionPreviews } = {},
-): readonly TEvent[] {
-  let start = 0;
-  while (start < events.length) {
-    const line = events[start]!.meta.position.line;
-    let end = start + 1;
-    while (end < events.length && events[end]!.meta.position.line === line) end += 1;
-    const group = events.slice(start, end);
-    const last = group.at(-1)!;
-    if (last.meta.endOfLine === false) return events.slice(start);
-    const first = group[0]!;
-    const stored: StoredLine =
-      group.length === 1 && isProgressType(first.type) ? { progress: first } : { at: first.meta.at, facts: group };
-    foldLine(view, stored, line, options);
-    start = end;
-  }
-  return [];
-}
-
-export function viewOfEvents(events: readonly ReceivedEvent[]): {
-  readonly view: SessionView;
-  readonly previews: SessionPreviews;
-} {
-  const view = emptySessionView();
-  const previews = emptyPreviews();
-  foldEvents(view, events, { previews });
-  return { previews, view };
 }
 
 export function copyView(view: SessionView): SessionView {
@@ -168,20 +134,29 @@ export function copyView(view: SessionView): SessionView {
 
 export function foldReceivedEvent(
   view: SessionView,
-  event: { readonly type: string; readonly meta?: Partial<ReceivedEvent["meta"]> },
-  previews?: SessionPreviews,
+  event: {
+    readonly type: string;
+    readonly meta?: {
+      readonly position?: { readonly line: number; readonly index: number };
+      readonly at?: string;
+      readonly endOfLine?: boolean;
+    };
+  },
 ): void {
   const state = view as MutableView;
   const line = event.meta?.position?.line ?? state.position;
   if (line < state.position) return;
-  const into = previews as MutablePreviews | undefined;
   if (isFactType(event.type))
-    foldFact(state, into, event, {
-      at: event.meta?.at ?? "",
-      index: event.meta?.position?.index ?? 0,
-      position: line,
-    });
-  else if (into !== undefined && isProgressType(event.type)) foldProgress(state, into, event);
+    foldFact(
+      state,
+      event,
+      {
+        at: event.meta?.at ?? "",
+        index: event.meta?.position?.index ?? 0,
+        position: line,
+      },
+      (table, id, row) => setRow(view, table, id, row),
+    );
   if (event.meta?.endOfLine !== false) state.position = line + 1;
 }
 
@@ -191,7 +166,7 @@ interface At {
   readonly position: number;
 }
 
-function foldFact(view: MutableView, previews: MutablePreviews | undefined, raw: unknown, at: At): void {
+function foldFact(view: MutableView, raw: unknown, at: At, write: WriteRow): void {
   if (raw === null || typeof raw !== "object") return;
   const fact = raw as Fact;
   if (!isFactType(fact.type) || fact.data === null || typeof fact.data !== "object") return;
@@ -207,8 +182,8 @@ function foldFact(view: MutableView, previews: MutablePreviews | undefined, raw:
     startedAt: at.at,
   };
 
-  if (foldLifecycle(view, fact, introduced, at)) {
-    foldSpecifics(view, previews, fact, at);
+  if (foldLifecycle(view, fact, introduced, at, write)) {
+    foldSpecifics(view, fact, at, write);
     return;
   }
 
@@ -241,36 +216,36 @@ function foldFact(view: MutableView, previews: MutablePreviews | undefined, raw:
       const { callId, childDeliveryId: deliveryId, sessionId } = fact.data;
       const child = view.childSessions[sessionId];
       if (child === undefined || child.deliveries?.some((sent) => sent.deliveryId === deliveryId)) return;
-      view.childSessions[sessionId] = {
+      write("childSessions", sessionId, {
         ...child,
-        deliveries: [...(child.deliveries ?? []), { callId, deliveryId }],
-      };
+        deliveries: [...(child.deliveries ?? []), { callId, deliveryId, ...introduced }],
+      });
       return;
     }
     case "permission.revoked": {
       const row = view.permissionGrants[fact.data.grantId];
       if (row === undefined || row.status !== "active") return;
-      view.permissionGrants[row.grantId] = {
+      write("permissionGrants", row.grantId, {
         ...row,
         closedAt: at.position,
         closedIndex: at.index,
         endedAt: at.at,
         reason: fact.data.reason,
         status: "revoked",
-      };
+      });
       return;
     }
     case "approval.revoked": {
       const row = view.approvalGrants[fact.data.grantId];
       if (row === undefined || row.status === "revoked") return;
-      view.approvalGrants[row.grantId] = {
+      write("approvalGrants", row.grantId, {
         ...row,
         closedAt: at.position,
         closedIndex: at.index,
         endedAt: at.at,
         reason: fact.data.reason,
         status: "revoked",
-      };
+      });
       return;
     }
     case "usage.recorded": {
@@ -281,14 +256,14 @@ function foldFact(view: MutableView, previews: MutablePreviews | undefined, raw:
       if ("modelRunId" in owner) {
         const modelRun = view.modelRuns[owner.modelRunId];
         if (modelRun !== undefined)
-          view.modelRuns[modelRun.modelRunId] = {
+          write("modelRuns", modelRun.modelRunId, {
             ...modelRun,
             usage: addUsage(modelRun.usage, usage),
-          };
+          });
       } else if ("callId" in owner) {
         const call = view.calls[owner.callId];
         if (call !== undefined) {
-          view.calls[call.callId] = { ...call, usage: addUsage(call.usage, usage) };
+          write("calls", call.callId, { ...call, usage: addUsage(call.usage, usage) });
         }
       }
       return;
@@ -372,6 +347,7 @@ function foldLifecycle(
     readonly startedAt: string;
   },
   at: At,
+  write: WriteRow,
 ): boolean {
   const rule = LIFECYCLE[fact.type];
   if (rule === undefined) return false;
@@ -399,48 +375,48 @@ function foldLifecycle(
     case "introduces":
     case "complete":
       if (row !== undefined) return false;
-      rows[id] = { ...introduced, ...data, ...status };
+      write(rule.table, id, { ...introduced, ...data, ...status } as SessionView[TableName][string]);
       return true;
     case "updates":
       if (row === undefined || (rule.from !== undefined ? row.status !== rule.from : closed(row))) return false;
-      rows[id] = { ...row, ...data, ...status };
+      write(rule.table, id, { ...row, ...data, ...status } as SessionView[TableName][string]);
       return true;
     case "terminal":
       if (row === undefined || closed(row) || typeof data.outcome !== "string") return false;
-      rows[id] = {
+      write(rule.table, id, {
         ...row,
         ...data,
         closedAt: at.position,
         closedIndex: at.index,
         endedAt: at.at,
         ...status,
-      };
+      } as SessionView[TableName][string]);
       return true;
     default:
       return false;
   }
 }
 
-function foldSpecifics(view: MutableView, previews: MutablePreviews | undefined, fact: Fact, at: At): void {
+function foldSpecifics(view: MutableView, fact: Fact, at: At, write: WriteRow): void {
   switch (fact.type) {
     case "effect.dispatched": {
       const row = view.effects[fact.data.effectId]!;
-      view.effects[row.effectId] = {
+      write("effects", row.effectId, {
         ...row,
         dispatchedAt: at.at,
         dispatchedIndex: at.index,
         dispatchedPosition: at.position,
-      };
+      });
       return;
     }
     case "delivery.consumed": {
       const row = view.deliveries[fact.data.deliveryId]!;
-      view.deliveries[row.deliveryId] = {
+      write("deliveries", row.deliveryId, {
         ...row,
         consumedAt: at.position,
         consumedIndex: at.index,
         history: fact.data.history,
-      };
+      });
       return;
     }
     case "turn.started":
@@ -456,20 +432,12 @@ function foldSpecifics(view: MutableView, previews: MutablePreviews | undefined,
       const turn = "turnId" in owner ? view.turns[owner.turnId] : undefined;
       if (turn === undefined) return;
       const ordinal = turn.modelRunCount ?? 0;
-      view.turns[turn.turnId] = { ...turn, modelRunCount: ordinal + 1 };
-      view.modelRuns[modelRunId] = { ...view.modelRuns[modelRunId]!, ordinal };
+      write("turns", turn.turnId, { ...turn, modelRunCount: ordinal + 1 });
+      write("modelRuns", modelRunId, { ...view.modelRuns[modelRunId]!, ordinal });
       return;
     }
-    case "model.settled":
-      if (previews !== undefined) dropRunPreviews(view, previews, fact.data.modelRunId);
-      return;
-    case "call.requested":
-    case "call.settled":
-      if (previews !== undefined) delete previews.calls[fact.data.callId];
-      return;
     case "content.completed": {
       const { partId, phase, modelRunId } = fact.data;
-      if (previews !== undefined) delete previews.contentParts[partId];
       const runOwner = modelRunId === undefined ? undefined : view.modelRuns[modelRunId]?.owner;
       const turnId =
         modelRunId === undefined
@@ -478,14 +446,14 @@ function foldSpecifics(view: MutableView, previews: MutablePreviews | undefined,
             ? runOwner.turnId
             : undefined;
       if (modelRunId === undefined && turnId !== undefined)
-        view.contentParts[partId] = { ...view.contentParts[partId]!, turnId };
+        write("contentParts", partId, { ...view.contentParts[partId]!, turnId });
       const turn = turnId === undefined ? undefined : view.turns[turnId];
       if (phase === "reply" && turn !== undefined && turn.status !== "settled") {
         const sameStep = (turn.reply ?? []).filter((id) => {
           const part = view.contentParts[id];
           return part !== undefined && part.modelRunId === modelRunId;
         });
-        view.turns[turn.turnId] = { ...turn, reply: [...sameStep, partId] };
+        write("turns", turn.turnId, { ...turn, reply: [...sameStep, partId] });
       }
       return;
     }
@@ -493,19 +461,19 @@ function foldSpecifics(view: MutableView, previews: MutablePreviews | undefined,
       const callId = fact.data.startedBy.callId;
       const call = view.calls[callId];
       if (call !== undefined && call.status === "running" && call.taskId === undefined) {
-        view.calls[callId] = { ...call, taskId: fact.data.taskId };
+        write("calls", callId, { ...call, taskId: fact.data.taskId });
       }
       return;
     }
     case "task.resumed": {
       const task = view.tasks[fact.data.taskId];
       if (task === undefined) return;
-      view.tasks[fact.data.taskId] = {
+      write("tasks", fact.data.taskId, {
         ...task,
         outcome: undefined,
         reason: undefined,
         error: undefined,
-      };
+      });
       return;
     }
     case "context.settled": {
@@ -513,64 +481,6 @@ function foldSpecifics(view: MutableView, previews: MutablePreviews | undefined,
       if (outcome === "completed" && "selects" in fact.data && selects !== undefined) view.selection = selects;
       return;
     }
-  }
-}
-
-function foldProgress(view: SessionView, previews: MutablePreviews, raw: unknown): void {
-  if (raw === null || typeof raw !== "object") return;
-  const progress = raw as Progress;
-  if (!isProgressType(progress.type) || progress.data === null || typeof progress.data !== "object") {
-    return;
-  }
-  if (view.session.status === "ended") return;
-  switch (progress.type) {
-    case "content.delta": {
-      const { delta, kind, partId } = progress.data;
-      if (view.contentParts[partId] !== undefined || typeof delta !== "string") return;
-      const preview: PartPreview | undefined = previews.contentParts[partId];
-      if (preview !== undefined) {
-        previews.contentParts[partId] = { ...preview, text: preview.text + delta };
-      } else if (kind !== undefined) {
-        previews.contentParts[partId] = { kind, partId, modelRunId: progress.scope?.modelRunId, text: delta };
-      }
-      return;
-    }
-    case "call.input": {
-      const { callId, delta, kind, name } = progress.data;
-      if (view.calls[callId] !== undefined || typeof delta !== "string") return;
-      const preview: CallPreview | undefined = previews.calls[callId];
-      if (preview !== undefined) {
-        previews.calls[callId] = { ...preview, input: preview.input + delta };
-      } else if (name !== undefined) {
-        const announced: CallPreview = { callId, input: delta, name, modelRunId: progress.scope?.modelRunId };
-        previews.calls[callId] = kind === undefined ? announced : { ...announced, kind };
-      }
-      return;
-    }
-    case "call.progress": {
-      const { callId, output, label } = progress.data;
-      const call = view.calls[callId];
-      if (call === undefined || call.status === "settled") return;
-      const preview: CallPreview | undefined = previews.calls[callId];
-      previews.calls[callId] = {
-        callId,
-        input: preview?.input ?? "",
-        name: call.capability.name,
-        output,
-        modelRunId: "modelRunId" in call.owner ? call.owner.modelRunId : undefined,
-        ...(label !== undefined && { label }),
-      };
-      return;
-    }
-  }
-}
-
-function dropRunPreviews(view: SessionView, previews: MutablePreviews, modelRunId: string): void {
-  for (const [partId, preview] of Object.entries(previews.contentParts)) {
-    if (preview.modelRunId === modelRunId) delete previews.contentParts[partId];
-  }
-  for (const [callId, preview] of Object.entries(previews.calls)) {
-    if (preview.modelRunId === modelRunId && view.calls[callId] === undefined) delete previews.calls[callId];
   }
 }
 

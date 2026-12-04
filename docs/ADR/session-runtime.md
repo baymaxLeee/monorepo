@@ -121,6 +121,10 @@ Runtime PostgreSQL 从 `v1.0.0.0` 基线顺序应用版本迁移。它一次建�
 
 云端 PostgreSQL 和桌面 SQLite 使用同一份[持久化契约](../../schemas/runtime/persistence-core.json)。`session_commits` 按 Session 内的位置追加，一次状态转换的事实在同一事务提交。Turn、ModelRun、Call、Interaction 和正文的关系投影随提交更新。UIMessage 和 transcript 从这些事实重建。
 
+活跃 Session 在共享的 [SessionProjectionContext](../../packages/agent-runtime/src/session/live-projection.ts) 中保留已提交视图与下一条 position。宿主读取数据库头部，按游标补读其他 writer 提交的后缀；首次打开或读取早于当前游标的位置时，从头校验连续性与 digest。一次追加由同一个 reducer 产生新视图和实际变动的行，包括 ModelRun 对 Turn 的计数、工具调用关联和子会话投递坐标。宿主在原有 ownership 和 position 校验下提交 journal 与这些行，事务成功后公布视图。失败时仍可从上次提交的位置重试。
+
+这里沿用 Eve `2a0e63c44` 的 `harness/session-machine/current.ts::recordPublishedLine` 及 `execution/publish-session-events.ts::reconcilePublishedSessionLines` 的实时推进与后缀对账；Codex `8e5955ebab` 的 `core/src/session/mod.rs::record_conversation_items` 与 `session/rollout_reconstruction.rs::reconstruct_rollout` 区分运行态历史与恢复重建。pi `edfe6b2ef` 的 `core/session-manager.ts::_appendEntry` 在写入失败时恢复索引。此处的数据库提交同时保护语义事实和查询投影，完整历史供分支与审计读取。当前进程的投影可随 Session 上下文释放。
+
 Session 当前设置、Turn 下一次采样的设置和已执行 ModelRun 的设置分别绑定明确的 revision。Web 端一次设置请求在同一事务内追加设置并推进有效指针，历史回复的模型归因由生成它的 ModelRun 决定。
 
 契约列出共享表、列、物理类型和事实顺序。云端另保存租约、工作区文件、沙箱归属和产物发布记录。显式发布由 Turn、attempt、tool call 和产物序号定位，文件保存事务记录对应的不可变 Storage revision。跨服务保存失败由文件所属流程对账。核对两端实现可从 [PostgreSQL 契约测试](../../apps/backend/services/runtime/src/infrastructure/persistence/schema-contract.test.ts)和 [Desktop journal 测试](../../apps/frontend/apps/desktop/test/journal.test.ts)进入。

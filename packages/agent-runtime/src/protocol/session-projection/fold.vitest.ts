@@ -1,14 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { StoredLine, UserPart } from "#protocol/session-events/envelope.js";
-import {
-  emptySessionView,
-  emptyPreviews,
-  copyView,
-  foldEvents,
-  foldLines,
-  type ReceivedEvent,
-} from "#protocol/session-projection/fold.js";
+import { emptySessionView, copyView, foldLines } from "#protocol/session-projection/fold.js";
 import {
   activeTurn,
   idle,
@@ -296,7 +289,6 @@ describe("the shared fold", () => {
 
   it("preserves authored call labels through progress and settlement", () => {
     const view = emptySessionView();
-    const previews = emptyPreviews();
     foldLines(
       view,
       [
@@ -322,10 +314,8 @@ describe("the shared fold", () => {
         },
       ],
       0,
-      { previews },
     );
     expect(view.calls.c_0?.capability.label).toBe("Search the archive");
-    expect(previews.calls.c_0).toMatchObject({ output: "partial", label: "Searching" });
     foldLines(
       view,
       [
@@ -345,10 +335,8 @@ describe("the shared fold", () => {
         },
       ],
       view.position,
-      { previews },
     );
     expect(view.calls.c_0).toMatchObject({ label: "Found the document", output: "found" });
-    expect(previews.calls.c_0).toBeUndefined();
   });
 
   it("answers a held turn with its last step's reply, not the text it went on after", () => {
@@ -499,7 +487,9 @@ describe("the shared fold", () => {
     expect(view.turns.turn_0).toBeDefined();
     expect(view.childSessions.child).toBeDefined();
     expect(view.childSessions.child?.deliveries).toBeUndefined();
-    expect(folded(lines).childSessions.child?.deliveries).toEqual([{ callId: "c_0", deliveryId: "child_delivery" }]);
+    expect(folded(lines).childSessions.child?.deliveries).toMatchObject([
+      { callId: "c_0", deliveryId: "child_delivery" },
+    ]);
   });
 
   it("keeps an idle task without the call that started it, so its payloads don't pile up", () => {
@@ -652,32 +642,5 @@ describe("the shared fold", () => {
     const operational = folded(lines, "operational");
     expect(operational.turns.turn_0?.reply).toEqual(folded(lines).turns.turn_0?.reply);
     expect(reply(operational, "turn_0").map((row) => row.partId)).toEqual(["p_text", "p_file"]);
-  });
-
-  it("folds a reader's events by line, holding back a line still arriving", () => {
-    const [first] = turnLines(0, { opensSession: true });
-    const events: ReceivedEvent[] = [
-      {
-        data: {},
-        meta: { at, endOfLine: false, position: { index: 0, line: 0 } },
-        type: "session.started",
-      },
-    ];
-    const view = emptySessionView();
-    expect(foldEvents(view, events)).toEqual(events);
-    expect(view.session.status).toBe("new");
-
-    const whole: ReceivedEvent[] = [
-      ...events,
-      {
-        data: { deliveryId: "d_0" },
-        meta: { at, position: { index: 1, line: 0 } },
-        type: "delivery.admitted",
-      },
-    ];
-    expect(first).toBeDefined();
-    expect(foldEvents(view, whole)).toEqual([]);
-    expect(view.session.status).not.toBe("new");
-    expect(view.deliveries.d_0?.status).toBe("admitted");
   });
 });

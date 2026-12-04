@@ -261,11 +261,9 @@ export {
 export { freezeProviderOptions, freezeToolResultOutput, providerToolSettlements } from "./execution/ai-sdk-values.js";
 export {
   isRuntimePersistenceJsonColumn,
-  projectRuntimeSessionPersistence,
+  prepareJournalCommit,
+  projectSessionCommit,
   RUNTIME_SESSION_PERSISTENCE_PRIMARY_KEYS,
-  runtimeChildDeliveryCoordinateKey,
-  type RuntimeChildDeliveryCoordinates,
-  type RuntimePersistenceCoordinate,
   type RuntimePersistenceRecord,
   type RuntimeSessionPersistenceTableName,
   type RuntimeSessionPersistenceTableProjection,
@@ -390,3 +388,5 @@ export { turnInputs } from "./protocol/session-projection/selectors.js";
 export { callModelRun } from "./protocol/session-projection/selectors.js";
 
 export { recordModelResult, type ModelStepEvent } from "./execution/session/model-result.js";
+
+export { SessionProjectionContext, replaySessionCommits } from "./session/live-projection.js";

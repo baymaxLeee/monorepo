@@ -17,6 +17,7 @@ import type { DeliveryAdmittedData } from "../protocol/session-events/families/d
 import { subjectTurn } from "../protocol/session-projection/selectors.js";
 import type { SessionView } from "../protocol/session-projection/tables.js";
 import { resolveInteractionResponse } from "./interaction-response.js";
+import { SessionProjectionContext } from "./live-projection.js";
 import { commitTransitions, fact, toRuntimeSessionCommit, transition, type Transition } from "./machine/commit.js";
 import { checkedLine, SessionLineContractError } from "./machine/lines.js";
 import {
@@ -84,9 +85,17 @@ export class RuntimeSession {
   private tail: Promise<unknown> = Promise.resolve();
 
   constructor(
-    readonly sessionId: string,
+    sessionId: string,
     private readonly journal: RuntimeSessionJournal<SessionView>,
-  ) {}
+  ) {
+    this.projectionContext = SessionProjectionContext.open(journal, sessionId);
+  }
+
+  private readonly projectionContext: SessionProjectionContext;
+
+  get sessionId(): string {
+    return this.projectionContext.sessionId;
+  }
 
   load(): Promise<RuntimeSessionProjection<SessionView>> {
     return this.journal.load(this.sessionId);

@@ -12,7 +12,6 @@ import type { AttemptOutcome, FrozenExecutionPlan } from "#protocol/session-even
 import type {
   CallOutcome,
   Capability,
-  CapabilityKind,
   CallOwner,
   ClearedBy,
   ModelToolOutput,
@@ -270,7 +269,7 @@ export interface ResponseRow extends Introduced, Ended {
 }
 
 export interface ChildSessionRow extends Introduced, ChildOpenedData {
-  readonly deliveries?: readonly { readonly deliveryId: string; readonly callId: string }[];
+  readonly deliveries?: readonly (Introduced & { readonly deliveryId: string; readonly callId: string })[];
 }
 
 export interface ContextChangeRow extends Introduced, Ended {
@@ -311,26 +310,4 @@ export interface SessionView {
   readonly contextChanges: Table<ContextChangeRow>;
   readonly usage: UsageTotals;
   readonly selection?: null | { readonly turnId: string };
-}
-
-export interface SessionPreviews {
-  readonly contentParts: Table<PartPreview>;
-  readonly calls: Table<CallPreview>;
-}
-
-export interface PartPreview {
-  readonly partId: string;
-  readonly modelRunId?: string;
-  readonly kind: string;
-  readonly text: string;
-}
-
-export interface CallPreview {
-  readonly callId: string;
-  readonly modelRunId?: string;
-  readonly name: string;
-  readonly kind?: CapabilityKind;
-  readonly input: string;
-  readonly output?: JsonValue;
-  readonly label?: string;
 }

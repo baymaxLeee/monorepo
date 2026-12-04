@@ -4,11 +4,10 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { canonicalDigest } from "../protocol/canonical.js";
-import { emptySessionView, foldLine } from "../protocol/session-projection/index.js";
+import { emptySessionView } from "../protocol/session-projection/index.js";
 import { fact, toRuntimeSessionCommit, transition } from "../session/machine/commit.js";
 import {
-  projectRuntimeSessionPersistence,
-  runtimeChildDeliveryCoordinateKey,
+  projectSessionCommit,
   type RuntimePersistenceRecord,
   type RuntimeSessionPersistenceTableName,
 } from "./persistence-projection.js";
@@ -119,10 +118,9 @@ describe("the Runtime persistence projection", () => {
       ]),
       { at: "2026-12-02T00:00:00.000Z", commitId: "approval" },
     );
-    foldLine(view, commit.line, 0);
 
-    const interaction = projectRuntimeSessionPersistence("session-1", view, new Map())
-      .find(({ table }) => table === "session_interactions")
+    const interaction = projectSessionCommit("session-1", view, commit.line)
+      .tables.find(({ table }) => table === "session_interactions")
       ?.records.find((record) => record.id === "approval-1");
 
     expect(interaction).toMatchObject({
@@ -280,7 +278,7 @@ describe("the Runtime persistence projection", () => {
       ]),
       { at: "2026-12-02T00:00:01.000Z", commitId: "commit-1" },
     );
-    foldLine(view, opening.line, 0);
+    const first = projectSessionCommit("session-1", view, opening.line);
 
     const settled = toRuntimeSessionCommit(
       transition([
@@ -308,17 +306,16 @@ describe("the Runtime persistence projection", () => {
       ]),
       { at: "2026-12-02T00:00:02.000Z", commitId: "commit-2" },
     );
-    foldLine(view, settled.line, 1);
-
-    const childCoordinates = new Map([
-      [
-        runtimeChildDeliveryCoordinateKey("child-1", "child-delivery-1"),
-        { position: 0, index: 16, at: opening.line.at },
-      ],
-    ]);
-    const projections = projectRuntimeSessionPersistence("session-1", view, childCoordinates);
+    const { tables: projections } = projectSessionCommit("session-1", first.view, settled.line);
     const tables = Object.fromEntries(
-      projections.map((projection) => [projection.table, projection.records]),
+      first.tables.map(({ table, primaryKey, records }, index): [string, readonly RuntimePersistenceRecord[]] => {
+        const byKey = new Map(
+          [...records, ...projections[index]!.records].map(
+            (record) => [JSON.stringify(primaryKey.map((key) => record[key])), record] as const,
+          ),
+        );
+        return [table, [...byKey.values()]];
+      }),
     ) as Record<RuntimeSessionPersistenceTableName, readonly RuntimePersistenceRecord[]>;
 
     const sessionPersistenceTables = Object.entries(contract.tables)

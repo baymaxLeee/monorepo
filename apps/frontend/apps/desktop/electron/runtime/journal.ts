@@ -4,17 +4,18 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import {
-  canonicalDigest,
+  prepareJournalCommit,
   SessionRecovery,
   type RecoveryClaim,
+  SessionProjectionContext,
+  replaySessionCommits,
   emptySessionView,
-  foldLine,
   isRuntimePersistenceJsonColumn,
   parseCheckpointState,
   normalizePersistedTurnPluginSnapshot,
   toPersistedTurnPluginSnapshot,
-  projectRuntimeSessionPersistence,
-  runtimeChildDeliveryCoordinateKey,
+  projectSessionCommit,
+  type RuntimeSessionPersistenceTableProjection,
   type AppendCommitResult,
   type RuntimePersistenceRecord,
   type RuntimePersistenceValue,
@@ -431,10 +432,12 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
         this.db.exec("COMMIT");
         return;
       }
+      // A fresh physical row identity distinguishes a recreated Session even
+      // when an importer supplies the same product id and creation timestamp.
       this.db
         .prepare(`INSERT INTO sessions
-          (id,status,next_commit_position,current_settings_revision,selected_turn_id,session_json,created_at,updated_at,ended_at)
-          VALUES(?,'new',0,1,NULL,?,?,?,NULL)`)
+          (rowid,id,status,next_commit_position,current_settings_revision,selected_turn_id,session_json,created_at,updated_at,ended_at)
+          VALUES(random(),?,'new',0,1,NULL,?,?,?,NULL)`)
         .run(input.sessionId, JSON.stringify(emptySessionView().session), at, at);
       this.db
         .prepare(`INSERT INTO session_settings
@@ -903,7 +906,7 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
   private async appendTransaction(
     sessionId: string,
     expectedPosition: number,
-    commit: RuntimeSessionCommit,
+    submitted: RuntimeSessionCommit,
     turnAttempt?:
       | { readonly type: "start"; readonly attempt: RuntimeTurnAttemptRecord }
       | { readonly type: "settle"; readonly settlement: RuntimeTurnAttemptSettlement }
@@ -914,8 +917,7 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
           readonly input: RuntimeContextCheckpointRecord;
         },
   ): Promise<AppendCommitResult<SessionView>> {
-    if (commit.line.facts.length === 0) throw new Error("Runtime Session commits must contain at least one fact");
-    if (canonicalDigest(commit.line) !== commit.digest) throw new Error("Runtime Session commit digest is invalid");
+    const commit = prepareJournalCommit(submitted);
     this.db.exec("BEGIN IMMEDIATE");
     try {
       const duplicate = this.db
@@ -926,7 +928,9 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
         this.db.exec("COMMIT");
         return { type: "already-committed", projection };
       }
-      const session = this.db.prepare("SELECT next_commit_position FROM sessions WHERE id=?").get(sessionId);
+      const session = this.db
+        .prepare("SELECT next_commit_position, CAST(rowid AS TEXT) AS incarnation FROM sessions WHERE id=?")
+        .get(sessionId);
       if (!session) throw new Error(`Runtime Session ${sessionId} does not exist`);
       const position = Number(session.next_commit_position);
       if (position !== expectedPosition)
@@ -962,14 +966,16 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
           );
         }
       }
-      const projection = this.loadProjection(sessionId);
-      foldLine(projection.view, commit.line, position);
+      const context = SessionProjectionContext.open(this, sessionId);
+      const incarnation = String(session.incarnation);
+      const previous = this.readView(context, incarnation, position);
+      const { view, tables } = projectSessionCommit(sessionId, previous, commit.line);
       this.db
         .prepare(
           `INSERT INTO session_commits(session_id,position,commit_id,digest,line_json,committed_at) VALUES(?,?,?,?,?,?)`,
         )
         .run(sessionId, position, commit.commitId, commit.digest, JSON.stringify(commit.line), commit.line.at);
-      this.writeProjection(sessionId, projection.view, commit.line.at);
+      this.writeProjection(sessionId, tables, commit.line.at);
       if (turnAttempt?.type === "start") {
         const attempt = turnAttempt.attempt;
         this.db
@@ -1084,10 +1090,11 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
         }
       }
       this.db.exec("COMMIT");
+      const projection = context.publish(incarnation, view);
       this.committed.dispatchEvent(new Event(sessionId));
       return {
         type: "committed",
-        projection: { sessionId, position: projection.view.position, view: projection.view },
+        projection,
       };
     } catch (error) {
       this.db.exec("ROLLBACK");
@@ -1125,25 +1132,46 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
   }
 
   loadProjection(sessionId: string, beforePosition?: number): RuntimeSessionProjection<SessionView> {
-    const session = this.db.prepare("SELECT next_commit_position FROM sessions WHERE id=?").get(sessionId);
-    if (!session) throw new Error(`Runtime Session ${sessionId} does not exist`);
-    const position = beforePosition ?? Number(session.next_commit_position);
-    const view = emptySessionView();
+    const context = SessionProjectionContext.open(this, sessionId);
+    const read = () => {
+      const session = this.db
+        .prepare("SELECT next_commit_position, CAST(rowid AS TEXT) AS incarnation FROM sessions WHERE id=?")
+        .get(sessionId);
+      if (!session) throw new Error(`Runtime Session ${sessionId} does not exist`);
+      const incarnation = String(session.incarnation);
+      const view = this.readView(context, incarnation, Number(session.next_commit_position), beforePosition);
+      return context.publish(incarnation, view);
+    };
+    if (this.db.isTransaction) return read();
+    this.db.exec("BEGIN");
+    try {
+      const projection = read();
+      this.db.exec("COMMIT");
+      return projection;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  private readView(context: SessionProjectionContext, incarnation: string, head: number, position = head) {
+    const prefix = context.prefix(incarnation, head, position);
+    if (prefix.position === position) return prefix;
     const rows = this.db
       .prepare(
-        "SELECT position,digest,line_json FROM session_commits WHERE session_id=? AND position<? ORDER BY position",
+        "SELECT position,digest,line_json FROM session_commits WHERE session_id=? AND position>=? AND position<? ORDER BY position",
       )
-      .all(sessionId, position);
-    for (const [expected, row] of rows.entries()) {
-      const position = Number(row.position);
-      if (position !== expected) throw new Error(`Runtime Session ${sessionId} commit positions are not contiguous`);
-      const line = JSON.parse(String(row.line_json)) as RuntimeSessionCommit["line"];
-      if (canonicalDigest(line) !== row.digest)
-        throw new Error(`Runtime Session ${sessionId} commit ${position} is corrupt`);
-      foldLine(view, line, position);
-    }
-    if (view.position !== position) throw new Error(`Runtime Session ${sessionId} projection position is inconsistent`);
-    return { sessionId, position, view };
+      .all(context.sessionId, prefix.position, position);
+    return replaySessionCommits(
+      context.sessionId,
+      prefix,
+      rows.map((row) => ({
+        position: Number(row.position),
+        digest: String(row.digest),
+        line_json: JSON.parse(String(row.line_json)) as RuntimeSessionCommit["line"],
+      })),
+      position,
+    );
   }
 
   private sqliteValue(column: string, value: RuntimePersistenceValue): SqlValue {
@@ -1168,31 +1196,12 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
     this.db.prepare(statement).run(...columns.map((column) => row[column]!));
   }
 
-  private childDeliveryCoordinates(sessionId: string): Map<string, { position: number; index: number; at: string }> {
-    const coordinates = new Map<string, { position: number; index: number; at: string }>();
-    const rows = this.db
-      .prepare("SELECT position,line_json FROM session_commits WHERE session_id=? ORDER BY position")
-      .all(sessionId);
-    for (const row of rows) {
-      const line = JSON.parse(String(row.line_json)) as RuntimeSessionCommit["line"];
-      for (const [index, fact] of line.facts.entries()) {
-        if (fact.type !== "child.sent") continue;
-        coordinates.set(runtimeChildDeliveryCoordinateKey(fact.data.sessionId, fact.data.childDeliveryId), {
-          position: Number(row.position),
-          index,
-          at: line.at,
-        });
-      }
-    }
-    return coordinates;
-  }
-
-  private writeProjection(sessionId: string, view: SessionView, at: string): void {
-    for (const projection of projectRuntimeSessionPersistence(
-      sessionId,
-      view,
-      this.childDeliveryCoordinates(sessionId),
-    )) {
+  private writeProjection(
+    sessionId: string,
+    tables: readonly RuntimeSessionPersistenceTableProjection[],
+    at: string,
+  ): void {
+    for (const projection of tables) {
       for (const source of projection.records) {
         const record = this.sqliteRecord(source);
         if (projection.table === "sessions") {

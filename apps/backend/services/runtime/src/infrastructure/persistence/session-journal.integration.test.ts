@@ -59,14 +59,24 @@ test("PostgreSQL Session journal commits once and projects the same Session fact
       },
       createdAt: startedAt,
     });
-    const start = toRuntimeSessionCommit(transition([{ type: "session.started", data: {} }]), {
-      at: startedAt,
-      commitId: "start",
-    });
+    const reader = new StoredRuntimeSession(sessionId, journal);
+    const start = toRuntimeSessionCommit(
+      transition([
+        { type: "session.started", data: {} },
+        { type: "delivery.admitted", data: { deliveryId: "mail" } },
+      ]),
+      {
+        at: startedAt,
+        commitId: "start",
+      },
+    );
     const first = await journal.append(sessionId, 0, start);
     assert.equal(first.type, "committed");
     assert.equal(first.projection.position, 1);
     assert.equal(first.projection.view.session.status, "open");
+
+    const remoteReader = new StoredRuntimeSession(sessionId, new PostgresRuntimeSessionJournal());
+    assert.equal((await remoteReader.load()).position, 1);
 
     const turn = toRuntimeSessionCommit(
       transition([
@@ -81,6 +91,14 @@ test("PostgreSQL Session journal commits once and projects the same Session fact
     assert.equal(second.projection.position, 2);
     assert.equal(second.projection.view.turns[turnId]?.status, "running");
 
+    assert.equal((await reader.load()).view, second.projection.view);
+    const [delivery] = await getSql()<Array<{ unchanged: boolean }>>`
+      SELECT d.xmin = c.xmin AS unchanged FROM session_deliveries d
+      JOIN session_commits c ON c.session_id = d.session_id AND c.position = 0
+      WHERE d.session_id = ${sessionId} AND d.id = 'mail'
+    `;
+    assert.equal(delivery?.unchanged, true, "an unrelated Turn must not rewrite an older delivery");
+    assert.equal(first.projection.view.turns[turnId], undefined);
     assert.equal((await journal.load(sessionId, 1)).view.turns[turnId], undefined);
     const duplicate = await journal.append(sessionId, 0, start);
     assert.equal(duplicate.type, "already-committed");
@@ -298,6 +316,31 @@ test("PostgreSQL Session journal commits once and projects the same Session fact
       physical_status: "cancelled",
     });
     await getSql()`DELETE FROM sessions WHERE id = ${ownedSessionId}`;
+    // Reusing a request id can recreate the product Session following deletion.
+    // An older context must read the new journal even at the same wall clock time.
+    await getSql()`DELETE FROM sessions WHERE id=${sessionId}`;
+    const other = new PostgresRuntimeSessionJournal();
+    await other.createSession({
+      sessionId,
+      createdAt: startedAt,
+      settings: {
+        providerId: "provider",
+        model: "model",
+        authorizationMode: "ask-for-approval",
+      },
+    });
+    await other.append(
+      sessionId,
+      0,
+      toRuntimeSessionCommit(
+        transition([
+          { type: "session.started", data: {} },
+          { type: "delivery.admitted", data: { deliveryId: "replacement" } },
+        ]),
+        { at: startedAt, commitId: "replacement" },
+      ),
+    );
+    assert.deepEqual(Object.keys((await remoteReader.load()).view.deliveries), ["replacement"]);
   } finally {
     await getSql()`DELETE FROM sessions WHERE id = ${sessionId}`;
   }

@@ -1,4 +1,8 @@
+import { canonicalDigest } from "../protocol/canonical.js";
+import { advanceSessionView } from "../protocol/session-projection/fold.js";
 import type { CallRow, SessionView } from "../protocol/session-projection/index.js";
+import { freezeProjection } from "../session/live-projection.js";
+import type { RuntimeSessionCommit } from "./journal.js";
 
 export type RuntimePersistenceValue =
   | null
@@ -14,14 +18,6 @@ export type RuntimePersistenceRecord = Readonly<Record<string, RuntimePersistenc
 export function isRuntimePersistenceJsonColumn(column: string): boolean {
   return column.endsWith("_json");
 }
-
-export interface RuntimePersistenceCoordinate {
-  readonly position: number;
-  readonly index: number;
-  readonly at: string;
-}
-
-export type RuntimeChildDeliveryCoordinates = ReadonlyMap<string, RuntimePersistenceCoordinate>;
 
 export const RUNTIME_SESSION_PERSISTENCE_PRIMARY_KEYS = {
   sessions: ["id"],
@@ -120,8 +116,13 @@ function terminalCallResult(row: CallRow): RuntimePersistenceRecord | undefined 
   };
 }
 
-export function runtimeChildDeliveryCoordinateKey(childSessionId: string, childDeliveryId: string): string {
-  return JSON.stringify([childSessionId, childDeliveryId]);
+/** Fold exactly the JSON that either SQL adapter can recover after a restart.
+ * Take ownership before asynchronous admission or validation of the transaction. */
+export function prepareJournalCommit(submitted: RuntimeSessionCommit): RuntimeSessionCommit {
+  const line = JSON.parse(JSON.stringify(submitted.line)) as RuntimeSessionCommit["line"];
+  if (line.facts.length === 0) throw new Error("Runtime Session commits must contain at least one fact");
+  if (canonicalDigest(line) !== submitted.digest) throw new Error("Runtime Session commit digest is invalid");
+  return { commitId: submitted.commitId, digest: submitted.digest, line };
 }
 
 /**
@@ -129,11 +130,8 @@ export function runtimeChildDeliveryCoordinateKey(childSessionId: string, childD
  * Journal, immutable settings, and recovery-control rows have separate owners,
  * so their contract tables are present with no fabricated records.
  */
-export function projectRuntimeSessionPersistence(
-  sessionId: string,
-  view: SessionView,
-  childDeliveryCoordinates: RuntimeChildDeliveryCoordinates,
-): readonly RuntimeSessionPersistenceTableProjection[] {
+export function projectSessionCommit(sessionId: string, previous: SessionView, line: RuntimeSessionCommit["line"]) {
+  const { view, changed } = advanceSessionView(previous, line);
   const selectedTurnId = view.selection === null ? null : (view.selection?.turnId ?? view.session.latestTurnId ?? null);
   const tables: Record<RuntimeSessionPersistenceTableName, RuntimePersistenceRecord[]> = {
     sessions: [
@@ -148,7 +146,7 @@ export function projectRuntimeSessionPersistence(
     ],
     session_commits: [],
     session_settings: [],
-    session_deliveries: Object.values(view.deliveries).map((row) => ({
+    session_deliveries: Object.values(changed.deliveries).map((row) => ({
       id: row.deliveryId,
       session_id: sessionId,
       introduced_position: row.introducedAt,
@@ -168,7 +166,7 @@ export function projectRuntimeSessionPersistence(
       started_at: row.startedAt,
       ended_at: row.endedAt ?? null,
     })),
-    session_turns: Object.values(view.turns).map((row) => ({
+    session_turns: Object.values(changed.turns).map((row) => ({
       id: row.turnId,
       session_id: sessionId,
       introduced_position: row.introducedAt,
@@ -186,7 +184,7 @@ export function projectRuntimeSessionPersistence(
       started_at: row.startedAt,
       ended_at: row.endedAt ?? null,
     })),
-    session_model_runs: Object.values(view.modelRuns).map((row) => {
+    session_model_runs: Object.values(changed.modelRuns).map((row) => {
       const [ownerType, ownerId] = owner(row.owner);
       return {
         id: row.modelRunId,
@@ -212,7 +210,7 @@ export function projectRuntimeSessionPersistence(
         ended_at: row.endedAt ?? null,
       };
     }),
-    session_content_parts: Object.values(view.contentParts).map((row) => ({
+    session_content_parts: Object.values(changed.contentParts).map((row) => ({
       id: row.partId,
       session_id: sessionId,
       model_run_id: row.modelRunId ?? null,
@@ -248,7 +246,7 @@ export function projectRuntimeSessionPersistence(
     session_turn_plugin_snapshots: [],
   };
 
-  for (const row of Object.values(view.calls)) {
+  for (const row of Object.values(changed.calls)) {
     const [ownerType, ownerId] = owner(row.owner);
     tables.session_calls.push({
       id: row.callId,
@@ -295,7 +293,7 @@ export function projectRuntimeSessionPersistence(
     }
   }
 
-  for (const row of Object.values(view.interactions)) {
+  for (const row of Object.values(changed.interactions)) {
     const [subjectType, subjectId] = owner(row.subject);
     tables.session_interactions.push({
       id: row.interactionId,
@@ -325,7 +323,7 @@ export function projectRuntimeSessionPersistence(
     });
   }
 
-  for (const row of Object.values(view.responses)) {
+  for (const row of Object.values(changed.responses)) {
     tables.session_responses.push({
       id: row.responseId,
       session_id: sessionId,
@@ -349,7 +347,7 @@ export function projectRuntimeSessionPersistence(
     });
   }
 
-  for (const row of Object.values(view.permissionGrants)) {
+  for (const row of Object.values(changed.permissionGrants)) {
     tables.session_permission_grants.push({
       id: row.grantId,
       session_id: sessionId,
@@ -371,7 +369,7 @@ export function projectRuntimeSessionPersistence(
     });
   }
 
-  for (const row of Object.values(view.approvalGrants)) {
+  for (const row of Object.values(changed.approvalGrants)) {
     tables.session_approval_grants.push({
       id: row.grantId,
       session_id: sessionId,
@@ -392,7 +390,7 @@ export function projectRuntimeSessionPersistence(
     });
   }
 
-  for (const row of Object.values(view.tasks)) {
+  for (const row of Object.values(changed.tasks)) {
     tables.session_tasks.push({
       id: row.taskId,
       session_id: sessionId,
@@ -413,7 +411,7 @@ export function projectRuntimeSessionPersistence(
     });
   }
 
-  for (const row of Object.values(view.childSessions)) {
+  for (const row of Object.values(changed.childSessions)) {
     const [ownerType, ownerId] = owner(row.owner);
     const task = ownerType === "task" ? view.tasks[ownerId] : undefined;
     const turnId = ownerType === "call" ? turnForCall(view, ownerId) : turnForCall(view, task!.startedBy.callId);
@@ -428,25 +426,22 @@ export function projectRuntimeSessionPersistence(
       name: row.name,
       created_at: row.startedAt,
     });
-    for (const delivery of row.deliveries ?? []) {
-      const coordinate = childDeliveryCoordinates.get(
-        runtimeChildDeliveryCoordinateKey(row.sessionId, delivery.deliveryId),
-      );
-      if (!coordinate) throw new Error(`Runtime child Delivery ${delivery.deliveryId} has no journal coordinate`);
+    const previousCount = previous.childSessions[row.sessionId]?.deliveries?.length ?? 0;
+    for (const delivery of row.deliveries?.slice(previousCount) ?? []) {
       tables.session_child_deliveries.push({
         session_id: sessionId,
         child_session_id: row.sessionId,
         child_delivery_id: delivery.deliveryId,
         call_id: delivery.callId,
-        introduced_position: coordinate.position,
-        introduced_index: coordinate.index,
-        created_at: coordinate.at,
+        introduced_position: delivery.introducedAt,
+        introduced_index: delivery.introducedIndex,
+        created_at: delivery.startedAt,
       });
     }
   }
 
   tables.session_execution_attempts.push(
-    ...Object.values(view.attempts).map((row) => ({
+    ...Object.values(changed.attempts).map((row) => ({
       id: row.attemptId,
       session_id: sessionId,
       turn_id: turnForCall(view, row.callId),
@@ -478,7 +473,7 @@ export function projectRuntimeSessionPersistence(
   );
 
   tables.session_effects.push(
-    ...Object.values(view.effects).map((row) => ({
+    ...Object.values(changed.effects).map((row) => ({
       id: row.effectId,
       session_id: sessionId,
       turn_id: turnForCall(view, row.callId),
@@ -508,7 +503,7 @@ export function projectRuntimeSessionPersistence(
   );
 
   tables.session_context_changes.push(
-    ...Object.values(view.contextChanges).map((row) => ({
+    ...Object.values(changed.contextChanges).map((row) => ({
       id: row.changeId,
       session_id: sessionId,
       turn_id: row.turnId ?? null,
@@ -529,11 +524,12 @@ export function projectRuntimeSessionPersistence(
     })),
   );
 
-  return (Object.keys(RUNTIME_SESSION_PERSISTENCE_PRIMARY_KEYS) as RuntimeSessionPersistenceTableName[]).map(
-    (table) => ({
-      table,
-      primaryKey: RUNTIME_SESSION_PERSISTENCE_PRIMARY_KEYS[table],
-      records: tables[table],
-    }),
-  );
+  const tablesChanged = (
+    Object.keys(RUNTIME_SESSION_PERSISTENCE_PRIMARY_KEYS) as RuntimeSessionPersistenceTableName[]
+  ).map((table) => ({
+    table,
+    primaryKey: RUNTIME_SESSION_PERSISTENCE_PRIMARY_KEYS[table],
+    records: tables[table],
+  }));
+  return { view: freezeProjection(view), tables: tablesChanged };
 }

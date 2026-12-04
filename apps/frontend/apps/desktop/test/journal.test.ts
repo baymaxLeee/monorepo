@@ -707,3 +707,60 @@ it("fails closed on position, digest, identity, and obsolete schemas", async () 
   historical.close();
   expect(() => new LocalJournal(path)).toThrow("显式重置");
 });
+
+it("advances only changed rows, preserves earlier reads and discards a rolled-back candidate", async () => {
+  const path = await directory("runtime-incremental-");
+  const journal = new LocalJournal(path);
+  const other = new LocalJournal(path);
+  const database = openDatabase(path);
+  const sessionId = "incremental";
+  const reader = new StoredRuntimeSession(sessionId, journal);
+  const append = (writer: LocalJournal, position: number, id: string) =>
+    writer.append(
+      sessionId,
+      position,
+      toRuntimeSessionCommit(
+        transition([
+          ...(position === 0 ? [fact("session.started", {})] : []),
+          fact("delivery.admitted", { deliveryId: id }),
+        ]),
+        { at: "2026-12-02T00:00:00.000Z", commitId: id },
+      ),
+    );
+  try {
+    createSession(journal, sessionId);
+    const first = (await append(journal, 0, "first")).projection;
+    database.exec(
+      "CREATE TRIGGER forbid_rewrite BEFORE UPDATE ON session_deliveries BEGIN SELECT RAISE(ABORT, 'rewrote unrelated delivery'); END",
+    );
+    expect((await reader.load()).view).toBe(first.view);
+    await append(other, 1, "second");
+    database.exec(
+      "CREATE TRIGGER fail_write BEFORE INSERT ON session_deliveries WHEN NEW.id='third' BEGIN SELECT RAISE(ABORT, 'projection failure'); END",
+    );
+    await expect(append(journal, 2, "third")).rejects.toThrow("projection failure");
+    const recovered = (await reader.load()).view;
+    expect(Object.keys(recovered.deliveries)).toEqual(["first", "second"]);
+    expect(recovered.deliveries.first).toBe(first.view.deliveries.first);
+    database.exec("DROP TRIGGER fail_write");
+    await append(journal, 2, "third");
+    expect(Object.keys(first.view.deliveries)).toEqual(["first"]);
+    expect(Object.keys(other.loadProjection(sessionId, 1).view.deliveries)).toEqual(["first"]);
+    expect(other.loadProjection(sessionId)).toEqual(journal.loadProjection(sessionId));
+    database.prepare("DELETE FROM sessions WHERE id=?").run(sessionId);
+    createSession(other, sessionId);
+    await append(other, 0, "replacement");
+    expect(() => journal.loadProjection(sessionId, 3)).toThrow("position is inconsistent");
+    await append(other, 1, "replacement-2");
+    await append(other, 2, "replacement-3");
+    expect(Object.keys((await reader.load()).view.deliveries)).toEqual([
+      "replacement",
+      "replacement-2",
+      "replacement-3",
+    ]);
+  } finally {
+    database.close();
+    other.close();
+    journal.close();
+  }
+});

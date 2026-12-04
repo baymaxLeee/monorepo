@@ -1,11 +1,11 @@
 import {
-  canonicalDigest,
+  prepareJournalCommit,
   emptySessionView,
-  foldLine,
+  replaySessionCommits,
+  SessionProjectionContext,
   isRuntimePersistenceJsonColumn,
-  projectRuntimeSessionPersistence,
+  projectSessionCommit,
   RUNTIME_SESSION_PERSISTENCE_PRIMARY_KEYS,
-  runtimeChildDeliveryCoordinateKey,
   type AppendCommitResult,
   type RuntimePersistenceRecord,
   type RuntimePersistenceValue,
@@ -76,63 +76,25 @@ function errorJson(error: RuntimeTurnAttemptSettlement["error"]): postgres.JSONV
   };
 }
 
-function childDeliveryCoordinates(rows: readonly StoredCommitRow[]) {
-  const coordinates = new Map<string, { position: number; index: number; at: string }>();
-  for (const row of rows) {
-    for (const [index, fact] of row.line_json.facts.entries()) {
-      if (fact.type !== "child.sent") continue;
-      coordinates.set(runtimeChildDeliveryCoordinateKey(fact.data.sessionId, fact.data.childDeliveryId), {
-        position: row.position,
-        index,
-        at: row.line_json.at,
-      });
-    }
-  }
-  return coordinates;
+export function foldStoredCommits(sessionId: string, rows: readonly StoredCommitRow[]): SessionView {
+  return replaySessionCommits(sessionId, emptySessionView(), rows, rows.length);
 }
 
-async function readCommitRows(sql: QuerySql, sessionId: string, position: number): Promise<StoredCommitRow[]> {
+async function readView(
+  sql: QuerySql,
+  context: SessionProjectionContext,
+  incarnation: string,
+  head: number,
+  position = head,
+) {
+  const prefix = context.prefix(incarnation, head, position);
+  if (prefix.position === position) return prefix;
   const rows = await sql<StoredCommitRow[]>`
-    SELECT position, digest, line_json
-    FROM session_commits
-    WHERE session_id = ${sessionId} AND position < ${position}
+    SELECT position, digest, line_json FROM session_commits
+    WHERE session_id = ${context.sessionId} AND position >= ${prefix.position} AND position < ${position}
     ORDER BY position
   `;
-  return [...rows];
-}
-
-export function foldStoredCommits(sessionId: string, rows: readonly StoredCommitRow[]): SessionView {
-  const view = emptySessionView();
-  for (const [expected, row] of rows.entries()) {
-    if (Number(row.position) !== expected) {
-      throw new Error(`Runtime Session ${sessionId} commit positions are not contiguous`);
-    }
-    if (canonicalDigest(row.line_json) !== row.digest) {
-      throw new Error(`Runtime Session ${sessionId} commit ${row.position} is corrupt`);
-    }
-    foldLine(view, row.line_json, Number(row.position));
-  }
-  return view;
-}
-
-async function loadProjection(
-  sql: QuerySql,
-  sessionId: string,
-  beforePosition?: number,
-): Promise<{ readonly projection: RuntimeSessionProjection<SessionView>; readonly commits: StoredCommitRow[] }> {
-  const [session] = await sql<{ next_commit_position: number }[]>`
-    SELECT next_commit_position
-    FROM sessions
-    WHERE id = ${sessionId}
-  `;
-  if (!session) throw new Error(`Runtime Session ${sessionId} does not exist`);
-  const position = beforePosition ?? Number(session.next_commit_position);
-  const commits = await readCommitRows(sql, sessionId, position);
-  const view = foldStoredCommits(sessionId, commits);
-  if (view.position !== position) {
-    throw new Error(`Runtime Session ${sessionId} projection position is inconsistent`);
-  }
-  return { projection: { sessionId, position, view }, commits };
+  return replaySessionCommits(context.sessionId, prefix, rows, position);
 }
 
 async function upsert(sql: QuerySql, table: string, primaryKey: readonly string[], source: RuntimePersistenceRecord) {
@@ -380,10 +342,24 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
   }
 
   async load(sessionId: string, beforePosition?: number): Promise<RuntimeSessionProjection<SessionView>> {
-    return getSql().begin(
-      "isolation level repeatable read read only",
-      async (sql) => (await loadProjection(sql, sessionId, beforePosition)).projection,
-    );
+    const context = SessionProjectionContext.open(this, sessionId);
+    const { incarnation, view } = await getSql().begin("isolation level repeatable read read only", async (sql) => {
+      const [session] = await sql<{ next_commit_position: number; incarnation: string }[]>`
+        SELECT s.next_commit_position, initial.xmin::text AS incarnation
+        FROM sessions s JOIN session_settings initial ON initial.session_id=s.id AND initial.revision=1
+        WHERE s.id = ${sessionId}
+      `;
+      if (!session) throw new Error(`Runtime Session ${sessionId} does not exist`);
+      const view = await readView(
+        sql,
+        context,
+        session.incarnation,
+        Number(session.next_commit_position),
+        beforePosition,
+      );
+      return { incarnation: session.incarnation, view };
+    });
+    return context.publish(incarnation, view);
   }
 
   async append(
@@ -442,7 +418,7 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
   private async appendTransaction(
     sessionId: string,
     expectedPosition: number,
-    commit: RuntimeSessionCommit,
+    submitted: RuntimeSessionCommit,
     turnAttempt?:
       | { readonly type: "start"; readonly attempt: RuntimeTurnAttemptRecord }
       | { readonly type: "settle"; readonly settlement: RuntimeTurnAttemptSettlement }
@@ -450,17 +426,18 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
       | { readonly type: "interrupted"; readonly ownership: RuntimeTurnAttemptOwnership }
       | { readonly type: "checkpoint"; readonly checkpoint: RuntimeContextCheckpointRecord },
   ): Promise<AppendCommitResult<SessionView>> {
-    if (commit.line.facts.length === 0) throw new Error("Runtime Session commits must contain at least one fact");
-    if (canonicalDigest(commit.line) !== commit.digest) throw new Error("Runtime Session commit digest is invalid");
-    return getSql().begin(async (sql) => {
+    const commit = prepareJournalCommit(submitted);
+    const context = SessionProjectionContext.open(this, sessionId);
+    const result = await getSql().begin(async (sql) => {
       await sql`SET CONSTRAINTS ALL DEFERRED`;
       const [session] = await sql<
-        { next_commit_position: number; current_settings_revision: number; created_at: string }[]
+        { next_commit_position: number; current_settings_revision: number; created_at: string; incarnation: string }[]
       >`
-        SELECT next_commit_position, current_settings_revision, created_at::text AS created_at
-        FROM sessions
-        WHERE id = ${sessionId}
-        FOR UPDATE
+        SELECT s.next_commit_position, s.current_settings_revision, s.created_at::text AS created_at,
+               initial.xmin::text AS incarnation
+        FROM sessions s JOIN session_settings initial ON initial.session_id=s.id AND initial.revision=1
+        WHERE s.id = ${sessionId}
+        FOR UPDATE OF s
       `;
       if (!session) throw new Error(`Runtime Session ${sessionId} does not exist`);
       const [duplicate] = await sql<{ digest: string }[]>`
@@ -469,7 +446,11 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
         WHERE session_id = ${sessionId} AND commit_id = ${commit.commitId}
       `;
       if (duplicate?.digest === commit.digest) {
-        return { type: "already-committed", projection: (await loadProjection(sql, sessionId)).projection };
+        return {
+          type: "already-committed" as const,
+          incarnation: session.incarnation,
+          view: await readView(sql, context, session.incarnation, Number(session.next_commit_position)),
+        };
       }
       const position = Number(session.next_commit_position);
       if (position !== expectedPosition) {
@@ -513,19 +494,14 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
         }
       }
 
-      const loaded = await loadProjection(sql, sessionId);
-      foldLine(loaded.projection.view, commit.line, position);
+      const previous = await readView(sql, context, session.incarnation, position);
+      const { view, tables } = projectSessionCommit(sessionId, previous, commit.line);
       await sql`
         INSERT INTO session_commits (session_id, position, commit_id, digest, line_json, committed_at)
         VALUES (${sessionId}, ${position}, ${commit.commitId}, ${commit.digest},
           ${jsonParameter(sql, commit.line as unknown as postgres.JSONValue)}::jsonb, ${commit.line.at})
       `;
-      const commits = [...loaded.commits, { position, digest: commit.digest, line_json: commit.line }];
-      for (const projection of projectRuntimeSessionPersistence(
-        sessionId,
-        loaded.projection.view,
-        childDeliveryCoordinates(commits),
-      )) {
+      for (const projection of tables) {
         for (const source of projection.records) {
           const record: Record<string, RuntimePersistenceValue> = { ...source };
           if (projection.table === "sessions") {
@@ -668,14 +644,8 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
         }
       }
       await sql`SELECT pg_notify(\'runtime_session_commit\', ${sessionId})`;
-      return {
-        type: "committed",
-        projection: {
-          sessionId,
-          position: loaded.projection.view.position,
-          view: loaded.projection.view,
-        },
-      };
+      return { type: "committed" as const, view, incarnation: session.incarnation };
     });
+    return { type: result.type, projection: context.publish(result.incarnation, result.view) };
   }
 }
