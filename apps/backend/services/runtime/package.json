@@ -12,7 +12,7 @@
   "scripts": {
     "dev": "tsx src/cmd/server/main.ts",
     "dev:server": "tsx src/cmd/server/main.ts",
-    "dev:sandbox": "tsx src/cmd/sandbox/main.ts",
+    "dev:sandbox": "node --env-file=.env.sandbox.example --env-file-if-exists=.env.sandbox --import tsx src/cmd/sandbox/main.ts",
     "build": "node node_modules/@typescript/native/bin/tsc -p tsconfig.json --noEmit && pnpm build:worker",
     "build:worker": "nitro build && node scripts/verify-worker-output.mjs",
     "dev:worker": "tsx scripts/build-workflows.ts && tsx src/cmd/worker/main.ts",

@@ -160,6 +160,28 @@ def sync_receiver_maps(paths: dict[str, Path], caller_tokens: dict[str, str], fi
     return errors
 
 
+def sync_sandbox_gateway(path: Path, fix: bool) -> list[str]:
+    template = path.with_suffix(".sandbox.example")
+    if not path.is_file() or not template.is_file():
+        return []
+    lines, values = read_env(path)
+    if values.get("ENVIRONMENT") != "development" or values.get("SANDBOX_BACKEND", "docker") != "docker":
+        return []
+    _, defaults = read_env(template)
+    missing = [key for key in ("SANDBOX_EGRESS_GATEWAY_URL", "SANDBOX_EGRESS_AUTH_SECRET") if key not in values]
+    retired = "SANDBOX_PROXY_URL"
+    if fix and (missing or retired in values):
+        lines = [line for line in lines if not ((match := ASSIGNMENT.match(line)) and match.group(1) == retired)]
+        for key in missing:
+            set_value(lines, key, defaults[key])
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return []
+    errors = [f"{path.relative_to(ROOT)} is missing {key}" for key in missing]
+    if retired in values:
+        errors.append(f"{path.relative_to(ROOT)} still uses the retired {retired}")
+    return errors
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument(
@@ -172,6 +194,7 @@ def main() -> int:
     if args.fix:
         migrate_legacy_tokens(paths)
     caller_tokens, errors = current_caller_tokens(paths)
+    errors.extend(sync_sandbox_gateway(paths["runtime-sandbox"], args.fix))
     worker = paths["runtime-worker"]
     if args.fix:
         migrate_runtime_worker_token(worker, caller_tokens["runtime"])
