@@ -161,11 +161,12 @@ export async function compactTranscript(input: {
     try {
       sampled = await input.runModel(sample);
     } catch (error) {
-      if (!isContextWindowExceeded(error) || messages.length - cursor.messageIndex <= 1) throw error;
+      if (!isContextWindowExceeded(error) || cursor.offset !== 0 || messages.length - cursor.messageIndex <= 1)
+        throw error;
       // Match Codex local compaction: an overflow discards the oldest eligible
       // input item and retries the compactor. The already summarized prefix and
       // newest pending item remain protected.
-      messages.splice(cursor.messageIndex, 1);
+      cursor = { messageIndex: cursor.messageIndex + 1, offset: 0 };
       continue;
     }
     const summary = normalizeCompactionSummary(sampled.text, window.summaryMaxTokens);

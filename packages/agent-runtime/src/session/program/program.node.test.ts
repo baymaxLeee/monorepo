@@ -3,7 +3,6 @@ import { test } from "node:test";
 
 import { MockLanguageModelV4 } from "ai/test";
 
-import type { CodexExecutionPlane, CodexToolPlan } from "../../execution/orchestrator.js";
 import {
   RuntimeSessionPositionConflictError,
   type AppendCommitResult,
@@ -16,6 +15,7 @@ import {
   type CreateRuntimeSessionInput,
   type RuntimeSessionProjection,
 } from "../../execution/journal.js";
+import type { CodexExecutionPlane, CodexToolPlan } from "../../execution/orchestrator.js";
 import { emptySessionView, foldLine } from "../../protocol/session-projection/index.js";
 import type { SessionView } from "../../protocol/session-projection/tables.js";
 import { RuntimeContextChangeExecution } from "../context-execution.js";
@@ -341,7 +341,8 @@ test("Kernel completion waits for a durable auxiliary ModelRun", async () => {
 });
 
 test("ask_user admits its Response and CallResult atomically without a client Attempt or Effect", async () => {
-  const session = new StoredRuntimeSession("session", new MemoryJournal());
+  const journal = new MemoryJournal();
+  const session = new StoredRuntimeSession("session", journal);
   await session.transition({ at: "2026-12-02T00:00:00.000Z", commitId: "turn-1" }, () =>
     transition([
       fact("session.started", {}),
@@ -388,15 +389,17 @@ test("ask_user admits its Response and CallResult atomically without a client At
           subjectRevision: 1,
         },
       },
+      { type: "call", call: { callId: "sibling", name: "bash", input: {}, ordinal: 1 } },
     ],
     stepNumber: 0,
   });
 
+  let binding = initial;
   let modelClaims = 0;
   let modelInvocations = 0;
   const host = programTestHost({
     async bindExecution() {
-      return { execution: initial };
+      return { execution: binding };
     },
     async planSyntheticCall(callId) {
       assert.equal(callId, call.callId);
@@ -432,6 +435,13 @@ test("ask_user admits its Response and CallResult atomically without a client At
           modelClaims += 1;
         },
         async invoke(messages) {
+          assert.equal(
+            messages.filter(
+              (message) =>
+                message.role === "user" && JSON.stringify(message.content).includes("skip the pending command"),
+            ).length,
+            1,
+          );
           const answer = messages.find((message) => message.role === "tool")?.content[0];
           assert.equal(answer?.type, "tool-result");
           assert.deepEqual(answer.output, {
@@ -469,7 +479,27 @@ test("ask_user admits its Response and CallResult atomically without a client At
     "2026-12-02T00:00:03.000Z",
   );
 
-  const resumed = await driver.next();
+  await session.transition({ at: "2026-12-02T00:00:04.000Z", commitId: "follow-up" }, () =>
+    transition([
+      fact("delivery.admitted", {
+        deliveryId: "follow-up",
+        source: { turnInput: "follow-up", targetTurnId: "turn-1" },
+        parts: [{ kind: "text", text: "skip the pending command" }],
+      }),
+    ]),
+  );
+  const reopened = new StoredRuntimeSession("session", journal);
+  binding = execution(reopened, 2);
+  const recovered = createSessionProgram(reopened, { turnId: "turn-1", attemptEpoch: 2 }, host);
+  assert.deepEqual((await recovered.next()).action, {
+    type: "apply-steering",
+    turnId: "turn-1",
+    deliveryIds: ["follow-up"],
+    callIds: ["sibling"],
+    interactionIds: [],
+  });
+  assert.equal((await reopened.load()).view.calls.sibling?.status, "settled");
+  const resumed = await recovered.next();
   assert.equal(resumed.action.type, "invoke-model");
   assert.equal(modelClaims, 1);
   assert.equal(modelInvocations, 1);
@@ -758,7 +788,8 @@ test("typed provider overflow compacts once and retries the same logical ModelRu
 });
 
 test("approval resumes once against the workspace published by its sibling Call", async () => {
-  const session = new StoredRuntimeSession("session", new MemoryJournal());
+  const journal = new MemoryJournal();
+  let session = new StoredRuntimeSession("session", journal);
   await session.transition({ at: new Date().toISOString(), commitId: "open" }, () =>
     transition([
       fact("session.started", {}),
@@ -846,6 +877,7 @@ test("approval resumes once against the workspace published by its sibling Call"
     { idempotencyKey: "accept", interactionId: "approval", subjectRevision: 1, value: { optionId: "accept" } },
     { principal: { id: "user", type: "user" }, source: { channel: "test" } },
   );
+  session = new StoredRuntimeSession("session", journal);
   epoch++;
   await owner().next();
   assert.deepEqual(invoked, ["write_file", "bash"]);

@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
-import { connect } from "node:net";
+import { connect, isIP } from "node:net";
 import type { Duplex } from "node:stream";
 
 import {
@@ -10,6 +10,7 @@ import {
   type NetworkSandboxPolicy,
   type SandboxViolation,
 } from "@repo/agent-runtime";
+import { isSafeIpAddress } from "guarded-fetch";
 
 async function resolveHost(host: string): Promise<string> {
   const addresses = await lookup(host, { all: true, verbatim: true });
@@ -37,12 +38,14 @@ export class ManagedNetworkProxy {
   private readonly sockets = new Set<Duplex>();
   private readonly allowed: ReadonlySet<string>;
   private readonly server = createServer((request, response) => void this.handleHttp(request, response));
+  private reviewTail = Promise.resolve();
   private violationValue?: SandboxViolation;
 
   private constructor(
     private readonly environmentId: string,
     private readonly policy: NetworkSandboxPolicy,
     private readonly onDenied: () => void,
+    private readonly reviewNetwork?: (endpoint: NetworkEndpointAuthority, signal: AbortSignal) => Promise<boolean>,
   ) {
     this.allowed = new Set(
       policy.type === "managed"
@@ -66,8 +69,9 @@ export class ManagedNetworkProxy {
     environmentId: string,
     policy: NetworkSandboxPolicy,
     onDenied: () => void,
+    reviewNetwork?: (endpoint: NetworkEndpointAuthority, signal: AbortSignal) => Promise<boolean>,
   ): Promise<ManagedNetworkProxy> {
-    const proxy = new ManagedNetworkProxy(environmentId, policy, onDenied);
+    const proxy = new ManagedNetworkProxy(environmentId, policy, onDenied, reviewNetwork);
     await new Promise<void>((resolve, reject) => {
       proxy.server.once("error", reject);
       proxy.server.listen(0, "127.0.0.1", () => {
@@ -109,26 +113,45 @@ export class ManagedNetworkProxy {
     this.onDenied();
   }
 
-  private async destination(endpoint: NetworkEndpointAuthority): Promise<string> {
-    if (!this.permits(endpoint)) {
-      this.deny(endpoint);
-      throw new Error("network endpoint is not authorized");
+  private async destination(endpoint: NetworkEndpointAuthority, signal: AbortSignal): Promise<string> {
+    if (this.permits(endpoint)) return resolveHost(endpoint.host);
+    if (
+      this.reviewNetwork &&
+      this.policy.type === "managed" &&
+      endpoint.host !== "localhost" &&
+      !endpoint.host.endsWith(".localhost") &&
+      (!isIP(endpoint.host) || isSafeIpAddress(endpoint.host))
+    ) {
+      // One Bash card can present one decision at a time, including parallel curl processes.
+      const review = this.reviewTail.then(() => {
+        signal.throwIfAborted();
+        return this.reviewNetwork!(endpoint, signal);
+      });
+      this.reviewTail = review.then(
+        () => undefined,
+        () => undefined,
+      );
+      if (await review) {
+        signal.throwIfAborted();
+        const address = await resolveHost(endpoint.host);
+        signal.throwIfAborted();
+        if (isSafeIpAddress(address)) return address;
+      }
     }
-    try {
-      return await resolveHost(endpoint.host);
-    } catch (error) {
-      this.deny(endpoint);
-      throw error;
-    }
+    signal.throwIfAborted();
+    this.deny(endpoint);
+    throw new Error("network endpoint is not authorized");
   }
 
   private async handleHttp(request: IncomingMessage, response: ServerResponse): Promise<void> {
     if (!this.authorized(request)) return closeResponse(response, 407);
+    const disconnected = new AbortController();
+    response.once("close", () => disconnected.abort());
     try {
       const url = new URL(request.url ?? "");
       if (url.protocol !== "http:") throw new Error("plain proxy request must use http");
       const endpoint = this.endpoint(url.hostname, url.port ? Number(url.port) : 80, "http");
-      const address = await this.destination(endpoint);
+      const address = await this.destination(endpoint, disconnected.signal);
       const headers: Record<string, string | string[] | undefined> = { ...request.headers, host: url.host };
       delete headers["proxy-authorization"];
       delete headers["proxy-connection"];
@@ -145,7 +168,9 @@ export class ManagedNetworkProxy {
           upstreamResponse.pipe(response);
         },
       );
-      upstream.once("error", () => closeResponse(response, 502));
+      upstream.once("error", () => {
+        if (!response.headersSent && !response.destroyed) closeResponse(response, 502);
+      });
       request.pipe(upstream);
     } catch {
       if (!response.headersSent) closeResponse(response, this.violationValue ? 403 : 502);
@@ -157,12 +182,15 @@ export class ManagedNetworkProxy {
       client.end("HTTP/1.1 407 Proxy Authentication Required\r\nConnection: close\r\n\r\n");
       return;
     }
+    const disconnected = new AbortController();
+    client.once("close", () => disconnected.abort());
+    client.once("error", () => client.destroy());
     try {
       const target = request.url ?? "";
       const separator = target.lastIndexOf(":");
       if (separator <= 0) throw new Error("CONNECT target has no port");
       const endpoint = this.endpoint(target.slice(0, separator), Number(target.slice(separator + 1)), "https");
-      const address = await this.destination(endpoint);
+      const address = await this.destination(endpoint, disconnected.signal);
       const upstream = connect({ host: address, port: endpoint.port });
       this.sockets.add(upstream);
       upstream.once("close", () => this.sockets.delete(upstream));
@@ -183,6 +211,8 @@ export class ManagedNetworkProxy {
 
   async close(): Promise<void> {
     for (const socket of this.sockets) socket.destroy();
-    await new Promise<void>((resolve) => this.server.close(() => resolve()));
+    await new Promise<void>((resolve) => {
+      this.server.close(() => resolve());
+    });
   }
 }

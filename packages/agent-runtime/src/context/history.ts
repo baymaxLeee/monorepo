@@ -10,6 +10,7 @@ import {
 } from "./active-context.js";
 import { contextWindowTokenStatus, resolveContextWindow, type ModelContextLimits } from "./budget.js";
 import {
+  COMPACTION_STATE_VERSION,
   compactTranscript,
   parseRuntimeCompactionState,
   type ContextCompactionEvent,
@@ -48,12 +49,21 @@ export interface ContextHistoryItem {
   project(hydrate: boolean): Promise<ModelMessage[]>;
 }
 
+async function projectSteps(items: readonly ContextHistoryItem[], hydrate: boolean) {
+  const steps = (await Promise.all(items.map((item) => item.project(hydrate)))).filter((step) => step.length > 0);
+  return steps
+    .map((messages, index) =>
+      pruneMessages({
+        messages,
+        reasoning: index === steps.length - 1 ? "before-last-message" : "all",
+        emptyMessages: "remove",
+      }),
+    )
+    .filter((step) => step.length > 0);
+}
+
 async function project(items: readonly ContextHistoryItem[], hydrate: boolean) {
-  return pruneMessages({
-    messages: (await Promise.all(items.map((item) => item.project(hydrate)))).flat(),
-    reasoning: "before-last-message",
-    emptyMessages: "remove",
-  });
+  return (await projectSteps(items, hydrate)).flat();
 }
 
 /** All cuts use whole journal inputs and complete model steps, including their tool results. */
@@ -145,12 +155,14 @@ export async function projectRuntimeContext(input: {
   let usage = EMPTY_RUNTIME_TOKEN_USAGE;
   if (compact) {
     input.onCompaction?.({ state: "started", phase });
-    const prefix = await project(history.slice(end, cut), Boolean(remoteCompaction));
-    if (state) prefix.unshift(marker(state, end));
+    const prefix = await projectSteps(history.slice(end, cut), Boolean(remoteCompaction));
+    // A forced recompaction may have only the previous summary to shorten.
+    const previous = state?.version === COMPACTION_STATE_VERSION && prefix.length > 0 ? state : undefined;
+    if (state && (remoteCompaction || !previous)) prefix.unshift([marker(state, end)]);
     const result = remoteCompaction
       ? await input.runCompactionModel(() =>
           remoteCompaction.compact({
-            messages: prefix,
+            messages: prefix.flat(),
             tools: input.tools,
             instructions: input.instructions,
             signal,
@@ -161,7 +173,8 @@ export async function projectRuntimeContext(input: {
       : await compactTranscript({
           model: input.model,
           limits: input.limits,
-          transcript: prefix.map(serializeModelMessage),
+          transcript: prefix.map((step) => step.map(serializeModelMessage).join("\n")),
+          previous,
           signal,
           onUsage: input.onCompactionUsage,
           retry: input.compactionRetry,

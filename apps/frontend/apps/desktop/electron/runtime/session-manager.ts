@@ -597,6 +597,24 @@ export class DesktopSessionManager {
     });
   }
   async submitInteractionResponse(id: string, command: LocalInteractionResponseCommand) {
+    const live = this.active.get(id);
+    const view = this.journal.loadProjection(id).view;
+    const request = view.interactions[command.interactionId]?.request;
+    if (request?.kind === "network-approval") {
+      const attempt = request.networkTarget && view.attempts[request.networkTarget.attemptId];
+      if (
+        !live ||
+        !attempt ||
+        attempt.turnAttemptEpoch !== live.attemptEpoch ||
+        subjectTurn(view, view.interactions[command.interactionId]!) !== live.sessionSnapshot.turnId
+      )
+        throw new Error("等待此网络审批的命令已结束");
+      await live.session.respondToInteraction(command, {
+        principal: { type: "user", id: "desktop-user" },
+        source: { channel: "desktop" },
+      });
+      return null;
+    }
     return this.admit(id, async () => {
       const session = new StoredRuntimeSession(id, this.journal);
       const projection = await session.load();
@@ -890,6 +908,16 @@ export class DesktopSessionManager {
     let host: DesktopKernelHost | undefined;
 
     const stopObservation = storedSession.observeCommits((commit, view) => {
+      if (
+        commit.line.facts.some(
+          (f) =>
+            (f.type === "interaction.opened" || f.type === "interaction.settled") &&
+            view.interactions[f.data.interactionId]?.request.kind === "network-approval",
+        )
+      ) {
+        Object.assign(sessionSnapshot, this.store.snapshot(sessionSnapshot.id, view));
+        this.save(sessionSnapshot);
+      }
       for (const chunk of committedSessionChunks(commit, view, sessionSnapshot.turnId!)) {
         if (chunk.type === "steering-message")
           sessionSnapshot.pendingInputs = projectPendingInputs(view, sessionSnapshot.turnId ?? undefined);

@@ -25,6 +25,7 @@ export interface RetainedOutputReference {
 export interface ProcessIO {
   readonly signal: AbortSignal;
   readonly tty: boolean;
+  holdForReview?<T>(review: Promise<T>): Promise<T>;
   output(chunk: string): void;
   retainOutput(reference: RetainedOutputReference): void;
   stdin(writer: (chars: string, requestId: string) => Promise<void>): void;
@@ -54,6 +55,7 @@ interface Entry {
   error?: Error;
   done: Promise<void>;
   interactions: number;
+  reviews: Set<Promise<unknown>>;
 }
 
 const MAX_BYTES = 1024 * 1024;
@@ -102,6 +104,7 @@ export class CommandSessions {
       interaction: Promise.resolve(),
       streamed: false,
       interactions: 0,
+      reviews: new Set(),
       done: Promise.resolve(),
     };
     this.entries.set(id, entry);
@@ -111,6 +114,14 @@ export class CommandSessions {
         return launch({
           signal: entry.controller.signal,
           tty: options.tty,
+          async holdForReview(review) {
+            entry.reviews.add(review);
+            try {
+              return await review;
+            } finally {
+              entry.reviews.delete(review);
+            }
+          },
           output: (text) => {
             if (text) {
               entry.streamed = true;
@@ -180,7 +191,14 @@ export class CommandSessions {
         await entry.write(chars, requestId);
       }
       const waitSignal = signal ? AbortSignal.any([timer.signal, signal]) : timer.signal;
-      await Promise.race([entry.done, delay(yieldMs, undefined, { signal: waitSignal })]);
+      do {
+        await Promise.race([entry.done, delay(yieldMs, undefined, { signal: waitSignal })]);
+        if (!entry.reviews.size) break;
+        await abortable(
+          Promise.allSettled([...entry.reviews]).then(() => undefined),
+          waitSignal,
+        );
+      } while (!entry.result && !entry.error);
       signal?.throwIfAborted();
       entry.controller.signal.throwIfAborted();
       if (entry.error) throw entry.error;

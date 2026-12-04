@@ -82,3 +82,15 @@ patches:
   - path: patches/ingress-host.yaml
     target: { kind: Ingress, name: api }
   - path: patches/replicas.yaml
+
+replacements:
+  - source:
+      kind: ConfigMap
+      name: canvas-config
+      fieldPath: data.PUBLIC_GATEWAY_URL
+    targets:
+      - select:
+          kind: ConfigMap
+          name: runtime-worker-config
+        fieldPaths: [data.PUBLIC_GATEWAY_URL]
+        options: { create: true }

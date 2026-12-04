@@ -8,8 +8,7 @@ import type {
   RuntimeCallExecutionSettlement,
   SessionExecution,
 } from "../session/execution.js";
-import { acceptedCallApproval } from "../session/machine/clearance.js";
-import { approvalCacheKeyDigest } from "../session/machine/clearance.js";
+import { acceptedCallApproval, approvalCacheKeyDigest } from "../session/machine/clearance.js";
 import { activePermissionGrants } from "../session/machine/permissions.js";
 import type { SessionProgramScope } from "../session/program/ports.js";
 import { freezeToolResultOutput } from "./ai-sdk-values.js";
@@ -20,7 +19,7 @@ import { planToolCall } from "./planning/plan.js";
 import type { AuthorizationMode } from "./policy/authorization-mode.js";
 import { ToolPolicy, type ToolPolicySettings } from "./policy/tool-policy.js";
 import { sandboxDeniedSettlement } from "./sandbox/escalation.js";
-import { CodexToolInvocation } from "./tools/invocation.js";
+import { CodexToolInvocation, type NetworkConnectionReview } from "./tools/invocation.js";
 import type { CodexSessionServices } from "./unified-exec/session-services.js";
 
 export interface CodexToolRuntime {
@@ -177,12 +176,16 @@ class CodexToolOrchestrator implements CodexExecutionPlane {
   readonly tools: CodexToolInvocation;
   private policy: ToolPolicy;
 
-  constructor(private readonly settings: CodexExecutionPlaneSettings) {
+  constructor(
+    private readonly settings: CodexExecutionPlaneSettings,
+    reviewNetwork?: NetworkConnectionReview,
+  ) {
     this.policy = new ToolPolicy(settings, settings.authorizationMode);
     this.tools = new CodexToolInvocation(
       settings.sessionServices,
       () => this.policy.profile,
       settings.fileSystemPolicy?.workingDirectory,
+      reviewNetwork,
     );
   }
 
@@ -500,8 +503,11 @@ class CodexToolOrchestrator implements CodexExecutionPlane {
   }
 }
 
-export function createCodexExecutionPlane(settings: CodexExecutionPlaneSettings): CodexExecutionPlane {
-  return new CodexToolOrchestrator(settings);
+export function createCodexExecutionPlane(
+  settings: CodexExecutionPlaneSettings,
+  reviewNetwork?: NetworkConnectionReview,
+): CodexExecutionPlane {
+  return new CodexToolOrchestrator(settings, reviewNetwork);
 }
 
 function executionInput(

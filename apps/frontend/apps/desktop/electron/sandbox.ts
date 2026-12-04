@@ -100,7 +100,12 @@ export function seatbeltProfile(
     "(allow process-exec process-fork sysctl-read)",
     ...(networkProxyPort === undefined
       ? []
-      : [`(allow network-outbound (remote ip ${quote(`localhost:${networkProxyPort}`)}))`]),
+      : [
+          `(allow network-outbound (remote ip ${quote(`localhost:${networkProxyPort}`)}))`,
+          // Apple's curl evaluates the server certificate through this native trust service.
+          '(allow mach-lookup (global-name "com.apple.TrustEvaluationAgent"))',
+        ]),
+
     "(allow signal (target same-sandbox))",
     `(allow mach-lookup (global-name ${quote(marker)}))`,
     `(deny mach-lookup (global-name ${quote(ownershipDenial)}))`,
@@ -174,7 +179,14 @@ export class LocalSandbox {
     const profile = compilePermissionProfile(":workspace", { workspaceRoot: this.options.root }).profile;
     const result = await this.processes.run((process, abortSignal) =>
       this.execute(
-        { attempt: 1, environmentId: "desktop:initialize", sandboxed: true, permissionProfile: profile, process, abortSignal },
+        {
+          attempt: 1,
+          environmentId: "desktop:initialize",
+          sandboxed: true,
+          permissionProfile: profile,
+          process,
+          abortSignal,
+        },
         "/usr/bin/true",
         [],
         undefined,
@@ -188,7 +200,14 @@ export class LocalSandbox {
     const marker = `MONOREPO_ENV_${randomUUID().replaceAll("-", "")}`;
     const snapshot = await this.processes.run((process, abortSignal) =>
       this.execute(
-        { attempt: 1, environmentId: "desktop:initialize", sandboxed: true, permissionProfile: profile, process, abortSignal },
+        {
+          attempt: 1,
+          environmentId: "desktop:initialize",
+          sandboxed: true,
+          permissionProfile: profile,
+          process,
+          abortSignal,
+        },
         this.shell,
         ["-ilc", `/usr/bin/printf '\\0${marker}\\0'; /usr/bin/env -0; /usr/bin/printf '\\0${marker}\\0'`],
         undefined,
@@ -233,7 +252,12 @@ export class LocalSandbox {
     let terminateDenied = () => {};
     const networkProxy =
       effectiveProfile.type === "managed"
-        ? await ManagedNetworkProxy.open(attempt.environmentId, effectiveProfile.network, () => terminateDenied())
+        ? await ManagedNetworkProxy.open(
+            attempt.environmentId,
+            effectiveProfile.network,
+            () => terminateDenied(),
+            attempt.reviewNetwork,
+          )
         : undefined;
     const profile = seatbeltProfile(
       this.options.root,
@@ -367,9 +391,12 @@ export class LocalSandbox {
           } else resolve({ type: "exit", exitCode: code ?? 128, ...output });
         };
         if (retainedOutputDone) {
-          void retainedOutputDone.then(() => finish(), (error) => {
-            reject(new Error(`完整命令输出保留失败：${error.message}`, { cause: error }));
-          });
+          void retainedOutputDone.then(
+            () => finish(),
+            (error) => {
+              reject(new Error(`完整命令输出保留失败：${error.message}`, { cause: error }));
+            },
+          );
         } else void finish();
       });
       if (input) child.stdin.write(`${input}\n`);

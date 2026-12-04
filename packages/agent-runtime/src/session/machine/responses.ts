@@ -85,7 +85,11 @@ export function interactionResponseDecision(
   if (interaction === undefined) {
     throw new Error(`interaction ${input.interactionId} does not exist`);
   }
-  if (interaction.request.kind !== "approval" && interaction.request.kind !== "permission-grant") {
+  if (
+    interaction.request.kind !== "approval" &&
+    interaction.request.kind !== "network-approval" &&
+    interaction.request.kind !== "permission-grant"
+  ) {
     return "accepted";
   }
   const optionId = input.value?.optionId;
@@ -94,7 +98,12 @@ export function interactionResponseDecision(
     throw new Error("approval interaction does not expose the canonical accept and decline options");
   }
   if (optionId === APPROVAL_ACCEPT_OPTION_ID) return "accepted";
-  if (optionId === APPROVAL_SESSION_OPTION_ID && interaction.request.kind === "approval") return "accepted";
+  if (
+    optionId === APPROVAL_SESSION_OPTION_ID &&
+    available.has(optionId) &&
+    (interaction.request.kind === "approval" || interaction.request.kind === "network-approval")
+  )
+    return "accepted";
   if (optionId === APPROVAL_DECLINE_OPTION_ID) return "declined";
   throw new Error("approval response must select the canonical accept or decline option");
 }

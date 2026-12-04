@@ -317,6 +317,28 @@ export function createStreamChecker(
         return;
       }
       case "interaction.opened": {
+        const target = fact.data.request.networkTarget;
+        if (fact.data.request.kind === "network-approval" || target) {
+          const attempt = target && view.attempts[target.attemptId];
+          if (
+            fact.data.request.kind !== "network-approval" ||
+            !target ||
+            !attempt ||
+            attempt.status !== "running" ||
+            !("callId" in fact.data.subject) ||
+            attempt.callId !== fact.data.subject.callId ||
+            !attempt.plan.environment ||
+            typeof attempt.plan.environment !== "object" ||
+            !("id" in attempt.plan.environment) ||
+            attempt.plan.environment.id !== target.environmentId ||
+            attempt.plan.tool.name !== "bash"
+          ) {
+            fail(
+              "approval-binding",
+              "Network approval requires its running Bash attempt and exact execution environment.",
+            );
+          }
+        }
         const hasApprovalExecutionBinding =
           fact.data.approvalBinding !== undefined || fact.data.approvalPlan !== undefined;
         if (fact.data.request.kind === "permission-grant") {

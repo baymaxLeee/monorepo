@@ -67,16 +67,19 @@ async function generateOneImageStep(
   ]);
   const { observeTaskCancellation } = cancellationModule;
   const { generateArkImageUrl } = arkModule;
-  const { mintAssetDelivery } = storageModule;
+  const { providerReferenceUrl } = storageModule;
   const cancellation = observeTaskCancellation(workflowRunId);
   try {
     const { validateMediaProviderCapability } = await import("../src/infrastructure/provider/capability-validation.js");
     const provider = await validateMediaProviderCapability(input.provider, "image");
     const referenceImages = await Promise.all(
       input.references.map((reference) =>
-        mintAssetDelivery({ assetId: reference.assetId, revisionId: reference.revisionId, maxDim: 4096 }).then(
-          (delivery) => delivery.url,
-        ),
+        providerReferenceUrl({
+          assetId: reference.assetId,
+          revisionId: reference.revisionId,
+          maxDim: 4096,
+          signal: cancellation.signal,
+        }),
       ),
     );
     const generated = await generateArkImageUrl({

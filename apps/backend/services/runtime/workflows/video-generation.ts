@@ -54,7 +54,7 @@ async function createVideoStep(input: VideoGenerationInput): Promise<string> {
   const { observeTaskCancellation } = cancellationModule;
   const { isTaskCancelled, recordExternalTask } = taskModule;
   const { createArkVideoTask, deleteArkVideoTask, seedanceCaps, validateSeedanceReferences } = arkModule;
-  const { mintAssetDelivery } = storageModule;
+  const { providerReferenceUrl } = storageModule;
   const cancellation = observeTaskCancellation(workflowRunId);
   try {
     const { validateMediaProviderCapability } = await import("../src/infrastructure/provider/capability-validation.js");
@@ -70,13 +70,12 @@ async function createVideoStep(input: VideoGenerationInput): Promise<string> {
     const references = await Promise.all(
       input.references.map(async (reference) => ({
         type: reference.mediaType.split("/", 1)[0] as "image" | "video" | "audio",
-        url: (
-          await mintAssetDelivery({
-            assetId: reference.assetId,
-            revisionId: reference.revisionId,
-            ...(reference.mediaType.startsWith("image/") ? { maxDim: 1536 } : {}),
-          })
-        ).url,
+        url: await providerReferenceUrl({
+          signal: cancellation.signal,
+          assetId: reference.assetId,
+          revisionId: reference.revisionId,
+          ...(reference.mediaType.startsWith("image/") ? { maxDim: 1536 } : {}),
+        }),
       })),
     );
     const providerTaskId = await createArkVideoTask({

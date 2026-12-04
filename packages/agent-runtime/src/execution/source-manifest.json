@@ -6,6 +6,7 @@
     "codex-rs/core/src/tools/approvals.rs",
     "codex-rs/core/src/tools/sandboxing.rs",
     "codex-rs/core/src/tools/network_approval.rs",
+    "codex-rs/core/tests/suite/network_approval.rs",
     "codex-rs/core/src/exec_policy.rs",
     "codex-rs/core/src/unified_exec/command_sessions.rs",
     "codex-rs/core/src/unified_exec/process_manager.rs",
@@ -19,6 +20,7 @@
     "authorization/permit.ts",
     "policy/exec-policy.ts",
     "sandbox/escalation.ts",
+    "../session/network-approval.ts",
     "operation-registry.ts",
     "tools/invocation.ts",
     "tools/registry.ts",
@@ -30,6 +32,6 @@
     "Session journal owns durable semantic state",
     "Cloud PostgreSQL and Desktop SQLite own physical operation evidence",
     "Retained process handles are scoped by Session services instead of Codex thread-local state",
-    "managed network authority remains unpublished until both hosts enforce endpoint amendments"
+    "Desktop HTTP/CONNECT uses a journal Interaction to review a live foreground connection. Cloud egress does not supply an inline review callback."
   ]
 }

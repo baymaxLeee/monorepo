@@ -37,7 +37,14 @@ export type InteractionSubject =
  * What kind of thing a person is asked. A newer runtime can add a kind: a reader shows one it doesn't
  * know from the common fields, so its switch keeps a default branch.
  */
-export type InteractionKind = "approval" | "permission-grant" | "question" | "client-result" | "sign-in" | "budget";
+export type InteractionKind =
+  | "approval"
+  | "network-approval"
+  | "permission-grant"
+  | "question"
+  | "client-result"
+  | "sign-in"
+  | "budget";
 
 export interface ApprovalBinding {
   readonly callId: string;
@@ -99,6 +106,13 @@ export interface InteractionOption {
  */
 export interface InteractionRequest {
   readonly kind: InteractionKind;
+  readonly networkTarget?: {
+    readonly attemptId: string;
+    readonly environmentId: string;
+    readonly host: string;
+    readonly port: number;
+    readonly protocol: "http" | "https";
+  };
   readonly prompt: string;
   readonly title?: string;
   readonly options?: readonly InteractionOption[];
@@ -205,6 +219,15 @@ export const interactionRequestSchema = conforming<InteractionRequest>()(
     display: known<InteractionDisplay>().optional(),
     initialOptionId: z.string().optional(),
     kind: known<InteractionKind>(),
+    networkTarget: z
+      .object({
+        attemptId: id,
+        environmentId: id,
+        host: z.string().min(1),
+        port: z.number().int().min(1).max(65535),
+        protocol: z.enum(["http", "https"]),
+      })
+      .optional(),
     link: z.object({ label: z.string().optional(), url: z.string() }).optional(),
     options: z
       .array(

@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import http from "node:http";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -1682,6 +1684,107 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     expect(JSON.stringify(completed.messages)).toContain('"type":"tool-write_file"');
     expect(JSON.stringify(completed.messages)).toContain('"type":"tool-apply_patch"');
   });
+
+  it.each(["once", "session", "deny", "stop"] as const)(
+    "asks about a live network connection without replaying Bash (%s)",
+    async (decision) => {
+      const allow = decision === "once" || decision === "session";
+      // Capture the actual proxy dial locally. The sandbox still executes the real curl binary.
+      let hits = 0;
+      const server = http.createServer((_req, res) => {
+        hits++;
+        res.end("reviewed destination");
+      });
+      await new Promise<void>((resolve) => {
+        server.listen(0, "127.0.0.1", resolve);
+      });
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("missing test endpoint");
+      const request = http.request;
+      const dial = vi.spyOn(http, "request").mockImplementation((options, callback) => {
+        if (!options || typeof options !== "object" || !("host" in options) || options.host !== "1.1.1.1")
+          throw new Error("unexpected test dial");
+        return request(
+          { ...options, host: "127.0.0.1", port: address.port },
+          typeof callback === "function" ? callback : undefined,
+        );
+      });
+      syncBuiltinESMExports();
+      try {
+        const curl = "curl -fsS --max-time 10 http://1.1.1.1:8080";
+        const command = `printf x >> marker.txt; ${curl} && ${curl} && printf done >> finished.txt`;
+        const call = vi
+          .fn<DesktopSessionOptions["call"]>()
+          .mockImplementationOnce(async () =>
+            reply([
+              {
+                type: "tool-call",
+                toolCallId: "network",
+                toolName: "bash",
+                input: JSON.stringify({ command, yield_time_ms: 250 }),
+              },
+            ]),
+          )
+          .mockImplementation(async () => reply(text()));
+        const { runtime, sessionSnapshot } = await fixture(call);
+        const id = sessionSnapshot.id;
+        await runtime.send(id, user("run the command"), randomUUID());
+        await expect
+          .poll(() => runtime.get(id).interactionBindings.some((b) => b.status === "open"), { timeout: 3000 })
+          .toBe(true);
+        expect(await readFile(join(sessionSnapshot.workspace, "marker.txt"), "utf8")).toBe("x");
+        expect(JSON.stringify(runtime.get(id).messages)).toContain("1.1.1.1:8080");
+        await new Promise<void>((resolve) => {
+          setTimeout(resolve, 400);
+        });
+        expect(hits).toBe(0);
+        const binding = interactionFor(runtime.get(id), (b) => b.status === "open");
+        expect(runtime.openStream(id).segment?.chunks).toContainEqual(
+          expect.objectContaining({ type: "tool-approval-request", approvalId: binding.interactionId }),
+        );
+        if (decision === "stop") {
+          await runtime.stop(id);
+          expect(runtime.get(id).status).toBe("cancelled");
+          expect(runtime.get(id).interactionBindings.some((b) => b.status === "open")).toBe(false);
+          expect(hits).toBe(0);
+          return;
+        }
+        if (decision === "session") {
+          await runtime.submitInteractionResponse(id, {
+            ...binding,
+            value: { optionId: binding.approvalOptions!.sessionOptionId! },
+          });
+        } else {
+          await submitApproval(runtime, id, allow);
+          if (decision === "once") {
+            await expect
+              .poll(() =>
+                runtime
+                  .get(id)
+                  .interactionBindings.some((b) => b.status === "open" && b.interactionId !== binding.interactionId),
+              )
+              .toBe(true);
+            const second = interactionFor(runtime.get(id), (b) => b.status === "open");
+            await runtime.submitInteractionResponse(id, {
+              ...second,
+              value: { optionId: second.approvalOptions!.acceptOptionId },
+            });
+          }
+        }
+        await expect.poll(() => runtime.get(id).status, { timeout: 8000 }).toBe("idle");
+        expect(await readFile(join(sessionSnapshot.workspace, "marker.txt"), "utf8")).toBe("x");
+        if (allow) expect(await readFile(join(sessionSnapshot.workspace, "finished.txt"), "utf8")).toBe("done");
+        else expect(JSON.stringify(runtime.get(id).messages)).toContain("Sandbox denied");
+        expect(hits).toBe(allow ? 2 : 0);
+      } finally {
+        dial.mockRestore();
+        syncBuiltinESMExports();
+        await new Promise<void>((resolve) => {
+          server.close(() => resolve());
+        });
+      }
+    },
+  );
 
   it("accepts an immediate live approval while ignoring a stale earlier tool snapshot", async () => {
     const streams: Extract<DesktopEvent, { type: "stream" }>[] = [];

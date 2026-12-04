@@ -180,6 +180,8 @@ Call 的执行细节由 `execution_attempts`、 `permission_grants` 和 `effects
 
 当前由数据库约束/事务承担的不变量包括：每个 Session 至多一个 `waiting/running/cancel_requested` logical Turn；每个 Turn 的 attempt epoch 唯一且递增；每个需要 guest 的 attempt 原子取得更大的 Session workspace generation；lease、step 和 Sandbox 精确绑定 attempt；tool-call identity 只在 logical Turn 内稳定且输入不可变；live workspace path 在 Session 内唯一，旧 writer/attempt 不能推进当前文件；artifact occurrence 在受执行权保护的事务中记录发布的文件版本，发布内容相同的文件复用既有 revision；只有持有完整 immutable boundary 且 generation 未漂移的 replay-safe attempt 才能 claim recovery。跨 Storage/Sandbox/Workflow 的结果继续通过 intent + reconciliation 收敛，不伪造跨服务事务。
 
+Cloud 恢复事务与 journal 写入事务都先锁定同一条 Session，再读取或锁定 Turn、attempt 和 lease。等待恢复不能先占住正在提交的 Turn 行。
+
 `recovery boundary` 是以上权威行在 attempt admission、每次 ModelRun 前及物理 attempt 进入等待时冻结的 reconstruction snapshot，不复制 UIMessage transcript 或第二份可变状态机。云端先完成 sandbox 文件发布，再将当前历史和文件摘要与 waiting 状态写入同一事务。响应接手时继承这个等待点。恢复时交叉核对 Turn/attempt/journal/effect 与最后一个完整 boundary，并在进入模型前重新计算 context generation；stream chunk、Redis replay、provider response id、PID 与 Sandbox session id 都不能成为恢复真源。UIMessage 从 commit、Delivery、ContentPart、Call 与 CallResult 投影；客户端不能反向写入这份投影。
 
 一个用户任务只有一个 `turns.id`。Interaction settlement 沿用该身份；只有更换物理 owner 时才追加 `turn_attempts`。`model_runs`、`calls`、`execution_attempts` 和 `effects` 不允许恢复时把 terminal row 重置为 running；相同 identity 的异参写入直接冲突，unknown effect 只有对账或显式新操作可以推进。

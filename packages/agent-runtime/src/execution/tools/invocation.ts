@@ -2,12 +2,18 @@ import { canonicalDigest, frozenSnapshot } from "../../protocol/canonical.js";
 import { commandForPolicy, type BashArgs, type BashCommandArgs } from "../../tools/execution/shell-tools.js";
 import { assertPermittedAction, type ExecutionPermit } from "../authorization/permit.js";
 import type { FileToolAuthority, FileToolName } from "../policy/file-access.js";
-import type { PermissionProfile } from "../policy/permissions.js";
+import type { NetworkEndpointAuthority, PermissionProfile } from "../policy/permissions.js";
 import type { ToolPolicy } from "../policy/tool-policy.js";
 import type { ProcessIO } from "../unified-exec/command-sessions.js";
 import { resultFromAttempt, type SandboxAttempt, type SandboxAttemptResult } from "../unified-exec/sandbox-attempt.js";
 import { CodexSessionServices } from "../unified-exec/session-services.js";
 import { terminalAuthority } from "../unified-exec/stdin-approval.js";
+
+export type NetworkConnectionReview = (
+  permit: ExecutionPermit,
+  endpoint: NetworkEndpointAuthority,
+  signal: AbortSignal,
+) => Promise<boolean>;
 
 /** Dispatches a claimed Effect to host I/O with the authority bound to its permit. */
 export class CodexToolInvocation {
@@ -18,6 +24,7 @@ export class CodexToolInvocation {
     private readonly sharedServices: CodexSessionServices | undefined,
     private readonly currentProfile: () => PermissionProfile,
     private readonly workingDirectory?: string,
+    private readonly reviewNetwork?: NetworkConnectionReview,
   ) {
     this.services = sharedServices ?? new CodexSessionServices();
   }
@@ -94,6 +101,16 @@ export class CodexToolInvocation {
             {
               attempt: 1,
               environmentId: permit.environment.id,
+              reviewNetwork:
+                this.reviewNetwork &&
+                ((endpoint, socketSignal) => {
+                  const review = this.reviewNetwork!(
+                    permit,
+                    endpoint,
+                    AbortSignal.any([abortSignal, io.signal, socketSignal, ...(signal ? [signal] : [])]),
+                  );
+                  return io.holdForReview ? io.holdForReview(review) : review;
+                }),
               sandboxed: authority.sandboxed,
               permissionProfile: authority.permissionProfile,
               process,

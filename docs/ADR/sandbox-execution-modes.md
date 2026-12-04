@@ -1,6 +1,6 @@
 # 本地与云端 Sandbox
 
-状态：核心执行链已实现，环境验收中。共享 runtime 已按 `PermissionProfile → ExecPolicy → ApprovalRequirement → ApprovalReviewer → SandboxAttempt → ProcessManager` 重构；Desktop 与 Cloud 使用同一审批分类、输入冻结、自动风险审查、typed denial、单次升级重试、endpoint-scoped session grant、进程身份与完整输出保留语义，旧三档 `ApprovalMode`、原始命令正则、布尔网络权限和旧执行入口已经删除。Cloud 数据库已将 logical Turn 与 physical attempt 分开，Sandbox execution、workspace writer、lease、step 和 tool effect 均受 attempt fencing，并已对 replay-safe orphan 实施 immutable boundary + generation-fenced auto-resume；Desktop 以同一 recovery classifier、step boundary 和 effect ledger 执行 restart claim。物理 guest 以 Session 为复用键，成功 finalization 后可在有界窗口内 retained，执行权仍严格属于当前 attempt/generation。Desktop 与 Cloud 都实施 `(environment, protocol, host, port)` managed network authority：Desktop Seatbelt 只允许随机 loopback proxy，Cloud 逐命令 broker 校验 endpoint 后签发短期 HMAC capability，egress gateway 再校验该 capability。`:danger-full-access` 仍使用 managed sandbox：文件权限为 unrestricted、网络为 public，但 journal、Effect claim、进程归因和部署级边界不被关闭。跨进程 operation evidence 与未知 effect reconciliation 已由 Cloud PostgreSQL、Desktop SQLite 和 shared Codex operation registry 实现；尚未完成的是真实 Docker/gVisor/Kubernetes、正式签名 macOS 包和产品端到端环境验收。当前事实见 [Runtime sandbox role](../微服务/sandbox.md) 和 [会话文件编辑](editable-conversation-files.md)。
+状态：核心执行链已实现，环境验收中。共享 runtime 已按 `PermissionProfile → ExecPolicy → ApprovalRequirement → ApprovalReviewer → SandboxAttempt → ProcessManager` 重构；Desktop 与 Cloud 使用同一审批分类、输入冻结、自动风险审查、typed denial、endpoint-scoped session grant、进程身份与完整输出保留语义，旧三档 `ApprovalMode`、原始命令正则、布尔网络权限和旧执行入口已经删除。Cloud 数据库已将 logical Turn 与 physical attempt 分开，Sandbox execution、workspace writer、lease、step 和 tool effect 均受 attempt fencing，并已对 replay-safe orphan 实施 immutable boundary + generation-fenced auto-resume；Desktop 以同一 recovery classifier、step boundary 和 effect ledger 执行 restart claim。物理 guest 以 Session 为复用键，成功 finalization 后可在有界窗口内 retained，执行权仍严格属于当前 attempt/generation。Desktop 与 Cloud 都实施 `(environment, protocol, host, port)` managed network authority：Desktop Seatbelt 只允许随机 loopback proxy，Cloud 逐命令 broker 校验 endpoint 后签发短期 HMAC capability，egress gateway 再校验该 capability。`:danger-full-access` 仍使用 managed sandbox：文件权限为 unrestricted、网络为 public，但 journal、Effect claim、进程归因和部署级边界不被关闭。跨进程 operation evidence 与未知 effect reconciliation 已由 Cloud PostgreSQL、Desktop SQLite 和 shared Codex operation registry 实现；尚未完成的是真实 Docker/gVisor/Kubernetes、正式签名 macOS 包和产品端到端环境验收。当前事实见 [Runtime sandbox role](../微服务/sandbox.md) 和 [会话文件编辑](editable-conversation-files.md)。
 
 决策键：如何零兼容重构本地与云端会话、执行、工作区和权限，并在用户与 Agent 编辑同一文件的前提下管理持久化、恢复和云端资源成本。
 
@@ -104,13 +104,11 @@ flowchart LR
     P --> S
     S --> X[First SandboxAttempt]
     X -->|success / ordinary failure| O[Terminal result]
-    X -->|typed filesystem denial| R[Fresh exact-path approval]
-    X -->|typed network denial| N[Fresh exact-endpoint approval]
-    R -->|approved| Y[One escalated attempt]
-    R -->|denied / policy forbids| O
-    N -->|approved| Y
-    N -->|denied / policy forbids| O
-    Y --> O
+    X -->|terminal sandbox denial| O
+    X -->|Desktop pending HTTP or CONNECT| N[Endpoint Interaction]
+    N -->|accept| C1[Continue the original connection]
+    C1 --> O
+    N -->|decline or cancel| O
 ```
 
 ### 权限是结构化执行输入
@@ -121,7 +119,7 @@ flowchart LR
 - `Disabled`：仅表示一个显式不施加 Runtime sandbox 的内部能力形状，不是任何产品授权模式的映射。产品 `full-access` 不能生成它；只有经单独声明和验收的可信外部边界才可使用。
 - `External`：外部环境已经实施文件隔离，Runtime 仍管理命令策略、网络、审批和进程；不得把“运行在容器里”自动当作 `external`，必须有可验证的 enforcement owner 与能力声明。
 
-内置 profile 身份严格使用 `:read-only`、`:workspace` 和 `:danger-full-access`；产品可增加命名 profile，但编译后仍必须落入上述结构。命令 denial retry 的 `AdditionalPermissionProfile` 只表达该次 retry 需要增加的 exact filesystem path 或一个 canonical network endpoint；`request_permissions` 是独立的显式授权工具，当前只把申请的 exact file authority 授予当前逻辑 Turn/Session。两者都不修改基础 profile、不允许丢失已有 deny-read。网络 authority 必须包含 environment、HTTP(S) protocol、canonical host 和 port；它通过 typed denial 后的 approval/`AllowForSession` 产生，不存在布尔或宽泛网络授权入口。project roots、home 和临时目录在真正拥有路径命名空间的 executor 端物化；controller 不能先用自己的宿主路径展开后再传给远端。
+内置 profile 身份严格使用 `:read-only`、`:workspace` 和 `:danger-full-access`；产品可增加命名 profile，但编译后仍必须落入上述结构。`AdditionalPermissionProfile` 表达受控环境可实施的 exact filesystem path 或一个 canonical network endpoint；`request_permissions` 是独立的显式授权工具，当前只把申请的 exact file authority 授予当前逻辑 Turn/Session。两者都不修改基础 profile、不允许丢失已有 deny-read。网络 authority 必须包含 environment、HTTP(S) protocol、canonical host 和 port；它通过 typed denial 后的 approval/`AllowForSession` 产生，不存在布尔或宽泛网络授权入口。project roots、home 和临时目录在真正拥有路径命名空间的 executor 端物化；controller 不能先用自己的宿主路径展开后再传给远端。
 
 策略来源由低到高合并，但安全约束单调：组织 managed policy 是不可放宽的 floor；用户和会话只选择三态 `AuthorizationMode`，不能直接选择或组合内部 profile；仓库文件视为工作区不可信输入，不能启用 full access、删除 deny、配置 credential injection、指定 sandbox executable 或把自己加入允许前缀。无效、未知或平台无法实施的 profile 在任何工具执行前失败，不回落到较弱默认值。
 
@@ -145,7 +143,7 @@ reviewer 先判断证据来源，再分别给出四级 `userAuthorization` 与�
 
 共同不变量是独立评审主体、冻结 Action、显式自动允许/拒绝/转人工、固定人审边界和失败关闭。本仓库不引入 conversation-history 检索工具、contributor/reviewer 双层路由、会话池、评分缓存或 vendor protocol。窄 `ApprovalReviewer` port 由 Desktop 与 Cloud 使用各自已解析的模型能力实现，位于 shared Call executor 的 pre-execution admission 阶段，不属于主模型 Step。
 
-### Approval、sandbox 与 denial retry 相互独立
+### 命令审批、网络审批与执行结果
 
 `Codex execution plane` 是所有可执行工具的唯一入口，严格执行以下顺序：
 
@@ -154,10 +152,8 @@ reviewer 先判断证据来源，再分别给出四级 `userAuthorization` 与�
 3. 根据 frozen profile、平台能力、managed network 与工具偏好选择 sandbox，创建唯一 durable Attempt，再签发不可伪造且只供本 Attempt 消费的 `ExecutionPermit`。sandbox 选择失败即拒绝；不能把 unavailable 当作普通命令失败，也不能自动无隔离执行。
 4. 首次 Attempt 默认在 sandbox 内运行。显式 allow rule 只有在 profile 不含 deny-read 且规则本身授权 bypass 时才可首轮绕过；普通用户批准不等于 bypass。
 5. executor 用 typed result 区分普通非零退出、启动错误、timeout、filesystem denial、network denial 与 sandbox unavailable。平台 adapter 可以用 OS violation 事件或有界 exit/output signature 归类，但必须集中实现并测试后返回统一类型；executor、工具和业务层不得各自用任意 stderr regex 猜测升级。
-6. host 能精确执行的 filesystem 或 network denial 可以为同一 Call 请求一次 exact-path 或 exact-endpoint 审批，并持久化 denied Attempt、violation 与新增 authority。恢复凭据绑定原 Action、Call 和拒绝 Attempt；批准后创建一个新 Attempt，第二次 denial 直接终止。模型看不到也不能提交 retry lineage、sandbox disposition 或额外权限；不透明重放、循环升级和失败后自动改写命令均禁止。
-7. 若基础 profile 有 deny-read，第二次 Attempt 仍在 sandbox 中，仅扩大批准的文件 write，并保留原网络模式；网络只能由独立的 network authority 开启。绝不通过 unsandboxed retry 丢失 deny-read。普通结果和第二次失败原样终止。
-
-网络审批是独立 authority。文件执行已批准不代表网络已批准。Cloud/Desktop 都按 `(environment, protocol, host, port)` 校验真实 HTTP/CONNECT 请求；redirect 和子进程请求会重新经过同一 proxy，不能沿用 argv 推断。`AllowForSession` 对网络只缓存该 canonical endpoint，换 command 可以复用，换 host、port、protocol 或 environment 必须重新审批；普通审批仍绑定 exact action/authority/tool。`full-access` 使用 public managed network，不关闭 sandbox。晚到的 broker deny 必须取消仍在运行的进程并把明确结果归到原 tool call。审批记录和 telemetry 只保存 canonical identity、决策来源、profile hash、violation 类别和耗时，不记录完整命令输出、文件内容或 secret。
+6. 已经返回的 sandbox 拒绝按失败结算。命令可能在拒绝前写过文件；新授权不能证明重跑安全。
+7. Desktop 前台 Bash 发起 HTTP 或 CONNECT 时，代理把待决定的目标与当前执行中的 Attempt 绑定，按环境、协议、主机和端口通过 journal 请求审批。允许一次只放行这次连接，会话允许可在同一策略下复用。拒绝、取消和连接关闭结束等待。私有地址不通过这个对话框放行。Cloud gateway 执行冻结的 endpoint policy，目前没有回调到同一现场审批流程。
 
 ### 统一 ProcessManager 与执行协议
 
@@ -486,7 +482,7 @@ Runtime server 数据库按 [Session Runtime 的绿地模型](session-runtime.md
 
 - [permission compiler](../../packages/agent-runtime/src/execution/policy/permissions.ts) 实现 `Managed | Disabled | External`、三个内部 profile、绝对路径与精确 `host + port + HTTP(S) protocol` 规范化、同路径 `deny > write > read` 和不削弱 deny-read 的 additional permissions；[authorization compiler](../../packages/agent-runtime/src/execution/policy/authorization-mode.ts) 唯一编译三种产品 mode 的 review disposition 与基础 profile；[exec policy](../../packages/agent-runtime/src/execution/policy/exec-policy.ts) 将 shell 输入降为 canonical argv/segments，使用 token prefix rule 和保守危险命令 classifier。普通 allow rule 不隐式 bypass，只有显式 `bypassSandbox` 且 profile 不含 deny-read 才能解除隔离。
 - shared executor 按完整 Action identity 冻结 Call；`risk-based-approval` reviewer 结算结构化 Interaction，人工专属规则不进入 reviewer。typed sandbox violation 在同一个 Call 内创建新的 ExecutionAttempt 和必要 Interaction，不向模型发放 `retryId`； `request_permissions` 只扩展当前 Turn/Session 的有效 grant。现有 [Session execution](../../packages/agent-runtime/src/session/execution.ts) 在 host 副作用前提交 Attempt 与 Effect claim；Host 不生成 Call/Interaction lifecycle facts。
-- [Bash tool](../../packages/agent-runtime/src/tools/execution/shell-tools.ts) 以一个 `bash` manifest 统一启动命令与 `session_id` 续接。[Codex unified exec](../../packages/agent-runtime/src/execution/unified-exec/command-sessions.ts) 只保留有界模型窗口并接收窄 `retainOutput` host port；实际截断时才返回完整日志引用。Cloud trusted supervisor 从进程启动起把原始 stdout/stderr 串行写入独立 root-owned `/run/output` mount，受限 guest 只读，写失败终止命令且不发布引用；日志只属于当前 attempt，rebind 时清理且不进入 workspace snapshot。Desktop 写入 Thread attachment root 下的 `.runtime-output`，Seatbelt 只读，删除 Thread 时递归清理。两个宿主从 [Codex tool registry](../../packages/agent-runtime/src/execution/tools/registry.ts) 注册同一套执行与文件工具。云端 finalizer 按数据库 checkout 中记录的文件身份、ETag 和路径代际写回；`workspace_effects` 固定每次 create/update/delete 的 base/result revision 与 generation。显式 publication 使用 `toolCallId + artifactIndex` 在同一文件事务中记录精确 Storage revision，不复制业务文件。新 generation 取得写权限后，旧 scope 的 process、file、snapshot、retain 和 destroy control 都会被 guest 原子拒绝；下载在 guest 内取得 scope-bound read lease，并持有到完整流结束或取消清理，因此 writer、retain 和 rebind 都不能跨越仍在读取的旧 generation。Storage 回执与冻结清单的大小或摘要不符时，Runtime 保留 finalizing ledger 和待完成的写回责任；控制器明确返回 `sandbox_not_found` 后才能按实例已消失结案。
+- [Bash tool](../../packages/agent-runtime/src/tools/execution/shell-tools.ts) 以一个 `bash` manifest 统一启动命令与 `session_id` 续接。[Codex unified exec](../../packages/agent-runtime/src/execution/unified-exec/command-sessions.ts) 只保留有界模型窗口并接收窄 `retainOutput` host port；实际截断时才返回完整日志引用。Cloud supervisor 的启动线程持有该执行范围内所有命令的 Linux 父线程身份，首次请求返回后仍可轮询、写入 stdin 和读取真实退出码。关闭执行范围时先终止并回收命令，再释放启动线程。Cloud trusted supervisor 从进程启动起把原始 stdout/stderr 串行写入独立 root-owned `/run/output` mount，受限 guest 只读，写失败终止命令且不发布引用；日志只属于当前 attempt，rebind 时清理且不进入 workspace snapshot。Desktop 写入 Thread attachment root 下的 `.runtime-output`，Seatbelt 只读，删除 Thread 时递归清理。两个宿主从 [Codex tool registry](../../packages/agent-runtime/src/execution/tools/registry.ts) 注册同一套执行与文件工具。云端 finalizer 按数据库 checkout 中记录的文件身份、ETag 和路径代际写回；`workspace_effects` 固定每次 create/update/delete 的 base/result revision 与 generation。显式 publication 使用 `toolCallId + artifactIndex` 在同一文件事务中记录精确 Storage revision，不复制业务文件。新 generation 取得写权限后，旧 scope 的 process、file、snapshot、retain 和 destroy control 都会被 guest 原子拒绝；下载在 guest 内取得 scope-bound read lease，并持有到完整流结束或取消清理，因此 writer、retain 和 rebind 都不能跨越仍在读取的旧 generation。Storage 回执与冻结清单的大小或摘要不符时，Runtime 保留 finalizing ledger 和待完成的写回责任；控制器明确返回 `sandbox_not_found` 后才能按实例已消失结案。
 - Cloud [Session journal](../../apps/backend/services/runtime/src/infrastructure/persistence/session-journal.ts) 与 Desktop [journal](../../apps/frontend/apps/desktop/electron/runtime/journal.ts) 都在进入 host code 前原子 claim Effect，并从同一 semantic commit journal 重放 completed 结果；完整 canonical input digest/tool identity 改变会拒绝，redacted input 只供观察，结果未知的 claimed Effect 必须 reconciliation，不能再次执行。shared [recovery classifier](../../packages/agent-runtime/src/session/recovery/interrupted-step.ts) 只从 Session projection 输出恢复 action；两端按 action 原子 claim 新 physical attempt 并重新进入同一 Kernel，Cloud 额外先清理旧 Sandbox 并校验 generation。
 - [Desktop sandbox](../../apps/frontend/apps/desktop/electron/sandbox.ts) 从 attempt profile 编译 Seatbelt，只允许随机 localhost proxy port；[Desktop network proxy](../../apps/frontend/apps/desktop/electron/runtime/network-proxy.ts) 对真实 HTTP/CONNECT 请求实施 managed/public endpoint policy。[Cloud sandbox contract](../../apps/backend/services/runtime/src/sandbox/contracts.ts) 强制携带 attempt、sandboxed、permission profile、process identity 和 `managed(endpoints) | public` network policy。Linux [runner](../../apps/backend/services/runtime/sandbox-assets/runtime/runner.py) 从只读根构造 bubblewrap 文件视图，并启动随机 Basic-token 的逐命令 broker；broker 校验 endpoint 后签发短期 HMAC capability，[gateway ACL helper](../../apps/backend/services/runtime/sandbox-assets/proxy/endpoint_auth.py) 再核对 protocol、host、port 与 expiry。broker 拒绝立即记录带 environment 的 typed violation 并终止原进程；进程完成后关闭所有 broker 连接。不存在的 deny path 若位于可写父目录下会在启动前 fail closed。Docker 的 `seccomp=unconfined + systempaths=unconfined` 与 Kubernetes 的 `seccompProfile: Unconfined + procMount: Unmasked` 只服务于不含 `SYS_ADMIN` 的 trusted runner 启动 user/mount/PID namespace 和 fresh procfs；bubblewrap 随后清空 capabilities，guest helper 在 `exec bash` 前设置 `PR_SET_NO_NEW_PRIVS` 并加载命令级 libseccomp。两种网络 policy 都拒绝 ptrace、跨进程内存、keyring request 与 io_uring；任一加固步骤失败都返回 `sandbox-unavailable`，不执行命令。
 
@@ -521,7 +517,7 @@ Runtime server 数据库按 [Session Runtime 的绿地模型](session-runtime.md
 | shell wrapper、pipeline、chain 与 PATH shadowing | 先得到 canonical argv/segments 和 executable identity，再按 token rules 取最严格决策；不能通过改写空白、引号或同名二进制绕过 |
 | `ask-for-approval`、`risk-based-approval` 与 `full-access` | 三种 mode 的 review、reviewer、human-only 与显式 forbidden 行为分别可测试；批准只覆盖冻结的工具输入和 authority，不改变基础 profile |
 | `request_permissions` 批准、恢复与新 Turn | 按请求的 Turn 或 Session scope 恢复精确 grant；protected deny 不被削弱 |
-| 命令普通失败、typed denial 与第二次失败 | 普通非零退出不升级；由 adapter 统一归类的 filesystem/network denial 分别按 exact path/endpoint 新审批并最多重试一次；deny-read 在重试中仍有效，无业务层 stderr 猜测或循环重放 |
+| 命令普通失败、typed denial 与第二次失败 | 普通非零退出不升级；已返回的 filesystem/network denial 终止该 Call；Desktop 网络现场审批允许原连接继续；deny-read 在重试中仍有效，无业务层 stderr 猜测或循环重放 |
 | Docker/Kubernetes guest 直连、gateway 绕过、私网/metadata/Unix socket 与凭据访问 | managed command 只能到达获批 endpoint，public command 仍受部署 hard boundary；gateway 拒绝无效/过期/篡改 HMAC capability；Docker 通过只读 Unix socket，Kubernetes 通过 default-deny NetworkPolicy/Cilium；guest 不取得共享 secret 或宿主凭据，真实 runsc/Kubernetes 边界按上述残余范围验收 |
 | process start/stdin 重试、慢消费者、late network deny 与 Turn dispose | request ID 幂等、offset/truncation 有界；late deny 归因原 tool call 并终止完整进程树；未知结果不在新实例重放 |
 | 本地与云端执行相同命令 | authorization/review/attempt 状态语义相同，差异只在 OS adapter、外层租户隔离、workspace 持久化和产品 UI |

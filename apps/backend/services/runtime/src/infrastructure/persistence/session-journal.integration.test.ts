@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 
-import { RUNTIME_CONTEXT_PROJECTION_VERSION } from "@repo/agent-runtime";
 import {
+  RUNTIME_CONTEXT_PROJECTION_VERSION,
   admitAndReceive,
   cancelTurn,
   SessionCommands,
@@ -497,6 +498,33 @@ test(
       const claims = contenders.filter((c) => c !== null);
       assert.equal(claims.length, 1);
       const token = claims[0]!.token;
+      // Pause a journal writer between fencing the lease and updating its Turn projection.
+      let releaseRecovery!: () => void;
+      const writerReady = new Promise<void>((resolve) => {
+        releaseRecovery = resolve;
+      });
+      const [writer, recovery] = await Promise.allSettled([
+        getSql()
+          .begin(async (tx) => {
+            await tx`SELECT id FROM sessions WHERE id = ${sessionId} FOR UPDATE`;
+            await tx`SELECT turn_id FROM session_turn_leases WHERE session_id = ${sessionId} FOR UPDATE`;
+            releaseRecovery();
+            const deadline = Date.now() + 5000;
+            while (true) {
+              const [waiter] = await tx`SELECT 1 FROM pg_locks
+              WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid)) LIMIT 1`;
+              if (waiter) break;
+              assert.ok(Date.now() < deadline, "recovery never reached the writer");
+              await delay(10);
+            }
+            await tx`SELECT id FROM session_turns WHERE session_id = ${sessionId} AND id = ${token.runId} FOR UPDATE NOWAIT`;
+          })
+          .finally(() => releaseRecovery()),
+        writerReady.then(() => claimCloudTurnRecovery(token.runId)),
+      ]);
+      if (writer.status === "rejected") throw writer.reason;
+      if (recovery.status === "rejected") throw recovery.reason;
+      assert.equal(recovery.value, null);
       const revised = await journal.appendSettings(sessionId, 1, {
         providerId: "provider",
         model: "model",

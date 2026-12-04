@@ -931,6 +931,9 @@ importers:
       ai:
         specifier: ^7.0.183
         version: 7.0.183(zod@4.6.5)
+      guarded-fetch:
+        specifier: 'catalog:'
+        version: 0.3.0
       yaml:
         specifier: 'catalog:'
         version: 2.9.0

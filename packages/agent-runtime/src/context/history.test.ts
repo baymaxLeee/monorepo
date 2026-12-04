@@ -487,6 +487,100 @@ test("a failed branch replacement leaves the last usable checkpoint installed", 
   assert.doesNotMatch(JSON.stringify(result.messages), /other branch facts/);
 });
 
+test("compactor overflow evicts a complete parallel tool step and preserves the preceding checkpoint", async () => {
+  const prompts: string[] = [];
+  const model = compactionModel("short summary");
+  const stream = model.doStream;
+  model.doStream = (options) => {
+    prompts.push(JSON.stringify(options.prompt));
+    return stream(options);
+  };
+  let attempts = 0;
+  const writes: RuntimeContextCheckpointWrite[] = [];
+  await projectRuntimeContext({
+    messages: [
+      message("old", "covered request"),
+      {
+        id: "parallel",
+        role: "assistant",
+        parts: ["A", "B"].map((id) => ({
+          type: "tool-bash" as const,
+          toolCallId: "obsolete-" + id,
+          state: "output-available" as const,
+          input: { command: id },
+          output: "obsolete-output-" + id,
+        })),
+      },
+      { id: "next-step", role: "assistant", parts: [{ type: "text", text: "newest evidence ".repeat(200) }] },
+      message("live", "continue"),
+    ],
+    model,
+    limits: compactLimits,
+    forceCompaction: true,
+    checkpoint: {
+      revision: 1,
+      coveredThroughMessageId: "old",
+      state: { version: COMPACTION_STATE_VERSION, summary: "previous durable facts" },
+    },
+    runCompactionModel: (invoke) => {
+      if (++attempts === 1) throw { code: "context_length_exceeded" };
+      return invoke();
+    },
+    saveCheckpoint: async (write) => {
+      writes.push(write);
+    },
+  });
+  assert.equal(attempts, 2);
+  assert.match(prompts.join(""), /previous durable facts/);
+  assert.doesNotMatch(prompts.join(""), /obsolete-/);
+  assert.match(prompts.join(""), /newest evidence/);
+  assert.deepEqual(
+    writes.map((write) => write.coveredThroughMessageId),
+    ["next-step"],
+  );
+});
+
+test("overflow after summarizing part of a tool step leaves the checkpoint untouched", async () => {
+  let attempts = 0;
+  const overflow = new Error("compaction overflow");
+  Object.assign(overflow, { code: "context_length_exceeded" });
+  const writes: RuntimeContextCheckpointWrite[] = [];
+  await assert.rejects(
+    projectRuntimeContext({
+      messages: [
+        {
+          id: "large-step",
+          role: "assistant",
+          parts: [
+            {
+              type: "tool-bash",
+              toolCallId: "long",
+              state: "output-available",
+              input: { command: "build" },
+              output: "中".repeat(12000),
+            },
+          ],
+        },
+        { id: "next-step", role: "assistant", parts: [{ type: "text", text: "latest evidence" }] },
+        message("live", "continue"),
+      ],
+      model: compactionModel("partially summarized"),
+      limits: compactLimits,
+      forceCompaction: true,
+      checkpoint: null,
+      runCompactionModel: (invoke) => {
+        if (++attempts === 2) throw overflow;
+        return invoke();
+      },
+      saveCheckpoint: async (write) => {
+        writes.push(write);
+      },
+    }),
+    (error) => error === overflow,
+  );
+  assert.deepEqual(writes, []);
+});
+
 test("compaction retains tool call identity and the final diagnostic of a long output", async () => {
   const model = compactionModel("command failed");
   const prompts: string[] = [];

@@ -1,15 +1,16 @@
 import type { ModelMessage, ToolSet } from "ai";
 
 import { CodexToolRegistryHost, type CodexCallContext } from "../execution/host.js";
+import type { RuntimeTurnAttemptOwnership } from "../execution/journal.js";
 import type { CodexOperationRegistry } from "../execution/operation-registry.js";
 import {
   createCodexExecutionPlane,
   type CodexExecutionPlane,
   type CodexExecutionPlaneSettings,
 } from "../execution/orchestrator.js";
-import type { RuntimeTurnAttemptOwnership } from "../execution/journal.js";
 import type { AgentToolManifest } from "../tools/core/types.js";
 import type { StoredRuntimeSession } from "./journal-session.js";
+import { reviewNetworkConnection } from "./network-approval.js";
 import type { SessionLifecycleHostPorts, SessionModelHostPorts, SessionProgramScope } from "./program/ports.js";
 import { createSessionProgram, type SessionProgramStep, type TurnProgramOutcome } from "./program/program.js";
 
@@ -77,7 +78,9 @@ class SessionRuntime implements SessionRuntimeHandle {
  * SessionProgram, Codex execution plane and operation-evidence adapter.
  */
 export function createSessionRuntime(input: CreateSessionRuntimeInput): SessionRuntimeHandle {
-  const executionPlane = createCodexExecutionPlane(input.frozenSettings);
+  const executionPlane = createCodexExecutionPlane(input.frozenSettings, (permit, endpoint, signal) =>
+    reviewNetworkConnection(input.session, input.owner, permit, endpoint, signal),
+  );
   const executionHost = new CodexToolRegistryHost({
     ...input.frozenCatalog,
     invocation: executionPlane.tools,

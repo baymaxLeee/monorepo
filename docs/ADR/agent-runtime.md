@@ -115,7 +115,7 @@ canonical journal 与 bounded model projection 分离。每次 ModelRun 从权�
 
 共享 Runtime 按消费顺序从 Session journal 生成模型历史。每条 Delivery 和每次 ModelRun 都有独立的历史位置，同一次 ModelRun 的工具调用与冻结的模型结果一起进入历史。正常采样、崩溃恢复和压缩都读这份历史。检查点记录实际覆盖的最后一项、前缀摘要和生成配置。写入与恢复时都核对前缀，追加在后面的输入继续保留。Cloud 和 Desktop 提供附件读取与存储。
 
-compaction 只替换 model projection，不删除 canonical history。主模型的 typed context overflow 只触发一次 forced compaction；compactor overflow 丢弃最旧 eligible input，replacement 安装校验 history/generation binding。本地 replacement 通过与当前输入相同的 Host file hydration 恢复原生 file part，不能降级为描述文件的文本；provider-native replacement 不附带旧明文历史。失败必须可见并 fail closed；provider 隐式截断和 host 各自压缩都被禁止。模型内容、工具参数和文件内容不得进入普通日志、trace 或错误上报。
+compaction 只替换 model projection，不删除 canonical history。主模型的 typed context overflow 只触发一次 forced compaction；本地压缩模型再次溢出时，只能从本次压缩输入中移除最旧的完整步骤。同一步的工具调用和全部结果一起取舍，已有摘要和最后一项都保留。如果当前步骤只总结了一半就溢出，压缩失败，原 checkpoint 继续生效。安装 replacement 时校验 history/generation binding。本地 replacement 通过与当前输入相同的 Host file hydration 恢复原生 file part，不能降级为描述文件的文本；provider-native replacement 不附带旧明文历史。失败必须可见并 fail closed；provider 隐式截断和 host 各自压缩都被禁止。模型内容、工具参数和文件内容不得进入普通日志、trace 或错误上报。
 
 ## 工具 catalog 与暴露
 

@@ -24,6 +24,7 @@ import threading
 import time
 import uuid
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import dataclass
 from urllib.parse import urlsplit
@@ -436,7 +437,8 @@ def bwrap_argv(request, root, uid, gid, pids):
                 argv.extend(["--tmpfs", str(normalized)])
             else:
                 argv.extend(["--ro-bind", "/dev/null", str(normalized)])
-    network = profile["network"]
+    if "network" not in profile:
+        raise RuntimeError("managed permission profile requires a network policy")
     network_mode = "proxy"
     argv.extend(
         [
@@ -896,6 +898,7 @@ class Runtime:
         self.uid, self.gid = uid, gid
         self.output_limit, self.max_timeout, self.max_processes = output_limit, max_timeout, max_processes
         self.processes, self.requests = OrderedDict(), {}
+        self.launcher = None
         self.lock = threading.Lock()
         self.closed = False
         self.retained = False
@@ -1133,7 +1136,12 @@ class Runtime:
                         # Keep the start request identity until guest teardown. Losing output must
                         # never cause a retried command to run twice.
                         del self.processes[expired]
-                    process = Process(
+                    # Linux parent-death signals follow the spawning thread.
+                    # The launcher lives through every poll of this scope's commands.
+                    if self.launcher is None:
+                        self.launcher = ThreadPoolExecutor(max_workers=1, thread_name_prefix="command-launcher")
+                    process = self.launcher.submit(
+                        Process,
                         request,
                         self.root,
                         self.output_root,
@@ -1143,7 +1151,7 @@ class Runtime:
                         self.max_timeout,
                         self.expire,
                         self.pids,
-                    )
+                    ).result()
                     self.processes[process.id] = process
                     self.requests[key] = process.id
         else:
@@ -1167,10 +1175,13 @@ class Runtime:
             self.closed = True
             self.retained = False
             processes = list(self.processes.values())
+            launcher, self.launcher = self.launcher, None
         for process in processes:
             process.kill()
         for process in processes:
             process.waiter.join(timeout=5)
+        if launcher is not None:
+            launcher.shutdown()
 
     def expire(self):
         with self.lock:

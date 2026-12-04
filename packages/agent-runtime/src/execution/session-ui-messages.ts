@@ -106,7 +106,7 @@ function importedMessages(delivery: DeliveryRow): RuntimeUIMessage[] {
 }
 
 function requestsApproval(request: InteractionRow["request"]): boolean {
-  return request.kind === "approval" || request.kind === "permission-grant";
+  return request.kind === "approval" || request.kind === "network-approval" || request.kind === "permission-grant";
 }
 
 function approvalForCall(view: SessionView, callId: string): InteractionRow | undefined {
@@ -551,7 +551,8 @@ export function projectSessionInteractionBindings(
         ? {
             acceptOptionId: APPROVAL_ACCEPT_OPTION_ID,
             declineOptionId: APPROVAL_DECLINE_OPTION_ID,
-            ...(interaction.request.kind === "approval" && optionIds.has(APPROVAL_SESSION_OPTION_ID)
+            ...((interaction.request.kind === "approval" || interaction.request.kind === "network-approval") &&
+            optionIds.has(APPROVAL_SESSION_OPTION_ID)
               ? { sessionOptionId: APPROVAL_SESSION_OPTION_ID }
               : {}),
           }

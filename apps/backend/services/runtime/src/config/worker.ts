@@ -15,6 +15,7 @@ export interface WorkerSettings {
   internalApiToken: string;
   internalServiceTokens: Readonly<Record<string, string>>;
   storageRpcTarget: string;
+  publicGatewayOrigin?: string;
   workflowTargetWorld: string;
   workflowWorkerConcurrency: number;
   workflowMaxPoolSize: number;
@@ -60,12 +61,28 @@ export function parseWorkerSettings(env: NodeJS.ProcessEnv): WorkerSettings {
   if (environment !== "development" && workflowTargetWorld !== "@workflow/world-postgres") {
     throw new Error("WORKFLOW_TARGET_WORLD must select @workflow/world-postgres outside development");
   }
+  let publicGatewayOrigin: string | undefined;
+  if (env.PUBLIC_GATEWAY_URL) {
+    const url = new URL(env.PUBLIC_GATEWAY_URL);
+    if (
+      !["https:", "http:"].includes(url.protocol) ||
+      url.username ||
+      url.password ||
+      url.pathname !== "/" ||
+      url.search ||
+      url.hash
+    ) {
+      throw new Error("PUBLIC_GATEWAY_URL must be an HTTP(S) origin");
+    }
+    publicGatewayOrigin = url.origin;
+  }
   return {
     environment,
     port: positiveInt(env, "PORT", 8011),
     ...parseDatabaseSettings(environment, env),
     internalApiToken,
     internalServiceTokens: parseInternalServiceTokens(environment, env),
+    publicGatewayOrigin,
     storageRpcTarget: envOr(env, "STORAGE_RPC_TARGET", "localhost:9013"),
     workflowTargetWorld,
     workflowWorkerConcurrency: positiveInt(env, "WORKFLOW_POSTGRES_WORKER_CONCURRENCY", 50),

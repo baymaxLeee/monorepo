@@ -28,6 +28,8 @@ Cloud PostgreSQL 与 Desktop SQLite 以
 
 Bash 继续只暴露一个工具和有界读取窗口；实际截断时附带 host-owned 完整日志路径，由模型用同一 Bash 按 byte offset/limit 读取。Cloud 日志位于独立 `/run/output` mount，随 Turn Sandbox 回收且不进入 workspace snapshot；Desktop 日志位于 Session attachment root，随 Session 删除。两端写入失败都不会发布不完整引用。
 
+媒体 Worker 通过 `PUBLIC_GATEWAY_URL` 将 Storage 的签名路径解析为 provider 可访问的绝对地址。本机未配置公网入口时，图片参考通过 Storage 的授权 JPEG 缩略图以内联数据传递；音频和视频参考需要可公开访问的 Gateway。
+
 Runtime 自有 blocking durable Media tools；产品 Memory 由 Chat 等上层宿主授权并投影为冻结 context。
 上层宿主还负责按 tenant/workspace/user 解析 Admin installation、provider、Skill 与 plugin，并向 Runtime
 传递 tenant-neutral 的 capability/snapshot。Runtime 不调用 Admin 恢复业务 scope，只按冻结 snapshot

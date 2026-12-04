@@ -1,4 +1,4 @@
-import type { PermissionProfile } from "../policy/permissions.js";
+import type { NetworkEndpointAuthority, PermissionProfile } from "../policy/permissions.js";
 import type { SandboxViolation } from "../sandbox/escalation.js";
 import type { ProcessIdentity } from "./process-manager.js";
 
@@ -23,6 +23,7 @@ export type SandboxAttemptResult = SandboxAttemptOutput & CommandTermination;
 export interface SandboxAttempt {
   attempt: 1 | 2;
   environmentId: string;
+  reviewNetwork?: (endpoint: NetworkEndpointAuthority, signal: AbortSignal) => Promise<boolean>;
   sandboxed: boolean;
   permissionProfile: PermissionProfile;
   process: ProcessIdentity;

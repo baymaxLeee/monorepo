@@ -491,7 +491,18 @@ export async function listOrphanedRuns(now = new Date()): Promise<Array<{ id: st
  * re-enters SessionCommands and reconciles the claim before doing new work. */
 export async function claimCloudTurnRecovery(runId: string, now = new Date()): Promise<CloudRecoveryClaim | null> {
   return getDb().transaction(async (tx) => {
-    const [turn] = await tx.select().from(sessionTurns).where(eq(sessionTurns.id, runId)).for("update");
+    // Serialize with journal writers before touching the Turn, lease or attempt.
+    const [owner] = await tx
+      .select({ id: sessions.id })
+      .from(sessions)
+      .innerJoin(sessionTurns, eq(sessionTurns.sessionId, sessions.id))
+      .where(eq(sessionTurns.id, runId))
+      .for("update", { of: sessions });
+    if (!owner) return null;
+    const [turn] = await tx
+      .select()
+      .from(sessionTurns)
+      .where(and(eq(sessionTurns.sessionId, owner.id), eq(sessionTurns.id, runId)));
     if (!turn || turn.status !== "running") return null;
     const [lease] = await tx
       .select()

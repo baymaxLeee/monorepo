@@ -19,8 +19,7 @@ const config = getSandboxSettings({
   SANDBOX_RUNTIME: process.env.SANDBOX_RUNTIME ?? "runc",
   SANDBOX_BACKEND: "docker",
   SANDBOX_EGRESS_GATEWAY_URL: "unix:///run/egress/proxy.sock",
-  SANDBOX_EGRESS_AUTH_SECRET:
-    process.env.SANDBOX_EGRESS_AUTH_SECRET ?? "dev-sandbox-egress-auth-secret-0001",
+  SANDBOX_EGRESS_AUTH_SECRET: process.env.SANDBOX_EGRESS_AUTH_SECRET ?? "dev-sandbox-egress-auth-secret-0001",
   SANDBOX_TTL_SECONDS: "120",
 });
 test(
@@ -93,6 +92,18 @@ test(
       id = session.id;
       t.diagnostic(`warm-image allocation: ${Math.round(performance.now() - startAt)}ms; runtime=${config.runtime}`);
       assert.equal((await client.create(scope)).id, id);
+      const streamed = await start("sleep 0.3; printf finished; exit 7", { yield_time_ms: 0 });
+      assert.equal(streamed.termination, null);
+      const terminal = await client.write(id, streamed.session_id, {
+        scope,
+        request_id: randomUUID(),
+        chars: "",
+        stdout_offset: 0,
+        stderr_offset: 0,
+        yield_time_ms: 5000,
+      });
+      assert.equal(exitCode(terminal), 7, terminal.stderr);
+      assert.equal(terminal.stdout, "finished");
       const workspace = await start(
         "stat -c '%u:%g:%a' /workspace; printf '# Test document\\n' > /workspace/test.md; printf '<!doctype html><title>Test</title>' > /workspace/test.html",
       );
@@ -343,7 +354,15 @@ test("deployed egress modes apply to environment HTTP clients and always protect
     });
   }
   await assert.rejects(
-    command("docker", ["run", "--rm", "-e", `SANDBOX_EGRESS_AUTH_SECRET=${authSecret}`, "-e", "SANDBOX_EGRESS_MODE=unknown", image]),
+    command("docker", [
+      "run",
+      "--rm",
+      "-e",
+      `SANDBOX_EGRESS_AUTH_SECRET=${authSecret}`,
+      "-e",
+      "SANDBOX_EGRESS_MODE=unknown",
+      image,
+    ]),
     /Invalid SANDBOX_EGRESS/,
   );
 });
