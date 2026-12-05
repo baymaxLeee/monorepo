@@ -64,8 +64,8 @@ export interface ImportedFilePart {
 export type ImportedToolPart = {
   readonly type: "tool";
   readonly name: string;
-  /** The call's JSON object input. Absent when omitted on import, which the model reads as `{}`. */
-  readonly input?: JsonObject;
+  /** The call's JSON input. Absent when omitted on import, which the model reads as `{}`. */
+  readonly input?: JsonValue;
 } & (
   | {
       /** The result the model reads for a completed call. */
@@ -166,14 +166,14 @@ const importedToolPart = conforming<ImportedToolPart>()(
   z.union([
     z.object({
       error: z.never().optional(),
-      input: jsonObject.optional(),
+      input: jsonValue.optional(),
       name: z.string(),
       output: jsonValue,
       type: z.literal("tool"),
     }),
     z.object({
       error: z.string(),
-      input: jsonObject.optional(),
+      input: jsonValue.optional(),
       name: z.string(),
       output: z.never().optional(),
       type: z.literal("tool"),

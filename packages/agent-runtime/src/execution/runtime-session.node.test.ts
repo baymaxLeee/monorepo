@@ -939,6 +939,14 @@ test("a fork atomically imports one immutable transcript without admitting execu
             input: {},
             output: "found",
           },
+          {
+            type: "dynamic-tool",
+            toolName: "apply_patch",
+            toolCallId: "patch-call",
+            state: "output-available",
+            input: "*** Begin Patch\n*** Add File: result.txt\n+done\n*** End Patch",
+            output: { ok: true },
+          },
         ],
       },
     ],
@@ -947,7 +955,15 @@ test("a fork atomically imports one immutable transcript without admitting execu
   assert.deepEqual(history[0]?.parts, [
     { type: "file", mediaType: "image/png", filename: undefined, unavailable: true },
   ]);
-  assert.deepEqual(history[1]?.parts, [{ type: "tool", name: "lookup", input: {}, output: "found" }]);
+  assert.deepEqual(history[1]?.parts, [
+    { type: "tool", name: "lookup", input: {}, output: "found" },
+    {
+      type: "tool",
+      name: "apply_patch",
+      input: "*** Begin Patch\n*** Add File: result.txt\n+done\n*** End Patch",
+      output: { ok: true },
+    },
+  ]);
   await importSessionFork(session, history, principal);
   assert.equal((await importSessionFork(session, history, principal)).type, "replayed");
   await assert.rejects(importSessionFork(session, [], principal), /different history/);

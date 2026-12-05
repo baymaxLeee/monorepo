@@ -4,7 +4,7 @@ import { canonicalDigest } from "../protocol/canonical.js";
 import type { Principal } from "../protocol/session-events/envelope.js";
 import type { ImportedMessage, ImportedPart } from "../protocol/session-events/families/delivery.js";
 import type { RuntimeSession } from "./journal-session.js";
-import { toJsonObject, toJsonValue } from "./machine/call-facts.js";
+import { toJsonValue } from "./machine/call-facts.js";
 import { fact, transition } from "./machine/commit.js";
 import { admitAndReceive, turnIdForDelivery } from "./machine/transitions.js";
 
@@ -23,7 +23,11 @@ function importPart(part: UIMessage["parts"][number]): ImportedPart[] {
   }
   if (!isToolUIPart(part) || (part.state === "output-available" && part.preliminary)) return [];
   if (part.state !== "output-available" && part.state !== "output-error" && part.state !== "output-denied") return [];
-  const base = { type: "tool" as const, name: getToolName(part), input: toJsonObject(part.input) };
+  const base = {
+    type: "tool" as const,
+    name: getToolName(part),
+    input: part.input === undefined ? undefined : toJsonValue(part.input),
+  };
   return part.state === "output-available"
     ? [{ ...base, output: toJsonValue(part.output) }]
     : [{ ...base, error: part.state === "output-error" ? part.errorText : "Tool execution denied" }];
