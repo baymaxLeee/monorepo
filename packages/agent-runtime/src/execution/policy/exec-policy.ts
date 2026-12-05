@@ -442,6 +442,7 @@ export class ExecPolicy {
 
   requirement(input: {
     command: string;
+    sandboxPermissions?: "use_default" | "require_escalated";
     authorizationMode: AuthorizationMode;
     permissionProfile: PermissionProfile;
   }): ExecApprovalRequirement {
@@ -470,6 +471,14 @@ export class ExecPolicy {
       };
     }
 
+    if (
+      selected.decision === "allow" &&
+      input.sandboxPermissions === "require_escalated" &&
+      input.permissionProfile.type !== "disabled" &&
+      !bypassRequested
+    ) {
+      selected = { decision: "prompt", reason: "Run this command outside the command sandbox?", rule: null };
+    }
     let commandRequirement: ExecApprovalRequirement;
     switch (selected.decision) {
       case "forbidden":

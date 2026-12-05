@@ -8,6 +8,18 @@ import { toolBlocked, toolFailed, toolPartial } from "../core/outcome.js";
 export const bashArgs = z
   .strictObject({
     command: z.string().min(1).optional(),
+    sandbox_permissions: z
+      .enum(["use_default", "require_escalated"])
+      .optional()
+      .describe(
+        "Per-command sandbox override. Request require_escalated when the command needs to run outside the command sandbox, including access to a local service socket.",
+      ),
+    justification: z
+      .string()
+      .trim()
+      .min(1)
+      .optional()
+      .describe("User-facing approval question explaining why the command needs escalated execution."),
     session_id: z.number().int().positive().optional(),
     stdin: z.string().optional(),
     workdir: z.string().min(1).optional(),
@@ -27,8 +39,15 @@ export const bashArgs = z
     if (startsCommand && input.stdin !== undefined) {
       context.addIssue({ code: "custom", path: ["stdin"], message: "stdin requires session_id" });
     }
+    if (input.justification !== undefined && input.sandbox_permissions !== "require_escalated") {
+      context.addIssue({
+        code: "custom",
+        path: ["justification"],
+        message: "justification requires require_escalated",
+      });
+    }
     if (continuesSession) {
-      for (const field of ["workdir", "shell", "login", "tty"] as const) {
+      for (const field of ["workdir", "shell", "login", "tty", "sandbox_permissions", "justification"] as const) {
         if (input[field] !== undefined) {
           context.addIssue({ code: "custom", path: [field], message: `${field} applies only when starting a command` });
         }
@@ -112,7 +131,7 @@ export function createBashTool(
     "bash",
     tool({
       description:
-        "Run a Bash command under the active permission profile. workdir may be any directory granted by that profile. If it returns a session_id, call bash again with that session_id and optional stdin to interact with or poll the same process. Truncated output includes a host-owned full-output path that can be read with ordinary Bash tools.",
+        "Run a Bash command under the active permission profile. If a necessary command is blocked by the sandbox, request require_escalated with a justification for the specific command. workdir may be any directory granted by that profile. If it returns a session_id, call bash again with that session_id and optional stdin to interact with or poll the same process. Truncated output includes a host-owned full-output path that can be read with ordinary Bash tools.",
       inputSchema: bashArgs,
       toModelOutput,
       execute: async (input, options) => response(await execute(input, options)),

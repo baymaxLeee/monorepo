@@ -355,6 +355,83 @@ void test("only an explicitly declined approval projects output-denied", () => {
   ]);
 });
 
+void test("a withdrawn network approval is not projected as a user denial", () => {
+  const view = emptySessionView();
+  apply(view, [
+    fact("session.started", {}),
+    fact("turn.started", { cause: { policy: "test" }, follows: null, turnId: "turn" }),
+    fact("model.requested", { modelRunId: "model", owner: { turnId: "turn" }, settingsRevision: 1 }),
+    fact("model.started", { attempt: 0, modelId: "model", modelRunId: "model" }),
+    fact("call.requested", {
+      callId: "network-call",
+      capability: { kind: "tool", name: "bash" },
+      catalogRevision: "catalog",
+      executionOwner: "runtime",
+      input: { command: "curl https://example.com" },
+      inputDigest: "network-input",
+      ordinal: 0,
+      owner: { modelRunId: "model" },
+    }),
+    fact("interaction.opened", {
+      interactionId: "network-approval",
+      request: {
+        display: "confirmation",
+        kind: "network-approval",
+        networkTarget: {
+          attemptId: "network-attempt",
+          environmentId: "environment",
+          host: "example.com",
+          port: 443,
+          protocol: "https",
+        },
+        options: [
+          { id: "accept", label: "Allow" },
+          { id: "decline", label: "Deny" },
+        ],
+        prompt: "Allow this connection?",
+      },
+      subject: { callId: "network-call" },
+      subjectRevision: 1,
+    }),
+  ]);
+
+  const withdrawn = apply(view, [
+    fact("interaction.settled", {
+      interactionId: "network-approval",
+      outcome: "withdrawn",
+      reason: "network-request-closed",
+    }),
+  ]);
+  assert.equal(
+    withdrawn.some((chunk) => chunk.type === "tool-approval-response"),
+    false,
+  );
+
+  const terminal = apply(view, [
+    fact("call.settled", {
+      callId: "network-call",
+      modelOutput: { type: "execution-denied", reason: "network-request-closed" },
+      outcome: "rejected",
+      reason: "network-request-closed",
+    }),
+  ]);
+  assert.deepEqual(
+    terminal.map((chunk) => chunk.type),
+    ["tool-output-error"],
+  );
+  assert.deepEqual(projectSessionUIMessages(view)[0]?.parts, [
+    { type: "step-start" },
+    {
+      type: "tool-bash",
+      toolCallId: "network-call",
+      input: { command: "curl https://example.com" },
+      state: "output-error",
+      errorText: "network-request-closed",
+      toolMetadata: { agent: { execution: "runtime" } },
+    },
+  ]);
+});
+
 void test("regenerate inherits the selected prompt once while edit replaces it", () => {
   const view = emptySessionView();
   apply(view, [

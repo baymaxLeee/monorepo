@@ -1,3 +1,4 @@
+import { createModelApprovalReviewer } from "@repo/agent-runtime";
 import { describe, expect, it } from "vitest";
 
 import type { InferenceRequest } from "../contracts/inference.generated";
@@ -18,24 +19,57 @@ describe("Desktop inference relay model", () => {
       },
       async (request) => {
         requests.push(request);
-        return new ReadableStream();
+        return new ReadableStream({
+          start(controller) {
+            controller.enqueue({ type: "stream-start", warnings: [] });
+            controller.enqueue({ type: "text-start", id: "decision" });
+            controller.enqueue({
+              type: "text-delta",
+              id: "decision",
+              delta: JSON.stringify({
+                risk_level: "low",
+                user_authorization: "high",
+                outcome: "allow",
+                rationale: "Requested version check",
+              }),
+            });
+            controller.enqueue({ type: "text-end", id: "decision" });
+            controller.enqueue({
+              type: "finish",
+              finishReason: { unified: "stop", raw: "stop" },
+              usage: {
+                inputTokens: { total: 12, noCache: 12, cacheRead: 0, cacheWrite: 0 },
+                outputTokens: { total: 8, text: 8, reasoning: 0 },
+              },
+            });
+            controller.close();
+          },
+        });
       },
     );
 
-    await model.doStream({
-      prompt: [{ role: "user", content: [{ type: "text", text: "review" }] }],
-      responseFormat: {
-        type: "json",
-        name: "approval_review",
-        schema: { type: "object", properties: { outcome: { type: "string" } }, required: ["outcome"] },
-      },
-      abortSignal: new AbortController().signal,
+    const reviewer = createModelApprovalReviewer(
+      () => model,
+      (_request, invoke) => invoke(),
+    );
+    const input = { command: "docker version", sandbox_permissions: "require_escalated" };
+    const decision = await reviewer.review({
+      toolCallId: "pending",
+      category: "exec-policy-rule",
+      reason: "Host Docker socket",
+      action: { toolName: "bash", action: input, authority: { sandboxed: false }, policyRevision: "policy" },
+      messages: [
+        { role: "user", content: "Check my local Docker version" },
+        { role: "assistant", content: [{ type: "tool-call", toolCallId: "pending", toolName: "bash", input }] },
+      ],
     });
 
-    expect(requests[0]?.options.responseFormat).toEqual({
+    expect(decision.outcome).toBe("approve");
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.options.responseFormat).toMatchObject({
       type: "json",
       name: "approval_review",
-      schema: { type: "object", properties: { outcome: { type: "string" } }, required: ["outcome"] },
+      schema: { type: "object", required: expect.arrayContaining(["outcome"]) },
     });
   });
 });

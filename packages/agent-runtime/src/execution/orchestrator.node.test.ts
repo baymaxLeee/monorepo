@@ -224,66 +224,75 @@ test("ask-for-approval invokes nothing before approval and a decline invokes not
   await executor.close();
 });
 
-test("an accepted approval resumes its frozen plan on a fresh session and executor exactly once", async () => {
-  const input = { command: "rm -rf ./build" };
-  const { journal, session } = await callFixture(input);
-  const firstExecutor = createTestExecutor("ask-for-approval");
-  const firstPlan = await firstExecutor.freezePlan((await session.load()).view, "call", [], "policy");
-  await execution(session, 1).planCallExecution({
-    ...executionInput(firstPlan),
-    decision: firstPlan.decision,
-  });
-  await respond(session, firstPlan, "accept", "accept-call");
-  await firstExecutor.close();
+for (const input of [
+  { command: "rm -rf ./build" },
+  {
+    command: "docker version",
+    sandbox_permissions: "require_escalated",
+    justification: "Read the local daemon version?",
+  },
+] as const) {
+  test(`an accepted approval resumes ${input.command} on a fresh executor exactly once`, async () => {
+    const { journal, session } = await callFixture(input);
+    const firstExecutor = createTestExecutor("ask-for-approval");
+    const firstPlan = await firstExecutor.freezePlan((await session.load()).view, "call", [], "policy");
+    await execution(session, 1).planCallExecution({
+      ...executionInput(firstPlan),
+      decision: firstPlan.decision,
+    });
+    await respond(session, firstPlan, "accept", "accept-call");
+    await firstExecutor.close();
 
-  const resumedSession = new StoredRuntimeSession("session", journal);
-  const resumedExecution = execution(resumedSession, 2);
-  const changed = createTestExecutor("full-access");
-  const stale = await changed.freezePlan((await resumedSession.load()).view, "call", [], "changed-policy");
-  assert.equal(stale.decision.type, "deny");
-  await changed.close();
-  const resumedExecutor = createTestExecutor("ask-for-approval");
-  const resumedPlan = await resumedExecutor.freezePlan((await resumedSession.load()).view, "call", [], "policy");
-  assert.ok(Object.isFrozen(resumedPlan.input));
-  assert.ok(Object.isFrozen(resumedPlan.authority));
-  assert.equal(resumedPlan.policyRevision, "policy");
-  assert.deepEqual(resumedPlan.authority, firstPlan.authority);
-  const resumedInput = executionInput(resumedPlan);
-  await resumedExecution.planCallExecution({ ...resumedInput, decision: resumedPlan.decision });
-  assert.equal((await resumedExecution.claimCallEffect({ ...resumedInput, effectInput: input })).type, "claimed");
-  const permit = await resumedExecution.permitCallExecution(resumedInput);
-  assert.throws(() => assertPermittedAction(permit, "another-call", resumedPlan), /permit does not match/);
-  assert.throws(
-    () => assertPermittedAction(permit, "call", { ...resumedPlan, authority: {} }),
-    /permit does not match/,
-  );
-  let invocations = 0;
-  const output = await resumedExecutor.tools.executeTerminal(permit, input, undefined, async (_command, attempt) => {
-    invocations += 1;
-    assert.equal(attempt.sandboxed, true);
-    return { type: "exit", exitCode: 0, stdout: "removed", stderr: "" };
-  });
-  await resumedExecution.settleCallExecution({
-    attemptId: resumedInput.attemptId,
-    callId: "call",
-    effectId: resumedInput.effectId,
-    modelOutput: { type: "json", value: { exitCode: 0, stdout: "removed" } },
-    outcome: "completed",
-    output,
-  });
+    const resumedSession = new StoredRuntimeSession("session", journal);
+    const resumedExecution = execution(resumedSession, 2);
+    const changed = createTestExecutor("full-access");
+    const stale = await changed.freezePlan((await resumedSession.load()).view, "call", [], "changed-policy");
+    assert.equal(stale.decision.type, "deny");
+    await changed.close();
+    const resumedExecutor = createTestExecutor("ask-for-approval");
+    const resumedPlan = await resumedExecutor.freezePlan((await resumedSession.load()).view, "call", [], "policy");
+    assert.ok(Object.isFrozen(resumedPlan.input));
+    assert.ok(Object.isFrozen(resumedPlan.authority));
+    assert.equal(resumedPlan.policyRevision, "policy");
+    assert.deepEqual(resumedPlan.authority, firstPlan.authority);
+    const resumedInput = executionInput(resumedPlan);
+    await resumedExecution.planCallExecution({ ...resumedInput, decision: resumedPlan.decision });
+    assert.equal((await resumedExecution.claimCallEffect({ ...resumedInput, effectInput: input })).type, "claimed");
+    const permit = await resumedExecution.permitCallExecution(resumedInput);
+    assert.throws(() => assertPermittedAction(permit, "another-call", resumedPlan), /permit does not match/);
+    assert.throws(
+      () => assertPermittedAction(permit, "call", { ...resumedPlan, authority: {} }),
+      /permit does not match/,
+    );
+    let invocations = 0;
+    const output = await resumedExecutor.tools.executeTerminal(permit, input, undefined, async (_command, attempt) => {
+      invocations += 1;
+      assert.equal(attempt.sandboxed, !("sandbox_permissions" in input));
+      if ("sandbox_permissions" in input) assert.deepEqual(attempt.permissionProfile, { type: "disabled" });
+      return { type: "exit", exitCode: 0, stdout: "removed", stderr: "" };
+    });
+    await resumedExecution.settleCallExecution({
+      attemptId: resumedInput.attemptId,
+      callId: "call",
+      effectId: resumedInput.effectId,
+      modelOutput: { type: "json", value: { exitCode: 0, stdout: "removed" } },
+      outcome: "completed",
+      output,
+    });
 
-  const settled = (await resumedSession.load()).view;
-  assert.equal(invocations, 1);
-  assert.equal(settled.calls.call?.outcome, "completed");
-  assert.equal(Object.values(settled.attempts).length, 1);
-  assert.equal(Object.values(settled.effects).length, 1);
+    const settled = (await resumedSession.load()).view;
+    assert.equal(invocations, 1);
+    assert.equal(settled.calls.call?.outcome, "completed");
+    assert.equal(Object.values(settled.attempts).length, 1);
+    assert.equal(Object.values(settled.effects).length, 1);
 
-  const replayExecution = execution(new StoredRuntimeSession("session", journal), 3);
-  await replayExecution.planCallExecution({ ...resumedInput, decision: resumedPlan.decision });
-  assert.equal((await replayExecution.claimCallEffect({ ...resumedInput, effectInput: input })).type, "replay");
-  assert.equal(invocations, 1);
-  await resumedExecutor.close();
-});
+    const replayExecution = execution(new StoredRuntimeSession("session", journal), 3);
+    await replayExecution.planCallExecution({ ...resumedInput, decision: resumedPlan.decision });
+    assert.equal((await replayExecution.claimCallEffect({ ...resumedInput, effectInput: input })).type, "replay");
+    assert.equal(invocations, 1);
+    await resumedExecutor.close();
+  });
+}
 
 test("risk-based approval maps reviewer approve, deny, and escalate before execution", async () => {
   const policy = new ExecPolicy([{ prefix: ["echo"], decision: "prompt", reason: "rule requires review" }]);
@@ -321,6 +330,35 @@ test("risk-based approval maps reviewer approve, deny, and escalate before execu
       authority: plan.authority,
       policyRevision: "policy",
     });
+    await executor.close();
+  }
+});
+
+test("explicit escalation reviews the native authority under each authorization mode", async () => {
+  const input = { command: "docker version", sandbox_permissions: "require_escalated" };
+  for (const [mode, decision] of [
+    ["ask-for-approval", "approval"],
+    ["risk-based-approval", "deny"],
+    ["full-access", "allow"],
+  ] as const) {
+    const requests: Parameters<ApprovalReviewer["review"]>[0][] = [];
+    const executor = createTestExecutor(mode, {
+      approvalReviewer: reviewer(
+        {
+          outcome: "deny",
+          riskLevel: "high",
+          userAuthorization: "low",
+          reason: "declined",
+        },
+        requests,
+      ),
+    });
+    const { session } = await callFixture(input);
+    const plan = await executor.freezePlan((await session.load()).view, "call", [], "policy");
+    assert.equal(plan.decision.type, decision);
+    assert.deepEqual(plan.authority, { toolName: "bash", permissionProfile: { type: "disabled" }, sandboxed: false });
+    assert.equal(requests.length, mode === "risk-based-approval" ? 1 : 0);
+    if (requests.length) assert.deepEqual(requests[0]?.action.authority, plan.authority);
     await executor.close();
   }
 });

@@ -31,7 +31,6 @@ export interface ToolRuntime {
   readonly effectClass: "read" | "write" | "destructive" | "unknown";
   readonly concurrency: "shared" | "exclusive";
   readonly executionKind: "physical" | "journal-native";
-  readonly policyReviewChangeId?: string;
   invoke?(
     input: unknown,
     permit: ExecutionPermit,
@@ -291,7 +290,6 @@ class ToolOrchestrator implements ExecutionPlane {
     return {
       execution: {
         callId: runtime.callId,
-        ...(runtime.policyReviewChangeId ? { policyReviewChangeId: runtime.policyReviewChangeId } : {}),
         authority: frozen.authority,
         action: frozen.action,
         effectClass: runtime.effectClass,

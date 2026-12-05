@@ -20,6 +20,7 @@ import {
 } from "./file-access.js";
 import {
   applyAdditionalPermissions,
+  permissionProfileHasDeniedReads,
   validateAdditionalPermissions,
   type AdditionalPermissionProfile,
   type PermissionProfile,
@@ -74,19 +75,23 @@ export class ToolPolicy {
 
   bash(input: BashCommandArgs) {
     const requirement = this.rules.requirement({
+      sandboxPermissions: input.sandbox_permissions,
       command: input.command,
       authorizationMode: this.mode,
       permissionProfile: this.profile,
     });
     if (requirement.type === "forbidden") throw new Error(requirement.reason);
-    const profile = this.profile;
+    const escalated = input.sandbox_permissions === "require_escalated" && this.profile.type !== "disabled";
+    if (escalated && (this.profile.type === "external" || permissionProfileHasDeniedReads(this.profile)))
+      throw new Error("The executor cannot run outside the command sandbox while preserving mandatory restrictions");
     const bypass = requirement.type === "skip" && requirement.bypassSandbox;
+    const profile = escalated || bypass ? ({ type: "disabled" } as const) : this.profile;
     return {
       requirement,
       authority: {
         toolName: "bash" as const,
         permissionProfile: profile,
-        sandboxed: profile.type !== "disabled" && !bypass,
+        sandboxed: profile.type !== "disabled",
       },
     };
   }

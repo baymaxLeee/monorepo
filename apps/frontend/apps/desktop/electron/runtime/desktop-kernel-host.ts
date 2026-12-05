@@ -155,7 +155,6 @@ export class DesktopKernelHost
   #config: InferenceConfig;
   #preparedSettingsRevision: number;
   #providerBoundaryOrdinal = 0;
-  readonly #policyReviewChangeIds = new Map<string, string>();
   readonly operations: OperationRegistry;
 
   private constructor(
@@ -570,7 +569,6 @@ export class DesktopKernelHost
         return { usage: runtimeTokenUsage(value.usage), value };
       },
     });
-    this.#policyReviewChangeIds.set(request.toolCallId, changeId);
     return tracked.value;
   }
 
@@ -674,9 +672,6 @@ export class DesktopKernelHost
       ),
       policyRevision: executionPolicyRevision(this.frozenSettings, settings.authorizationMode),
       authorizationMode: settings.authorizationMode,
-      ...(this.#policyReviewChangeIds.has(callId)
-        ? { policyReviewChangeId: this.#policyReviewChangeIds.get(callId)! }
-        : {}),
     };
   }
 

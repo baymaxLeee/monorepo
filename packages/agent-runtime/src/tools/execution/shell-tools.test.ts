@@ -14,7 +14,14 @@ const launch = {
   escalated: false,
 };
 
-test("Bash schema rejects model-authored sandbox escalation and retry lineage", () => {
+test("Bash accepts a per-command escalation request and rejects invalid permission inputs", () => {
+  const request = {
+    command: "docker version",
+    sandbox_permissions: "require_escalated",
+    justification: "Read the Docker daemon version",
+  };
+  assert.deepEqual(bashArgs.parse(request), request);
+  assert.equal(bashArgs.safeParse({ ...request, command: undefined, session_id: 1 }).success, false);
   for (const field of ["sandbox_permissions", "additional_permissions", "retry_of", "justification"] as const) {
     assert.equal(bashArgs.safeParse({ command: "curl https://example.com", [field]: "model-value" }).success, false);
   }

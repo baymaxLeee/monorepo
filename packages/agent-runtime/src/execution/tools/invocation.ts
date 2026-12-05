@@ -91,7 +91,7 @@ export class ToolInvocation {
           }),
           sandboxed: authority.sandboxed,
           permissionProfile: authority.permissionProfile,
-          escalated: false,
+          escalated: !authority.sandboxed && this.currentProfile().type !== "disabled",
         },
       },
       (io) =>

@@ -9,7 +9,6 @@ import { SessionExecution } from "../session/execution.js";
 import { StoredRuntimeSession } from "../session/journal-session.js";
 import { approvalBinding, approvedClearance } from "../session/machine/clearance.js";
 import { fact, transition } from "../session/machine/commit.js";
-import { modelRunSettledFacts } from "../session/machine/facts.js";
 import {
   admitAndSettleResponse,
   canonicalApprovalRequest,
@@ -98,67 +97,6 @@ class MemoryJournal implements RuntimeSessionStore<SessionView> {
     return this.append(sessionId, position, commit);
   }
 }
-
-test("policy review ContextChange settles atomically with its Call policy decision", async () => {
-  const journal = new MemoryJournal();
-  const session = new StoredRuntimeSession("session", journal);
-  const callInput = { command: "publish" };
-  await session.transition({ at: "2026-12-02T00:00:00.000Z", commitId: "reviewed-call" }, () =>
-    transition([
-      fact("session.started", {}),
-      fact("turn.started", { cause: { policy: "test" }, follows: null, turnId: "turn" }),
-      fact("model.requested", { modelRunId: "model", owner: { turnId: "turn" }, settingsRevision: 1 }),
-      fact("model.started", { attempt: 0, modelId: "test-model", modelRunId: "model" }),
-      fact("call.requested", {
-        callId: "call",
-        capability: { kind: "tool", name: "publish" },
-        catalogRevision: "catalog",
-        executionOwner: "runtime",
-        input: callInput,
-        inputDigest: canonicalDigest(callInput),
-        ordinal: 0,
-        owner: { modelRunId: "model" },
-      }),
-      ...modelRunSettledFacts({ modelRunId: "model", outcome: "completed" }),
-      fact("context.started", { changeId: "review", kind: "policy-review", turnId: "turn" }),
-      fact("model.requested", {
-        modelRunId: "review:model:0",
-        owner: { changeId: "review" },
-        settingsRevision: 1,
-      }),
-      fact("model.started", { attempt: 0, modelId: "reviewer", modelRunId: "review:model:0" }),
-      ...modelRunSettledFacts({ modelRunId: "review:model:0", outcome: "completed" }),
-    ]),
-  );
-  const execution = new SessionExecution(
-    session.forTurnAttempt("turn", 1),
-    "turn",
-    1,
-    "catalog",
-    "policy",
-    "sandbox",
-    "workspace",
-    "ask-for-approval",
-    testEnvironment,
-  );
-
-  await execution.planCallExecution({
-    action: callInput,
-    authority: { publish: true },
-    callId: "call",
-    effectClass: "write",
-    operationId: "call",
-    policy: "policy",
-    policyReviewChangeId: "review",
-    decision: { type: "allow", policy: "risk-based" },
-    at: "2026-12-02T00:00:01.000Z",
-  });
-
-  const committedTypes = journal.appended.at(-1)?.line.facts.map((entry) => entry.type);
-  assert.ok(committedTypes?.includes("attempt.started"));
-  assert.ok(committedTypes?.includes("context.settled"));
-  assert.equal((await session.load()).view.contextChanges.review?.status, "settled");
-});
 
 function approvalInteractionFacts(subjectRevision: number) {
   const input = { path: "note.txt" };

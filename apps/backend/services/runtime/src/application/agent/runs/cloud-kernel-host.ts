@@ -110,7 +110,6 @@ export class CloudKernelHost
   #reasoningEffort: ReasoningEffort;
   #preparedSettings: ModelRunSettings;
   #providerBoundaryOrdinal = 0;
-  readonly #policyReviewChangeIds = new Map<string, string>();
   readonly operations: OperationRegistry;
   #disposed = false;
 
@@ -248,9 +247,6 @@ export class CloudKernelHost
       messages: await projectSessionModelMessages(scope.view, this.#fileProjection(scope.signal ?? this.#input.signal)),
       policyRevision: executionPolicyRevision(this.frozenSettings, settings.authorizationMode),
       authorizationMode: settings.authorizationMode,
-      ...(this.#policyReviewChangeIds.has(callId)
-        ? { policyReviewChangeId: this.#policyReviewChangeIds.get(callId)! }
-        : {}),
     };
   }
 
@@ -478,7 +474,6 @@ export class CloudKernelHost
         return { usage: runtimeTokenUsage(value.usage), value };
       },
     });
-    this.#policyReviewChangeIds.set(request.toolCallId, changeId);
     return tracked.value;
   }
 

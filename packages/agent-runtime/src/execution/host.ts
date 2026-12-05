@@ -14,7 +14,6 @@ export interface CallContext {
   readonly catalogRevision: string;
   readonly policyRevision: string;
   readonly authorizationMode: AuthorizationMode;
-  readonly policyReviewChangeId?: string;
 }
 
 export interface ToolRegistryHostInput {
@@ -82,7 +81,6 @@ export class ToolRegistryHost implements ExecutionHost {
       effectClass: effectClass(manifest),
       concurrency: manifest.planning.parallelizable === true ? "shared" : "exclusive",
       executionKind: journalNative ? "journal-native" : "physical",
-      ...(context.policyReviewChangeId ? { policyReviewChangeId: context.policyReviewChangeId } : {}),
       invoke: async (value, permit, signal, dispatched) => {
         if (journalNative) throw new Error(`Journal-native Call ${callId} cannot enter physical execution`);
         const execute = definition.execute;

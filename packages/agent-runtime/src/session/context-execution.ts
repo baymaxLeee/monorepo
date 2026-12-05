@@ -1,7 +1,7 @@
 import type { RuntimeTokenUsage } from "../context/usage.js";
 import type { Usage } from "../protocol/session-events/envelope.js";
 import type { RuntimeTurnAttemptSession } from "./journal-session.js";
-import { transition } from "./machine/commit.js";
+import { fact, transition } from "./machine/commit.js";
 import { failChange, settleContextModelRun, startChange, startContextModelRun } from "./machine/context-changes.js";
 import { errorInfo, modelRunSettledFacts } from "./machine/facts.js";
 
@@ -77,7 +77,18 @@ export class RuntimeContextChangeExecution {
       await this.session.transition({ at: new Date().toISOString(), commitId: `${modelRunId}:completed` }, (view) =>
         view.modelRuns[modelRunId]?.status === "settled"
           ? { replayOf: modelRunId }
-          : transition(settleContextModelRun({ modelRunId, usage: usage(result.usage) })),
+          : transition([
+              ...settleContextModelRun({ modelRunId, usage: usage(result.usage) }),
+              ...(this.options.kind === "policy-review"
+                ? [
+                    fact("context.settled", {
+                      changeId: this.changeId,
+                      kind: "policy-review",
+                      outcome: "completed",
+                    }),
+                  ]
+                : []),
+            ]),
       );
       return result;
     } catch (error) {

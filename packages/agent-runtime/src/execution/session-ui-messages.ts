@@ -767,7 +767,7 @@ export function* committedSessionChunks(
           approvalId: interaction.interactionId,
           reason: interaction.request.prompt,
         };
-      } else {
+      } else if (interaction.outcome === "accepted" || interaction.outcome === "declined") {
         yield {
           type: "tool-approval-response",
           approvalId: interaction.interactionId,

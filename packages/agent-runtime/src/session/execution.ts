@@ -111,8 +111,6 @@ export interface RuntimeModelRunResult {
 
 export interface RuntimeCallExecutionInput {
   readonly callId: string;
-  /** ContextChange containing the automatic policy-review ModelRun, if any. */
-  readonly policyReviewChangeId?: string;
   /** Kernel-owned identity. Omitted only for the first Attempt of a Call. */
   readonly attemptId?: string;
   /** Kernel-owned identity. Omitted only for the first Effect of a Call. */
@@ -521,25 +519,6 @@ export class SessionExecution {
           : `${input.decision.interactionId}:approval-opened`
         : `${attemptId}:${input.decision.type}:planned`;
     return this.session.transition({ at: input.at ?? isoNow(), commitId }, (view) => {
-      const withPolicyReviewSettlement = (planned: Transition): Transition => {
-        if (input.policyReviewChangeId === undefined) return planned;
-        const context = view.contextChanges[input.policyReviewChangeId];
-        if (context === undefined) {
-          throw new Error(`Policy review ContextChange ${input.policyReviewChangeId} does not exist`);
-        }
-        if (context.kind !== "policy-review") {
-          throw new Error(`ContextChange ${input.policyReviewChangeId} is not a policy review`);
-        }
-        if (context.status === "settled") return planned;
-        return transition([
-          ...commitTransitions([planned]),
-          fact("context.settled", {
-            changeId: input.policyReviewChangeId,
-            kind: "policy-review",
-            outcome: "completed",
-          }),
-        ]);
-      };
       const existing = view.attempts[attemptId];
       if (existing?.callId === input.callId) {
         return { replayOf: attemptId };
@@ -569,27 +548,23 @@ export class SessionExecution {
           // approval-opening commit identity; the next plan pass resumes it
           // under the Attempt-owned identity.
           if (!approvalAcceptedAtPlanStart) return { replayOf: exact.interactionId };
-          return withPolicyReviewSettlement(
-            resumeApprovedExecution(view, {
-              attemptId,
-              callId: input.callId,
-              turnAttemptEpoch: this.turnAttemptEpoch,
-            }),
-          );
+          return resumeApprovedExecution(view, {
+            attemptId,
+            callId: input.callId,
+            turnAttemptEpoch: this.turnAttemptEpoch,
+          });
         }
         if (input.policy !== this.policyRevision) {
           throw new Error(
             `Call ${input.callId} policy revision ${input.policy} does not match current revision ${this.policyRevision}`,
           );
         }
-        return withPolicyReviewSettlement(
-          planExecution(view, {
-            attemptId,
-            decision: input.decision,
-            plan,
-            turnAttemptEpoch: this.turnAttemptEpoch,
-          }),
-        );
+        return planExecution(view, {
+          attemptId,
+          decision: input.decision,
+          plan,
+          turnAttemptEpoch: this.turnAttemptEpoch,
+        });
       }
       if (input.decision.type === "permission-grant") {
         const exact = view.interactions[input.decision.interactionId];
@@ -600,14 +575,12 @@ export class SessionExecution {
           `Call ${input.callId} policy revision ${input.policy} does not match current revision ${this.policyRevision}`,
         );
       }
-      return withPolicyReviewSettlement(
-        planExecution(view, {
-          attemptId,
-          decision: input.decision,
-          plan,
-          turnAttemptEpoch: this.turnAttemptEpoch,
-        }),
-      );
+      return planExecution(view, {
+        attemptId,
+        decision: input.decision,
+        plan,
+        turnAttemptEpoch: this.turnAttemptEpoch,
+      });
     });
   }
 

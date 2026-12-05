@@ -23,7 +23,7 @@ import { SessionExecution } from "../execution.js";
 import { StoredRuntimeSession } from "../journal-session.js";
 import { fact, transition } from "../machine/commit.js";
 import { canonicalApprovalRequest } from "../machine/responses.js";
-import { admitAndReceive } from "../machine/transitions.js";
+import { admitAndReceive, completeTurn } from "../machine/transitions.js";
 import { decideSessionAction } from "./decision.js";
 import { bootQueuedOwner } from "./owner-boot.js";
 import type { SessionHostPorts } from "./ports.js";
@@ -688,6 +688,33 @@ test("context compaction claims a durable boundary after its ModelRun starts and
   assert.equal(view.modelRuns["context-1:model:0"]?.status, "settled");
   assert.deepEqual(view.modelRuns["context-1:model:0"]?.owner, { changeId: "context-1" });
   assert.equal(view.modelRuns["context-1:model:0"]?.usage?.inputTokens, 100);
+});
+
+test("policy review settles its ContextChange with its completed ModelRun", async () => {
+  const session = new StoredRuntimeSession("session", new MemoryJournal());
+  await session.transition({ at: "2026-12-02T00:00:00.000Z", commitId: "turn-1" }, () =>
+    transition([
+      fact("session.started", {}),
+      fact("turn.started", { cause: { policy: "test" }, follows: null, turnId: "turn-1" }),
+    ]),
+  );
+  const context = new RuntimeContextChangeExecution(session.forTurnAttempt("turn-1", 1), "review-1", "turn-1", {
+    kind: "policy-review",
+  });
+
+  await context.runModel({
+    modelId: "reviewer",
+    settingsRevision: 1,
+    claim: async () => undefined,
+    invoke: async () => ({
+      usage: { inputTokens: 20, outputTokens: 4, cachedInputTokens: 0, reasoningTokens: 0, totalTokens: 24 },
+    }),
+  });
+
+  const view = (await session.load()).view;
+  assert.equal(view.modelRuns["review-1:model:0"]?.outcome, "completed");
+  assert.equal(view.contextChanges["review-1"]?.outcome, "completed");
+  assert.doesNotThrow(() => completeTurn(view, "turn-1"));
 });
 
 test("context compaction restores its ModelRun ordinal and interrupts an orphan before resampling", async () => {

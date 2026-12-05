@@ -61,6 +61,10 @@ function propose(call: ToolPlanInput, input: unknown, policy: ToolPolicy, comman
       authority,
       requirement,
       action: original,
+      details:
+        command.sandbox_permissions === "require_escalated"
+          ? ["Execution outside the command sandbox", JSON.stringify(command)]
+          : undefined,
       category: requirement.type === "needs-human-approval" ? "dangerous-command" : "exec-policy-rule",
     };
   }

@@ -36,9 +36,9 @@ export async function reviewAction(
       action,
       messages,
     })
-    .catch(() => ({
+    .catch((error: unknown) => ({
       outcome: "error" as const,
-      reason: "reviewer unavailable",
+      reason: `reviewer invocation for ${toolCallId} failed (${error instanceof Error ? error.name : "unknown error"})`,
     }));
   switch (reviewed.outcome) {
     case "approve":
