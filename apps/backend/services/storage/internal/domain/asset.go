@@ -3,18 +3,18 @@ package domain
 import "time"
 
 type Asset struct {
-	ID, State                 string
-	CurrentRevisionID         string
-	BlockingClaimCount        int64
-	CandidateAt, DeleteAfter  *time.Time
-	StateVersion              int64
-	CreatedAt, UpdatedAt      time.Time
+	ID, State                string
+	CurrentRevisionID        string
+	BlockingClaimCount       int64
+	CandidateAt, DeleteAfter *time.Time
+	StateVersion             int64
+	CreatedAt, UpdatedAt     time.Time
 }
 
 type Revision struct {
 	ID, AssetID, BlobID, Filename, MediaType, SHA256 string
-	RevisionNumber, SizeBytes                         int64
-	CreatedAt                                         time.Time
+	RevisionNumber, SizeBytes                        int64
+	CreatedAt                                        time.Time
 }
 
 type ClaimKind string

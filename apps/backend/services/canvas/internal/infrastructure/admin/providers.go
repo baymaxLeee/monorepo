@@ -11,17 +11,17 @@ import (
 )
 
 type Provider struct {
-	ID                 string         `json:"id"`
-	Model              string         `json:"model"`
-	ProviderKind       string         `json:"provider_kind"`
-	BaseURL            string         `json:"base_url"`
-	APIKey             string         `json:"api_key"`
-	Pricing            *Pricing       `json:"pricing"`
-	ContextWindow      int64          `json:"context_window"`
-	MaxOutputTokens    int64          `json:"max_output_tokens"`
-	SupportsImageInput bool           `json:"supports_image_input"`
-	IsDefault          bool           `json:"is_default"`
-	IsEnabled          bool           `json:"is_enabled"`
+	ID                 string   `json:"id"`
+	Model              string   `json:"model"`
+	ProviderKind       string   `json:"provider_kind"`
+	BaseURL            string   `json:"base_url"`
+	APIKey             string   `json:"api_key"`
+	Pricing            *Pricing `json:"pricing"`
+	ContextWindow      int64    `json:"context_window"`
+	MaxOutputTokens    int64    `json:"max_output_tokens"`
+	SupportsImageInput bool     `json:"supports_image_input"`
+	IsDefault          bool     `json:"is_default"`
+	IsEnabled          bool     `json:"is_enabled"`
 }
 
 type Pricing struct {
