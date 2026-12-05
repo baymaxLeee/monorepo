@@ -461,6 +461,48 @@ describe.skipIf(process.platform !== "darwin")("macOS OS boundary and process ow
     expect(result).toMatchObject({ type: "exit", exitCode: 0 });
   });
 
+  it("runs full-access commands without an inherited Seatbelt policy", async () => {
+    const result = await sandbox.execute(
+      { ...attempt(), sandboxed: false, permissionProfile: { type: "disabled" } },
+      "/usr/bin/sandbox-exec",
+      ["-p", "(version 1)(allow default)", "/usr/bin/true"],
+    );
+    expect(result).toMatchObject({ type: "exit", exitCode: 0 });
+  });
+
+  it("lets full-access commands reach host Unix sockets directly", async () => {
+    const socket = join(directory, "host-service.sock");
+    const server = createServer((_request, response) => response.end("host-service"));
+    await new Promise<void>((resolve) => {
+      server.listen(socket, resolve);
+    });
+    try {
+      const result = await sandbox.execute(
+        { ...attempt(), sandboxed: false, permissionProfile: { type: "disabled" } },
+        "/usr/bin/curl",
+        ["--unix-socket", socket, "--max-time", "2", "http://localhost"],
+      );
+      expect(result).toMatchObject({ type: "exit", exitCode: 0, stdout: "host-service" });
+    } finally {
+      await new Promise<void>((resolve) => {
+        server.close(() => resolve());
+      });
+    }
+  });
+
+  it("runs full-access file helpers with current-user filesystem authority", async () => {
+    const target = join(sandbox.options.root, "control", "native-file-tool.txt");
+    const result = await sandbox.file(
+      { type: "disabled" },
+      { operation: "write", path: target, content: "native", expectedHash: null },
+      undefined,
+      undefined,
+      "/",
+    );
+    expect(result).toMatchObject({ hash: expect.stringMatching(/^[a-f0-9]{64}$/u) });
+    await expect(readFile(target, "utf8")).resolves.toBe("native");
+  });
+
   it("protects control data even inside an authorized directory", async () => {
     const result = await run("/bin/cat", [join(sandbox.options.root, "control/secret")]);
     expect(result).toMatchObject({ type: "exit" });

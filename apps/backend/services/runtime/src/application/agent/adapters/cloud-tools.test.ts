@@ -97,14 +97,10 @@ test("cloud adapters derive sandbox enforcement from the authorization mode", as
   try {
     assert.deepEqual(unrestricted.environment.permissions, {
       profileId: ":danger-full-access",
-      enforcement: "managed",
+      enforcement: "disabled",
       authorizationMode: "full-access",
     });
-    assert.deepEqual(unrestricted.permissionProfile, {
-      type: "managed",
-      fileSystem: { type: "unrestricted" },
-      network: { type: "public" },
-    });
+    assert.deepEqual(unrestricted.permissionProfile, { type: "disabled" });
   } finally {
     await unrestricted.dispose();
   }

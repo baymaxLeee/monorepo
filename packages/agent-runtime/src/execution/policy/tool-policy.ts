@@ -94,7 +94,7 @@ export class ToolPolicy {
   file(toolName: FileToolName, input: unknown) {
     const policy = this.settings.fileSystemPolicy;
     if (!policy) throw new Error("execution host does not expose model file tools");
-    const accesses = fileToolAccesses(toolName, input, policy);
+    const accesses = fileToolAccesses(toolName, input, policy, this.profile);
     const decisions = accesses.map((access) => permissionProfileFileAccess(this.profile, access));
     if (decisions.includes("denied"))
       throw new FilePolicyError("file access is denied by the active permission profile");

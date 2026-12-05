@@ -29,9 +29,11 @@ Federation remote. Browser product UI remains in Platform/Chat.
 - Only an authorized native directory selection may import a plugin. Resolve
   personal installs under authenticated identity scope and pass platform choices
   to Admin.
-- Persist local history atomically outside workspaces. Shell/file execution uses
-  Seatbelt and cleans detached descendants on cancellation or parent death; never
-  fall back to unrestricted execution. Linux and Windows refuse local execution.
+- Persist local history atomically outside workspaces. Managed shell/file
+  execution uses Seatbelt; `full-access` follows the shared Codex-compatible
+  disabled profile and launches natively as the current user. Both paths retain
+  process ownership and clean descendants on cancellation or parent death. Linux
+  and Windows refuse local execution.
 
 Run `just test frontend/desktop`, `just build desktop`, `just app` and
 `just desktop-package` as affected. Native integration requires macOS; development

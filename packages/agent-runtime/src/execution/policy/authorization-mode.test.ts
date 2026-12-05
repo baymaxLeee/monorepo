@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { compileAuthorizationMode, permissionProfileIdForAuthorizationMode } from "./authorization-mode.js";
+import {
+  compileAuthorizationMode,
+  permissionProfileForAuthorizationMode,
+  permissionProfileIdForAuthorizationMode,
+} from "./authorization-mode.js";
+import { compilePermissionProfile } from "./permissions.js";
 
 test("the three product modes are the only authorization source of truth", () => {
   const ask = compileAuthorizationMode("ask-for-approval");
@@ -17,4 +22,11 @@ test("the three product modes are the only authorization source of truth", () =>
   assert.equal(permissionProfileIdForAuthorizationMode("ask-for-approval"), ":workspace");
   assert.equal(permissionProfileIdForAuthorizationMode("risk-based-approval"), ":workspace");
   assert.equal(permissionProfileIdForAuthorizationMode("full-access"), ":danger-full-access");
+  assert.deepEqual(
+    permissionProfileForAuthorizationMode(
+      "full-access",
+      compilePermissionProfile(":workspace", { workspaceRoot: "/workspace" }).profile,
+    ),
+    { type: "disabled" },
+  );
 });

@@ -15,11 +15,7 @@ test("built-in permission profiles compile to runtime enforcement variants", () 
 
   assert.equal(readOnly.profile.type, "managed");
   assert.equal(workspace.profile.type, "managed");
-  assert.deepEqual(danger.profile, {
-    type: "managed",
-    fileSystem: { type: "unrestricted" },
-    network: { type: "public" },
-  });
+  assert.deepEqual(danger.profile, { type: "disabled" });
   if (workspace.profile.type !== "managed" || workspace.profile.fileSystem.type !== "restricted") {
     throw new Error("workspace profile must be managed and restricted");
   }

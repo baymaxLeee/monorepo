@@ -110,7 +110,12 @@ function stringField(input: Record<string, unknown>, name: string): string {
   return value;
 }
 
-export function fileToolAccesses(toolName: FileToolName, input: unknown, policy: FileSystemPolicy): FileAccess[] {
+export function fileToolAccesses(
+  toolName: FileToolName,
+  input: unknown,
+  policy: FileSystemPolicy,
+  profile: PermissionProfile,
+): FileAccess[] {
   let resolved: FileAccess[];
   if (toolName === "apply_patch") {
     if (typeof input !== "string") throw new Error("apply_patch requires a freeform patch");
@@ -125,6 +130,7 @@ export function fileToolAccesses(toolName: FileToolName, input: unknown, policy:
   }
   for (const access of resolved) {
     if (access.access === "write" && policy.immutableWriteRoots?.some((root) => pathContains(root, access.path))) {
+      if (profile.type === "disabled") continue;
       throw new FilePolicyError("file mutations cannot target a host-protected path");
     }
   }

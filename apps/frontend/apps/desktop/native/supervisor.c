@@ -1,8 +1,7 @@
-// Seatbelt is inherited even when a command changes its session/process group.
-// Give each command an unguessable policy marker and query that policy to find
-// its descendants. Parent-death monitoring does not depend on Electron cleanup.
-// sandbox_check SPI is also declared by WebKit's SandboxSPI.h; startup probes
-// must fail closed on macOS releases where these operations are unavailable.
+// Managed commands inherit Seatbelt even when they change session/process group,
+// so an unguessable policy marker identifies their descendants. Native commands
+// use a dedicated process group and never call sandbox_init. Parent-death
+// monitoring does not depend on Electron cleanup.
 #include <sys/event.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -24,12 +23,19 @@ static check_fn check_policy;
 static int filter;
 static const char *marker;
 static char *ownership_denial;
+static int native_mode;
+static pid_t owned_group;
 static int owned(pid_t pid) {
   if (pid == getpid()) return 0;
   return check_policy(pid, "mach-lookup", filter, marker) == 0 &&
     check_policy(pid, "mach-lookup", filter, ownership_denial) == 1;
 }
 static int stop_owned(void) {
+  if (native_mode) {
+    if (kill(-owned_group, SIGKILL) == 0) return 1;
+    if (errno == EPERM) return 0;
+    return errno == ESRCH ? 0 : -1;
+  }
   int capacity = proc_listallpids(NULL, 0) + 256;
   if (capacity <= 256) return -1;
   pid_t *pids = calloc((size_t)capacity, sizeof(pid_t));
@@ -48,17 +54,21 @@ static int stop_owned(void) {
 int main(int argc, char **argv) {
   if (argc < 4) return 64; // marker, profile, executable, arguments
   marker = argv[1];
-  size_t denial_size = strlen(marker) + sizeof(".ownership-denied");
-  ownership_denial = malloc(denial_size);
-  if (!ownership_denial) return 70;
-  snprintf(ownership_denial, denial_size, "%s.ownership-denied", marker);
-  void *library = dlopen("/usr/lib/libsandbox.dylib", RTLD_NOW);
-  if (!library) { fputs("libsandbox unavailable\n", stderr); return 70; }
-  check_policy = (check_fn)dlsym(library, "sandbox_check");
-  init_fn apply = (init_fn)dlsym(library, "sandbox_init_with_parameters");
-  const int *no_report = dlsym(library, "SANDBOX_CHECK_NO_REPORT");
-  if (!check_policy || !apply || !no_report) { fprintf(stderr, "sandbox API unavailable: %d %d %d\n", !!check_policy, !!apply, !!no_report); return 70; }
-  filter = 2 | *no_report; // SANDBOX_FILTER_GLOBAL_NAME
+  native_mode = strcmp(argv[2], "--native") == 0;
+  init_fn apply = NULL;
+  if (!native_mode) {
+    size_t denial_size = strlen(marker) + sizeof(".ownership-denied");
+    ownership_denial = malloc(denial_size);
+    if (!ownership_denial) return 70;
+    snprintf(ownership_denial, denial_size, "%s.ownership-denied", marker);
+    void *library = dlopen("/usr/lib/libsandbox.dylib", RTLD_NOW);
+    if (!library) { fputs("libsandbox unavailable\n", stderr); return 70; }
+    check_policy = (check_fn)dlsym(library, "sandbox_check");
+    apply = (init_fn)dlsym(library, "sandbox_init_with_parameters");
+    const int *no_report = dlsym(library, "SANDBOX_CHECK_NO_REPORT");
+    if (!check_policy || !apply || !no_report) { fprintf(stderr, "sandbox API unavailable: %d %d %d\n", !!check_policy, !!apply, !!no_report); return 70; }
+    filter = 2 | *no_report; // SANDBOX_FILTER_GLOBAL_NAME
+  }
   signal(SIGPIPE, SIG_IGN);
   int tty = strcmp(argv[3], "--pty") == 0;
   int program = tty ? 4 : 3;
@@ -68,12 +78,16 @@ int main(int argc, char **argv) {
   fcntl(queue, F_SETFD, FD_CLOEXEC);
   pid_t parent = getppid(), child = fork();
   if (child < 0) return 70;
+  owned_group = child;
   if (!child) {
     close(gate[1]); close(ready[0]); close(input[1]); close(queue);
     if (tty && (setsid() < 0 || ioctl(input[0], TIOCSCTTY, 0) < 0 ||
         dup2(input[0], STDOUT_FILENO) < 0 || dup2(input[0], STDERR_FILENO) < 0)) _exit(70);
-    char *error = NULL;
-    if (apply(argv[2], 0, NULL, &error)) { if (error) fputs(error, stderr); _exit(70); }
+    if (native_mode && !tty && setpgid(0, 0) < 0) _exit(70);
+    if (!native_mode) {
+      char *error = NULL;
+      if (apply(argv[2], 0, NULL, &error)) { if (error) fputs(error, stderr); _exit(70); }
+    }
     if (write(ready[1], "x", 1) != 1) _exit(70);
     close(ready[1]);
     char byte;
@@ -85,9 +99,16 @@ int main(int argc, char **argv) {
     _exit(127);
   }
   close(gate[0]); close(ready[1]); close(input[0]);
+  if (native_mode && !tty && setpgid(child, child) < 0 && errno != EACCES) {
+    kill(child, SIGKILL); close(gate[1]); waitpid(child, NULL, 0); return 70;
+  }
   char byte;
-  if (read(ready[0], &byte, 1) != 1 || !owned(child) || getppid() != parent) {
-    fprintf(stderr, "policy identity probe failed: %d %d\n", check_policy(child, "mach-lookup", filter, marker), check_policy(child, "mach-lookup", filter, ownership_denial)); kill(child, SIGKILL); close(gate[1]); waitpid(child, NULL, 0); return 70;
+  int ready_ok = read(ready[0], &byte, 1) == 1;
+  int identity_ok = ready_ok && (native_mode ? getpgid(child) == child : owned(child));
+  if (!ready_ok || !identity_ok || getppid() != parent) {
+    if (native_mode) fprintf(stderr, "native process group identity probe failed\n");
+    else fprintf(stderr, "policy identity probe failed: %d %d\n", check_policy(child, "mach-lookup", filter, marker), check_policy(child, "mach-lookup", filter, ownership_denial));
+    kill(child, SIGKILL); close(gate[1]); waitpid(child, NULL, 0); return 70;
   }
   close(ready[0]);
   struct kevent changes[4];

@@ -149,7 +149,7 @@ export function compilePermissionProfile(
     case BUILT_IN_PERMISSION_PROFILE_DANGER_FULL_ACCESS:
       return {
         id,
-        profile: { type: "managed", fileSystem: { type: "unrestricted" }, network: { type: "public" } },
+        profile: { type: "disabled" },
       };
     default: {
       const profile = context.profiles?.[id];

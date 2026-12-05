@@ -19,6 +19,8 @@ import {
 import { MAX_FILE_BYTES } from "./local-user-message";
 import { ManagedNetworkProxy } from "./runtime/network-proxy";
 
+const NATIVE_EXECUTION = "--native";
+
 export function within(root: string, target: string): boolean {
   const path = relative(root, target);
   return path === "" || (path !== ".." && !path.startsWith("../") && !isAbsolute(path));
@@ -44,12 +46,7 @@ export function seatbeltProfile(
     throw new Error("本地执行没有 external sandbox owner");
   }
   if (permissionProfile.type === "disabled") {
-    return [
-      "(version 1)",
-      "(allow default)",
-      `(allow mach-lookup (global-name ${quote(marker)}))`,
-      `(deny mach-lookup (global-name ${quote(ownershipDenial)}))`,
-    ].join("\n");
+    throw new Error("disabled permission profile must use native execution");
   }
   const protectedRules = protectedPaths.flatMap((path) => {
     const subtree = `(subpath ${quote(path)})`;
@@ -259,16 +256,19 @@ export class LocalSandbox {
             attempt.reviewNetwork,
           )
         : undefined;
-    const profile = seatbeltProfile(
-      this.options.root,
-      this.options.scratch,
-      [this.options.executable, dirname(this.options.fileWorker), ...(this.options.runtimePaths ?? [])],
-      this.options.protectedPaths,
-      effectiveProfile,
-      marker,
-      attempt.attachmentRoot,
-      networkProxy?.port,
-    );
+    const launchPolicy =
+      effectiveProfile.type === "disabled"
+        ? NATIVE_EXECUTION
+        : seatbeltProfile(
+            this.options.root,
+            this.options.scratch,
+            [this.options.executable, dirname(this.options.fileWorker), ...(this.options.runtimePaths ?? [])],
+            this.options.protectedPaths,
+            effectiveProfile,
+            marker,
+            attempt.attachmentRoot,
+            networkProxy?.port,
+          );
     let retainedOutput: WriteStream | undefined;
     let retainedOutputDone: Promise<void> | undefined;
     if (io && attempt.attachmentRoot) {
@@ -292,11 +292,15 @@ export class LocalSandbox {
       }
     }
     return new Promise<SandboxAttemptResult>((resolve, reject) => {
-      const child = spawn(this.options.supervisor, [marker, profile, ...(io?.tty ? ["--pty"] : []), command, ...args], {
-        cwd: workingDirectory,
-        stdio: ["pipe", "pipe", "pipe"],
-        env: commandEnvironment(this.environment, this.options.scratch, effectiveProfile, networkProxy?.url),
-      });
+      const child = spawn(
+        this.options.supervisor,
+        [marker, launchPolicy, ...(io?.tty ? ["--pty"] : []), command, ...args],
+        {
+          cwd: workingDirectory,
+          stdio: ["pipe", "pipe", "pipe"],
+          env: commandEnvironment(this.environment, this.options.scratch, effectiveProfile, networkProxy?.url),
+        },
+      );
       const decoders = { stdout: new StringDecoder("utf8"), stderr: new StringDecoder("utf8") };
       let stdout = "",
         stderr = "",

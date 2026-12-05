@@ -38,12 +38,5 @@ export function permissionProfileForAuthorizationMode(
   workspaceProfile: PermissionProfile,
 ): PermissionProfile {
   if (mode !== "full-access") return clonePermissionProfile(workspaceProfile);
-  if (workspaceProfile.type !== "managed") {
-    throw new Error("full-access requires a host-managed sandbox profile");
-  }
-  return {
-    type: "managed",
-    fileSystem: { type: "unrestricted" },
-    network: { type: "public" },
-  };
+  return { type: "disabled" };
 }
