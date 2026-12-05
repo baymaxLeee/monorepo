@@ -164,7 +164,7 @@ export async function compactTranscript(input: {
     } catch (error) {
       if (!isContextWindowExceeded(error) || cursor.offset !== 0 || messages.length - cursor.messageIndex <= 1)
         throw error;
-      // Match Codex local compaction: an overflow discards the oldest eligible
+      // On local compaction overflow, the compactor discards the oldest eligible
       // input item and retries the compactor. The already summarized prefix and
       // newest pending item remain protected.
       cursor = { messageIndex: cursor.messageIndex + 1, offset: 0 };

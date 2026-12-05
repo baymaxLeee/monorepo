@@ -21,7 +21,7 @@ export interface HostOperationResult<MODEL_OUTPUT = unknown> {
 
 /** Durable physical-operation registry. The Session journal remains the only
  * semantic state machine; this store only proves what the host actually ran. */
-export class CodexOperationRegistry {
+export class OperationRegistry {
   readonly incarnation = randomUUID();
 
   constructor(

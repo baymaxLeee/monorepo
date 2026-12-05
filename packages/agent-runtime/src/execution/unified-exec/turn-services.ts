@@ -2,7 +2,7 @@ import { CommandSessions } from "./command-sessions.js";
 import { ProcessManager } from "./process-manager.js";
 
 /** Terminal and process services owned by one live physical Turn owner. */
-export class CodexTurnServices {
+export class TurnServices {
   readonly commands = new CommandSessions();
   readonly processes = new ProcessManager();
 

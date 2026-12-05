@@ -22,10 +22,10 @@ import {
   type RuntimeTurnAttemptRecord,
   type RuntimeTurnAttemptSettlement,
 } from "../journal.js";
-import { createCodexExecutionPlane, type CodexExecutionPlane } from "../orchestrator.js";
+import { createExecutionPlane, type ExecutionPlane } from "../orchestrator.js";
 import { ExecPolicy } from "../policy/exec-policy.js";
 import { compilePermissionProfile } from "../policy/permissions.js";
-import { createCodexToolManifests } from "./registry.js";
+import { createToolManifests } from "./registry.js";
 
 const environment = {
   id: "test",
@@ -44,7 +44,7 @@ const environment = {
 } as const satisfies ExecutionEnvironment;
 
 function executor() {
-  return createCodexExecutionPlane({
+  return createExecutionPlane({
     authorizationMode: "ask-for-approval",
     workspacePermissionProfile: compilePermissionProfile(":workspace", { workspaceRoot: "/project" }).profile,
     fileSystemPolicy: { workspaceRoot: "/project", workingDirectory: "/project" },
@@ -65,7 +65,7 @@ function files() {
   };
 }
 
-function executable(manifests: ReturnType<typeof createCodexToolManifests>, name: string) {
+function executable(manifests: ReturnType<typeof createToolManifests>, name: string) {
   const definition = manifests.find((manifest) => manifest.name === name)?.tool as Tool<unknown, unknown> | undefined;
   assert.ok(definition?.execute);
   return (input: unknown, options: ToolExecutionOptions<unknown>) => definition.execute!(input, options);
@@ -132,8 +132,8 @@ class MemoryRuntimeStore implements RuntimeSessionStore<SessionView> {
 }
 
 async function executeDurably(
-  executionPlane: CodexExecutionPlane,
-  manifests: ReturnType<typeof createCodexToolManifests>,
+  executionPlane: ExecutionPlane,
+  manifests: ReturnType<typeof createToolManifests>,
   name: string,
   input: unknown,
   callId: string,
@@ -181,7 +181,7 @@ async function executeDurably(
   assert.equal((await execution.claimCallEffect(plan)).type, "claimed");
   const permit = await execution.permitCallExecution(plan);
   return executable(manifests, name)(planned.input, {
-    codexToolInvocation: executionPlane.tools,
+    toolInvocation: executionPlane.tools,
     context: undefined,
     executionPermit: permit,
     messages: [],
@@ -190,7 +190,7 @@ async function executeDurably(
 }
 
 test("execution hosts expose one authority request beside sandbox-backed shell and file manifests", () => {
-  const manifests = createCodexToolManifests({
+  const manifests = createToolManifests({
     environment,
     run: async () => ({ type: "exit", exitCode: 0, stdout: "", stderr: "" }),
     files: files(),
@@ -204,7 +204,7 @@ test("execution hosts expose one authority request beside sandbox-backed shell a
 });
 
 test("source refresh is an optional host capability", () => {
-  const manifests = createCodexToolManifests({
+  const manifests = createToolManifests({
     environment: {
       ...environment,
       location: "cloud",
@@ -228,7 +228,7 @@ test("source refresh is an optional host capability", () => {
 
 test("bash starts and resumes one retained terminal without a second model tool", async () => {
   const runtime = executor();
-  const manifests = createCodexToolManifests({
+  const manifests = createToolManifests({
     environment,
     run: async (_input, _attempt, _options, io) => {
       const stdin = new Promise<string>((resolve) => {
@@ -262,7 +262,7 @@ test("bash starts and resumes one retained terminal without a second model tool"
 test("host callbacks cannot contradict the advertised environment", () => {
   assert.throws(
     () =>
-      createCodexToolManifests({
+      createToolManifests({
         environment,
         run: async () => ({ type: "exit", exitCode: 0, stdout: "", stderr: "" }),
         files: files(),
@@ -275,7 +275,7 @@ test("host callbacks cannot contradict the advertised environment", () => {
 test("apply_patch reports exact committed changes when a later file mutation fails", async () => {
   const runtime = executor();
   const writes: string[] = [];
-  const manifests = createCodexToolManifests({
+  const manifests = createToolManifests({
     environment,
     run: async () => ({ type: "exit", exitCode: 0, stdout: "", stderr: "" }),
     files: {
@@ -307,7 +307,7 @@ test("apply_patch reports exact committed changes when a later file mutation fai
 test("apply_patch preserves committed changes when cancellation fences the returned result", async () => {
   const runtime = executor();
   let committed = false;
-  const manifests = createCodexToolManifests({
+  const manifests = createToolManifests({
     environment,
     run: async () => ({ type: "exit", exitCode: 0, stdout: "", stderr: "" }),
     files: {

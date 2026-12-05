@@ -37,14 +37,14 @@ export type CommandTermination =
   | { type: "sandbox-unavailable"; message: string }
   | { type: "sandbox-violation"; violation: SandboxViolation };
 
-export interface CodexCommandResult {
+export interface CommandResult {
   stdout: string;
   stderr: string;
   outputMetadata?: CommandOutputMetadata;
   termination: CommandTermination;
 }
 
-export function resultFromAttempt(result: SandboxAttemptResult): CodexCommandResult {
+export function resultFromAttempt(result: SandboxAttemptResult): CommandResult {
   const output = {
     stdout: result.stdout,
     stderr: result.stderr,

@@ -4,14 +4,13 @@
 
 一个 Runtime image 提供三个角色：
 
-- `runtime-server`（8015）：Hono、`/v1/sessions`、messages、shared Turn/Step host、AI SDK
-  单步模型调用与 Runtime local-call executor；
+- `runtime-server`（8015）：Hono、`/v1/sessions`、messages、云端 Turn 的领取、租约、恢复及 UIMessage 流。通过共享内核调用模型和执行工具；
 - `runtime-worker`（8011）：Nitro + Workflow durable Job；
 - `runtime-sandbox`（8014）：Docker/Kubernetes Sandbox controller，独立权限运行。
 
 Chat 只持有 Web 产品 conversation 元数据与 Runtime Session 映射。Runtime 业务数据使用 PostgreSQL `runtime`；Workflow World 使用独立的 `workflow` database 和官方迁移，不作为业务查询接口。
 
-一个用户任务在会话内保持同一逻辑 Turn ID。模型 Step、immutable ToolCall、
+一个用户任务在会话内保持同一逻辑 Turn ID。ModelRun、immutable ToolCall、
 ExecutionAttempt、Interaction/Response、PermissionGrant 与 ToolEffect 分别持久化；approval settlement
 唤醒原 Call，不由客户端重放 assistant message，也不要求模型产生权限重试调用。Call 在进入
 host code 前原子 claim effect，结果未知时 fail closed。

@@ -19,10 +19,10 @@ import { planToolCall } from "./planning/plan.js";
 import type { AuthorizationMode } from "./policy/authorization-mode.js";
 import { ToolPolicy, type ToolPolicySettings } from "./policy/tool-policy.js";
 import { sandboxDeniedSettlement } from "./sandbox/escalation.js";
-import { CodexToolInvocation, type NetworkConnectionReview } from "./tools/invocation.js";
-import type { CodexTurnServices } from "./unified-exec/turn-services.js";
+import { ToolInvocation, type NetworkConnectionReview } from "./tools/invocation.js";
+import type { TurnServices } from "./unified-exec/turn-services.js";
 
-export interface CodexToolRuntime {
+export interface ToolRuntime {
   readonly callId: string;
   readonly toolName: string;
   readonly messages: readonly ModelMessage[];
@@ -44,7 +44,7 @@ export interface CodexToolRuntime {
   ): Promise<{ readonly output: unknown; readonly modelOutput: RuntimeCallExecutionSettlement["modelOutput"] }>;
 }
 
-export interface CodexToolPlan {
+export interface ToolPlan {
   readonly execution: RuntimeCallExecutionInput;
   readonly decision: ExecutionPolicyDecision;
   readonly effectInput: unknown;
@@ -64,8 +64,8 @@ export type EffectInspection =
   | { readonly state: "cancelled"; readonly reason?: string }
   | { readonly state: "unknown"; readonly reason: { readonly code: string; readonly message: string } };
 
-export interface CodexExecutionHost {
-  resolveCall(callId: string, scope: SessionProgramScope): Promise<CodexToolRuntime>;
+export interface ExecutionHost {
+  resolveCall(callId: string, scope: SessionProgramScope): Promise<ToolRuntime>;
   inspectEffect(effect: EffectRow, scope: SessionProgramScope): Promise<EffectInspection>;
 }
 
@@ -131,8 +131,8 @@ function completedSettlement(
  * implementations and inspect operation evidence; they do not plan, approve,
  * normalize, settle, retry, or reconcile Calls.
  */
-export interface CodexExecutionPlane {
-  readonly tools: CodexToolInvocation;
+export interface ExecutionPlane {
+  readonly tools: ToolInvocation;
   activateAuthorizationMode(mode: AuthorizationMode): Promise<void>;
   freezePlan(
     view: Readonly<SessionView>,
@@ -140,46 +140,46 @@ export interface CodexExecutionPlane {
     messages: readonly ModelMessage[],
     policyRevision: string,
     mode?: AuthorizationMode,
-  ): ReturnType<CodexToolOrchestrator["freezePlan"]>;
-  plan(view: Readonly<SessionView>, runtime: CodexToolRuntime): Promise<CodexToolPlan>;
+  ): ReturnType<ToolOrchestrator["freezePlan"]>;
+  plan(view: Readonly<SessionView>, runtime: ToolRuntime): Promise<ToolPlan>;
   execute(
     callIds: readonly string[],
     turnId: string,
     scope: SessionProgramScope,
-    host: CodexExecutionHost,
+    host: ExecutionHost,
     dependencies: CallExecutionDependencies,
   ): Promise<"progressed" | "waiting">;
   dispatchClient(
     callIds: readonly string[],
     turnId: string,
     scope: SessionProgramScope,
-    host: CodexExecutionHost,
+    host: ExecutionHost,
     dependencies: CallExecutionDependencies,
   ): Promise<void>;
   reconcile(
     effect: EffectRow,
     scope: SessionProgramScope,
-    host: CodexExecutionHost,
+    host: ExecutionHost,
     execution: SessionExecution,
   ): Promise<"running" | "settled">;
   close(): Promise<void> | undefined;
 }
 
-export interface CodexExecutionPlaneSettings extends ToolPolicySettings {
-  readonly turnServices?: CodexTurnServices;
+export interface ExecutionPlaneSettings extends ToolPolicySettings {
+  readonly turnServices?: TurnServices;
   readonly approvalReviewer?: ApprovalReviewer;
 }
 
-class CodexToolOrchestrator implements CodexExecutionPlane {
-  readonly tools: CodexToolInvocation;
+class ToolOrchestrator implements ExecutionPlane {
+  readonly tools: ToolInvocation;
   private policy: ToolPolicy;
 
   constructor(
-    private readonly settings: CodexExecutionPlaneSettings,
+    private readonly settings: ExecutionPlaneSettings,
     reviewNetwork?: NetworkConnectionReview,
   ) {
     this.policy = new ToolPolicy(settings, settings.authorizationMode);
-    this.tools = new CodexToolInvocation(
+    this.tools = new ToolInvocation(
       settings.turnServices,
       () => this.policy.profile,
       settings.fileSystemPolicy?.workingDirectory,
@@ -280,7 +280,7 @@ class CodexToolOrchestrator implements CodexExecutionPlane {
     return { ...plan, policyRevision, operationId };
   }
 
-  async plan(view: Readonly<SessionView>, runtime: CodexToolRuntime): Promise<CodexToolPlan> {
+  async plan(view: Readonly<SessionView>, runtime: ToolRuntime): Promise<ToolPlan> {
     const frozen = await this.freezePlan(
       view,
       runtime.callId,
@@ -333,14 +333,14 @@ class CodexToolOrchestrator implements CodexExecutionPlane {
     callIds: readonly string[],
     turnId: string,
     scope: SessionProgramScope,
-    host: CodexExecutionHost,
+    host: ExecutionHost,
     dependencies: CallExecutionDependencies,
   ): Promise<"progressed" | "waiting"> {
     const runtimes = await Promise.all(callIds.map((callId) => host.resolveCall(callId, scope)));
     const plans = await Promise.all(runtimes.map((runtime) => this.plan(scope.view, runtime)));
-    const approvals: CodexToolPlan[] = [];
-    const ready: Array<{ execution: SessionExecution; plan: CodexToolPlan; input: RuntimeCallExecutionInput }> = [];
-    const prepare = async (plan: CodexToolPlan) => {
+    const approvals: ToolPlan[] = [];
+    const ready: Array<{ execution: SessionExecution; plan: ToolPlan; input: RuntimeCallExecutionInput }> = [];
+    const prepare = async (plan: ToolPlan) => {
       const execution = await dependencies.bindExecution(turnId, scope.view, plan.execution.callId);
       const input = executionInput(execution, scope.view, plan.execution);
       await execution.planCallExecution({ ...input, decision: plan.decision });
@@ -431,7 +431,7 @@ class CodexToolOrchestrator implements CodexExecutionPlane {
     callIds: readonly string[],
     turnId: string,
     scope: SessionProgramScope,
-    host: CodexExecutionHost,
+    host: ExecutionHost,
     dependencies: CallExecutionDependencies,
   ): Promise<void> {
     for (const callId of callIds) {
@@ -449,7 +449,7 @@ class CodexToolOrchestrator implements CodexExecutionPlane {
   async reconcile(
     effect: EffectRow,
     scope: SessionProgramScope,
-    host: CodexExecutionHost,
+    host: ExecutionHost,
     execution: SessionExecution,
   ): Promise<"running" | "settled"> {
     const inspection = await host.inspectEffect(effect, scope);
@@ -506,11 +506,11 @@ class CodexToolOrchestrator implements CodexExecutionPlane {
   }
 }
 
-export function createCodexExecutionPlane(
-  settings: CodexExecutionPlaneSettings,
+export function createExecutionPlane(
+  settings: ExecutionPlaneSettings,
   reviewNetwork?: NetworkConnectionReview,
-): CodexExecutionPlane {
-  return new CodexToolOrchestrator(settings, reviewNetwork);
+): ExecutionPlane {
+  return new ToolOrchestrator(settings, reviewNetwork);
 }
 
 function executionInput(

@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { canonicalDigest } from "#protocol/canonical.js";
 
-import { CODEX_EXECUTION_CONTRACT_REVISION } from "../../execution/contract.js";
+import { EXECUTION_CONTRACT_REVISION } from "../../execution/contract.js";
 import { emptySessionView, foldLine, type SessionView } from "../../protocol/session-projection/index.js";
 import { planExecution, resumeApprovedExecution, settleExecutionAttempt } from "./attempts.js";
 import { cascade } from "./cascade.js";
@@ -65,7 +65,7 @@ function executionPlan(authority: unknown) {
     operationId: "operation-1",
     effectClass: "write" as const,
     hostCapabilityDigest: "capability-1",
-    executionContractRevision: CODEX_EXECUTION_CONTRACT_REVISION,
+    executionContractRevision: EXECUTION_CONTRACT_REVISION,
     authorizationMode: "ask-for-approval" as const,
     environment: {
       id: "test",

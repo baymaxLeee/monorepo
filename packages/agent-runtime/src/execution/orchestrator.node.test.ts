@@ -24,8 +24,8 @@ import {
   type RuntimeTurnAttemptRecord,
   type RuntimeTurnAttemptSettlement,
 } from "./journal.js";
-import { createCodexExecutionPlane, type CodexExecutionPlane } from "./orchestrator.js";
-import type { CodexPlannedCall } from "./planning/plan.js";
+import { createExecutionPlane, type ExecutionPlane } from "./orchestrator.js";
+import type { PlannedCall } from "./planning/plan.js";
 import { ExecPolicy } from "./policy/exec-policy.js";
 import { permissionProfileFileAccess } from "./policy/file-access.js";
 import { compilePermissionProfile, type PermissionProfile } from "./policy/permissions.js";
@@ -88,11 +88,11 @@ class MemoryJournal implements RuntimeSessionStore<SessionView> {
   }
 }
 
-function codexExecutor(
+function createTestExecutor(
   authorizationMode: "ask-for-approval" | "risk-based-approval" | "full-access",
   options: { approvalReviewer?: ApprovalReviewer; execPolicy?: ExecPolicy } = {},
 ) {
-  return createCodexExecutionPlane({
+  return createExecutionPlane({
     authorizationMode,
     workspacePermissionProfile: workspace,
     fileSystemPolicy: { workspaceRoot: "/workspace", workingDirectory: "/workspace" },
@@ -168,7 +168,7 @@ const testEnvironment: ExecutionEnvironment = {
   permissions: { profileId: "workspace", enforcement: "managed", authorizationMode: "ask-for-approval" },
 };
 
-function executionInput(plan: CodexPlannedCall, policy = "policy", attempt = 1) {
+function executionInput(plan: PlannedCall, policy = "policy", attempt = 1) {
   return {
     action: plan.action,
     attemptId: `attempt-${attempt}`,
@@ -183,7 +183,7 @@ function executionInput(plan: CodexPlannedCall, policy = "policy", attempt = 1) 
 
 async function respond(
   session: StoredRuntimeSession,
-  plan: CodexPlannedCall,
+  plan: PlannedCall,
   optionId: "accept" | "decline",
   idempotencyKey: string,
   scope?: "turn" | "session",
@@ -205,7 +205,7 @@ async function respond(
 test("ask-for-approval invokes nothing before approval and a decline invokes nothing", async () => {
   const input = { command: "rm -rf ./build" };
   const { session } = await callFixture(input);
-  const executor = codexExecutor("ask-for-approval");
+  const executor = createTestExecutor("ask-for-approval");
   const plan = await executor.freezePlan((await session.load()).view, "call", [], "policy");
   assert.equal(plan.decision.type, "approval");
   const current = execution(session, 1);
@@ -227,7 +227,7 @@ test("ask-for-approval invokes nothing before approval and a decline invokes not
 test("an accepted approval resumes its frozen plan on a fresh session and executor exactly once", async () => {
   const input = { command: "rm -rf ./build" };
   const { journal, session } = await callFixture(input);
-  const firstExecutor = codexExecutor("ask-for-approval");
+  const firstExecutor = createTestExecutor("ask-for-approval");
   const firstPlan = await firstExecutor.freezePlan((await session.load()).view, "call", [], "policy");
   await execution(session, 1).planCallExecution({
     ...executionInput(firstPlan),
@@ -238,11 +238,11 @@ test("an accepted approval resumes its frozen plan on a fresh session and execut
 
   const resumedSession = new StoredRuntimeSession("session", journal);
   const resumedExecution = execution(resumedSession, 2);
-  const changed = codexExecutor("full-access");
+  const changed = createTestExecutor("full-access");
   const stale = await changed.freezePlan((await resumedSession.load()).view, "call", [], "changed-policy");
   assert.equal(stale.decision.type, "deny");
   await changed.close();
-  const resumedExecutor = codexExecutor("ask-for-approval");
+  const resumedExecutor = createTestExecutor("ask-for-approval");
   const resumedPlan = await resumedExecutor.freezePlan((await resumedSession.load()).view, "call", [], "policy");
   assert.ok(Object.isFrozen(resumedPlan.input));
   assert.ok(Object.isFrozen(resumedPlan.authority));
@@ -293,7 +293,7 @@ test("risk-based approval maps reviewer approve, deny, and escalate before execu
     ["escalate", "approval"],
   ] as const) {
     const requests: Parameters<ApprovalReviewer["review"]>[0][] = [];
-    const executor = codexExecutor("risk-based-approval", {
+    const executor = createTestExecutor("risk-based-approval", {
       execPolicy: policy,
       approvalReviewer: reviewer(
         {
@@ -336,7 +336,7 @@ test("risk-based request_permissions maps reviewer approve, deny, and escalate b
     ["escalate", "permission-grant"],
   ] as const) {
     const requests: Parameters<ApprovalReviewer["review"]>[0][] = [];
-    const executor = codexExecutor("risk-based-approval", {
+    const executor = createTestExecutor("risk-based-approval", {
       approvalReviewer: reviewer(
         {
           outcome,
@@ -415,7 +415,7 @@ test("risk-based request_permissions maps reviewer approve, deny, and escalate b
 test("full-access keeps a dangerous command terminally denied", async () => {
   const input = { command: "rm -rf ./build" };
   const { session } = await callFixture(input);
-  const executor = codexExecutor("full-access");
+  const executor = createTestExecutor("full-access");
   const plan = await executor.freezePlan((await session.load()).view, "call", [], "policy");
   assert.equal(plan.decision.type, "deny");
   const current = execution(session, 1);
@@ -431,7 +431,7 @@ test("full-access keeps a dangerous command terminally denied", async () => {
 test("an accepted approval resumes only its durable frozen execution plan", async () => {
   const input = { command: "rm -rf ./build" };
   const { session } = await callFixture(input);
-  const executor = codexExecutor("ask-for-approval");
+  const executor = createTestExecutor("ask-for-approval");
   const plan = await executor.freezePlan((await session.load()).view, "call", [], "policy");
   const current = execution(session, 1);
   const planned = executionInput(plan);
@@ -468,7 +468,7 @@ test("a sandbox denial is terminal because added authority cannot prove replay i
     protocol: "https",
   };
   const { session } = await callFixture(input);
-  const executor = codexExecutor("ask-for-approval");
+  const executor = createTestExecutor("ask-for-approval");
   const plan = await executor.freezePlan((await session.load()).view, "call", [], "policy");
   const current = execution(session, 1);
   const planned = executionInput(plan);
@@ -505,7 +505,7 @@ test("a sandbox denial is terminal because added authority cannot prove replay i
 });
 
 test("terminal stdin reviews the actual launch, while polling and denied-read drift have distinct outcomes", async (t) => {
-  const runtime = codexExecutor("ask-for-approval");
+  const runtime = createTestExecutor("ask-for-approval");
   t.after(() => runtime.close());
   const launch = {
     callId: "launch",
@@ -526,7 +526,7 @@ test("terminal stdin reviews the actual launch, while polling and denied-read dr
     },
   );
   const id = process.output.session_id!;
-  const plan = async (executor: CodexExecutionPlane, stdin: string) => {
+  const plan = async (executor: ExecutionPlane, stdin: string) => {
     const { session } = await callFixture({ session_id: id, stdin });
     return executor.freezePlan((await session.load()).view, "call", [], "policy");
   };
@@ -547,12 +547,12 @@ test("terminal stdin reviews the actual launch, while polling and denied-read dr
     },
     network: { type: "managed", endpoints: [] },
   };
-  const restricted = createCodexExecutionPlane({
+  const restricted = createExecutionPlane({
     authorizationMode: "full-access",
     turnServices: runtime.tools.services,
     workspacePermissionProfile: tighter,
   });
-  const narrowed = createCodexExecutionPlane({
+  const narrowed = createExecutionPlane({
     authorizationMode: "ask-for-approval",
     turnServices: runtime.tools.services,
     workspacePermissionProfile: tighter,
@@ -564,7 +564,7 @@ test("terminal stdin reviews the actual launch, while polling and denied-read dr
 test("a forged TypeScript permit cannot reach host I/O", async () => {
   const input = { command: "pwd" };
   const { session } = await callFixture(input);
-  const executor = codexExecutor("ask-for-approval");
+  const executor = createTestExecutor("ask-for-approval");
   const plan = await executor.freezePlan((await session.load()).view, "call", [], "policy");
   const forged = {
     action: plan.action,
@@ -595,7 +595,7 @@ test("already covered authority settles the permission request without creating 
     reason: "Update a workspace note.",
   };
   const { session } = await callFixture(input, "request_permissions");
-  const executor = codexExecutor("full-access");
+  const executor = createTestExecutor("full-access");
   try {
     const plan = await executor.freezePlan((await session.load()).view, "call", [], "policy");
     await execution(session, 1).planCallExecution({ ...executionInput(plan), decision: plan.decision });
@@ -615,7 +615,7 @@ test("request_permissions grants are absent before approval and obey turn/sessio
       reason: "Write the requested output.",
     };
     const { session } = await callFixture(input, "request_permissions");
-    const executor = codexExecutor("ask-for-approval");
+    const executor = createTestExecutor("ask-for-approval");
     const plan = await executor.freezePlan((await session.load()).view, "call", [], "policy");
     assert.equal(plan.decision.type, "permission-grant");
     const current = execution(session, 1);
@@ -636,7 +636,7 @@ test("request_permissions grants are absent before approval and obey turn/sessio
 
 test("journal-native delegation settles without a physical Attempt or Effect", async () => {
   const { session } = await callFixture({ task_name: "child", message: "work" }, "spawn_agent");
-  const executionPlane = codexExecutor("full-access");
+  const executionPlane = createTestExecutor("full-access");
   let journalInvocations = 0;
   const view = (await session.load()).view;
   await executionPlane.execute(
@@ -680,7 +680,7 @@ test("journal-native delegation settles without a physical Attempt or Effect", a
 
 test("journal-native policy rejection freezes a model-visible denial", async () => {
   const { session } = await callFixture({ task_name: "child", message: "work" }, "spawn_agent");
-  const executionPlane = codexExecutor("ask-for-approval");
+  const executionPlane = createTestExecutor("ask-for-approval");
   const view = (await session.load()).view;
   await executionPlane.execute(
     ["call"],
@@ -723,7 +723,7 @@ test("journal-native policy rejection freezes a model-visible denial", async () 
 test("recovery preserves a completed operation's business failure and frozen model output", async () => {
   const input = { command: "echo run" };
   const { session } = await callFixture(input);
-  const executionPlane = codexExecutor("ask-for-approval");
+  const executionPlane = createTestExecutor("ask-for-approval");
   const view = (await session.load()).view;
   const planned = await executionPlane.freezePlan(view, "call", [], "policy");
   const active = execution(session, 1);
@@ -766,7 +766,7 @@ test("recovery preserves a completed operation's business failure and frozen mod
 test("recovery tells the model that an unknown operation may already have taken effect", async () => {
   const input = { command: "touch release.txt" };
   const { session } = await callFixture(input);
-  const executionPlane = codexExecutor("full-access");
+  const executionPlane = createTestExecutor("full-access");
   const view = (await session.load()).view;
   const planned = await executionPlane.freezePlan(view, "call", [], "policy");
   const active = execution(session, 1);

@@ -35,6 +35,7 @@ portable package is consumed by Runtime server and the Electron utility process.
 - Terminal and process services are owned by one logical Turn. Stop, failure and
   Turn completion close their handles; a later Turn never resumes an old
   `session_id`. Only an explicit durable Job may outlive the Turn.
+- Before choosing the next action, the live owner waits until its commit publisher has delivered the journal prefix used for that decision. Both hosts tail by journal position, including writes from other session handles.
 - Export one public root API. Hosts never import implementation paths.
 
 Run `just test shared/agent-runtime`, both host tests/builds and root lint for

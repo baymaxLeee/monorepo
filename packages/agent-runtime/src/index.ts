@@ -238,7 +238,7 @@ export {
   type SessionRuntimeLifecycleHost,
   type SessionRuntimeModelHost,
 } from "./session/runtime.js";
-export { CodexContextEngine, type SessionModelContext } from "./context/engine/context-engine.js";
+export { ContextEngine, type SessionModelContext } from "./context/engine/context-engine.js";
 export type { SessionExecutionBinding, SessionProgramScope } from "./session/program/ports.js";
 export {
   assertSessionCallOwnership,
@@ -330,9 +330,9 @@ export {
   type PermissionProfile,
 } from "./execution/policy/permissions.js";
 export { permissionProfileFileAccess } from "./execution/policy/file-access.js";
-export type { CodexToolPlan, CodexToolRuntime, EffectInspection } from "./execution/orchestrator.js";
+export type { ToolPlan, ToolRuntime, EffectInspection } from "./execution/orchestrator.js";
 export {
-  CodexOperationRegistry,
+  OperationRegistry,
   type HostDispatchEvidence,
   type HostOperationAdmission,
   type HostOperationResult,
@@ -342,8 +342,8 @@ export {
   type SandboxAttempt,
   type SandboxAttemptResult,
 } from "./execution/unified-exec/sandbox-attempt.js";
-export { createCodexToolManifests, type CodexHostFileSystem, type CodexHostTools } from "./execution/tools/registry.js";
-export { CodexTurnServices } from "./execution/unified-exec/turn-services.js";
+export { createToolManifests, type HostFileSystem, type HostTools } from "./execution/tools/registry.js";
+export { TurnServices } from "./execution/unified-exec/turn-services.js";
 export { ProcessManager } from "./execution/unified-exec/process-manager.js";
 export { type ProcessIO } from "./execution/unified-exec/command-sessions.js";
 

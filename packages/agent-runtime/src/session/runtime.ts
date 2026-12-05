@@ -1,20 +1,16 @@
 import type { ModelMessage, ToolSet } from "ai";
 
-import { CodexToolRegistryHost, type CodexCallContext } from "../execution/host.js";
+import { ToolRegistryHost, type CallContext } from "../execution/host.js";
 import type { RuntimeTurnAttemptOwnership } from "../execution/journal.js";
-import type { CodexOperationRegistry } from "../execution/operation-registry.js";
-import {
-  createCodexExecutionPlane,
-  type CodexExecutionPlane,
-  type CodexExecutionPlaneSettings,
-} from "../execution/orchestrator.js";
+import type { OperationRegistry } from "../execution/operation-registry.js";
+import { createExecutionPlane, type ExecutionPlane, type ExecutionPlaneSettings } from "../execution/orchestrator.js";
 import type { AgentToolManifest } from "../tools/core/types.js";
 import type { StoredRuntimeSession } from "./journal-session.js";
 import { reviewNetworkConnection } from "./network-approval.js";
 import type { SessionLifecycleHostPorts, SessionModelHostPorts, SessionProgramScope } from "./program/ports.js";
 import { createSessionProgram, type TurnProgramOutcome } from "./program/program.js";
 
-export type SessionRuntimeFrozenSettings = CodexExecutionPlaneSettings;
+export type SessionRuntimeFrozenSettings = ExecutionPlaneSettings;
 
 export interface SessionRuntimeFrozenCatalog {
   readonly tools: ToolSet;
@@ -26,8 +22,8 @@ export interface SessionRuntimeFrozenCatalog {
  * transitions, normalization and recovery remain inside the shared Runtime.
  */
 export interface SessionRuntimeExecutionHost {
-  readonly operations: CodexOperationRegistry;
-  resolveContext(callId: string, scope: SessionProgramScope): Promise<CodexCallContext>;
+  readonly operations: OperationRegistry;
+  resolveContext(callId: string, scope: SessionProgramScope): Promise<CallContext>;
   executionOptions(input: {
     readonly callId: string;
     readonly messages: readonly ModelMessage[];
@@ -55,7 +51,7 @@ export interface SessionRuntimeHandle extends AsyncDisposable {
 class SessionRuntime implements SessionRuntimeHandle {
   constructor(
     private readonly program: ReturnType<typeof createSessionProgram>,
-    private readonly executionPlane: CodexExecutionPlane,
+    private readonly executionPlane: ExecutionPlane,
   ) {}
 
   run(signal?: AbortSignal) {
@@ -70,13 +66,13 @@ class SessionRuntime implements SessionRuntimeHandle {
 /**
  * The only public composition root for one durable Turn owner. Hosts provide
  * frozen capabilities and physical ports; this factory installs the sole
- * SessionProgram, Codex execution plane and operation-evidence adapter.
+ * SessionProgram, execution plane and operation-evidence adapter.
  */
 export function createSessionRuntime(input: CreateSessionRuntimeInput): SessionRuntimeHandle {
-  const executionPlane = createCodexExecutionPlane(input.frozenSettings, (permit, endpoint, signal) =>
+  const executionPlane = createExecutionPlane(input.frozenSettings, (permit, endpoint, signal) =>
     reviewNetworkConnection(input.session, input.owner, permit, endpoint, signal),
   );
-  const executionHost = new CodexToolRegistryHost({
+  const executionHost = new ToolRegistryHost({
     ...input.frozenCatalog,
     invocation: executionPlane.tools,
     operations: input.executionHost.operations,

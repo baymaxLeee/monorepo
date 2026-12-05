@@ -6,7 +6,9 @@
 
 ## 决定
 
-`@repo/agent-runtime` 是跨宿主唯一的交互 Runtime 内核。Cloud 与 Desktop 只能从公开的 `createSessionRuntime` 组装一个 Turn owner；`SessionProgram`、Codex execution plane、registry adapter 与 `SessionExecution` 都由该入口内部构造。宿主只调用 `SessionRuntimeHandle.run()`，不能逐步驱动或改写 next action。一次用户输入创建一个逻辑 Turn；Turn 由多个顺序 ModelRun 构成。每个 ModelRun 通过共享 `executeSessionModelRun` adapter 发起一次 AI SDK 模型采样并统一投影 preview、stream 与 terminal result，模型可以产生零到多个 ToolCall；本次 ModelRun 的 Calls 结算后进入下一 ModelRun，直到模型给出最终回复、等待外部输入、取消或失败。
+云端 Runtime server 和 Desktop utility process 都通过 [`createSessionRuntime`](../../packages/agent-runtime/src/session/runtime.ts) 绑定当前 Turn attempt 的执行权、工具目录和宿主能力。宿主调用 `run()`，共享 [`SessionProgram`](../../packages/agent-runtime/src/session/program/program.ts) 从已提交的 Session 投影决定下一步。每个 ModelRun 通过 `executeSessionModelRun` 发起一次 AI SDK 采样。模型签发的 Call 各自结算，本批结果齐备后才能进入下一次采样。
+
+空闲 Session 领取可启动的 Delivery 时创建逻辑 Turn。运行中的纠偏输入、审批响应和子任务回执可以进入已有 Turn。若仍绑定工作区或有运行中的子任务，宿主保持当前 attempt 并等待 journal 推进；其余等待由宿主持久化后交回控制权。
 
 ```text
 User input
@@ -98,15 +100,13 @@ journal 每个位置只保存一个原子 `CommitLine<Fact>`；不存在 `Progre
 - started 且结果未知的副作用进入 reconciliation 或 interrupted，绝不盲目重放；
 - 旧 owner 的迟到写入由 attempt fencing 拒绝。
 
-模型签发的 Call 结算时必须已经冻结 `modelOutput` 或 `modelOutputRef`；checker 在 commit 进入 journal 前拒绝缺失结果的结算，历史投影继续 fail closed。Call 之间不通过 `outputOf` 别名借用结果。Host evidence 为 `unknown` 时，该 Call 的冻结错误结果必须说明操作可能已经发生，并要求模型在重复前先检查。该说明属于 canonical CallResult，不另写 Eve 风格聚合 history note。
+模型签发的 Call 结算时必须已经冻结 `modelOutput` 或 `modelOutputRef`；checker 在 commit 进入 journal 前拒绝缺失结果的结算，历史投影继续 fail closed。Call 之间不通过 `outputOf` 别名借用结果。Host evidence 为 `unknown` 时，该 Call 的冻结错误结果必须说明操作可能已经发生，并要求模型在重复前先检查。该说明属于 canonical CallResult，由历史投影按 Call ID 读取。
 
-`session/program` 拥有 Turn 主循环。空闲 Session 由 `bootQueuedOwner` 一次领取 Delivery 并建立 physical attempt。已有 Turn 由 `SessionRecovery.classify` 判断是否可恢复，随后进入 `SessionProgram.run()`；同一 Turn 最多容忍 Eve 基线定义的三次基础设施中断，次数来自持久化 physical attempt，而不是进程内计数。requested/running ModelRun 必须先按原 boundary 恢复，同一逻辑 ModelRun 的重试输入不能被后来到达的 task mail 改写；恢复完成后，新的子任务结果才按下一安全边界消费。等待中的用户纠偏、Interaction 回复和子任务结果都通过 journal 唤醒同一 Turn。主模型遇到 length 最多续写三次，每次请求记录原因与序号。运行中的子任务持有其 assignment 所属 Turn。取消沿着这次 assignment 传到子 Session，空闲 actor 可接收后续 Turn 的指令。
+`session/program` 拥有 Turn 主循环。空闲 Session 由 `bootQueuedOwner` 一次领取 Delivery 并建立 physical attempt。已有 Turn 由 `SessionRecovery.classify` 判断是否可恢复，随后进入 `SessionProgram.run()`；同一 Turn 最多容忍三次基础设施中断，次数来自持久化 physical attempt，而不是进程内计数。requested/running ModelRun 必须先按原 boundary 恢复，同一逻辑 ModelRun 的重试输入不能被后来到达的 task mail 改写；恢复完成后，新的子任务结果才按下一安全边界消费。等待中的用户纠偏、Interaction 回复和子任务结果都通过 journal 唤醒同一 Turn。主模型遇到 length 最多续写三次，每次请求记录原因与序号。运行中的子任务持有其 assignment 所属 Turn。取消沿着这次 assignment 传到子 Session，空闲 actor 可接收后续 Turn 的指令。
 
 子任务设置 `fork_turns=all` 时，首次 Delivery 从 `child.opened` 之前的父会话 journal 前缀导入历史。延迟调度和崩溃恢复使用同一个位置。
 
 `settleOwnedTurn` 在一笔事务中写入 Turn 终态和 physical attempt 终态，并校验当前执行权。投影位置已变化时，完成动作重新读取 journal。活动 physical attempt 从位置 `P` 的一致快照启动有序 stream，先发布该快照，再由共享 `SessionCommitPublisher` 从 `P` 起读取 journal；每条 line 按自身位置折叠出唯一 post-commit view 后发布，不能依赖写入该 line 的 `RuntimeSession` 对象通知。`SessionProgram.next()` 在每次决策前等待 publisher 覆盖其读取的 journal 前缀，等待 Interaction 的唤醒发生在同一 line 发布之后；正常结束也要先发布最终前缀再写 `finish`。PostgreSQL `LISTEN/NOTIFY` 与 Desktop `EventTarget` 只是低延迟唤醒提示，按位置补读和有界重查负责丢失最后一条提示后的恢复。旧 attempt 释放 publisher 后不得发布 replacement attempt 的 line。stream/telemetry 发布失败不能把已经 durable 的 append 重新报告为失败。`prepareSessionModelContext` 统一判断压缩条件，checkpoint 记录所覆盖的历史，写入权限取自当前 Turn。Cloud 和 Desktop 提供 provider、checkpoint 读取、文件读取和存储事务。
-
-Eve 源码基线为 `2a0e63c445d502e17a79aa1aa5fcaa980373b3d7`。generation steering、interrupted attempt/step 与 compaction 源码已按 [Eve 源码清单](../../packages/agent-runtime/src/session/program/eve-source-manifest.json) 固定；本仓库复用其“从已提交事实恢复下一步”的语义，但由 journal、物理 attempt 与 stream sink 取代进程内 session、Workflow 睡眠和 handoff。
 
 ## Context、instructions 与 compaction
 
@@ -157,21 +157,13 @@ workspace persistence 与 artifact publication 是两条责任链。普通文件
 
 Bash 保持一个模型工具，支持启动、轮询和 stdin；完整 stdout/stderr 由 host 从进程开始持续保留，模型只看有界窗口。只有实际截断时才返回可读取的完整日志引用。terminal/process service 严格属于创建它的 logical Turn 和当前 live physical owner。Interaction 或子任务把 Turn park 时，原 owner 先写入完整 recovery boundary，再保持 workspace、sandbox/process service 和 journal subscription；回复到达后由同一 owner 重新检查 `SessionProgram`，不创建 replacement attempt。Turn 结束、取消、失败、显式 Stop 或 owner 丢失时关闭全部句柄并 fence 旧 authority；replacement physical attempt 只能从 journal 与完整 boundary 重建语义状态，不能继承或重新绑定旧 PID、PTY、stream、输出 handle 或内存 registry。后续 Turn 同样不能续接旧 `session_id`。并发 poll/stdin 由 cancellation-safe 的串行 gate 管理，排队 waiter 取消不能毒化后续请求。生命周期、取消和句柄回收由 shared command session contract 管理，宿主不能暴露第二个进程协议。
 
-## 绿地替换
+## 持久化边界
 
-Runtime PostgreSQL 与 Desktop SQLite 在已授权 reset 范围内按终态 schema 重建，不保留旧 Runtime 数据升级兼容。实现变更必须同时迁移所有生产者、消费者、fixture、contract 和测试，然后删除：
-
-- AI SDK local tool `execute` 作为执行 owner 的路径；
-- 模型可见的 sandbox retry 协议；
-- Cloud/Desktop 独立 approval continuation；
-- legacy approval/tool state fallback 和双写；
-- host 私有 tool manifest、context loop 或 stream merge。
-
-范围外的 Chat、IAM、Admin、Storage 和 Workflow 数据不因 Runtime reset 自动删除；其映射与未决外部副作用由各自 owner 显式对账。完整数据边界见 [Session Runtime](session-runtime.md)。
+云端 journal 位于 Runtime PostgreSQL，本地 journal 位于 Desktop SQLite。Chat 持有产品会话映射，Workflow 持有独立 Job 的执行状态。数据库升级与重建遵守[数据库迁移规范](../开发规范/database-migrations.md)。
 
 ## 证据与取舍
 
-本决策组合三个来源，而不是复制某个仓库布局：
+模型调用与工具执行采用以下边界。
 
 - AI SDK：模型/provider、标准 message/tool/UI stream 和 telemetry 原语。
 - Anthropic 官方 tool-use 文档：模型只签发结构化 client-tool request，应用负责执行和回填；server tools 留在 provider 内，具有现实后果的动作需要宿主确认与隔离。
@@ -186,7 +178,7 @@ Runtime PostgreSQL 与 Desktop SQLite 在已授权 reset 范围内按终态 sche
 - Cloud host：`apps/backend/services/runtime`；
 - Desktop host：`apps/frontend/apps/desktop/electron/runtime`；
 - product proxy：`apps/backend/services/chat`；
-- UI consumer：`apps/frontend/apps/chat`；
+- UI consumer：`apps/frontend/packages/ai-elements/src/Conversation`，由 Chat 和 Desktop 复用；
 - wire contracts：`schemas/`。
 
 实现必须覆盖 shared、Backend Runtime、Desktop、Chat 与 AI Elements 的测试/typecheck/build；contract 变化运行 `just sync`。最低行为验收见 [工具执行、授权与阻塞交互](tool-execution-and-interactions.md#验证边界)，并增加 context、steering、compaction、stream reconnect、artifact、subagent、Stop 和 host finalizer 回归。

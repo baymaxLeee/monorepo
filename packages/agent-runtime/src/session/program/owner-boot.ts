@@ -14,7 +14,7 @@ function nextDelivery(view: SessionView) {
   return queue(view).find(canStartTurn);
 }
 
-/** Eve's owner boot, backed by the host journal's atomic Turn/attempt claim.
+/** Claim the queued Delivery and physical Turn attempt in one transaction.
  * Only the transaction winner can launch an execution transport. */
 export async function bootQueuedOwner(
   session: StoredRuntimeSession,

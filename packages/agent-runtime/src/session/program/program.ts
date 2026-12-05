@@ -1,4 +1,4 @@
-import { CodexContextEngine } from "../../context/engine/context-engine.js";
+import { ContextEngine } from "../../context/engine/context-engine.js";
 import { isContextWindowExceeded } from "../../context/overflow.js";
 import type { RuntimeTurnAttemptOwnership } from "../../execution/journal.js";
 import type { ErrorInfo } from "../../protocol/session-events/envelope.js";
@@ -26,7 +26,7 @@ export type SessionProgramStep =
  * model/effect operation. Hosts provide capabilities, never control flow.
  */
 class SessionProgram {
-  private readonly contextEngine = new CodexContextEngine();
+  private readonly contextEngine = new ContextEngine();
 
   constructor(
     private readonly session: StoredRuntimeSession,

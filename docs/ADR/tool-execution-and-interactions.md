@@ -9,10 +9,10 @@
 | Owner | 拥有 | 不拥有 |
 | --- | --- | --- |
 | AI SDK/provider | 单次模型采样、provider tool、消息与流原语 | 本地工具审批、执行、恢复 |
-| `@repo/agent-runtime` | `SessionProgram`、Codex policy/orchestrator、Interaction、Attempt、Effect、CallResult、context projection | PostgreSQL、SQLite、容器、Seatbelt、产品配置 |
+| `@repo/agent-runtime` | `SessionProgram`、执行策略与工具调度、Interaction、Attempt、Effect、CallResult、context projection | PostgreSQL、SQLite、容器、Seatbelt、产品配置 |
 | Cloud/Desktop Host | model transport、journal、物理 workspace/process/file 能力、durable operation evidence | Turn 推进、policy、permit、结果解释 |
 
-唯一公开组装入口是 [`createSessionRuntime`](../../packages/agent-runtime/src/session/runtime.ts)。它内部构造 `SessionProgram`、Codex execution plane、registry adapter 和 `SessionExecution`，只向宿主公开完整 `run()`，不公开逐步 `next()`。Cloud/Desktop 只能传入 `frozenSettings`、`frozenCatalog`、`modelHost`、 `executionHost` 与 `lifecycleHost`；两端还复用同一个 [`executeSessionModelRun`](../../packages/agent-runtime/src/execution/session/model-transport.ts) 适配单次采样、preview、stream 与结果结算。分级的 Program/execution-plane factory、model-result primitives 和 registry executor 都不是公共宿主 API。
+唯一公开组装入口是 [`createSessionRuntime`](../../packages/agent-runtime/src/session/runtime.ts)。它内部构造 `SessionProgram`、execution plane、registry adapter 和 `SessionExecution`，只向宿主公开完整 `run()`，不公开逐步 `next()`。Cloud/Desktop 只能传入 `frozenSettings`、`frozenCatalog`、`modelHost`、 `executionHost` 与 `lifecycleHost`；两端还复用同一个 [`executeSessionModelRun`](../../packages/agent-runtime/src/execution/session/model-transport.ts) 适配单次采样、preview、stream 与结果结算。分级的 Program/execution-plane factory、model-result primitives 和 registry executor 都不是公共宿主 API。
 
 ## 规范生命周期
 
@@ -38,7 +38,7 @@ Call 固定 `callId`、owner、tool 名称、canonical input/digest、catalog re
 
 运行中的设置变更在下一次模型采样生效。新 Call 按签发它的 ModelRun 的设置规划。已进入审批的 Call 在恢复时重新核对当前执行权限。只切换模型、provider 或推理强度，同一份批准仍然有效。改变执行权限后，旧批准不能启动工具。Cloud 与 Desktop 使用共享 Runtime 的同一个选择规则。
 
-一次 policy 计算生成 `codex-execution-plan-v3`，完整冻结：
+一次策略计算将本次调用的执行计划冻结到 journal，供审批与恢复读取。
 
 - action、requested authority 及其 digest；
 - policy revision、authorization mode 与 sandbox profile；
@@ -91,19 +91,9 @@ Host completed evidence 必须同时保存 raw output 与冻结后的 `modelOutp
 
 同一 ModelRun 内明确声明 parallelizable 的 Calls 可以并行；每个结果独立提交，下一 ModelRun 等待整个批次 terminal 或显式转为 detached task。
 
-## Eve、Codex 与 pi 的取舍
-
-源码基线由 [Eve 会话清单](../../packages/agent-runtime/src/session/program/eve-source-manifest.json)与 [Codex 执行清单](../../packages/agent-runtime/src/execution/source-manifest.json) 固定：Eve `2a0e63c445d502e17a79aa1aa5fcaa980373b3d7`，Codex `8e5955ebab2f6a9d8a7d531cd2791d478d44b5ac`。复制源码只作 oracle，不形成第二个可运行 loop。
-
-- Eve 提供 generation steering、settled-input filtering、interrupted-step 和 durable compaction boundary 的语义；本项目把其进程内 session 投影提升为 journal。
-- Codex 提供 exact action/authority approval、hard denial、permit-before-I/O、retained terminal identity、cancellation-aware wait、context overflow 与 replacement 安装规则；Rust executor 语义移植到 TypeScript，但不会移植 TUI/account/config shell。
-- pi 用于交叉检查 schema validation 和 preflight 必须先于 `tool.execute`，以及缺失 tool result 的恢复；pi loop 不成为本项目的 owner。
-
-有意偏离 Codex 的地方：审批、Attempt、Effect、operation evidence 与模型结果必须跨 Cloud worker/Desktop restart 持久化；自动 sandbox escalation 被禁用，因为无法证明首次 attempt 没有部分副作用。
-
 ## Context、steering 与恢复
 
-`SessionProgram` 每轮只从最新 journal projection 决策。requested/running ModelRun 优先按其已冻结输入恢复，之后才消费新到达的 task mail，因而同一逻辑采样不会在重试时换 prompt。模型输出开始前收到的 steering 可替换本次生成；一旦可见输出或工具输入开始，当前 Attempt 先按 Eve 语义持久收口，pending steering 再由下一次决策读取。journal/observer error 保持基础设施错误，不转换为 steering。已经 settlement 的 answer 不会再次询问。
+`SessionProgram` 每轮只从最新 journal projection 决策。requested/running ModelRun 优先按其已冻结输入恢复，之后才消费新到达的 task mail，因而同一逻辑采样不会在重试时换 prompt。模型输出开始前收到的 steering 可替换本次生成；一旦可见输出或工具输入开始，当前 Attempt 先持久化结算，pending steering 再由下一次决策读取。journal/observer error 保持基础设施错误，不转换为 steering。已经 settlement 的 answer 不会再次询问。
 
 Context Engine 在采样前验证 checkpoint 的 history/instruction/catalog/workspace/compactor/remote binding。普通阈值检查允许“不需要压缩”；provider 明确返回 typed context overflow 时只强制压缩一次，仍无效则失败。compactor 自身 overflow 只移除最旧的 eligible input；已有摘要不能被截断后继续覆盖原前缀，replacement 安装保留期间新增 journal 内容。checkpoint replay 先从轻量投影选择 token-bounded user suffix，再只 hydration 入选文件；本地 replacement 以 AI SDK 原生 file part 重新进入模型上下文，并保持 Unicode 与多模态 part 顺序。provider-native checkpoint 不并排保留旧明文或文件。premature EOF 仅在任何语义输出之前按 transport failure 重试。
 
@@ -113,7 +103,7 @@ Context Engine 在采样前验证 checkpoint 的 history/instruction/catalog/wor
 
 - approval 前零 Attempt/零 execute，decline 零 execute；
 - accepted approval 只恢复 frozen plan，execution contract 漂移 fail closed；
-- full-access 仍保留 Codex hard denial；
+- full-access 仍保留 hard denial；
 - claim→dispatch 崩溃不永久 park；Host 已完成但 Call 未结算时，恢复仍只执行一次，保留业务失败和原 `modelOutput`；
 - fresh-vs-existing operation admission 与 terminal owner fencing；
 - sandbox denial 不自动重放；retained stdin/poll 及时观察 cancellation；

@@ -15,7 +15,7 @@ import {
   type CreateRuntimeSessionInput,
   type RuntimeSessionProjection,
 } from "../../execution/journal.js";
-import type { CodexExecutionPlane, CodexToolPlan } from "../../execution/orchestrator.js";
+import type { ExecutionPlane, ToolPlan } from "../../execution/orchestrator.js";
 import { emptySessionView, foldLine } from "../../protocol/session-projection/index.js";
 import type { SessionView } from "../../protocol/session-projection/tables.js";
 import { RuntimeContextChangeExecution } from "../context-execution.js";
@@ -153,21 +153,21 @@ type ProgramTestHost = Omit<SessionHostPorts, "executionPlane" | "executionHost"
     view: Readonly<SessionView>,
     callId?: string,
   ): Promise<{ readonly execution: SessionExecution }>;
-  planSyntheticCall(callId: string, scope: Parameters<SessionHostPorts["modelTransport"]>[1]): Promise<CodexToolPlan>;
+  planSyntheticCall(callId: string, scope: Parameters<SessionHostPorts["modelTransport"]>[1]): Promise<ToolPlan>;
   reconcileSyntheticEffect(
     effect: SessionView["effects"][string],
     scope: Parameters<SessionHostPorts["modelTransport"]>[1],
   ): Promise<{ callId: string; outcome: "completed" | "failed" | "interrupted" | "unknown"; [key: string]: unknown }>;
 };
 
-/** Program tests isolate loop scheduling from the real Codex policy planner. */
+/** Program tests isolate loop scheduling from the real execution policy planner. */
 function programTestHost(host: ProgramTestHost): SessionHostPorts {
-  const executionPlane: Pick<CodexExecutionPlane, "execute" | "dispatchClient" | "reconcile"> = {
+  const executionPlane: Pick<ExecutionPlane, "execute" | "dispatchClient" | "reconcile"> = {
     async execute(callIds, turnId, scope, _executionHost, dependencies) {
       const plans = await Promise.all(callIds.map((callId) => host.planSyntheticCall(callId, scope)));
-      const approvals: CodexToolPlan[] = [];
-      const ready: Array<{ execution: SessionExecution; plan: CodexToolPlan; input: any }> = [];
-      const prepare = async (plan: CodexToolPlan) => {
+      const approvals: ToolPlan[] = [];
+      const ready: Array<{ execution: SessionExecution; plan: ToolPlan; input: any }> = [];
+      const prepare = async (plan: ToolPlan) => {
         const active = await dependencies.bindExecution(turnId, scope.view, plan.execution.callId);
         const ordinal =
           Object.values(scope.view.attempts).filter((attempt) => attempt.callId === plan.execution.callId).length + 1;
@@ -239,7 +239,7 @@ function programTestHost(host: ProgramTestHost): SessionHostPorts {
         environment: execution.environment,
       };
     },
-    executionPlane: executionPlane as CodexExecutionPlane,
+    executionPlane: executionPlane as ExecutionPlane,
     executionHost: {
       resolveCall: async () => {
         throw new Error("Program test executor owns the synthetic plan");

@@ -13,14 +13,14 @@ import type { ToolPolicy } from "../policy/tool-policy.js";
 import type { CommandSessions } from "../unified-exec/command-sessions.js";
 import { terminalAuthority, stdinRequirement } from "../unified-exec/stdin-approval.js";
 
-export interface CodexPlannedCall {
+export interface PlannedCall {
   readonly action: unknown;
   readonly authority: unknown;
   readonly decision: ExecutionPolicyDecision;
   readonly input: unknown;
 }
 
-export interface CodexToolPlanInput {
+export interface ToolPlanInput {
   readonly callId: string;
   readonly toolName: string;
   readonly input: unknown;
@@ -37,12 +37,7 @@ interface ProposedAction {
   details?: string[];
 }
 
-function propose(
-  call: CodexToolPlanInput,
-  input: unknown,
-  policy: ToolPolicy,
-  commands: CommandSessions,
-): ProposedAction {
+function propose(call: ToolPlanInput, input: unknown, policy: ToolPolicy, commands: CommandSessions): ProposedAction {
   const { toolName } = call;
   if (toolName === "bash") {
     const args = bashArgs.parse(input);
@@ -76,11 +71,11 @@ function propose(
 
 /** Plan and review one immutable action. Only the Session machine commits the decision. */
 export async function planToolCall(
-  call: CodexToolPlanInput,
+  call: ToolPlanInput,
   policy: ToolPolicy,
   commands: CommandSessions,
   reviewer?: ApprovalReviewer,
-): Promise<CodexPlannedCall> {
+): Promise<PlannedCall> {
   const { callId, toolName, policyRevision } = call;
   const input = frozenSnapshot(call.input ?? {});
   const review = (candidate: ProposedAction) =>

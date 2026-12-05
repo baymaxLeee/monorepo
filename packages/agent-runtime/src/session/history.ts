@@ -29,7 +29,7 @@ function importPart(part: UIMessage["parts"][number]): ImportedPart[] {
     : [{ ...base, error: part.state === "output-error" ? part.errorText : "Tool execution denied" }];
 }
 
-/** Project the selected transcript to Eve's imported Delivery history. */
+/** Project the selected transcript to imported Delivery history. */
 export function importedSessionHistory(
   messages: readonly Pick<UIMessage, "id" | "role" | "parts">[],
   sourceId: string,

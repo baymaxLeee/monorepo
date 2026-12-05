@@ -25,7 +25,7 @@ export interface SessionModelContext extends Pick<
   onUsage?(tokens: number, compacted: boolean): void;
 }
 
-export class CodexContextEngine {
+export class ContextEngine {
   async prepare(
     session: RuntimeTurnAttemptSession,
     view: Readonly<SessionView>,

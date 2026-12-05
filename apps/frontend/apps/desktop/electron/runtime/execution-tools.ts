@@ -1,10 +1,6 @@
 import { createHash } from "node:crypto";
 
-import {
-  createCodexToolManifests,
-  type ExecutionEnvironment,
-  type compilePermissionProfile,
-} from "@repo/agent-runtime";
+import { createToolManifests, type ExecutionEnvironment, type compilePermissionProfile } from "@repo/agent-runtime";
 
 import type { LocalSessionSnapshot } from "../../contracts/bridge.generated";
 import type { LocalWorkspaces } from "./workspace";
@@ -49,7 +45,7 @@ export function localExecutionTools(
   attachmentRoot: string,
 ) {
   const environment = localExecutionEnvironment(sessionSnapshot, activePermission);
-  const executionManifests = createCodexToolManifests({
+  const executionManifests = createToolManifests({
     environment,
     files: {
       readText: async ({ path }, authority, options) => {

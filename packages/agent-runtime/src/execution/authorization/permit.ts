@@ -4,7 +4,7 @@ import type { SessionView } from "#protocol/session-projection/tables.js";
 
 import { assertEnvironment, type ExecutionEnvironment } from "../../context/environment.js";
 import { approvalBinding } from "../../session/machine/clearance.js";
-import { CODEX_EXECUTION_CONTRACT_REVISION } from "../contract.js";
+import { EXECUTION_CONTRACT_REVISION } from "../contract.js";
 import type { AuthorizationMode } from "../policy/authorization-mode.js";
 
 export interface ExecutionPlan {
@@ -93,7 +93,7 @@ export function executionPermit(view: SessionView, attemptId: string, effectId: 
     attempt.policyRevision !== plan.policyRevision ||
     attempt.sandboxProfile !== plan.sandboxProfile ||
     attempt.workspaceGeneration !== plan.workspaceGeneration ||
-    plan.executionContractRevision !== CODEX_EXECUTION_CONTRACT_REVISION
+    plan.executionContractRevision !== EXECUTION_CONTRACT_REVISION
   ) {
     throw new Error(`attempt ${attemptId} does not authorize this execution plan`);
   }

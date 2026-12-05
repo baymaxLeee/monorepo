@@ -65,7 +65,7 @@ Chat 继续向浏览器提供 `/conversations` 产品 API：
 
 Chat 与 Runtime 分别提交各自的 PostgreSQL 事务。创建和分叉按原请求键重试，Chat 从预留记录读取请求并绑定 Runtime 返回的 Session。删除先将本地映射置为 `deleting`，收到 Runtime 的 2xx 或 404 后才删除映射。远端结果未知时保留意图并记录错误，同一请求可以继续处理。这些顺序由 [Chat 用例](../../apps/backend/services/chat/internal/application/service.go)和[失败与重试测试](../../apps/backend/services/chat/internal/application/service_saga_test.go)约束。
 
-手动标题优先于 Runtime 自动标题。自动标题取首条消息的文本或附件名，最多 80 个 Unicode 码点。Runtime 的 Session 投影随 journal 提交一起持久化。此处采用 Eve `execution/session/turn-step.ts` 的首条输入命名时机，以及 Codex `state/src/extract.rs::apply_user_message` 的默认标题语义。Codex `thread_set_name_response_inner` 和 Pi `AgentSession.setSessionName` 均先记录名称再向订阅者通知。这里将自动命名明确记录为 journal 事件，传输沿用现有的标题通知。产品宿主在每次 Agent run 前解析业务资源、模型、skills 与 plugins，把结果投影为 tenant-neutral 的 `TurnCapabilities = { provider, media, plugins, skills, memories, client? }`；其中 `memories` 只是上层已授权内容的冻结投影，不携带用户身份，`client` 只声明该 Turn 可用的非授权性浏览器执行端（例如可信顶层页面的 UI SDK bridge）。Runtime 只冻结并消费这份执行 capability，不把 `project_id`、`canvas_id` 或其他业务 binding 升级为 Session 元数据。产品 conversation 的创建/删除/查询始终经上层已授权映射，禁止直接信任客户端传入的 `runtime_session_id`。
+手动标题优先于 Runtime 自动标题。自动标题取首条消息的文本或附件名，最多 80 个 Unicode 码点。Runtime 的 Session 投影随 journal 提交一起持久化。标题先写入 journal，再通知订阅者。产品宿主在每次 Agent run 前解析业务资源、模型、skills 与 plugins，把结果投影为 tenant-neutral 的 `TurnCapabilities = { provider, media, plugins, skills, memories, client? }`；其中 `memories` 只是上层已授权内容的冻结投影，不携带用户身份，`client` 只声明该 Turn 可用的非授权性浏览器执行端（例如可信顶层页面的 UI SDK bridge）。Runtime 只冻结并消费这份执行 capability，不把 `project_id`、`canvas_id` 或其他业务 binding 升级为 Session 元数据。产品 conversation 的创建/删除/查询始终经上层已授权映射，禁止直接信任客户端传入的 `runtime_session_id`。
 
 Runtime PostgreSQL 与 Desktop SQLite 的基线重建范围仅限各自的执行数据库。当前部署使用 [Runtime 版本迁移](../../apps/backend/services/runtime/migrations)，已有数据库按已执行步骤升级。Desktop 打开既有 journal 时核验应用标识和 schema 版本，遇到不兼容的库会报错，保留原文件。
 
@@ -79,7 +79,7 @@ materialized step snapshot、分支 revision 与终态必须一致衔接；查�
 
 同一 Session 最多一个 active Turn。直接发送、排队领取和分叉导入都由共享核心根据 Session 与 Delivery 生成 32 位 Turn ID。回执进入父 Session 的收件箱，在父 Turn 的 Call 和 Interaction 处理完后送入模型。父 Turn 已结束时，回执等待下一次显式输入。每个 Turn 的首次可见回复前，定向补充可中断尚未发出工具调用的采样。Turn 结束后，两端都由共享领取逻辑检查队列。steer 进入明确目标 Turn 的 inbox，queue 等待后续 Turn，二者不自动互换；accepted 不等于 delivered。待答工具或 Interaction 恢复同一 Turn。客户端只提交当前 waiting subject 的结构化 settlement，不能提交 server tool result、完整 assistant message 或覆盖 `toolCallId`。已提交的 UIMessage parts 始终以 journal 为权威。进程失联后旧 owner 的迟到写入由租约/执行代际拒绝。
 
-上述投递边界沿用 Eve `f96304c72` 的 `harness/kernel.ts` 和 `harness/generation-steering.ts`：已发布的回复保护当前 Turn，工具输入保护当前采样。Agent 回执采用 Codex `1145028ae4` 的默认唤醒语义，`core/src/agent/control/completion.rs` 发出的结果带 `trigger_turn=false`，`core/src/session/input_queue.rs` 将其保留在邮箱。Codex 在 `core/src/context_manager/normalize.rs` 为中断的工具调用配对模型输出。本项目以 journal 为恢复依据。Runtime 撤下未返回工具结果的 Call 时，在结算提交中记录中止原因；重建模型历史时，同一 Call ID 的工具结果取该原因。已有工具执行结果保留其冻结的模型输出。
+Runtime 从 journal 恢复中断的 Call。Runtime 撤下未返回工具结果的 Call 时，在结算提交中记录中止原因；重建模型历史时，同一 Call ID 的工具结果取该原因。已有工具执行结果保留其冻结的模型输出。
 
 一个用户任务始终保持唯一 `session_turns.id`。Interaction settlement 不新建 Turn，也不依赖浏览器重放 assistant message。live physical owner 仍存在时，它结算 Interaction 后唤醒原 owner，不追加 `session_turn_attempts.attempt_epoch`。只有原 owner 已丢失并完成 fencing/cleanup 时，才为同一 logical Turn claim replacement attempt：Cloud 可以在回复事务中原子 claim；Desktop 必须先由 startup/wake recovery 建立 live `recovery` owner，再接受回复，不能用回复创建 attempt 或复用旧进程 service。`session_model_runs` 与 `session_calls` 保存模型签发事实， `session_execution_attempts` 保存实际执行 owner 和 authority。lease、execution 和 workspace writer 绑定当前物理 attempt；只有匹配 subject、clearance 和 epoch 的 settlement 可以推进 waiting Turn。
 
@@ -107,7 +107,7 @@ controller 通过 Docker 或 Kubernetes adapter 管理 guest。生产 K8s 使用
 
 workspace 是 Session 的持久文件状态，guest 是临时计算资源。物理 guest 可在成功 finalization 后短时 retained，但执行权从不跨 attempt：Session 原子递增 `workspace_generation`，guest 的 process/file/snapshot/retain/destroy control 必须在同一操作内校验 `{ session_id, run_id, attempt_epoch, workspace_generation }`。命令以稳定 operation ID 创建/查询，响应丢失先查原命令；checkpoint 必须协调活跃写入。Job 如需文件计算，使用不可变输入与独立输出区，发布时按路径/revision CAS，冲突保留候选结果，不能覆盖用户或前台的新修改。
 
-云端委派沿用 Codex 的执行环境继承。根 Session 持有实际 guest，子任务和孙任务带自己的 Turn attempt 加入该 guest，共用同一个工作目录。每个成员的命令、取消和释放按自己的 attempt 校验。根 Session 负责工作区恢复与最终发布；Interaction 或运行中子任务让 Turn park 时，根 owner 写入完整 recovery boundary 后继续持有环境并等待 journal 活动。发给该 live owner 的 Interaction 回复或任务结果直接投递，同一 physical attempt 继续执行。只有 owner loss 才先终止并 fence 旧进程 authority，再由 replacement attempt 从 durable boundary 恢复；replacement 不接管旧进程句柄。
+根 Session 持有实际 guest，子任务和孙任务带自己的 Turn attempt 加入该 guest，共用同一个工作目录。每个成员的命令、取消和释放按自己的 attempt 校验。根 Session 负责工作区恢复与最终发布；Interaction 或运行中子任务让 Turn park 时，根 owner 写入完整 recovery boundary 后继续持有环境并等待 journal 活动。发给该 live owner 的 Interaction 回复或任务结果直接投递，同一 physical attempt 继续执行。只有 owner loss 才先终止并 fence 旧进程 authority，再由 replacement attempt 从 durable boundary 恢复；replacement 不接管旧进程句柄。
 
 `wait_agent` 从当前 journal 位置订阅输入。投递给当前 Turn 的 follow-up 或子任务寄回的消息可以唤醒等待。排到下一轮的用户消息保留在队列中。
 
@@ -123,7 +123,7 @@ Runtime PostgreSQL 从 `v1.0.0.0` 基线顺序应用版本迁移。它一次建�
 
 活跃 Session 在共享的 [SessionProjectionContext](../../packages/agent-runtime/src/session/live-projection.ts) 中保留已提交视图与下一条 position。宿主读取数据库头部，按游标补读其他 writer 提交的后缀；首次打开或读取早于当前游标的位置时，从头校验连续性与 digest。一次追加由同一个 reducer 产生新视图和实际变动的行，包括 ModelRun 对 Turn 的计数、工具调用关联和子会话投递坐标。宿主在原有 ownership 和 position 校验下提交 journal 与这些行，事务成功后公布视图。commit observer 或 transport publication 失败通过独立错误通道报告，不能逆转 durable commit 或让调用方误以为 append 失败；失败时仍可从上次已知位置补读。
 
-这里沿用 Eve `2a0e63c44` 的 `harness/session-machine/current.ts::recordPublishedLine` 及 `execution/publish-session-events.ts::reconcilePublishedSessionLines` 的实时推进与后缀对账；Codex `8e5955ebab` 的 `core/src/session/mod.rs::record_conversation_items` 与 `session/rollout_reconstruction.rs::reconstruct_rollout` 区分运行态历史与恢复重建。pi `edfe6b2ef` 的 `core/session-manager.ts::_appendEntry` 在写入失败时恢复索引。此处的数据库提交同时保护语义事实和查询投影，完整历史供分支与审计读取。当前进程的投影可随 Session 上下文释放。
+同一次数据库提交同时保护语义事实和查询投影，完整历史供分支与审计读取。当前进程的投影可随 Session 上下文释放。
 
 Session 当前设置、Turn 下一次采样的设置和已执行 ModelRun 的设置分别绑定明确的 revision。Web 端一次设置请求在同一事务内追加设置并推进有效指针，历史回复的模型归因由生成它的 ModelRun 决定。
 

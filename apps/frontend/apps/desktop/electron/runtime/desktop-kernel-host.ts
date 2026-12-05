@@ -16,7 +16,7 @@ import {
   callPolicySettingsRevision,
   createModelStreamRetryPolicy,
   createPortableToolRegistry,
-  CodexOperationRegistry,
+  OperationRegistry,
   permissionProfileForAuthorizationMode,
   permissionProfileIdForAuthorizationMode,
   projectSessionModelMessages,
@@ -34,7 +34,7 @@ import {
   type ContextCompactionEvent,
   type InstructionContributions,
   type ResolvedPluginSet,
-  type CodexTurnServices,
+  type TurnServices,
   type ResolvedTurnPluginSnapshot,
   type PersistedTurnPluginSnapshot,
   type PersistedTurnRecoverySnapshot,
@@ -87,7 +87,7 @@ export interface DesktopKernelHostInput {
   /** The same durable Task/ChildSession port used by every local Session,
    * including Sessions that were themselves spawned as children. */
   readonly delegation: DelegationControlPort<Record<string, never>>;
-  readonly turnServices: CodexTurnServices;
+  readonly turnServices: TurnServices;
   config(providerId: string, reasoningEffort: ReasoningEffort, signal: AbortSignal): Promise<InferenceConfig>;
   readonly resolvePlugins: Parameters<typeof resolveDesktopPlugins>[3];
   readonly webSearch: Parameters<typeof createPortableToolRegistry>[0]["webSearch"];
@@ -156,7 +156,7 @@ export class DesktopKernelHost
   #preparedSettingsRevision: number;
   #providerBoundaryOrdinal = 0;
   readonly #policyReviewChangeIds = new Map<string, string>();
-  readonly operations: CodexOperationRegistry;
+  readonly operations: OperationRegistry;
 
   private constructor(
     input: DesktopKernelHostInput,
@@ -179,7 +179,7 @@ export class DesktopKernelHost
     this.#reviewerBinding = reviewerBinding;
     this.#persistedPlugins = recoveryCapabilities.plugins;
     this.#workspaceGeneration = canonicalDigest(input.sessionSnapshot.workspace);
-    this.operations = new CodexOperationRegistry(input.sessionSnapshot.id, input.session.operationStore);
+    this.operations = new OperationRegistry(input.sessionSnapshot.id, input.session.operationStore);
   }
 
   static async create(input: DesktopKernelHostInput): Promise<DesktopKernelHost> {

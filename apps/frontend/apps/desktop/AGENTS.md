@@ -13,6 +13,7 @@ Federation remote. Browser product UI remains in Platform/Chat.
   Cloud. `electron/runtime/` supplies only local journal, workspace, relay, plugin
   and execution adapters; it must not define a second loop, local Call state
   machine, input queue, prompt/tool protocol or approval policy.
+- A parked Turn with an attached workspace keeps its live owner, process handles and journal subscription. A replacement attempt restores the durable boundary and opens fresh handles.
 - Reuse the shared product tool manifests and Chat components used by Cloud.
   Desktop assembles its own implementation port (including cloud-backed media
   execution and local verified-file persistence) but must preserve the same tool

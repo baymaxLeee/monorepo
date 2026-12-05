@@ -2,7 +2,7 @@ import type { ModelMessage, UIMessageChunk } from "ai";
 
 import type { SessionModelContext } from "../../context/engine/context-engine.js";
 import type { ExecutionEnvironment } from "../../context/environment.js";
-import type { CodexExecutionHost, CodexExecutionPlane } from "../../execution/orchestrator.js";
+import type { ExecutionHost, ExecutionPlane } from "../../execution/orchestrator.js";
 import type { AuthorizationMode } from "../../execution/policy/authorization-mode.js";
 import type { SessionView } from "../../protocol/session-projection/tables.js";
 import type { RuntimeModelRunResult } from "../execution.js";
@@ -50,7 +50,7 @@ export interface SessionModelHostPorts {
  */
 export interface SessionLifecycleHostPorts {
   readonly workspaceAttached?: boolean;
-  /** Eve-style publication barrier: the host's ordered stream has accepted every commit before this position. */
+  /** The host's ordered stream has accepted every commit before this position. */
   publishedThrough?(position: number, signal?: AbortSignal): Promise<void>;
   /** Keep the current physical owner attached until the next committed Session change. */
   waitWithAttachedEnvironment?(scope: SessionProgramScope): Promise<void>;
@@ -59,6 +59,6 @@ export interface SessionLifecycleHostPorts {
 
 /** Internal, fully composed ports. Only createSessionRuntime may construct it. */
 export interface SessionHostPorts extends SessionModelHostPorts, SessionLifecycleHostPorts {
-  readonly executionPlane: CodexExecutionPlane;
-  readonly executionHost: CodexExecutionHost;
+  readonly executionPlane: ExecutionPlane;
+  readonly executionHost: ExecutionHost;
 }

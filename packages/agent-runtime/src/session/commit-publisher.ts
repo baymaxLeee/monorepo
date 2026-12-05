@@ -5,20 +5,7 @@ import type { SessionView } from "../protocol/session-projection/tables.js";
 import type { StoredRuntimeSession } from "./journal-session.js";
 import { freezeProjection } from "./live-projection.js";
 
-/**
- * Focused source port:
- * - Eve `execution/session-event-stream.ts::streamSessionLines` supplies the
- *   positioned durable tail and `execution/publish-session-events.ts` supplies
- *   `dispatcher.deliver(written)` before `dispatcher.react(written)`.
- * - Codex `core/src/session/mod.rs::notify_user_input_response` publishes the
- *   accepted answer before waking its cancellable waiter.
- * - Pi `durable/src/session/session.ts::followCommits` follows committed
- *   Session publications instead of the object that happened to write them.
- *
- * This port deliberately adds this repository's physical-attempt lifetime and
- * PostgreSQL/SQLite cursor adapters; those are local contracts, not upstream
- * behavior. The journal line is delivered before any waiter is released.
- */
+/** Waiters advance only after the host delivers the committed line and its projection. */
 export interface SessionCommitPublisher extends AsyncDisposable {
   publishedThrough(position: number, signal?: AbortSignal): Promise<void>;
   waitAfter(position: number, signal?: AbortSignal): Promise<void>;

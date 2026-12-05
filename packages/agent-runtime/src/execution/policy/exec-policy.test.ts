@@ -160,7 +160,7 @@ test("an explicit review rule stays mandatory when interactive approval is disab
   }
 });
 
-test("full access keeps Codex hard denials terminal without prompting", () => {
+test("full access keeps hard denials terminal without prompting", () => {
   const policy = new ExecPolicy();
   for (const command of [
     "rm -rf build",

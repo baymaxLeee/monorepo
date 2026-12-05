@@ -46,7 +46,7 @@ export type SessionAction =
   | { readonly type: "complete-turn"; readonly turnId: string };
 
 /**
- * Pure Eve-style next-action reducer. It reads only the canonical projection;
+ * Pure next-action reducer. It reads only the canonical projection;
  * physical ownership, transports and effects are supplied later by Host ports.
  */
 export function decideSessionAction(view: Readonly<SessionView>): SessionAction {
@@ -90,7 +90,7 @@ export function decideSessionAction(view: Readonly<SessionView>): SessionAction 
     };
   }
 
-  // Eve admits steering while the Turn is blocked. The Program atomically
+  // A blocked Turn accepts steering. The Program atomically
   // consumes the Delivery and supersedes the work it interrupts.
   const inbox = queue(view);
   const steering = inbox.filter(({ source }) => isTurnFollowUp(source, turnId));

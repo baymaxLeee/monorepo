@@ -15,9 +15,9 @@ import type { ExecutionPermit } from "../authorization/permit.js";
 import type { FileToolAuthority } from "../policy/file-access.js";
 import type { ProcessIO } from "../unified-exec/command-sessions.js";
 import type { SandboxAttempt, SandboxAttemptResult } from "../unified-exec/sandbox-attempt.js";
-import type { CodexToolInvocation } from "./invocation.js";
+import type { ToolInvocation } from "./invocation.js";
 
-export interface CodexHostFileSystem<CONTEXT extends Record<string, unknown>> {
+export interface HostFileSystem<CONTEXT extends Record<string, unknown>> {
   readText(
     input: { path: string },
     authority: FileToolAuthority,
@@ -35,7 +35,7 @@ export interface CodexHostFileSystem<CONTEXT extends Record<string, unknown>> {
   ): Promise<void>;
 }
 
-export interface CodexHostTools<CONTEXT extends Record<string, unknown> = Record<string, unknown>> {
+export interface HostTools<CONTEXT extends Record<string, unknown> = Record<string, unknown>> {
   environment: ExecutionEnvironment;
   run(
     input: BashCommandArgs,
@@ -43,31 +43,31 @@ export interface CodexHostTools<CONTEXT extends Record<string, unknown> = Record
     options: ToolExecutionOptions<CONTEXT>,
     io: ProcessIO,
   ): Promise<SandboxAttemptResult>;
-  files: CodexHostFileSystem<CONTEXT>;
+  files: HostFileSystem<CONTEXT>;
   refreshSources?(options: ToolExecutionOptions<CONTEXT>): Promise<unknown>;
 }
 
-type CodexExecutionOptions<CONTEXT> = ToolExecutionOptions<CONTEXT> & {
+type ExecutionOptions<CONTEXT> = ToolExecutionOptions<CONTEXT> & {
   readonly executionPermit: ExecutionPermit;
-  readonly codexToolInvocation: CodexToolInvocation;
+  readonly toolInvocation: ToolInvocation;
 };
 
 function executionPermit<CONTEXT>(options: ToolExecutionOptions<CONTEXT>): ExecutionPermit {
-  const permit = (options as CodexExecutionOptions<CONTEXT>).executionPermit;
+  const permit = (options as ExecutionOptions<CONTEXT>).executionPermit;
   if (permit === undefined) throw new Error("local tool invocation has no execution permit");
   if (permit.callId !== options.toolCallId) throw new Error("execution permit belongs to another Call");
   return permit;
 }
 
-function toolInvocation<CONTEXT>(options: ToolExecutionOptions<CONTEXT>): CodexToolInvocation {
+function toolInvocation<CONTEXT>(options: ToolExecutionOptions<CONTEXT>): ToolInvocation {
   executionPermit(options);
-  const invocation = (options as CodexExecutionOptions<CONTEXT>).codexToolInvocation;
+  const invocation = (options as ExecutionOptions<CONTEXT>).toolInvocation;
   if (invocation === undefined) throw new Error("local tool invocation has no Runtime execution owner");
   return invocation;
 }
 
-export function createCodexToolManifests<CONTEXT extends Record<string, unknown> = Record<string, unknown>>(
-  host: CodexHostTools<CONTEXT>,
+export function createToolManifests<CONTEXT extends Record<string, unknown> = Record<string, unknown>>(
+  host: HostTools<CONTEXT>,
   options: { contextSchema?: z.ZodType<CONTEXT> } = {},
 ): AgentToolManifest[] {
   if (Boolean(host.refreshSources) !== (host.environment.workspace.externalSources === "read-only")) {

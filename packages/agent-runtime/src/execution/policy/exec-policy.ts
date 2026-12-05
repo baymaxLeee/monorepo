@@ -404,9 +404,7 @@ function fallbackDecision(
 ): { decision: ExecPolicyDecision; reason: string | null } {
   const reason = dangerousReason(command);
   if (reason) {
-    // Codex AskForApproval::Never means "do not prompt", not "ignore a hard
-    // denial". Full access still rejects dangerous unmatched commands because
-    // no approval path is available to make them safe.
+    // Full access has no review path for dangerous unmatched commands.
     if (authorization.mode === "full-access") return { decision: "forbidden", reason };
     const disposition = authorization.review("dangerous-command", { humanOnly: true });
     return {

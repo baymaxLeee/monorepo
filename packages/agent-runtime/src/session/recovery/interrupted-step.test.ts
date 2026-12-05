@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { MAX_TURN_INTERRUPTIONS, SessionRecovery } from "./interrupted-step.js";
 
-test("recovery follows Eve's three-interruption bound from durable attempt evidence", () => {
+test("recovery enforces the three-interruption bound from durable attempt evidence", () => {
   const boundary = { step: 1 };
   for (let interruptedAttempts = 0; interruptedAttempts < MAX_TURN_INTERRUPTIONS; interruptedAttempts++) {
     assert.deepEqual(

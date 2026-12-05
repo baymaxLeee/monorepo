@@ -3,9 +3,9 @@ import test from "node:test";
 
 import type { EffectRow } from "../protocol/session-projection/tables.js";
 import type { RuntimeHostOperationRecord, RuntimeHostOperationStore } from "./journal.js";
-import { CodexOperationRegistry } from "./operation-registry.js";
+import { OperationRegistry } from "./operation-registry.js";
 
-function effect(evidence: Awaited<ReturnType<CodexOperationRegistry["dispatch"]>>): EffectRow {
+function effect(evidence: Awaited<ReturnType<OperationRegistry["dispatch"]>>): EffectRow {
   return {
     effectId: "effect-1",
     callId: "call-1",
@@ -52,7 +52,7 @@ class MemoryOperationStore implements RuntimeHostOperationStore {
 
 test("operation inspection reuses durable evidence across host incarnations", async () => {
   const store = new MemoryOperationStore();
-  const registry = new CodexOperationRegistry("session-1", store);
+  const registry = new OperationRegistry("session-1", store);
   const evidence = await registry.dispatch("operation-1", "input-1", "capability-1");
   const row = effect(evidence);
 
@@ -63,7 +63,7 @@ test("operation inspection reuses durable evidence across host incarnations", as
   });
   await assert.rejects(registry.dispatch("operation-1", "different", "capability-1"), /different input/);
 
-  const interrupted = new CodexOperationRegistry("session-1", store);
+  const interrupted = new OperationRegistry("session-1", store);
   assert.deepEqual(await interrupted.inspect(row), {
     state: "unknown",
     reason: {
@@ -79,7 +79,7 @@ test("operation inspection reuses durable evidence across host incarnations", as
     modelOutput: { type: "json", value: { ok: true } },
   });
 
-  const restarted = new CodexOperationRegistry("session-1", store);
+  const restarted = new OperationRegistry("session-1", store);
   assert.deepEqual(await restarted.inspect(row), {
     state: "completed",
     output: { ok: true },
@@ -94,7 +94,7 @@ test("operation inspection reuses durable evidence across host incarnations", as
 
 test("a claimed Effect with no host evidence is definitely not started", async () => {
   const store = new MemoryOperationStore();
-  const registry = new CodexOperationRegistry("session-1", store);
+  const registry = new OperationRegistry("session-1", store);
   const claimed = {
     effectId: "effect-1",
     callId: "call-1",
@@ -113,7 +113,7 @@ test("a claimed Effect with no host evidence is definitely not started", async (
 
 test("an existing operation is never dispatched into physical execution twice", async () => {
   const store = new MemoryOperationStore();
-  const registry = new CodexOperationRegistry("session-1", store);
+  const registry = new OperationRegistry("session-1", store);
   await registry.dispatch("operation-1", "input-1", "capability-1");
   let executions = 0;
   await assert.rejects(

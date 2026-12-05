@@ -9,7 +9,7 @@ import {
   callPolicySettingsRevision,
   projectModelCatalog,
   createModelStreamRetryPolicy,
-  CodexOperationRegistry,
+  OperationRegistry,
   projectSessionModelMessages,
   sessionModelHistoryDigest,
   modelAttachmentProjection,
@@ -111,7 +111,7 @@ export class CloudKernelHost
   #preparedSettings: ModelRunSettings;
   #providerBoundaryOrdinal = 0;
   readonly #policyReviewChangeIds = new Map<string, string>();
-  readonly operations: CodexOperationRegistry;
+  readonly operations: OperationRegistry;
   #disposed = false;
 
   private constructor(
@@ -129,7 +129,7 @@ export class CloudKernelHost
     this.#provider = input.provider;
     this.#preparedSettings = input.modelRunSettings.snapshot();
     this.#reasoningEffort = this.#preparedSettings.reasoningEffort;
-    this.operations = new CodexOperationRegistry(input.lease.sessionId, input.session.operationStore);
+    this.operations = new OperationRegistry(input.lease.sessionId, input.session.operationStore);
   }
 
   static async create(input: CloudKernelHostInput): Promise<CloudKernelHost> {

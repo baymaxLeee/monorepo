@@ -6,7 +6,7 @@
 
 PostgreSQL journal 是 assistant UIMessage、tool 终态、run 状态和 usage 的唯一恢复权威。Runtime 不再把 active run 的原始 SSE 复制到 Redis，也不存在按单会话 replay bytes/entries 终止 Turn 的容量规则。Redis 故障、淘汰或实例容量不能取消模型、Sandbox、tool 或 journal finalizer。
 
-`POST /conversations/{id}/stream` 发起 Turn；`GET /conversations/{id}/stream` 恢复当前 active Turn。Runtime 的进程内 active stream hub 是唯一 UIMessage 生产者 consumer：它持续消费共享 Runtime Turn/Step 状态机产生的 AI SDK `UIMessageChunk`，将 chunk 广播给零到多个 HTTP subscriber，并维护当前 assistant UIMessage 的可重放语义投影。浏览器断开只移除一个 subscriber，后台 consumer 仍驱动同一个 Turn 到完成、Interaction 等待或终态并提交 journal。精确重复的已认领 POST 若该 Run 仍在本进程活动，直接订阅同一 hub，不创建第二个 Turn/Step driver。
+`POST /conversations/{id}/stream` 发起 Turn；`GET /conversations/{id}/stream` 恢复当前 active Turn。云端宿主为当前 physical attempt 建立 active stream hub。宿主先发布 journal 一致快照，再由 `SessionCommitPublisher` 按位置补读，并将提交投影为 UIMessage chunks。模型的实时输出与这些提交共用一个流。hub 合并当前消息并向订阅者广播；断开 HTTP 只移除该订阅。精确重复的 POST 可以订阅本进程内已有的 hub。
 
 active 投影不是累计 wire log：文本、reasoning 和 partial tool input delta 被合并，tool output、稳定 data id 与 message metadata 只保留当前语义状态，瞬时 data part 不进入 replay。投影严格复用 AI SDK 的归并语义：`message-metadata` 递归合并 object，数组和 primitive 替换；text/reasoning delta 保留最后一个非空 `providerMetadata`。索引随投影维护，逐 token 更新不扫描历史 chunk。GET 在同一个同步临界区内复制投影并登记 subscriber，因此一个 live chunk 必然位于 snapshot 或 subscription tail 之一。返回的是从 `start` 开始的完整 AI SDK replay，`DefaultChatTransport` 使用默认 replay reset 语义重建当前 assistant message，然后继续接收同一 Run 的 live chunks。
 
@@ -31,10 +31,10 @@ GET 的 `204` 必须由 header 区分状态。最新 Turn 正在运行、对应 
 ```text
 claim run
   -> register the attempt's in-process active stream hub
-  -> consume native UIMessage chunks once and materialize active semantic state
-  -> fan out to the POST subscriber; disconnect only removes that subscriber
-  -> persist a materialized assistant message after each completed model step
-  -> finalize PostgreSQL journal and Run terminal state atomically
+  -> publish the initial snapshot and follow journal commits from its position
+  -> fan out projected commits and live model output to subscribers
+  -> deliver the committed prefix before the next model decision
+  -> deliver the final journal prefix before emitting finish
 
 GET /stream
   -> atomically snapshot active semantic chunks and register subscriber
@@ -54,7 +54,7 @@ duplicate POST
 
 ## 高频工具进度
 
-所有进入 public UIMessage stream 的 preliminary tool result 仍必须是有界快照。特别是 `subagents`：child 的完整 UIMessage 仅在进程内累计，preliminary result 只携带当前 tool states 和有界最新文本；terminal result 才携带完整 message、report、usage 或结构化失败。该规则保护实时 transport、React 渲染和结构化克隆成本，不再被描述为 Redis 容量补丁。
+所有进入 public UIMessage stream 的 preliminary tool result 仍必须是有界快照。委派工具的受理回执带任务与子 Session 标识。父 Turn 从 journal 读取子任务状态和结果，重连时按同一投影恢复。
 
 ## 被否决方案
 
@@ -67,7 +67,7 @@ duplicate POST
 
 ## 实现与验证
 
-- [run owner](../../apps/backend/services/runtime/src/application/agent/runs/run.ts)：唯一 Turn/Step driver、active hub 注册、completed-step 与 terminal journal；
+- [run owner](../../apps/backend/services/runtime/src/application/agent/runs/run.ts)：云端 attempt 生命周期、active hub 注册与 journal 发布；[共享决策循环](../../packages/agent-runtime/src/session/program/program.ts) 在提交发布后推进 Turn；
 - [active stream](../../apps/backend/services/runtime/src/application/agent/streams/live.ts)：原子 snapshot/subscription 与 subscriber fan-out。Cloud 与 Desktop 共用 [UIMessage 回放投影](../../packages/agent-runtime/src/projection/active-stream.ts)；
 - [Session journal](../../apps/backend/services/runtime/src/infrastructure/persistence/session-journal.ts) 与 [physical attempt owner](../../apps/backend/services/runtime/src/application/agent/runs/physical.ts)：semantic commit、attempt、lease 和 recovery boundary 权威状态；
 - [frontend conversation hook](../../apps/frontend/packages/ai-elements/src/Conversation/hooks/useConversationChat.ts)：active-run resume、active-detached 轻量探针、idle journal hydration 与终态同步；

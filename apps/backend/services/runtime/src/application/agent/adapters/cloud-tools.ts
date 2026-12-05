@@ -1,6 +1,6 @@
 import {
-  CodexTurnServices,
-  createCodexToolManifests,
+  TurnServices,
+  createToolManifests,
   createUploadArtifactsTool,
   type ExecutionEnvironment,
   clonePermissionProfile,
@@ -60,7 +60,7 @@ export async function createCloudToolAdapters(
       authorizationMode,
     },
   };
-  const turnServices = new CodexTurnServices();
+  const turnServices = new TurnServices();
   const runtimeSettings = {
     authorizationMode,
     workspacePermissionProfile,
@@ -72,7 +72,7 @@ export async function createCloudToolAdapters(
       immutableWriteRoots: ["/workspace/sources", "/workspace/.home"],
     },
   };
-  const manifests = createCodexToolManifests(
+  const manifests = createToolManifests(
     {
       environment,
       run: async (input, attempt, options, io) => {

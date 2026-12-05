@@ -5,7 +5,7 @@ import {
   type ExecutionPermit,
   type ExecutionPolicyDecision,
 } from "../execution/authorization/permit.js";
-import { CODEX_EXECUTION_CONTRACT_REVISION } from "../execution/contract.js";
+import { EXECUTION_CONTRACT_REVISION } from "../execution/contract.js";
 import type { AuthorizationMode } from "../execution/policy/authorization-mode.js";
 import { canonicalDigest } from "../protocol/canonical.js";
 import type {
@@ -196,7 +196,7 @@ export class SessionExecution {
 
   private hostCapabilityDigest() {
     return canonicalDigest({
-      executionContractRevision: CODEX_EXECUTION_CONTRACT_REVISION,
+      executionContractRevision: EXECUTION_CONTRACT_REVISION,
       environment: this.environment,
       policyRevision: this.policyRevision,
       sandboxProfile: this.sandboxProfile,
@@ -217,7 +217,7 @@ export class SessionExecution {
       operationId: input.operationId,
       effectClass: input.effectClass,
       hostCapabilityDigest: this.hostCapabilityDigest(),
-      executionContractRevision: CODEX_EXECUTION_CONTRACT_REVISION,
+      executionContractRevision: EXECUTION_CONTRACT_REVISION,
       authorizationMode: this.authorizationMode,
       environment: this.environment,
     } satisfies ExecutionPlan;
@@ -430,7 +430,7 @@ export class SessionExecution {
             throw new Error(`Interaction ${interaction.interactionId} does not belong to Call ${call.callId}`);
           }
           if (interaction.request.kind === "approval" || interaction.request.kind === "permission-grant") {
-            throw new Error("Execution approvals must be planned by the CodexToolOrchestrator");
+            throw new Error("Execution approvals must be planned by the ToolOrchestrator");
           }
           responseFacts.push(
             fact("interaction.opened", {
@@ -560,7 +560,7 @@ export class SessionExecution {
             !exact.approvalPlan ||
             input.policy !== this.policyRevision ||
             exact.approvalPlan.hostCapabilityDigest !== this.hostCapabilityDigest() ||
-            exact.approvalPlan.executionContractRevision !== CODEX_EXECUTION_CONTRACT_REVISION ||
+            exact.approvalPlan.executionContractRevision !== EXECUTION_CONTRACT_REVISION ||
             exact.approvalPlan.operationId !== input.operationId
           )
             throw new Error("Approved execution no longer matches the active security contract");

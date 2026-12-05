@@ -4,7 +4,7 @@ import {
   type ExecutionPlan,
   type ExecutionPolicyDecision,
 } from "../../execution/authorization/permit.js";
-import { CODEX_EXECUTION_CONTRACT_REVISION } from "../../execution/contract.js";
+import { EXECUTION_CONTRACT_REVISION } from "../../execution/contract.js";
 import { canonicalDigest } from "../../protocol/canonical.js";
 import type { JsonObject, ValueReference } from "../../protocol/session-events/envelope.js";
 import type { AttemptSettledData } from "../../protocol/session-events/families/attempt.js";
@@ -60,7 +60,7 @@ function approvalExecutionPlan(view: SessionView, plan: ExecutionPlan): Approval
 }
 
 export function executionPlanFromApproval(plan: ApprovalExecutionPlan): ExecutionPlan {
-  if (plan.executionContractRevision !== CODEX_EXECUTION_CONTRACT_REVISION) {
+  if (plan.executionContractRevision !== EXECUTION_CONTRACT_REVISION) {
     throw new Error("approved execution contract changed before the Attempt started");
   }
   const environment = plan.environment as unknown as ExecutionEnvironment;

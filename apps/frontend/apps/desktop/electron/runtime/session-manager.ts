@@ -39,7 +39,7 @@ import {
   toPersistedTurnPluginSnapshot,
   StoredRuntimeSession,
   RuntimeTurnAttemptOwnershipConflictError,
-  CodexTurnServices,
+  TurnServices,
 } from "@repo/agent-runtime";
 import type { UIMessage, UIMessageChunk } from "ai";
 
@@ -975,7 +975,7 @@ export class DesktopSessionManager {
     preparedCapabilities?: DesktopPreparedCapabilities,
   ) {
     let host: DesktopKernelHost | undefined;
-    const turnServices = new CodexTurnServices();
+    const turnServices = new TurnServices();
     const initialProjection = await storedSession.load();
     const commitPublisher = openSessionCommitPublisher({
       session: storedSession,

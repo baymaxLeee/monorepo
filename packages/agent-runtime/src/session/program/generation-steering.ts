@@ -13,7 +13,7 @@ export class GenerationSteered extends Error {
   }
 }
 
-/** Focused port of Eve generation-steering. The journal owns steering input;
+/** The journal owns steering input;
  * this object owns only whether the current provider attempt is still safe to
  * replace. */
 export class GenerationSteering {

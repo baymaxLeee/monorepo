@@ -5,7 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { HeadTailBuffer } from "../../output-buffer.js";
 import type { BashCommandArgs } from "../../tools/execution/shell-tools.js";
 import type { PermissionProfile } from "../policy/permissions.js";
-import type { CodexCommandResult } from "./sandbox-attempt.js";
+import type { CommandResult } from "./sandbox-attempt.js";
 
 export interface TerminalLaunch {
   readonly callId: string;
@@ -51,7 +51,7 @@ interface Entry {
   retainedOutput?: RetainedOutputReference;
   interaction: Promise<void>;
   streamed: boolean;
-  result?: CodexCommandResult;
+  result?: CommandResult;
   error?: Error;
   done: Promise<void>;
   interactions: number;
@@ -89,7 +89,7 @@ export class CommandSessions {
 
   async start(
     options: { tty: boolean; launch: TerminalLaunch; yieldMs: number; tokens: number },
-    launch: (io: ProcessIO) => Promise<CodexCommandResult>,
+    launch: (io: ProcessIO) => Promise<CommandResult>,
   ) {
     if (this.closed) throw new Error("Process store closed");
     this.makeRoom();
@@ -173,7 +173,7 @@ export class CommandSessions {
     yieldMs: number,
     tokens: number,
     signal?: AbortSignal,
-  ): Promise<{ output: ExecCommandOutput; termination?: CodexCommandResult["termination"] }> {
+  ): Promise<{ output: ExecCommandOutput; termination?: CommandResult["termination"] }> {
     const previous = entry.interaction;
     let release!: () => void;
     entry.interaction = new Promise<void>((resolve) => {

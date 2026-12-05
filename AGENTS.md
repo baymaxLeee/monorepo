@@ -109,7 +109,8 @@ closer AGENTS file. See the
   Agents/Bots, factories/profiles, resolved-Agent contracts or per-Agent
   capability selection. Runtime and lower-level harness changes must follow the
   current [Agent Runtime decision](docs/ADR/agent-runtime.md), preserve one shared
-  Turn/Step state machine with AI SDK model/message primitives and verify unfamiliar
+  Turn/Step state machine in `packages/agent-runtime`. Cloud and Desktop inject host capabilities through
+  `createSessionRuntime`. Use AI SDK model/message primitives and verify unfamiliar
   choices against the referenced primary sources.
 - Reuse official AI SDK message, stream, tool and artifact primitives. Verify
   unfamiliar APIs against installed types/source; do not invent limits or

@@ -14,7 +14,7 @@ export type RecoveryClaim<Token, Boundary> =
   | ({ readonly state: "claimed"; readonly token: Token } & Boundary)
   | { readonly state: "interrupted"; readonly token: Token; readonly settlement: RecoverySettlement };
 
-/** Eve's bound for repeated infrastructure interruption of one logical Turn. */
+/** Limit on repeated infrastructure interruption of one logical Turn. */
 export const MAX_TURN_INTERRUPTIONS = 3;
 
 export function sessionCanProgress(view: SessionView, turnId: string): boolean {

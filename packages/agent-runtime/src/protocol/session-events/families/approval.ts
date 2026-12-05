@@ -3,7 +3,7 @@ import { z } from "zod";
 import { conforming, envelopeOf, id, jsonValue } from "../common.js";
 import type { Envelope, JsonValue } from "../envelope.js";
 
-/** Exact Codex-derived session approval cache identity. */
+/** Exact session approval cache identity. */
 export interface ApprovalGrantedData {
   readonly grantId: string;
   readonly sourceInteractionId: string;

@@ -4,12 +4,12 @@ import type { ModelMessage, ToolSet } from "ai";
 import type { SessionProgramScope } from "../session/program/ports.js";
 import type { AgentToolManifest } from "../tools/core/types.js";
 import { freezeToolResultOutput } from "./ai-sdk-values.js";
-import type { CodexOperationRegistry } from "./operation-registry.js";
-import type { CodexToolRuntime, CodexExecutionHost } from "./orchestrator.js";
+import type { OperationRegistry } from "./operation-registry.js";
+import type { ToolRuntime, ExecutionHost } from "./orchestrator.js";
 import type { AuthorizationMode } from "./policy/authorization-mode.js";
-import type { CodexToolInvocation } from "./tools/invocation.js";
+import type { ToolInvocation } from "./tools/invocation.js";
 
-export interface CodexCallContext {
+export interface CallContext {
   readonly messages: readonly ModelMessage[];
   readonly catalogRevision: string;
   readonly policyRevision: string;
@@ -17,12 +17,12 @@ export interface CodexCallContext {
   readonly policyReviewChangeId?: string;
 }
 
-export interface CodexToolRegistryHostInput {
+export interface ToolRegistryHostInput {
   readonly tools: ToolSet;
   readonly manifests: readonly AgentToolManifest[];
-  readonly operations: CodexOperationRegistry;
-  readonly invocation: CodexToolInvocation;
-  resolveContext(callId: string, scope: SessionProgramScope): Promise<CodexCallContext>;
+  readonly operations: OperationRegistry;
+  readonly invocation: ToolInvocation;
+  resolveContext(callId: string, scope: SessionProgramScope): Promise<CallContext>;
   executionOptions(input: {
     readonly callId: string;
     readonly messages: readonly ModelMessage[];
@@ -52,10 +52,10 @@ function isAsyncIterable(value: unknown): value is AsyncIterable<unknown> {
 
 /** Host-neutral tool registry adapter. Product hosts supply only physical
  * invocation options, context bindings and read-only operation evidence. */
-export class CodexToolRegistryHost implements CodexExecutionHost {
-  constructor(private readonly input: CodexToolRegistryHostInput) {}
+export class ToolRegistryHost implements ExecutionHost {
+  constructor(private readonly input: ToolRegistryHostInput) {}
 
-  async resolveCall(callId: string, scope: SessionProgramScope): Promise<CodexToolRuntime> {
+  async resolveCall(callId: string, scope: SessionProgramScope): Promise<ToolRuntime> {
     const call = scope.view.calls[callId];
     if (!call) throw new Error(`Call ${callId} does not exist`);
     const manifest = this.input.manifests.find((candidate) => candidate.name === call.capability.name);
@@ -99,7 +99,7 @@ export class CodexToolRegistryHost implements CodexExecutionHost {
             const result = execute(structuredClone(value), {
               ...this.input.executionOptions({ callId, messages: context.messages, signal }),
               executionPermit: permit,
-              codexToolInvocation: this.input.invocation,
+              toolInvocation: this.input.invocation,
             });
             let terminal: unknown;
             if (!isAsyncIterable(result)) terminal = await result;
@@ -144,7 +144,7 @@ export class CodexToolRegistryHost implements CodexExecutionHost {
     };
   }
 
-  async inspectEffect(effect: Parameters<CodexExecutionHost["inspectEffect"]>[0]) {
+  async inspectEffect(effect: Parameters<ExecutionHost["inspectEffect"]>[0]) {
     return this.input.operations.inspect(effect);
   }
 }

@@ -1,16 +1,16 @@
 # 当前决策：基于 Vercel AI SDK 的 Chat 协议与交互
 
-状态：已接受的绿地终态，代码迁移尚未完成。Chat 继续使用官方 UIMessage 协议、transport、Chat/useChat 和工具状态；共享 Runtime 拥有 Turn/Step/Call/Interaction，服务端拥有会话权限、消息 journal、资源授权和执行边界。实现不保留旧协议兼容层或双轨状态。
+Chat 和 Desktop 共用 AI SDK 的 UIMessage、transport 和工具状态。Chat 校验产品会话与资源权限，Runtime 将 Session 事实写入 journal，并投影出客户端读取的消息。
 
 本主题负责 `useChat ↔ Chat service` 的消息、传输、工具交互与呈现语义。模型循环和上下文策略仍归 [Agent runtime](agent-runtime.md)，执行耐久性归 [Durable execution](durable-execution.md)，文件所有权归 [Files and assets](files-and-assets.md)，视觉与组件约束归 [DESIGN.md](../../DESIGN.md)。跨栈字段与自定义 part 的唯一契约入口是 [Chat UIMessage stream](../../schemas/streaming/chat-uimessage-stream.md)；本文记录职责和取舍，不成为第二份 wire schema。
 
 ## 1. 决策与目标
 
-采用 AI SDK 原生 `UIMessage`、`UIMessageChunk`、`DefaultChatTransport`、 `Chat/useChat` 与工具调用状态机。AI Elements/shadcn 负责呈现；Chat service 负责身份、会话、持久化、资源权限和执行入口。应用扩展只表达官方类型没有表达的业务语义。
+采用 AI SDK 原生 `UIMessage`、`UIMessageChunk`、`DefaultChatTransport`、 `Chat/useChat` 与工具调用状态机。AI Elements/shadcn 负责呈现；Chat service 校验身份和资源权限，将产品会话映射到 Runtime Session。应用扩展只表达官方类型没有表达的业务语义。
 
 “能力完整”具体指：每一种相关原生 part 都有明确的接收、校验、存储、重放、模型投影及 UI 处理规则；每一种用户操作都有明确的请求语义和失败恢复路径。它不要求每种 part 都显示卡片，也不要求每个模型提供所有多模态能力。
 
-终态必须满足：
+协议保证以下行为。
 
 1. 正常接收、刷新历史和断线恢复得到一致的消息语义；已完成内容不被迟到请求覆盖。
 2. 工具输入流、进度、授权、客户端结果、成功和失败使用官方状态，不另造执行协议。
@@ -22,7 +22,7 @@
 
 ## 2. 官方依据与使用方式
 
-本次核对的安装版本为 `ai@7.0.155`、`@ai-sdk/react@4.0.159`，仅作为 API 核对基线，不作为本文维护的依赖版本清单。实际依赖由 workspace catalog 和 lockfile 管理。实施时同时检查当前官方文档和安装包的 types/source，避免复制其他主版本示例。
+依赖版本由 workspace catalog 和 lockfile 管理。修改协议时同时检查当前官方文档和安装包的 types/source，避免复制其他主版本示例。
 
 | 官方资料 | 本设计采用的能力或原则 |
 | --- | --- |
@@ -45,9 +45,7 @@ SDK API 与协议机制属于官方能力。下文的权限校验、文件发布
 
 安装包核对重点包括 `ai/src/ui/ui-messages.ts`、`ai/src/ui/chat.ts`、 `ai/src/ui/default-chat-transport.ts`、`ai/src/ui-message-stream/` 及 `@ai-sdk/react/src/use-chat.ts`。采用 v7 的服务端 `onEnd`；React 消费端仍是 `onFinish`。这两个回调的职责不同，不能用同名印象替代签名核对。
 
-## 3. 迁移前基线与必须保留的能力
-
-下表记录当前已经存在、后续修改不得回退的产品能力。链接指向当前 Kernel、Host adapter 与 UI protocol 边界；旧 continuation、repository 和 Host run owner 已删除。
+## 3. 产品能力与实现入口
 
 | 能力 | 当前实现与边界 |
 | --- | --- |
@@ -56,9 +54,9 @@ SDK API 与协议机制属于官方能力。下文的权限校验、文件发布
 | schema 与交互响应 | [共享 metadata/data schema](../../schemas/streaming/chat-ui.ts) 经 `just sync` 生成双端校验器，与 SDK `validateUIMessages` 校验结构；[Session response machine](../../packages/agent-runtime/src/session/machine/responses.ts) 持有不可变 subject、响应 schema、去重与 settlement，Cloud/Desktop 只提交结构化 command。 |
 | 来源与引用 | 搜索 ToolOutcome 保留给模型并投影原生 source part；正文消费原生 citations。文档来源只通过 workspace ACL resolver 和 journal 关系生成可打开链接。 |
 | 文件与产物 | 原生 `file`/`reasoning-file` 发布为受权会话资源；两端生成媒体和云端 `upload_artifacts` 结果逐文件投影为持久 `data-file`，点击后进入对应 ArtifactPanel。Desktop 其他文件直接保留在用户选择的本地 workspace，终答中的 `./` 相对 Markdown 链接由本地 workspace opener 打开。任意远程 URL 不由 Chat 代取。 |
-| 工具生命周期 | static/dynamic、preliminary、provider-executed、审批和 client tool 使用 SDK 原生状态；业务 ToolOutcome 只承载业务成功/失败数据。内联 `subagents` 的 1–3 条紧凑有界 nested progress 作为 preliminary payload，完整 message 只进入 final tool payload，不增加平行 data part。 |
+| 工具生命周期 | static/dynamic、preliminary、provider-executed、审批和 client tool 使用 SDK 原生状态；业务 ToolOutcome 只承载业务成功/失败数据。委派工具返回任务受理、等待或中断结果。 |
 | 并发与持久化 | `(conversation_id, request_id)` 和完整请求指纹绑定逻辑操作；claim 锁定 revision。工具终态、assistant 消息、run、selected leaf 和 lease 由同一个幂等 finalizer 事务提交。 |
-| 恢复与取消 | active hub 在 subscriber 断开后继续驱动 Run；前端先 replay materialized active snapshot 并接 live tail。hub 缺失且 Turn 正在执行或取消 时轻量探测 GET，idle 后一次性从 PostgreSQL journal 补读终态。传输或缓存故障不取消 run，显式 Stop 才传播用户取消并由同一 finalizer 收口。 |
+| 恢复与取消 | subscriber 断开后云端宿主继续执行 Turn，active hub 继续接收输出；前端先 replay materialized active snapshot 并接 live tail。hub 缺失且 Turn 正在执行或取消 时轻量探测 GET，idle 后一次性从 PostgreSQL journal 补读终态。传输或缓存故障不取消 run，显式 Stop 才传播用户取消并由同一 finalizer 收口。 |
 | 客户端状态 | 一个 `Chat<ChatUIMessage>` 持有实时消息；完整 hydration 和完成回读都检查会话/操作身份与 revision，迟到响应不能覆盖新 run。 |
 
 ## 4. 终态架构与职责
@@ -201,7 +199,9 @@ Chat 的存储层保留消息父子关系和当前选中路径；客户端仍只
 
 应用 ToolOutcome 继续承载 domain data、partial/blocked/failed 等业务事实； `toModelOutput` 控制给模型的表示。不能用 ToolOutcome 吞掉 Abort、审批拒绝或原生输入错误，也不能把 SDK `toolSearch` 的原生协议结果套入业务 envelope。
 
-内联 `subagents` 遵循同一规则：外层仍是一个官方 `tool-subagents` part；preliminary ToolOutcome 的 `subagents[]` 携带 1–3 条 child 的紧凑有界进度，终态才为每条 child 保留完整 message、结果、usage 或结构化失败。这样保留官方 preliminary/final tool 语义，同时禁止逐 token 重复累计全文造成 O(n²) SSE；具体更新边界归 [Chat 活跃流恢复决策](chat-stream-resumption.md)。前端用 `uiKind: subagent` 分别展示委派任务；主模型通过 `toModelOutput` 只接收压缩后的各任务结果。普通文件由主 Agent 在 run sandbox 中生成；Cloud `upload_artifacts` 与两端 `generate_images` / `generate_video` 都保留一个 `uiKind: artifact` 工具结果，并统一返回 `files[]`。共享投影只从这一种结果生成逐文件 `data-file`，没有另一条 Runtime worker 文件批次、媒体产物类型或媒体卡 UI 语义；预览器只根据文件 MIME 选择。
+委派工具共享 `uiKind: subagent`。创建子任务后，`spawn_agent` 返回 taskId 和 childSessionId，子 Session 独立推进。父 Turn 通过 journal 接收子任务结果。
+
+普通文件由主 Agent 在 run sandbox 中生成；Cloud `upload_artifacts` 与两端 `generate_images` / `generate_video` 都保留一个 `uiKind: artifact` 工具结果，并统一返回 `files[]`。共享投影只从这一种结果生成逐文件 `data-file`，没有另一条 Runtime worker 文件批次、媒体产物类型或媒体卡 UI 语义；预览器只根据文件 MIME 选择。
 
 ### 7.2 客户端工具
 
@@ -377,9 +377,9 @@ Runtime 不保存 active run 的累计原生 SSE。`GET /conversations/{id}/stre
 | 合成流 | 模型正文、额外 source、file、持久 data 和 metadata 全部在最终 journal 中；瞬时通知不进入 parts | [run](../../apps/backend/services/runtime/src/application/agent/runs/run.ts)、[run native parts tests](../../apps/backend/services/runtime/src/application/agent/runs/run-native-parts.test.ts)、[message schemas](../../apps/backend/services/runtime/src/application/agent/chat-ui-schema.ts) |
 | 历史一致性 | 流完成、刷新与恢复所得 parts/metadata 语义一致；custom/provider metadata 不被泛化删除 | [useConversationChat tests](../../apps/frontend/packages/ai-elements/src/Conversation/hooks/useConversationChat.test.tsx)、[run history tests](../../apps/backend/services/runtime/src/application/agent/runs/run-history.test.ts) |
 | 动态工具 | static/dynamic 的输入流、providerExecuted、所有审批与输出状态；文字编码工具输入由 SDK 正确处理 | [Session execution tests](../../packages/agent-runtime/src/execution/session-execution.node.test.ts)；[ChatMessageView tests](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatMessageView.test.tsx) |
-| preliminary | 多次中间快照可更新；中间结果不显示完成、不触发续跑；最终结果后才结束 | [delegated task tests](../../packages/agent-runtime/src/tools/delegation/task-control.test.ts)、迁移后的 Session child-delivery tests、[ChatMessageView tests](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatMessageView.test.tsx) |
+| preliminary | 多次中间快照可更新；中间结果不显示完成、不触发续跑；最终结果后才结束 | [delegated task tests](../../packages/agent-runtime/src/tools/delegation/task-control.test.ts)、[子任务投递测试](../../apps/backend/services/runtime/src/application/agent/runs/delegation.test.ts)、[ChatMessageView tests](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatMessageView.test.tsx) |
 | Interaction 恢复 | 人工回答与浏览器结果成功/失败；篡改名称、input、metadata、subject revision、重复 ID、伪造 server output 全部拒绝 | [Session runtime tests](../../apps/backend/services/runtime/src/application/session-runtime.test.ts)；[useConversationChat tests](../../apps/frontend/packages/ai-elements/src/Conversation/hooks/useConversationChat.test.tsx) |
-| 审批 | 允许、拒绝、重复点击、并发提交、reviewer 检查；拒绝不会执行工具 | [AI Elements transport test](../../apps/frontend/packages/ai-elements/src/AiChat/transport.test.tsx)、迁移后的 Interaction/executor tests、[Chat page tests](../../apps/frontend/packages/ai-elements/src/Conversation/pages/chat/Chat.test.tsx) |
+| 审批 | 允许、拒绝、重复点击、并发提交、reviewer 检查；拒绝不会执行工具 | [AI Elements transport test](../../apps/frontend/packages/ai-elements/src/AiChat/transport.test.tsx)、[执行与审批测试](../../packages/agent-runtime/src/execution/orchestrator.node.test.ts)、[Chat page tests](../../apps/frontend/packages/ai-elements/src/Conversation/pages/chat/Chat.test.tsx) |
 | citations | 无独立 source chunk 的 citation、晚到 citation、同源多位置、原生/URL fallback 不重复、全局编号、文档来源、emoji 索引与 Markdown 结构不破坏 | [citation tests](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatFeaturePatterns.test.tsx)、[source relationship tests](../../apps/backend/services/runtime/src/application/message-branches.test.ts) |
 | 文件 | 用户附件、模型 file/reasoning-file、工具 Artifact；用户 providerReference 拒绝、图片投影预算、发布失败、链接过期、资源越权、取消预览与重复引用 | [model file tests](../../apps/backend/services/runtime/src/application/agent/context/model-files.test.ts)、[run native parts tests](../../apps/backend/services/runtime/src/application/agent/runs/run-native-parts.test.ts)、[ChatMessageView tests](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatMessageView.test.tsx) |
 | metadata/data | schema 验证、fork provenance、metadata 合并、同 ID 更新、不同 ID 独立对象、瞬时通知不持久化、非法业务类型拒绝 | [real SDK producer/consumer tests](../../apps/backend/services/runtime/src/application/agent/runs/run-native-parts.test.ts)、[backend schemas](../../apps/backend/services/runtime/src/application/agent/chat-ui-schema.ts)、[frontend schemas](../../apps/frontend/packages/ai-elements/src/Conversation/lib/chat-message.ts)、[hydration tests](../../apps/frontend/packages/ai-elements/src/Conversation/hooks/useConversationChat.test.tsx) |
