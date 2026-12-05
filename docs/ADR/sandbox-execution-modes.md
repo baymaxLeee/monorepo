@@ -161,7 +161,7 @@ reviewer 先判断证据来源，再分别给出四级 `userAuthorization` 与�
 
 - start request ID 和 stdin write ID 幂等；同 ID 异参拒绝，未知结果不能在新实例自动重放。
 - stdout/stderr 使用有界 retention、单调绝对 offset 与逐流 truncation 标记；慢消费者、断连和微小 chunk 不能造成无界 JSON/RPC 队列。
-- timeout、Stop、Turn dispose、宿主丢失、网络 deny 和 TTL 都终止完整受管理进程树；先停止 admission，再终止进程、关闭输出、释放 proxy/approval，最后释放 workspace/实例。terminal service 和 process handle 都是 Turn-scoped，后续 Turn 不能续接旧 `session_id`；后台进程只有显式 durable Job 能力才可越过 Turn。poll/stdin 的串行 gate 必须在 waiter 排队时即由 `finally` 释放，取消排队请求不能阻塞后续操作。
+- timeout、Stop、Turn dispose、宿主丢失、网络 deny 和 TTL 都终止完整受管理进程树；先停止 admission，再终止进程、关闭输出、释放 proxy/approval，最后释放 workspace/实例。terminal service 和 process handle 都是 Turn-scoped，parked physical attempt 不结束 logical Turn，后续 Turn 不能续接旧 `session_id`；后台进程只有显式 durable Job 能力才可越过 Turn。poll/stdin 的串行 gate 允许被取消的 waiter 立即返回，但该 waiter 发布给后继的 gate 必须等其前驱真正结束后才释放，不能让后继越过仍在执行的前驱。
 - 父进程死亡、double-fork、setsid、TTY leader 提前退出和退出后仍持有 pipe 的后代都必须有测试；取消不能只关闭 stdin 或只杀 leader PID。
 - Desktop 命令继承可信 Electron 宿主的本机用户环境和真实 `HOME`；managed profile 只把 `TMPDIR` 指向受控 scratch，权限仍由 Seatbelt 决定。Runtime/relay 凭据不得进入该环境，控制 FD 不得传给工具进程。Cloud guest 的启动环境由 executor 单独构造，不继承 controller 或 workload identity。
 

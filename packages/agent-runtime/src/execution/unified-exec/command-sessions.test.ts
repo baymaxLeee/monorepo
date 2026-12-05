@@ -117,9 +117,10 @@ test("a cancelled queued interaction cannot poison later terminal input", async 
   const cancelled = sessions.write(id, "second", "second", 1, 10, controller.signal);
   controller.abort(new Error("cancel-queued"));
   await assert.rejects(cancelled, /cancel-queued/);
+  const later = sessions.write(id, "third", "third", 1, 10);
+  assert.equal(await Promise.race([later.then(() => "completed"), delay(50).then(() => "blocked")]), "blocked");
   releaseFirst();
   await active;
-  const later = sessions.write(id, "third", "third", 1, 10);
   assert.equal(await Promise.race([later.then(() => "completed"), delay(600).then(() => "blocked")]), "completed");
   await sessions.close();
 });

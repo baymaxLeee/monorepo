@@ -136,10 +136,10 @@ export function admitAndReceive(
   if (activeTurn(view) !== undefined) {
     throw new Error("a new Turn cannot start while another Turn is active");
   }
-  const { deliveryId, history, parts, principal, source } = input.delivery;
+  const { deliveryId, history, parts, principal, requestDigest, source } = input.delivery;
   return transition([
     ...(view.session.status === "new" ? [fact("session.started", input.start ?? { trace: input.trace })] : []),
-    fact("delivery.admitted", { deliveryId, principal, source }),
+    fact("delivery.admitted", { deliveryId, principal, requestDigest, source }),
     fact("turn.started", {
       cause: { deliveryId },
       follows: input.follows === undefined ? followedTurn(view) : input.follows,

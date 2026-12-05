@@ -28,7 +28,9 @@ test("local application reset rebuilds every data owner from migrations and seed
   assert.doesNotMatch(reset, /preserv(?:e|ing).*\b(?:Admin|IAM|admin|iam)\b/);
   assert.match(reset, /down -v --remove-orphans/);
   assert.match(reset, /--profile observability --profile sandbox/);
-  assert.match(reset, /run --rm feedback-analytics-init/);
+  assert.match(reset, /just --justfile "\$ROOT\/Justfile" up/);
+  assert.doesNotMatch(reset, /run --rm feedback-analytics-init/);
+  assert.doesNotMatch(reset, /scripts\/(?:wait-for-postgres|workflow-postgres-bootstrap|db-bootstrap)\.sh/);
   assert.doesNotMatch(reset, /docker\s+(?:image|system)\s+prune|docker\s+rmi|--rmi/);
   assert.match(justfile, /reset target remote="":\n\s+@\.\/scripts\/reset\.sh "\$1" "\$2"/);
   assert.doesNotMatch(justfile, /reset-application-data:/);

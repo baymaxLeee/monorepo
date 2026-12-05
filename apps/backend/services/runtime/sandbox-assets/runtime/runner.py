@@ -570,6 +570,8 @@ class Process:
         self.review_lock = threading.Lock()
         self.network_review = None
         self.network_answer = None
+        self.network_review_key = None
+        self.network_review_waiters = 0
         self.stdin_lock = threading.Lock()
         self.writes = {}
         self.stdout = Output(output_limit)
@@ -814,10 +816,24 @@ class Process:
             self.condition.notify_all()
 
     def review_connection(self, connection, environment_id, host, port, protocol):
-        # The socket is the physical operation. A decision can release only its
-        # original waiter, even if the controller repeats its last poll.
+        # The socket is the physical operation. Concurrent sockets for the same
+        # exact endpoint share one pending decision; distinct endpoints remain
+        # serialized for the command's single visible review slot.
         closed = select.poll()
         closed.register(connection, select.POLLHUP | getattr(select, "POLLRDHUP", 0))
+        key = (environment_id, host, port, protocol)
+        with self.condition:
+            if self.network_review is not None and self.network_review_key == key:
+                self.network_review_waiters += 1
+                try:
+                    while self.network_answer is None:
+                        if closed.poll(0):
+                            raise ConnectionAbortedError
+                        self.condition.wait(0.1)
+                    return self.network_answer
+                finally:
+                    self.network_review_waiters -= 1
+                    self.condition.notify_all()
         with self.review_lock, self.condition:
             if closed.poll(0):
                 raise ConnectionAbortedError
@@ -829,16 +845,23 @@ class Process:
                 "protocol": protocol,
             }
             self.network_answer = None
+            self.network_review_key = key
+            self.network_review_waiters = 1
             self.condition.notify_all()
             try:
                 while self.network_answer is None:
-                    if closed.poll(0):
+                    # If another socket joined the exact endpoint, keep its
+                    # shared review alive even when the original socket closes.
+                    if closed.poll(0) and self.network_review_waiters == 1:
                         raise ConnectionAbortedError
                     self.condition.wait(0.1)
                 return self.network_answer
             finally:
+                self.network_review_waiters -= 1
+                self.condition.wait_for(lambda: self.network_review_waiters == 0)
                 self.network_review = None
                 self.network_answer = None
+                self.network_review_key = None
                 self.condition.notify_all()
 
     def snapshot(self, request):

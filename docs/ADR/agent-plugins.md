@@ -63,7 +63,7 @@ Admin 随发行包提供 `knowledge@platform` 与 `canvas@platform` 两个系统
 
 Desktop bridge 暴露原生安装与列表能力，返回 ID 和显示名。创建本地 Session 时记录选中的 activation。Electron main 校验最多 16 个稳定 plugin IDs 及 bounded bindings；renderer 永远拿不到 manifest endpoint、headers 或 grants。utility process resolve 完成后，将 tenant-neutral 的去密 snapshot 写进 identity-scoped `runtime-v3.sqlite` 的 `session_turn_plugin_snapshots`，再开始模型调用。相同 Turn 的 snapshot 只能幂等重复写入，内容变化会失败；旧 `runtime.sqlite`、`runtime-v1.sqlite`、`runtime-v2.sqlite` 与 `sessions.sqlite` 均不读取或迁移。审批恢复（含应用重启后）沿用该 Turn 已保存的 snapshot。需要重建 MCP 连接时，宿主用原 activation 在当前认证 scope 下重新申请临时 grant，先核对 resolver 返回的 tenant/workspace，再由 shared runtime 比较完整插件清单与绑定；任一项变化就结束本轮，用户可在新轮次使用最新配置。
 
-云端审批或客户端工具续跑生成新 run ID 时，在创建 run 的事务中从原 assistant item 所属 run 复制快照。新 attempt 必须持有效 lease 才能读取快照，并针对冻结的 activation 重新取得 grant。
+云端审批或客户端工具续跑保持同一 logical Turn，只在需要新 owner 时增加 physical attempt。新 attempt 必须持有效 lease，读取该 Turn 首次持久化的 snapshot，针对冻结 activation 重新取得 grant，并只比较完整 manifest/activation projection；resolver 新签发的 `snapshotId`、`snapshotDigest` 和 grant 生命周期不是配置漂移。fresh projection 真正变化时结束本轮，不允许以新快照覆盖原 Turn authority。
 
 云端 PostgreSQL 使用同名语义的 `session_turn_plugin_snapshots` 作为 audit/recovery 事实。两种持久层都不凭 snapshot 自动重放工具；崩溃恢复只恢复已提交 journal。connection grant 仅在执行进程内存中存在，Turn cleanup、utility 退出或 Abort 都结束其可用生命周期。
 

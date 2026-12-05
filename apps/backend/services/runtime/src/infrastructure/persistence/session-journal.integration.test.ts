@@ -20,7 +20,9 @@ import {
   latestTurnRecoveryBoundary,
   listQueuedSessions,
   parkTurnAttempt,
+  persistAgentRunPluginSnapshot,
   persistTurnRecoveryBoundary,
+  readAgentRunPluginSnapshot,
   releaseRunLease,
 } from "../../application/agent/runs/physical.js";
 import { trackModelRunSettings } from "../../application/model-run-settings.js";
@@ -365,6 +367,7 @@ function initialBoundary(sessionId: string, turnId: string, position: number, at
           reasoningEffort: "medium",
           authorizationMode: "ask-for-approval",
           pluginActivations: [],
+          contextSourceDigest: "context",
           skills: [],
           activeSkillName: null,
           instructions: null,
@@ -589,6 +592,16 @@ test("PostgreSQL replays only the physical owner admitted by this response", { s
         }),
     );
     const entry = await initialBoundary(sessionId, turnId, (await session.load()).position);
+    await persistAgentRunPluginSnapshot(
+      { sessionId, runId: turnId, attemptEpoch: 0n },
+      {
+        schemaVersion: 1,
+        snapshotId: "frozen-plugin-resolution",
+        snapshotDigest: `sha256:${"a".repeat(64)}`,
+        plugins: [],
+        connectionGrants: [],
+      },
+    );
     const question = async (attemptEpoch: number, interactionId = `question-${attemptEpoch}`) => {
       await session.forTurnAttempt(turnId, attemptEpoch).transition({ at, commitId: interactionId }, () =>
         transition([
@@ -615,7 +628,10 @@ test("PostgreSQL replays only the physical owner admitted by this response", { s
     const first = await question(0);
     const postWrite = { ...entry, workspaceDigest: "5".repeat(64), historyRevision: (await session.load()).position };
     await parkTurnAttempt({ sessionId, runId: turnId, attemptEpoch: 0n }, postWrite);
-    assert.equal((await submitSessionInteractionResponse(sessionId, first, requester)).token?.attemptEpoch, 1n);
+    const resumed = await submitSessionInteractionResponse(sessionId, first, requester);
+    assert.equal(resumed.token?.attemptEpoch, 1n);
+    if (!resumed.token) assert.fail("missing resumed Turn owner");
+    assert.equal((await readAgentRunPluginSnapshot(resumed.token))?.snapshotId, "frozen-plugin-resolution");
     const inherited = await latestTurnRecoveryBoundary(sessionId, turnId);
     assert.equal(inherited.workspaceDigest, postWrite.workspaceDigest);
     assert.equal(inherited.historyRevision, postWrite.historyRevision);

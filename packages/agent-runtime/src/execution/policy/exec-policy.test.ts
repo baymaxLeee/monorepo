@@ -79,6 +79,21 @@ test("nested shells cannot bypass explicit forbidden rules", () => {
   );
 });
 
+test("dynamic eval cannot bypass dangerous-command review", () => {
+  const policy = new ExecPolicy();
+  for (const command of ["eval 'rm -rf build'", "builtin eval 'rm -rf build'", "command -- eval 'rm -rf build'"]) {
+    assert.equal(canonicalizeShellCommand(command).classificationComplete, false);
+    assert.equal(
+      policy.requirement({ command, authorizationMode: "ask-for-approval", permissionProfile: workspace }).type,
+      "needs-human-approval",
+    );
+    assert.equal(
+      policy.requirement({ command, authorizationMode: "full-access", permissionProfile: fullAccess }).type,
+      "forbidden",
+    );
+  }
+});
+
 test("risk-based approval delegates reviewable rules but keeps dangerous commands human-only", () => {
   const policy = new ExecPolicy([{ prefix: ["publish", "release"], decision: "prompt" }]);
   assert.equal(

@@ -1564,6 +1564,77 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     });
   });
 
+  it("keeps a retained PTY across a parked Interaction in the same logical Turn", async () => {
+    let step = 0;
+    const terminal: { id?: number } = {};
+    const f = await fixture(async () => {
+      step++;
+      if (step === 1)
+        return reply([
+          {
+            type: "tool-call",
+            toolCallId: "open-same-turn",
+            toolName: "bash",
+            input: JSON.stringify({ command: "cat", tty: true, yield_time_ms: 250 }),
+          },
+        ]);
+      if (step === 2)
+        return reply([
+          {
+            type: "tool-call",
+            toolCallId: "pause-same-turn",
+            toolName: "ask_user",
+            input: JSON.stringify({
+              questions: [
+                {
+                  id: "continue",
+                  header: "继续",
+                  question: "继续当前终端吗？",
+                  options: [
+                    { label: "继续", description: "继续当前终端。" },
+                    { label: "停止", description: "停止当前终端。" },
+                  ],
+                },
+              ],
+            }),
+          },
+        ]);
+      if (step === 3) {
+        if (terminal.id === undefined) throw new Error("missing retained terminal id");
+        return reply([
+          {
+            type: "tool-call",
+            toolCallId: "resume-same-turn",
+            toolName: "bash",
+            input: JSON.stringify({ session_id: terminal.id, stdin: "same-turn\n\u0004", yield_time_ms: 250 }),
+          },
+        ]);
+      }
+      return reply(text());
+    });
+
+    await f.runtime.send(f.sessionSnapshot.id, user("打开终端并等待确认"), randomUUID());
+    const waiting = await done(f.runtime, f.sessionSnapshot.id);
+    expect(waiting.status).toBe("waiting");
+    const opened = waiting.messages
+      .flatMap((message) => message.parts)
+      .find((part) => isToolUIPart(part) && part.toolCallId === "open-same-turn");
+    if (!opened || !isToolUIPart(opened) || opened.state !== "output-available") throw new Error("missing exec result");
+    terminal.id = (opened.output as { data: { session_id: number } }).data.session_id;
+
+    await submitClientOutput(f.runtime, f.sessionSnapshot.id, "pause-same-turn", {
+      answers: { continue: { answers: ["继续"] } },
+    });
+    const completed = await done(f.runtime, f.sessionSnapshot.id);
+    const resumed = completed.messages
+      .flatMap((message) => message.parts)
+      .find((part) => isToolUIPart(part) && part.toolCallId === "resume-same-turn");
+    expect(resumed).toMatchObject({
+      state: "output-available",
+      output: { data: { exit_code: 0, output: expect.stringContaining("same-turn") } },
+    });
+  });
+
   it("runs independent sessions concurrently in the same workspace", async () => {
     const releases: Array<() => void> = [];
     const f = await fixture(

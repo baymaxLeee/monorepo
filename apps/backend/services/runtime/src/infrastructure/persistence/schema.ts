@@ -1093,7 +1093,8 @@ export const sessionTurnAttempts = pgTable(
   ],
 );
 
-/** Immutable, non-secret plugin resolution used by one Turn attempt. */
+/** Immutable, non-secret plugin resolution. The earliest row freezes the logical Turn;
+ * later physical attempts may only renew credentials against that projection. */
 export const sessionTurnPluginSnapshots = pgTable(
   "session_turn_plugin_snapshots",
   {

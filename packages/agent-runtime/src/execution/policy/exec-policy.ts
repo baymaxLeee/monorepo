@@ -44,6 +44,7 @@ const BROAD_ALLOW_PROGRAMS = new Set([
 const SHELL_PROGRAMS = new Set(["bash", "sh", "zsh"]);
 const SHELL_CONTROL_PREFIXES = new Set(["!", "do", "elif", "else", "if", "then", "until", "while"]);
 const SHELL_COMPOUND_PROGRAMS = new Set(["case", "select"]);
+const SHELL_COMMAND_WRAPPERS = new Set(["builtin", "command"]);
 const MAX_DANGEROUS_COMMAND_WRAPPER_DEPTH = 8;
 
 function isOperatorStart(value: string, index: number): boolean {
@@ -254,11 +255,24 @@ function lowerShellScript(script: string): {
     return (
       !program ||
       program.startsWith("$") ||
+      isDynamicEvaluation(command) ||
       SHELL_COMPOUND_PROGRAMS.has(program) ||
       command[0]?.includes("(){") === true
     );
   });
   return { commands, analyzable, classificationComplete };
+}
+
+function isDynamicEvaluation(command: readonly string[]): boolean {
+  let index = 0;
+  let program = commandProgram(command[index]);
+  if (program === "eval") return true;
+  if (!program || !SHELL_COMMAND_WRAPPERS.has(program)) return false;
+  index++;
+  while (command[index]?.startsWith("-") && command[index] !== "--") index++;
+  if (command[index] === "--") index++;
+  program = commandProgram(command[index]);
+  return program === "eval";
 }
 
 function commandsForPolicy(

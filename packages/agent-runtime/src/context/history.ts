@@ -71,6 +71,19 @@ async function project(items: readonly ContextHistoryItem[], hydrate: boolean) {
   return (await projectSteps(items, hydrate)).flat();
 }
 
+async function projectSerial(
+  items: readonly ContextHistoryItem[],
+  hydrate: boolean,
+  signal?: AbortSignal,
+): Promise<ModelMessage[]> {
+  const messages: ModelMessage[] = [];
+  for (const item of items) {
+    signal?.throwIfAborted();
+    messages.push(...(await project([item], hydrate)));
+  }
+  return messages;
+}
+
 async function selectRetainedUserItems(items: readonly ContextHistoryItem[], budget: number) {
   let remaining = budget;
   const selected: ContextHistoryItem[] = [];
@@ -148,7 +161,10 @@ export async function projectRuntimeContext(input: {
               Math.max(0, window.inputCapacity - fixed - estimateModelContextTokens([compacted, ...recent])),
             ),
           );
-    const users = await project(retainedItems, hydrate);
+    // Retained files may each require a bounded but still material host read.
+    // Keep the suffix selection cheap, then hydrate one journal item at a time
+    // so a long checkpoint cannot fan every historical attachment into memory.
+    const users = hydrate ? await projectSerial(retainedItems, true, signal) : await project(retainedItems, false);
     return buildCompactionReplacement({
       history: users,
       coveredThrough: users.length,

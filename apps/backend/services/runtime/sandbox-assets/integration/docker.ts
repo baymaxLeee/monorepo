@@ -247,6 +247,38 @@ test(
           assert.deepEqual(await client.write(id, pending.session_id, response), result);
           assert.equal((await start(`cat ${marker}`)).stdout, "once\n");
         }
+
+        const parallel = await client.start(id, {
+          scope,
+          request_id: randomUUID(),
+          env: {},
+          workdir: "/workspace/work",
+          tty: false,
+          command:
+            "curl -fsS --max-time 15 https://example.com -o /dev/null -w 200 & " +
+            "curl -fsS --max-time 15 https://example.com -o /dev/null -w 200 & wait",
+          yield_time_ms: 10_000,
+          timeout_ms: 20_000,
+          sandbox: { ...sandbox(), review_network: true },
+        });
+        const sharedReview = parallel.network_review;
+        assert.ok(sharedReview, "parallel exact-endpoint sockets must expose one review");
+        const sharedDecision = {
+          scope,
+          request_id: randomUUID(),
+          chars: "",
+          yield_time_ms: 10_000,
+          stdout_offset: parallel.stdout_offset,
+          stderr_offset: parallel.stderr_offset,
+          network_decision: { id: sharedReview.id, allow: true },
+        };
+        let parallelResult = await client.write(id, parallel.session_id, sharedDecision);
+        while (!parallelResult.termination) {
+          assert.equal(parallelResult.network_review, undefined, "parallel sockets must share the original decision");
+          parallelResult = await client.write(id, parallel.session_id, sharedDecision);
+        }
+        assert.equal(exitCode(parallelResult), 0, parallelResult.stderr);
+        assert.equal(parallelResult.stdout, "200200");
       });
       const denied = await start("curl -fsS --max-time 5 http://169.254.169.254/latest/meta-data", {
         yield_time_ms: 10000,

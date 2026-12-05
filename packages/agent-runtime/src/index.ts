@@ -338,7 +338,7 @@ export {
   type SandboxAttemptResult,
 } from "./execution/unified-exec/sandbox-attempt.js";
 export { createCodexToolManifests, type CodexHostFileSystem, type CodexHostTools } from "./execution/tools/registry.js";
-export { CodexTurnServices } from "./execution/unified-exec/turn-services.js";
+export { CodexTurnServices, CodexTurnServiceRegistry } from "./execution/unified-exec/turn-services.js";
 export { ProcessManager } from "./execution/unified-exec/process-manager.js";
 export { type ProcessIO } from "./execution/unified-exec/command-sessions.js";
 

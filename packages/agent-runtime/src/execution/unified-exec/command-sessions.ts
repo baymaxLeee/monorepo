@@ -182,8 +182,10 @@ export class CommandSessions {
     entry.interactions++;
     const timer = new AbortController();
     const start = performance.now();
+    let entered = false;
     try {
       await abortable(previous, signal);
+      entered = true;
       signal?.throwIfAborted();
       if (this.entries.get(entry.id) !== entry) throw new Error(`Unknown process session ${entry.id}`);
       if (chars) {
@@ -218,7 +220,8 @@ export class CommandSessions {
       };
     } finally {
       entry.interactions--;
-      release();
+      if (entered) release();
+      else void previous.then(release, release);
       timer.abort();
       if ((entry.result || entry.error) && this.entries.get(entry.id) === entry) this.entries.delete(entry.id);
     }

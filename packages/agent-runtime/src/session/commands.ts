@@ -20,7 +20,10 @@ export const SessionCommands = {
     },
   ) {
     const selected = selectSessionHistory(view, { changeId: input.changeId, turnId: input.selectedTurnId });
-    const admitted = admitAndReceive(view, input.admission);
+    const admitted = admitAndReceive(view, {
+      ...input.admission,
+      follows: input.admission.follows === undefined ? input.selectedTurnId : input.admission.follows,
+    });
     if ("replayOf" in admitted) return admitted;
     return transition([...selected.events, ...admitted.events]);
   },

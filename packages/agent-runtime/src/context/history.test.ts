@@ -156,8 +156,10 @@ test("local checkpoint replay rehydrates retained files through the canonical mo
   assert.match(JSON.stringify(file.data), /aA==/);
 });
 
-test("checkpoint replay hydrates only the bounded retained user suffix", async () => {
+test("checkpoint replay hydrates the bounded retained user suffix sequentially", async () => {
   let hydrated = 0;
+  let activeHydrations = 0;
+  let peakHydrations = 0;
   const messages = [
     ...Array.from({ length: 100 }, (_, index) => message(`old-${index}`, `${index}:${"x".repeat(800)}`)),
     message("recent", "continue"),
@@ -173,12 +175,19 @@ test("checkpoint replay hydrates only the bounded retained user suffix", async (
     },
     prepareRecent: async (selected) => {
       hydrated += selected.length;
+      activeHydrations++;
+      peakHydrations = Math.max(peakHydrations, activeHydrations);
+      await new Promise<void>((resolve) => {
+        setImmediate(resolve);
+      });
+      activeHydrations--;
       return selected;
     },
     saveCheckpoint: async () => assert.fail("unexpected compaction"),
   });
   assert.ok(result.messages.length < 20);
   assert.ok(hydrated < 20, `hydrated ${hydrated} messages before retaining fewer than 20`);
+  assert.equal(peakHydrations, 1);
 });
 
 test("truncating retained multimodal input preserves text and file order", () => {

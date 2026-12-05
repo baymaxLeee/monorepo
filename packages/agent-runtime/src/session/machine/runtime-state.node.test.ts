@@ -4,6 +4,7 @@ import test from "node:test";
 import { canonicalDigest } from "#protocol/canonical.js";
 import { emptySessionView, foldLine, type SessionView } from "#protocol/session-projection/index.js";
 
+import { SessionCommands } from "../commands.js";
 import type { commitOf } from "./commit.js";
 import { toCommitLine, toRuntimeSessionCommit, transition, type Transition } from "./commit.js";
 import { claimEffect, settleEffect } from "./effects.js";
@@ -46,6 +47,7 @@ test("user delivery admission and Turn activation are one idempotent transition"
       deliveryId: "delivery-atomic",
       parts: [{ kind: "text" as const, text: "hello" }],
       principal: { id: "user", type: "user" as const },
+      requestDigest: "request-digest",
       source: { channel: "chat" },
     },
     turnId: "turn-atomic",
@@ -60,6 +62,7 @@ test("user delivery admission and Turn activation are one idempotent transition"
   assert.equal(view.session.status, "open");
   assert.equal(view.turns[command.turnId]?.status, "running");
   assert.equal(view.deliveries[command.delivery.deliveryId]?.turnId, command.turnId);
+  assert.equal(view.deliveries[command.delivery.deliveryId]?.requestDigest, "request-digest");
   assert.deepEqual(admitAndReceive(view, command), { replayOf: command.turnId });
   apply(view, completeTurn(view, command.turnId));
   const next = admitAndReceive(view, {
@@ -71,6 +74,28 @@ test("user delivery admission and Turn activation are one idempotent transition"
     next.events.some((fact) => fact.type === "session.title-set"),
     false,
   );
+});
+
+test("history replacement uses the selected Turn as the default predecessor", () => {
+  const view = emptySessionView();
+  applyFacts(view, [
+    { data: {}, type: "session.started" },
+    { data: { cause: { policy: "system" }, follows: null, turnId: "old" }, type: "turn.started" },
+    { data: { outcome: "completed", turnId: "old" }, type: "turn.settled" },
+    { data: { cause: { policy: "system" }, follows: "old", turnId: "target" }, type: "turn.started" },
+    { data: { outcome: "completed", turnId: "target" }, type: "turn.settled" },
+  ]);
+  const change = SessionCommands.replaceHistoryAndAdmitTurn(view, {
+    changeId: "replace",
+    selectedTurnId: "target",
+    admission: {
+      turnId: "replacement",
+      delivery: { deliveryId: "replacement-delivery", parts: [], principal: { id: "user", type: "user" } },
+    },
+  });
+  assert.ok(!("replayOf" in change));
+  apply(view, change);
+  assert.equal(view.turns.replacement?.follows, "target");
 });
 
 test("interaction delivery, response, and settlement are one idempotent transition", () => {

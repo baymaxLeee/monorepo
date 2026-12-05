@@ -4,6 +4,7 @@ import {
   sessionTitleChunk,
   reconcileTask,
   type DelegationSchedulerPort,
+  normalizePersistedTurnPluginSnapshot,
   replaySessionAssistant,
   createSessionRuntime,
   resolveContextWindow,
@@ -69,6 +70,7 @@ import {
   currentModelRunSettings,
   bootCloudTurn,
   claimCloudTurnRecovery,
+  prepareClaimedTurnRecovery,
   settleInterruptedTurnRecovery,
   claimSessionTurn,
   getAgentRunById,
@@ -85,6 +87,7 @@ import {
   parkTurnAttempt,
   settleSessionTurnAttempt,
 } from "./physical.js";
+import { reconcileSandboxExecutions } from "./sandbox-executions.js";
 
 export interface RunAgentInput {
   reasoningEffort: ReasoningEffort;
@@ -115,6 +118,7 @@ function cloudRecoverySnapshot(input: {
       reasoningEffort: input.reasoningEffort,
       authorizationMode: input.authorizationMode,
       pluginActivations: input.capabilities.plugins.plugins.map(({ activation }) => activation),
+      contextSourceDigest: cloudContextSourceDigest(input.capabilities),
       skills: input.capabilities.skills.map(({ id, name, description }) => ({ id, name, description })),
       activeSkillName: input.activeSkillName,
       clientCapabilities: input.capabilities.client,
@@ -122,6 +126,26 @@ function cloudRecoverySnapshot(input: {
       providerBinding: providerResumeBinding(input.capabilities.provider),
     },
   };
+}
+
+export function cloudContextSourceDigest(capabilities: TurnCapabilities): string {
+  const pluginProjection = normalizePersistedTurnPluginSnapshot(capabilities.plugins).plugins;
+  return canonicalDigest({
+    client: capabilities.client ?? null,
+    memories: capabilities.memories,
+    plugins: pluginProjection,
+    skills: capabilities.skills,
+    media: capabilities.media.providers.map((provider) => ({
+      id: provider.id,
+      model: provider.model,
+      baseUrl: provider.baseUrl,
+      contextWindow: provider.contextWindow,
+      maxOutputTokens: provider.maxOutputTokens,
+      pricing: provider.pricing,
+      providerKind: provider.providerKind,
+      isDefault: provider.isDefault,
+    })),
+  });
 }
 
 type AnyUIMessage = UIMessage<unknown, any, any>;
@@ -702,13 +726,33 @@ async function dispatchQueuedAgentRun(previous: ClaimedAgentRunExecution): Promi
   });
 }
 
-export async function wakeSessionTurn(runId: string, toolCatalog: ToolCatalog) {
-  const claim = await claimCloudTurnRecovery(runId);
+export interface WakeSessionTurnDependencies {
+  claim: typeof claimCloudTurnRecovery;
+  reconcileSandboxes: typeof reconcileSandboxExecutions;
+  prepare: typeof prepareClaimedTurnRecovery;
+  resume: typeof resumeClaimedAgentRun;
+  settleInterrupted: typeof settleInterruptedTurnRecovery;
+}
+
+const wakeSessionTurnDefaults: WakeSessionTurnDependencies = {
+  claim: claimCloudTurnRecovery,
+  reconcileSandboxes: reconcileSandboxExecutions,
+  prepare: prepareClaimedTurnRecovery,
+  resume: resumeClaimedAgentRun,
+  settleInterrupted: settleInterruptedTurnRecovery,
+};
+
+export async function wakeSessionTurn(
+  runId: string,
+  toolCatalog: ToolCatalog,
+  deps: WakeSessionTurnDependencies = wakeSessionTurnDefaults,
+) {
+  const claim = await deps.claim(runId);
   if (claim?.state === "claimed") {
-    void resumeClaimedAgentRun(claim, toolCatalog).catch((error) =>
-      logger.error({ err: error, runId }, "Turn wake failed"),
-    );
-  } else if (claim?.state === "interrupted") await settleInterruptedTurnRecovery(claim);
+    await deps.reconcileSandboxes();
+    const prepared = await deps.prepare(claim);
+    void deps.resume(prepared, toolCatalog).catch((error) => logger.error({ err: error, runId }, "Turn wake failed"));
+  } else if (claim?.state === "interrupted") await deps.settleInterrupted(claim);
 }
 
 async function dispatchQueuedSession(
@@ -846,6 +890,9 @@ export async function resumeClaimedAgentRun(
       ...renewedCapabilities,
       ...(execution.clientCapabilities ? { client: execution.clientCapabilities } : {}),
     };
+    if (cloudContextSourceDigest(capabilities) !== execution.contextSourceDigest) {
+      throw new Error("turn recovery context capabilities changed after the attempt was admitted");
+    }
     const provider = capabilities.provider;
     if (!run || run.sessionId !== boundary.sessionId) {
       throw new Error("turn recovery run no longer matches its recovery boundary");

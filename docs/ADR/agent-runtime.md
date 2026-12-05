@@ -89,7 +89,7 @@ PostgreSQL/SQLite journal 是唯一可重建事实源。provider response ID、R
 
 journal 每个位置只保存一个原子 `CommitLine<Fact>`；不存在 `ProgressLine`、`content.delta`、`call.input` 或 `call.progress` 并行协议。实时 text/reasoning/tool-input delta 由 AI SDK `UIMessageChunk` stream 和 `ActiveStreamProjection` 拥有，可以在订阅断开后从当前 materialized live snapshot 重接，但不能参与语义恢复。完成的 ContentPart、CallResult、Interaction 和 Delivery 才进入 journal。
 
-新 Turn 的 Delivery、Turn、physical attempt 与去密 `recoverySnapshot` 在同一 admission 事务提交。该 snapshot 只足以让新 owner 恢复 Host 准备；workspace、capability 和 generation 准备完成后，Host 必须在首次模型请求或 Effect 前补齐 `boundary_ordinal=-1` 的完整 recovery boundary。每个 ModelRun 在模型请求前再提交精确 boundary；模型响应完成后提交 ContentPart/Call facts；local Call 在 Host I/O 前提交 Attempt 和 effect claim。Runtime 只从匹配当前 attempt/generation 的完整 boundary 进入模型或副作用；只有 admission snapshot 时先完成 Host 准备和完整 boundary，不能以 provisional 数据采样或执行：
+新 Turn 的 Delivery、Turn、physical attempt 与去密 `recoverySnapshot` 在同一 admission 事务提交。该 snapshot 保存 provider binding、插件选择、client capability 和非密 context source digest；digest 只签名 skills、memory、媒体、client capability 与 canonical plugin projection，不采用 resolver 每次签发的 `snapshotId`/`snapshotDigest` 或 connection grants。首次 Host 准备持久化的 `session_turn_plugin_snapshots` 是该 logical Turn 的唯一冻结 plugin projection；新 physical owner 必须续期 secret-bearing capability，并把 fresh projection 与它比较，真实 manifest、activation 或 binding 漂移时 fail closed。snapshot 只足以让新 owner恢复 Host 准备；workspace、capability 和 generation 准备完成后，Host 必须在首次模型请求或 Effect 前补齐 `boundary_ordinal=-1` 的完整 recovery boundary。每个 ModelRun 在模型请求前再提交精确 boundary；模型响应完成后提交 ContentPart/Call facts；local Call 在 Host I/O 前提交 Attempt 和 effect claim。Runtime 只从匹配当前 attempt/generation 的完整 boundary 进入模型或副作用；只有 admission snapshot 时先完成 Host 准备和完整 boundary，不能以 provisional 数据采样或执行：
 
 - 完整模型输入但未产生语义输出，可以显式重新采样；
 - ToolCall 已持久化但未启动，可以重新进入 policy/executor；
@@ -155,7 +155,7 @@ delegation 是父 Call 创建的 Task 与 ChildSession，ChildSession 使用同�
 
 workspace persistence 与 artifact publication 是两条责任链。普通文件修改在 Turn finalizer 中持久化；显式发布只创建一次稳定文件身份和不可变 revision。Cloud 使用 Storage revision，Desktop 使用选定 workspace，但向模型和 UI 提供相同 tool outcome 与 `data-file` 投影。
 
-Bash 保持一个模型工具，支持启动、轮询和 stdin；完整 stdout/stderr 由 host 从进程开始持续保留，模型只看有界窗口。只有实际截断时才返回可读取的完整日志引用。terminal/process service 严格属于创建它的 Turn；Turn 结束、取消或失败时关闭全部句柄，后续 Turn 不能续接旧 `session_id`。并发 poll/stdin 由 cancellation-safe 的串行 gate 管理，排队 waiter 取消不能毒化后续请求。生命周期、取消和句柄回收由 shared command session contract 管理，宿主不能暴露第二个进程协议。
+Bash 保持一个模型工具，支持启动、轮询和 stdin；完整 stdout/stderr 由 host 从进程开始持续保留，模型只看有界窗口。只有实际截断时才返回可读取的完整日志引用。terminal/process service 严格属于创建它的 logical Turn；同一 Turn 的 parked Interaction 与 replacement physical attempt 复用同一 registry，Turn 结束、取消或失败时关闭全部句柄，后续 Turn 不能续接旧 `session_id`。并发 poll/stdin 由 cancellation-safe 的串行 gate 管理，排队 waiter 取消不能毒化后续请求。生命周期、取消和句柄回收由 shared command session contract 管理，宿主不能暴露第二个进程协议。
 
 ## 绿地替换
 

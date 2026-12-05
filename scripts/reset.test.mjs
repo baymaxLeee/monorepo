@@ -132,6 +132,7 @@ test("dev reset clears Desktop and Storage before rebuilding from seeds", (conte
   cpSync(join(root, desktop, "package.json"), join(repository, desktop, "package.json"));
   for (const executable of [
     "bin/docker",
+    "bin/just",
     "repo/scripts/wait-for-postgres.sh",
     "repo/scripts/workflow-postgres-bootstrap.sh",
     "repo/scripts/db-bootstrap.sh",
@@ -169,5 +170,7 @@ test("dev reset clears Desktop and Storage before rebuilding from seeds", (conte
   assert.equal(custom.status, 0, custom.stderr);
   assert.equal(existsSync(identity), false);
   assert.equal(existsSync(join(project, "sentinel")), true);
-  assert.match(readFileSync(setup.log, "utf8"), /db-bootstrap.sh/);
+  const calls = readFileSync(setup.log, "utf8");
+  assert.match(calls, /bin\/just --justfile .*\/repo\/Justfile up/);
+  assert.doesNotMatch(calls, /wait-for-postgres|workflow-postgres-bootstrap|db-bootstrap/);
 });

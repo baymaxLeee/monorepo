@@ -90,6 +90,7 @@ test("claimed recovery finalizes the old workspace before refreshing its boundar
           reasoningEffort: "medium",
           authorizationMode: "ask-for-approval" as const,
           pluginActivations: [],
+          contextSourceDigest: "context",
           skills: [],
           activeSkillName: null,
           instructions: null,

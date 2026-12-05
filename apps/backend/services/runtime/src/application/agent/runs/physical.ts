@@ -153,6 +153,8 @@ export async function claimSessionTurn(input: {
     parts: input.parts ?? [],
     principal: input.principal,
     source: input.source,
+    activeSkillName: input.recoverySnapshot.execution.activeSkillName,
+    clientCapabilities: input.recoverySnapshot.execution.clientCapabilities ?? null,
   });
   const stored = runtimeSession(input.sessionId);
   const loaded = await stored.load();
@@ -302,6 +304,7 @@ export async function bootCloudTurn(
         reasoningEffort: session.reasoningEffort,
         authorizationMode: session.authorizationMode as PersistedTurnRecoverySnapshot["execution"]["authorizationMode"],
         pluginActivations: [],
+        contextSourceDigest: canonicalDigest({ client: null, media: [], memories: [], plugins: [], skills: [] }),
         skills: [],
         activeSkillName: null,
         instructions: null,
@@ -864,6 +867,7 @@ export async function isRunActive(sessionId: string): Promise<boolean> {
   return turn !== undefined;
 }
 
+/** Read the logical Turn's first frozen plugin projection under the current physical lease. */
 export async function readAgentRunPluginSnapshot(token: RunLeaseToken): Promise<PersistedTurnPluginSnapshot | null> {
   return withRunLease(token, async (tx) => {
     const [record] = await tx
@@ -873,9 +877,10 @@ export async function readAgentRunPluginSnapshot(token: RunLeaseToken): Promise<
         and(
           eq(sessionTurnPluginSnapshots.sessionId, token.sessionId),
           eq(sessionTurnPluginSnapshots.turnId, token.runId),
-          eq(sessionTurnPluginSnapshots.attemptEpoch, token.attemptEpoch),
         ),
-      );
+      )
+      .orderBy(sessionTurnPluginSnapshots.attemptEpoch)
+      .limit(1);
     return record?.snapshot ? normalizePersistedTurnPluginSnapshot(record.snapshot) : null;
   });
 }
@@ -890,7 +895,7 @@ export async function persistAgentRunPluginSnapshot(
       sessionId: token.sessionId,
       turnId: token.runId,
       attemptEpoch: token.attemptEpoch,
-      catalogRevision: snapshot.snapshotDigest,
+      catalogRevision: canonicalDigest(snapshot.plugins),
       snapshot,
       createdAt: new Date(),
     };

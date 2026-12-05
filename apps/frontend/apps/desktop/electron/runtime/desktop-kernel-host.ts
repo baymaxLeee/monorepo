@@ -33,7 +33,7 @@ import {
   type ContextCompactionEvent,
   type InstructionContributions,
   type ResolvedPluginSet,
-  CodexTurnServices,
+  type CodexTurnServices,
   type ResolvedTurnPluginSnapshot,
   type RuntimeModelRunResult,
   type SessionRuntimeExecutionHost,
@@ -57,6 +57,7 @@ import {
   type RemoteMediaRequest,
   type RemoteMediaResult,
 } from "./media-tools";
+import { desktopRecoverySnapshot } from "./recovery-snapshot";
 import { relayModel, type RelayCall } from "./relay-model";
 import type { LocalWorkspaces } from "./workspace";
 
@@ -76,6 +77,7 @@ export interface DesktopKernelHostInput {
   /** The same durable Task/ChildSession port used by every local Session,
    * including Sessions that were themselves spawned as children. */
   readonly delegation: DelegationControlPort<Record<string, never>>;
+  readonly turnServices: CodexTurnServices;
   config(providerId: string, reasoningEffort: ReasoningEffort, signal: AbortSignal): Promise<InferenceConfig>;
   readonly resolvePlugins: Parameters<typeof resolveDesktopPlugins>[3];
   readonly webSearch: Parameters<typeof createPortableToolRegistry>[0]["webSearch"];
@@ -243,7 +245,7 @@ export class DesktopKernelHost
       workspaceRoot: input.sessionSnapshot.workspace,
     });
     const permission = permissionProfileForAuthorizationMode(settings.authorizationMode, workspacePermission.profile);
-    const services = new CodexTurnServices();
+    const services = input.turnServices;
     const frozenSettings: SessionRuntimeFrozenSettings = {
       authorizationMode: settings.authorizationMode,
       workspacePermissionProfile: workspacePermission.profile,
@@ -287,7 +289,6 @@ export class DesktopKernelHost
       reviewerBinding,
     );
     hostRef.current = host;
-    host.#resources.defer(() => services.close());
     host.#resources.defer(() => pluginSet.dispose());
     try {
       if (input.recoveryBoundary && !input.recoveryBoundary.provisional)
@@ -586,28 +587,7 @@ export class DesktopKernelHost
       settingsRevision: settings.revision,
       historyRevision: binding.sourceHistoryRevision,
       ...binding,
-      snapshot: {
-        schemaVersion: 1,
-        execution: {
-          operation: this.#input.operation,
-          reasoningEffort: settings.reasoningEffort ?? "none",
-          authorizationMode: settings.authorizationMode,
-          pluginActivations: this.#input.sessionSnapshot.pluginActivations as never,
-          skills: [],
-          activeSkillName: null,
-          clientCapabilities: this.#input.sessionSnapshot.clientCapabilities as
-            | Readonly<Record<string, unknown>>
-            | undefined,
-          instructions: null,
-          providerBinding: {
-            id: this.#config.providerId,
-            model: this.#config.model,
-            contextWindow: this.#config.contextWindow,
-            maxOutputTokens: this.#config.maxOutputTokens,
-            supportsImageInput: true,
-          },
-        },
-      },
+      snapshot: desktopRecoverySnapshot(this.#input.sessionSnapshot, settings, this.#input.operation, this.#config),
     });
   }
 

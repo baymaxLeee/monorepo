@@ -38,7 +38,6 @@ export class ManagedNetworkProxy {
   private readonly sockets = new Set<Duplex>();
   private readonly allowed: ReadonlySet<string>;
   private readonly server = createServer((request, response) => void this.handleHttp(request, response));
-  private reviewTail = Promise.resolve();
   private violationValue?: SandboxViolation;
 
   private constructor(
@@ -122,16 +121,9 @@ export class ManagedNetworkProxy {
       !endpoint.host.endsWith(".localhost") &&
       (!isIP(endpoint.host) || isSafeIpAddress(endpoint.host))
     ) {
-      // One Bash card can present one decision at a time, including parallel curl processes.
-      const review = this.reviewTail.then(() => {
-        signal.throwIfAborted();
-        return this.reviewNetwork!(endpoint, signal);
-      });
-      this.reviewTail = review.then(
-        () => undefined,
-        () => undefined,
-      );
-      if (await review) {
+      // The shared Runtime owns exact-endpoint single-flight. Let concurrent
+      // sockets reach it together so one pending Interaction can fan out.
+      if (await this.reviewNetwork(endpoint, signal)) {
         signal.throwIfAborted();
         const address = await resolveHost(endpoint.host);
         signal.throwIfAborted();

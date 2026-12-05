@@ -37,7 +37,7 @@ import {
   canonicalDigest,
   StoredRuntimeSession,
   RuntimeTurnAttemptOwnershipConflictError,
-  type PersistedTurnRecoverySnapshot,
+  CodexTurnServiceRegistry,
 } from "@repo/agent-runtime";
 import type { UIMessage, UIMessageChunk } from "ai";
 
@@ -59,6 +59,7 @@ import { assertDesktopProviderConfig, DesktopKernelHost } from "./desktop-kernel
 import { LocalJournal, type LocalTurnRecoveryBoundary } from "./journal";
 import { resolveDesktopPlugins } from "./local-plugins";
 import type { RemoteMediaRequest, RemoteMediaResult } from "./media-tools";
+import { desktopRecoverySnapshot, restoreDesktopRecoverySnapshot } from "./recovery-snapshot";
 import type { RelayCall } from "./relay-model";
 import { projectPendingInputs, DesktopSessionStore } from "./session-store";
 import { LocalWorkspaces } from "./workspace";
@@ -149,36 +150,12 @@ function failureMessage(error: unknown, fallback: string) {
   return fallback;
 }
 
-function desktopRecoverySnapshot(
-  session: LocalSessionSnapshot,
-  settings: ReturnType<LocalJournal["settings"]>,
-  operation: PersistedTurnRecoverySnapshot["execution"]["operation"],
-): PersistedTurnRecoverySnapshot {
-  return {
-    schemaVersion: 1,
-    execution: {
-      operation,
-      reasoningEffort: settings.reasoningEffort ?? "none",
-      authorizationMode: settings.authorizationMode,
-      pluginActivations: session.pluginActivations as never,
-      skills: [],
-      activeSkillName: null,
-      clientCapabilities: session.clientCapabilities as Readonly<Record<string, unknown>> | undefined,
-      instructions: null,
-      providerBinding: {
-        id: settings.providerId,
-        model: settings.model,
-        supportsImageInput: true,
-      },
-    },
-  };
-}
-
 export class DesktopSessionManager {
   readonly journal: LocalJournal;
   readonly store: DesktopSessionStore;
   private readonly plugins: NonNullable<DesktopSessionOptions["pluginLoader"]>;
   private readonly workspaces: LocalWorkspaces;
+  private readonly turnServices = new CodexTurnServiceRegistry();
   private active = new Map<string, ActiveRun>();
   private readonly admissions = new Map<string, Promise<unknown>>();
   private readonly waitingSegments = new Map<string, ActiveRun["segment"]>();
@@ -270,6 +247,7 @@ export class DesktopSessionManager {
         });
       return;
     }
+    restoreDesktopRecoverySnapshot(sessionSnapshot, recovery.boundary.snapshot);
     this.start(sessionSnapshot, recovery.boundary.snapshot.execution.operation, {
       session,
       attemptEpoch: recovery.token,
@@ -553,7 +531,7 @@ export class DesktopSessionManager {
           nextSettingsRevision: settings.revision,
           workspaceGeneration: canonicalDigest(sessionSnapshot.workspace),
           recoverySnapshot: desktopRecoverySnapshot(
-            sessionSnapshot,
+            { ...sessionSnapshot, clientCapabilities: structuredClone(clientCapabilities) },
             settings,
             action.type === "edit" ? "delivery" : "regenerate",
           ),
@@ -991,6 +969,7 @@ export class DesktopSessionManager {
         controlDirectories: this.options.controlDirectories,
         workspaces: this.workspaces,
         plugins: this.plugins,
+        turnServices: this.turnServices.forTurn(sessionSnapshot.turnId!),
         delegation: this.delegationPort(sessionSnapshot, storedSession, attemptEpoch),
         config: (providerId, reasoningEffort, signal) => this.options.config(providerId, reasoningEffort, signal),
         resolvePlugins: (selection, signal) => this.options.resolvePlugins(selection, signal),
@@ -1061,6 +1040,9 @@ export class DesktopSessionManager {
         sessionSnapshot.error = failureMessage(error, "本地运行资源释放失败");
       }
       try {
+        if (sessionSnapshot.status !== "waiting" && sessionSnapshot.turnId) {
+          await this.turnServices.closeTurn(sessionSnapshot.turnId);
+        }
         const metadata = sessionSnapshot.messages.find((message) => message.id === sessionSnapshot.turnId)?.metadata;
         if (metadata) this.emitStreamChunk(sessionSnapshot.id, { type: "message-metadata", messageMetadata: metadata });
         if (sessionSnapshot.status !== "waiting") this.emitStreamChunk(sessionSnapshot.id, { type: "finish" });
@@ -1178,6 +1160,7 @@ export class DesktopSessionManager {
     await Promise.allSettled(this.admissions.values());
     for (const call of this.appCalls.values()) call.controller.abort();
     await Promise.all([...this.active.keys()].map((id) => this.stop(id, "host-shutdown")));
+    await this.turnServices.close();
     await this.workspaces.close();
     this.journal.close();
     this.store.close();

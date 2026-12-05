@@ -17,14 +17,7 @@ if [ -e "$STORAGE_DATA_DIR" ]; then
   find "$STORAGE_DATA_DIR" -mindepth 1 -delete
 fi
 
-echo "→ starting fresh local data services"
-docker compose --profile observability up -d postgres redis clickhouse
-"$ROOT/scripts/wait-for-postgres.sh"
-echo "→ initializing fresh ClickHouse feedback analytics"
-docker compose --profile observability run --rm feedback-analytics-init
+echo "→ rebuilding complete local infrastructure"
+just --justfile "$ROOT/Justfile" up
 
-echo "→ applying fresh application schemas"
-"$ROOT/scripts/workflow-postgres-bootstrap.sh"
-"$ROOT/scripts/db-bootstrap.sh"
-
-echo "✓ local data volumes and schemas rebuilt from migrations and seeds"
+echo "✓ local data rebuilt and infrastructure ready; run 'just dev'"
