@@ -36,7 +36,15 @@ class SessionProgram {
 
   async next(signal?: AbortSignal): Promise<SessionProgramStep> {
     signal?.throwIfAborted();
-    const projection = await this.session.load();
+    let projection = await this.session.load();
+    if (this.host.publishedThrough) {
+      for (;;) {
+        await this.host.publishedThrough(projection.position, signal);
+        const current = await this.session.load();
+        if (current.position === projection.position) break;
+        projection = current;
+      }
+    }
     const turn = projection.view.turns[this.owner.turnId];
     if (!turn) throw new Error("The physical owner has no logical Turn");
     if (turn.status === "settled") {

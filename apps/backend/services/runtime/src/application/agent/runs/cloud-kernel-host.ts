@@ -24,6 +24,7 @@ import {
   type SessionRuntimeModelHost,
   type SessionExecutionBinding,
   type SessionProgramScope,
+  type SessionCommitPublisher,
   type StoredRuntimeSession,
 } from "@repo/agent-runtime";
 import type { InstructionInput } from "@repo/agent-runtime";
@@ -57,6 +58,7 @@ type ResolvedCatalog = Awaited<ReturnType<ToolCatalog["resolve"]>>;
 
 export interface CloudKernelHostInput {
   readonly session: StoredRuntimeSession;
+  readonly commits: SessionCommitPublisher;
   readonly lease: RunLeaseToken;
   readonly provider: RuntimeProviderCapability;
   readonly capabilities: TurnCapabilities;
@@ -275,14 +277,12 @@ export class CloudKernelHost
       binding: await this.recoveryBinding(),
     });
     if ((await this.#input.session.load()).position !== scope.view.position) return;
-    const stop = new AbortController();
-    const signal = AbortSignal.any([this.#input.signal, stop.signal]);
-    try {
-      await this.#input.session.observeJournal(scope.view.position, signal, () => stop.abort());
-      this.#input.signal.throwIfAborted();
-    } finally {
-      stop.abort();
-    }
+    await this.#input.commits.waitAfter(scope.view.position, this.#input.signal);
+    this.#input.signal.throwIfAborted();
+  }
+
+  publishedThrough(position: number, signal?: AbortSignal) {
+    return this.#input.commits.publishedThrough(position, signal);
   }
 
   async bindExecution(

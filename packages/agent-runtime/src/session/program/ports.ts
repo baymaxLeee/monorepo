@@ -50,6 +50,8 @@ export interface SessionModelHostPorts {
  */
 export interface SessionLifecycleHostPorts {
   readonly workspaceAttached?: boolean;
+  /** Eve-style publication barrier: the host's ordered stream has accepted every commit before this position. */
+  publishedThrough?(position: number, signal?: AbortSignal): Promise<void>;
   /** Keep the current physical owner attached until the next committed Session change. */
   waitWithAttachedEnvironment?(scope: SessionProgramScope): Promise<void>;
   bindExecution(turnId: string, view: Readonly<SessionView>, callId?: string): Promise<SessionExecutionBinding>;

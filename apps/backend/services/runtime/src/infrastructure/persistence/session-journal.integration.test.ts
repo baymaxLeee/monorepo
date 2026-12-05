@@ -4,6 +4,7 @@ import { after, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
 import {
+  RUNTIME_SESSION_COMMIT_RESCAN_MS,
   RUNTIME_CONTEXT_PROJECTION_VERSION,
   admitAndReceive,
   cancelTurn,
@@ -410,6 +411,51 @@ test(
         }),
       );
       assert.equal((await pending).value?.facts[0]?.type, "delivery.admitted");
+      const idle = reader.next();
+      controller.abort();
+      assert.equal((await idle).done, true);
+    } finally {
+      controller.abort();
+      await reader.return();
+      await getSql()`DELETE FROM sessions WHERE id = ${sessionId}`;
+    }
+  },
+);
+
+test(
+  "[journal conformance] rescans the final commit when its PostgreSQL wake notification is lost",
+  { skip: !enabled, timeout: RUNTIME_SESSION_COMMIT_RESCAN_MS + 10_000 },
+  async () => {
+    const journal = new PostgresRuntimeSessionJournal();
+    const sessionId = `rescan-${randomUUID()}`;
+    const controller = new AbortController();
+    const reader = journal.subscribe(sessionId, 0, controller.signal);
+    try {
+      await journal.createSession({
+        sessionId,
+        settings: { providerId: "provider", model: "model", authorizationMode: "ask-for-approval" },
+      });
+      const commit = toRuntimeSessionCommit(transition([{ type: "session.started", data: {} }]), {
+        at: new Date().toISOString(),
+        commitId: "final-without-notify",
+      });
+      const pending = reader.next();
+      await delay(100);
+
+      const sql = getSql();
+      await sql.begin(async (transaction) => {
+        await transaction`
+          INSERT INTO session_commits (session_id, position, commit_id, digest, line_json, committed_at)
+          VALUES (${sessionId}, 0, ${commit.commitId}, ${commit.digest},
+            ${JSON.stringify(commit.line)}::jsonb, ${commit.line.at})
+        `;
+        await transaction`
+          UPDATE sessions SET next_commit_position = 1, updated_at = ${commit.line.at}
+          WHERE id = ${sessionId}
+        `;
+      });
+
+      assert.equal((await pending).value?.facts[0]?.type, "session.started");
       const idle = reader.next();
       controller.abort();
       assert.equal((await idle).done, true);

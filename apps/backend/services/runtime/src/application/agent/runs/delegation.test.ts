@@ -31,6 +31,32 @@ import { reconcileDelegatedTasks } from "./run.js";
 class MemoryStore implements RuntimeSessionStore<SessionView> {
   private readonly view = emptySessionView();
   private readonly commits = new Map<string, string>();
+  private readonly lines: RuntimeSessionCommit["line"][] = [];
+  private readonly committed = new EventTarget();
+
+  async *subscribe(_sessionId: string, fromPosition: number, signal?: AbortSignal) {
+    let position = fromPosition;
+    let notify: (() => void) | undefined;
+    const wake = () => notify?.();
+    this.committed.addEventListener("commit", wake);
+    signal?.addEventListener("abort", wake);
+    try {
+      while (!signal?.aborted) {
+        const changed = new Promise<void>((resolve) => {
+          notify = resolve;
+        });
+        for (const line of this.lines.slice(position)) {
+          if (signal?.aborted) return;
+          position++;
+          yield line;
+        }
+        if (!signal?.aborted) await changed;
+      }
+    } finally {
+      this.committed.removeEventListener("commit", wake);
+      signal?.removeEventListener("abort", wake);
+    }
+  }
 
   async createSession(): Promise<void> {}
   async appendSettings(_sessionId: string, revision: number): Promise<number> {
@@ -48,7 +74,9 @@ class MemoryStore implements RuntimeSessionStore<SessionView> {
     if (position !== this.view.position)
       throw new RuntimeSessionPositionConflictError(sessionId, position, this.view.position);
     this.commits.set(commit.commitId, commit.digest);
+    this.lines.push(commit.line);
     foldLine(this.view, commit.line, position);
+    this.committed.dispatchEvent(new Event("commit"));
     return { type: "committed", projection: await this.load(sessionId) };
   }
   appendWithTurnAttempt(

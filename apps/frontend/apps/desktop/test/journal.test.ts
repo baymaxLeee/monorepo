@@ -12,11 +12,12 @@ import {
   fact,
   SessionCommands,
   StoredRuntimeSession,
+  RUNTIME_SESSION_COMMIT_RESCAN_MS,
   RuntimeTurnAttemptOwnershipConflictError,
   toRuntimeSessionCommit,
   transition,
 } from "@repo/agent-runtime";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 
 import { LocalJournal } from "../electron/runtime/journal";
 
@@ -93,6 +94,39 @@ it("replays committed input then wakes an idle reader for a separate Session wri
   } finally {
     controller.abort();
     journal.close();
+  }
+});
+
+it("[journal conformance] rescans the final commit written through another LocalJournal", async () => {
+  vi.useFakeTimers();
+  const path = await directory("runtime-cross-instance-rescan-");
+  const readerJournal = new LocalJournal(path);
+  const writerJournal = new LocalJournal(path);
+  const sessionId = "session-cross-instance-rescan";
+  const controller = new AbortController();
+  try {
+    createSession(readerJournal, sessionId);
+    const reader = readerJournal.subscribe(sessionId, 0, controller.signal);
+    const finalLine = reader.next();
+    await Promise.resolve();
+
+    await new StoredRuntimeSession(sessionId, writerJournal).transition(
+      { at: "2026-12-02T00:00:01.000Z", commitId: "final-cross-instance-commit" },
+      () => transition([{ type: "session.started", data: {} }]),
+    );
+
+    await vi.advanceTimersByTimeAsync(RUNTIME_SESSION_COMMIT_RESCAN_MS);
+    expect((await finalLine).value?.facts[0]?.type).toBe("session.started");
+
+    const idle = reader.next();
+    controller.abort();
+    expect((await idle).done).toBe(true);
+    await reader.return();
+  } finally {
+    controller.abort();
+    writerJournal.close();
+    readerJournal.close();
+    vi.useRealTimers();
   }
 });
 

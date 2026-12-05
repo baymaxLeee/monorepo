@@ -45,58 +45,15 @@ export type RuntimeSessionTransition = (view: Readonly<SessionView>) => Transiti
  * journal.
  */
 export class RuntimeSession {
-  private readonly observers = new Set<{
-    readonly publish: (commit: RuntimeSessionCommit, view: SessionView) => void;
-    readonly onError?: (error: unknown) => void;
-  }>();
-
-  observeCommits(
-    observer: (commit: RuntimeSessionCommit, view: SessionView) => void,
-    onError?: (error: unknown) => void,
-  ) {
-    const registration = { publish: observer, onError };
-    this.observers.add(registration);
-    return () => this.observers.delete(registration);
-  }
-
   async observeJournal(
     fromPosition: number,
     signal: AbortSignal,
     onCommit: (line: RuntimeSessionCommit["line"]) => void,
   ) {
-    if (this.journal.subscribe) {
-      for await (const line of this.journal.subscribe(this.sessionId, fromPosition, signal)) {
-        if ("facts" in line && !signal.aborted) onCommit(line);
-      }
-      return;
+    if (!this.journal.subscribe) throw new Error("Runtime Session journal does not support a durable commit stream");
+    for await (const line of this.journal.subscribe(this.sessionId, fromPosition, signal)) {
+      if ("facts" in line && !signal.aborted) onCommit(line);
     }
-    // In-memory journals can publish directly through their Session writer.
-    if (signal.aborted) return;
-    const stop = this.observeCommits((commit) => onCommit(commit.line));
-    try {
-      await new Promise<void>((resolve) => {
-        signal.addEventListener("abort", () => resolve(), { once: true });
-      });
-    } finally {
-      stop();
-    }
-  }
-
-  protected published(commit: RuntimeSessionCommit, result: AppendCommitResult<SessionView>) {
-    if (result.type === "committed") {
-      for (const observer of this.observers) {
-        try {
-          observer.publish(commit, result.projection.view);
-        } catch (error) {
-          try {
-            observer.onError?.(error);
-          } catch {
-            // Observation is a fallible transport after the durable commit.
-          }
-        }
-      }
-    }
-    return result;
   }
 
   private tail: Promise<unknown> = Promise.resolve();
@@ -116,6 +73,11 @@ export class RuntimeSession {
 
   load(): Promise<RuntimeSessionProjection<SessionView>> {
     return this.journal.load(this.sessionId);
+  }
+
+  streamJournal(fromPosition: number, signal?: AbortSignal) {
+    if (!this.journal.subscribe) throw new Error("Runtime Session journal does not support a durable commit stream");
+    return this.journal.subscribe(this.sessionId, fromPosition, signal);
   }
 
   transition(
@@ -160,7 +122,7 @@ export class RuntimeSession {
       if ("replayOf" in change) return { type: "replayed", replayOf: change.replayOf };
       const commit = checkedCommit(projection.view, change, input);
       try {
-        return this.published(commit, await this.journal.append(this.sessionId, projection.position, commit));
+        return await this.journal.append(this.sessionId, projection.position, commit);
       } catch (error) {
         if (!(error instanceof RuntimeSessionPositionConflictError)) throw error;
         projection = await this.journal.load(this.sessionId);
@@ -398,7 +360,7 @@ export class StoredRuntimeSession extends RuntimeSession {
       if ("replayOf" in change) return { type: "replayed", replayOf: change.replayOf };
       try {
         const commit = checkedCommit(projection.view, change, input);
-        return this.published(commit, await append(projection.position, commit));
+        return await append(projection.position, commit);
       } catch (error) {
         if (!(error instanceof RuntimeSessionPositionConflictError)) throw error;
       }

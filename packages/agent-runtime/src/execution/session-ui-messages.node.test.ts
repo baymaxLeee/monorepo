@@ -18,7 +18,7 @@ const at = "2026-12-02T00:00:00.000Z";
 function apply(view: SessionView, facts: Parameters<typeof transition>[0]) {
   const commit = toRuntimeSessionCommit(transition(facts), { at, commitId: String(view.position) });
   foldLine(view, commit.line, view.position);
-  return [...committedSessionChunks(commit, view, "turn")];
+  return [...committedSessionChunks(commit.line, view, "turn")];
 }
 
 void test("the title event yields a transient live notification and a durable Session field", () => {

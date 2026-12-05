@@ -6,18 +6,22 @@
     "packages/eve/src/harness/interrupted-attempt.ts",
     "packages/eve/src/execution/session/interrupted-step.ts",
     "packages/eve/src/harness/compaction/strategy.ts",
-    "packages/eve/src/harness/compaction/step.ts"
+    "packages/eve/src/harness/compaction/step.ts",
+    "packages/eve/src/execution/session-event-stream.ts",
+    "packages/eve/src/execution/publish-session-events.ts"
   ],
   "targets": [
     "generation-steering.ts",
     "program.ts",
     "decision.ts",
     "../recovery/interrupted-step.ts",
-    "../../context/engine/context-engine.ts"
+    "../../context/engine/context-engine.ts",
+    "../commit-publisher.ts"
   ],
   "deviations": [
     "Session facts and SessionProgram are the durable owner",
     "Codex context engine owns compaction implementation details",
-    "Physical attempt fencing replaces Eve process-local attempt ownership"
+    "Physical attempt fencing replaces Eve process-local attempt ownership",
+    "PostgreSQL and SQLite journals replace Eve's session line store while retaining positioned tail delivery before reaction"
   ]
 }

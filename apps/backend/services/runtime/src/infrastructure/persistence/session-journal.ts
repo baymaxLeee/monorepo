@@ -14,6 +14,7 @@ import {
   type RuntimeSessionProjection,
   RuntimeSessionPositionConflictError,
   RuntimeTurnAttemptOwnershipConflictError,
+  RUNTIME_SESSION_COMMIT_RESCAN_MS,
   type CreateRuntimeSessionInput,
   type RuntimeSessionSettings,
   type RuntimeTurnAttemptRecord,
@@ -207,7 +208,14 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
           position = Number(row.position) + 1;
           yield row.line_json;
         }
-        if (rows.length < 64 && !signal?.aborted) await notified;
+        if (rows.length < 64 && !signal?.aborted) {
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const rescan = new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, RUNTIME_SESSION_COMMIT_RESCAN_MS);
+          });
+          await Promise.race([notified, rescan]);
+          if (timer) clearTimeout(timer);
+        }
       }
     } finally {
       signal?.removeEventListener("abort", wake);

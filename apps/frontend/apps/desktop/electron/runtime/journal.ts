@@ -24,6 +24,7 @@ import {
   type RuntimeSessionProjection,
   RuntimeSessionPositionConflictError,
   RuntimeTurnAttemptOwnershipConflictError,
+  RUNTIME_SESSION_COMMIT_RESCAN_MS,
   type CreateRuntimeSessionInput,
   type RuntimeSessionSettings,
   type RuntimeContextCheckpoint,
@@ -87,7 +88,14 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
           position = Number(row.position) + 1;
           yield JSON.parse(String(row.line_json)) as RuntimeSessionCommit["line"];
         }
-        if (rows.length < 64 && !signal?.aborted) await changed;
+        if (rows.length < 64 && !signal?.aborted) {
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const rescan = new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, RUNTIME_SESSION_COMMIT_RESCAN_MS);
+          });
+          await Promise.race([changed, rescan]);
+          if (timer) clearTimeout(timer);
+        }
       }
     } finally {
       this.committed.removeEventListener(sessionId, wake);

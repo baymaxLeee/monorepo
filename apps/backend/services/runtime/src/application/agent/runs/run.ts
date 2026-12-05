@@ -5,6 +5,7 @@ import {
   reconcileTask,
   type DelegationSchedulerPort,
   normalizePersistedTurnPluginSnapshot,
+  openSessionCommitPublisher,
   replaySessionAssistant,
   createSessionRuntime,
   resolveContextWindow,
@@ -481,7 +482,8 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
   const liveStream = registerActiveRunStream(session.id, runId, leaseToken.attemptEpoch);
   const runSignal = registerRunController(leaseToken);
   const kernelSession = runtimeSession(session.id);
-  const { view: initialView } = await kernelSession.load();
+  const initialProjection = await kernelSession.load();
+  const { view: initialView } = initialProjection;
   const saved = await listMessages(session.id, initialView);
   const modelUiMessages = persistedMessagesToModelUiMessages(saved);
   const latestUser = [...modelUiMessages].reverse().find((message) => message.role === "user");
@@ -514,6 +516,15 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
     (id) => wakeCloudSession(id, toolCatalog, input.capabilities),
   );
   let host: CloudKernelHost | undefined;
+  let commitPublisher: ReturnType<typeof openSessionCommitPublisher> | undefined;
+  const commitPublication = new AbortController();
+  runSignal.addEventListener(
+    "abort",
+    () => {
+      if (runAbortKind(runSignal) === "ownership-lost") commitPublication.abort(runSignal.reason);
+    },
+    { once: true },
+  );
 
   let terminalized = false;
 
@@ -521,15 +532,6 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
     originalMessages: modelUiMessages,
     generateId: () => runId,
     execute: async ({ writer }) => {
-      const stopObservation = kernelSession.observeCommits(
-        (commit, view) => {
-          for (const chunk of committedSessionChunks(commit, view, runId, {
-            resolveUserFileUrl: (part) => (part.ref ? sessionFileUrl(session.id, part.ref) : undefined),
-          }))
-            writer.write(chunk);
-        },
-        (error) => logger.error({ err: error, sessionId: session.id, runId }, "committed Session projection failed"),
-      );
       const stored = saved.find((message) => message.id === runId);
       const prefix = stored && persistedMessageToUiMessage(stored);
       for (const chunk of replaySessionAssistant({
@@ -549,6 +551,17 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
         writer.write(chunk);
       const title = sessionTitleChunk(initialView, runId);
       if (title) writer.write(title);
+      commitPublisher = openSessionCommitPublisher({
+        session: kernelSession,
+        initial: initialProjection,
+        signal: commitPublication.signal,
+        deliver: (line, view) => {
+          for (const chunk of committedSessionChunks(line, view, runId, {
+            resolveUserFileUrl: (part) => (part.ref ? sessionFileUrl(session.id, part.ref) : undefined),
+          }))
+            writer.write(chunk);
+        },
+      });
       try {
         const emitSettings = (settings: ModelRunSettings, effectiveAt: "next-step" | "current-step") =>
           writer.write({
@@ -566,6 +579,7 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
         publishModelRunSettings(await currentModelRunSettings(leaseToken));
         host = await CloudKernelHost.create({
           session: kernelSession,
+          commits: commitPublisher,
           lease: leaseToken,
           provider,
           capabilities: input.capabilities,
@@ -638,6 +652,7 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
         }
         terminalized = true;
         const projection = await runtimeSession(session.id).load();
+        await commitPublisher.publishedThrough(projection.position);
         const latestRun = Object.values(projection.view.modelRuns)
           .filter((candidate) => "turnId" in candidate.owner && candidate.owner.turnId === runId)
           .sort((left, right) => right.introducedAt - left.introducedAt)[0];
@@ -683,7 +698,8 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
         );
         throw failure;
       } finally {
-        stopObservation();
+        commitPublication.abort();
+        await commitPublisher?.[Symbol.asyncDispose]();
         await host?.[Symbol.asyncDispose]().catch((error) =>
           logger.error({ err: error, runId }, "Turn host cleanup failed"),
         );

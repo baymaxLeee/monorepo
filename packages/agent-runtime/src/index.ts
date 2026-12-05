@@ -5,6 +5,7 @@ export { projectToolSources } from "./tools/research/source-stream.js";
 export { executeSessionModelRun } from "./execution/session/model-transport.js";
 export { RuntimeContextChangeExecution } from "./session/context-execution.js";
 export type { ModelRunSettings } from "./execution/session/model-call-settings.js";
+export { openSessionCommitPublisher, type SessionCommitPublisher } from "./session/commit-publisher.js";
 export {
   StoredResponseChain,
   type ModelStepResult,
@@ -179,7 +180,11 @@ export type {
   RuntimeHostOperationRecord,
   RuntimeHostOperationStore,
 } from "./execution/journal.js";
-export { RuntimeSessionPositionConflictError, RuntimeTurnAttemptOwnershipConflictError } from "./execution/journal.js";
+export {
+  RUNTIME_SESSION_COMMIT_RESCAN_MS,
+  RuntimeSessionPositionConflictError,
+  RuntimeTurnAttemptOwnershipConflictError,
+} from "./execution/journal.js";
 export {
   interactionResponseIdentity,
   RuntimeInteractionResponseStaleError,

@@ -21,13 +21,40 @@ import { reviewNetworkConnection } from "./network-approval.js";
 
 class MemoryStore implements RuntimeSessionStore<SessionView> {
   private readonly view = emptySessionView();
+  private readonly lines: RuntimeSessionCommit["line"][] = [];
+  private readonly committed = new EventTarget();
   createSession(): void {}
+  async *subscribe(_sessionId: string, fromPosition: number, signal?: AbortSignal) {
+    let position = fromPosition;
+    let notify: (() => void) | undefined;
+    const wake = () => notify?.();
+    this.committed.addEventListener("commit", wake);
+    signal?.addEventListener("abort", wake);
+    try {
+      while (!signal?.aborted) {
+        const changed = new Promise<void>((resolve) => {
+          notify = resolve;
+        });
+        for (const line of this.lines.slice(position)) {
+          if (signal?.aborted) return;
+          position++;
+          yield line;
+        }
+        if (!signal?.aborted) await changed;
+      }
+    } finally {
+      this.committed.removeEventListener("commit", wake);
+      signal?.removeEventListener("abort", wake);
+    }
+  }
   load(sessionId: string): Promise<RuntimeSessionProjection<SessionView>> {
     return Promise.resolve({ sessionId, position: this.view.position, view: structuredClone(this.view) });
   }
   async append(sessionId: string, expectedPosition: number, commit: RuntimeSessionCommit) {
     assert.equal(expectedPosition, this.view.position);
+    this.lines.push(commit.line);
     foldLine(this.view, commit.line, this.view.position);
+    this.committed.dispatchEvent(new Event("commit"));
     return { type: "committed" as const, projection: await this.load(sessionId) };
   }
   appendWithTurnAttempt(

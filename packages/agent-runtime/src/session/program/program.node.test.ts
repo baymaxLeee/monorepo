@@ -32,6 +32,32 @@ import { createSessionProgram } from "./program.js";
 class MemoryJournal implements RuntimeSessionStore<SessionView> {
   private readonly view = emptySessionView();
   private readonly commits = new Map<string, string>();
+  private readonly lines: RuntimeSessionCommit["line"][] = [];
+  private readonly committed = new EventTarget();
+
+  async *subscribe(_sessionId: string, fromPosition: number, signal?: AbortSignal) {
+    let position = fromPosition;
+    let notify: (() => void) | undefined;
+    const wake = () => notify?.();
+    this.committed.addEventListener("commit", wake);
+    signal?.addEventListener("abort", wake);
+    try {
+      while (!signal?.aborted) {
+        const changed = new Promise<void>((resolve) => {
+          notify = resolve;
+        });
+        for (const line of this.lines.slice(position)) {
+          if (signal?.aborted) return;
+          position++;
+          yield line;
+        }
+        if (!signal?.aborted) await changed;
+      }
+    } finally {
+      this.committed.removeEventListener("commit", wake);
+      signal?.removeEventListener("abort", wake);
+    }
+  }
 
   async load(sessionId: string): Promise<RuntimeSessionProjection<SessionView>> {
     return { sessionId, position: this.view.position, view: structuredClone(this.view) };
@@ -51,7 +77,9 @@ class MemoryJournal implements RuntimeSessionStore<SessionView> {
       throw new RuntimeSessionPositionConflictError(sessionId, expectedPosition, this.view.position);
     }
     this.commits.set(commit.commitId, commit.digest);
+    this.lines.push(commit.line);
     foldLine(this.view, commit.line, this.view.position);
+    this.committed.dispatchEvent(new Event("commit"));
     return { type: "committed", projection: await this.load(sessionId) };
   }
 
@@ -379,7 +407,11 @@ test("ask_user admits its Response and CallResult atomically without a client At
   let binding = initial;
   let modelClaims = 0;
   let modelInvocations = 0;
+  let publishedPosition = -1;
   const host = programTestHost({
+    async publishedThrough(position) {
+      publishedPosition = position;
+    },
     async bindExecution() {
       return { execution: binding };
     },
@@ -404,6 +436,11 @@ test("ask_user admits its Response and CallResult atomically without a client At
     },
     async modelTransport(action) {
       modelInvocations += 1;
+      assert.equal(
+        publishedPosition,
+        (await session.load()).position,
+        "the committed prefix must publish before model IO",
+      );
       return {
         context: {
           loadCheckpoint: () => null,

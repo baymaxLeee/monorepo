@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import type { UIMessageChunk } from "ai";
+
 import { canonicalDigest } from "../protocol/canonical.js";
 import { emptySessionView, foldLine } from "../protocol/session-projection/index.js";
 import type { SessionView } from "../protocol/session-projection/tables.js";
+import { openSessionCommitPublisher } from "../session/commit-publisher.js";
 import { SessionExecution } from "../session/execution.js";
 import { importedSessionHistory, importSessionFork } from "../session/history.js";
 import { resolveInteractionResponse } from "../session/interaction-response.js";
@@ -29,6 +32,7 @@ import {
   type RuntimeTurnAttemptSettlement,
 } from "./journal.js";
 import { historyPrefixDigest, sessionModelHistory } from "./session-model-messages.js";
+import { committedSessionChunks } from "./session-ui-messages.js";
 
 class ConflictingJournal implements RuntimeSessionJournal<SessionView> {
   private readonly view = emptySessionView();
@@ -83,9 +87,41 @@ test("RuntimeSession reloads and recomputes a transition after a position confli
 
 class MemoryStore implements RuntimeSessionStore<SessionView> {
   private readonly view = emptySessionView();
+  private readonly committed = new EventTarget();
   readonly attempts: RuntimeTurnAttemptRecord[] = [];
   readonly checkpoints: RuntimeContextCheckpointRecord[] = [];
   readonly commits: RuntimeSessionCommit[] = [];
+  dropNextNotification = false;
+
+  async *subscribe(_sessionId: string, fromPosition: number, signal?: AbortSignal) {
+    let position = fromPosition;
+    let notify: (() => void) | undefined;
+    const wake = () => notify?.();
+    this.committed.addEventListener("commit", wake);
+    signal?.addEventListener("abort", wake);
+    try {
+      while (!signal?.aborted) {
+        const changed = new Promise<void>((resolve) => {
+          notify = resolve;
+        });
+        for (const commit of this.commits.slice(position)) {
+          if (signal?.aborted) return;
+          position++;
+          yield commit.line;
+        }
+        if (!signal?.aborted)
+          await Promise.race([
+            changed,
+            new Promise<void>((resolve) => {
+              setTimeout(resolve, 10);
+            }),
+          ]);
+      }
+    } finally {
+      this.committed.removeEventListener("commit", wake);
+      signal?.removeEventListener("abort", wake);
+    }
+  }
 
   load(sessionId: string): Promise<RuntimeSessionProjection<SessionView>> {
     return Promise.resolve({ sessionId, position: this.view.position, view: structuredClone(this.view) });
@@ -101,6 +137,8 @@ class MemoryStore implements RuntimeSessionStore<SessionView> {
     }
     this.commits.push(commit);
     foldLine(this.view, commit.line, this.view.position);
+    if (this.dropNextNotification) this.dropNextNotification = false;
+    else this.committed.dispatchEvent(new Event("commit"));
     return { type: "committed", projection: await this.load(sessionId) };
   }
 
@@ -157,27 +195,108 @@ class MemoryStore implements RuntimeSessionStore<SessionView> {
   }
 }
 
-test("a failing commit observer cannot turn a durable append into a reported failure", async () => {
+test("the durable commit publisher folds rapid lines against each line's own post-commit view", async () => {
   const store = new MemoryStore();
-  const session = new RuntimeSession("session-observer", store);
-  const failures: unknown[] = [];
-  let secondObserver = 0;
-  session.observeCommits(
-    () => {
-      throw new Error("sink failed");
+  const follower = new StoredRuntimeSession("session-lines", store);
+  const writer = new StoredRuntimeSession("session-lines", store);
+  const deliveryStates: string[] = [];
+  const publisher = openSessionCommitPublisher({
+    session: follower,
+    initial: await follower.load(),
+    deliver: (_line, view) => {
+      const status = view.deliveries.delivery?.status;
+      if (status) deliveryStates.push(status);
     },
-    (error) => failures.push(error),
-  );
-  session.observeCommits(() => secondObserver++);
+  });
 
-  const result = await session.transition({ at: "2026-12-02T00:00:00.000Z", commitId: "started" }, () =>
+  await writer.transition({ at: "2026-12-02T00:00:00.000Z", commitId: "admitted" }, () =>
+    transition([
+      fact("session.started", {}),
+      fact("delivery.admitted", {
+        deliveryId: "delivery",
+        principal: { type: "user", id: "user" },
+        parts: [{ kind: "text", text: "hello" }],
+      }),
+    ]),
+  );
+  const consumed = await writer.transition({ at: "2026-12-02T00:00:01.000Z", commitId: "consumed" }, () =>
+    transition([
+      fact("turn.started", { cause: { deliveryId: "delivery" }, follows: null, turnId: "turn" }),
+      fact("delivery.consumed", {
+        deliveryId: "delivery",
+        parts: [{ kind: "text", text: "hello" }],
+        turnId: "turn",
+      }),
+    ]),
+  );
+  assert.ok("projection" in consumed);
+  await publisher.publishedThrough(consumed.projection.position);
+  await publisher[Symbol.asyncDispose]();
+
+  assert.deepEqual(deliveryStates, ["admitted", "consumed"]);
+});
+
+test("the durable commit publisher stops when its physical attempt loses ownership", async () => {
+  const store = new MemoryStore();
+  const follower = new StoredRuntimeSession("session-fenced-publisher", store);
+  const writer = new StoredRuntimeSession("session-fenced-publisher", store);
+  const ownership = new AbortController();
+  const delivered: string[] = [];
+  const publisher = openSessionCommitPublisher({
+    session: follower,
+    initial: await follower.load(),
+    signal: ownership.signal,
+    deliver: (line) => {
+      delivered.push(line.facts[0]?.type ?? "empty");
+    },
+  });
+
+  ownership.abort(new Error("physical attempt ownership lost"));
+  await writer.transition({ at: "2026-12-02T00:00:00.000Z", commitId: "replacement-attempt" }, () =>
     transition([fact("session.started", {})]),
   );
+  await publisher[Symbol.asyncDispose]();
 
-  assert.equal(result.type, "committed");
-  assert.equal((await session.load()).position, 1);
-  assert.equal(secondObserver, 1);
-  assert.match(String(failures[0]), /sink failed/);
+  assert.deepEqual(delivered, []);
+});
+
+test("the durable commit publisher releases its barrier only after ordered delivery completes", async () => {
+  const store = new MemoryStore();
+  const follower = new StoredRuntimeSession("session-delivery-barrier", store);
+  const writer = new StoredRuntimeSession("session-delivery-barrier", store);
+  let acceptDelivery!: () => void;
+  const deliveryAccepted = new Promise<void>((resolve) => {
+    acceptDelivery = resolve;
+  });
+  let deliveryStarted!: () => void;
+  const started = new Promise<void>((resolve) => {
+    deliveryStarted = resolve;
+  });
+  const publisher = openSessionCommitPublisher({
+    session: follower,
+    initial: await follower.load(),
+    deliver: async () => {
+      deliveryStarted();
+      await deliveryAccepted;
+    },
+  });
+
+  const committed = await writer.transition({ at: "2026-12-02T00:00:00.000Z", commitId: "delivery-barrier" }, () =>
+    transition([fact("session.started", {})]),
+  );
+  assert.ok("projection" in committed);
+  await started;
+  let released = false;
+  const barrier = publisher.publishedThrough(committed.projection.position).then(() => {
+    released = true;
+  });
+  await Promise.resolve();
+  assert.equal(released, false);
+
+  acceptDelivery();
+  await barrier;
+  assert.equal(released, true);
+  await publisher[Symbol.asyncDispose]();
 });
 
 test("accepted request_permissions executes its grant after approval in the response commit", async () => {
@@ -724,7 +843,20 @@ test("ask_user accepts only raw complete answers and owns the CallResult in resp
   );
   assert.equal(store.attempts.length, 0);
 
-  await session.respondToInteractionWithTurnAttempt(
+  const activeStreamSession = new StoredRuntimeSession("session", store);
+  const responseSession = new StoredRuntimeSession("session", store);
+  const streamed: UIMessageChunk[] = [];
+  const publisher = openSessionCommitPublisher({
+    session: activeStreamSession,
+    initial: await activeStreamSession.load(),
+    deliver: (line, projection) => {
+      streamed.push(...committedSessionChunks(line, projection, "turn"));
+    },
+  });
+  // A durable cursor must recover even when the answer is the last commit and
+  // its best-effort wake hint is lost.
+  store.dropNextNotification = true;
+  const answered = await responseSession.respondToInteractionWithTurnAttempt(
     {
       idempotencyKey: "raw-answer",
       interactionId: "question",
@@ -733,6 +865,22 @@ test("ask_user accepts only raw complete answers and owns the CallResult in resp
     },
     { principal: { id: "user", type: "user" }, source: { channel: "test" } },
     attempt,
+  );
+  await publisher.publishedThrough(answered.projection.position);
+  await publisher[Symbol.asyncDispose]();
+
+  assert.deepEqual(
+    streamed.find((chunk) => chunk.type === "tool-output-available"),
+    {
+      type: "tool-output-available",
+      toolCallId: "ask",
+      output: {
+        ok: true,
+        status: "completed",
+        data: { answers: { scope: { answers: ["Shared"] } } },
+      },
+      providerMetadata: undefined,
+    },
   );
 
   const view = (await session.load()).view;

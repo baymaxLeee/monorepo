@@ -44,6 +44,7 @@ import {
   type SessionRuntimeLifecycleHost,
   type SessionRuntimeModelHost,
   type SessionProgramScope,
+  type SessionCommitPublisher,
   type StoredRuntimeSession,
 } from "@repo/agent-runtime";
 import { type ModelMessage, type UIMessage, type UIMessageChunk } from "ai";
@@ -71,6 +72,7 @@ import type { LocalWorkspaces } from "./workspace";
 export interface DesktopKernelHostInput {
   readonly sessionSnapshot: LocalSessionSnapshot;
   readonly session: StoredRuntimeSession;
+  readonly commits: SessionCommitPublisher;
   readonly attemptEpoch: number;
   readonly operation: "delivery" | "regenerate";
   readonly recoveryBoundary?: LocalTurnRecoveryBoundary;
@@ -642,14 +644,12 @@ export class DesktopKernelHost
     await this.persistRecoveryBoundary(this.#providerBoundaryOrdinal++, latestModelRun?.modelRunId ?? null);
     if ((await this.#input.session.load()).position !== scope.view.position) return;
     this.#input.onAttachedWait?.();
-    const stop = new AbortController();
-    const signal = AbortSignal.any([this.#input.signal, stop.signal]);
-    try {
-      await this.#input.session.observeJournal(scope.view.position, signal, () => stop.abort());
-      this.#input.signal.throwIfAborted();
-    } finally {
-      stop.abort();
-    }
+    await this.#input.commits.waitAfter(scope.view.position, this.#input.signal);
+    this.#input.signal.throwIfAborted();
+  }
+
+  publishedThrough(position: number, signal?: AbortSignal) {
+    return this.#input.commits.publishedThrough(position, signal);
   }
 
   get frozenSettings() {

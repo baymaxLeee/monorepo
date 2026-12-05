@@ -2,6 +2,9 @@ import type { RuntimeContextCheckpointWrite } from "../context/history.js";
 import type { CommitLine, ErrorInfo, Fact, StoredLine } from "../protocol/session-events/index.js";
 import type { PersistedTurnRecoverySnapshot } from "../session/recovery/checkpoint.js";
 
+/** LISTEN/EventTarget is a latency hint; a bounded rescan recovers its final lost wake without a later commit. */
+export const RUNTIME_SESSION_COMMIT_RESCAN_MS = 15_000;
+
 export interface RuntimeSessionCommit {
   /** Stable across retries of this logical write. */
   readonly commitId: string;

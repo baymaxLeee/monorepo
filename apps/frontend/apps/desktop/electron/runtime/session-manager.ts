@@ -14,6 +14,7 @@ import {
   importedSessionHistory,
   importSessionFork,
   createSessionRuntime,
+  openSessionCommitPublisher,
   finalizeSessionTree,
   settleOwnedTurn,
   runtimeErrorInfo,
@@ -975,25 +976,27 @@ export class DesktopSessionManager {
   ) {
     let host: DesktopKernelHost | undefined;
     const turnServices = new CodexTurnServices();
-
-    const stopObservation = storedSession.observeCommits(
-      (commit, view) => {
-        if (commit.line.facts.some((f) => f.type === "interaction.opened" || f.type === "interaction.settled")) {
+    const initialProjection = await storedSession.load();
+    const commitPublisher = openSessionCommitPublisher({
+      session: storedSession,
+      initial: initialProjection,
+      deliver: (line, view) => {
+        if (line.facts.some((f) => f.type === "interaction.opened" || f.type === "interaction.settled")) {
           Object.assign(sessionSnapshot, this.store.snapshot(sessionSnapshot.id, view));
           this.save(sessionSnapshot);
         }
-        for (const chunk of committedSessionChunks(commit, view, sessionSnapshot.turnId!)) {
+        for (const chunk of committedSessionChunks(line, view, sessionSnapshot.turnId!)) {
           if (chunk.type === "steering-message")
             sessionSnapshot.pendingInputs = projectPendingInputs(view, sessionSnapshot.turnId ?? undefined);
           this.emitStreamChunk(sessionSnapshot.id, chunk);
         }
       },
-      (error) => this.options.emit({ type: "runtime-error", message: failureMessage(error, "本地会话投影发布失败") }),
-    );
+    });
     try {
       host = await DesktopKernelHost.create({
         sessionSnapshot,
         session: storedSession,
+        commits: commitPublisher,
         attemptEpoch,
         operation,
         journal: this.journal,
@@ -1069,7 +1072,10 @@ export class DesktopSessionManager {
         sessionSnapshot.messages = finalizeInterruptedMessages(sessionSnapshot.messages, sessionSnapshot.error);
       }
     } finally {
-      stopObservation();
+      await commitPublisher.publishedThrough((await storedSession.load()).position).catch((error) => {
+        this.options.emit({ type: "runtime-error", message: failureMessage(error, "本地会话投影发布失败") });
+      });
+      await commitPublisher[Symbol.asyncDispose]();
       try {
         await host?.[Symbol.asyncDispose]();
       } catch (error) {

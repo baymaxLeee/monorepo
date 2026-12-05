@@ -720,13 +720,13 @@ export function sessionTitleChunk(view: SessionView, turnId: string) {
 }
 
 export function* committedSessionChunks(
-  commit: RuntimeSessionCommit,
+  line: RuntimeSessionCommit["line"],
   view: SessionView,
   turnId: string,
   options: SessionUIMessageProjectionOptions = {},
 ): Generator<UIMessageChunk> {
   let companions: ReturnType<typeof turnCompanions> | undefined;
-  for (const event of eventsOfLine(commit.line, view.position - 1)) {
+  for (const event of eventsOfLine(line, view.position - 1)) {
     if (event.type === "session.title-set") {
       const chunk = sessionTitleChunk(view, turnId);
       if (chunk) yield chunk;

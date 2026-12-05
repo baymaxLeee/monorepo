@@ -93,6 +93,9 @@ export function createSessionRuntime(input: CreateSessionRuntimeInput): SessionR
     ...(input.lifecycleHost.waitWithAttachedEnvironment
       ? { waitWithAttachedEnvironment: input.lifecycleHost.waitWithAttachedEnvironment.bind(input.lifecycleHost) }
       : {}),
+    ...(input.lifecycleHost.publishedThrough
+      ? { publishedThrough: input.lifecycleHost.publishedThrough.bind(input.lifecycleHost) }
+      : {}),
     bindExecution: input.lifecycleHost.bindExecution.bind(input.lifecycleHost),
   });
   return new SessionRuntime(program, executionPlane);
