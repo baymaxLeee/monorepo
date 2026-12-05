@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, readdirSync, readlinkSync, rmSync } from "node:fs";
-import { homedir, hostname } from "node:os";
+import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 
 import { resolveRuntimeHome, scopedSessionDirectory } from "../electron/runtime-home.ts";
@@ -13,9 +13,9 @@ const config =
     : process.env.XDG_CONFIG_HOME || join(home, ".config");
 if (!isAbsolute(config)) throw new Error("Desktop configuration directory must be absolute");
 const profile = join(config, manifest.productName || manifest.name);
-function hasStaleLocalOwner(lock) {
+function hasExitedOwner(lock) {
   const owner = /^(.*)-([1-9][0-9]*)$/.exec(readlinkSync(lock));
-  if (!owner || owner[1] !== hostname()) return false;
+  if (!owner) return false;
   try {
     process.kill(Number(owner[2]), 0);
     return false;
@@ -26,7 +26,11 @@ function hasStaleLocalOwner(lock) {
 
 const lock = join(profile, "SingletonLock");
 const stat = lstatSync(lock, { throwIfNoEntry: false });
-if (stat && !(stat.isSymbolicLink() && hasStaleLocalOwner(lock))) {
+// The dev profile is machine-local, while macOS hostnames can change with the
+// active network. Treat the OS process table as the owner authority: only ESRCH
+// proves a parsed Electron owner has exited. Live, inaccessible, and malformed
+// owners all fail closed before any data is removed.
+if (stat && !(stat.isSymbolicLink() && hasExitedOwner(lock))) {
   throw new Error(`Quit Desktop before resetting its profile: ${profile}`);
 }
 

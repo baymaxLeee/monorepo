@@ -88,12 +88,23 @@ async function stopGroup(child, done) {
   }
 }
 
+async function stopStack() {
+  if (!stack?.pid || !stackDone) return;
+
+  // Overmind documents `quit` as equivalent to SIGINT. Let the foreground
+  // client own its normal shutdown so it can stop tmux and its Procfile
+  // children in order. The socket command is only a bounded recovery path for
+  // a client that exits or hangs without removing its server.
+  signalGroup(stack, "SIGINT");
+  const clientStopped = await waitFor(stackDone, 2_000);
+  await stopOwnedOvermind();
+  if (!clientStopped && !(await waitFor(stackDone, 1_000))) await stopGroup(stack, stackDone);
+}
+
 async function stopAll() {
   stopping = true;
-  signalGroup(desktop, "SIGTERM");
   try {
-    await stopOwnedOvermind();
-    await Promise.all([stopGroup(desktop, desktopDone), stopGroup(stack, stackDone)]);
+    await Promise.all([stopGroup(desktop, desktopDone), stopStack()]);
   } finally {
     if (ownsOvermindSocket) rmSync(overmindSocket, { force: true });
   }

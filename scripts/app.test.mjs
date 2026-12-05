@@ -59,18 +59,23 @@ test("a failed local dev stack prevents Electron from launching", async () => {
   });
 });
 
-test("Ctrl-C asks an app-owned Overmind server to quit", async () => {
+test("Ctrl-C lets the foreground Overmind client stop its owned server", async () => {
   await withCommands(
     {
       just: `
 touch "$APP_TEST_DIR/.overmind.sock"
 exec ${JSON.stringify(process.execPath)} -e '
+  const fs = require("node:fs");
   const server = require("node:http").createServer((_, response) => response.end("ok"));
   server.listen(3000, "127.0.0.1");
-  process.on("SIGTERM", () => process.exit(0));
+  process.on("SIGINT", () => {
+    fs.appendFileSync(process.env.APP_TEST_DIR + "/events", "stack-int\\n");
+    fs.rmSync(process.env.APP_TEST_DIR + "/.overmind.sock", { force: true });
+    process.exit(0);
+  });
 '
 `,
-      overmind: 'printf "%s\\n" "$@" > "$APP_TEST_DIR/overmind-args"',
+      overmind: 'printf "%s\\n" "$@" > "$APP_TEST_DIR/unexpected-overmind-quit"',
       pnpm: 'touch "$APP_TEST_DIR/electron-started"; trap "exit 0" TERM INT; while :; do sleep 1; done',
     },
     async (directory, env) => {
@@ -83,6 +88,43 @@ exec ${JSON.stringify(process.execPath)} -e '
 
       assert.equal(result.signal, null);
       assert.equal(result.code, 130);
+      assert.equal(readFileSync(path.join(directory, "events"), "utf8"), "stack-int\n");
+      assert.equal(existsSync(path.join(directory, "unexpected-overmind-quit")), false);
+      assert.equal(existsSync(path.join(directory, ".overmind.sock")), false);
+    },
+  );
+});
+
+test("Ctrl-C falls back to quit when the foreground Overmind client leaves its server behind", async () => {
+  await withCommands(
+    {
+      just: `
+touch "$APP_TEST_DIR/.overmind.sock"
+exec ${JSON.stringify(process.execPath)} -e '
+  const fs = require("node:fs");
+  const server = require("node:http").createServer((_, response) => response.end("ok"));
+  server.listen(3000, "127.0.0.1");
+  process.on("SIGINT", () => {
+    fs.appendFileSync(process.env.APP_TEST_DIR + "/events", "stack-int\\n");
+    process.exit(0);
+  });
+'
+`,
+      overmind:
+        'printf "overmind-quit\\n" >> "$APP_TEST_DIR/events"; printf "%s\\n" "$@" > "$APP_TEST_DIR/overmind-args"; rm -f "$3"',
+      pnpm: 'touch "$APP_TEST_DIR/electron-started"; trap "exit 0" TERM INT; while :; do sleep 1; done',
+    },
+    async (directory, env) => {
+      const child = spawn(process.execPath, [app], { cwd: directory, env, stdio: "ignore" });
+      await waitUntil(() => existsSync(path.join(directory, "electron-started")), "Electron did not start");
+      child.kill("SIGINT");
+      const result = await new Promise((resolve) => {
+        child.once("exit", (code, signal) => resolve({ code, signal }));
+      });
+
+      assert.equal(result.signal, null);
+      assert.equal(result.code, 130);
+      assert.equal(readFileSync(path.join(directory, "events"), "utf8"), "stack-int\novermind-quit\n");
       assert.deepEqual(readFileSync(path.join(directory, "overmind-args"), "utf8").trim().split("\n"), [
         "quit",
         "-s",

@@ -11,7 +11,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { hostname, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -149,14 +149,14 @@ test("dev reset clears Desktop and Storage before rebuilding from seeds", (conte
   const lock = join(profile, "SingletonLock");
   const exited = spawnSync(process.execPath, ["-e", ""]);
   assert.equal(exited.status, 0);
-  for (const owner of [`${hostname()}-${process.pid}`, `other-${hostname()}-${exited.pid}`, "unknown"]) {
+  for (const owner of [`previous-hostname-${process.pid}`, "unknown"]) {
     symlinkSync(owner, lock);
     assert.match(reset().stderr, /Quit Desktop/);
     assert.equal(existsSync(join(profile, "sentinel")), true);
     rmSync(lock);
   }
   assert.equal(existsSync(setup.log), false);
-  symlinkSync(`${hostname()}-${exited.pid}`, lock);
+  symlinkSync(`hostname-before-dhcp-change-${exited.pid}`, lock);
   for (let attempt = 0; attempt < 2; attempt++) {
     const result = reset();
     assert.equal(result.status, 0, result.stderr);
