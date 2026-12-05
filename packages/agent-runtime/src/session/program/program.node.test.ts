@@ -194,14 +194,7 @@ function programTestHost(host: ProgramTestHost): SessionHostPorts {
           attemptId: active.attemptId(callId, ordinal),
           effectId: active.effectId(callId, ordinal),
         };
-        await active.planCallExecution({ ...input, decision: { type: "allow", policy: "kernel-client-dispatch" } });
-        await active.claimCallEffect({ ...input, effectInput: plan.effectInput });
-        const permit = await active.permitCallExecution(input);
-        await active.dispatchCallEffect(input, {
-          hostExecutionId: `test:${input.effectId}`,
-          hostIncarnation: "program-test-client",
-          hostCapabilityDigest: permit.hostCapabilityDigest,
-        });
+        await active.admitClientExecution({ ...input, effectInput: plan.effectInput });
       }
     },
     async reconcile(effect, scope, _executionHost, active) {

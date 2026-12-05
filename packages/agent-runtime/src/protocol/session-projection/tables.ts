@@ -69,6 +69,7 @@ export interface SessionRow extends Ended {
 
 export interface DeliveryRow extends Introduced, Ended {
   readonly deliveryId: string;
+  readonly requestDigest?: string;
   readonly principal?: Principal;
   readonly source?: DeliverySource;
   readonly status: "admitted" | "consumed" | "settled";
@@ -151,7 +152,6 @@ export interface CallRow extends Introduced, Ended {
   readonly modelOutput?: ModelToolOutput;
   readonly modelOutputRef?: ValueReference;
   readonly resultProviderOptions?: JsonObject;
-  readonly outputOf?: { readonly callId: string };
   readonly error?: ErrorInfo;
   readonly reason?: string;
   readonly cause?: Cause;

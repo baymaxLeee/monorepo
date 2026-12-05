@@ -1,26 +1,19 @@
-import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { RuntimeTurnAttemptOwnershipConflictError } from "@repo/agent-runtime";
-import { and, desc, eq, gt, lte, sql } from "drizzle-orm";
+import { and, eq, gt } from "drizzle-orm";
 
 import { logger } from "../../../infrastructure/observability/logger.js";
 import { getDb } from "../../../infrastructure/persistence/index.js";
-import {
-  sessions,
-  sessionTurnAttempts,
-  sessionTurnLeases,
-  sessionTurns,
-} from "../../../infrastructure/persistence/schema.js";
-import { ConflictError } from "../../errors.js";
+import { sessionTurnLeases } from "../../../infrastructure/persistence/schema.js";
 import { RUN_LEASE_MS } from "./lease-policy.js";
 import {
   assertRunLease,
   cancelWaitingAgentRun,
   claimCloudTurnRecovery,
   getAgentRunById,
-  interruptRuns,
   listOrphanedRuns,
+  prepareClaimedTurnRecovery,
   requestAgentRunCancellation,
   settleInterruptedTurnRecovery,
   type CloudRecoveryClaim,
@@ -54,98 +47,6 @@ class RunAbortError extends Error {
 
 export function runAbortKind(signal: AbortSignal): RunAbortKind | undefined {
   return signal.reason instanceof RunAbortError ? signal.reason.kind : undefined;
-}
-
-export async function acquireRunLease(sessionId: string, runId: string): Promise<RunLeaseToken> {
-  const db = getDb();
-  // Reap expired leases, verify no active lease, and claim in one transaction so
-  // the read-then-write is atomic (Drizzle rolls back on any throw). A lost race
-  // rolls back the reap too; the next acquire re-reaps — expired rows are inert.
-  const claimed = await db.transaction(async (tx) => {
-    const [session] = await tx.select().from(sessions).where(eq(sessions.id, sessionId)).for("update");
-    if (!session) throw new ConflictError("session does not exist", "run_lease_unavailable");
-    const [run] = await tx
-      .select()
-      .from(sessionTurns)
-      .where(and(eq(sessionTurns.sessionId, sessionId), eq(sessionTurns.id, runId)))
-      .for("update");
-    if (!run || run.sessionId !== sessionId || run.status !== "running") {
-      throw new ConflictError("agent run cannot acquire a lease", "run_lease_unavailable");
-    }
-    const now = new Date();
-    const expiredLeases = await tx
-      .select()
-      .from(sessionTurnLeases)
-      .where(and(eq(sessionTurnLeases.sessionId, sessionId), lte(sessionTurnLeases.expiresAt, now)));
-    await tx
-      .delete(sessionTurnLeases)
-      .where(and(eq(sessionTurnLeases.sessionId, sessionId), lte(sessionTurnLeases.expiresAt, now)));
-    const [active] = await tx.select().from(sessionTurnLeases).where(eq(sessionTurnLeases.sessionId, sessionId));
-    if (active) {
-      throw new ConflictError("this session already has an active run", "active_run_exists", {
-        run_id: active.turnId,
-      });
-    }
-    const [latestAttempt] = await tx
-      .select()
-      .from(sessionTurnAttempts)
-      .where(and(eq(sessionTurnAttempts.sessionId, sessionId), eq(sessionTurnAttempts.turnId, runId)))
-      .orderBy(desc(sessionTurnAttempts.attemptEpoch))
-      .limit(1);
-    const settingsRevision = session.currentSettingsRevision;
-    const attemptEpoch = latestAttempt ? latestAttempt.attemptEpoch + 1n : 1n;
-    const [latestWorkspace] = await tx
-      .select({
-        generation: sql<string>`coalesce(max((${sessionTurnAttempts.workspaceGeneration})::numeric), 0)::text`,
-      })
-      .from(sessionTurnAttempts)
-      .where(eq(sessionTurnAttempts.sessionId, sessionId));
-    const workspaceGeneration = (BigInt(latestWorkspace?.generation ?? "0") + 1n).toString();
-    if (latestAttempt && ["preparing", "running", "waiting", "cancelling"].includes(latestAttempt.status)) {
-      await tx
-        .update(sessionTurnAttempts)
-        .set({ status: "interrupted", errorJson: { message: "attempt lease expired" }, endedAt: now })
-        .where(
-          and(
-            eq(sessionTurnAttempts.sessionId, sessionId),
-            eq(sessionTurnAttempts.turnId, runId),
-            eq(sessionTurnAttempts.attemptEpoch, latestAttempt.attemptEpoch),
-            eq(sessionTurnAttempts.status, latestAttempt.status),
-          ),
-        );
-    }
-    await tx.insert(sessionTurnAttempts).values({
-      turnId: runId,
-      attemptEpoch,
-      sessionId,
-      operation: latestAttempt ? "recovery" : "internal",
-      ownerToken: randomUUID(),
-      historyRevision: latestAttempt?.historyRevision ?? BigInt(session.nextCommitPosition),
-      settingsRevision,
-      nextSettingsRevision: settingsRevision,
-      workspaceGeneration,
-      status: "running",
-      startedAt: now,
-    });
-    try {
-      await tx.insert(sessionTurnLeases).values({
-        sessionId,
-        turnId: runId,
-        attemptEpoch,
-        heartbeatAt: now,
-        expiresAt: new Date(now.getTime() + RUN_LEASE_MS),
-      });
-    } catch {
-      throw new ConflictError("this session already has an active run", "active_run_exists");
-    }
-    return { expiredLeases, token: { sessionId, runId, attemptEpoch } satisfies RunLeaseToken };
-  });
-  // Cross-table run finalization for the leases we just reclaimed runs outside
-  // the lease transaction — a slow/failed run update must not widen the window.
-  await interruptRuns(
-    claimed.expiredLeases.filter((lease) => lease.turnId !== runId).map((lease) => lease.turnId),
-  ).catch(() => []);
-  return claimed.token;
 }
 
 export function registerRunController(token: RunLeaseToken): AbortSignal {
@@ -274,6 +175,9 @@ interface OrphanRunReconcilerDependencies {
   claim(runId: string, now: Date): ReturnType<typeof claimCloudTurnRecovery>;
   markReleasing(input: Array<{ sessionId: string; turnId: string }>): Promise<void>;
   reconcileSandboxes(): Promise<void>;
+  prepareClaimed?(
+    recovery: Extract<CloudRecoveryClaim, { state: "claimed" }>,
+  ): Promise<Extract<CloudRecoveryClaim, { state: "claimed" }>>;
   settleInterrupted(recovery: Extract<CloudRecoveryClaim, { state: "interrupted" }>): Promise<void>;
 }
 
@@ -282,6 +186,7 @@ const orphanRunReconcilerDefaults: OrphanRunReconcilerDependencies = {
   claim: claimCloudTurnRecovery,
   markReleasing: markSandboxExecutionsReleasing,
   reconcileSandboxes: reconcileSandboxExecutions,
+  prepareClaimed: prepareClaimedTurnRecovery,
   settleInterrupted: settleInterruptedTurnRecovery,
 };
 
@@ -314,7 +219,18 @@ export async function reconcileOrphanedRuns(
     // starts. The new attempt lease makes the old writer mechanically obsolete.
     await deps.reconcileSandboxes();
   }
+  const ready: typeof claimed = [];
   for (const recovery of claimed) {
+    try {
+      ready.push(deps.prepareClaimed ? await deps.prepareClaimed(recovery) : recovery);
+    } catch (error) {
+      logger.error(
+        { err: error, runId: recovery.token.runId, attemptEpoch: recovery.token.attemptEpoch.toString() },
+        "claimed Turn workspace handoff is incomplete",
+      );
+    }
+  }
+  for (const recovery of ready) {
     void recoverClaimed(recovery).catch((error) =>
       logger.error(
         { err: error, runId: recovery.token.runId, attemptEpoch: recovery.token.attemptEpoch.toString() },
@@ -322,7 +238,7 @@ export async function reconcileOrphanedRuns(
       ),
     );
   }
-  logger.info({ interrupted: interrupted.length, resumed: claimed.length }, "reconciled orphaned runs");
+  logger.info({ interrupted: interrupted.length, resumed: ready.length }, "reconciled orphaned runs");
 }
 
 const ORPHAN_RECONCILE_MS = 5 * 60_000;

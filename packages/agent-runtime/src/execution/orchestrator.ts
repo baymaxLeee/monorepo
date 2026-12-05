@@ -20,7 +20,7 @@ import type { AuthorizationMode } from "./policy/authorization-mode.js";
 import { ToolPolicy, type ToolPolicySettings } from "./policy/tool-policy.js";
 import { sandboxDeniedSettlement } from "./sandbox/escalation.js";
 import { CodexToolInvocation, type NetworkConnectionReview } from "./tools/invocation.js";
-import type { CodexSessionServices } from "./unified-exec/session-services.js";
+import type { CodexTurnServices } from "./unified-exec/turn-services.js";
 
 export interface CodexToolRuntime {
   readonly callId: string;
@@ -168,7 +168,7 @@ export interface CodexExecutionPlane {
 }
 
 export interface CodexExecutionPlaneSettings extends ToolPolicySettings {
-  readonly sessionServices?: CodexSessionServices;
+  readonly turnServices?: CodexTurnServices;
   readonly approvalReviewer?: ApprovalReviewer;
 }
 
@@ -182,7 +182,7 @@ class CodexToolOrchestrator implements CodexExecutionPlane {
   ) {
     this.policy = new ToolPolicy(settings, settings.authorizationMode);
     this.tools = new CodexToolInvocation(
-      settings.sessionServices,
+      settings.turnServices,
       () => this.policy.profile,
       settings.fileSystemPolicy?.workingDirectory,
       reviewNetwork,
@@ -445,14 +445,11 @@ class CodexToolOrchestrator implements CodexExecutionPlane {
       const execution = await dependencies.bindExecution(turnId, scope.view, callId);
       const plan = await this.plan(scope.view, await host.resolveCall(callId, scope));
       const input = executionInput(execution, scope.view, plan.execution);
-      await execution.planCallExecution({ ...input, decision: { type: "allow", policy: "kernel-client-dispatch" } });
-      await execution.claimCallEffect({ ...input, effectInput: plan.effectInput });
-      const permit = await execution.permitCallExecution(input);
-      await execution.dispatchCallEffect(input, {
-        hostExecutionId: `client:${input.effectId}`,
-        hostIncarnation: `client:${turnId}`,
-        hostCapabilityDigest: permit.hostCapabilityDigest,
-      });
+      if (plan.decision.type !== "allow") {
+        await execution.planCallExecution({ ...input, decision: plan.decision });
+        continue;
+      }
+      await execution.admitClientExecution({ ...input, effectInput: plan.effectInput });
     }
   }
 

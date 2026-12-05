@@ -549,12 +549,12 @@ test("terminal stdin reviews the actual launch, while polling and denied-read dr
   };
   const restricted = createCodexExecutionPlane({
     authorizationMode: "full-access",
-    sessionServices: runtime.tools.services,
+    turnServices: runtime.tools.services,
     workspacePermissionProfile: tighter,
   });
   const narrowed = createCodexExecutionPlane({
     authorizationMode: "ask-for-approval",
-    sessionServices: runtime.tools.services,
+    turnServices: runtime.tools.services,
     workspacePermissionProfile: tighter,
   });
   assert.equal((await plan(narrowed, "hello")).decision.type, "deny");

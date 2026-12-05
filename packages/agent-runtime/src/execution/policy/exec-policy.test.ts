@@ -15,6 +15,7 @@ test("shell lowering evaluates canonical argv segments instead of raw command su
       ["git", "status", "--short"],
     ],
     analyzable: true,
+    classificationComplete: true,
   });
   assert.equal(canonicalizeShellCommand("printf '%s' \"$(id)\"").analyzable, false);
 });
@@ -162,6 +163,27 @@ test("full access keeps Codex hard denials terminal without prompting", () => {
     });
     assert.equal(requirement.type, "forbidden", command);
   }
+});
+
+test("forced deletion inside valid shell control flow remains a hard denial", () => {
+  const command = "case x in x) rm -rf build;; esac";
+  assert.equal(canonicalizeShellCommand(command).analyzable, true);
+  assert.deepEqual(
+    new ExecPolicy().requirement({ command, authorizationMode: "full-access", permissionProfile: fullAccess }),
+    { type: "forbidden", reason: "forced deletion requires explicit review" },
+  );
+});
+
+test("unclassified compound shell syntax fails closed instead of bypassing review", () => {
+  const command = "case x in x) printf safe;; esac";
+  assert.deepEqual(
+    new ExecPolicy().requirement({ command, authorizationMode: "ask-for-approval", permissionProfile: workspace }),
+    { type: "needs-human-approval", reason: "shell control flow cannot be classified safely" },
+  );
+  assert.deepEqual(
+    new ExecPolicy().requirement({ command, authorizationMode: "full-access", permissionProfile: fullAccess }),
+    { type: "forbidden", reason: "shell control flow cannot be classified safely" },
+  );
 });
 
 test("explicit allow cannot bypass sandbox while the profile contains denied reads", () => {

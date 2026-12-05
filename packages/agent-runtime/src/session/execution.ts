@@ -21,7 +21,12 @@ import type {
 import type { SessionView } from "../protocol/session-projection/index.js";
 import { callModelRun } from "../protocol/session-projection/selectors.js";
 import type { RuntimeTurnAttemptSession } from "./journal-session.js";
-import { planExecution, resumeApprovedExecution, settleExecutionAttempt } from "./machine/attempts.js";
+import {
+  admitClientExecution as clientExecutionTransition,
+  planExecution,
+  resumeApprovedExecution,
+  settleExecutionAttempt,
+} from "./machine/attempts.js";
 import { callRequested, callSettled, toJsonObject, toJsonValue } from "./machine/call-facts.js";
 import { commitTransitions, fact, transition } from "./machine/commit.js";
 import type { Transition } from "./machine/commit.js";
@@ -196,6 +201,26 @@ export class SessionExecution {
       policyRevision: this.policyRevision,
       sandboxProfile: this.sandboxProfile,
     });
+  }
+
+  private executionPlan(view: SessionView, input: RuntimeCallExecutionInput, sandboxProfile = this.sandboxProfile) {
+    return {
+      sessionId: this.session.sessionId,
+      turnId: this.turnId,
+      modelRunId: callModelRun(view, view.calls[input.callId]!) ?? null,
+      action: input.action,
+      authority: input.authority,
+      callId: input.callId,
+      policyRevision: input.policy,
+      sandboxProfile,
+      workspaceGeneration: this.workspaceGeneration,
+      operationId: input.operationId,
+      effectClass: input.effectClass,
+      hostCapabilityDigest: this.hostCapabilityDigest(),
+      executionContractRevision: CODEX_EXECUTION_CONTRACT_REVISION,
+      authorizationMode: this.authorizationMode,
+      environment: this.environment,
+    } satisfies ExecutionPlan;
   }
 
   receiveTaskMessages(deliveryIds: readonly string[]) {
@@ -520,26 +545,13 @@ export class SessionExecution {
         return { replayOf: attemptId };
       }
       if (existing !== undefined) throw new Error(`Attempt ${attemptId} is already terminal`);
-      const plan: ExecutionPlan = {
-        sessionId: this.session.sessionId,
-        turnId: this.turnId,
-        modelRunId: callModelRun(view, view.calls[input.callId]!) ?? null,
-        action: input.action,
-        authority: input.authority,
-        callId: input.callId,
-        policyRevision: input.policy,
-        sandboxProfile:
-          input.decision.type === "approval"
-            ? (view.interactions[input.decision.interactionId]?.approvalPlan?.sandboxProfile ?? this.sandboxProfile)
-            : this.sandboxProfile,
-        workspaceGeneration: this.workspaceGeneration,
-        operationId: input.operationId,
-        effectClass: input.effectClass,
-        hostCapabilityDigest: this.hostCapabilityDigest(),
-        executionContractRevision: CODEX_EXECUTION_CONTRACT_REVISION,
-        authorizationMode: this.authorizationMode,
-        environment: this.environment,
-      };
+      const plan = this.executionPlan(
+        view,
+        input,
+        input.decision.type === "approval"
+          ? (view.interactions[input.decision.interactionId]?.approvalPlan?.sandboxProfile ?? this.sandboxProfile)
+          : this.sandboxProfile,
+      );
       if (input.decision.type === "approval") {
         const exact = view.interactions[input.decision.interactionId];
         if (exact?.status === "open") return { replayOf: exact.interactionId };
@@ -596,6 +608,36 @@ export class SessionExecution {
           turnAttemptEpoch: this.turnAttemptEpoch,
         }),
       );
+    });
+  }
+
+  admitClientExecution(input: RuntimeCallExecutionInput & { readonly effectInput: unknown; readonly at?: string }) {
+    const attemptId = input.attemptId ?? this.attemptId(input.callId);
+    const effectId = input.effectId ?? this.effectId(input.callId);
+    const interactionId = `interaction_${canonicalDigest({
+      sessionId: this.session.sessionId,
+      turnId: this.turnId,
+      callId: input.callId,
+      attemptId,
+    })}`;
+    return this.session.transition({ at: input.at ?? isoNow(), commitId: `${attemptId}:client-dispatched` }, (view) => {
+      const existing = view.attempts[attemptId];
+      if (
+        existing?.status === "running" &&
+        view.effects[effectId]?.status === "dispatched" &&
+        view.interactions[interactionId]?.status === "open"
+      ) {
+        return { replayOf: interactionId };
+      }
+      if (existing !== undefined) throw new Error(`Client Attempt ${attemptId} is only partially admitted`);
+      return clientExecutionTransition(view, {
+        plan: this.executionPlan(view, input),
+        attemptId,
+        effectId,
+        effectInput: input.effectInput,
+        interactionId,
+        turnAttemptEpoch: this.turnAttemptEpoch,
+      });
     });
   }
 

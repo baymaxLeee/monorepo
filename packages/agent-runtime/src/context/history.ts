@@ -17,7 +17,12 @@ import {
   type RuntimeCompactionState,
 } from "./compaction/compactor.js";
 import { remoteCheckpointSchema, type RemoteCheckpoint, type RemoteCompactionAdapter } from "./compaction/remote.js";
-import { buildCompactionReplacement, runtimeContextMessage } from "./compaction/replacement.js";
+import {
+  buildCompactionReplacement,
+  retainUserText,
+  runtimeContextMessage,
+  userTextBudget,
+} from "./compaction/replacement.js";
 import { escapeXmlAttr, escapeXmlText } from "./instructions/xml.js";
 import { ContextCompactionIneffectiveError } from "./overflow.js";
 import { estimateTextTokens } from "./token-estimate.js";
@@ -64,6 +69,23 @@ async function projectSteps(items: readonly ContextHistoryItem[], hydrate: boole
 
 async function project(items: readonly ContextHistoryItem[], hydrate: boolean) {
   return (await projectSteps(items, hydrate)).flat();
+}
+
+async function selectRetainedUserItems(items: readonly ContextHistoryItem[], budget: number) {
+  let remaining = budget;
+  const selected: ContextHistoryItem[] = [];
+  for (let index = items.length - 1; index >= 0 && remaining > 0; index--) {
+    const item = items[index]!;
+    const messages = (await project([item], false)).filter((message) => message.role === "user");
+    if (messages.length === 0) continue;
+    const retained = retainUserText(messages, messages.length, remaining);
+    if (retained.selected.length === 0) break;
+    selected.push(item);
+    remaining -= retained.tokens;
+    const complete = retained.selected.length === messages.length && !retained.truncated;
+    if (!complete) break;
+  }
+  return selected.reverse();
 }
 
 /** All cuts use whole journal inputs and complete model steps, including their tool results. */
@@ -114,17 +136,23 @@ export async function projectRuntimeContext(input: {
   async function render(state: Compacted | undefined, end: number, hydrate: boolean) {
     const recent = await project(history.slice(end), hydrate);
     if (!state) return { messages: recent, tokens: estimateModelContextTokens(recent) };
-    const users =
+    const compacted = marker(state, end);
+    const coveredUsers = history.slice(0, end).filter((item) => item.role === "user");
+    const retainedItems =
       state.version === "responses-compaction-v2"
         ? []
-        : await project(
-            history.slice(0, end).filter((item) => item.role === "user"),
-            hydrate,
+        : await selectRetainedUserItems(
+            coveredUsers,
+            Math.min(
+              userTextBudget(),
+              Math.max(0, window.inputCapacity - fixed - estimateModelContextTokens([compacted, ...recent])),
+            ),
           );
+    const users = await project(retainedItems, hydrate);
     return buildCompactionReplacement({
       history: users,
       coveredThrough: users.length,
-      compacted: marker(state, end),
+      compacted,
       recent,
       inputCapacity: window.inputCapacity - fixed,
       retainUsers: users.length > 0,

@@ -157,6 +157,29 @@ class MemoryStore implements RuntimeSessionStore<SessionView> {
   }
 }
 
+test("a failing commit observer cannot turn a durable append into a reported failure", async () => {
+  const store = new MemoryStore();
+  const session = new RuntimeSession("session-observer", store);
+  const failures: unknown[] = [];
+  let secondObserver = 0;
+  session.observeCommits(
+    () => {
+      throw new Error("sink failed");
+    },
+    (error) => failures.push(error),
+  );
+  session.observeCommits(() => secondObserver++);
+
+  const result = await session.transition({ at: "2026-12-02T00:00:00.000Z", commitId: "started" }, () =>
+    transition([fact("session.started", {})]),
+  );
+
+  assert.equal(result.type, "committed");
+  assert.equal((await session.load()).position, 1);
+  assert.equal(secondObserver, 1);
+  assert.match(String(failures[0]), /sink failed/);
+});
+
 test("accepted request_permissions executes its grant after approval in the response commit", async () => {
   const store = new MemoryStore();
   const writer = new StoredRuntimeSession("session", store);
@@ -301,14 +324,9 @@ test("client result admission settles its claimed Effect, Attempt and Call in on
       policy: "policy",
       effectClass: "read" as const,
     };
-    await execution.startCallExecution(plan);
-    await execution.claimCallEffect({ ...plan, effectInput: {} });
-    const permit = await execution.permitCallExecution(plan);
-    await execution.dispatchCallEffect(plan, {
-      hostExecutionId: `test:${execution.effectId(plan.callId, 1)}`,
-      hostIncarnation: "runtime-session-test",
-      hostCapabilityDigest: permit.hostCapabilityDigest,
-    });
+    const beforeAdmission = store.commits.length;
+    await execution.admitClientExecution({ ...plan, effectInput: {} });
+    assert.equal(store.commits.length, beforeAdmission + 1);
     const before = (await session.load()).view;
     const interaction = Object.values(before.interactions)[0]!;
     const attempt = Object.values(before.attempts)[0]!;

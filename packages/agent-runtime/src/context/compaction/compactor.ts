@@ -83,6 +83,7 @@ function takeChunk(value: string, cursor: CompactionCursor, budget: number): { b
     if (estimateTextTokens(candidate) <= budget) low = length;
     else high = length - 1;
   }
+  if (low > 0 && /[\uD800-\uDBFF]/u.test(remaining[low - 1]!)) low--;
   if (low === 0) throw new Error("context compaction input budget cannot fit one transcript chunk");
   const final = low === remaining.length;
   return {
@@ -140,10 +141,10 @@ export async function compactTranscript(input: {
   let cursor: CompactionCursor = { messageIndex: 0, offset: 0 };
   while (cursor.messageIndex < messages.length) {
     const rawPrevious = state ? escapePromptData(state.summary) : "(none)";
-    const previous = truncateTextToTokenBudget(
-      rawPrevious,
-      Math.max(BATCH_TOKEN_RESERVE, inputBudget - BATCH_TOKEN_RESERVE),
-    );
+    if (estimateTextTokens(renderPrompt(rawPrevious, "")) >= inputBudget - BATCH_TOKEN_RESERVE) {
+      throw new Error("existing compaction summary does not fit the current compaction model input");
+    }
+    const previous = rawPrevious;
     const batch = takeBatch(messages, cursor, previous, inputBudget);
     const sample = async () => {
       const result = streamText({

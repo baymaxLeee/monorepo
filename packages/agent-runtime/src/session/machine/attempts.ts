@@ -214,6 +214,53 @@ export function planExecution(
   }
 }
 
+export function admitClientExecution(
+  view: SessionView,
+  input: {
+    readonly plan: ExecutionPlan;
+    readonly attemptId: string;
+    readonly effectId: string;
+    readonly effectInput: unknown;
+    readonly interactionId: string;
+    readonly turnAttemptEpoch: number;
+  },
+): Transition {
+  const call = view.calls[input.plan.callId];
+  if (call?.executionOwner !== "client" || call.capability.name === "ask_user") {
+    throw new Error(`call ${input.plan.callId} is not a dispatchable client Call`);
+  }
+  const expected = executionBinding(view, input.plan);
+  const ordinal = nextAttempt(view, call.callId);
+  return transition([
+    ...startExecutionFacts(view, {
+      attemptId: input.attemptId,
+      clearance: policyClearance(expected, input.plan.policyRevision),
+      plan: input.plan,
+      turnAttemptEpoch: input.turnAttemptEpoch,
+    }),
+    fact("effect.claimed", {
+      attemptId: input.attemptId,
+      callId: call.callId,
+      effectClass: input.plan.effectClass,
+      effectId: input.effectId,
+      inputDigest: canonicalDigest(input.effectInput),
+      operationId: input.plan.operationId,
+    }),
+    fact("effect.dispatched", {
+      effectId: input.effectId,
+      hostExecutionId: `client:${input.effectId}`,
+      hostIncarnation: `client:${input.plan.turnId}`,
+      hostCapabilityDigest: input.plan.hostCapabilityDigest,
+    }),
+    fact("interaction.opened", {
+      interactionId: input.interactionId,
+      request: { kind: "client-result", prompt: `Complete ${call.capability.name} in the client.` },
+      subject: { callId: call.callId },
+      subjectRevision: ordinal,
+    }),
+  ]);
+}
+
 export function resumeApprovedExecution(
   view: SessionView,
   input: {

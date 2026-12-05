@@ -156,15 +156,10 @@ export function decideSessionAction(view: Readonly<SessionView>): SessionAction 
     return { type: "wait-client", turnId, callIds: activeClient.map(({ callId }) => callId) };
   if (calls.length > 0) return { type: "wait-execution", turnId, callIds: calls.map(({ callId }) => callId) };
 
-  const taskMessages = inbox.filter(({ source }) => isTaskMessage(source));
-  if (taskMessages.length)
-    return { type: "receive-task-messages", turnId, deliveryIds: taskMessages.map((d) => d.deliveryId) };
-
-  if (latest === undefined) return { type: "invoke-model", turnId, stepNumber: 0 };
-  if (latest.status === "requested") {
+  if (latest?.status === "requested") {
     return { type: "resume-model", turnId, modelRunId: latest.modelRunId, attempt: 0 };
   }
-  if (latest.status === "running") {
+  if (latest?.status === "running") {
     if ((latest.attempt ?? 0) >= 3)
       return {
         type: "fail-turn",
@@ -176,6 +171,12 @@ export function decideSessionAction(view: Readonly<SessionView>): SessionAction 
       };
     return { type: "resume-model", turnId, modelRunId: latest.modelRunId, attempt: (latest.attempt ?? 0) + 1 };
   }
+
+  const taskMessages = inbox.filter(({ source }) => isTaskMessage(source));
+  if (taskMessages.length)
+    return { type: "receive-task-messages", turnId, deliveryIds: taskMessages.map((d) => d.deliveryId) };
+
+  if (latest === undefined) return { type: "invoke-model", turnId, stepNumber: 0 };
 
   const issuedCalls = callsForTurn(view, turnId).filter(
     (call) => "modelRunId" in call.owner && call.owner.modelRunId === latest.modelRunId,

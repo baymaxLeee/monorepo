@@ -180,10 +180,10 @@ export class CommandSessions {
       release = resolve;
     });
     entry.interactions++;
-    await abortable(previous, signal);
     const timer = new AbortController();
     const start = performance.now();
     try {
+      await abortable(previous, signal);
       signal?.throwIfAborted();
       if (this.entries.get(entry.id) !== entry) throw new Error(`Unknown process session ${entry.id}`);
       if (chars) {

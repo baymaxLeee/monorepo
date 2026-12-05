@@ -45,11 +45,18 @@ export type RuntimeSessionTransition = (view: Readonly<SessionView>) => Transiti
  * journal.
  */
 export class RuntimeSession {
-  private readonly observers = new Set<(commit: RuntimeSessionCommit, view: SessionView) => void>();
+  private readonly observers = new Set<{
+    readonly publish: (commit: RuntimeSessionCommit, view: SessionView) => void;
+    readonly onError?: (error: unknown) => void;
+  }>();
 
-  observeCommits(observer: (commit: RuntimeSessionCommit, view: SessionView) => void) {
-    this.observers.add(observer);
-    return () => this.observers.delete(observer);
+  observeCommits(
+    observer: (commit: RuntimeSessionCommit, view: SessionView) => void,
+    onError?: (error: unknown) => void,
+  ) {
+    const registration = { publish: observer, onError };
+    this.observers.add(registration);
+    return () => this.observers.delete(registration);
   }
 
   async observeJournal(
@@ -77,7 +84,17 @@ export class RuntimeSession {
 
   protected published(commit: RuntimeSessionCommit, result: AppendCommitResult<SessionView>) {
     if (result.type === "committed") {
-      for (const observer of this.observers) observer(commit, result.projection.view);
+      for (const observer of this.observers) {
+        try {
+          observer.publish(commit, result.projection.view);
+        } catch (error) {
+          try {
+            observer.onError?.(error);
+          } catch {
+            // Observation is a fallible transport after the durable commit.
+          }
+        }
+      }
     }
     return result;
   }

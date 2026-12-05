@@ -4,7 +4,7 @@ import {
   callModelRun,
   canonicalDigest,
   permissionProfileIdForAuthorizationMode,
-  createModelRun,
+  executeSessionModelRun,
   executionPolicyRevision,
   callPolicySettingsRevision,
   projectModelCatalog,
@@ -13,9 +13,6 @@ import {
   projectSessionModelMessages,
   sessionModelHistoryDigest,
   modelAttachmentProjection,
-  recordModelResult,
-  type ModelStepEvent,
-  ModelRunPreview,
   RuntimeContextChangeExecution,
   runtimeTokenUsage,
   type ContextCompactionEvent,
@@ -377,68 +374,58 @@ export class CloudKernelHost
         signal: AbortSignal,
         onOutput: (chunk: UIMessageChunk) => void,
       ): Promise<RuntimeModelRunResult> => {
-        let step: ModelStepEvent | undefined;
         const runSignal = signal ?? this.#input.signal;
         const modelRetry = createModelStreamRetryPolicy({
           signal: runSignal,
           emit: this.#input.emitModelRetry,
         });
-        const agent = createModelRun({
-          id: "chat-agent-model-run",
-          model: binding.model,
-          instructions: this.#instructions,
-          maxOutputTokens: this.#provider.maxOutputTokens,
-          maxRetries: 0,
-          middleware: [modelRetry.middleware],
-          tools: modelCatalog.tools,
-          activeTools: modelCatalog.activeTools,
-          toolOrder: modelCatalog.toolOrder,
-          toolsContext: toolsContext as never,
-          onStepEnd: (event) => {
-            step = event;
-          },
-        });
-        const result = await agent.stream({
-          messages,
-          abortSignal: runSignal,
-          experimental_sandbox: this.#sandbox,
-        });
-        const published = createPublishedAgentPartStream({
-          modelStream: result.stream,
-          steeringParts: new Map(),
-          tools: agent.tools,
-          originalMessages: [...this.#input.originalMessages],
-          assistantMessageId: this.#input.assistantMessageId,
-          publicationContext: {
-            modelRunOrdinal: stepNumber,
-            runId: this.#input.lease.runId,
-            attemptEpoch: this.#input.lease.attemptEpoch.toString(),
-            sessionId: this.#input.lease.sessionId,
-            signal: runSignal,
-            stageWorkspaceFile: (file, content, active) => this.#sandbox.stagePublishedFile(file, content, active),
-          },
-          onError: (error) => (error instanceof Error ? error.message : String(error)),
-        });
-        const preview = new ModelRunPreview(
-          `${this.#input.lease.runId}:model:${stepNumber}`,
-          this.#input.publishModelChunk,
-          onOutput,
-        );
-        await Promise.all([preview.publish(published.stream, signal), published.end]);
-        if (step === undefined) throw new Error("single ModelRun ended without a provider step result");
-        await this.#input.onModelEnd?.({
-          finishReason: step.finishReason,
-          usage: step.usage,
-          provider: this.#provider,
-        });
-        return recordModelResult(
-          this.#input.lease.sessionId,
-          this.#input.lease.runId,
+        return executeSessionModelRun({
+          sessionId: this.#input.lease.sessionId,
+          turnId: this.#input.lease.runId,
           stepNumber,
-          step,
-          preview,
-          modelCatalog.tools,
-        );
+          messages,
+          signal: runSignal,
+          publishChunk: this.#input.publishModelChunk,
+          onOutput,
+          experimentalSandbox: this.#sandbox,
+          modelRun: {
+            id: "chat-agent-model-run",
+            model: binding.model,
+            instructions: this.#instructions,
+            maxOutputTokens: this.#provider.maxOutputTokens,
+            maxRetries: 0,
+            middleware: [modelRetry.middleware],
+            tools: modelCatalog.tools,
+            activeTools: modelCatalog.activeTools,
+            toolOrder: modelCatalog.toolOrder,
+            toolsContext: toolsContext as never,
+          },
+          publish: async ({ result, preview, tools }) => {
+            const published = createPublishedAgentPartStream({
+              modelStream: result.stream,
+              steeringParts: new Map(),
+              tools,
+              originalMessages: [...this.#input.originalMessages],
+              assistantMessageId: this.#input.assistantMessageId,
+              publicationContext: {
+                modelRunOrdinal: stepNumber,
+                runId: this.#input.lease.runId,
+                attemptEpoch: this.#input.lease.attemptEpoch.toString(),
+                sessionId: this.#input.lease.sessionId,
+                signal: runSignal,
+                stageWorkspaceFile: (file, content, active) => this.#sandbox.stagePublishedFile(file, content, active),
+              },
+              onError: (error) => (error instanceof Error ? error.message : String(error)),
+            });
+            await Promise.all([preview.publish(published.stream, signal), published.end]);
+          },
+          onModelEnd: (step) =>
+            this.#input.onModelEnd?.({
+              finishReason: step.finishReason,
+              usage: step.usage,
+              provider: this.#provider,
+            }),
+        });
       },
     };
   }

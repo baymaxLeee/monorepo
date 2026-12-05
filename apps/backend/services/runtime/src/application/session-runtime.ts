@@ -135,7 +135,7 @@ function iso(value: Date | string): string {
 }
 
 function deterministicSessionId(requestId: string): string {
-  return createHash("sha256").update(`runtime-session:${requestId}`).digest("hex").slice(0, 12);
+  return createHash("sha256").update(`runtime-session:${requestId}`).digest("hex").slice(0, 32);
 }
 
 export function runtimeSession(sessionId: string): StoredRuntimeSession {

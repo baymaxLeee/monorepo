@@ -517,12 +517,12 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
         await sql`
           INSERT INTO session_turn_attempts
             (session_id, turn_id, attempt_epoch, operation, owner_token, history_revision,
-             settings_revision, next_settings_revision, workspace_generation, status,
+             settings_revision, next_settings_revision, workspace_generation, recovery_snapshot_json, status,
              error_json, started_at, ended_at)
           VALUES
             (${sessionId}, ${attempt.turnId}, ${attempt.attemptEpoch}, ${attempt.operation},
              ${attempt.ownerToken}, ${attempt.historyRevision}, ${attempt.settingsRevision},
-             ${session.current_settings_revision}, ${attempt.workspaceGeneration}, ${attempt.status},
+             ${session.current_settings_revision}, ${attempt.workspaceGeneration}, ${attempt.recoverySnapshot ? JSON.stringify(attempt.recoverySnapshot) : null}, ${attempt.status},
              NULL, ${attempt.startedAt}, NULL)
         `;
         if (attempt.operation === "interaction-response") {

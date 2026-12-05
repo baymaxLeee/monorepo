@@ -1,5 +1,5 @@
 import {
-  CodexSessionServices,
+  CodexTurnServices,
   createCodexToolManifests,
   createUploadArtifactsTool,
   type ExecutionEnvironment,
@@ -60,12 +60,12 @@ export async function createCloudToolAdapters(
       authorizationMode,
     },
   };
-  const sessionServices = new CodexSessionServices();
+  const turnServices = new CodexTurnServices();
   const runtimeSettings = {
     authorizationMode,
     workspacePermissionProfile,
     approvalReviewer,
-    sessionServices,
+    turnServices,
     fileSystemPolicy: {
       workspaceRoot: "/workspace",
       workingDirectory: "/workspace/work",
@@ -138,7 +138,7 @@ export async function createCloudToolAdapters(
     manifests,
     runtimeSettings,
     permissionProfile,
-    processManager: sessionServices.processes,
-    dispose: async () => sessionServices.close(),
+    processManager: turnServices.processes,
+    dispose: async () => turnServices.close(),
   };
 }

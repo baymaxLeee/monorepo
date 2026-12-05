@@ -4,7 +4,6 @@ export {
   activeTurn,
   activity,
   callLabel,
-  callOutputSource,
   callState,
   conversation,
   failure,

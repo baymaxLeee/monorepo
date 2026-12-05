@@ -113,6 +113,36 @@ test("feeds every chunk of an oversized single message to the compactor", async 
   assert.equal(result.state.summary, `summary pass ${prompts.length}`);
 });
 
+test("compaction chunks never split a Unicode code point", async () => {
+  const prompts: string[] = [];
+  const model = compactionModelForPrompts(prompts);
+  await compactTranscript({
+    runModel,
+    model,
+    limits: { contextWindow: 2_000, maxOutputTokens: 512 },
+    transcript: ["😀".repeat(6_000)],
+    previous: null,
+  });
+  assert.equal(prompts.some(hasLoneSurrogate), false);
+});
+
+test("recompaction never truncates the only copy of an installed summary", async () => {
+  let called = false;
+  await assert.rejects(
+    compactTranscript({
+      runModel,
+      model: compactionModelForPrompts([], () => {
+        called = true;
+      }),
+      limits: { contextWindow: 2_000, maxOutputTokens: 512 },
+      transcript: ["new history"],
+      previous: { version: "runtime-context-v1", summary: `HEAD-${"x".repeat(8_000)}-TAIL` },
+    }),
+    /existing compaction summary does not fit/,
+  );
+  assert.equal(called, false);
+});
+
 test("accepts the compactor's plain-text summary without requiring structured output", async () => {
   const model: LanguageModelV4 = {
     specificationVersion: "v4",
@@ -276,3 +306,43 @@ test("typed compactor overflow drops the oldest eligible input and retries once"
   assert.match(prompt, /must survive overflow/);
   assert.equal(result.state.summary, "newer input retained");
 });
+
+function compactionModelForPrompts(prompts: string[], called?: () => void): LanguageModelV4 {
+  return {
+    specificationVersion: "v4",
+    provider: "test",
+    modelId: "compactor",
+    supportedUrls: {},
+    doGenerate: async () => {
+      throw new Error("stream only");
+    },
+    doStream: async (options) => {
+      called?.();
+      prompts.push(JSON.stringify(options.prompt));
+      return {
+        stream: new ReadableStream({
+          start(controller) {
+            controller.enqueue({ type: "stream-start", warnings: [] });
+            controller.enqueue({ type: "text-start", id: "summary" });
+            controller.enqueue({ type: "text-delta", id: "summary", delta: "summary" });
+            controller.enqueue({ type: "text-end", id: "summary" });
+            controller.enqueue(finish);
+            controller.close();
+          },
+        }),
+      };
+    },
+  };
+}
+
+function hasLoneSurrogate(value: string): boolean {
+  for (let index = 0; index < value.length; index++) {
+    const current = value.charCodeAt(index);
+    if (current >= 0xd800 && current <= 0xdbff) {
+      const next = value.charCodeAt(index + 1);
+      if (next < 0xdc00 || next > 0xdfff) return true;
+      index++;
+    } else if (current >= 0xdc00 && current <= 0xdfff) return true;
+  }
+  return false;
+}

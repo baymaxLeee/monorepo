@@ -1,5 +1,5 @@
 {
-  "version": 7,
+  "version": 8,
   "source": "@repo/agent-runtime SessionView, RuntimeSessionCommit and RuntimeHostOperationStore",
   "columnSyntax": {
     "<logical-type>!": "required and NOT NULL",
@@ -123,6 +123,7 @@
         "closed_position": "integer?",
         "closed_index": "integer?",
         "principal_json": "json?",
+        "request_digest": "string?",
         "source_json": "json?",
         "status": "string!",
         "turn_id": "id?",
@@ -298,7 +299,6 @@
         "task_id": "id?",
         "outcome": "string?",
         "terminal_attempt_id": "id?",
-        "output_of_call_id": "id?",
         "error_json": "json?",
         "reason": "string?",
         "cause_json": "json?",
@@ -320,8 +320,7 @@
           "table": "session_execution_attempts",
           "target": ["session_id", "id"],
           "deferrable": true
-        },
-        { "columns": ["session_id", "output_of_call_id"], "table": "session_calls", "target": ["session_id", "id"] }
+        }
       ],
       "uniques": [["session_id", "owner_type", "owner_id", "ordinal"]],
       "checks": [
@@ -777,6 +776,7 @@
         "settings_revision": "integer!",
         "next_settings_revision": "integer!",
         "workspace_generation": "string!",
+        "recovery_snapshot_json": "json?",
         "status": "string!",
         "error_json": "json?",
         "started_at": "timestamp!",

@@ -239,6 +239,41 @@ test("an uncertain Effect is reconciled before steering or new work", () => {
   });
 });
 
+test("an interrupted ModelRun resumes before newly admitted task mail changes history", () => {
+  const view = activeView();
+  Object.assign(view.modelRuns, {
+    "run-0": {
+      attempt: 0,
+      introducedAt: 1,
+      introducedIndex: 0,
+      modelId: "model",
+      modelRunId: "run-0",
+      ordinal: 0,
+      owner: { turnId: "turn-1" },
+      settingsRevision: 1,
+      startedAt: at,
+      status: "running",
+    },
+  });
+  Object.assign(view.deliveries, {
+    result: {
+      deliveryId: "result",
+      introducedAt: 2,
+      introducedIndex: 0,
+      source: { taskId: "task-1", callId: "spawn-1" },
+      startedAt: at,
+      status: "admitted",
+    },
+  });
+
+  assert.deepEqual(decideSessionAction(view), {
+    attempt: 1,
+    modelRunId: "run-0",
+    turnId: "turn-1",
+    type: "resume-model",
+  });
+});
+
 test("a claimed Effect is reconciled instead of parking forever after owner loss", () => {
   const view = activeView();
   Object.assign(view.calls, {

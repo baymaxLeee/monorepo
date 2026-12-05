@@ -163,6 +163,7 @@ export const sessionDeliveries = pgTable(
       .notNull()
       .references(() => sessions.id, { onDelete: "cascade" }),
     principalJson: jsonb("principal_json").$type<unknown>(),
+    requestDigest: text("request_digest"),
     sourceJson: jsonb("source_json").$type<unknown>(),
     status: text("status").notNull(),
     turnId: text("turn_id"),
@@ -426,7 +427,6 @@ export const sessionCalls = pgTable(
     taskId: text("task_id"),
     outcome: text("outcome"),
     terminalAttemptId: text("terminal_attempt_id"),
-    outputOfCallId: text("output_of_call_id"),
     errorJson: jsonb("error_json").$type<unknown>(),
     reason: text("reason"),
     causeJson: jsonb("cause_json").$type<unknown>(),
@@ -442,7 +442,6 @@ export const sessionCalls = pgTable(
   (t) => [
     primaryKey({ columns: [t.sessionId, t.id] }),
     foreignKey({ columns: [t.sessionId, t.turnId], foreignColumns: [sessionTurns.sessionId, sessionTurns.id] }),
-    foreignKey({ columns: [t.sessionId, t.outputOfCallId], foreignColumns: [t.sessionId, t.id] }),
     foreignKey({
       columns: [t.sessionId, t.introducedPosition],
       foreignColumns: [sessionCommits.sessionId, sessionCommits.position],
@@ -1061,6 +1060,7 @@ export const sessionTurnAttempts = pgTable(
     settingsRevision: bigint("settings_revision", { mode: "bigint" }).notNull(),
     nextSettingsRevision: bigint("next_settings_revision", { mode: "bigint" }).notNull(),
     workspaceGeneration: text("workspace_generation").notNull(),
+    recoverySnapshotJson: jsonb("recovery_snapshot_json").$type<PersistedTurnRecoverySnapshot>(),
     status: text("status").notNull(),
     errorJson: jsonb("error_json").$type<unknown>(),
     startedAt: timestamp("started_at", { mode: "date", withTimezone: true, precision: 6 }).notNull(),

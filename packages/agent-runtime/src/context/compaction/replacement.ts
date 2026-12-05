@@ -74,38 +74,81 @@ function fitText(original: UserModelMessage["content"], budget: number): UserMod
     typeof original === "string"
       ? original
       : original.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
-  const withExcerpt = (value: string): UserModelMessage["content"] => {
-    if (typeof original === "string") return value;
-    let inserted = false;
-    const content: Exclude<UserModelMessage["content"], string> = [];
-    for (const part of original) {
-      if (part.type !== "text") content.push(part);
-      else if (!inserted && value.length > 0) {
-        inserted = true;
-        content.push({ type: "text", text: value });
-      }
-    }
-    return content;
-  };
   if (text.length === 0) return undefined;
-  function excerpt(length: number): string {
-    let head = Math.ceil(length / 2);
-    let tail = text.length - Math.floor(length / 2);
-    // Keep whole code points on both sides of the omission.
-    if (head && /[\uD800-\uDBFF]/u.test(text[head - 1]!)) head--;
-    if (tail < text.length && /[\uDC00-\uDFFF]/u.test(text[tail]!)) tail++;
-    return text.slice(0, head) + "\n[… truncated]\n" + text.slice(tail);
-  }
+  const withExcerpt = (length: number): UserModelMessage["content"] =>
+    typeof original === "string" ? excerptText(original, length) : excerptParts(original, length);
   let low = 0;
   let high = Math.min(text.length, budget * 2);
   while (low < high) {
     const middle = Math.ceil((low + high) / 2);
-    if (textCost(withExcerpt(excerpt(middle))) <= budget) low = middle;
+    if (textCost(withExcerpt(middle)) <= budget) low = middle;
     else high = middle - 1;
   }
-  if (low > 0) return withExcerpt(excerpt(low));
-  const filesOnly = withExcerpt("");
+  if (low > 0) return withExcerpt(low);
+  const filesOnly = withExcerpt(0);
   return textCost(filesOnly) <= budget ? filesOnly : undefined;
+}
+
+const OMISSION = "\n[… truncated]\n";
+
+function prefixCodePoints(value: string, length: number): string {
+  let end = Math.min(value.length, length);
+  if (end > 0 && /[\uD800-\uDBFF]/u.test(value[end - 1]!)) end--;
+  return value.slice(0, end);
+}
+
+function suffixCodePoints(value: string, length: number): string {
+  let start = Math.max(0, value.length - length);
+  if (start < value.length && /[\uDC00-\uDFFF]/u.test(value[start]!)) start++;
+  return value.slice(start);
+}
+
+function excerptText(value: string, length: number): string {
+  const head = prefixCodePoints(value, Math.ceil(length / 2));
+  const tail = suffixCodePoints(value, Math.floor(length / 2));
+  return head + OMISSION + tail;
+}
+
+function excerptParts(
+  original: Exclude<UserModelMessage["content"], string>,
+  length: number,
+): Exclude<UserModelMessage["content"], string> {
+  let headRemaining = Math.ceil(length / 2);
+  let tailRemaining = Math.floor(length / 2);
+  const heads = new Map<number, string>();
+  const tails = new Map<number, string>();
+  for (const [index, part] of original.entries()) {
+    if (part.type !== "text" || headRemaining === 0) continue;
+    const value = prefixCodePoints(part.text, headRemaining);
+    heads.set(index, value);
+    headRemaining -= value.length;
+  }
+  for (let index = original.length - 1; index >= 0 && tailRemaining > 0; index--) {
+    const part = original[index]!;
+    if (part.type !== "text") continue;
+    const value = suffixCodePoints(part.text, tailRemaining);
+    tails.set(index, value);
+    tailRemaining -= value.length;
+  }
+  let marked = false;
+  const content: Exclude<UserModelMessage["content"], string> = [];
+  for (const [index, part] of original.entries()) {
+    if (part.type !== "text") {
+      content.push(part);
+      continue;
+    }
+    const head = heads.get(index) ?? "";
+    const tail = tails.get(index) ?? "";
+    if (head.length + tail.length >= part.text.length) {
+      content.push(part);
+      continue;
+    }
+    const marker = marked ? "" : OMISSION;
+    marked = true;
+    const value = head + marker + tail;
+    if (value) content.push({ type: "text", text: value });
+  }
+  return content;
 }
 
 export function retainUserText<T extends TranscriptMessage>(
@@ -116,6 +159,7 @@ export function retainUserText<T extends TranscriptMessage>(
 ) {
   let remaining = budget;
   const selected: UserModelMessage[] = [];
+  let truncated = false;
   for (let index = end - 1; index >= 0 && remaining > 0; index--) {
     const source = messages[index]!;
     if (exclude?.has(source)) continue;
@@ -126,9 +170,12 @@ export function retainUserText<T extends TranscriptMessage>(
     const tokens = textCost(content);
     selected.push({ role: "user", content });
     remaining -= tokens;
-    if (content !== original) break;
+    if (content !== original) {
+      truncated = true;
+      break;
+    }
   }
-  return { selected: selected.reverse(), tokens: budget - remaining };
+  return { selected: selected.reverse(), tokens: budget - remaining, truncated };
 }
 
 /** Builds the only post-compaction model-history shape.

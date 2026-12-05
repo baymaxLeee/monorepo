@@ -6,8 +6,8 @@ import type { NetworkEndpointAuthority, PermissionProfile } from "../policy/perm
 import type { ToolPolicy } from "../policy/tool-policy.js";
 import type { ProcessIO } from "../unified-exec/command-sessions.js";
 import { resultFromAttempt, type SandboxAttempt, type SandboxAttemptResult } from "../unified-exec/sandbox-attempt.js";
-import { CodexSessionServices } from "../unified-exec/session-services.js";
 import { terminalAuthority } from "../unified-exec/stdin-approval.js";
+import { CodexTurnServices } from "../unified-exec/turn-services.js";
 
 export type NetworkConnectionReview = (
   permit: ExecutionPermit,
@@ -17,16 +17,16 @@ export type NetworkConnectionReview = (
 
 /** Dispatches a claimed Effect to host I/O with the authority bound to its permit. */
 export class CodexToolInvocation {
-  readonly services: CodexSessionServices;
+  readonly services: CodexTurnServices;
   private closed = false;
   private draining?: Promise<void>;
   constructor(
-    private readonly sharedServices: CodexSessionServices | undefined,
+    private readonly sharedServices: CodexTurnServices | undefined,
     private readonly currentProfile: () => PermissionProfile,
     private readonly workingDirectory?: string,
     private readonly reviewNetwork?: NetworkConnectionReview,
   ) {
-    this.services = sharedServices ?? new CodexSessionServices();
+    this.services = sharedServices ?? new CodexTurnServices();
   }
   assertOpen() {
     if (this.closed) throw new Error("Codex call executor is closed");

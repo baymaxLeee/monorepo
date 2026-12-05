@@ -12,7 +12,7 @@
 | `@repo/agent-runtime` | `SessionProgram`、Codex policy/orchestrator、Interaction、Attempt、Effect、CallResult、context projection | PostgreSQL、SQLite、容器、Seatbelt、产品配置 |
 | Cloud/Desktop Host | model transport、journal、物理 workspace/process/file 能力、durable operation evidence | Turn 推进、policy、permit、结果解释 |
 
-唯一公开组装入口是 [`createSessionRuntime`](../../packages/agent-runtime/src/session/runtime.ts)。它内部构造 `SessionProgram`、Codex execution plane、registry adapter 和 `SessionExecution`。Cloud/Desktop 只能传入 `frozenSettings`、`frozenCatalog`、`modelHost`、 `executionHost` 与 `lifecycleHost`；分级的 Program/execution-plane factory 和 registry executor 都不是公共宿主 API。
+唯一公开组装入口是 [`createSessionRuntime`](../../packages/agent-runtime/src/session/runtime.ts)。它内部构造 `SessionProgram`、Codex execution plane、registry adapter 和 `SessionExecution`，只向宿主公开完整 `run()`，不公开逐步 `next()`。Cloud/Desktop 只能传入 `frozenSettings`、`frozenCatalog`、`modelHost`、 `executionHost` 与 `lifecycleHost`；两端还复用同一个 [`executeSessionModelRun`](../../packages/agent-runtime/src/execution/session/model-transport.ts) 适配单次采样、preview、stream 与结果结算。分级的 Program/execution-plane factory、model-result primitives 和 registry executor 都不是公共宿主 API。
 
 ## 规范生命周期
 
@@ -29,6 +29,8 @@ Call
 ```
 
 `session_commits` 是语义事实源。关系表只是同事务投影。Host operation store 是物理证据，不是第二套 Call 状态机。
+
+client tool 没有可查询的 Host operation store。共享 Runtime 因此在一个 commit 内写入 frozen plan、running Attempt、claimed/dispatched Effect 与 `client-result` Interaction；不能先暴露 Interaction 再补 dispatch，也不能留下只有 Attempt 的永久 parked 状态。结构化 client response 仍按 subject revision 与当前 Turn owner 原子结算。
 
 ### Call 与冻结计划
 
@@ -75,7 +77,7 @@ hostExecutionId + hostIncarnation + hostCapabilityDigest
 
 Host completed evidence 必须同时保存 raw output 与冻结后的 `modelOutput`。正常执行、恢复、模型历史和 compaction 都读取同一 `modelOutput`；工具升级或 UI 转换不能重写过去模型看到的结果。
 
-模型签发的 `call.settled` 必须携带 `modelOutput`、`modelOutputRef` 或同批 `outputOf`；共享 checker 在 journal append 前拒绝缺失结果的 commit。journal-native denial、级联 interruption/abandonment 和 Host recovery 都在各自 canonical producer 处冻结结果，模型投影不为缺失结果增加 legacy fallback。
+模型签发的 `call.settled` 必须携带 `modelOutput` 或 `modelOutputRef`；共享 checker 在 journal append 前拒绝缺失结果的 commit。Call 不允许通过 `outputOf` 引用另一 Call 的结果。journal-native denial、级联 interruption/abandonment 和 Host recovery 都在各自 canonical producer 处冻结结果，模型投影不为缺失结果增加 legacy fallback。
 
 安全重放只允许有以下任一证据：明确 `not-started` 且旧请求不会迟到、同一 provider operation key 有可靠 dedupe、或操作已证明纯且无副作用。sandbox denial 可能发生在部分写入之后，因此本 Runtime 把它作为 terminal failure；新增 authority 不会自动重跑原命令。用户若要继续，由后续 ModelRun 产生新 Call。
 
@@ -84,7 +86,7 @@ Host completed evidence 必须同时保存 raw output 与冻结后的 `modelOutp
 - provider tool 由 provider/AI SDK 结算，不伪造本地 Attempt/Effect；
 - local shell/file/plugin/media tool 使用上述完整链路；
 - delegation 等 journal-native control 直接通过 Session machine 提交语义事实，不伪造物理 Attempt/Effect；`wait_agent` 与 `interrupt_agent` 统一记录为 `control` capability；
-- client tool 仍使用 frozen plan、Attempt 与 Effect，结构化 response 原子结算；
+- client tool 的 frozen plan、Attempt、Effect dispatch 与 Interaction 原子准入，结构化 response 原子结算；
 - `ask_user` 是 question Interaction，不创建执行 Attempt。
 
 同一 ModelRun 内明确声明 parallelizable 的 Calls 可以并行；每个结果独立提交，下一 ModelRun 等待整个批次 terminal 或显式转为 detached task。
@@ -101,9 +103,9 @@ Host completed evidence 必须同时保存 raw output 与冻结后的 `modelOutp
 
 ## Context、steering 与恢复
 
-`SessionProgram` 每轮只从最新 journal projection 决策。模型输出开始前收到的 steering 可替换本次生成；一旦可见输出或工具输入开始，当前 Attempt 先按 Eve 语义持久收口，pending steering 再由下一次决策读取。已经 settlement 的 answer 不会再次询问。
+`SessionProgram` 每轮只从最新 journal projection 决策。requested/running ModelRun 优先按其已冻结输入恢复，之后才消费新到达的 task mail，因而同一逻辑采样不会在重试时换 prompt。模型输出开始前收到的 steering 可替换本次生成；一旦可见输出或工具输入开始，当前 Attempt 先按 Eve 语义持久收口，pending steering 再由下一次决策读取。journal/observer error 保持基础设施错误，不转换为 steering。已经 settlement 的 answer 不会再次询问。
 
-Context Engine 在采样前验证 checkpoint 的 history/instruction/catalog/workspace/ compactor/remote binding。普通阈值检查允许“不需要压缩”；provider 明确返回 typed context overflow 时只强制压缩一次，仍无效则失败。compactor 自身 overflow 只移除最旧的 eligible input；replacement 安装保留期间新增 journal 内容。本地 replacement 中保留的历史文件必须先经过 Host 的 canonical file hydration，再以 AI SDK 原生 file part 重新进入模型上下文；provider-native checkpoint 不并排保留旧明文或文件。premature EOF 仅在任何语义输出之前按 transport failure 重试。
+Context Engine 在采样前验证 checkpoint 的 history/instruction/catalog/workspace/compactor/remote binding。普通阈值检查允许“不需要压缩”；provider 明确返回 typed context overflow 时只强制压缩一次，仍无效则失败。compactor 自身 overflow 只移除最旧的 eligible input；已有摘要不能被截断后继续覆盖原前缀，replacement 安装保留期间新增 journal 内容。checkpoint replay 先从轻量投影选择 token-bounded user suffix，再只 hydration 入选文件；本地 replacement 以 AI SDK 原生 file part 重新进入模型上下文，并保持 Unicode 与多模态 part 顺序。provider-native checkpoint 不并排保留旧明文或文件。premature EOF 仅在任何语义输出之前按 transport failure 重试。
 
 ## 验证边界
 

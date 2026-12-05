@@ -32,7 +32,7 @@ export function localExecutionEnvironment(
             : "restricted",
       protocols: ["http", "https"],
     },
-    process: { shell: true, lifetime: "session", backgroundServices: "session-scoped" },
+    process: { shell: true, lifetime: "turn", backgroundServices: "turn-scoped" },
     deliverables: "workspace-reference",
     permissions: {
       profileId: activePermission.id,

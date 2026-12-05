@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import test from "node:test";
 
 import { getTableColumns } from "drizzle-orm";
@@ -60,7 +60,7 @@ interface PersistenceContract {
   tables: Record<string, TableContract>;
 }
 
-const baselineUrl = new URL("../../../migrations/v1.0.0/v1.0.0.0.up.sql", import.meta.url);
+const migrationsUrl = new URL("../../../migrations/v1.0.0/", import.meta.url);
 const coreUrl = new URL("../../../../../../../schemas/runtime/persistence-core.json", import.meta.url);
 const protocolUrls = ["runtime-server", "runtime-worker", "runtime-sandbox"].map(
   (name) => new URL("../../../../../../../schemas/openapi/" + name + ".json", import.meta.url),
@@ -117,18 +117,40 @@ function tableBody(sql: string, table: string): string {
   return sql.match(new RegExp("CREATE TABLE public\\." + table + " \\(([\\s\\S]*?)\\n\\);"))?.[1] ?? "";
 }
 
-function columnNames(body: string): string[] {
-  return [...body.matchAll(/^    ([a-z_]+) (?:text|bigint|double precision|boolean|jsonb|timestamptz)\b/gm)].map(
-    (match) => match[1],
-  );
+async function migrationHeadSql(): Promise<string> {
+  const files = (await readdir(migrationsUrl))
+    .filter((name) => /^v1\.0\.0\.\d+\.up\.sql$/u.test(name))
+    .sort((left, right) => left.localeCompare(right, undefined, { numeric: true }));
+  return (await Promise.all(files.map((name) => readFile(new URL(name, migrationsUrl), "utf8")))).join("\n");
+}
+
+function currentColumnDefinitions(sql: string, table: string): Map<string, string> {
+  const definitions = new Map<string, string>();
+  const body = tableBody(sql, table);
+  for (const match of body.matchAll(
+    /^    ([a-z_]+) ((?:text|bigint|double precision|boolean|jsonb|timestamptz)[^,]*)/gmu,
+  )) {
+    definitions.set(match[1]!, match[2]!.trim());
+  }
+  const alterations = sql.matchAll(new RegExp("ALTER TABLE public\\." + escapePattern(table) + "([\\s\\S]*?);", "gu"));
+  for (const alteration of alterations) {
+    const body = alteration[1]!;
+    for (const match of body.matchAll(/\bDROP COLUMN\s+([a-z_]+)/gu)) definitions.delete(match[1]!);
+    for (const match of body.matchAll(
+      /\bADD COLUMN\s+([a-z_]+)\s+((?:text|bigint|double precision|boolean|jsonb|timestamptz)[^,\n;]*)/gu,
+    )) {
+      definitions.set(match[1]!, match[2]!.trim());
+    }
+  }
+  return definitions;
 }
 
 function escapePattern(value: string): string {
   return value.replace(/[-/\\^$*+?.()|[\]{}]/g, "\\$&");
 }
 
-test("Runtime fresh baseline implements the session persistence contract", async () => {
-  const sql = await readFile(baselineUrl, "utf8");
+test("Runtime migration head implements the session persistence contract", async () => {
+  const sql = await migrationHeadSql();
   const contract = JSON.parse(await readFile(coreUrl, "utf8")) as PersistenceContract;
   const tableOrder = [...contract.semanticTables, ...contract.recoveryTables];
   const createdTables = [...sql.matchAll(/CREATE TABLE public\.([a-z_]+)/g)].map((match) => match[1]);
@@ -159,7 +181,12 @@ test("Runtime fresh baseline implements the session persistence contract", async
 
     const body = tableBody(sql, table);
     assert.ok(body, "missing shared Runtime table " + table);
-    assert.deepEqual(columnNames(body), Object.keys(tableContract.columns), table + " SQL columns drifted");
+    const sqlColumns = currentColumnDefinitions(sql, table);
+    assert.deepEqual(
+      [...sqlColumns.keys()].sort(),
+      Object.keys(tableContract.columns).sort(),
+      table + " SQL columns drifted",
+    );
 
     const drizzleTable = runtimeCoreTables[table as keyof typeof runtimeCoreTables];
     const drizzleColumns = getTableColumns(drizzleTable);
@@ -175,7 +202,7 @@ test("Runtime fresh baseline implements the session persistence contract", async
       const nullable = columnContract.endsWith("?");
       const logicalType = columnContract.slice(0, -1);
       const sqlType = sqlTypeByLogicalType[logicalType];
-      const line = body.match(new RegExp("^    " + escapePattern(columnName) + " ([^,]+)", "m"))?.[1] ?? "";
+      const line = sqlColumns.get(columnName) ?? "";
 
       assert.match(
         line,

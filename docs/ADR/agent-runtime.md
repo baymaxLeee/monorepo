@@ -6,7 +6,7 @@
 
 ## 决定
 
-`@repo/agent-runtime` 是跨宿主唯一的交互 Runtime 内核。Cloud 与 Desktop 只能从公开的 `createSessionRuntime` 组装一个 Turn owner；`SessionProgram`、Codex execution plane、registry adapter 与 `SessionExecution` 都由该入口内部构造。一次用户输入创建一个逻辑 Turn；Turn 由多个顺序 ModelRun 构成。每个 ModelRun 发起一次 AI SDK 模型采样，模型可以产生零到多个 ToolCall；本次 ModelRun 的 Calls 结算后进入下一 ModelRun，直到模型给出最终回复、等待外部输入、取消或失败。
+`@repo/agent-runtime` 是跨宿主唯一的交互 Runtime 内核。Cloud 与 Desktop 只能从公开的 `createSessionRuntime` 组装一个 Turn owner；`SessionProgram`、Codex execution plane、registry adapter 与 `SessionExecution` 都由该入口内部构造。宿主只调用 `SessionRuntimeHandle.run()`，不能逐步驱动或改写 next action。一次用户输入创建一个逻辑 Turn；Turn 由多个顺序 ModelRun 构成。每个 ModelRun 通过共享 `executeSessionModelRun` adapter 发起一次 AI SDK 模型采样并统一投影 preview、stream 与 terminal result，模型可以产生零到多个 ToolCall；本次 ModelRun 的 Calls 结算后进入下一 ModelRun，直到模型给出最终回复、等待外部输入、取消或失败。
 
 ```text
 User input
@@ -89,7 +89,7 @@ PostgreSQL/SQLite journal 是唯一可重建事实源。provider response ID、R
 
 journal 每个位置只保存一个原子 `CommitLine<Fact>`；不存在 `ProgressLine`、`content.delta`、`call.input` 或 `call.progress` 并行协议。实时 text/reasoning/tool-input delta 由 AI SDK `UIMessageChunk` stream 和 `ActiveStreamProjection` 拥有，可以在订阅断开后从当前 materialized live snapshot 重接，但不能参与语义恢复。完成的 ContentPart、CallResult、Interaction 和 Delivery 才进入 journal。
 
-每个 ModelRun 在模型请求前提交 recovery boundary；模型响应完成后提交 ContentPart/Call facts；Call started 前再提交 effect claim 和 Attempt。Runtime 只从完整 boundary 恢复：
+新 Turn 的 Delivery、Turn、physical attempt 与去密 `recoverySnapshot` 在同一 admission 事务提交。该 snapshot 只足以让新 owner 恢复 Host 准备；workspace、capability 和 generation 准备完成后，Host 必须在首次模型请求或 Effect 前补齐 `boundary_ordinal=-1` 的完整 recovery boundary。每个 ModelRun 在模型请求前再提交精确 boundary；模型响应完成后提交 ContentPart/Call facts；local Call 在 Host I/O 前提交 Attempt 和 effect claim。Runtime 只从匹配当前 attempt/generation 的完整 boundary 进入模型或副作用；只有 admission snapshot 时先完成 Host 准备和完整 boundary，不能以 provisional 数据采样或执行：
 
 - 完整模型输入但未产生语义输出，可以显式重新采样；
 - ToolCall 已持久化但未启动，可以重新进入 policy/executor；
@@ -98,13 +98,13 @@ journal 每个位置只保存一个原子 `CommitLine<Fact>`；不存在 `Progre
 - started 且结果未知的副作用进入 reconciliation 或 interrupted，绝不盲目重放；
 - 旧 owner 的迟到写入由 attempt fencing 拒绝。
 
-模型签发的 Call 结算时必须已经冻结 `modelOutput`、`modelOutputRef` 或同批 `outputOf`；checker 在 commit 进入 journal 前拒绝缺失结果的结算，历史投影继续 fail closed。Host evidence 为 `unknown` 时，该 Call 的冻结错误结果必须说明操作可能已经发生，并要求模型在重复前先检查。该说明属于 canonical CallResult，不另写 Eve 风格聚合 history note。
+模型签发的 Call 结算时必须已经冻结 `modelOutput` 或 `modelOutputRef`；checker 在 commit 进入 journal 前拒绝缺失结果的结算，历史投影继续 fail closed。Call 之间不通过 `outputOf` 别名借用结果。Host evidence 为 `unknown` 时，该 Call 的冻结错误结果必须说明操作可能已经发生，并要求模型在重复前先检查。该说明属于 canonical CallResult，不另写 Eve 风格聚合 history note。
 
-`session/program` 拥有 Turn 主循环。空闲 Session 由 `bootQueuedOwner` 一次领取 Delivery 并建立 physical attempt。已有 Turn 由 `SessionRecovery.classify` 判断是否可恢复，随后进入 `SessionProgram.run()`；同一 Turn 最多容忍 Eve 基线定义的三次基础设施中断，次数来自持久化 physical attempt，而不是进程内计数。等待中的用户纠偏、Interaction 回复和子任务结果都通过 journal 唤醒同一 Turn。主模型遇到 length 最多续写三次，每次请求记录原因与序号。运行中的子任务持有其 assignment 所属 Turn。取消沿着这次 assignment 传到子 Session，空闲 actor 可接收后续 Turn 的指令。
+`session/program` 拥有 Turn 主循环。空闲 Session 由 `bootQueuedOwner` 一次领取 Delivery 并建立 physical attempt。已有 Turn 由 `SessionRecovery.classify` 判断是否可恢复，随后进入 `SessionProgram.run()`；同一 Turn 最多容忍 Eve 基线定义的三次基础设施中断，次数来自持久化 physical attempt，而不是进程内计数。requested/running ModelRun 必须先按原 boundary 恢复，同一逻辑 ModelRun 的重试输入不能被后来到达的 task mail 改写；恢复完成后，新的子任务结果才按下一安全边界消费。等待中的用户纠偏、Interaction 回复和子任务结果都通过 journal 唤醒同一 Turn。主模型遇到 length 最多续写三次，每次请求记录原因与序号。运行中的子任务持有其 assignment 所属 Turn。取消沿着这次 assignment 传到子 Session，空闲 actor 可接收后续 Turn 的指令。
 
 子任务设置 `fork_turns=all` 时，首次 Delivery 从 `child.opened` 之前的父会话 journal 前缀导入历史。延迟调度和崩溃恢复使用同一个位置。
 
-`settleOwnedTurn` 在一笔事务中写入 Turn 终态和 physical attempt 终态，并校验当前执行权。投影位置已变化时，完成动作重新读取 journal。`prepareSessionModelContext` 统一判断压缩条件，checkpoint 记录所覆盖的历史，写入权限取自当前 Turn。Cloud 和 Desktop 提供 provider、checkpoint 读取、文件读取和存储事务。
+`settleOwnedTurn` 在一笔事务中写入 Turn 终态和 physical attempt 终态，并校验当前执行权。投影位置已变化时，完成动作重新读取 journal。journal commit observer 只负责事务后的 stream/telemetry 发布；其异常由独立 error hook 观察，不能把已经 durable 的 append 重新报告为失败。`prepareSessionModelContext` 统一判断压缩条件，checkpoint 记录所覆盖的历史，写入权限取自当前 Turn。Cloud 和 Desktop 提供 provider、checkpoint 读取、文件读取和存储事务。
 
 Eve 源码基线为 `2a0e63c445d502e17a79aa1aa5fcaa980373b3d7`。generation steering、interrupted attempt/step 与 compaction 源码已按 [Eve 源码清单](../../packages/agent-runtime/src/session/program/eve-source-manifest.json) 固定；本仓库复用其“从已提交事实恢复下一步”的语义，但由 journal、物理 attempt 与 stream sink 取代进程内 session、Workflow 睡眠和 handoff。
 
@@ -117,9 +117,9 @@ canonical journal 与 bounded model projection 分离。每次 ModelRun 从权�
 3. journal 投影、附件与当前 Turn 输入；
 4. 必要的 compaction replacement。
 
-共享 Runtime 按消费顺序从 Session journal 生成模型历史。每条 Delivery 和每次 ModelRun 都有独立的历史位置，同一次 ModelRun 的工具调用与冻结的模型结果一起进入历史。正常采样、崩溃恢复和压缩都读这份历史。检查点记录实际覆盖的最后一项、前缀摘要和生成配置。写入与恢复时都核对前缀，追加在后面的输入继续保留。Cloud 和 Desktop 提供附件读取与存储。
+共享 Runtime 按消费顺序从 Session journal 生成模型历史。每条 Delivery 和每次 ModelRun 都有独立的历史位置，同一次 ModelRun 的工具调用与冻结的模型结果一起进入历史。正常采样、崩溃恢复和压缩都读这份历史。检查点记录实际覆盖的最后一项、前缀摘要和生成配置。写入与恢复时都核对前缀，追加在后面的输入继续保留。checkpoint replay 先用不读取文件字节的轻量投影和 token budget 选出有界 user suffix，再只对入选项调用 Host file hydration；未入选或已不可用的旧附件不能拖垮当前恢复。Cloud 和 Desktop 提供附件读取与存储。
 
-compaction 只替换 model projection，不删除 canonical history。主模型的 typed context overflow 只触发一次 forced compaction；本地压缩模型再次溢出时，只能从本次压缩输入中移除最旧的完整步骤。同一步的工具调用和全部结果一起取舍，已有摘要和最后一项都保留。如果当前步骤只总结了一半就溢出，压缩失败，原 checkpoint 继续生效。安装 replacement 时校验 history/generation binding。本地 replacement 通过与当前输入相同的 Host file hydration 恢复原生 file part，不能降级为描述文件的文本；provider-native replacement 不附带旧明文历史。失败必须可见并 fail closed；provider 隐式截断和 host 各自压缩都被禁止。模型内容、工具参数和文件内容不得进入普通日志、trace 或错误上报。
+compaction 只替换 model projection，不删除 canonical history。主模型的 typed context overflow 只触发一次 forced compaction；本地压缩模型再次溢出时，只能从本次压缩输入中移除最旧的完整步骤。同一步的工具调用和全部结果一起取舍，已有摘要和最后一项都保留；既有摘要装不进新的 compactor window 时直接失败，不能先截断摘要再让 replacement 声称覆盖完整前缀。如果当前步骤只总结了一半就溢出，压缩失败，原 checkpoint 继续生效。所有文本 chunk 和 retained excerpt 按完整 Unicode code point 切分，多模态 user content 保持原始 `text/file/text` part 顺序。安装 replacement 时校验 history/generation binding。本地 replacement 通过与当前输入相同的 Host file hydration 恢复原生 file part，不能降级为描述文件的文本；provider-native replacement 不附带旧明文历史。失败必须可见并 fail closed；provider 隐式截断和 host 各自压缩都被禁止。模型内容、工具参数和文件内容不得进入普通日志、trace 或错误上报。
 
 ## 工具 catalog 与暴露
 
@@ -131,7 +131,7 @@ compaction 只替换 model projection，不删除 canonical history。主模型�
 
 - provider tools：由 provider/AI SDK 完成，例如原生 web search；
 - local tools：由 Runtime executor 执行，例如 Bash、文件、artifact、host plugin；
-- client tools：由受信浏览器能力完成，但 request/result 仍由 Runtime journal 结算。
+- client tools：由受信浏览器能力完成，但 frozen plan、Attempt、claimed/dispatched Effect 与 client-result Interaction 必须在一个 Runtime commit 原子准入，request/result 仍由 journal 结算。
 
 `ask_user` 是 question Interaction；`request_permissions` 是主动 PermissionGrant 请求。二者都不能替代精确 ToolCall approval。
 
@@ -145,7 +145,7 @@ compaction 只替换 model projection，不删除 canonical history。主模型�
 
 ## 运行中输入、子任务与长任务
 
-`steer` 投递到当前 Turn 的下一安全 ModelRun boundary；`queue` 排在当前 Turn 后，两者不自动互换。accepted 只表示持久接收，不等于已经进入模型上下文。
+`steer` 投递到当前 Turn 的下一安全 ModelRun boundary；`queue` 排在当前 Turn 后，两者不自动互换。accepted 只表示持久接收，不等于已经进入模型上下文。journal 订阅或 observer 失败是基础设施错误，不能伪造成 `GenerationSteered` 或生成一个空的替代 ModelRun。
 
 delegation 是父 Call 创建的 Task 与 ChildSession，ChildSession 使用同一 Runtime 状态机、context、executor 和取消语义；它不创建可配置 Agent/Bot 产品模型。ChildSession 默认继承父 Host 已冻结的完整工具面、workspace、provider、授权策略、plugin/skill snapshot 和执行环境，因而可以独立调研、review、编辑和验证；角色提示或模型覆盖只能是显式 overlay，禁止用 research-only allowlist 把 child 降格成第二套 harness。递归深度等减法必须是 shared policy，并由 Cloud/Desktop 同一组契约测试证明。`spawn_agent` 在父 Session 的同一次提交中记录 Task、ChildSession、首个 `child.sent` 和 Call 回执。调度器按这个 Delivery ID 将请求写入子会话。子任务完成后，父会话接收一次独立的结果 Delivery。一次 assignment 完成只把 Task 持久化为 `idle`，`followup_task` 以 `task.resumed + child.sent` 原子唤醒同一个 ChildSession；只有显式终止 actor 才写 `task.ended`。父上下文只接收有界进度和每次 assignment 的最终结果，不能把 ChildSession 完整 transcript 再复制回父模型。
 
@@ -155,7 +155,7 @@ delegation 是父 Call 创建的 Task 与 ChildSession，ChildSession 使用同�
 
 workspace persistence 与 artifact publication 是两条责任链。普通文件修改在 Turn finalizer 中持久化；显式发布只创建一次稳定文件身份和不可变 revision。Cloud 使用 Storage revision，Desktop 使用选定 workspace，但向模型和 UI 提供相同 tool outcome 与 `data-file` 投影。
 
-Bash 保持一个模型工具，支持启动、轮询和 stdin；完整 stdout/stderr 由 host 从进程开始持续保留，模型只看有界窗口。只有实际截断时才返回可读取的完整日志引用。Session/Turn 生命周期、取消和句柄回收由 shared command session contract 管理，宿主不能暴露第二个进程协议。
+Bash 保持一个模型工具，支持启动、轮询和 stdin；完整 stdout/stderr 由 host 从进程开始持续保留，模型只看有界窗口。只有实际截断时才返回可读取的完整日志引用。terminal/process service 严格属于创建它的 Turn；Turn 结束、取消或失败时关闭全部句柄，后续 Turn 不能续接旧 `session_id`。并发 poll/stdin 由 cancellation-safe 的串行 gate 管理，排队 waiter 取消不能毒化后续请求。生命周期、取消和句柄回收由 shared command session contract 管理，宿主不能暴露第二个进程协议。
 
 ## 绿地替换
 

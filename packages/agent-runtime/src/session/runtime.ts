@@ -12,7 +12,7 @@ import type { AgentToolManifest } from "../tools/core/types.js";
 import type { StoredRuntimeSession } from "./journal-session.js";
 import { reviewNetworkConnection } from "./network-approval.js";
 import type { SessionLifecycleHostPorts, SessionModelHostPorts, SessionProgramScope } from "./program/ports.js";
-import { createSessionProgram, type SessionProgramStep, type TurnProgramOutcome } from "./program/program.js";
+import { createSessionProgram, type TurnProgramOutcome } from "./program/program.js";
 
 export type SessionRuntimeFrozenSettings = CodexExecutionPlaneSettings;
 
@@ -49,7 +49,6 @@ export interface CreateSessionRuntimeInput {
 }
 
 export interface SessionRuntimeHandle extends AsyncDisposable {
-  next(signal?: AbortSignal): Promise<SessionProgramStep>;
   run(signal?: AbortSignal): Promise<TurnProgramOutcome>;
 }
 
@@ -58,10 +57,6 @@ class SessionRuntime implements SessionRuntimeHandle {
     private readonly program: ReturnType<typeof createSessionProgram>,
     private readonly executionPlane: CodexExecutionPlane,
   ) {}
-
-  next(signal?: AbortSignal) {
-    return this.program.next(signal);
-  }
 
   run(signal?: AbortSignal) {
     return this.program.run(signal);

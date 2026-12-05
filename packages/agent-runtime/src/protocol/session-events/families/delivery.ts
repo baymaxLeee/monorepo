@@ -19,6 +19,8 @@ export type DeliverySource =
 /** The payload of `delivery.admitted`: the session accepted a delivery, with who sent it and from where. */
 export interface DeliveryAdmittedData {
   readonly deliveryId: string;
+  /** Canonical identity of the upper-host command that admitted this Delivery. */
+  readonly requestDigest?: string;
   /** Absent for deliveries without auth, such as a sign-in callback. */
   readonly principal?: Principal;
   readonly source?: DeliverySource;
@@ -202,6 +204,7 @@ export const deliverySchemas = {
         history: z.array(importedMessage).optional(),
         parts: z.array(userPart).optional(),
         principal: principal.optional(),
+        requestDigest: z.string().min(1).optional(),
         source: deliverySource.optional(),
       }),
     ),

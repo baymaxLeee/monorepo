@@ -33,15 +33,15 @@ Chat 部署需应用新增版本化迁移。本地和云端共用 IAM 身份与 
 
 模型流在开始响应后中断时，Runtime relay 发送脱敏的 AI SDK 原生 `error` part 并完整结束 NDJSON；Desktop 遇到本机 HTTP body 截断时使用同一终态语义，不把 `ERR_INCOMPLETE_CHUNKED_ENCODING` 等 Chromium 传输细节暴露给会话。如果中断发生在任何正文、推理或工具协议输出之前，单 ModelRun adapter 最多按明确的可重试网络错误自动重连 3 次，使用约 200/400/800 ms 的指数退避并加入小幅抖动；界面显示当前次数，恢复后清除。第 4 次调用仍失败才终止本轮并提示用户。任何语义输出开始后都不自动重放，模型慢本身不是重试证据，未知结果仍保留预留用量。
 
-只支持 macOS 本地执行。managed 命令和文件 helper 使用 Seatbelt；`:workspace` 可修改所选项目的全部普通内容，包括 `.git`、`.agents`、源码、构建产物和工具配置，但不能读写 Desktop 控制目录，命令网络默认关闭。`:danger-full-access` 仍经过共享 `ExecPolicy` 与危险命令 admission，然后以当前 macOS 用户的登录 shell、真实 `HOME`、Keychain、网络和文件权限执行；安装到用户目录或 Homebrew 的 CLI 会对用户后续终端真实生效。后台子进程在命令完成、取消或父进程退出后清理。文件保存使用内容 hash 检查冲突，不静默覆盖外部编辑；外部编辑器不参与本应用队列，因此这不是对所有本机进程的文件系统事务。
+只支持 macOS 本地执行。managed 命令和文件 helper 使用 Seatbelt；`:workspace` 可修改所选项目的全部普通内容，包括 `.git`、`.agents`、源码、构建产物和工具配置，但不能读写 Desktop 控制目录，命令网络默认关闭。`:danger-full-access` 仍经过共享 `ExecPolicy` 与危险命令 admission，并编译为文件 unrestricted、网络 public 的 managed profile；无法完整分类的 compound/dynamic shell 仍 fail closed。命令以当前 macOS 用户的登录 shell、真实 `HOME`、Keychain、网络和文件权限执行；安装到用户目录或 Homebrew 的 CLI 会对用户后续终端真实生效。terminal/process service 属于当前 Turn，命令完成、取消、Turn 结束或父进程退出后清理，后续 Turn 不能续接旧句柄。文件保存使用内容 hash 检查冲突，不静默覆盖外部编辑；外部编辑器不参与本应用队列，因此这不是对所有本机进程的文件系统事务。
 
-“请求批准”把 reviewable action 交给用户；“帮我批准”使用无工具、不可改变执行 authority 的独立 reviewer 自动批准或拒绝，并把不确定动作转给用户；forced deletion 等人工专属规则始终由用户确认。reviewer 故障不会放行动作。“完全访问权限”解除 managed 文件与网络隔离，但仍执行最终危险命令 admission。
+“请求批准”把 reviewable action 交给用户；“帮我批准”使用无工具、不可改变执行 authority 的独立 reviewer 自动批准或拒绝，并把不确定动作转给用户；forced deletion 等人工专属规则始终由用户确认。reviewer 故障不会放行动作。“完全访问权限”解除 workspace-scoped 文件与网络限制，但仍保留 managed 执行生命周期和最终危险命令 admission。
 
 关闭/重载页面只断开订阅；“停止”会取消执行；退出应用会清理任务。异常退出后终止未完成工具，不自动重放副作用。目录监听提示 Agent 重读变更；文件每次读写仍受 OS 边界和内容 hash 保护。既有本地会话不迁移到云端；当前新会话流程创建的本地 Session 只在创建后直接打开，不进入共享云端历史列表。
 
 utility runtime 意外退出时，main 只启动一次替代进程并重新打开同一 scope 的 SQLite journal；出错中的 IPC 明确失败且不自动重放，恢复完成后页面重载权威会话。替代进程再次退出则 fail closed，要求重启应用，避免崩溃循环。
 
-Agent 核心与云端共用 `@repo/agent-runtime` 的 `SessionProgram`、Delivery inbox、context manager、Call scheduler 和 AI SDK 单 ModelRun adapter。`electron/runtime/session-manager.ts` 只装配本地 journal、工作区、relay、sandbox、physical ownership 和流订阅，并驱动 Kernel action；文件操作使用同一个 Bash manifest、ToolOutcome 与终端 UI，不维护本地专属文件工具。审批响应、待审批判断及取消/异常退出后的工具终态复用共享 lifecycle；本地 IPC 与云端 SSE 只是 transport adapter，不产生第二套 Agent 协议。
+Agent 核心与云端共用 `@repo/agent-runtime` 的 `SessionProgram`、Delivery inbox、context manager、Call scheduler 和 AI SDK 单 ModelRun adapter。Turn admission 把去密 recovery snapshot 与 physical attempt 原子保存；完整 workspace/capability boundary 在首次采样或 Effect 前补齐，异常退出可从 provisional snapshot 继续 Host 准备。`electron/runtime/session-manager.ts` 只装配本地 journal、工作区、relay、sandbox、physical ownership 和流订阅，并调用完整 Kernel run；文件操作使用同一个 Bash manifest、ToolOutcome 与终端 UI，不维护本地专属文件工具。Stop 从 journal active Turn 判断，因等待子任务而 parked 的 Turn 也能取消。审批响应、待审批判断及取消/异常退出后的工具终态复用共享 lifecycle；本地 IPC 与云端 SSE 只是 transport adapter，不产生第二套 Agent 协议。
 
 插件 catalog/release/installation/activation 与凭据边界见 [Agent plugin ADR](../../../../docs/ADR/agent-plugins.md)。
 

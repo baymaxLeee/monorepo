@@ -147,7 +147,6 @@ export interface CallSettledData {
   /** Frozen provider metadata for the model-facing tool-result part. */
   readonly resultProviderOptions?: JsonObject;
   /** The call whose `call.settled` carries this call's output, for calls a reply settled together. */
-  readonly outputOf?: { readonly callId: string };
   readonly error?: ErrorInfo;
   /** Open: `turn-cancelled` and `authorization-required` for interrupted calls, among others. */
   readonly reason?: string;
@@ -292,7 +291,6 @@ export const callSchemas = {
         modelOutput: modelToolOutput.optional(),
         modelOutputRef: valueReference.optional(),
         output: jsonValue.optional(),
-        outputOf: z.object({ callId: id }).optional(),
         outputRef: valueReference.optional(),
         reason: z.string().optional(),
         resultProviderOptions: providerOptions.optional(),

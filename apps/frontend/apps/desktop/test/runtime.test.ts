@@ -1517,7 +1517,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     expect(nextPrompt).toContain("second.txt");
   });
 
-  it("retains a real PTY between turns and isolates its handle from another sessionSnapshot sharing the workspace", async () => {
+  it("closes a retained PTY with its owning Turn and never exposes the stale handle", async () => {
     let nextCall: LanguageModelV4StreamPart | undefined = {
       type: "tool-call",
       toolCallId: "open",
@@ -1553,14 +1553,14 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       state: "output-error",
       errorText: expect.stringContaining("Unknown process session"),
     });
-    nextCall = write("resume", "same-sessionSnapshot\n\u0004");
+    nextCall = write("resume", "same-session\n\u0004");
     await f.runtime.send(f.sessionSnapshot.id, user("继续终端"), randomUUID());
     const resumed = (await done(f.runtime, f.sessionSnapshot.id)).messages
       .flatMap((message) => message.parts)
       .find((part) => isToolUIPart(part) && part.toolCallId === "resume");
     expect(resumed).toMatchObject({
-      state: "output-available",
-      output: { data: { exit_code: 0, output: expect.stringContaining("same-sessionSnapshot") } },
+      state: "output-error",
+      errorText: expect.stringContaining("Unknown process session"),
     });
   });
 

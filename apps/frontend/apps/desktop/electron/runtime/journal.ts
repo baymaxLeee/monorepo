@@ -37,9 +37,11 @@ import {
   type PersistedTurnRecoverySnapshot,
   type ResolvedTurnPluginSnapshot,
   type SessionView,
+  RUNTIME_CONTEXT_PROJECTION_VERSION,
+  sessionModelHistoryDigest,
 } from "@repo/agent-runtime";
 
-const SCHEMA_VERSION = 7;
+const SCHEMA_VERSION = 8;
 const APPLICATION_ID = 0x52545632;
 const DATABASE_NAME = "runtime-v3.sqlite";
 
@@ -56,6 +58,7 @@ export interface LocalTurnRecoveryBoundary extends RuntimeContextCheckpointBindi
   readonly modelRunId: string | null;
   readonly historyRevision: number;
   readonly snapshot: PersistedTurnRecoverySnapshot;
+  readonly provisional?: true;
 }
 
 /** Greenfield SQLite implementation of the shared Runtime Session journal. */
@@ -146,7 +149,8 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
         id TEXT NOT NULL, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
         introduced_position INTEGER NOT NULL CHECK(introduced_position>=0), introduced_index INTEGER NOT NULL CHECK(introduced_index>=0),
         consumed_position INTEGER, consumed_index INTEGER, closed_position INTEGER, closed_index INTEGER,
-        principal_json TEXT CHECK(principal_json IS NULL OR json_valid(principal_json)), source_json TEXT CHECK(source_json IS NULL OR json_valid(source_json)),
+        principal_json TEXT CHECK(principal_json IS NULL OR json_valid(principal_json)), request_digest TEXT,
+        source_json TEXT CHECK(source_json IS NULL OR json_valid(source_json)),
         status TEXT NOT NULL CHECK(status IN ('admitted','consumed','settled')), turn_id TEXT,
         parts_json TEXT CHECK(parts_json IS NULL OR json_valid(parts_json)), history_json TEXT CHECK(history_json IS NULL OR json_valid(history_json)),
         outcome TEXT, reason TEXT, started_at TEXT NOT NULL, ended_at TEXT,
@@ -208,12 +212,12 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
         provider_options_json TEXT CHECK(provider_options_json IS NULL OR json_valid(provider_options_json)),
         input_error_json TEXT CHECK(input_error_json IS NULL OR json_valid(input_error_json)), status TEXT NOT NULL CHECK(status IN ('requested','running','settled')),
         cleared_by_json TEXT CHECK(cleared_by_json IS NULL OR json_valid(cleared_by_json)), task_id TEXT, outcome TEXT, terminal_attempt_id TEXT,
-        output_of_call_id TEXT, error_json TEXT CHECK(error_json IS NULL OR json_valid(error_json)), reason TEXT,
+        error_json TEXT CHECK(error_json IS NULL OR json_valid(error_json)), reason TEXT,
         cause_json TEXT CHECK(cause_json IS NULL OR json_valid(cause_json)), label TEXT, usage_json TEXT CHECK(usage_json IS NULL OR json_valid(usage_json)),
         started_at TEXT NOT NULL, ended_at TEXT, PRIMARY KEY(session_id,id),
         FOREIGN KEY(session_id,turn_id) REFERENCES session_turns(session_id,id) ON DELETE CASCADE,
         FOREIGN KEY(session_id,terminal_attempt_id) REFERENCES session_execution_attempts(session_id,id) DEFERRABLE INITIALLY DEFERRED,
-        FOREIGN KEY(session_id,output_of_call_id) REFERENCES session_calls(session_id,id), UNIQUE(session_id,owner_type,owner_id,ordinal),
+        UNIQUE(session_id,owner_type,owner_id,ordinal),
         CHECK((closed_position IS NULL)=(closed_index IS NULL)), CHECK(closed_position IS NULL OR closed_position>=introduced_position),
         CHECK(status!='settled' OR (closed_position IS NOT NULL AND outcome IS NOT NULL))
       );
@@ -363,7 +367,7 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
         session_id TEXT NOT NULL, turn_id TEXT NOT NULL, attempt_epoch INTEGER NOT NULL CHECK(attempt_epoch>=0), operation TEXT NOT NULL,
         owner_token TEXT NOT NULL, history_revision INTEGER NOT NULL CHECK(history_revision>=0),
         settings_revision INTEGER NOT NULL CHECK(settings_revision>0), next_settings_revision INTEGER NOT NULL CHECK(next_settings_revision>0),
-        workspace_generation TEXT NOT NULL,
+        workspace_generation TEXT NOT NULL, recovery_snapshot_json TEXT CHECK(recovery_snapshot_json IS NULL OR json_valid(recovery_snapshot_json)),
         status TEXT NOT NULL CHECK(status IN ('preparing','running','waiting','cancelling','completed','failed','cancelled','interrupted')),
         error_json TEXT CHECK(error_json IS NULL OR json_valid(error_json)), started_at TEXT NOT NULL, ended_at TEXT,
         PRIMARY KEY(session_id,turn_id,attempt_epoch), FOREIGN KEY(session_id,turn_id) REFERENCES session_turns(session_id,id) ON DELETE CASCADE,
@@ -814,7 +818,7 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
     this.db.exec("BEGIN IMMEDIATE");
     try {
       const row = this.db
-        .prepare(`SELECT attempt_epoch AS epoch,status,error_json FROM session_turn_attempts
+        .prepare(`SELECT attempt_epoch AS epoch,status,error_json,settings_revision,recovery_snapshot_json FROM session_turn_attempts
           WHERE session_id=? AND turn_id=? ORDER BY attempt_epoch DESC LIMIT 1`)
         .get(input.sessionId, input.turnId);
       if (!row) throw new Error("Turn has no physical owner");
@@ -828,11 +832,35 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
         .prepare(`SELECT COUNT(*) AS value FROM session_turn_attempts
           WHERE session_id=? AND turn_id=? AND status='interrupted'`)
         .get(input.sessionId, input.turnId);
+      const provisional =
+        !boundaryRow && row.recovery_snapshot_json
+          ? (() => {
+              const projection = this.loadProjection(input.sessionId);
+              return {
+                sessionId: input.sessionId,
+                turnId: input.turnId,
+                attemptEpoch: previous,
+                stepIndex: -1,
+                settingsRevision: Number(row.settings_revision),
+                modelRunId: null,
+                historyRevision: projection.position,
+                sourceHistoryRevision: projection.position,
+                sourceHistoryDigest: sessionModelHistoryDigest(projection.view),
+                instructionDigest: "",
+                toolCatalogDigest: "",
+                workspaceDigest: input.workspaceGeneration,
+                compactorVersion: RUNTIME_CONTEXT_PROJECTION_VERSION,
+                remoteBinding: null,
+                snapshot: JSON.parse(String(row.recovery_snapshot_json)) as PersistedTurnRecoverySnapshot,
+                provisional: true as const,
+              };
+            })()
+          : null;
       const classification = SessionRecovery.classify({
         status: String(row.status),
         interruptedAttempts: Number(interruptionCount?.value ?? 0),
         previousError: row.error_json ? JSON.parse(String(row.error_json)) : null,
-        boundary: boundaryRow && this.recoveryBoundary(boundaryRow),
+        boundary: boundaryRow ? this.recoveryBoundary(boundaryRow) : provisional,
         turnId: input.turnId,
         view: row.status === "waiting" ? this.loadProjection(input.sessionId).view : undefined,
       });
@@ -869,8 +897,8 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
       this.db
         .prepare(`INSERT INTO session_turn_attempts
           (session_id,turn_id,attempt_epoch,operation,owner_token,history_revision,
-           settings_revision,next_settings_revision,workspace_generation,status,error_json,started_at,ended_at)
-          VALUES(?,?,?,?,?,?,?,?,?,? ,NULL,?,NULL)`)
+           settings_revision,next_settings_revision,workspace_generation,recovery_snapshot_json,status,error_json,started_at,ended_at)
+          VALUES(?,?,?,?,?,?,?,?,?,?,? ,NULL,?,NULL)`)
         .run(
           input.sessionId,
           input.turnId,
@@ -878,14 +906,16 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
           "recovery",
           randomUUID(),
           boundary.historyRevision,
-          Number(boundaryRow!.settings_revision),
+          boundary.settingsRevision,
           input.settingsRevision,
           input.workspaceGeneration,
+          JSON.stringify(boundary.snapshot),
           "running",
           input.startedAt,
         );
-      this.db
-        .prepare(`INSERT INTO session_turn_recovery_boundaries(
+      if (boundaryRow)
+        this.db
+          .prepare(`INSERT INTO session_turn_recovery_boundaries(
           session_id,turn_id,attempt_epoch,boundary_ordinal,model_run_id,commit_position,settings_revision,
           history_revision,history_digest,instruction_digest,tool_catalog_digest,workspace_digest,
           compactor_version,remote_binding_json,snapshot_json,created_at
@@ -894,7 +924,7 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
           compactor_version,remote_binding_json,snapshot_json,?
           FROM session_turn_recovery_boundaries
           WHERE session_id=? AND turn_id=? AND attempt_epoch=? AND boundary_ordinal=?`)
-        .run(attemptEpoch, input.startedAt, input.sessionId, input.turnId, previous, boundary.stepIndex);
+          .run(attemptEpoch, input.startedAt, input.sessionId, input.turnId, previous, boundary.stepIndex);
       this.db.exec("COMMIT");
       return { state: "claimed", token: attemptEpoch, boundary: { ...boundary, attemptEpoch, stepIndex: -1 } };
     } catch (error) {
@@ -981,8 +1011,8 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
         this.db
           .prepare(`INSERT INTO session_turn_attempts
             (session_id,turn_id,attempt_epoch,operation,owner_token,history_revision,
-             settings_revision,next_settings_revision,workspace_generation,status,error_json,started_at,ended_at)
-            VALUES(?,?,?,?,?,?,?,?,?,?,NULL,?,NULL)`)
+             settings_revision,next_settings_revision,workspace_generation,recovery_snapshot_json,status,error_json,started_at,ended_at)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,NULL,?,NULL)`)
           .run(
             sessionId,
             attempt.turnId,
@@ -993,6 +1023,7 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
             attempt.settingsRevision,
             attempt.nextSettingsRevision,
             attempt.workspaceGeneration,
+            attempt.recoverySnapshot ? JSON.stringify(attempt.recoverySnapshot) : null,
             attempt.status,
             attempt.startedAt,
           );

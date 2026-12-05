@@ -199,8 +199,7 @@ export function createStreamChecker(
         call !== undefined &&
         "modelRunId" in call.owner &&
         fact.data.modelOutput === undefined &&
-        fact.data.modelOutputRef === undefined &&
-        fact.data.outputOf === undefined
+        fact.data.modelOutputRef === undefined
       ) {
         fail("model-output", `model-issued call "${fact.data.callId}" settles without one frozen model output.`);
       }

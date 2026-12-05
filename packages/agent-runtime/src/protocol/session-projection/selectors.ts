@@ -105,17 +105,6 @@ export function failure(view: SessionView, turnId?: string): ErrorInfo | undefin
   return undefined;
 }
 
-export function callOutputSource(view: SessionView, callId: string): CallRow | undefined {
-  const seen = new Set<string>();
-  let row = view.calls[callId];
-  while (row !== undefined && !seen.has(row.callId)) {
-    seen.add(row.callId);
-    if (row.outcome !== "completed" || row.outputOf === undefined) return row;
-    row = view.calls[row.outputOf.callId];
-  }
-  return undefined;
-}
-
 export function isWorking(view: SessionView, taskId: string): boolean {
   return view.session.status !== "ended" && view.tasks[taskId]?.status === "running";
 }

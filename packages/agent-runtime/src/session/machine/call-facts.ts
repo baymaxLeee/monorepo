@@ -54,7 +54,6 @@ export function callSettled(input: {
   readonly outcome: FactOf<"call.settled">["data"]["outcome"];
   readonly output?: unknown;
   readonly error?: ErrorInfo;
-  readonly outputOf?: { readonly callId: string };
   readonly reason?: string;
   readonly cause?: Cause;
   readonly label?: string;
@@ -72,7 +71,6 @@ export function callSettled(input: {
     modelOutputRef: input.modelOutputRef,
     outcome: input.outcome,
     output: input.output === undefined ? undefined : toJsonValue(input.output),
-    outputOf: input.outputOf,
     reason: input.reason,
     resultProviderOptions: toJsonObject(input.resultProviderOptions),
     terminalAttemptId: input.terminalAttemptId,

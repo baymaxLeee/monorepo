@@ -8,6 +8,14 @@ import type { StoredRuntimeSession } from "./journal-session.js";
 import { fact, transition } from "./machine/commit.js";
 import { APPROVAL_SESSION_OPTION_ID, canonicalApprovalRequest } from "./machine/responses.js";
 
+interface PendingNetworkReview {
+  readonly controller: AbortController;
+  readonly promise: Promise<boolean>;
+  waiters: number;
+}
+
+const pendingReviews = new WeakMap<StoredRuntimeSession, Map<string, PendingNetworkReview>>();
+
 /** The socket waits on the existing Turn. Its Response never claims another attempt. */
 export async function reviewNetworkConnection(
   session: StoredRuntimeSession,
@@ -23,6 +31,48 @@ export async function reviewNetworkConnection(
     target.environmentId !== permit.environment.id
   )
     return false;
+  let reviews = pendingReviews.get(session);
+  if (!reviews) {
+    reviews = new Map();
+    pendingReviews.set(session, reviews);
+  }
+  const key = canonicalDigest({
+    attemptId: permit.attemptId,
+    policyRevision: permit.policyRevision,
+    target,
+  });
+  let pending = reviews.get(key);
+  if (!pending) {
+    const controller = new AbortController();
+    const created: PendingNetworkReview = {
+      controller,
+      promise: performNetworkReview(session, owner, permit, target, controller.signal).finally(() => {
+        if (reviews?.get(key) === created) reviews.delete(key);
+      }),
+      waiters: 0,
+    };
+    pending = created;
+    reviews.set(key, created);
+  }
+  pending.waiters++;
+  try {
+    return await waitForNetworkReview(pending.promise, signal);
+  } finally {
+    pending.waiters--;
+    if (pending.waiters === 0 && reviews.get(key) === pending) {
+      reviews.delete(key);
+      pending.controller.abort(new Error("network request closed"));
+    }
+  }
+}
+
+async function performNetworkReview(
+  session: StoredRuntimeSession,
+  owner: RuntimeTurnAttemptOwnership,
+  permit: ExecutionPermit,
+  target: NetworkEndpointAuthority,
+  signal: AbortSignal,
+) {
   const interactionId = "network_" + randomUUID();
   const writer = session.forTurnAttempt(owner.turnId, owner.attemptEpoch);
   const result = await writer.transition({ at: new Date().toISOString(), commitId: interactionId }, (view) => {
@@ -94,4 +144,22 @@ export async function reviewNetworkConnection(
           : { replayOf: interactionId },
       );
   }
+}
+
+function waitForNetworkReview(review: Promise<boolean>, signal: AbortSignal): Promise<boolean> {
+  if (signal.aborted) return Promise.resolve(false);
+  return new Promise<boolean>((resolve, reject) => {
+    const aborted = () => resolve(false);
+    signal.addEventListener("abort", aborted, { once: true });
+    void review.then(
+      (value) => {
+        signal.removeEventListener("abort", aborted);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", aborted);
+        reject(error);
+      },
+    );
+  });
 }

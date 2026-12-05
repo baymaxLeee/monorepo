@@ -11,6 +11,7 @@ import {
   type AuthorizationMode,
   type ResponseValue,
   type SessionContextSnapshot,
+  type PersistedTurnRecoverySnapshot,
 } from "@repo/agent-runtime";
 import { createUIMessageStream, type UIMessage, validateUIMessages } from "ai";
 
@@ -93,6 +94,34 @@ export interface RunAgentInput {
   messageId?: string;
   expectedRevision: number;
   requestId: string;
+}
+
+function cloudRecoverySnapshot(input: {
+  readonly operation: Exclude<AgentRunOperation, "recovery">;
+  readonly reasoningEffort: string;
+  readonly authorizationMode: AuthorizationMode;
+  readonly capabilities: TurnCapabilities;
+  readonly activeSkillName: string | null;
+}): PersistedTurnRecoverySnapshot {
+  return {
+    schemaVersion: 1,
+    execution: {
+      operation:
+        input.operation === "regenerate-message"
+          ? "regenerate"
+          : input.operation === "interaction-response"
+            ? "interaction-response"
+            : "delivery",
+      reasoningEffort: input.reasoningEffort,
+      authorizationMode: input.authorizationMode,
+      pluginActivations: input.capabilities.plugins.plugins.map(({ activation }) => activation),
+      skills: input.capabilities.skills.map(({ id, name, description }) => ({ id, name, description })),
+      activeSkillName: input.activeSkillName,
+      clientCapabilities: input.capabilities.client,
+      instructions: null,
+      providerBinding: providerResumeBinding(input.capabilities.provider),
+    },
+  };
 }
 
 type AnyUIMessage = UIMessage<unknown, any, any>;
@@ -362,6 +391,14 @@ export async function createAgentRunResponse(
       return [{ kind: "file" as const, ref, filename: part.filename, mediaType: part.mediaType }];
     },
   );
+  const activeSkillName = submittedUser ? activatedSkillNameFromParts(submittedUser.parts) : null;
+  const recoverySnapshot = cloudRecoverySnapshot({
+    operation,
+    reasoningEffort: session.reasoningEffort,
+    authorizationMode: session.authorizationMode as AuthorizationMode,
+    capabilities: input.capabilities,
+    activeSkillName,
+  });
   const claim = await claimSessionTurn({
     sessionId: session.id,
     requestId: input.requestId,
@@ -371,6 +408,7 @@ export async function createAgentRunResponse(
     operation,
     ...(input.messageId ? { messageId: input.messageId } : {}),
     ...(deliveryParts ? { parts: deliveryParts } : {}),
+    recoverySnapshot,
   });
   if (claim.duplicate) {
     if (!claim.streaming) {
@@ -433,28 +471,18 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
     leaseToken,
   );
   await persistAgentRunPluginSnapshot(leaseToken, pluginSnapshot);
-  const frozenSkills = input.capabilities.skills.map(({ id, name, description }) => ({ id, name, description }));
-  const recoverySnapshot = {
-    schemaVersion: 1,
-    execution: {
-      operation:
-        operation === "regenerate-message"
-          ? "regenerate"
-          : operation === "interaction-response"
-            ? "interaction-response"
-            : "delivery",
+  const recoverySnapshot =
+    execution.resume?.boundary.snapshot ??
+    claim.recoverySnapshot ??
+    cloudRecoverySnapshot({
+      operation,
       reasoningEffort: input.reasoningEffort,
       authorizationMode,
-      pluginActivations: input.capabilities.plugins.plugins.map(({ activation }) => activation),
-      skills: frozenSkills,
+      capabilities: input.capabilities,
       activeSkillName: latestUser ? activatedSkillNameFromParts(latestUser.parts) : null,
-      clientCapabilities: input.capabilities.client,
-      instructions: null,
-      providerBinding: providerResumeBinding(provider),
-    },
-  } as const;
+    });
   const modelRunSettings = trackModelRunSettings(claim.modelRunSettings);
-  const activeSkillName = latestUser ? activatedSkillNameFromParts(latestUser.parts) : null;
+  const activeSkillName = recoverySnapshot.execution.activeSkillName;
   const delegation = createSessionDelegationPort(
     { sessionId: session.id, turnId: runId, attemptEpoch: Number(leaseToken.attemptEpoch) },
     delegationScheduler(toolCatalog, input.capabilities),
@@ -469,12 +497,15 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
     originalMessages: modelUiMessages,
     generateId: () => runId,
     execute: async ({ writer }) => {
-      const stopObservation = kernelSession.observeCommits((commit, view) => {
-        for (const chunk of committedSessionChunks(commit, view, runId, {
-          resolveUserFileUrl: (part) => (part.ref ? sessionFileUrl(session.id, part.ref) : undefined),
-        }))
-          writer.write(chunk);
-      });
+      const stopObservation = kernelSession.observeCommits(
+        (commit, view) => {
+          for (const chunk of committedSessionChunks(commit, view, runId, {
+            resolveUserFileUrl: (part) => (part.ref ? sessionFileUrl(session.id, part.ref) : undefined),
+          }))
+            writer.write(chunk);
+        },
+        (error) => logger.error({ err: error, sessionId: session.id, runId }, "committed Session projection failed"),
+      );
       const stored = saved.find((message) => message.id === runId);
       const prefix = stored && persistedMessageToUiMessage(stored);
       for (const chunk of replaySessionAssistant({
@@ -544,7 +575,7 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
           },
           emitContextCompaction: (event) =>
             writer.write({ type: "data-context-compaction", data: event, transient: true }),
-          expectedContextGeneration: execution.resume?.boundary,
+          expectedContextGeneration: execution.resume?.boundary.provisional ? undefined : execution.resume?.boundary,
           persistModelRunBoundary: ({ stepIndex, modelRunId, binding, provider, settings }) =>
             persistTurnRecoveryBoundary(leaseToken, {
               sessionId: session.id,
@@ -561,7 +592,7 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
               },
             }).then(() => undefined),
         });
-        if (!execution.resume)
+        if (!execution.resume || execution.resume.boundary.provisional)
           await persistTurnRecoveryBoundary(leaseToken, {
             sessionId: session.id,
             ...(await host.recoveryBinding()),
@@ -685,10 +716,18 @@ async function dispatchQueuedSession(
   toolCatalog: ToolCatalog,
   authorize: (providerId: string) => Promise<TurnCapabilities>,
 ): Promise<void> {
-  const claim = await bootCloudTurn(sessionId);
+  const session = await getSessionRecord(sessionId);
+  const capabilities = await authorize(session.providerId);
+  const snapshot = cloudRecoverySnapshot({
+    operation: "submit-message",
+    reasoningEffort: session.reasoningEffort,
+    authorizationMode: session.authorizationMode as AuthorizationMode,
+    capabilities,
+    activeSkillName: null,
+  });
+  const claim = await bootCloudTurn(sessionId, snapshot);
   if (!claim) return;
   try {
-    const capabilities = await authorize(claim.session.providerId);
     const response = await executeClaimedAgentRunResponse({
       session: claim.session,
       provider: capabilities.provider,

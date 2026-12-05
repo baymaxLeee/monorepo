@@ -4,7 +4,10 @@ import type { SessionView } from "../../protocol/session-projection/tables.js";
 import type { StoredRuntimeSession } from "../journal-session.js";
 import { receive, turnIdForDelivery } from "../machine/transitions.js";
 
-type PhysicalOwner = Pick<RuntimeTurnAttemptRecord, "ownerToken" | "settingsRevision" | "workspaceGeneration">;
+type PhysicalOwner = Pick<
+  RuntimeTurnAttemptRecord,
+  "ownerToken" | "settingsRevision" | "workspaceGeneration" | "recoverySnapshot"
+>;
 
 function nextDelivery(view: SessionView) {
   if (view.session.status !== "open" || activeTurn(view)) return undefined;

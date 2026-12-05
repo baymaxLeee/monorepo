@@ -25,6 +25,7 @@ export interface CanonicalShellCommand {
   argv: string[];
   commands: string[][];
   analyzable: boolean;
+  classificationComplete: boolean;
 }
 
 const BROAD_ALLOW_PROGRAMS = new Set([
@@ -42,6 +43,7 @@ const BROAD_ALLOW_PROGRAMS = new Set([
 ]);
 const SHELL_PROGRAMS = new Set(["bash", "sh", "zsh"]);
 const SHELL_CONTROL_PREFIXES = new Set(["!", "do", "elif", "else", "if", "then", "until", "while"]);
+const SHELL_COMPOUND_PROGRAMS = new Set(["case", "select"]);
 const MAX_DANGEROUS_COMMAND_WRAPPER_DEPTH = 8;
 
 function isOperatorStart(value: string, index: number): boolean {
@@ -170,7 +172,11 @@ function commandSubstitutions(script: string): string[] {
   return substitutions;
 }
 
-function lowerShellScript(script: string): { commands: string[][]; analyzable: boolean } {
+function lowerShellScript(script: string): {
+  commands: string[][];
+  analyzable: boolean;
+  classificationComplete: boolean;
+} {
   const executable = executableShellText(script);
   script = executable.script;
   const commands: string[][] = [];
@@ -179,6 +185,7 @@ function lowerShellScript(script: string): { commands: string[][]; analyzable: b
   let quote: "single" | "double" | null = null;
   let escaped = false;
   let analyzable = !executable.hasHeredoc;
+  let classificationComplete = true;
   const flushToken = () => {
     if (token) command.push(token);
     token = "";
@@ -240,19 +247,30 @@ function lowerShellScript(script: string): { commands: string[][]; analyzable: b
     const nested = lowerShellScript(substitution);
     commands.push(...nested.commands);
     analyzable = false;
+    classificationComplete &&= nested.classificationComplete;
   }
-  return { commands, analyzable };
+  classificationComplete &&= !commands.some((command) => {
+    const program = commandProgram(command[0]);
+    return (
+      !program ||
+      program.startsWith("$") ||
+      SHELL_COMPOUND_PROGRAMS.has(program) ||
+      command[0]?.includes("(){") === true
+    );
+  });
+  return { commands, analyzable, classificationComplete };
 }
 
 function commandsForPolicy(
   commands: readonly string[][],
   wrapperDepth = 0,
-): { commands: string[][]; analyzable: boolean } {
+): { commands: string[][]; analyzable: boolean; classificationComplete: boolean } {
   if (wrapperDepth > MAX_DANGEROUS_COMMAND_WRAPPER_DEPTH) {
-    return { commands: commands.map((command) => [...command]), analyzable: false };
+    return { commands: commands.map((command) => [...command]), analyzable: false, classificationComplete: false };
   }
   const result: string[][] = [];
   let analyzable = true;
+  let classificationComplete = true;
   for (const command of commands) {
     result.push([...command]);
     const program = command[0]?.split("/").at(-1);
@@ -263,8 +281,9 @@ function commandsForPolicy(
     const nested = commandsForPolicy(lowered.commands, wrapperDepth + 1);
     result.push(...nested.commands);
     analyzable &&= lowered.analyzable && nested.analyzable;
+    classificationComplete &&= lowered.classificationComplete && nested.classificationComplete;
   }
-  return { commands: result, analyzable };
+  return { commands: result, analyzable, classificationComplete };
 }
 
 export function canonicalizeShellCommand(command: string): CanonicalShellCommand {
@@ -274,6 +293,7 @@ export function canonicalizeShellCommand(command: string): CanonicalShellCommand
     argv: ["/bin/bash", "--noprofile", "--norc", "-c", command],
     commands: policyCommands.commands,
     analyzable: lowered.analyzable && policyCommands.analyzable,
+    classificationComplete: lowered.classificationComplete && policyCommands.classificationComplete,
   };
 }
 
@@ -297,7 +317,7 @@ function validateRule(rule: ExecPolicyRule): ExecPolicyRule {
 
 function dangerousReason(command: readonly string[], wrapperDepth = 0): string | null {
   if (wrapperDepth > MAX_DANGEROUS_COMMAND_WRAPPER_DEPTH) return "command wrapper nesting exceeds safety limit";
-  const program = command[0]?.split("/").at(-1);
+  const program = commandProgram(command[0]);
   if (!program) return null;
   if (program === "rm") {
     const args = command.slice(1);
@@ -346,7 +366,22 @@ function dangerousReason(command: readonly string[], wrapperDepth = 0): string |
       if (reason) return reason;
     }
   }
+  if (SHELL_COMPOUND_PROGRAMS.has(program) || command[0]?.includes("(){")) {
+    for (let index = 1; index < command.length; index++) {
+      const nestedProgram = commandProgram(command[index]);
+      if (!nestedProgram || !["env", "rm", "sh", "bash", "zsh", "sudo", "trap"].includes(nestedProgram)) continue;
+      const reason = dangerousReason(command.slice(index), wrapperDepth + 1);
+      if (reason) return reason;
+    }
+  }
   return null;
+}
+
+function commandProgram(value: string | undefined): string | undefined {
+  return value
+    ?.split("/")
+    .at(-1)
+    ?.replace(/^[({]+|[)}]+$/gu, "");
 }
 
 function fallbackDecision(
@@ -414,6 +449,13 @@ export class ExecPolicy {
         : { ...fallbackDecision(command, authorization), rule: null };
       bypassRequested &&= candidate.rule?.decision === "allow" && candidate.rule.bypassSandbox === true;
       if (DECISION_WEIGHT[candidate.decision] > DECISION_WEIGHT[selected.decision]) selected = candidate;
+    }
+    if (!canonical.classificationComplete && selected.decision === "allow" && selected.rule === null) {
+      selected = {
+        decision: authorization.mode === "full-access" ? "forbidden" : "prompt-user",
+        reason: "shell control flow cannot be classified safely",
+        rule: null,
+      };
     }
 
     let commandRequirement: ExecApprovalRequirement;

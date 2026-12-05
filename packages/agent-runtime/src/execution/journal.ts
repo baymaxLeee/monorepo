@@ -1,5 +1,6 @@
 import type { RuntimeContextCheckpointWrite } from "../context/history.js";
 import type { CommitLine, ErrorInfo, Fact, StoredLine } from "../protocol/session-events/index.js";
+import type { PersistedTurnRecoverySnapshot } from "../session/recovery/checkpoint.js";
 
 export interface RuntimeSessionCommit {
   /** Stable across retries of this logical write. */
@@ -51,6 +52,7 @@ export interface RuntimeTurnAttemptRecord {
   readonly workspaceGeneration: string;
   readonly status: "preparing" | "running";
   readonly startedAt: string;
+  readonly recoverySnapshot?: PersistedTurnRecoverySnapshot;
 }
 
 export interface RuntimeTurnAttemptSettlement {

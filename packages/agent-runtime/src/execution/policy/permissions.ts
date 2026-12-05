@@ -147,7 +147,10 @@ export function compilePermissionProfile(
         },
       };
     case BUILT_IN_PERMISSION_PROFILE_DANGER_FULL_ACCESS:
-      return { id, profile: { type: "disabled" } };
+      return {
+        id,
+        profile: { type: "managed", fileSystem: { type: "unrestricted" }, network: { type: "public" } },
+      };
     default: {
       const profile = context.profiles?.[id];
       if (!profile) throw new Error(`unknown permission profile: ${id}`);

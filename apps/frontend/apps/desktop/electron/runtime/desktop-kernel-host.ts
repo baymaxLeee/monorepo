@@ -11,7 +11,7 @@ import {
   compilePermissionProfile,
   createMediaToolManifests,
   createModelApprovalReviewer,
-  createModelRun,
+  executeSessionModelRun,
   executionPolicyRevision,
   callPolicySettingsRevision,
   createModelStreamRetryPolicy,
@@ -24,9 +24,6 @@ import {
   modelAttachmentProjection,
   resolveContextWindow,
   RUNTIME_CONTEXT_PROJECTION_VERSION,
-  recordModelResult,
-  type ModelStepEvent,
-  ModelRunPreview,
   projectModelCatalog,
   runtimeTokenUsage,
   RuntimeContextChangeExecution,
@@ -36,7 +33,7 @@ import {
   type ContextCompactionEvent,
   type InstructionContributions,
   type ResolvedPluginSet,
-  type CodexSessionServices,
+  CodexTurnServices,
   type ResolvedTurnPluginSnapshot,
   type RuntimeModelRunResult,
   type SessionRuntimeExecutionHost,
@@ -76,7 +73,6 @@ export interface DesktopKernelHostInput {
   readonly plugins: {
     load(snapshot: ResolvedTurnPluginSnapshot, context: AgentPluginContext): Promise<ResolvedPluginSet>;
   };
-  readonly services: CodexSessionServices;
   /** The same durable Task/ChildSession port used by every local Session,
    * including Sessions that were themselves spawned as children. */
   readonly delegation: DelegationControlPort<Record<string, never>>;
@@ -247,6 +243,7 @@ export class DesktopKernelHost
       workspaceRoot: input.sessionSnapshot.workspace,
     });
     const permission = permissionProfileForAuthorizationMode(settings.authorizationMode, workspacePermission.profile);
+    const services = new CodexTurnServices();
     const frozenSettings: SessionRuntimeFrozenSettings = {
       authorizationMode: settings.authorizationMode,
       workspacePermissionProfile: workspacePermission.profile,
@@ -263,7 +260,7 @@ export class DesktopKernelHost
         },
         () => input.signal,
       ),
-      sessionServices: input.services,
+      turnServices: services,
     };
     const { environment, executionManifests } = localExecutionTools(
       { workspace: input.sessionSnapshot.workspace, authorizationMode: settings.authorizationMode },
@@ -290,9 +287,10 @@ export class DesktopKernelHost
       reviewerBinding,
     );
     hostRef.current = host;
+    host.#resources.defer(() => services.close());
     host.#resources.defer(() => pluginSet.dispose());
     try {
-      if (input.recoveryBoundary)
+      if (input.recoveryBoundary && !input.recoveryBoundary.provisional)
         host.validateRecoveryBinding(await host.recoveryBinding(input.recoveryBoundary.historyRevision));
       else await host.persistRecoveryBoundary(-1, null);
       return host;
@@ -447,7 +445,6 @@ export class DesktopKernelHost
           messages = appendWorkspaceChangeEvent(messages, [...workspaceObservation.paths]);
         }
 
-        let step: ModelStepEvent | undefined;
         const runSignal = signal ?? this.#input.signal;
         const modelRetry = createModelStreamRetryPolicy({
           signal: runSignal,
@@ -463,44 +460,38 @@ export class DesktopKernelHost
               }
             : {}),
         });
-        const agent = createModelRun({
-          id: "desktop-model-run",
-          model,
-          tools: modelCatalog.tools,
-          activeTools: modelCatalog.activeTools,
-          toolOrder: modelCatalog.toolOrder,
-          maxOutputTokens: this.#config.maxOutputTokens,
-          maxRetries: 0,
-          middleware: [modelRetry.middleware],
-          instructions: this.#instructions,
-          onStepEnd: (event) => {
-            step = event;
+        return executeSessionModelRun({
+          sessionId: this.#input.sessionSnapshot.id,
+          turnId: this.#input.sessionSnapshot.turnId!,
+          stepNumber,
+          messages,
+          signal: runSignal,
+          publishChunk: this.#input.emit,
+          onOutput,
+          modelRun: {
+            id: "desktop-model-run",
+            model,
+            tools: modelCatalog.tools,
+            activeTools: modelCatalog.activeTools,
+            toolOrder: modelCatalog.toolOrder,
+            maxOutputTokens: this.#config.maxOutputTokens,
+            maxRetries: 0,
+            middleware: [modelRetry.middleware],
+            instructions: this.#instructions,
+          },
+          publish: async ({ result, preview }) => {
+            await preview.publish(
+              result.toUIMessageStream({
+                sendSources: true,
+                sendStart: false,
+                sendFinish: false,
+                generateMessageId: () => this.#input.sessionSnapshot.turnId!,
+                onError: (error) => (error instanceof Error ? error.message : String(error)),
+              }),
+              signal,
+            );
           },
         });
-        const result = await agent.stream({ messages, abortSignal: runSignal });
-        const stream = result.toUIMessageStream({
-          sendSources: true,
-          sendStart: false,
-          sendFinish: false,
-          generateMessageId: () => this.#input.sessionSnapshot.turnId!,
-          onError: (error) => (error instanceof Error ? error.message : String(error)),
-        });
-        const preview = new ModelRunPreview(
-          `${this.#input.sessionSnapshot.turnId}:model:${stepNumber}`,
-          this.#input.emit,
-          onOutput,
-        );
-        await preview.publish(stream, signal);
-        if (step === undefined) throw new Error("single Desktop ModelRun ended without a provider step result");
-        const modelResult = recordModelResult(
-          this.#input.sessionSnapshot.id,
-          this.#input.sessionSnapshot.turnId!,
-          stepNumber,
-          step,
-          preview,
-          modelCatalog.tools,
-        );
-        return modelResult;
       },
     };
   }

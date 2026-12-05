@@ -7,6 +7,7 @@ import { z } from "zod";
 
 import { resolveContextWindow } from "./budget.js";
 import { COMPACTION_STATE_VERSION } from "./compaction/compactor.js";
+import { retainUserText } from "./compaction/replacement.js";
 import { appendWorkspaceChangeEvent } from "./environment.js";
 import { projectRuntimeContext as projectRuntimeContextImpl, type RuntimeContextCheckpointWrite } from "./history.js";
 import { estimateTextTokens } from "./token-estimate.js";
@@ -153,6 +154,56 @@ test("local checkpoint replay rehydrates retained files through the canonical mo
   assert.equal(file?.type, "file");
   assert.equal(file.mediaType, "image/png");
   assert.match(JSON.stringify(file.data), /aA==/);
+});
+
+test("checkpoint replay hydrates only the bounded retained user suffix", async () => {
+  let hydrated = 0;
+  const messages = [
+    ...Array.from({ length: 100 }, (_, index) => message(`old-${index}`, `${index}:${"x".repeat(800)}`)),
+    message("recent", "continue"),
+  ];
+  const result = await projectRuntimeContext({
+    messages,
+    model: compactionModel("unused"),
+    limits: { contextWindow: 8_000, maxOutputTokens: 1_000 },
+    checkpoint: {
+      revision: 1,
+      coveredThroughMessageId: "old-99",
+      state: { version: COMPACTION_STATE_VERSION, summary: "summary" },
+    },
+    prepareRecent: async (selected) => {
+      hydrated += selected.length;
+      return selected;
+    },
+    saveCheckpoint: async () => assert.fail("unexpected compaction"),
+  });
+  assert.ok(result.messages.length < 20);
+  assert.ok(hydrated < 20, `hydrated ${hydrated} messages before retaining fewer than 20`);
+});
+
+test("truncating retained multimodal input preserves text and file order", () => {
+  const retained = retainUserText(
+    [
+      {
+        role: "user",
+        content: [
+          { type: "text", text: `before-${"a".repeat(2_000)}` },
+          { type: "file", data: new URL("file:reference"), mediaType: "text/plain", filename: "reference.txt" },
+          { type: "text", text: `after-${"b".repeat(2_000)}` },
+        ],
+      } satisfies ModelMessage,
+    ],
+    1,
+    300,
+  );
+  const content = retained.selected[0]?.content;
+  assert.ok(Array.isArray(content));
+  assert.deepEqual(
+    content.map((part) => part.type),
+    ["text", "file", "text"],
+  );
+  assert.match(content[0]?.type === "text" ? content[0].text : "", /before/);
+  assert.match(content[2]?.type === "text" ? content[2].text : "", /^b+$/);
 });
 
 test("compacts completed history, installs its checkpoint, and preserves the current input", async () => {

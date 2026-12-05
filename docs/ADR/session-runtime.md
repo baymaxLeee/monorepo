@@ -36,7 +36,7 @@ flowchart LR
 
 ## 交互 loop 与 Workflow 边界
 
-每个 Turn 由 shared `SessionProgram` 的 durable projection 驱动，不是 Workflow run。`SessionProgram.next()` 是唯一 next-action owner；每个 `invoke-model` action 只调用一次 AI SDK 模型采样，再把官方 ToolCall part 接纳为 Runtime Call，由下一次 Kernel decision 调度 executor。AI SDK 内部的 `step` 只存在于 model adapter 边界，不拥有循环，也不进入 Runtime 领域或表名。AI SDK/provider 自己完成 provider tools，本地工具和阻塞 Interaction 则由 shared Runtime 持久化、调度和恢复。Host 只实现 journal、model transport、Effect executor、lease/fencing 和 UI sink；Delivery、context projection/compaction、tool admission 与 semantic finalization 由 shared Kernel 拥有。浏览器断线只影响订阅，不改变已经受理的 Turn。
+每个 Turn 由 shared `SessionProgram` 的 durable projection 驱动，不是 Workflow run。`SessionProgram` 是内部唯一 next-action owner，公开 `SessionRuntimeHandle` 只允许宿主运行完整 `run()`；每个 `invoke-model` action 通过共享 ModelRun adapter 只调用一次 AI SDK 模型采样，再把官方 ToolCall part 接纳为 Runtime Call，由下一次 Kernel decision 调度 executor。AI SDK 内部的 `step` 只存在于 model adapter 边界，不拥有循环，也不进入 Runtime 领域或表名。AI SDK/provider 自己完成 provider tools，本地工具和阻塞 Interaction 则由 shared Runtime 持久化、调度和恢复。Host 只实现 journal、model transport、Effect executor、lease/fencing 和 UI sink；Delivery、context projection/compaction、tool admission 与 semantic finalization 由 shared Kernel 拥有。浏览器断线只影响订阅，不改变已经受理的 Turn。
 
 Workflow 只用于必须跨进程、重启、部署或长等待继续的 durable operation；它不承载整个 Agent loop。durable operation 可以被 detached Job 消费，也可以由当前 tool call 持续附着直到终态。图片和视频生成采用后者：`generate_images` / `generate_video` 用稳定 owner identity 提交一次任务，断流后读取同一任务并重新订阅，直到生成结果发布为普通 Session file 才向模型一次性返回终态 `ToolOutcome`；它们没有模型可见的进度协议。模型在调用前用 `ask_user` 补齐缺失选择；Runtime 不再维护 storyboard、production projection、审批工作台或“提交后先跳过工具结果”的特殊路径。不得为了“可能耗时”把普通工具或整个 Agent loop 包进 Workflow，也不引入 `WorkflowAgent`。
 
@@ -52,7 +52,7 @@ Job admission 与 dispatch intent 必须在同一 Runtime 事务提交；worker 
 
 Runtime 内部 API 以 `/v1/sessions` 为根，由受信上层 App 的 workload identity 调用。Session 只保存 messages、run/stream 状态、工具结果、文件/Artifact 引用与执行关系；用户 memory、租户配额和产品领域状态不属于 Runtime Session。
 
-一个宿主对象可以映射一个 Runtime Session；对 Web Chat 而言，该宿主对象是 product conversation。Runtime 不保存或理解 conversation 聚合，Session 才是全部执行事实的聚合根。messages、Turn、工具、审批、Job 与 workspace 都归属于 Session；独立状态机、分表或局部版本控制不改变归属。Chat 的 product conversation 是产品入口与展示投影，不是第二份执行会话。上层 App 根据自己的 tenant/workspace/user 模型校验映射与 membership；Runtime 只校验 workload caller、Session 关联和宿主签发的细粒度 capability，不接收或持久化这些业务 scope。
+一个宿主对象可以映射一个 Runtime Session；对 Web Chat 而言，该宿主对象是 product conversation。Runtime 不保存或理解 conversation 聚合，Session 才是全部执行事实的聚合根。messages、Turn、工具、审批、Job 与 workspace 都归属于 Session；独立状态机、分表或局部版本控制不改变归属。Chat 的 product conversation 是产品入口与展示投影，不是第二份执行会话。由外部 conversation identity 确定性派生的 Runtime Session ID 使用 128-bit digest，不以短哈希承担跨产品身份隔离。上层 App 根据自己的 tenant/workspace/user 模型校验映射与 membership；Runtime 只校验 workload caller、Session 关联和宿主签发的细粒度 capability，不接收或持久化这些业务 scope。
 
 Chat 继续向浏览器提供 `/conversations` 产品 API：
 
@@ -75,7 +75,7 @@ Runtime 必须提供按 Session 查询持久化 messages 的能力，包含稳�
 
 持久化历史在没有在线 worker 或没有活跃 HTTP 流时仍可查询。Delivery、ContentPart、Call 与 CallResult 是语义事实，UIMessage 是它们的确定性读取投影，实时 delta 只是传输；delta 不成为新消息。复用官方消息协议，遵守 [stream 契约](../../schemas/streaming/chat-uimessage-stream.md)。浏览器断线后先从在线 attempt 的 materialized snapshot 接回 live SSE；本地 hub 缺失则从 PostgreSQL commit journal 同步到终态。两者都是传输/语义恢复，不能描述成恢复旧 Agent 进程栈。
 
-materialized step snapshot、分支 revision 与终态必须一致衔接；查询竞争通过下一次权威补读覆盖，不从不完整 delta 猜测消息。Session revision 保护历史结构，不能让每个 token/Job 进度推进用户命令的共同前置条件。幂等查询先于新操作的版本检查，同键异参拒绝。
+materialized step snapshot、分支 revision 与终态必须一致衔接；查询竞争通过下一次权威补读覆盖，不从不完整 delta 猜测消息。Session revision 保护历史结构，不能让每个 token/Job 进度推进用户命令的共同前置条件。请求 admission 持久化 canonical request fingerprint；幂等查询先于新操作的版本检查，同一 `request_id` 只有 fingerprint 相同才返回原结果，同键异参拒绝。
 
 同一 Session 最多一个 active Turn。直接发送、排队领取和分叉导入都由共享核心根据 Session 与 Delivery 生成 32 位 Turn ID。回执进入父 Session 的收件箱，在父 Turn 的 Call 和 Interaction 处理完后送入模型。父 Turn 已结束时，回执等待下一次显式输入。每个 Turn 的首次可见回复前，定向补充可中断尚未发出工具调用的采样。Turn 结束后，两端都由共享领取逻辑检查队列。steer 进入明确目标 Turn 的 inbox，queue 等待后续 Turn，二者不自动互换；accepted 不等于 delivered。待答工具或 Interaction 恢复同一 Turn。客户端只提交当前 waiting subject 的结构化 settlement，不能提交 server tool result、完整 assistant message 或覆盖 `toolCallId`。已提交的 UIMessage parts 始终以 journal 为权威。进程失联后旧 owner 的迟到写入由租约/执行代际拒绝。
 
@@ -83,11 +83,11 @@ materialized step snapshot、分支 revision 与终态必须一致衔接；查�
 
 一个用户任务始终保持唯一 `session_turns.id`。Interaction settlement 不新建 Turn，也不依赖浏览器重放 assistant message；它唤醒持久 parked work，并在需要新进程 owner 时追加 `session_turn_attempts.attempt_epoch`。`session_model_runs` 与 `session_calls` 保存模型签发事实， `session_execution_attempts` 保存实际执行 owner 和 authority。lease、execution 和 workspace writer 绑定当前物理 attempt；只有匹配 subject、clearance 和 epoch 的 settlement 可以推进 waiting Turn。
 
-每个 attempt 在执行前写入不可变、无 secret 的 `session_turn_recovery_boundaries`：`boundary_ordinal=-1` 是 attempt 入口，非负值是在每次模型请求前冻结的精确 step。它绑定 Session、history item/revision/digest、instruction/tool catalog/workspace digest、compactor version、remote binding，以及 provider/model、operation、reasoning、skills/plugin activation、单一 `authorizationMode`、非授权性 client capability 和 assistant item identity。tenant/workspace/user、派生的 sandbox profile 或产品 auth scope 不进入 boundary；secret-bearing capability 由宿主在恢复前重新解析或签发。
+Turn admission 在同一事务写入 Delivery、Turn、physical attempt 和不可变、无 secret 的 `recoverySnapshot`。它保证 accepted 请求即使在 Host 准备前崩溃，也能被新 owner 识别为 provisional recovery，而不是因缺失 boundary 直接失败。宿主续期 secret-bearing capability、准备或重绑 workspace 并得到当前 generation 后，必须在首次模型或 Effect 前写入完整 `session_turn_recovery_boundaries`：`boundary_ordinal=-1` 是 attempt 入口，非负值是在每次模型请求前冻结的精确 step。完整 boundary 绑定 Session、history item/revision/digest、instruction/tool catalog/workspace digest、compactor version、remote binding，以及 provider/model、operation、reasoning、skills/plugin activation、单一 `authorizationMode`、非授权性 client capability 和 assistant item identity。tenant/workspace/user、派生的 sandbox profile 或产品 auth scope 不进入 snapshot/boundary；secret-bearing capability 由宿主在恢复前重新解析或签发。
 
 Call 的稳定身份是 `(turn_id, call_id)`。executor 在进入 host code 前以当前 lease 原子 claim effect，并把 execution attempt 关联到不可变 Call。完整 canonical input digest 负责身份判等，redacted input 只用于观察。completed Call 可跨物理 attempt 返回已持久化结果；tool/input/authority 不一致直接冲突，任何结果未知的 started effect 都不能执行第二次。
 
-`reconcileOrphanedRuns()` / Desktop startup recovery 对失去 owner 的 Turn 先锁定 journal owner、latest attempt 和 Effect 状态。physical reconciler 只能做 ownership/fencing 与资源清理，不能自行选择语义下一步：
+`reconcileOrphanedRuns()` / Desktop startup recovery 对失去 owner 的 Turn 先锁定 journal owner、latest attempt 和 Effect 状态。Cloud replacement owner 必须先完成旧 workspace finalization/reconciliation，再刷新新 attempt 的 workspace digest 和完整 boundary，最后才进入 Kernel；旧 finalization 失败不能被吞掉后继续使用 stale generation。physical reconciler 只能做 ownership/fencing 与资源清理，不能自行选择语义下一步：
 
 1. waiting Interaction 保持稳定等待；周期 orphan scan 不把它变成新的执行；
 2. 旧 attempt 必须通过 exact epoch 的原子 ownership check 提交 interrupted/refused terminal facts；
@@ -97,7 +97,7 @@ Call 的稳定身份是 `(turn_id, call_id)`。executor 在进入 host code 前�
 
 恢复 runner 只接受已经事务 claim 的 physical attempt。它要求上层宿主续期 `TurnCapabilities`，并在 context projection 前验证 provider、plugin、skill、instruction、tool catalog、workspace、compactor 和 remote generation。它不透明续接旧 JavaScript、provider stream、进程或 shell，也不产生 `resume-next-step` / `regenerate-model` 私有命令。
 
-Desktop 使用 SQLite 实现同一 journal 与 interrupted-attempt ownership contract；Cloud 使用 PostgreSQL 实现相同 contract。浏览器断线仍只释放订阅；持久取消先阻止新执行，再传播 AbortSignal 和清理责任。
+Desktop 使用 SQLite 实现同一 journal 与 interrupted-attempt ownership contract；Cloud 使用 PostgreSQL 实现相同 contract。浏览器断线仍只释放订阅；显式 Stop 从 journal 中的 active Turn 判断所有权，包含等待子任务但没有 open Interaction 的 parked Turn。持久取消先在 Session-row ownership 下阻止 replacement/新执行，再传播 AbortSignal 和清理责任；若等待态在竞争中换了 attempt，取消方重读当前 owner，而不是把 stale-epoch 失败当作已经停止。
 
 ## Sandbox 边界
 
@@ -121,7 +121,7 @@ Runtime PostgreSQL 从 `v1.0.0.0` 基线顺序应用版本迁移。它一次建�
 
 云端 PostgreSQL 和桌面 SQLite 使用同一份[持久化契约](../../schemas/runtime/persistence-core.json)。`session_commits` 按 Session 内的位置追加，一次状态转换的事实在同一事务提交。Turn、ModelRun、Call、Interaction 和正文的关系投影随提交更新。UIMessage 和 transcript 从这些事实重建。
 
-活跃 Session 在共享的 [SessionProjectionContext](../../packages/agent-runtime/src/session/live-projection.ts) 中保留已提交视图与下一条 position。宿主读取数据库头部，按游标补读其他 writer 提交的后缀；首次打开或读取早于当前游标的位置时，从头校验连续性与 digest。一次追加由同一个 reducer 产生新视图和实际变动的行，包括 ModelRun 对 Turn 的计数、工具调用关联和子会话投递坐标。宿主在原有 ownership 和 position 校验下提交 journal 与这些行，事务成功后公布视图。失败时仍可从上次提交的位置重试。
+活跃 Session 在共享的 [SessionProjectionContext](../../packages/agent-runtime/src/session/live-projection.ts) 中保留已提交视图与下一条 position。宿主读取数据库头部，按游标补读其他 writer 提交的后缀；首次打开或读取早于当前游标的位置时，从头校验连续性与 digest。一次追加由同一个 reducer 产生新视图和实际变动的行，包括 ModelRun 对 Turn 的计数、工具调用关联和子会话投递坐标。宿主在原有 ownership 和 position 校验下提交 journal 与这些行，事务成功后公布视图。commit observer 或 transport publication 失败通过独立错误通道报告，不能逆转 durable commit 或让调用方误以为 append 失败；失败时仍可从上次已知位置补读。
 
 这里沿用 Eve `2a0e63c44` 的 `harness/session-machine/current.ts::recordPublishedLine` 及 `execution/publish-session-events.ts::reconcilePublishedSessionLines` 的实时推进与后缀对账；Codex `8e5955ebab` 的 `core/src/session/mod.rs::record_conversation_items` 与 `session/rollout_reconstruction.rs::reconstruct_rollout` 区分运行态历史与恢复重建。pi `edfe6b2ef` 的 `core/session-manager.ts::_appendEntry` 在写入失败时恢复索引。此处的数据库提交同时保护语义事实和查询投影，完整历史供分支与审计读取。当前进程的投影可随 Session 上下文释放。
 
@@ -133,7 +133,7 @@ Session 当前设置、Turn 下一次采样的设置和已执行 ModelRun 的设
 
 Cloud 恢复事务与 journal 写入事务都先锁定同一条 Session，再读取或锁定 Turn、attempt 和 lease。等待恢复不能先占住正在提交的 Turn 行。
 
-`recovery boundary` 是以上权威行在 attempt admission、每次 ModelRun 前及物理 attempt 进入等待时冻结的 reconstruction snapshot，不复制 UIMessage transcript 或第二份可变状态机。云端先完成 sandbox 文件发布，再将当前历史和文件摘要与 waiting 状态写入同一事务。响应接手时继承这个等待点。恢复时交叉核对 Turn/attempt/journal/effect 与最后一个完整 boundary，并在进入模型前重新计算 context generation；stream chunk、Redis replay、provider response id、PID 与 Sandbox session id 都不能成为恢复真源。UIMessage 从 commit、Delivery、ContentPart、Call 与 CallResult 投影；客户端不能反向写入这份投影。
+admission `recoverySnapshot` 与完整 `recovery boundary` 都是上述权威行的 reconstruction snapshot，不复制 UIMessage transcript 或第二份可变状态机：前者与 physical attempt 原子持久化，仅用于完成 Host 准备；后者在 attempt 入口、每次 ModelRun 前及物理 attempt 进入等待时冻结，才允许模型或 Effect 继续。云端先完成 sandbox 文件发布，再将当前历史和文件摘要与 waiting 状态写入同一事务。响应接手时继承这个等待点。恢复时交叉核对 Turn/attempt/journal/effect 与最后一个完整 boundary，并在进入模型前重新计算 context generation；stream chunk、Redis replay、provider response id、PID 与 Sandbox session id 都不能成为恢复真源。UIMessage 从 commit、Delivery、ContentPart、Call 与 CallResult 投影；客户端不能反向写入这份投影。
 
 一个用户任务只有一个 `session_turns.id`。Interaction settlement 沿用该身份；只有更换物理 owner 时才追加 `session_turn_attempts`。`session_model_runs`、`session_calls`、`session_execution_attempts` 和 `session_effects` 不允许恢复时把 terminal row 重置为 running；相同 identity 的异参写入直接冲突，unknown effect 只有对账或显式新操作可以推进。
 

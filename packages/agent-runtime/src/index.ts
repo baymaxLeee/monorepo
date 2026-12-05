@@ -2,7 +2,7 @@ export { callPolicySettingsRevision, executionPolicyRevision } from "./execution
 export { importedSessionHistory, importSessionFork } from "./session/history.js";
 export { ActiveStreamProjection } from "./projection/active-stream.js";
 export { projectToolSources } from "./tools/research/source-stream.js";
-export { createModelRun } from "./execution/session/model-call.js";
+export { executeSessionModelRun } from "./execution/session/model-transport.js";
 export { RuntimeContextChangeExecution } from "./session/context-execution.js";
 export type { ModelRunSettings } from "./execution/session/model-call-settings.js";
 export {
@@ -250,7 +250,6 @@ export {
   committedSessionChunks,
   sessionTitleChunk,
   replaySessionAssistant,
-  ModelRunPreview,
   projectSessionInteractionBindings,
   projectSessionUIMessages,
   projectRuntimeUserParts,
@@ -273,12 +272,6 @@ export type * from "./protocol/session-events/index.js";
 export { emptySessionView, foldLine, foldLines } from "./protocol/session-projection/index.js";
 export type * from "./protocol/session-projection/index.js";
 export {
-  executionPermit,
-  assertPermittedAction,
-  type ExecutionPermit,
-  type ExecutionPolicyDecision,
-} from "./execution/authorization/permit.js";
-export {
   commitTransitions,
   fact,
   toCommitLine,
@@ -286,10 +279,7 @@ export {
   transition,
   type Transition,
 } from "./session/machine/commit.js";
-export { claimEffect, settleEffect, type ClaimEffectResult } from "./session/machine/effects.js";
-export { activePermissionGrants, revokePermission } from "./session/machine/permissions.js";
 export {
-  admitAndSettleResponse,
   APPROVAL_ACCEPT_OPTION_ID,
   APPROVAL_DECLINE_OPTION_ID,
   canonicalApprovalRequest,
@@ -348,7 +338,7 @@ export {
   type SandboxAttemptResult,
 } from "./execution/unified-exec/sandbox-attempt.js";
 export { createCodexToolManifests, type CodexHostFileSystem, type CodexHostTools } from "./execution/tools/registry.js";
-export { CodexSessionServices } from "./execution/unified-exec/session-services.js";
+export { CodexTurnServices } from "./execution/unified-exec/turn-services.js";
 export { ProcessManager } from "./execution/unified-exec/process-manager.js";
 export { type ProcessIO } from "./execution/unified-exec/command-sessions.js";
 
@@ -376,8 +366,6 @@ export { startTurnTimer } from "./execution/timing.js";
 
 export { turnRequester, subjectTurn } from "./protocol/session-projection/selectors.js";
 
-export { planExecution } from "./session/machine/attempts.js";
-
 export { finalizeSessionTree, type SessionCleanupHost, settleOwnedTurn } from "./session/program/finalization.js";
 export { errorInfo as runtimeErrorInfo } from "./session/machine/facts.js";
 
@@ -386,7 +374,5 @@ export { modelRunOutcome } from "./session/execution.js";
 export { turnInputs } from "./protocol/session-projection/selectors.js";
 
 export { callModelRun } from "./protocol/session-projection/selectors.js";
-
-export { recordModelResult, type ModelStepEvent } from "./execution/session/model-result.js";
 
 export { SessionProjectionContext, replaySessionCommits } from "./session/live-projection.js";

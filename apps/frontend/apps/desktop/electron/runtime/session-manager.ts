@@ -30,7 +30,6 @@ import {
   readDelegatedTaskTrace,
   type DelegationControlPort,
   finalizeInterruptedMessages,
-  CodexSessionServices,
   type WebSearchInput,
   type WebSearchOutput,
   compilePermissionProfile,
@@ -38,6 +37,7 @@ import {
   canonicalDigest,
   StoredRuntimeSession,
   RuntimeTurnAttemptOwnershipConflictError,
+  type PersistedTurnRecoverySnapshot,
 } from "@repo/agent-runtime";
 import type { UIMessage, UIMessageChunk } from "ai";
 
@@ -149,12 +149,36 @@ function failureMessage(error: unknown, fallback: string) {
   return fallback;
 }
 
+function desktopRecoverySnapshot(
+  session: LocalSessionSnapshot,
+  settings: ReturnType<LocalJournal["settings"]>,
+  operation: PersistedTurnRecoverySnapshot["execution"]["operation"],
+): PersistedTurnRecoverySnapshot {
+  return {
+    schemaVersion: 1,
+    execution: {
+      operation,
+      reasoningEffort: settings.reasoningEffort ?? "none",
+      authorizationMode: settings.authorizationMode,
+      pluginActivations: session.pluginActivations as never,
+      skills: [],
+      activeSkillName: null,
+      clientCapabilities: session.clientCapabilities as Readonly<Record<string, unknown>> | undefined,
+      instructions: null,
+      providerBinding: {
+        id: settings.providerId,
+        model: settings.model,
+        supportsImageInput: true,
+      },
+    },
+  };
+}
+
 export class DesktopSessionManager {
   readonly journal: LocalJournal;
   readonly store: DesktopSessionStore;
   private readonly plugins: NonNullable<DesktopSessionOptions["pluginLoader"]>;
   private readonly workspaces: LocalWorkspaces;
-  private readonly sessions = new Map<string, { policy: string; services: CodexSessionServices }>();
   private active = new Map<string, ActiveRun>();
   private readonly admissions = new Map<string, Promise<unknown>>();
   private readonly waitingSegments = new Map<string, ActiveRun["segment"]>();
@@ -511,7 +535,7 @@ export class DesktopSessionManager {
       const targetDelivery =
         "deliveryId" in targetTurn.cause ? projection.view.deliveries[targetTurn.cause.deliveryId] : undefined;
       if (action.type === "regenerate" && !targetDelivery?.parts) throw new Error("重新生成缺少原始用户投递");
-      await select(targetTurn.follows);
+      const changeId = `history_${randomUUID()}`;
       const deliveryId = randomUUID();
       const turnId = turnIdForDelivery(id, deliveryId);
       const attemptEpoch = this.journal.nextAttemptEpoch(id, turnId);
@@ -524,21 +548,32 @@ export class DesktopSessionManager {
           attemptEpoch,
           operation: action.type === "edit" ? "delivery" : "regenerate",
           ownerToken: randomUUID(),
-          historyRevision: 0,
+          historyRevision: projection.position,
           settingsRevision: settings.revision,
           nextSettingsRevision: settings.revision,
           workspaceGeneration: canonicalDigest(sessionSnapshot.workspace),
+          recoverySnapshot: desktopRecoverySnapshot(
+            sessionSnapshot,
+            settings,
+            action.type === "edit" ? "delivery" : "regenerate",
+          ),
           status: "running",
           startedAt,
         },
         (view) =>
-          SessionCommands.admitTurn(view, {
-            turnId,
-            delivery: {
-              deliveryId,
-              parts: action.type === "edit" ? runtimeUserParts(action.parts) : targetDelivery!.parts!,
-              principal: { type: "user", id: "desktop-user" },
-              source: action.type === "edit" ? { channel: "desktop" } : { control: `regenerate:${targetTurn.turnId}` },
+          SessionCommands.replaceHistoryAndAdmitTurn(view, {
+            changeId,
+            selectedTurnId: targetTurn.follows,
+            admission: {
+              turnId,
+              follows: targetTurn.follows,
+              delivery: {
+                deliveryId,
+                parts: action.type === "edit" ? runtimeUserParts(action.parts) : targetDelivery!.parts!,
+                principal: { type: "user", id: "desktop-user" },
+                source:
+                  action.type === "edit" ? { channel: "desktop" } : { control: `regenerate:${targetTurn.turnId}` },
+              },
             },
           }),
       );
@@ -578,6 +613,11 @@ export class DesktopSessionManager {
           settingsRevision: settings.revision,
           nextSettingsRevision: settings.revision,
           workspaceGeneration: canonicalDigest(current.workspace),
+          recoverySnapshot: desktopRecoverySnapshot(
+            { ...current, clientCapabilities: structuredClone(clientCapabilities) },
+            settings,
+            "delivery",
+          ),
           status: "running",
           startedAt,
         },
@@ -632,9 +672,12 @@ export class DesktopSessionManager {
       const settings = this.journal.settings(id);
       const attemptEpoch = this.journal.nextAttemptEpoch(id, turnId);
       const startedAt = new Date().toISOString();
-      const stopObservation = session.observeCommits((commit, view) => {
-        for (const chunk of committedSessionChunks(commit, view, turnId)) this.emitStreamChunk(id, chunk);
-      });
+      const stopObservation = session.observeCommits(
+        (commit, view) => {
+          for (const chunk of committedSessionChunks(commit, view, turnId)) this.emitStreamChunk(id, chunk);
+        },
+        (error) => this.options.emit({ type: "runtime-error", message: failureMessage(error, "本地会话投影发布失败") }),
+      );
       try {
         const result = await session.respondToInteractionWithTurnAttempt(
           command,
@@ -707,16 +750,10 @@ export class DesktopSessionManager {
     const sessionSnapshot = this.get(id);
     const current = this.journal.settings(id);
     if (current.authorizationMode === authorizationMode) return;
-    const active = this.active.has(id);
-    const session = active || sessionSnapshot.status === "waiting" ? undefined : this.sessions.get(id);
     const revision = this.journal.appendSettings(id, current.revision, { ...current, authorizationMode });
     const updated = { ...sessionSnapshot, authorizationMode };
     Object.assign(sessionSnapshot, updated);
     this.emitSessionSettings(updated, "next-step", revision.toString());
-    if (session) {
-      this.sessions.delete(id);
-      await session.services.close();
-    }
   }
   async setModelBinding(id: string, providerId: string, reasoningEffort: ReasoningEffort) {
     const sessionSnapshot = this.get(id);
@@ -784,12 +821,6 @@ export class DesktopSessionManager {
         this.save(sessionSnapshot);
       });
     this.active.set(sessionSnapshot.id, { controller, done, sessionSnapshot, segment, session, attemptEpoch });
-    if (!suspended) {
-      this.emitStreamChunk(sessionSnapshot.id, { type: "start", messageId: sessionSnapshot.turnId });
-      const title = prepared.title;
-      if (title && title.data.title === sessionSnapshot.title) this.emitStreamChunk(sessionSnapshot.id, title);
-    }
-    this.save(sessionSnapshot);
     void done
       .finally(() => {
         this.active.delete(sessionSnapshot.id);
@@ -820,6 +851,12 @@ export class DesktopSessionManager {
         }
       })
       .catch(() => undefined);
+    if (!suspended) {
+      this.emitStreamChunk(sessionSnapshot.id, { type: "start", messageId: sessionSnapshot.turnId });
+      const title = prepared.title;
+      if (title && title.data.title === sessionSnapshot.title) this.emitStreamChunk(sessionSnapshot.id, title);
+    }
+    this.save(sessionSnapshot);
     return segment.id;
   }
 
@@ -827,10 +864,12 @@ export class DesktopSessionManager {
     completed: LocalSessionSnapshot,
     session: StoredRuntimeSession,
   ): Promise<ClaimedQueuedTurn | null> {
+    const settings = this.journal.settings(completed.id);
     const admitted = await bootQueuedOwner(session, () => ({
       ownerToken: randomUUID(),
-      settingsRevision: this.journal.settings(completed.id).revision,
+      settingsRevision: settings.revision,
       workspaceGeneration: canonicalDigest(completed.workspace),
+      recoverySnapshot: desktopRecoverySnapshot(completed, settings, "delivery"),
     }));
     if (!admitted) return null;
     const { attemptEpoch } = admitted.attempt;
@@ -921,29 +960,27 @@ export class DesktopSessionManager {
   ) {
     let host: DesktopKernelHost | undefined;
 
-    const stopObservation = storedSession.observeCommits((commit, view) => {
-      if (
-        commit.line.facts.some(
-          (f) =>
-            (f.type === "interaction.opened" || f.type === "interaction.settled") &&
-            view.interactions[f.data.interactionId]?.request.kind === "network-approval",
-        )
-      ) {
-        Object.assign(sessionSnapshot, this.store.snapshot(sessionSnapshot.id, view));
-        this.save(sessionSnapshot);
-      }
-      for (const chunk of committedSessionChunks(commit, view, sessionSnapshot.turnId!)) {
-        if (chunk.type === "steering-message")
-          sessionSnapshot.pendingInputs = projectPendingInputs(view, sessionSnapshot.turnId ?? undefined);
-        this.emitStreamChunk(sessionSnapshot.id, chunk);
-      }
-    });
+    const stopObservation = storedSession.observeCommits(
+      (commit, view) => {
+        if (
+          commit.line.facts.some(
+            (f) =>
+              (f.type === "interaction.opened" || f.type === "interaction.settled") &&
+              view.interactions[f.data.interactionId]?.request.kind === "network-approval",
+          )
+        ) {
+          Object.assign(sessionSnapshot, this.store.snapshot(sessionSnapshot.id, view));
+          this.save(sessionSnapshot);
+        }
+        for (const chunk of committedSessionChunks(commit, view, sessionSnapshot.turnId!)) {
+          if (chunk.type === "steering-message")
+            sessionSnapshot.pendingInputs = projectPendingInputs(view, sessionSnapshot.turnId ?? undefined);
+          this.emitStreamChunk(sessionSnapshot.id, chunk);
+        }
+      },
+      (error) => this.options.emit({ type: "runtime-error", message: failureMessage(error, "本地会话投影发布失败") }),
+    );
     try {
-      let sessionResources = this.sessions.get(sessionSnapshot.id);
-      if (!sessionResources) {
-        sessionResources = { policy: sessionSnapshot.authorizationMode, services: new CodexSessionServices() };
-        this.sessions.set(sessionSnapshot.id, sessionResources);
-      }
       host = await DesktopKernelHost.create({
         sessionSnapshot,
         session: storedSession,
@@ -954,7 +991,6 @@ export class DesktopSessionManager {
         controlDirectories: this.options.controlDirectories,
         workspaces: this.workspaces,
         plugins: this.plugins,
-        services: sessionResources.services,
         delegation: this.delegationPort(sessionSnapshot, storedSession, attemptEpoch),
         config: (providerId, reasoningEffort, signal) => this.options.config(providerId, reasoningEffort, signal),
         resolvePlugins: (selection, signal) => this.options.resolvePlugins(selection, signal),
@@ -1039,22 +1075,18 @@ export class DesktopSessionManager {
 
   async stop(id: string, kind: "user-cancelled" | "host-shutdown" = "user-cancelled") {
     await this.admissions.get(id)?.catch(() => undefined);
-    const session = this.sessions.get(id);
-    this.sessions.delete(id);
-    const drained = session?.services.close();
     const active = this.active.get(id);
     if (active) {
       active.controller.abort(new DesktopRunAbortError(kind));
       await active.done;
-      await drained;
       return;
     }
-    await drained;
-    if (kind === "user-cancelled" && this.metadata(id).status === "waiting") {
+    if (kind === "user-cancelled") {
       const sessionSnapshot = this.get(id);
-      if (!sessionSnapshot.turnId) throw new Error("等待中的 Session 缺少 Turn");
-      const turnId = sessionSnapshot.turnId;
       const stored = new StoredRuntimeSession(id, this.journal);
+      const projection = await stored.load();
+      const turnId = projection.view.session.latestTurnId;
+      if (!turnId || projection.view.turns[turnId]?.status !== "running") return;
       const boundary = this.journal.latestTurnRecoveryBoundary(id, turnId);
       if (!boundary) throw new Error("等待中的 Turn 缺少 recovery boundary");
       await settleOwnedTurn(
@@ -1146,8 +1178,6 @@ export class DesktopSessionManager {
     await Promise.allSettled(this.admissions.values());
     for (const call of this.appCalls.values()) call.controller.abort();
     await Promise.all([...this.active.keys()].map((id) => this.stop(id, "host-shutdown")));
-    await Promise.all([...this.sessions.values()].map((session) => session.services.close()));
-    this.sessions.clear();
     await this.workspaces.close();
     this.journal.close();
     this.store.close();

@@ -794,6 +794,66 @@ it("refuses recovery without a durable boundary and interrupts the orphan", asyn
   }
 });
 
+it("recovers an admitted Turn from its atomic attempt snapshot before the first model boundary", async () => {
+  const path = await directory("runtime-admission-snapshot-");
+  const sessionId = "session-admission-snapshot";
+  const turnId = "turn-admission-snapshot";
+  const journal = new LocalJournal(path);
+  createSession(journal, sessionId);
+  const session = new StoredRuntimeSession(sessionId, journal);
+  await session.startTurnAttempt(
+    { at: "2026-12-02T00:00:01.000Z", commitId: "admitted-before-boundary" },
+    {
+      attemptEpoch: 0,
+      historyRevision: 0,
+      nextSettingsRevision: 1,
+      operation: "delivery",
+      ownerToken: "owner-admission-snapshot",
+      settingsRevision: 1,
+      startedAt: "2026-12-02T00:00:01.000Z",
+      status: "running",
+      turnId,
+      workspaceGeneration: "workspace-1",
+      recoverySnapshot: {
+        schemaVersion: 1,
+        execution: {
+          operation: "delivery",
+          reasoningEffort: "medium",
+          authorizationMode: "ask-for-approval",
+          pluginActivations: [],
+          skills: [],
+          activeSkillName: null,
+          instructions: null,
+          providerBinding: { id: "provider", model: "model", supportsImageInput: true },
+        },
+      },
+    },
+    (view) =>
+      admitAndReceive(view, {
+        delivery: {
+          deliveryId: "delivery-admission-snapshot",
+          parts: [{ kind: "text", text: "resume me" }],
+          principal: { id: "user", type: "user" },
+        },
+        turnId,
+      }),
+  );
+
+  const claimed = journal.claimRecoveryAttempt({
+    sessionId,
+    turnId,
+    settingsRevision: 1,
+    workspaceGeneration: "workspace-1",
+    startedAt: "2026-12-02T00:00:02.000Z",
+  });
+  expect(claimed).toMatchObject({
+    state: "claimed",
+    token: 1,
+    boundary: { provisional: true, attemptEpoch: 1, snapshot: { execution: { operation: "delivery" } } },
+  });
+  journal.close();
+});
+
 it("fails closed on position, digest, identity, and obsolete schemas", async () => {
   const path = await directory("runtime-fencing-");
   const journal = new LocalJournal(path);

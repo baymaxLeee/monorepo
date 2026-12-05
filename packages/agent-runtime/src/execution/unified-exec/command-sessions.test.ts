@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 
 import { CommandSessions } from "./command-sessions.js";
 
@@ -90,6 +91,36 @@ test("a long retained-process poll stops immediately when its Call is cancelled"
   const pending = sessions.write(first.output.session_id!, "", "poll", 300_000, 100, controller.signal);
   controller.abort(new Error("stop-now"));
   await assert.rejects(pending, /stop-now/);
+  await sessions.close();
+});
+
+test("a cancelled queued interaction cannot poison later terminal input", async () => {
+  const sessions = new CommandSessions();
+  let releaseFirst!: () => void;
+  const first = await sessions.start({ tty: true, launch, yieldMs: 1, tokens: 100 }, async (io) => {
+    io.stdin(async (text) => {
+      if (text === "first")
+        await new Promise<void>((resolve) => {
+          releaseFirst = resolve;
+        });
+      io.output(text);
+    });
+    await new Promise<void>((resolve) => {
+      io.signal.addEventListener("abort", () => resolve(), { once: true });
+    });
+    return { stdout: "", stderr: "", termination: { type: "exit", exitCode: 1 } };
+  });
+  const id = first.output.session_id!;
+  const active = sessions.write(id, "first", "first", 1, 10);
+  await delay(10);
+  const controller = new AbortController();
+  const cancelled = sessions.write(id, "second", "second", 1, 10, controller.signal);
+  controller.abort(new Error("cancel-queued"));
+  await assert.rejects(cancelled, /cancel-queued/);
+  releaseFirst();
+  await active;
+  const later = sessions.write(id, "third", "third", 1, 10);
+  assert.equal(await Promise.race([later.then(() => "completed"), delay(600).then(() => "blocked")]), "completed");
   await sessions.close();
 });
 

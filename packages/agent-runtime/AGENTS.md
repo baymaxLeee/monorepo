@@ -32,6 +32,9 @@ portable package is consumed by Runtime server and the Electron utility process.
 - Preserve AI SDK native model, message, ToolCall/ToolResult, provider-tool,
   UIMessage and cancellation primitives. Durable local approval is the shared
   Runtime Interaction protocol, not AI SDK local `execute` continuation.
+- Terminal and process services are owned by one logical Turn. Stop, failure and
+  Turn completion close their handles; a later Turn never resumes an old
+  `session_id`. Only an explicit durable Job may outlive the Turn.
 - Export one public root API. Hosts never import implementation paths.
 
 Run `just test shared/agent-runtime`, both host tests/builds and root lint for

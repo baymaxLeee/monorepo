@@ -1,8 +1,8 @@
 import { CommandSessions } from "./command-sessions.js";
 import { ProcessManager } from "./process-manager.js";
 
-/** Services with session lifetime, independent of the current model Turn. */
-export class CodexSessionServices {
+/** Terminal and process services owned by one logical Turn. */
+export class CodexTurnServices {
   readonly commands = new CommandSessions();
   readonly processes = new ProcessManager();
 

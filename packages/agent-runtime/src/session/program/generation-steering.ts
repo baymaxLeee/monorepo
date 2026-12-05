@@ -93,7 +93,7 @@ export class GenerationSteering {
 
   private readonly onSteering = (): void => {
     if (this.active && !this.outputStarted && !this.callInputStarted && this.steeringSignal.aborted) {
-      this.controller.abort(new GenerationSteered());
+      this.controller.abort(this.steeringSignal.reason ?? new GenerationSteered());
     }
   };
 }

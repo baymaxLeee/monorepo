@@ -1,4 +1,5 @@
 import type { SessionView } from "../protocol/session-projection/tables.js";
+import { transition } from "./machine/commit.js";
 import { completeTaskAssignment, startTask, startTaskCall } from "./machine/tasks.js";
 import { admitAndReceive, admitTurnInput, selectSessionHistory } from "./machine/transitions.js";
 
@@ -9,6 +10,19 @@ export const SessionCommands = {
   admitTurnInput,
   selectHistory(view: SessionView, changeId: string, turnId: string | null) {
     return selectSessionHistory(view, { changeId, turnId });
+  },
+  replaceHistoryAndAdmitTurn(
+    view: SessionView,
+    input: {
+      readonly changeId: string;
+      readonly selectedTurnId: string | null;
+      readonly admission: Parameters<typeof admitAndReceive>[1];
+    },
+  ) {
+    const selected = selectSessionHistory(view, { changeId: input.changeId, turnId: input.selectedTurnId });
+    const admitted = admitAndReceive(view, input.admission);
+    if ("replayOf" in admitted) return admitted;
+    return transition([...selected.events, ...admitted.events]);
   },
   startTask,
   startTaskCall,
