@@ -176,13 +176,8 @@ function programTestHost(host: ProgramTestHost): SessionHostPorts {
       if (ready.every(({ plan }) => plan.concurrency === "shared")) await Promise.all(ready.map(run));
       else for (const item of ready) await run(item);
       if (!approvals.length) return "progressed" as const;
-      const current = await dependencies.loadView();
-      const release =
-        dependencies.releaseWorkspaceForApproval &&
-        !Object.values(current.tasks).some((task) => task.status === "running");
-      if (release) await dependencies.releaseWorkspaceForApproval!();
       for (const approval of approvals) await prepare(approval);
-      return release ? ("waiting" as const) : ("progressed" as const);
+      return "progressed" as const;
     },
     async dispatchClient(callIds, turnId, scope, _executionHost, dependencies) {
       for (const callId of callIds) {
@@ -451,6 +446,21 @@ test("ask_user admits its Response and CallResult atomically without a client At
 
   const waiting = await driver.next();
   assert.equal(waiting.action.type, "wait-interaction");
+  let attachedWaits = 0;
+  const retained = createSessionProgram(
+    session,
+    { turnId: "turn-1", attemptEpoch: 1 },
+    {
+      ...host,
+      workspaceAttached: true,
+      async waitWithAttachedEnvironment(scope) {
+        attachedWaits += 1;
+        assert.equal(scope.action.type, "wait-interaction");
+      },
+    },
+  );
+  assert.equal((await retained.next()).type, "recheck");
+  assert.equal(attachedWaits, 1);
   let view = (await session.load()).view;
   assert.equal(Object.keys(view.attempts).length, 0);
   assert.equal(Object.keys(view.effects).length, 0);
@@ -774,9 +784,9 @@ test("typed provider overflow compacts once and retries the same logical ModelRu
   );
 });
 
-test("approval resumes once against the workspace published by its sibling Call", async () => {
+test("approval keeps the attached workspace and resumes once on the same physical owner", async () => {
   const journal = new MemoryJournal();
-  let session = new StoredRuntimeSession("session", journal);
+  const session = new StoredRuntimeSession("session", journal);
   await session.transition({ at: new Date().toISOString(), commitId: "open" }, () =>
     transition([
       fact("session.started", {}),
@@ -799,11 +809,6 @@ test("approval resumes once against the workspace published by its sibling Call"
   const invoked: string[] = [];
   let generation = "before-write";
   const host = programTestHost({
-    async releaseWorkspaceForApproval() {
-      assert.deepEqual(invoked, ["write_file"]);
-      assert.equal((await session.load()).view.interactions.approval, undefined);
-      generation = "published-write";
-    },
     async bindExecution() {
       return { execution: execution(session, epoch, generation) };
     },
@@ -836,25 +841,27 @@ test("approval resumes once against the workspace published by its sibling Call"
         concurrency: "exclusive",
         async execute() {
           invoked.push(callId);
+          if (callId === "write_file") generation = "published-write";
           return { callId, outcome: "completed", output: "ok", modelOutput: { type: "text", value: "ok" } };
         },
       };
     },
   });
-  let epoch = 1;
+  const epoch = 1;
   const owner = () => createSessionProgram(session, { turnId: "turn-1", attemptEpoch: epoch }, host);
   const parked = await owner().next();
   assert.equal((await session.load()).view.interactions.approval?.approvalPlan?.workspaceGeneration, "published-write");
-  assert.equal(parked.type, "waiting");
+  assert.equal(parked.type, "progressed");
   assert.deepEqual(invoked, ["write_file"]);
-  // A lent guest can still be attached after the last child finishes.
+  // The original physical owner waits for the durable response instead of
+  // releasing the workspace and manufacturing a replacement attempt.
   const retained = createSessionProgram(
     session,
     { turnId: "turn-1", attemptEpoch: epoch },
     {
       ...host,
       workspaceAttached: true,
-      async waitWithDelegatedEnvironment(scope) {
+      async waitWithAttachedEnvironment(scope) {
         assert.equal(scope.action.type, "wait-interaction");
       },
     },
@@ -864,9 +871,7 @@ test("approval resumes once against the workspace published by its sibling Call"
     { idempotencyKey: "accept", interactionId: "approval", subjectRevision: 1, value: { optionId: "accept" } },
     { principal: { id: "user", type: "user" }, source: { channel: "test" } },
   );
-  session = new StoredRuntimeSession("session", journal);
-  epoch++;
-  await owner().next();
+  await retained.next();
   assert.deepEqual(invoked, ["write_file", "bash"]);
   assert.equal((await session.load()).view.calls.bash?.outcome, "completed");
 });

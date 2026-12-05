@@ -50,10 +50,8 @@ export interface SessionModelHostPorts {
  */
 export interface SessionLifecycleHostPorts {
   readonly workspaceAttached?: boolean;
-  /** Publish edits and release an attempt-scoped workspace before freezing an approval. */
-  releaseWorkspaceForApproval?(): Promise<void>;
-  /** Keep a lent physical environment attached until the next committed Session change. */
-  waitWithDelegatedEnvironment?(scope: SessionProgramScope): Promise<void>;
+  /** Keep the current physical owner attached until the next committed Session change. */
+  waitWithAttachedEnvironment?(scope: SessionProgramScope): Promise<void>;
   bindExecution(turnId: string, view: Readonly<SessionView>, callId?: string): Promise<SessionExecutionBinding>;
 }
 

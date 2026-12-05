@@ -567,7 +567,6 @@ class Process:
             )
         }
         self.condition = threading.Condition()
-        self.review_lock = threading.Lock()
         self.network_review = None
         self.network_answer = None
         self.network_review_key = None
@@ -823,7 +822,11 @@ class Process:
         closed.register(connection, select.POLLHUP | getattr(select, "POLLRDHUP", 0))
         key = (environment_id, host, port, protocol)
         with self.condition:
-            if self.network_review is not None and self.network_review_key == key:
+            while self.network_review is not None and self.network_review_key != key:
+                if closed.poll(0):
+                    raise ConnectionAbortedError
+                self.condition.wait(0.1)
+            if self.network_review is not None:
                 self.network_review_waiters += 1
                 try:
                     while self.network_answer is None:
@@ -834,7 +837,6 @@ class Process:
                 finally:
                     self.network_review_waiters -= 1
                     self.condition.notify_all()
-        with self.review_lock, self.condition:
             if closed.poll(0):
                 raise ConnectionAbortedError
             self.network_review = {

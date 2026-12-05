@@ -1,4 +1,9 @@
-import { canonicalDigest, type PersistedTurnRecoverySnapshot } from "@repo/agent-runtime";
+import {
+  canonicalDigest,
+  normalizePersistedTurnPluginSnapshot,
+  type PersistedTurnPluginSnapshot,
+  type PersistedTurnRecoverySnapshot,
+} from "@repo/agent-runtime";
 
 import type {
   LocalClientCapabilities,
@@ -9,22 +14,44 @@ import type { InferenceConfig } from "../../contracts/inference.generated";
 import type { LocalJournal } from "./journal";
 
 type Settings = ReturnType<LocalJournal["settings"]>;
+export type DesktopRecoveryOperation = "delivery" | "regenerate";
+type RecoveryProvider = Pick<
+  InferenceConfig,
+  "providerId" | "model" | "contextWindow" | "maxOutputTokens" | "instructions"
+>;
+
+export interface DesktopRecoveryCapabilities {
+  readonly provider: RecoveryProvider;
+  readonly plugins: PersistedTurnPluginSnapshot;
+}
 
 function contextSourceDigest(input: {
-  readonly pluginActivations: readonly LocalPluginActivation[];
+  readonly plugins: PersistedTurnPluginSnapshot;
+  readonly provider: RecoveryProvider;
   readonly clientCapabilities?: LocalClientCapabilities;
 }) {
   return canonicalDigest({
-    pluginActivations: input.pluginActivations,
     clientCapabilities: input.clientCapabilities ?? null,
+    instructions: input.provider.instructions,
+    plugins: normalizePersistedTurnPluginSnapshot(input.plugins).plugins,
   });
+}
+
+function providerBinding(provider: RecoveryProvider) {
+  return {
+    id: provider.providerId,
+    model: provider.model,
+    contextWindow: provider.contextWindow,
+    maxOutputTokens: provider.maxOutputTokens,
+    supportsImageInput: true,
+  } as const;
 }
 
 export function desktopRecoverySnapshot(
   session: LocalSessionSnapshot,
   settings: Settings,
-  operation: PersistedTurnRecoverySnapshot["execution"]["operation"],
-  provider?: Pick<InferenceConfig, "providerId" | "model" | "contextWindow" | "maxOutputTokens">,
+  operation: DesktopRecoveryOperation,
+  capabilities: DesktopRecoveryCapabilities,
 ): PersistedTurnRecoverySnapshot {
   return {
     schemaVersion: 1,
@@ -33,18 +60,15 @@ export function desktopRecoverySnapshot(
       reasoningEffort: settings.reasoningEffort ?? "none",
       authorizationMode: settings.authorizationMode,
       pluginActivations: structuredClone(session.pluginActivations),
-      contextSourceDigest: contextSourceDigest(session),
+      contextSourceDigest: contextSourceDigest({
+        clientCapabilities: session.clientCapabilities,
+        ...capabilities,
+      }),
       skills: [],
       activeSkillName: null,
       clientCapabilities: session.clientCapabilities?.uiAgent === "ui-sdk" ? { uiAgent: "ui-sdk" } : undefined,
       instructions: null,
-      providerBinding: {
-        id: provider?.providerId ?? settings.providerId,
-        model: provider?.model ?? settings.model,
-        contextWindow: provider?.contextWindow,
-        maxOutputTokens: provider?.maxOutputTokens,
-        supportsImageInput: true,
-      },
+      providerBinding: providerBinding(capabilities.provider),
     },
   };
 }
@@ -52,7 +76,10 @@ export function desktopRecoverySnapshot(
 export function restoreDesktopRecoverySnapshot(
   session: LocalSessionSnapshot,
   snapshot: PersistedTurnRecoverySnapshot,
-): void {
+): DesktopRecoveryOperation {
+  if (snapshot.execution.operation === "interaction-response") {
+    throw new Error("Desktop recovery cannot resume an Interaction response attempt");
+  }
   const pluginActivations: LocalPluginActivation[] = snapshot.execution.pluginActivations.map((activation) => {
     if (activation.origin !== undefined && activation.origin !== "local") {
       throw new Error("Desktop recovery contains an invalid plugin origin");
@@ -68,10 +95,24 @@ export function restoreDesktopRecoverySnapshot(
     throw new Error("Desktop recovery contains an invalid client capability");
   }
   const clientCapabilities: LocalClientCapabilities = capabilities?.uiAgent === "ui-sdk" ? { uiAgent: "ui-sdk" } : {};
-  const digest = contextSourceDigest({ pluginActivations, clientCapabilities });
-  if (digest !== snapshot.execution.contextSourceDigest) {
-    throw new Error("Desktop recovery capability binding changed after admission");
-  }
   session.pluginActivations = pluginActivations;
   session.clientCapabilities = clientCapabilities;
+  return snapshot.execution.operation;
+}
+
+export function validateDesktopRecoverySnapshot(
+  session: LocalSessionSnapshot,
+  snapshot: PersistedTurnRecoverySnapshot,
+  capabilities: DesktopRecoveryCapabilities,
+): void {
+  const digest = contextSourceDigest({
+    clientCapabilities: session.clientCapabilities,
+    ...capabilities,
+  });
+  if (digest !== snapshot.execution.contextSourceDigest) {
+    throw new Error("Desktop recovery context capabilities changed after admission");
+  }
+  if (canonicalDigest(providerBinding(capabilities.provider)) !== canonicalDigest(snapshot.execution.providerBinding)) {
+    throw new Error("Desktop recovery provider binding changed after admission");
+  }
 }

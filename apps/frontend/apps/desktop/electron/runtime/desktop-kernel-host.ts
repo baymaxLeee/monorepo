@@ -27,6 +27,7 @@ import {
   projectModelCatalog,
   runtimeTokenUsage,
   RuntimeContextChangeExecution,
+  toPersistedTurnPluginSnapshot,
   type AgentPluginContext,
   type ApprovalReviewRequest,
   type DelegationControlPort,
@@ -35,6 +36,8 @@ import {
   type ResolvedPluginSet,
   type CodexTurnServices,
   type ResolvedTurnPluginSnapshot,
+  type PersistedTurnPluginSnapshot,
+  type PersistedTurnRecoverySnapshot,
   type RuntimeModelRunResult,
   type SessionRuntimeExecutionHost,
   type SessionRuntimeFrozenSettings,
@@ -57,7 +60,11 @@ import {
   type RemoteMediaRequest,
   type RemoteMediaResult,
 } from "./media-tools";
-import { desktopRecoverySnapshot } from "./recovery-snapshot";
+import {
+  desktopRecoverySnapshot,
+  type DesktopRecoveryCapabilities,
+  validateDesktopRecoverySnapshot,
+} from "./recovery-snapshot";
 import { relayModel, type RelayCall } from "./relay-model";
 import type { LocalWorkspaces } from "./workspace";
 
@@ -65,8 +72,9 @@ export interface DesktopKernelHostInput {
   readonly sessionSnapshot: LocalSessionSnapshot;
   readonly session: StoredRuntimeSession;
   readonly attemptEpoch: number;
-  readonly operation: "delivery" | "interaction-response" | "regenerate";
+  readonly operation: "delivery" | "regenerate";
   readonly recoveryBoundary?: LocalTurnRecoveryBoundary;
+  readonly preparedCapabilities?: DesktopPreparedCapabilities;
   readonly journal: LocalJournal;
   readonly directory: string;
   readonly controlDirectories: readonly string[];
@@ -85,7 +93,14 @@ export interface DesktopKernelHostInput {
   readonly call: RelayCall;
   readonly signal: AbortSignal;
   emit(chunk: UIMessageChunk, statusKey?: string): void;
+  onAttachedWait?(): void;
   waitForModelRetry?(attempt: number, signal: AbortSignal): Promise<void>;
+}
+
+export interface DesktopPreparedCapabilities {
+  readonly config: InferenceConfig;
+  readonly plugins: Awaited<ReturnType<typeof resolveDesktopPlugins>>;
+  readonly recoverySnapshot: PersistedTurnRecoverySnapshot;
 }
 
 export function assertDesktopProviderConfig(providerId: string, config: InferenceConfig): void {
@@ -132,6 +147,7 @@ export class DesktopKernelHost
   readonly #frozenSettings: SessionRuntimeFrozenSettings;
   readonly #instructionSkills: NonNullable<InstructionContributions["skills"]>;
   readonly #reviewerBinding: { model: ReturnType<typeof relayModel> };
+  readonly #persistedPlugins: PersistedTurnPluginSnapshot;
   #instructions: string;
   readonly #workspaceGeneration: string;
   #config: InferenceConfig;
@@ -149,6 +165,7 @@ export class DesktopKernelHost
     instructions: string,
     instructionSkills: NonNullable<InstructionContributions["skills"]>,
     reviewerBinding: { model: ReturnType<typeof relayModel> },
+    recoveryCapabilities: DesktopRecoveryCapabilities,
   ) {
     this.#input = input;
     this.#tools = tools;
@@ -158,27 +175,45 @@ export class DesktopKernelHost
     this.#instructions = instructions;
     this.#instructionSkills = instructionSkills;
     this.#reviewerBinding = reviewerBinding;
+    this.#persistedPlugins = recoveryCapabilities.plugins;
     this.#workspaceGeneration = canonicalDigest(input.sessionSnapshot.workspace);
     this.operations = new CodexOperationRegistry(input.sessionSnapshot.id, input.session.operationStore);
   }
 
   static async create(input: DesktopKernelHostInput): Promise<DesktopKernelHost> {
     const hostRef: { current?: DesktopKernelHost } = {};
+    if (input.preparedCapabilities && input.recoveryBoundary) {
+      throw new Error("Desktop Host cannot combine fresh admission capabilities with a recovery boundary");
+    }
     const settings = input.journal.settings(input.sessionSnapshot.id, input.recoveryBoundary?.settingsRevision);
     const reasoningEffort = (settings.reasoningEffort ?? "none") as ReasoningEffort;
-    const config = await input.config(settings.providerId, reasoningEffort, input.signal);
+    const config =
+      input.preparedCapabilities?.config ?? (await input.config(settings.providerId, reasoningEffort, input.signal));
     assertFrozenDesktopProvider(settings, config);
     const reviewerBinding = { model: relayModel(config, input.call) };
     const turnId = input.sessionSnapshot.turnId;
     if (!turnId) throw new Error("本地轮次缺少标识");
     const frozenPluginSnapshot = input.journal.turnPluginSnapshot(input.sessionSnapshot.id, turnId);
-    const { snapshot, bodies } = await resolveDesktopPlugins(
-      input.directory,
-      frozenPluginSnapshot,
-      input.sessionSnapshot.pluginActivations,
-      input.resolvePlugins,
-      input.signal,
-    );
+    const { snapshot, bodies } =
+      input.preparedCapabilities?.plugins ??
+      (await resolveDesktopPlugins(
+        input.directory,
+        frozenPluginSnapshot,
+        input.sessionSnapshot.pluginActivations,
+        input.resolvePlugins,
+        input.signal,
+      ));
+    const recoveryCapabilities = { provider: config, plugins: toPersistedTurnPluginSnapshot(snapshot) };
+    if (input.preparedCapabilities) {
+      validateDesktopRecoverySnapshot(
+        input.sessionSnapshot,
+        input.preparedCapabilities.recoverySnapshot,
+        recoveryCapabilities,
+      );
+    }
+    if (input.recoveryBoundary?.provisional) {
+      validateDesktopRecoverySnapshot(input.sessionSnapshot, input.recoveryBoundary.snapshot, recoveryCapabilities);
+    }
     const catalogRevision = canonicalDigest(
       snapshot.plugins.map(({ manifest }) => ({
         id: manifest.id,
@@ -287,6 +322,7 @@ export class DesktopKernelHost
       instructions,
       portable.skills,
       reviewerBinding,
+      recoveryCapabilities,
     );
     hostRef.current = host;
     host.#resources.defer(() => pluginSet.dispose());
@@ -587,8 +623,33 @@ export class DesktopKernelHost
       settingsRevision: settings.revision,
       historyRevision: binding.sourceHistoryRevision,
       ...binding,
-      snapshot: desktopRecoverySnapshot(this.#input.sessionSnapshot, settings, this.#input.operation, this.#config),
+      snapshot: desktopRecoverySnapshot(this.#input.sessionSnapshot, settings, this.#input.operation, {
+        provider: this.#config,
+        plugins: this.#persistedPlugins,
+      }),
     });
+  }
+
+  get workspaceAttached() {
+    return true;
+  }
+
+  async waitWithAttachedEnvironment(scope: SessionProgramScope): Promise<void> {
+    if ((await this.#input.session.load()).position !== scope.view.position) return;
+    const latestModelRun = Object.values(scope.view.modelRuns)
+      .filter((run) => "turnId" in run.owner && run.owner.turnId === this.#input.sessionSnapshot.turnId)
+      .sort((left, right) => right.introducedAt - left.introducedAt)[0];
+    await this.persistRecoveryBoundary(this.#providerBoundaryOrdinal++, latestModelRun?.modelRunId ?? null);
+    if ((await this.#input.session.load()).position !== scope.view.position) return;
+    this.#input.onAttachedWait?.();
+    const stop = new AbortController();
+    const signal = AbortSignal.any([this.#input.signal, stop.signal]);
+    try {
+      await this.#input.session.observeJournal(scope.view.position, signal, () => stop.abort());
+      this.#input.signal.throwIfAborted();
+    } finally {
+      stop.abort();
+    }
   }
 
   get frozenSettings() {

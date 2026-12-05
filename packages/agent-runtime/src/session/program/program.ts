@@ -57,15 +57,9 @@ class SessionProgram {
       case "wait-client":
       case "wait-execution":
       case "wait-tasks": {
-        const approvalOnAttachedWorkspace =
-          this.host.workspaceAttached &&
-          action.type === "wait-interaction" &&
-          action.interactionIds.some((id) => scope.view.interactions[id]?.approvalPlan !== undefined);
-        if (
-          this.host.waitWithDelegatedEnvironment &&
-          (approvalOnAttachedWorkspace || Object.values(scope.view.tasks).some((task) => task.status === "running"))
-        ) {
-          await this.host.waitWithDelegatedEnvironment(scope);
+        const hasRunningTask = Object.values(scope.view.tasks).some((task) => task.status === "running");
+        if (this.host.waitWithAttachedEnvironment && (this.host.workspaceAttached || hasRunningTask)) {
+          await this.host.waitWithAttachedEnvironment(scope);
           return { type: "recheck", action };
         }
         return { type: "waiting", action };
@@ -220,8 +214,6 @@ class SessionProgram {
     return this.host.executionPlane.execute(action.callIds, action.turnId, scope, this.host.executionHost, {
       bindExecution: (turnId, view, callId) => this.bindExecution(turnId, view, callId),
       loadView: async () => (await this.session.load()).view,
-      workspaceAttached: this.host.workspaceAttached,
-      releaseWorkspaceForApproval: this.host.releaseWorkspaceForApproval?.bind(this.host),
     });
   }
 

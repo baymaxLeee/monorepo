@@ -355,6 +355,8 @@ test("client result admission settles its claimed Effect, Attempt and Call in on
     };
     const delivery = { principal: { type: "user" as const, id: "user" }, source: { channel: "test" } };
     const count = store.commits.length;
+    assert.equal(await session.findInteractionResponseReplay(response, delivery), null);
+    assert.equal(store.commits.length, count);
     await assert.rejects(
       session.respondToInteractionWithTurnAttempt(
         { ...response, value: { data: { ok: true, status: "completed", data: "invalid snapshot" } } },
@@ -397,6 +399,23 @@ test("client result admission settles its claimed Effect, Attempt and Call in on
       after.calls.client?.modelOutput,
       failed ? { type: "error-text", value: "page closed" } : { type: "json", value: [] },
     );
+    assert.deepEqual(await session.findInteractionResponseReplay(response, delivery), {
+      type: "replayed",
+      replayOf: Object.values(after.responses)[0].responseId,
+    });
+    await assert.rejects(
+      session.findInteractionResponseReplay(
+        {
+          ...response,
+          value: {
+            data: { ok: true, status: "completed", data: [{ ref: "other", component: "button", actions: [] }] },
+          },
+        },
+        delivery,
+      ),
+      /idempotency key was reused/,
+    );
+    assert.equal(store.commits.length, count + 1);
     assert.equal((await session.respondToInteractionWithTurnAttempt(response, delivery, owner)).type, "replayed");
     assert.equal(store.commits.length, count + 1);
     await assert.rejects(

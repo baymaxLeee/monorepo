@@ -1008,6 +1008,9 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
       this.writeProjection(sessionId, tables, commit.line.at);
       if (turnAttempt?.type === "start") {
         const attempt = turnAttempt.attempt;
+        if (attempt.operation === "interaction-response") {
+          throw new Error("Desktop Interaction responses require a live or recovered physical owner");
+        }
         this.db
           .prepare(`INSERT INTO session_turn_attempts
             (session_id,turn_id,attempt_epoch,operation,owner_token,history_revision,
@@ -1027,29 +1030,6 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
             attempt.status,
             attempt.startedAt,
           );
-        if (attempt.operation === "interaction-response") {
-          const inherited = this.db
-            .prepare(`INSERT INTO session_turn_recovery_boundaries(
-            session_id,turn_id,attempt_epoch,boundary_ordinal,model_run_id,commit_position,settings_revision,
-            history_revision,history_digest,instruction_digest,tool_catalog_digest,workspace_digest,
-            compactor_version,remote_binding_json,snapshot_json,created_at)
-            SELECT b.session_id,b.turn_id,?,-1,b.model_run_id,?,b.settings_revision,
-              b.history_revision,b.history_digest,b.instruction_digest,b.tool_catalog_digest,b.workspace_digest,
-              b.compactor_version,b.remote_binding_json,json_set(b.snapshot_json,'$.execution.operation','interaction-response'),?
-              FROM session_turn_recovery_boundaries b JOIN session_turn_attempts a USING (session_id,turn_id,attempt_epoch)
-              WHERE b.session_id=? AND b.turn_id=? AND b.attempt_epoch=? AND a.status='waiting'
-              ORDER BY b.boundary_ordinal DESC LIMIT 1`)
-            .run(
-              attempt.attemptEpoch,
-              position,
-              attempt.startedAt,
-              sessionId,
-              attempt.turnId,
-              attempt.attemptEpoch - 1,
-            );
-          if (!inherited.changes)
-            throw new RuntimeTurnAttemptOwnershipConflictError(sessionId, attempt, "active-write");
-        }
       } else if (turnAttempt?.type === "settle") {
         const settlement = turnAttempt.settlement;
         const updated = this.db

@@ -87,12 +87,11 @@ export function createSessionRuntime(input: CreateSessionRuntimeInput): SessionR
     executionPlane,
     executionHost,
     modelTransport: input.modelHost.modelTransport.bind(input.modelHost),
-    workspaceAttached: input.lifecycleHost.workspaceAttached,
-    ...(input.lifecycleHost.releaseWorkspaceForApproval
-      ? { releaseWorkspaceForApproval: input.lifecycleHost.releaseWorkspaceForApproval.bind(input.lifecycleHost) }
-      : {}),
-    ...(input.lifecycleHost.waitWithDelegatedEnvironment
-      ? { waitWithDelegatedEnvironment: input.lifecycleHost.waitWithDelegatedEnvironment.bind(input.lifecycleHost) }
+    get workspaceAttached() {
+      return input.lifecycleHost.workspaceAttached;
+    },
+    ...(input.lifecycleHost.waitWithAttachedEnvironment
+      ? { waitWithAttachedEnvironment: input.lifecycleHost.waitWithAttachedEnvironment.bind(input.lifecycleHost) }
       : {}),
     bindExecution: input.lifecycleHost.bindExecution.bind(input.lifecycleHost),
   });

@@ -155,7 +155,7 @@ delegation 是父 Call 创建的 Task 与 ChildSession，ChildSession 使用同�
 
 workspace persistence 与 artifact publication 是两条责任链。普通文件修改在 Turn finalizer 中持久化；显式发布只创建一次稳定文件身份和不可变 revision。Cloud 使用 Storage revision，Desktop 使用选定 workspace，但向模型和 UI 提供相同 tool outcome 与 `data-file` 投影。
 
-Bash 保持一个模型工具，支持启动、轮询和 stdin；完整 stdout/stderr 由 host 从进程开始持续保留，模型只看有界窗口。只有实际截断时才返回可读取的完整日志引用。terminal/process service 严格属于创建它的 logical Turn；同一 Turn 的 parked Interaction 与 replacement physical attempt 复用同一 registry，Turn 结束、取消或失败时关闭全部句柄，后续 Turn 不能续接旧 `session_id`。并发 poll/stdin 由 cancellation-safe 的串行 gate 管理，排队 waiter 取消不能毒化后续请求。生命周期、取消和句柄回收由 shared command session contract 管理，宿主不能暴露第二个进程协议。
+Bash 保持一个模型工具，支持启动、轮询和 stdin；完整 stdout/stderr 由 host 从进程开始持续保留，模型只看有界窗口。只有实际截断时才返回可读取的完整日志引用。terminal/process service 严格属于创建它的 logical Turn 和当前 live physical owner。Interaction 或子任务把 Turn park 时，原 owner 先写入完整 recovery boundary，再保持 workspace、sandbox/process service 和 journal subscription；回复到达后由同一 owner 重新检查 `SessionProgram`，不创建 replacement attempt。Turn 结束、取消、失败、显式 Stop 或 owner 丢失时关闭全部句柄并 fence 旧 authority；replacement physical attempt 只能从 journal 与完整 boundary 重建语义状态，不能继承或重新绑定旧 PID、PTY、stream、输出 handle 或内存 registry。后续 Turn 同样不能续接旧 `session_id`。并发 poll/stdin 由 cancellation-safe 的串行 gate 管理，排队 waiter 取消不能毒化后续请求。生命周期、取消和句柄回收由 shared command session contract 管理，宿主不能暴露第二个进程协议。
 
 ## 绿地替换
 

@@ -247,6 +247,27 @@ export class StoredRuntimeSession extends RuntimeSession {
   }
 
   /**
+   * Resolve only an already-durable Interaction response retry. Hosts use this
+   * before acquiring a physical Turn owner so an exact transport replay stays
+   * side-effect free, while every new settlement remains attempt-fenced.
+   */
+  findInteractionResponseReplay(
+    command: InteractionResponseCommand,
+    delivery: Omit<DeliveryAdmittedData, "deliveryId">,
+  ): Promise<{ readonly type: "replayed"; readonly replayOf: string } | null> {
+    const identity = interactionResponseIdentity(this.sessionId, command, delivery.principal);
+    return this.serialized(async () => {
+      const projection = await this.load();
+      const response = admitAndSettleResponse(projection.view, {
+        ...command,
+        ...identity,
+        delivery: { ...delivery, deliveryId: identity.deliveryId },
+      });
+      return "replayOf" in response ? { type: "replayed", replayOf: response.replayOf } : null;
+    });
+  }
+
+  /**
    * Deliver to the current physical owner, or atomically resume a parked Turn.
    */
   respondToInteractionWithTurnAttempt(

@@ -246,6 +246,26 @@ test("Interaction response atomically admits one replacement attempt and replays
   assert.equal(Object.keys((await session.load()).view.responses).length, 1);
 });
 
+test("Interaction response resumes a live physical owner without creating a replacement attempt", async () => {
+  const { binding, journal, session } = await storedApprovalSession("live-response-session");
+  const result = await admitSessionInteractionResponse({
+    command: {
+      interactionId: binding.interaction_id,
+      subjectRevision: binding.subject_revision,
+      idempotencyKey: binding.idempotency_key,
+      value: { optionId: "accept" },
+    },
+    delivery: { principal: { id: "user", type: "user" }, source: { channel: "chat" } },
+    session,
+    selectOwner: ({ turnId }) => ({ turnId, attemptEpoch: 1 }),
+  });
+
+  assert.equal(result.admitted, true);
+  assert.equal(result.token, null);
+  assert.equal(journal.attempts.length, 0);
+  assert.equal((await session.load()).view.interactions.approval?.outcome, "accepted");
+});
+
 test("a refused responder leaves approval open without acquiring a physical owner or consuming the user response key", async () => {
   const { binding, journal, session } = await storedApprovalSession("responder-fence");
   const command = {

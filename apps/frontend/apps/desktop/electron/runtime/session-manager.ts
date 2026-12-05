@@ -35,9 +35,10 @@ import {
   compilePermissionProfile,
   permissionProfileIdForAuthorizationMode,
   canonicalDigest,
+  toPersistedTurnPluginSnapshot,
   StoredRuntimeSession,
   RuntimeTurnAttemptOwnershipConflictError,
-  CodexTurnServiceRegistry,
+  CodexTurnServices,
 } from "@repo/agent-runtime";
 import type { UIMessage, UIMessageChunk } from "ai";
 
@@ -55,7 +56,11 @@ import type {
 } from "../../contracts/bridge.generated";
 import type { InferenceConfig, ReasoningEffort } from "../../contracts/inference.generated";
 import { attachmentDirectory, selectedWorkspacePath, storeAttachment } from "./attachments";
-import { assertDesktopProviderConfig, DesktopKernelHost } from "./desktop-kernel-host";
+import {
+  assertDesktopProviderConfig,
+  DesktopKernelHost,
+  type DesktopPreparedCapabilities,
+} from "./desktop-kernel-host";
 import { LocalJournal, type LocalTurnRecoveryBoundary } from "./journal";
 import { resolveDesktopPlugins } from "./local-plugins";
 import type { RemoteMediaRequest, RemoteMediaResult } from "./media-tools";
@@ -129,6 +134,7 @@ interface PreparedTurnAttempt {
   readonly session: StoredRuntimeSession;
   readonly attemptEpoch: number;
   readonly recoveryBoundary?: LocalTurnRecoveryBoundary;
+  readonly capabilities?: DesktopPreparedCapabilities;
 }
 
 interface ClaimedQueuedTurn {
@@ -155,7 +161,6 @@ export class DesktopSessionManager {
   readonly store: DesktopSessionStore;
   private readonly plugins: NonNullable<DesktopSessionOptions["pluginLoader"]>;
   private readonly workspaces: LocalWorkspaces;
-  private readonly turnServices = new CodexTurnServiceRegistry();
   private active = new Map<string, ActiveRun>();
   private readonly admissions = new Map<string, Promise<unknown>>();
   private readonly waitingSegments = new Map<string, ActiveRun["segment"]>();
@@ -220,6 +225,36 @@ export class DesktopSessionManager {
     }
   }
 
+  private async prepareTurnCapabilities(
+    sessionSnapshot: LocalSessionSnapshot,
+    settings: ReturnType<LocalJournal["settings"]>,
+    operation: "delivery" | "regenerate",
+  ): Promise<DesktopPreparedCapabilities> {
+    const signal = new AbortController().signal;
+    const [config, plugins] = await Promise.all([
+      this.options.config(settings.providerId, (settings.reasoningEffort ?? "none") as ReasoningEffort, signal),
+      resolveDesktopPlugins(
+        this.options.directory,
+        null,
+        sessionSnapshot.pluginActivations,
+        (selection, pluginSignal) => this.options.resolvePlugins(selection, pluginSignal),
+        signal,
+      ),
+    ]);
+    assertDesktopProviderConfig(settings.providerId, config);
+    if (settings.model !== config.model) {
+      throw new Error("model settings changed before the Desktop Turn was admitted");
+    }
+    return {
+      config,
+      plugins,
+      recoverySnapshot: desktopRecoverySnapshot(sessionSnapshot, settings, operation, {
+        provider: config,
+        plugins: toPersistedTurnPluginSnapshot(plugins.snapshot),
+      }),
+    };
+  }
+
   private recoverTurn(sessionSnapshot: LocalSessionSnapshot) {
     if (!sessionSnapshot.turnId || this.closed || this.active.has(sessionSnapshot.id)) return;
     const session = new StoredRuntimeSession(sessionSnapshot.id, this.journal);
@@ -247,8 +282,8 @@ export class DesktopSessionManager {
         });
       return;
     }
-    restoreDesktopRecoverySnapshot(sessionSnapshot, recovery.boundary.snapshot);
-    this.start(sessionSnapshot, recovery.boundary.snapshot.execution.operation, {
+    const operation = restoreDesktopRecoverySnapshot(sessionSnapshot, recovery.boundary.snapshot);
+    this.start(sessionSnapshot, operation, {
       session,
       attemptEpoch: recovery.token,
       recoveryBoundary: recovery.boundary,
@@ -519,6 +554,15 @@ export class DesktopSessionManager {
       const attemptEpoch = this.journal.nextAttemptEpoch(id, turnId);
       const startedAt = new Date().toISOString();
       const settings = this.journal.settings(id);
+      const admittedSnapshot = {
+        ...sessionSnapshot,
+        clientCapabilities: structuredClone(clientCapabilities),
+      };
+      const capabilities = await this.prepareTurnCapabilities(
+        admittedSnapshot,
+        settings,
+        action.type === "edit" ? "delivery" : "regenerate",
+      );
       const admitted = await session.startTurnAttempt(
         { at: startedAt, commitId: `${turnId}:attempt:${attemptEpoch}:started` },
         {
@@ -530,11 +574,7 @@ export class DesktopSessionManager {
           settingsRevision: settings.revision,
           nextSettingsRevision: settings.revision,
           workspaceGeneration: canonicalDigest(sessionSnapshot.workspace),
-          recoverySnapshot: desktopRecoverySnapshot(
-            { ...sessionSnapshot, clientCapabilities: structuredClone(clientCapabilities) },
-            settings,
-            action.type === "edit" ? "delivery" : "regenerate",
-          ),
+          recoverySnapshot: capabilities.recoverySnapshot,
           status: "running",
           startedAt,
         },
@@ -563,6 +603,7 @@ export class DesktopSessionManager {
         session,
         attemptEpoch,
         title: sessionTitleChunk(admitted.projection.view, turnId),
+        capabilities,
       });
     });
   }
@@ -580,6 +621,8 @@ export class DesktopSessionManager {
       const settings = this.journal.settings(id);
       const attemptEpoch = this.journal.nextAttemptEpoch(id, turnId);
       const startedAt = new Date().toISOString();
+      const admittedSnapshot = { ...current, clientCapabilities: structuredClone(clientCapabilities) };
+      const capabilities = await this.prepareTurnCapabilities(admittedSnapshot, settings, "delivery");
       const admitted = await session.startTurnAttempt(
         { at: startedAt, commitId: `${turnId}:attempt:${attemptEpoch}:started` },
         {
@@ -591,11 +634,7 @@ export class DesktopSessionManager {
           settingsRevision: settings.revision,
           nextSettingsRevision: settings.revision,
           workspaceGeneration: canonicalDigest(current.workspace),
-          recoverySnapshot: desktopRecoverySnapshot(
-            { ...current, clientCapabilities: structuredClone(clientCapabilities) },
-            settings,
-            "delivery",
-          ),
+          recoverySnapshot: capabilities.recoverySnapshot,
           status: "running",
           startedAt,
         },
@@ -618,74 +657,53 @@ export class DesktopSessionManager {
         session,
         attemptEpoch,
         title: sessionTitleChunk(admitted.projection.view, turnId),
+        capabilities,
       });
     });
   }
   async submitInteractionResponse(id: string, command: LocalInteractionResponseCommand) {
-    const live = this.active.get(id);
+    const delivery = {
+      principal: { type: "user", id: "desktop-user" },
+      source: { channel: "desktop" },
+    } as const;
+    let live = this.active.get(id);
+    const session = live?.session ?? new StoredRuntimeSession(id, this.journal);
+    if (await session.findInteractionResponseReplay(command, delivery)) return null;
+    if (!live) {
+      await this.wakeSession(id);
+      live = this.active.get(id);
+    }
     const view = this.journal.loadProjection(id).view;
-    const request = view.interactions[command.interactionId]?.request;
-    if (request?.kind === "network-approval") {
-      const attempt = request.networkTarget && view.attempts[request.networkTarget.attemptId];
+    const interaction = view.interactions[command.interactionId];
+    const request = interaction?.request;
+    if (live) {
       if (
-        !live ||
-        !attempt ||
-        attempt.turnAttemptEpoch !== live.attemptEpoch ||
-        subjectTurn(view, view.interactions[command.interactionId]!) !== live.sessionSnapshot.turnId
-      )
-        throw new Error("等待此网络审批的命令已结束");
-      await live.session.respondToInteraction(command, {
-        principal: { type: "user", id: "desktop-user" },
-        source: { channel: "desktop" },
+        !interaction ||
+        live.controller.signal.aborted ||
+        subjectTurn(view, interaction) !== live.sessionSnapshot.turnId
+      ) {
+        throw new Error("等待此 Interaction 的 Turn 已结束");
+      }
+      if (request.kind === "network-approval") {
+        const attempt = request.networkTarget && view.attempts[request.networkTarget.attemptId];
+        if (!attempt || attempt.turnAttemptEpoch !== live.attemptEpoch) {
+          throw new Error("等待此网络审批的命令已结束");
+        }
+      }
+      live.sessionSnapshot.status = "waiting";
+      await live.session.respondToInteractionWithTurnAttempt(command, delivery, {
+        turnId: live.sessionSnapshot.turnId!,
+        attemptEpoch: live.attemptEpoch,
       });
+      Object.assign(live.sessionSnapshot, this.store.snapshot(id));
+      this.save(live.sessionSnapshot);
       return null;
     }
-    return this.admit(id, async () => {
-      const session = new StoredRuntimeSession(id, this.journal);
-      const projection = await session.load();
-      const interaction = projection.view.interactions[command.interactionId];
-      if (!interaction) throw new Error("Interaction 不存在");
-      const turnId = subjectTurn(projection.view, interaction);
-      if (!turnId) throw new Error("Interaction 缺少所属 Turn");
-      const settings = this.journal.settings(id);
-      const attemptEpoch = this.journal.nextAttemptEpoch(id, turnId);
-      const startedAt = new Date().toISOString();
-      const stopObservation = session.observeCommits(
-        (commit, view) => {
-          for (const chunk of committedSessionChunks(commit, view, turnId)) this.emitStreamChunk(id, chunk);
-        },
-        (error) => this.options.emit({ type: "runtime-error", message: failureMessage(error, "本地会话投影发布失败") }),
-      );
-      try {
-        const result = await session.respondToInteractionWithTurnAttempt(
-          command,
-          {
-            principal: { type: "user", id: "desktop-user" },
-            source: { channel: "desktop" },
-          },
-          {
-            turnId,
-            attemptEpoch,
-            operation: "interaction-response",
-            ownerToken: randomUUID(),
-            historyRevision: projection.position,
-            settingsRevision: settings.revision,
-            nextSettingsRevision: settings.revision,
-            workspaceGeneration: canonicalDigest(this.metadata(id).workspace),
-            status: "running",
-            startedAt,
-          },
-        );
-        if (result.type !== "committed" || !result.settledInteraction) return null;
-        return this.start(this.store.snapshot(id, result.projection.view), "interaction-response", {
-          recoveryBoundary: this.journal.latestTurnRecoveryBoundary(id, turnId)!,
-          session,
-          attemptEpoch,
-        });
-      } finally {
-        stopObservation();
-      }
-    });
+    throw new Error(
+      request?.kind === "network-approval"
+        ? "等待此网络审批的命令已结束"
+        : "等待此 Interaction 的 physical owner 尚未恢复",
+    );
   }
   async submitRunInput(
     id: string,
@@ -774,7 +792,7 @@ export class DesktopSessionManager {
   }
   private start(
     sessionSnapshot: LocalSessionSnapshot,
-    operation: "delivery" | "interaction-response" | "regenerate",
+    operation: "delivery" | "regenerate",
     prepared: PreparedTurnAttempt,
   ) {
     sessionSnapshot.status = "running";
@@ -788,7 +806,15 @@ export class DesktopSessionManager {
     let queuedTurn: ClaimedQueuedTurn | null = null;
     const done = Promise.resolve()
       .then(async () => {
-        await this.runKernel(sessionSnapshot, controller, session, attemptEpoch, prepared.recoveryBoundary, operation);
+        await this.runKernel(
+          sessionSnapshot,
+          controller,
+          session,
+          attemptEpoch,
+          prepared.recoveryBoundary,
+          operation,
+          prepared.capabilities,
+        );
         if (!this.closed && desktopRunAbortKind(controller.signal) !== "host-shutdown") {
           queuedTurn = await this.bootDesktopTurn(sessionSnapshot, session);
         }
@@ -843,19 +869,29 @@ export class DesktopSessionManager {
     session: StoredRuntimeSession,
   ): Promise<ClaimedQueuedTurn | null> {
     const settings = this.journal.settings(completed.id);
-    const admitted = await bootQueuedOwner(session, () => ({
-      ownerToken: randomUUID(),
-      settingsRevision: settings.revision,
-      workspaceGeneration: canonicalDigest(completed.workspace),
-      recoverySnapshot: desktopRecoverySnapshot(completed, settings, "delivery"),
-    }));
+    let capabilities: DesktopPreparedCapabilities | undefined;
+    const admitted = await bootQueuedOwner(session, async () => {
+      capabilities = await this.prepareTurnCapabilities(completed, settings, "delivery");
+      return {
+        ownerToken: randomUUID(),
+        settingsRevision: settings.revision,
+        workspaceGeneration: canonicalDigest(completed.workspace),
+        recoverySnapshot: capabilities.recoverySnapshot,
+      };
+    });
     if (!admitted) return null;
+    if (!capabilities) throw new Error("Desktop queued Turn was admitted without frozen capabilities");
     const { attemptEpoch } = admitted.attempt;
     const sessionSnapshot = this.store.snapshot(completed.id, admitted.projection.view);
     sessionSnapshot.contextUsage = null;
     return {
       sessionSnapshot,
-      prepared: { session, attemptEpoch, title: sessionTitleChunk(admitted.projection.view, admitted.attempt.turnId) },
+      prepared: {
+        session,
+        attemptEpoch,
+        title: sessionTitleChunk(admitted.projection.view, admitted.attempt.turnId),
+        capabilities,
+      },
     };
   }
 
@@ -934,19 +970,15 @@ export class DesktopSessionManager {
     storedSession: StoredRuntimeSession,
     attemptEpoch: number,
     recoveryBoundary?: LocalTurnRecoveryBoundary,
-    operation: "delivery" | "interaction-response" | "regenerate" = "delivery",
+    operation: "delivery" | "regenerate" = "delivery",
+    preparedCapabilities?: DesktopPreparedCapabilities,
   ) {
     let host: DesktopKernelHost | undefined;
+    const turnServices = new CodexTurnServices();
 
     const stopObservation = storedSession.observeCommits(
       (commit, view) => {
-        if (
-          commit.line.facts.some(
-            (f) =>
-              (f.type === "interaction.opened" || f.type === "interaction.settled") &&
-              view.interactions[f.data.interactionId]?.request.kind === "network-approval",
-          )
-        ) {
+        if (commit.line.facts.some((f) => f.type === "interaction.opened" || f.type === "interaction.settled")) {
           Object.assign(sessionSnapshot, this.store.snapshot(sessionSnapshot.id, view));
           this.save(sessionSnapshot);
         }
@@ -969,7 +1001,7 @@ export class DesktopSessionManager {
         controlDirectories: this.options.controlDirectories,
         workspaces: this.workspaces,
         plugins: this.plugins,
-        turnServices: this.turnServices.forTurn(sessionSnapshot.turnId!),
+        turnServices,
         delegation: this.delegationPort(sessionSnapshot, storedSession, attemptEpoch),
         config: (providerId, reasoningEffort, signal) => this.options.config(providerId, reasoningEffort, signal),
         resolvePlugins: (selection, signal) => this.options.resolvePlugins(selection, signal),
@@ -978,8 +1010,13 @@ export class DesktopSessionManager {
         call: this.options.call,
         signal: controller.signal,
         emit: (chunk, statusKey) => this.emitStreamChunk(sessionSnapshot.id, chunk, statusKey),
+        onAttachedWait: () => {
+          Object.assign(sessionSnapshot, this.store.snapshot(sessionSnapshot.id));
+          this.save(sessionSnapshot);
+        },
         waitForModelRetry: this.options.waitForModelRetry,
         recoveryBoundary,
+        preparedCapabilities,
       });
       const runtime = createSessionRuntime({
         session: storedSession,
@@ -1040,9 +1077,7 @@ export class DesktopSessionManager {
         sessionSnapshot.error = failureMessage(error, "本地运行资源释放失败");
       }
       try {
-        if (sessionSnapshot.status !== "waiting" && sessionSnapshot.turnId) {
-          await this.turnServices.closeTurn(sessionSnapshot.turnId);
-        }
+        await turnServices.close();
         const metadata = sessionSnapshot.messages.find((message) => message.id === sessionSnapshot.turnId)?.metadata;
         if (metadata) this.emitStreamChunk(sessionSnapshot.id, { type: "message-metadata", messageMetadata: metadata });
         if (sessionSnapshot.status !== "waiting") this.emitStreamChunk(sessionSnapshot.id, { type: "finish" });
@@ -1160,7 +1195,6 @@ export class DesktopSessionManager {
     await Promise.allSettled(this.admissions.values());
     for (const call of this.appCalls.values()) call.controller.abort();
     await Promise.all([...this.active.keys()].map((id) => this.stop(id, "host-shutdown")));
-    await this.turnServices.close();
     await this.workspaces.close();
     this.journal.close();
     this.store.close();

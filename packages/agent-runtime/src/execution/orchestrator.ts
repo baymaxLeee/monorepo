@@ -72,8 +72,6 @@ export interface CodexExecutionHost {
 interface CallExecutionDependencies {
   bindExecution(turnId: string, view: Readonly<SessionView>, callId?: string): Promise<SessionExecution>;
   loadView(): Promise<Readonly<SessionView>>;
-  releaseWorkspaceForApproval?(): Promise<void>;
-  workspaceAttached?: boolean;
 }
 
 function errorInfo(error: unknown, code = "TOOL_EXECUTION_FAILED") {
@@ -425,13 +423,8 @@ class CodexToolOrchestrator implements CodexExecutionPlane {
     }
     if (!approvals.length) return "progressed";
     scope.signal?.throwIfAborted();
-    const current = await dependencies.loadView();
-    const release =
-      dependencies.releaseWorkspaceForApproval &&
-      !Object.values(current.tasks).some((task) => task.status === "running");
-    if (release) await dependencies.releaseWorkspaceForApproval!();
     for (const approval of approvals) await prepare(approval);
-    return release ? "waiting" : "progressed";
+    return "progressed";
   }
 
   async dispatchClient(

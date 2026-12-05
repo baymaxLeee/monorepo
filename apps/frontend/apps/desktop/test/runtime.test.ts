@@ -755,11 +755,11 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       });
     const f = await fixture(call, { config });
 
-    await f.runtime.send(f.sessionSnapshot.id, user("must not reach transport"), randomUUID());
-    const failed = await done(f.runtime, f.sessionSnapshot.id);
+    await expect(f.runtime.send(f.sessionSnapshot.id, user("must not reach transport"), randomUUID())).rejects.toThrow(
+      "model settings changed before the Desktop Turn was admitted",
+    );
 
-    expect(failed.status).toBe("error");
-    expect(failed.error).toContain("model settings changed without renewing the admitted provider capability");
+    expect(f.runtime.get(f.sessionSnapshot.id).status).toBe("idle");
     expect(config).toHaveBeenCalledTimes(2);
     expect(call).not.toHaveBeenCalled();
     expect(f.runtime.journal.settings(f.sessionSnapshot.id)).toMatchObject({ providerId: "provider", model: "test" });
@@ -1635,6 +1635,76 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     });
   });
 
+  it("closes a retained PTY when its parked logical Turn is explicitly stopped", async () => {
+    let step = 0;
+    const terminal: { id?: number } = {};
+    const f = await fixture(async () => {
+      step += 1;
+      if (step === 1)
+        return reply([
+          {
+            type: "tool-call",
+            toolCallId: "open-before-stop",
+            toolName: "bash",
+            input: JSON.stringify({ command: "cat", tty: true, yield_time_ms: 250 }),
+          },
+        ]);
+      if (step === 2)
+        return reply([
+          {
+            type: "tool-call",
+            toolCallId: "pause-before-stop",
+            toolName: "ask_user",
+            input: JSON.stringify({
+              questions: [
+                {
+                  id: "continue",
+                  header: "继续",
+                  question: "继续当前终端吗？",
+                  options: [
+                    { label: "继续", description: "继续当前终端。" },
+                    { label: "停止", description: "停止当前终端。" },
+                  ],
+                },
+              ],
+            }),
+          },
+        ]);
+      if (step === 3) {
+        if (terminal.id === undefined) throw new Error("missing retained terminal id");
+        return reply([
+          {
+            type: "tool-call",
+            toolCallId: "reuse-after-stop",
+            toolName: "bash",
+            input: JSON.stringify({ session_id: terminal.id, stdin: "stale\n", yield_time_ms: 250 }),
+          },
+        ]);
+      }
+      return reply(text());
+    });
+
+    await f.runtime.send(f.sessionSnapshot.id, user("打开终端并等待确认"), randomUUID());
+    const waiting = await done(f.runtime, f.sessionSnapshot.id);
+    const opened = waiting.messages
+      .flatMap((message) => message.parts)
+      .find((part) => isToolUIPart(part) && part.toolCallId === "open-before-stop");
+    if (!opened || !isToolUIPart(opened) || opened.state !== "output-available") throw new Error("missing exec result");
+    terminal.id = (opened.output as { data: { session_id: number } }).data.session_id;
+
+    await f.runtime.stop(f.sessionSnapshot.id);
+    expect(f.runtime.get(f.sessionSnapshot.id).status).toBe("cancelled");
+
+    await f.runtime.send(f.sessionSnapshot.id, user("尝试复用已停止轮次的终端"), randomUUID());
+    const stale = (await done(f.runtime, f.sessionSnapshot.id)).messages
+      .flatMap((message) => message.parts)
+      .find((part) => isToolUIPart(part) && part.toolCallId === "reuse-after-stop");
+    expect(stale).toMatchObject({
+      state: "output-error",
+      errorText: expect.stringContaining("Unknown process session"),
+    });
+  });
+
   it("runs independent sessions concurrently in the same workspace", async () => {
     const releases: Array<() => void> = [];
     const f = await fixture(
@@ -1991,18 +2061,30 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       });
       const db = new DatabaseSync(join(f.options.directory, "runtime-v3.sqlite"), { readOnly: true });
       try {
+        const attempts = db
+          .prepare(`SELECT attempt_epoch AS epoch,operation FROM session_turn_attempts
+            WHERE session_id=? ORDER BY attempt_epoch`)
+          .all(id);
+        expect(attempts).toEqual(
+          restart
+            ? [
+                { epoch: 0, operation: "delivery" },
+                { epoch: 1, operation: "recovery" },
+              ]
+            : [{ epoch: 0, operation: "delivery" }],
+        );
         const rows = db
           .prepare(`SELECT b.boundary_ordinal AS ordinal,b.settings_revision AS revision,
         json_extract(b.snapshot_json,'$.execution.providerBinding.id') AS provider,
         json_extract(b.snapshot_json,'$.execution.operation') AS operation
-        FROM session_turn_recovery_boundaries b WHERE b.session_id=? AND b.attempt_epoch=1
+        FROM session_turn_recovery_boundaries b WHERE b.session_id=? AND b.attempt_epoch=?
         ORDER BY b.boundary_ordinal`)
-          .all(id);
-        expect(rows[0]).toMatchObject({ ordinal: -1, revision: 1, operation: "interaction-response" });
+          .all(id, restart ? 1 : 0);
+        expect(rows[0]).toMatchObject({ ordinal: -1, revision: 1, operation: "delivery" });
         expect(rows.at(-1)).toMatchObject({
           revision: changePolicy ? 3 : 2,
           provider: "provider-2",
-          operation: "interaction-response",
+          operation: "delivery",
         });
       } finally {
         db.close();
@@ -2063,14 +2145,22 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     await f.runtime.send(f.sessionSnapshot.id, user("run"), randomUUID());
     const waiting = await done(f.runtime, f.sessionSnapshot.id);
     if (!waiting.turnId) throw new Error("missing approval Turn");
-    await submitApproval(f.runtime, f.sessionSnapshot.id, true);
-    const completed = await done(f.runtime, f.sessionSnapshot.id);
+    await f.runtime.close();
+    runtimes.splice(runtimes.indexOf(f.runtime), 1);
+    const runtime = new DesktopSessionManager(f.options);
+    runtimes.push(runtime);
+    await expect.poll(() => resolver.mock.calls.length).toBe(2);
     const marker = join(f.sessionSnapshot.workspace, "marker.txt");
     if (changed) {
+      await expect.poll(() => runtime.get(f.sessionSnapshot.id).status).toBe("error");
+      const completed = runtime.get(f.sessionSnapshot.id);
       expect(completed.status).toBe("error");
       expect(load).toHaveBeenCalledTimes(1);
       await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" });
     } else {
+      await expect.poll(() => runtime.get(f.sessionSnapshot.id).status).toBe("waiting");
+      await submitApproval(runtime, f.sessionSnapshot.id, true);
+      const completed = await done(runtime, f.sessionSnapshot.id);
       expect(completed.error).toBeNull();
       expect(await readFile(marker, "utf8")).toBe("x");
       expect(load.mock.calls[1]?.[0]).toMatchObject({

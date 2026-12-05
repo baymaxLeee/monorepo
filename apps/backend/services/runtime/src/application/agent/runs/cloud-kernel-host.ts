@@ -84,7 +84,7 @@ export interface CloudKernelHostInput {
     readonly provider: RuntimeProviderCapability;
     readonly settings: ModelRunSettings;
     readonly stepIndex: number;
-    readonly modelRunId: string;
+    readonly modelRunId?: string;
     readonly binding: ContextProjectionBinding;
   }): Promise<void>;
   readonly onModelEnd?: (input: {
@@ -262,11 +262,19 @@ export class CloudKernelHost
     };
   }
 
-  releaseWorkspaceForApproval() {
-    return this.#sandbox.dispose();
-  }
-
-  async waitWithDelegatedEnvironment(scope: SessionProgramScope) {
+  async waitWithAttachedEnvironment(scope: SessionProgramScope) {
+    if ((await this.#input.session.load()).position !== scope.view.position) return;
+    const latestModelRun = Object.values(scope.view.modelRuns)
+      .filter((run) => "turnId" in run.owner && run.owner.turnId === this.#input.lease.runId)
+      .sort((left, right) => right.introducedAt - left.introducedAt)[0];
+    await this.#input.persistModelRunBoundary({
+      provider: this.#provider,
+      settings: this.#preparedSettings,
+      stepIndex: this.#providerBoundaryOrdinal++,
+      modelRunId: latestModelRun?.modelRunId,
+      binding: await this.recoveryBinding(),
+    });
+    if ((await this.#input.session.load()).position !== scope.view.position) return;
     const stop = new AbortController();
     const signal = AbortSignal.any([this.#input.signal, stop.signal]);
     try {

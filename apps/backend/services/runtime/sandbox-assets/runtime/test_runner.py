@@ -14,6 +14,7 @@ from runner import (
     SCMP_CMP_EQ,
     SCMP_CMP_NE,
     CommandEgressBroker,
+    Process,
     Runtime,
     bwrap_argv,
     command_seccomp_rules,
@@ -258,6 +259,48 @@ class RuntimeTests(unittest.TestCase):
             )
         finally:
             broker.close()
+
+    def test_exact_endpoint_network_review_is_one_atomic_single_flight(self):
+        process = object.__new__(Process)
+        process.condition = threading.Condition()
+        process.network_review = None
+        process.network_answer = None
+        process.network_review_key = None
+        process.network_review_waiters = 0
+        sockets = [socket.socketpair() for _ in range(2)]
+        results = []
+        errors = []
+
+        def review(connection):
+            try:
+                results.append(process.review_connection(connection, "environment", "example.com", 443, "https"))
+            except Exception as error:  # pragma: no cover - asserted below
+                errors.append(error)
+
+        threads = [threading.Thread(target=review, args=(pair[0],), daemon=True) for pair in sockets]
+        try:
+            for thread in threads:
+                thread.start()
+            with process.condition:
+                joined = process.condition.wait_for(
+                    lambda: process.network_review is not None and process.network_review_waiters == 2,
+                    timeout=1,
+                )
+                self.assertTrue(joined, "concurrent exact-endpoint sockets did not join one pending review")
+                review_id = process.network_review["id"]
+                process.network_answer = True
+                process.condition.notify_all()
+            for thread in threads:
+                thread.join(1)
+            self.assertFalse(any(thread.is_alive() for thread in threads))
+            self.assertEqual(results, [True, True])
+            self.assertEqual(errors, [])
+            self.assertIsNone(process.network_review)
+            self.assertIsNotNone(review_id)
+        finally:
+            for pair in sockets:
+                for endpoint in pair:
+                    endpoint.close()
 
     def test_live_process_stdin_and_offsets(self):
         first = self.start("read line; printf '%s' \"$line\"", yield_time_ms=0)
