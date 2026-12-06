@@ -2,6 +2,7 @@ export { assembleInstructions, renderAvailableSkills } from "./assembler.js";
 export {
   buildInstructionPlan,
   InstructionPlan,
+  type TurnInstructionSnapshot,
   type InstructionPlanDelta,
   type InstructionPlanInput,
   type InstructionSection,
@@ -15,3 +16,4 @@ export {
   type MemoryDatum,
   type SkillListing,
 } from "./types.js";
+export { prepareTurnInstructions, type InstructionRecoveryBoundary } from "./turn.js";

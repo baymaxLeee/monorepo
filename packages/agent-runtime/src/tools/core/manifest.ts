@@ -26,7 +26,10 @@ function isAsyncIterable(value: unknown): value is AsyncIterable<unknown> {
   return Boolean(value && (typeof value === "object" || typeof value === "function") && Symbol.asyncIterator in value);
 }
 
-function attachPlanningGuidance(definition: ToolSet[string], planning: AgentToolPlanning): ToolSet[string] {
+export function attachPlanningGuidance(
+  definition: ToolSet[string],
+  planning: Pick<AgentToolPlanning, "prerequisites" | "constraints">,
+): ToolSet[string] {
   const guidance = [
     ...(planning.prerequisites?.map((item) => `Prerequisite: ${item}`) ?? []),
     ...(planning.constraints?.map((item) => `Constraint: ${item}`) ?? []),

@@ -3,6 +3,7 @@ import { asSchema, type ToolSet } from "ai";
 import { canonicalDigest } from "../../protocol/canonical.js";
 import { callTurn, conversation, openingDelivery } from "../../protocol/session-projection/selectors.js";
 import type { SessionView } from "../../protocol/session-projection/tables.js";
+import { attachPlanningGuidance } from "./manifest.js";
 import type { AgentToolRouter } from "./registry.js";
 
 function discoveredTools(view: SessionView, before: number): string[] {
@@ -65,4 +66,34 @@ export async function projectModelCatalog(
     })),
   );
   return { tools, activeTools: toolOrder, toolOrder, digest: canonicalDigest({ contracts, toolOrder }) };
+}
+
+/** Reopen a complete boundary using its exact model and pending-Call catalog.
+ * Remove the historical wording once no supported live Turn has its digest. */
+export async function restoreTurnToolCatalog<T extends Pick<AgentToolRouter, "tools" | "toolOrder" | "manifests">>(
+  catalog: T,
+  view: SessionView,
+  boundary: { historyRevision: number; toolCatalogDigest: string },
+): Promise<T> {
+  const matches = async (candidate: T) =>
+    (await projectModelCatalog(candidate, view, boundary.historyRevision)).digest === boundary.toolCatalogDigest;
+  if (await matches(catalog)) return catalog;
+
+  const previousRule = "Do not delegate small, sequential, or directly solvable work.";
+  const spawn = catalog.manifests.find(({ name }) => name === "spawn_agent");
+  if (spawn?.tool && catalog.tools.spawn_agent) {
+    const restoreDescription = (tool: ToolSet[string]) => attachPlanningGuidance(tool, { constraints: [previousRule] });
+    const previous = {
+      ...spawn,
+      planning: { ...spawn.planning, constraints: [...(spawn.planning.constraints ?? []), previousRule] },
+      tool: restoreDescription(spawn.tool),
+    };
+    const candidate = {
+      ...catalog,
+      manifests: catalog.manifests.map((manifest) => (manifest === spawn ? previous : manifest)),
+      tools: { ...catalog.tools, spawn_agent: restoreDescription(catalog.tools.spawn_agent) },
+    };
+    if (await matches(candidate)) return candidate;
+  }
+  throw new Error("Turn recovery tool catalog does not match the durable boundary");
 }

@@ -165,6 +165,8 @@ export class DesktopSessionManager {
   private readonly admissions = new Map<string, Promise<unknown>>();
   private readonly waitingSegments = new Map<string, ActiveRun["segment"]>();
   private closed = false;
+  private readonly agentTree = this.createAgentTree();
+  private readonly startupCleanup: Promise<void>;
 
   private async admit<T>(id: string, operation: () => Promise<T>): Promise<T> {
     if (this.closed) throw new Error("本地运行时正在关闭");
@@ -209,7 +211,10 @@ export class DesktopSessionManager {
       },
     );
     this.plugins = options.pluginLoader ?? new PluginManager();
-    for (const id of this.store.sessionIds()) {
+    const entries = this.store.sessionEntries();
+    this.startupCleanup = this.cleanDeletedSessions(entries.filter((entry) => entry.deleted).map((entry) => entry.id));
+    for (const { id, deleted } of entries) {
+      if (deleted) continue;
       queueMicrotask(() => {
         if (this.closed) return;
         for (const task of Object.values(this.journal.loadProjection(id).view.tasks)) {
@@ -501,11 +506,11 @@ export class DesktopSessionManager {
     } catch (error) {
       try {
         this.journal.deleteSessionTree(newId);
-        this.store.removeMetadata([newId]);
+        await this.cleanDeletedSessions([newId]);
       } catch {
-        // The Session may not have reached either store before the failure.
+        // Fork files can exist before either Session row was created.
+        await rm(newRoot, { recursive: true, force: true });
       }
-      await rm(newRoot, { recursive: true, force: true });
       throw error;
     }
   }
@@ -901,7 +906,7 @@ export class DesktopSessionManager {
     session: StoredRuntimeSession,
     attemptEpoch: number,
   ): AgentToolPort<Record<string, never>> {
-    return this.agentTree().tools({ sessionId: owner.id, turnId: owner.turnId!, attemptEpoch }, session);
+    return this.agentTree.tools({ sessionId: owner.id, turnId: owner.turnId!, attemptEpoch }, session);
   }
 
   private async wakeSession(id: string) {
@@ -917,10 +922,10 @@ export class DesktopSessionManager {
 
   private scheduleTask(parentSessionId: string, taskId: string) {
     if (this.closed) return;
-    this.agentTree().schedule(parentSessionId, taskId);
+    this.agentTree.schedule(parentSessionId, taskId);
   }
 
-  private agentTree() {
+  private createAgentTree() {
     return new AgentTreeController({
       open: (id) => new StoredRuntimeSession(id, this.journal),
       parentOf: async (id) => this.journal.delegatedParent(id),
@@ -1176,20 +1181,26 @@ export class DesktopSessionManager {
     await this.stop(id);
     await this.workspaces.drain(workspace);
     const removed = this.journal.deleteSessionTree(id);
-    const cleanup = await Promise.allSettled([
-      Promise.resolve().then(() => this.store.removeMetadata(removed)),
-      ...removed.map((sessionId) =>
-        rm(attachmentDirectory(this.options.directory, sessionId), { recursive: true, force: true }),
-      ),
-    ]);
+    await this.cleanDeletedSessions(removed);
+  }
+
+  private async cleanDeletedSessions(ids: string[]) {
+    const cleanup = await Promise.allSettled(
+      ids.map(async (id) => {
+        await rm(attachmentDirectory(this.options.directory, id), { recursive: true, force: true });
+        this.store.removeMetadata(id);
+      }),
+    );
     if (cleanup.some((result) => result.status === "rejected"))
-      this.options.emit({ type: "runtime-error", message: "本地会话记录已删除，但缓存清理未完整完成" });
+      this.options.emit({ type: "runtime-error", message: "本地会话记录已删除，将在下次启动时继续清理缓存" });
   }
   async close() {
     this.closed = true;
     await Promise.allSettled(this.admissions.values());
     for (const call of this.appCalls.values()) call.controller.abort();
     await Promise.all([...this.active.keys()].map((id) => this.stop(id, "host-shutdown")));
+    await this.agentTree.close();
+    await this.startupCleanup;
     await this.workspaces.close();
     this.journal.close();
     this.store.close();

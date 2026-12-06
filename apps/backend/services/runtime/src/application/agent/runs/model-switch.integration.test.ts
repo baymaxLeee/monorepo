@@ -126,6 +126,13 @@ test(
       boundaries.map((row) => row.snapshot.execution.providerBinding.id),
       [original.id, next.id],
     );
+    const allBoundaries = await getSql()`SELECT snapshot_json->'execution'->'instructions' AS frozen
+      FROM session_turn_recovery_boundaries WHERE session_id=${session.id} ORDER BY boundary_ordinal`;
+    assert.ok(allBoundaries.length >= 3);
+    const first = allBoundaries[0]!.frozen;
+    assert.match(first.policy, /<communication_policy>/);
+    assert.match(first.temporalEnvironment, /Today's date/);
+    for (const row of allBoundaries) assert.deepEqual(row.frozen, first);
     const rows =
       await getSql()`SELECT settings_revision FROM session_model_runs WHERE session_id=${session.id} ORDER BY ordinal`;
     assert.deepEqual(

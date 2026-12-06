@@ -7,9 +7,15 @@ import { join, relative, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import type { LanguageModelV4StreamPart } from "@ai-sdk/provider";
-import { type AgentPluginManifest, type ResolvedTurnPluginSnapshot, defineAgentTool } from "@repo/agent-runtime";
+import {
+  type AgentPluginManifest,
+  type ResolvedTurnPluginSnapshot,
+  canonicalDigest,
+  prepareTurnInstructions,
+  defineAgentTool,
+} from "@repo/agent-runtime";
 import { isToolUIPart, readUIMessageStream, tool, type UIMessage, type UIMessageChunk } from "ai";
-import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
+import { afterEach, describe, expect, expectTypeOf, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
 
 import type { DesktopEvent, LocalContextUsage, LocalPluginActivation } from "../contracts/bridge.generated";
@@ -203,6 +209,24 @@ function docsSnapshot(): ResolvedTurnPluginSnapshot {
 }
 
 describe.skipIf(process.platform !== "darwin")("local assistant owns execution and recovery", () => {
+  it("recovers after deletion committed before attachment and metadata cleanup", async () => {
+    const f = await fixture(async () => reply(text()));
+    const id = f.sessionSnapshot.id;
+    const live = await f.runtime.create(f.sessionSnapshot.workspace, "provider", "medium", "ask-for-approval", []);
+    const attachments = join(f.options.directory, "attachments", id);
+    await mkdir(attachments, { recursive: true });
+    await writeFile(join(attachments, "file"), "partial deletion");
+    f.runtime.journal.deleteSessionTree(id);
+    runtimes.splice(runtimes.indexOf(f.runtime), 1);
+    await f.runtime.close();
+
+    const reopened = new DesktopSessionManager(f.options);
+    runtimes.push(reopened);
+    await expect.poll(() => reopened.store.has(id)).toBe(false);
+    expect(reopened.get(live.id).id).toBe(live.id);
+    await expect(readFile(join(attachments, "file"))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
   it("publishes context usage only from the shared context engine", async () => {
     const events: DesktopEvent[] = [];
     const f = await fixture(async () => reply(text()), { emit: (event) => events.push(event) });
@@ -2513,48 +2537,94 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     expect(JSON.stringify(requests[2]?.options.prompt)).toContain("start the queued task only after the first answer");
   });
 
-  it.each(["live", "restart"])("steering supersedes a parked approval on the same Turn (%s)", async (mode) => {
-    const reviewed = reviewedBashCall();
-    const prompts: InferenceRequest[] = [];
-    const f = await fixture(async (request, signal) => {
-      prompts.push(request);
-      return reviewed(request, signal);
-    });
-    const id = f.sessionSnapshot.id;
-    await f.runtime.send(id, user("review the command"), randomUUID());
-    const waiting = await done(f.runtime, id);
-    expect(waiting.status).toBe("waiting");
-    const approvalId = pendingApproval(waiting);
-    let runtime = f.runtime;
-    if (mode === "restart") {
-      await runtime.close();
-      runtimes.splice(runtimes.indexOf(runtime), 1);
-      runtime = new DesktopSessionManager(f.options);
-      runtimes.push(runtime);
-    }
-    const supplementId = randomUUID();
-    await runtime.submitRunInput(
-      id,
-      waiting.turnId!,
-      user("skip that command and explain the new detail"),
-      supplementId,
-      "follow-up",
-    );
-    await expect.poll(() => runtime.get(id).status, { timeout: 8000 }).toBe("idle");
-    const completed = runtime.get(id);
-    expect(completed.turnId).toBe(waiting.turnId);
-    expect(
-      completed.interactionBindings.some(
-        (binding) => binding.interactionId === approvalId && binding.status === "open",
-      ),
-    ).toBe(false);
-    expect(prompts).toHaveLength(2);
-    expect(JSON.stringify(prompts[1]!.options.prompt)).toContain("skip that command and explain the new detail");
-    expect(completed.messages.flatMap((m) => m.parts).filter((part) => part.type === "steering-message")).toMatchObject(
-      [{ id: supplementId }],
-    );
-    expect(completed.pendingInputs).toEqual([]);
-  });
+  it.each(["live", "restart", "digest-only"])(
+    "steering supersedes a parked approval on the same Turn (%s)",
+    async (mode) => {
+      const reviewed = reviewedBashCall();
+      const prompts: InferenceRequest[] = [];
+      const f = await fixture(async (request, signal) => {
+        prompts.push(request);
+        return reviewed(request, signal);
+      });
+      const id = f.sessionSnapshot.id;
+      await f.runtime.send(id, user("review the command"), randomUUID());
+      const waiting = await done(f.runtime, id);
+      expect(waiting.status).toBe("waiting");
+      const approvalId = pendingApproval(waiting);
+      let runtime = f.runtime;
+      if (mode !== "live") {
+        await runtime.close();
+        runtimes.splice(runtimes.indexOf(runtime), 1);
+        if (mode === "digest-only") {
+          const message = prompts[0]!.options.prompt.find((entry) => entry.role === "system");
+          if (typeof message?.content !== "string") throw new Error("missing system instructions");
+          const original = prepareTurnInstructions({ input: { memories: [] } }, "2026-12-06T12:00:00Z", {
+            instructionDigest: "6094ea7b562bd64019e42c792744377e8ab0b2110b20e5e62a8b4c73caa60204",
+            snapshot: { execution: { instructions: null } },
+          });
+          const historical = message.content.replace(
+            /<agent_identity>[\s\S]*?<\/multi_agent_role>/,
+            () => original.snapshot.policy,
+          );
+          expect(historical).not.toBe(message.content);
+          const db = new DatabaseSync(join(f.options.directory, "runtime-v3.sqlite"));
+          try {
+            db.prepare(`UPDATE session_turn_recovery_boundaries SET instruction_digest=?,
+            snapshot_json=json_set(snapshot_json,'$.execution.instructions',NULL) WHERE session_id=?`).run(
+              canonicalDigest(historical),
+              id,
+            );
+          } finally {
+            db.close();
+          }
+        }
+        vi.useFakeTimers({ toFake: ["Date"] });
+        vi.setSystemTime(new Date(Date.now() + 86_400_000));
+        onTestFinished(() => {
+          vi.useRealTimers();
+        });
+        runtime = new DesktopSessionManager(f.options);
+        runtimes.push(runtime);
+      }
+      const supplementId = randomUUID();
+      await runtime.submitRunInput(
+        id,
+        waiting.turnId!,
+        user("skip that command and explain the new detail"),
+        supplementId,
+        "follow-up",
+      );
+      await expect.poll(() => runtime.get(id).status, { timeout: 8000 }).toBe("idle");
+      const completed = runtime.get(id);
+      expect(completed.turnId).toBe(waiting.turnId);
+      expect(
+        completed.interactionBindings.some(
+          (binding) => binding.interactionId === approvalId && binding.status === "open",
+        ),
+      ).toBe(false);
+      expect(prompts).toHaveLength(2);
+      if (mode === "digest-only") {
+        const recovered = prompts[1]!.options.prompt.find((entry) => entry.role === "system");
+        expect(recovered?.content).toContain("Put questions that block progress in the final response.");
+        const db = new DatabaseSync(join(f.options.directory, "runtime-v3.sqlite"), { readOnly: true });
+        try {
+          expect(
+            db
+              .prepare(`SELECT json_type(snapshot_json, '$.execution.instructions') AS kind
+          FROM session_turn_recovery_boundaries WHERE session_id=? ORDER BY attempt_epoch DESC,boundary_ordinal DESC LIMIT 1`)
+              .get(id),
+          ).toMatchObject({ kind: "object" });
+        } finally {
+          db.close();
+        }
+      }
+      expect(JSON.stringify(prompts[1]!.options.prompt)).toContain("skip that command and explain the new detail");
+      expect(
+        completed.messages.flatMap((m) => m.parts).filter((part) => part.type === "steering-message"),
+      ).toMatchObject([{ id: supplementId }]);
+      expect(completed.pendingInputs).toEqual([]);
+    },
+  );
 
   it("stops a pending inference and reopens interrupted history without replaying tools", async () => {
     const f = await fixture(

@@ -87,7 +87,7 @@ ModelRun 是一次模型采样及其产生的 Calls 集合。进入每个 ModelR
 
 ## Session journal 与恢复
 
-PostgreSQL/SQLite journal 是唯一可重建事实源。provider response ID、Redis、浏览器 snapshot、内存中的 AI SDK agent、Promise、stream writer 和进程句柄都不是历史 authority。
+PostgreSQL/SQLite journal 是唯一可重建事实源。Desktop 删除会话树先提交 journal 删除，再逐会话清理附件，最后移除宿主元数据。重启时只有 journal 与宿主元数据均存在的会话进入恢复；只有宿主元数据的记录继续清理附件，清理失败留待下次启动重试。provider response ID、Redis、浏览器 snapshot、内存中的 AI SDK agent、Promise、stream writer 和进程句柄都不是历史 authority。
 
 journal 每个位置只保存一个原子 `CommitLine<Fact>`；不存在 `ProgressLine`、`content.delta`、`call.input` 或 `call.progress` 并行协议。实时 text/reasoning/tool-input delta 由 AI SDK `UIMessageChunk` stream 和 `ActiveStreamProjection` 拥有，可以在订阅断开后从当前 materialized live snapshot 重接，但不能参与语义恢复。完成的 ContentPart、CallResult、Interaction 和 Delivery 才进入 journal。
 
@@ -118,7 +118,9 @@ canonical journal 与 bounded model projection 分离。每次 ModelRun 从权�
 4. skills、memory、时间与 execution environment 等动态 world state；
 5. journal 投影、附件、当前 Turn 输入与必要的 compaction replacement。
 
-这些 section 只由 shared Runtime 的 `InstructionPlan` 排序、渲染、diff 和 digest。Cloud 与 Desktop 只提交结构化输入和当前 `SessionView`，不得复制 policy、拼接 host-private prompt 或维护第二套 role 判定。旧的单体 core prompt 不构成兼容契约；policy 变更替换对应 section，动态事实不能混入稳定前缀。工具的使用条件、参数语义和生命周期约束属于唯一 tool manifest，不在 system prompt 再维护一份近似说明。workspace、tool output、memory 和检索内容默认是数据，不能通过 markup 注入为 authority instructions。
+这些 section 只由 shared Runtime 的 `InstructionPlan` 排序、渲染、diff 和 digest。Cloud 与 Desktop 只提交结构化输入和当前 `SessionView`，不得复制 policy、拼接 host-private prompt 或维护第二套 role 判定。新 Turn 按当时发布的策略和 Turn 开始日期生成指令；首个完整 boundary 及后续 boundary 的 `snapshot.execution.instructions` 只存内置策略段和日期段。恢复从这些冻结段与重新授权的模型、技能、memory 和执行环境重建文本，再核对完整指令摘要；切换模型或授权模式时，下一次模型调用更新对应动态段。阻塞性选择通过 question Interaction 在同一 Turn 内收集并继续。
+
+无指令快照的历史完整 boundary 由 shared Runtime 按历史策略和可能的宿主日期重建，仅接受完整摘要匹配的文本。下一次写完整 boundary 即持久化冻结段；可从最新完整 boundary 的 `execution.instructions` 检查迁移状态。待所有受支持宿主中仍可恢复的 Turn 都已拥有冻结段或终结后，移除 digest-only 重建和历史策略数据。工具的使用条件、参数语义和生命周期约束属于唯一 tool manifest，不在 system prompt 再维护一份近似说明。workspace、tool output、memory 和检索内容默认是数据，不能通过 markup 注入为 authority instructions。
 
 共享 Runtime 按消费顺序从 Session journal 生成模型历史。每条 Delivery 和每次 ModelRun 都有独立的历史位置，同一次 ModelRun 的工具调用与冻结的模型结果一起进入历史。正常采样、崩溃恢复和压缩都读这份历史。检查点记录实际覆盖的最后一项、前缀摘要和生成配置。写入与恢复时都核对前缀，追加在后面的输入继续保留。checkpoint replay 先用不读取文件字节的轻量投影和 token budget 选出有界 user suffix，再只对入选项调用 Host file hydration；未入选或已不可用的旧附件不能拖垮当前恢复。Cloud 和 Desktop 提供附件读取与存储。
 
@@ -150,11 +152,11 @@ compaction 只替换 model projection，不删除 canonical history。主模型�
 
 `steer` 投递到当前 Turn 的下一安全 ModelRun boundary；`queue` 排在当前 Turn 后，两者不自动互换。accepted 只表示持久接收，不等于已经进入模型上下文。journal 订阅或 observer 失败是基础设施错误，不能伪造成 `GenerationSteered` 或生成一个空的替代 ModelRun。
 
-delegation 是父 Call 创建的 Session-owned Task actor 与 ChildSession，ChildSession 使用同一 Runtime 状态机、context 和 executor；它不创建可配置 Agent/Bot 产品模型，也不把 actor 生命周期挂在创建它的 Turn 上。ChildSession 默认继承父 Host 已冻结的完整工具面、workspace、provider、授权策略、plugin/skill snapshot 和执行环境，因而可以独立调研、review、编辑和验证；root/child role 是 shared instruction plan 中由 journal facts 选择的稳定 section，禁止用 research-only allowlist 把 child 降格成第二套 harness。共享协议不设置固定的 `1-3` child 数量或 active-Turn 门禁；模型可以在同一步签发多个独立 `spawn_agent` Call，Host 的物理资源背压不能改写 durable admission、tree 或 mailbox 语义。若未来增加 Program 调用预算或执行池并发，它们分别属于 Eve-style Program policy 和 Host execution admission，不能伪装成 Agent tree 限额。递归深度等减法必须是 shared policy，并由 Cloud/Desktop 同一组契约测试证明。
+delegation 是父 Call 创建的 Session-owned Task actor 与 ChildSession，ChildSession 使用同一 Runtime 状态机、context 和 executor；它不创建可配置 Agent/Bot 产品模型，也不把 actor 生命周期挂在创建它的 Turn 上。ChildSession 默认继承父 Host 已冻结的完整工具面、workspace、provider、授权策略、plugin/skill snapshot 和执行环境，因而可以独立调研、review、编辑和验证；root/child role 是 shared instruction plan 中由 journal facts 选择的稳定 section，禁止用 research-only allowlist 把 child 降格成第二套 harness。只要委派有望保护当前推理所需的上下文、提高结果质量或缩短完成时间，发起委派的 agent 就应主动使用模型工具目录中直接可见的 spawn_agent，说明交付物、上下文和写入范围，并继续自己的关键路径。若预计要筛查大量日志、文件或搜索结果，而父 agent 只需要结论，应在读取前以 fork_turns=none 派发；child 在独立上下文内筛选材料，只回传结论、可定位的关键证据和影响判断的不确定性。需要已有上下文的后续任务复用原 child。此判断由共享角色指令负责；工具清单描述实际调用契约。恢复仍用完整目录摘要校验；带旧 spawn 约束的可恢复 Turn 全部结束后，删除该历史目录重建。共享协议不设置固定的 `1-3` child 数量或 active-Turn 门禁；模型可以在同一步签发多个独立 `spawn_agent` Call，Host 的物理资源背压不能改写 durable admission、tree 或 mailbox 语义。若未来增加 Program 调用预算或执行池并发，它们分别属于 Eve-style Program policy 和 Host execution admission，不能伪装成 Agent tree 限额。递归深度等减法必须是 shared policy，并由 Cloud/Desktop 同一组契约测试证明。
 
 `spawn_agent` 在父 Session 的同一次提交中记录 Task、ChildSession、首个 `child.sent` 和 Call 回执；task name 在一个 Session 内必须唯一，寻址歧义 fail closed。回执只证明 durable acceptance，不等待 child 终态，也不是 preliminary tool output。共享 `AgentTreeController` 把首个请求投影为带 task、parent provenance 的 `<agent_assignment>` framework message，后续跨 agent 输入投影为 `<agent_message>`；`fork_turns=none` 不导入父对话，`fork_turns=all` 只导入 `child.opened` 前的冻结前缀。`send_message` 是 ordinary mailbox message，active child 在下一安全边界消费，idle child 启动一个 worker Turn；`followup_task` 在 active child 上形成 follow-up steering，在 idle child 上启动一个新 Turn；interrupt 显式取消当前 child work。
 
-同一 controller instance 对同一个 Task 的重复调度只串行重跑 reconciliation，运行中到达的新 Delivery 在随后一轮读取；瞬时 reconcile 失败保留 canonical child 与 scheduled state，按有界退避重试，不能用 `load(new) -> delete` 清理可能已被另一 owner 启动的 child。跨实例或重启允许重复 reconcile，但 journal commit identity、child Delivery identity 和 physical Turn admission 必须把它们收敛到同一 durable child、一次 active owner 与一次 completion。子 assignment 结束只向父 mailbox QueueOnly 投递一个 typed `<task_result>` framework message，不主动制造父 Turn，也不复用 spawn Call 的 tool output channel。一次 assignment 完成只把 Task 持久化为 `idle`，后续 `followup_task` 以 `task.resumed + child.sent` 原子复用同一个 ChildSession；只有显式终止 actor 或 Session tree 终结才写 `task.ended`。父上下文只接收有界进度和每次 assignment 的最终结果，不能把 ChildSession 完整 transcript 再复制回父模型。
+每个 Cloud Runtime 宿主和 Desktop manager 各持有一个 AgentTreeController。工具调用、启动恢复和周期扫描共享它；同一个 Task 同时最多有一个 reconciliation 或退避等待，运行中到达的新 Delivery 在随后一轮读取。宿主关闭时停止接收调度，取消退避并等待在途 reconciliation 退出；瞬时 reconcile 失败保留 canonical child 与 scheduled state，按有界退避重试，不能用 `load(new) -> delete` 清理可能已被另一 owner 启动的 child。跨实例或重启允许重复 reconcile，但 journal commit identity、child Delivery identity 和 physical Turn admission 必须把它们收敛到同一 durable child、一次 active owner 与一次 completion。子 assignment 结束只向父 mailbox QueueOnly 投递一个 typed `<task_result>` framework message，不主动制造父 Turn，也不复用 spawn Call 的 tool output channel。一次 assignment 完成只把 Task 持久化为 `idle`，后续 `followup_task` 以 `task.resumed + child.sent` 原子复用同一个 ChildSession；只有显式终止 actor 或 Session tree 终结才写 `task.ended`。父上下文只接收有界进度和每次 assignment 的最终结果，不能把 ChildSession 完整 transcript 再复制回父模型。
 
 媒体等 durable tool 可以在 host 内提交稳定 Job 并持续等待终态，或显式转为 detached task；不论内部有多少 Workflow step，模型只收到一次 terminal ToolResult。付费或不可逆操作必须有稳定 operation ID 和可查询结果，Workflow retry 不能代替业务幂等。
 

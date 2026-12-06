@@ -96,7 +96,7 @@ export {
   withToolExposure,
 } from "./tools/core/manifest.js";
 export { AgentToolRegistry, AgentToolRouter, type ToolRoutingMode } from "./tools/core/registry.js";
-export { projectModelCatalog } from "./tools/core/loadout.js";
+export { projectModelCatalog, restoreTurnToolCatalog } from "./tools/core/loadout.js";
 export type * from "./tools/core/types.js";
 export * from "./tools/core/outcome.js";
 export {

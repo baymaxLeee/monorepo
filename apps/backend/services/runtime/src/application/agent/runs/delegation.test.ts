@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { setImmediate as nextTick } from "node:timers/promises";
 
 import {
   AgentTreeController,
@@ -458,6 +459,42 @@ test("repeated schedules serialize reconciliation and drain work that arrived in
 
   assert.equal(runs, 2);
   assert.equal(maxRunning, 1);
+});
+
+test("successive Cloud scans share the in-flight task reconciliation", async (t) => {
+  let release!: () => void;
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const reconcile = t.mock.method(AgentTreeController.prototype, "reconcile", () => blocked);
+  const catalog = {} as Parameters<typeof reconcileDelegatedTasks>[0];
+  const deps = { list: async () => [{ parentSessionId: "parent", taskId: "task" }] };
+  try {
+    await reconcileDelegatedTasks(catalog, deps);
+    await reconcileDelegatedTasks(catalog, deps);
+    assert.equal(reconcile.mock.callCount(), 1);
+  } finally {
+    release();
+    await nextTick();
+  }
+  assert.equal(reconcile.mock.callCount(), 2);
+});
+
+test("closing the controller drains backoff and prevents queued and future retries", async () => {
+  let attempts = 0;
+  class FailingController extends AgentTreeController {
+    override async reconcile() {
+      attempts++;
+      throw new Error("temporary failure");
+    }
+  }
+  const controller = new FailingController({} as AgentTreeHost);
+  controller.schedule("parent", "task");
+  await nextTick();
+  controller.schedule("parent", "task");
+  await controller.close();
+  controller.schedule("parent", "task");
+  assert.equal(attempts, 1);
 });
 
 test("send_message and followup_task persist child activity before rescheduling the child", async () => {

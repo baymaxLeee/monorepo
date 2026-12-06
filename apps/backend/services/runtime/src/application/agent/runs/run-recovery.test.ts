@@ -63,7 +63,7 @@ const boundary: TurnRecoveryBoundary = {
       contextSourceDigest: cloudContextSourceDigest(capabilities),
       skills: [],
       activeSkillName: null,
-      instructions: "instructions",
+      instructions: null,
       providerBinding,
     },
   },

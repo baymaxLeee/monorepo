@@ -13,7 +13,7 @@ import { markBootFailed, markBootReady } from "../infrastructure/health/readines
 import { logger } from "../infrastructure/observability/logger.js";
 import { getSql } from "../infrastructure/persistence/index.js";
 
-export async function bootstrapServer(toolCatalog: ToolCatalog): Promise<void> {
+export async function bootstrapServer(toolCatalog: ToolCatalog): Promise<() => Promise<void>> {
   try {
     await getSql()`SELECT 1`;
     const recoverClaimed = (recovery: Parameters<typeof resumeClaimedAgentRun>[0]) =>
@@ -22,11 +22,11 @@ export async function bootstrapServer(toolCatalog: ToolCatalog): Promise<void> {
     await wakePendingSessions(toolCatalog);
     await reconcileSandboxExecutions();
     startOrphanRunReconciler(recoverClaimed);
-    startSessionReconciler(toolCatalog);
     startSandboxExecutionReconciler();
     startAssetClaimRelay();
     markBootReady();
     logger.info("runtime server bootstrap complete");
+    return startSessionReconciler(toolCatalog);
   } catch (error) {
     markBootFailed(error);
     logger.error({ err: error }, "runtime server bootstrap failed");

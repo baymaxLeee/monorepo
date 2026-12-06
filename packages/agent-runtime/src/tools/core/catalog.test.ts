@@ -9,7 +9,7 @@ import { z } from "zod";
 import { emptySessionView } from "../../protocol/session-projection/fold.js";
 import type { AgentToolPort } from "../delegation/agent-tools.js";
 import { buildAgentToolRouter, createPortableToolRegistry } from "./catalog.js";
-import { projectModelCatalog } from "./loadout.js";
+import { projectModelCatalog, restoreTurnToolCatalog } from "./loadout.js";
 import { defineAgentTool, withToolExposure } from "./manifest.js";
 import { AgentToolRegistry } from "./registry.js";
 
@@ -41,6 +41,7 @@ test("portable manifests do not duplicate shared runtime core tools", () => {
     "web_search",
   ]);
   const registry = buildAgentToolRouter(portable.manifests, []);
+  assert.doesNotMatch(String(registry.tools.spawn_agent?.description), /directly solvable/);
   for (const name of [
     "code_mode",
     "spawn_agent",
@@ -61,6 +62,26 @@ test("portable manifests do not duplicate shared runtime core tools", () => {
       `${name} should remain in the hot tool surface`,
     );
   }
+});
+
+test("old Turns retain the exact spawn contract while fresh Turns use the role policy", async () => {
+  const view = emptySessionView();
+  const catalog = buildAgentToolRouter(createPortableToolRegistry({ delegation, webSearch }).manifests, []);
+  const boundary = {
+    historyRevision: view.position,
+    toolCatalogDigest: "5bcfdfe76a39f9cab4bc45ae76f20c4902493ecb472c948513fe0a4788e978e7",
+  };
+  const firstRequest = await projectModelCatalog(catalog, view);
+  for (const name of ["spawn_agent", "followup_task", "send_message", "wait_agent", "interrupt_agent", "list_agents"]) {
+    assert.ok(firstRequest.tools[name], name);
+    assert.ok(firstRequest.activeTools.includes(name), name);
+  }
+  const restored = await restoreTurnToolCatalog(catalog, view, boundary);
+  const projection = await projectModelCatalog(restored, view);
+  assert.equal(projection.digest, boundary.toolCatalogDigest);
+  assert.match(String(projection.tools.spawn_agent?.description), /directly solvable/);
+  assert.doesNotMatch(String(catalog.tools.spawn_agent?.description), /directly solvable/);
+  await assert.rejects(restoreTurnToolCatalog(catalog, view, { ...boundary, toolCatalogDigest: "unknown" }));
 });
 
 test("interaction and tool discovery are public runtime tools", () => {

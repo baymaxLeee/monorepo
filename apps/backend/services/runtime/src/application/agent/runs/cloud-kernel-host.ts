@@ -1,6 +1,10 @@
 import type { InferToolSetContext } from "@ai-sdk/provider-utils";
 import {
+  prepareTurnInstructions,
   buildInstructionPlan,
+  type InstructionPlanInput,
+  type TurnInstructionSnapshot,
+  type InstructionRecoveryBoundary,
   callModelRun,
   canonicalDigest,
   permissionProfileIdForAuthorizationMode,
@@ -8,6 +12,7 @@ import {
   executionPolicyRevision,
   callPolicySettingsRevision,
   projectModelCatalog,
+  restoreTurnToolCatalog,
   resolveAgentInstructionRole,
   createModelStreamRetryPolicy,
   OperationRegistry,
@@ -81,13 +86,15 @@ export interface CloudKernelHostInput {
     compacted: boolean,
   ) => void;
   readonly emitContextCompaction?: (event: ContextCompactionEvent) => void;
-  readonly expectedContextGeneration?: ExpectedContextGeneration & { historyRevision: number };
+  readonly expectedContextGeneration?: ExpectedContextGeneration &
+    InstructionRecoveryBoundary & { historyRevision: number };
   persistModelRunBoundary(input: {
     readonly provider: RuntimeProviderCapability;
     readonly settings: ModelRunSettings;
     readonly stepIndex: number;
     readonly modelRunId?: string;
     readonly binding: ContextProjectionBinding;
+    readonly instructions: TurnInstructionSnapshot;
   }): Promise<void>;
   readonly onModelEnd?: (input: {
     readonly finishReason: string;
@@ -104,7 +111,8 @@ export class CloudKernelHost
   readonly #input: CloudKernelHostInput;
   readonly #catalog: ResolvedCatalog;
   readonly #sandbox: RunSandbox;
-  #instructions: string;
+  readonly #instructionPlanInput: InstructionPlanInput;
+  readonly instructionSnapshot: TurnInstructionSnapshot;
   readonly #toolContext: Record<string, unknown>;
   #provider: RuntimeProviderCapability;
   #reasoningEffort: ReasoningEffort;
@@ -117,13 +125,15 @@ export class CloudKernelHost
     input: CloudKernelHostInput,
     catalog: ResolvedCatalog,
     sandbox: RunSandbox,
-    instructions: string,
+    instructionPlanInput: InstructionPlanInput,
+    instructionSnapshot: TurnInstructionSnapshot,
     toolContext: Record<string, unknown>,
   ) {
     this.#input = input;
     this.#catalog = catalog;
     this.#sandbox = sandbox;
-    this.#instructions = instructions;
+    this.#instructionPlanInput = instructionPlanInput;
+    this.instructionSnapshot = instructionSnapshot;
     this.#toolContext = toolContext;
     this.#provider = input.provider;
     this.#preparedSettings = input.modelRunSettings.snapshot();
@@ -198,7 +208,7 @@ export class CloudKernelHost
       if (Object.values(initialView.tasks).some((task) => task.status === "running")) {
         await sandbox.ensure(input.signal);
       }
-      const instructions = buildInstructionPlan({
+      const instructionPlanInput = {
         input: {
           ...input.instructionInput,
           activatedSkill: catalog.activatedSkill,
@@ -206,8 +216,16 @@ export class CloudKernelHost
         },
         contributions: catalog.contributions,
         environment: catalog.environment,
-      }).render();
-      host = new CloudKernelHost(input, catalog, sandbox, instructions, toolContext);
+      };
+      const instructions = prepareTurnInstructions(
+        instructionPlanInput,
+        initialView.turns[input.lease.runId]!.startedAt,
+        input.expectedContextGeneration,
+      );
+      const turnCatalog = input.expectedContextGeneration
+        ? await restoreTurnToolCatalog(catalog, initialView, input.expectedContextGeneration)
+        : catalog;
+      host = new CloudKernelHost(input, turnCatalog, sandbox, instructionPlanInput, instructions.snapshot, toolContext);
       if (input.expectedContextGeneration)
         assertContextGeneration(
           await host.recoveryBinding(input.expectedContextGeneration.historyRevision),
@@ -275,6 +293,7 @@ export class CloudKernelHost
       stepIndex: this.#providerBoundaryOrdinal++,
       modelRunId: latestModelRun?.modelRunId,
       binding: await this.recoveryBinding(),
+      instructions: this.instructionSnapshot,
     });
   }
 
@@ -310,19 +329,17 @@ export class CloudKernelHost
 
   async recoveryBinding(before?: number, remoteBinding: string | null = null): Promise<ContextProjectionBinding> {
     const projection = await this.#input.session.load();
-    const instructions = this.#renderInstructions(projection.view);
     return resolveContextProjectionBinding({
       sessionId: this.#input.lease.sessionId,
       historyRevision: projection.position,
       historyDigest: sessionModelHistoryDigest(projection.view),
-      instructionDigest: canonicalDigest(instructions),
+      instructionDigest: canonicalDigest(this.renderInstructions()),
       toolCatalogDigest: (await projectModelCatalog(this.#catalog, projection.view, before)).digest,
       remoteBinding,
     });
   }
 
   async modelTransport(_action: Parameters<SessionRuntimeModelHost["modelTransport"]>[0], scope: SessionProgramScope) {
-    this.#instructions = this.#renderInstructions(scope.view);
     const selected =
       _action.type === "resume-model"
         ? await this.#settingsAt(scope.view.modelRuns[_action.modelRunId]!.settingsRevision)
@@ -341,6 +358,7 @@ export class CloudKernelHost
     this.#sandbox.setHelperPermissionProfile(await this.#catalog.activateAuthorizationMode(selected.authorizationMode));
     this.#reasoningEffort = selected.reasoningEffort;
     this.#catalog.setTextProvider(this.#provider, this.#reasoningEffort);
+    const instructions = this.renderInstructions();
     const binding = createInferenceModel(this.#provider, this.#reasoningEffort);
     const runSignal = scope.signal ?? this.#input.signal;
     const retry = createModelStreamRetryPolicy({
@@ -372,7 +390,7 @@ export class CloudKernelHost
         model: binding.model,
         limits: this.#provider,
         tools: modelCatalog.tools,
-        instructions: this.#instructions,
+        instructions,
         compactionRetry: retry,
         remoteCompaction: binding.remoteCompaction,
         onCompaction: this.#input.emitContextCompaction,
@@ -402,7 +420,7 @@ export class CloudKernelHost
           modelRun: {
             id: "chat-agent-model-run",
             model: binding.model,
-            instructions: this.#instructions,
+            instructions,
             maxOutputTokens: this.#provider.maxOutputTokens,
             maxRetries: 0,
             middleware: [modelRetry.middleware],
@@ -441,16 +459,8 @@ export class CloudKernelHost
     };
   }
 
-  #renderInstructions(view: SessionProgramScope["view"]): string {
-    return buildInstructionPlan({
-      input: {
-        ...this.#input.instructionInput,
-        activatedSkill: this.#catalog.activatedSkill,
-        agentRole: resolveAgentInstructionRole(view),
-      },
-      contributions: this.#catalog.contributions,
-      environment: this.#catalog.environment,
-    }).render();
+  private renderInstructions(): string {
+    return buildInstructionPlan(this.#instructionPlanInput).render(this.instructionSnapshot);
   }
 
   #claimProviderBoundary(modelRunId: string, binding: ContextProjectionBinding): Promise<void> {
@@ -459,6 +469,7 @@ export class CloudKernelHost
       stepIndex,
       modelRunId,
       binding,
+      instructions: this.instructionSnapshot,
       provider: this.#provider,
       settings: this.#preparedSettings,
     });

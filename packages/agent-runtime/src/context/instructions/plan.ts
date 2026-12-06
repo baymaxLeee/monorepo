@@ -19,6 +19,12 @@ export interface InstructionSection {
   content: string;
 }
 
+/** Only product-owned policy and the rendered calendar date may enter recovery storage. */
+export interface TurnInstructionSnapshot {
+  readonly policy: string;
+  readonly temporalEnvironment: string;
+}
+
 export interface InstructionPlanInput {
   modelInstructions?: string | null;
   input: InstructionInput;
@@ -41,7 +47,7 @@ function renderSkills(skills: SkillListing[] | null | undefined): string | null 
   return xmlSection(INSTRUCTION_SECTION_TAGS.availableSkills, body);
 }
 
-function renderTemporalEnvironment(now: Date = new Date()): string {
+export function renderTemporalEnvironment(now: Date = new Date()): string {
   const year = now.getFullYear();
   const month = String(now.getMonth() + 1).padStart(2, "0");
   const day = String(now.getDate()).padStart(2, "0");
@@ -59,6 +65,10 @@ function section(id: string, kind: InstructionSectionKind, content: string | nul
   return content ? ({ id, kind, content } satisfies InstructionSection) : null;
 }
 
+function isProductPolicy(section: InstructionSection): boolean {
+  return section.kind === "policy" || (section.kind === "base" && section.id !== "model");
+}
+
 /** Immutable, ordered prompt plan. Stable base/policy sections precede dynamic
  * world state so changing Turn facts does not reorder the reusable prefix. */
 export class InstructionPlan {
@@ -73,10 +83,30 @@ export class InstructionPlan {
     this.sections = [...sections];
   }
 
-  render(): string {
-    return ["<agent_instructions>", ...this.sections.map(({ content }) => content), "</agent_instructions>"].join(
-      "\n\n",
-    );
+  snapshot(): TurnInstructionSnapshot {
+    return {
+      policy: this.sections
+        .filter(isProductPolicy)
+        .map(({ content }) => content)
+        .join("\n\n"),
+      temporalEnvironment: this.sections.find(({ id }) => id === "temporal-environment")!.content,
+    };
+  }
+
+  render(snapshot?: TurnInstructionSnapshot): string {
+    const sections: string[] = [];
+    let wrotePolicy = false;
+    for (const section of this.sections) {
+      if (snapshot && isProductPolicy(section)) {
+        if (!wrotePolicy) sections.push(snapshot.policy);
+        wrotePolicy = true;
+      } else {
+        sections.push(
+          snapshot && section.id === "temporal-environment" ? snapshot.temporalEnvironment : section.content,
+        );
+      }
+    }
+    return ["<agent_instructions>", ...sections, "</agent_instructions>"].join("\n\n");
   }
 
   digest(): string {

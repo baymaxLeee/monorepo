@@ -3,6 +3,7 @@ import {
   normalizePersistedTurnPluginSnapshot,
   type PersistedTurnPluginSnapshot,
   type PersistedTurnRecoverySnapshot,
+  type TurnInstructionSnapshot,
 } from "@repo/agent-runtime";
 
 import type {
@@ -52,6 +53,7 @@ export function desktopRecoverySnapshot(
   settings: Settings,
   operation: DesktopRecoveryOperation,
   capabilities: DesktopRecoveryCapabilities,
+  instructions: TurnInstructionSnapshot | null = null,
 ): PersistedTurnRecoverySnapshot {
   return {
     schemaVersion: 1,
@@ -67,7 +69,7 @@ export function desktopRecoverySnapshot(
       skills: [],
       activeSkillName: null,
       clientCapabilities: session.clientCapabilities?.uiAgent === "ui-sdk" ? { uiAgent: "ui-sdk" } : undefined,
-      instructions: null,
+      instructions,
       providerBinding: providerBinding(capabilities.provider),
     },
   };

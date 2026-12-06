@@ -250,11 +250,13 @@ export class DesktopSessionStore {
     };
   }
 
-  sessionIds(): string[] {
+  sessionEntries(): { id: string; deleted: boolean }[] {
     return this.host
-      .prepare("SELECT session_id FROM host_sessions")
+      .prepare(
+        "SELECT h.session_id, s.id IS NULL AS deleted FROM host_sessions h LEFT JOIN runtime.sessions s ON s.id=h.session_id",
+      )
       .all()
-      .map((row) => String(row.session_id));
+      .map((row) => ({ id: String(row.session_id), deleted: Boolean(row.deleted) }));
   }
 
   isInteractive(id: string): boolean {
@@ -300,18 +302,10 @@ export class DesktopSessionStore {
       .map((row) => String(row.session_id));
   }
 
-  removeMetadata(ids: readonly string[]): void {
-    if (ids.length === 0) return;
-    this.host.exec("BEGIN IMMEDIATE");
-    try {
-      const members = JSON.stringify(ids);
-      this.host.prepare("DELETE FROM host_sessions WHERE session_id IN (SELECT value FROM json_each(?))").run(members);
-      this.host.exec("COMMIT");
-    } catch (error) {
-      this.host.exec("ROLLBACK");
-      throw error;
-    }
+  removeMetadata(id: string): void {
+    this.host.prepare("DELETE FROM host_sessions WHERE session_id=?").run(id);
   }
+
   close(): void {
     this.host.close();
   }

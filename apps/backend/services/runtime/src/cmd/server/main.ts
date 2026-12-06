@@ -26,7 +26,7 @@ const server = serve({ fetch: app.fetch, port }, (info) => {
   logger.info({ port: info.port }, "listening");
 });
 
-void bootstrapServer(toolCatalog).catch(() => undefined);
+const boot = bootstrapServer(toolCatalog).catch(() => undefined);
 
 let shutdown: Promise<void> | undefined;
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
@@ -40,6 +40,8 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
       } catch (error) {
         firstError = error;
       }
+      const stopSessions = await boot;
+      await stopSessions?.();
       const trailing = await Promise.allSettled([closeSql(), closeRedisClient(), shutdownOpenTelemetry()]);
       firstError ??= trailing.find((result) => result.status === "rejected")?.reason;
       if (firstError) throw firstError;

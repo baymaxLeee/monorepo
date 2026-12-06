@@ -6,6 +6,8 @@ import {
   callModelRun,
   buildAgentToolRouter,
   buildInstructionPlan,
+  prepareTurnInstructions,
+  type TurnInstructionSnapshot,
   appendWorkspaceChangeEvent,
   canonicalDigest,
   compilePermissionProfile,
@@ -25,6 +27,7 @@ import {
   resolveContextWindow,
   RUNTIME_CONTEXT_PROJECTION_VERSION,
   projectModelCatalog,
+  restoreTurnToolCatalog,
   resolveAgentInstructionRole,
   runTrackedPolicyReview,
   toPersistedTurnPluginSnapshot,
@@ -151,6 +154,7 @@ export class DesktopKernelHost
   readonly #reviewerBinding: { model: ReturnType<typeof relayModel> };
   readonly #persistedPlugins: PersistedTurnPluginSnapshot;
   #instructions: string;
+  readonly #instructionSnapshot: TurnInstructionSnapshot;
   readonly #workspaceGeneration: string;
   #config: InferenceConfig;
   #preparedSettingsRevision: number;
@@ -163,7 +167,7 @@ export class DesktopKernelHost
     frozenSettings: SessionRuntimeFrozenSettings,
     config: InferenceConfig,
     settingsRevision: number,
-    instructions: string,
+    instructions: ReturnType<typeof prepareTurnInstructions>,
     instructionSkills: NonNullable<InstructionContributions["skills"]>,
     reviewerBinding: { model: ReturnType<typeof relayModel> },
     recoveryCapabilities: DesktopRecoveryCapabilities,
@@ -173,7 +177,8 @@ export class DesktopKernelHost
     this.#frozenSettings = frozenSettings;
     this.#config = config;
     this.#preparedSettingsRevision = settingsRevision;
-    this.#instructions = instructions;
+    this.#instructions = instructions.text;
+    this.#instructionSnapshot = instructions.snapshot;
     this.#instructionSkills = instructionSkills;
     this.#reviewerBinding = reviewerBinding;
     this.#persistedPlugins = recoveryCapabilities.plugins;
@@ -231,9 +236,10 @@ export class DesktopKernelHost
       catalogRevision,
       snapshot,
     });
+    await using acquired = new AsyncDisposableStack();
     const pluginSet = await input.plugins.load(snapshot, { signal: input.signal } satisfies AgentPluginContext);
+    acquired.defer(() => pluginSet.dispose());
     if (pluginSet.skills.some((skill) => !bodies.has(`${skill.pluginId}:${skill.name}`))) {
-      await pluginSet.dispose();
       throw new Error("本地执行尚未配置插件 Skill asset loader");
     }
     const portable = createPortableToolRegistry({
@@ -307,14 +313,22 @@ export class DesktopKernelHost
       attachmentRoot,
     );
     const staticManifests = [...portable.manifests, ...media];
-    const tools = buildAgentToolRouter([...staticManifests, ...executionManifests], pluginSet.manifests);
+    const catalog = buildAgentToolRouter([...staticManifests, ...executionManifests], pluginSet.manifests);
     const initialView = (await input.session.load()).view;
-    const instructions = buildInstructionPlan({
-      modelInstructions: config.instructions,
-      input: { memories: [], agentRole: resolveAgentInstructionRole(initialView) },
-      contributions: { skills: portable.skills },
-      environment,
-    }).render();
+    const tools =
+      input.recoveryBoundary && !input.recoveryBoundary.provisional
+        ? await restoreTurnToolCatalog(catalog, initialView, input.recoveryBoundary)
+        : catalog;
+    const instructions = prepareTurnInstructions(
+      {
+        modelInstructions: config.instructions,
+        input: { memories: [], agentRole: resolveAgentInstructionRole(initialView) },
+        contributions: { skills: portable.skills },
+        environment,
+      },
+      initialView.turns[turnId]!.startedAt,
+      input.recoveryBoundary,
+    );
     const host = new DesktopKernelHost(
       input,
       tools,
@@ -327,7 +341,7 @@ export class DesktopKernelHost
       recoveryCapabilities,
     );
     hostRef.current = host;
-    host.#resources.defer(() => pluginSet.dispose());
+    host.#resources.use(acquired.move());
     try {
       if (input.recoveryBoundary && !input.recoveryBoundary.provisional)
         host.validateRecoveryBinding(await host.recoveryBinding(input.recoveryBoundary.historyRevision));
@@ -415,7 +429,7 @@ export class DesktopKernelHost
       input: { memories: [], agentRole: resolveAgentInstructionRole(scope.view) },
       contributions: { skills: this.#instructionSkills },
       environment,
-    }).render();
+    }).render(this.#instructionSnapshot);
     const model = relayModel(this.#config, this.#input.call);
     const retry = createModelStreamRetryPolicy({
       signal: runSignal,
@@ -611,10 +625,16 @@ export class DesktopKernelHost
       settingsRevision: settings.revision,
       historyRevision: binding.sourceHistoryRevision,
       ...binding,
-      snapshot: desktopRecoverySnapshot(this.#input.sessionSnapshot, settings, this.#input.operation, {
-        provider: this.#config,
-        plugins: this.#persistedPlugins,
-      }),
+      snapshot: desktopRecoverySnapshot(
+        this.#input.sessionSnapshot,
+        settings,
+        this.#input.operation,
+        {
+          provider: this.#config,
+          plugins: this.#persistedPlugins,
+        },
+        this.#instructionSnapshot,
+      ),
     });
   }
 

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import type { ImportedMessage } from "../../protocol/session-events/families/delivery.js";
 import {
@@ -274,16 +275,13 @@ export interface AgentTreeHost extends SessionCleanupHost {
   openChild(work: AgentTaskWork): Promise<StoredRuntimeSession>;
   readForkHistory(sessionId: string, beforePosition: number): Promise<readonly ImportedMessage[]>;
   wake(sessionId: string): Promise<void>;
-  waitBeforeRetry?(attempt: number): Promise<void>;
+  waitBeforeRetry?(attempt: number, signal: AbortSignal): Promise<void>;
   onError?(error: unknown, work: { parentSessionId: string; taskId: string }): void;
 }
 
-async function defaultRetryDelay(attempt: number): Promise<void> {
+async function defaultRetryDelay(attempt: number, signal: AbortSignal): Promise<void> {
   const delay = Math.min(250 * 2 ** Math.min(attempt - 1, 7), 30_000);
-  await new Promise<void>((resolve) => {
-    const timer = setTimeout(resolve, delay);
-    if (typeof timer === "object" && "unref" in timer) timer.unref();
-  });
+  await sleep(delay, undefined, { ref: false, signal });
 }
 
 export async function readAgentWork(
@@ -366,59 +364,88 @@ export async function publishAgentCompletion(
 }
 
 export class AgentTreeController<C extends Record<string, unknown> = Record<string, never>> {
-  private readonly scheduled = new Map<string, { dirty: boolean; failures: number }>();
+  private readonly stopped = new AbortController();
+  private readonly scheduled = new Map<
+    string,
+    {
+      dirty: boolean;
+      wake?: AgentTreeHost["wake"];
+      done: Promise<void>;
+    }
+  >();
 
   constructor(private readonly host: AgentTreeHost) {}
 
   tools(
     owner: { sessionId: string; turnId: string; attemptEpoch: number },
     session = this.host.open(owner.sessionId),
+    wake?: AgentTreeHost["wake"],
   ): AgentToolPort<C> {
     return bindAgentTools<C>(
       owner,
-      (parentSessionId, taskId) => this.schedule(parentSessionId, taskId),
+      (parentSessionId, taskId) => this.schedule(parentSessionId, taskId, wake),
       session,
-      this.host,
+      {
+        open: (id) => this.host.open(id),
+        parentOf: (id) => this.host.parentOf(id),
+        wake: wake ?? ((id) => this.host.wake(id)),
+      },
     );
   }
 
-  schedule(parentSessionId: string, taskId: string): void {
+  schedule(parentSessionId: string, taskId: string, wake?: AgentTreeHost["wake"]): void {
+    if (this.stopped.signal.aborted) return;
     const key = `${parentSessionId}\0${taskId}`;
     const active = this.scheduled.get(key);
     if (active) {
       active.dirty = true;
+      if (wake) active.wake = wake;
       return;
     }
-    const state = { dirty: false, failures: 0 };
+    const state = { dirty: false, wake, done: Promise.resolve() };
     this.scheduled.set(key, state);
-    void this.drainScheduled(key, state, parentSessionId, taskId);
+    state.done = this.drainScheduled(key, parentSessionId, taskId, state);
+  }
+
+  async close(): Promise<void> {
+    this.stopped.abort();
+    await Promise.all(Array.from(this.scheduled.values(), ({ done }) => done));
   }
 
   private async drainScheduled(
     key: string,
-    state: { dirty: boolean; failures: number },
     parentSessionId: string,
     taskId: string,
+    state: { dirty: boolean; wake?: AgentTreeHost["wake"] },
   ): Promise<void> {
+    let failures = 0;
+    const signal = this.stopped.signal;
     try {
       do {
         state.dirty = false;
+        const wake = state.wake;
+        state.wake = undefined;
         try {
-          await this.reconcile(parentSessionId, taskId);
-          state.failures = 0;
+          await this.reconcile(parentSessionId, taskId, wake);
+          failures = 0;
         } catch (error) {
+          if (signal.aborted) return;
           this.host.onError?.(error, { parentSessionId, taskId });
-          state.failures += 1;
-          await (this.host.waitBeforeRetry ?? defaultRetryDelay)(state.failures);
+          try {
+            await (this.host.waitBeforeRetry ?? defaultRetryDelay)(++failures, signal);
+          } catch (retryError) {
+            if (!signal.aborted) this.host.onError?.(retryError, { parentSessionId, taskId });
+            return;
+          }
           state.dirty = true;
         }
-      } while (state.dirty);
+      } while (state.dirty && !signal.aborted);
     } finally {
-      if (this.scheduled.get(key) === state) this.scheduled.delete(key);
+      this.scheduled.delete(key);
     }
   }
 
-  async reconcile(parentSessionId: string, taskId: string): Promise<void> {
+  async reconcile(parentSessionId: string, taskId: string, wake = (id: string) => this.host.wake(id)): Promise<void> {
     const parent = this.host.open(parentSessionId);
     const work = await readAgentWork(parentSessionId, taskId, parent);
     if (!work) {
@@ -528,7 +555,7 @@ export class AgentTreeController<C extends Record<string, unknown> = Record<stri
       beforeWake.view.deliveries[latest.childDeliveryId]?.status === "admitted" &&
       (latest.mode === "wake-worker" || latest.mode === "trigger-turn" || latest.mode === "interrupt")
     )
-      await this.host.wake(work.childSessionId);
+      await wake(work.childSessionId);
     const { view } = await child.load();
     if (latest?.mode === "interrupt" && view.deliveries[latest.childDeliveryId]?.outcome === "applied") {
       await publishAgentCompletion(work, { outcome: "cancelled", reason: "delegation-interrupted" }, parent);

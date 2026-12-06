@@ -118,7 +118,6 @@ export function createAgentToolManifests<CONTEXT extends Record<string, unknown>
           "Start independent tasks with separate calls in the same model step.",
           "Treat the child as a complete peer agent, not a research-only worker.",
           "The receipt completes the spawn call. The child reports separately.",
-          "Do not delegate small, sequential, or directly solvable work.",
         ],
       },
     ),

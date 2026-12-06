@@ -1,3 +1,4 @@
+import type { TurnInstructionSnapshot } from "../../context/instructions/plan.js";
 import type { AuthorizationMode } from "../../execution/policy/authorization-mode.js";
 import type { PluginActivation } from "../../plugins/types.js";
 
@@ -14,7 +15,7 @@ export interface PersistedTurnRecoverySnapshot {
     readonly skills: readonly unknown[];
     readonly activeSkillName: string | null;
     readonly clientCapabilities?: Readonly<Record<string, unknown>>;
-    readonly instructions: string | null;
+    readonly instructions: TurnInstructionSnapshot | null;
     readonly providerBinding: {
       readonly id: string;
       readonly model: string;

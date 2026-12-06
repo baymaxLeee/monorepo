@@ -4,10 +4,12 @@ import test from "node:test";
 import { tool } from "ai";
 import { z } from "zod";
 
+import { canonicalDigest } from "../../protocol/canonical.js";
 import { defineAgentTool } from "../../tools/core/manifest.js";
 import { assembleInstructions } from "./assembler.js";
 import { resolveAgentInstructionRole } from "./multi-agent.js";
 import { buildInstructionPlan } from "./plan.js";
+import { prepareTurnInstructions } from "./turn.js";
 
 test("run-level instructions are modular invariants instead of one legacy policy", () => {
   const instructions = assembleInstructions({ memories: [] });
@@ -23,6 +25,12 @@ test("run-level instructions are modular invariants instead of one legacy policy
     instructions,
     /ECharts|generate_images|create_video_production|step_protocol|ask_user|read_file|apply_patch/i,
   );
+});
+
+test("blocking user choices use the question tool and resume the same turn", () => {
+  const instructions = assembleInstructions({ memories: [] });
+  assert.match(instructions, /use the .*question tool/i);
+  assert.doesNotMatch(instructions, /questions that block progress in the final response/i);
 });
 
 test("multi-step turns receive user update instructions", () => {
@@ -42,6 +50,16 @@ test("root and child roles replace one stable multi-agent section", () => {
 
   assert.match(rootRole?.content ?? "", /primary agent/);
   assert.match(rootRole?.content ?? "", /task_result/);
+  for (const role of [rootRole, childRole]) {
+    assert.match(
+      role?.content ?? "",
+      /proactively use spawn_agent whenever.*protect your working context, improve the quality.*or.*finish sooner/i,
+    );
+  }
+  assert.match(rootRole?.content ?? "", /delegate before reading.*fork_turns=none/i);
+  assert.match(childRole?.content ?? "", /keep raw logs.*in your own context/i);
+  assert.match(rootRole?.content ?? "", /expected deliverable/);
+  assert.match(childRole?.content ?? "", /follow-up/);
   assert.match(childRole?.content ?? "", /child agent working for a parent agent/);
   assert.match(childRole?.content ?? "", /final response is delivered to the parent/);
   assert.deepEqual(child.diff(root), { added: [], replaced: [childRole!], removed: [] });
@@ -111,4 +129,35 @@ test("instruction plans keep stable policy before replaceable world-state sectio
   });
   assert.equal(first.digest(), first.digest());
   assert.notEqual(first.digest(), second.digest());
+});
+
+test("migrates digest-only boundaries from both deployed prompt layouts without accepting drift", () => {
+  const startedAt = "2026-12-06T12:00:00Z";
+  for (const [role, instructionDigest] of [
+    ["root", "802866ebdb3cb5b51896db3642fc357394db2089a2fa6f0b29f0a4adbafed9bf"],
+    ["root", "6094ea7b562bd64019e42c792744377e8ab0b2110b20e5e62a8b4c73caa60204"],
+    ["child", "b4834648e93ea36950417d6163aa68c53614878a9242b48a6ce67479a46181cf"],
+  ] as const) {
+    const input = { input: { memories: [], agentRole: role } };
+    const old = { instructionDigest, snapshot: { execution: { instructions: null } } };
+    const migrated = prepareTurnInstructions(input, startedAt, old);
+    assert.equal(canonicalDigest(migrated.text), instructionDigest);
+    const stored = { instructionDigest, snapshot: { execution: { instructions: migrated.snapshot } } };
+    assert.deepEqual(prepareTurnInstructions(input, startedAt, stored), migrated);
+    assert.throws(() => prepareTurnInstructions({ ...input, modelInstructions: "different provider" }, startedAt, old));
+    assert.throws(() =>
+      prepareTurnInstructions({ ...input, modelInstructions: "different provider" }, startedAt, stored),
+    );
+  }
+});
+
+test("only product policy and calendar facts enter the instruction recovery snapshot", () => {
+  const input = {
+    input: { memories: [], activatedSkill: { name: "review", body: "private skill body" } },
+    modelInstructions: "private provider instructions",
+  };
+  const prepared = prepareTurnInstructions(input, "2026-12-06T12:00:00Z");
+  assert.match(prepared.text, /private skill body/);
+  assert.match(prepared.text, /private provider instructions/);
+  assert.doesNotMatch(JSON.stringify(prepared.snapshot), /private/);
 });

@@ -225,8 +225,12 @@ async function wakeCloudSession(sessionId: string, toolCatalog: ToolCatalog, inh
   });
 }
 
-function cloudAgentTree(toolCatalog: ToolCatalog, inherited?: TurnCapabilities) {
-  return new AgentTreeController<DelegationToolContext>({
+const agentTrees = new WeakMap<ToolCatalog, AgentTreeController<DelegationToolContext>>();
+
+function cloudAgentTree(toolCatalog: ToolCatalog) {
+  const existing = agentTrees.get(toolCatalog);
+  if (existing) return existing;
+  const controller = new AgentTreeController<DelegationToolContext>({
     open: runtimeSession,
     parentOf: delegatedParent,
     async openChild(work) {
@@ -239,13 +243,15 @@ function cloudAgentTree(toolCatalog: ToolCatalog, inherited?: TurnCapabilities) 
       return runtimeSession(work.childSessionId);
     },
     readForkHistory,
-    wake: (id) => wakeCloudSession(id, toolCatalog, inherited),
+    wake: (id) => wakeCloudSession(id, toolCatalog),
     findChild: findStoredChild,
     cancelTurn: async (id, turnId) => {
       await cancelRun(id, turnId);
     },
     onError: (error, work) => logger.error({ err: error, ...work }, "agent tree reconciliation failed"),
   });
+  agentTrees.set(toolCatalog, controller);
+  return controller;
 }
 
 function scheduleDelegatedTask(parentSessionId: string, taskId: string, toolCatalog: ToolCatalog) {
@@ -256,11 +262,11 @@ export async function reconcileDelegatedTasks(
   toolCatalog: ToolCatalog,
   deps: {
     list(): Promise<Array<{ parentSessionId: string; taskId: string }>>;
-    schedule(parentSessionId: string, taskId: string, toolCatalog: ToolCatalog): void;
-  } = { list: listDelegatedTaskWork, schedule: scheduleDelegatedTask },
+    schedule?(parentSessionId: string, taskId: string, toolCatalog: ToolCatalog): void;
+  } = { list: listDelegatedTaskWork },
 ): Promise<void> {
   for (const task of await deps.list()) {
-    deps.schedule(task.parentSessionId, task.taskId, toolCatalog);
+    (deps.schedule ?? scheduleDelegatedTask)(task.parentSessionId, task.taskId, toolCatalog);
   }
 }
 
@@ -275,14 +281,22 @@ export async function wakePendingSessions(toolCatalog: ToolCatalog) {
   await reconcileDelegatedTasks(toolCatalog);
 }
 
-export function startSessionReconciler(toolCatalog: ToolCatalog, intervalMs = 1_000): () => void {
+export function startSessionReconciler(toolCatalog: ToolCatalog, intervalMs = 1_000): () => Promise<void> {
+  let pending: Promise<void> | undefined;
   const timer = setInterval(() => {
-    void wakePendingSessions(toolCatalog).catch((error) =>
-      logger.error({ err: error }, "delegation reconciliation failed"),
-    );
+    if (pending) return;
+    pending = wakePendingSessions(toolCatalog)
+      .catch((error) => logger.error({ err: error }, "delegation reconciliation failed"))
+      .finally(() => {
+        pending = undefined;
+      });
   }, intervalMs);
-  timer.unref?.();
-  return () => clearInterval(timer);
+  timer.unref();
+  return async () => {
+    clearInterval(timer);
+    await cloudAgentTree(toolCatalog).close();
+    await pending;
+  };
 }
 
 function describeStreamError(error: unknown): string {
@@ -501,9 +515,10 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
     });
   const modelRunSettings = trackModelRunSettings(claim.modelRunSettings);
   const activeSkillName = recoverySnapshot.execution.activeSkillName;
-  const delegation = cloudAgentTree(toolCatalog, input.capabilities).tools(
+  const delegation = cloudAgentTree(toolCatalog).tools(
     { sessionId: session.id, turnId: runId, attemptEpoch: Number(leaseToken.attemptEpoch) },
     kernelSession,
+    (id) => wakeCloudSession(id, toolCatalog, input.capabilities),
   );
   let host: CloudKernelHost | undefined;
   let commitPublisher: ReturnType<typeof openSessionCommitPublisher> | undefined;
@@ -604,7 +619,7 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
           emitContextCompaction: (event) =>
             writer.write({ type: "data-context-compaction", data: event, transient: true }),
           expectedContextGeneration: execution.resume?.boundary.provisional ? undefined : execution.resume?.boundary,
-          persistModelRunBoundary: ({ stepIndex, modelRunId, binding, provider, settings }) =>
+          persistModelRunBoundary: ({ stepIndex, modelRunId, binding, provider, settings, instructions }) =>
             persistTurnRecoveryBoundary(leaseToken, {
               sessionId: session.id,
               ...binding,
@@ -614,6 +629,7 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
                 ...recoverySnapshot,
                 execution: {
                   ...recoverySnapshot.execution,
+                  instructions,
                   authorizationMode: settings.authorizationMode,
                   providerBinding: providerResumeBinding(provider),
                 },
@@ -624,7 +640,10 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
           await persistTurnRecoveryBoundary(leaseToken, {
             sessionId: session.id,
             ...(await host.recoveryBinding()),
-            snapshot: recoverySnapshot,
+            snapshot: {
+              ...recoverySnapshot,
+              execution: { ...recoverySnapshot.execution, instructions: host.instructionSnapshot },
+            },
           });
         const runtime = createSessionRuntime({
           session: kernelSession,
