@@ -1,3 +1,5 @@
+import type { AgentInstructionRole } from "./multi-agent.js";
+
 export interface MemoryDatum {
   id: string;
   category: string;
@@ -13,6 +15,7 @@ export interface ActivatedSkillInstruction {
 /** Non-tool-derived inputs to the instruction assembler, gathered per run. */
 export interface InstructionInput {
   memories: MemoryDatum[];
+  agentRole?: AgentInstructionRole;
   activatedSkill?: ActivatedSkillInstruction | null;
   now?: Date;
 }

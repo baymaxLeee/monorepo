@@ -14,7 +14,7 @@ const provider = {
   id: "provider-1",
   model: "model-1",
   baseUrl: "https://provider.example/v1",
-  apiKey: "secret",
+  apiKey: "sk-test-provider-capability-must-not-leak-7f31",
   contextWindow: 128_000,
   maxOutputTokens: 8_192,
   supportsImageInput: true,

@@ -554,7 +554,10 @@ test("agent delivery modes preserve mailbox, trigger-turn, and completion queue-
   });
   await reconcileAgent(parent, receipt.taskId, host);
   const queued = Object.values((await child.load()).view.deliveries).find(
-    (delivery) => delivery.parts?.[0]?.kind === "text" && delivery.parts[0].text === "status",
+    (delivery) =>
+      delivery.parts?.[0]?.kind === "text" &&
+      delivery.parts[0].text.includes("<agent_message ") &&
+      delivery.parts[0].text.includes("status"),
   );
   assert.equal(queued?.status, "admitted");
   assert.equal(queued?.source && "turnInput" in queued.source, false);
@@ -569,7 +572,10 @@ test("agent delivery modes preserve mailbox, trigger-turn, and completion queue-
   });
   await reconcileAgent(parent, receipt.taskId, host);
   const followup = Object.values((await child.load()).view.deliveries).find(
-    (delivery) => delivery.parts?.[0]?.kind === "text" && delivery.parts[0].text === "continue",
+    (delivery) =>
+      delivery.parts?.[0]?.kind === "text" &&
+      delivery.parts[0].text.includes("<agent_message ") &&
+      delivery.parts[0].text.includes("continue"),
   );
   assert.deepEqual(followup?.source, { turnInput: "follow-up", targetTurnId: childTurnId });
   assert.deepEqual(wakes, [receipt.childSessionId, receipt.childSessionId, receipt.childSessionId]);
@@ -645,12 +651,14 @@ test("restart reconciliation discovers persisted work and schedules it without a
     parentSessionId: "parent",
     parentTurnId: "turn",
     taskId: receipt.taskId,
+    taskName: "worker",
     childSessionId: receipt.childSessionId,
     forkPosition: null,
     deliveries: [
       {
         callId: "spawn-call",
         childDeliveryId: recovered?.deliveries[0]?.childDeliveryId,
+        kind: "assignment",
         message: "research",
         mode: "trigger-turn",
       },
@@ -665,7 +673,7 @@ test("restart reconciliation discovers persisted work and schedules it without a
   assert.deepEqual(scheduled, [{ parentSessionId: "parent", taskId: receipt.taskId }]);
 });
 
-test("partial child provisioning failure discards the orphan and retry creates one worker", async () => {
+test("reconciliation retains the canonical child and retries transient delivery failure", async () => {
   const parent = await fixture("all");
   const port = testAgentTools(
     { sessionId: "parent", turnId: "turn", attemptEpoch: 1 },
@@ -680,10 +688,14 @@ test("partial child provisioning failure discards the orphan and retry creates o
     forkTurns: "all",
     context: { runId: "turn", sessionId: "parent" },
   });
-  let child = new StoredRuntimeSession(receipt.childSessionId, new MemoryStore());
+  const child = new StoredRuntimeSession(receipt.childSessionId, new MemoryStore());
   let openChildren = 0;
-  let discarded = 0;
   let failHistory = true;
+  let errors = 0;
+  let resolveWake!: () => void;
+  const woke = new Promise<void>((resolve) => {
+    resolveWake = resolve;
+  });
   const controller = new AgentTreeController({
     open: () => parent,
     parentOf: async () => null,
@@ -691,33 +703,35 @@ test("partial child provisioning failure discards the orphan and retry creates o
       openChildren++;
       return child;
     },
-    discardChild: async () => {
-      discarded++;
-      openChildren--;
-      child = new StoredRuntimeSession(receipt.childSessionId, new MemoryStore());
-    },
     readForkHistory: async () => {
       if (failHistory) throw new Error("fork history unavailable");
       return [];
     },
     wake: async (id) => {
-      if (id === child.sessionId)
+      if (id === child.sessionId) {
         await bootQueuedOwner(child, () => ({
           ownerToken: "child-owner",
           settingsRevision: 1,
           workspaceGeneration: "workspace",
         }));
+        resolveWake();
+      }
     },
     findChild: async () => child,
     cancelTurn: async () => {},
+    waitBeforeRetry: async (attempt) => {
+      assert.equal(attempt, 1);
+      failHistory = false;
+    },
+    onError: () => {
+      errors++;
+    },
   });
 
-  await assert.rejects(controller.reconcile(parent.sessionId, receipt.taskId), /fork history unavailable/);
-  assert.equal(discarded, 1);
-  assert.equal(openChildren, 0);
-  failHistory = false;
-  await controller.reconcile(parent.sessionId, receipt.taskId);
-  assert.equal(openChildren, 1);
+  controller.schedule(parent.sessionId, receipt.taskId);
+  await woke;
+  assert.equal(openChildren, 2);
+  assert.equal(errors, 1);
   assert.equal(Object.keys((await child.load()).view.turns).length, 1);
 });
 
@@ -937,7 +951,7 @@ test("interrupt_agent enters the persisted Task Call before invoking child clean
   assert.equal(scheduled.at(-1), receipt.taskId);
   const work = await readAgentWork("parent", receipt.taskId, session);
   assert.equal(work?.deliveries.at(-1)?.callId, "interrupt-call");
-  assert.equal(work?.deliveries.at(-1)?.message, undefined);
+  assert.equal(work?.deliveries.at(-1)?.mode, "interrupt");
 });
 
 test("recovery dispatches from the parent journal and parent Turn cancellation preserves the child actor", async () => {

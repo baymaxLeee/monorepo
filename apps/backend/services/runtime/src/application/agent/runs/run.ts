@@ -239,7 +239,6 @@ function cloudAgentTree(toolCatalog: ToolCatalog, inherited?: TurnCapabilities) 
       return runtimeSession(work.childSessionId);
     },
     readForkHistory,
-    discardChild: (id) => deleteSession(id, async () => {}),
     wake: (id) => wakeCloudSession(id, toolCatalog, inherited),
     findChild: findStoredChild,
     cancelTurn: async (id, turnId) => {

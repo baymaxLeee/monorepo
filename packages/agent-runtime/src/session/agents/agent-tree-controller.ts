@@ -15,6 +15,7 @@ import { SessionCommands } from "../commands.js";
 import type { StoredRuntimeSession } from "../journal-session.js";
 import { fact, transition } from "../machine/commit.js";
 import { finalizeSessionTree, type SessionCleanupHost } from "../program/finalization.js";
+import { renderAgentAssignment, renderAgentMessage } from "./agent-prompt.js";
 export function stableId(prefix: string, ...parts: string[]): string {
   return `${prefix}_${createHash("sha256").update(parts.join("\0")).digest("hex").slice(0, 24)}`;
 }
@@ -51,9 +52,10 @@ function bindAgentTools<C extends Record<string, unknown>>(
   const attemptSession = session.forTurnAttempt(owner.turnId, owner.attemptEpoch);
   const taskByTarget = async (target: string) => {
     const projection = await session.load();
-    const task =
-      projection.view.tasks[target] ??
-      Object.values(projection.view.tasks).find((candidate) => candidate.name === target);
+    const direct = projection.view.tasks[target];
+    const named = Object.values(projection.view.tasks).filter((candidate) => candidate.name === target);
+    if (!direct && named.length > 1) throw new Error(`delegated task name ${target} is ambiguous; use a task id`);
+    const task = direct ?? named[0];
     if (!task) throw new Error(`delegated task ${target} does not exist`);
     return { projection, task };
   };
@@ -94,6 +96,9 @@ function bindAgentTools<C extends Record<string, unknown>>(
             }
             return { replayOf: taskId };
           }
+          if (Object.values(view.tasks).some((task) => task.name === input.taskName)) {
+            throw new Error(`delegated task name ${input.taskName} already exists in this Session`);
+          }
           return SessionCommands.startTask(view, {
             callId: input.callId,
             taskId,
@@ -129,7 +134,17 @@ function bindAgentTools<C extends Record<string, unknown>>(
                 data: {
                   deliveryId,
                   source: { taskId: task.taskId, callId: task.startedBy.callId },
-                  parts: [{ kind: "text", text: `Message from ${task.name}: ${input.message}` }],
+                  parts: [
+                    {
+                      kind: "text",
+                      text: renderAgentMessage({
+                        taskId: task.taskId,
+                        taskName: task.name,
+                        sender: "child",
+                        message: input.message,
+                      }),
+                    },
+                  ],
                 },
               },
             ]);
@@ -229,17 +244,25 @@ function bindAgentTools<C extends Record<string, unknown>>(
 
 export type AgentDeliveryMode = "queue-only" | "wake-worker" | "trigger-turn" | "interrupt";
 
-export interface AgentChildDelivery {
-  callId: string;
-  childDeliveryId: string;
-  message?: string;
-  mode: AgentDeliveryMode;
-}
+export type AgentChildDelivery =
+  | {
+      callId: string;
+      childDeliveryId: string;
+      kind: "assignment" | "message";
+      message: string;
+      mode: Exclude<AgentDeliveryMode, "interrupt">;
+    }
+  | {
+      callId: string;
+      childDeliveryId: string;
+      mode: "interrupt";
+    };
 
 export interface AgentTaskWork {
   parentSessionId: string;
   parentTurnId: string;
   taskId: string;
+  taskName: string;
   childSessionId: string;
   forkPosition: number | null;
   deliveries: AgentChildDelivery[];
@@ -249,11 +272,18 @@ export interface AgentTreeHost extends SessionCleanupHost {
   open(sessionId: string): StoredRuntimeSession;
   parentOf(sessionId: string): Promise<{ sessionId: string; taskId: string } | null | undefined>;
   openChild(work: AgentTaskWork): Promise<StoredRuntimeSession>;
-  /** Remove a just-provisioned child that never admitted its first mailbox item. */
-  discardChild?(sessionId: string): Promise<void>;
   readForkHistory(sessionId: string, beforePosition: number): Promise<readonly ImportedMessage[]>;
   wake(sessionId: string): Promise<void>;
+  waitBeforeRetry?(attempt: number): Promise<void>;
   onError?(error: unknown, work: { parentSessionId: string; taskId: string }): void;
+}
+
+async function defaultRetryDelay(attempt: number): Promise<void> {
+  const delay = Math.min(250 * 2 ** Math.min(attempt - 1, 7), 30_000);
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, delay);
+    if (typeof timer === "object" && "unref" in timer) timer.unref();
+  });
 }
 
 export async function readAgentWork(
@@ -275,6 +305,7 @@ export async function readAgentWork(
     parentSessionId,
     parentTurnId,
     taskId,
+    taskName: task.name,
     childSessionId: child.sessionId,
     forkPosition: spawn?.fork_turns === "all" ? child.introducedAt : null,
     deliveries: (child.deliveries ?? []).map((delivery) => {
@@ -291,7 +322,15 @@ export async function readAgentWork(
             ? "trigger-turn"
             : undefined;
       if (!mode) throw new Error(`delegation Call ${delivery.callId} has unsupported delivery semantics`);
-      return { callId: delivery.callId, childDeliveryId: delivery.deliveryId, message: input.message, mode };
+      return input.message === undefined
+        ? { callId: delivery.callId, childDeliveryId: delivery.deliveryId, mode: "interrupt" as const }
+        : {
+            callId: delivery.callId,
+            childDeliveryId: delivery.deliveryId,
+            kind: call.capability.name === "spawn_agent" ? ("assignment" as const) : ("message" as const),
+            message: input.message,
+            mode: mode as Exclude<AgentDeliveryMode, "interrupt">,
+          };
     }),
   };
 }
@@ -327,7 +366,7 @@ export async function publishAgentCompletion(
 }
 
 export class AgentTreeController<C extends Record<string, unknown> = Record<string, never>> {
-  private readonly scheduled = new Map<string, { dirty: boolean }>();
+  private readonly scheduled = new Map<string, { dirty: boolean; failures: number }>();
 
   constructor(private readonly host: AgentTreeHost) {}
 
@@ -350,14 +389,14 @@ export class AgentTreeController<C extends Record<string, unknown> = Record<stri
       active.dirty = true;
       return;
     }
-    const state = { dirty: false };
+    const state = { dirty: false, failures: 0 };
     this.scheduled.set(key, state);
     void this.drainScheduled(key, state, parentSessionId, taskId);
   }
 
   private async drainScheduled(
     key: string,
-    state: { dirty: boolean },
+    state: { dirty: boolean; failures: number },
     parentSessionId: string,
     taskId: string,
   ): Promise<void> {
@@ -366,8 +405,12 @@ export class AgentTreeController<C extends Record<string, unknown> = Record<stri
         state.dirty = false;
         try {
           await this.reconcile(parentSessionId, taskId);
+          state.failures = 0;
         } catch (error) {
           this.host.onError?.(error, { parentSessionId, taskId });
+          state.failures += 1;
+          await (this.host.waitBeforeRetry ?? defaultRetryDelay)(state.failures);
+          state.dirty = true;
         }
       } while (state.dirty);
     } finally {
@@ -387,110 +430,128 @@ export class AgentTreeController<C extends Record<string, unknown> = Record<stri
       return;
     }
     const child = await this.host.openChild(work);
-    try {
-      const { view: parentView } = await parent.load();
-      if (parentView.tasks[taskId]?.status === "ended") {
-        await finalizeSessionTree(child, this.host, "parent-task-ended");
-        return;
-      }
-      if (parentView.tasks[taskId]?.status !== "running") return;
-      const preceding = new Set<string>();
-      for (const delivery of work.deliveries) {
-        const id = delivery.childDeliveryId;
-        if (delivery.message === undefined) {
-          const { view } = await child.load();
-          if (view.deliveries[id]?.status === "settled") continue;
-          const pending = [...preceding];
-          await child.transition({ at: new Date().toISOString(), commitId: `${id}:discard` }, (current) => {
-            const queued = pending.filter((key) => current.deliveries[key]?.status === "admitted");
-            return queued.length
-              ? transition(
-                  queued.map((deliveryId) =>
-                    fact("delivery.settled", { deliveryId, outcome: "ignored", reason: "delegation-interrupted" }),
-                  ),
-                )
-              : { replayOf: id };
-          });
-          const current = (await child.load()).view;
-          const turn = activeTurn(current);
-          if (turn && pending.some((key) => current.deliveries[key]?.turnId === turn.turnId)) {
-            await this.host.cancelTurn(child.sessionId, turn.turnId);
-            if ((await child.load()).view.turns[turn.turnId]?.status !== "settled")
-              throw new Error("Child interrupt is still pending");
-          }
-          await child.transition({ at: new Date().toISOString(), commitId: id }, (current) =>
-            current.deliveries[id] || current.session.status === "ended"
-              ? { replayOf: id }
-              : transition([
-                  fact("delivery.admitted", { deliveryId: id, source: { control: TASK_INTERRUPT_TOOL_NAME } }),
-                  fact("delivery.settled", { deliveryId: id, outcome: "applied" }),
-                ]),
-          );
-          continue;
-        }
-        preceding.add(id);
-        const history =
-          delivery === work.deliveries[0] && work.forkPosition !== null && !(await child.load()).view.deliveries[id]
-            ? await this.host.readForkHistory(parent.sessionId, work.forkPosition)
-            : undefined;
-        await child.transition({ at: new Date().toISOString(), commitId: `${id}:admitted` }, (view) => {
-          if (view.session.status === "ended" || view.deliveries[id]) return { replayOf: id };
-          const steering = delivery.mode === "trigger-turn" ? activeTurn(view) : undefined;
-          const requester = turnRequester(parentView, work.parentTurnId);
-          return transition([
-            ...(view.session.status === "new" ? [fact("session.started", {})] : []),
-            fact("delivery.admitted", {
-              deliveryId: id,
-              parts: [{ kind: "text", text: delivery.message! }],
-              history,
-              principal: { type: "agent", id: parent.sessionId },
-              source: steering
-                ? { turnInput: "follow-up", targetTurnId: steering.turnId }
-                : { channel: "delegation", onBehalfOf: requester },
-            }),
-          ]);
-        });
-      }
-      if ((await parent.load()).view.tasks[taskId]?.status === "ended") {
-        await finalizeSessionTree(child, this.host, "parent-task-ended");
-        return;
-      }
-      const latest = work.deliveries.at(-1);
-      const beforeWake = await child.load();
-      if (
-        latest &&
-        beforeWake.view.deliveries[latest.childDeliveryId]?.status === "admitted" &&
-        (latest.mode === "wake-worker" || latest.mode === "trigger-turn" || latest.mode === "interrupt")
-      )
-        await this.host.wake(work.childSessionId);
-      const { view } = await child.load();
-      if (latest && latest.message === undefined && view.deliveries[latest.childDeliveryId]?.outcome === "applied") {
-        await publishAgentCompletion(work, { outcome: "cancelled", reason: "delegation-interrupted" }, parent);
-        return;
-      }
-      const turnId = latest && view.deliveries[latest.childDeliveryId]?.turnId;
-      const turn = turnId && view.turns[turnId];
-      if (!turn || turn.status !== "settled") return;
-      const parts = (turn.reply ?? []).flatMap((id) => {
-        const part = view.contentParts[id];
-        return part?.kind === "text" && typeof part.value === "string"
-          ? [{ type: "text" as const, text: part.value }]
-          : [];
-      });
-      const result =
-        turn.outcome === "completed"
-          ? { outcome: "completed" as const, output: { childSessionId: work.childSessionId, parts } }
-          : turn.outcome === "cancelled"
-            ? { outcome: "cancelled" as const, reason: turn.error?.message ?? "child-cancelled" }
-            : {
-                outcome: "failed" as const,
-                error: turn.error ?? { code: "DELEGATED_CHILD_FAILED", message: "Delegated child failed" },
-              };
-      await publishAgentCompletion(work, result, parent);
-    } catch (error) {
-      const childView = await child.load().catch(() => null);
-      if (childView?.view.session.status === "new") await this.host.discardChild?.(work.childSessionId);
-      throw error;
+    const { view: parentView } = await parent.load();
+    if (parentView.tasks[taskId]?.status === "ended") {
+      await finalizeSessionTree(child, this.host, "parent-task-ended");
+      return;
     }
+    if (parentView.tasks[taskId]?.status !== "running") return;
+    const preceding = new Set<string>();
+    for (const delivery of work.deliveries) {
+      const id = delivery.childDeliveryId;
+      if (delivery.mode === "interrupt") {
+        const { view } = await child.load();
+        if (view.deliveries[id]?.status === "settled") continue;
+        const pending = [...preceding];
+        await child.transition({ at: new Date().toISOString(), commitId: `${id}:discard` }, (current) => {
+          const queued = pending.filter((key) => current.deliveries[key]?.status === "admitted");
+          return queued.length
+            ? transition(
+                queued.map((deliveryId) =>
+                  fact("delivery.settled", { deliveryId, outcome: "ignored", reason: "delegation-interrupted" }),
+                ),
+              )
+            : { replayOf: id };
+        });
+        const current = (await child.load()).view;
+        const turn = activeTurn(current);
+        if (turn && pending.some((key) => current.deliveries[key]?.turnId === turn.turnId)) {
+          await this.host.cancelTurn(child.sessionId, turn.turnId);
+          if ((await child.load()).view.turns[turn.turnId]?.status !== "settled")
+            throw new Error("Child interrupt is still pending");
+        }
+        await child.transition({ at: new Date().toISOString(), commitId: id }, (current) =>
+          current.deliveries[id] || current.session.status === "ended"
+            ? { replayOf: id }
+            : transition([
+                fact("delivery.admitted", { deliveryId: id, source: { control: TASK_INTERRUPT_TOOL_NAME } }),
+                fact("delivery.settled", { deliveryId: id, outcome: "applied" }),
+              ]),
+        );
+        continue;
+      }
+      preceding.add(id);
+      const history =
+        delivery === work.deliveries[0] && work.forkPosition !== null && !(await child.load()).view.deliveries[id]
+          ? await this.host.readForkHistory(parent.sessionId, work.forkPosition)
+          : undefined;
+      await child.transition({ at: new Date().toISOString(), commitId: `${id}:admitted` }, (view) => {
+        if (view.session.status === "ended" || view.deliveries[id]) return { replayOf: id };
+        const steering = delivery.mode === "trigger-turn" ? activeTurn(view) : undefined;
+        const requester = turnRequester(parentView, work.parentTurnId);
+        return transition([
+          ...(view.session.status === "new"
+            ? [
+                fact("session.started", {
+                  parent: { sessionId: parent.sessionId, callId: parentView.tasks[taskId]!.startedBy.callId },
+                }),
+              ]
+            : []),
+          fact("delivery.admitted", {
+            deliveryId: id,
+            parts: [
+              {
+                kind: "text",
+                text:
+                  delivery.kind === "assignment"
+                    ? renderAgentAssignment({
+                        taskId: work.taskId,
+                        taskName: work.taskName,
+                        parentSessionId: work.parentSessionId,
+                        message: delivery.message,
+                      })
+                    : renderAgentMessage({
+                        taskId: work.taskId,
+                        taskName: work.taskName,
+                        sender: "parent",
+                        message: delivery.message,
+                      }),
+              },
+            ],
+            history,
+            principal: { type: "agent", id: parent.sessionId },
+            source: steering
+              ? { turnInput: "follow-up", targetTurnId: steering.turnId }
+              : { channel: "delegation", onBehalfOf: requester },
+          }),
+        ]);
+      });
+    }
+    if ((await parent.load()).view.tasks[taskId]?.status === "ended") {
+      await finalizeSessionTree(child, this.host, "parent-task-ended");
+      return;
+    }
+    const latest = work.deliveries.at(-1);
+    const beforeWake = await child.load();
+    if (
+      latest &&
+      beforeWake.view.deliveries[latest.childDeliveryId]?.status === "admitted" &&
+      (latest.mode === "wake-worker" || latest.mode === "trigger-turn" || latest.mode === "interrupt")
+    )
+      await this.host.wake(work.childSessionId);
+    const { view } = await child.load();
+    if (latest?.mode === "interrupt" && view.deliveries[latest.childDeliveryId]?.outcome === "applied") {
+      await publishAgentCompletion(work, { outcome: "cancelled", reason: "delegation-interrupted" }, parent);
+      return;
+    }
+    const turnId = latest && view.deliveries[latest.childDeliveryId]?.turnId;
+    const turn = turnId && view.turns[turnId];
+    if (!turn || turn.status !== "settled") return;
+    const parts = (turn.reply ?? []).flatMap((id) => {
+      const part = view.contentParts[id];
+      return part?.kind === "text" && typeof part.value === "string"
+        ? [{ type: "text" as const, text: part.value }]
+        : [];
+    });
+    const result =
+      turn.outcome === "completed"
+        ? { outcome: "completed" as const, output: { childSessionId: work.childSessionId, parts } }
+        : turn.outcome === "cancelled"
+          ? { outcome: "cancelled" as const, reason: turn.error?.message ?? "child-cancelled" }
+          : {
+              outcome: "failed" as const,
+              error: turn.error ?? { code: "DELEGATED_CHILD_FAILED", message: "Delegated child failed" },
+            };
+    await publishAgentCompletion(work, result, parent);
   }
 }

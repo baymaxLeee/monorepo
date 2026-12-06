@@ -25,6 +25,7 @@ import {
   resolveContextWindow,
   RUNTIME_CONTEXT_PROJECTION_VERSION,
   projectModelCatalog,
+  resolveAgentInstructionRole,
   runtimeTokenUsage,
   RuntimeContextChangeExecution,
   toPersistedTurnPluginSnapshot,
@@ -308,9 +309,10 @@ export class DesktopKernelHost
     );
     const staticManifests = [...portable.manifests, ...media];
     const tools = buildAgentToolRouter([...staticManifests, ...executionManifests], pluginSet.manifests);
+    const initialView = (await input.session.load()).view;
     const instructions = buildInstructionPlan({
       modelInstructions: config.instructions,
-      input: { memories: [] },
+      input: { memories: [], agentRole: resolveAgentInstructionRole(initialView) },
       contributions: { skills: portable.skills },
       environment,
     }).render();
@@ -411,7 +413,7 @@ export class DesktopKernelHost
     const modelCatalog = await projectModelCatalog(this.#tools, scope.view);
     this.#instructions = buildInstructionPlan({
       modelInstructions: this.#config.instructions,
-      input: { memories: [] },
+      input: { memories: [], agentRole: resolveAgentInstructionRole(scope.view) },
       contributions: { skills: this.#instructionSkills },
       environment,
     }).render();

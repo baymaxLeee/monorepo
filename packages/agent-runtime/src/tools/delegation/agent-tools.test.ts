@@ -66,6 +66,19 @@ void test("delegation tools expose durable lifecycle operations instead of one i
     manifests.some(({ name }) => name === "subagents"),
     false,
   );
+  const spawn = manifests.find(({ name }) => name === "spawn_agent")?.tool?.description ?? "";
+  const send = manifests.find(({ name }) => name === "send_message")?.tool?.description ?? "";
+  const followup = manifests.find(({ name }) => name === "followup_task")?.tool?.description ?? "";
+  assert.equal(typeof spawn, "string");
+  assert.equal(typeof send, "string");
+  assert.equal(typeof followup, "string");
+  if (typeof spawn !== "string" || typeof send !== "string" || typeof followup !== "string") {
+    throw new TypeError("delegation tools require static model-visible descriptions");
+  }
+  assert.match(spawn, /receives no surrounding parent conversation/);
+  assert.match(send, /next safe model boundary/);
+  assert.match(send, /Use followup_task/);
+  assert.match(followup, /active Turn at the next safe model boundary/);
 });
 
 void test("spawn returns the durable acceptance receipt without waiting for child completion", async () => {

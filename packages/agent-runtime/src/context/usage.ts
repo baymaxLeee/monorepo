@@ -82,11 +82,17 @@ export interface SessionContextSnapshot {
 type ProviderTool = LanguageModelV4FunctionTool | LanguageModelV4ProviderTool;
 
 const SYSTEM_TAGS = [
-  INSTRUCTION_SECTION_TAGS.corePolicy,
+  "model_instructions",
+  INSTRUCTION_SECTION_TAGS.identity,
   INSTRUCTION_SECTION_TAGS.environment,
   INSTRUCTION_SECTION_TAGS.executionEnvironment,
 ];
-const RULE_TAGS: string[] = [];
+const RULE_TAGS = [
+  INSTRUCTION_SECTION_TAGS.workPolicy,
+  INSTRUCTION_SECTION_TAGS.communicationPolicy,
+  INSTRUCTION_SECTION_TAGS.authorityPolicy,
+  INSTRUCTION_SECTION_TAGS.multiAgentRole,
+];
 const SKILL_TAGS = [INSTRUCTION_SECTION_TAGS.availableSkills, INSTRUCTION_SECTION_TAGS.activatedSkill];
 const MEMORY_TAGS = [INSTRUCTION_SECTION_TAGS.userMemoryData];
 

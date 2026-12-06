@@ -8,6 +8,7 @@ import {
   executionPolicyRevision,
   callPolicySettingsRevision,
   projectModelCatalog,
+  resolveAgentInstructionRole,
   createModelStreamRetryPolicy,
   OperationRegistry,
   projectSessionModelMessages,
@@ -104,7 +105,7 @@ export class CloudKernelHost
   readonly #input: CloudKernelHostInput;
   readonly #catalog: ResolvedCatalog;
   readonly #sandbox: RunSandbox;
-  readonly #instructions: string;
+  #instructions: string;
   readonly #toolContext: Record<string, unknown>;
   #provider: RuntimeProviderCapability;
   #reasoningEffort: ReasoningEffort;
@@ -194,11 +195,16 @@ export class CloudKernelHost
     );
     try {
       await sandbox.observeWorkspaceBaseline();
-      if (Object.values((await input.session.load()).view.tasks).some((task) => task.status === "running")) {
+      const initialView = (await input.session.load()).view;
+      if (Object.values(initialView.tasks).some((task) => task.status === "running")) {
         await sandbox.ensure(input.signal);
       }
       const instructions = buildInstructionPlan({
-        input: { ...input.instructionInput, activatedSkill: catalog.activatedSkill },
+        input: {
+          ...input.instructionInput,
+          activatedSkill: catalog.activatedSkill,
+          agentRole: resolveAgentInstructionRole(initialView),
+        },
         contributions: catalog.contributions,
         environment: catalog.environment,
       }).render();
@@ -305,17 +311,19 @@ export class CloudKernelHost
 
   async recoveryBinding(before?: number, remoteBinding: string | null = null): Promise<ContextProjectionBinding> {
     const projection = await this.#input.session.load();
+    const instructions = this.#renderInstructions(projection.view);
     return resolveContextProjectionBinding({
       sessionId: this.#input.lease.sessionId,
       historyRevision: projection.position,
       historyDigest: sessionModelHistoryDigest(projection.view),
-      instructionDigest: canonicalDigest(this.#instructions),
+      instructionDigest: canonicalDigest(instructions),
       toolCatalogDigest: (await projectModelCatalog(this.#catalog, projection.view, before)).digest,
       remoteBinding,
     });
   }
 
   async modelTransport(_action: Parameters<SessionRuntimeModelHost["modelTransport"]>[0], scope: SessionProgramScope) {
+    this.#instructions = this.#renderInstructions(scope.view);
     const selected =
       _action.type === "resume-model"
         ? await this.#settingsAt(scope.view.modelRuns[_action.modelRunId]!.settingsRevision)
@@ -432,6 +440,18 @@ export class CloudKernelHost
         });
       },
     };
+  }
+
+  #renderInstructions(view: SessionProgramScope["view"]): string {
+    return buildInstructionPlan({
+      input: {
+        ...this.#input.instructionInput,
+        activatedSkill: this.#catalog.activatedSkill,
+        agentRole: resolveAgentInstructionRole(view),
+      },
+      contributions: this.#catalog.contributions,
+      environment: this.#catalog.environment,
+    }).render();
   }
 
   #claimProviderBoundary(modelRunId: string, binding: ContextProjectionBinding): Promise<void> {

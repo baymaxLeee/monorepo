@@ -952,9 +952,6 @@ export class DesktopSessionManager {
         return importedSessionHistory(this.store.snapshot(id, view).messages, id);
       },
       wake: (id) => this.wakeSession(id),
-      discardChild: async (id) => {
-        this.store.removeMetadata(this.journal.deleteSessionTree(id));
-      },
       ...this.cleanupHost(),
       onError: (error) =>
         this.options.emit({ type: "runtime-error", message: failureMessage(error, "子会话调度失败") }),

@@ -1,10 +1,14 @@
 import { createHash } from "node:crypto";
 
 import { renderExecutionEnvironment, type ExecutionEnvironment } from "../environment.js";
+import { AUTHORITY_POLICY } from "./authority-policy.js";
+import { COMMUNICATION_POLICY } from "./communication-policy.js";
 import { renderMemory } from "./context-data.js";
-import { CORE_POLICY } from "./core-policy.js";
+import { AGENT_IDENTITY } from "./identity.js";
+import { renderMultiAgentRole } from "./multi-agent.js";
 import { INSTRUCTION_SECTION_TAGS } from "./section-tags.js";
 import type { InstructionContributions, InstructionInput, SkillListing } from "./types.js";
+import { WORK_POLICY } from "./work-policy.js";
 import { escapeXmlText, xmlSection } from "./xml.js";
 
 export type InstructionSectionKind = "base" | "policy" | "world-state";
@@ -105,7 +109,19 @@ export function buildInstructionPlan({
       "base",
       modelInstructions?.trim() ? xmlSection("model_instructions", escapeXmlText(modelInstructions.trim())) : null,
     ),
-    section("core-policy", "policy", xmlSection(INSTRUCTION_SECTION_TAGS.corePolicy, CORE_POLICY)),
+    section("identity", "base", xmlSection(INSTRUCTION_SECTION_TAGS.identity, AGENT_IDENTITY)),
+    section("work-policy", "policy", xmlSection(INSTRUCTION_SECTION_TAGS.workPolicy, WORK_POLICY)),
+    section(
+      "communication-policy",
+      "policy",
+      xmlSection(INSTRUCTION_SECTION_TAGS.communicationPolicy, COMMUNICATION_POLICY),
+    ),
+    section("authority-policy", "policy", xmlSection(INSTRUCTION_SECTION_TAGS.authorityPolicy, AUTHORITY_POLICY)),
+    section(
+      "multi-agent-role",
+      "policy",
+      xmlSection(INSTRUCTION_SECTION_TAGS.multiAgentRole, renderMultiAgentRole(input.agentRole ?? "root")),
+    ),
     section("available-skills", "world-state", renderSkills(contributions.skills)),
     section(
       "activated-skill",

@@ -14,7 +14,8 @@ import {
 const prompt = [
   {
     role: "system",
-    content: "<core_policy>Keep the user safe.</core_policy><execution_environment>desktop</execution_environment>",
+    content:
+      "<agent_identity>Workspace agent.</agent_identity><work_policy>Verify the canonical path.</work_policy><authority_policy>Keep the user safe.</authority_policy><execution_environment>desktop</execution_environment>",
   },
   { role: "user", content: [{ type: "text", text: "Continue the implementation." }] },
 ] as LanguageModelV4Prompt;
@@ -38,6 +39,7 @@ test("uses provider usage for the active-context total while keeping an estimate
     snapshot.usedTokens,
   );
   assert.ok(snapshot.categories.some((category) => category.id === "system"));
+  assert.ok(snapshot.categories.some((category) => category.id === "rules"));
   assert.ok(snapshot.categories.some((category) => category.id === "session"));
 });
 

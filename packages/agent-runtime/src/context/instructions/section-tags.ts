@@ -1,5 +1,9 @@
 export const INSTRUCTION_SECTION_TAGS = {
-  corePolicy: "core_policy",
+  identity: "agent_identity",
+  workPolicy: "work_policy",
+  communicationPolicy: "communication_policy",
+  authorityPolicy: "authority_policy",
+  multiAgentRole: "multi_agent_role",
   availableSkills: "available_skills",
   activatedSkill: "activated_skill",
   userMemoryData: "user_memory_data",

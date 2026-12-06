@@ -71,7 +71,7 @@ export function createAgentToolManifests<CONTEXT extends Record<string, unknown>
       "spawn_agent",
       tool({
         description:
-          "Start one independent delegated task in a durable ChildSession and return immediately after it accepts the request. The child uses the same Runtime Kernel and inherits the parent Host's available tools, workspace, permissions, provider capabilities, plugins and skills; its assignment determines whether it researches, reviews or edits. Call this tool multiple times in the same step to start independent work concurrently. The result arrives later; use wait_agent only when the current reply actually depends on it.",
+          'Start one independent delegated task in a durable ChildSession and return immediately after it accepts the request. The child uses the same Runtime Kernel and inherits the parent Host\'s available tools, workspace, permissions, provider capabilities, plugins and skills. With fork_turns="none" the child receives no surrounding parent conversation, so the assignment must contain everything needed; fork_turns="all" imports the selected parent Turn history. Call this tool multiple times in the same step to start independent work concurrently. The result arrives later; use wait_agent only when the current reply actually depends on it.',
         inputSchema: z.object({
           task_name: z
             .string()
@@ -79,7 +79,7 @@ export function createAgentToolManifests<CONTEXT extends Record<string, unknown>
             .max(128)
             .regex(/^[a-zA-Z0-9_-]+$/)
             .describe("Stable short name for the delegated task."),
-          message: z.string().min(1).max(12_000).describe("Bounded self-contained request."),
+          message: z.string().min(1).max(12_000).describe("Bounded, self-contained assignment for the child."),
           fork_turns: z
             .enum(["none", "all"])
             .default("none")
@@ -125,7 +125,8 @@ export function createAgentToolManifests<CONTEXT extends Record<string, unknown>
     defineAgentTool(
       "send_message",
       tool({
-        description: "Send a message to a child task, or use target parent to report progress to the calling agent.",
+        description:
+          "Send ordinary mailbox input to a child task, or use target parent to report progress to the calling agent. A running child consumes ordinary mail at its next safe model boundary; an idle child starts a worker Turn. Use followup_task when input must join the child's active Turn as follow-up steering.",
         inputSchema: z.object({ target, message: z.string().min(1).max(12_000) }),
         ...withContext,
         execute: (input, options: ToolExecutionOptions<CONTEXT>) =>
@@ -157,7 +158,7 @@ export function createAgentToolManifests<CONTEXT extends Record<string, unknown>
       "followup_task",
       tool({
         description:
-          "Deliver follow-up task input to a child's active Turn, or start a new Turn when that child is idle.",
+          "Deliver follow-up input into a child's active Turn at the next safe model boundary, or start a new Turn when that child is idle.",
         inputSchema: z.object({ target, message: z.string().min(1).max(12_000) }),
         ...withContext,
         execute: (input, options: ToolExecutionOptions<CONTEXT>) =>

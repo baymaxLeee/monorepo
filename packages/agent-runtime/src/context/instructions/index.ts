@@ -7,6 +7,7 @@ export {
   type InstructionSection,
   type InstructionSectionKind,
 } from "./plan.js";
+export { renderMultiAgentRole, resolveAgentInstructionRole, type AgentInstructionRole } from "./multi-agent.js";
 export {
   type ActivatedSkillInstruction,
   type InstructionContributions,

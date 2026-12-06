@@ -3,6 +3,7 @@ import type { ClearedBy } from "#protocol/session-events/families/call.js";
 import { callTask } from "#protocol/session-projection/selectors.js";
 import type { SessionView } from "#protocol/session-projection/tables.js";
 
+import { renderAgentTaskResult } from "../agents/agent-prompt.js";
 import { callSettled, callStarted, toJsonValue } from "./call-facts.js";
 import { fact, transition, type Transition } from "./commit.js";
 
@@ -144,7 +145,7 @@ export function completeTaskAssignment(
     fact("delivery.admitted", {
       deliveryId: input.deliveryId,
       source: { taskId: task.taskId, callId },
-      parts: [{ kind: "text", text: JSON.stringify({ task: task.name, ...result }) }],
+      parts: [{ kind: "text", text: renderAgentTaskResult(task, result) }],
     }),
   ]);
 }
