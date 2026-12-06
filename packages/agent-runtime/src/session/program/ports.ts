@@ -52,8 +52,12 @@ export interface SessionLifecycleHostPorts {
   readonly workspaceAttached?: boolean;
   /** The host's ordered stream has accepted every commit before this position. */
   publishedThrough?(position: number, signal?: AbortSignal): Promise<void>;
-  /** Keep the current physical owner attached until the next committed Session change. */
-  waitWithAttachedEnvironment?(scope: SessionProgramScope): Promise<void>;
+  /** Freeze the host-specific recovery boundary before an attached owner waits. */
+  persistAttachedBoundary?(scope: SessionProgramScope): Promise<void>;
+  /** Wait for the first committed line after this canonical position. */
+  waitAfter?(position: number, signal?: AbortSignal): Promise<void>;
+  /** Report that the shared Program has entered its attached wait. */
+  attachedWaitStarted?(): void;
   bindExecution(turnId: string, view: Readonly<SessionView>, callId?: string): Promise<SessionExecutionBinding>;
 }
 

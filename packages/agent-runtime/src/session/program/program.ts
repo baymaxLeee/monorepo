@@ -68,8 +68,12 @@ class SessionProgram {
         const hasRunningTask = Object.values(scope.view.tasks).some(
           (task) => task.status === "running" && task.kind !== "agent",
         );
-        if (this.host.waitWithAttachedEnvironment && (this.host.workspaceAttached || hasRunningTask)) {
-          await this.host.waitWithAttachedEnvironment(scope);
+        if (
+          this.host.persistAttachedBoundary &&
+          this.host.waitAfter &&
+          (this.host.workspaceAttached || hasRunningTask)
+        ) {
+          await this.waitWithAttachedEnvironment(scope);
           return { type: "recheck", action };
         }
         return { type: "waiting", action };
@@ -122,6 +126,15 @@ class SessionProgram {
           action,
         };
     }
+  }
+
+  private async waitWithAttachedEnvironment(scope: SessionProgramScope): Promise<void> {
+    if ((await this.session.load()).position !== scope.view.position) return;
+    await this.host.persistAttachedBoundary!(scope);
+    if ((await this.session.load()).position !== scope.view.position) return;
+    this.host.attachedWaitStarted?.();
+    await this.host.waitAfter!(scope.view.position, scope.signal);
+    scope.signal?.throwIfAborted();
   }
 
   async run(signal?: AbortSignal): Promise<TurnProgramOutcome> {

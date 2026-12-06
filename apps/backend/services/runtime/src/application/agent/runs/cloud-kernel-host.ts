@@ -14,8 +14,7 @@ import {
   projectSessionModelMessages,
   sessionModelHistoryDigest,
   modelAttachmentProjection,
-  RuntimeContextChangeExecution,
-  runtimeTokenUsage,
+  runTrackedPolicyReview,
   type ContextCompactionEvent,
   type ApprovalReviewRequest,
   type RuntimeModelRunResult,
@@ -266,8 +265,7 @@ export class CloudKernelHost
     };
   }
 
-  async waitWithAttachedEnvironment(scope: SessionProgramScope) {
-    if ((await this.#input.session.load()).position !== scope.view.position) return;
+  async persistAttachedBoundary(scope: SessionProgramScope) {
     const latestModelRun = Object.values(scope.view.modelRuns)
       .filter((run) => "turnId" in run.owner && run.owner.turnId === this.#input.lease.runId)
       .sort((left, right) => right.introducedAt - left.introducedAt)[0];
@@ -278,9 +276,10 @@ export class CloudKernelHost
       modelRunId: latestModelRun?.modelRunId,
       binding: await this.recoveryBinding(),
     });
-    if ((await this.#input.session.load()).position !== scope.view.position) return;
-    await this.#input.commits.waitAfter(scope.view.position, this.#input.signal);
-    this.#input.signal.throwIfAborted();
+  }
+
+  waitAfter(position: number, signal?: AbortSignal) {
+    return this.#input.commits.waitAfter(position, signal);
   }
 
   publishedThrough(position: number, signal?: AbortSignal) {
@@ -471,30 +470,17 @@ export class CloudKernelHost
   ): Promise<T> {
     const { view } = await this.#input.session.load();
     const selected = await this.#callSettings(view, request.toolCallId);
-    const changeId = `policy-review_${canonicalDigest({
-      action: request.action,
-      callId: request.toolCallId,
-      category: request.category,
-      policyRevision: request.action.policyRevision,
-      reason: request.reason,
-      turnId: this.#input.lease.runId,
-    })}`;
-    const context = new RuntimeContextChangeExecution(
-      this.#input.session.forTurnAttempt(this.#input.lease.runId, Number(this.#input.lease.attemptEpoch)),
-      changeId,
-      this.#input.lease.runId,
-      { kind: "policy-review" },
-    );
-    const tracked = await context.runModel({
-      modelId: this.#provider.model,
-      settingsRevision: Number(selected.revision),
-      claim: async (modelRunId) => this.#claimProviderBoundary(modelRunId, await this.recoveryBinding()),
-      invoke: async () => {
-        const value = await invoke();
-        return { usage: runtimeTokenUsage(value.usage), value };
+    return runTrackedPolicyReview(
+      this.#input.session,
+      { turnId: this.#input.lease.runId, attemptEpoch: Number(this.#input.lease.attemptEpoch) },
+      {
+        request,
+        modelId: this.#provider.model,
+        settingsRevision: Number(selected.revision),
+        claim: async (modelRunId) => this.#claimProviderBoundary(modelRunId, await this.recoveryBinding()),
+        invoke,
       },
-    });
-    return tracked.value;
+    );
   }
 
   async [Symbol.asyncDispose](): Promise<void> {

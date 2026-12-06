@@ -236,6 +236,42 @@ test("the durable commit publisher folds rapid lines against each line's own pos
   assert.deepEqual(deliveryStates, ["admitted", "consumed"]);
 });
 
+test("the durable commit publisher preserves untouched projection tables by reference", async () => {
+  const store = new MemoryStore();
+  const follower = new StoredRuntimeSession("session-structural-sharing", store);
+  const writer = new StoredRuntimeSession("session-structural-sharing", store);
+  const initial = await follower.load();
+  let delivered: SessionView | undefined;
+  const publisher = openSessionCommitPublisher({
+    session: follower,
+    initial,
+    deliver: (_line, view) => {
+      delivered = view;
+    },
+  });
+
+  const committed = await writer.transition({ at: "2026-12-02T00:00:00.000Z", commitId: "structural-sharing" }, () =>
+    transition([
+      fact("session.started", {}),
+      fact("delivery.admitted", {
+        deliveryId: "delivery",
+        principal: { type: "user", id: "user" },
+        parts: [{ kind: "text", text: "hello" }],
+      }),
+    ]),
+  );
+  assert.ok("projection" in committed);
+  await publisher.publishedThrough(committed.projection.position);
+  await publisher[Symbol.asyncDispose]();
+
+  assert.ok(delivered);
+  assert.notEqual(delivered.deliveries, initial.view.deliveries);
+  assert.equal(delivered.calls, initial.view.calls);
+  assert.equal(delivered.turns, initial.view.turns);
+  assert.equal(delivered.interactions, initial.view.interactions);
+  assert.equal(delivered.effects, initial.view.effects);
+});
+
 test("the durable commit publisher stops when its physical attempt loses ownership", async () => {
   const store = new MemoryStore();
   const follower = new StoredRuntimeSession("session-fenced-publisher", store);

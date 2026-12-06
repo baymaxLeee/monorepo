@@ -3,7 +3,7 @@ export { importedSessionHistory, importSessionFork } from "./session/history.js"
 export { ActiveStreamProjection } from "./projection/active-stream.js";
 export { projectToolSources } from "./tools/research/source-stream.js";
 export { executeSessionModelRun } from "./execution/session/model-transport.js";
-export { RuntimeContextChangeExecution } from "./session/context-execution.js";
+export { runTrackedPolicyReview } from "./session/context-execution.js";
 export type { ModelRunSettings } from "./execution/session/model-call-settings.js";
 export { openSessionCommitPublisher, type SessionCommitPublisher } from "./session/commit-publisher.js";
 export {

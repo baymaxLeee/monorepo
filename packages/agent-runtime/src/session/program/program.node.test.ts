@@ -18,7 +18,7 @@ import {
 import type { ExecutionPlane, ToolPlan } from "../../execution/orchestrator.js";
 import { emptySessionView, foldLine } from "../../protocol/session-projection/index.js";
 import type { SessionView } from "../../protocol/session-projection/tables.js";
-import { RuntimeContextChangeExecution } from "../context-execution.js";
+import { runTrackedPolicyReview, RuntimeContextChangeExecution } from "../context-execution.js";
 import { SessionExecution } from "../execution.js";
 import { StoredRuntimeSession } from "../journal-session.js";
 import { fact, transition } from "../machine/commit.js";
@@ -484,20 +484,29 @@ test("ask_user admits its Response and CallResult atomically without a client At
   const waiting = await driver.next();
   assert.equal(waiting.action.type, "wait-interaction");
   let attachedWaits = 0;
+  const attachedOrder: string[] = [];
   const retained = createSessionProgram(
     session,
     { turnId: "turn-1", attemptEpoch: 1 },
     {
       ...host,
       workspaceAttached: true,
-      async waitWithAttachedEnvironment(scope) {
+      async persistAttachedBoundary(scope) {
+        attachedOrder.push("boundary");
         attachedWaits += 1;
         assert.equal(scope.action.type, "wait-interaction");
+      },
+      attachedWaitStarted() {
+        attachedOrder.push("started");
+      },
+      async waitAfter() {
+        attachedOrder.push("wait");
       },
     },
   );
   assert.equal((await retained.next()).type, "recheck");
   assert.equal(attachedWaits, 1);
+  assert.deepEqual(attachedOrder, ["boundary", "started", "wait"]);
   let view = (await session.load()).view;
   assert.equal(Object.keys(view.attempts).length, 0);
   assert.equal(Object.keys(view.effects).length, 0);
@@ -720,22 +729,34 @@ test("policy review settles its ContextChange with its completed ModelRun", asyn
       fact("turn.started", { cause: { policy: "test" }, follows: null, turnId: "turn-1" }),
     ]),
   );
-  const context = new RuntimeContextChangeExecution(session.forTurnAttempt("turn-1", 1), "review-1", "turn-1", {
-    kind: "policy-review",
-  });
-
-  await context.runModel({
-    modelId: "reviewer",
-    settingsRevision: 1,
-    claim: async () => undefined,
-    invoke: async () => ({
-      usage: { inputTokens: 20, outputTokens: 4, cachedInputTokens: 0, reasoningTokens: 0, totalTokens: 24 },
-    }),
-  });
+  let claimedId = "";
+  await runTrackedPolicyReview(
+    session,
+    { turnId: "turn-1", attemptEpoch: 1 },
+    {
+      request: {
+        toolCallId: "bash-1",
+        category: "dangerous-command",
+        reason: "The command requires a policy review.",
+        action: { toolName: "bash", action: { command: "git status" }, authority: {}, policyRevision: "policy" },
+        messages: [],
+      },
+      modelId: "reviewer",
+      settingsRevision: 1,
+      claim: async (modelRunId) => {
+        claimedId = modelRunId;
+      },
+      invoke: async () => ({
+        usage: { inputTokens: 20, outputTokens: 4, cachedInputTokens: 0, reasoningTokens: 0, totalTokens: 24 },
+      }),
+    },
+  );
 
   const view = (await session.load()).view;
-  assert.equal(view.modelRuns["review-1:model:0"]?.outcome, "completed");
-  assert.equal(view.contextChanges["review-1"]?.outcome, "completed");
+  assert.match(claimedId, /^policy-review_[0-9a-f]{64}:model:0$/);
+  assert.equal(view.modelRuns[claimedId]?.outcome, "completed");
+  assert.equal(view.modelRuns[claimedId]?.usage?.inputTokens, 20);
+  assert.equal(view.contextChanges[claimedId.slice(0, -":model:0".length)]?.outcome, "completed");
   assert.doesNotThrow(() => completeTurn(view, "turn-1"));
 });
 
@@ -947,9 +968,10 @@ test("approval keeps the attached workspace and resumes once on the same physica
     {
       ...host,
       workspaceAttached: true,
-      async waitWithAttachedEnvironment(scope) {
+      async persistAttachedBoundary(scope) {
         assert.equal(scope.action.type, "wait-interaction");
       },
+      async waitAfter() {},
     },
   );
   assert.equal((await retained.next()).type, "recheck");

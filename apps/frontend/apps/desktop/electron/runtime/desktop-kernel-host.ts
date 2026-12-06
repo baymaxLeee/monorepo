@@ -26,8 +26,7 @@ import {
   RUNTIME_CONTEXT_PROJECTION_VERSION,
   projectModelCatalog,
   resolveAgentInstructionRole,
-  runtimeTokenUsage,
-  RuntimeContextChangeExecution,
+  runTrackedPolicyReview,
   toPersistedTurnPluginSnapshot,
   type AgentPluginContext,
   type ApprovalReviewRequest,
@@ -548,30 +547,17 @@ export class DesktopKernelHost
     const settings = this.#callSettings(view, request.toolCallId);
     const turnId = this.#input.sessionSnapshot.turnId;
     if (!turnId) throw new Error("Desktop policy review requires an active Turn");
-    const changeId = `policy-review_${canonicalDigest({
-      action: request.action,
-      callId: request.toolCallId,
-      category: request.category,
-      policyRevision: request.action.policyRevision,
-      reason: request.reason,
-      turnId,
-    })}`;
-    const context = new RuntimeContextChangeExecution(
-      this.#input.session.forTurnAttempt(turnId, this.#input.attemptEpoch),
-      changeId,
-      turnId,
-      { kind: "policy-review" },
-    );
-    const tracked = await context.runModel({
-      modelId: this.#config.model,
-      settingsRevision: settings.revision,
-      claim: (modelRunId) => this.#claimProviderBoundary(modelRunId),
-      invoke: async () => {
-        const value = await invoke();
-        return { usage: runtimeTokenUsage(value.usage), value };
+    return runTrackedPolicyReview(
+      this.#input.session,
+      { turnId, attemptEpoch: this.#input.attemptEpoch },
+      {
+        request,
+        modelId: this.#config.model,
+        settingsRevision: settings.revision,
+        claim: (modelRunId) => this.#claimProviderBoundary(modelRunId),
+        invoke,
       },
-    });
-    return tracked.value;
+    );
   }
 
   private async recoveryBinding(before?: number) {
@@ -636,16 +622,19 @@ export class DesktopKernelHost
     return true;
   }
 
-  async waitWithAttachedEnvironment(scope: SessionProgramScope): Promise<void> {
-    if ((await this.#input.session.load()).position !== scope.view.position) return;
+  async persistAttachedBoundary(scope: SessionProgramScope): Promise<void> {
     const latestModelRun = Object.values(scope.view.modelRuns)
       .filter((run) => "turnId" in run.owner && run.owner.turnId === this.#input.sessionSnapshot.turnId)
       .sort((left, right) => right.introducedAt - left.introducedAt)[0];
     await this.persistRecoveryBoundary(this.#providerBoundaryOrdinal++, latestModelRun?.modelRunId ?? null);
-    if ((await this.#input.session.load()).position !== scope.view.position) return;
+  }
+
+  attachedWaitStarted(): void {
     this.#input.onAttachedWait?.();
-    await this.#input.commits.waitAfter(scope.view.position, this.#input.signal);
-    this.#input.signal.throwIfAborted();
+  }
+
+  waitAfter(position: number, signal?: AbortSignal) {
+    return this.#input.commits.waitAfter(position, signal);
   }
 
   publishedThrough(position: number, signal?: AbortSignal) {

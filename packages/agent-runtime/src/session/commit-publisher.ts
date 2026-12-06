@@ -1,6 +1,6 @@
 import type { RuntimeSessionProjection } from "../execution/journal.js";
 import type { CommitLine, Fact } from "../protocol/session-events/index.js";
-import { copyView, foldLine } from "../protocol/session-projection/fold.js";
+import { advanceSessionView } from "../protocol/session-projection/fold.js";
 import type { SessionView } from "../protocol/session-projection/tables.js";
 import type { StoredRuntimeSession } from "./journal-session.js";
 import { freezeProjection } from "./live-projection.js";
@@ -45,8 +45,7 @@ export function openSessionCommitPublisher(input: {
     try {
       for await (const line of input.session.streamJournal(projection.position, signal)) {
         signal.throwIfAborted();
-        const view = copyView(projection.view);
-        foldLine(view, line, projection.position);
+        const { view } = advanceSessionView(projection.view, line);
         projection = { sessionId: projection.sessionId, position: view.position, view: freezeProjection(view) };
         await input.deliver(line, projection.view);
         publishedPosition = projection.position;

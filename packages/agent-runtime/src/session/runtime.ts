@@ -86,8 +86,12 @@ export function createSessionRuntime(input: CreateSessionRuntimeInput): SessionR
     get workspaceAttached() {
       return input.lifecycleHost.workspaceAttached;
     },
-    ...(input.lifecycleHost.waitWithAttachedEnvironment
-      ? { waitWithAttachedEnvironment: input.lifecycleHost.waitWithAttachedEnvironment.bind(input.lifecycleHost) }
+    ...(input.lifecycleHost.persistAttachedBoundary
+      ? { persistAttachedBoundary: input.lifecycleHost.persistAttachedBoundary.bind(input.lifecycleHost) }
+      : {}),
+    ...(input.lifecycleHost.waitAfter ? { waitAfter: input.lifecycleHost.waitAfter.bind(input.lifecycleHost) } : {}),
+    ...(input.lifecycleHost.attachedWaitStarted
+      ? { attachedWaitStarted: input.lifecycleHost.attachedWaitStarted.bind(input.lifecycleHost) }
       : {}),
     ...(input.lifecycleHost.publishedThrough
       ? { publishedThrough: input.lifecycleHost.publishedThrough.bind(input.lifecycleHost) }

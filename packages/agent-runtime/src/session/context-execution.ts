@@ -1,6 +1,10 @@
 import type { RuntimeTokenUsage } from "../context/usage.js";
+import { runtimeTokenUsage } from "../context/usage.js";
+import type { ApprovalReviewRequest } from "../execution/approval/reviewer.js";
+import type { RuntimeTurnAttemptOwnership } from "../execution/journal.js";
+import { canonicalDigest } from "../protocol/canonical.js";
 import type { Usage } from "../protocol/session-events/envelope.js";
-import type { RuntimeTurnAttemptSession } from "./journal-session.js";
+import type { RuntimeTurnAttemptSession, StoredRuntimeSession } from "./journal-session.js";
 import { fact, transition } from "./machine/commit.js";
 import { failChange, settleContextModelRun, startChange, startContextModelRun } from "./machine/context-changes.js";
 import { errorInfo, modelRunSettledFacts } from "./machine/facts.js";
@@ -119,4 +123,42 @@ export class RuntimeContextChangeExecution {
     ).length;
     return `${this.changeId}:model:${count}`;
   }
+}
+
+/** The single durable admission path for an approval-review provider call. */
+export async function runTrackedPolicyReview<T extends { readonly usage: unknown }>(
+  session: StoredRuntimeSession,
+  owner: RuntimeTurnAttemptOwnership,
+  input: {
+    readonly request: ApprovalReviewRequest;
+    readonly modelId: string;
+    readonly settingsRevision: number;
+    claim(modelRunId: string): Promise<void>;
+    invoke(): Promise<T>;
+  },
+): Promise<T> {
+  const changeId = `policy-review_${canonicalDigest({
+    action: input.request.action,
+    callId: input.request.toolCallId,
+    category: input.request.category,
+    policyRevision: input.request.action.policyRevision,
+    reason: input.request.reason,
+    turnId: owner.turnId,
+  })}`;
+  const context = new RuntimeContextChangeExecution(
+    session.forTurnAttempt(owner.turnId, owner.attemptEpoch),
+    changeId,
+    owner.turnId,
+    { kind: "policy-review" },
+  );
+  const tracked = await context.runModel({
+    modelId: input.modelId,
+    settingsRevision: input.settingsRevision,
+    claim: (modelRunId) => input.claim(modelRunId),
+    invoke: async () => {
+      const value = await input.invoke();
+      return { usage: runtimeTokenUsage(value.usage), value };
+    },
+  });
+  return tracked.value;
 }
