@@ -7,7 +7,7 @@ import { MockLanguageModelV4 } from "ai/test";
 import { z } from "zod";
 
 import { emptySessionView } from "../../protocol/session-projection/fold.js";
-import type { DelegationControlPort } from "../delegation/task-control.js";
+import type { AgentToolPort } from "../delegation/agent-tools.js";
 import { buildAgentToolRouter, createPortableToolRegistry } from "./catalog.js";
 import { projectModelCatalog } from "./loadout.js";
 import { defineAgentTool, withToolExposure } from "./manifest.js";
@@ -23,7 +23,7 @@ const delegation = {
   wait: async () => ({ status: "timeout", tasks: [] }),
   interrupt: async ({ target }) => ({ taskId: target, status: "interrupted" }),
   list: async () => ({ tasks: [] }),
-} satisfies DelegationControlPort<Record<string, never>>;
+} satisfies AgentToolPort<Record<string, never>>;
 const webSearch = async (input: { query: string }) => ({ query: input.query, untrusted: true as const, results: [] });
 
 test("portable manifests do not duplicate shared runtime core tools", () => {

@@ -8,7 +8,7 @@ import type {
   SessionPredecessor,
   TraceContext,
 } from "#protocol/session-events/families/session.js";
-import { activeTurn, isTaskMessage, isTurnFollowUp, openWork } from "#protocol/session-projection/selectors.js";
+import { activeTurn, isAgentMailboxMessage, isTurnFollowUp, openWork } from "#protocol/session-projection/selectors.js";
 import type { SessionView } from "#protocol/session-projection/tables.js";
 
 import { closeUnder, supersede } from "./cascade.js";
@@ -219,8 +219,8 @@ export function receiveTaskMessages(view: SessionView, turnId: string, deliveryI
   return transition(
     deliveryIds.map((deliveryId) => {
       const delivery = view.deliveries[deliveryId];
-      if (delivery?.status !== "admitted" || !isTaskMessage(delivery.source)) {
-        throw new Error(`Task Delivery ${deliveryId} is not waiting`);
+      if (delivery?.status !== "admitted" || !isAgentMailboxMessage(delivery.source)) {
+        throw new Error(`Agent mailbox Delivery ${deliveryId} is not waiting`);
       }
       return consumed({ deliveryId, parts: delivery.parts ?? [], history: delivery.history }, turnId);
     }),
@@ -284,7 +284,7 @@ export function completeTurn(view: SessionView, turnId: string, reply?: readonly
     open.interactions.length > 0 ||
     open.responses.length > 0 ||
     open.modelRuns.length > 0 ||
-    open.tasks.some((task) => task.status === "running")
+    open.tasks.some((task) => task.status === "running" && task.kind !== "agent")
   ) {
     throw new Error(`Turn ${turnId} still owns open work`);
   }
@@ -295,9 +295,9 @@ export function completeTurn(view: SessionView, turnId: string, reply?: readonly
 }
 
 function cancelAssignments(view: SessionView, turnId: string, reason: string) {
-  return openWork(view, { turnId }).tasks.map((task) =>
-    fact("task.ended", { taskId: task.taskId, outcome: "cancelled", reason }),
-  );
+  return openWork(view, { turnId })
+    .tasks.filter((task) => task.kind !== "agent")
+    .map((task) => fact("task.ended", { taskId: task.taskId, outcome: "cancelled", reason }));
 }
 
 export function failTurn(view: SessionView, turnId: string, error: ErrorInfo): Transition {

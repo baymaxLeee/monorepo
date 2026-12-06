@@ -4,14 +4,14 @@ import { z } from "zod";
 import { TASK_INTERRUPT_TOOL_NAME, TASK_WAIT_TOOL_NAME } from "../../protocol/task-tools.js";
 import { defineAgentTool } from "../core/manifest.js";
 
-export interface DelegatedTaskSummary {
+export interface AgentTaskSummary {
   readonly taskId: string;
   readonly name: string;
   readonly status: "working" | "idle" | "ended";
   readonly childSessionId?: string;
 }
 
-export interface DelegationControlPort<CONTEXT extends Record<string, unknown>> {
+export interface AgentToolPort<CONTEXT extends Record<string, unknown>> {
   spawn(
     input: {
       readonly callId: string;
@@ -41,7 +41,7 @@ export interface DelegationControlPort<CONTEXT extends Record<string, unknown>> 
     signal?: AbortSignal,
   ): Promise<{
     readonly status: "activity" | "input" | "timeout";
-    readonly tasks: readonly DelegatedTaskSummary[];
+    readonly tasks: readonly AgentTaskSummary[];
   }>;
   interrupt(
     input: { readonly callId: string; readonly target: string; readonly context: CONTEXT },
@@ -50,19 +50,20 @@ export interface DelegationControlPort<CONTEXT extends Record<string, unknown>> 
   list(
     input: { readonly context: CONTEXT },
     signal?: AbortSignal,
-  ): Promise<{ readonly tasks: readonly DelegatedTaskSummary[] }>;
+  ): Promise<{ readonly tasks: readonly AgentTaskSummary[] }>;
 }
 
 const target = z.string().min(1).max(256).describe("Task id or stable task name returned by spawn_agent.");
 
-function taskListText(tasks: readonly DelegatedTaskSummary[]): string {
+function taskListText(tasks: readonly AgentTaskSummary[]): string {
   if (tasks.length === 0) return "No delegated tasks.";
   return tasks.map((task) => `${task.name} (${task.taskId}): ${task.status}`).join("\n");
 }
 
-export function createDelegationControlManifests<
-  CONTEXT extends Record<string, unknown> = Record<string, never>,
->(binding: { readonly port: DelegationControlPort<CONTEXT>; readonly contextSchema?: FlexibleSchema<CONTEXT> }) {
+export function createAgentToolManifests<CONTEXT extends Record<string, unknown> = Record<string, never>>(binding: {
+  readonly port: AgentToolPort<CONTEXT>;
+  readonly contextSchema?: FlexibleSchema<CONTEXT>;
+}) {
   const { contextSchema, port } = binding;
   const withContext = contextSchema === undefined ? {} : { contextSchema };
   return [
@@ -150,13 +151,13 @@ export function createDelegationControlManifests<
         trust: "closed",
         uiKind: "subagent",
       },
-      { summary: "Queue steering for a durable child task." },
+      { summary: "Send ordinary mailbox input and wake an idle child worker." },
     ),
     defineAgentTool(
       "followup_task",
       tool({
         description:
-          "Send a follow-up to an idle child task, or queue it after the child's current answer when the task is still working.",
+          "Deliver follow-up task input to a child's active Turn, or start a new Turn when that child is idle.",
         inputSchema: z.object({ target, message: z.string().min(1).max(12_000) }),
         ...withContext,
         execute: (input, options: ToolExecutionOptions<CONTEXT>) =>

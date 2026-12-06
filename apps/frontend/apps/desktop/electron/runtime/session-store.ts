@@ -300,22 +300,13 @@ export class DesktopSessionStore {
       .map((row) => String(row.session_id));
   }
 
-  remove(id: string): string[] {
-    // Capture descendants while their owning rows still exist. Removing only the root
-    // would leave detached child metadata eligible for interactive history.
+  removeMetadata(ids: readonly string[]): void {
+    if (ids.length === 0) return;
     this.host.exec("BEGIN IMMEDIATE");
     try {
-      const ids = this.host
-        .prepare(`WITH RECURSIVE tree(id) AS (
-        SELECT ? UNION SELECT c.id FROM runtime.session_child_sessions c JOIN tree ON c.session_id=tree.id
-      ) SELECT id FROM tree`)
-        .all(id)
-        .map((row) => String(row.id));
       const members = JSON.stringify(ids);
       this.host.prepare("DELETE FROM host_sessions WHERE session_id IN (SELECT value FROM json_each(?))").run(members);
-      this.host.prepare("DELETE FROM runtime.sessions WHERE id IN (SELECT value FROM json_each(?))").run(members);
       this.host.exec("COMMIT");
-      return ids;
     } catch (error) {
       this.host.exec("ROLLBACK");
       throw error;

@@ -2,7 +2,7 @@ import type { ErrorInfo } from "../../protocol/session-events/envelope.js";
 import {
   activeTurn,
   isTurnFollowUp,
-  isTaskMessage,
+  isAgentMailboxMessage,
   taskAssignmentTurn,
   callTurn,
   openInteractions,
@@ -172,7 +172,7 @@ export function decideSessionAction(view: Readonly<SessionView>): SessionAction 
     return { type: "resume-model", turnId, modelRunId: latest.modelRunId, attempt: (latest.attempt ?? 0) + 1 };
   }
 
-  const taskMessages = inbox.filter(({ source }) => isTaskMessage(source));
+  const taskMessages = inbox.filter(({ source }) => isAgentMailboxMessage(source));
   if (taskMessages.length)
     return { type: "receive-task-messages", turnId, deliveryIds: taskMessages.map((d) => d.deliveryId) };
 
@@ -221,7 +221,7 @@ function modelRunsForTurn(view: Readonly<SessionView>, turnId: string): ModelRun
 function runningTasksForTurn(view: Readonly<SessionView>, turnId: string): TaskRow[] {
   return Object.values(view.tasks)
     .filter((task) => {
-      if (task.status !== "running") return false;
+      if (task.status !== "running" || task.kind === "agent") return false;
       return taskAssignmentTurn(view, task) === turnId;
     })
     .sort((left, right) => left.introducedAt - right.introducedAt);

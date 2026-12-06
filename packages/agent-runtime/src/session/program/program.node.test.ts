@@ -585,6 +585,28 @@ test("late task mail waits for a new input, then joins its Turn without owning a
   assert.deepEqual(next, { type: "receive-task-messages", turnId, deliveryIds: ["mail"] });
 });
 
+test("ordinary agent mail can start an idle worker Turn", async () => {
+  const session = new StoredRuntimeSession("session", new MemoryJournal());
+  await session.transition({ at: "2026-12-02T00:00:00.000Z", commitId: "agent-mail" }, () =>
+    transition([
+      fact("session.started", {}),
+      fact("delivery.admitted", {
+        deliveryId: "agent-mail",
+        source: { channel: "delegation", onBehalfOf: { type: "agent", id: "parent" } },
+        parts: [{ kind: "text", text: "status request" }],
+      }),
+    ]),
+  );
+  const claim = await bootQueuedOwner(session, () => ({
+    ownerToken: "owner",
+    settingsRevision: 1,
+    workspaceGeneration: "workspace",
+  }));
+  assert.ok(claim);
+  assert.deepEqual(claim.projection.view.turns[claim.attempt.turnId]?.cause, { deliveryId: "agent-mail" });
+  assert.equal(claim.projection.view.deliveries["agent-mail"]?.status, "consumed");
+});
+
 test("driver stops after completing its Turn and leaves an ordinary queued delivery untouched", async () => {
   const session = new StoredRuntimeSession("session", new MemoryJournal());
   await session.transition({ at: "2026-12-02T00:00:00.000Z", commitId: "ready" }, () =>

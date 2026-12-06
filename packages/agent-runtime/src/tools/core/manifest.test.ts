@@ -10,7 +10,6 @@ import { z } from "zod";
 
 import { defineAgentTool, defineUnavailableCapability, manifestsToTools } from "./manifest.js";
 import { isToolOutcome } from "./outcome.js";
-import type { ToolEffectJournal } from "./types.js";
 
 const options = { toolCallId: "manifest-test", messages: [], context: undefined };
 
@@ -61,67 +60,6 @@ test("tool conversion rejects duplicate manifest names", () => {
   );
 
   assert.throws(() => manifestsToTools([manifest, manifest]), /duplicate agent tool duplicate/);
-});
-
-test("effect journal claims before execution and replays one committed result", async () => {
-  let executions = 0;
-  let stored: unknown;
-  const journal: ToolEffectJournal = {
-    claim: async () => (stored === undefined ? { state: "execute" } : { state: "replay", output: stored }),
-    settle: async ({ output }) => {
-      stored = output;
-    },
-  };
-  const manifest = defineAgentTool(
-    "journaled-write",
-    tool({
-      inputSchema: z.object({ value: z.number() }),
-      execute: async ({ value }) => ({ value, execution: ++executions }),
-    }),
-    { capability: "external", effect: "write", trust: "open-world", execution: "durable" },
-    { summary: "Journal a write." },
-  );
-  const converted = manifestsToTools([manifest], journal)["journaled-write"]!;
-  assert.ok(converted.execute);
-  const first = await converted.execute({ value: 7 }, options as ToolExecutionOptions<unknown>);
-  const replay = await converted.execute({ value: 7 }, options as ToolExecutionOptions<unknown>);
-  assert.equal(executions, 1);
-  assert.deepEqual(replay, first);
-});
-
-test("effect journal replays a committed structured failure without executing again", async () => {
-  let executions = 0;
-  let stored: unknown;
-  let storedError: string | undefined;
-  const journal: ToolEffectJournal = {
-    claim: async () =>
-      stored === undefined
-        ? { state: "execute" }
-        : { state: "replay", output: stored, ...(storedError ? { error: storedError } : {}) },
-    settle: async ({ output, error }) => {
-      stored = output;
-      storedError = error;
-    },
-  };
-  const manifest = defineAgentTool(
-    "journaled-failure",
-    tool({
-      inputSchema: z.object({ value: z.number() }),
-      execute: async (): Promise<string> => {
-        executions++;
-        throw new Error("host failed after admission");
-      },
-    }),
-    { capability: "external", effect: "write", trust: "open-world", execution: "durable" },
-    { summary: "Journal a failed write." },
-  );
-  const converted = manifestsToTools([manifest], journal)["journaled-failure"]!;
-  assert.ok(converted.execute);
-  const first = await converted.execute({ value: 7 }, options as ToolExecutionOptions<unknown>);
-  const replay = await converted.execute({ value: 7 }, options as ToolExecutionOptions<unknown>);
-  assert.equal(executions, 1);
-  assert.deepEqual(replay, first);
-  assert.ok(isToolOutcome(replay) && replay.status === "failed");
 });
 
 test("read tools retry transient network failures while write tools never replay", async () => {

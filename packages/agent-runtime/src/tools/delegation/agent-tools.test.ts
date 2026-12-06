@@ -2,17 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { isToolOutcome } from "../core/outcome.js";
-import {
-  createDelegationControlManifests,
-  type DelegationControlPort,
-  type DelegatedTaskSummary,
-} from "./task-control.js";
+import { createAgentToolManifests, type AgentToolPort, type AgentTaskSummary } from "./agent-tools.js";
 
 interface TestContext extends Record<string, unknown> {
   sessionId: string;
 }
 
-function createPort(overrides: Partial<DelegationControlPort<TestContext>> = {}) {
+function createPort(overrides: Partial<AgentToolPort<TestContext>> = {}) {
   const calls: Array<{ operation: string; input: unknown }> = [];
   const port = {
     async spawn(input) {
@@ -36,17 +32,12 @@ function createPort(overrides: Partial<DelegationControlPort<TestContext>> = {})
       return { tasks: [] };
     },
     ...overrides,
-  } satisfies DelegationControlPort<TestContext>;
+  } satisfies AgentToolPort<TestContext>;
   return { calls, port };
 }
 
-async function execute(
-  port: DelegationControlPort<TestContext>,
-  name: string,
-  input: unknown,
-  toolCallId = `call-${name}`,
-) {
-  const manifest = createDelegationControlManifests({ port }).find((candidate) => candidate.name === name);
+async function execute(port: AgentToolPort<TestContext>, name: string, input: unknown, toolCallId = `call-${name}`) {
+  const manifest = createAgentToolManifests({ port }).find((candidate) => candidate.name === name);
   assert.ok(manifest?.tool?.execute);
   const output = await manifest.tool.execute(input, {
     toolCallId,
@@ -60,7 +51,7 @@ async function execute(
 
 void test("delegation tools expose durable lifecycle operations instead of one inline aggregate", () => {
   const { port } = createPort();
-  const manifests = createDelegationControlManifests({ port });
+  const manifests = createAgentToolManifests({ port });
 
   assert.deepEqual(
     manifests.map(({ name }) => name),
@@ -132,7 +123,7 @@ void test("queue steering and follow-up triggering remain distinct commands", as
 });
 
 void test("wait reports activity without interrupting or settling background tasks", async () => {
-  const working: DelegatedTaskSummary = {
+  const working: AgentTaskSummary = {
     taskId: "task-1",
     name: "evidence",
     status: "working",

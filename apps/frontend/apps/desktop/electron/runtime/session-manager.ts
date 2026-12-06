@@ -26,10 +26,9 @@ import {
   type PluginActivation,
   type ResolvedPluginSet,
   type ResolvedTurnPluginSnapshot,
-  delegatedTaskControls,
-  reconcileTask,
+  AgentTreeController,
   readDelegatedTaskTrace,
-  type DelegationControlPort,
+  type AgentToolPort,
   finalizeInterruptedMessages,
   type WebSearchInput,
   type WebSearchOutput,
@@ -501,7 +500,8 @@ export class DesktopSessionManager {
       return newId;
     } catch (error) {
       try {
-        this.store.remove(newId);
+        this.journal.deleteSessionTree(newId);
+        this.store.removeMetadata([newId]);
       } catch {
         // The Session may not have reached either store before the failure.
       }
@@ -900,19 +900,8 @@ export class DesktopSessionManager {
     owner: LocalSessionSnapshot,
     session: StoredRuntimeSession,
     attemptEpoch: number,
-  ): DelegationControlPort<Record<string, never>> {
-    return delegatedTaskControls(
-      { sessionId: owner.id, turnId: owner.turnId!, attemptEpoch },
-      {
-        kick: ({ parentSessionId, taskId }) => this.scheduleTask(parentSessionId, taskId),
-      },
-      session,
-      {
-        parentOf: async (id) => this.journal.delegatedParent(id),
-        open: (id) => new StoredRuntimeSession(id, this.journal),
-        wake: (id) => this.wakeSession(id),
-      },
-    );
+  ): AgentToolPort<Record<string, never>> {
+    return this.agentTree().tools({ sessionId: owner.id, turnId: owner.turnId!, attemptEpoch }, session);
   }
 
   private async wakeSession(id: string) {
@@ -928,23 +917,33 @@ export class DesktopSessionManager {
 
   private scheduleTask(parentSessionId: string, taskId: string) {
     if (this.closed) return;
-    const session = new StoredRuntimeSession(parentSessionId, this.journal);
-    void reconcileTask(session, taskId, {
+    this.agentTree().schedule(parentSessionId, taskId);
+  }
+
+  private agentTree() {
+    return new AgentTreeController({
+      open: (id) => new StoredRuntimeSession(id, this.journal),
+      parentOf: async (id) => this.journal.delegatedParent(id),
       openChild: async (work) => {
-        const parent = this.store.snapshot(parentSessionId);
+        const parent = this.store.snapshot(work.parentSessionId);
         if (!this.store.has(work.childSessionId)) {
           const settings = this.journal.settings(parent.id);
           const createdAt = new Date().toISOString();
           this.journal.createSession({ sessionId: work.childSessionId, settings, createdAt });
-          this.store.create({
-            id: work.childSessionId,
-            title: `Subagent · ${parent.title}`,
-            workspace: parent.workspace,
-            pluginActivations: structuredClone(parent.pluginActivations),
-            clientCapabilities: structuredClone(parent.clientCapabilities ?? {}),
-            contextUsage: null,
-            updatedAt: createdAt,
-          });
+          try {
+            this.store.create({
+              id: work.childSessionId,
+              title: `Subagent · ${parent.title}`,
+              workspace: parent.workspace,
+              pluginActivations: structuredClone(parent.pluginActivations),
+              clientCapabilities: structuredClone(parent.clientCapabilities ?? {}),
+              contextUsage: null,
+              updatedAt: createdAt,
+            });
+          } catch (error) {
+            this.journal.deleteSessionTree(work.childSessionId);
+            throw error;
+          }
         }
         return new StoredRuntimeSession(work.childSessionId, this.journal);
       },
@@ -953,8 +952,13 @@ export class DesktopSessionManager {
         return importedSessionHistory(this.store.snapshot(id, view).messages, id);
       },
       wake: (id) => this.wakeSession(id),
+      discardChild: async (id) => {
+        this.store.removeMetadata(this.journal.deleteSessionTree(id));
+      },
       ...this.cleanupHost(),
-    }).catch((error) => this.options.emit({ type: "runtime-error", message: failureMessage(error, "子会话调度失败") }));
+      onError: (error) =>
+        this.options.emit({ type: "runtime-error", message: failureMessage(error, "子会话调度失败") }),
+    });
   }
 
   private cleanupHost() {
@@ -1173,28 +1177,16 @@ export class DesktopSessionManager {
     const { workspace } = this.metadata(id);
     await finalizeSessionTree(new StoredRuntimeSession(id, this.journal), this.cleanupHost(), "session-deleted");
     await this.stop(id);
-    const errors: unknown[] = [];
-    let removed: string[] = [];
-    try {
-      removed = this.store.remove(id);
-    } catch (error) {
-      errors.push(error);
-    }
-    try {
-      await this.workspaces.drain(workspace);
-    } catch (error) {
-      errors.push(error);
-    }
-    try {
-      await Promise.all(
-        removed.map((sessionId) =>
-          rm(attachmentDirectory(this.options.directory, sessionId), { recursive: true, force: true }),
-        ),
-      );
-    } catch (error) {
-      errors.push(error);
-    }
-    if (errors.length > 0) throw new AggregateError(errors, "本地会话删除未完整完成");
+    await this.workspaces.drain(workspace);
+    const removed = this.journal.deleteSessionTree(id);
+    const cleanup = await Promise.allSettled([
+      Promise.resolve().then(() => this.store.removeMetadata(removed)),
+      ...removed.map((sessionId) =>
+        rm(attachmentDirectory(this.options.directory, sessionId), { recursive: true, force: true }),
+      ),
+    ]);
+    if (cleanup.some((result) => result.status === "rejected"))
+      this.options.emit({ type: "runtime-error", message: "本地会话记录已删除，但缓存清理未完整完成" });
   }
   async close() {
     this.closed = true;

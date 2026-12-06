@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import type { DelegationControlPort, ResolvedPluginSet, ResolvedTurnPluginSnapshot } from "@repo/agent-runtime";
+import type { AgentToolPort, ResolvedPluginSet, ResolvedTurnPluginSnapshot } from "@repo/agent-runtime";
 
 import type { LanguageProviderSnapshot } from "#runtime/provider-model";
 
@@ -28,7 +28,7 @@ const delegation = {
   wait: async () => ({ status: "timeout", tasks: [] }),
   interrupt: async ({ target }) => ({ taskId: target, status: "interrupted" }),
   list: async () => ({ tasks: [] }),
-} satisfies DelegationControlPort<DelegationToolContext>;
+} satisfies AgentToolPort<DelegationToolContext>;
 
 const providers = { textProvider, media: { providers: [] }, delegation };
 

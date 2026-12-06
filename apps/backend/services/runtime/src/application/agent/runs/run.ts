@@ -2,8 +2,7 @@ import {
   canonicalDigest,
   committedSessionChunks,
   sessionTitleChunk,
-  reconcileTask,
-  type DelegationSchedulerPort,
+  AgentTreeController,
   normalizePersistedTurnPluginSnapshot,
   openSessionCommitPublisher,
   replaySessionAssistant,
@@ -31,6 +30,7 @@ import { publishModelRunSettings, trackModelRunSettings, type ModelRunSettings }
 import {
   getSessionRecord,
   createChildStore,
+  deleteSession,
   findStoredChild,
   readForkHistory,
   listMessages,
@@ -57,14 +57,10 @@ import {
   resumeActiveRunStream,
 } from "../streams/live.js";
 import type { ToolCatalog } from "../tools/catalog.js";
+import type { DelegationToolContext } from "../tools/context.js";
 import type { RuntimeProviderCapability, TurnCapabilities } from "./capabilities.js";
 import { CloudKernelHost } from "./cloud-kernel-host.js";
-import {
-  createSessionDelegationPort,
-  delegationRootSessionId,
-  listDelegatedTaskWork,
-  delegatedParent,
-} from "./delegation.js";
+import { delegationRootSessionId, listDelegatedTaskWork, delegatedParent } from "./delegation.js";
 import { cancelRun, registerRunController, releaseRun, runAbortKind } from "./lease.js";
 import {
   listQueuedSessions,
@@ -229,15 +225,12 @@ async function wakeCloudSession(sessionId: string, toolCatalog: ToolCatalog, inh
   });
 }
 
-function scheduleDelegatedTask(
-  parentSessionId: string,
-  taskId: string,
-  toolCatalog: ToolCatalog,
-  inherited?: TurnCapabilities,
-) {
-  void reconcileTask(runtimeSession(parentSessionId), taskId, {
+function cloudAgentTree(toolCatalog: ToolCatalog, inherited?: TurnCapabilities) {
+  return new AgentTreeController<DelegationToolContext>({
+    open: runtimeSession,
+    parentOf: delegatedParent,
     async openChild(work) {
-      const source = await getSessionRecord(parentSessionId);
+      const source = await getSessionRecord(work.parentSessionId);
       const existing = await getSessionRecord(work.childSessionId).catch((error) => {
         if (error instanceof NotFoundError) return null;
         throw error;
@@ -246,18 +239,18 @@ function scheduleDelegatedTask(
       return runtimeSession(work.childSessionId);
     },
     readForkHistory,
+    discardChild: (id) => deleteSession(id, async () => {}),
     wake: (id) => wakeCloudSession(id, toolCatalog, inherited),
     findChild: findStoredChild,
     cancelTurn: async (id, turnId) => {
       await cancelRun(id, turnId);
     },
-  }).catch((error) => logger.error({ err: error, parentSessionId, taskId }, "delegation reconciliation failed"));
+    onError: (error, work) => logger.error({ err: error, ...work }, "agent tree reconciliation failed"),
+  });
 }
 
-function delegationScheduler(toolCatalog: ToolCatalog, capabilities: TurnCapabilities): DelegationSchedulerPort {
-  return {
-    kick: ({ parentSessionId, taskId }) => scheduleDelegatedTask(parentSessionId, taskId, toolCatalog, capabilities),
-  };
+function scheduleDelegatedTask(parentSessionId: string, taskId: string, toolCatalog: ToolCatalog) {
+  cloudAgentTree(toolCatalog).schedule(parentSessionId, taskId);
 }
 
 export async function reconcileDelegatedTasks(
@@ -509,11 +502,9 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
     });
   const modelRunSettings = trackModelRunSettings(claim.modelRunSettings);
   const activeSkillName = recoverySnapshot.execution.activeSkillName;
-  const delegation = createSessionDelegationPort(
+  const delegation = cloudAgentTree(toolCatalog, input.capabilities).tools(
     { sessionId: session.id, turnId: runId, attemptEpoch: Number(leaseToken.attemptEpoch) },
-    delegationScheduler(toolCatalog, input.capabilities),
     kernelSession,
-    (id) => wakeCloudSession(id, toolCatalog, input.capabilities),
   );
   let host: CloudKernelHost | undefined;
   let commitPublisher: ReturnType<typeof openSessionCommitPublisher> | undefined;

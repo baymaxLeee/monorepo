@@ -20,14 +20,7 @@ import {
   type ToolOutcome,
 } from "./outcome.js";
 import { ToolExecutionScheduler } from "./scheduler.js";
-import type {
-  AgentToolManifest,
-  AgentToolPlanning,
-  AgentToolPolicy,
-  ToolAvailability,
-  ToolEffectJournal,
-  ToolExposure,
-} from "./types.js";
+import type { AgentToolManifest, AgentToolPlanning, AgentToolPolicy, ToolAvailability, ToolExposure } from "./types.js";
 
 function isAsyncIterable(value: unknown): value is AsyncIterable<unknown> {
   return Boolean(value && (typeof value === "object" || typeof value === "function") && Symbol.asyncIterator in value);
@@ -257,88 +250,7 @@ export function withToolExposure(manifest: AgentToolManifest, exposure: ToolExpo
   return { ...manifest, exposure };
 }
 
-async function journaledExecution(
-  journal: ToolEffectJournal,
-  toolName: string,
-  input: unknown,
-  options: { toolCallId?: string },
-  execute: () => unknown,
-): Promise<unknown> {
-  if (!options.toolCallId) throw new Error(`tool ${toolName} execution is missing its call id`);
-  const startedAt = performance.now();
-  const claim = await journal.claim({ toolCallId: options.toolCallId, toolName, input });
-  if (claim.state === "replay") {
-    if (claim.error && claim.output === undefined) throw new Error(claim.error);
-    return claim.output;
-  }
-  try {
-    const output = await execute();
-    const failed =
-      Boolean(output && typeof output === "object") &&
-      ((output as { status?: unknown }).status === "failed" || (output as { status?: unknown }).status === "blocked");
-    await journal.settle({
-      toolCallId: options.toolCallId,
-      status: failed ? "failed" : "completed",
-      output,
-      ...(failed ? { error: JSON.stringify((output as { error?: unknown }).error ?? null) } : {}),
-      durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
-    });
-    return output;
-  } catch (error) {
-    await journal.settle({
-      toolCallId: options.toolCallId,
-      status: "failed",
-      error: error instanceof Error ? error.message : String(error),
-      durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
-    });
-    throw error;
-  }
-}
-
-async function* journaledStream(
-  journal: ToolEffectJournal,
-  toolName: string,
-  input: unknown,
-  options: { toolCallId?: string },
-  execute: () => AsyncIterable<unknown>,
-): AsyncGenerator<unknown> {
-  if (!options.toolCallId) throw new Error(`tool ${toolName} execution is missing its call id`);
-  const startedAt = performance.now();
-  const claim = await journal.claim({ toolCallId: options.toolCallId, toolName, input });
-  if (claim.state === "replay") {
-    if (claim.error && claim.output === undefined) throw new Error(claim.error);
-    yield claim.output;
-    return;
-  }
-  let terminal: unknown;
-  try {
-    for await (const output of execute()) {
-      terminal = output;
-      yield output;
-    }
-    const failed =
-      Boolean(terminal && typeof terminal === "object") &&
-      ((terminal as { status?: unknown }).status === "failed" ||
-        (terminal as { status?: unknown }).status === "blocked");
-    await journal.settle({
-      toolCallId: options.toolCallId,
-      status: failed ? "failed" : "completed",
-      output: terminal,
-      ...(failed ? { error: JSON.stringify((terminal as { error?: unknown }).error ?? null) } : {}),
-      durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
-    });
-  } catch (error) {
-    await journal.settle({
-      toolCallId: options.toolCallId,
-      status: "failed",
-      error: error instanceof Error ? error.message : String(error),
-      durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
-    });
-    throw error;
-  }
-}
-
-export function manifestsToTools(manifests: AgentToolManifest[], effectJournal?: ToolEffectJournal): ToolSet {
+export function manifestsToTools(manifests: AgentToolManifest[]): ToolSet {
   const names = new Set<string>();
   const tools: ToolSet = {};
   const scheduler = new ToolExecutionScheduler();
@@ -361,29 +273,9 @@ export function manifestsToTools(manifests: AgentToolManifest[], effectJournal?:
           ...definition,
           execute: manifest.policy.streaming
             ? (input: unknown, options: { abortSignal?: AbortSignal; toolCallId?: string }) =>
-                scheduler.stream(
-                  parallel,
-                  () =>
-                    effectJournal
-                      ? journaledStream(
-                          effectJournal,
-                          manifest.name,
-                          input,
-                          options,
-                          () => execute(input, options) as AsyncIterable<unknown>,
-                        )
-                      : (execute(input, options) as AsyncIterable<unknown>),
-                  options.abortSignal,
-                )
+                scheduler.stream(parallel, () => execute(input, options) as AsyncIterable<unknown>, options.abortSignal)
             : (input: unknown, options: { abortSignal?: AbortSignal; toolCallId?: string }) =>
-                scheduler.run(
-                  parallel,
-                  () =>
-                    effectJournal
-                      ? journaledExecution(effectJournal, manifest.name, input, options, () => execute(input, options))
-                      : execute(input, options),
-                  options.abortSignal,
-                ),
+                scheduler.run(parallel, () => execute(input, options), options.abortSignal),
         } as ToolSet[string];
       });
     }

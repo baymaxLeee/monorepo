@@ -37,6 +37,16 @@ export function isTaskMessage(source: DeliveryRow["source"]): boolean {
   return source !== undefined && "taskId" in source;
 }
 
+/** Inter-agent mailbox input is ordinary mail, not steering. It may join an
+ * active Turn at its next safe model boundary or start an idle worker Turn. */
+export function isAgentMessage(source: DeliveryRow["source"]): boolean {
+  return source !== undefined && "channel" in source && source.channel === "delegation";
+}
+
+export function isAgentMailboxMessage(source: DeliveryRow["source"]): boolean {
+  return isTaskMessage(source) || isAgentMessage(source);
+}
+
 /** Task mail waits for an active Turn. Directed follow-ups belong to their existing Turn. */
 export function canStartTurn(delivery: DeliveryRow): boolean {
   const { source } = delivery;

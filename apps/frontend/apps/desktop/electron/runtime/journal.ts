@@ -483,6 +483,38 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
     return row ? { sessionId: String(row.session_id), taskId: String(row.owner_id) } : null;
   }
 
+  /** Deletes one durable Session tree through the connection that owns Runtime
+   * persistence. Host projections and attachment bytes are cleaned separately. */
+  deleteSessionTree(sessionId: string): string[] {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const ids = this.db
+        .prepare(`WITH RECURSIVE tree(id) AS (
+          SELECT id FROM sessions WHERE id=?
+          UNION
+          SELECT child.id FROM session_child_sessions child JOIN tree ON child.session_id=tree.id
+        ) SELECT id FROM tree ORDER BY id=? DESC,id`)
+        .all(sessionId, sessionId)
+        .map((row) => String(row.id));
+      if (ids.length > 0) {
+        const members = JSON.stringify(ids);
+        // Approval grants are the one Session-owned projection without a direct
+        // sessions FK. Both of their parent FKs intentionally retain grants when
+        // an individual response or interaction is removed, so delete them at the
+        // Session-tree boundary before the remaining projections cascade.
+        this.db
+          .prepare("DELETE FROM session_approval_grants WHERE session_id IN (SELECT value FROM json_each(?))")
+          .run(members);
+        this.db.prepare("DELETE FROM sessions WHERE id IN (SELECT value FROM json_each(?))").run(members);
+      }
+      this.db.exec("COMMIT");
+      return ids;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
   appendSettings(
     sessionId: string,
     expectedRevision: number,

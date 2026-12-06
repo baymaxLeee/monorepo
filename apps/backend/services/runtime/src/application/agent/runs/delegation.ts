@@ -1,11 +1,10 @@
-import { readDelegatedTaskTrace, delegatedTaskControls, type DelegationSchedulerPort } from "@repo/agent-runtime";
+import { readDelegatedTaskTrace } from "@repo/agent-runtime";
 import { and, eq, ne, or } from "drizzle-orm";
 
 import { getDb } from "../../../infrastructure/persistence/index.js";
 import { sessionChildSessions, sessionTasks, sessions } from "../../../infrastructure/persistence/schema.js";
 import { NotFoundError } from "../../errors.js";
 import { getSessionRecord, runtimeSession } from "../../session-runtime.js";
-import type { DelegationToolContext } from "../tools/context.js";
 
 export function listDelegatedTaskWork(): Promise<Array<{ parentSessionId: string; taskId: string }>> {
   return getDb()
@@ -57,16 +56,4 @@ export async function delegatedTaskTrace(parentSessionId: string, taskId: string
   });
   if (!trace) throw new NotFoundError("delegated task not found");
   return trace;
-}
-export function createSessionDelegationPort(
-  owner: { sessionId: string; turnId: string; attemptEpoch: number },
-  scheduler: DelegationSchedulerPort,
-  session: ReturnType<typeof runtimeSession>,
-  wake: (id: string) => Promise<void>,
-) {
-  return delegatedTaskControls<DelegationToolContext>(owner, scheduler, session, {
-    parentOf: delegatedParent,
-    open: runtimeSession,
-    wake,
-  });
 }

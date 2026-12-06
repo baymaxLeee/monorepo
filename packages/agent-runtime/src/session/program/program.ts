@@ -65,7 +65,9 @@ class SessionProgram {
       case "wait-client":
       case "wait-execution":
       case "wait-tasks": {
-        const hasRunningTask = Object.values(scope.view.tasks).some((task) => task.status === "running");
+        const hasRunningTask = Object.values(scope.view.tasks).some(
+          (task) => task.status === "running" && task.kind !== "agent",
+        );
         if (this.host.waitWithAttachedEnvironment && (this.host.workspaceAttached || hasRunningTask)) {
           await this.host.waitWithAttachedEnvironment(scope);
           return { type: "recheck", action };

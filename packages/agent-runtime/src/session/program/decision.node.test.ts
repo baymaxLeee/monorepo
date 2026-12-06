@@ -61,7 +61,7 @@ test("a failed ModelRun fails the Turn instead of completing it", () => {
   });
 });
 
-test("a running delegated Task holds the Turn open", () => {
+test("a running delegated agent does not hold its spawning Turn open", () => {
   const view = activeView();
   Object.assign(view.modelRuns, {
     "run-0": settledModelRun(0),
@@ -97,11 +97,7 @@ test("a running delegated Task holds the Turn open", () => {
     },
   });
 
-  assert.deepEqual(decideSessionAction(view), {
-    taskIds: ["task-1"],
-    turnId: "turn-1",
-    type: "wait-tasks",
-  });
+  assert.deepEqual(decideSessionAction(view), { turnId: "turn-1", type: "complete-turn" });
 });
 
 test("steering preempts blocked Calls and Interactions", () => {
@@ -271,6 +267,25 @@ test("an interrupted ModelRun resumes before newly admitted task mail changes hi
     modelRunId: "run-0",
     turnId: "turn-1",
     type: "resume-model",
+  });
+});
+
+test("ordinary agent mail joins an active Turn at the next safe boundary", () => {
+  const view = activeView();
+  Object.assign(view.deliveries, {
+    message: {
+      deliveryId: "message",
+      introducedAt: 2,
+      introducedIndex: 0,
+      source: { channel: "delegation", onBehalfOf: { type: "agent", id: "parent" } },
+      startedAt: at,
+      status: "admitted",
+    },
+  });
+  assert.deepEqual(decideSessionAction(view), {
+    type: "receive-task-messages",
+    turnId: "turn-1",
+    deliveryIds: ["message"],
   });
 });
 

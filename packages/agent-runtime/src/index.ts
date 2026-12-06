@@ -114,11 +114,7 @@ export {
   type SkillSource,
   type SkillSourceEntry,
 } from "./tools/skills/loader.js";
-export {
-  createDelegationControlManifests,
-  type DelegatedTaskSummary,
-  type DelegationControlPort,
-} from "./tools/delegation/task-control.js";
+export { createAgentToolManifests, type AgentTaskSummary, type AgentToolPort } from "./tools/delegation/agent-tools.js";
 export {
   createWebFetchManifest,
   createWebSearchManifest,
@@ -219,13 +215,14 @@ export {
   type RecoverySettlement,
 } from "./session/recovery/interrupted-step.js";
 export { readDelegatedTaskTrace, type DelegatedTaskTrace } from "./session/tasks/trace.js";
-export { delegatedTaskControls, type DelegationSchedulerPort } from "./session/tasks/controls.js";
 export {
-  reconcileTask,
-  loadDelegatedTaskWork,
-  settleDelegatedTask,
-  type DelegatedTaskWork,
-} from "./session/tasks/scheduler.js";
+  AgentTreeController,
+  publishAgentCompletion,
+  readAgentWork,
+  type AgentDeliveryMode,
+  type AgentTaskWork,
+  type AgentTreeHost,
+} from "./session/agents/agent-tree-controller.js";
 export { turnIdForDelivery } from "./session/machine/transitions.js";
 export { bootQueuedOwner } from "./session/program/owner-boot.js";
 export {

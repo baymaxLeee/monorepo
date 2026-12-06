@@ -15,6 +15,7 @@ import {
   admitTurnInput,
   cancelTurn,
   completeTurn,
+  failTurn,
   receive,
   receiveTaskMessages,
   steer,
@@ -172,7 +173,7 @@ test("ordinary text and file steering joins the active logical Turn", () => {
   ]);
 });
 
-test("a spawned Task returns a receipt settling its Call and delivers its result once", () => {
+test("a spawned agent becomes a Session-owned actor and does not hold its spawning Turn open", () => {
   const view = emptySessionView();
   applyFacts(view, [
     { data: {}, type: "session.started" },
@@ -220,7 +221,8 @@ test("a spawned Task returns a receipt settling its Call and delivers its result
   assert.equal(view.calls["call-1"]?.taskId, "task-1");
   assert.equal(view.tasks["task-1"]?.status, "running");
   assert.equal(view.childSessions["child-session-1"]?.deliveries?.[0]?.deliveryId, "child-delivery-1");
-  assert.throws(() => completeTurn(view, "turn-1"), /still owns open work/);
+  apply(view, completeTurn(view, "turn-1"));
+  assert.equal(view.turns["turn-1"]?.outcome, "completed");
 
   apply(
     view,
@@ -234,17 +236,50 @@ test("a spawned Task returns a receipt settling its Call and delivers its result
   assert.equal(view.calls["call-1"]?.status, "settled");
   assert.equal(view.tasks["task-1"]?.status, "idle");
   assert.equal(view.deliveries["task-result-1"]?.status, "admitted");
-  assert.throws(() => completeTurn(view, "turn-1"), /still owns open work/);
+  assert.equal(view.deliveries["task-result-1"]?.turnId, undefined);
+});
 
-  assert.throws(
-    () => steer(view, { turnId: "turn-1", callIds: [], interactionIds: [], deliveryIds: ["task-result-1"] }),
-    /not a pending follow-up/,
+test("a provider failure closes the Turn but preserves its spawned agent actor", () => {
+  const view = emptySessionView();
+  applyFacts(view, [
+    { data: {}, type: "session.started" },
+    { data: { cause: { policy: "system" }, follows: null, turnId: "turn-1" }, type: "turn.started" },
+    {
+      data: { owner: { turnId: "turn-1" }, modelRunId: "run-1", settingsRevision: 1 },
+      type: "model.requested",
+    },
+    { data: { attempt: 0, modelId: "model", modelRunId: "run-1" }, type: "model.started" },
+    {
+      data: {
+        callId: "spawn-call",
+        capability: { kind: "agent", name: "spawn_agent" },
+        catalogRevision: "catalog-1",
+        executionOwner: "runtime",
+        input: { message: "keep working" },
+        inputDigest: canonicalDigest({ message: "keep working" }),
+        ordinal: 0,
+        owner: { modelRunId: "run-1" },
+      },
+      type: "call.requested",
+    },
+    { data: { outcome: "completed", modelRunId: "run-1" }, type: "model.settled" },
+  ]);
+  apply(
+    view,
+    startTask(view, {
+      callId: "spawn-call",
+      taskId: "agent-task",
+      kind: "agent",
+      name: "worker",
+      child: { deliveryId: "assignment", name: "worker", sessionId: "child-session" },
+    }),
   );
-  apply(view, receiveTaskMessages(view, "turn-1", ["task-result-1"]));
-  apply(view, completeTurn(view, "turn-1"));
 
-  assert.equal(view.deliveries["task-result-1"]?.outcome, "handled");
-  assert.equal(view.turns["turn-1"]?.outcome, "completed");
+  apply(view, failTurn(view, "turn-1", { code: "PROVIDER_FAILED", message: "stream interrupted" }));
+
+  assert.equal(view.turns["turn-1"]?.outcome, "failed");
+  assert.equal(view.tasks["agent-task"]?.status, "running");
+  assert.equal(view.childSessions["child-session"]?.sessionId, "child-session");
 });
 
 test("structured Interaction responses are idempotent and fenced by subject revision", () => {

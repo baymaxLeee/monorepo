@@ -97,6 +97,116 @@ it("replays committed input then wakes an idle reader for a separate Session wri
   }
 });
 
+it("deletes a Runtime Session tree through the journal owner", async () => {
+  const path = await directory("runtime-delete-tree-");
+  const journal = new LocalJournal(path);
+  try {
+    createSession(journal, "parent");
+    createSession(journal, "child");
+    const database = openDatabase(path);
+    try {
+      database
+        .prepare(`INSERT INTO session_turns
+          (id,session_id,introduced_position,introduced_index,cause_json,status,model_run_count,started_at)
+          VALUES(?,?,?,?,?,?,?,?)`)
+        .run("turn", "parent", 0, 0, "{}", "running", 1, "2026-12-02T00:00:00.000Z");
+      database
+        .prepare(`INSERT INTO session_model_runs
+          (id,session_id,owner_type,owner_id,settings_revision,introduced_position,introduced_index,status,started_at)
+          VALUES(?,?,?,?,?,?,?,?,?)`)
+        .run("model", "parent", "turn", "turn", 1, 0, 0, "running", "2026-12-02T00:00:00.000Z");
+      database
+        .prepare(`INSERT INTO session_context_changes
+          (id,session_id,turn_id,introduced_position,introduced_index,kind,status,selects_none,started_at)
+          VALUES(?,?,?,?,?,?,?,?,?)`)
+        .run("context", "parent", "turn", 0, 0, "compaction", "running", 1, "2026-12-02T00:00:00.000Z");
+      database
+        .prepare(`INSERT INTO session_host_operations
+          (session_id,operation_id,input_digest,host_execution_id,host_incarnation,host_capability_digest,state,dispatched_at)
+          VALUES(?,?,?,?,?,?,?,?)`)
+        .run(
+          "parent",
+          "operation",
+          "input",
+          "execution",
+          "incarnation",
+          "capabilities",
+          "running",
+          "2026-12-02T00:00:00.000Z",
+        );
+      database
+        .prepare(`INSERT INTO session_deliveries
+          (id,session_id,introduced_position,introduced_index,status,turn_id,started_at)
+          VALUES(?,?,?,?,?,?,?)`)
+        .run("delivery", "parent", 0, 0, "admitted", "turn", "2026-12-02T00:00:00.000Z");
+      database
+        .prepare(`INSERT INTO session_interactions
+          (id,session_id,turn_id,introduced_position,introduced_index,subject_type,subject_id,subject_revision,request_json,status,started_at)
+          VALUES(?,?,?,?,?,?,?,?,?,?,?)`)
+        .run("interaction", "parent", "turn", 0, 0, "turn", "turn", 0, "{}", "open", "2026-12-02T00:00:00.000Z");
+      database
+        .prepare(`INSERT INTO session_responses
+          (id,session_id,turn_id,interaction_id,delivery_id,introduced_position,introduced_index,subject_revision,idempotency_key,value_digest,status,started_at)
+          VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`)
+        .run(
+          "response",
+          "parent",
+          "turn",
+          "interaction",
+          "delivery",
+          0,
+          0,
+          0,
+          "response-key",
+          "response-value",
+          "submitted",
+          "2026-12-02T00:00:00.000Z",
+        );
+      database
+        .prepare(`INSERT INTO session_approval_grants
+          (id,session_id,source_interaction_id,source_response_id,introduced_position,introduced_index,cache_key_json,cache_key_digest,policy_revision,status,started_at)
+          VALUES(?,?,?,?,?,?,?,?,?,?,?)`)
+        .run(
+          "approval",
+          "parent",
+          "interaction",
+          "response",
+          0,
+          0,
+          "{}",
+          "approval-key",
+          "policy",
+          "active",
+          "2026-12-02T00:00:00.000Z",
+        );
+      database
+        .prepare(`INSERT INTO session_child_sessions
+          (id,session_id,turn_id,owner_type,owner_id,introduced_position,introduced_index,name,created_at)
+          VALUES(?,?,?,?,?,?,?,?,?)`)
+        .run("child", "parent", "turn", "task", "task", 0, 0, "helper", "2026-12-02T00:00:00.000Z");
+    } finally {
+      database.close();
+    }
+
+    expect(journal.deleteSessionTree("parent")).toEqual(["parent", "child"]);
+
+    const after = openDatabase(path);
+    try {
+      expect(after.prepare("SELECT id FROM sessions ORDER BY id").all()).toEqual([]);
+      expect(after.prepare("SELECT id FROM session_child_sessions").all()).toEqual([]);
+      expect(after.prepare("SELECT id FROM session_model_runs").all()).toEqual([]);
+      expect(after.prepare("SELECT id FROM session_context_changes").all()).toEqual([]);
+      expect(after.prepare("SELECT operation_id FROM session_host_operations").all()).toEqual([]);
+      expect(after.prepare("SELECT id FROM session_approval_grants").all()).toEqual([]);
+      expect(after.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+    } finally {
+      after.close();
+    }
+  } finally {
+    journal.close();
+  }
+});
+
 it("[journal conformance] rescans the final commit written through another LocalJournal", async () => {
   vi.useFakeTimers();
   const path = await directory("runtime-cross-instance-rescan-");

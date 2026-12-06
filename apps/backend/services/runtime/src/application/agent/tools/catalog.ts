@@ -10,7 +10,7 @@ import {
   type AgentToolManifest,
   type ApprovalReviewModelRunner,
   type AuthorizationMode,
-  type DelegationControlPort,
+  type AgentToolPort,
   createModelApprovalReviewer,
 } from "@repo/agent-runtime";
 
@@ -28,7 +28,7 @@ import { delegationToolContextSchema, type DelegationToolContext } from "./conte
 export interface AgentToolProviders {
   textProvider: LanguageProviderSnapshot;
   media: MediaCapabilities;
-  delegation: DelegationControlPort<DelegationToolContext>;
+  delegation: AgentToolPort<DelegationToolContext>;
 }
 
 /** Turn-local execution identity; product authorization stays in the upper host. */

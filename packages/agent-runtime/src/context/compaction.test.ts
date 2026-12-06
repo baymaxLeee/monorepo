@@ -5,7 +5,7 @@ import type { LanguageModelV4, LanguageModelV4StreamPart } from "@ai-sdk/provide
 
 import { createModelStreamRetryPolicy } from "../model/retry.js";
 import { serializeModelMessage } from "./active-context.js";
-import { compactTranscript } from "./compaction/compactor.js";
+import { compactTranscript, compactionSummaryFromResponse } from "./compaction/compactor.js";
 
 const runModel: Parameters<typeof compactTranscript>[0]["runModel"] = (invoke) => invoke();
 
@@ -17,6 +17,28 @@ const finish: LanguageModelV4StreamPart = {
     outputTokens: { total: 2, text: 2, reasoning: 0 },
   },
 };
+
+test("extracts the last assistant visible text when the convenience text result is empty", () => {
+  assert.equal(
+    compactionSummaryFromResponse([
+      { role: "assistant", content: [{ type: "text", text: "older" }] },
+      { role: "tool", content: [] },
+      {
+        role: "assistant",
+        content: [
+          { type: "reasoning", text: "private reasoning" },
+          { type: "text", text: "durable " },
+          { type: "text", text: "summary" },
+        ],
+      },
+    ]),
+    "durable summary",
+  );
+  assert.equal(
+    compactionSummaryFromResponse([{ role: "assistant", content: [{ type: "reasoning", text: "not a summary" }] }]),
+    "",
+  );
+});
 
 test("preserves nested steering text and file metadata in compaction input", async () => {
   let prompt = "";
@@ -64,6 +86,43 @@ test("preserves nested steering text and file metadata in compaction input", asy
   assert.match(prompt, /use the attached constraints/);
   assert.match(prompt, /constraints\.txt/);
   assert.doesNotMatch(prompt, /\/host\/file/);
+});
+
+test("accepts a valid compaction summary emitted across multiple text segments", async () => {
+  const model: LanguageModelV4 = {
+    specificationVersion: "v4",
+    provider: "test",
+    modelId: "compactor",
+    supportedUrls: {},
+    doGenerate: async () => {
+      throw new Error("stream only");
+    },
+    doStream: async () => ({
+      stream: new ReadableStream({
+        start(controller) {
+          controller.enqueue({ type: "stream-start", warnings: [] });
+          controller.enqueue({ type: "text-start", id: "summary-1" });
+          controller.enqueue({ type: "text-delta", id: "summary-1", delta: "durable goals\n" });
+          controller.enqueue({ type: "text-end", id: "summary-1" });
+          controller.enqueue({ type: "text-start", id: "summary-2" });
+          controller.enqueue({ type: "text-delta", id: "summary-2", delta: "remaining work" });
+          controller.enqueue({ type: "text-end", id: "summary-2" });
+          controller.enqueue(finish);
+          controller.close();
+        },
+      }),
+    }),
+  };
+
+  const result = await compactTranscript({
+    runModel,
+    model,
+    limits: { contextWindow: 2_000, maxOutputTokens: 512 },
+    transcript: ["important history"],
+    previous: null,
+  });
+
+  assert.equal(result.state.summary, "durable goals\nremaining work");
 });
 
 test("feeds every chunk of an oversized single message to the compactor", async () => {

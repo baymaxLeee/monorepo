@@ -30,7 +30,7 @@ import {
   toPersistedTurnPluginSnapshot,
   type AgentPluginContext,
   type ApprovalReviewRequest,
-  type DelegationControlPort,
+  type AgentToolPort,
   type ContextCompactionEvent,
   type InstructionContributions,
   type ResolvedPluginSet,
@@ -86,7 +86,7 @@ export interface DesktopKernelHostInput {
   };
   /** The same durable Task/ChildSession port used by every local Session,
    * including Sessions that were themselves spawned as children. */
-  readonly delegation: DelegationControlPort<Record<string, never>>;
+  readonly delegation: AgentToolPort<Record<string, never>>;
   readonly turnServices: TurnServices;
   config(providerId: string, reasoningEffort: ReasoningEffort, signal: AbortSignal): Promise<InferenceConfig>;
   readonly resolvePlugins: Parameters<typeof resolveDesktopPlugins>[3];

@@ -1,5 +1,5 @@
 import type { LanguageModelV4 } from "@ai-sdk/provider";
-import { streamText, wrapLanguageModel } from "ai";
+import { streamText, wrapLanguageModel, type ModelMessage } from "ai";
 import { z } from "zod";
 
 import type { ModelStreamRetryPolicy } from "../../model/retry.js";
@@ -61,6 +61,22 @@ function renderPrompt(previous: string, batch: string): string {
 function normalizeCompactionSummary(text: string, maxTokens: number): string {
   const trimmed = text.trim();
   return truncateTextToTokenBudget(trimmed.slice(0, 16_000), maxTokens);
+}
+
+/** Codex installs the last completed assistant output, not a convenience text
+ * accumulator. This also covers providers that publish valid output items while
+ * leaving `StreamTextResult.text` empty. Reasoning and tool content are never
+ * promoted into a summary. */
+export function compactionSummaryFromResponse(messages: readonly ModelMessage[]): string {
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index];
+    if (message?.role !== "assistant") continue;
+    if (typeof message.content === "string") return message.content;
+    return message.content
+      .flatMap((part) => (part.type === "text" && typeof part.text === "string" ? [part.text] : []))
+      .join("");
+  }
+  return "";
 }
 
 interface CompactionCursor {
@@ -155,8 +171,8 @@ export async function compactTranscript(input: {
         maxRetries: 0,
         abortSignal: input.signal,
       });
-      const [text, modelUsage] = await Promise.all([result.text, result.usage]);
-      return { text, usage: runtimeTokenUsage(modelUsage) };
+      const [messages, modelUsage] = await Promise.all([result.responseMessages, result.usage]);
+      return { text: compactionSummaryFromResponse(messages), usage: runtimeTokenUsage(modelUsage) };
     };
     let sampled: Awaited<ReturnType<typeof sample>>;
     try {

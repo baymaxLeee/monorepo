@@ -1,6 +1,6 @@
 import type { FlexibleSchema } from "ai";
 
-import { createDelegationControlManifests, type DelegationControlPort } from "../delegation/task-control.js";
+import { createAgentToolManifests, type AgentToolPort } from "../delegation/agent-tools.js";
 import { createPlanningToolManifests } from "../interaction/plan.js";
 import { createUIAgentToolManifests } from "../interaction/ui-agent.js";
 import { createCodeModeManifest } from "../research/code-mode.js";
@@ -14,10 +14,10 @@ import { resolveSkills, type SkillSource } from "../skills/loader.js";
 import { manifestsToTools, withToolExposure } from "./manifest.js";
 import { AgentToolRegistry } from "./registry.js";
 import type { ToolRoutingMode } from "./registry.js";
-import type { AgentToolManifest, ToolEffectJournal } from "./types.js";
+import type { AgentToolManifest } from "./types.js";
 
 export interface PortableToolBindings<CONTEXT extends Record<string, unknown>> {
-  delegation: DelegationControlPort<CONTEXT>;
+  delegation: AgentToolPort<CONTEXT>;
   contextSchema?: FlexibleSchema<CONTEXT>;
   webSearch(input: WebSearchInput, options: { abortSignal?: AbortSignal }): Promise<WebSearchOutput>;
   skillSource?: SkillSource | null;
@@ -50,7 +50,7 @@ export function createPortableToolRegistry<CONTEXT extends Record<string, unknow
       createCodeModeManifest(),
       ...createPlanningToolManifests(),
       ...(uiAgent ? createUIAgentToolManifests() : []),
-      ...createDelegationControlManifests({
+      ...createAgentToolManifests({
         port: delegation,
         ...(contextSchema ? { contextSchema } : {}),
       }),
@@ -64,7 +64,7 @@ export function createPortableToolRegistry<CONTEXT extends Record<string, unknow
 export function buildAgentToolRouter(
   builtins: AgentToolManifest[],
   plugins: AgentToolManifest[],
-  options: { mode?: ToolRoutingMode; effectJournal?: ToolEffectJournal } = {},
+  options: { mode?: ToolRoutingMode } = {},
 ) {
   const registry = new AgentToolRegistry();
   registry.registerAll(builtins);
