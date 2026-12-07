@@ -14,7 +14,7 @@ const provider = {
   id: "provider-1",
   model: "model-1",
   baseUrl: "https://provider.example/v1",
-  apiKey: "sk-test-provider-capability-must-not-leak-7f31",
+  accessToken: "sk-test-provider-capability-must-not-leak-7f31",
   contextWindow: 128_000,
   maxOutputTokens: 8_192,
   supportsImageInput: true,
@@ -39,7 +39,7 @@ test("local inference consumes an upper-host provider capability without exposin
   assert.equal(config.providerId, provider.id);
   assert.equal(config.model, provider.model);
   assert.equal(config.reasoningEffort, "medium");
-  assert.equal(JSON.stringify(config).includes(provider.apiKey), false);
+  assert.equal(JSON.stringify(config).includes(provider.accessToken), false);
   assert.equal(JSON.stringify(config).includes(provider.baseUrl), false);
 });
 

@@ -1,5 +1,5 @@
 import { clampArkDuration } from "../../application/video/limits.js";
-import { secureProviderFetch } from "../provider/provider-url.js";
+import { gatewayFetch } from "../provider/provider-url.js";
 
 const VIDEO_TASKS_PATH = "/contents/generations/tasks";
 
@@ -152,7 +152,7 @@ function arkReferenceContent(reference: ArkMediaRef): ArkContentItem {
 
 export async function createArkVideoTask(input: {
   baseUrl: string;
-  apiKey: string;
+  accessToken: string;
   model: string;
   prompt: string;
   references: ArkMediaRef[];
@@ -187,10 +187,10 @@ export async function createArkVideoTask(input: {
     [caps.durationField]: durationValue,
   };
 
-  const response = await secureProviderFetch(url, {
+  const response = await gatewayFetch(url, {
     method: "POST",
     headers: {
-      Authorization: `Bearer ${input.apiKey}`,
+      Authorization: `Bearer ${input.accessToken}`,
       "Content-Type": "application/json",
     },
     body: JSON.stringify(body),
@@ -218,7 +218,7 @@ export async function createArkVideoTask(input: {
 
 export async function generateArkImageUrl(input: {
   baseUrl: string;
-  apiKey: string;
+  accessToken: string;
   model: string;
   prompt: string;
   references?: string[];
@@ -226,10 +226,10 @@ export async function generateArkImageUrl(input: {
   signal?: AbortSignal;
 }): Promise<{ url: string; outputFormat: string }> {
   const url = `${arkApiRoot(input.baseUrl)}/images/generations`;
-  const response = await secureProviderFetch(url, {
+  const response = await gatewayFetch(url, {
     method: "POST",
     headers: {
-      Authorization: `Bearer ${input.apiKey}`,
+      Authorization: `Bearer ${input.accessToken}`,
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
@@ -259,13 +259,13 @@ export async function generateArkImageUrl(input: {
 
 export async function getArkVideoTask(input: {
   baseUrl: string;
-  apiKey: string;
+  accessToken: string;
   taskId: string;
   signal?: AbortSignal;
 }): Promise<ArkVideoSnapshot> {
   const url = `${arkApiRoot(input.baseUrl)}${VIDEO_TASKS_PATH}/${encodeURIComponent(input.taskId)}`;
-  const response = await secureProviderFetch(url, {
-    headers: { Authorization: `Bearer ${input.apiKey}` },
+  const response = await gatewayFetch(url, {
+    headers: { Authorization: `Bearer ${input.accessToken}` },
     signal: input.signal,
   });
   if (!response.ok) {
@@ -296,14 +296,14 @@ export async function getArkVideoTask(input: {
 
 export async function deleteArkVideoTask(input: {
   baseUrl: string;
-  apiKey: string;
+  accessToken: string;
   taskId: string;
   signal?: AbortSignal;
 }): Promise<void> {
   const url = `${arkApiRoot(input.baseUrl)}${VIDEO_TASKS_PATH}/${encodeURIComponent(input.taskId)}`;
-  const response = await secureProviderFetch(url, {
+  const response = await gatewayFetch(url, {
     method: "DELETE",
-    headers: { Authorization: `Bearer ${input.apiKey}` },
+    headers: { Authorization: `Bearer ${input.accessToken}` },
     signal: input.signal,
   });
   if (!response.ok && response.status !== 404) {

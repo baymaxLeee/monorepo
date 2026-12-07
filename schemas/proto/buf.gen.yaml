@@ -1,22 +1,48 @@
 version: v2
 clean: true
 plugins:
-  - remote: buf.build/protocolbuffers/go
+  - local:
+      - ../../scripts/run-cached-go-tool.sh
+      - google.golang.org/protobuf
+      - google.golang.org/protobuf/cmd/protoc-gen-go
+      - v1.36.12
     out: ../../apps/backend/libs/inner-api-go/gen
     opt: paths=source_relative
-  - remote: buf.build/grpc/go
+    strategy: all
+  - local:
+      - ../../scripts/run-cached-go-tool.sh
+      - google.golang.org/grpc/cmd/protoc-gen-go-grpc
+      - google.golang.org/grpc/cmd/protoc-gen-go-grpc
+      - v1.6.2
     out: ../../apps/backend/libs/inner-api-go/gen
     opt: paths=source_relative
-  - remote: buf.build/protocolbuffers/python
+    strategy: all
+  - protoc_builtin: python
+    protoc_path: ../../scripts/run-cached-protoc.sh
     out: ../../apps/backend/libs/inner-api-py/generated
-  - remote: buf.build/protocolbuffers/pyi
+    strategy: all
+  - protoc_builtin: pyi
+    protoc_path: ../../scripts/run-cached-protoc.sh
     out: ../../apps/backend/libs/inner-api-py/generated
-  - remote: buf.build/grpc/python
+    strategy: all
+  - local:
+      - uv
+      - run
+      - --project
+      - ../../apps/backend
+      - --group
+      - codegen
+      - protoc-gen-mypy_grpc
     out: ../../apps/backend/libs/inner-api-py/generated
-  - remote: buf.build/community/nipunn1313-mypy-grpc
-    out: ../../apps/backend/libs/inner-api-py/generated
-  - remote: buf.build/community/stephenh-ts-proto
+    strategy: all
+  - local:
+      - pnpm
+      - --dir
+      - ../..
+      - exec
+      - protoc-gen-ts_proto
     out: ../../apps/backend/libs/inner-api-ts/src/gen
+    strategy: all
     opt:
       - outputServices=grpc-js
       - esModuleInterop=true

@@ -19,20 +19,17 @@ import (
 )
 
 type Server struct {
-	adminv1.UnimplementedProviderServiceServer
 	adminv1.UnimplementedConfigurationServiceServer
 	adminv1.UnimplementedBenefitPackageServiceServer
 	adminv1.UnimplementedAgentPluginServiceServer
-	Providers application.ProviderService
-	Canvas    application.CanvasSettingsService
-	Skills    *application.SkillService
-	Benefits  application.BenefitPackageService
-	Plugins   application.AgentPluginService
+	Canvas   application.CanvasSettingsService
+	Skills   *application.SkillService
+	Benefits application.BenefitPackageService
+	Plugins  application.AgentPluginService
 }
 
-func Register(server *grpc.Server, providers application.ProviderService, canvas application.CanvasSettingsService, skills *application.SkillService, benefits application.BenefitPackageService, plugins application.AgentPluginService) {
-	adapter := &Server{Providers: providers, Canvas: canvas, Skills: skills, Benefits: benefits, Plugins: plugins}
-	adminv1.RegisterProviderServiceServer(server, adapter)
+func Register(server *grpc.Server, canvas application.CanvasSettingsService, skills *application.SkillService, benefits application.BenefitPackageService, plugins application.AgentPluginService) {
+	adapter := &Server{Canvas: canvas, Skills: skills, Benefits: benefits, Plugins: plugins}
 	adminv1.RegisterConfigurationServiceServer(server, adapter)
 	adminv1.RegisterBenefitPackageServiceServer(server, adapter)
 	adminv1.RegisterAgentPluginServiceServer(server, adapter)
@@ -41,25 +38,13 @@ func Register(server *grpc.Server, providers application.ProviderService, canvas
 func Authorizer() innerruntime.Authorizer {
 	methods := map[string]map[string]bool{
 		"chat": {
-			adminv1.ProviderService_GetProvider_FullMethodName:                           true,
-			adminv1.ProviderService_GetDefaultProvider_FullMethodName:                    true,
-			adminv1.ProviderService_GetTaskProvider_FullMethodName:                       true,
-			adminv1.ProviderService_ListProviderCatalog_FullMethodName:                   true,
 			adminv1.ConfigurationService_ListSkills_FullMethodName:                       true,
 			adminv1.ConfigurationService_GetSkill_FullMethodName:                         true,
 			adminv1.ConfigurationService_GetSkillFile_FullMethodName:                     true,
 			adminv1.AgentPluginService_GetAgentPluginRuntimeConfiguration_FullMethodName: true,
 			adminv1.AgentPluginService_ResolveAgentPlugins_FullMethodName:                true,
 		},
-		"knowledge": {
-			adminv1.ProviderService_GetProvider_FullMethodName:        true,
-			adminv1.ProviderService_GetDefaultProvider_FullMethodName: true,
-			adminv1.ProviderService_GetProviderByKind_FullMethodName:  true,
-		},
 		"canvas": {
-			adminv1.ProviderService_GetProvider_FullMethodName:                        true,
-			adminv1.ProviderService_GetTaskProvider_FullMethodName:                    true,
-			adminv1.ProviderService_ListProviderCatalog_FullMethodName:                true,
 			adminv1.ConfigurationService_GetCanvasSettings_FullMethodName:             true,
 			adminv1.BenefitPackageService_ListAvailableBenefitPackages_FullMethodName: true,
 			adminv1.BenefitPackageService_ReserveReview_FullMethodName:                true,
@@ -87,71 +72,6 @@ func scope(value *commonv1.ActorContext) (workspaceID, tenantID string, err erro
 		return "", "", status.Error(codes.InvalidArgument, "actor workspace_id and tenant_id are required")
 	}
 	return a.WorkspaceID, a.TenantID, nil
-}
-
-func (s *Server) GetProvider(ctx context.Context, request *adminv1.GetProviderRequest) (*adminv1.GetProviderResponse, error) {
-	workspaceID, tenantID, err := scope(request.GetActor())
-	if err != nil {
-		return nil, err
-	}
-	value, err := s.Providers.GetInternal(ctx, request.GetProviderId(), workspaceID, tenantID, false)
-	if err != nil {
-		return nil, rpcError(err)
-	}
-	return &adminv1.GetProviderResponse{Provider: provider(value)}, nil
-}
-
-func (s *Server) GetTaskProvider(ctx context.Context, request *adminv1.GetTaskProviderRequest) (*adminv1.GetTaskProviderResponse, error) {
-	workspaceID, tenantID, err := scope(request.GetActor())
-	if err != nil {
-		return nil, err
-	}
-	value, err := s.Providers.GetInternal(ctx, request.GetProviderId(), workspaceID, tenantID, true)
-	if err != nil {
-		return nil, rpcError(err)
-	}
-	return &adminv1.GetTaskProviderResponse{Provider: provider(value)}, nil
-}
-
-func (s *Server) GetDefaultProvider(ctx context.Context, request *adminv1.GetDefaultProviderRequest) (*adminv1.GetDefaultProviderResponse, error) {
-	workspaceID, tenantID, err := scope(request.GetActor())
-	if err != nil {
-		return nil, err
-	}
-	value, err := s.Providers.Default(ctx, workspaceID, tenantID)
-	if err != nil {
-		return nil, rpcError(err)
-	}
-	return &adminv1.GetDefaultProviderResponse{Provider: provider(value)}, nil
-}
-
-func (s *Server) GetProviderByKind(ctx context.Context, request *adminv1.GetProviderByKindRequest) (*adminv1.GetProviderByKindResponse, error) {
-	workspaceID, tenantID, err := scope(request.GetActor())
-	if err != nil {
-		return nil, err
-	}
-	value, err := s.Providers.ByKind(ctx, workspaceID, tenantID, providerKindName(request.GetKind()))
-	if err != nil {
-		return nil, rpcError(err)
-	}
-	return &adminv1.GetProviderByKindResponse{Provider: provider(value)}, nil
-}
-
-func (s *Server) ListProviderCatalog(ctx context.Context, request *adminv1.ListProviderCatalogRequest) (*adminv1.ListProviderCatalogResponse, error) {
-	workspaceID, tenantID, err := scope(request.GetActor())
-	if err != nil {
-		return nil, err
-	}
-	values, err := s.Providers.Catalog(ctx, workspaceID, tenantID)
-	if err != nil {
-		return nil, rpcError(err)
-	}
-	result := make([]*adminv1.ProviderCatalogItem, 0, len(values))
-	for _, value := range values {
-		pricing := pricingFromJSON(value.PricingJSON)
-		result = append(result, &adminv1.ProviderCatalogItem{Id: value.ID, Model: value.Model, ProviderKind: providerKind(value.Kind), Pricing: pricing, IsDefault: value.IsDefault, IsEnabled: value.IsEnabled})
-	}
-	return &adminv1.ListProviderCatalogResponse{Providers: result}, nil
 }
 
 func (s *Server) ListAgentPlugins(ctx context.Context, request *adminv1.ListAgentPluginsRequest) (*adminv1.ListAgentPluginsResponse, error) {
@@ -382,85 +302,6 @@ func (value *selection) proto() *adminv1.CanvasModelSelection {
 	}
 	parameters, _ := structpb.NewStruct(value.Parameters)
 	return &adminv1.CanvasModelSelection{ProviderId: value.ProviderID, Parameters: parameters}
-}
-
-func provider(value application.ProviderInternal) *adminv1.ModelProvider {
-	p := value.Provider
-	result := &adminv1.ModelProvider{Id: p.ID, UserId: p.UserID, Model: p.Model, ProviderKind: providerKind(p.Kind), BaseUrl: p.BaseURL, ApiKey: value.APIKey, Pricing: pricing(value.Pricing), ContextWindow: tokenValue(p.ContextWindow), MaxOutputTokens: tokenValue(p.MaxOutputTokens), SupportsImageInput: p.SupportsImageInput, IsDefault: p.IsDefault, IsEnabled: p.IsEnabled}
-	if p.Kind == "chat" {
-		dialect := adminv1.ResponsesDialect_RESPONSES_DIALECT_ARK
-		result.ResponsesDialect = &dialect
-	}
-	return result
-}
-
-func tokenValue(value *int) int32 {
-	if value == nil {
-		return 0
-	}
-	return int32(*value)
-}
-
-func providerKind(value string) adminv1.ProviderKind {
-	switch value {
-	case "chat":
-		return adminv1.ProviderKind_PROVIDER_KIND_CHAT
-	case "image":
-		return adminv1.ProviderKind_PROVIDER_KIND_IMAGE
-	case "video":
-		return adminv1.ProviderKind_PROVIDER_KIND_VIDEO
-	case "embedding":
-		return adminv1.ProviderKind_PROVIDER_KIND_EMBEDDING
-	case "rerank":
-		return adminv1.ProviderKind_PROVIDER_KIND_RERANK
-	default:
-		return adminv1.ProviderKind_PROVIDER_KIND_UNSPECIFIED
-	}
-}
-
-func providerKindName(value adminv1.ProviderKind) string {
-	switch value {
-	case adminv1.ProviderKind_PROVIDER_KIND_CHAT:
-		return "chat"
-	case adminv1.ProviderKind_PROVIDER_KIND_IMAGE:
-		return "image"
-	case adminv1.ProviderKind_PROVIDER_KIND_VIDEO:
-		return "video"
-	case adminv1.ProviderKind_PROVIDER_KIND_EMBEDDING:
-		return "embedding"
-	case adminv1.ProviderKind_PROVIDER_KIND_RERANK:
-		return "rerank"
-	default:
-		return ""
-	}
-}
-
-func pricing(value map[string]any) *adminv1.ProviderPricing {
-	if value == nil {
-		return nil
-	}
-	currency, _ := value["currency"].(string)
-	unit, _ := value["unit"].(string)
-	price, _ := value["unit_price_micros"].(float64)
-	result := &adminv1.ProviderPricing{Currency: currency, UnitPriceMicros: int64(price)}
-	if unit == "generated_item" {
-		result.Unit = adminv1.PricingUnit_PRICING_UNIT_GENERATED_ITEM
-	}
-	if unit == "generated_second" {
-		result.Unit = adminv1.PricingUnit_PRICING_UNIT_GENERATED_SECOND
-	}
-	return result
-}
-
-func pricingFromJSON(raw *string) *adminv1.ProviderPricing {
-	if raw == nil {
-		return nil
-	}
-	value := map[string]any{}
-	if json.Unmarshal([]byte(*raw), &value) != nil {
-		return nil
-	}
-	return pricing(value)
 }
 
 func rpcError(err error) error {

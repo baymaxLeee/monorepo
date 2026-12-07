@@ -14,6 +14,7 @@ var deployedEnvironment = map[string]string{
 	"REDIS_URL":               "redis://redis:6379/3",
 	"PUBLIC_GATEWAY_URL":      "http://example.test:8080",
 	"ADMIN_RPC_TARGET":        "admin:9001",
+	"AI_GATEWAY_RPC_TARGET":   "ai-gateway:9017",
 	"STORAGE_RPC_TARGET":      "asset:9013",
 	"INTERNAL_API_TOKEN":      "strong-canvas-internal-token-value",
 	"INTERNAL_SERVICE_TOKENS": `{"runtime":"strong-runtime-internal-token-value"}`,

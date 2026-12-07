@@ -8,14 +8,6 @@ import "google/protobuf/timestamp.proto";
 
 option go_package = "github.com/example/monorepo/inner-api-go/gen/admin/v1;adminv1";
 
-service ProviderService {
-  rpc GetProvider(GetProviderRequest) returns (GetProviderResponse);
-  rpc GetDefaultProvider(GetDefaultProviderRequest) returns (GetDefaultProviderResponse);
-  rpc GetProviderByKind(GetProviderByKindRequest) returns (GetProviderByKindResponse);
-  rpc GetTaskProvider(GetTaskProviderRequest) returns (GetTaskProviderResponse);
-  rpc ListProviderCatalog(ListProviderCatalogRequest) returns (ListProviderCatalogResponse);
-}
-
 service ConfigurationService {
   rpc ListSkills(ListSkillsRequest) returns (ListSkillsResponse);
   rpc GetSkill(GetSkillRequest) returns (GetSkillResponse);
@@ -38,109 +30,6 @@ service AgentPluginService {
   rpc ListAgentPlugins(ListAgentPluginsRequest) returns (ListAgentPluginsResponse);
   rpc GetAgentPluginRuntimeConfiguration(GetAgentPluginRuntimeConfigurationRequest) returns (GetAgentPluginRuntimeConfigurationResponse);
   rpc ResolveAgentPlugins(ResolveAgentPluginsRequest) returns (ResolveAgentPluginsResponse);
-}
-
-enum ProviderKind {
-  PROVIDER_KIND_UNSPECIFIED = 0;
-  PROVIDER_KIND_CHAT = 1;
-  PROVIDER_KIND_IMAGE = 2;
-  PROVIDER_KIND_VIDEO = 3;
-  PROVIDER_KIND_EMBEDDING = 4;
-  PROVIDER_KIND_RERANK = 5;
-}
-
-enum ResponsesDialect {
-  RESPONSES_DIALECT_UNSPECIFIED = 0;
-  // Retained for wire compatibility. New and updated chat providers must use Ark.
-  RESPONSES_DIALECT_OPENAI = 1 [deprecated = true];
-  RESPONSES_DIALECT_ARK = 2;
-  // Retained for wire compatibility. New and updated chat providers must use Ark.
-  RESPONSES_DIALECT_DEEPSEEK = 3 [deprecated = true];
-}
-
-enum PricingUnit {
-  PRICING_UNIT_UNSPECIFIED = 0;
-  PRICING_UNIT_GENERATED_ITEM = 1;
-  PRICING_UNIT_GENERATED_SECOND = 2;
-}
-
-message ProviderPricing {
-  string currency = 1;
-  PricingUnit unit = 2;
-  int64 unit_price_micros = 3;
-}
-
-message ModelProvider {
-  string id = 1;
-  string user_id = 2;
-  reserved 3, 9;
-  reserved "name", "extra_body";
-  string model = 4;
-  ProviderKind provider_kind = 5;
-  // Chat providers always expose RESPONSES_DIALECT_ARK; absent for non-chat providers.
-  optional ResponsesDialect responses_dialect = 6;
-  string base_url = 7;
-  string api_key = 8;
-  optional ProviderPricing pricing = 10;
-  int32 context_window = 11;
-  int32 max_output_tokens = 12;
-  bool supports_image_input = 13;
-  bool is_default = 14;
-  bool is_enabled = 15;
-}
-
-message ProviderCatalogItem {
-  string id = 1;
-  reserved 2;
-  reserved "name";
-  string model = 3;
-  ProviderKind provider_kind = 4;
-  optional ProviderPricing pricing = 5;
-  bool is_default = 6;
-  bool is_enabled = 7;
-}
-
-message GetProviderRequest {
-  common.v1.ActorContext actor = 1;
-  string provider_id = 2;
-}
-
-message GetProviderResponse {
-  ModelProvider provider = 1;
-}
-
-message GetDefaultProviderRequest {
-  common.v1.ActorContext actor = 1;
-}
-
-message GetDefaultProviderResponse {
-  ModelProvider provider = 1;
-}
-
-message GetProviderByKindRequest {
-  common.v1.ActorContext actor = 1;
-  ProviderKind kind = 2;
-}
-
-message GetProviderByKindResponse {
-  ModelProvider provider = 1;
-}
-
-message GetTaskProviderRequest {
-  common.v1.ActorContext actor = 1;
-  string provider_id = 2;
-}
-
-message GetTaskProviderResponse {
-  ModelProvider provider = 1;
-}
-
-message ListProviderCatalogRequest {
-  common.v1.ActorContext actor = 1;
-}
-
-message ListProviderCatalogResponse {
-  repeated ProviderCatalogItem providers = 1;
 }
 
 message SkillSummary {

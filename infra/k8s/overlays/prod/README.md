@@ -21,7 +21,8 @@ Production deployment of the full backend stack. **Do not** `kubectl apply -k` t
      --from-literal=POSTGRES_ADMIN_PASSWORD=<migration-admin-password>
    kubectl -n monorepo-prod create secret generic gateway-secrets \
      --from-literal=REDIS_HOST=<redis-host> \
-     --from-literal=ACCESS_TOKEN_SECRET=<256-bit-random>
+     --from-literal=ACCESS_TOKEN_SECRET=<256-bit-random> \
+     --from-literal=INTERNAL_API_TOKEN="$GATEWAY_TOKEN"
    # gateway is Redis-only; DB-backed services also need Postgres creds, e.g.:
    kubectl -n monorepo-prod create secret generic iam-secrets \
      --from-literal=POSTGRES_HOST=<pg-host> \
@@ -35,6 +36,14 @@ Production deployment of the full backend stack. **Do not** `kubectl apply -k` t
      --from-literal=REDIS_URL=<redis-connection-uri> \
      --from-literal=INTERNAL_API_TOKEN="$CANVAS_TOKEN" \
      --from-literal=INTERNAL_SERVICE_TOKENS="{\"runtime\":\"$RUNTIME_TOKEN\"}"
+   kubectl -n monorepo-prod create secret generic ai-gateway-secrets \
+     --from-literal=POSTGRES_HOST=<pg-host> \
+     --from-literal=POSTGRES_USER=ai_gateway \
+     --from-literal=POSTGRES_PASSWORD=<from-1Password> \
+     --from-literal=AI_GATEWAY_SECRET_KEY=<stable-urlsafe-base64-32-byte-key> \
+     --from-literal=INTERNAL_SERVICE_TOKENS="{\"admin\":\"$ADMIN_TOKEN\",\"canvas\":\"$CANVAS_TOKEN\",\"chat\":\"$CHAT_TOKEN\",\"gateway\":\"$GATEWAY_TOKEN\",\"knowledge\":\"$KNOWLEDGE_TOKEN\"}"
+   kubectl -n monorepo-prod create secret generic ai-gateway-provider-seed-secrets \
+     --from-literal=ARK_API_KEY=<from-1Password>
    kubectl -n monorepo-prod create secret generic runtime-server-secrets \
      --from-literal=POSTGRES_HOST=<pg-host> \
      --from-literal=POSTGRES_USER=runtime \
@@ -48,7 +57,9 @@ Production deployment of the full backend stack. **Do not** `kubectl apply -k` t
 
    | Secret | Required service-identity data |
    |---|---|
-   | `admin-secrets` | `INTERNAL_API_TOKEN=$ADMIN_TOKEN`; `INTERNAL_SERVICE_TOKENS={"canvas":"$CANVAS_TOKEN","chat":"$CHAT_TOKEN","knowledge":"$KNOWLEDGE_TOKEN"}` |
+   | `gateway-secrets` | Stable `ACCESS_TOKEN_SECRET` plus `INTERNAL_API_TOKEN=$GATEWAY_TOKEN` for authenticated AI Gateway management forwarding |
+   | `ai-gateway-secrets` | `INTERNAL_SERVICE_TOKENS={"admin":"$ADMIN_TOKEN","canvas":"$CANVAS_TOKEN","chat":"$CHAT_TOKEN","gateway":"$GATEWAY_TOKEN","knowledge":"$KNOWLEDGE_TOKEN"}` plus stable `AI_GATEWAY_SECRET_KEY` |
+   | `admin-secrets` | `INTERNAL_API_TOKEN=$ADMIN_TOKEN`; `INTERNAL_SERVICE_TOKENS={"canvas":"$CANVAS_TOKEN","chat":"$CHAT_TOKEN"}` |
    | `canvas-secrets` | `INTERNAL_API_TOKEN=$CANVAS_TOKEN`; `INTERNAL_SERVICE_TOKENS={"runtime":"$RUNTIME_TOKEN"}` |
    | `chat-secrets` | `INTERNAL_API_TOKEN=$CHAT_TOKEN`, `INTERNAL_SERVICE_TOKENS={"runtime":"$RUNTIME_TOKEN"}` |
    | `knowledge-secrets` | `INTERNAL_API_TOKEN=$KNOWLEDGE_TOKEN`; `INTERNAL_SERVICE_TOKENS={"runtime":"$RUNTIME_TOKEN"}` |
@@ -65,7 +76,7 @@ Production deployment of the full backend stack. **Do not** `kubectl apply -k` t
 
    ```bash
    kubectl -n monorepo-prod get secret \
-     admin-secrets canvas-secrets chat-secrets knowledge-secrets \
+     admin-secrets ai-gateway-secrets canvas-secrets chat-secrets knowledge-secrets \
      runtime-server-secrets runtime-worker-secrets runtime-sandbox-secrets storage-secrets \
      -o json | python3 scripts/check-k8s-service-identities.py
    ```
@@ -75,7 +86,9 @@ Production deployment of the full backend stack. **Do not** `kubectl apply -k` t
    workloads remain untouched. `chat-secrets` also includes
    `TOOL_APPROVAL_SECRET`; only the worker receives Runtime/Workflow DB
    credentials.
-   For real ops, switch to ExternalSecrets Operator pointing at 火山引擎 KMS or Vault, or use sealed-secrets. Before deploying, provision one same-named PostgreSQL database/owner role for `iam`, `admin`, `canvas`, `chat`, `runtime`, `knowledge`, `storage`, and `telemetry`; reserve the `workflow` role/database for Workflow World. Enable `vector` only in `knowledge`.
+   `ai-gateway-provider-seed-secrets` is read only by the one-shot provider seed
+   Job; the long-running AI Gateway Deployment never receives `ARK_API_KEY`.
+   For real ops, switch to ExternalSecrets Operator pointing at 火山引擎 KMS or Vault, or use sealed-secrets. Before deploying, provision one same-named PostgreSQL database/owner role for `iam`, `admin`, `ai_gateway`, `canvas`, `chat`, `runtime`, `knowledge`, `storage`, and `telemetry`; reserve the `workflow` role/database for Workflow World. Enable `vector` only in `knowledge`.
 3. **Set up TLS**: create the `api-tls` Secret either via cert-manager (Let's Encrypt issuer) or upload a Cloudflare Origin CA cert manually:
    ```bash
    kubectl -n monorepo-prod create secret tls api-tls \
@@ -102,7 +115,7 @@ GitHub Actions deploy job:
 2. Validate the live out-of-band service-identity keys and token relationships without printing token values.
 3. Run the checked-in `db-init` migration image as a one-shot Job; the deploy stops before IAM bootstrap and rollout if any service migration fails. Run the Workflow World schema setup with its official CLI before Runtime worker rollout.
 4. Pin the application images, including `storage`, in the prod overlay.
-5. Apply release ConfigMaps, then run the IAM identity bootstrap and Admin built-in plugin release Jobs and wait for both to complete. Workspace admins manage plugin installations.
+5. Apply release ConfigMaps, then run IAM identity bootstrap, Admin plugin seed, and AI Gateway provider seed Jobs; wait for all three before rollout.
 6. Render/apply the prod overlay; placeholder Secrets are removed by the overlay.
 7. Wait for every application Deployment rollout, including `storage`.
 

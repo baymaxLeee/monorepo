@@ -7,14 +7,15 @@
 #     come online; the API call only fires when the user clicks/loads the list.
 #   - We DO wait for every MFE manifest before starting platform.
 
-svc-admin: cd apps/backend/services/admin && PORT=8001 RPC_PORT=9001 STORAGE_RPC_TARGET=localhost:9013 go run ./cmd/server
-svc-chat:  cd apps/backend/services/chat && PORT=8009 go run ./cmd/server
-knowledge: cd apps/backend/services/knowledge && ADMIN_RPC_TARGET=localhost:9001 STORAGE_RPC_TARGET=localhost:9013 uv run uvicorn main:app --app-dir src --reload --port 8010
+ai-gateway: cd apps/backend/services/ai-gateway && PORT=8017 RPC_PORT=9017 go run ./cmd/server
+svc-admin: cd apps/backend/services/admin && PORT=8001 RPC_PORT=9001 AI_GATEWAY_RPC_TARGET=localhost:9017 STORAGE_RPC_TARGET=localhost:9013 go run ./cmd/server
+svc-chat:  cd apps/backend/services/chat && PORT=8009 AI_GATEWAY_RPC_TARGET=localhost:9017 go run ./cmd/server
+knowledge: cd apps/backend/services/knowledge && AI_GATEWAY_RPC_TARGET=localhost:9017 STORAGE_RPC_TARGET=localhost:9013 uv run uvicorn main:app --app-dir src --reload --port 8010
 telemetry: cd apps/backend/services/telemetry && PORT=8008 go run ./cmd/server
 iam:  cd apps/backend/services/iam && PORT=8002 IAM_POSTGRES_DATABASE=iam go run ./cmd/server
 gateway:   cd apps/backend/services/gateway && PORT=8000 go run ./cmd/server
-canvas: cd apps/backend/services/canvas && PORT=8012 ADMIN_RPC_TARGET=localhost:9001 STORAGE_RPC_TARGET=localhost:9013 go run ./cmd/server
-canvas-worker: cd apps/backend/services/canvas && PORT=8016 ADMIN_RPC_TARGET=localhost:9001 STORAGE_RPC_TARGET=localhost:9013 go run ./cmd/worker
+canvas: cd apps/backend/services/canvas && PORT=8012 ADMIN_RPC_TARGET=localhost:9001 AI_GATEWAY_RPC_TARGET=localhost:9017 STORAGE_RPC_TARGET=localhost:9013 go run ./cmd/server
+canvas-worker: cd apps/backend/services/canvas && PORT=8016 ADMIN_RPC_TARGET=localhost:9001 AI_GATEWAY_RPC_TARGET=localhost:9017 STORAGE_RPC_TARGET=localhost:9013 go run ./cmd/worker
 storage: cd apps/backend/services/storage && PORT=8013 RPC_PORT=9013 go run ./cmd/server
 runtime-server: cd apps/backend/services/runtime && PORT=8015 STORAGE_RPC_TARGET=localhost:9013 pnpm dev:server
 runtime-worker: cd apps/backend/services/runtime && PORT=8011 STORAGE_RPC_TARGET=localhost:9013 pnpm dev:worker

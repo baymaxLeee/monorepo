@@ -7,14 +7,14 @@ import (
 
 	applicationmodel "github.com/example/monorepo/canvas/internal/application/model"
 	applicationproject "github.com/example/monorepo/canvas/internal/application/project"
-	"github.com/example/monorepo/canvas/internal/infrastructure/admin"
+	"github.com/example/monorepo/canvas/internal/infrastructure/aigateway"
 )
 
-// Catalog projects the custom providers owned by the monorepo Admin service
+// Catalog projects the custom providers owned by AI Gateway
 // into Canvas model selections and capabilities.
-type Catalog struct{ providers *admin.Directory }
+type Catalog struct{ providers *aigateway.Directory }
 
-func New(providers *admin.Directory) *Catalog { return &Catalog{providers: providers} }
+func New(providers *aigateway.Directory) *Catalog { return &Catalog{providers: providers} }
 
 func (catalog *Catalog) List(ctx context.Context, scope applicationproject.Scope, input applicationproject.ListModelsInput) (applicationproject.ProjectModelList, error) {
 	workspaceID := ""
@@ -121,24 +121,29 @@ func (catalog *Catalog) LoadSelection(ctx context.Context, tenantID string, work
 	return applicationmodel.Selection{ModelID: provider.ID}, nil
 }
 
-func (catalog *Catalog) provider(ctx context.Context, tenantID, workspaceID string, requirement applicationmodel.Requirement) (admin.Provider, error) {
+func (catalog *Catalog) provider(ctx context.Context, tenantID, workspaceID string, requirement applicationmodel.Requirement) (aigateway.Provider, error) {
 	if modelID := strings.TrimSpace(requirement.ModelID); modelID != "" {
-		provider, err := catalog.providers.Get(ctx, tenantID, workspaceID, modelID)
-		if err != nil || !provider.IsEnabled || !supports(provider.ProviderKind, requirement.Capability) {
-			return admin.Provider{}, applicationmodel.ErrUnavailable
+		providers, err := catalog.providers.List(ctx, tenantID, workspaceID)
+		if err != nil {
+			return aigateway.Provider{}, applicationmodel.ErrUnavailable
 		}
-		return provider, nil
+		for _, provider := range providers {
+			if provider.ID == modelID && provider.IsEnabled && supports(provider.ProviderKind, requirement.Capability) {
+				return provider, nil
+			}
+		}
+		return aigateway.Provider{}, applicationmodel.ErrUnavailable
 	}
 	providers, err := catalog.providers.List(ctx, tenantID, workspaceID)
 	if err != nil {
-		return admin.Provider{}, applicationmodel.ErrUnavailable
+		return aigateway.Provider{}, applicationmodel.ErrUnavailable
 	}
 	for _, provider := range providers {
 		if provider.IsEnabled && supports(provider.ProviderKind, requirement.Capability) {
 			return provider, nil
 		}
 	}
-	return admin.Provider{}, applicationmodel.ErrDefaultModelNotConfigured
+	return aigateway.Provider{}, applicationmodel.ErrDefaultModelNotConfigured
 }
 
 func supports(kind string, capability applicationmodel.Capability) bool {

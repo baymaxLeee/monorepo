@@ -154,25 +154,29 @@ async def _search(
         Field(ge=1, le=20, description="Optional maximum passage count."),
     ] = None,
 ) -> KnowledgeSearchOutput:
-    _user_id, tenant_id, workspace_id, _workspace_role = _request_identity(ctx)
+    user_id, tenant_id, workspace_id, _workspace_role = _request_identity(ctx)
     normalized_query = query.strip()
     if not normalized_query:
         raise ToolError("Knowledge search query must contain non-whitespace text")
     value = await _retrieve_knowledge(
         workspace_id=workspace_id,
         tenant_id=tenant_id,
+        user_id=user_id,
         query=normalized_query,
         top_k=top_k,
     )
     return _output(value)
 
 
-async def _retrieve_knowledge(*, workspace_id: str, tenant_id: str, query: str, top_k: int | None) -> RetrieveResult:
+async def _retrieve_knowledge(
+    *, user_id: str, workspace_id: str, tenant_id: str, query: str, top_k: int | None
+) -> RetrieveResult:
     from infrastructure.persistence.database import get_session_factory
 
     async with get_session_factory()() as session:
         return await retrieve(
             session,
+            user_id=user_id,
             workspace_id=workspace_id,
             tenant_id=tenant_id,
             query=query,

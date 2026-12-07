@@ -92,13 +92,19 @@ func buildRouter(cfg config.Config, st *store.Store) http.Handler {
 	for _, upstream := range []struct{ path, target, name string }{
 		{"/api/iam-server", cfg.IAMServiceURL, "iam-server"},
 		{"/api/admin-server", cfg.AdminServiceURL, "admin-server"},
+		{"/api/ai-gateway-server", cfg.AIGatewayServiceURL, "ai-gateway-server"},
 		{"/api/storage-server", cfg.AssetServiceURL, "storage-server"},
 		{"/api/canvas-server", cfg.CanvasServiceURL, "canvas-server"},
 		{"/api/chat-server", cfg.ChatServiceURL, "chat-server"},
 		{"/api/knowledge-server", cfg.KnowledgeServiceURL, "knowledge-server"},
 		{"/api/telemetry-server", cfg.TelemetryServiceURL, "telemetry-server"},
 	} {
-		proxy := handlers.NewServiceProxy(upstream.target, upstream.name, upstream.path, cfg.DefaultTimeout)
+		var proxy http.Handler
+		if upstream.name == "ai-gateway-server" {
+			proxy = handlers.NewAuthenticatedServiceProxy(upstream.target, upstream.name, upstream.path, cfg.DefaultTimeout, "gateway", cfg.InternalAPIToken)
+		} else {
+			proxy = handlers.NewServiceProxy(upstream.target, upstream.name, upstream.path, cfg.DefaultTimeout)
+		}
 		serveProxy := func(c *gin.Context) { proxy.ServeHTTP(c.Writer, c.Request) }
 		router.Any(upstream.path, serveProxy)
 		router.Any(upstream.path+"/*path", serveProxy)

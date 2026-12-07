@@ -19,6 +19,10 @@ exclude = ["migrations/", "build/", "dist/", "libs/inner-api-py/generated/"]
 mypy_path = ["services/knowledge/src", "libs/inner-api-py/generated"]
 
 [dependency-groups]
+codegen = [
+    "grpcio-tools==1.85.1",
+    "mypy-protobuf==5.1.0",
+]
 dev = [
     "httpx>=0.27",
     "mypy>=2.1.0",

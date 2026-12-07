@@ -16,7 +16,6 @@ func (readyStub) Check(context.Context) map[string]error { return map[string]err
 func TestGeneratedGinRouterPreservesActionRouteColon(t *testing.T) {
 	router := New(
 		readyStub{},
-		application.ProviderService{},
 		application.AppService{},
 		application.CanvasSettingsService{},
 		application.SkillService{},

@@ -5,7 +5,7 @@ const providerSnapshotSchema = z
     id: z.string().min(1),
     model: z.string().min(1),
     baseUrl: z.string().url(),
-    apiKey: z.string().min(1),
+    accessToken: z.string().min(1),
     contextWindow: z.number().int().nonnegative(),
     maxOutputTokens: z.number().int().nonnegative(),
     pricing: z
@@ -39,7 +39,7 @@ export const providerCapabilitySchema = z
     id: z.string().min(1).max(32),
     model: z.string().min(1).max(128),
     baseUrl: z.url().max(2_048),
-    apiKey: z.string().min(1).max(16_384),
+    accessToken: z.string().min(1).max(16_384),
     contextWindow: z.number().int().positive(),
     maxOutputTokens: z.number().int().nonnegative(),
     supportsImageInput: z.boolean(),

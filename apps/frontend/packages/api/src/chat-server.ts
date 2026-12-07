@@ -112,7 +112,7 @@ export type RuntimeMediaProviderCapabilityPricing = {
 } | null;
 
 export interface RuntimeMediaProviderCapability {
-  apiKey: string;
+  accessToken: string;
   baseUrl: string;
   /** @minimum 0 */
   contextWindow: number;
@@ -159,7 +159,7 @@ export interface RuntimeProviderCapability {
    * @minLength 1
    * @maxLength 16384
    */
-  apiKey: string;
+  accessToken: string;
   /** @maxLength 2048 */
   baseUrl: string;
   /** @minimum 1 */

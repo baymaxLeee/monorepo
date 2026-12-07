@@ -159,7 +159,7 @@ type RuntimeProviderCapability struct {
 	ID                 string `json:"id"`
 	Model              string `json:"model"`
 	BaseURL            string `json:"baseUrl"`
-	APIKey             string `json:"apiKey"`
+	AccessToken        string `json:"accessToken"`
 	ContextWindow      int    `json:"contextWindow"`
 	MaxOutputTokens    int    `json:"maxOutputTokens"`
 	SupportsImageInput bool   `json:"supportsImageInput"`
@@ -176,7 +176,7 @@ type RuntimeMediaProviderCapability struct {
 	ID              string                  `json:"id"`
 	Model           string                  `json:"model"`
 	BaseURL         string                  `json:"baseUrl"`
-	APIKey          string                  `json:"apiKey"`
+	AccessToken     string                  `json:"accessToken"`
 	ContextWindow   int                     `json:"contextWindow"`
 	MaxOutputTokens int                     `json:"maxOutputTokens"`
 	Pricing         *RuntimeProviderPricing `json:"pricing"`

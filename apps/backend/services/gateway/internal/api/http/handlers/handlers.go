@@ -26,7 +26,14 @@ func Index(c *gin.Context) {
 
 func NewServiceProxy(upstream, service, externalPrefix string, defaultTimeout time.Duration) http.Handler {
 	return &internalPathGuard{
-		inner:          newReverseProxy(upstream, service, externalPrefix, defaultTimeout),
+		inner:          newReverseProxy(upstream, service, externalPrefix, defaultTimeout, "", ""),
+		externalPrefix: externalPrefix,
+	}
+}
+
+func NewAuthenticatedServiceProxy(upstream, service, externalPrefix string, defaultTimeout time.Duration, caller, token string) http.Handler {
+	return &internalPathGuard{
+		inner:          newReverseProxy(upstream, service, externalPrefix, defaultTimeout, caller, token),
 		externalPrefix: externalPrefix,
 	}
 }
@@ -53,7 +60,7 @@ func isInternalPath(path string) bool {
 	return path == "/internal" || strings.HasPrefix(path, "/internal/")
 }
 
-func newReverseProxy(upstream, service, externalPrefix string, defaultTimeout time.Duration) http.Handler {
+func newReverseProxy(upstream, service, externalPrefix string, defaultTimeout time.Duration, caller, token string) http.Handler {
 	target, err := url.Parse(strings.TrimRight(upstream, "/"))
 	if err != nil {
 		panic("invalid " + service + " upstream url: " + err.Error())
@@ -71,6 +78,10 @@ func newReverseProxy(upstream, service, externalPrefix string, defaultTimeout ti
 		req.URL.Path = stripServicePrefix(incomingPath, externalPrefix)
 		req.URL.RawPath = ""
 		req.Host = target.Host
+		if caller != "" && token != "" {
+			req.Header.Set("X-Caller-Service", caller)
+			req.Header.Set("X-Internal-Token", token)
+		}
 		slog.Info("proxy",
 			"trace_id", httpserver.TraceID(req.Context()),
 			"service", service,

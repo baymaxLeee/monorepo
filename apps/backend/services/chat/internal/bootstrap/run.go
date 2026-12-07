@@ -45,10 +45,17 @@ func Run(ctx context.Context) error {
 		return err
 	}
 	defer adminConnection.Close()
+	aiGatewayConnection, err := innerruntime.DialContext(ctx, config.AIGatewayRPCTarget, innerruntime.ClientOptions{
+		Caller: "chat", Token: config.InternalAPIToken, DefaultTimeout: 30 * time.Second,
+	})
+	if err != nil {
+		return err
+	}
+	defer aiGatewayConnection.Close()
 	service := application.NewService(
 		repository,
 		runtimeclient.New(config.RuntimeURL, config.InternalAPIToken),
-		adminclient.NewCapabilityResolver(adminConnection),
+		adminclient.NewCapabilityResolver(adminConnection, aiGatewayConnection),
 	)
 	defer service.Close()
 	if err := service.Ping(ctx); err != nil {

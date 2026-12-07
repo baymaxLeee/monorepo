@@ -1,0 +1,851 @@
+{
+  "components": {
+    "schemas": {
+      "BulkDeleteModelProvidersInput": {
+        "properties": {
+          "ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "type": "object"
+      },
+      "BulkDeleteModelProvidersResult": {
+        "properties": {
+          "deleted": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "deleted"
+        ],
+        "type": "object"
+      },
+      "CreateModelProviderInput": {
+        "properties": {
+          "api_key": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "type": "string"
+          },
+          "base_url": {
+            "format": "uri",
+            "maxLength": 2083,
+            "type": "string"
+          },
+          "context_window_k": {
+            "anyOf": [
+              {
+                "maximum": 2048,
+                "minimum": 1,
+                "multipleOf": 0.25,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "is_default": {
+            "default": false,
+            "type": "boolean"
+          },
+          "is_enabled": {
+            "default": true,
+            "type": "boolean"
+          },
+          "max_output_tokens_k": {
+            "anyOf": [
+              {
+                "maximum": 1024,
+                "minimum": 0.25,
+                "multipleOf": 0.25,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "model": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "pricing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProviderPricing"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "provider_kind": {
+            "default": "chat",
+            "enum": [
+              "chat",
+              "image",
+              "video",
+              "embedding",
+              "rerank"
+            ],
+            "type": "string"
+          },
+          "responses_dialect": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ark_responses"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "supports_image_input": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "model",
+          "responses_dialect",
+          "base_url",
+          "api_key"
+        ],
+        "type": "object"
+      },
+      "ModelProvider": {
+        "properties": {
+          "api_key_masked": {
+            "type": "string"
+          },
+          "base_url": {
+            "format": "uri",
+            "type": "string"
+          },
+          "context_window_k": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "is_default": {
+            "type": "boolean"
+          },
+          "is_enabled": {
+            "type": "boolean"
+          },
+          "max_output_tokens_k": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "model": {
+            "type": "string"
+          },
+          "pricing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProviderPricing"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "provider_kind": {
+            "enum": [
+              "chat",
+              "image",
+              "video",
+              "embedding",
+              "rerank"
+            ],
+            "type": "string"
+          },
+          "responses_dialect": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ark_responses"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "supports_image_input": {
+            "type": "boolean"
+          },
+          "tenant_id": {
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "user_id": {
+            "type": "string"
+          },
+          "workspace_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "user_id",
+          "workspace_id",
+          "tenant_id",
+          "model",
+          "provider_kind",
+          "responses_dialect",
+          "base_url",
+          "api_key_masked",
+          "pricing",
+          "context_window_k",
+          "max_output_tokens_k",
+          "supports_image_input",
+          "is_default",
+          "is_enabled",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "ProviderPricing": {
+        "properties": {
+          "currency": {
+            "pattern": "^[A-Z]{3}$",
+            "type": "string"
+          },
+          "unit": {
+            "enum": [
+              "generated_item",
+              "generated_second"
+            ],
+            "type": "string"
+          },
+          "unit_price_micros": {
+            "maximum": 2147483647,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "currency",
+          "unit",
+          "unit_price_micros"
+        ],
+        "type": "object"
+      },
+      "TestModelProviderInput": {
+        "properties": {
+          "api_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "base_url": {
+            "anyOf": [
+              {
+                "format": "uri",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "TestModelProviderResult": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "latency_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "sample": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "type": "object"
+      },
+      "UpdateModelProviderInput": {
+        "properties": {
+          "api_key": {
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "base_url": {
+            "anyOf": [
+              {
+                "format": "uri",
+                "maxLength": 2083,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "context_window_k": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "maximum": 2048,
+                    "minimum": 1,
+                    "multipleOf": 0.25,
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "is_default": {
+            "anyOf": [
+              {
+                "default": false,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "is_enabled": {
+            "anyOf": [
+              {
+                "default": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "max_output_tokens_k": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "maximum": 1024,
+                    "minimum": 0.25,
+                    "multipleOf": 0.25,
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "model": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pricing": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ProviderPricing"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "provider_kind": {
+            "anyOf": [
+              {
+                "default": "chat",
+                "enum": [
+                  "chat",
+                  "image",
+                  "video",
+                  "embedding",
+                  "rerank"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "responses_dialect": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "ark_responses"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "supports_image_input": {
+            "anyOf": [
+              {
+                "default": false,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "UserTokenQuota": {
+        "properties": {
+          "limitTokens": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "periodEnd": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "periodStart": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "remainingTokens": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "reservedTokens": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "usedTokens": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "limitTokens",
+          "usedTokens",
+          "reservedTokens",
+          "remainingTokens",
+          "periodStart",
+          "periodEnd"
+        ],
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "title": "AI Gateway API",
+    "version": "1.0.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/providers": {
+      "get": {
+        "operationId": "list_providers",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ModelProvider"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Configured providers"
+          }
+        }
+      },
+      "post": {
+        "operationId": "create_provider",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateModelProviderInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelProvider"
+                }
+              }
+            },
+            "description": "Created provider"
+          }
+        }
+      }
+    },
+    "/providers/bulk-delete": {
+      "post": {
+        "operationId": "bulk_delete_providers",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkDeleteModelProvidersInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkDeleteModelProvidersResult"
+                }
+              }
+            },
+            "description": "Deleted providers"
+          }
+        }
+      }
+    },
+    "/providers/{provider_id}": {
+      "delete": {
+        "operationId": "delete_provider",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "provider_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Provider deleted"
+          }
+        }
+      },
+      "get": {
+        "operationId": "get_provider",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "provider_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelProvider"
+                }
+              }
+            },
+            "description": "Provider"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "update_provider",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "provider_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateModelProviderInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelProvider"
+                }
+              }
+            },
+            "description": "Updated provider"
+          }
+        }
+      }
+    },
+    "/providers/{provider_id}/set-default": {
+      "post": {
+        "operationId": "set_default_provider",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "provider_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelProvider"
+                }
+              }
+            },
+            "description": "Default provider"
+          }
+        }
+      }
+    },
+    "/providers/{provider_id}/test": {
+      "post": {
+        "operationId": "test_provider",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "provider_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TestModelProviderInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestModelProviderResult"
+                }
+              }
+            },
+            "description": "Provider probe"
+          }
+        }
+      }
+    },
+    "/quotas/users/{user_id}": {
+      "get": {
+        "operationId": "get_user_token_quota",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserTokenQuota"
+                }
+              }
+            },
+            "description": "Current platform token quota"
+          }
+        }
+      },
+      "put": {
+        "operationId": "set_user_token_quota",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "limitTokens": {
+                    "format": "int64",
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "limitTokens"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserTokenQuota"
+                }
+              }
+            },
+            "description": "Updated platform token quota"
+          }
+        }
+      }
+    }
+  }
+}

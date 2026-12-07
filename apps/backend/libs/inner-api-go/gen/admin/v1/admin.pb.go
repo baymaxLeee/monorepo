@@ -24,920 +24,6 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-type ProviderKind int32
-
-const (
-	ProviderKind_PROVIDER_KIND_UNSPECIFIED ProviderKind = 0
-	ProviderKind_PROVIDER_KIND_CHAT        ProviderKind = 1
-	ProviderKind_PROVIDER_KIND_IMAGE       ProviderKind = 2
-	ProviderKind_PROVIDER_KIND_VIDEO       ProviderKind = 3
-	ProviderKind_PROVIDER_KIND_EMBEDDING   ProviderKind = 4
-	ProviderKind_PROVIDER_KIND_RERANK      ProviderKind = 5
-)
-
-// Enum value maps for ProviderKind.
-var (
-	ProviderKind_name = map[int32]string{
-		0: "PROVIDER_KIND_UNSPECIFIED",
-		1: "PROVIDER_KIND_CHAT",
-		2: "PROVIDER_KIND_IMAGE",
-		3: "PROVIDER_KIND_VIDEO",
-		4: "PROVIDER_KIND_EMBEDDING",
-		5: "PROVIDER_KIND_RERANK",
-	}
-	ProviderKind_value = map[string]int32{
-		"PROVIDER_KIND_UNSPECIFIED": 0,
-		"PROVIDER_KIND_CHAT":        1,
-		"PROVIDER_KIND_IMAGE":       2,
-		"PROVIDER_KIND_VIDEO":       3,
-		"PROVIDER_KIND_EMBEDDING":   4,
-		"PROVIDER_KIND_RERANK":      5,
-	}
-)
-
-func (x ProviderKind) Enum() *ProviderKind {
-	p := new(ProviderKind)
-	*p = x
-	return p
-}
-
-func (x ProviderKind) String() string {
-	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
-}
-
-func (ProviderKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_admin_v1_admin_proto_enumTypes[0].Descriptor()
-}
-
-func (ProviderKind) Type() protoreflect.EnumType {
-	return &file_admin_v1_admin_proto_enumTypes[0]
-}
-
-func (x ProviderKind) Number() protoreflect.EnumNumber {
-	return protoreflect.EnumNumber(x)
-}
-
-// Deprecated: Use ProviderKind.Descriptor instead.
-func (ProviderKind) EnumDescriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{0}
-}
-
-type ResponsesDialect int32
-
-const (
-	ResponsesDialect_RESPONSES_DIALECT_UNSPECIFIED ResponsesDialect = 0
-	// Retained for wire compatibility. New and updated chat providers must use Ark.
-	//
-	// Deprecated: Marked as deprecated in admin/v1/admin.proto.
-	ResponsesDialect_RESPONSES_DIALECT_OPENAI ResponsesDialect = 1
-	ResponsesDialect_RESPONSES_DIALECT_ARK    ResponsesDialect = 2
-	// Retained for wire compatibility. New and updated chat providers must use Ark.
-	//
-	// Deprecated: Marked as deprecated in admin/v1/admin.proto.
-	ResponsesDialect_RESPONSES_DIALECT_DEEPSEEK ResponsesDialect = 3
-)
-
-// Enum value maps for ResponsesDialect.
-var (
-	ResponsesDialect_name = map[int32]string{
-		0: "RESPONSES_DIALECT_UNSPECIFIED",
-		1: "RESPONSES_DIALECT_OPENAI",
-		2: "RESPONSES_DIALECT_ARK",
-		3: "RESPONSES_DIALECT_DEEPSEEK",
-	}
-	ResponsesDialect_value = map[string]int32{
-		"RESPONSES_DIALECT_UNSPECIFIED": 0,
-		"RESPONSES_DIALECT_OPENAI":      1,
-		"RESPONSES_DIALECT_ARK":         2,
-		"RESPONSES_DIALECT_DEEPSEEK":    3,
-	}
-)
-
-func (x ResponsesDialect) Enum() *ResponsesDialect {
-	p := new(ResponsesDialect)
-	*p = x
-	return p
-}
-
-func (x ResponsesDialect) String() string {
-	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
-}
-
-func (ResponsesDialect) Descriptor() protoreflect.EnumDescriptor {
-	return file_admin_v1_admin_proto_enumTypes[1].Descriptor()
-}
-
-func (ResponsesDialect) Type() protoreflect.EnumType {
-	return &file_admin_v1_admin_proto_enumTypes[1]
-}
-
-func (x ResponsesDialect) Number() protoreflect.EnumNumber {
-	return protoreflect.EnumNumber(x)
-}
-
-// Deprecated: Use ResponsesDialect.Descriptor instead.
-func (ResponsesDialect) EnumDescriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{1}
-}
-
-type PricingUnit int32
-
-const (
-	PricingUnit_PRICING_UNIT_UNSPECIFIED      PricingUnit = 0
-	PricingUnit_PRICING_UNIT_GENERATED_ITEM   PricingUnit = 1
-	PricingUnit_PRICING_UNIT_GENERATED_SECOND PricingUnit = 2
-)
-
-// Enum value maps for PricingUnit.
-var (
-	PricingUnit_name = map[int32]string{
-		0: "PRICING_UNIT_UNSPECIFIED",
-		1: "PRICING_UNIT_GENERATED_ITEM",
-		2: "PRICING_UNIT_GENERATED_SECOND",
-	}
-	PricingUnit_value = map[string]int32{
-		"PRICING_UNIT_UNSPECIFIED":      0,
-		"PRICING_UNIT_GENERATED_ITEM":   1,
-		"PRICING_UNIT_GENERATED_SECOND": 2,
-	}
-)
-
-func (x PricingUnit) Enum() *PricingUnit {
-	p := new(PricingUnit)
-	*p = x
-	return p
-}
-
-func (x PricingUnit) String() string {
-	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
-}
-
-func (PricingUnit) Descriptor() protoreflect.EnumDescriptor {
-	return file_admin_v1_admin_proto_enumTypes[2].Descriptor()
-}
-
-func (PricingUnit) Type() protoreflect.EnumType {
-	return &file_admin_v1_admin_proto_enumTypes[2]
-}
-
-func (x PricingUnit) Number() protoreflect.EnumNumber {
-	return protoreflect.EnumNumber(x)
-}
-
-// Deprecated: Use PricingUnit.Descriptor instead.
-func (PricingUnit) EnumDescriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{2}
-}
-
-type ProviderPricing struct {
-	state           protoimpl.MessageState `protogen:"open.v1"`
-	Currency        string                 `protobuf:"bytes,1,opt,name=currency,proto3" json:"currency,omitempty"`
-	Unit            PricingUnit            `protobuf:"varint,2,opt,name=unit,proto3,enum=admin.v1.PricingUnit" json:"unit,omitempty"`
-	UnitPriceMicros int64                  `protobuf:"varint,3,opt,name=unit_price_micros,json=unitPriceMicros,proto3" json:"unit_price_micros,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
-}
-
-func (x *ProviderPricing) Reset() {
-	*x = ProviderPricing{}
-	mi := &file_admin_v1_admin_proto_msgTypes[0]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ProviderPricing) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ProviderPricing) ProtoMessage() {}
-
-func (x *ProviderPricing) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[0]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ProviderPricing.ProtoReflect.Descriptor instead.
-func (*ProviderPricing) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{0}
-}
-
-func (x *ProviderPricing) GetCurrency() string {
-	if x != nil {
-		return x.Currency
-	}
-	return ""
-}
-
-func (x *ProviderPricing) GetUnit() PricingUnit {
-	if x != nil {
-		return x.Unit
-	}
-	return PricingUnit_PRICING_UNIT_UNSPECIFIED
-}
-
-func (x *ProviderPricing) GetUnitPriceMicros() int64 {
-	if x != nil {
-		return x.UnitPriceMicros
-	}
-	return 0
-}
-
-type ModelProvider struct {
-	state        protoimpl.MessageState `protogen:"open.v1"`
-	Id           string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	UserId       string                 `protobuf:"bytes,2,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
-	Model        string                 `protobuf:"bytes,4,opt,name=model,proto3" json:"model,omitempty"`
-	ProviderKind ProviderKind           `protobuf:"varint,5,opt,name=provider_kind,json=providerKind,proto3,enum=admin.v1.ProviderKind" json:"provider_kind,omitempty"`
-	// Chat providers always expose RESPONSES_DIALECT_ARK; absent for non-chat providers.
-	ResponsesDialect   *ResponsesDialect `protobuf:"varint,6,opt,name=responses_dialect,json=responsesDialect,proto3,enum=admin.v1.ResponsesDialect,oneof" json:"responses_dialect,omitempty"`
-	BaseUrl            string            `protobuf:"bytes,7,opt,name=base_url,json=baseUrl,proto3" json:"base_url,omitempty"`
-	ApiKey             string            `protobuf:"bytes,8,opt,name=api_key,json=apiKey,proto3" json:"api_key,omitempty"`
-	Pricing            *ProviderPricing  `protobuf:"bytes,10,opt,name=pricing,proto3,oneof" json:"pricing,omitempty"`
-	ContextWindow      int32             `protobuf:"varint,11,opt,name=context_window,json=contextWindow,proto3" json:"context_window,omitempty"`
-	MaxOutputTokens    int32             `protobuf:"varint,12,opt,name=max_output_tokens,json=maxOutputTokens,proto3" json:"max_output_tokens,omitempty"`
-	SupportsImageInput bool              `protobuf:"varint,13,opt,name=supports_image_input,json=supportsImageInput,proto3" json:"supports_image_input,omitempty"`
-	IsDefault          bool              `protobuf:"varint,14,opt,name=is_default,json=isDefault,proto3" json:"is_default,omitempty"`
-	IsEnabled          bool              `protobuf:"varint,15,opt,name=is_enabled,json=isEnabled,proto3" json:"is_enabled,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
-}
-
-func (x *ModelProvider) Reset() {
-	*x = ModelProvider{}
-	mi := &file_admin_v1_admin_proto_msgTypes[1]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ModelProvider) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ModelProvider) ProtoMessage() {}
-
-func (x *ModelProvider) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[1]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ModelProvider.ProtoReflect.Descriptor instead.
-func (*ModelProvider) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{1}
-}
-
-func (x *ModelProvider) GetId() string {
-	if x != nil {
-		return x.Id
-	}
-	return ""
-}
-
-func (x *ModelProvider) GetUserId() string {
-	if x != nil {
-		return x.UserId
-	}
-	return ""
-}
-
-func (x *ModelProvider) GetModel() string {
-	if x != nil {
-		return x.Model
-	}
-	return ""
-}
-
-func (x *ModelProvider) GetProviderKind() ProviderKind {
-	if x != nil {
-		return x.ProviderKind
-	}
-	return ProviderKind_PROVIDER_KIND_UNSPECIFIED
-}
-
-func (x *ModelProvider) GetResponsesDialect() ResponsesDialect {
-	if x != nil && x.ResponsesDialect != nil {
-		return *x.ResponsesDialect
-	}
-	return ResponsesDialect_RESPONSES_DIALECT_UNSPECIFIED
-}
-
-func (x *ModelProvider) GetBaseUrl() string {
-	if x != nil {
-		return x.BaseUrl
-	}
-	return ""
-}
-
-func (x *ModelProvider) GetApiKey() string {
-	if x != nil {
-		return x.ApiKey
-	}
-	return ""
-}
-
-func (x *ModelProvider) GetPricing() *ProviderPricing {
-	if x != nil {
-		return x.Pricing
-	}
-	return nil
-}
-
-func (x *ModelProvider) GetContextWindow() int32 {
-	if x != nil {
-		return x.ContextWindow
-	}
-	return 0
-}
-
-func (x *ModelProvider) GetMaxOutputTokens() int32 {
-	if x != nil {
-		return x.MaxOutputTokens
-	}
-	return 0
-}
-
-func (x *ModelProvider) GetSupportsImageInput() bool {
-	if x != nil {
-		return x.SupportsImageInput
-	}
-	return false
-}
-
-func (x *ModelProvider) GetIsDefault() bool {
-	if x != nil {
-		return x.IsDefault
-	}
-	return false
-}
-
-func (x *ModelProvider) GetIsEnabled() bool {
-	if x != nil {
-		return x.IsEnabled
-	}
-	return false
-}
-
-type ProviderCatalogItem struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Model         string                 `protobuf:"bytes,3,opt,name=model,proto3" json:"model,omitempty"`
-	ProviderKind  ProviderKind           `protobuf:"varint,4,opt,name=provider_kind,json=providerKind,proto3,enum=admin.v1.ProviderKind" json:"provider_kind,omitempty"`
-	Pricing       *ProviderPricing       `protobuf:"bytes,5,opt,name=pricing,proto3,oneof" json:"pricing,omitempty"`
-	IsDefault     bool                   `protobuf:"varint,6,opt,name=is_default,json=isDefault,proto3" json:"is_default,omitempty"`
-	IsEnabled     bool                   `protobuf:"varint,7,opt,name=is_enabled,json=isEnabled,proto3" json:"is_enabled,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ProviderCatalogItem) Reset() {
-	*x = ProviderCatalogItem{}
-	mi := &file_admin_v1_admin_proto_msgTypes[2]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ProviderCatalogItem) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ProviderCatalogItem) ProtoMessage() {}
-
-func (x *ProviderCatalogItem) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[2]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ProviderCatalogItem.ProtoReflect.Descriptor instead.
-func (*ProviderCatalogItem) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{2}
-}
-
-func (x *ProviderCatalogItem) GetId() string {
-	if x != nil {
-		return x.Id
-	}
-	return ""
-}
-
-func (x *ProviderCatalogItem) GetModel() string {
-	if x != nil {
-		return x.Model
-	}
-	return ""
-}
-
-func (x *ProviderCatalogItem) GetProviderKind() ProviderKind {
-	if x != nil {
-		return x.ProviderKind
-	}
-	return ProviderKind_PROVIDER_KIND_UNSPECIFIED
-}
-
-func (x *ProviderCatalogItem) GetPricing() *ProviderPricing {
-	if x != nil {
-		return x.Pricing
-	}
-	return nil
-}
-
-func (x *ProviderCatalogItem) GetIsDefault() bool {
-	if x != nil {
-		return x.IsDefault
-	}
-	return false
-}
-
-func (x *ProviderCatalogItem) GetIsEnabled() bool {
-	if x != nil {
-		return x.IsEnabled
-	}
-	return false
-}
-
-type GetProviderRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Actor         *v1.ActorContext       `protobuf:"bytes,1,opt,name=actor,proto3" json:"actor,omitempty"`
-	ProviderId    string                 `protobuf:"bytes,2,opt,name=provider_id,json=providerId,proto3" json:"provider_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *GetProviderRequest) Reset() {
-	*x = GetProviderRequest{}
-	mi := &file_admin_v1_admin_proto_msgTypes[3]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *GetProviderRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*GetProviderRequest) ProtoMessage() {}
-
-func (x *GetProviderRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[3]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use GetProviderRequest.ProtoReflect.Descriptor instead.
-func (*GetProviderRequest) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{3}
-}
-
-func (x *GetProviderRequest) GetActor() *v1.ActorContext {
-	if x != nil {
-		return x.Actor
-	}
-	return nil
-}
-
-func (x *GetProviderRequest) GetProviderId() string {
-	if x != nil {
-		return x.ProviderId
-	}
-	return ""
-}
-
-type GetProviderResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Provider      *ModelProvider         `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *GetProviderResponse) Reset() {
-	*x = GetProviderResponse{}
-	mi := &file_admin_v1_admin_proto_msgTypes[4]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *GetProviderResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*GetProviderResponse) ProtoMessage() {}
-
-func (x *GetProviderResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[4]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use GetProviderResponse.ProtoReflect.Descriptor instead.
-func (*GetProviderResponse) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{4}
-}
-
-func (x *GetProviderResponse) GetProvider() *ModelProvider {
-	if x != nil {
-		return x.Provider
-	}
-	return nil
-}
-
-type GetDefaultProviderRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Actor         *v1.ActorContext       `protobuf:"bytes,1,opt,name=actor,proto3" json:"actor,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *GetDefaultProviderRequest) Reset() {
-	*x = GetDefaultProviderRequest{}
-	mi := &file_admin_v1_admin_proto_msgTypes[5]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *GetDefaultProviderRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*GetDefaultProviderRequest) ProtoMessage() {}
-
-func (x *GetDefaultProviderRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[5]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use GetDefaultProviderRequest.ProtoReflect.Descriptor instead.
-func (*GetDefaultProviderRequest) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{5}
-}
-
-func (x *GetDefaultProviderRequest) GetActor() *v1.ActorContext {
-	if x != nil {
-		return x.Actor
-	}
-	return nil
-}
-
-type GetDefaultProviderResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Provider      *ModelProvider         `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *GetDefaultProviderResponse) Reset() {
-	*x = GetDefaultProviderResponse{}
-	mi := &file_admin_v1_admin_proto_msgTypes[6]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *GetDefaultProviderResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*GetDefaultProviderResponse) ProtoMessage() {}
-
-func (x *GetDefaultProviderResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[6]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use GetDefaultProviderResponse.ProtoReflect.Descriptor instead.
-func (*GetDefaultProviderResponse) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{6}
-}
-
-func (x *GetDefaultProviderResponse) GetProvider() *ModelProvider {
-	if x != nil {
-		return x.Provider
-	}
-	return nil
-}
-
-type GetProviderByKindRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Actor         *v1.ActorContext       `protobuf:"bytes,1,opt,name=actor,proto3" json:"actor,omitempty"`
-	Kind          ProviderKind           `protobuf:"varint,2,opt,name=kind,proto3,enum=admin.v1.ProviderKind" json:"kind,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *GetProviderByKindRequest) Reset() {
-	*x = GetProviderByKindRequest{}
-	mi := &file_admin_v1_admin_proto_msgTypes[7]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *GetProviderByKindRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*GetProviderByKindRequest) ProtoMessage() {}
-
-func (x *GetProviderByKindRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[7]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use GetProviderByKindRequest.ProtoReflect.Descriptor instead.
-func (*GetProviderByKindRequest) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{7}
-}
-
-func (x *GetProviderByKindRequest) GetActor() *v1.ActorContext {
-	if x != nil {
-		return x.Actor
-	}
-	return nil
-}
-
-func (x *GetProviderByKindRequest) GetKind() ProviderKind {
-	if x != nil {
-		return x.Kind
-	}
-	return ProviderKind_PROVIDER_KIND_UNSPECIFIED
-}
-
-type GetProviderByKindResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Provider      *ModelProvider         `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *GetProviderByKindResponse) Reset() {
-	*x = GetProviderByKindResponse{}
-	mi := &file_admin_v1_admin_proto_msgTypes[8]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *GetProviderByKindResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*GetProviderByKindResponse) ProtoMessage() {}
-
-func (x *GetProviderByKindResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[8]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use GetProviderByKindResponse.ProtoReflect.Descriptor instead.
-func (*GetProviderByKindResponse) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{8}
-}
-
-func (x *GetProviderByKindResponse) GetProvider() *ModelProvider {
-	if x != nil {
-		return x.Provider
-	}
-	return nil
-}
-
-type GetTaskProviderRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Actor         *v1.ActorContext       `protobuf:"bytes,1,opt,name=actor,proto3" json:"actor,omitempty"`
-	ProviderId    string                 `protobuf:"bytes,2,opt,name=provider_id,json=providerId,proto3" json:"provider_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *GetTaskProviderRequest) Reset() {
-	*x = GetTaskProviderRequest{}
-	mi := &file_admin_v1_admin_proto_msgTypes[9]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *GetTaskProviderRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*GetTaskProviderRequest) ProtoMessage() {}
-
-func (x *GetTaskProviderRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[9]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use GetTaskProviderRequest.ProtoReflect.Descriptor instead.
-func (*GetTaskProviderRequest) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{9}
-}
-
-func (x *GetTaskProviderRequest) GetActor() *v1.ActorContext {
-	if x != nil {
-		return x.Actor
-	}
-	return nil
-}
-
-func (x *GetTaskProviderRequest) GetProviderId() string {
-	if x != nil {
-		return x.ProviderId
-	}
-	return ""
-}
-
-type GetTaskProviderResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Provider      *ModelProvider         `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *GetTaskProviderResponse) Reset() {
-	*x = GetTaskProviderResponse{}
-	mi := &file_admin_v1_admin_proto_msgTypes[10]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *GetTaskProviderResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*GetTaskProviderResponse) ProtoMessage() {}
-
-func (x *GetTaskProviderResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[10]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use GetTaskProviderResponse.ProtoReflect.Descriptor instead.
-func (*GetTaskProviderResponse) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{10}
-}
-
-func (x *GetTaskProviderResponse) GetProvider() *ModelProvider {
-	if x != nil {
-		return x.Provider
-	}
-	return nil
-}
-
-type ListProviderCatalogRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Actor         *v1.ActorContext       `protobuf:"bytes,1,opt,name=actor,proto3" json:"actor,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ListProviderCatalogRequest) Reset() {
-	*x = ListProviderCatalogRequest{}
-	mi := &file_admin_v1_admin_proto_msgTypes[11]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ListProviderCatalogRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ListProviderCatalogRequest) ProtoMessage() {}
-
-func (x *ListProviderCatalogRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[11]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ListProviderCatalogRequest.ProtoReflect.Descriptor instead.
-func (*ListProviderCatalogRequest) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{11}
-}
-
-func (x *ListProviderCatalogRequest) GetActor() *v1.ActorContext {
-	if x != nil {
-		return x.Actor
-	}
-	return nil
-}
-
-type ListProviderCatalogResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Providers     []*ProviderCatalogItem `protobuf:"bytes,1,rep,name=providers,proto3" json:"providers,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ListProviderCatalogResponse) Reset() {
-	*x = ListProviderCatalogResponse{}
-	mi := &file_admin_v1_admin_proto_msgTypes[12]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ListProviderCatalogResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ListProviderCatalogResponse) ProtoMessage() {}
-
-func (x *ListProviderCatalogResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[12]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ListProviderCatalogResponse.ProtoReflect.Descriptor instead.
-func (*ListProviderCatalogResponse) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{12}
-}
-
-func (x *ListProviderCatalogResponse) GetProviders() []*ProviderCatalogItem {
-	if x != nil {
-		return x.Providers
-	}
-	return nil
-}
-
 type SkillSummary struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -949,7 +35,7 @@ type SkillSummary struct {
 
 func (x *SkillSummary) Reset() {
 	*x = SkillSummary{}
-	mi := &file_admin_v1_admin_proto_msgTypes[13]
+	mi := &file_admin_v1_admin_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -961,7 +47,7 @@ func (x *SkillSummary) String() string {
 func (*SkillSummary) ProtoMessage() {}
 
 func (x *SkillSummary) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[13]
+	mi := &file_admin_v1_admin_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -974,7 +60,7 @@ func (x *SkillSummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SkillSummary.ProtoReflect.Descriptor instead.
 func (*SkillSummary) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{13}
+	return file_admin_v1_admin_proto_rawDescGZIP(), []int{0}
 }
 
 func (x *SkillSummary) GetId() string {
@@ -1007,7 +93,7 @@ type ListSkillsRequest struct {
 
 func (x *ListSkillsRequest) Reset() {
 	*x = ListSkillsRequest{}
-	mi := &file_admin_v1_admin_proto_msgTypes[14]
+	mi := &file_admin_v1_admin_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1019,7 +105,7 @@ func (x *ListSkillsRequest) String() string {
 func (*ListSkillsRequest) ProtoMessage() {}
 
 func (x *ListSkillsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[14]
+	mi := &file_admin_v1_admin_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1032,7 +118,7 @@ func (x *ListSkillsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSkillsRequest.ProtoReflect.Descriptor instead.
 func (*ListSkillsRequest) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{14}
+	return file_admin_v1_admin_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *ListSkillsRequest) GetActor() *v1.ActorContext {
@@ -1051,7 +137,7 @@ type ListSkillsResponse struct {
 
 func (x *ListSkillsResponse) Reset() {
 	*x = ListSkillsResponse{}
-	mi := &file_admin_v1_admin_proto_msgTypes[15]
+	mi := &file_admin_v1_admin_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1063,7 +149,7 @@ func (x *ListSkillsResponse) String() string {
 func (*ListSkillsResponse) ProtoMessage() {}
 
 func (x *ListSkillsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[15]
+	mi := &file_admin_v1_admin_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1076,7 +162,7 @@ func (x *ListSkillsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSkillsResponse.ProtoReflect.Descriptor instead.
 func (*ListSkillsResponse) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{15}
+	return file_admin_v1_admin_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *ListSkillsResponse) GetSkills() []*SkillSummary {
@@ -1099,7 +185,7 @@ type Skill struct {
 
 func (x *Skill) Reset() {
 	*x = Skill{}
-	mi := &file_admin_v1_admin_proto_msgTypes[16]
+	mi := &file_admin_v1_admin_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1111,7 +197,7 @@ func (x *Skill) String() string {
 func (*Skill) ProtoMessage() {}
 
 func (x *Skill) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[16]
+	mi := &file_admin_v1_admin_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1124,7 +210,7 @@ func (x *Skill) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Skill.ProtoReflect.Descriptor instead.
 func (*Skill) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{16}
+	return file_admin_v1_admin_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *Skill) GetId() string {
@@ -1179,7 +265,7 @@ type SkillFile struct {
 
 func (x *SkillFile) Reset() {
 	*x = SkillFile{}
-	mi := &file_admin_v1_admin_proto_msgTypes[17]
+	mi := &file_admin_v1_admin_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1191,7 +277,7 @@ func (x *SkillFile) String() string {
 func (*SkillFile) ProtoMessage() {}
 
 func (x *SkillFile) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[17]
+	mi := &file_admin_v1_admin_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1204,7 +290,7 @@ func (x *SkillFile) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SkillFile.ProtoReflect.Descriptor instead.
 func (*SkillFile) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{17}
+	return file_admin_v1_admin_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *SkillFile) GetPath() string {
@@ -1280,7 +366,7 @@ type GetSkillRequest struct {
 
 func (x *GetSkillRequest) Reset() {
 	*x = GetSkillRequest{}
-	mi := &file_admin_v1_admin_proto_msgTypes[18]
+	mi := &file_admin_v1_admin_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1292,7 +378,7 @@ func (x *GetSkillRequest) String() string {
 func (*GetSkillRequest) ProtoMessage() {}
 
 func (x *GetSkillRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[18]
+	mi := &file_admin_v1_admin_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1305,7 +391,7 @@ func (x *GetSkillRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSkillRequest.ProtoReflect.Descriptor instead.
 func (*GetSkillRequest) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{18}
+	return file_admin_v1_admin_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *GetSkillRequest) GetActor() *v1.ActorContext {
@@ -1331,7 +417,7 @@ type GetSkillResponse struct {
 
 func (x *GetSkillResponse) Reset() {
 	*x = GetSkillResponse{}
-	mi := &file_admin_v1_admin_proto_msgTypes[19]
+	mi := &file_admin_v1_admin_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1343,7 +429,7 @@ func (x *GetSkillResponse) String() string {
 func (*GetSkillResponse) ProtoMessage() {}
 
 func (x *GetSkillResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[19]
+	mi := &file_admin_v1_admin_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1356,7 +442,7 @@ func (x *GetSkillResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSkillResponse.ProtoReflect.Descriptor instead.
 func (*GetSkillResponse) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{19}
+	return file_admin_v1_admin_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *GetSkillResponse) GetSkill() *Skill {
@@ -1377,7 +463,7 @@ type GetSkillFileRequest struct {
 
 func (x *GetSkillFileRequest) Reset() {
 	*x = GetSkillFileRequest{}
-	mi := &file_admin_v1_admin_proto_msgTypes[20]
+	mi := &file_admin_v1_admin_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1389,7 +475,7 @@ func (x *GetSkillFileRequest) String() string {
 func (*GetSkillFileRequest) ProtoMessage() {}
 
 func (x *GetSkillFileRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[20]
+	mi := &file_admin_v1_admin_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1402,7 +488,7 @@ func (x *GetSkillFileRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSkillFileRequest.ProtoReflect.Descriptor instead.
 func (*GetSkillFileRequest) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{20}
+	return file_admin_v1_admin_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *GetSkillFileRequest) GetActor() *v1.ActorContext {
@@ -1435,7 +521,7 @@ type GetSkillFileResponse struct {
 
 func (x *GetSkillFileResponse) Reset() {
 	*x = GetSkillFileResponse{}
-	mi := &file_admin_v1_admin_proto_msgTypes[21]
+	mi := &file_admin_v1_admin_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1447,7 +533,7 @@ func (x *GetSkillFileResponse) String() string {
 func (*GetSkillFileResponse) ProtoMessage() {}
 
 func (x *GetSkillFileResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[21]
+	mi := &file_admin_v1_admin_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1460,7 +546,7 @@ func (x *GetSkillFileResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSkillFileResponse.ProtoReflect.Descriptor instead.
 func (*GetSkillFileResponse) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{21}
+	return file_admin_v1_admin_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *GetSkillFileResponse) GetFile() *SkillFile {
@@ -1480,7 +566,7 @@ type CanvasModelSelection struct {
 
 func (x *CanvasModelSelection) Reset() {
 	*x = CanvasModelSelection{}
-	mi := &file_admin_v1_admin_proto_msgTypes[22]
+	mi := &file_admin_v1_admin_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1492,7 +578,7 @@ func (x *CanvasModelSelection) String() string {
 func (*CanvasModelSelection) ProtoMessage() {}
 
 func (x *CanvasModelSelection) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[22]
+	mi := &file_admin_v1_admin_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1505,7 +591,7 @@ func (x *CanvasModelSelection) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CanvasModelSelection.ProtoReflect.Descriptor instead.
 func (*CanvasModelSelection) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{22}
+	return file_admin_v1_admin_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *CanvasModelSelection) GetProviderId() string {
@@ -1533,7 +619,7 @@ type CanvasDefaults struct {
 
 func (x *CanvasDefaults) Reset() {
 	*x = CanvasDefaults{}
-	mi := &file_admin_v1_admin_proto_msgTypes[23]
+	mi := &file_admin_v1_admin_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1545,7 +631,7 @@ func (x *CanvasDefaults) String() string {
 func (*CanvasDefaults) ProtoMessage() {}
 
 func (x *CanvasDefaults) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[23]
+	mi := &file_admin_v1_admin_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1558,7 +644,7 @@ func (x *CanvasDefaults) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CanvasDefaults.ProtoReflect.Descriptor instead.
 func (*CanvasDefaults) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{23}
+	return file_admin_v1_admin_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *CanvasDefaults) GetInference() *CanvasModelSelection {
@@ -1592,7 +678,7 @@ type CanvasSettings struct {
 
 func (x *CanvasSettings) Reset() {
 	*x = CanvasSettings{}
-	mi := &file_admin_v1_admin_proto_msgTypes[24]
+	mi := &file_admin_v1_admin_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1604,7 +690,7 @@ func (x *CanvasSettings) String() string {
 func (*CanvasSettings) ProtoMessage() {}
 
 func (x *CanvasSettings) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[24]
+	mi := &file_admin_v1_admin_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1617,7 +703,7 @@ func (x *CanvasSettings) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CanvasSettings.ProtoReflect.Descriptor instead.
 func (*CanvasSettings) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{24}
+	return file_admin_v1_admin_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *CanvasSettings) GetRevision() int64 {
@@ -1643,7 +729,7 @@ type GetCanvasSettingsRequest struct {
 
 func (x *GetCanvasSettingsRequest) Reset() {
 	*x = GetCanvasSettingsRequest{}
-	mi := &file_admin_v1_admin_proto_msgTypes[25]
+	mi := &file_admin_v1_admin_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1655,7 +741,7 @@ func (x *GetCanvasSettingsRequest) String() string {
 func (*GetCanvasSettingsRequest) ProtoMessage() {}
 
 func (x *GetCanvasSettingsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[25]
+	mi := &file_admin_v1_admin_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1668,7 +754,7 @@ func (x *GetCanvasSettingsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetCanvasSettingsRequest.ProtoReflect.Descriptor instead.
 func (*GetCanvasSettingsRequest) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{25}
+	return file_admin_v1_admin_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *GetCanvasSettingsRequest) GetActor() *v1.ActorContext {
@@ -1687,7 +773,7 @@ type GetCanvasSettingsResponse struct {
 
 func (x *GetCanvasSettingsResponse) Reset() {
 	*x = GetCanvasSettingsResponse{}
-	mi := &file_admin_v1_admin_proto_msgTypes[26]
+	mi := &file_admin_v1_admin_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1699,7 +785,7 @@ func (x *GetCanvasSettingsResponse) String() string {
 func (*GetCanvasSettingsResponse) ProtoMessage() {}
 
 func (x *GetCanvasSettingsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[26]
+	mi := &file_admin_v1_admin_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1712,7 +798,7 @@ func (x *GetCanvasSettingsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetCanvasSettingsResponse.ProtoReflect.Descriptor instead.
 func (*GetCanvasSettingsResponse) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{26}
+	return file_admin_v1_admin_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *GetCanvasSettingsResponse) GetSettings() *CanvasSettings {
@@ -1731,7 +817,7 @@ type ListAgentPluginsRequest struct {
 
 func (x *ListAgentPluginsRequest) Reset() {
 	*x = ListAgentPluginsRequest{}
-	mi := &file_admin_v1_admin_proto_msgTypes[27]
+	mi := &file_admin_v1_admin_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1743,7 +829,7 @@ func (x *ListAgentPluginsRequest) String() string {
 func (*ListAgentPluginsRequest) ProtoMessage() {}
 
 func (x *ListAgentPluginsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[27]
+	mi := &file_admin_v1_admin_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1756,7 +842,7 @@ func (x *ListAgentPluginsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListAgentPluginsRequest.ProtoReflect.Descriptor instead.
 func (*ListAgentPluginsRequest) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{27}
+	return file_admin_v1_admin_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *ListAgentPluginsRequest) GetActor() *v1.ActorContext {
@@ -1775,7 +861,7 @@ type ListAgentPluginsResponse struct {
 
 func (x *ListAgentPluginsResponse) Reset() {
 	*x = ListAgentPluginsResponse{}
-	mi := &file_admin_v1_admin_proto_msgTypes[28]
+	mi := &file_admin_v1_admin_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1787,7 +873,7 @@ func (x *ListAgentPluginsResponse) String() string {
 func (*ListAgentPluginsResponse) ProtoMessage() {}
 
 func (x *ListAgentPluginsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[28]
+	mi := &file_admin_v1_admin_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1800,7 +886,7 @@ func (x *ListAgentPluginsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListAgentPluginsResponse.ProtoReflect.Descriptor instead.
 func (*ListAgentPluginsResponse) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{28}
+	return file_admin_v1_admin_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *ListAgentPluginsResponse) GetPlugins() []*AgentPluginCatalogItem {
@@ -1829,7 +915,7 @@ type AgentPluginCatalogItem struct {
 
 func (x *AgentPluginCatalogItem) Reset() {
 	*x = AgentPluginCatalogItem{}
-	mi := &file_admin_v1_admin_proto_msgTypes[29]
+	mi := &file_admin_v1_admin_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1841,7 +927,7 @@ func (x *AgentPluginCatalogItem) String() string {
 func (*AgentPluginCatalogItem) ProtoMessage() {}
 
 func (x *AgentPluginCatalogItem) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[29]
+	mi := &file_admin_v1_admin_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1854,7 +940,7 @@ func (x *AgentPluginCatalogItem) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentPluginCatalogItem.ProtoReflect.Descriptor instead.
 func (*AgentPluginCatalogItem) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{29}
+	return file_admin_v1_admin_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *AgentPluginCatalogItem) GetPluginId() string {
@@ -1944,7 +1030,7 @@ type AgentPluginActivation struct {
 
 func (x *AgentPluginActivation) Reset() {
 	*x = AgentPluginActivation{}
-	mi := &file_admin_v1_admin_proto_msgTypes[30]
+	mi := &file_admin_v1_admin_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1956,7 +1042,7 @@ func (x *AgentPluginActivation) String() string {
 func (*AgentPluginActivation) ProtoMessage() {}
 
 func (x *AgentPluginActivation) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[30]
+	mi := &file_admin_v1_admin_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1969,7 +1055,7 @@ func (x *AgentPluginActivation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentPluginActivation.ProtoReflect.Descriptor instead.
 func (*AgentPluginActivation) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{30}
+	return file_admin_v1_admin_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *AgentPluginActivation) GetPluginId() string {
@@ -1997,7 +1083,7 @@ type GetAgentPluginRuntimeConfigurationRequest struct {
 
 func (x *GetAgentPluginRuntimeConfigurationRequest) Reset() {
 	*x = GetAgentPluginRuntimeConfigurationRequest{}
-	mi := &file_admin_v1_admin_proto_msgTypes[31]
+	mi := &file_admin_v1_admin_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2009,7 +1095,7 @@ func (x *GetAgentPluginRuntimeConfigurationRequest) String() string {
 func (*GetAgentPluginRuntimeConfigurationRequest) ProtoMessage() {}
 
 func (x *GetAgentPluginRuntimeConfigurationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[31]
+	mi := &file_admin_v1_admin_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2022,7 +1108,7 @@ func (x *GetAgentPluginRuntimeConfigurationRequest) ProtoReflect() protoreflect.
 
 // Deprecated: Use GetAgentPluginRuntimeConfigurationRequest.ProtoReflect.Descriptor instead.
 func (*GetAgentPluginRuntimeConfigurationRequest) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{31}
+	return file_admin_v1_admin_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *GetAgentPluginRuntimeConfigurationRequest) GetActor() *v1.ActorContext {
@@ -2042,7 +1128,7 @@ type AgentPluginRuntimeConfigurationEntry struct {
 
 func (x *AgentPluginRuntimeConfigurationEntry) Reset() {
 	*x = AgentPluginRuntimeConfigurationEntry{}
-	mi := &file_admin_v1_admin_proto_msgTypes[32]
+	mi := &file_admin_v1_admin_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2054,7 +1140,7 @@ func (x *AgentPluginRuntimeConfigurationEntry) String() string {
 func (*AgentPluginRuntimeConfigurationEntry) ProtoMessage() {}
 
 func (x *AgentPluginRuntimeConfigurationEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[32]
+	mi := &file_admin_v1_admin_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2067,7 +1153,7 @@ func (x *AgentPluginRuntimeConfigurationEntry) ProtoReflect() protoreflect.Messa
 
 // Deprecated: Use AgentPluginRuntimeConfigurationEntry.ProtoReflect.Descriptor instead.
 func (*AgentPluginRuntimeConfigurationEntry) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{32}
+	return file_admin_v1_admin_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *AgentPluginRuntimeConfigurationEntry) GetPluginId() string {
@@ -2095,7 +1181,7 @@ type GetAgentPluginRuntimeConfigurationResponse struct {
 
 func (x *GetAgentPluginRuntimeConfigurationResponse) Reset() {
 	*x = GetAgentPluginRuntimeConfigurationResponse{}
-	mi := &file_admin_v1_admin_proto_msgTypes[33]
+	mi := &file_admin_v1_admin_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2107,7 +1193,7 @@ func (x *GetAgentPluginRuntimeConfigurationResponse) String() string {
 func (*GetAgentPluginRuntimeConfigurationResponse) ProtoMessage() {}
 
 func (x *GetAgentPluginRuntimeConfigurationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[33]
+	mi := &file_admin_v1_admin_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2120,7 +1206,7 @@ func (x *GetAgentPluginRuntimeConfigurationResponse) ProtoReflect() protoreflect
 
 // Deprecated: Use GetAgentPluginRuntimeConfigurationResponse.ProtoReflect.Descriptor instead.
 func (*GetAgentPluginRuntimeConfigurationResponse) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{33}
+	return file_admin_v1_admin_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *GetAgentPluginRuntimeConfigurationResponse) GetWorkspaceRevision() int64 {
@@ -2161,7 +1247,7 @@ type ResolveAgentPluginsRequest struct {
 
 func (x *ResolveAgentPluginsRequest) Reset() {
 	*x = ResolveAgentPluginsRequest{}
-	mi := &file_admin_v1_admin_proto_msgTypes[34]
+	mi := &file_admin_v1_admin_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2173,7 +1259,7 @@ func (x *ResolveAgentPluginsRequest) String() string {
 func (*ResolveAgentPluginsRequest) ProtoMessage() {}
 
 func (x *ResolveAgentPluginsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[34]
+	mi := &file_admin_v1_admin_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2186,7 +1272,7 @@ func (x *ResolveAgentPluginsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResolveAgentPluginsRequest.ProtoReflect.Descriptor instead.
 func (*ResolveAgentPluginsRequest) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{34}
+	return file_admin_v1_admin_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *ResolveAgentPluginsRequest) GetActor() *v1.ActorContext {
@@ -2240,7 +1326,7 @@ type AgentPluginToolPolicy struct {
 
 func (x *AgentPluginToolPolicy) Reset() {
 	*x = AgentPluginToolPolicy{}
-	mi := &file_admin_v1_admin_proto_msgTypes[35]
+	mi := &file_admin_v1_admin_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2252,7 +1338,7 @@ func (x *AgentPluginToolPolicy) String() string {
 func (*AgentPluginToolPolicy) ProtoMessage() {}
 
 func (x *AgentPluginToolPolicy) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[35]
+	mi := &file_admin_v1_admin_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2265,7 +1351,7 @@ func (x *AgentPluginToolPolicy) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentPluginToolPolicy.ProtoReflect.Descriptor instead.
 func (*AgentPluginToolPolicy) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{35}
+	return file_admin_v1_admin_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *AgentPluginToolPolicy) GetCapability() string {
@@ -2336,7 +1422,7 @@ type AgentPluginToolPlanning struct {
 
 func (x *AgentPluginToolPlanning) Reset() {
 	*x = AgentPluginToolPlanning{}
-	mi := &file_admin_v1_admin_proto_msgTypes[36]
+	mi := &file_admin_v1_admin_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2348,7 +1434,7 @@ func (x *AgentPluginToolPlanning) String() string {
 func (*AgentPluginToolPlanning) ProtoMessage() {}
 
 func (x *AgentPluginToolPlanning) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[36]
+	mi := &file_admin_v1_admin_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2361,7 +1447,7 @@ func (x *AgentPluginToolPlanning) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentPluginToolPlanning.ProtoReflect.Descriptor instead.
 func (*AgentPluginToolPlanning) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{36}
+	return file_admin_v1_admin_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *AgentPluginToolPlanning) GetSummary() string {
@@ -2406,7 +1492,7 @@ type AgentPluginMCPTool struct {
 
 func (x *AgentPluginMCPTool) Reset() {
 	*x = AgentPluginMCPTool{}
-	mi := &file_admin_v1_admin_proto_msgTypes[37]
+	mi := &file_admin_v1_admin_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2418,7 +1504,7 @@ func (x *AgentPluginMCPTool) String() string {
 func (*AgentPluginMCPTool) ProtoMessage() {}
 
 func (x *AgentPluginMCPTool) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[37]
+	mi := &file_admin_v1_admin_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2431,7 +1517,7 @@ func (x *AgentPluginMCPTool) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentPluginMCPTool.ProtoReflect.Descriptor instead.
 func (*AgentPluginMCPTool) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{37}
+	return file_admin_v1_admin_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *AgentPluginMCPTool) GetName() string {
@@ -2489,7 +1575,7 @@ type AgentPluginMCPServer struct {
 
 func (x *AgentPluginMCPServer) Reset() {
 	*x = AgentPluginMCPServer{}
-	mi := &file_admin_v1_admin_proto_msgTypes[38]
+	mi := &file_admin_v1_admin_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2501,7 +1587,7 @@ func (x *AgentPluginMCPServer) String() string {
 func (*AgentPluginMCPServer) ProtoMessage() {}
 
 func (x *AgentPluginMCPServer) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[38]
+	mi := &file_admin_v1_admin_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2514,7 +1600,7 @@ func (x *AgentPluginMCPServer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentPluginMCPServer.ProtoReflect.Descriptor instead.
 func (*AgentPluginMCPServer) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{38}
+	return file_admin_v1_admin_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *AgentPluginMCPServer) GetName() string {
@@ -2566,7 +1652,7 @@ type AgentPluginSkillContribution struct {
 
 func (x *AgentPluginSkillContribution) Reset() {
 	*x = AgentPluginSkillContribution{}
-	mi := &file_admin_v1_admin_proto_msgTypes[39]
+	mi := &file_admin_v1_admin_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2578,7 +1664,7 @@ func (x *AgentPluginSkillContribution) String() string {
 func (*AgentPluginSkillContribution) ProtoMessage() {}
 
 func (x *AgentPluginSkillContribution) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[39]
+	mi := &file_admin_v1_admin_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2591,7 +1677,7 @@ func (x *AgentPluginSkillContribution) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentPluginSkillContribution.ProtoReflect.Descriptor instead.
 func (*AgentPluginSkillContribution) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{39}
+	return file_admin_v1_admin_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *AgentPluginSkillContribution) GetId() string {
@@ -2654,7 +1740,7 @@ type AgentPluginManifest struct {
 
 func (x *AgentPluginManifest) Reset() {
 	*x = AgentPluginManifest{}
-	mi := &file_admin_v1_admin_proto_msgTypes[40]
+	mi := &file_admin_v1_admin_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2666,7 +1752,7 @@ func (x *AgentPluginManifest) String() string {
 func (*AgentPluginManifest) ProtoMessage() {}
 
 func (x *AgentPluginManifest) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[40]
+	mi := &file_admin_v1_admin_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2679,7 +1765,7 @@ func (x *AgentPluginManifest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentPluginManifest.ProtoReflect.Descriptor instead.
 func (*AgentPluginManifest) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{40}
+	return file_admin_v1_admin_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *AgentPluginManifest) GetSchemaVersion() int32 {
@@ -2762,7 +1848,7 @@ type ResolvedAgentPlugin struct {
 
 func (x *ResolvedAgentPlugin) Reset() {
 	*x = ResolvedAgentPlugin{}
-	mi := &file_admin_v1_admin_proto_msgTypes[41]
+	mi := &file_admin_v1_admin_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2774,7 +1860,7 @@ func (x *ResolvedAgentPlugin) String() string {
 func (*ResolvedAgentPlugin) ProtoMessage() {}
 
 func (x *ResolvedAgentPlugin) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[41]
+	mi := &file_admin_v1_admin_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2787,7 +1873,7 @@ func (x *ResolvedAgentPlugin) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResolvedAgentPlugin.ProtoReflect.Descriptor instead.
 func (*ResolvedAgentPlugin) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{41}
+	return file_admin_v1_admin_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *ResolvedAgentPlugin) GetManifest() *AgentPluginManifest {
@@ -2816,7 +1902,7 @@ type AgentPluginConnectionGrant struct {
 
 func (x *AgentPluginConnectionGrant) Reset() {
 	*x = AgentPluginConnectionGrant{}
-	mi := &file_admin_v1_admin_proto_msgTypes[42]
+	mi := &file_admin_v1_admin_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2828,7 +1914,7 @@ func (x *AgentPluginConnectionGrant) String() string {
 func (*AgentPluginConnectionGrant) ProtoMessage() {}
 
 func (x *AgentPluginConnectionGrant) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[42]
+	mi := &file_admin_v1_admin_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2841,7 +1927,7 @@ func (x *AgentPluginConnectionGrant) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentPluginConnectionGrant.ProtoReflect.Descriptor instead.
 func (*AgentPluginConnectionGrant) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{42}
+	return file_admin_v1_admin_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *AgentPluginConnectionGrant) GetPluginId() string {
@@ -2890,7 +1976,7 @@ type ResolvedAgentPluginSnapshot struct {
 
 func (x *ResolvedAgentPluginSnapshot) Reset() {
 	*x = ResolvedAgentPluginSnapshot{}
-	mi := &file_admin_v1_admin_proto_msgTypes[43]
+	mi := &file_admin_v1_admin_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2902,7 +1988,7 @@ func (x *ResolvedAgentPluginSnapshot) String() string {
 func (*ResolvedAgentPluginSnapshot) ProtoMessage() {}
 
 func (x *ResolvedAgentPluginSnapshot) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[43]
+	mi := &file_admin_v1_admin_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2915,7 +2001,7 @@ func (x *ResolvedAgentPluginSnapshot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResolvedAgentPluginSnapshot.ProtoReflect.Descriptor instead.
 func (*ResolvedAgentPluginSnapshot) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{43}
+	return file_admin_v1_admin_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *ResolvedAgentPluginSnapshot) GetSchemaVersion() int32 {
@@ -2997,7 +2083,7 @@ type ResolveAgentPluginsResponse struct {
 
 func (x *ResolveAgentPluginsResponse) Reset() {
 	*x = ResolveAgentPluginsResponse{}
-	mi := &file_admin_v1_admin_proto_msgTypes[44]
+	mi := &file_admin_v1_admin_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3009,7 +2095,7 @@ func (x *ResolveAgentPluginsResponse) String() string {
 func (*ResolveAgentPluginsResponse) ProtoMessage() {}
 
 func (x *ResolveAgentPluginsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[44]
+	mi := &file_admin_v1_admin_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3022,7 +2108,7 @@ func (x *ResolveAgentPluginsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResolveAgentPluginsResponse.ProtoReflect.Descriptor instead.
 func (*ResolveAgentPluginsResponse) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{44}
+	return file_admin_v1_admin_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *ResolveAgentPluginsResponse) GetSnapshot() *ResolvedAgentPluginSnapshot {
@@ -3056,7 +2142,7 @@ type BenefitPackage struct {
 
 func (x *BenefitPackage) Reset() {
 	*x = BenefitPackage{}
-	mi := &file_admin_v1_admin_proto_msgTypes[45]
+	mi := &file_admin_v1_admin_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3068,7 +2154,7 @@ func (x *BenefitPackage) String() string {
 func (*BenefitPackage) ProtoMessage() {}
 
 func (x *BenefitPackage) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[45]
+	mi := &file_admin_v1_admin_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3081,7 +2167,7 @@ func (x *BenefitPackage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BenefitPackage.ProtoReflect.Descriptor instead.
 func (*BenefitPackage) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{45}
+	return file_admin_v1_admin_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *BenefitPackage) GetId() string {
@@ -3205,7 +2291,7 @@ type ListAvailableBenefitPackagesRequest struct {
 
 func (x *ListAvailableBenefitPackagesRequest) Reset() {
 	*x = ListAvailableBenefitPackagesRequest{}
-	mi := &file_admin_v1_admin_proto_msgTypes[46]
+	mi := &file_admin_v1_admin_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3217,7 +2303,7 @@ func (x *ListAvailableBenefitPackagesRequest) String() string {
 func (*ListAvailableBenefitPackagesRequest) ProtoMessage() {}
 
 func (x *ListAvailableBenefitPackagesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[46]
+	mi := &file_admin_v1_admin_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3230,7 +2316,7 @@ func (x *ListAvailableBenefitPackagesRequest) ProtoReflect() protoreflect.Messag
 
 // Deprecated: Use ListAvailableBenefitPackagesRequest.ProtoReflect.Descriptor instead.
 func (*ListAvailableBenefitPackagesRequest) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{46}
+	return file_admin_v1_admin_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *ListAvailableBenefitPackagesRequest) GetActor() *v1.ActorContext {
@@ -3249,7 +2335,7 @@ type ListAvailableBenefitPackagesResponse struct {
 
 func (x *ListAvailableBenefitPackagesResponse) Reset() {
 	*x = ListAvailableBenefitPackagesResponse{}
-	mi := &file_admin_v1_admin_proto_msgTypes[47]
+	mi := &file_admin_v1_admin_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3261,7 +2347,7 @@ func (x *ListAvailableBenefitPackagesResponse) String() string {
 func (*ListAvailableBenefitPackagesResponse) ProtoMessage() {}
 
 func (x *ListAvailableBenefitPackagesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[47]
+	mi := &file_admin_v1_admin_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3274,7 +2360,7 @@ func (x *ListAvailableBenefitPackagesResponse) ProtoReflect() protoreflect.Messa
 
 // Deprecated: Use ListAvailableBenefitPackagesResponse.ProtoReflect.Descriptor instead.
 func (*ListAvailableBenefitPackagesResponse) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{47}
+	return file_admin_v1_admin_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *ListAvailableBenefitPackagesResponse) GetPackages() []*BenefitPackage {
@@ -3294,7 +2380,7 @@ type ReviewReservation struct {
 
 func (x *ReviewReservation) Reset() {
 	*x = ReviewReservation{}
-	mi := &file_admin_v1_admin_proto_msgTypes[48]
+	mi := &file_admin_v1_admin_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3306,7 +2392,7 @@ func (x *ReviewReservation) String() string {
 func (*ReviewReservation) ProtoMessage() {}
 
 func (x *ReviewReservation) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[48]
+	mi := &file_admin_v1_admin_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3319,7 +2405,7 @@ func (x *ReviewReservation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReviewReservation.ProtoReflect.Descriptor instead.
 func (*ReviewReservation) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{48}
+	return file_admin_v1_admin_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *ReviewReservation) GetId() string {
@@ -3345,7 +2431,7 @@ type ReserveReviewResponse struct {
 
 func (x *ReserveReviewResponse) Reset() {
 	*x = ReserveReviewResponse{}
-	mi := &file_admin_v1_admin_proto_msgTypes[49]
+	mi := &file_admin_v1_admin_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3357,7 +2443,7 @@ func (x *ReserveReviewResponse) String() string {
 func (*ReserveReviewResponse) ProtoMessage() {}
 
 func (x *ReserveReviewResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[49]
+	mi := &file_admin_v1_admin_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3370,7 +2456,7 @@ func (x *ReserveReviewResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReserveReviewResponse.ProtoReflect.Descriptor instead.
 func (*ReserveReviewResponse) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{49}
+	return file_admin_v1_admin_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *ReserveReviewResponse) GetReservation() *ReviewReservation {
@@ -3393,7 +2479,7 @@ type ReserveReviewRequest struct {
 
 func (x *ReserveReviewRequest) Reset() {
 	*x = ReserveReviewRequest{}
-	mi := &file_admin_v1_admin_proto_msgTypes[50]
+	mi := &file_admin_v1_admin_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3405,7 +2491,7 @@ func (x *ReserveReviewRequest) String() string {
 func (*ReserveReviewRequest) ProtoMessage() {}
 
 func (x *ReserveReviewRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[50]
+	mi := &file_admin_v1_admin_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3418,7 +2504,7 @@ func (x *ReserveReviewRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReserveReviewRequest.ProtoReflect.Descriptor instead.
 func (*ReserveReviewRequest) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{50}
+	return file_admin_v1_admin_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *ReserveReviewRequest) GetActor() *v1.ActorContext {
@@ -3468,7 +2554,7 @@ type TransitionReviewRequest struct {
 
 func (x *TransitionReviewRequest) Reset() {
 	*x = TransitionReviewRequest{}
-	mi := &file_admin_v1_admin_proto_msgTypes[51]
+	mi := &file_admin_v1_admin_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3480,7 +2566,7 @@ func (x *TransitionReviewRequest) String() string {
 func (*TransitionReviewRequest) ProtoMessage() {}
 
 func (x *TransitionReviewRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[51]
+	mi := &file_admin_v1_admin_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3493,7 +2579,7 @@ func (x *TransitionReviewRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TransitionReviewRequest.ProtoReflect.Descriptor instead.
 func (*TransitionReviewRequest) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{51}
+	return file_admin_v1_admin_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *TransitionReviewRequest) GetActor() *v1.ActorContext {
@@ -3533,7 +2619,7 @@ type TransitionReviewResponse struct {
 
 func (x *TransitionReviewResponse) Reset() {
 	*x = TransitionReviewResponse{}
-	mi := &file_admin_v1_admin_proto_msgTypes[52]
+	mi := &file_admin_v1_admin_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3545,7 +2631,7 @@ func (x *TransitionReviewResponse) String() string {
 func (*TransitionReviewResponse) ProtoMessage() {}
 
 func (x *TransitionReviewResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[52]
+	mi := &file_admin_v1_admin_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3558,7 +2644,7 @@ func (x *TransitionReviewResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TransitionReviewResponse.ProtoReflect.Descriptor instead.
 func (*TransitionReviewResponse) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{52}
+	return file_admin_v1_admin_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *TransitionReviewResponse) GetReservation() *ReviewReservation {
@@ -3579,7 +2665,7 @@ type ReviewCleanup struct {
 
 func (x *ReviewCleanup) Reset() {
 	*x = ReviewCleanup{}
-	mi := &file_admin_v1_admin_proto_msgTypes[53]
+	mi := &file_admin_v1_admin_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3591,7 +2677,7 @@ func (x *ReviewCleanup) String() string {
 func (*ReviewCleanup) ProtoMessage() {}
 
 func (x *ReviewCleanup) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[53]
+	mi := &file_admin_v1_admin_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3604,7 +2690,7 @@ func (x *ReviewCleanup) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReviewCleanup.ProtoReflect.Descriptor instead.
 func (*ReviewCleanup) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{53}
+	return file_admin_v1_admin_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *ReviewCleanup) GetCleanupId() string {
@@ -3637,7 +2723,7 @@ type BeginReviewCleanupResponse struct {
 
 func (x *BeginReviewCleanupResponse) Reset() {
 	*x = BeginReviewCleanupResponse{}
-	mi := &file_admin_v1_admin_proto_msgTypes[54]
+	mi := &file_admin_v1_admin_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3649,7 +2735,7 @@ func (x *BeginReviewCleanupResponse) String() string {
 func (*BeginReviewCleanupResponse) ProtoMessage() {}
 
 func (x *BeginReviewCleanupResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[54]
+	mi := &file_admin_v1_admin_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3662,7 +2748,7 @@ func (x *BeginReviewCleanupResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BeginReviewCleanupResponse.ProtoReflect.Descriptor instead.
 func (*BeginReviewCleanupResponse) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{54}
+	return file_admin_v1_admin_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *BeginReviewCleanupResponse) GetCleanup() *ReviewCleanup {
@@ -3684,7 +2770,7 @@ type BeginReviewCleanupRequest struct {
 
 func (x *BeginReviewCleanupRequest) Reset() {
 	*x = BeginReviewCleanupRequest{}
-	mi := &file_admin_v1_admin_proto_msgTypes[55]
+	mi := &file_admin_v1_admin_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3696,7 +2782,7 @@ func (x *BeginReviewCleanupRequest) String() string {
 func (*BeginReviewCleanupRequest) ProtoMessage() {}
 
 func (x *BeginReviewCleanupRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[55]
+	mi := &file_admin_v1_admin_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3709,7 +2795,7 @@ func (x *BeginReviewCleanupRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BeginReviewCleanupRequest.ProtoReflect.Descriptor instead.
 func (*BeginReviewCleanupRequest) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{55}
+	return file_admin_v1_admin_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *BeginReviewCleanupRequest) GetActor() *v1.ActorContext {
@@ -3752,7 +2838,7 @@ type CompleteReviewCleanupRequest struct {
 
 func (x *CompleteReviewCleanupRequest) Reset() {
 	*x = CompleteReviewCleanupRequest{}
-	mi := &file_admin_v1_admin_proto_msgTypes[56]
+	mi := &file_admin_v1_admin_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3764,7 +2850,7 @@ func (x *CompleteReviewCleanupRequest) String() string {
 func (*CompleteReviewCleanupRequest) ProtoMessage() {}
 
 func (x *CompleteReviewCleanupRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[56]
+	mi := &file_admin_v1_admin_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3777,7 +2863,7 @@ func (x *CompleteReviewCleanupRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompleteReviewCleanupRequest.ProtoReflect.Descriptor instead.
 func (*CompleteReviewCleanupRequest) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{56}
+	return file_admin_v1_admin_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *CompleteReviewCleanupRequest) GetActor() *v1.ActorContext {
@@ -3817,7 +2903,7 @@ type CompleteReviewCleanupResponse struct {
 
 func (x *CompleteReviewCleanupResponse) Reset() {
 	*x = CompleteReviewCleanupResponse{}
-	mi := &file_admin_v1_admin_proto_msgTypes[57]
+	mi := &file_admin_v1_admin_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3829,7 +2915,7 @@ func (x *CompleteReviewCleanupResponse) String() string {
 func (*CompleteReviewCleanupResponse) ProtoMessage() {}
 
 func (x *CompleteReviewCleanupResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[57]
+	mi := &file_admin_v1_admin_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3842,7 +2928,7 @@ func (x *CompleteReviewCleanupResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompleteReviewCleanupResponse.ProtoReflect.Descriptor instead.
 func (*CompleteReviewCleanupResponse) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{57}
+	return file_admin_v1_admin_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *CompleteReviewCleanupResponse) GetCleanup() *ReviewCleanup {
@@ -3863,7 +2949,7 @@ type ReviewedAsset struct {
 
 func (x *ReviewedAsset) Reset() {
 	*x = ReviewedAsset{}
-	mi := &file_admin_v1_admin_proto_msgTypes[58]
+	mi := &file_admin_v1_admin_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3875,7 +2961,7 @@ func (x *ReviewedAsset) String() string {
 func (*ReviewedAsset) ProtoMessage() {}
 
 func (x *ReviewedAsset) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[58]
+	mi := &file_admin_v1_admin_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3888,7 +2974,7 @@ func (x *ReviewedAsset) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReviewedAsset.ProtoReflect.Descriptor instead.
 func (*ReviewedAsset) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{58}
+	return file_admin_v1_admin_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *ReviewedAsset) GetId() string {
@@ -3925,7 +3011,7 @@ type SubmitReviewedAssetRequest struct {
 
 func (x *SubmitReviewedAssetRequest) Reset() {
 	*x = SubmitReviewedAssetRequest{}
-	mi := &file_admin_v1_admin_proto_msgTypes[59]
+	mi := &file_admin_v1_admin_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3937,7 +3023,7 @@ func (x *SubmitReviewedAssetRequest) String() string {
 func (*SubmitReviewedAssetRequest) ProtoMessage() {}
 
 func (x *SubmitReviewedAssetRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[59]
+	mi := &file_admin_v1_admin_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3950,7 +3036,7 @@ func (x *SubmitReviewedAssetRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubmitReviewedAssetRequest.ProtoReflect.Descriptor instead.
 func (*SubmitReviewedAssetRequest) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{59}
+	return file_admin_v1_admin_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *SubmitReviewedAssetRequest) GetActor() *v1.ActorContext {
@@ -3997,7 +3083,7 @@ type SubmitReviewedAssetResponse struct {
 
 func (x *SubmitReviewedAssetResponse) Reset() {
 	*x = SubmitReviewedAssetResponse{}
-	mi := &file_admin_v1_admin_proto_msgTypes[60]
+	mi := &file_admin_v1_admin_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4009,7 +3095,7 @@ func (x *SubmitReviewedAssetResponse) String() string {
 func (*SubmitReviewedAssetResponse) ProtoMessage() {}
 
 func (x *SubmitReviewedAssetResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[60]
+	mi := &file_admin_v1_admin_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4022,7 +3108,7 @@ func (x *SubmitReviewedAssetResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubmitReviewedAssetResponse.ProtoReflect.Descriptor instead.
 func (*SubmitReviewedAssetResponse) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{60}
+	return file_admin_v1_admin_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *SubmitReviewedAssetResponse) GetAsset() *ReviewedAsset {
@@ -4043,7 +3129,7 @@ type GetReviewedAssetRequest struct {
 
 func (x *GetReviewedAssetRequest) Reset() {
 	*x = GetReviewedAssetRequest{}
-	mi := &file_admin_v1_admin_proto_msgTypes[61]
+	mi := &file_admin_v1_admin_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4055,7 +3141,7 @@ func (x *GetReviewedAssetRequest) String() string {
 func (*GetReviewedAssetRequest) ProtoMessage() {}
 
 func (x *GetReviewedAssetRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[61]
+	mi := &file_admin_v1_admin_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4068,7 +3154,7 @@ func (x *GetReviewedAssetRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetReviewedAssetRequest.ProtoReflect.Descriptor instead.
 func (*GetReviewedAssetRequest) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{61}
+	return file_admin_v1_admin_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *GetReviewedAssetRequest) GetActor() *v1.ActorContext {
@@ -4101,7 +3187,7 @@ type GetReviewedAssetResponse struct {
 
 func (x *GetReviewedAssetResponse) Reset() {
 	*x = GetReviewedAssetResponse{}
-	mi := &file_admin_v1_admin_proto_msgTypes[62]
+	mi := &file_admin_v1_admin_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4113,7 +3199,7 @@ func (x *GetReviewedAssetResponse) String() string {
 func (*GetReviewedAssetResponse) ProtoMessage() {}
 
 func (x *GetReviewedAssetResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[62]
+	mi := &file_admin_v1_admin_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4126,7 +3212,7 @@ func (x *GetReviewedAssetResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetReviewedAssetResponse.ProtoReflect.Descriptor instead.
 func (*GetReviewedAssetResponse) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{62}
+	return file_admin_v1_admin_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *GetReviewedAssetResponse) GetAsset() *ReviewedAsset {
@@ -4147,7 +3233,7 @@ type DeleteReviewedAssetRequest struct {
 
 func (x *DeleteReviewedAssetRequest) Reset() {
 	*x = DeleteReviewedAssetRequest{}
-	mi := &file_admin_v1_admin_proto_msgTypes[63]
+	mi := &file_admin_v1_admin_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4159,7 +3245,7 @@ func (x *DeleteReviewedAssetRequest) String() string {
 func (*DeleteReviewedAssetRequest) ProtoMessage() {}
 
 func (x *DeleteReviewedAssetRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[63]
+	mi := &file_admin_v1_admin_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4172,7 +3258,7 @@ func (x *DeleteReviewedAssetRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteReviewedAssetRequest.ProtoReflect.Descriptor instead.
 func (*DeleteReviewedAssetRequest) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{63}
+	return file_admin_v1_admin_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *DeleteReviewedAssetRequest) GetActor() *v1.ActorContext {
@@ -4204,7 +3290,7 @@ type DeleteReviewedAssetResponse struct {
 
 func (x *DeleteReviewedAssetResponse) Reset() {
 	*x = DeleteReviewedAssetResponse{}
-	mi := &file_admin_v1_admin_proto_msgTypes[64]
+	mi := &file_admin_v1_admin_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4216,7 +3302,7 @@ func (x *DeleteReviewedAssetResponse) String() string {
 func (*DeleteReviewedAssetResponse) ProtoMessage() {}
 
 func (x *DeleteReviewedAssetResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_admin_v1_admin_proto_msgTypes[64]
+	mi := &file_admin_v1_admin_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4229,76 +3315,14 @@ func (x *DeleteReviewedAssetResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteReviewedAssetResponse.ProtoReflect.Descriptor instead.
 func (*DeleteReviewedAssetResponse) Descriptor() ([]byte, []int) {
-	return file_admin_v1_admin_proto_rawDescGZIP(), []int{64}
+	return file_admin_v1_admin_proto_rawDescGZIP(), []int{51}
 }
 
 var File_admin_v1_admin_proto protoreflect.FileDescriptor
 
 const file_admin_v1_admin_proto_rawDesc = "" +
 	"\n" +
-	"\x14admin/v1/admin.proto\x12\badmin.v1\x1a\x17common/v1/context.proto\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x84\x01\n" +
-	"\x0fProviderPricing\x12\x1a\n" +
-	"\bcurrency\x18\x01 \x01(\tR\bcurrency\x12)\n" +
-	"\x04unit\x18\x02 \x01(\x0e2\x15.admin.v1.PricingUnitR\x04unit\x12*\n" +
-	"\x11unit_price_micros\x18\x03 \x01(\x03R\x0funitPriceMicros\"\xca\x04\n" +
-	"\rModelProvider\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\x12\x17\n" +
-	"\auser_id\x18\x02 \x01(\tR\x06userId\x12\x14\n" +
-	"\x05model\x18\x04 \x01(\tR\x05model\x12;\n" +
-	"\rprovider_kind\x18\x05 \x01(\x0e2\x16.admin.v1.ProviderKindR\fproviderKind\x12L\n" +
-	"\x11responses_dialect\x18\x06 \x01(\x0e2\x1a.admin.v1.ResponsesDialectH\x00R\x10responsesDialect\x88\x01\x01\x12\x19\n" +
-	"\bbase_url\x18\a \x01(\tR\abaseUrl\x12\x17\n" +
-	"\aapi_key\x18\b \x01(\tR\x06apiKey\x128\n" +
-	"\apricing\x18\n" +
-	" \x01(\v2\x19.admin.v1.ProviderPricingH\x01R\apricing\x88\x01\x01\x12%\n" +
-	"\x0econtext_window\x18\v \x01(\x05R\rcontextWindow\x12*\n" +
-	"\x11max_output_tokens\x18\f \x01(\x05R\x0fmaxOutputTokens\x120\n" +
-	"\x14supports_image_input\x18\r \x01(\bR\x12supportsImageInput\x12\x1d\n" +
-	"\n" +
-	"is_default\x18\x0e \x01(\bR\tisDefault\x12\x1d\n" +
-	"\n" +
-	"is_enabled\x18\x0f \x01(\bR\tisEnabledB\x14\n" +
-	"\x12_responses_dialectB\n" +
-	"\n" +
-	"\b_pricingJ\x04\b\x03\x10\x04J\x04\b\t\x10\n" +
-	"R\x04nameR\n" +
-	"extra_body\"\x88\x02\n" +
-	"\x13ProviderCatalogItem\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
-	"\x05model\x18\x03 \x01(\tR\x05model\x12;\n" +
-	"\rprovider_kind\x18\x04 \x01(\x0e2\x16.admin.v1.ProviderKindR\fproviderKind\x128\n" +
-	"\apricing\x18\x05 \x01(\v2\x19.admin.v1.ProviderPricingH\x00R\apricing\x88\x01\x01\x12\x1d\n" +
-	"\n" +
-	"is_default\x18\x06 \x01(\bR\tisDefault\x12\x1d\n" +
-	"\n" +
-	"is_enabled\x18\a \x01(\bR\tisEnabledB\n" +
-	"\n" +
-	"\b_pricingJ\x04\b\x02\x10\x03R\x04name\"d\n" +
-	"\x12GetProviderRequest\x12-\n" +
-	"\x05actor\x18\x01 \x01(\v2\x17.common.v1.ActorContextR\x05actor\x12\x1f\n" +
-	"\vprovider_id\x18\x02 \x01(\tR\n" +
-	"providerId\"J\n" +
-	"\x13GetProviderResponse\x123\n" +
-	"\bprovider\x18\x01 \x01(\v2\x17.admin.v1.ModelProviderR\bprovider\"J\n" +
-	"\x19GetDefaultProviderRequest\x12-\n" +
-	"\x05actor\x18\x01 \x01(\v2\x17.common.v1.ActorContextR\x05actor\"Q\n" +
-	"\x1aGetDefaultProviderResponse\x123\n" +
-	"\bprovider\x18\x01 \x01(\v2\x17.admin.v1.ModelProviderR\bprovider\"u\n" +
-	"\x18GetProviderByKindRequest\x12-\n" +
-	"\x05actor\x18\x01 \x01(\v2\x17.common.v1.ActorContextR\x05actor\x12*\n" +
-	"\x04kind\x18\x02 \x01(\x0e2\x16.admin.v1.ProviderKindR\x04kind\"P\n" +
-	"\x19GetProviderByKindResponse\x123\n" +
-	"\bprovider\x18\x01 \x01(\v2\x17.admin.v1.ModelProviderR\bprovider\"h\n" +
-	"\x16GetTaskProviderRequest\x12-\n" +
-	"\x05actor\x18\x01 \x01(\v2\x17.common.v1.ActorContextR\x05actor\x12\x1f\n" +
-	"\vprovider_id\x18\x02 \x01(\tR\n" +
-	"providerId\"N\n" +
-	"\x17GetTaskProviderResponse\x123\n" +
-	"\bprovider\x18\x01 \x01(\v2\x17.admin.v1.ModelProviderR\bprovider\"K\n" +
-	"\x1aListProviderCatalogRequest\x12-\n" +
-	"\x05actor\x18\x01 \x01(\v2\x17.common.v1.ActorContextR\x05actor\"Z\n" +
-	"\x1bListProviderCatalogResponse\x12;\n" +
-	"\tproviders\x18\x01 \x03(\v2\x1d.admin.v1.ProviderCatalogItemR\tproviders\"T\n" +
+	"\x14admin/v1/admin.proto\x12\badmin.v1\x1a\x17common/v1/context.proto\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"T\n" +
 	"\fSkillSummary\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12 \n" +
@@ -4587,29 +3611,7 @@ const file_admin_v1_admin_proto_rawDesc = "" +
 	"\n" +
 	"package_id\x18\x02 \x01(\tR\tpackageId\x12\x19\n" +
 	"\basset_id\x18\x03 \x01(\tR\aassetId\"\x1d\n" +
-	"\x1bDeleteReviewedAssetResponse*\xae\x01\n" +
-	"\fProviderKind\x12\x1d\n" +
-	"\x19PROVIDER_KIND_UNSPECIFIED\x10\x00\x12\x16\n" +
-	"\x12PROVIDER_KIND_CHAT\x10\x01\x12\x17\n" +
-	"\x13PROVIDER_KIND_IMAGE\x10\x02\x12\x17\n" +
-	"\x13PROVIDER_KIND_VIDEO\x10\x03\x12\x1b\n" +
-	"\x17PROVIDER_KIND_EMBEDDING\x10\x04\x12\x18\n" +
-	"\x14PROVIDER_KIND_RERANK\x10\x05*\x96\x01\n" +
-	"\x10ResponsesDialect\x12!\n" +
-	"\x1dRESPONSES_DIALECT_UNSPECIFIED\x10\x00\x12 \n" +
-	"\x18RESPONSES_DIALECT_OPENAI\x10\x01\x1a\x02\b\x01\x12\x19\n" +
-	"\x15RESPONSES_DIALECT_ARK\x10\x02\x12\"\n" +
-	"\x1aRESPONSES_DIALECT_DEEPSEEK\x10\x03\x1a\x02\b\x01*o\n" +
-	"\vPricingUnit\x12\x1c\n" +
-	"\x18PRICING_UNIT_UNSPECIFIED\x10\x00\x12\x1f\n" +
-	"\x1bPRICING_UNIT_GENERATED_ITEM\x10\x01\x12!\n" +
-	"\x1dPRICING_UNIT_GENERATED_SECOND\x10\x022\xd8\x03\n" +
-	"\x0fProviderService\x12J\n" +
-	"\vGetProvider\x12\x1c.admin.v1.GetProviderRequest\x1a\x1d.admin.v1.GetProviderResponse\x12_\n" +
-	"\x12GetDefaultProvider\x12#.admin.v1.GetDefaultProviderRequest\x1a$.admin.v1.GetDefaultProviderResponse\x12\\\n" +
-	"\x11GetProviderByKind\x12\".admin.v1.GetProviderByKindRequest\x1a#.admin.v1.GetProviderByKindResponse\x12V\n" +
-	"\x0fGetTaskProvider\x12 .admin.v1.GetTaskProviderRequest\x1a!.admin.v1.GetTaskProviderResponse\x12b\n" +
-	"\x13ListProviderCatalog\x12$.admin.v1.ListProviderCatalogRequest\x1a%.admin.v1.ListProviderCatalogResponse2\xcf\x02\n" +
+	"\x1bDeleteReviewedAssetResponse2\xcf\x02\n" +
 	"\x14ConfigurationService\x12G\n" +
 	"\n" +
 	"ListSkills\x12\x1b.admin.v1.ListSkillsRequest\x1a\x1c.admin.v1.ListSkillsResponse\x12A\n" +
@@ -4642,200 +3644,156 @@ func file_admin_v1_admin_proto_rawDescGZIP() []byte {
 	return file_admin_v1_admin_proto_rawDescData
 }
 
-var file_admin_v1_admin_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_admin_v1_admin_proto_msgTypes = make([]protoimpl.MessageInfo, 67)
+var file_admin_v1_admin_proto_msgTypes = make([]protoimpl.MessageInfo, 54)
 var file_admin_v1_admin_proto_goTypes = []any{
-	(ProviderKind)(0),                                  // 0: admin.v1.ProviderKind
-	(ResponsesDialect)(0),                              // 1: admin.v1.ResponsesDialect
-	(PricingUnit)(0),                                   // 2: admin.v1.PricingUnit
-	(*ProviderPricing)(nil),                            // 3: admin.v1.ProviderPricing
-	(*ModelProvider)(nil),                              // 4: admin.v1.ModelProvider
-	(*ProviderCatalogItem)(nil),                        // 5: admin.v1.ProviderCatalogItem
-	(*GetProviderRequest)(nil),                         // 6: admin.v1.GetProviderRequest
-	(*GetProviderResponse)(nil),                        // 7: admin.v1.GetProviderResponse
-	(*GetDefaultProviderRequest)(nil),                  // 8: admin.v1.GetDefaultProviderRequest
-	(*GetDefaultProviderResponse)(nil),                 // 9: admin.v1.GetDefaultProviderResponse
-	(*GetProviderByKindRequest)(nil),                   // 10: admin.v1.GetProviderByKindRequest
-	(*GetProviderByKindResponse)(nil),                  // 11: admin.v1.GetProviderByKindResponse
-	(*GetTaskProviderRequest)(nil),                     // 12: admin.v1.GetTaskProviderRequest
-	(*GetTaskProviderResponse)(nil),                    // 13: admin.v1.GetTaskProviderResponse
-	(*ListProviderCatalogRequest)(nil),                 // 14: admin.v1.ListProviderCatalogRequest
-	(*ListProviderCatalogResponse)(nil),                // 15: admin.v1.ListProviderCatalogResponse
-	(*SkillSummary)(nil),                               // 16: admin.v1.SkillSummary
-	(*ListSkillsRequest)(nil),                          // 17: admin.v1.ListSkillsRequest
-	(*ListSkillsResponse)(nil),                         // 18: admin.v1.ListSkillsResponse
-	(*Skill)(nil),                                      // 19: admin.v1.Skill
-	(*SkillFile)(nil),                                  // 20: admin.v1.SkillFile
-	(*GetSkillRequest)(nil),                            // 21: admin.v1.GetSkillRequest
-	(*GetSkillResponse)(nil),                           // 22: admin.v1.GetSkillResponse
-	(*GetSkillFileRequest)(nil),                        // 23: admin.v1.GetSkillFileRequest
-	(*GetSkillFileResponse)(nil),                       // 24: admin.v1.GetSkillFileResponse
-	(*CanvasModelSelection)(nil),                       // 25: admin.v1.CanvasModelSelection
-	(*CanvasDefaults)(nil),                             // 26: admin.v1.CanvasDefaults
-	(*CanvasSettings)(nil),                             // 27: admin.v1.CanvasSettings
-	(*GetCanvasSettingsRequest)(nil),                   // 28: admin.v1.GetCanvasSettingsRequest
-	(*GetCanvasSettingsResponse)(nil),                  // 29: admin.v1.GetCanvasSettingsResponse
-	(*ListAgentPluginsRequest)(nil),                    // 30: admin.v1.ListAgentPluginsRequest
-	(*ListAgentPluginsResponse)(nil),                   // 31: admin.v1.ListAgentPluginsResponse
-	(*AgentPluginCatalogItem)(nil),                     // 32: admin.v1.AgentPluginCatalogItem
-	(*AgentPluginActivation)(nil),                      // 33: admin.v1.AgentPluginActivation
-	(*GetAgentPluginRuntimeConfigurationRequest)(nil),  // 34: admin.v1.GetAgentPluginRuntimeConfigurationRequest
-	(*AgentPluginRuntimeConfigurationEntry)(nil),       // 35: admin.v1.AgentPluginRuntimeConfigurationEntry
-	(*GetAgentPluginRuntimeConfigurationResponse)(nil), // 36: admin.v1.GetAgentPluginRuntimeConfigurationResponse
-	(*ResolveAgentPluginsRequest)(nil),                 // 37: admin.v1.ResolveAgentPluginsRequest
-	(*AgentPluginToolPolicy)(nil),                      // 38: admin.v1.AgentPluginToolPolicy
-	(*AgentPluginToolPlanning)(nil),                    // 39: admin.v1.AgentPluginToolPlanning
-	(*AgentPluginMCPTool)(nil),                         // 40: admin.v1.AgentPluginMCPTool
-	(*AgentPluginMCPServer)(nil),                       // 41: admin.v1.AgentPluginMCPServer
-	(*AgentPluginSkillContribution)(nil),               // 42: admin.v1.AgentPluginSkillContribution
-	(*AgentPluginManifest)(nil),                        // 43: admin.v1.AgentPluginManifest
-	(*ResolvedAgentPlugin)(nil),                        // 44: admin.v1.ResolvedAgentPlugin
-	(*AgentPluginConnectionGrant)(nil),                 // 45: admin.v1.AgentPluginConnectionGrant
-	(*ResolvedAgentPluginSnapshot)(nil),                // 46: admin.v1.ResolvedAgentPluginSnapshot
-	(*ResolveAgentPluginsResponse)(nil),                // 47: admin.v1.ResolveAgentPluginsResponse
-	(*BenefitPackage)(nil),                             // 48: admin.v1.BenefitPackage
-	(*ListAvailableBenefitPackagesRequest)(nil),        // 49: admin.v1.ListAvailableBenefitPackagesRequest
-	(*ListAvailableBenefitPackagesResponse)(nil),       // 50: admin.v1.ListAvailableBenefitPackagesResponse
-	(*ReviewReservation)(nil),                          // 51: admin.v1.ReviewReservation
-	(*ReserveReviewResponse)(nil),                      // 52: admin.v1.ReserveReviewResponse
-	(*ReserveReviewRequest)(nil),                       // 53: admin.v1.ReserveReviewRequest
-	(*TransitionReviewRequest)(nil),                    // 54: admin.v1.TransitionReviewRequest
-	(*TransitionReviewResponse)(nil),                   // 55: admin.v1.TransitionReviewResponse
-	(*ReviewCleanup)(nil),                              // 56: admin.v1.ReviewCleanup
-	(*BeginReviewCleanupResponse)(nil),                 // 57: admin.v1.BeginReviewCleanupResponse
-	(*BeginReviewCleanupRequest)(nil),                  // 58: admin.v1.BeginReviewCleanupRequest
-	(*CompleteReviewCleanupRequest)(nil),               // 59: admin.v1.CompleteReviewCleanupRequest
-	(*CompleteReviewCleanupResponse)(nil),              // 60: admin.v1.CompleteReviewCleanupResponse
-	(*ReviewedAsset)(nil),                              // 61: admin.v1.ReviewedAsset
-	(*SubmitReviewedAssetRequest)(nil),                 // 62: admin.v1.SubmitReviewedAssetRequest
-	(*SubmitReviewedAssetResponse)(nil),                // 63: admin.v1.SubmitReviewedAssetResponse
-	(*GetReviewedAssetRequest)(nil),                    // 64: admin.v1.GetReviewedAssetRequest
-	(*GetReviewedAssetResponse)(nil),                   // 65: admin.v1.GetReviewedAssetResponse
-	(*DeleteReviewedAssetRequest)(nil),                 // 66: admin.v1.DeleteReviewedAssetRequest
-	(*DeleteReviewedAssetResponse)(nil),                // 67: admin.v1.DeleteReviewedAssetResponse
-	nil,                                                // 68: admin.v1.AgentPluginActivation.BindingsEntry
-	nil,                                                // 69: admin.v1.AgentPluginConnectionGrant.HeadersEntry
-	(*v1.ActorContext)(nil),                            // 70: common.v1.ActorContext
-	(*structpb.Struct)(nil),                            // 71: google.protobuf.Struct
-	(*timestamppb.Timestamp)(nil),                      // 72: google.protobuf.Timestamp
+	(*SkillSummary)(nil),                               // 0: admin.v1.SkillSummary
+	(*ListSkillsRequest)(nil),                          // 1: admin.v1.ListSkillsRequest
+	(*ListSkillsResponse)(nil),                         // 2: admin.v1.ListSkillsResponse
+	(*Skill)(nil),                                      // 3: admin.v1.Skill
+	(*SkillFile)(nil),                                  // 4: admin.v1.SkillFile
+	(*GetSkillRequest)(nil),                            // 5: admin.v1.GetSkillRequest
+	(*GetSkillResponse)(nil),                           // 6: admin.v1.GetSkillResponse
+	(*GetSkillFileRequest)(nil),                        // 7: admin.v1.GetSkillFileRequest
+	(*GetSkillFileResponse)(nil),                       // 8: admin.v1.GetSkillFileResponse
+	(*CanvasModelSelection)(nil),                       // 9: admin.v1.CanvasModelSelection
+	(*CanvasDefaults)(nil),                             // 10: admin.v1.CanvasDefaults
+	(*CanvasSettings)(nil),                             // 11: admin.v1.CanvasSettings
+	(*GetCanvasSettingsRequest)(nil),                   // 12: admin.v1.GetCanvasSettingsRequest
+	(*GetCanvasSettingsResponse)(nil),                  // 13: admin.v1.GetCanvasSettingsResponse
+	(*ListAgentPluginsRequest)(nil),                    // 14: admin.v1.ListAgentPluginsRequest
+	(*ListAgentPluginsResponse)(nil),                   // 15: admin.v1.ListAgentPluginsResponse
+	(*AgentPluginCatalogItem)(nil),                     // 16: admin.v1.AgentPluginCatalogItem
+	(*AgentPluginActivation)(nil),                      // 17: admin.v1.AgentPluginActivation
+	(*GetAgentPluginRuntimeConfigurationRequest)(nil),  // 18: admin.v1.GetAgentPluginRuntimeConfigurationRequest
+	(*AgentPluginRuntimeConfigurationEntry)(nil),       // 19: admin.v1.AgentPluginRuntimeConfigurationEntry
+	(*GetAgentPluginRuntimeConfigurationResponse)(nil), // 20: admin.v1.GetAgentPluginRuntimeConfigurationResponse
+	(*ResolveAgentPluginsRequest)(nil),                 // 21: admin.v1.ResolveAgentPluginsRequest
+	(*AgentPluginToolPolicy)(nil),                      // 22: admin.v1.AgentPluginToolPolicy
+	(*AgentPluginToolPlanning)(nil),                    // 23: admin.v1.AgentPluginToolPlanning
+	(*AgentPluginMCPTool)(nil),                         // 24: admin.v1.AgentPluginMCPTool
+	(*AgentPluginMCPServer)(nil),                       // 25: admin.v1.AgentPluginMCPServer
+	(*AgentPluginSkillContribution)(nil),               // 26: admin.v1.AgentPluginSkillContribution
+	(*AgentPluginManifest)(nil),                        // 27: admin.v1.AgentPluginManifest
+	(*ResolvedAgentPlugin)(nil),                        // 28: admin.v1.ResolvedAgentPlugin
+	(*AgentPluginConnectionGrant)(nil),                 // 29: admin.v1.AgentPluginConnectionGrant
+	(*ResolvedAgentPluginSnapshot)(nil),                // 30: admin.v1.ResolvedAgentPluginSnapshot
+	(*ResolveAgentPluginsResponse)(nil),                // 31: admin.v1.ResolveAgentPluginsResponse
+	(*BenefitPackage)(nil),                             // 32: admin.v1.BenefitPackage
+	(*ListAvailableBenefitPackagesRequest)(nil),        // 33: admin.v1.ListAvailableBenefitPackagesRequest
+	(*ListAvailableBenefitPackagesResponse)(nil),       // 34: admin.v1.ListAvailableBenefitPackagesResponse
+	(*ReviewReservation)(nil),                          // 35: admin.v1.ReviewReservation
+	(*ReserveReviewResponse)(nil),                      // 36: admin.v1.ReserveReviewResponse
+	(*ReserveReviewRequest)(nil),                       // 37: admin.v1.ReserveReviewRequest
+	(*TransitionReviewRequest)(nil),                    // 38: admin.v1.TransitionReviewRequest
+	(*TransitionReviewResponse)(nil),                   // 39: admin.v1.TransitionReviewResponse
+	(*ReviewCleanup)(nil),                              // 40: admin.v1.ReviewCleanup
+	(*BeginReviewCleanupResponse)(nil),                 // 41: admin.v1.BeginReviewCleanupResponse
+	(*BeginReviewCleanupRequest)(nil),                  // 42: admin.v1.BeginReviewCleanupRequest
+	(*CompleteReviewCleanupRequest)(nil),               // 43: admin.v1.CompleteReviewCleanupRequest
+	(*CompleteReviewCleanupResponse)(nil),              // 44: admin.v1.CompleteReviewCleanupResponse
+	(*ReviewedAsset)(nil),                              // 45: admin.v1.ReviewedAsset
+	(*SubmitReviewedAssetRequest)(nil),                 // 46: admin.v1.SubmitReviewedAssetRequest
+	(*SubmitReviewedAssetResponse)(nil),                // 47: admin.v1.SubmitReviewedAssetResponse
+	(*GetReviewedAssetRequest)(nil),                    // 48: admin.v1.GetReviewedAssetRequest
+	(*GetReviewedAssetResponse)(nil),                   // 49: admin.v1.GetReviewedAssetResponse
+	(*DeleteReviewedAssetRequest)(nil),                 // 50: admin.v1.DeleteReviewedAssetRequest
+	(*DeleteReviewedAssetResponse)(nil),                // 51: admin.v1.DeleteReviewedAssetResponse
+	nil,                                                // 52: admin.v1.AgentPluginActivation.BindingsEntry
+	nil,                                                // 53: admin.v1.AgentPluginConnectionGrant.HeadersEntry
+	(*v1.ActorContext)(nil),                            // 54: common.v1.ActorContext
+	(*structpb.Struct)(nil),                            // 55: google.protobuf.Struct
+	(*timestamppb.Timestamp)(nil),                      // 56: google.protobuf.Timestamp
 }
 var file_admin_v1_admin_proto_depIdxs = []int32{
-	2,  // 0: admin.v1.ProviderPricing.unit:type_name -> admin.v1.PricingUnit
-	0,  // 1: admin.v1.ModelProvider.provider_kind:type_name -> admin.v1.ProviderKind
-	1,  // 2: admin.v1.ModelProvider.responses_dialect:type_name -> admin.v1.ResponsesDialect
-	3,  // 3: admin.v1.ModelProvider.pricing:type_name -> admin.v1.ProviderPricing
-	0,  // 4: admin.v1.ProviderCatalogItem.provider_kind:type_name -> admin.v1.ProviderKind
-	3,  // 5: admin.v1.ProviderCatalogItem.pricing:type_name -> admin.v1.ProviderPricing
-	70, // 6: admin.v1.GetProviderRequest.actor:type_name -> common.v1.ActorContext
-	4,  // 7: admin.v1.GetProviderResponse.provider:type_name -> admin.v1.ModelProvider
-	70, // 8: admin.v1.GetDefaultProviderRequest.actor:type_name -> common.v1.ActorContext
-	4,  // 9: admin.v1.GetDefaultProviderResponse.provider:type_name -> admin.v1.ModelProvider
-	70, // 10: admin.v1.GetProviderByKindRequest.actor:type_name -> common.v1.ActorContext
-	0,  // 11: admin.v1.GetProviderByKindRequest.kind:type_name -> admin.v1.ProviderKind
-	4,  // 12: admin.v1.GetProviderByKindResponse.provider:type_name -> admin.v1.ModelProvider
-	70, // 13: admin.v1.GetTaskProviderRequest.actor:type_name -> common.v1.ActorContext
-	4,  // 14: admin.v1.GetTaskProviderResponse.provider:type_name -> admin.v1.ModelProvider
-	70, // 15: admin.v1.ListProviderCatalogRequest.actor:type_name -> common.v1.ActorContext
-	5,  // 16: admin.v1.ListProviderCatalogResponse.providers:type_name -> admin.v1.ProviderCatalogItem
-	70, // 17: admin.v1.ListSkillsRequest.actor:type_name -> common.v1.ActorContext
-	16, // 18: admin.v1.ListSkillsResponse.skills:type_name -> admin.v1.SkillSummary
-	70, // 19: admin.v1.GetSkillRequest.actor:type_name -> common.v1.ActorContext
-	19, // 20: admin.v1.GetSkillResponse.skill:type_name -> admin.v1.Skill
-	70, // 21: admin.v1.GetSkillFileRequest.actor:type_name -> common.v1.ActorContext
-	20, // 22: admin.v1.GetSkillFileResponse.file:type_name -> admin.v1.SkillFile
-	71, // 23: admin.v1.CanvasModelSelection.parameters:type_name -> google.protobuf.Struct
-	25, // 24: admin.v1.CanvasDefaults.inference:type_name -> admin.v1.CanvasModelSelection
-	25, // 25: admin.v1.CanvasDefaults.image:type_name -> admin.v1.CanvasModelSelection
-	25, // 26: admin.v1.CanvasDefaults.video:type_name -> admin.v1.CanvasModelSelection
-	26, // 27: admin.v1.CanvasSettings.defaults:type_name -> admin.v1.CanvasDefaults
-	70, // 28: admin.v1.GetCanvasSettingsRequest.actor:type_name -> common.v1.ActorContext
-	27, // 29: admin.v1.GetCanvasSettingsResponse.settings:type_name -> admin.v1.CanvasSettings
-	70, // 30: admin.v1.ListAgentPluginsRequest.actor:type_name -> common.v1.ActorContext
-	32, // 31: admin.v1.ListAgentPluginsResponse.plugins:type_name -> admin.v1.AgentPluginCatalogItem
-	43, // 32: admin.v1.AgentPluginCatalogItem.latest_release:type_name -> admin.v1.AgentPluginManifest
-	68, // 33: admin.v1.AgentPluginActivation.bindings:type_name -> admin.v1.AgentPluginActivation.BindingsEntry
-	70, // 34: admin.v1.GetAgentPluginRuntimeConfigurationRequest.actor:type_name -> common.v1.ActorContext
-	35, // 35: admin.v1.GetAgentPluginRuntimeConfigurationResponse.plugins:type_name -> admin.v1.AgentPluginRuntimeConfigurationEntry
-	70, // 36: admin.v1.ResolveAgentPluginsRequest.actor:type_name -> common.v1.ActorContext
-	33, // 37: admin.v1.ResolveAgentPluginsRequest.activations:type_name -> admin.v1.AgentPluginActivation
-	71, // 38: admin.v1.AgentPluginToolPolicy.source_projection:type_name -> google.protobuf.Struct
-	71, // 39: admin.v1.AgentPluginMCPTool.input_schema:type_name -> google.protobuf.Struct
-	71, // 40: admin.v1.AgentPluginMCPTool.output_schema:type_name -> google.protobuf.Struct
-	38, // 41: admin.v1.AgentPluginMCPTool.policy:type_name -> admin.v1.AgentPluginToolPolicy
-	39, // 42: admin.v1.AgentPluginMCPTool.planning:type_name -> admin.v1.AgentPluginToolPlanning
-	40, // 43: admin.v1.AgentPluginMCPServer.tools:type_name -> admin.v1.AgentPluginMCPTool
-	41, // 44: admin.v1.AgentPluginManifest.mcp_servers:type_name -> admin.v1.AgentPluginMCPServer
-	42, // 45: admin.v1.AgentPluginManifest.skills:type_name -> admin.v1.AgentPluginSkillContribution
-	43, // 46: admin.v1.ResolvedAgentPlugin.manifest:type_name -> admin.v1.AgentPluginManifest
-	33, // 47: admin.v1.ResolvedAgentPlugin.activation:type_name -> admin.v1.AgentPluginActivation
-	69, // 48: admin.v1.AgentPluginConnectionGrant.headers:type_name -> admin.v1.AgentPluginConnectionGrant.HeadersEntry
-	72, // 49: admin.v1.AgentPluginConnectionGrant.expires_at:type_name -> google.protobuf.Timestamp
-	72, // 50: admin.v1.ResolvedAgentPluginSnapshot.resolved_at:type_name -> google.protobuf.Timestamp
-	44, // 51: admin.v1.ResolvedAgentPluginSnapshot.plugins:type_name -> admin.v1.ResolvedAgentPlugin
-	45, // 52: admin.v1.ResolvedAgentPluginSnapshot.connection_grants:type_name -> admin.v1.AgentPluginConnectionGrant
-	46, // 53: admin.v1.ResolveAgentPluginsResponse.snapshot:type_name -> admin.v1.ResolvedAgentPluginSnapshot
-	72, // 54: admin.v1.BenefitPackage.created_at:type_name -> google.protobuf.Timestamp
-	72, // 55: admin.v1.BenefitPackage.updated_at:type_name -> google.protobuf.Timestamp
-	70, // 56: admin.v1.ListAvailableBenefitPackagesRequest.actor:type_name -> common.v1.ActorContext
-	48, // 57: admin.v1.ListAvailableBenefitPackagesResponse.packages:type_name -> admin.v1.BenefitPackage
-	51, // 58: admin.v1.ReserveReviewResponse.reservation:type_name -> admin.v1.ReviewReservation
-	70, // 59: admin.v1.ReserveReviewRequest.actor:type_name -> common.v1.ActorContext
-	70, // 60: admin.v1.TransitionReviewRequest.actor:type_name -> common.v1.ActorContext
-	51, // 61: admin.v1.TransitionReviewResponse.reservation:type_name -> admin.v1.ReviewReservation
-	56, // 62: admin.v1.BeginReviewCleanupResponse.cleanup:type_name -> admin.v1.ReviewCleanup
-	70, // 63: admin.v1.BeginReviewCleanupRequest.actor:type_name -> common.v1.ActorContext
-	70, // 64: admin.v1.CompleteReviewCleanupRequest.actor:type_name -> common.v1.ActorContext
-	56, // 65: admin.v1.CompleteReviewCleanupResponse.cleanup:type_name -> admin.v1.ReviewCleanup
-	70, // 66: admin.v1.SubmitReviewedAssetRequest.actor:type_name -> common.v1.ActorContext
-	61, // 67: admin.v1.SubmitReviewedAssetResponse.asset:type_name -> admin.v1.ReviewedAsset
-	70, // 68: admin.v1.GetReviewedAssetRequest.actor:type_name -> common.v1.ActorContext
-	61, // 69: admin.v1.GetReviewedAssetResponse.asset:type_name -> admin.v1.ReviewedAsset
-	70, // 70: admin.v1.DeleteReviewedAssetRequest.actor:type_name -> common.v1.ActorContext
-	6,  // 71: admin.v1.ProviderService.GetProvider:input_type -> admin.v1.GetProviderRequest
-	8,  // 72: admin.v1.ProviderService.GetDefaultProvider:input_type -> admin.v1.GetDefaultProviderRequest
-	10, // 73: admin.v1.ProviderService.GetProviderByKind:input_type -> admin.v1.GetProviderByKindRequest
-	12, // 74: admin.v1.ProviderService.GetTaskProvider:input_type -> admin.v1.GetTaskProviderRequest
-	14, // 75: admin.v1.ProviderService.ListProviderCatalog:input_type -> admin.v1.ListProviderCatalogRequest
-	17, // 76: admin.v1.ConfigurationService.ListSkills:input_type -> admin.v1.ListSkillsRequest
-	21, // 77: admin.v1.ConfigurationService.GetSkill:input_type -> admin.v1.GetSkillRequest
-	23, // 78: admin.v1.ConfigurationService.GetSkillFile:input_type -> admin.v1.GetSkillFileRequest
-	28, // 79: admin.v1.ConfigurationService.GetCanvasSettings:input_type -> admin.v1.GetCanvasSettingsRequest
-	49, // 80: admin.v1.BenefitPackageService.ListAvailableBenefitPackages:input_type -> admin.v1.ListAvailableBenefitPackagesRequest
-	53, // 81: admin.v1.BenefitPackageService.ReserveReview:input_type -> admin.v1.ReserveReviewRequest
-	54, // 82: admin.v1.BenefitPackageService.TransitionReview:input_type -> admin.v1.TransitionReviewRequest
-	58, // 83: admin.v1.BenefitPackageService.BeginReviewCleanup:input_type -> admin.v1.BeginReviewCleanupRequest
-	59, // 84: admin.v1.BenefitPackageService.CompleteReviewCleanup:input_type -> admin.v1.CompleteReviewCleanupRequest
-	62, // 85: admin.v1.BenefitPackageService.SubmitReviewedAsset:input_type -> admin.v1.SubmitReviewedAssetRequest
-	64, // 86: admin.v1.BenefitPackageService.GetReviewedAsset:input_type -> admin.v1.GetReviewedAssetRequest
-	66, // 87: admin.v1.BenefitPackageService.DeleteReviewedAsset:input_type -> admin.v1.DeleteReviewedAssetRequest
-	30, // 88: admin.v1.AgentPluginService.ListAgentPlugins:input_type -> admin.v1.ListAgentPluginsRequest
-	34, // 89: admin.v1.AgentPluginService.GetAgentPluginRuntimeConfiguration:input_type -> admin.v1.GetAgentPluginRuntimeConfigurationRequest
-	37, // 90: admin.v1.AgentPluginService.ResolveAgentPlugins:input_type -> admin.v1.ResolveAgentPluginsRequest
-	7,  // 91: admin.v1.ProviderService.GetProvider:output_type -> admin.v1.GetProviderResponse
-	9,  // 92: admin.v1.ProviderService.GetDefaultProvider:output_type -> admin.v1.GetDefaultProviderResponse
-	11, // 93: admin.v1.ProviderService.GetProviderByKind:output_type -> admin.v1.GetProviderByKindResponse
-	13, // 94: admin.v1.ProviderService.GetTaskProvider:output_type -> admin.v1.GetTaskProviderResponse
-	15, // 95: admin.v1.ProviderService.ListProviderCatalog:output_type -> admin.v1.ListProviderCatalogResponse
-	18, // 96: admin.v1.ConfigurationService.ListSkills:output_type -> admin.v1.ListSkillsResponse
-	22, // 97: admin.v1.ConfigurationService.GetSkill:output_type -> admin.v1.GetSkillResponse
-	24, // 98: admin.v1.ConfigurationService.GetSkillFile:output_type -> admin.v1.GetSkillFileResponse
-	29, // 99: admin.v1.ConfigurationService.GetCanvasSettings:output_type -> admin.v1.GetCanvasSettingsResponse
-	50, // 100: admin.v1.BenefitPackageService.ListAvailableBenefitPackages:output_type -> admin.v1.ListAvailableBenefitPackagesResponse
-	52, // 101: admin.v1.BenefitPackageService.ReserveReview:output_type -> admin.v1.ReserveReviewResponse
-	55, // 102: admin.v1.BenefitPackageService.TransitionReview:output_type -> admin.v1.TransitionReviewResponse
-	57, // 103: admin.v1.BenefitPackageService.BeginReviewCleanup:output_type -> admin.v1.BeginReviewCleanupResponse
-	60, // 104: admin.v1.BenefitPackageService.CompleteReviewCleanup:output_type -> admin.v1.CompleteReviewCleanupResponse
-	63, // 105: admin.v1.BenefitPackageService.SubmitReviewedAsset:output_type -> admin.v1.SubmitReviewedAssetResponse
-	65, // 106: admin.v1.BenefitPackageService.GetReviewedAsset:output_type -> admin.v1.GetReviewedAssetResponse
-	67, // 107: admin.v1.BenefitPackageService.DeleteReviewedAsset:output_type -> admin.v1.DeleteReviewedAssetResponse
-	31, // 108: admin.v1.AgentPluginService.ListAgentPlugins:output_type -> admin.v1.ListAgentPluginsResponse
-	36, // 109: admin.v1.AgentPluginService.GetAgentPluginRuntimeConfiguration:output_type -> admin.v1.GetAgentPluginRuntimeConfigurationResponse
-	47, // 110: admin.v1.AgentPluginService.ResolveAgentPlugins:output_type -> admin.v1.ResolveAgentPluginsResponse
-	91, // [91:111] is the sub-list for method output_type
-	71, // [71:91] is the sub-list for method input_type
-	71, // [71:71] is the sub-list for extension type_name
-	71, // [71:71] is the sub-list for extension extendee
-	0,  // [0:71] is the sub-list for field type_name
+	54, // 0: admin.v1.ListSkillsRequest.actor:type_name -> common.v1.ActorContext
+	0,  // 1: admin.v1.ListSkillsResponse.skills:type_name -> admin.v1.SkillSummary
+	54, // 2: admin.v1.GetSkillRequest.actor:type_name -> common.v1.ActorContext
+	3,  // 3: admin.v1.GetSkillResponse.skill:type_name -> admin.v1.Skill
+	54, // 4: admin.v1.GetSkillFileRequest.actor:type_name -> common.v1.ActorContext
+	4,  // 5: admin.v1.GetSkillFileResponse.file:type_name -> admin.v1.SkillFile
+	55, // 6: admin.v1.CanvasModelSelection.parameters:type_name -> google.protobuf.Struct
+	9,  // 7: admin.v1.CanvasDefaults.inference:type_name -> admin.v1.CanvasModelSelection
+	9,  // 8: admin.v1.CanvasDefaults.image:type_name -> admin.v1.CanvasModelSelection
+	9,  // 9: admin.v1.CanvasDefaults.video:type_name -> admin.v1.CanvasModelSelection
+	10, // 10: admin.v1.CanvasSettings.defaults:type_name -> admin.v1.CanvasDefaults
+	54, // 11: admin.v1.GetCanvasSettingsRequest.actor:type_name -> common.v1.ActorContext
+	11, // 12: admin.v1.GetCanvasSettingsResponse.settings:type_name -> admin.v1.CanvasSettings
+	54, // 13: admin.v1.ListAgentPluginsRequest.actor:type_name -> common.v1.ActorContext
+	16, // 14: admin.v1.ListAgentPluginsResponse.plugins:type_name -> admin.v1.AgentPluginCatalogItem
+	27, // 15: admin.v1.AgentPluginCatalogItem.latest_release:type_name -> admin.v1.AgentPluginManifest
+	52, // 16: admin.v1.AgentPluginActivation.bindings:type_name -> admin.v1.AgentPluginActivation.BindingsEntry
+	54, // 17: admin.v1.GetAgentPluginRuntimeConfigurationRequest.actor:type_name -> common.v1.ActorContext
+	19, // 18: admin.v1.GetAgentPluginRuntimeConfigurationResponse.plugins:type_name -> admin.v1.AgentPluginRuntimeConfigurationEntry
+	54, // 19: admin.v1.ResolveAgentPluginsRequest.actor:type_name -> common.v1.ActorContext
+	17, // 20: admin.v1.ResolveAgentPluginsRequest.activations:type_name -> admin.v1.AgentPluginActivation
+	55, // 21: admin.v1.AgentPluginToolPolicy.source_projection:type_name -> google.protobuf.Struct
+	55, // 22: admin.v1.AgentPluginMCPTool.input_schema:type_name -> google.protobuf.Struct
+	55, // 23: admin.v1.AgentPluginMCPTool.output_schema:type_name -> google.protobuf.Struct
+	22, // 24: admin.v1.AgentPluginMCPTool.policy:type_name -> admin.v1.AgentPluginToolPolicy
+	23, // 25: admin.v1.AgentPluginMCPTool.planning:type_name -> admin.v1.AgentPluginToolPlanning
+	24, // 26: admin.v1.AgentPluginMCPServer.tools:type_name -> admin.v1.AgentPluginMCPTool
+	25, // 27: admin.v1.AgentPluginManifest.mcp_servers:type_name -> admin.v1.AgentPluginMCPServer
+	26, // 28: admin.v1.AgentPluginManifest.skills:type_name -> admin.v1.AgentPluginSkillContribution
+	27, // 29: admin.v1.ResolvedAgentPlugin.manifest:type_name -> admin.v1.AgentPluginManifest
+	17, // 30: admin.v1.ResolvedAgentPlugin.activation:type_name -> admin.v1.AgentPluginActivation
+	53, // 31: admin.v1.AgentPluginConnectionGrant.headers:type_name -> admin.v1.AgentPluginConnectionGrant.HeadersEntry
+	56, // 32: admin.v1.AgentPluginConnectionGrant.expires_at:type_name -> google.protobuf.Timestamp
+	56, // 33: admin.v1.ResolvedAgentPluginSnapshot.resolved_at:type_name -> google.protobuf.Timestamp
+	28, // 34: admin.v1.ResolvedAgentPluginSnapshot.plugins:type_name -> admin.v1.ResolvedAgentPlugin
+	29, // 35: admin.v1.ResolvedAgentPluginSnapshot.connection_grants:type_name -> admin.v1.AgentPluginConnectionGrant
+	30, // 36: admin.v1.ResolveAgentPluginsResponse.snapshot:type_name -> admin.v1.ResolvedAgentPluginSnapshot
+	56, // 37: admin.v1.BenefitPackage.created_at:type_name -> google.protobuf.Timestamp
+	56, // 38: admin.v1.BenefitPackage.updated_at:type_name -> google.protobuf.Timestamp
+	54, // 39: admin.v1.ListAvailableBenefitPackagesRequest.actor:type_name -> common.v1.ActorContext
+	32, // 40: admin.v1.ListAvailableBenefitPackagesResponse.packages:type_name -> admin.v1.BenefitPackage
+	35, // 41: admin.v1.ReserveReviewResponse.reservation:type_name -> admin.v1.ReviewReservation
+	54, // 42: admin.v1.ReserveReviewRequest.actor:type_name -> common.v1.ActorContext
+	54, // 43: admin.v1.TransitionReviewRequest.actor:type_name -> common.v1.ActorContext
+	35, // 44: admin.v1.TransitionReviewResponse.reservation:type_name -> admin.v1.ReviewReservation
+	40, // 45: admin.v1.BeginReviewCleanupResponse.cleanup:type_name -> admin.v1.ReviewCleanup
+	54, // 46: admin.v1.BeginReviewCleanupRequest.actor:type_name -> common.v1.ActorContext
+	54, // 47: admin.v1.CompleteReviewCleanupRequest.actor:type_name -> common.v1.ActorContext
+	40, // 48: admin.v1.CompleteReviewCleanupResponse.cleanup:type_name -> admin.v1.ReviewCleanup
+	54, // 49: admin.v1.SubmitReviewedAssetRequest.actor:type_name -> common.v1.ActorContext
+	45, // 50: admin.v1.SubmitReviewedAssetResponse.asset:type_name -> admin.v1.ReviewedAsset
+	54, // 51: admin.v1.GetReviewedAssetRequest.actor:type_name -> common.v1.ActorContext
+	45, // 52: admin.v1.GetReviewedAssetResponse.asset:type_name -> admin.v1.ReviewedAsset
+	54, // 53: admin.v1.DeleteReviewedAssetRequest.actor:type_name -> common.v1.ActorContext
+	1,  // 54: admin.v1.ConfigurationService.ListSkills:input_type -> admin.v1.ListSkillsRequest
+	5,  // 55: admin.v1.ConfigurationService.GetSkill:input_type -> admin.v1.GetSkillRequest
+	7,  // 56: admin.v1.ConfigurationService.GetSkillFile:input_type -> admin.v1.GetSkillFileRequest
+	12, // 57: admin.v1.ConfigurationService.GetCanvasSettings:input_type -> admin.v1.GetCanvasSettingsRequest
+	33, // 58: admin.v1.BenefitPackageService.ListAvailableBenefitPackages:input_type -> admin.v1.ListAvailableBenefitPackagesRequest
+	37, // 59: admin.v1.BenefitPackageService.ReserveReview:input_type -> admin.v1.ReserveReviewRequest
+	38, // 60: admin.v1.BenefitPackageService.TransitionReview:input_type -> admin.v1.TransitionReviewRequest
+	42, // 61: admin.v1.BenefitPackageService.BeginReviewCleanup:input_type -> admin.v1.BeginReviewCleanupRequest
+	43, // 62: admin.v1.BenefitPackageService.CompleteReviewCleanup:input_type -> admin.v1.CompleteReviewCleanupRequest
+	46, // 63: admin.v1.BenefitPackageService.SubmitReviewedAsset:input_type -> admin.v1.SubmitReviewedAssetRequest
+	48, // 64: admin.v1.BenefitPackageService.GetReviewedAsset:input_type -> admin.v1.GetReviewedAssetRequest
+	50, // 65: admin.v1.BenefitPackageService.DeleteReviewedAsset:input_type -> admin.v1.DeleteReviewedAssetRequest
+	14, // 66: admin.v1.AgentPluginService.ListAgentPlugins:input_type -> admin.v1.ListAgentPluginsRequest
+	18, // 67: admin.v1.AgentPluginService.GetAgentPluginRuntimeConfiguration:input_type -> admin.v1.GetAgentPluginRuntimeConfigurationRequest
+	21, // 68: admin.v1.AgentPluginService.ResolveAgentPlugins:input_type -> admin.v1.ResolveAgentPluginsRequest
+	2,  // 69: admin.v1.ConfigurationService.ListSkills:output_type -> admin.v1.ListSkillsResponse
+	6,  // 70: admin.v1.ConfigurationService.GetSkill:output_type -> admin.v1.GetSkillResponse
+	8,  // 71: admin.v1.ConfigurationService.GetSkillFile:output_type -> admin.v1.GetSkillFileResponse
+	13, // 72: admin.v1.ConfigurationService.GetCanvasSettings:output_type -> admin.v1.GetCanvasSettingsResponse
+	34, // 73: admin.v1.BenefitPackageService.ListAvailableBenefitPackages:output_type -> admin.v1.ListAvailableBenefitPackagesResponse
+	36, // 74: admin.v1.BenefitPackageService.ReserveReview:output_type -> admin.v1.ReserveReviewResponse
+	39, // 75: admin.v1.BenefitPackageService.TransitionReview:output_type -> admin.v1.TransitionReviewResponse
+	41, // 76: admin.v1.BenefitPackageService.BeginReviewCleanup:output_type -> admin.v1.BeginReviewCleanupResponse
+	44, // 77: admin.v1.BenefitPackageService.CompleteReviewCleanup:output_type -> admin.v1.CompleteReviewCleanupResponse
+	47, // 78: admin.v1.BenefitPackageService.SubmitReviewedAsset:output_type -> admin.v1.SubmitReviewedAssetResponse
+	49, // 79: admin.v1.BenefitPackageService.GetReviewedAsset:output_type -> admin.v1.GetReviewedAssetResponse
+	51, // 80: admin.v1.BenefitPackageService.DeleteReviewedAsset:output_type -> admin.v1.DeleteReviewedAssetResponse
+	15, // 81: admin.v1.AgentPluginService.ListAgentPlugins:output_type -> admin.v1.ListAgentPluginsResponse
+	20, // 82: admin.v1.AgentPluginService.GetAgentPluginRuntimeConfiguration:output_type -> admin.v1.GetAgentPluginRuntimeConfigurationResponse
+	31, // 83: admin.v1.AgentPluginService.ResolveAgentPlugins:output_type -> admin.v1.ResolveAgentPluginsResponse
+	69, // [69:84] is the sub-list for method output_type
+	54, // [54:69] is the sub-list for method input_type
+	54, // [54:54] is the sub-list for extension type_name
+	54, // [54:54] is the sub-list for extension extendee
+	0,  // [0:54] is the sub-list for field type_name
 }
 
 func init() { file_admin_v1_admin_proto_init() }
@@ -4843,27 +3801,24 @@ func file_admin_v1_admin_proto_init() {
 	if File_admin_v1_admin_proto != nil {
 		return
 	}
-	file_admin_v1_admin_proto_msgTypes[1].OneofWrappers = []any{}
-	file_admin_v1_admin_proto_msgTypes[2].OneofWrappers = []any{}
-	file_admin_v1_admin_proto_msgTypes[17].OneofWrappers = []any{}
-	file_admin_v1_admin_proto_msgTypes[23].OneofWrappers = []any{}
-	file_admin_v1_admin_proto_msgTypes[35].OneofWrappers = []any{}
-	file_admin_v1_admin_proto_msgTypes[37].OneofWrappers = []any{}
-	file_admin_v1_admin_proto_msgTypes[42].OneofWrappers = []any{}
-	file_admin_v1_admin_proto_msgTypes[45].OneofWrappers = []any{}
+	file_admin_v1_admin_proto_msgTypes[4].OneofWrappers = []any{}
+	file_admin_v1_admin_proto_msgTypes[10].OneofWrappers = []any{}
+	file_admin_v1_admin_proto_msgTypes[22].OneofWrappers = []any{}
+	file_admin_v1_admin_proto_msgTypes[24].OneofWrappers = []any{}
+	file_admin_v1_admin_proto_msgTypes[29].OneofWrappers = []any{}
+	file_admin_v1_admin_proto_msgTypes[32].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_admin_v1_admin_proto_rawDesc), len(file_admin_v1_admin_proto_rawDesc)),
-			NumEnums:      3,
-			NumMessages:   67,
+			NumEnums:      0,
+			NumMessages:   54,
 			NumExtensions: 0,
-			NumServices:   4,
+			NumServices:   3,
 		},
 		GoTypes:           file_admin_v1_admin_proto_goTypes,
 		DependencyIndexes: file_admin_v1_admin_proto_depIdxs,
-		EnumInfos:         file_admin_v1_admin_proto_enumTypes,
 		MessageInfos:      file_admin_v1_admin_proto_msgTypes,
 	}.Build()
 	File_admin_v1_admin_proto = out.File

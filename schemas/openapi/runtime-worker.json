@@ -241,7 +241,7 @@
           "id",
           "model",
           "baseUrl",
-          "apiKey",
+          "accessToken",
           "contextWindow",
           "maxOutputTokens",
           "pricing",
@@ -261,7 +261,7 @@
             "type": "string",
             "format": "uri"
           },
-          "apiKey": {
+          "accessToken": {
             "type": "string",
             "minLength": 1,
             "writeOnly": true
@@ -650,7 +650,7 @@
     },
     "securitySchemes": {
       "internalToken": {
-        "type": "apiKey",
+        "type": "accessToken",
         "in": "header",
         "name": "X-Internal-Token"
       }

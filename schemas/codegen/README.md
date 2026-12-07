@@ -10,6 +10,13 @@ Run `cd apps/backend && just gen-proto`, or root `just sync`. Generated code is
 never edited by hand. Service adapters map generated wire messages to local
 application contracts; service domain models do not move into shared libraries.
 
+Proto generation is local and version-locked: Buf builds the descriptor request,
+the Go plugins run through `scripts/run-cached-go-tool.sh`, Python/pyi use the
+checksum-verified protoc release from `scripts/run-cached-protoc.sh`, and the
+Python gRPC/mypy plus TypeScript plugins come from the workspace uv/pnpm locks.
+Do not add BSR hosted plugins to `buf.gen.yaml`; repository sync must not depend
+on a remote code-execution service.
+
 OpenAPI remains the public browser/edge contract. Frontend clients are generated
 from `schemas/openapi/`. Admin's public Go HTTP server is design-first and uses
 `admin-server-codegen.json` only to prepare the complete canonical Admin document for

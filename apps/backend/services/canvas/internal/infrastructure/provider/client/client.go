@@ -1,6 +1,6 @@
-// Package providerclient resolves Admin-owned custom providers and calls their
-// Ark-compatible endpoints directly. Provider IDs remain the application
-// contract; model names, endpoints and secrets stay at the outbound edge.
+// Package providerclient resolves AI Gateway capabilities and calls only the
+// gateway relay URL with its opaque invocation grant. Provider IDs remain the
+// application contract; external endpoints and credentials stay in AI Gateway.
 package providerclient
 
 import (
@@ -9,7 +9,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/example/monorepo/canvas/internal/infrastructure/admin"
+	"github.com/example/monorepo/canvas/internal/infrastructure/aigateway"
 	"github.com/volcengine/volcengine-go-sdk/service/arkruntime"
 	arkmodel "github.com/volcengine/volcengine-go-sdk/service/arkruntime/model"
 	"github.com/volcengine/volcengine-go-sdk/service/arkruntime/model/responses"
@@ -37,9 +37,9 @@ type Client interface {
 	DeleteContentGenerationTask(context.Context, arkmodel.DeleteContentGenerationTaskRequest) error
 }
 
-type client struct{ providers *admin.Directory }
+type client struct{ providers *aigateway.Directory }
 
-func New(providers *admin.Directory) Client { return &client{providers: providers} }
+func New(providers *aigateway.Directory) Client { return &client{providers: providers} }
 
 type identity struct{ tenantID, workspaceID, userID, projectID, providerID string }
 type identityKey struct{}
@@ -81,12 +81,12 @@ func (c *client) runtime(ctx context.Context, providerID, expectedKind string, t
 	if c == nil || c.providers == nil || identity.tenantID == "" || identity.workspaceID == "" || providerID == "" {
 		return nil, "", &resolutionError{message: "generation provider identity is incomplete"}
 	}
-	var provider admin.Provider
+	var provider aigateway.Provider
 	var err error
 	if taskCredentials {
-		provider, err = c.providers.GetTaskCredentials(ctx, identity.tenantID, identity.workspaceID, providerID)
+		provider, err = c.providers.GetTaskCapability(ctx, identity.tenantID, identity.workspaceID, identity.userID, providerID)
 	} else {
-		provider, err = c.providers.Get(ctx, identity.tenantID, identity.workspaceID, providerID)
+		provider, err = c.providers.Get(ctx, identity.tenantID, identity.workspaceID, identity.userID, providerID)
 	}
 	if err != nil {
 		return nil, "", &resolutionError{message: "resolve generation provider: " + err.Error()}
@@ -94,14 +94,14 @@ func (c *client) runtime(ctx context.Context, providerID, expectedKind string, t
 	if provider.ProviderKind != expectedKind {
 		return nil, "", &resolutionError{message: "generation provider kind " + provider.ProviderKind + " does not match " + expectedKind}
 	}
-	if (!taskCredentials && !provider.IsEnabled) || provider.BaseURL == "" || provider.APIKey == "" || provider.Model == "" {
+	if (!taskCredentials && !provider.IsEnabled) || provider.BaseURL == "" || provider.AccessToken == "" || provider.Model == "" {
 		return nil, "", &resolutionError{message: "generation provider is disabled or incomplete"}
 	}
-	return arkruntime.NewClientWithApiKey(provider.APIKey, arkruntime.WithBaseUrl(arkAPIRoot(provider.BaseURL)), arkruntime.WithRetryTimes(0)), provider.Model, nil
+	return arkruntime.NewClientWithApiKey(provider.AccessToken, arkruntime.WithBaseUrl(arkAPIRoot(provider.BaseURL)), arkruntime.WithRetryTimes(0)), provider.Model, nil
 }
 
-// arkAPIRoot mirrors Admin's provider connectivity test and Runtime worker's Ark
-// adapter. Admin accepts both an API root and a concrete resource URL; the SDK
+// arkAPIRoot mirrors AI Gateway's provider routing and Runtime worker's Ark
+// adapter. The capability accepts both an API root and a concrete resource URL; the SDK
 // always appends its own resource path, so retaining the suffix would produce
 // paths such as /images/generations/images/generations.
 func arkAPIRoot(baseURL string) string {

@@ -116,6 +116,7 @@ async def test_runtime_can_initialize_list_and_call_the_tool(monkeypatch: pytest
         {
             "workspace_id": "workspace",
             "tenant_id": "tenant",
+            "user_id": "user",
             "query": "incident response",
             "top_k": 3,
         }

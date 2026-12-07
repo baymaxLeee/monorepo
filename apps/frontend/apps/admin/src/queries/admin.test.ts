@@ -13,9 +13,9 @@ const api = vi.hoisted(() => ({
 vi.mock("@repo/api/admin", () => ({
   listAgentPlugins: api.listPlugins,
   listApps: api.listApps,
-  listProviders: api.listProviders,
   listSkills: api.listSkills,
 }));
+vi.mock("@repo/api/ai-gateway", () => ({ listProviders: api.listProviders }));
 
 const clients: QueryClient[] = [];
 

@@ -16,7 +16,6 @@ type Querier interface {
 	BumpAgentPluginWorkspaceRevision(ctx context.Context, arg BumpAgentPluginWorkspaceRevisionParams) (int64, error)
 	ClaimDueAssetClaims(ctx context.Context, arg ClaimDueAssetClaimsParams) ([]ClaimDueAssetClaimsRow, error)
 	ClearBenefitPackageModels(ctx context.Context, packageID string) error
-	ClearDefaultProvider(ctx context.Context, arg ClearDefaultProviderParams) error
 	ClearPublishedSkillNodes(ctx context.Context, skillID string) error
 	CopyPublishedSkillNodes(ctx context.Context, skillID string) error
 	CountPendingReviewCleanups(ctx context.Context, reservationID string) (int64, error)
@@ -25,7 +24,6 @@ type Querier interface {
 	CreateAssetGroupCleanup(ctx context.Context, arg CreateAssetGroupCleanupParams) error
 	CreateBenefitPackage(ctx context.Context, arg CreateBenefitPackageParams) error
 	CreateCanvasSettings(ctx context.Context, arg CreateCanvasSettingsParams) (int64, error)
-	CreateProvider(ctx context.Context, arg CreateProviderParams) (CreateProviderRow, error)
 	CreateReviewCleanup(ctx context.Context, arg CreateReviewCleanupParams) error
 	CreateReviewReservation(ctx context.Context, arg CreateReviewReservationParams) error
 	CreateSkill(ctx context.Context, arg CreateSkillParams) error
@@ -33,9 +31,6 @@ type Querier interface {
 	DeleteAgentPluginInstallation(ctx context.Context, arg DeleteAgentPluginInstallationParams) (int64, error)
 	DeleteAllSkillNodes(ctx context.Context, skillID string) error
 	DeleteApp(ctx context.Context, id string) (int64, error)
-	DeleteObsoleteSystemSeedProviders(ctx context.Context, arg DeleteObsoleteSystemSeedProvidersParams) error
-	DeleteProvider(ctx context.Context, arg DeleteProviderParams) (int64, error)
-	DeleteProviders(ctx context.Context, arg DeleteProvidersParams) (int64, error)
 	DeleteSkill(ctx context.Context, id string) error
 	DeleteSkillNode(ctx context.Context, arg DeleteSkillNodeParams) error
 	EnsureAgentPluginWorkspaceState(ctx context.Context, arg EnsureAgentPluginWorkspaceStateParams) error
@@ -52,9 +47,6 @@ type Querier interface {
 	GetBenefitPackage(ctx context.Context, arg GetBenefitPackageParams) (BenefitPackage, error)
 	GetBenefitPackageForUpdate(ctx context.Context, arg GetBenefitPackageForUpdateParams) (BenefitPackage, error)
 	GetCanvasSettings(ctx context.Context, arg GetCanvasSettingsParams) (GetCanvasSettingsRow, error)
-	GetDefaultProvider(ctx context.Context, arg GetDefaultProviderParams) (GetDefaultProviderRow, error)
-	GetProvider(ctx context.Context, arg GetProviderParams) (GetProviderRow, error)
-	GetProviderByKind(ctx context.Context, arg GetProviderByKindParams) (GetProviderByKindRow, error)
 	GetReviewCleanup(ctx context.Context, cleanupID string) (BenefitPackageReviewCleanupClaim, error)
 	GetReviewCleanupForUpdate(ctx context.Context, cleanupID string) (BenefitPackageReviewCleanupClaim, error)
 	GetReviewReservation(ctx context.Context, id string) (GetReviewReservationRow, error)
@@ -70,33 +62,27 @@ type Querier interface {
 	ListAssetGroupCleanups(ctx context.Context, arg ListAssetGroupCleanupsParams) ([]BenefitPackageAssetGroupCleanup, error)
 	ListBenefitPackages(ctx context.Context, arg ListBenefitPackagesParams) ([]BenefitPackage, error)
 	ListPluginSelectionCandidates(ctx context.Context, arg ListPluginSelectionCandidatesParams) ([]ListPluginSelectionCandidatesRow, error)
-	ListProviders(ctx context.Context, arg ListProvidersParams) ([]ListProvidersRow, error)
 	ListPublishedSkillNodes(ctx context.Context, skillID string) ([]ListPublishedSkillNodesRow, error)
 	ListSkillNodes(ctx context.Context, skillID string) ([]ListSkillNodesRow, error)
 	ListSkills(ctx context.Context, arg ListSkillsParams) ([]ListSkillsRow, error)
 	ListSkillsByIDs(ctx context.Context, arg ListSkillsByIDsParams) ([]ListSkillsByIDsRow, error)
 	LockAgentPluginCatalogGeneration(ctx context.Context) (int64, error)
 	LockAgentPluginWorkspaceRevision(ctx context.Context, arg LockAgentPluginWorkspaceRevisionParams) (int64, error)
-	LockProvider(ctx context.Context, arg LockProviderParams) (LockProviderRow, error)
-	LockProviderDefaults(ctx context.Context, lockKey string) error
 	MarkAssetClaimDelivered(ctx context.Context, arg MarkAssetClaimDeliveredParams) (int64, error)
 	RescheduleAssetClaim(ctx context.Context, arg RescheduleAssetClaimParams) (int64, error)
 	ReviewUsage(ctx context.Context, arg ReviewUsageParams) ([]ReviewUsageRow, error)
 	SaveAgentPluginInstallation(ctx context.Context, arg SaveAgentPluginInstallationParams) error
 	SaveAssetGroupCleanup(ctx context.Context, arg SaveAssetGroupCleanupParams) error
 	SaveBenefitPackage(ctx context.Context, arg SaveBenefitPackageParams) error
-	SaveProvider(ctx context.Context, arg SaveProviderParams) (SaveProviderRow, error)
 	SaveReviewCleanup(ctx context.Context, arg SaveReviewCleanupParams) error
 	SaveReviewReservation(ctx context.Context, arg SaveReviewReservationParams) error
 	SaveSkill(ctx context.Context, arg SaveSkillParams) error
 	SaveSkillNode(ctx context.Context, arg SaveSkillNodeParams) error
-	SetDefaultProvider(ctx context.Context, id string) (SetDefaultProviderRow, error)
 	SiblingNameExists(ctx context.Context, arg SiblingNameExistsParams) (bool, error)
 	UpdateApp(ctx context.Context, arg UpdateAppParams) (App, error)
 	UpdateCanvasSettings(ctx context.Context, arg UpdateCanvasSettingsParams) (int64, error)
 	UpsertAgentPluginCatalogEntry(ctx context.Context, arg UpsertAgentPluginCatalogEntryParams) error
 	UpsertAssetClaim(ctx context.Context, arg UpsertAssetClaimParams) error
-	UpsertSystemSeedProvider(ctx context.Context, arg UpsertSystemSeedProviderParams) (UpsertSystemSeedProviderRow, error)
 }
 
 var _ Querier = (*Queries)(nil)

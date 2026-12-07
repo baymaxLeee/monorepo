@@ -16,7 +16,7 @@ from infrastructure.persistence.repositories import chunks as chunk_crud
 from infrastructure.persistence.repositories import documents as document_crud
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from application.admin_client import ProviderNotConfiguredError, get_admin_client
+from application.ai_gateway_client import ProviderNotConfiguredError, get_ai_gateway_client
 from application.contracts.retrieval import RetrievedChunk, RetrieveResult
 from application.embed_client import embed_texts, rerank
 
@@ -57,7 +57,7 @@ def _rrf_fuse(dense: list[_Candidate], sparse: list[_Candidate], *, k: int) -> l
 
 
 async def retrieve(
-    session: AsyncSession, *, workspace_id: str, tenant_id: str, query: str, top_k: int | None = None
+    session: AsyncSession, *, user_id: str, workspace_id: str, tenant_id: str, query: str, top_k: int | None = None
 ) -> RetrieveResult:
     """Hybrid retrieval over the team workspace's knowledge base.
 
@@ -72,8 +72,8 @@ async def retrieve(
     note: str | None = None
     dense: list[_Candidate] = []
     try:
-        embed_provider = await get_admin_client().get_provider_by_kind(
-            workspace_id=workspace_id, tenant_id=tenant_id, kind="embedding"
+        embed_provider = await get_ai_gateway_client().get_provider_by_kind(
+            user_id=user_id, workspace_id=workspace_id, tenant_id=tenant_id, kind="embedding"
         )
         query_vector = (await embed_texts([query], provider=embed_provider))[0]
         dense_rows = await chunk_crud.dense_search(
@@ -120,8 +120,8 @@ async def retrieve(
     ordered = fused
     if settings.rerank_enabled and len(fused) > 1:
         try:
-            rerank_provider = await get_admin_client().get_provider_by_kind(
-                workspace_id=workspace_id, tenant_id=tenant_id, kind="rerank"
+            rerank_provider = await get_ai_gateway_client().get_provider_by_kind(
+                user_id=user_id, workspace_id=workspace_id, tenant_id=tenant_id, kind="rerank"
             )
             ranking = await rerank(query, [c.retrieval_content for c in fused], provider=rerank_provider, top_n=top_k)
             if ranking:

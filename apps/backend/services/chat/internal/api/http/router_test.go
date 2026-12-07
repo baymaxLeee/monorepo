@@ -646,7 +646,7 @@ func TestLocalInferenceDeliversFirstRecordBeforeStreamEnds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"provider":{"id":"provider-1","model":"model-1","baseUrl":"","apiKey":"","contextWindow":0,"maxOutputTokens":0,"supportsImageInput":false},"request":{"messages":[],"providerId":"provider-1"}}`
+	want := `{"provider":{"id":"provider-1","model":"model-1","baseUrl":"","accessToken":"","contextWindow":0,"maxOutputTokens":0,"supportsImageInput":false},"request":{"messages":[],"providerId":"provider-1"}}`
 	if string(forwarded) != want {
 		t.Fatalf("runtime request body = %s", forwarded)
 	}

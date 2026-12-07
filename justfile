@@ -79,6 +79,7 @@ dev-shell:
     @./scripts/dev-stack.sh
 
 dev-urls:
+    @echo "  ai-gateway: http://localhost:8017/healthz"
     @echo "  storage:    http://localhost:8013/healthz"
     @echo "  runtime-sandbox: http://localhost:8014/healthz"
     @echo "  runtime-server:  http://localhost:8015/healthz"

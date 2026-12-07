@@ -12,7 +12,7 @@ const textProvider: LanguageProviderSnapshot = {
   id: "provider",
   model: "model",
   baseUrl: "https://example.com/v1",
-  apiKey: "test",
+  accessToken: "test",
   contextWindow: 128_000,
   maxOutputTokens: 4_096,
 };

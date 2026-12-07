@@ -26,64 +26,6 @@ class _ServicerContext(_grpc.ServicerContext, _aio.ServicerContext):  # type: ig
 GRPC_GENERATED_VERSION: str
 GRPC_VERSION: str
 
-class ProviderServiceStub:
-    @_typing.overload
-    def __new__(cls, channel: _grpc.Channel) -> _Self: ...
-    @_typing.overload
-    def __new__(cls, channel: _aio.Channel) -> ProviderServiceAsyncStub: ...
-    GetProvider: _grpc.UnaryUnaryMultiCallable[_admin_pb2.GetProviderRequest, _admin_pb2.GetProviderResponse]
-    GetDefaultProvider: _grpc.UnaryUnaryMultiCallable[_admin_pb2.GetDefaultProviderRequest, _admin_pb2.GetDefaultProviderResponse]
-    GetProviderByKind: _grpc.UnaryUnaryMultiCallable[_admin_pb2.GetProviderByKindRequest, _admin_pb2.GetProviderByKindResponse]
-    GetTaskProvider: _grpc.UnaryUnaryMultiCallable[_admin_pb2.GetTaskProviderRequest, _admin_pb2.GetTaskProviderResponse]
-    ListProviderCatalog: _grpc.UnaryUnaryMultiCallable[_admin_pb2.ListProviderCatalogRequest, _admin_pb2.ListProviderCatalogResponse]
-
-@_typing.type_check_only
-class ProviderServiceAsyncStub(ProviderServiceStub):
-    def __init__(self, channel: _aio.Channel) -> None: ...
-    GetProvider: _aio.UnaryUnaryMultiCallable[_admin_pb2.GetProviderRequest, _admin_pb2.GetProviderResponse]  # type: ignore[assignment]
-    GetDefaultProvider: _aio.UnaryUnaryMultiCallable[_admin_pb2.GetDefaultProviderRequest, _admin_pb2.GetDefaultProviderResponse]  # type: ignore[assignment]
-    GetProviderByKind: _aio.UnaryUnaryMultiCallable[_admin_pb2.GetProviderByKindRequest, _admin_pb2.GetProviderByKindResponse]  # type: ignore[assignment]
-    GetTaskProvider: _aio.UnaryUnaryMultiCallable[_admin_pb2.GetTaskProviderRequest, _admin_pb2.GetTaskProviderResponse]  # type: ignore[assignment]
-    ListProviderCatalog: _aio.UnaryUnaryMultiCallable[_admin_pb2.ListProviderCatalogRequest, _admin_pb2.ListProviderCatalogResponse]  # type: ignore[assignment]
-
-class ProviderServiceServicer(metaclass=_abc_1.ABCMeta):
-    @_abc_1.abstractmethod
-    def GetProvider(
-        self,
-        request: _admin_pb2.GetProviderRequest,
-        context: _ServicerContext,
-    ) -> _typing.Union[_admin_pb2.GetProviderResponse, _abc.Awaitable[_admin_pb2.GetProviderResponse]]: ...
-
-    @_abc_1.abstractmethod
-    def GetDefaultProvider(
-        self,
-        request: _admin_pb2.GetDefaultProviderRequest,
-        context: _ServicerContext,
-    ) -> _typing.Union[_admin_pb2.GetDefaultProviderResponse, _abc.Awaitable[_admin_pb2.GetDefaultProviderResponse]]: ...
-
-    @_abc_1.abstractmethod
-    def GetProviderByKind(
-        self,
-        request: _admin_pb2.GetProviderByKindRequest,
-        context: _ServicerContext,
-    ) -> _typing.Union[_admin_pb2.GetProviderByKindResponse, _abc.Awaitable[_admin_pb2.GetProviderByKindResponse]]: ...
-
-    @_abc_1.abstractmethod
-    def GetTaskProvider(
-        self,
-        request: _admin_pb2.GetTaskProviderRequest,
-        context: _ServicerContext,
-    ) -> _typing.Union[_admin_pb2.GetTaskProviderResponse, _abc.Awaitable[_admin_pb2.GetTaskProviderResponse]]: ...
-
-    @_abc_1.abstractmethod
-    def ListProviderCatalog(
-        self,
-        request: _admin_pb2.ListProviderCatalogRequest,
-        context: _ServicerContext,
-    ) -> _typing.Union[_admin_pb2.ListProviderCatalogResponse, _abc.Awaitable[_admin_pb2.ListProviderCatalogResponse]]: ...
-
-def add_ProviderServiceServicer_to_server(servicer: ProviderServiceServicer, server: _typing.Union[_grpc.Server, _aio.Server]) -> None: ...
-
 class ConfigurationServiceStub:
     @_typing.overload
     def __new__(cls, channel: _grpc.Channel) -> _Self: ...

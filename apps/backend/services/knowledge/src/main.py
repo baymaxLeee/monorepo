@@ -12,7 +12,7 @@ from api.http.routes import (
 )
 from api.mcp.server import mcp as knowledge_mcp
 from api.mcp.server import mcp_app as knowledge_mcp_app
-from application.admin_client import close_admin_client
+from application.ai_gateway_client import close_ai_gateway_client
 from application.storage_client import close_storage_client, run_asset_claim_relay
 from bootstrap.config import get_settings
 from fastapi import FastAPI
@@ -37,7 +37,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
             stop.set()
             await claim_relay
             await close_storage_client()
-            await close_admin_client()
+            await close_ai_gateway_client()
             await close_db()
 
 

@@ -108,11 +108,13 @@ vi.mock("@repo/api/chat", () => ({
   updateConversationAuthorizationMode: state.updatePolicy,
 }));
 vi.mock("@repo/api/admin", () => ({
+  listSkills: vi.fn(async () => []),
+}));
+vi.mock("@repo/api/ai-gateway", () => ({
   listProviders: vi.fn(async () => [
     { id: "provider", model: "model", provider_kind: "chat", is_enabled: true },
     { id: "new-provider", model: "new-model", provider_kind: "chat", is_enabled: true },
   ]),
-  listSkills: vi.fn(async () => []),
 }));
 vi.mock("../../lib/transport", () => ({ createConversationTransport: vi.fn(() => ({})) }));
 vi.mock("../../store/useChatStore", () => {

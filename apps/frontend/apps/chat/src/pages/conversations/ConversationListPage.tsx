@@ -1,6 +1,6 @@
 import { ChatPrompt, type AuthorizationMode } from "@repo/ai-elements/conversation";
 import type { PromptInputValue } from "@repo/ai-elements/prompt-input";
-import { listProviders, type ModelProvider } from "@repo/api/admin";
+import { listProviders, type ModelProvider } from "@repo/api/ai-gateway";
 import { createConversation, type ReasoningEffort } from "@repo/api/chat";
 import { getDesktopBridge } from "@repo/runtime/desktop";
 import { getErrorMessage, randomId } from "@repo/shared";

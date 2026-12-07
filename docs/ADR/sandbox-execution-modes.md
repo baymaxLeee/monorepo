@@ -55,7 +55,7 @@
 | --- | --- | --- |
 | 会话与执行记录 | 本地运行时管理本地持久记录 | Runtime 管理 Session、run、执行结果 |
 | Agent 循环与工具调度 | 本地宿主驱动 shared `SessionProgram` action | Runtime host 驱动同一个 shared `SessionProgram` action |
-| 模型调用与 provider secret | 本地经 Runtime inference relay 推理；secret 留在服务端 | Runtime 经 Admin 授权解析 secret 后推理 |
+| 模型调用与 provider credential | 本地 Runtime 使用 AI Gateway opaque grant；credential 留在 AI Gateway | Runtime 使用 AI Gateway opaque grant，外部调用与 quota 结算由 AI Gateway 执行 |
 | 执行工作区 | 用户明确选择的目录 | Runtime 管理文件身份、路径和持久引用 |
 | 文件字节 | 本地磁盘是权威内容 | Storage 管理不可变字节；Runtime 决定当前业务引用 |
 | 活跃文件操作 | 本地运行时与用户外部编辑器 | 经 Runtime 协调，由 sandbox role 操作活跃目录 |
@@ -202,7 +202,7 @@ Electron 仍是现有 Platform 的宿主。Web 与 Electron 共享云端 Chat �
 - 文件工具与用户保存按同一本地目录串行；同目录至多一个活跃 Agent。普通 UTF-8 文件编辑上限 2 MiB，hash 比较拒绝旧内容覆盖，保留文件执行权限。目录观察提供变更提示，文件真实内容仍是权威来源；外部编辑器与 shell 不参与全局事务。
 - Desktop adapter 将 `Managed` profile 编译为 Seatbelt 权限，将 `Disabled` profile 原样落成 current-user native launch；不能为 `Disabled` 生成 allow-all Seatbelt profile。`execution plane` 按 Call 冻结 Action/authority/policy，只有 durable Attempt 签发的 `ExecutionPermit` 能进入本地 I/O；进程表由当前 Turn 的 physical owner 持有。模型终端使用前台进程和真实 PTY；managed 文件工具使用 Seatbelt file worker，disabled 文件工具走同一 native supervisor，两者都保留 SHA-256 条件写入。模型调用的等待时间独立于命令退出时间。文件 helper 的 deadline 为 30 秒。Desktop 和 Cloud 共用 UIMessage 回放投影，合并文本增量和工具进度。重连取快照并从该快照对应的事件序号继续订阅；历史记录由 SQLite 保存。
 - 本地模型不使用远端 stored response lineage。shared context manager 从 SQLite canonical journal 重建已完成 model window，以最多 20,000 token 用户原文、单份有界 summary 和未采样 steering suffix 组成唯一 replacement，并 CAS 写入 checkpoint；不保留旧 assistant/tool recent tail。relay 预算不足、压缩失败或 checkpoint 冲突时本次调用失败且保留完整 journal，不能静默丢弃内容或声称无限上下文。
-- Chat relay 只做一次模型推理，验证 IAM scope、Admin 授权模型与生成参数；PostgreSQL 事务记录预留与实际 usage，未知结果保留预留用量。本地与云端共用 IAM/Admin 授权规则，不设置本地专属日额度、默认关闭开关或全局 active-request mutex；既有用量表保留用于 accounting，不承担独立配额准入。不保存 prompt、工具结果或文件。Gateway 普通请求统一使用 60 秒默认读写/上游响应头时限；流式路由取消总写入时限。relay 在等待 provider 响应头前即发送 AI SDK `stream-start`，上游静默期间每 15 秒发送 `ping`；Chat UIMessage SSE 同样在空闲约 15 秒后发送标准注释心跳。两类流的持续时间都不受公共 60 秒限制；provider 建连/响应头阶段保留 120 秒 operation-specific 硬限时，调用取消贯穿上游，输出上限 8 MiB，传输层不自动重试。
+- AI Gateway 只执行一次物理模型 attempt：调用方先完成 IAM scope 与资源授权，再提交 AI Gateway 签发的短期 opaque provider grant。AI Gateway 在自己的 PostgreSQL 事务中执行平台级用户 token quota 预占、capture 与 usage 结算；未知结果保留 captured 用量，不因断连当作零消耗。本地与云端共享同一平台用户额度，tenant/workspace/product 只作为 attribution。AI Gateway 不保存 prompt、工具结果或文件；调用方继续负责 AI SDK `stream-start`、空闲 `ping` 和 UIMessage 投影，AI Gateway 原样转发 provider HTTP/SSE body 并观测 usage。
 - 工作区创建不产生虚假变更提示。真实 watcher 变更按会话和版本仅通知一次，以 `<runtime_context type="workspace_changes">` 的 user-role runtime fact 进入 transcript，不修改 system prompt，也不被当作新的产品用户请求；普通问候和能力介绍不要求读取目录。
 - native runtime 的运行中补充输入经带 `expectedTurnId` 的受限 IPC admission 写入 shared Delivery；Chat UI 保持 composer 可交互。Kernel 在 action boundary 决定 join 当前 Turn 或 start next Turn。`not_delivered` 持久可见且不自动成为下一 Turn；不存在脱离 journal facts 的 `unconfirmed` 状态。
 - 窗口重载/关闭保留 utility 任务（macOS 应用仍在后台）；退出应用停止执行。崩溃恢复仅恢复 journal，并将运行中工作标记 interrupted，不重放未完成工具。
@@ -254,7 +254,8 @@ relay 必须满足以下边界：
 
 本地 journal 是继续会话的唯一持久历史来源，relay 不维护服务端会话游标。默认逐次提交所需上下文，不依赖服务端保存的 `previous_response_id`；支持的 provider 应关闭可关闭的响应存储。供应商自身的日志、缓存与保留政策仍须按 provider 明示，不能把“平台不持久化”宣传为上游零保留。模型上下文包含被选择的本地文件内容时，界面需如实说明它会经 relay 传给模型服务。
 
-此边界是本项目基于既有 IAM/Admin 与集中 provider 配置作出的设计。原始内部 snapshot 只留在受信服务端调用链。
+此边界是本项目基于既有 IAM 与 AI Gateway 集中 provider/quota 配置作出的设计。原始内部 snapshot 与
+opaque invocation grant 只留在受信服务端调用链，外部 provider credential 不离开 AI Gateway。
 
 ### 首发平台与 OS 强制机制
 
@@ -461,7 +462,7 @@ Runtime server 数据库按 [Session Runtime 的绿地模型](session-runtime.md
 | 保存完整系统盘和进程内存 | 成本和恢复耦合过大；采用业务文件及明确环境配置 |
 | 所有文件必须有用户可见版本/分支 | 超出“同一文件持续编辑”的产品语义；仅保留内部一致性元数据 |
 | 本地文件统一上传再编辑 | 违背本地资源闭环与无同步边界；不采用 |
-| 将 Admin provider secret 下发桌面 | 扩大凭据泄露边界；采用服务端受约束的单次推理 relay |
+| 将 AI Gateway provider credential 下发桌面 | 扩大凭据泄露边界；采用短期 opaque grant 与服务端单次推理边界 |
 | 由 Runtime 运行本地会话的 Agent 循环 | 云端成为会话与工具调度 owner；采用本地循环及本地历史 |
 | 把本地 journal 放在 Electron `userData` | 开发版、正式版和未来 CLI 因应用名产生孤岛；采用稳定 runtime home，并保留身份分区 |
 | 要求本地用户自行配置 API key | 引入另一套配置与付费模型；本决策沿用集中 provider 管理，不引入 BYOK |
@@ -501,7 +502,11 @@ Runtime server 数据库按 [Session Runtime 的绿地模型](session-runtime.md
 - “完整输出 + 有界模型窗口”已通过 shared host port 落地；Cloud 引用只在当前 attempt rebind/finalize 前有效，Desktop 的 process/output service 同样在 Turn 结束时关闭，不允许 terminal handle 跨 Turn 续接。Desktop 截断日志仍物理保存在 Session attachment root；其 Session 级配额、GC/可观测性是残余边界，不能把这些字节误述为持久 artifact 或会话 journal。
 - Python runner 测试不能替代真实容器边界；本地 runc Docker 集成也不能替代 runsc/gVisor、Kubernetes 故障场景或正式签名 macOS 包验收。在对应环境通过前，这些能力只能按代码边界说明，不能宣称完成生产验证。
 
-所有权落点：Runtime 负责云端 Session、消息、文件路径/引用、Agent loop、durable Job 与编辑协调；Admin 保留配置和 provider secret；Gateway 仅执行认证与路由；Storage 负责内容与保留；Runtime sandbox role 负责云端实例、进程及文件桥；本地运行时负责本地会话、Agent loop、工具及 OS 隔离。Chat 只保留 Web 产品投影。前端消费明确的文件和执行结果；新增流字段须遵守 [UIMessage 契约](../../schemas/streaming/chat-uimessage-stream.md)。
+所有权落点：Runtime 负责云端 Session、消息、文件路径/引用、Agent loop、durable Job 与编辑协调；Admin
+保留 Skill/plugin/Canvas/权益配置；AI Gateway 独占 provider 配置与凭据、外部模型调用、usage 和平台用户
+quota；Gateway 仅执行认证与路由；Storage 负责内容与保留；Runtime sandbox role 负责云端实例、进程及
+文件桥；本地运行时负责本地会话、Agent loop、工具及 OS 隔离。Chat 只保留 Web 产品投影。前端消费
+明确的文件和执行结果；新增流字段须遵守 [UIMessage 契约](../../schemas/streaming/chat-uimessage-stream.md)。
 
 Cloud 的工作区、沙箱终态与产物发布记录由 Runtime 持久化，Desktop 的本地存储边界见 [Session Runtime](session-runtime.md#runtime-server-数据库采用绿地建模)。
 

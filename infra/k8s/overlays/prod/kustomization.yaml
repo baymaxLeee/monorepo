@@ -8,6 +8,7 @@ resources:
   - ../../base/gateway
   - ../../base/iam
   - ../../base/admin
+  - ../../base/ai-gateway
   - ../../base/storage
   - ../../base/canvas
   - ../../base/chat
@@ -38,6 +39,9 @@ images:
     newTag: placeholder
   - name: ghcr.io/example/admin
     newName: registry.invalid/monorepo/admin
+    newTag: placeholder
+  - name: ghcr.io/example/ai-gateway
+    newName: registry.invalid/monorepo/ai-gateway
     newTag: placeholder
   - name: ghcr.io/example/storage
     newName: registry.invalid/monorepo/storage
@@ -71,6 +75,8 @@ patches:
     target: { kind: ConfigMap, name: iam-config }
   - path: patches/admin-config.yaml
     target: { kind: ConfigMap, name: admin-config }
+  - path: patches/ai-gateway-config.yaml
+    target: { kind: ConfigMap, name: ai-gateway-config }
   - path: patches/storage-config.yaml
     target: { kind: ConfigMap, name: storage-config }
   - path: patches/canvas-config.yaml

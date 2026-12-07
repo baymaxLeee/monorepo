@@ -19,7 +19,6 @@ type Readiness interface {
 
 type Handler struct {
 	Readiness Readiness
-	Providers application.ProviderService
 	Apps      application.AppService
 	Canvas    application.CanvasSettingsService
 	Skills    application.SkillService
@@ -27,8 +26,8 @@ type Handler struct {
 	Plugins   application.AgentPluginService
 }
 
-func New(readiness Readiness, providers application.ProviderService, apps application.AppService, canvas application.CanvasSettingsService, skills application.SkillService, benefits application.BenefitPackageService, plugins application.AgentPluginService) http.Handler {
-	h := &Handler{Readiness: readiness, Providers: providers, Apps: apps, Canvas: canvas, Skills: skills, Benefits: benefits, Plugins: plugins}
+func New(readiness Readiness, apps application.AppService, canvas application.CanvasSettingsService, skills application.SkillService, benefits application.BenefitPackageService, plugins application.AgentPluginService) http.Handler {
+	h := &Handler{Readiness: readiness, Apps: apps, Canvas: canvas, Skills: skills, Benefits: benefits, Plugins: plugins}
 	r := httpserver.New("admin")
 	adminapi.RegisterHandlersWithOptions(r, h, adminapi.GinServerOptions{ErrorHandler: func(c *gin.Context, err error, _ int) {
 		writeError(c.Writer, application.BadRequest(err.Error()))

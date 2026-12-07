@@ -9,7 +9,7 @@ function provider(model: string, isDefault: boolean) {
     id: model,
     model,
     baseUrl: "https://ark.example/api/v3",
-    apiKey: "secret",
+    accessToken: "secret",
     contextWindow: 0,
     maxOutputTokens: 0,
     pricing: null,

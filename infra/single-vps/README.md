@@ -23,6 +23,8 @@ The VPS pulls built images from the selected registry. For Kubernetes, use the
 | `postgres-init.sh`         | Shell script run by `db-init` container (baked into image)                       |
 | `secrets.sops.env.example` | Template for the operator secrets you hand-manage                                |
 | `secrets.sops.env`         | SOPS-encrypted operator secrets (committed; you create it once)                  |
+| `ai-gateway.secrets.sops.env.example` | Template for the AI Gateway encryption key                          |
+| `ai-gateway.secrets.sops.env` | SOPS-encrypted AI Gateway-owned key (committed ciphertext)                  |
 | `render-env.sh`            | Runs on the VPS: generates internal secrets + decrypts operator secrets → `.env` |
 | `reset-application-data.sh` | Deletes every Compose datastore; the next deploy rebuilds migrations and seeds  |
 | `bootstrap.sh`             | Install Docker + sops/age + generate age key on a fresh VPS (run once, on VPS)   |
@@ -38,7 +40,8 @@ The VPS assembles its own compose `.env` from three disjoint sources — you onl
 | --- | --- | --- |
 | `IMAGE_REGISTRY` / `IMAGE_TAG` / `PUBLIC_PORT` / `PUBLIC_GATEWAY_URL` | CI / `deploy.sh` | passed in the environment |
 | Database passwords + per-service `*_INTERNAL_API_TOKEN` credentials + `TOOL_APPROVAL_SECRET` + `STORAGE_SIGNING_KEY` | **auto-generated on the VPS** | `.env.secrets` (0600, VPS-only, never in git) |
-| super-admin login, `ARK_API_KEY`, `EXA_API_KEY` / `TAVILY_API_KEY`, `ACCESS_TOKEN_SECRET`, `ADMIN_SECRET_KEY` | **you** | `secrets.sops.env` (SOPS-encrypted, committed) |
+| super-admin login, `EXA_API_KEY` / `TAVILY_API_KEY`, `ACCESS_TOKEN_SECRET`, `ADMIN_SECRET_KEY` | **you** | `secrets.sops.env` (SOPS-encrypted, committed) |
+| `AI_GATEWAY_SECRET_KEY`, seed-only `ARK_API_KEY` | **you** | `ai-gateway.secrets.sops.env` (SOPS-encrypted, committed) |
 
 ---
 
@@ -91,12 +94,20 @@ sops --encrypt --input-type dotenv --output-type dotenv /tmp/s.env \
   > infra/single-vps/secrets.sops.env
 shred -u /tmp/s.env
 
-# d) Commit it — it's encrypted, safe in git (recovery.key stays OUT of git):
-git add .sops.yaml infra/single-vps/secrets.sops.env
+# d) Create AI Gateway's independently owned encryption-key ciphertext:
+cp infra/single-vps/ai-gateway.secrets.sops.env.example /tmp/ai-gateway.env
+$EDITOR /tmp/ai-gateway.env
+sops --encrypt --input-type dotenv --output-type dotenv /tmp/ai-gateway.env \
+  > infra/single-vps/ai-gateway.secrets.sops.env
+shred -u /tmp/ai-gateway.env
+
+# e) Commit the ciphertexts — recovery.key stays OUT of git:
+git add .sops.yaml infra/single-vps/secrets.sops.env infra/single-vps/ai-gateway.secrets.sops.env
 git commit -m "chore(single-vps): operator secrets"
 ```
 
-Edit later anytime with: `sops infra/single-vps/secrets.sops.env`.
+Edit later with `sops infra/single-vps/secrets.sops.env` or
+`sops infra/single-vps/ai-gateway.secrets.sops.env`, according to ownership.
 
 > `IMAGE_REGISTRY` is not a secret — you pass it to `deploy.sh` (step 5) or CI derives it automatically.
 
@@ -334,8 +345,8 @@ gh workflow run deploy-single-vps.yml --ref main \
   -f reset_data=true
 ```
 
-This destroys every project datastore and volume, then rebuilds Admin providers,
-IAM login identity and all service schemas from the selected immutable release.
+This destroys every project datastore and volume, then rebuilds AI Gateway providers,
+Admin plugins, IAM login identity and all service schemas from the selected immutable release.
 Observe the resulting deployment through health checks.
 
 ### Look at what's running

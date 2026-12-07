@@ -4,7 +4,7 @@ set -euo pipefail
 PKG_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_DIR="$(cd "$PKG_DIR/../../../.." && pwd)"
 SCHEMA_DIR="$(cd "$PKG_DIR/../../../../schemas/openapi" && pwd)"
-SERVICES=(iam admin chat knowledge telemetry canvas storage)
+SERVICES=(iam admin ai-gateway chat knowledge telemetry canvas storage)
 for service in "${SERVICES[@]}"; do
   schema="$SCHEMA_DIR/$service-server.json"
   if [ ! -f "$schema" ]; then

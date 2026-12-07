@@ -14,6 +14,7 @@ class IdentityError(Exception):
 
 
 OUTBOUND_SECRETS = {
+    "gateway": "gateway-secrets",
     "admin": "admin-secrets",
     "canvas": "canvas-secrets",
     "chat": "chat-secrets",
@@ -21,7 +22,14 @@ OUTBOUND_SECRETS = {
     "runtime": "runtime-server-secrets",
 }
 RECEIVER_MAPS = {
-    "admin-secrets": {"canvas": "canvas", "chat": "chat", "knowledge": "knowledge"},
+    "ai-gateway-secrets": {
+        "admin": "admin",
+        "canvas": "canvas",
+        "chat": "chat",
+        "gateway": "gateway",
+        "knowledge": "knowledge",
+    },
+    "admin-secrets": {"canvas": "canvas", "chat": "chat"},
     "canvas-secrets": {"runtime": "runtime"},
     "knowledge-secrets": {"runtime": "runtime"},
     "runtime-server-secrets": {"chat": "chat"},

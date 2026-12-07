@@ -286,7 +286,7 @@ export interface components {
       model: string;
       /** Format: uri */
       baseUrl: string;
-      apiKey: string;
+      accessToken: string;
       contextWindow: number;
       maxOutputTokens: number;
       pricing: {

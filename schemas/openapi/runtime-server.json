@@ -1628,7 +1628,7 @@
           "id",
           "model",
           "baseUrl",
-          "apiKey",
+          "accessToken",
           "contextWindow",
           "maxOutputTokens",
           "supportsImageInput"
@@ -1649,7 +1649,7 @@
             "format": "uri",
             "maxLength": 2048
           },
-          "apiKey": {
+          "accessToken": {
             "type": "string",
             "minLength": 1,
             "maxLength": 16384
@@ -3097,7 +3097,7 @@
           "id",
           "model",
           "baseUrl",
-          "apiKey",
+          "accessToken",
           "contextWindow",
           "maxOutputTokens",
           "pricing",
@@ -3115,7 +3115,7 @@
             "type": "string",
             "format": "uri"
           },
-          "apiKey": {
+          "accessToken": {
             "type": "string"
           },
           "contextWindow": {

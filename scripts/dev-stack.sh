@@ -6,7 +6,7 @@ cd "$ROOT"
 
 echo "→ Starting full demo stack (shell mode). Ctrl+C to stop all."
 
-DEV_PORTS=(8000 8001 8002 8008 8009 8010 8011 8012 8013 8014 8015 8016 3000 3001 3005 3006)
+DEV_PORTS=(8000 8001 8002 8008 8009 8010 8011 8012 8013 8014 8015 8016 8017 3000 3001 3005 3006)
 PIDS=()
 
 cleanup() {
@@ -60,18 +60,23 @@ monitor_stack() {
 }
 
 (
+  cd apps/backend/services/ai-gateway
+  PORT=8017 RPC_PORT=9017 go run ./cmd/server 2>&1 | sed 's/^/[ai-gateway] /'
+) &
+track_last_pid
+(
   cd apps/backend/services/admin
-  PORT=8001 go run ./cmd/server 2>&1 | sed 's/^/[svc-admin] /'
+  PORT=8001 AI_GATEWAY_RPC_TARGET=localhost:9017 go run ./cmd/server 2>&1 | sed 's/^/[svc-admin] /'
 ) &
 track_last_pid
 (
   cd apps/backend/services/chat
-  PORT=8009 go run ./cmd/server 2>&1 | sed 's/^/[svc-chat]  /'
+  PORT=8009 AI_GATEWAY_RPC_TARGET=localhost:9017 go run ./cmd/server 2>&1 | sed 's/^/[svc-chat]  /'
 ) &
 track_last_pid
 (
   cd apps/backend/services/knowledge
-  uv run uvicorn main:app --app-dir src --reload --port 8010 2>&1 | sed 's/^/[knowledge] /'
+  AI_GATEWAY_RPC_TARGET=localhost:9017 uv run uvicorn main:app --app-dir src --reload --port 8010 2>&1 | sed 's/^/[knowledge] /'
 ) &
 track_last_pid
 (
@@ -106,12 +111,12 @@ track_last_pid
 track_last_pid
 (
   cd apps/backend/services/canvas
-  PORT=8012 go run ./cmd/server 2>&1 | sed 's/^/[canvas]     /'
+  PORT=8012 AI_GATEWAY_RPC_TARGET=localhost:9017 go run ./cmd/server 2>&1 | sed 's/^/[canvas]     /'
 ) &
 track_last_pid
 (
   cd apps/backend/services/canvas
-  PORT=8016 ADMIN_RPC_TARGET=localhost:9001 STORAGE_RPC_TARGET=localhost:9013 go run ./cmd/worker 2>&1 | sed 's/^/[canvas-worker] /'
+  PORT=8016 ADMIN_RPC_TARGET=localhost:9001 AI_GATEWAY_RPC_TARGET=localhost:9017 STORAGE_RPC_TARGET=localhost:9013 go run ./cmd/worker 2>&1 | sed 's/^/[canvas-worker] /'
 ) &
 track_last_pid
 (

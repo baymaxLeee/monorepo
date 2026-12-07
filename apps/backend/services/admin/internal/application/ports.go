@@ -16,17 +16,14 @@ type AppRepository interface {
 	Delete(context.Context, string) error
 }
 
-type ProviderRepository interface {
-	List(context.Context, string, string) ([]domain.Provider, error)
-	Get(context.Context, string, string, string) (domain.Provider, error)
-	Default(context.Context, string, string) (domain.Provider, error)
-	ByKind(context.Context, string, string, string) (domain.Provider, error)
-	Create(context.Context, domain.Provider, bool) (domain.Provider, error)
-	Delete(context.Context, string, string, string) (bool, error)
-	BulkDelete(context.Context, []string, string, string) (int64, error)
-	Save(context.Context, domain.Provider) (domain.Provider, error)
-	SetDefault(context.Context, string, string, string) (domain.Provider, error)
-	ReconcileSystemSeeds(context.Context, []domain.Provider) error
+type ModelProviderCatalogItem struct {
+	ID, Kind        string
+	MaxOutputTokens *int
+	IsEnabled       bool
+}
+
+type ModelProviderCatalog interface {
+	List(context.Context, string, string) ([]ModelProviderCatalogItem, error)
 }
 
 type SecretCipher interface {
@@ -60,27 +57,6 @@ type CanvasSettingsStore interface {
 
 type ErrorClassifier interface {
 	IsNotFound(error) bool
-}
-
-// ProviderProbe is the outbound connectivity boundary used by provider tests.
-// The application owns the request/result contract; HTTP and SDK details stay in
-// an infrastructure adapter selected by bootstrap.
-type ProviderProbe interface {
-	Probe(context.Context, ProviderProbeRequest) ProviderProbeResult
-}
-
-type ProviderProbeRequest struct {
-	Kind    string
-	BaseURL string
-	APIKey  string
-	Model   string
-}
-
-type ProviderProbeResult struct {
-	OK        bool
-	LatencyMS *int
-	Sample    *string
-	Error     *string
 }
 
 type SkillRepository interface {

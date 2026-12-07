@@ -10,10 +10,11 @@ function fixture(t) {
   t.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(join(root, "scripts"));
   cpSync(resolve("scripts/sync-dev-service-identities.py"), join(root, "scripts/sync-dev-service-identities.py"));
-  for (const service of ["admin", "canvas", "chat", "knowledge", "runtime", "storage"]) {
+  for (const service of ["admin", "ai-gateway", "canvas", "chat", "gateway", "knowledge", "runtime", "storage"]) {
     const dir = join(root, "apps/backend/services", service);
     mkdirSync(dir, { recursive: true });
-    cpSync(resolve("apps/backend/services", service, ".env.example"), join(dir, ".env"));
+    cpSync(resolve("apps/backend/services", service, ".env.example"), join(dir, ".env.example"));
+    cpSync(join(dir, ".env.example"), join(dir, ".env"));
   }
   const env = (service) => join(root, "apps/backend/services", service, ".env");
   const set = (service, key, value) => {
@@ -30,6 +31,24 @@ test("the remaining HTTP streaming identity passes validation", (t) => {
   const { run } = fixture(t);
   const result = run();
   assert.equal(result.status, 0, result.stdout + result.stderr);
+});
+
+test("fix creates AI Gateway env and transfers the retired Admin Ark credential", (t) => {
+  const { env, run } = fixture(t);
+  rmSync(env("ai-gateway"));
+  writeFileSync(
+    env("admin"),
+    `${readFileSync(env("admin"), "utf8")}ARK_API_KEY=ark-local-secret\nSTORAGE_SERVICE_URL=http://localhost:8013\n`,
+  );
+  const result = run("--fix");
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const gateway = readFileSync(env("ai-gateway"), "utf8");
+  const admin = readFileSync(env("admin"), "utf8");
+  assert.match(gateway, /^ARK_API_KEY=ark-local-secret$/m);
+  assert.match(admin, /^AI_GATEWAY_RPC_TARGET=localhost:9017$/m);
+  assert.match(admin, /^STORAGE_RPC_TARGET=localhost:9013$/m);
+  assert.doesNotMatch(admin, /^ARK_API_KEY=/m);
+  assert.doesNotMatch(admin, /^STORAGE_SERVICE_URL=/m);
 });
 
 test("custom Chat credential must match Runtime's inbound map", (t) => {
@@ -50,15 +69,23 @@ test("custom caller credentials pass when every receiver map agrees", (t) => {
     admin: "custom-admin-token",
     canvas: "custom-canvas-token",
     chat: "custom-chat-token",
+    gateway: "custom-gateway-token",
     knowledge: "custom-knowledge-token",
     runtime: "custom-runtime-token",
   };
   for (const [service, token] of Object.entries(tokens)) set(service, "INTERNAL_API_TOKEN", token);
   set(
-    "admin",
+    "ai-gateway",
     "INTERNAL_SERVICE_TOKENS",
-    JSON.stringify({ canvas: tokens.canvas, chat: tokens.chat, knowledge: tokens.knowledge }),
+    JSON.stringify({
+      admin: tokens.admin,
+      canvas: tokens.canvas,
+      chat: tokens.chat,
+      gateway: tokens.gateway,
+      knowledge: tokens.knowledge,
+    }),
   );
+  set("admin", "INTERNAL_SERVICE_TOKENS", JSON.stringify({ canvas: tokens.canvas, chat: tokens.chat }));
   set("canvas", "INTERNAL_SERVICE_TOKENS", JSON.stringify({ runtime: tokens.runtime }));
   set("chat", "INTERNAL_SERVICE_TOKENS", JSON.stringify({ runtime: tokens.runtime }));
   set("knowledge", "INTERNAL_SERVICE_TOKENS", JSON.stringify({ runtime: tokens.runtime }));

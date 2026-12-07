@@ -20,7 +20,7 @@ import type { ChatTranscriptHandle } from "@repo/ai-elements/conversation/compon
 import { useRunInputSubmission } from "@repo/ai-elements/conversation/hooks/useRunInputSubmission";
 import { useChatStore } from "@repo/ai-elements/conversation/store/useChatStore";
 import type { PromptInputRef, PromptInputValue } from "@repo/ai-elements/prompt-input";
-import { listProviders, type ModelProvider } from "@repo/api/admin";
+import { listProviders, type ModelProvider } from "@repo/api/ai-gateway";
 import { getLocalInferenceConfig, type GetLocalInferenceConfig200 } from "@repo/api/chat";
 import type { DesktopBridge, LocalSessionSnapshot } from "@repo/runtime/desktop";
 import { getErrorMessage, randomId } from "@repo/shared";

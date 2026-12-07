@@ -4,7 +4,7 @@ from typing import Any
 import pytest
 
 from application import retrieval
-from application.admin_client import ProviderSnapshot
+from application.ai_gateway_client import ProviderSnapshot
 
 
 def _provider(model: str) -> ProviderSnapshot:
@@ -13,7 +13,7 @@ def _provider(model: str) -> ProviderSnapshot:
         user_id="user",
         model=model,
         base_url="https://models.invalid/v1",
-        api_key="secret",
+        access_token="grant",
         is_default=True,
         is_enabled=True,
     )
@@ -71,7 +71,7 @@ async def test_retrieve_is_model_safe_and_reranks_contextual_content(monkeypatch
         "get_settings",
         lambda: SimpleNamespace(retrieval_top_k=2, retrieval_candidate_k=10, rrf_k=60, rerank_enabled=True),
     )
-    monkeypatch.setattr(retrieval, "get_admin_client", lambda: Admin())
+    monkeypatch.setattr(retrieval, "get_ai_gateway_client", lambda: Admin())
     monkeypatch.setattr(retrieval, "embed_texts", embed_texts)
     monkeypatch.setattr(retrieval.chunk_crud, "dense_search", dense_search)
     monkeypatch.setattr(retrieval.chunk_crud, "sparse_search", sparse_search)
@@ -80,6 +80,7 @@ async def test_retrieve_is_model_safe_and_reranks_contextual_content(monkeypatch
 
     result = await retrieval.retrieve(
         SimpleNamespace(),  # type: ignore[arg-type]
+        user_id="user",
         workspace_id="workspace",
         tenant_id="tenant",
         query="Atlas rollback",
@@ -132,7 +133,7 @@ async def test_invalid_or_partial_rerank_results_preserve_candidate_fallback(
         "get_settings",
         lambda: SimpleNamespace(retrieval_top_k=2, retrieval_candidate_k=10, rrf_k=60, rerank_enabled=True),
     )
-    monkeypatch.setattr(retrieval, "get_admin_client", lambda: Admin())
+    monkeypatch.setattr(retrieval, "get_ai_gateway_client", lambda: Admin())
     monkeypatch.setattr(retrieval, "embed_texts", embed_texts)
     monkeypatch.setattr(retrieval.chunk_crud, "dense_search", dense_search)
     monkeypatch.setattr(retrieval.chunk_crud, "sparse_search", sparse_search)
@@ -141,6 +142,7 @@ async def test_invalid_or_partial_rerank_results_preserve_candidate_fallback(
 
     result = await retrieval.retrieve(
         SimpleNamespace(),  # type: ignore[arg-type]
+        user_id="user",
         workspace_id="workspace",
         tenant_id="tenant",
         query="q",

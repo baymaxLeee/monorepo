@@ -27,7 +27,7 @@ const providerBinding = {
 } as const;
 
 const capabilities: TurnCapabilities = {
-  provider: { ...providerBinding, apiKey: "secret" },
+  provider: { ...providerBinding, accessToken: "secret" },
   plugins: {
     schemaVersion: 1,
     snapshotId: "snapshot",
@@ -136,7 +136,7 @@ test("claimed recovery reacquires authority, resumes the selected boundary, and 
     executionInput: {
       reasoningEffort: "medium",
       capabilities: {
-        provider: { ...providerBinding, apiKey: "secret" },
+        provider: { ...providerBinding, accessToken: "secret" },
         plugins: {
           schemaVersion: 1,
           snapshotId: "snapshot",
@@ -224,7 +224,7 @@ test("context source digest tracks plugin semantics without adopting resolver id
 test("provider generation drift fails before SDK re-entry and releases the claimed attempt", async () => {
   const { deps, state } = dependencies({
     renewCapabilities: async () => ({
-      provider: { ...providerBinding, apiKey: "secret", baseUrl: "https://changed.example/v1" },
+      provider: { ...providerBinding, accessToken: "secret", baseUrl: "https://changed.example/v1" },
       plugins: {
         schemaVersion: 1,
         snapshotId: "snapshot",

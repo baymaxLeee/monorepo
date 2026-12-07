@@ -2751,7 +2751,7 @@
       "RuntimeMediaProviderCapability": {
         "additionalProperties": false,
         "properties": {
-          "apiKey": {
+          "accessToken": {
             "type": "string"
           },
           "baseUrl": {
@@ -2812,7 +2812,7 @@
           "id",
           "model",
           "baseUrl",
-          "apiKey",
+          "accessToken",
           "contextWindow",
           "maxOutputTokens",
           "pricing",
@@ -2824,7 +2824,7 @@
       "RuntimeProviderCapability": {
         "additionalProperties": false,
         "properties": {
-          "apiKey": {
+          "accessToken": {
             "maxLength": 16384,
             "minLength": 1,
             "type": "string"
@@ -2864,7 +2864,7 @@
           "id",
           "model",
           "baseUrl",
-          "apiKey",
+          "accessToken",
           "contextWindow",
           "maxOutputTokens",
           "supportsImageInput"

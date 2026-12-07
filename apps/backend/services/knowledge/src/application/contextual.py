@@ -13,7 +13,7 @@ import asyncio
 from bootstrap.config import get_settings
 from openai import AsyncOpenAI
 
-from application.admin_client import ProviderSnapshot
+from application.ai_gateway_client import ProviderSnapshot
 
 _CONCURRENCY = 5
 _DOC_BUDGET_CHARS = 8000
@@ -68,7 +68,7 @@ async def contextualize_chunks(
         return []
     settings = get_settings()
     client = AsyncOpenAI(
-        api_key=provider.api_key,
+        api_key=provider.access_token,
         base_url=provider.base_url,
         timeout=settings.llm_timeout_seconds,
     )

@@ -13,7 +13,7 @@ from infrastructure.persistence.repositories import documents as document_crud
 from knowledge_kernel.errors import BaseError
 from sqlalchemy import text
 
-from application.admin_client import ProviderSnapshot, get_admin_client
+from application.ai_gateway_client import ProviderSnapshot, get_ai_gateway_client
 from application.convert import ConvertService
 from application.storage_client import get_storage_client
 
@@ -86,7 +86,11 @@ async def _convert_once(document_id: str, *, provider_id: str | None) -> str:
                 max_bytes=get_settings().attachment_max_upload_bytes,
             )
             provider = await _resolve_provider(
-                source_mime, workspace_id=workspace_id, tenant_id=tenant_id, provider_id=provider_id
+                source_mime,
+                user_id=user_id,
+                workspace_id=workspace_id,
+                tenant_id=tenant_id,
+                provider_id=provider_id,
             )
             settings = get_settings()
             markdown = await asyncio.wait_for(
@@ -122,13 +126,21 @@ async def _convert_once(document_id: str, *, provider_id: str | None) -> str:
 
 
 async def _resolve_provider(
-    mime_type: str, *, workspace_id: str | None, tenant_id: str | None, provider_id: str | None
+    mime_type: str,
+    *,
+    user_id: str,
+    workspace_id: str | None,
+    tenant_id: str | None,
+    provider_id: str | None,
 ) -> ProviderSnapshot | None:
     if not mime_type.lower().startswith(("image/", "audio/", "video/")):
         return None
     try:
-        return await get_admin_client().get_provider(
-            workspace_id=workspace_id or "", tenant_id=tenant_id or "", provider_id=provider_id
+        return await get_ai_gateway_client().get_provider(
+            user_id=user_id,
+            workspace_id=workspace_id or "",
+            tenant_id=tenant_id or "",
+            provider_id=provider_id,
         )
     except BaseError:
         return None

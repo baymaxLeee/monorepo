@@ -1,6 +1,6 @@
 import { RequestError } from "../../application/errors.js";
 import { mediaProviderCapabilitySchema, type MediaProviderCapability } from "./capability.js";
-import { assertPublicProviderUrl } from "./provider-url.js";
+import { assertGatewayUrl } from "./provider-url.js";
 
 export async function validateMediaProviderCapability(
   rawCapability: unknown,
@@ -10,8 +10,10 @@ export async function validateMediaProviderCapability(
   if (capability.providerKind !== expectedKind) {
     throw new RequestError(`${expectedKind} provider capability is required`);
   }
-  await assertPublicProviderUrl(capability.baseUrl).catch((error) => {
-    throw new RequestError(`provider base URL is not allowed: ${String(error)}`);
-  });
+  try {
+    assertGatewayUrl(capability.baseUrl);
+  } catch (error) {
+    throw new RequestError(`AI Gateway URL is not allowed: ${String(error)}`);
+  }
   return capability;
 }

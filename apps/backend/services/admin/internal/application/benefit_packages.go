@@ -11,7 +11,7 @@ import (
 
 type BenefitPackageService struct {
 	Repository BenefitPackageRepository
-	Providers  ProviderRepository
+	Providers  ModelProviderCatalog
 	Groups     AssetGroupService
 	Keys       SecretCipher
 	Errors     ErrorClassifier
@@ -636,9 +636,17 @@ func (s BenefitPackageService) validateModels(ctx context.Context, actor Actor, 
 	if len(ids) == 0 {
 		return nil
 	}
+	providers, err := s.Providers.List(ctx, actor.WorkspaceID, actor.TenantID)
+	if err != nil {
+		return err
+	}
+	byID := make(map[string]ModelProviderCatalogItem, len(providers))
+	for _, provider := range providers {
+		byID[provider.ID] = provider
+	}
 	for _, id := range ids {
-		p, err := s.Providers.Get(ctx, id, actor.WorkspaceID, actor.TenantID)
-		if err != nil || !p.IsEnabled || p.Kind != "video" {
+		p, ok := byID[id]
+		if !ok || !p.IsEnabled || p.Kind != "video" {
 			return BadRequest("benefit packages only accept enabled video models in the current workspace")
 		}
 	}

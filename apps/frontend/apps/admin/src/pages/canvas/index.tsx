@@ -1,10 +1,5 @@
-import {
-  type CanvasSettings,
-  getCanvasSettings,
-  listProviders,
-  type ModelProvider,
-  updateCanvasSettings,
-} from "@repo/api/admin";
+import { type CanvasSettings, getCanvasSettings, updateCanvasSettings } from "@repo/api/admin";
+import { listProviders, type ModelProvider } from "@repo/api/ai-gateway";
 import {
   Button,
   Card,

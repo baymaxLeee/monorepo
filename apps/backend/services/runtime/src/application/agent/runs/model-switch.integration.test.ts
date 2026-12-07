@@ -19,7 +19,7 @@ test(
     const original = {
       id: "original",
       model: "first-model",
-      apiKey: "test-first",
+      accessToken: "test-first",
       baseUrl: "https://8.8.8.8/v1",
       contextWindow: 128000,
       maxOutputTokens: 256,
@@ -29,7 +29,7 @@ test(
       ...original,
       id: "next",
       model: "second-model",
-      apiKey: "test-second",
+      accessToken: "test-second",
       baseUrl: "https://8.8.4.4/v1",
     };
     const session = await createSession({ request_id: randomUUID(), provider_id: original.id, model: original.model });
@@ -58,7 +58,7 @@ test(
       const first = samples.length === 1;
       const capability = first ? original : next;
       assert.equal(url.origin, new URL(capability.baseUrl).origin);
-      assert.equal(new Headers(init?.headers).get("authorization"), `Bearer ${capability.apiKey}`);
+      assert.equal(new Headers(init?.headers).get("authorization"), `Bearer ${capability.accessToken}`);
       if (first) {
         await updateSessionModel(session.id, { providerId: next.id, model: next.model, reasoningEffort: "high" });
         await Promise.race([

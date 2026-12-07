@@ -29,8 +29,9 @@ Bash 继续只暴露一个工具和有界读取窗口；实际截断时附带 ho
 媒体 Worker 通过 `PUBLIC_GATEWAY_URL` 将 Storage 的签名路径解析为 provider 可访问的绝对地址。本机未配置公网入口时，图片参考通过 Storage 的授权 JPEG 缩略图以内联数据传递；音频和视频参考需要可公开访问的 Gateway。
 
 Runtime 自有 blocking durable Media tools；产品 Memory 由 Chat 等上层宿主授权并投影为冻结 context。
-上层宿主还负责按 tenant/workspace/user 解析 Admin installation、provider、Skill 与 plugin，并向 Runtime
-传递 tenant-neutral 的 capability/snapshot。Runtime 不调用 Admin 恢复业务 scope，只按冻结 snapshot
+上层宿主按 tenant/workspace/user 从 Admin 解析 installation、Skill 与 plugin，并从 AI Gateway 取得
+短期 opaque provider capability；它只向 Runtime 传递 tenant-neutral 的 capability/snapshot。Runtime
+不调用 Admin 或 AI Gateway 恢复业务 scope，只按冻结 snapshot
 懒连接 Knowledge、Canvas 与外部 MCP，并在结束、失败或取消时释放资源。当前 `knowledge@platform`
 只有 `knowledge_search`，`canvas@platform` 只有只读 `get_canvas_context`，不提供节点更新、生成或故事板提交。完整边界见
 [Agent plugin ADR](../ADR/agent-plugins.md)。

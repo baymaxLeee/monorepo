@@ -1,0 +1,96 @@
+syntax = "proto3";
+
+package ai_gateway.v1;
+
+import "common/v1/context.proto";
+
+option go_package = "github.com/example/monorepo/inner-api-go/gen/ai_gateway/v1;aigatewayv1";
+
+// CapabilityService projects provider metadata and a short-lived invocation
+// grant. External provider endpoints and credentials never cross this boundary.
+service CapabilityService {
+  rpc IssueProviderCapability(IssueProviderCapabilityRequest) returns (IssueProviderCapabilityResponse);
+  rpc ListProviderCapabilities(ListProviderCapabilitiesRequest) returns (ListProviderCapabilitiesResponse);
+  rpc ListProviderCatalog(ListProviderCatalogRequest) returns (ListProviderCatalogResponse);
+}
+
+enum ProviderKind {
+  PROVIDER_KIND_UNSPECIFIED = 0;
+  PROVIDER_KIND_CHAT = 1;
+  PROVIDER_KIND_IMAGE = 2;
+  PROVIDER_KIND_VIDEO = 3;
+  PROVIDER_KIND_EMBEDDING = 4;
+  PROVIDER_KIND_RERANK = 5;
+}
+
+enum PricingUnit {
+  PRICING_UNIT_UNSPECIFIED = 0;
+  PRICING_UNIT_GENERATED_ITEM = 1;
+  PRICING_UNIT_GENERATED_SECOND = 2;
+}
+
+message ProviderPricing {
+  string currency = 1;
+  PricingUnit unit = 2;
+  int64 unit_price_micros = 3;
+}
+
+message ProviderCatalogItem {
+  string id = 1;
+  string model = 2;
+  ProviderKind provider_kind = 3;
+  optional ProviderPricing pricing = 4;
+  bool is_default = 5;
+  bool is_enabled = 6;
+  optional int32 max_output_tokens = 7;
+}
+
+message ProviderCapability {
+  string id = 1;
+  string model = 2;
+  ProviderKind provider_kind = 3;
+  string gateway_base_url = 4;
+  string access_token = 5;
+  optional ProviderPricing pricing = 6;
+  int32 context_window = 7;
+  int32 max_output_tokens = 8;
+  bool supports_image_input = 9;
+  bool is_default = 10;
+  bool is_enabled = 11;
+}
+
+message IssueProviderCapabilityRequest {
+  common.v1.ActorContext actor = 1;
+  optional string provider_id = 2;
+  optional ProviderKind kind = 3;
+  string product_key = 4;
+  // Runtime is the only cross-service audience. Other callers use their own
+  // verified workload identity as the audience.
+  optional string audience = 5;
+  // Allows GET/DELETE of an existing video task after its provider is disabled.
+  // It never authorizes a new provider invocation.
+  bool media_task_management = 6;
+}
+
+message IssueProviderCapabilityResponse {
+  ProviderCapability provider = 1;
+}
+
+message ListProviderCapabilitiesRequest {
+  common.v1.ActorContext actor = 1;
+  repeated ProviderKind kinds = 2;
+  string product_key = 3;
+  optional string audience = 4;
+}
+
+message ListProviderCapabilitiesResponse {
+  repeated ProviderCapability providers = 1;
+}
+
+message ListProviderCatalogRequest {
+  common.v1.ActorContext actor = 1;
+}
+
+message ListProviderCatalogResponse {
+  repeated ProviderCatalogItem providers = 1;
+}

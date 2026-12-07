@@ -3,7 +3,7 @@ import { useState } from "react";
 
 import { DemoCard } from "../DemoCard";
 
-const demoCode = `import { listProviders } from "@repo/api/admin";
+const demoCode = `import { listProviders } from "@repo/api/ai-gateway";
 
 export async function loadModelMetrics() {
   const providers = await listProviders();

@@ -80,7 +80,7 @@ async function createVideoStep(input: VideoGenerationInput): Promise<string> {
     );
     const providerTaskId = await createArkVideoTask({
       baseUrl: provider.baseUrl,
-      apiKey: provider.apiKey,
+      accessToken: provider.accessToken,
       model: provider.model,
       prompt: input.prompt,
       references,
@@ -94,7 +94,7 @@ async function createVideoStep(input: VideoGenerationInput): Promise<string> {
     if (await isTaskCancelled(workflowRunId)) {
       await deleteArkVideoTask({
         baseUrl: provider.baseUrl,
-        apiKey: provider.apiKey,
+        accessToken: provider.accessToken,
         taskId: providerTaskId,
         signal: AbortSignal.timeout(30_000),
       }).catch(() => undefined);
@@ -127,7 +127,7 @@ async function waitForVideoStep(input: {
     if (await isTaskCancelled(workflowRunId)) {
       await deleteArkVideoTask({
         baseUrl: provider.baseUrl,
-        apiKey: provider.apiKey,
+        accessToken: provider.accessToken,
         taskId: input.providerTaskId,
         signal: AbortSignal.timeout(30_000),
       }).catch(() => undefined);
@@ -136,7 +136,7 @@ async function waitForVideoStep(input: {
     try {
       const snapshot = await getArkVideoTask({
         baseUrl: provider.baseUrl,
-        apiKey: provider.apiKey,
+        accessToken: provider.accessToken,
         taskId: input.providerTaskId,
         signal: AbortSignal.timeout(30_000),
       });

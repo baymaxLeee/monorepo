@@ -20,6 +20,7 @@ function secret(name, values) {
 
 function validSecrets() {
   const tokens = {
+    gateway: "gateway-sensitive-token",
     admin: "admin-sensitive-token",
     canvas: "canvas-sensitive-token",
     chat: "chat-sensitive-token",
@@ -30,12 +31,21 @@ function validSecrets() {
     apiVersion: "v1",
     kind: "List",
     items: [
+      secret("gateway-secrets", { INTERNAL_API_TOKEN: tokens.gateway }),
+      secret("ai-gateway-secrets", {
+        INTERNAL_SERVICE_TOKENS: JSON.stringify({
+          admin: tokens.admin,
+          canvas: tokens.canvas,
+          chat: tokens.chat,
+          gateway: tokens.gateway,
+          knowledge: tokens.knowledge,
+        }),
+      }),
       secret("admin-secrets", {
         INTERNAL_API_TOKEN: tokens.admin,
         INTERNAL_SERVICE_TOKENS: JSON.stringify({
           canvas: tokens.canvas,
           chat: tokens.chat,
-          knowledge: tokens.knowledge,
         }),
       }),
       secret("canvas-secrets", {

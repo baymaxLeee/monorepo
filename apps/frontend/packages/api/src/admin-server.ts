@@ -354,18 +354,6 @@ export interface BenefitPackageReviewReservation {
   status: string;
 }
 
-export interface BulkDeleteModelProvidersInput {
-  /**
-   * @minItems 1
-   * @maxItems 100
-   */
-  ids: string[];
-}
-
-export interface BulkDeleteModelProvidersResult {
-  deleted: number;
-}
-
 export interface BulkDeleteSkillsInput {
   /**
    * @minItems 1
@@ -475,71 +463,6 @@ export interface CreateBenefitPackageInput {
   /** @maxItems 100 */
   model_ids?: string[];
   material_limit?: number | null;
-}
-
-export type CreateModelProviderInputProviderKind =
-  (typeof CreateModelProviderInputProviderKind)[keyof typeof CreateModelProviderInputProviderKind];
-
-export const CreateModelProviderInputProviderKind = {
-  chat: "chat",
-  image: "image",
-  video: "video",
-  embedding: "embedding",
-  rerank: "rerank",
-} as const;
-
-export type CreateModelProviderInputResponsesDialect =
-  | (typeof CreateModelProviderInputResponsesDialect)[keyof typeof CreateModelProviderInputResponsesDialect]
-  | null;
-
-export const CreateModelProviderInputResponsesDialect = {
-  ark_responses: "ark_responses",
-} as const;
-
-export type ProviderPricingUnit = (typeof ProviderPricingUnit)[keyof typeof ProviderPricingUnit];
-
-export const ProviderPricingUnit = {
-  generated_item: "generated_item",
-  generated_second: "generated_second",
-} as const;
-
-export interface ProviderPricing {
-  /** @pattern ^[A-Z]{3}$ */
-  currency: string;
-  unit: ProviderPricingUnit;
-  /**
-   * @minimum 0
-   * @maximum 2147483647
-   */
-  unit_price_micros: number;
-}
-
-export interface CreateModelProviderInput {
-  /**
-   * @minLength 1
-   * @maxLength 128
-   */
-  model: string;
-  provider_kind?: CreateModelProviderInputProviderKind;
-  responses_dialect: CreateModelProviderInputResponsesDialect;
-  /**
-   * @minLength 1
-   * @maxLength 2083
-   */
-  base_url: string;
-  /**
-   * @minLength 1
-   * @maxLength 4096
-   */
-  api_key: string;
-  pricing?: ProviderPricing | null;
-  /** Chat-only context window in K tokens; 1K = 1024 tokens */
-  context_window_k?: number | null;
-  /** Chat-only maximum output in K tokens; 1K = 1024 tokens */
-  max_output_tokens_k?: number | null;
-  supports_image_input?: boolean;
-  is_default?: boolean;
-  is_enabled?: boolean;
 }
 
 export interface CreateSkillInput {
@@ -686,44 +609,6 @@ export interface InternalBenefitPackage {
   model_ids: string[];
 }
 
-export type InternalModelProviderProviderKind =
-  (typeof InternalModelProviderProviderKind)[keyof typeof InternalModelProviderProviderKind];
-
-export const InternalModelProviderProviderKind = {
-  chat: "chat",
-  image: "image",
-  video: "video",
-  embedding: "embedding",
-  rerank: "rerank",
-} as const;
-
-export type InternalModelProviderResponsesDialect =
-  | (typeof InternalModelProviderResponsesDialect)[keyof typeof InternalModelProviderResponsesDialect]
-  | null;
-
-export const InternalModelProviderResponsesDialect = {
-  ark_responses: "ark_responses",
-} as const;
-
-/**
- * Internal view: decrypted api_key. Service-to-service only.
- */
-export interface InternalModelProvider {
-  id: string;
-  user_id: string;
-  model: string;
-  provider_kind: InternalModelProviderProviderKind;
-  responses_dialect: InternalModelProviderResponsesDialect;
-  base_url: string;
-  api_key: string;
-  pricing: ProviderPricing | null;
-  context_window: number | null;
-  max_output_tokens: number | null;
-  supports_image_input: boolean;
-  is_default: boolean;
-  is_enabled: boolean;
-}
-
 export interface InternalSkill {
   id: string;
   name: string;
@@ -750,49 +635,6 @@ export interface InternalSkillFile {
   size_bytes?: number | null;
   sha256?: string | null;
   url?: string | null;
-}
-
-export type ModelProviderProviderKind = (typeof ModelProviderProviderKind)[keyof typeof ModelProviderProviderKind];
-
-export const ModelProviderProviderKind = {
-  chat: "chat",
-  image: "image",
-  video: "video",
-  embedding: "embedding",
-  rerank: "rerank",
-} as const;
-
-export type ModelProviderResponsesDialect =
-  | (typeof ModelProviderResponsesDialect)[keyof typeof ModelProviderResponsesDialect]
-  | null;
-
-export const ModelProviderResponsesDialect = {
-  ark_responses: "ark_responses",
-} as const;
-
-/**
- * Public view: masked api_key, safe to serve to admin MFE / browser.
- */
-export interface ModelProvider {
-  id: string;
-  user_id: string;
-  workspace_id: string;
-  tenant_id: string;
-  model: string;
-  provider_kind: ModelProviderProviderKind;
-  responses_dialect: ModelProviderResponsesDialect;
-  base_url: string;
-  api_key_masked: string;
-  pricing: ProviderPricing | null;
-  /** Chat-only context window in K tokens; 1K = 1024 tokens */
-  context_window_k: number | null;
-  /** Chat-only maximum output in K tokens; 1K = 1024 tokens */
-  max_output_tokens_k: number | null;
-  supports_image_input: boolean;
-  is_default: boolean;
-  is_enabled: boolean;
-  created_at: string;
-  updated_at: string;
 }
 
 export interface MoveSkillNodeInput {
@@ -831,27 +673,6 @@ export interface PrepareSkillUploadInput {
   media_type: string;
   /** @minimum 0 */
   size_bytes: number;
-}
-
-export type ProviderCatalogItemProviderKind =
-  (typeof ProviderCatalogItemProviderKind)[keyof typeof ProviderCatalogItemProviderKind];
-
-export const ProviderCatalogItemProviderKind = {
-  chat: "chat",
-  image: "image",
-  video: "video",
-  embedding: "embedding",
-  rerank: "rerank",
-} as const;
-
-export interface ProviderCatalogItem {
-  id: string;
-  name: string;
-  model: string;
-  provider_kind: ProviderCatalogItemProviderKind;
-  pricing: ProviderPricing | null;
-  is_default: boolean;
-  is_enabled: boolean;
 }
 
 export interface PublishSkillInput {
@@ -997,22 +818,6 @@ export interface SubmitReviewedAssetInput {
   name: string;
 }
 
-/**
- * Optional override; if omitted, tests the persisted configuration.
- */
-export interface TestModelProviderInput {
-  model?: string | null;
-  base_url?: string | null;
-  api_key?: string | null;
-}
-
-export interface TestModelProviderResult {
-  ok: boolean;
-  latency_ms?: number | null;
-  sample?: string | null;
-  error?: string | null;
-}
-
 export interface UpdateAppInput {
   title?: string | null;
   base_path?: string | null;
@@ -1040,42 +845,6 @@ export interface UpdateCanvasSettings {
   /** @minimum 0 */
   expected_revision: number;
   defaults: CanvasDefaults;
-}
-
-export type UpdateModelProviderInputProviderKind =
-  | (typeof UpdateModelProviderInputProviderKind)[keyof typeof UpdateModelProviderInputProviderKind]
-  | null;
-
-export const UpdateModelProviderInputProviderKind = {
-  chat: "chat",
-  image: "image",
-  video: "video",
-  embedding: "embedding",
-  rerank: "rerank",
-} as const;
-
-export type UpdateModelProviderInputResponsesDialect =
-  | (typeof UpdateModelProviderInputResponsesDialect)[keyof typeof UpdateModelProviderInputResponsesDialect]
-  | null;
-
-export const UpdateModelProviderInputResponsesDialect = {
-  ark_responses: "ark_responses",
-} as const;
-
-export interface UpdateModelProviderInput {
-  model?: string | null;
-  provider_kind?: UpdateModelProviderInputProviderKind;
-  responses_dialect?: UpdateModelProviderInputResponsesDialect;
-  base_url?: string | null;
-  api_key?: string | null;
-  pricing?: ProviderPricing | null;
-  /** Context window in K tokens; 1K = 1024 tokens */
-  context_window_k?: number | null;
-  /** Maximum output in K tokens; 1K = 1024 tokens */
-  max_output_tokens_k?: number | null;
-  supports_image_input?: boolean | null;
-  is_default?: boolean | null;
-  is_enabled?: boolean | null;
 }
 
 export interface UpdateSkillFileContentInput {
@@ -1620,111 +1389,6 @@ export const bulkDeleteSkills = (
 };
 
 /**
- * @summary List Providers
- */
-export const listProviders = (options?: SecondParameter<typeof apiMutator<ModelProvider[]>>) => {
-  return apiMutator<ModelProvider[]>({ url: `/api/admin-server/providers`, method: "GET" }, options);
-};
-
-/**
- * @summary Create Provider
- */
-export const createProvider = (
-  createModelProviderInput: CreateModelProviderInput,
-  options?: SecondParameter<typeof apiMutator<ModelProvider>>,
-) => {
-  return apiMutator<ModelProvider>(
-    {
-      url: `/api/admin-server/providers`,
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      data: createModelProviderInput,
-    },
-    options,
-  );
-};
-
-/**
- * @summary Get Provider
- */
-export const getProvider = (providerId: string, options?: SecondParameter<typeof apiMutator<ModelProvider>>) => {
-  return apiMutator<ModelProvider>({ url: `/api/admin-server/providers/${providerId}`, method: "GET" }, options);
-};
-
-/**
- * @summary Update Provider
- */
-export const updateProvider = (
-  providerId: string,
-  updateModelProviderInput: UpdateModelProviderInput,
-  options?: SecondParameter<typeof apiMutator<ModelProvider>>,
-) => {
-  return apiMutator<ModelProvider>(
-    {
-      url: `/api/admin-server/providers/${providerId}`,
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      data: updateModelProviderInput,
-    },
-    options,
-  );
-};
-
-/**
- * @summary Delete Provider
- */
-export const deleteProvider = (providerId: string, options?: SecondParameter<typeof apiMutator<void>>) => {
-  return apiMutator<void>({ url: `/api/admin-server/providers/${providerId}`, method: "DELETE" }, options);
-};
-
-/**
- * @summary Bulk Delete Providers
- */
-export const bulkDeleteProviders = (
-  bulkDeleteModelProvidersInput: BulkDeleteModelProvidersInput,
-  options?: SecondParameter<typeof apiMutator<BulkDeleteModelProvidersResult>>,
-) => {
-  return apiMutator<BulkDeleteModelProvidersResult>(
-    {
-      url: `/api/admin-server/providers/bulk-delete`,
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      data: bulkDeleteModelProvidersInput,
-    },
-    options,
-  );
-};
-
-/**
- * @summary Set Default Provider
- */
-export const setDefaultProvider = (providerId: string, options?: SecondParameter<typeof apiMutator<ModelProvider>>) => {
-  return apiMutator<ModelProvider>(
-    { url: `/api/admin-server/providers/${providerId}/set-default`, method: "POST" },
-    options,
-  );
-};
-
-/**
- * @summary Test Provider
- */
-export const testProvider = (
-  providerId: string,
-  testModelProviderInput: TestModelProviderInput,
-  options?: SecondParameter<typeof apiMutator<TestModelProviderResult>>,
-) => {
-  return apiMutator<TestModelProviderResult>(
-    {
-      url: `/api/admin-server/providers/${providerId}/test`,
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      data: testModelProviderInput,
-    },
-    options,
-  );
-};
-
-/**
  * @summary List Apps
  */
 export const listApps = (options?: SecondParameter<typeof apiMutator<App[]>>) => {
@@ -1818,14 +1482,6 @@ export type DeleteSkillNodeResult = NonNullable<Awaited<ReturnType<typeof delete
 export type ValidateSkillResult = NonNullable<Awaited<ReturnType<typeof validateSkill>>>;
 export type PublishSkillResult = NonNullable<Awaited<ReturnType<typeof publishSkill>>>;
 export type BulkDeleteSkillsResult = NonNullable<Awaited<ReturnType<typeof bulkDeleteSkills>>>;
-export type ListProvidersResult = NonNullable<Awaited<ReturnType<typeof listProviders>>>;
-export type CreateProviderResult = NonNullable<Awaited<ReturnType<typeof createProvider>>>;
-export type GetProviderResult = NonNullable<Awaited<ReturnType<typeof getProvider>>>;
-export type UpdateProviderResult = NonNullable<Awaited<ReturnType<typeof updateProvider>>>;
-export type DeleteProviderResult = NonNullable<Awaited<ReturnType<typeof deleteProvider>>>;
-export type BulkDeleteProvidersResult = NonNullable<Awaited<ReturnType<typeof bulkDeleteProviders>>>;
-export type SetDefaultProviderResult = NonNullable<Awaited<ReturnType<typeof setDefaultProvider>>>;
-export type TestProviderResult = NonNullable<Awaited<ReturnType<typeof testProvider>>>;
 export type ListAppsResult = NonNullable<Awaited<ReturnType<typeof listApps>>>;
 export type CreateAppResult = NonNullable<Awaited<ReturnType<typeof createApp>>>;
 export type GetAppResult = NonNullable<Awaited<ReturnType<typeof getApp>>>;

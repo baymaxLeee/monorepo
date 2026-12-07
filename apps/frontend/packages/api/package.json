@@ -8,6 +8,7 @@
   "exports": {
     ".": "./index.ts",
     "./admin": "./src/admin-server.ts",
+    "./ai-gateway": "./src/ai-gateway-server.ts",
     "./canvas": "./src/canvas-server.ts",
     "./chat": "./src/chat-server.ts",
     "./iam": "./src/iam-server.ts",

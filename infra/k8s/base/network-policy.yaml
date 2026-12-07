@@ -32,7 +32,7 @@ spec:
     matchExpressions:
       - key: app
         operator: In
-        values: [iam, admin, chat, canvas, knowledge, telemetry, storage]
+        values: [iam, admin, ai-gateway, chat, canvas, knowledge, telemetry, storage]
   policyTypes:
     - Ingress
   ingress:
@@ -43,6 +43,33 @@ spec:
       ports:
         - protocol: TCP
           port: http
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ai-gateway-data-plane-consumers
+spec:
+  podSelector:
+    matchLabels:
+      app: ai-gateway
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values: [runtime-server, runtime-worker, canvas, canvas-worker, knowledge]
+      ports:
+        - { protocol: TCP, port: 8017 }
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values: [admin, chat, canvas, canvas-worker, knowledge]
+      ports:
+        - { protocol: TCP, port: 9017 }
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -139,25 +166,6 @@ spec:
       ports:
         - protocol: TCP
           port: 8011
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: allow-knowledge-to-admin
-spec:
-  podSelector:
-    matchLabels:
-      app: admin
-  policyTypes:
-    - Ingress
-  ingress:
-    - from:
-        - podSelector:
-            matchLabels:
-              app: knowledge
-      ports:
-        - protocol: TCP
-          port: 9001
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

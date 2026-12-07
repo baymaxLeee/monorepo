@@ -9,3 +9,4 @@ data:
   POSTGRES_DATABASE: "chat"
   RUNTIME_SERVICE_URL: "http://runtime:8015"
   ADMIN_RPC_TARGET: "admin:9001"
+  AI_GATEWAY_RPC_TARGET: "ai-gateway:9017"

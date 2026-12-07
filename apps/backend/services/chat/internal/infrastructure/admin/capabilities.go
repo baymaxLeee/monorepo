@@ -9,6 +9,7 @@ import (
 
 	"github.com/example/monorepo/chat/internal/application"
 	adminv1 "github.com/example/monorepo/inner-api-go/gen/admin/v1"
+	aigatewayv1 "github.com/example/monorepo/inner-api-go/gen/ai_gateway/v1"
 	commonv1 "github.com/example/monorepo/inner-api-go/gen/common/v1"
 	innerruntime "github.com/example/monorepo/inner-api-go/runtime"
 	"google.golang.org/grpc"
@@ -17,7 +18,7 @@ import (
 )
 
 type CapabilityResolver struct {
-	providers                      adminv1.ProviderServiceClient
+	providers                      aigatewayv1.CapabilityServiceClient
 	settings                       adminv1.ConfigurationServiceClient
 	plugins                        adminv1.AgentPluginServiceClient
 	pluginConfiguration            workspacePluginConfigurationCache
@@ -71,11 +72,11 @@ type workspacePluginConfigurationCache struct {
 	sequence uint64
 }
 
-func NewCapabilityResolver(connection grpc.ClientConnInterface) *CapabilityResolver {
+func NewCapabilityResolver(adminConnection, aiGatewayConnection grpc.ClientConnInterface) *CapabilityResolver {
 	return &CapabilityResolver{
-		providers: adminv1.NewProviderServiceClient(connection),
-		settings:  adminv1.NewConfigurationServiceClient(connection),
-		plugins:   adminv1.NewAgentPluginServiceClient(connection),
+		providers: aigatewayv1.NewCapabilityServiceClient(aiGatewayConnection),
+		settings:  adminv1.NewConfigurationServiceClient(adminConnection),
+		plugins:   adminv1.NewAgentPluginServiceClient(adminConnection),
 	}
 }
 
@@ -115,29 +116,29 @@ func (resolver *CapabilityResolver) ResolveProvider(
 	scope application.AuthContext,
 	providerID *string,
 ) (application.RuntimeProviderCapability, error) {
-	var provider *adminv1.ModelProvider
+	request := &aigatewayv1.IssueProviderCapabilityRequest{Actor: actor(scope), ProductKey: "chat"}
+	audience := "runtime"
+	request.Audience = &audience
 	if providerID != nil && *providerID != "" {
-		response, err := resolver.providers.GetProvider(ctx, &adminv1.GetProviderRequest{Actor: actor(scope), ProviderId: *providerID})
-		if err != nil {
-			return application.RuntimeProviderCapability{}, adminRPCError("resolve Runtime provider", err)
-		}
-		provider = response.GetProvider()
+		request.ProviderId = providerID
 	} else {
-		response, err := resolver.providers.GetDefaultProvider(ctx, &adminv1.GetDefaultProviderRequest{Actor: actor(scope)})
-		if err != nil {
-			return application.RuntimeProviderCapability{}, adminRPCError("resolve default Runtime provider", err)
-		}
-		provider = response.GetProvider()
+		kind := aigatewayv1.ProviderKind_PROVIDER_KIND_CHAT
+		request.Kind = &kind
 	}
+	response, err := resolver.providers.IssueProviderCapability(ctx, request)
+	if err != nil {
+		return application.RuntimeProviderCapability{}, adminRPCError("resolve Runtime provider", err)
+	}
+	provider := response.GetProvider()
 	if provider == nil {
-		return application.RuntimeProviderCapability{}, errors.New("admin returned no Runtime provider")
+		return application.RuntimeProviderCapability{}, errors.New("AI Gateway returned no Runtime provider")
 	}
-	if provider.GetProviderKind() != adminv1.ProviderKind_PROVIDER_KIND_CHAT || !provider.GetIsEnabled() {
+	if provider.GetProviderKind() != aigatewayv1.ProviderKind_PROVIDER_KIND_CHAT || !provider.GetIsEnabled() {
 		return application.RuntimeProviderCapability{}, errors.New("selected Runtime provider is not an enabled chat provider")
 	}
 	return application.RuntimeProviderCapability{
-		ID: provider.GetId(), Model: provider.GetModel(), BaseURL: provider.GetBaseUrl(),
-		APIKey: provider.GetApiKey(), ContextWindow: int(provider.GetContextWindow()),
+		ID: provider.GetId(), Model: provider.GetModel(), BaseURL: provider.GetGatewayBaseUrl(),
+		AccessToken: provider.GetAccessToken(), ContextWindow: int(provider.GetContextWindow()),
 		MaxOutputTokens: int(provider.GetMaxOutputTokens()), SupportsImageInput: provider.GetSupportsImageInput(),
 		ProviderKind: "chat",
 	}, nil
@@ -147,30 +148,25 @@ func (resolver *CapabilityResolver) ResolveMedia(
 	ctx context.Context,
 	scope application.AuthContext,
 ) (application.RuntimeMediaCapabilities, error) {
-	listed, err := resolver.providers.ListProviderCatalog(ctx, &adminv1.ListProviderCatalogRequest{Actor: actor(scope)})
+	audience := "runtime"
+	listed, err := resolver.providers.ListProviderCapabilities(ctx, &aigatewayv1.ListProviderCapabilitiesRequest{
+		Actor: actor(scope), Kinds: []aigatewayv1.ProviderKind{aigatewayv1.ProviderKind_PROVIDER_KIND_IMAGE, aigatewayv1.ProviderKind_PROVIDER_KIND_VIDEO},
+		ProductKey: "chat", Audience: &audience,
+	})
 	if err != nil {
 		return application.RuntimeMediaCapabilities{}, adminRPCError("list Runtime media providers", err)
 	}
 	providers := make([]application.RuntimeMediaProviderCapability, 0, len(listed.GetProviders()))
 	for _, summary := range listed.GetProviders() {
 		kind := summary.GetProviderKind()
-		if !summary.GetIsEnabled() || (kind != adminv1.ProviderKind_PROVIDER_KIND_IMAGE && kind != adminv1.ProviderKind_PROVIDER_KIND_VIDEO) {
+		if !summary.GetIsEnabled() || (kind != aigatewayv1.ProviderKind_PROVIDER_KIND_IMAGE && kind != aigatewayv1.ProviderKind_PROVIDER_KIND_VIDEO) {
 			continue
 		}
-		response, resolveErr := resolver.providers.GetTaskProvider(ctx, &adminv1.GetTaskProviderRequest{
-			Actor: actor(scope), ProviderId: summary.GetId(),
-		})
-		if resolveErr != nil {
-			return application.RuntimeMediaCapabilities{}, adminRPCError("resolve Runtime media provider", resolveErr)
-		}
-		provider := response.GetProvider()
-		if provider == nil || !provider.GetIsEnabled() || provider.GetProviderKind() != kind {
-			return application.RuntimeMediaCapabilities{}, fmt.Errorf("admin returned an invalid Runtime media provider %s", summary.GetId())
-		}
+		provider := summary
 		var pricing *application.RuntimeProviderPricing
 		if value := provider.GetPricing(); value != nil {
 			unit := "generated_item"
-			if value.GetUnit() == adminv1.PricingUnit_PRICING_UNIT_GENERATED_SECOND {
+			if value.GetUnit() == aigatewayv1.PricingUnit_PRICING_UNIT_GENERATED_SECOND {
 				unit = "generated_second"
 			}
 			pricing = &application.RuntimeProviderPricing{
@@ -178,12 +174,12 @@ func (resolver *CapabilityResolver) ResolveMedia(
 			}
 		}
 		providerKind := "image"
-		if kind == adminv1.ProviderKind_PROVIDER_KIND_VIDEO {
+		if kind == aigatewayv1.ProviderKind_PROVIDER_KIND_VIDEO {
 			providerKind = "video"
 		}
 		providers = append(providers, application.RuntimeMediaProviderCapability{
-			ID: provider.GetId(), Model: provider.GetModel(), BaseURL: provider.GetBaseUrl(),
-			APIKey: provider.GetApiKey(), ContextWindow: int(provider.GetContextWindow()),
+			ID: provider.GetId(), Model: provider.GetModel(), BaseURL: provider.GetGatewayBaseUrl(),
+			AccessToken: provider.GetAccessToken(), ContextWindow: int(provider.GetContextWindow()),
 			MaxOutputTokens: int(provider.GetMaxOutputTokens()), Pricing: pricing, ProviderKind: providerKind,
 			IsDefault: provider.GetIsDefault(),
 		})

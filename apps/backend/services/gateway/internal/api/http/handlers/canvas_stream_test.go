@@ -128,3 +128,23 @@ func TestOrdinaryUpstreamTimeoutReturnsGatewayTimeout(t *testing.T) {
 		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusGatewayTimeout)
 	}
 }
+
+func TestAuthenticatedServiceProxyReplacesCallerCredentials(t *testing.T) {
+	t.Parallel()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Caller-Service") != "gateway" || r.Header.Get("X-Internal-Token") != "gateway-secret" {
+			t.Errorf("upstream credentials = %q %q", r.Header.Get("X-Caller-Service"), r.Header.Get("X-Internal-Token"))
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer upstream.Close()
+	proxy := NewAuthenticatedServiceProxy(upstream.URL, "ai-gateway-server", "/api/ai-gateway-server", time.Second, "gateway", "gateway-secret")
+	request := httptest.NewRequest(http.MethodGet, "/api/ai-gateway-server/providers", nil)
+	request.Header.Set("X-Caller-Service", "attacker")
+	request.Header.Set("X-Internal-Token", "attacker-secret")
+	response := httptest.NewRecorder()
+	proxy.ServeHTTP(response, request)
+	if response.Code != http.StatusNoContent {
+		t.Fatalf("status = %d", response.Code)
+	}
+}

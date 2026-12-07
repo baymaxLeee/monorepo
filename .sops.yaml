@@ -12,5 +12,5 @@
 #   2. add its public key as a second, comma-separated `age:` recipient below
 #   3. sops updatekeys infra/single-vps/secrets.sops.env
 creation_rules:
-  - path_regex: infra/single-vps/secrets\.sops\.env$
+  - path_regex: infra/single-vps/(secrets|ai-gateway\.secrets)\.sops\.env$
     age: "age1k9scqep8mhrz420svczxr0yfj7q0ucpthk9psc8f7n0awr0rmfvq5sreph"

@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     postgres_database: str = "knowledge"
 
     admin_rpc_target: str = "localhost:9001"
+    ai_gateway_rpc_target: str = "localhost:9017"
     storage_rpc_target: str = "localhost:9013"
     internal_api_token: str = "dev-knowledge-internal-token"
     internal_service_tokens: dict[str, str] = Field(default_factory=lambda: {"runtime": "dev-runtime-internal-token"})

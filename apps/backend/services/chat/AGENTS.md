@@ -12,7 +12,7 @@ Sandbox and durable Jobs.
   adapter.
 - The local media proxy forwards the caller-owned reference upload envelope and
   the frozen authorized media capability unchanged in product semantics. It must
-  not reinterpret tool schemas or let Runtime look up Admin/provider state.
+  not reinterpret tool schemas or let Runtime look up Admin or AI Gateway state.
 - Never add model, tool, Sandbox, Workflow or run-journal code here.
 - Cross-service creation uses Runtime idempotency and a durable local mapping.
 

@@ -1,5 +1,5 @@
 import { ChatComposerControls, ExecutionPolicy, type AuthorizationMode } from "@repo/ai-elements/conversation";
-import type { ModelProvider } from "@repo/api/admin";
+import type { ModelProvider } from "@repo/api/ai-gateway";
 import type { ReasoningEffort } from "@repo/api/chat";
 
 export function NewConversationStartControls({

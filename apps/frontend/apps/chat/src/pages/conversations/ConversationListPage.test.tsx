@@ -31,7 +31,7 @@ const mocks = vi.hoisted(() => ({
   desktop: false,
 }));
 vi.mock("@repo/api/chat", () => ({ createConversation: mocks.create }));
-vi.mock("@repo/api/admin", () => ({ listProviders: mocks.providers }));
+vi.mock("@repo/api/ai-gateway", () => ({ listProviders: mocks.providers }));
 vi.mock("@repo/ai-elements/conversation/lib/upload-conversation-file", () => ({
   uploadConversationFile: mocks.upload,
 }));

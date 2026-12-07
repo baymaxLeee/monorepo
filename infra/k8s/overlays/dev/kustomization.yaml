@@ -5,6 +5,7 @@ resources:
   - ../../base/gateway
   - ../../base/iam
   - ../../base/admin
+  - ../../base/ai-gateway
   - ../../base/storage
   - ../../base/canvas
   - ../../base/chat
@@ -22,6 +23,8 @@ images:
   - name: ghcr.io/example/iam
     newTag: dev
   - name: ghcr.io/example/admin
+    newTag: dev
+  - name: ghcr.io/example/ai-gateway
     newTag: dev
   - name: ghcr.io/example/storage
     newTag: dev

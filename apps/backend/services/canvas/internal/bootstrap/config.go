@@ -21,6 +21,7 @@ type Config struct {
 	RedisURL           string
 	PublicGatewayURL   string
 	AdminRPCTarget     string
+	AIGatewayRPCTarget string
 	StorageRPCTarget   string
 	InternalAPIToken   string
 	RuntimeCallerToken string
@@ -50,6 +51,7 @@ func Load() (Config, error) {
 		RedisURL              string `env:"REDIS_URL" envDefault:"redis://localhost:6379/0"`
 		PublicGatewayURL      string `env:"PUBLIC_GATEWAY_URL" envDefault:"http://localhost:8000"`
 		AdminRPCTarget        string `env:"ADMIN_RPC_TARGET" envDefault:"localhost:9001"`
+		AIGatewayRPCTarget    string `env:"AI_GATEWAY_RPC_TARGET" envDefault:"localhost:9017"`
 		StorageRPCTarget      string `env:"STORAGE_RPC_TARGET" envDefault:"localhost:9013"`
 		InternalAPIToken      string `env:"INTERNAL_API_TOKEN" envDefault:"dev-canvas-internal-token"`
 		InternalServiceTokens string `env:"INTERNAL_SERVICE_TOKENS" envDefault:"{\"runtime\":\"dev-runtime-internal-token\"}"`
@@ -65,7 +67,7 @@ func Load() (Config, error) {
 	}
 	deployed := environment != "development"
 	if deployed {
-		for _, key := range []string{"POSTGRES_HOST", "POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DATABASE", "REDIS_URL", "PUBLIC_GATEWAY_URL", "ADMIN_RPC_TARGET", "STORAGE_RPC_TARGET", "INTERNAL_API_TOKEN", "INTERNAL_SERVICE_TOKENS"} {
+		for _, key := range []string{"POSTGRES_HOST", "POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DATABASE", "REDIS_URL", "PUBLIC_GATEWAY_URL", "ADMIN_RPC_TARGET", "AI_GATEWAY_RPC_TARGET", "STORAGE_RPC_TARGET", "INTERNAL_API_TOKEN", "INTERNAL_SERVICE_TOKENS"} {
 			value, exists := os.LookupEnv(key)
 			if !exists || strings.TrimSpace(value) == "" {
 				return Config{}, fmt.Errorf("%s is required outside development", key)
@@ -95,6 +97,9 @@ func Load() (Config, error) {
 	if deployed && strings.HasPrefix(raw.AdminRPCTarget, "localhost:") {
 		return Config{}, fmt.Errorf("ADMIN_RPC_TARGET must not use localhost outside development")
 	}
+	if deployed && strings.HasPrefix(raw.AIGatewayRPCTarget, "localhost:") {
+		return Config{}, fmt.Errorf("AI_GATEWAY_RPC_TARGET must not use localhost outside development")
+	}
 	if deployed && strings.HasPrefix(raw.StorageRPCTarget, "localhost:") {
 		return Config{}, fmt.Errorf("STORAGE_RPC_TARGET must not use localhost outside development")
 	}
@@ -111,6 +116,7 @@ func Load() (Config, error) {
 		PublicGatewayURL:   publicGatewayURL,
 		RedisURL:           raw.RedisURL,
 		AdminRPCTarget:     raw.AdminRPCTarget,
+		AIGatewayRPCTarget: raw.AIGatewayRPCTarget,
 		StorageRPCTarget:   raw.StorageRPCTarget,
 		InternalAPIToken:   raw.InternalAPIToken,
 		RuntimeCallerToken: runtimeCallerToken,

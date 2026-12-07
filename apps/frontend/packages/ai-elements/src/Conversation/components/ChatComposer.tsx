@@ -1,5 +1,5 @@
 import { type PromptInputRef, type PromptInputValue, type PromptSlashCommand } from "@repo/ai-elements/prompt-input";
-import { listProviders, type ModelProvider } from "@repo/api/admin";
+import { listProviders, type ModelProvider } from "@repo/api/ai-gateway";
 import { type ConversationFile } from "@repo/api/chat";
 import { Badge, toast } from "@repo/design-system";
 import { getErrorMessage } from "@repo/shared";

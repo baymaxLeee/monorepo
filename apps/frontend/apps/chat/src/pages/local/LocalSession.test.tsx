@@ -56,7 +56,7 @@ vi.mock("@repo/api/chat", () => ({
     instructions: "",
   })),
 }));
-vi.mock("@repo/api/admin", () => ({
+vi.mock("@repo/api/ai-gateway", () => ({
   listProviders: vi.fn(async () => [{ id: "provider", model: "test-model", provider_kind: "chat", is_enabled: true }]),
 }));
 vi.mock("@repo/ai-elements/conversation", async (importOriginal) => ({

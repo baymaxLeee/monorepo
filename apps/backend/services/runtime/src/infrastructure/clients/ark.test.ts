@@ -22,7 +22,7 @@ test("image generation requests a temporary Ark URL without downloading or persi
   try {
     const result = await generateArkImageUrl({
       baseUrl: "https://8.8.8.8/api/v3",
-      apiKey: "secret",
+      accessToken: "secret",
       model: "seedream-test",
       prompt: "a clean test image",
       references: ["https://1.1.1.1/reference-a.png", "https://1.0.0.1/reference-b.png"],
@@ -55,7 +55,7 @@ test("video generation sends the complete prompt and ordered multimodal referenc
   try {
     const taskId = await createArkVideoTask({
       baseUrl: "https://8.8.8.8/api/v3",
-      apiKey: "secret",
+      accessToken: "secret",
       model: "doubao-seedance-2-5-260628",
       prompt: "Use 图片1 as the character, 视频1 for camera motion, and 音频1 as the soundtrack.",
       references: [

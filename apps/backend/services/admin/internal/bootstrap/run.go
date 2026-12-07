@@ -11,12 +11,13 @@ import (
 	httpapi "github.com/example/monorepo/admin/internal/api/http"
 	rpcapi "github.com/example/monorepo/admin/internal/api/rpc"
 	"github.com/example/monorepo/admin/internal/application"
+	aigatewayclient "github.com/example/monorepo/admin/internal/infrastructure/aigateway"
 	"github.com/example/monorepo/admin/internal/infrastructure/assetgroup"
 	admincrypto "github.com/example/monorepo/admin/internal/infrastructure/crypto"
 	"github.com/example/monorepo/admin/internal/infrastructure/health"
 	"github.com/example/monorepo/admin/internal/infrastructure/persistence"
-	"github.com/example/monorepo/admin/internal/infrastructure/providerprobe"
 	"github.com/example/monorepo/admin/internal/infrastructure/storage"
+	aigatewayv1 "github.com/example/monorepo/inner-api-go/gen/ai_gateway/v1"
 	storagev1 "github.com/example/monorepo/inner-api-go/gen/storage/v1"
 	innerruntime "github.com/example/monorepo/inner-api-go/runtime"
 	"github.com/example/monorepo/observability-go"
@@ -52,12 +53,16 @@ func Run(ctx context.Context) error {
 		return err
 	}
 	errorClassifier := persistence.ErrorClassifier{}
-	providerRepository := persistence.ProviderRepository{Pool: pool}
-	providers := application.ProviderService{Repository: providerRepository, Keys: keys, Errors: errorClassifier, Probe: providerprobe.New()}
+	aiGatewayConnection, err := innerruntime.DialContext(ctx, config.AIGatewayRPCTarget, innerruntime.ClientOptions{Caller: "admin", Token: config.InternalAPIToken, DefaultTimeout: config.ShutdownTimeout})
+	if err != nil {
+		return err
+	}
+	defer aiGatewayConnection.Close()
+	providers := aigatewayclient.New(aigatewayv1.NewCapabilityServiceClient(aiGatewayConnection))
 	apps := application.AppService{Repository: persistence.AppRepository{Pool: pool}, Errors: errorClassifier}
 	agentPlugins := application.NewAgentPluginService(persistence.AgentPluginRepository{Pool: pool}, keys, errorClassifier)
 	agentPlugins.ResourceGrantKeys = config.InternalServiceTokens
-	canvas := application.CanvasSettingsService{Store: persistence.CanvasSettingsRepository{Pool: pool}, Providers: providerRepository}
+	canvas := application.CanvasSettingsService{Store: persistence.CanvasSettingsRepository{Pool: pool}, Providers: providers}
 	storageConnection, err := innerruntime.DialContext(ctx, config.StorageRPCTarget, innerruntime.ClientOptions{Caller: "admin", Token: config.InternalAPIToken, DefaultTimeout: config.ShutdownTimeout})
 	if err != nil {
 		return err
@@ -78,20 +83,20 @@ func Run(ctx context.Context) error {
 	}
 	benefitPackages := application.BenefitPackageService{
 		Repository: persistence.BenefitPackageRepository{Pool: pool},
-		Providers:  providerRepository,
+		Providers:  providers,
 		Groups:     assetgroup.New(),
 		Keys:       keys,
 		Errors:     errorClassifier,
 	}
 	readiness := health.Readiness{Postgres: pool, Redis: redisClient}
-	handler := httpapi.New(readiness, providers, apps, canvas, skills, benefitPackages, agentPlugins)
+	handler := httpapi.New(readiness, apps, canvas, skills, benefitPackages, agentPlugins)
 	server := &http.Server{Addr: fmt.Sprintf(":%d", config.Port), Handler: handler, ReadHeaderTimeout: config.ShutdownTimeout}
 	rpcListener, err := net.Listen("tcp", fmt.Sprintf(":%d", config.RPCPort))
 	if err != nil {
 		return fmt.Errorf("listen on admin RPC port: %w", err)
 	}
 	rpcServer := innerruntime.NewServer(innerruntime.ServerOptions{Authenticator: innerruntime.TokenAuthenticator(config.InternalServiceTokens), Authorizer: rpcapi.Authorizer()})
-	rpcapi.Register(rpcServer, providers, canvas, &skills, benefitPackages, agentPlugins)
+	rpcapi.Register(rpcServer, canvas, &skills, benefitPackages, agentPlugins)
 	errCh := make(chan error, 2)
 	go func() { errCh <- server.ListenAndServe() }()
 	go func() { errCh <- rpcServer.Serve(rpcListener) }()

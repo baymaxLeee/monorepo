@@ -6,7 +6,7 @@ import path from "node:path";
 import { expect, it } from "vitest";
 
 const packageRoot = path.resolve(process.cwd(), "packages/api");
-const services = ["iam", "admin", "chat", "knowledge", "telemetry", "canvas", "storage"];
+const services = ["iam", "admin", "ai-gateway", "chat", "knowledge", "telemetry", "canvas", "storage"];
 
 it("preserves the published clients when generation fails", async () => {
   const fixtureRoot = await mkdtemp(path.join(tmpdir(), "api-codegen-"));

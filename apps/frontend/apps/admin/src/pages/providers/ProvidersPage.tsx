@@ -8,7 +8,7 @@ import {
   setDefaultProvider,
   testProvider,
   updateProvider,
-} from "@repo/api/admin";
+} from "@repo/api/ai-gateway";
 import {
   Alert,
   AlertDescription,
@@ -328,7 +328,7 @@ export function ProvidersPage() {
           <PageTitle>模型管理</PageTitle>
           <PageDescription>
             配置 OpenAI 兼容 Provider：对话（DeepSeek / OpenAI）、图片（火山 Seedream）、视频（火山 Seedance）。API Key
-            在 admin 内加密存储； 仅「对话」类型可作 chat 默认模型。
+            在 AI Gateway 内加密存储；仅「对话」类型可作 chat 默认模型。
           </PageDescription>
         </PageHeaderContent>
         <PageActions>

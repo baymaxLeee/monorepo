@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
-    from application.admin_client import ProviderSnapshot
+    from application.ai_gateway_client import ProviderSnapshot
 
 import anyio
 from bootstrap.config import get_settings
@@ -155,7 +155,7 @@ class ConvertService:
             return MarkItDown(enable_plugins=False)
         settings = get_settings()
         client = OpenAI(
-            api_key=provider.api_key,
+            api_key=provider.access_token,
             base_url=provider.base_url,
             timeout=settings.llm_timeout_seconds,
         )
@@ -212,7 +212,7 @@ class ConvertService:
     ) -> str:
         settings = get_settings()
         client = OpenAI(
-            api_key=provider.api_key,
+            api_key=provider.access_token,
             base_url=provider.base_url,
             timeout=settings.llm_timeout_seconds,
         )

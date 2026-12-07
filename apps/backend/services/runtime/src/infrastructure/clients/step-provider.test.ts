@@ -8,7 +8,7 @@ const capability = {
     id: "provider",
     model: "model",
     baseUrl: "https://provider.example/v1",
-    apiKey: "renewed-secret",
+    accessToken: "renewed-secret",
     contextWindow: 128_000,
     maxOutputTokens: 8_192,
     supportsImageInput: true,
@@ -38,14 +38,14 @@ test("recovery renews complete capabilities with workload identity and no submit
       return Response.json(capability);
     },
   );
-  assert.equal(result.provider.apiKey, "renewed-secret");
+  assert.equal(result.provider.accessToken, "renewed-secret");
   assert.equal(request?.headers.get("X-Caller-Service"), "runtime");
   const body = await request?.json();
   assert.deepEqual(body, {
     provider_id: "provider",
     plugin_activations: [{ plugin_id: "plugin", bindings: { project: "trusted" } }],
   });
-  assert.equal(JSON.stringify(body).includes("apiKey"), false);
+  assert.equal(JSON.stringify(body).includes("accessToken"), false);
   assert.equal(JSON.stringify(body).includes("renewed-secret"), false);
 });
 

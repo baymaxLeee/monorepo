@@ -7,7 +7,7 @@ import (
 
 type CanvasSettingsService struct {
 	Store     CanvasSettingsStore
-	Providers ProviderRepository
+	Providers ModelProviderCatalog
 }
 type CanvasSettings struct {
 	Revision int
@@ -33,13 +33,21 @@ func (s CanvasSettingsService) Update(ctx context.Context, a Actor, expected int
 	if err := json.Unmarshal(defaults, &selections); err != nil {
 		return CanvasSettings{}, BadRequest("invalid Canvas defaults")
 	}
+	providers, err := s.Providers.List(ctx, a.WorkspaceID, a.TenantID)
+	if err != nil {
+		return CanvasSettings{}, err
+	}
+	byID := make(map[string]ModelProviderCatalogItem, len(providers))
+	for _, provider := range providers {
+		byID[provider.ID] = provider
+	}
 	for slot, kind := range map[string]string{"inference": "chat", "image": "image", "video": "video"} {
 		selection := selections[slot]
 		if selection == nil {
 			continue
 		}
-		provider, err := s.Providers.Get(ctx, selection.ProviderID, a.WorkspaceID, a.TenantID)
-		if err != nil || !provider.IsEnabled || provider.Kind != kind {
+		provider, ok := byID[selection.ProviderID]
+		if !ok || !provider.IsEnabled || provider.Kind != kind {
 			return CanvasSettings{}, BadRequest(slot + " requires an enabled " + kind + " provider in this workspace")
 		}
 		if selection.Parameters.MaxTokens != nil && (provider.MaxOutputTokens == nil || *selection.Parameters.MaxTokens > *provider.MaxOutputTokens) {

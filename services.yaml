@@ -16,6 +16,7 @@ services:
       knowledge: [http]
       telemetry: [http]
       storage: [http]
+      ai-gateway: [http]
     databases: []
     openapi: null
 
@@ -40,9 +41,23 @@ services:
       - /api/admin-server/*
     bindings:
       storage: [rpc]
+      ai-gateway: [rpc]
     databases:
       - admin
     openapi: schemas/openapi/admin-server.json
+    openapiVersion: 3.1.0
+
+  ai-gateway:
+    root: apps/backend/services/ai-gateway
+    runtime: go
+    port: 8017
+    rpcPort: 9017
+    publicRoutes:
+      - /api/ai-gateway-server/*
+    bindings: {}
+    databases:
+      - ai_gateway
+    openapi: schemas/openapi/ai-gateway-server.json
     openapiVersion: 3.1.0
 
   chat:
@@ -54,6 +69,7 @@ services:
     bindings:
       admin: [rpc]
       runtime: [http]
+      ai-gateway: [rpc]
     databases:
       - chat
     openapi: schemas/openapi/chat-server.json
@@ -69,6 +85,9 @@ services:
       knowledge: [http]
       canvas: [http]
       storage: [rpc]
+    capabilityBindings:
+      ai-gateway: [http]
+    capabilityBindingWorkloads: [runtime-server, runtime-worker]
     databases:
       - runtime
       - workflow
@@ -82,8 +101,10 @@ services:
     publicRoutes:
       - /api/knowledge-server/*
     bindings:
-      admin: [rpc]
       storage: [rpc]
+      ai-gateway: [rpc]
+    capabilityBindings:
+      ai-gateway: [http]
     databases:
       - knowledge
     openapi: schemas/openapi/knowledge-server.json
@@ -110,6 +131,9 @@ services:
     bindings:
       admin: [rpc]
       storage: [rpc]
+      ai-gateway: [rpc]
+    capabilityBindings:
+      ai-gateway: [http]
     databases:
       - canvas
     openapi: schemas/openapi/canvas-server.json

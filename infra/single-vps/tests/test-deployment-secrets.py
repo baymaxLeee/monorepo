@@ -152,6 +152,7 @@ class DeploymentSecretsTest(unittest.TestCase):
             )
             (path / "age.key").touch()
             (path / "secrets.sops.env").touch()
+            (path / "ai-gateway.secrets.sops.env").touch()
             (path / "sops").write_text("#!/bin/sh\nexit 0\n")
             (path / "sops").chmod(0o700)
             env = dict(
@@ -231,8 +232,17 @@ class DeploymentSecretsTest(unittest.TestCase):
             )
         with self.subTest(service="knowledge"):
             environment = services["knowledge"]["environment"]
-            self.assertEqual(environment["ADMIN_RPC_TARGET"], "admin:9001")
+            self.assertEqual(environment["AI_GATEWAY_RPC_TARGET"], "ai-gateway:9017")
             self.assertEqual(environment["STORAGE_RPC_TARGET"], "storage:9013")
+        with self.subTest(service="gateway"):
+            self.assertEqual(
+                services["gateway"]["environment"]["INTERNAL_API_TOKEN"],
+                values["GATEWAY_INTERNAL_API_TOKEN"],
+            )
+            self.assertEqual(
+                json.loads(services["ai-gateway"]["environment"]["INTERNAL_SERVICE_TOKENS"])["gateway"],
+                values["GATEWAY_INTERNAL_API_TOKEN"],
+            )
         with self.subTest(service="runtime-worker"):
             self.assertEqual(services["runtime-worker"]["environment"]["STORAGE_RPC_TARGET"], "storage:9013")
         for service in ("canvas", "knowledge"):
@@ -246,17 +256,28 @@ class DeploymentSecretsTest(unittest.TestCase):
             self.assertEqual(seed["entrypoint"], ["/admin-seed"])
             self.assertEqual(seed["environment"]["PGUSER"], "admin")
             self.assertEqual(seed["environment"]["PGPASSWORD"], values["ADMIN_POSTGRES_PASSWORD"])
-            self.assertEqual(seed["environment"]["ARK_API_KEY"], values["ARK_API_KEY"])
-            self.assertEqual(seed["environment"]["ADMIN_SECRET_KEY"], values["ADMIN_SECRET_KEY"])
             for name in ("CANVAS_SERVICE_URL", "KNOWLEDGE_SERVICE_URL"):
                 self.assertEqual(seed["environment"][name], services["runtime"]["environment"][name])
             self.assertEqual(
                 services["admin"]["depends_on"]["admin-bootstrap"]["condition"], "service_completed_successfully"
             )
+        with self.subTest(service="ai-gateway-bootstrap"):
+            seed = services["ai-gateway-bootstrap"]
+            self.assertEqual(seed["entrypoint"], ["/seed"])
+            self.assertEqual(seed["environment"]["PGUSER"], "ai_gateway")
+            self.assertEqual(seed["environment"]["PGPASSWORD"], values["AI_GATEWAY_POSTGRES_PASSWORD"])
+            self.assertEqual(seed["environment"]["ARK_API_KEY"], values["ARK_API_KEY"])
+            self.assertEqual(seed["environment"]["AI_GATEWAY_SECRET_KEY"], values["AI_GATEWAY_SECRET_KEY"])
+            self.assertEqual(
+                services["ai-gateway"]["depends_on"]["ai-gateway-bootstrap"]["condition"],
+                "service_completed_successfully",
+            )
 
     def test_k8s_secret_templates(self):
         base = ROOT / "infra/k8s/base"
         storage = yaml.safe_load((base / "storage/secret.yaml").read_text())["stringData"]
+        gateway = yaml.safe_load((base / "gateway/secret.yaml").read_text())["stringData"]
+        ai_gateway = yaml.safe_load((base / "ai-gateway/secret.yaml").read_text())["stringData"]
         knowledge = yaml.safe_load((base / "knowledge/secret.yaml").read_text())["stringData"]
         with self.subTest(service="storage"):
             self.assertIn("STORAGE_SIGNING_KEY", storage)
@@ -264,9 +285,17 @@ class DeploymentSecretsTest(unittest.TestCase):
                 set(json.loads(storage["INTERNAL_SERVICE_TOKENS"])),
                 {"admin", "canvas", "knowledge", "runtime"},
             )
+        with self.subTest(service="gateway"):
+            self.assertEqual(gateway["INTERNAL_API_TOKEN"], "REPLACE_GATEWAY_TOKEN")
         with self.subTest(service="knowledge"):
             self.assertEqual(json.loads(knowledge["INTERNAL_SERVICE_TOKENS"]), {"runtime": "REPLACE_RUNTIME_TOKEN"})
             self.assertEqual(knowledge["INTERNAL_API_TOKEN"], "REPLACE_KNOWLEDGE_TOKEN")
+        with self.subTest(service="ai-gateway"):
+            self.assertIn("AI_GATEWAY_SECRET_KEY", ai_gateway)
+            self.assertEqual(
+                set(json.loads(ai_gateway["INTERNAL_SERVICE_TOKENS"])),
+                {"admin", "canvas", "chat", "gateway", "knowledge"},
+            )
 
 
 if __name__ == "__main__":

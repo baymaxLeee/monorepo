@@ -290,10 +290,12 @@ Repository commands enforce pass/fail; the agent diagnoses and repairs failures.
 - `dev-preflight.sh`: checks that local infra and frontend dependencies exist
   before starting the dev stack, including caller/receiver service credentials.
 - `sync-dev-service-identities.py`: safely migrates retired shared local caller
-  tokens and validates the full Admin/Canvas/Chat/Knowledge/Runtime/Storage
-  identity graph. `--fix` preserves custom caller credentials and synchronizes
-  their exact values into receiver maps; `Procfile.dev` never overrides those
-  service-local env files. `just install` invokes `--fix`.
+  tokens and the pre-AI-Gateway local provider configuration, then validates the
+  full AI Gateway/Admin/Canvas/Chat/Knowledge/Runtime/Storage identity graph.
+  `--fix` creates a missing AI Gateway `.env`, moves the local Ark credential out
+  of Admin without printing it, preserves custom caller credentials and
+  synchronizes their exact values into receiver maps; `Procfile.dev` never
+  overrides those service-local env files. `just install` invokes `--fix`.
 - `dev-orchestrator.sh`: starts `Procfile.dev` with an installed process
   manager, falling back to `dev-stack.sh`.
 - `dev-stack.sh`: shell fallback for starting the local demo stack.

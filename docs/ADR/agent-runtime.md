@@ -41,7 +41,7 @@ Workflow 只承载 detached durable Job 或工具内部可查询的长任务，�
 - host-neutral instruction、stream 和 UIMessage 投影；
 - Cloud/Desktop 共用的恢复分类和协议不变量。
 
-它不拥有 PostgreSQL、SQLite、Electron API、容器、Seatbelt、Storage、Admin/provider 查询或产品 tenant。宿主只注入真实能力：
+它不拥有 PostgreSQL、SQLite、Electron API、容器、Seatbelt、Storage、Admin/AI Gateway 查询或产品 tenant。宿主只注入真实能力：
 
 | 边界              | Backend Runtime                             | Desktop utility process                     |
 | ----------------- | ------------------------------------------- | ------------------------------------------- |

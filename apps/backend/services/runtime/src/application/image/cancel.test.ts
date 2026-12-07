@@ -9,7 +9,7 @@ const input = {
     id: "provider",
     model: "image-model",
     baseUrl: "https://provider.example/v1",
-    apiKey: "secret",
+    accessToken: "secret",
     contextWindow: 0,
     maxOutputTokens: 0,
     pricing: null,

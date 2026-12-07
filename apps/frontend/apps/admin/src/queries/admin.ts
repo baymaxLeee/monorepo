@@ -1,4 +1,5 @@
-import { listAgentPlugins, listApps, listProviders, listSkills } from "@repo/api/admin";
+import { listAgentPlugins, listApps, listSkills } from "@repo/api/admin";
+import { listProviders } from "@repo/api/ai-gateway";
 import { queryOptions } from "@tanstack/react-query";
 
 export const adminQueryKeys = {

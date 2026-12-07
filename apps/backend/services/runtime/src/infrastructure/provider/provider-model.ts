@@ -15,7 +15,7 @@ import {
 } from "@repo/agent-runtime";
 import { streamText, wrapLanguageModel } from "ai";
 
-import { secureProviderFetch } from "./provider-url.js";
+import { gatewayFetch } from "./provider-url.js";
 
 export const JSON_OBJECT_MODE_INSTRUCTION =
   "Return your entire response as a single JSON object that matches the required schema.";
@@ -24,7 +24,7 @@ export interface LanguageProviderSnapshot {
   id: string;
   model: string;
   baseUrl: string;
-  apiKey: string;
+  accessToken: string;
   contextWindow: number;
   maxOutputTokens: number;
 }
@@ -32,7 +32,7 @@ export interface LanguageProviderSnapshot {
 export type ReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
 async function secureProviderRequest(input: Parameters<typeof fetch>[0], init?: RequestInit): Promise<Response> {
-  return await secureProviderFetch(input, init);
+  return await gatewayFetch(input, init);
 }
 
 function normalizeOpenAIBaseUrl(raw: string): string {
@@ -409,7 +409,7 @@ export function createProviderModel(
   const openai = createOpenAI({
     name,
     baseURL: normalizeOpenAIBaseUrl(provider.baseUrl),
-    apiKey: provider.apiKey,
+    apiKey: provider.accessToken,
     fetch: createResponsesFetch(),
   });
   const providerSettings: LanguageModelV4Middleware = {
@@ -467,7 +467,7 @@ export interface ImageProvider {
   id: string;
   model: string;
   baseUrl: string;
-  apiKey: string;
+  accessToken: string;
 }
 
 export function createProviderImageModel(provider: ImageProvider): {
@@ -478,8 +478,8 @@ export function createProviderImageModel(provider: ImageProvider): {
   const openai = createOpenAI({
     name,
     baseURL: normalizeOpenAIBaseUrl(provider.baseUrl),
-    apiKey: provider.apiKey,
-    fetch: secureProviderFetch,
+    apiKey: provider.accessToken,
+    fetch: gatewayFetch,
   });
   return { model: openai.imageModel(provider.model), providerOptionsKey: "openai" };
 }

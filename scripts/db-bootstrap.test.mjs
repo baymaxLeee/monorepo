@@ -36,3 +36,10 @@ test("local application reset rebuilds every data owner from migrations and seed
   assert.doesNotMatch(justfile, /reset-application-data:/);
   assert.doesNotMatch(justfile, /reset-demo-data:/);
 });
+
+test("local database bootstrap normalizes hyphenated service names everywhere", () => {
+  const bootstrap = readFileSync(resolve(root, "scripts/db-bootstrap.sh"), "utf8");
+  const normalizations = bootstrap.match(/tr '-' '_'/g) ?? [];
+  assert.equal(normalizations.length, 2, "reset and migration loops must resolve the same database identity");
+  assert.match(bootstrap, /db="\$\(printf '%s' "\$service" \| tr '-' '_'\)"/);
+});

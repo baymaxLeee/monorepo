@@ -14,7 +14,7 @@ import httpx
 from bootstrap.config import get_settings
 from openai import AsyncOpenAI
 
-from application.admin_client import ProviderSnapshot
+from application.ai_gateway_client import ProviderSnapshot
 
 _EMBED_BATCH = 64
 _MULTIMODAL_CONCURRENCY = 5
@@ -50,7 +50,7 @@ async def embed_texts(texts: list[str], *, provider: ProviderSnapshot) -> list[l
         return await _embed_texts_multimodal(texts, provider=provider)
     settings = get_settings()
     client = AsyncOpenAI(
-        api_key=provider.api_key,
+        api_key=provider.access_token,
         base_url=provider.base_url,
         timeout=settings.llm_timeout_seconds,
     )
@@ -71,7 +71,7 @@ async def _embed_texts_multimodal(texts: list[str], *, provider: ProviderSnapsho
     `/embeddings/multimodal`. Bounded concurrency, input order preserved."""
     settings = get_settings()
     url = f"{provider.base_url.rstrip('/')}/embeddings/multimodal"
-    headers = {"Authorization": f"Bearer {provider.api_key}", "Content-Type": "application/json"}
+    headers = {"Authorization": f"Bearer {provider.access_token}", "Content-Type": "application/json"}
     semaphore = asyncio.Semaphore(_MULTIMODAL_CONCURRENCY)
 
     async with httpx.AsyncClient(timeout=httpx.Timeout(settings.llm_timeout_seconds, connect=5.0)) as client:
@@ -102,7 +102,7 @@ async def embed_image(image_url: str, *, provider: ProviderSnapshot) -> list[flo
     """
     settings = get_settings()
     url = f"{provider.base_url.rstrip('/')}/embeddings/multimodal"
-    headers = {"Authorization": f"Bearer {provider.api_key}", "Content-Type": "application/json"}
+    headers = {"Authorization": f"Bearer {provider.access_token}", "Content-Type": "application/json"}
     async with httpx.AsyncClient(timeout=httpx.Timeout(settings.llm_timeout_seconds, connect=5.0)) as client:
         response = await client.post(
             url,
@@ -138,7 +138,7 @@ async def rerank(
         "documents": documents,
         "top_n": min(top_n, len(documents)),
     }
-    headers = {"Authorization": f"Bearer {provider.api_key}", "Content-Type": "application/json"}
+    headers = {"Authorization": f"Bearer {provider.access_token}", "Content-Type": "application/json"}
     settings = get_settings()
     async with httpx.AsyncClient(timeout=httpx.Timeout(settings.llm_timeout_seconds, connect=5.0)) as client:
         response = await client.post(url, json=payload, headers=headers)

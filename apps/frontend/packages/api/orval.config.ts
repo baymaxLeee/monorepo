@@ -53,6 +53,21 @@ export default defineConfig({
       },
     },
   },
+  "ai-gateway-server": {
+    input: `${schemasRoot}/ai-gateway-server.json`,
+    output: {
+      mode: "single",
+      target: sourcePath("ai-gateway-server.ts"),
+      client: "axios-functions",
+      baseUrl: "/api/ai-gateway-server",
+      override: {
+        mutator: {
+          path: sourcePath("orval-mutator.ts"),
+          name: "apiMutator",
+        },
+      },
+    },
+  },
   "chat-server": {
     input: `${schemasRoot}/chat-server.json`,
     output: {

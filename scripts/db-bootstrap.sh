@@ -38,7 +38,7 @@ fi
 for service_dir in "${SERVICE_DIRS[@]}"; do
   service="$(basename "$service_dir")"
   echo "→ preparing database for service: $service"
-  db="$service"
+  db="$(printf '%s' "$service" | tr '-' '_')"
   DATABASE_NAME="$db" DATABASE_USER="$db" DATABASE_PASSWORD="$db" \
     "$ROOT/scripts/db-migrate.sh" "$service_dir"
 done
@@ -51,13 +51,21 @@ docker exec -i -e PGPASSWORD="$ADMIN_PASSWORD" "$PG_CONTAINER" \
   psql -v ON_ERROR_STOP=1 -U admin -d admin < "$ADMIN_SEED"
 echo "✓ Admin app registry ready"
 
-echo "→ Bootstrapping Admin plugins and model providers..."
+echo "→ Bootstrapping Admin plugins..."
 (
   cd "$SERVICES_DIR/admin"
   PGHOST="${POSTGRES_HOST:-localhost}" PGPORT="${POSTGRES_PORT:-5432}" \
     PGUSER=admin PGDATABASE=admin PGPASSWORD="$ADMIN_PASSWORD" \
     KNOWLEDGE_SERVICE_URL="${KNOWLEDGE_SERVICE_URL:-http://localhost:8010}" \
     CANVAS_SERVICE_URL="${CANVAS_SERVICE_URL:-http://localhost:8012}" go run ./cmd/seed
+)
+
+echo "→ Bootstrapping AI Gateway model providers..."
+(
+  cd "$SERVICES_DIR/ai-gateway"
+  PGHOST="${POSTGRES_HOST:-localhost}" PGPORT="${POSTGRES_PORT:-5432}" \
+    PGUSER=ai_gateway PGDATABASE=ai_gateway PGPASSWORD="${AI_GATEWAY_POSTGRES_PASSWORD:-ai_gateway}" \
+    go run ./cmd/seed
 )
 
 IAM_DIR="$SERVICES_DIR/iam"

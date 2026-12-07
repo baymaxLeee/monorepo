@@ -22,6 +22,7 @@ type Config struct {
 	RedisAddress          string
 	RedisDB               int
 	AdminSecretKey        string
+	AIGatewayRPCTarget    string
 	StorageRPCTarget      string
 	InternalAPIToken      string
 	InternalServiceTokens map[string]string
@@ -43,9 +44,10 @@ func Load() (Config, error) {
 		RedisPort             int           `env:"REDIS_PORT" envDefault:"6379"`
 		RedisDB               int           `env:"REDIS_DB" envDefault:"0"`
 		AdminSecretKey        string        `env:"ADMIN_SECRET_KEY" envDefault:"MFnLpzWN-y-Hh0aJtaxKXh4uOFcljnPC6FwpDF4S5Y8="`
+		AIGatewayRPCTarget    string        `env:"AI_GATEWAY_RPC_TARGET" envDefault:"localhost:9017"`
 		StorageRPCTarget      string        `env:"STORAGE_RPC_TARGET" envDefault:"localhost:9013"`
 		InternalAPIToken      string        `env:"INTERNAL_API_TOKEN" envDefault:"dev-admin-internal-token"`
-		InternalServiceTokens string        `env:"INTERNAL_SERVICE_TOKENS" envDefault:"{\"canvas\":\"dev-canvas-internal-token\",\"chat\":\"dev-chat-internal-token\",\"knowledge\":\"dev-knowledge-internal-token\"}"`
+		InternalServiceTokens string        `env:"INTERNAL_SERVICE_TOKENS" envDefault:"{\"canvas\":\"dev-canvas-internal-token\",\"chat\":\"dev-chat-internal-token\"}"`
 		ShutdownTimeout       time.Duration `env:"SHUTDOWN_TIMEOUT" envDefault:"10s"`
 	}]()
 	if err != nil {
@@ -56,13 +58,13 @@ func Load() (Config, error) {
 	if err = json.Unmarshal([]byte(raw.InternalServiceTokens), &internalServiceTokens); err != nil {
 		return Config{}, fmt.Errorf("INTERNAL_SERVICE_TOKENS must be a JSON object")
 	}
-	expectedCallers := map[string]bool{"canvas": true, "chat": true, "knowledge": true}
+	expectedCallers := map[string]bool{"canvas": true, "chat": true}
 	if len(internalServiceTokens) != len(expectedCallers) {
-		return Config{}, fmt.Errorf("INTERNAL_SERVICE_TOKENS must define exactly canvas, chat and knowledge")
+		return Config{}, fmt.Errorf("INTERNAL_SERVICE_TOKENS must define exactly canvas and chat")
 	}
 	for caller, token := range internalServiceTokens {
 		if !expectedCallers[caller] || token == "" {
-			return Config{}, fmt.Errorf("INTERNAL_SERVICE_TOKENS must define exactly canvas, chat and knowledge")
+			return Config{}, fmt.Errorf("INTERNAL_SERVICE_TOKENS must define exactly canvas and chat")
 		}
 	}
 	if environment != "development" {
@@ -97,7 +99,7 @@ func Load() (Config, error) {
 		DatabaseURL: fmt.Sprintf("postgres://%s:%s@%s:%d/%s", url.QueryEscape(raw.PostgresUser),
 			url.QueryEscape(raw.PostgresPassword), raw.PostgresHost, raw.PostgresPort, raw.PostgresDatabase),
 		RedisAddress: fmt.Sprintf("%s:%d", raw.RedisHost, raw.RedisPort), RedisDB: raw.RedisDB,
-		AdminSecretKey: raw.AdminSecretKey, StorageRPCTarget: raw.StorageRPCTarget,
+		AdminSecretKey: raw.AdminSecretKey, AIGatewayRPCTarget: raw.AIGatewayRPCTarget, StorageRPCTarget: raw.StorageRPCTarget,
 		InternalAPIToken: raw.InternalAPIToken, InternalServiceTokens: internalServiceTokens,
 		ShutdownTimeout: raw.ShutdownTimeout,
 	}, nil

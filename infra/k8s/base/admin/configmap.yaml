@@ -11,3 +11,4 @@ data:
   REDIS_PORT: "6379"
   REDIS_DB: "0"
   STORAGE_RPC_TARGET: "storage:9013"
+  AI_GATEWAY_RPC_TARGET: "ai-gateway:9017"

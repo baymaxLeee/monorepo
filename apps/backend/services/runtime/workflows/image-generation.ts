@@ -84,7 +84,7 @@ async function generateOneImageStep(
     );
     const generated = await generateArkImageUrl({
       baseUrl: provider.baseUrl,
-      apiKey: provider.apiKey,
+      accessToken: provider.accessToken,
       model: provider.model,
       prompt: input.prompt,
       references: referenceImages,

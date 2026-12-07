@@ -6,36 +6,36 @@ import (
 	"testing"
 
 	applicationmodel "github.com/example/monorepo/canvas/internal/application/model"
-	"github.com/example/monorepo/canvas/internal/infrastructure/admin"
-	adminv1 "github.com/example/monorepo/inner-api-go/gen/admin/v1"
+	"github.com/example/monorepo/canvas/internal/infrastructure/aigateway"
+	aigatewayv1 "github.com/example/monorepo/inner-api-go/gen/ai_gateway/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/test/bufconn"
 )
 
 type providerServer struct {
-	adminv1.UnimplementedProviderServiceServer
+	aigatewayv1.UnimplementedCapabilityServiceServer
 	t *testing.T
 }
 
-func (server *providerServer) GetProvider(_ context.Context, request *adminv1.GetProviderRequest) (*adminv1.GetProviderResponse, error) {
+func (server *providerServer) ListProviderCatalog(_ context.Context, request *aigatewayv1.ListProviderCatalogRequest) (*aigatewayv1.ListProviderCatalogResponse, error) {
 	if request.GetActor().GetTenantId() != "tenant-1" || request.GetActor().GetWorkspaceId() != "workspace-1" {
 		server.t.Fatalf("unexpected scope: %#v", request.GetActor())
 	}
-	return &adminv1.GetProviderResponse{Provider: &adminv1.ModelProvider{Id: "chat-provider", Model: "chat-model", ProviderKind: adminv1.ProviderKind_PROVIDER_KIND_CHAT, IsEnabled: true}}, nil
+	return &aigatewayv1.ListProviderCatalogResponse{Providers: []*aigatewayv1.ProviderCatalogItem{{Id: "chat-provider", Model: "chat-model", ProviderKind: aigatewayv1.ProviderKind_PROVIDER_KIND_CHAT, IsEnabled: true}}}, nil
 }
 
-func testDirectory(t *testing.T) *admin.Directory {
+func testDirectory(t *testing.T) *aigateway.Directory {
 	listener := bufconn.Listen(1 << 20)
 	server := grpc.NewServer()
-	adminv1.RegisterProviderServiceServer(server, &providerServer{t: t})
+	aigatewayv1.RegisterCapabilityServiceServer(server, &providerServer{t: t})
 	go func() { _ = server.Serve(listener) }()
 	connection, err := grpc.NewClient("passthrough:///bufconn", grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return listener.Dial() }))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = connection.Close(); server.Stop(); _ = listener.Close() })
-	return admin.New(connection)
+	return aigateway.New(connection)
 }
 
 func TestResolveUsesExplicitWorkspaceOutsideRequestContext(t *testing.T) {

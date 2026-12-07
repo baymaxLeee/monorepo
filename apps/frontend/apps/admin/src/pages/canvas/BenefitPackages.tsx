@@ -3,13 +3,12 @@ import {
   deleteBenefitPackage,
   listBenefitPackageAssetGroupCleanups,
   listBenefitPackages,
-  listProviders,
   retryBenefitPackageAssetGroupCleanup,
   updateBenefitPackage,
   type AssetGroupCleanup,
   type BenefitPackage,
-  type ModelProvider,
 } from "@repo/api/admin";
+import { listProviders, type ModelProvider } from "@repo/api/ai-gateway";
 import {
   AlertDialog,
   AlertDialogAction,

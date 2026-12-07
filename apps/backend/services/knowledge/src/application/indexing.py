@@ -20,7 +20,7 @@ from infrastructure.persistence.models.chunk import DocumentChunkRow
 from infrastructure.persistence.models.document import DocumentRow
 from infrastructure.persistence.repositories import chunks as chunk_crud
 
-from application.admin_client import ProviderNotConfiguredError, ProviderSnapshot, get_admin_client
+from application.ai_gateway_client import ProviderNotConfiguredError, ProviderSnapshot, get_ai_gateway_client
 from application.contextual import contextualize_chunks
 from application.embed_client import embed_image, embed_texts, is_multimodal_embedding_model
 from application.storage_client import get_storage_client
@@ -97,8 +97,8 @@ async def index_document(row: DocumentRow) -> tuple[IndexResult, list[DocumentCh
     if not text:
         return (IndexResult("skipped", reason="no text content"), [])
     try:
-        embed_provider = await get_admin_client().get_provider_by_kind(
-            workspace_id=workspace_id, tenant_id=tenant_id, kind="embedding"
+        embed_provider = await get_ai_gateway_client().get_provider_by_kind(
+            user_id=row.user_id, workspace_id=workspace_id, tenant_id=tenant_id, kind="embedding"
         )
     except ProviderNotConfiguredError:
         pieces = chunk_text(text, max_tokens=settings.chunk_max_tokens, overlap_tokens=settings.chunk_overlap_tokens)
@@ -130,7 +130,9 @@ async def index_document(row: DocumentRow) -> tuple[IndexResult, list[DocumentCh
     contexts: list[str | None] = [None] * len(pieces)
     if settings.contextual_retrieval_enabled:
         try:
-            chat_provider = await get_admin_client().get_provider(workspace_id=workspace_id, tenant_id=tenant_id)
+            chat_provider = await get_ai_gateway_client().get_provider(
+                user_id=row.user_id, workspace_id=workspace_id, tenant_id=tenant_id
+            )
             contexts = await contextualize_chunks(pieces, document_text=text, provider=chat_provider)
         except ProviderNotConfiguredError:
             logger.info(

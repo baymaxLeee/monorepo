@@ -38,6 +38,7 @@ import (
 	applicationvideogeneration "github.com/example/monorepo/canvas/internal/application/videogeneration"
 	domaintask "github.com/example/monorepo/canvas/internal/domain/task"
 	"github.com/example/monorepo/canvas/internal/infrastructure/admin"
+	"github.com/example/monorepo/canvas/internal/infrastructure/aigateway"
 	"github.com/example/monorepo/canvas/internal/infrastructure/artifact"
 	"github.com/example/monorepo/canvas/internal/infrastructure/canvasstoryboardredis"
 	coverimagestore "github.com/example/monorepo/canvas/internal/infrastructure/coverimage"
@@ -114,7 +115,16 @@ func buildModules(
 		<-ctx.Done()
 		_ = adminConnection.Close()
 	}()
-	providers := admin.New(adminConnection)
+	aiGatewayConnection, err := innerruntime.DialContext(ctx, cfg.AIGatewayRPCTarget, innerruntime.ClientOptions{Caller: "canvas", Token: cfg.InternalAPIToken, DefaultTimeout: 15 * time.Second})
+	if err != nil {
+		return nil, err
+	}
+	go func() {
+		<-ctx.Done()
+		_ = aiGatewayConnection.Close()
+	}()
+	adminDirectory := admin.New(adminConnection)
+	providers := aigateway.New(aiGatewayConnection)
 	models := modelcatalog.New(providers)
 	storageConnection, err := innerruntime.DialContext(ctx, cfg.StorageRPCTarget, innerruntime.ClientOptions{Caller: "canvas", Token: cfg.InternalAPIToken, DefaultTimeout: 5 * time.Minute})
 	if err != nil {
@@ -166,9 +176,9 @@ func buildModules(
 		applicationasset.WithUploadIntents(uploadIntents),
 	)
 	reviews := applicationpackage.NewReviewService(
-		reviewRepository, assetService, artifacts, resourceRepository, providers, taskRepository, transactions, uuidGenerator{}, utcClock{},
+		reviewRepository, assetService, artifacts, resourceRepository, adminDirectory, taskRepository, transactions, uuidGenerator{}, utcClock{},
 	)
-	reviewCleanupProcessor := applicationpackage.NewReviewCleanupProcessor(reviewRepository, providers, transactions, utcClock{}, 8)
+	reviewCleanupProcessor := applicationpackage.NewReviewCleanupProcessor(reviewRepository, adminDirectory, transactions, utcClock{}, 8)
 	if role == roleWorker {
 		go func() {
 			ticker := time.NewTicker(time.Second)

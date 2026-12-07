@@ -20,6 +20,7 @@ DEV_PREFLIGHT_PATH = ROOT / "scripts" / "dev-preflight.sh"
 SINGLE_VPS_PATH = ROOT / "infra" / "single-vps" / "docker-compose.prod.yml"
 SINGLE_VPS_RENDER_ENV_PATH = ROOT / "infra" / "single-vps" / "render-env.sh"
 SINGLE_VPS_OPERATOR_ENV_EXAMPLE_PATH = ROOT / "infra" / "single-vps" / "secrets.sops.env.example"
+SINGLE_VPS_AI_GATEWAY_ENV_EXAMPLE_PATH = ROOT / "infra" / "single-vps" / "ai-gateway.secrets.sops.env.example"
 GATEWAY_SOURCE_ROOT = ROOT / "apps" / "backend" / "services" / "gateway"
 K8S_BASE = ROOT / "infra" / "k8s" / "base"
 K8S_NETWORK_POLICY_PATH = K8S_BASE / "network-policy.yaml"
@@ -109,8 +110,9 @@ def validate_schema(services: dict[str, dict[str, Any]]) -> None:
                 fail(f"{service_id}: {field} must be a list without duplicates")
 
         bindings = config["bindings"]
-        if not isinstance(bindings, dict):
-            fail(f"{service_id}: bindings must map service ids to transport lists")
+        capability_bindings = config.get("capabilityBindings", {})
+        if not isinstance(bindings, dict) or not isinstance(capability_bindings, dict):
+            fail(f"{service_id}: bindings and capabilityBindings must map service ids to transport lists")
 
         for database in config["databases"]:
             if not isinstance(database, str) or not database:
@@ -119,23 +121,30 @@ def validate_schema(services: dict[str, dict[str, Any]]) -> None:
                 fail(f"database ownership conflict: {database} owned by {database_owners[database]} and {service_id}")
             database_owners[database] = service_id
 
-        for dependency, transports in bindings.items():
-            if not isinstance(dependency, str) or not dependency:
-                fail(f"{service_id}: binding names must be non-empty strings")
-            if dependency not in services:
-                fail(f"{service_id}: binding {dependency} is not a declared service")
-            if dependency == service_id:
-                fail(f"{service_id}: cannot bind to itself")
-            if (
-                not isinstance(transports, list)
-                or not transports
-                or len(transports) != len(set(transports))
-                or any(transport not in BINDING_TRANSPORTS for transport in transports)
-            ):
-                fail(
-                    f"{service_id}: binding {dependency} transports must be a non-empty unique list from "
-                    f"{sorted(BINDING_TRANSPORTS)}"
-                )
+        declared_pairs: set[tuple[str, str]] = set()
+        for binding_kind, declared in (("bindings", bindings), ("capabilityBindings", capability_bindings)):
+            for dependency, transports in declared.items():
+                if not isinstance(dependency, str) or not dependency:
+                    fail(f"{service_id}: {binding_kind} names must be non-empty strings")
+                if dependency not in services:
+                    fail(f"{service_id}: {binding_kind} {dependency} is not a declared service")
+                if dependency == service_id:
+                    fail(f"{service_id}: cannot bind to itself through {binding_kind}")
+                if (
+                    not isinstance(transports, list)
+                    or not transports
+                    or len(transports) != len(set(transports))
+                    or any(transport not in BINDING_TRANSPORTS for transport in transports)
+                ):
+                    fail(
+                        f"{service_id}: {binding_kind} {dependency} transports must be a non-empty unique list from "
+                        f"{sorted(BINDING_TRANSPORTS)}"
+                    )
+                for transport in transports:
+                    pair = (dependency, transport)
+                    if pair in declared_pairs:
+                        fail(f"{service_id}: duplicate binding {dependency} {transport} across binding kinds")
+                    declared_pairs.add(pair)
 
         for route in config["publicRoutes"]:
             if not isinstance(route, str) or not route.startswith("/"):
@@ -249,7 +258,7 @@ def env_from_example(service_id: str) -> dict[str, str]:
 
 def binding_key(dependency: str, transport: str) -> str:
     suffix = "SERVICE_URL" if transport == "http" else "RPC_TARGET"
-    return f"{dependency.upper()}_{suffix}"
+    return f"{dependency.upper().replace('-', '_')}_{suffix}"
 
 
 def expected_binding_keys(config: dict[str, Any]) -> set[str]:
@@ -297,6 +306,13 @@ def k8s_workloads(services: dict[str, dict[str, Any]]) -> dict[str, dict[str, An
                 "owner": service_id,
                 "labels": labels,
                 "bindings": bindings,
+                "capabilityBindings": {
+                    (dependency, transport)
+                    for dependency, transports in config.get("capabilityBindings", {}).items()
+                    for transport in transports
+                }
+                if name in config.get("capabilityBindingWorkloads", [name])
+                else set(),
                 "environment": environment,
                 "main": path.name == "deployment.yaml",
             }
@@ -396,9 +412,11 @@ def validate_service_identities(services: dict[str, dict[str, Any]]) -> None:
         target: {source for source, config in services.items() if "rpc" in config["bindings"].get(target, [])}
         for target in services
     }
-    # The two authenticated HTTP edges reuse the same workload identities as RPC.
+    # Authenticated HTTP edges reuse the same exact workload identities as RPC.
     rpc_consumers["chat"].add("runtime")
     rpc_consumers["runtime"].add("chat")
+    rpc_consumers["ai-gateway"].add("gateway")
+    credentialed_callers = {source for callers in rpc_consumers.values() for source in callers}
     surfaces = {
         ".env.example": {service_id: env_from_example(service_id) for service_id in services},
         "K8s Secret": {
@@ -409,15 +427,15 @@ def validate_service_identities(services: dict[str, dict[str, Any]]) -> None:
     }
     for surface, service_environments in surfaces.items():
         outbound_tokens: dict[str, str] = {}
-        for service_id, config in services.items():
-            if not any("rpc" in transports for transports in config["bindings"].values()):
+        for service_id in services:
+            if service_id not in credentialed_callers:
                 continue
             token = service_environments[service_id].get("INTERNAL_API_TOKEN")
             if not isinstance(token, str) or not token:
-                fail(f"{service_id}: {surface} must provide INTERNAL_API_TOKEN for outbound RPC")
+                fail(f"{service_id}: {surface} must provide INTERNAL_API_TOKEN for authenticated outbound calls")
             outbound_tokens[service_id] = token
         if len(set(outbound_tokens.values())) != len(outbound_tokens):
-            fail(f"{surface}: outbound RPC caller credentials must be unique per service")
+            fail(f"{surface}: authenticated outbound caller credentials must be unique per service")
 
         for service_id, callers in rpc_consumers.items():
             if not callers:
@@ -468,7 +486,7 @@ def validate_k8s_network_bindings(services: dict[str, dict[str, Any]]) -> None:
     workloads = k8s_workloads(services)
     main_workloads = {workload["owner"]: name for name, workload in workloads.items() if workload["main"]}
     for source, workload in workloads.items():
-        for target, transport in workload["bindings"]:
+        for target, transport in set(workload["bindings"]) | workload["capabilityBindings"]:
             target_workload = main_workloads[target]
             expected_port = services[target]["port"] if transport == "http" else services[target].get("rpcPort")
             allowed = False
@@ -496,7 +514,7 @@ def validate_k8s_network_bindings(services: dict[str, dict[str, Any]]) -> None:
 
     allowed_ports: dict[tuple[str, str], set[int | str]] = {}
     for source, workload in workloads.items():
-        for target, transport in workload["bindings"]:
+        for target, transport in set(workload["bindings"]) | workload["capabilityBindings"]:
             target_workload = main_workloads[target]
             ports = allowed_ports.setdefault((source, target_workload), set())
             ports.add(transport)
@@ -566,7 +584,9 @@ def validate_single_vps_environment(services: dict[str, dict[str, Any]]) -> None
         fail(f"single-vps render-env.sh does not generate database passwords: {sorted(missing_database_keys)}")
 
     runtime_keys = {"IMAGE_REGISTRY", "IMAGE_TAG", "PUBLIC_PORT", "PUBLIC_GATEWAY_URL"}
-    operator_keys = dotenv_keys(SINGLE_VPS_OPERATOR_ENV_EXAMPLE_PATH)
+    operator_keys = dotenv_keys(SINGLE_VPS_OPERATOR_ENV_EXAMPLE_PATH) | dotenv_keys(
+        SINGLE_VPS_AI_GATEWAY_ENV_EXAMPLE_PATH
+    )
     required_compose_keys = set(re.findall(r"\$\{([A-Z][A-Z0-9_]*):\?", SINGLE_VPS_PATH.read_text()))
     missing_sources = required_compose_keys - runtime_keys - internal_keys - operator_keys
     if missing_sources:

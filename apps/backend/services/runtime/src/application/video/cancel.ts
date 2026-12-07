@@ -15,7 +15,7 @@ export async function cancelVideoGeneration(
       ...providerTaskIds.map((taskId) =>
         deleteArkVideoTask({
           baseUrl: input.provider.baseUrl,
-          apiKey: input.provider.apiKey,
+          accessToken: input.provider.accessToken,
           taskId,
           signal: AbortSignal.timeout(30_000),
         }),

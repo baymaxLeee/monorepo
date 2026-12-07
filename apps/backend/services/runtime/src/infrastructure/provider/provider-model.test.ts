@@ -14,7 +14,7 @@ const provider = {
   id: "provider-id",
   model: "gpt-test",
   baseUrl: "https://8.8.8.8/responses",
-  apiKey: "secret",
+  accessToken: "secret",
   contextWindow: 128_000,
   maxOutputTokens: 8_192,
 };

@@ -556,12 +556,12 @@ const openapi = {
       RuntimeProviderCapability: {
         type: "object",
         additionalProperties: false,
-        required: ["id", "model", "baseUrl", "apiKey", "contextWindow", "maxOutputTokens", "supportsImageInput"],
+        required: ["id", "model", "baseUrl", "accessToken", "contextWindow", "maxOutputTokens", "supportsImageInput"],
         properties: {
           id: { type: "string", minLength: 1, maxLength: 32 },
           model: { type: "string", minLength: 1, maxLength: 128 },
           baseUrl: { type: "string", format: "uri", maxLength: 2048 },
-          apiKey: { type: "string", minLength: 1, maxLength: 16384 },
+          accessToken: { type: "string", minLength: 1, maxLength: 16384 },
           contextWindow: { type: "integer", minimum: 1 },
           maxOutputTokens: { type: "integer", minimum: 0 },
           supportsImageInput: { type: "boolean" },
@@ -762,7 +762,7 @@ const openapi = {
           "id",
           "model",
           "baseUrl",
-          "apiKey",
+          "accessToken",
           "contextWindow",
           "maxOutputTokens",
           "pricing",
@@ -773,7 +773,7 @@ const openapi = {
           id: { type: "string" },
           model: { type: "string" },
           baseUrl: { type: "string", format: "uri" },
-          apiKey: { type: "string" },
+          accessToken: { type: "string" },
           contextWindow: { type: "integer", minimum: 0 },
           maxOutputTokens: { type: "integer", minimum: 0 },
           pricing: {

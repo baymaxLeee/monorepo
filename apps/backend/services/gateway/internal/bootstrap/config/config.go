@@ -22,6 +22,7 @@ type Config struct {
 	Environment              string
 	Port                     string
 	AdminServiceURL          string
+	AIGatewayServiceURL      string
 	AssetServiceURL          string
 	ChatServiceURL           string
 	CanvasServiceURL         string
@@ -31,6 +32,7 @@ type Config struct {
 	AllowedOrigins           []string
 	RedisURL                 string
 	AccessTokenSecret        string
+	InternalAPIToken         string
 	OptionalAuthPathPrefixes []string
 	PublicPathPrefixes       []string
 	PublicExactPaths         []string
@@ -51,6 +53,7 @@ func Load() (Config, error) {
 		Environment              string        `env:"ENVIRONMENT" envDefault:"development"`
 		Port                     string        `env:"PORT" envDefault:"8000"`
 		AdminServiceURL          string        `env:"ADMIN_SERVICE_URL" envDefault:"http://localhost:8001"`
+		AIGatewayServiceURL      string        `env:"AI_GATEWAY_SERVICE_URL" envDefault:"http://localhost:8017"`
 		AssetServiceURL          string        `env:"STORAGE_SERVICE_URL" envDefault:"http://localhost:8013"`
 		ChatServiceURL           string        `env:"CHAT_SERVICE_URL" envDefault:"http://localhost:8009"`
 		CanvasServiceURL         string        `env:"CANVAS_SERVICE_URL" envDefault:"http://localhost:8012"`
@@ -62,6 +65,7 @@ func Load() (Config, error) {
 		RedisPort                string        `env:"REDIS_PORT" envDefault:"6379"`
 		RedisDB                  string        `env:"REDIS_DB" envDefault:"1"`
 		AccessTokenSecret        string        `env:"ACCESS_TOKEN_SECRET" envDefault:"dev-only-change-me"`
+		InternalAPIToken         string        `env:"INTERNAL_API_TOKEN" envDefault:"dev-gateway-internal-token"`
 		OptionalAuthPathPrefixes []string      `env:"OPTIONAL_AUTH_PATH_PREFIXES" envSeparator:"," envDefault:"/api/telemetry-server/rum"`
 		PublicPathPrefixes       []string      `env:"PUBLIC_PATH_PREFIXES" envSeparator:"," envDefault:"/,/healthz,/livez,/readyz,/api/storage-server/media,/api/iam-server/account-availability,/api/iam-server/login,/api/iam-server/register,/api/iam-server/refresh,/api/iam-server/logout"`
 		PublicExactPaths         []string      `env:"PUBLIC_EXACT_PATHS" envSeparator:"," envDefault:"GET /api/iam-server/workspaces"`
@@ -77,11 +81,12 @@ func Load() (Config, error) {
 	}
 	cfg := Config{
 		Environment: raw.Environment, Port: raw.Port,
-		AdminServiceURL: raw.AdminServiceURL, AssetServiceURL: raw.AssetServiceURL,
+		AdminServiceURL: raw.AdminServiceURL, AIGatewayServiceURL: raw.AIGatewayServiceURL, AssetServiceURL: raw.AssetServiceURL,
 		ChatServiceURL: raw.ChatServiceURL, CanvasServiceURL: raw.CanvasServiceURL,
 		IAMServiceURL: raw.IAMServiceURL, KnowledgeServiceURL: raw.KnowledgeServiceURL,
 		TelemetryServiceURL: raw.TelemetryServiceURL, AllowedOrigins: clean(raw.AllowedOrigins),
 		RedisURL:          fmt.Sprintf("redis://%s:%s/%s", raw.RedisHost, raw.RedisPort, raw.RedisDB),
+		InternalAPIToken:  raw.InternalAPIToken,
 		AccessTokenSecret: raw.AccessTokenSecret, OptionalAuthPathPrefixes: clean(raw.OptionalAuthPathPrefixes),
 		PublicPathPrefixes: clean(raw.PublicPathPrefixes), PublicExactPaths: clean(raw.PublicExactPaths),
 		MaxRequestBodyBytes: raw.MaxRequestBodyBytes, DefaultTimeout: raw.DefaultTimeout,
@@ -107,6 +112,9 @@ func (c Config) validate() error {
 	var missing []string
 	if !c.IsDevelopment() && (c.AccessTokenSecret == "" || c.AccessTokenSecret == devAccessTokenSecret) {
 		missing = append(missing, "ACCESS_TOKEN_SECRET")
+	}
+	if !c.IsDevelopment() && (c.InternalAPIToken == "" || c.InternalAPIToken == "dev-gateway-internal-token") {
+		missing = append(missing, "INTERNAL_API_TOKEN")
 	}
 	if c.IsProduction() && len(c.AllowedOrigins) == 0 {
 		missing = append(missing, "ALLOWED_FRONTEND_ORIGINS")

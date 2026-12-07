@@ -19,7 +19,7 @@ const providerCapabilitySchema = {
     "id",
     "model",
     "baseUrl",
-    "apiKey",
+    "accessToken",
     "contextWindow",
     "maxOutputTokens",
     "pricing",
@@ -30,7 +30,7 @@ const providerCapabilitySchema = {
     id: { type: "string", minLength: 1 },
     model: { type: "string", minLength: 1 },
     baseUrl: { type: "string", format: "uri" },
-    apiKey: { type: "string", minLength: 1, writeOnly: true },
+    accessToken: { type: "string", minLength: 1, writeOnly: true },
     contextWindow: { type: "integer", minimum: 0 },
     maxOutputTokens: { type: "integer", minimum: 0 },
     pricing: nullable({
@@ -265,7 +265,7 @@ const openapi = {
         properties: { task: ref("Task") },
       },
     },
-    securitySchemes: { internalToken: { type: "apiKey", in: "header", name: "X-Internal-Token" } },
+    securitySchemes: { internalToken: { type: "accessToken", in: "header", name: "X-Internal-Token" } },
   },
   security: [{ internalToken: [] }],
 };

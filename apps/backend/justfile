@@ -4,14 +4,14 @@ set shell := ["bash", "-cu"]
 # Service registry (Python / Node / Go services and their fixed dev ports)
 PY_SERVICES := "knowledge"
 NODE_SERVICES := "runtime"
-GO_SERVICES := "gateway iam admin canvas chat storage telemetry"
-OPENAPI_SERVICES := "admin knowledge chat iam canvas storage telemetry"
-SQLC_SERVICES := "admin canvas chat iam storage telemetry"
+GO_SERVICES := "gateway iam admin ai-gateway canvas chat storage telemetry"
+OPENAPI_SERVICES := "admin ai-gateway knowledge chat iam canvas storage telemetry"
+SQLC_SERVICES := "admin ai-gateway canvas chat iam storage telemetry"
 SQLC_VERSION := "v1.31.1"
 OAPI_CODEGEN_VERSION := "v2.8.2"
 
 # Fixed port allocation so multiple agents/dev servers don't collide
-PORTS := '{"gateway":8000,"admin":8001,"iam":8002,"telemetry":8008,"chat":8009,"knowledge":8010,"canvas":8012,"storage":8013,"runtime":8015}'
+PORTS := '{"gateway":8000,"admin":8001,"iam":8002,"telemetry":8008,"chat":8009,"knowledge":8010,"canvas":8012,"storage":8013,"runtime":8015,"ai-gateway":8017}'
 
 default:
     @just --list
@@ -209,7 +209,7 @@ gen-openapi-all:
 
 gen-sql service:
     @test -f "services/{{ service }}/sqlc.yaml" || (echo "✗ services/{{ service }}/sqlc.yaml not found" && exit 1)
-    cd services/{{ service }} && GOWORK=off go run github.com/sqlc-dev/sqlc/cmd/sqlc@{{ SQLC_VERSION }} generate
+    cd services/{{ service }} && ../../../../scripts/run-cached-go-tool.sh github.com/sqlc-dev/sqlc github.com/sqlc-dev/sqlc/cmd/sqlc {{ SQLC_VERSION }} generate
 
 gen-sql-all:
     @for s in {{ SQLC_SERVICES }}; do just gen-sql $s || exit 1; done
@@ -220,15 +220,23 @@ gen-admin-server:
     tmpdir="$(mktemp -d)"
     trap 'rm -rf "$tmpdir"' EXIT
     node ../../schemas/codegen/prepare-admin-server.mjs --target admin-server --output "$tmpdir/admin.json"
-    GOWORK=off go run github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@{{ OAPI_CODEGEN_VERSION }} -generate types,gin-server,spec,skip-prune -package adminapi -o services/admin/internal/api/generated/adminapi/server.gen.go "$tmpdir/admin.json"
+    ../../scripts/run-cached-go-tool.sh github.com/oapi-codegen/oapi-codegen/v2 github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen {{ OAPI_CODEGEN_VERSION }} -generate types,gin-server,spec,skip-prune -package adminapi -o services/admin/internal/api/generated/adminapi/server.gen.go "$tmpdir/admin.json"
     echo "✓ Admin Go server bindings regenerated"
 
 gen-transport-all: gen-proto
 
 gen-proto:
+    #!/usr/bin/env bash
+    set -euo pipefail
     cd ../../schemas/proto && buf generate
+    cd ../../schemas/proto
+    proto_files=()
+    while IFS= read -r proto_file; do
+        proto_files+=("${proto_file}")
+    done < <(find . -name '*.proto' -type f -print | sort)
+    uv run --project ../../apps/backend --group codegen python -m grpc_tools.protoc -I . --grpc_python_out=../../apps/backend/libs/inner-api-py/generated "${proto_files[@]}"
     pnpm --dir ../.. exec oxfmt --write 'apps/backend/libs/inner-api-ts/src/gen/**/*.ts'
-    @echo "✓ proto codegen done"
+    echo "✓ proto codegen done"
 
 # ─── db ─────────────────────────────────────────────────
 migrate-up service target="":

@@ -9,11 +9,13 @@ vi.mock("@repo/api/admin", () => ({
     revision: 3,
     defaults: { inference: { provider_id: "provider-id", parameters: {} }, image: null, video: null },
   }),
-  listProviders: async () => [{ id: "provider-id", model: "Example Chat", provider_kind: "chat", is_enabled: true }],
   updateCanvasSettings: async (input: unknown) => {
     save(input);
     return { revision: 4, defaults: { inference: null, image: null, video: null } };
   },
+}));
+vi.mock("@repo/api/ai-gateway", () => ({
+  listProviders: async () => [{ id: "provider-id", model: "Example Chat", provider_kind: "chat", is_enabled: true }],
 }));
 vi.mock("../../identity", () => ({ useAdminIdentity: () => ({ isWorkspaceAdmin: true, activeWorkspaceId: "test" }) }));
 vi.mock("./BenefitPackages", () => ({ BenefitPackages: () => null }));
