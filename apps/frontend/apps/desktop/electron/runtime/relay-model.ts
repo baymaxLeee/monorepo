@@ -46,7 +46,13 @@ function normalizedRelayStream(stream: ReadableStream<LanguageModelV4StreamPart>
           });
           return;
         }
-        controller.error(new Error(parsed.success ? parsed.data.message : "模型请求失败，请稍后重试"));
+        controller.enqueue({
+          type: "error",
+          error: parsed.success
+            ? Object.assign(new Error(parsed.data.message), { code: parsed.data.code })
+            : new Error("模型请求失败，请稍后重试"),
+        });
+        controller.terminate();
       },
     }),
   );

@@ -75,6 +75,7 @@ export {
   type RuntimeTokenUsage,
   type SessionContextSnapshot,
 } from "./context/usage.js";
+export { isContextWindowExceeded } from "./context/overflow.js";
 export { estimateTextTokens } from "./context/token-estimate.js";
 export {
   appendWorkspaceChangeEvent,

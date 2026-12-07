@@ -124,7 +124,9 @@ canonical journal 与 bounded model projection 分离。每次 ModelRun 从权�
 
 共享 Runtime 按消费顺序从 Session journal 生成模型历史。每条 Delivery 和每次 ModelRun 都有独立的历史位置，同一次 ModelRun 的工具调用与冻结的模型结果一起进入历史。正常采样、崩溃恢复和压缩都读这份历史。检查点记录实际覆盖的最后一项、前缀摘要和生成配置。写入与恢复时都核对前缀，追加在后面的输入继续保留。checkpoint replay 先用不读取文件字节的轻量投影和 token budget 选出有界 user suffix，再只对入选项调用 Host file hydration；未入选或已不可用的旧附件不能拖垮当前恢复。Cloud 和 Desktop 提供附件读取与存储。
 
-compaction 只替换 model projection，不删除 canonical history。主模型的 typed context overflow 只触发一次 forced compaction；本地压缩模型再次溢出时，只能从本次压缩输入中移除最旧的完整步骤。同一步的工具调用和全部结果一起取舍，已有摘要和最后一项都保留；既有摘要装不进新的 compactor window 时直接失败，不能先截断摘要再让 replacement 声称覆盖完整前缀。如果当前步骤只总结了一半就溢出，压缩失败，原 checkpoint 继续生效。压缩结果从完整 response 中最后一个 assistant message 的全部 visible text part 提取，不能只依赖 convenience `text` accumulator，也不能把 reasoning 或 tool content 冒充摘要；没有合法 assistant text 时 fail closed。所有文本 chunk 和 retained excerpt 按完整 Unicode code point 切分，多模态 user content 保持原始 `text/file/text` part 顺序。安装 replacement 时校验 history/generation binding。本地 replacement 通过与当前输入相同的 Host file hydration 恢复原生 file part，不能降级为描述文件的文本；provider-native replacement 不附带旧明文历史。失败必须可见并 fail closed；provider 隐式截断和 host 各自压缩都被禁止。模型内容、工具参数和文件内容不得进入普通日志、trace 或错误上报。
+共享 Runtime 在主模型调用边界核算输出额度。输入预算取当前上下文估算（包含已确认用量及后续增量）与 SDK 最终提示、工具声明和请求选项估算的较大值。输出额度受剩余窗口和配置上限共同约束。Desktop 中继校验授权上限，并将 provider 的结构化溢出传给共享内核。
+
+compaction 只替换 model projection，不删除 canonical history。每个模型步骤在收到语义输出前遇到 typed context overflow，可以强制压缩并重试一次。已产生推理、正文或工具协议输出的步骤终止并保留完成内容。本地压缩模型再次溢出时，只能从本次压缩输入中移除最旧的完整步骤。同一步的工具调用和全部结果一起取舍，已有摘要和最后一项都保留；既有摘要装不进新的 compactor window 时直接失败，不能先截断摘要再让 replacement 声称覆盖完整前缀。如果当前步骤只总结了一半就溢出，压缩失败，原 checkpoint 继续生效。压缩结果从完整 response 中最后一个 assistant message 的全部 visible text part 提取，不能只依赖 convenience `text` accumulator，也不能把 reasoning 或 tool content 冒充摘要；没有合法 assistant text 时 fail closed。所有文本 chunk 和 retained excerpt 按完整 Unicode code point 切分，多模态 user content 保持原始 `text/file/text` part 顺序。安装 replacement 时校验 history/generation binding。本地 replacement 通过与当前输入相同的 Host file hydration 恢复原生 file part，不能降级为描述文件的文本；provider-native replacement 不附带旧明文历史。失败必须可见并 fail closed；provider 隐式截断和 host 各自压缩都被禁止。模型内容、工具参数和文件内容不得进入普通日志、trace 或错误上报。
 
 ## 工具 catalog 与暴露
 

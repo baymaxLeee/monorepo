@@ -38,7 +38,7 @@ export class ContextEngine {
     },
     signal?: AbortSignal,
     forceCompaction = false,
-  ): Promise<ModelMessage[]> {
+  ): Promise<{ messages: ModelMessage[]; inputTokens: number }> {
     const { context } = transport;
     const { generation } = context;
     const stored = await context.loadCheckpoint();
@@ -136,7 +136,7 @@ export class ContextEngine {
         )
           return this.prepare(session, latest, modelRunId, transport, signal);
       }
-      return projected.messages;
+      return { messages: projected.messages, inputTokens: projected.inputTokens };
     } catch (error) {
       await change.fail(error);
       throw error;

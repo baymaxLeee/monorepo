@@ -1,11 +1,9 @@
 import type { LanguageModelV4, LanguageModelV4StreamPart } from "@ai-sdk/provider";
 import {
   classifyModelNetworkFailure,
-  estimateModelContextTokens,
-  estimateTextTokens,
+  isContextWindowExceeded,
   type ModelNetworkFailureReason,
 } from "@repo/agent-runtime";
-import type { ModelMessage } from "ai";
 
 import { ForbiddenError, RequestError } from "../errors.js";
 import {
@@ -106,13 +104,6 @@ export async function inferenceResponse(
     throw new ForbiddenError("Model is not authorized for this conversation");
   if (request.options.maxOutputTokens > provider.config.maxOutputTokens)
     throw new RequestError("Output exceeds configured model budget");
-  // Reserve the whole allowed context, rather than treating a tokenizer estimate
-  // as an authorization boundary. Unknown provider outcomes retain reservation.
-  const { prompt, ...nonPromptOptions } = request.options;
-  const estimatedInput =
-    estimateModelContextTokens(prompt as ModelMessage[]) + estimateTextTokens(JSON.stringify(nonPromptOptions));
-  if (estimatedInput + request.options.maxOutputTokens > provider.config.contextWindow)
-    throw new RequestError("Local context is too large; start a new session or reduce context");
   signal.throwIfAborted();
 
   const encoder = new TextEncoder();
@@ -246,7 +237,15 @@ export async function inferenceResponse(
             : (classifyModelNetworkFailure(error) ?? "incomplete_stream");
         enqueue(output, {
           type: "error",
-          error: safeRelayError(reason),
+          error:
+            !signal.aborted && isContextWindowExceeded(error)
+              ? ({
+                  code: "context_length_exceeded",
+                  reason: "context",
+                  retryable: false,
+                  message: "模型上下文超出窗口",
+                } satisfies InferenceRelayError)
+              : safeRelayError(reason),
         });
         output.close();
       }

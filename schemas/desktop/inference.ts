@@ -145,6 +145,12 @@ export const inferenceRelayErrorSchema = z.discriminatedUnion("code", [
     reason: z.literal("protocol"),
   }),
   z.strictObject({
+    code: z.literal("context_length_exceeded"),
+    message: z.string().min(1).max(200),
+    retryable: z.literal(false),
+    reason: z.literal("context"),
+  }),
+  z.strictObject({
     code: z.literal("model_request_rejected"),
     message: z.string().min(1).max(200),
     retryable: z.literal(false),

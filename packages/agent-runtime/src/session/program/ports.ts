@@ -40,6 +40,7 @@ export interface SessionModelHostPorts {
       messages: ModelMessage[],
       signal: AbortSignal,
       onOutput: (chunk: UIMessageChunk) => void,
+      inputTokens: number,
     ): Promise<RuntimeModelRunResult>;
   }>;
 }

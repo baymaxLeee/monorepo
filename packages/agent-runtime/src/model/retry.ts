@@ -5,6 +5,8 @@ import type {
 } from "@ai-sdk/provider";
 import { APICallError, StreamProviderError } from "ai";
 
+import { CommittedModelStreamError, isContextWindowExceeded } from "../context/overflow.js";
+
 export const MODEL_STREAM_RETRIES = 3;
 
 export type ModelNetworkFailureReason =
@@ -246,6 +248,18 @@ export function createModelStreamRetryPolicy(options: {
               let committed = false;
               let finished = false;
               let prelude: LanguageModelV4StreamPart[] = [];
+              const failStream = (error: unknown) => {
+                failActiveRetry();
+                if (committed && isContextWindowExceeded(error)) {
+                  controller.error(
+                    new CommittedModelStreamError(error instanceof Error ? error.message : "模型上下文超出窗口", {
+                      cause: error,
+                    }),
+                  );
+                } else {
+                  controller.error(error);
+                }
+              };
               const resetAttempt = () => {
                 committed = false;
                 finished = false;
@@ -276,8 +290,7 @@ export function createModelStreamRetryPolicy(options: {
                 } catch (error) {
                   if (cancelled) return;
                   if (!committed && (await replaceAttempt(error))) continue;
-                  failActiveRetry();
-                  controller.error(error);
+                  failStream(error);
                   return;
                 }
                 if (next.done) {
@@ -307,8 +320,7 @@ export function createModelStreamRetryPolicy(options: {
                 }
                 if (part.type === "error") {
                   if (!committed && (await replaceAttempt(part.error))) continue;
-                  failActiveRetry();
-                  controller.error(part.error);
+                  failStream(part.error);
                   return;
                 }
                 if (part.type === "finish") finished = true;

@@ -1,9 +1,12 @@
 const CONTEXT_WINDOW_CODES = new Set(["context_length_exceeded", "context_window_exceeded", "context_window_overflow"]);
 
+/** The provider already emitted semantic output before this failure. */
+export class CommittedModelStreamError extends Error {}
+
 /** Typed provider overflow classifier. Ordinary HTTP 400s and slow responses
  * are not compaction evidence. */
 export function isContextWindowExceeded(error: unknown, seen = new Set<unknown>()): boolean {
-  if (!error || seen.has(error)) return false;
+  if (!error || error instanceof CommittedModelStreamError || seen.has(error)) return false;
   seen.add(error);
   if (typeof error !== "object") return false;
   const candidate = error as Record<string, unknown>;

@@ -165,7 +165,7 @@ class SessionProgram {
       this.host.modelTransport(action, scope),
     ]);
     const modelRunId = action.type === "resume-model" ? action.modelRunId : execution.modelRunId(action.stepNumber);
-    let messages = await this.contextEngine.prepare(
+    let projection = await this.contextEngine.prepare(
       this.session.forTurnAttempt(this.owner.turnId, this.owner.attemptEpoch),
       scope.view,
       modelRunId,
@@ -198,9 +198,12 @@ class SessionProgram {
         action.turnId,
         (signal, onOutput) =>
           run.invoke(
-            continuation ? [...messages, { role: "user", content: LENGTH_CONTINUATION_PROMPT }] : messages,
+            continuation
+              ? [...projection.messages, { role: "user", content: LENGTH_CONTINUATION_PROMPT }]
+              : projection.messages,
             signal,
             onOutput,
+            projection.inputTokens,
           ),
         () => {
           acceptedOutput = true;
@@ -211,7 +214,7 @@ class SessionProgram {
       result = await sample();
     } catch (error) {
       if (acceptedOutput || !isContextWindowExceeded(error)) throw error;
-      messages = await this.contextEngine.prepare(
+      projection = await this.contextEngine.prepare(
         this.session.forTurnAttempt(this.owner.turnId, this.owner.attemptEpoch),
         (await this.session.load()).view,
         modelRunId,

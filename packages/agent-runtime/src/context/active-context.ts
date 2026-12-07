@@ -1,3 +1,4 @@
+import type { LanguageModelV4Prompt } from "@ai-sdk/provider";
 import type { ModelMessage } from "ai";
 
 import { estimateTextTokens } from "./token-estimate.js";
@@ -10,7 +11,9 @@ export interface ActiveContextUsageBoundary {
   throughMessageId: string;
 }
 
-export function serializeModelMessage(message: ModelMessage) {
+type ContextMessage = ModelMessage | LanguageModelV4Prompt[number];
+
+export function serializeModelMessage(message: ContextMessage) {
   return JSON.stringify(message, function (this: { type?: string }, key, value: unknown) {
     if (key === "providerOptions") return undefined;
     if (
@@ -22,7 +25,7 @@ export function serializeModelMessage(message: ModelMessage) {
   });
 }
 
-export function estimateModelContextTokens(messages: readonly ModelMessage[]): number {
+export function estimateModelContextTokens(messages: readonly ContextMessage[]): number {
   return messages.reduce((sum, message) => {
     try {
       return (

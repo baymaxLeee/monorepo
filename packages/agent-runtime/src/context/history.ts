@@ -252,5 +252,7 @@ export async function projectRuntimeContext(input: {
     await input.onContextUsage?.(result.tokens + fixed);
     input.onCompaction?.({ state: "completed", phase });
   }
-  return { messages: result.messages, compactionUsage: usage, checkpointAdvanced: compact };
+  const projectedInput = result.tokens + fixed;
+  const inputTokens = compact ? projectedInput : Math.max(active, projectedInput);
+  return { messages: result.messages, inputTokens, compactionUsage: usage, checkpointAdvanced: compact };
 }

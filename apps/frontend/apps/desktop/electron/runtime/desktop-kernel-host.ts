@@ -500,6 +500,7 @@ export class DesktopKernelHost
         messages: ModelMessage[],
         signal: AbortSignal,
         onOutput: (chunk: UIMessageChunk) => void,
+        inputTokens: number,
       ): Promise<RuntimeModelRunResult> => {
         const workspaceObservation = await this.#input.workspaces.observe(
           this.#input.sessionSnapshot.workspace,
@@ -532,15 +533,16 @@ export class DesktopKernelHost
           signal: runSignal,
           publishChunk: this.#input.emit,
           onOutput,
+          contextLimits: this.#config,
+          inputTokens,
+          retry: modelRetry,
           modelRun: {
             id: "desktop-model-run",
             model,
             tools: modelCatalog.tools,
             activeTools: modelCatalog.activeTools,
             toolOrder: modelCatalog.toolOrder,
-            maxOutputTokens: this.#config.maxOutputTokens,
             maxRetries: 0,
-            middleware: [modelRetry.middleware],
             instructions: this.#instructions,
           },
           publish: async ({ result, preview }) => {

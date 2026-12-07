@@ -402,6 +402,7 @@ export class CloudKernelHost
         messages: ModelMessage[],
         signal: AbortSignal,
         onOutput: (chunk: UIMessageChunk) => void,
+        inputTokens: number,
       ): Promise<RuntimeModelRunResult> => {
         const runSignal = signal ?? this.#input.signal;
         const modelRetry = createModelStreamRetryPolicy({
@@ -417,13 +418,14 @@ export class CloudKernelHost
           publishChunk: this.#input.publishModelChunk,
           onOutput,
           experimentalSandbox: this.#sandbox,
+          contextLimits: this.#provider,
+          inputTokens,
+          retry: modelRetry,
           modelRun: {
             id: "chat-agent-model-run",
             model: binding.model,
             instructions,
-            maxOutputTokens: this.#provider.maxOutputTokens,
             maxRetries: 0,
-            middleware: [modelRetry.middleware],
             tools: modelCatalog.tools,
             activeTools: modelCatalog.activeTools,
             toolOrder: modelCatalog.toolOrder,

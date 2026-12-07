@@ -992,3 +992,14 @@ test("step compaction keeps all currently delivered supplements as the final unm
   assert.notEqual(replacement, messages);
   assert.deepEqual(replacement.slice(1), supplements);
 });
+
+test("long local history below the compaction watermark reports the input estimate for generation", async () => {
+  const projected = await projectRuntimeContext({
+    checkpoint: null,
+    messages: [message("history", "资".repeat(180_000)), message("current", "继续")],
+    limits: { contextWindow: 307_200, maxOutputTokens: 131_072 },
+    model: compactionModel("summary"),
+    saveCheckpoint: async () => assert.fail("below compaction watermark"),
+  });
+  assert.ok(projected.inputTokens >= 180_000);
+});

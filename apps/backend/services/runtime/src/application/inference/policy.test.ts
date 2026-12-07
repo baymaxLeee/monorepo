@@ -461,3 +461,23 @@ test("the relay rejects one oversized provider record", async () => {
   assert.equal(parts.at(-1)?.type, "error");
   assert.ok(!parts.some((part) => part.type === "text-delta"));
 });
+
+test("relay delegates long history to the shared runtime budget and preserves a real provider overflow", async () => {
+  const f = fixture(
+    [],
+    307_200,
+    undefined,
+    Object.assign(new Error("private diagnostics"), {
+      data: { error: { code: "context_length_exceeded" } },
+    }),
+  );
+  f.provider.config.maxOutputTokens = 131_072;
+  const payload = request();
+  payload.options.maxOutputTokens = 131_072;
+  payload.options.prompt = [{ role: "user", content: [{ type: "text", text: "资".repeat(180_000) }] }];
+  const parts = await responseParts(await inferenceResponse(f.provider, payload, new AbortController().signal));
+  assert.equal(f.calls.length, 1);
+  assert.equal(parts.at(-1)?.type, "error");
+  assert.equal((parts.at(-1) as { error: { code: string } }).error.code, "context_length_exceeded");
+  assert.doesNotMatch(JSON.stringify(parts), /private diagnostics/);
+});

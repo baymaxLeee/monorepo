@@ -12,6 +12,8 @@ import {
   type AgentPluginManifest,
   type ResolvedTurnPluginSnapshot,
   canonicalDigest,
+  estimateModelContextTokens,
+  estimateTextTokens,
   prepareTurnInstructions,
   defineAgentTool,
 } from "@repo/agent-runtime";
@@ -640,6 +642,93 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     expect(failed.error).toContain("模型响应协议错误");
     expect(calls).toBe(1);
   });
+
+  it("fits the actual SDK prompt and tool declarations before sending long local history to the relay", async () => {
+    const ceiling = 131_072;
+    const window = 307_200;
+    let calls = 0;
+    const f = await fixture(
+      async (request) => {
+        calls++;
+        const { prompt, ...options } = request.options;
+        const input = estimateModelContextTokens(prompt) + estimateTextTokens(JSON.stringify(options));
+        expect(input + ceiling).toBeGreaterThan(window);
+        expect(input + options.maxOutputTokens).toBeLessThanOrEqual(window);
+        expect(options.maxOutputTokens).toBeGreaterThan(0);
+        return reply(text());
+      },
+      {
+        config: async (providerId, reasoningEffort) => ({
+          providerId,
+          providerName: "test",
+          reasoningEffort,
+          model: "test",
+          contextWindow: window,
+          maxOutputTokens: ceiling,
+          instructions: "",
+        }),
+      },
+    );
+    await f.runtime.send(f.sessionSnapshot.id, user("资".repeat(180_000)), randomUUID());
+    const result = await done(f.runtime, f.sessionSnapshot.id);
+    expect(result.status, result.error ?? undefined).toBe("idle");
+    expect(calls).toBe(1);
+  });
+
+  it.each(["recover", "repeated overflow", "after reasoning"] as const)(
+    "handles typed overflow following a tool result: %s",
+    async (scenario) => {
+      let samples = 0;
+      let summaries = 0;
+      const f = await fixture(async (request) => {
+        const prompt = JSON.stringify(request.options.prompt);
+        if (prompt.includes("Compress the older transcript prefix")) {
+          summaries++;
+          return reply(text());
+        }
+        samples++;
+        if (samples === 1)
+          return reply([
+            {
+              type: "tool-call",
+              toolName: "read_file",
+              toolCallId: "read-once",
+              input: JSON.stringify({ path: "notes.txt" }),
+            },
+          ]);
+        if (samples === 2 || scenario === "repeated overflow")
+          return reply([
+            ...(scenario === "after reasoning"
+              ? [
+                  { type: "reasoning-start" as const, id: "r" },
+                  { type: "reasoning-delta" as const, id: "r", delta: "partial" },
+                ]
+              : []),
+            {
+              type: "error",
+              error: {
+                code: "context_length_exceeded",
+                reason: "context",
+                retryable: false,
+                message: "模型上下文超出窗口",
+              },
+            },
+          ]);
+        expect(prompt).toContain("compacted_history");
+        return reply(text());
+      });
+      await writeFile(join(f.sessionSnapshot.workspace, "notes.txt"), "notes ".repeat(1000));
+      await f.runtime.send(f.sessionSnapshot.id, user("read notes"), randomUUID());
+      const result = await done(f.runtime, f.sessionSnapshot.id);
+      expect(result.status, result.error ?? undefined).toBe(scenario === "recover" ? "idle" : "error");
+      if (scenario !== "recover") expect(result.error).toContain("模型上下文超出窗口");
+      expect(samples).toBe(scenario === "after reasoning" ? 2 : 3);
+      expect(summaries).toBe(scenario === "after reasoning" ? 0 : 1);
+      const view = f.runtime.journal.loadProjection(f.sessionSnapshot.id).view;
+      expect(Object.values(view.calls)).toHaveLength(1);
+      expect(Object.values(view.turns)).toHaveLength(1);
+    },
+  );
 
   it("retries compaction before reopening a completed tool step while the next sample is still running", async () => {
     let resume: () => void = () => {};
