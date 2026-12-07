@@ -19,7 +19,7 @@ func TestDocumentHasStableOperations(t *testing.T) {
 			seen[id] = true
 		}
 	}
-	if len(seen) != 27 {
-		t.Fatalf("got %d operations, want 27", len(seen))
+	if len(seen) != 28 {
+		t.Fatalf("got %d operations, want 28", len(seen))
 	}
 }

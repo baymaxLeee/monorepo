@@ -35,6 +35,7 @@ type Dependencies struct {
 	Store      Store
 	Config     Config
 	Auth       *application.AuthService
+	Users      *application.UserDirectoryService
 	Roles      *application.RoleService
 	Workspace  *application.WorkspaceService
 	Verify     func(string, time.Time) (Claims, error)
@@ -45,6 +46,7 @@ type Router struct {
 	store     Store
 	cfg       Config
 	auth      *application.AuthService
+	users     *application.UserDirectoryService
 	roles     *application.RoleService
 	workspace *application.WorkspaceService
 	verify    func(string, time.Time) (Claims, error)
@@ -53,7 +55,7 @@ type Router struct {
 
 func New(deps Dependencies) http.Handler {
 	rt := &Router{
-		store: deps.Store, cfg: deps.Config, auth: deps.Auth, roles: deps.Roles, workspace: deps.Workspace,
+		store: deps.Store, cfg: deps.Config, auth: deps.Auth, users: deps.Users, roles: deps.Roles, workspace: deps.Workspace,
 		verify: deps.Verify, notFound: deps.IsNotFound,
 	}
 	r := httpserver.New("iam")
@@ -87,6 +89,7 @@ func New(deps Dependencies) http.Handler {
 	r.PUT("/workspaces/:workspaceID/members/:userID/role", rt.setMemberRole)
 
 	// Platform roles (super_admin only)
+	r.GET("/users", rt.listUsers)
 	r.GET("/roles", rt.listRoles)
 	r.GET("/users/:userID/roles", rt.listUserRoles)
 	r.POST("/users/:userID/roles", rt.assignUserRole)
@@ -476,6 +479,19 @@ func (rt *Router) listRoles(c *gin.Context) {
 		return
 	}
 	writeJSON(w, http.StatusOK, roles)
+}
+
+func (rt *Router) listUsers(c *gin.Context) {
+	w, r := c.Writer, c.Request
+	if _, ok := rt.requireSuperAdmin(w, r); !ok {
+		return
+	}
+	users, err := rt.users.List(r.Context())
+	if err != nil {
+		writeProblem(w, http.StatusInternalServerError, "users_failed", "could not list users")
+		return
+	}
+	writeJSON(w, http.StatusOK, users)
 }
 
 func (rt *Router) listUserRoles(c *gin.Context) {

@@ -35,6 +35,7 @@ export const routes: RouteObject[] = [
           { path: "canvas", lazy: () => import("../pages/canvas") },
           { path: "canvas-management", lazy: () => import("../pages/canvas-management") },
           { path: "providers", lazy: () => import("../pages/providers") },
+          { path: "quotas", lazy: () => import("../pages/quotas") },
           { path: "knowledge", lazy: () => import("../pages/knowledge") },
           { path: "apps", lazy: () => import("../pages/apps") },
           {

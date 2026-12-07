@@ -9,6 +9,7 @@ import {
   GitBranchIcon,
   LayoutDashboardIcon,
   LibraryBigIcon,
+  GaugeIcon,
   type LucideIcon,
   RadarIcon,
   SearchIcon,
@@ -37,7 +38,7 @@ const personalMenus: AdminMenuItem[] = [
   },
 ];
 
-const adminMenus: AdminMenuItem[] = [
+const baseAdminMenus: AdminMenuItem[] = [
   { title: "创作项目", href: "/platform/admin/canvas-management", icon: SparklesIcon },
   { title: "创作设置", href: "/platform/admin/canvas", icon: SparklesIcon },
   { title: "技能", href: "/platform/admin/skills", icon: SparklesIcon },
@@ -103,6 +104,15 @@ export function AdminLayout() {
   const { pathname } = useLocation();
   const [query, setQuery] = useState("");
   const { isSuperAdmin, canViewMembers } = useAdminIdentity();
+  const adminMenus = [...baseAdminMenus];
+  if (isSuperAdmin) {
+    const modelIndex = adminMenus.findIndex((item) => item.href === "/platform/admin/providers");
+    adminMenus.splice(modelIndex + 1, 0, {
+      title: "额度配置",
+      href: "/platform/admin/quotas",
+      icon: GaugeIcon,
+    });
+  }
 
   const governanceMenus: AdminMenuItem[] = [];
   if (isSuperAdmin) {

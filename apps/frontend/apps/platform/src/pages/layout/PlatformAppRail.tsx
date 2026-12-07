@@ -7,6 +7,7 @@ import { Link, useLocation } from "react-router-dom";
 
 import { canAccessApp } from "../../router/access";
 import { type App, loadApps } from "../../router/app-registry";
+import { PlatformQuotaMenu } from "./PlatformQuotaMenu";
 import { PlatformUserMenu } from "./PlatformUserMenu";
 import { ThemeToggle } from "./ThemeToggle";
 
@@ -84,6 +85,7 @@ export function PlatformAppRail() {
         })}
       </nav>
       <div className="mt-auto flex flex-col items-center gap-1">
+        <PlatformQuotaMenu />
         <ThemeToggle />
         <PlatformUserMenu />
       </div>

@@ -72,6 +72,7 @@ func RunServer(ctx context.Context) error {
 		RefreshTokenTTL: cfg.RefreshTokenTTL, GuestWorkspaceID: cfg.GuestWorkspaceID,
 	}, securityService)
 	roles := application.NewRoleService(store)
+	users := application.NewUserDirectoryService(store)
 	workspace := application.NewWorkspaceService(store, application.WorkspaceConfig{GuestWorkspaceID: cfg.GuestWorkspaceID}, securityService)
 	verify := func(token string, now time.Time) (router.Claims, error) {
 		claims, verifyErr := security.VerifyAccessToken(cfg.AccessTokenSecret, token, now)
@@ -86,7 +87,7 @@ func RunServer(ctx context.Context) error {
 			RefreshCookieName: cfg.RefreshCookieName, RefreshCookieDomain: cfg.RefreshCookieDomain,
 			RefreshCookieSecure: cfg.RefreshCookieSecure, RefreshCookieSameSite: cfg.RefreshCookieSameSite,
 		},
-		Auth: auth, Roles: roles, Workspace: workspace, Verify: verify,
+		Auth: auth, Users: users, Roles: roles, Workspace: workspace, Verify: verify,
 		IsNotFound: func(err error) bool { return errors.Is(err, repositories.ErrNotFound) },
 	})
 	server := &http.Server{Addr: ":" + cfg.Port, Handler: handler, ReadHeaderTimeout: 5 * time.Second}

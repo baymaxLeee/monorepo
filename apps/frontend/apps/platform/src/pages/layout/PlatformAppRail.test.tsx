@@ -52,6 +52,9 @@ const apps = vi.hoisted(() => [
 ]);
 
 vi.mock("../../router/app-registry", () => ({ loadApps: vi.fn(async () => apps) }));
+vi.mock("./PlatformQuotaMenu", () => ({
+  PlatformQuotaMenu: () => <button type="button" aria-label="AI 用量" />,
+}));
 
 const member: PlatformUser = {
   id: "user",
@@ -108,6 +111,10 @@ test("keeps registry apps in the stable rail and applies the route access policy
   expect(container.querySelector('a[aria-label="Canvas"]')?.getAttribute("aria-current")).toBe("page");
   expect(container.querySelector('a[aria-label="Admin"]')).toBeNull();
   expect(screen.getByRole("button", { name: "深色模式" })).toBeTruthy();
+  const railButtons = Array.from(container.querySelectorAll("button"));
+  expect(railButtons.indexOf(screen.getByRole("button", { name: "AI 用量" }))).toBeLessThan(
+    railButtons.indexOf(screen.getByRole("button", { name: "深色模式" })),
+  );
   await act(async () => screen.getByRole("button", { name: "深色模式" }).click());
   const account = container.querySelector<HTMLButtonElement>('button[aria-label="账号：User"]');
   expect(account).toBeTruthy();

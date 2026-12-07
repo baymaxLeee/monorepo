@@ -39,6 +39,7 @@ test("classifies transient network failures without replaying terminal HTTP fail
   assert.equal(isRetryableNetworkError({ statusCode: 400, message: "input is invalid" }), false);
   assert.equal(isRetryableNetworkError({ retryable: true, statusCode: 400, message: "input is invalid" }), false);
   assert.equal(isRetryableNetworkError({ retryable: false, statusCode: 503 }), false);
+  assert.equal(isRetryableNetworkError({ retryable: false, statusCode: 429 }), false);
 });
 
 test("retry policy owns pre-semantic retries and reports recovery", async () => {

@@ -33,6 +33,7 @@ type Querier interface {
 	ListRoles(ctx context.Context) ([]Role, error)
 	ListTenants(ctx context.Context) ([]Tenant, error)
 	ListUserMemberships(ctx context.Context, userID string) ([]ListUserMembershipsRow, error)
+	ListUsers(ctx context.Context) ([]User, error)
 	ListWorkspaceMembers(ctx context.Context, arg ListWorkspaceMembersParams) ([]ListWorkspaceMembersRow, error)
 	ListWorkspaces(ctx context.Context) ([]Workspace, error)
 	ListWorkspacesForAdmin(ctx context.Context) ([]ListWorkspacesForAdminRow, error)

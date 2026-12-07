@@ -99,6 +99,14 @@ export interface PlatformRole {
   name: string;
 }
 
+export interface PlatformUser {
+  account: string;
+  createdAt: string;
+  displayName: string;
+  email: string;
+  id: string;
+}
+
 export interface Problem {
   code?: string;
   detail?: string;
@@ -320,6 +328,10 @@ export const createTenant = (
   );
 };
 
+export const listPlatformUsers = (options?: SecondParameter<typeof apiMutator<PlatformUser[]>>) => {
+  return apiMutator<PlatformUser[]>({ url: `/api/iam-server/users`, method: "GET" }, options);
+};
+
 export const listUserPlatformRoles = (userID: string, options?: SecondParameter<typeof apiMutator<PlatformRole[]>>) => {
   return apiMutator<PlatformRole[]>({ url: `/api/iam-server/users/${userID}/roles`, method: "GET" }, options);
 };
@@ -470,6 +482,7 @@ export type ListPlatformRolesResult = NonNullable<Awaited<ReturnType<typeof list
 export type SwitchActiveWorkspaceResult = NonNullable<Awaited<ReturnType<typeof switchActiveWorkspace>>>;
 export type ListTenantsResult = NonNullable<Awaited<ReturnType<typeof listTenants>>>;
 export type CreateTenantResult = NonNullable<Awaited<ReturnType<typeof createTenant>>>;
+export type ListPlatformUsersResult = NonNullable<Awaited<ReturnType<typeof listPlatformUsers>>>;
 export type ListUserPlatformRolesResult = NonNullable<Awaited<ReturnType<typeof listUserPlatformRoles>>>;
 export type AssignUserRoleResult = NonNullable<Awaited<ReturnType<typeof assignUserRole>>>;
 export type RemoveUserRoleResult = NonNullable<Awaited<ReturnType<typeof removeUserRole>>>;

@@ -28,6 +28,18 @@ func (s *Store) UserByID(ctx context.Context, id string) (application.User, erro
 	return fromUser(row), missing(err)
 }
 
+func (s *Store) ListUsers(ctx context.Context) ([]application.User, error) {
+	rows, err := s.q.ListUsers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	users := make([]application.User, 0, len(rows))
+	for _, row := range rows {
+		users = append(users, fromUser(row))
+	}
+	return users, nil
+}
+
 func (s *Store) UserExistsByAccount(ctx context.Context, account string) (bool, error) {
 	return s.q.UserExistsByAccount(ctx, account)
 }

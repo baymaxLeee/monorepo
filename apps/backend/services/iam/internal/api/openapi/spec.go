@@ -64,6 +64,7 @@ func document() map[string]any {
 	add("post", "/workspaces/{workspaceID}/members/{userID}/reject", "rejectMember", ref("RejectMemberInput"), nil, "204", path("workspaceID"), path("userID"))
 	add("put", "/workspaces/{workspaceID}/members/{userID}/role", "setMemberRole", ref("SetMemberRoleInput"), nil, "204", path("workspaceID"), path("userID"))
 	add("get", "/roles", "listPlatformRoles", nil, array(ref("PlatformRole")), "200")
+	add("get", "/users", "listPlatformUsers", nil, array(ref("PlatformUser")), "200")
 	add("get", "/users/{userID}/roles", "listUserPlatformRoles", nil, array(ref("PlatformRole")), "200", path("userID"))
 	add("post", "/users/{userID}/roles", "assignUserRole", ref("AssignUserRoleInput"), nil, "204", path("userID"))
 	add("delete", "/users/{userID}/roles/{roleID}", "removeUserRole", nil, nil, "204", path("userID"), path("roleID"))
@@ -111,6 +112,10 @@ func schemas() map[string]any {
 		}),
 		"AuthSession": object([]string{"accessToken", "expiresAt", "user"}, map[string]any{
 			"accessToken": stringSchema(), "expiresAt": map[string]any{"type": "string", "format": "date-time"}, "user": ref("AuthUser"),
+		}),
+		"PlatformUser": object([]string{"id", "account", "email", "displayName", "createdAt"}, map[string]any{
+			"id": stringSchema(), "account": stringSchema(), "email": stringSchema(), "displayName": stringSchema(),
+			"createdAt": map[string]any{"type": "string", "format": "date-time"},
 		}),
 		"SwitchWorkspaceInput": object([]string{"workspaceId"}, map[string]any{"workspaceId": stringSchema()}),
 		"Tenant":               object([]string{"id", "name", "slug"}, map[string]any{"id": stringSchema(), "name": stringSchema(), "slug": stringSchema()}),

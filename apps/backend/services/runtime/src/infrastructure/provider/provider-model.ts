@@ -7,6 +7,7 @@ import type {
   LanguageModelV4CallOptions,
   LanguageModelV4Middleware,
 } from "@ai-sdk/provider";
+import { APICallError } from "@ai-sdk/provider";
 import {
   remoteCheckpointSchema,
   runtimeTokenUsage,
@@ -15,6 +16,7 @@ import {
 } from "@repo/agent-runtime";
 import { streamText, wrapLanguageModel } from "ai";
 
+import { isUserTokenQuotaProblem } from "../../application/quota-errors.js";
 import { gatewayFetch } from "./provider-url.js";
 
 export const JSON_OBJECT_MODE_INSTRUCTION =
@@ -205,7 +207,7 @@ async function normalizeResponsesJson(response: Response): Promise<Response> {
   });
 }
 
-function createResponsesFetch(): typeof fetch {
+export function createResponsesFetch(): typeof fetch {
   return async (input, init) => {
     if (typeof init?.body !== "string") {
       return secureProviderRequest(input, init);
@@ -217,6 +219,27 @@ function createResponsesFetch(): typeof fetch {
     const body = JSON.parse(init.body) as Record<string, unknown>;
     delete body.context_management;
     const response = await secureProviderRequest(input, { ...init, body: JSON.stringify(body) });
+    if (!response.ok) {
+      const responseBody = await response.clone().text();
+      let problem: unknown;
+      try {
+        problem = JSON.parse(responseBody);
+      } catch {
+        problem = null;
+      }
+      if (isUserTokenQuotaProblem(problem)) {
+        throw new APICallError({
+          message: "AI token quota exceeded",
+          url,
+          requestBodyValues: body,
+          statusCode: response.status,
+          responseHeaders: Object.fromEntries(response.headers.entries()),
+          responseBody,
+          data: problem,
+          isRetryable: false,
+        });
+      }
+    }
     return response.headers.get("content-type")?.includes("text/event-stream")
       ? normalizeResponsesStream(response)
       : normalizeResponsesJson(response);

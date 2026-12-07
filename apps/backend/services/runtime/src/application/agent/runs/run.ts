@@ -27,6 +27,7 @@ import { renewTurnCapabilities } from "../../../infrastructure/clients/step-prov
 import { logger } from "../../../infrastructure/observability/logger.js";
 import { NotFoundError, RequestError } from "../../errors.js";
 import { publishModelRunSettings, trackModelRunSettings, type ModelRunSettings } from "../../model-run-settings.js";
+import { quotaFailureMessage } from "../../quota-errors.js";
 import {
   getSessionRecord,
   createChildStore,
@@ -309,6 +310,8 @@ function describeStreamError(error: unknown): string {
   ) {
     return "已取消。";
   }
+  const quotaMessage = quotaFailureMessage(error);
+  if (quotaMessage) return quotaMessage;
   return "模型调用失败，请稍后重试。";
 }
 

@@ -38,6 +38,9 @@ SELECT EXISTS(SELECT 1 FROM users WHERE account=$1 AND disabled_at IS NULL);
 -- name: UserByID :one
 SELECT * FROM users WHERE id=$1 AND disabled_at IS NULL;
 
+-- name: ListUsers :many
+SELECT * FROM users WHERE disabled_at IS NULL ORDER BY created_at DESC, id ASC;
+
 -- name: MarkLogin :exec
 UPDATE users SET last_login_at=now(), updated_at=now() WHERE id=$1;
 

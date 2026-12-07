@@ -758,6 +758,50 @@ test("an SSE error for a failed Turn restores committed history and discards unc
   expect(chat.messages.at(-1)?.parts).toEqual([{ type: "step-start" }]);
   expect(view.result.current.issue).toBeNull();
 });
+test("a quota SSE error survives failed Turn hydration as a terminal product issue", async () => {
+  const view = await mount();
+  const chat = view.result.current.chat;
+  let sent!: Promise<void>;
+  await act(async () => {
+    sent = chat.sendMessage({ text: "try it" });
+  });
+  await chunk({ type: "start", messageId: "assistant" });
+  mocks.fetch.mockResolvedValueOnce({
+    id: "one",
+    revision: 3,
+    active_run_id: null,
+    messages: [
+      {
+        id: "assistant",
+        role: "assistant",
+        status: "failed",
+        content: {
+          parts: [{ type: "step-start" }],
+          metadata: {
+            runId: "assistant",
+            providerId: "provider",
+            model: "model",
+            status: "failed",
+            historyRevision: 1,
+          },
+        },
+      },
+    ],
+  });
+  await act(async () => {
+    mocks.controller!.enqueue({
+      type: "error",
+      errorText: "你的本月 AI token 额度已用完，请联系管理员调整额度。",
+    });
+    mocks.controller!.close();
+    await sent;
+  });
+  await waitFor(() => expect(chat.messages.at(-1)?.metadata?.status).toBe("failed"));
+  expect(view.result.current.issue).toEqual({
+    kind: "quota",
+    message: "你的本月 AI token 额度已用完，请联系管理员调整额度。",
+  });
+});
 test("disconnect after server completion preserves streamed content until explicit resync", async () => {
   const view = await mount();
   const chat = view.result.current.chat;

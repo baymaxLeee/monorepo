@@ -56,6 +56,16 @@ type UserResponse struct {
 	Memberships     []Membership `json:"memberships"`
 }
 
+// PlatformUser is the minimal identity projection exposed to platform operators.
+// Quota and other product state remain owned by their respective services.
+type PlatformUser struct {
+	ID          string `json:"id"`
+	Account     string `json:"account"`
+	Email       string `json:"email"`
+	DisplayName string `json:"displayName"`
+	CreatedAt   string `json:"createdAt"`
+}
+
 type AssignRoleRequest struct {
 	RoleID string `json:"roleId"`
 }

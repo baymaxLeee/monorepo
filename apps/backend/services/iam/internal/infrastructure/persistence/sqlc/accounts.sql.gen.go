@@ -108,6 +108,47 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) error {
 	return err
 }
 
+const listUsers = `-- name: ListUsers :many
+SELECT id, account, email, email_normalized, display_name, avatar_url, phone, locale, timezone, theme, marketing_opt_in, email_verified_at, disabled_at, last_login_at, created_at, updated_at FROM users WHERE disabled_at IS NULL ORDER BY created_at DESC, id ASC
+`
+
+func (q *Queries) ListUsers(ctx context.Context) ([]User, error) {
+	rows, err := q.db.Query(ctx, listUsers)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []User{}
+	for rows.Next() {
+		var i User
+		if err := rows.Scan(
+			&i.ID,
+			&i.Account,
+			&i.Email,
+			&i.EmailNormalized,
+			&i.DisplayName,
+			&i.AvatarURL,
+			&i.Phone,
+			&i.Locale,
+			&i.Timezone,
+			&i.Theme,
+			&i.MarketingOptIn,
+			&i.EmailVerifiedAt,
+			&i.DisabledAt,
+			&i.LastLoginAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockPassword = `-- name: LockPassword :one
 SELECT password_hash FROM user_credentials WHERE user_id=$1 FOR UPDATE
 `
