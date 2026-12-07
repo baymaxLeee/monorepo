@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
   callModelRun,
@@ -474,7 +474,10 @@ export class DesktopKernelHost
         limits: this.#config,
         compactionRetry: retry,
         instructions: this.#instructions,
-        fileOptions: modelAttachmentProjection((files) => prepareDesktopContextFiles(files, runSignal)),
+        fileOptions: modelAttachmentProjection(
+          (files) => prepareDesktopContextFiles(files, runSignal),
+          (ref) => pathToFileURL(ref).href,
+        ),
         onUsage: (tokens: number, applied: boolean) => {
           compacted = applied;
           publishContextUsage(tokens);
@@ -679,7 +682,10 @@ export class DesktopKernelHost
       catalogRevision: catalog.digest,
       messages: await projectSessionModelMessages(
         scope.view,
-        modelAttachmentProjection((files) => prepareDesktopContextFiles(files, scope.signal ?? this.#input.signal)),
+        modelAttachmentProjection(
+          (files) => prepareDesktopContextFiles(files, scope.signal ?? this.#input.signal),
+          (ref) => pathToFileURL(ref).href,
+        ),
       ),
       policyRevision: executionPolicyRevision(this.frozenSettings, settings.authorizationMode),
       authorizationMode: settings.authorizationMode,

@@ -326,7 +326,7 @@ export function LocalSession({
         try {
           await submitDraft(JSON.stringify([initial.id, turnId, value.text]), async (messageId) => {
             const parts = await localPromptMessageParts(value, (file) => bridge.referenceFile(initial.id, file));
-            await bridge.submitRunInput(initial.id, turnId, parts, messageId, "follow-up");
+            await bridge.submitRunInput(initial.id, turnId, localUIMessageParts(parts), messageId, "follow-up");
           });
           if (promptRef.current?.getValue().text === value.text) promptRef.current.clear();
         } catch (cause) {

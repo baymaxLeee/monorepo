@@ -98,7 +98,7 @@ test("estimates nested steering attachments before recent files are prepared", a
   const result = await projectRuntimeContext({
     messages: [history],
     model: compactionModel("summary"),
-    limits: compactLimits,
+    limits: { ...compactLimits, contextWindow: 20_000, autoCompactTokenLimit: 15_000 },
     checkpoint: null,
     saveCheckpoint: async () => {},
     prepareRecent: async (messages) =>
@@ -203,7 +203,7 @@ test("truncating retained multimodal input preserves text and file order", () =>
       } satisfies ModelMessage,
     ],
     1,
-    300,
+    10_300,
   );
   const content = retained.selected[0]?.content;
   assert.ok(Array.isArray(content));

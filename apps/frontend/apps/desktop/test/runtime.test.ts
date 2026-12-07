@@ -5,6 +5,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { pathToFileURL } from "node:url";
 
 import type { LanguageModelV4StreamPart } from "@ai-sdk/provider";
 import {
@@ -2320,13 +2321,15 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     const active = f.runtime.get(f.sessionSnapshot.id);
     expect(active.turnId).toBeTruthy();
     const messageId = randomUUID();
+    const imagePath = join(f.sessionSnapshot.workspace, "detail.png");
+    await writeFile(imagePath, Buffer.from([1, 2, 3]));
     expect(
       await f.runtime.submitRunInput(
         f.sessionSnapshot.id,
         active.turnId!,
         [
           ...user("use the updated requirement"),
-          { type: "file", mediaType: "image/png", filename: "detail.png", url: "data:image/png;base64,AQID" },
+          { type: "file", mediaType: "image/png", filename: "detail.png", ref: imagePath },
         ],
         messageId,
         "follow-up",
@@ -2338,6 +2341,12 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
 
     const completed = await done(f.runtime, f.sessionSnapshot.id);
     expect(JSON.stringify(requests[1]?.options.prompt)).toContain("use the updated requirement");
+    const persisted = f.runtime.journal.loadProjection(f.sessionSnapshot.id).view.deliveries[messageId]?.parts;
+    expect(persisted).toEqual([
+      { kind: "text", text: "use the updated requirement" },
+      { kind: "file", mediaType: "image/png", filename: "detail.png", ref: await realpath(imagePath) },
+    ]);
+    expect(JSON.stringify(persisted)).not.toContain("base64");
     expect(
       completed.messages.flatMap((message) => message.parts).find((part) => part.type === "steering-message"),
     ).toMatchObject({
@@ -2345,7 +2354,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       id: messageId,
       parts: [
         { type: "text", text: "use the updated requirement" },
-        { type: "file", mediaType: "image/png", filename: "detail.png", url: "data:image/png;base64,AQID" },
+        { type: "file", mediaType: "image/png", filename: "detail.png", url: pathToFileURL(imagePath).href },
       ],
     });
     expect(

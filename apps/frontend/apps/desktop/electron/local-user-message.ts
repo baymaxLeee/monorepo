@@ -1,5 +1,3 @@
-import { Buffer } from "node:buffer";
-
 import { z } from "zod";
 
 import type { LocalUserMessagePart } from "../contracts/bridge.generated";
@@ -26,7 +24,7 @@ export const historyRequest = z.strictObject({
   ]),
 });
 const MAX_TEXT_LENGTH = 64_000;
-const MAX_DATA_URL_LENGTH = 14_100_000;
+const MAX_FILE_REF_LENGTH = 4096;
 
 const partSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("text"), text: z.string().min(1).max(MAX_TEXT_LENGTH) }),
@@ -39,22 +37,15 @@ const partSchema = z.discriminatedUnion("type", [
       .max(200)
       .regex(/^[\w.+-]+\/[\w.+-]+$/),
     filename: z.string().min(1).max(1024).optional(),
-    url: z.string().max(MAX_DATA_URL_LENGTH),
+    ref: z.string().min(1).max(MAX_FILE_REF_LENGTH),
   }),
 ]);
 
-function validateInlineFile(part: Extract<LocalUserMessagePart, { type: "file" }>) {
-  const match = /^data:([^;,]+);base64,([A-Za-z0-9+/]*={0,2})$/.exec(part.url);
-  if (!match) throw new Error("本地附件必须是 base64 data URL");
-  if (match[1]!.toLowerCase() !== part.mediaType.toLowerCase()) {
-    throw new Error("本地附件媒体类型与内容不一致");
+function validateFileReference(part: Extract<LocalUserMessagePart, { type: "file" }>) {
+  if (!part.mediaType.toLowerCase().startsWith("image/")) throw new Error("本地模型附件必须是图片");
+  if (/^[a-z][a-z\d+.-]*:/iu.test(part.ref) || /[\u0000-\u001f\u007f]/u.test(part.ref)) {
+    throw new Error("本地附件文件引用无效");
   }
-  if (!part.mediaType.toLowerCase().startsWith("image/")) throw new Error("普通附件请使用本地文件路径");
-  const encoded = match[2]!;
-  if (encoded.length % 4 !== 0) throw new Error("本地附件编码无效");
-  const bytes = Buffer.from(encoded, "base64");
-  if (bytes.byteLength > MAX_FILE_BYTES) throw new Error("本地附件不能超过 10 MiB");
-  if (bytes.toString("base64") !== encoded) throw new Error("本地附件编码无效");
 }
 
 export function parseLocalUserMessageParts(value: unknown): LocalUserMessagePart[] {
@@ -63,6 +54,6 @@ export function parseLocalUserMessageParts(value: unknown): LocalUserMessagePart
   if (files.length > MAX_FILE_PARTS) throw new Error("本地消息最多添加 8 个附件");
   const textLength = parts.reduce((length, part) => length + (part.type === "text" ? part.text.length : 0), 0);
   if (textLength > MAX_TEXT_LENGTH) throw new Error("本地消息正文不能超过 64000 个字符");
-  for (const file of files) validateInlineFile(file);
+  for (const file of files) validateFileReference(file);
   return parts;
 }

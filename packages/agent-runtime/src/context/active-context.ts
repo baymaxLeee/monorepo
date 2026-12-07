@@ -2,6 +2,9 @@ import type { ModelMessage } from "ai";
 
 import { estimateTextTokens } from "./token-estimate.js";
 
+/** Matches Codex's conservative original-image patch ceiling without charging transport encoding as text. */
+export const MODEL_MEDIA_TOKEN_RESERVATION = 10_000;
+
 export interface ActiveContextUsageBoundary {
   activeContextTokens: number;
   throughMessageId: string;
@@ -22,11 +25,33 @@ export function serializeModelMessage(message: ModelMessage) {
 export function estimateModelContextTokens(messages: readonly ModelMessage[]): number {
   return messages.reduce((sum, message) => {
     try {
-      return sum + estimateTextTokens(serializeModelMessage(message)) + 64;
+      return (
+        sum +
+        estimateTextTokens(serializeModelMessage(message)) +
+        mediaPartCount(message) * MODEL_MEDIA_TOKEN_RESERVATION +
+        64
+      );
     } catch {
       return sum + 256;
     }
   }, 0);
+}
+
+function mediaPartCount(value: unknown, seen = new Set<object>()): number {
+  if (value === null || typeof value !== "object") return 0;
+  if (seen.has(value)) return 0;
+  seen.add(value);
+  if (Array.isArray(value)) return value.reduce((sum, item) => sum + mediaPartCount(item, seen), 0);
+  const record = value as Record<string, unknown>;
+  const media = record.type === "file" || record.type === "image" || record.type === "reasoning-file" ? 1 : 0;
+  return (
+    media +
+    Object.entries(record).reduce(
+      (sum, [key, item]) =>
+        key === "providerOptions" || key === "data" || key === "image" ? sum : sum + mediaPartCount(item, seen),
+      0,
+    )
+  );
 }
 
 /** Active-context token accounting.

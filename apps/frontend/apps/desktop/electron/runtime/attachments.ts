@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, realpath, rename, rm, writeFile } from "node:fs/promises";
-import { isAbsolute, join, relative } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 
 import { z } from "zod";
 
@@ -32,6 +32,26 @@ export async function selectedWorkspacePath(workspace: string, path: string, pro
   const info = await lstat(canonical);
   if (!info.isFile() || info.nlink !== 1) throw new Error("请选择普通文件");
   return relative(workspace, canonical);
+}
+
+export async function resolveAttachmentReference(input: {
+  attachmentRoot: string;
+  protectedPaths: string[];
+  ref: string;
+  workspace: string;
+}) {
+  const candidate = isAbsolute(input.ref) ? input.ref : resolve(input.workspace, input.ref);
+  const canonical = await realpath(candidate);
+  const inAttachmentStore = within(input.attachmentRoot, canonical);
+  const inWorkspace = within(input.workspace, canonical);
+  if (!inAttachmentStore && !inWorkspace) throw new Error("本地附件不属于当前会话或工作区");
+  if (inWorkspace && input.protectedPaths.some((root) => within(root, canonical))) {
+    throw new Error("不能引用桌面运行时的控制文件");
+  }
+  const info = await lstat(canonical);
+  if (!info.isFile() || info.nlink !== 1) throw new Error("请选择普通文件");
+  if (info.size > MAX_FILE_BYTES) throw new Error("本地附件不能超过 10 MiB");
+  return canonical;
 }
 
 export async function storeAttachment(root: string, filename: string, bytes: Uint8Array) {

@@ -4,6 +4,7 @@ import test from "node:test";
 
 import type { LanguageModelV4StreamPart, LanguageModelV4CallOptions } from "@ai-sdk/provider";
 
+import type { InferenceRequest } from "./generated/inference.js";
 import { inferenceResponse, type RelayProvider } from "./policy.js";
 const finish: LanguageModelV4StreamPart = {
   type: "finish",
@@ -13,7 +14,7 @@ const finish: LanguageModelV4StreamPart = {
     outputTokens: { total: 3, text: 3, reasoning: 0 },
   },
 };
-const request = () => ({
+const request = (): InferenceRequest => ({
   requestId: randomUUID(),
   providerId: "provider",
   reasoningEffort: "medium" as const,
@@ -80,7 +81,7 @@ async function responseParts(response: Response) {
 test("relay compares estimated input tokens with the context window instead of JSON bytes", async () => {
   const f = fixture([finish], 3_000);
   const payload = request();
-  payload.options.prompt[0]!.content[0]!.text = "本".repeat(2_000);
+  payload.options.prompt = [{ role: "user", content: [{ type: "text", text: "本".repeat(2_000) }] }];
 
   const response = await inferenceResponse(f.provider, payload, new AbortController().signal);
 
@@ -294,6 +295,25 @@ test("unauthorized model, injected provider options, remote URLs and hosted tool
     await assert.rejects(inferenceResponse(f.provider, payload, new AbortController().signal));
     assert.equal(f.calls.length, 0);
   }
+});
+test("inline image encoding size is not charged as text context", async () => {
+  const f = fixture([], 20_000);
+  const payload = request();
+  payload.options.prompt = [
+    {
+      role: "user",
+      content: [
+        {
+          type: "file",
+          mediaType: "image/jpeg",
+          filename: "large.jpg",
+          data: { type: "data", data: "A".repeat(812_436) },
+        },
+      ],
+    },
+  ];
+  await inferenceResponse(f.provider, payload, new AbortController().signal);
+  assert.equal(f.calls.length, 1);
 });
 test("a connection failure before semantic output is retryable and keeps the reservation", async () => {
   const f = fixture([]);

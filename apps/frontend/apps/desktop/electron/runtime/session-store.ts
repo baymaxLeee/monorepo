@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { pathToFileURL } from "node:url";
 
 import {
   turnInputs,
@@ -48,7 +49,9 @@ export function projectPendingInputs(view: SessionView, turnId: string | undefin
       state,
       reason: delivery.reason,
       text: delivery.parts?.map((part) => (part.kind === "text" ? part.text : "")).join("\n") ?? "",
-      parts: projectRuntimeUserParts(delivery.parts ?? []) as never,
+      parts: projectRuntimeUserParts(delivery.parts ?? [], {
+        resolveUserFileUrl: (part) => (part.ref ? pathToFileURL(part.ref).href : undefined),
+      }) as never,
     }));
 }
 
@@ -212,6 +215,7 @@ export class DesktopSessionStore {
     const turns = selectedTurns(view);
     const messages = projectSessionUIMessages(view, {
       providerForRevision: (revision) => this.journal.settings(id, revision).providerId,
+      resolveUserFileUrl: (part) => (part.ref ? pathToFileURL(part.ref).href : undefined),
     });
     const active = allTurns.findLast((turn) => turn.status === "running");
     const latest = turns.at(-1);

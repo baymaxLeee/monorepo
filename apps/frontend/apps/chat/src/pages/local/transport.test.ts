@@ -102,6 +102,13 @@ describe("native UIMessage IPC transport", () => {
     const f = fixture(value);
     const transport = new LocalChatTransport(f.bridge, sessionSnapshot.id);
 
+    const filePart = {
+      type: "file",
+      mediaType: "image/png",
+      filename: "brief.png",
+      providerMetadata: { desktop: { ref: "/private/attachments/brief.png" } },
+      url: "data:image/png;base64,aGVsbG8=",
+    } as const;
     const stream = await transport.sendMessages({
       trigger: "submit-message",
       chatId: sessionSnapshot.id,
@@ -110,10 +117,7 @@ describe("native UIMessage IPC transport", () => {
         {
           id: "message",
           role: "user",
-          parts: [
-            { type: "text", text: "检查附件" },
-            { type: "file", mediaType: "text/plain", filename: "brief.txt", url: "data:text/plain;base64,aGVsbG8=" },
-          ],
+          parts: [{ type: "text", text: "检查附件" }, filePart],
         },
       ],
       abortSignal: undefined,
@@ -123,7 +127,12 @@ describe("native UIMessage IPC transport", () => {
       sessionSnapshot.id,
       [
         { type: "text", text: "检查附件" },
-        { type: "file", mediaType: "text/plain", filename: "brief.txt", url: "data:text/plain;base64,aGVsbG8=" },
+        {
+          type: "file",
+          mediaType: "image/png",
+          filename: "brief.png",
+          ref: "/private/attachments/brief.png",
+        },
       ],
       "message",
     );

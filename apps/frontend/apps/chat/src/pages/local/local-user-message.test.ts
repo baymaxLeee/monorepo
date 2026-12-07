@@ -1,6 +1,6 @@
 import { expect, test, vi } from "vitest";
 
-import { localPromptMessageParts } from "./local-user-message";
+import { localPromptMessageParts, localUIMessageParts } from "./local-user-message";
 
 test("local prompt preserves text order and gives ordinary files to the sandbox by path", async () => {
   const file = new File(["hello"], "brief.txt", { type: "text/plain" });
@@ -41,7 +41,7 @@ test("attachment-only local prompts include an explicit instruction", async () =
   expect(parts.at(-1)).toEqual({ type: "text", text: "请阅读并处理我附加的文件。" });
 });
 
-test("an image stays inline for vision and exposes its workspace path", async () => {
+test("an image preview stays in the UI while admission keeps only its workspace reference", async () => {
   const image = new File(["png"], "photo.png", { type: "image/png" });
   const token = { id: "p", kind: "image", label: image.name };
   const referenceFile = vi.fn().mockResolvedValue("/private/attachments/photo.png");
@@ -54,7 +54,13 @@ test("an image stays inline for vision and exposes its workspace path", async ()
     type: "file",
     filename: "photo.png",
     mediaType: "image/png",
+    providerMetadata: { desktop: { ref: "/private/attachments/photo.png" } },
     url: "data:image/png;base64,cG5n",
   });
+  expect(localUIMessageParts(parts)).toEqual([
+    { type: "text", text: '{"workspace_path":"/private/attachments/photo.png"}' },
+    { type: "file", filename: "photo.png", mediaType: "image/png", ref: "/private/attachments/photo.png" },
+    { type: "text", text: "请阅读并处理我附加的文件。" },
+  ]);
   expect(referenceFile).toHaveBeenCalledWith(image);
 });

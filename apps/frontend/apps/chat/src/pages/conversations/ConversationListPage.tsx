@@ -7,7 +7,7 @@ import { getErrorMessage, randomId } from "@repo/shared";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
-import { localPromptMessageParts } from "../local/local-user-message";
+import { localPromptMessageParts, localUIMessageParts } from "../local/local-user-message";
 import { DesktopNewConversationPrompt } from "./DesktopNewConversationPrompt";
 import { NewConversationEndControls, NewConversationStartControls } from "./NewConversationControls";
 import { localProjectLabel, NewConversationHero } from "./NewConversationHero";
@@ -89,7 +89,7 @@ export function ConversationListPage() {
         );
         try {
           const parts = await localPromptMessageParts(value, (file) => bridge.referenceFile(sessionSnapshot.id, file));
-          await bridge.send(sessionSnapshot.id, parts, randomId());
+          await bridge.send(sessionSnapshot.id, localUIMessageParts(parts), randomId());
         } catch (cause) {
           await bridge.removeSession(sessionSnapshot.id).catch(() => {});
           throw cause;

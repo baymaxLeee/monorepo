@@ -1,59 +1,57 @@
-import { Buffer } from "node:buffer";
-
 import { describe, expect, test } from "vitest";
 
 import type { LocalUserMessagePart } from "../contracts/bridge.generated";
 import { parseLocalUserMessageParts } from "../electron/local-user-message";
 
 describe("local user message admission", () => {
-  test("accepts native text and inline file parts", () => {
+  test("accepts native text and referenced image parts", () => {
     const parts: LocalUserMessagePart[] = [
       { type: "text", text: "检查附件" },
       {
         type: "file",
         mediaType: "image/png",
         filename: "photo.png",
-        url: `data:image/png;base64,${Buffer.from("hello").toString("base64")}`,
+        ref: "/private/attachments/photo.png",
       },
     ];
     expect(parseLocalUserMessageParts(parts)).toEqual(parts);
   });
 
-  test("accepts the interleaved parts produced by eight inline attachments", () => {
+  test("accepts the interleaved parts produced by eight referenced attachments", () => {
     const parts: LocalUserMessagePart[] = [{ type: "text", text: "开始" }];
     for (let index = 0; index < 8; index++) {
       parts.push({
         type: "file",
         mediaType: "image/png",
         filename: `${index}.png`,
-        url: "data:image/png;base64,aA==",
+        ref: `/private/attachments/${index}.png`,
       });
       parts.push({ type: "text", text: `继续 ${index}` });
     }
     expect(parseLocalUserMessageParts(parts)).toEqual(parts);
   });
 
-  test("ordinary file bytes cannot enter the local journal through send", () => {
+  test("ordinary files cannot enter the vision attachment path", () => {
     expect(() =>
-      parseLocalUserMessageParts([{ type: "file", mediaType: "text/plain", url: "data:text/plain;base64,aA==" }]),
-    ).toThrow("文件路径");
+      parseLocalUserMessageParts([{ type: "file", mediaType: "text/plain", ref: "/private/attachments/note.txt" }]),
+    ).toThrow("图片");
   });
 
-  test("rejects remote, mismatched and malformed file data", () => {
+  test("rejects remote, data and malformed attachment references", () => {
     expect(() =>
       parseLocalUserMessageParts([
-        { type: "file", mediaType: "image/png", filename: "photo.png", url: "https://example.com/brief.txt" },
+        { type: "file", mediaType: "image/png", filename: "photo.png", ref: "https://example.com/brief.txt" },
       ]),
-    ).toThrow("data URL");
+    ).toThrow("文件引用");
     expect(() =>
       parseLocalUserMessageParts([
-        { type: "file", mediaType: "image/png", filename: "photo.png", url: "data:text/plain;base64,aGVsbG8=" },
+        { type: "file", mediaType: "image/png", filename: "photo.png", ref: "data:image/png;base64,aGVsbG8=" },
       ]),
-    ).toThrow("媒体类型");
+    ).toThrow("文件引用");
     expect(() =>
       parseLocalUserMessageParts([
-        { type: "file", mediaType: "image/png", filename: "photo.png", url: "data:image/png;base64,%%%%" },
+        { type: "file", mediaType: "image/png", filename: "photo.png", ref: "bad\u0000path" },
       ]),
-    ).toThrow("data URL");
+    ).toThrow("文件引用");
   });
 });

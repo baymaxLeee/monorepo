@@ -264,7 +264,7 @@ Provider 提供的来源由 `sendSources: true` 进入原生 parts；原生 cita
 
 当前发布入口接收 SDK data URL 或已有受权会话资源，拒绝任意远端 URL。后续 provider 如需 hosted output，必须提供可验证的来源与现有网络边界，不能凭模型给出的 URL 增加通用服务器代取能力。前端点击时经资源 owner 解析访问能力，复用图片、音视频、PDF 和文件工作区。刷新、链接过期和取消加载都有明确状态。实际存储、授权与字节交付遵循 [Files and assets](files-and-assets.md)，不在 Chat 增加第二套签名或文件数据库。
 
-`reasoning-file` 保留自己的 part 类型，放入推理披露区域。服务端从 provider 产生的 `providerReference` 按 provider 语义保存和投影，不当作公开下载地址；客户端提交的 user file 不得自带 providerReference 绕过会话文档授权，入口与 context host adapter 都拒绝。图片投影通过 Knowledge/Storage 的受权读取派生最长边 1536 的模型输入，不把未限制的原始大图整体 base64 进 provider 请求；journal 继续保存稳定资源引用。工具、附件和文档来源可以引用同一不可变资源，UI 通过资源身份避免重复交付展示。
+`reasoning-file` 保留自己的 part 类型，放入推理披露区域。服务端从 provider 产生的 `providerReference` 按 provider 语义保存和投影，不当作公开下载地址；客户端提交的 user file 不得自带 providerReference 绕过会话文档授权，入口与 context host adapter 都拒绝。图片投影通过 Cloud 的 Knowledge/Storage 或 Desktop host 的受权读取生成模型输入，不把原始图片的 base64 写入 journal；journal 只保存稳定资源引用。模型上下文预算把图片作为媒体项独立预留，不把最后一跳的 base64 传输编码计作文本 token。工具、附件和文档来源可以引用同一不可变资源，UI 通过资源身份避免重复交付展示。
 
 ### 9.3 给模型的多模态工具结果
 

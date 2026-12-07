@@ -14,19 +14,27 @@ test("keeps the complete model projection as the fallback and lower bound", () =
   assert.equal(resolveActiveContextTokens({ projectedTokens: 140 }), 140);
 });
 
-test("model-context estimates omit provider metadata and bound media payloads", () => {
+test("model-context estimates omit encoded payload size and reserve image tokens", () => {
   const messages: ModelMessage[] = [
     {
       role: "assistant",
       content: [
         {
           type: "file",
-          mediaType: "application/octet-stream",
+          mediaType: "image/png",
           data: new Uint8Array(100_000),
           providerOptions: { test: { opaque: "x".repeat(100_000) } },
         },
       ],
     },
   ];
-  assert.ok(estimateModelContextTokens(messages) < 1_000);
+  const short = estimateModelContextTokens(messages);
+  const large = estimateModelContextTokens([
+    {
+      role: "assistant",
+      content: [{ type: "file", mediaType: "image/png", data: new Uint8Array(1_000_000) }],
+    },
+  ]);
+  assert.equal(short, large);
+  assert.ok(short >= 10_000 && short < 11_000);
 });

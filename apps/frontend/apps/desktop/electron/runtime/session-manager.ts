@@ -55,7 +55,7 @@ import type {
   LocalUserMessagePart,
 } from "../../contracts/bridge.generated";
 import type { InferenceConfig, ReasoningEffort } from "../../contracts/inference.generated";
-import { attachmentDirectory, selectedWorkspacePath, storeAttachment } from "./attachments";
+import { attachmentDirectory, resolveAttachmentReference, selectedWorkspacePath, storeAttachment } from "./attachments";
 import {
   assertDesktopProviderConfig,
   DesktopKernelHost,
@@ -142,14 +142,6 @@ interface ClaimedQueuedTurn {
   readonly prepared: PreparedTurnAttempt;
 }
 
-function runtimeUserParts(parts: LocalUserMessagePart[]) {
-  return parts.map((part) =>
-    part.type === "text"
-      ? { kind: "text" as const, text: part.text }
-      : { kind: "file" as const, mediaType: part.mediaType, filename: part.filename, url: part.url },
-  );
-}
-
 function failureMessage(error: unknown, fallback: string) {
   if (error instanceof Error && error.message) return error.message;
   if (typeof error === "string" && error.trim()) return error;
@@ -167,6 +159,27 @@ export class DesktopSessionManager {
   private closed = false;
   private readonly agentTree = this.createAgentTree();
   private readonly startupCleanup: Promise<void>;
+
+  private async runtimeUserParts(id: string, parts: LocalUserMessagePart[]) {
+    const { workspace } = this.metadata(id);
+    return Promise.all(
+      parts.map(async (part) =>
+        part.type === "text"
+          ? { kind: "text" as const, text: part.text }
+          : {
+              kind: "file" as const,
+              mediaType: part.mediaType,
+              filename: part.filename,
+              ref: await resolveAttachmentReference({
+                attachmentRoot: attachmentDirectory(this.options.directory, id),
+                protectedPaths: this.options.controlDirectories,
+                ref: part.ref,
+                workspace,
+              }),
+            },
+      ),
+    );
+  }
 
   private async admit<T>(id: string, operation: () => Promise<T>): Promise<T> {
     if (this.closed) throw new Error("本地运行时正在关闭");
@@ -569,6 +582,8 @@ export class DesktopSessionManager {
         settings,
         action.type === "edit" ? "delivery" : "regenerate",
       );
+      const admissionParts =
+        action.type === "edit" ? await this.runtimeUserParts(id, action.parts) : targetDelivery!.parts!;
       const admitted = await session.startTurnAttempt(
         { at: startedAt, commitId: `${turnId}:attempt:${attemptEpoch}:started` },
         {
@@ -593,7 +608,7 @@ export class DesktopSessionManager {
               follows: targetTurn.follows,
               delivery: {
                 deliveryId,
-                parts: action.type === "edit" ? runtimeUserParts(action.parts) : targetDelivery!.parts!,
+                parts: admissionParts,
                 principal: { type: "user", id: "desktop-user" },
                 source:
                   action.type === "edit" ? { channel: "desktop" } : { control: `regenerate:${targetTurn.turnId}` },
@@ -629,6 +644,7 @@ export class DesktopSessionManager {
       const startedAt = new Date().toISOString();
       const admittedSnapshot = { ...current, clientCapabilities: structuredClone(clientCapabilities) };
       const capabilities = await this.prepareTurnCapabilities(admittedSnapshot, settings, "delivery");
+      const admissionParts = await this.runtimeUserParts(id, parts);
       const admitted = await session.startTurnAttempt(
         { at: startedAt, commitId: `${turnId}:attempt:${attemptEpoch}:started` },
         {
@@ -649,7 +665,7 @@ export class DesktopSessionManager {
             turnId,
             delivery: {
               deliveryId: messageId,
-              parts: runtimeUserParts(parts),
+              parts: admissionParts,
               principal: { type: "user", id: "desktop-user" },
               source: { channel: "desktop" },
             },
@@ -728,6 +744,7 @@ export class DesktopSessionManager {
     )
       throw new Error("当前轮次已经结束，请作为新消息发送");
     const session = active?.session ?? new StoredRuntimeSession(id, this.journal);
+    const admissionParts = await this.runtimeUserParts(id, parts);
     const result = await session.transition(
       { at: new Date().toISOString(), commitId: `${messageId}:steering-admitted` },
       (view) => {
@@ -735,7 +752,7 @@ export class DesktopSessionManager {
           turnId: expectedTurnId,
           deliveryId: messageId,
           mode,
-          parts: runtimeUserParts(parts),
+          parts: admissionParts,
           principal: { type: "user", id: "desktop-user" },
         });
       },

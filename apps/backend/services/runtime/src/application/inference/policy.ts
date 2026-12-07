@@ -1,5 +1,11 @@
 import type { LanguageModelV4, LanguageModelV4StreamPart } from "@ai-sdk/provider";
-import { classifyModelNetworkFailure, estimateTextTokens, type ModelNetworkFailureReason } from "@repo/agent-runtime";
+import {
+  classifyModelNetworkFailure,
+  estimateModelContextTokens,
+  estimateTextTokens,
+  type ModelNetworkFailureReason,
+} from "@repo/agent-runtime";
+import type { ModelMessage } from "ai";
 
 import { ForbiddenError, RequestError } from "../errors.js";
 import {
@@ -102,7 +108,10 @@ export async function inferenceResponse(
     throw new RequestError("Output exceeds configured model budget");
   // Reserve the whole allowed context, rather than treating a tokenizer estimate
   // as an authorization boundary. Unknown provider outcomes retain reservation.
-  if (estimateTextTokens(JSON.stringify(request.options)) > provider.config.contextWindow)
+  const { prompt, ...nonPromptOptions } = request.options;
+  const estimatedInput =
+    estimateModelContextTokens(prompt as ModelMessage[]) + estimateTextTokens(JSON.stringify(nonPromptOptions));
+  if (estimatedInput + request.options.maxOutputTokens > provider.config.contextWindow)
     throw new RequestError("Local context is too large; start a new session or reduce context");
   signal.throwIfAborted();
 

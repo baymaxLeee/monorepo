@@ -23,7 +23,7 @@ export interface LocalPluginActivation {
 
 export type LocalUserMessagePart =
   | { type: "text"; text: string }
-  | { type: "file"; mediaType: string; filename?: string; url: string };
+  | { type: "file"; mediaType: string; filename?: string; ref: string };
 
 export interface LocalPendingInput {
   id: string;

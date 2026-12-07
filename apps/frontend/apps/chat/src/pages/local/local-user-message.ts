@@ -2,6 +2,8 @@ import type { PromptInputValue } from "@repo/ai-elements/prompt-input";
 import type { LocalUserMessagePart } from "@repo/runtime/desktop";
 import type { UIMessage } from "ai";
 
+type LocalPromptMessagePart = Extract<UIMessage["parts"][number], { type: "text" | "file" }>;
+
 function readDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -20,9 +22,9 @@ function readDataUrl(file: File): Promise<string> {
 export async function localPromptMessageParts(
   value: PromptInputValue,
   referenceFile: (file: File) => Promise<string>,
-): Promise<LocalUserMessagePart[]> {
+): Promise<LocalPromptMessagePart[]> {
   const grouped = await Promise.all(
-    value.segments.map(async (segment): Promise<LocalUserMessagePart[]> => {
+    value.segments.map(async (segment): Promise<LocalPromptMessagePart[]> => {
       if (segment.type === "text") return segment.text ? [{ type: "text", text: segment.text }] : [];
       const file = value.files[segment.token.id];
       if (!file) throw new Error(`附件不存在：${segment.token.label}`);
@@ -35,6 +37,7 @@ export async function localPromptMessageParts(
           type: "file",
           mediaType: file.type || "application/octet-stream",
           filename: file.name,
+          providerMetadata: { desktop: { ref: workspacePath } },
           url: await readDataUrl(file),
         },
       ];
@@ -51,7 +54,8 @@ export function localUIMessageParts(parts: UIMessage["parts"]): LocalUserMessage
   return parts.flatMap((part): LocalUserMessagePart[] => {
     if (part.type === "text") return part.text ? [{ type: "text", text: part.text }] : [];
     if (part.type === "file") {
-      return [{ type: "file", mediaType: part.mediaType, filename: part.filename, url: part.url }];
+      const ref = part.providerMetadata?.desktop?.ref;
+      return typeof ref === "string" ? [{ type: "file", mediaType: part.mediaType, filename: part.filename, ref }] : [];
     }
     return [];
   });
