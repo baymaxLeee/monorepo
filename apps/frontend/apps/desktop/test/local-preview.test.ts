@@ -1,4 +1,4 @@
-import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -54,8 +54,9 @@ it("rejects a path whose file identity changed after capability admission", asyn
   const admitted = await stat(path);
   const previews = new LocalPreviewRegistry();
   const url = previews.issue("session", path, "video/mp4", { device: admitted.dev, inode: admitted.ino });
-  await rm(path);
-  await writeFile(path, "replacement");
+  const replacement = join(root, "replacement.mp4");
+  await writeFile(replacement, "replacement");
+  await rename(replacement, path);
 
   await expect(previews.respond(new Request(url))).resolves.toMatchObject({ status: 404 });
 });

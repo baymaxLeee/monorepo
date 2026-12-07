@@ -146,7 +146,7 @@ it("streams a local video through the same shared artifact preview", async () =>
     <LocalFileArtifactPanel bridge={bridge} sessionId="session" path="generated-media/movie.mp4" onClose={vi.fn()} />,
   );
 
-  await screen.findByText("movie.mp4 · video/mp4");
+  await screen.findByTitle("movie.mp4 · video/mp4");
   expect(view.container.querySelector("video")?.getAttribute("src")).toBe(previewUrl);
 });
 
