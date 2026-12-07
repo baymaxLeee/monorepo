@@ -165,12 +165,14 @@ test("IME composition hides the placeholder before its text settles", async () =
   await waitFor(() => expect(input.dataset.empty).toBe("true"));
 
   fireEvent.compositionStart(input);
+  expect(input.hasAttribute("data-composing")).toBe(true);
   fireEvent.compositionUpdate(input, { data: "nihao" });
-  expect(input.dataset.empty).toBe("false");
 
   fireEvent.compositionUpdate(input, { data: "" });
-  expect(input.dataset.empty).toBe("true");
+  expect(input.hasAttribute("data-composing")).toBe(true);
   fireEvent.compositionEnd(input, { data: "" });
+  await waitFor(() => expect(input.hasAttribute("data-composing")).toBe(false));
+  expect(input.dataset.empty).toBe("true");
 });
 
 test("IME composition owns draft changes until the composed text settles", async () => {
@@ -187,16 +189,17 @@ test("IME composition owns draft changes until the composed text settles", async
     editor?.chain().focus("end").insertContent("ban ben").run();
     const textLength = editor?.state.doc.textContent.length ?? 0;
     editor?.commands.deleteRange({ from: textLength - 2, to: textLength + 1 });
+    editor?.commands.insertContent("fa");
   });
   view.rerender(<Editor ref={ref} defaultValue="我要视频" onChange={change} loading />);
 
   expect(ref.current?.editor).toBe(editor);
-  expect(input.textContent).toBe("我要视频ban ");
+  expect(input.textContent).toBe("我要视频ban fa");
   expect(change).not.toHaveBeenCalled();
 
   fireEvent.compositionEnd(input);
   await waitFor(() => expect(change).toHaveBeenCalledTimes(1));
-  expect(change.mock.lastCall?.[0].text).toBe("我要视频ban ");
+  expect(change.mock.lastCall?.[0].text).toBe("我要视频ban fa");
 });
 
 test("draft restoration preserves inline tokens and empty lines", async () => {

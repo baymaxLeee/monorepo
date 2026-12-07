@@ -1,0 +1,8 @@
+:where(.desktop-host) body {
+  user-select: none;
+}
+
+:where(.desktop-host)
+  :where(input, textarea, [contenteditable]:not([contenteditable="false"]), [data-slot="message-content"], pre, code) {
+  user-select: text;
+}

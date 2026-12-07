@@ -44,7 +44,7 @@
   margin: 0;
 }
 
-.prompt-input-prosemirror[data-empty="true"]::before {
+.prompt-input-prosemirror[data-empty="true"]:not([data-composing])::before {
   position: absolute;
   top: 0;
   left: 0;
@@ -52,6 +52,11 @@
   color: var(--muted-foreground);
   content: attr(data-placeholder);
   pointer-events: none;
+}
+
+.prompt-input-prosemirror[data-composing] ::selection,
+.prompt-input-prosemirror[data-composing]::selection {
+  background-color: transparent;
 }
 
 .prompt-input-footer {

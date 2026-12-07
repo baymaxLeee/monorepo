@@ -42,7 +42,6 @@ const PromptInputEditor = forwardRef<PromptInputRef, PromptInputProps>((props, r
   const suggestions = usePromptSuggestions();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const editorRef = useRef<Editor | null>(null);
-  const compositionActiveRef = useRef(false);
   const compositionChangePendingRef = useRef(false);
   const compositionEndTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const value = usePromptValue(editorRef, onChange, Boolean(defaultValue?.trim()));
@@ -51,11 +50,6 @@ const PromptInputEditor = forwardRef<PromptInputRef, PromptInputProps>((props, r
   const { insertFilesRef, retryRef } = usePromptFiles(props, editorRef, value);
   const apiRef = useRef<PromptInputApi | null>(null);
   const extensions = usePromptExtensions(props, suggestions.controller, apiRef, filesRef, retryRef);
-
-  const syncCompositionEmptyState = (view: Editor["view"], event: CompositionEvent) => {
-    const hasUnsettledText = event.data.length > 0 || Boolean(view.dom.textContent);
-    view.dom.dataset.empty = String(!hasUnsettledText && (editorRef.current?.isEmpty ?? true));
-  };
 
   const editor = useEditor(
     {
@@ -95,34 +89,24 @@ const PromptInputEditor = forwardRef<PromptInputRef, PromptInputProps>((props, r
           return true;
         },
         handleDOMEvents: {
-          compositionstart: (view, event) => {
+          compositionstart: (view) => {
             if (compositionEndTimerRef.current !== null) {
               clearTimeout(compositionEndTimerRef.current);
               compositionEndTimerRef.current = null;
             }
-            compositionActiveRef.current = true;
-            syncCompositionEmptyState(view, event);
+            view.dom.setAttribute("data-composing", "");
             return false;
           },
-          compositionupdate: (view, event) => {
-            // The native composition string can already be visible in the DOM
-            // while ProseMirror intentionally keeps the document unchanged.
-            // Hide the placeholder from that live DOM state without publishing
-            // an incomplete draft to React.
-            syncCompositionEmptyState(view, event);
-            return false;
-          },
-          compositionend: (view, event) => {
+          compositionend: (view) => {
             if (compositionEndTimerRef.current !== null) {
               clearTimeout(compositionEndTimerRef.current);
             }
-            syncCompositionEmptyState(view, event);
             // ProseMirror flushes the final IME DOM mutation in a microtask.
             // Keep React-side draft state out of the composition until that
             // flush has produced the canonical editor document.
             compositionEndTimerRef.current = setTimeout(() => {
               compositionEndTimerRef.current = null;
-              compositionActiveRef.current = false;
+              view.dom.removeAttribute("data-composing");
               if (!compositionChangePendingRef.current) {
                 return;
               }
@@ -157,7 +141,7 @@ const PromptInputEditor = forwardRef<PromptInputRef, PromptInputProps>((props, r
         },
       },
       onUpdate: ({ editor: updatedEditor }) => {
-        if (compositionActiveRef.current || updatedEditor.view.composing) {
+        if (updatedEditor.view.composing || updatedEditor.view.dom.hasAttribute("data-composing")) {
           compositionChangePendingRef.current = true;
           return;
         }

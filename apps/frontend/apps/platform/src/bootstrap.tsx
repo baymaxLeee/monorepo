@@ -1,7 +1,10 @@
 import { initObservability, installWebVitals } from "@repo/observability";
+import { getDesktopBridge } from "@repo/runtime/desktop";
 import { createRoot } from "react-dom/client";
 
 import { App } from "./App";
+
+import "./desktop-selection.css";
 
 declare const process: {
   env: {
@@ -22,6 +25,8 @@ initObservability({
   release: process.env.APP_RELEASE ?? "dev",
 });
 installWebVitals();
+
+document.documentElement.classList.toggle("desktop-host", Boolean(getDesktopBridge()));
 
 const container = document.getElementById("root");
 if (!container) {
