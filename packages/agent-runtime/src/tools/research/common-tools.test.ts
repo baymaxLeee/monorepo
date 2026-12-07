@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
+import { promises as dns } from "node:dns";
 import test from "node:test";
 
 import { experimental_getToolCaller as getToolCaller } from "@ai-sdk/provider-utils";
-import { experimental_createWebFetchTool as createWebFetchTool } from "@ai-sdk/tool-web-fetch";
 import type { Tool, ToolExecutionOptions } from "ai";
 
 import { isToolOutcome } from "../core/outcome.js";
@@ -22,32 +22,56 @@ function staticDescription(definition: { description?: unknown } | undefined): s
 
 const options = { toolCallId: "common-tools-test", messages: [], context: undefined };
 
-test("Web Fetch uses only the caller cancellation signal", async () => {
+test("Web Fetch requests the maximum SDK timeout and forwards caller cancellation", async (t) => {
   const controller = new AbortController();
-  let observedSignal: AbortSignal | null | undefined;
-  const definition = createWebFetchTool({
-    fetch: async (_input, init) => {
-      observedSignal = init?.signal;
-      return new Response("ok", { headers: { "Content-Type": "text/plain" } });
-    },
+  const reason = new Error("caller cancelled");
+  const timeout = t.mock.method(AbortSignal, "timeout");
+  await using resources = new AsyncDisposableStack();
+  const fetch = executable(createWebFetchManifest(resources).tool as Tool<unknown, unknown>);
+  t.mock.method(dns.Resolver.prototype, "resolve4", async () => {
+    await Promise.resolve();
+    controller.abort(reason);
+    return [];
   });
-
-  await executable(definition as Tool<unknown, unknown>)(
-    { url: "https://example.com/" },
-    {
-      ...options,
-      abortSignal: controller.signal,
-    },
+  t.mock.method(dns.Resolver.prototype, "resolve6", async () => []);
+  await assert.rejects(
+    async () => fetch({ url: "https://research.example/" }, { ...options, abortSignal: controller.signal }),
+    (error) => error === reason,
   );
-
-  assert.equal(observedSignal, controller.signal);
+  assert.deepEqual(
+    timeout.mock.calls.map((call) => call.arguments),
+    [[2_147_483_647]],
+  );
 });
 
 test("Web Fetch blocks private addresses and reports a recoverable failure", async () => {
-  const fetch = executable(createWebFetchManifest().tool as Tool<unknown, unknown> | undefined);
+  await using resources = new AsyncDisposableStack();
+  const fetch = executable(createWebFetchManifest(resources).tool as Tool<unknown, unknown> | undefined);
   const result = await fetch({ url: "http://127.0.0.1/private" }, options);
   assert.ok(isToolOutcome(result) && result.status === "failed");
   assert.equal(result.error.source, "web-fetch");
+});
+
+test("Web Fetch checks DNS at connection time and releases its transport with the catalog", async (t) => {
+  const lookup = t.mock.method(dns.Resolver.prototype, "resolve4", async () => ["127.0.0.1"]);
+  t.mock.method(dns.Resolver.prototype, "resolve6", async () => []);
+  const globalFetch = t.mock.method(globalThis, "fetch", async () => new Response("unguarded"));
+  const resources = new AsyncDisposableStack();
+  const fetch = executable(createWebFetchManifest(resources).tool as Tool<unknown, unknown>);
+  const request = () => fetch({ url: "https://research.example/" }, options);
+  try {
+    const blocked = await request();
+    assert.ok(isToolOutcome(blocked) && blocked.status === "failed");
+    assert.equal(blocked.error.code, "url_not_allowed");
+    assert.equal(blocked.error.retryable, false);
+    assert.equal(lookup.mock.callCount(), 1);
+  } finally {
+    await resources.disposeAsync();
+  }
+  const closed = await request();
+  assert.ok(isToolOutcome(closed) && closed.status === "failed");
+  assert.equal(lookup.mock.callCount(), 1);
+  assert.equal(globalFetch.mock.callCount(), 0);
 });
 
 test("Web Fetch preserves HTTP availability semantics in the unified issue", () => {
@@ -83,9 +107,10 @@ test("Code Mode executes isolated ECMAScript and preserves its SDK caller", asyn
   assert.equal(caller.prepareModelMessage, undefined);
 });
 
-test("common web tools describe routing and the QuickJS boundary", () => {
+test("common web tools describe routing and the QuickJS boundary", async () => {
+  await using resources = new AsyncDisposableStack();
   const code = createCodeModeManifest().tool;
-  const fetch = createWebFetchManifest().tool;
+  const fetch = createWebFetchManifest(resources).tool;
   const search = createWebSearchManifest(async (input) => ({ query: input.query, untrusted: true, results: [] })).tool;
   assert.match(staticDescription(code), /two or more independent/i);
   assert.match(staticDescription(code), /URL.*not available/i);

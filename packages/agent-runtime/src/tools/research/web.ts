@@ -1,5 +1,7 @@
-import { experimental_createWebFetchTool as createWebFetchTool } from "@ai-sdk/tool-web-fetch";
+import { DownloadError } from "@ai-sdk/provider-utils";
+import { createWebFetchTool } from "@ai-sdk/tool-web-fetch";
 import { tool, type ToolSet } from "ai";
+import { createGuardedFetch, GuardedFetchErrorCode, isGuardedFetchError } from "guarded-fetch";
 import { z } from "zod";
 
 import { defineAgentTool, transformToolPreservingCaller } from "../core/manifest.js";
@@ -81,8 +83,24 @@ export function createWebSearchManifest(
   );
 }
 
-export function createWebFetchManifest() {
-  const base = createWebFetchTool();
+export function createWebFetchManifest(resources: AsyncDisposableStack) {
+  const transport = resources.adopt(createGuardedFetch(), (transport) => transport.close());
+  const base = createWebFetchTool({
+    fetch: async (input, init) => {
+      try {
+        return await transport(input, init);
+      } catch (error) {
+        // The SDK recognizes DownloadError as a blocked destination and skips network retries.
+        const cause = error instanceof Error ? error.cause : undefined;
+        if (isGuardedFetchError(cause) && cause.code === GuardedFetchErrorCode.HOSTNAME_UNSAFE) {
+          throw new DownloadError({ url: input instanceof Request ? input.url : String(input), cause });
+        }
+        throw error;
+      }
+    },
+    // Use the SDK's maximum timer delay (~24.9 days) so ordinary requests run until the caller cancels.
+    timeout: 2_147_483_647,
+  });
   const described = transformToolPreservingCaller(
     base,
     (definition) =>

@@ -99,6 +99,7 @@ export class ToolCatalog {
     ];
     const activeSkillName = skillSource?.activeSkillName;
     const portableTools = createPortableToolRegistry({
+      resources: acquired,
       delegation: providers.delegation,
       contextSchema: delegationToolContextSchema,
       webSearch,

@@ -17,6 +17,7 @@ import type { ToolRoutingMode } from "./registry.js";
 import type { AgentToolManifest } from "./types.js";
 
 export interface PortableToolBindings<CONTEXT extends Record<string, unknown>> {
+  resources: AsyncDisposableStack;
   delegation: AgentToolPort<CONTEXT>;
   contextSchema?: FlexibleSchema<CONTEXT>;
   webSearch(input: WebSearchInput, options: { abortSignal?: AbortSignal }): Promise<WebSearchOutput>;
@@ -29,6 +30,7 @@ export interface PortableToolBindings<CONTEXT extends Record<string, unknown>> {
  * only the manifests backed by their own execution environment or domain.
  */
 export function createPortableToolRegistry<CONTEXT extends Record<string, unknown> = Record<string, never>>({
+  resources,
   delegation,
   contextSchema,
   webSearch,
@@ -36,7 +38,7 @@ export function createPortableToolRegistry<CONTEXT extends Record<string, unknow
   uiAgent = false,
 }: PortableToolBindings<CONTEXT>) {
   const webSearchManifest = createWebSearchManifest(webSearch);
-  const webFetchManifest = createWebFetchManifest();
+  const webFetchManifest = createWebFetchManifest(resources);
   const researchTools = manifestsToTools([webSearchManifest, webFetchManifest]);
   const skills = resolveSkills(skillSource);
 

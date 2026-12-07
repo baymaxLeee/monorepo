@@ -26,8 +26,9 @@ const delegation = {
 } satisfies AgentToolPort<Record<string, never>>;
 const webSearch = async (input: { query: string }) => ({ query: input.query, untrusted: true as const, results: [] });
 
-test("portable manifests do not duplicate shared runtime core tools", () => {
-  const portable = createPortableToolRegistry({ delegation, webSearch });
+test("portable manifests do not duplicate shared runtime core tools", async () => {
+  await using resources = new AsyncDisposableStack();
+  const portable = createPortableToolRegistry({ resources, delegation, webSearch });
   assert.deepEqual(portable.manifests.map((manifest) => manifest.name).sort(), [
     "code_mode",
     "followup_task",
@@ -65,8 +66,9 @@ test("portable manifests do not duplicate shared runtime core tools", () => {
 });
 
 test("old Turns retain the exact spawn contract while fresh Turns use the role policy", async () => {
+  await using resources = new AsyncDisposableStack();
   const view = emptySessionView();
-  const catalog = buildAgentToolRouter(createPortableToolRegistry({ delegation, webSearch }).manifests, []);
+  const catalog = buildAgentToolRouter(createPortableToolRegistry({ resources, delegation, webSearch }).manifests, []);
   const boundary = {
     historyRevision: view.position,
     toolCatalogDigest: "5bcfdfe76a39f9cab4bc45ae76f20c4902493ecb472c948513fe0a4788e978e7",
@@ -84,14 +86,15 @@ test("old Turns retain the exact spawn contract while fresh Turns use the role p
   await assert.rejects(restoreTurnToolCatalog(catalog, view, { ...boundary, toolCatalogDigest: "unknown" }));
 });
 
-test("interaction and tool discovery are public runtime tools", () => {
+test("interaction and tool discovery are public runtime tools", async () => {
+  await using resources = new AsyncDisposableStack();
   const core = new AgentToolRegistry().finalize();
   assert.deepEqual(
     core.manifests.map(({ name }) => name),
     ["ask_user", "tool_search"],
   );
 
-  const registry = createPortableToolRegistry({ delegation, webSearch });
+  const registry = createPortableToolRegistry({ resources, delegation, webSearch });
   const withoutDeferred = buildAgentToolRouter(registry.manifests, []);
   assert.equal(
     withoutDeferred.manifests.some(({ name }) => name === "tool_search"),
@@ -156,13 +159,14 @@ test("router finalization keeps direct, deferred, model-only, code-mode-only and
 });
 
 test("UI agent bridge tools are opt-in for a turn", async () => {
-  const ordinary = createPortableToolRegistry({ delegation, webSearch });
+  await using resources = new AsyncDisposableStack();
+  const ordinary = createPortableToolRegistry({ resources, delegation, webSearch });
   assert.equal(
     ordinary.manifests.some((manifest) => manifest.name === "snapshot"),
     false,
   );
 
-  const enabled = createPortableToolRegistry({ delegation, webSearch, uiAgent: true });
+  const enabled = createPortableToolRegistry({ resources, delegation, webSearch, uiAgent: true });
   for (const { name, description, inputSchema } of agentTools) {
     const manifest = enabled.manifests.find((candidate) => candidate.name === name);
     assert.ok(manifest?.tool);
@@ -177,7 +181,8 @@ test("UI agent bridge tools are opt-in for a turn", async () => {
 });
 
 test("the first model request advertises research strategies and searchable tools without their schemas", async () => {
-  const registry = createPortableToolRegistry({ delegation, webSearch });
+  await using resources = new AsyncDisposableStack();
+  const registry = createPortableToolRegistry({ resources, delegation, webSearch });
   const image = withToolExposure(
     defineAgentTool(
       "generate_images",
@@ -233,7 +238,8 @@ test("the first model request advertises research strategies and searchable tool
 });
 
 test("Code Mode can call scheduled catalog tools without deadlocking on its own admission", async () => {
-  const registry = createPortableToolRegistry({ delegation, webSearch });
+  await using resources = new AsyncDisposableStack();
+  const registry = createPortableToolRegistry({ resources, delegation, webSearch });
   const compiled = buildAgentToolRouter(registry.manifests, []);
   const execute = (compiled.tools.code_mode as Tool<{ js: string }, unknown>).execute!;
   const output = await execute(

@@ -250,6 +250,7 @@ export class DesktopKernelHost
       throw new Error("本地执行尚未配置插件 Skill asset loader");
     }
     const portable = createPortableToolRegistry({
+      resources: acquired,
       delegation: input.delegation,
       webSearch: input.webSearch,
       uiAgent: input.sessionSnapshot.clientCapabilities?.uiAgent === "ui-sdk",

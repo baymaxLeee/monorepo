@@ -182,29 +182,29 @@ settings:
 catalogs:
   default:
     '@ai-sdk/code-mode':
-      specifier: 1.0.140
-      version: 1.0.140
+      specifier: 2.0.1
+      version: 2.0.1
     '@ai-sdk/mcp':
-      specifier: 2.0.106
-      version: 2.0.106
+      specifier: 2.0.110
+      version: 2.0.110
     '@ai-sdk/openai':
-      specifier: ^4.0.125
-      version: 4.0.125
+      specifier: ^4.0.130
+      version: 4.0.130
     '@ai-sdk/otel':
-      specifier: 1.0.183
-      version: 1.0.183
+      specifier: 1.0.191
+      version: 1.0.191
     '@ai-sdk/provider':
-      specifier: ^4.0.39
-      version: 4.0.39
+      specifier: ^4.0.40
+      version: 4.0.40
     '@ai-sdk/provider-utils':
-      specifier: ^5.0.85
-      version: 5.0.85
+      specifier: ^5.0.88
+      version: 5.0.88
     '@ai-sdk/react':
-      specifier: ^4.0.188
-      version: 4.0.188
+      specifier: ^4.0.196
+      version: 4.0.196
     '@ai-sdk/tool-web-fetch':
-      specifier: 1.0.33
-      version: 1.0.33
+      specifier: 2.0.1
+      version: 2.0.1
     '@base-ui/react':
       specifier: ^1.9.0
       version: 1.9.0
@@ -413,7 +413,7 @@ overrides:
   '@tiptap/pm': 3.33.0
   '@types/react': ^19.3.0
   '@types/react-dom': ^19.3.0
-  ai: ^7.0.183
+  ai: ^7.1.1
   prosemirror-model: 1.25.12
   prosemirror-transform: 1.12.4
   prosemirror-view: 1.42.8
@@ -424,9 +424,6 @@ overrides:
   zustand: ^5.0.2
 
 pnpmfileChecksum: sha256-pvrypyzDHy8uCLQoeLGFt/W1yyBe7QR0CEIRW0w/ffs=
-
-patchedDependencies:
-  '@ai-sdk/tool-web-fetch@1.0.33': 4fb5d575af99d838f64ecdbc3ffe497f737e8e2d590eaadbe3644557c58fa50b
 
 importers:
 
@@ -479,22 +476,22 @@ importers:
     dependencies:
       '@ai-sdk/code-mode':
         specifier: 'catalog:'
-        version: 1.0.140(ai@7.0.183(zod@4.6.5))(typescript@5.9.3)
+        version: 2.0.1(ai@7.1.1(zod@4.6.5))(typescript@5.9.3)
       '@ai-sdk/openai':
         specifier: 'catalog:'
-        version: 4.0.125(zod@4.6.5)
+        version: 4.0.130(zod@4.6.5)
       '@ai-sdk/otel':
         specifier: 'catalog:'
-        version: 1.0.183(zod@4.6.5)
+        version: 1.0.191(zod@4.6.5)
       '@ai-sdk/provider':
         specifier: 'catalog:'
-        version: 4.0.39
+        version: 4.0.40
       '@ai-sdk/provider-utils':
         specifier: 'catalog:'
-        version: 5.0.85(zod@4.6.5)
+        version: 5.0.88(zod@4.6.5)
       '@ai-sdk/tool-web-fetch':
         specifier: 'catalog:'
-        version: 1.0.33(patch_hash=4fb5d575af99d838f64ecdbc3ffe497f737e8e2d590eaadbe3644557c58fa50b)(ai@7.0.183(zod@4.6.5))
+        version: 2.0.1(ai@7.1.1(zod@4.6.5))
       '@backend/inner-api':
         specifier: workspace:*
         version: link:../../libs/inner-api-ts
@@ -526,8 +523,8 @@ importers:
         specifier: 'catalog:'
         version: 5.5.0(@opentelemetry/api@1.9.1)(@types/pg@8.20.0)(mysql2@3.22.5(@types/node@24.13.3))(postgres@3.4.9)(sql.js@1.15.1)(supports-color@8.1.1)(typescript@5.9.3)
       ai:
-        specifier: ^7.0.183
-        version: 7.0.183(zod@4.6.5)
+        specifier: ^7.1.1
+        version: 7.1.1(zod@4.6.5)
       drizzle-orm:
         specifier: ^0.44.0
         version: 0.44.7(@opentelemetry/api@1.9.1)(@types/pg@8.20.0)(mysql2@3.22.5(@types/node@24.13.3))(pg@8.20.0)(postgres@3.4.9)(sql.js@1.15.1)
@@ -706,7 +703,7 @@ importers:
     dependencies:
       '@ai-sdk/react':
         specifier: 'catalog:'
-        version: 4.0.188(react@19.3.0)(zod@4.6.5)
+        version: 4.0.196(react@19.3.0)(zod@4.6.5)
       '@dagrejs/dagre':
         specifier: 'catalog:'
         version: 3.1.1
@@ -765,8 +762,8 @@ importers:
         specifier: 'catalog:'
         version: 3.8.5(react@19.3.0)
       ai:
-        specifier: ^7.0.183
-        version: 7.0.183(zod@4.6.5)
+        specifier: ^7.1.1
+        version: 7.1.1(zod@4.6.5)
       copy-to-clipboard:
         specifier: 'catalog:'
         version: 3.3.3
@@ -830,7 +827,7 @@ importers:
     dependencies:
       '@ai-sdk/react':
         specifier: 'catalog:'
-        version: 4.0.188(react@19.3.0)(zod@4.6.5)
+        version: 4.0.196(react@19.3.0)(zod@4.6.5)
       '@hookform/resolvers':
         specifier: 'catalog:'
         version: 5.9.1(@sinclair/typebox@0.34.52)(@standard-schema/spec@1.1.0)(ajv-formats@2.1.1(ajv@8.20.0))(ajv@8.20.0)(react-hook-form@7.88.0(react@19.3.0))(zod@4.6.5)
@@ -859,8 +856,8 @@ importers:
         specifier: 'catalog:'
         version: 5.108.4(@types/react@19.3.0)(react@19.3.0)
       ai:
-        specifier: ^7.0.183
-        version: 7.0.183(zod@4.6.5)
+        specifier: ^7.1.1
+        version: 7.1.1(zod@4.6.5)
       lucide-react:
         specifier: 'catalog:'
         version: 0.468.0(react@19.3.0)
@@ -921,7 +918,7 @@ importers:
     dependencies:
       '@ai-sdk/provider':
         specifier: 'catalog:'
-        version: 4.0.39
+        version: 4.0.40
       '@repo/agent-runtime':
         specifier: workspace:*
         version: link:../../../../packages/agent-runtime
@@ -929,8 +926,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/shared
       ai:
-        specifier: ^7.0.183
-        version: 7.0.183(zod@4.6.5)
+        specifier: ^7.1.1
+        version: 7.1.1(zod@4.6.5)
       guarded-fetch:
         specifier: 'catalog:'
         version: 0.3.0
@@ -1052,7 +1049,7 @@ importers:
     dependencies:
       '@ai-sdk/react':
         specifier: 'catalog:'
-        version: 4.0.188(react@19.3.0)(zod@4.6.5)
+        version: 4.0.196(react@19.3.0)(zod@4.6.5)
       '@base-ui/react':
         specifier: 'catalog:'
         version: 1.9.0(@date-fns/tz@1.5.0)(@types/react@19.3.0)(date-fns@4.4.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
@@ -1117,8 +1114,8 @@ importers:
         specifier: 'catalog:'
         version: 0.1.0-beta.18(@types/react@19.3.0)(@ui-sdk/core@0.1.0-beta.18)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       ai:
-        specifier: ^7.0.183
-        version: 7.0.183(zod@4.6.5)
+        specifier: ^7.1.1
+        version: 7.1.1(zod@4.6.5)
       lucide-react:
         specifier: 'catalog:'
         version: 0.468.0(react@19.3.0)
@@ -1149,7 +1146,7 @@ importers:
     devDependencies:
       '@shadcn/helpers':
         specifier: 'catalog:'
-        version: 0.3.0(ai@7.0.183(zod@4.6.5))
+        version: 0.3.0(ai@7.1.1(zod@4.6.5))
       '@testing-library/react':
         specifier: 'catalog:'
         version: 16.3.0(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
@@ -1447,8 +1444,8 @@ importers:
         specifier: 'catalog:'
         version: typescript@7.0.2
       ai:
-        specifier: ^7.0.183
-        version: 7.0.183(zod@4.6.5)
+        specifier: ^7.1.1
+        version: 7.1.1(zod@4.6.5)
       vitest:
         specifier: 'catalog:'
         version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@24.13.3)(jsdom@30.1.3)(vite@8.3.5(@types/node@24.13.3)(esbuild@0.28.1)(jiti@2.7.0)(less@4.9.1(supports-color@8.1.1))(terser@5.48.0)(tsx@4.23.15)(yaml@2.9.0))
@@ -1531,28 +1528,28 @@ importers:
     dependencies:
       '@ai-sdk/code-mode':
         specifier: 'catalog:'
-        version: 1.0.140(ai@7.0.183(zod@4.6.5))(typescript@7.0.2)
+        version: 2.0.1(ai@7.1.1(zod@4.6.5))(typescript@7.0.2)
       '@ai-sdk/mcp':
         specifier: 'catalog:'
-        version: 2.0.106(zod@4.6.5)
+        version: 2.0.110(zod@4.6.5)
       '@ai-sdk/openai':
         specifier: 'catalog:'
-        version: 4.0.125(zod@4.6.5)
+        version: 4.0.130(zod@4.6.5)
       '@ai-sdk/provider':
         specifier: 'catalog:'
-        version: 4.0.39
+        version: 4.0.40
       '@ai-sdk/provider-utils':
         specifier: 'catalog:'
-        version: 5.0.85(zod@4.6.5)
+        version: 5.0.88(zod@4.6.5)
       '@ai-sdk/tool-web-fetch':
         specifier: 'catalog:'
-        version: 1.0.33(patch_hash=4fb5d575af99d838f64ecdbc3ffe497f737e8e2d590eaadbe3644557c58fa50b)(ai@7.0.183(zod@4.6.5))
+        version: 2.0.1(ai@7.1.1(zod@4.6.5))
       '@ui-sdk/core':
         specifier: 'catalog:'
         version: 0.1.0-beta.18
       ai:
-        specifier: ^7.0.183
-        version: 7.0.183(zod@4.6.5)
+        specifier: ^7.1.1
+        version: 7.1.1(zod@4.6.5)
       guarded-fetch:
         specifier: 'catalog:'
         version: 0.3.0
@@ -1578,55 +1575,55 @@ packages:
   '@acemir/cssom@0.9.32':
     resolution: {integrity: sha512-OijrAUu7rrJhSIoHNg6LMPS5e344nwUHA+1EFYYjrh64D+GmytUsfBQjci45TjT+rd5Spsp8B5xsZDT+TgyXXQ==}
 
-  '@ai-sdk/code-mode@1.0.140':
-    resolution: {integrity: sha512-RKIVkZ74x3Uxy/eO0NRxQZ1w1O1pl0zVe4BcUXW8KD9LPDanLbBQQTp2pyEqXa3KtdF+Dn6uHjZ4v7CPz1GPHQ==}
+  '@ai-sdk/code-mode@2.0.1':
+    resolution: {integrity: sha512-ce4TeuEzXJtKSTvE04QODKkoDbI5l6nfSNi4OOmtaruhc2/RTGPUAeGW/yXcB3+I8KH/udKP62aEZA8uBMKrdg==}
     engines: {node: '>=22.13.0'}
     peerDependencies:
-      ai: ^7.0.183
+      ai: ^7.1.1
 
-  '@ai-sdk/gateway@4.0.156':
-    resolution: {integrity: sha512-Nv1ILpLYNDlIV/beyo6Uc6jZcwTDzLMiSqer4PUEmIHqyOceLHf58lv1bfntAJ0xZxaBa9BtYDOv3/Msu0mQrQ==}
+  '@ai-sdk/gateway@4.0.163':
+    resolution: {integrity: sha512-ueAF0MX1UqYHilDIXWjnNkwJBrMu8xHU7rCFGgm7zt1r1soxYETQ8HQybl+9oVQSXNSvWKZ3RgHKJFeLOPE6Qg==}
     engines: {node: '>=22'}
     peerDependencies:
       zod: ^4.6.5
 
-  '@ai-sdk/mcp@2.0.106':
-    resolution: {integrity: sha512-/3ZwWBdLPqWAhAZPAL4h82+mYlOG+ryR7BI74t7t13ndyKIySVEbjltO3/SP4lEwUhkDlZhzz1yy6TP4ZnySRw==}
+  '@ai-sdk/mcp@2.0.110':
+    resolution: {integrity: sha512-SpisiD5LfXdwSV0PkC3bol+vQR4BsR+p/yZQwyfB+588ekS6KJh3bjGaCKjz+exJWDcPLUpPV25XC6+eM4L9QA==}
     engines: {node: '>=22'}
     peerDependencies:
       zod: ^4.6.5
 
-  '@ai-sdk/openai@4.0.125':
-    resolution: {integrity: sha512-YKYn8DVW8YbosdshXfPbcX9J1EORv72TMnw7eLn8i3uX7lHtW+/on5V8cfeGJYci0boDvxv7yD8J7vUovIwaOQ==}
+  '@ai-sdk/openai@4.0.130':
+    resolution: {integrity: sha512-F4eB6wRZ0df4lJhlvZGXZRWeSRI/2bSyQj7KiklBEzeXD4uYz7Q+HbveYf2nWuwhlmxX8eX5rXfCldvBqNMH9w==}
     engines: {node: '>=22'}
     peerDependencies:
       zod: ^4.6.5
 
-  '@ai-sdk/otel@1.0.183':
-    resolution: {integrity: sha512-WRl7mOJHnWMYLRTEv7/kLyO498cA6F9Y/gCfTRypVRQZOr2lJQUh9grci6EsMMp0H6j1xaz5kwoVmGE3ABuxUQ==}
+  '@ai-sdk/otel@1.0.191':
+    resolution: {integrity: sha512-n9JZr8p3fDIl3jdZROkitRRM6bqzFSLpzv3mo26KYGlbSeNZWVHgDR9doV8fx413fJNaMthDKebKCXaGNiM+WA==}
     engines: {node: '>=22'}
 
-  '@ai-sdk/provider-utils@5.0.85':
-    resolution: {integrity: sha512-kpqFmdbhtslrRKbEvX/FuazM/4ZWGweHRczGsz+NTk3lXfqfjLBRrEdyOn+kZV5Lr6RTkfZqH0C5ny/CTFwq+Q==}
+  '@ai-sdk/provider-utils@5.0.88':
+    resolution: {integrity: sha512-uo+8dBXdAMFSszHEKz29N3iY8WtK5fQQytcw4DDXPAfxq8vCfmVfq7bOJiAJpRCfBTihQKWVQd2Pc/2UTuctEg==}
     engines: {node: '>=22'}
     peerDependencies:
       zod: ^4.6.5
 
-  '@ai-sdk/provider@4.0.39':
-    resolution: {integrity: sha512-jRvAhvW23+TeMGVCME2WGejP/TjzyDg7TplUep3t8HcEYnC2/8zqhCy9RRrjjVs1ljcygABZ8pQ21MbCRdF01w==}
+  '@ai-sdk/provider@4.0.40':
+    resolution: {integrity: sha512-NtOF+ZFG6L1LIADoPAWy3yKMJgUOMlnB26eF/Qo9G5rMT6QkorqjJ03jX+i0t0Qm8fpC6ZkL7cInn92r6cmngA==}
     engines: {node: '>=22'}
 
-  '@ai-sdk/react@4.0.188':
-    resolution: {integrity: sha512-cdrRLR5PUYwFLzwBeGrz4ZwoOEJh9QbyRZs0wMVCg7xjG1O+kvwPlW/q9kWSC4zCxVaaeTDzpdrrug674kA+0g==}
+  '@ai-sdk/react@4.0.196':
+    resolution: {integrity: sha512-XJVtF5+KhwVhi2jPj53fd/TCGc2kojR3sEwN8kh3gzOucNdbwOPZ46kHlx2VCK12w//tmbZqtYbk7AoF3qEqPQ==}
     engines: {node: '>=22'}
     peerDependencies:
       react: 19.3.0
 
-  '@ai-sdk/tool-web-fetch@1.0.33':
-    resolution: {integrity: sha512-Hpo/v3N3NVLPdbIsBK6+0tFi2h3rC6Hk4gXgrSlV9utipHW4DRTH2PDTLlcgRV12VeX/lkuAFjHNgTGp4RVqxQ==}
+  '@ai-sdk/tool-web-fetch@2.0.1':
+    resolution: {integrity: sha512-Mc0LNwkEZCXy4mH0CQ1JHYEJd9sQGqlY8+W7aEYjjSSch60xqzHwblF3+V3EfIfATdt5/O876+LREu+thlTplw==}
     engines: {node: '>=22.13.0'}
     peerDependencies:
-      ai: ^7.0.183
+      ai: ^7.1.1
 
   '@alloc/quick-lru@5.2.0':
     resolution: {integrity: sha512-UrcABB+4bUrFABwbluTIBErXwvbsU/V7TZWfmbgJfbkwiBuziS9gxdODUyuiecfdGQ85jglMW6juS3+z5TsKLw==}
@@ -1862,6 +1859,11 @@ packages:
   '@cbor-extract/cbor-extract-linux-arm@2.2.3':
     resolution: {integrity: sha512-joCovTc7uEYCL9XxdAJJpGIH7Vvc31Fi7vh3HnlY5zgkLSU/64WxYl5iUi/puE21qT3bmxMfOZEZUbnqVKeJTQ==}
     cpu: [arm]
+    os: [linux]
+
+  '@cbor-extract/cbor-extract-linux-x64@2.2.3':
+    resolution: {integrity: sha512-IQMPVLulOvFv9Had7J1idJyfQzsFamDVdjH37qW7suHI7mgO4w1Oo3MisL7AjnWARxo0/ZmEEQ3i81WA7y34Ug==}
+    cpu: [x64]
     os: [linux]
 
   '@cbor-extract/cbor-extract-win32-x64@2.2.3':
@@ -2968,12 +2970,14 @@ packages:
   '@opentelemetry/sdk-trace-base@2.9.0':
     resolution: {integrity: sha512-cp9zmTl62R8PJrpvFcmc8N2JQU/xfa0S+61q511Nji+QxCfZ8Ifvg7H27G8cANe4crg4RTrWsVvanHiXjSp6ag==}
     engines: {node: ^18.19.0 || >=20.6.0}
+    deprecated: Use @opentelemetry/sdk-trace package
     peerDependencies:
       '@opentelemetry/api': '>=1.3.0 <1.10.0'
 
   '@opentelemetry/sdk-trace-node@2.9.0':
     resolution: {integrity: sha512-ec9a7ps37huy5itYk0MalaZdSLlM6AXWp/FhtEjgMpp5leEGojBDvAl/UWttQnkMZOvFHKzRESn8TD3yKTF5nQ==}
     engines: {node: ^18.19.0 || >=20.6.0}
+    deprecated: Use @opentelemetry/sdk-trace package
     peerDependencies:
       '@opentelemetry/api': '>=1.0.0 <1.10.0'
 
@@ -4019,7 +4023,7 @@ packages:
     peerDependencies:
       '@tanstack/ai': '>=0.40.0 <0.41.0'
       '@tanstack/ai-client': '>=0.20.0 <0.21.0'
-      ai: ^7.0.183
+      ai: ^7.1.1
     peerDependenciesMeta:
       '@tanstack/ai':
         optional: true
@@ -4100,6 +4104,9 @@ packages:
   '@smithy/core@3.28.0':
     resolution: {integrity: sha512-N/LoLG8pZ1zv5cIWpdF6vmSjtZtXKK9G0OqT5yYCOZU+CzPq1+nYA95VoKJBGWRScs7YbMugZ7lZx8Fj1vdHoA==}
     engines: {node: '>=18.0.0'}
+    deprecated: |-
+      Deprecated due to a bug in custom logger data redaction. Upgrade to the latest version. If you used a custom logger with this
+        version, review your logs and rotate any credentials or other secrets. See https://github.com/aws/aws-sdk-js-v3/issues/8393.
 
   '@smithy/fetch-http-handler@5.6.1':
     resolution: {integrity: sha512-fW6l9rWoyk1iyzfuZaERnZLNjB6WIojgGm6Bo9Hpfpy3RUpltjLikNlxTsS/YtxVobcfbCGBuAncREYqT4hvqQ==}
@@ -5259,8 +5266,8 @@ packages:
     peerDependencies:
       react: 19.3.0
 
-  ai@7.0.183:
-    resolution: {integrity: sha512-rrPZNiuOKr8L6j9acxrWpE/lKWgR+rYNHDYr9bOvfMLM8RlsX75WMJsMw4LBPZkX6tdjFL8fiLXhTKN29wkkYQ==}
+  ai@7.1.1:
+    resolution: {integrity: sha512-P9LEBIcPs7X8ZQLoEP2wVdOP+l3tjEVn89B91W2R3XSdSpKOXhT/+Ofe+mDOIcA/D4m8aABbmDuIOqiBtBepOA==}
     engines: {node: '>=22'}
     peerDependencies:
       zod: ^4.6.5
@@ -9452,6 +9459,7 @@ packages:
 
   uuid@9.0.1:
     resolution: {integrity: sha512-b+1eJOlsR9K8HJpow9Ok3fiWOWSIcIzXodvv0rQjVoOVNpWMpxf1wZNpt4y9h10odCNrqnYp1OBzRktckBe3sA==}
+    deprecated: uuid@10 and below is no longer supported.  For ESM codebases, update to uuid@latest.  For CommonJS codebases, use uuid@11 (but be aware this version will likely be deprecated in 2028).
     hasBin: true
 
   uvu@0.5.6:
@@ -9813,77 +9821,77 @@ snapshots:
 
   '@acemir/cssom@0.9.32': {}
 
-  '@ai-sdk/code-mode@1.0.140(ai@7.0.183(zod@4.6.5))(typescript@5.9.3)':
+  '@ai-sdk/code-mode@2.0.1(ai@7.1.1(zod@4.6.5))(typescript@5.9.3)':
     dependencies:
-      ai: 7.0.183(zod@4.6.5)
+      ai: 7.1.1(zod@4.6.5)
       run: 2.1.10(typescript@5.9.3)
     transitivePeerDependencies:
       - typescript
 
-  '@ai-sdk/code-mode@1.0.140(ai@7.0.183(zod@4.6.5))(typescript@7.0.2)':
+  '@ai-sdk/code-mode@2.0.1(ai@7.1.1(zod@4.6.5))(typescript@7.0.2)':
     dependencies:
-      ai: 7.0.183(zod@4.6.5)
+      ai: 7.1.1(zod@4.6.5)
       run: 2.1.10(typescript@7.0.2)
     transitivePeerDependencies:
       - typescript
 
-  '@ai-sdk/gateway@4.0.156(zod@4.6.5)':
+  '@ai-sdk/gateway@4.0.163(zod@4.6.5)':
     dependencies:
-      '@ai-sdk/provider': 4.0.39
-      '@ai-sdk/provider-utils': 5.0.85(zod@4.6.5)
+      '@ai-sdk/provider': 4.0.40
+      '@ai-sdk/provider-utils': 5.0.88(zod@4.6.5)
       '@vercel/oidc': 3.2.0
       zod: 4.6.5
 
-  '@ai-sdk/mcp@2.0.106(zod@4.6.5)':
+  '@ai-sdk/mcp@2.0.110(zod@4.6.5)':
     dependencies:
-      '@ai-sdk/provider': 4.0.39
-      '@ai-sdk/provider-utils': 5.0.85(zod@4.6.5)
+      '@ai-sdk/provider': 4.0.40
+      '@ai-sdk/provider-utils': 5.0.88(zod@4.6.5)
       cross-spawn: 7.0.6
       pkce-challenge: 5.0.1
       zod: 4.6.5
 
-  '@ai-sdk/openai@4.0.125(zod@4.6.5)':
+  '@ai-sdk/openai@4.0.130(zod@4.6.5)':
     dependencies:
-      '@ai-sdk/provider': 4.0.39
-      '@ai-sdk/provider-utils': 5.0.85(zod@4.6.5)
+      '@ai-sdk/provider': 4.0.40
+      '@ai-sdk/provider-utils': 5.0.88(zod@4.6.5)
       zod: 4.6.5
 
-  '@ai-sdk/otel@1.0.183(zod@4.6.5)':
+  '@ai-sdk/otel@1.0.191(zod@4.6.5)':
     dependencies:
-      '@ai-sdk/provider': 4.0.39
+      '@ai-sdk/provider': 4.0.40
       '@opentelemetry/api': 1.9.1
-      ai: 7.0.183(zod@4.6.5)
+      ai: 7.1.1(zod@4.6.5)
     transitivePeerDependencies:
       - zod
 
-  '@ai-sdk/provider-utils@5.0.85(zod@4.6.5)':
+  '@ai-sdk/provider-utils@5.0.88(zod@4.6.5)':
     dependencies:
-      '@ai-sdk/provider': 4.0.39
+      '@ai-sdk/provider': 4.0.40
       '@standard-schema/spec': 1.1.0
       '@workflow/serde': 4.1.0
       eventsource-parser: 3.1.1
       zod: 4.6.5
 
-  '@ai-sdk/provider@4.0.39':
+  '@ai-sdk/provider@4.0.40':
     dependencies:
       json-schema: 0.4.0
 
-  '@ai-sdk/react@4.0.188(react@19.3.0)(zod@4.6.5)':
+  '@ai-sdk/react@4.0.196(react@19.3.0)(zod@4.6.5)':
     dependencies:
-      '@ai-sdk/mcp': 2.0.106(zod@4.6.5)
-      '@ai-sdk/provider': 4.0.39
-      '@ai-sdk/provider-utils': 5.0.85(zod@4.6.5)
-      ai: 7.0.183(zod@4.6.5)
+      '@ai-sdk/mcp': 2.0.110(zod@4.6.5)
+      '@ai-sdk/provider': 4.0.40
+      '@ai-sdk/provider-utils': 5.0.88(zod@4.6.5)
+      ai: 7.1.1(zod@4.6.5)
       react: 19.3.0
       swr: 2.5.1(react@19.3.0)
       throttleit: 2.1.0
     transitivePeerDependencies:
       - zod
 
-  '@ai-sdk/tool-web-fetch@1.0.33(patch_hash=4fb5d575af99d838f64ecdbc3ffe497f737e8e2d590eaadbe3644557c58fa50b)(ai@7.0.183(zod@4.6.5))':
+  '@ai-sdk/tool-web-fetch@2.0.1(ai@7.1.1(zod@4.6.5))':
     dependencies:
-      '@ai-sdk/provider-utils': 5.0.85(zod@4.6.5)
-      ai: 7.0.183(zod@4.6.5)
+      '@ai-sdk/provider-utils': 5.0.88(zod@4.6.5)
+      ai: 7.1.1(zod@4.6.5)
       defuddle: 0.19.5
       linkedom: 0.18.14
       zod: 4.6.5
@@ -10203,6 +10211,9 @@ snapshots:
     optional: true
 
   '@cbor-extract/cbor-extract-linux-arm@2.2.3':
+    optional: true
+
+  '@cbor-extract/cbor-extract-linux-x64@2.2.3':
     optional: true
 
   '@cbor-extract/cbor-extract-win32-x64@2.2.3':
@@ -11982,9 +11993,9 @@ snapshots:
 
   '@sec-ant/readable-stream@0.4.1': {}
 
-  '@shadcn/helpers@0.3.0(ai@7.0.183(zod@4.6.5))':
+  '@shadcn/helpers@0.3.0(ai@7.1.1(zod@4.6.5))':
     optionalDependencies:
-      ai: 7.0.183(zod@4.6.5)
+      ai: 7.1.1(zod@4.6.5)
 
   '@shadcn/react@0.3.1(@types/react@19.3.0)(react@19.3.0)':
     optionalDependencies:
@@ -13465,11 +13476,11 @@ snapshots:
       screenfull: 5.2.0
       tslib: 2.8.1
 
-  ai@7.0.183(zod@4.6.5):
+  ai@7.1.1(zod@4.6.5):
     dependencies:
-      '@ai-sdk/gateway': 4.0.156(zod@4.6.5)
-      '@ai-sdk/provider': 4.0.39
-      '@ai-sdk/provider-utils': 5.0.85(zod@4.6.5)
+      '@ai-sdk/gateway': 4.0.163(zod@4.6.5)
+      '@ai-sdk/provider': 4.0.40
+      '@ai-sdk/provider-utils': 5.0.88(zod@4.6.5)
       zod: 4.6.5
 
   ajv-draft-04@1.0.0(ajv@8.20.0):
@@ -13699,6 +13710,7 @@ snapshots:
       '@cbor-extract/cbor-extract-darwin-x64': 2.2.3
       '@cbor-extract/cbor-extract-linux-arm': 2.2.3
       '@cbor-extract/cbor-extract-linux-arm64': 2.2.3
+      '@cbor-extract/cbor-extract-linux-x64': 2.2.3
       '@cbor-extract/cbor-extract-win32-x64': 2.2.3
     optional: true
 
