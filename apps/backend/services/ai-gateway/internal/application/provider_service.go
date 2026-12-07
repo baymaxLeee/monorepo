@@ -204,7 +204,7 @@ func (s ProviderService) ByKind(ctx context.Context, workspaceID, tenantID, kind
 	return s.internal(p)
 }
 func (s ProviderService) Create(ctx context.Context, a Actor, input CreateProvider) (ProviderPublic, error) {
-	if err := RequireWorkspaceAdmin(a); err != nil {
+	if err := RequireSuperAdmin(a); err != nil {
 		return ProviderPublic{}, err
 	}
 	if err := validateProvider(input.Kind, input.ResponsesDialect, input.Pricing, input.ContextWindow, input.MaxOutputTokens, input.IsDefault, input.IsEnabled); err != nil {
@@ -283,7 +283,7 @@ func pricingJSON(value map[string]any) *string {
 	return &text
 }
 func (s ProviderService) Delete(ctx context.Context, a Actor, id string) error {
-	if err := RequireWorkspaceAdmin(a); err != nil {
+	if err := RequireSuperAdmin(a); err != nil {
 		return err
 	}
 	deleted, err := s.Repository.Delete(ctx, id, a.WorkspaceID, a.TenantID)
@@ -296,7 +296,7 @@ func (s ProviderService) Delete(ctx context.Context, a Actor, id string) error {
 	return nil
 }
 func (s ProviderService) Update(ctx context.Context, a Actor, value ProviderPublic, apiKey *string) (ProviderPublic, error) {
-	if err := RequireWorkspaceAdmin(a); err != nil {
+	if err := RequireSuperAdmin(a); err != nil {
 		return ProviderPublic{}, err
 	}
 	p := value.Provider
@@ -325,13 +325,13 @@ func (s ProviderService) Update(ctx context.Context, a Actor, value ProviderPubl
 	return s.public(p)
 }
 func (s ProviderService) BulkDelete(ctx context.Context, a Actor, ids []string) (int64, error) {
-	if err := RequireWorkspaceAdmin(a); err != nil {
+	if err := RequireSuperAdmin(a); err != nil {
 		return 0, err
 	}
 	return s.Repository.BulkDelete(ctx, ids, a.WorkspaceID, a.TenantID)
 }
 func (s ProviderService) SetDefault(ctx context.Context, a Actor, id string) (ProviderPublic, error) {
-	if err := RequireWorkspaceAdmin(a); err != nil {
+	if err := RequireSuperAdmin(a); err != nil {
 		return ProviderPublic{}, err
 	}
 	existing, err := s.Repository.Get(ctx, id, a.WorkspaceID, a.TenantID)
@@ -355,7 +355,7 @@ func (s ProviderService) SetDefault(ctx context.Context, a Actor, id string) (Pr
 }
 
 func (s ProviderService) Test(ctx context.Context, a Actor, id string, input TestProviderInput) (ProviderProbeResult, error) {
-	if err := RequireWorkspaceAdmin(a); err != nil {
+	if err := RequireSuperAdmin(a); err != nil {
 		return ProviderProbeResult{}, err
 	}
 	provider, err := s.GetInternal(ctx, id, a.WorkspaceID, a.TenantID, true)

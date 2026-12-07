@@ -7,7 +7,7 @@ import { APICallError, StreamProviderError } from "ai";
 
 import { CommittedModelStreamError, isContextWindowExceeded } from "../context/overflow.js";
 
-export const MODEL_STREAM_RETRIES = 3;
+export const MODEL_STREAM_RETRIES = 5;
 
 export type ModelNetworkFailureReason =
   | "dns"

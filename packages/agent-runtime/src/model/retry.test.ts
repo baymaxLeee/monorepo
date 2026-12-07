@@ -87,10 +87,12 @@ test("retry policy owns pre-semantic retries and reports recovery", async () => 
   assert.equal(calls, MODEL_STREAM_RETRIES + 1);
   assert.equal(captures, 1);
   assert.deepEqual(events, [
-    { state: "retrying", attempt: 1, maxAttempts: 3, reason: "provider_unavailable" },
-    { state: "retrying", attempt: 2, maxAttempts: 3, reason: "provider_unavailable" },
-    { state: "retrying", attempt: 3, maxAttempts: 3, reason: "provider_unavailable" },
-    { state: "recovered", attempt: 3, maxAttempts: 3, reason: "provider_unavailable" },
+    { state: "retrying", attempt: 1, maxAttempts: 5, reason: "provider_unavailable" },
+    { state: "retrying", attempt: 2, maxAttempts: 5, reason: "provider_unavailable" },
+    { state: "retrying", attempt: 3, maxAttempts: 5, reason: "provider_unavailable" },
+    { state: "retrying", attempt: 4, maxAttempts: 5, reason: "provider_unavailable" },
+    { state: "retrying", attempt: 5, maxAttempts: 5, reason: "provider_unavailable" },
+    { state: "recovered", attempt: 5, maxAttempts: 5, reason: "provider_unavailable" },
   ]);
 });
 
@@ -129,10 +131,12 @@ test("retry policy exhausts only streamed pre-semantic failures", async () => {
   }
   assert.equal(calls, MODEL_STREAM_RETRIES + 1);
   assert.deepEqual(events, [
-    { state: "retrying", attempt: 1, maxAttempts: 3, reason: "provider_unavailable" },
-    { state: "retrying", attempt: 2, maxAttempts: 3, reason: "provider_unavailable" },
-    { state: "retrying", attempt: 3, maxAttempts: 3, reason: "provider_unavailable" },
-    { state: "failed", attempt: 3, maxAttempts: 3, reason: "provider_unavailable" },
+    { state: "retrying", attempt: 1, maxAttempts: 5, reason: "provider_unavailable" },
+    { state: "retrying", attempt: 2, maxAttempts: 5, reason: "provider_unavailable" },
+    { state: "retrying", attempt: 3, maxAttempts: 5, reason: "provider_unavailable" },
+    { state: "retrying", attempt: 4, maxAttempts: 5, reason: "provider_unavailable" },
+    { state: "retrying", attempt: 5, maxAttempts: 5, reason: "provider_unavailable" },
+    { state: "failed", attempt: 5, maxAttempts: 5, reason: "provider_unavailable" },
   ]);
 });
 
@@ -173,8 +177,8 @@ test("premature EOF before semantic output retries the same frozen request", asy
   await result.consumeStream();
   assert.equal(calls, 2);
   assert.deepEqual(events, [
-    { state: "retrying", attempt: 1, maxAttempts: 3, reason: "incomplete_stream" },
-    { state: "recovered", attempt: 1, maxAttempts: 3, reason: "incomplete_stream" },
+    { state: "retrying", attempt: 1, maxAttempts: 5, reason: "incomplete_stream" },
+    { state: "recovered", attempt: 1, maxAttempts: 5, reason: "incomplete_stream" },
   ]);
 });
 
@@ -227,7 +231,7 @@ test("cancellation interrupts retry backoff and closes the failed stream", async
   await Promise.resolve(consumed).catch(() => undefined);
   assert.equal(calls, 1);
   assert.equal(cancellations, 1);
-  assert.deepEqual(events, [{ state: "retrying", attempt: 1, maxAttempts: 3, reason: "provider_unavailable" }]);
+  assert.deepEqual(events, [{ state: "retrying", attempt: 1, maxAttempts: 5, reason: "provider_unavailable" }]);
 });
 
 test("the shared loop never retries after semantic output", async () => {
@@ -547,7 +551,7 @@ test("provider keepalives preserve a slow model request without retrying", async
   assert.equal(cancellations, 0);
 });
 
-test("read-only network retry runs at most three retries", async () => {
+test("read-only network retry runs at most five retries", async () => {
   let calls = 0;
   const value = await retryTransientNetwork(
     async () => {
@@ -558,7 +562,7 @@ test("read-only network retry runs at most three retries", async () => {
     { wait: async () => {} },
   );
   assert.equal(value, "ok");
-  assert.equal(calls, 4);
+  assert.equal(calls, MODEL_STREAM_RETRIES + 1);
 });
 
 test("transient retries honor provider Retry-After advice", async () => {

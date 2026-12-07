@@ -27,13 +27,10 @@ func ActorFromRequest(r *http.Request) (Actor, error) {
 	}
 	return Actor{UserID: userID, Name: name, Email: r.Header.Get("X-Auth-Email"), WorkspaceID: r.Header.Get("X-Auth-Workspace-ID"), TenantID: r.Header.Get("X-Auth-Tenant-ID"), WorkspaceRole: r.Header.Get("X-Auth-Workspace-Role"), Roles: roles}, nil
 }
-func (a Actor) CanWriteWorkspace() bool {
-	return a.WorkspaceID != "" && a.WorkspaceRole == "workspace_admin"
-}
 func (a Actor) IsSuperAdmin() bool { return a.Roles["super_admin"] }
-func RequireWorkspaceAdmin(a Actor) error {
-	if !a.CanWriteWorkspace() {
-		return Forbidden("workspace_admin role required")
+func RequireSuperAdmin(a Actor) error {
+	if !a.IsSuperAdmin() {
+		return Forbidden("super_admin role required")
 	}
 	return nil
 }

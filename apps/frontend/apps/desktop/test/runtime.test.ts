@@ -525,10 +525,10 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
         event.type === "stream" && event.chunk?.type === "data-model-retry" ? [event.chunk.data] : [],
       ),
     ).toEqual([
-      { state: "retrying", attempt: 1, maxAttempts: 3, reason: "connection_reset" },
-      { state: "retrying", attempt: 2, maxAttempts: 3, reason: "connection_reset" },
-      { state: "retrying", attempt: 3, maxAttempts: 3, reason: "connection_reset" },
-      { state: "recovered", attempt: 3, maxAttempts: 3, reason: "connection_reset" },
+      { state: "retrying", attempt: 1, maxAttempts: 5, reason: "connection_reset" },
+      { state: "retrying", attempt: 2, maxAttempts: 5, reason: "connection_reset" },
+      { state: "retrying", attempt: 3, maxAttempts: 5, reason: "connection_reset" },
+      { state: "recovered", attempt: 3, maxAttempts: 5, reason: "connection_reset" },
     ]);
   });
 
@@ -570,13 +570,13 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     );
   });
 
-  it("stops after three retries and accepts an explicit next turn without replay", async () => {
+  it("stops after five retries and accepts an explicit next turn without replay", async () => {
     let calls = 0;
     const events: DesktopEvent[] = [];
     const f = await fixture(
       async () => {
         calls++;
-        if (calls > 4) return reply(text());
+        if (calls > 6) return reply(text());
         return new ReadableStream<LanguageModelV4StreamPart>({
           start(controller) {
             controller.enqueue({
@@ -599,18 +599,18 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     const failed = await done(f.runtime, f.sessionSnapshot.id);
     expect(failed.status).toBe("error");
     expect(failed.error).toContain("模型连接被重置");
-    expect(calls).toBe(4);
+    expect(calls).toBe(6);
     expect(
       events.flatMap((event) => {
         if (event.type !== "stream" || event.chunk?.type !== "data-model-retry") return [];
         return [(event.chunk.data as { state: string }).state];
       }),
-    ).toEqual(["retrying", "retrying", "retrying", "failed"]);
+    ).toEqual(["retrying", "retrying", "retrying", "retrying", "retrying", "failed"]);
 
     await f.runtime.send(f.sessionSnapshot.id, user("continue"), randomUUID());
     const recovered = await done(f.runtime, f.sessionSnapshot.id);
     expect(recovered.status).toBe("idle");
-    expect(calls).toBe(5);
+    expect(calls).toBe(7);
     expect(recovered.messages.filter((message) => message.role === "user")).toHaveLength(2);
   });
 
@@ -809,8 +809,8 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
         event.type === "stream" && event.chunk?.type === "data-model-retry" ? [event.chunk.data] : [],
       ),
     ).toEqual([
-      { state: "retrying", attempt: 1, maxAttempts: 3, reason: "connection_reset" },
-      { state: "recovered", attempt: 1, maxAttempts: 3, reason: "connection_reset" },
+      { state: "retrying", attempt: 1, maxAttempts: 5, reason: "connection_reset" },
+      { state: "recovered", attempt: 1, maxAttempts: 5, reason: "connection_reset" },
     ]);
     expect(
       events.flatMap((event) =>

@@ -46,6 +46,11 @@ Provider 凭据在 AI Gateway 加密保存；公开形态脱敏，内部调用�
 公开配置边界换算；数据库/内部契约保持精确值。URL、超时、预算等策略要有
 真实产品或运行约束，不靠模型命名猜能力。
 
+AI Gateway 的 Provider 列表与单项查询对所有已认证用户开放，Chat、Canvas、Desktop 等产品直接消费
+同一查询接口，不建立产品代理或第二份目录。创建、修改、删除、批量删除、设默认和连接测试只对
+`super_admin` 开放，`workspace_admin` 不拥有 Provider 管理权限。查询响应只返回 masked credential；
+明文凭据、grant 与 capability token 只存在于 AI Gateway 到受信 workload 的内部 capability 路径。
+
 所有服务的外部 AI 请求只进入 AI Gateway；AI Gateway 自身不调用 IAM、Admin 或产品服务。
 调用方先认证资源与用户，再传递不可解释的 user/tenant/workspace/product 归因。V1 只执行
 平台范围的 `user + llm_tokens + calendar_month` policy：调用前原子 reserve，确认即将发送后

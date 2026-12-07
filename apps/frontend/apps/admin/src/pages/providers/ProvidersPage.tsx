@@ -60,6 +60,7 @@ import { useState } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
 
+import { useAdminIdentity } from "../../identity";
 import { adminQueries, adminQueryKeys } from "../../queries/admin";
 import { resolveChatTokenBudget } from "./provider-token-budgets";
 
@@ -178,6 +179,7 @@ function statusBadge(item: ModelProvider) {
 }
 
 export function ProvidersPage() {
+  const { isSuperAdmin } = useAdminIdentity();
   const [editing, setEditing] = useState<ModelProvider | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const queryClient = useQueryClient();
@@ -335,9 +337,17 @@ export function ProvidersPage() {
           <Button variant="outline" onClick={() => providersQuery.refetch()} disabled={providersQuery.isFetching}>
             刷新
           </Button>
-          <Button onClick={openCreate}>新增模型</Button>
+          {isSuperAdmin ? <Button onClick={openCreate}>新增模型</Button> : null}
         </PageActions>
       </PageHeader>
+      {!isSuperAdmin ? (
+        <Alert>
+          <AlertTitle>只读目录</AlertTitle>
+          <AlertDescription>
+            所有用户都可以查看模型；只有平台 super_admin 可以新增、编辑或测试 Provider。
+          </AlertDescription>
+        </Alert>
+      ) : null}
       {providersQuery.error && (
         <Alert variant="destructive">
           <AlertTitle>请求失败</AlertTitle>
@@ -367,7 +377,7 @@ export function ProvidersPage() {
                   <TableHead>API Key</TableHead>
                   <TableHead>状态</TableHead>
                   <TableHead>更新时间</TableHead>
-                  <TableHead className="text-right">操作</TableHead>
+                  {isSuperAdmin ? <TableHead className="text-right">操作</TableHead> : null}
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -383,51 +393,61 @@ export function ProvidersPage() {
                     <TableCell className="text-muted-foreground">
                       {new Date(provider.updated_at).toLocaleString()}
                     </TableCell>
-                    <TableCell className="space-x-1 text-right">
-                      <Button
-                        variant="link"
-                        size="sm"
-                        onClick={() => runTest(provider)}
-                        disabled={testingId === provider.id}
-                      >
-                        {testingId === provider.id ? "测试中…" : "测试"}
-                      </Button>
-                      {!provider.is_default && provider.is_enabled && (provider.provider_kind ?? "chat") === "chat" && (
-                        <Button variant="link" size="sm" onClick={() => markDefault(provider)}>
-                          设默认
+                    {isSuperAdmin ? (
+                      <TableCell className="space-x-1 text-right">
+                        <Button
+                          variant="link"
+                          size="sm"
+                          onClick={() => runTest(provider)}
+                          disabled={testingId === provider.id}
+                        >
+                          {testingId === provider.id ? "测试中…" : "测试"}
                         </Button>
-                      )}
-                      <Button variant="link" size="sm" onClick={() => openEdit(provider)}>
-                        编辑
-                      </Button>
-                      <Button variant="link" size="sm" onClick={() => remove(provider)}>
-                        删除
-                      </Button>
-                    </TableCell>
+                        {!provider.is_default &&
+                          provider.is_enabled &&
+                          (provider.provider_kind ?? "chat") === "chat" && (
+                            <Button variant="link" size="sm" onClick={() => markDefault(provider)}>
+                              设默认
+                            </Button>
+                          )}
+                        <Button variant="link" size="sm" onClick={() => openEdit(provider)}>
+                          编辑
+                        </Button>
+                        <Button variant="link" size="sm" onClick={() => remove(provider)}>
+                          删除
+                        </Button>
+                      </TableCell>
+                    ) : null}
                   </TableRow>
                 ))}
               </TableBody>
             </Table>
           ) : (
-            <Muted>还没有任何模型 Provider。点击「新增模型」配置你的第一个 OpenAI 兼容端点。</Muted>
+            <Muted>
+              {isSuperAdmin
+                ? "还没有任何模型 Provider。点击「新增模型」配置你的第一个 OpenAI 兼容端点。"
+                : "还没有任何可用的模型 Provider。"}
+            </Muted>
           )}
         </CardContent>
       </Card>
-      <ProviderFormDialog
-        open={createOpen || Boolean(editing)}
-        title={editing ? "编辑模型 Provider" : "新增模型 Provider"}
-        isEditing={Boolean(editing)}
-        form={form}
-        onOpenChange={(open) => {
-          if (!open) {
-            setCreateOpen(false);
-            setEditing(null);
-            form.reset(defaults);
-          }
-        }}
-        onSubmit={save}
-      />
-      <Dialog open={Boolean(testResult)} onOpenChange={(open) => !open && testMutation.reset()}>
+      {isSuperAdmin ? (
+        <ProviderFormDialog
+          open={createOpen || Boolean(editing)}
+          title={editing ? "编辑模型 Provider" : "新增模型 Provider"}
+          isEditing={Boolean(editing)}
+          form={form}
+          onOpenChange={(open) => {
+            if (!open) {
+              setCreateOpen(false);
+              setEditing(null);
+              form.reset(defaults);
+            }
+          }}
+          onSubmit={save}
+        />
+      ) : null}
+      <Dialog open={isSuperAdmin && Boolean(testResult)} onOpenChange={(open) => !open && testMutation.reset()}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>

@@ -45,9 +45,6 @@ func tokens(value *float32) *int {
 
 func (h *Handler) listProviders(c *gin.Context) {
 	actor, err := application.ActorFromRequest(c.Request)
-	if err == nil {
-		err = application.RequireWorkspaceAdmin(actor)
-	}
 	if err != nil {
 		writeError(c, err)
 		return
@@ -65,9 +62,6 @@ func (h *Handler) listProviders(c *gin.Context) {
 }
 func (h *Handler) getProvider(c *gin.Context) {
 	actor, err := application.ActorFromRequest(c.Request)
-	if err == nil {
-		err = application.RequireWorkspaceAdmin(actor)
-	}
 	if err != nil {
 		writeError(c, err)
 		return

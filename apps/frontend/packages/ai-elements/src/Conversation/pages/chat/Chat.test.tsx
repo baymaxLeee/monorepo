@@ -39,6 +39,7 @@ const state = vi.hoisted(() => ({
   listInputs: vi.fn(),
   promptClear: vi.fn(),
   action: vi.fn(),
+  listProviders: vi.fn(),
   updateModel: vi.fn(),
   updatePolicy: vi.fn(),
   attachments: [] as unknown[],
@@ -111,10 +112,7 @@ vi.mock("@repo/api/admin", () => ({
   listSkills: vi.fn(async () => []),
 }));
 vi.mock("@repo/api/ai-gateway", () => ({
-  listProviders: vi.fn(async () => [
-    { id: "provider", model: "model", provider_kind: "chat", is_enabled: true },
-    { id: "new-provider", model: "new-model", provider_kind: "chat", is_enabled: true },
-  ]),
+  listProviders: state.listProviders,
 }));
 vi.mock("../../lib/transport", () => ({ createConversationTransport: vi.fn(() => ({})) }));
 vi.mock("../../store/useChatStore", () => {
@@ -186,9 +184,9 @@ vi.mock("../../components/ChatMessageView", () => ({
 }));
 vi.mock("../../components/ChatImagePreview", () => ({ ChatImagePreview: () => null }));
 vi.mock("../../components/ChatComposerControls", () => ({
-  ChatComposerControls: ({ disabled, onSelectModel, onReasoningEffortChange }: ChatComposerControlsProps) => (
+  ChatComposerControls: ({ models, disabled, onSelectModel, onReasoningEffortChange }: ChatComposerControlsProps) => (
     <>
-      <button disabled={disabled} onClick={() => onSelectModel?.("new-provider")}>
+      <button disabled={disabled || models.length === 0} onClick={() => onSelectModel?.("new-provider")}>
         选择模型
       </button>
       <button disabled={disabled} onClick={() => onReasoningEffortChange?.("high")}>
@@ -302,6 +300,10 @@ beforeEach(() => {
   state.listInputs.mockReset();
   state.listInputs.mockResolvedValue([]);
   state.promptClear.mockReset();
+  state.listProviders.mockReset().mockResolvedValue([
+    { id: "provider", model: "model", provider_kind: "chat", is_enabled: true },
+    { id: "new-provider", model: "new-model", provider_kind: "chat", is_enabled: true },
+  ]);
   state.sendMessage.mockReset();
   state.sendMessage.mockResolvedValue(undefined);
   state.updateModel.mockReset();
@@ -855,6 +857,9 @@ test("sends one conversation settings request per change while streaming", async
   state.updatePolicy.mockResolvedValue(undefined);
   await mount();
   await waitFor(() => expect((screen.getByText("选择模型") as HTMLButtonElement).disabled).toBe(false));
+  expect(state.listProviders).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ signal: expect.any(AbortSignal), skipErrorNotify: true }),
+  );
   fireEvent.click(screen.getByText("选择模型"));
   await waitFor(() =>
     expect(state.updateModel).toHaveBeenNthCalledWith(1, "conversation", {

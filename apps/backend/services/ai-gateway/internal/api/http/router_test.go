@@ -1,16 +1,39 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/example/monorepo/ai-gateway/internal/application"
 	"github.com/example/monorepo/ai-gateway/internal/domain"
 	"github.com/gin-gonic/gin"
 )
+
+type providerRepositoryStub struct {
+	application.ProviderRepository
+	provider domain.Provider
+}
+
+func (stub providerRepositoryStub) List(context.Context, string, string) ([]domain.Provider, error) {
+	return []domain.Provider{stub.provider}, nil
+}
+
+func (stub providerRepositoryStub) Get(context.Context, string, string, string) (domain.Provider, error) {
+	return stub.provider, nil
+}
+
+type providerCipherStub struct{ application.SecretCipher }
+
+func (providerCipherStub) Decrypt(string) (string, error) { return "sk-secret-value", nil }
+
+type providerErrorClassifierStub struct{}
+
+func (providerErrorClassifierStub) IsNotFound(error) bool { return false }
 
 func TestManagementRoutesRequireEdgeGatewayIdentity(t *testing.T) {
 	t.Parallel()
@@ -30,6 +53,38 @@ func TestManagementRoutesRequireEdgeGatewayIdentity(t *testing.T) {
 		handler.ServeHTTP(response, request)
 		if response.Code != http.StatusUnauthorized {
 			t.Fatalf("headers=%v status=%d, want %d", headers, response.Code, http.StatusUnauthorized)
+		}
+	}
+}
+
+func TestProviderQueriesAreAvailableToAuthenticatedMembers(t *testing.T) {
+	t.Parallel()
+	provider := domain.Provider{
+		ID: "provider-1", UserID: "operator", WorkspaceID: "workspace", TenantID: "tenant",
+		Model: "model-1", Kind: "chat", BaseURL: "https://example.com/v1", APIKeyEncrypted: "ciphertext",
+		IsDefault: true, IsEnabled: true,
+	}
+	handler := New(nil, application.ProviderService{
+		Repository: providerRepositoryStub{provider: provider},
+		Keys:       providerCipherStub{},
+		Errors:     providerErrorClassifierStub{},
+	}, nil, func(caller, token string) bool { return caller == "gateway" && token == "gateway-secret" })
+
+	for _, target := range []string{"/providers", "/providers/provider-1"} {
+		request := httptest.NewRequest(http.MethodGet, target, nil)
+		request.Header.Set("X-Caller-Service", "gateway")
+		request.Header.Set("X-Internal-Token", "gateway-secret")
+		request.Header.Set("X-Auth-User-ID", "member")
+		request.Header.Set("X-Auth-Tenant-ID", "tenant")
+		request.Header.Set("X-Auth-Workspace-ID", "workspace")
+		request.Header.Set("X-Auth-Workspace-Role", "member")
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		if response.Code != http.StatusOK {
+			t.Fatalf("target=%s status=%d body=%s", target, response.Code, response.Body.String())
+		}
+		if strings.Contains(response.Body.String(), "sk-secret-value") || !strings.Contains(response.Body.String(), `"api_key_masked"`) {
+			t.Fatalf("target=%s exposed an invalid credential shape: %s", target, response.Body.String())
 		}
 	}
 }
