@@ -52,7 +52,7 @@ function ReferencedImageTag({
   workspaceRef,
   resolveWorkspaceImage,
 }: {
-  tag: { filename: string; path: string; onOpen?: () => void };
+  tag: { filename: string; displayPath: string; onOpen?: () => void };
   conversationId: string;
   fileId: string | null;
   documentId: string | null;
@@ -162,7 +162,7 @@ export const ChatMessagePart = memo(function ChatMessagePart({
       <ChatFileTag
         filename={artifact.filename}
         title={artifact.title}
-        path={workspaceFileDisplayPath(workspaceRoot, artifact.workspace_path ?? artifact.filename)}
+        displayPath={workspaceFileDisplayPath(workspaceRoot, artifact.workspace_path ?? artifact.filename)}
         onOpen={open}
       />
     );
@@ -191,7 +191,11 @@ export const ChatMessagePart = memo(function ChatMessagePart({
                   ? () => onOpenArtifact(documentId)
                   : undefined
                 : undefined;
-      const tag = { filename, path: ref ? workspaceFileDisplayPath(workspaceRoot, ref) : filename, onOpen: open };
+      const tag = {
+        filename,
+        displayPath: ref ? workspaceFileDisplayPath(workspaceRoot, ref) : filename,
+        onOpen: open,
+      };
       if (part.mediaType.startsWith("image/") && !inline && (ref || fileId || documentId)) {
         return (
           <ReferencedImageTag

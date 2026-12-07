@@ -6,7 +6,7 @@ import { ChatFileTag } from "./ChatFileTag";
 test("file tags use the shared file icon and reveal emphasis only on hover", async () => {
   const onOpen = vi.fn();
   const { container } = render(
-    <ChatFileTag filename="example.ts" title="example.ts" path="src/example.ts" onOpen={onOpen} />,
+    <ChatFileTag filename="example.ts" title="example.ts" displayPath="src/example.ts" onOpen={onOpen} />,
   );
 
   const trigger = screen.getByRole("button", { name: "打开文件 example.ts" });
@@ -28,7 +28,10 @@ test("file tags use the shared file icon and reveal emphasis only on hover", asy
     const tooltip = document.querySelector('[data-slot="tooltip-content"]');
     expect(tooltip?.textContent).toContain("src/example.ts");
     expect(tooltip?.classList.contains("w-max")).toBe(true);
-    expect(tooltip?.classList.contains("max-w-[var(--available-width)]")).toBe(true);
+    const tooltipStyle = (tooltip as HTMLElement | null)?.style;
+    expect(tooltipStyle?.animation).toBe("none");
+    expect(tooltipStyle?.maxWidth).toBe("min(20rem, var(--available-width))");
+    expect(tooltipStyle?.maxHeight).toBe("min(10rem, var(--available-height))");
   });
   fireEvent.click(trigger);
   expect(onOpen).toHaveBeenCalledOnce();

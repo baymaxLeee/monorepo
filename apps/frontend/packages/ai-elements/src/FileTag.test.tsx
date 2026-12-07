@@ -7,7 +7,7 @@ test("chip tags use the shared file icon, compact typography and a removable act
   const onOpen = vi.fn();
   const onRemove = vi.fn();
   const { container } = render(
-    <FileTag filename="example.ts" path="src/example.ts" onOpen={onOpen} onRemove={onRemove} />,
+    <FileTag filename="example.ts" displayPath="src/example.ts" onOpen={onOpen} onRemove={onRemove} />,
   );
 
   const trigger = screen.getByRole("button", { name: "打开文件 example.ts" });
@@ -19,7 +19,13 @@ test("chip tags use the shared file icon, compact typography and a removable act
 
   fireEvent.focus(trigger);
   await waitFor(() => {
-    expect(document.querySelector('[data-slot="tooltip-content"]')?.textContent).toContain("src/example.ts");
+    const tooltip = document.querySelector('[data-slot="tooltip-content"]');
+    expect(tooltip?.textContent).toContain("src/example.ts");
+    expect(tooltip?.classList.contains("overflow-auto")).toBe(true);
+    const tooltipStyle = (tooltip as HTMLElement | null)?.style;
+    expect(tooltipStyle?.animation).toBe("none");
+    expect(tooltipStyle?.maxWidth).toBe("min(20rem, var(--available-width))");
+    expect(tooltipStyle?.maxHeight).toBe("min(10rem, var(--available-height))");
   });
   fireEvent.click(trigger);
   expect(onOpen).toHaveBeenCalledOnce();

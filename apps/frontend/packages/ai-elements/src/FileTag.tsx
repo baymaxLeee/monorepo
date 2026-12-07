@@ -18,7 +18,7 @@ export function FileTag({
   filename,
   thumbnailUrl,
   title,
-  path = filename,
+  displayPath = filename,
   onOpen,
   onRemove,
   onRetry,
@@ -30,7 +30,7 @@ export function FileTag({
   filename: string;
   thumbnailUrl?: string;
   title?: string;
-  path?: string;
+  displayPath?: string;
   onOpen?: () => void;
   onRemove?: () => void;
   onRetry?: () => void;
@@ -56,8 +56,8 @@ export function FileTag({
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     return () => observer.disconnect();
-  }, [stem, path, clipped, onOpen]);
-  const hint = path !== label || displayLabel !== label || clipped ? path : undefined;
+  }, [stem, displayPath, clipped, onOpen]);
+  const hint = displayPath !== label || displayLabel !== label || clipped ? displayPath : undefined;
   const actionClass =
     "inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:size-11";
   const content: ReactNode = (
@@ -135,7 +135,14 @@ export function FileTag({
       {onOpen && hint ? (
         <Tooltip>
           <TooltipTrigger render={trigger} />
-          <TooltipContent className="w-max max-w-[var(--available-width)] whitespace-normal [overflow-wrap:anywhere]">
+          <TooltipContent
+            className="w-max overflow-auto whitespace-normal [overflow-wrap:anywhere]"
+            style={{
+              animation: "none",
+              maxWidth: "min(20rem, var(--available-width))",
+              maxHeight: "min(10rem, var(--available-height))",
+            }}
+          >
             {hint}
           </TooltipContent>
         </Tooltip>

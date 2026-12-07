@@ -77,7 +77,7 @@ function CitationLink({ href, children }: { href?: string; children?: ReactNode 
     <ChatFileTag
       filename={workspaceFilename}
       title={workspaceFilename}
-      path={workspaceFileDisplayPath(workspaceRoot, workspacePath)}
+      displayPath={workspaceFileDisplayPath(workspaceRoot, workspacePath)}
       onOpen={() => onOpenWorkspaceFile?.(workspacePath)}
     />
   ) : (

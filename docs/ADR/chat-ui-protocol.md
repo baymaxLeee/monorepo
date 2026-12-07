@@ -266,7 +266,7 @@ Provider 提供的来源由 `sendSources: true` 进入原生 parts；原生 cita
 
 `reasoning-file` 保留自己的 part 类型，放入推理披露区域。服务端从 provider 产生的 `providerReference` 按 provider 语义保存和投影，不当作公开下载地址；客户端提交的 user file 不得自带 providerReference 绕过会话文档授权，入口与 context host adapter 都拒绝。Desktop 的用户附件同样只持久化一个原生 file ref，不另写包含 `workspace_path` 的 UI text part；Desktop context host 在模型调用前才从该 ref 派生工具可用的路径提示，并只把图片 hydrate 为模型媒体输入。图片投影通过 Cloud 的 Knowledge/Storage 或 Desktop host 的受权读取生成模型输入，不把原始图片的 base64 写入 journal；journal 只保存稳定资源引用。模型上下文预算把图片作为媒体项独立预留，不把最后一跳的 base64 传输编码计作文本 token。工具、附件和文档来源可以引用同一不可变资源，UI 通过资源身份避免重复交付展示。
 
-附件 admission 大小与文件预览 transport 是两个边界。Desktop 继续在模型附件 admission 处执行文件大小限制；本地二进制预览不经 bridge 搬运完整 base64，而由主进程为 sandbox 已验证的 file identity 签发不透明 capability URL，并以 Range response 提供给共享 ArtifactPanel。capability 不暴露本地路径，绑定会话与 `device + inode`，身份变化、会话删除或登录 scope 变化后失效；文本编辑仍由独立的 2 MiB 上限保护。
+附件 admission 大小与文件预览 transport 是两个边界。Desktop 继续在模型附件 admission 处执行文件大小限制；本地二进制预览不经 bridge 搬运完整 base64，而由主进程为 sandbox 已验证的 file identity 签发不透明 capability URL，并以 Range response 提供给共享 ArtifactPanel。capability URL 不暴露本地路径，绑定会话与 `device + inode`，身份变化、会话删除或登录 scope 变化后失效。文件标签正文只展示 filename，Tooltip 明确展示完整 workspace 或本地路径，并限制最大宽高、换行长路径；打开行为继续使用原始受权 ref。草稿文本附件的在线预览同样受 2 MiB 上限保护，超过上限只提供下载，进行中的读取在预览关闭时取消。
 
 ### 9.3 给模型的多模态工具结果
 
