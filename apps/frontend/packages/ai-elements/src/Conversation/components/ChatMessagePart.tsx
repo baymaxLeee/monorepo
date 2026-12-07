@@ -11,6 +11,7 @@ import { SparklesIcon } from "lucide-react";
 import { lazy, memo, Suspense } from "react";
 
 import { FileTag } from "../../FileTag";
+import { useChatImageSource } from "../hooks/useChatImageSource";
 import type {
   InteractionPresentationBinding,
   InteractionResponseController,
@@ -34,6 +35,7 @@ type ChatMessagePartProps = {
   onOpenArtifact?: (documentId: string) => void;
   onOpenFile?: (fileId: string) => void;
   onOpenWorkspaceFile?: (path: string) => void;
+  resolveWorkspaceImage?: (path: string) => Promise<string | undefined>;
   workspaceRoot?: string;
   resolveSourceHref?: (source: SourceItem) => string | undefined;
   resolveSourceAction?: (source: SourceItem) => (() => Promise<void>) | undefined;
@@ -41,6 +43,30 @@ type ChatMessagePartProps = {
   interactionBinding?: InteractionPresentationBinding;
   interactionController?: InteractionResponseController;
 };
+
+function ReferencedImageTag({
+  tag,
+  conversationId,
+  fileId,
+  documentId,
+  workspaceRef,
+  resolveWorkspaceImage,
+}: {
+  tag: { filename: string; path: string; onOpen?: () => void };
+  conversationId: string;
+  fileId: string | null;
+  documentId: string | null;
+  workspaceRef?: string;
+  resolveWorkspaceImage?: ChatMessagePartProps["resolveWorkspaceImage"];
+}) {
+  const source = useChatImageSource(
+    conversationId,
+    { fileId: fileId ?? undefined, documentId: documentId ?? undefined, workspacePath: workspaceRef },
+    resolveWorkspaceImage,
+    192,
+  );
+  return <FileTag {...tag} thumbnailUrl={source.src ?? undefined} />;
+}
 
 export const ChatMessagePart = memo(function ChatMessagePart({
   part,
@@ -52,6 +78,7 @@ export const ChatMessagePart = memo(function ChatMessagePart({
   onOpenArtifact,
   onOpenFile,
   onOpenWorkspaceFile,
+  resolveWorkspaceImage,
   workspaceRoot,
   resolveSourceHref,
   resolveSourceAction,
@@ -124,8 +151,9 @@ export const ChatMessagePart = memo(function ChatMessagePart({
 
   if (part.type === "data-file") {
     const artifact = part.data;
-    const open =
-      artifact.workspace_path && onOpenWorkspaceFile
+    const open = artifact.media_type.startsWith("image/")
+      ? () => onOpenImage(partIndex)
+      : artifact.workspace_path && onOpenWorkspaceFile
         ? () => onOpenWorkspaceFile(artifact.workspace_path!)
         : onOpenFile
           ? () => onOpenFile(artifact.file_id)
@@ -147,28 +175,37 @@ export const ChatMessagePart = memo(function ChatMessagePart({
       const documentId = documentIdFromFilePart(part);
       const inline = inlineFileUrl(part);
       const filename = part.filename || ref?.split(/[\\/]/u).at(-1) || "附件";
-      const open = ref
-        ? onOpenWorkspaceFile
-          ? () => onOpenWorkspaceFile(ref)
-          : undefined
-        : fileId
-          ? onOpenFile
-            ? () => onOpenFile(fileId)
-            : undefined
-          : documentId
-            ? onOpenArtifact
-              ? () => onOpenArtifact(documentId)
+      const open =
+        part.mediaType.startsWith("image/") && (ref || inline || documentId || fileId)
+          ? () => onOpenImage(partIndex)
+          : ref
+            ? onOpenWorkspaceFile
+              ? () => onOpenWorkspaceFile(ref)
               : undefined
-            : inline && part.mediaType.startsWith("image/")
-              ? () => onOpenImage(partIndex)
-              : undefined;
-      return (
-        <FileTag
-          filename={filename}
-          path={ref ? workspaceFileDisplayPath(workspaceRoot, ref) : filename}
-          onOpen={open}
-        />
-      );
+            : fileId
+              ? onOpenFile
+                ? () => onOpenFile(fileId)
+                : undefined
+              : documentId
+                ? onOpenArtifact
+                  ? () => onOpenArtifact(documentId)
+                  : undefined
+                : undefined;
+      const tag = { filename, path: ref ? workspaceFileDisplayPath(workspaceRoot, ref) : filename, onOpen: open };
+      if (part.mediaType.startsWith("image/") && !inline && (ref || fileId || documentId)) {
+        return (
+          <ReferencedImageTag
+            key={JSON.stringify([conversationId, ref, fileId, documentId])}
+            tag={tag}
+            conversationId={conversationId}
+            fileId={fileId}
+            documentId={documentId}
+            workspaceRef={ref}
+            resolveWorkspaceImage={resolveWorkspaceImage}
+          />
+        );
+      }
+      return <FileTag {...tag} thumbnailUrl={part.mediaType.startsWith("image/") ? inline : undefined} />;
     }
     return (
       <ChatMessageFilePart
@@ -238,6 +275,7 @@ function sameMessagePartProps(previous: ChatMessagePartProps, next: ChatMessageP
     previous.onOpenArtifact === next.onOpenArtifact &&
     previous.onOpenFile === next.onOpenFile &&
     previous.onOpenWorkspaceFile === next.onOpenWorkspaceFile &&
+    previous.resolveWorkspaceImage === next.resolveWorkspaceImage &&
     previous.workspaceRoot === next.workspaceRoot &&
     previous.resolveSourceHref === next.resolveSourceHref &&
     previous.resolveSourceAction === next.resolveSourceAction &&

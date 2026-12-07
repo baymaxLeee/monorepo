@@ -1,37 +1,48 @@
 import { ImagePreview } from "@repo/design-system";
 import { useShallow } from "zustand/react/shallow";
 
-import { useDocumentBlobUrls } from "../hooks/useDocumentSource";
-import { useChatStore } from "../store/useChatStore";
+import { useChatImageSource } from "../hooks/useChatImageSource";
+import { type ImagePreviewRef, useChatStore } from "../store/useChatStore";
 
-export function ChatImagePreview({ sessionId }: { sessionId: string }) {
-  const { imagePreview, closeImagePreview, setImagePreviewIndex } = useChatStore(
-    useShallow((s) => ({
-      imagePreview: s.imagePreview,
-      closeImagePreview: s.closeImagePreview,
-      setImagePreviewIndex: s.setImagePreviewIndex,
-    })),
+type Props = { sessionId: string; resolveWorkspaceImage?: (path: string) => Promise<string | undefined> };
+
+export function ChatImagePreview({ sessionId, resolveWorkspaceImage }: Props) {
+  const preview = useChatStore((s) => s.imagePreview);
+  if (!preview.open || preview.conversationId !== sessionId || !preview.images[preview.index]) return null;
+  return (
+    <ActivePreview
+      key={`${sessionId}:${preview.index}`}
+      sessionId={sessionId}
+      resolveWorkspaceImage={resolveWorkspaceImage}
+      images={preview.images}
+      index={preview.index}
+    />
   );
-  const { conversationId, images, index } = imagePreview;
-  const open = imagePreview.open && conversationId === sessionId;
+}
 
-  const documentIds = open ? images.flatMap((image) => (image.documentId ? [image.documentId] : [])) : [];
-  const urls = useDocumentBlobUrls(conversationId ?? undefined, documentIds);
-  const byId = new Map(documentIds.map((id, i) => [id, urls[i]]));
-  const items = images.map((image) => ({
-    src: image.inlineUrl ?? (image.documentId && byId.get(image.documentId)),
+function ActivePreview({
+  sessionId,
+  resolveWorkspaceImage,
+  images,
+  index,
+}: Props & { images: ImagePreviewRef[]; index: number }) {
+  const { closeImagePreview, setImagePreviewIndex } = useChatStore(
+    useShallow((s) => ({ closeImagePreview: s.closeImagePreview, setImagePreviewIndex: s.setImagePreviewIndex })),
+  );
+  const current = images[index]!;
+  const source = useChatImageSource(sessionId, current, resolveWorkspaceImage);
+  const items = images.map((image, i) => ({
     alt: image.filename,
+    src: i === index ? source.src : undefined,
+    error: i === index && source.error,
   }));
-
   return (
     <ImagePreview
       images={items}
-      open={open}
+      open
       index={index}
-      onOpenChange={(next) => {
-        if (!next) {
-          closeImagePreview();
-        }
+      onOpenChange={(open) => {
+        if (!open) closeImagePreview();
       }}
       onIndexChange={setImagePreviewIndex}
     />

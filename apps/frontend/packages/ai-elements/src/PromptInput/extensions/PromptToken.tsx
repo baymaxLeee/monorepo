@@ -1,13 +1,18 @@
 import { cn } from "@repo/shared";
 import { mergeAttributes, Node } from "@tiptap/core";
 import { type NodeViewProps, NodeViewWrapper, ReactNodeViewRenderer } from "@tiptap/react";
-import type { ReactNode } from "react";
+import { lazy, type ReactNode, Suspense, useState } from "react";
 
 import { FileTag } from "../../FileTag";
 import type { PromptInputRenderContext, PromptInputToken } from "../interface";
 
+const DraftFilePreview = lazy(() =>
+  import("../components/DraftFilePreview").then((module) => ({ default: module.DraftFilePreview })),
+);
+
 export interface PromptTokenOptions {
   renderToken?: (token: PromptInputToken, context: PromptInputRenderContext) => ReactNode;
+  getFile?: (id: string) => File | undefined;
   retryToken?: (token: PromptInputToken) => void;
 }
 
@@ -41,6 +46,9 @@ const PromptTokenView = (props: NodeViewProps) => {
     deleteToken,
   });
 
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const file = options.getFile?.(token.id);
+  const imageUrl = token.kind === "image" && token.url?.startsWith("blob:") ? token.url : undefined;
   const failed = token.status === "failed";
 
   return (
@@ -49,12 +57,18 @@ const PromptTokenView = (props: NodeViewProps) => {
         <span className={cn(selected && "prompt-input-token-selected")} data-kind={token.kind}>
           <FileTag
             filename={token.label}
-            path={token.label}
+            thumbnailUrl={imageUrl}
+            onOpen={file ? () => setPreviewOpen(true) : undefined}
             status={failed ? "failed" : token.status === "uploading" ? "uploading" : "ready"}
             error={token.error ?? undefined}
             onRetry={failed ? () => options.retryToken?.(token) : undefined}
             onRemove={deleteToken}
           />
+          {previewOpen && file && (
+            <Suspense>
+              <DraftFilePreview file={file} imageUrl={imageUrl} onClose={() => setPreviewOpen(false)} />
+            </Suspense>
+          )}
         </span>
       )}
     </NodeViewWrapper>

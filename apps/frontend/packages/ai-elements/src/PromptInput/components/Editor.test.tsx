@@ -265,3 +265,33 @@ test("composer keeps one resting surface size with or without custom controls", 
   expect(surface?.querySelector(".prompt-input-tools")?.textContent).toContain("左侧控件");
   expect(surface?.querySelector(".prompt-input-actions")?.textContent).toContain("右侧控件");
 });
+
+test("a draft attachment opens from its file tag while removal only edits the draft", async () => {
+  const ref = createRef<PromptInputRef>();
+  render(<Editor ref={ref} />);
+  await waitFor(() => expect(ref.current?.editor).toBeTruthy());
+  act(() => ref.current?.insertFiles([new File(["hello"], "note.txt", { type: "text/plain" })]));
+  const open = await screen.findByRole("button", { name: "打开文件 note.txt" });
+  fireEvent.click(open);
+  const dialog = await screen.findByRole("dialog", { name: "note.txt" }, { timeout: 5000 });
+  expect(await screen.findByText("hello")).toBeTruthy();
+  fireEvent.keyDown(dialog, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fireEvent.click(screen.getByRole("button", { name: "移除 note.txt" }));
+  expect(ref.current?.getValue().tokens).toEqual([]);
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("draft images open in the image viewer and toggle original size", async () => {
+  const ref = createRef<PromptInputRef>();
+  render(<Editor ref={ref} />);
+  await waitFor(() => expect(ref.current?.editor).toBeTruthy());
+  act(() => ref.current?.insertFiles([new File(["image"], "portrait.webp", { type: "image/webp" })]));
+  fireEvent.click(await screen.findByRole("button", { name: "打开文件 portrait.webp" }));
+  const dialog = await screen.findByRole("dialog", { name: "图片预览" }, { timeout: 5000 });
+  fireEvent.click(screen.getByRole("button", { name: "查看原始尺寸" }));
+  expect(screen.getByRole("button", { name: "适应窗口" }).getAttribute("aria-pressed")).toBe("true");
+  fireEvent.keyDown(dialog, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(ref.current?.getValue().tokens).toHaveLength(1);
+});

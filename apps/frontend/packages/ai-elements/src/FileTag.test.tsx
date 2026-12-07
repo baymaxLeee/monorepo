@@ -11,11 +11,11 @@ test("chip tags use the shared file icon, compact typography and a removable act
   );
 
   const trigger = screen.getByRole("button", { name: "打开文件 example.ts" });
-  expect(trigger.style.fontSize).toBe("var(--text-compact)");
-  expect(trigger.classList.contains("rounded-md")).toBe(true);
-  expect(trigger.classList.contains("bg-muted")).toBe(true);
+  expect(trigger.style.fontSize).toBe("var(--text-xs)");
+  expect(trigger.parentElement?.classList.contains("rounded-full")).toBe(true);
+  expect(trigger.parentElement?.contains(screen.getByRole("button", { name: "移除 example.ts" }))).toBe(true);
   expect(container.querySelector("svg")?.getAttribute("class")).toContain("lucide-file-type2");
-  expect(screen.getByRole("button", { name: "移除 example.ts" }).classList.contains("opacity-0")).toBe(true);
+  expect(screen.getByRole("button", { name: "移除 example.ts" }).classList.contains("opacity-0")).toBe(false);
 
   fireEvent.focus(trigger);
   await waitFor(() => {
@@ -25,6 +25,7 @@ test("chip tags use the shared file icon, compact typography and a removable act
   expect(onOpen).toHaveBeenCalledOnce();
   fireEvent.click(screen.getByRole("button", { name: "移除 example.ts" }));
   expect(onRemove).toHaveBeenCalledOnce();
+  expect(onOpen).toHaveBeenCalledOnce();
 });
 
 test("chip tags truncate long names in the middle and expose retry for failed uploads", () => {
@@ -39,7 +40,7 @@ test("chip tags truncate long names in the middle and expose retry for failed up
   );
   const label = screen.getByLabelText("文件 a-very-long-file-name-for-the-design-document.pdf");
   expect(label.textContent).toContain("…");
-  expect(label.textContent).toContain(".pdf");
+  expect(label.textContent?.split(".pdf")).toHaveLength(2);
   expect(screen.getByText("网络失败")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "重试上传 a-very-long-file-name-for-the-design-document.pdf" }));
   expect(onRetry).toHaveBeenCalledOnce();
@@ -50,4 +51,29 @@ test("inline tags keep the citation appearance", () => {
   const label = screen.getByLabelText("文件 example.ts");
   expect(label.classList.contains("text-link")).toBe(true);
   expect(label.style.fontSize).toBe("");
+});
+
+test("image tags show upload status, then a thumbnail, and keep the filename when the image fails", () => {
+  const tag = <FileTag filename="火锅鸡.jpg" thumbnailUrl="blob:preview" />;
+  const { container, rerender } = render(<FileTag filename="火锅鸡.jpg" status="uploading" />);
+  expect(screen.getByLabelText("上传中")).toBeTruthy();
+  rerender(tag);
+  const image = container.querySelector("img");
+  expect(image?.getAttribute("src")).toBe("blob:preview");
+  fireEvent.error(image!);
+  expect(container.querySelector("img")).toBeNull();
+  expect(screen.getByLabelText("文件 火锅鸡.jpg").textContent).toBe("火锅鸡.jpg");
+  expect(screen.getByLabelText("文件 火锅鸡.jpg").hasAttribute("title")).toBe(false);
+});
+
+test("sent and editable images use identical chip and thumbnail styling", () => {
+  const image = { filename: "photo.webp", thumbnailUrl: "blob:photo" };
+  const { container, rerender } = render(<FileTag {...image} onOpen={vi.fn()} onRemove={vi.fn()} />);
+  expect(container.firstElementChild?.classList.contains("hover:bg-accent")).toBe(true);
+  expect(screen.getByRole("button", { name: "打开文件 photo.webp" }).classList.contains("cursor-pointer")).toBe(true);
+  const chip = container.firstElementChild?.className;
+  const thumbnail = container.querySelector("img")?.className;
+  rerender(<FileTag {...image} onOpen={vi.fn()} />);
+  expect(container.firstElementChild?.className).toBe(chip);
+  expect(container.querySelector("img")?.className).toBe(thumbnail);
 });

@@ -116,7 +116,7 @@ export function ConversationSessionView({
       )}
       {issue}
       {composer(displayedPlan)}
-      <ChatImagePreview sessionId={conversationId} />
+      <ChatImagePreview sessionId={conversationId} resolveWorkspaceImage={stream.resolveWorkspaceImage} />
       {overlay}
     </div>
   );

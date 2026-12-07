@@ -29,8 +29,9 @@ import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 
 
 import type { InteractionResponseController } from "../hooks/useInteractionResponseController";
 import type { ChatUIMessage } from "../lib/chat-message";
-import { documentIdFromFilePart, inlineImageUrl } from "../lib/file-parts";
-import { useChatStore } from "../store/useChatStore";
+import { conversationFileIdFromFilePart, documentIdFromFilePart, inlineImageUrl } from "../lib/file-parts";
+import { workspaceFileRef } from "../lib/workspace-file-path";
+import { type ImagePreviewRef, useChatStore } from "../store/useChatStore";
 import { shallowEqualSnapshotList } from "./chat-render-cache";
 import { ChatCheckpoint } from "./ChatCheckpoint";
 import { Sources } from "./ChatCitedResponse";
@@ -66,6 +67,7 @@ export interface ChatMessageViewProps {
   onOpenArtifact?: (documentId: string) => void;
   onOpenFile?: (fileId: string) => void;
   onOpenWorkspaceFile?: (path: string) => void;
+  resolveWorkspaceImage?: (path: string) => Promise<string | undefined>;
   workspaceRoot?: string;
   resolveSourceHref?: (source: SourceItem) => string | undefined;
   resolveSourceAction?: (source: SourceItem) => (() => Promise<void>) | undefined;
@@ -90,6 +92,7 @@ export function ChatMessageView({
   onOpenArtifact,
   onOpenFile,
   onOpenWorkspaceFile,
+  resolveWorkspaceImage,
   workspaceRoot,
   resolveSourceHref,
   resolveSourceAction,
@@ -132,7 +135,7 @@ export function ChatMessageView({
     (partIndex: number) => {
       const refs = imageRefsRef.current;
       const idx = refs.findIndex((ref) => ref.partIndex === partIndex);
-      openImagePreview(conversationId, refs, Math.max(idx, 0));
+      if (idx >= 0) openImagePreview(conversationId, refs, idx);
     },
     [conversationId, openImagePreview],
   );
@@ -143,7 +146,11 @@ export function ChatMessageView({
         data-slot="message-turn-content"
         className={cn("flex min-w-0 flex-col", isUser ? "ml-auto w-fit max-w-[80%] items-end" : "w-full items-stretch")}
       >
-        <MessageContent className={cn(isUser ? "flex flex-col items-start gap-2 leading-relaxed" : "w-full space-y-3")}>
+        <MessageContent
+          className={cn(
+            isUser ? "block leading-6 pointer-coarse:text-base pointer-coarse:leading-6" : "w-full space-y-3",
+          )}
+        >
           {showHeader && message.role === "assistant" && <TurnDuration durationMs={message.metadata?.durationMs} />}
           {visibleParts.map(
             (part, index) =>
@@ -160,6 +167,7 @@ export function ChatMessageView({
                   onOpenArtifact={onOpenArtifact}
                   onOpenFile={onOpenFile}
                   onOpenWorkspaceFile={onOpenWorkspaceFile}
+                  resolveWorkspaceImage={resolveWorkspaceImage}
                   workspaceRoot={workspaceRoot}
                   resolveSourceHref={resolveSourceHref}
                   resolveSourceAction={resolveSourceAction}
@@ -354,12 +362,7 @@ type MessageViewProjection = {
   visibleParts: ReturnType<typeof visibleMessageParts>;
   copyText: string;
   sources: SourceItem[];
-  imageRefs: Array<{
-    documentId?: string;
-    inlineUrl?: string;
-    filename?: string;
-    partIndex: number;
-  }>;
+  imageRefs: Array<ImagePreviewRef & { partIndex: number }>;
 };
 
 const messageViewProjectionCache = new WeakMap<ChatUIMessage, MessageViewProjection>();
@@ -381,15 +384,30 @@ function messageViewProjection(message: ChatUIMessage): MessageViewProjection {
       urls.add(part.url);
       return [part];
     }),
-    imageRefs: message.parts.flatMap((part, index) => {
+    imageRefs: message.parts.flatMap((part, index): MessageViewProjection["imageRefs"] => {
+      if (part.type === "data-file" && part.data.media_type.startsWith("image/")) {
+        return [
+          {
+            fileId: part.data.file_id,
+            version: part.data.etag,
+            workspacePath: part.data.workspace_path ?? undefined,
+            filename: part.data.filename,
+            partIndex: index,
+          },
+        ];
+      }
       if ((!isFileUIPart(part) && !isReasoningFileUIPart(part)) || !part.mediaType.startsWith("image/")) return [];
-      const documentId = documentIdFromFilePart(part);
+      const fileId = conversationFileIdFromFilePart(part) ?? undefined;
+      const documentId = documentIdFromFilePart(part) ?? undefined;
       const inlineUrl = inlineImageUrl(part);
-      return documentId || inlineUrl
+      const workspacePath = isFileUIPart(part) ? workspaceFileRef(part) : undefined;
+      return documentId || fileId || inlineUrl || workspacePath
         ? [
             {
-              documentId: documentId ?? undefined,
+              documentId,
+              fileId,
               inlineUrl,
+              workspacePath,
               filename: "filename" in part ? part.filename : undefined,
               partIndex: index,
             },

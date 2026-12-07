@@ -12,6 +12,7 @@ export function usePromptExtensions(
   props: PromptInputProps,
   controller: PromptSuggestionController,
   apiRef: RefObject<PromptInputApi | null>,
+  filesRef: RefObject<Record<string, File>>,
   retryRef: RefObject<(token: PromptInputToken) => void>,
 ) {
   const { renderToken, mentionSource, slashCommands, onSkillsLoad, onSlashCommand } = props;
@@ -42,6 +43,7 @@ export function usePromptExtensions(
       }),
       createPromptTokenExtension({
         renderToken: (token, context) => renderTokenRef.current?.(token, context),
+        getFile: (id) => filesRef.current[id],
         retryToken: (token) => retryRef.current(token),
       }),
     ];

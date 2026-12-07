@@ -29,6 +29,7 @@ type ChatTranscriptProps = Pick<
   | "onOpenArtifact"
   | "onOpenFile"
   | "onOpenWorkspaceFile"
+  | "resolveWorkspaceImage"
   | "workspaceRoot"
   | "resolveSourceHref"
   | "resolveSourceAction"

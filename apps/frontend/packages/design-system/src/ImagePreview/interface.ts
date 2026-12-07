@@ -1,6 +1,7 @@
 export interface ImagePreviewItem {
   src?: string | null;
   alt?: string;
+  error?: boolean;
   caption?: string;
 }
 

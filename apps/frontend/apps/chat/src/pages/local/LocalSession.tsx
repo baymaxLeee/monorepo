@@ -18,6 +18,7 @@ import {
 } from "@repo/ai-elements/conversation";
 import type { ChatTranscriptHandle } from "@repo/ai-elements/conversation/components/ChatTranscript";
 import { useRunInputSubmission } from "@repo/ai-elements/conversation/hooks/useRunInputSubmission";
+import { useChatStore } from "@repo/ai-elements/conversation/store/useChatStore";
 import type { PromptInputRef, PromptInputValue } from "@repo/ai-elements/prompt-input";
 import { listProviders, type ModelProvider } from "@repo/api/admin";
 import { getLocalInferenceConfig, type GetLocalInferenceConfig200 } from "@repo/api/chat";
@@ -258,8 +259,23 @@ export function LocalSession({
     };
   }, [bridge, chat, initial.id, transport, page]);
 
+  const resolveWorkspaceImage = useCallback(
+    async (path: string) => {
+      const file = await bridge.readFile(initial.id, path);
+      return file.kind === "binary" && file.mediaType.startsWith("image/") ? file.previewUrl : undefined;
+    },
+    [bridge, initial.id],
+  );
   const openWorkspaceFile = useCallback(
-    (path: string) => void selectLocalArtifact({ sessionId: initial.id, path }),
+    (path: string) => {
+      if (/\.(?:avif|bmp|gif|ico|jpe?g|png|svg|webp)$/iu.test(path)) {
+        useChatStore
+          .getState()
+          .openImagePreview(initial.id, [{ workspacePath: path, filename: path.split(/[\\/]/u).at(-1) }], 0);
+      } else {
+        void selectLocalArtifact({ sessionId: initial.id, path });
+      }
+    },
     [initial.id],
   );
   useEffect(
@@ -416,6 +432,7 @@ export function LocalSession({
         onRegenerate={(target) => changeHistory({ type: "regenerate", target })}
         onSelectBranch={(target) => changeHistory({ type: "select", target })}
         interactionController={interactionController}
+        resolveWorkspaceImage={resolveWorkspaceImage}
         onOpenWorkspaceFile={openWorkspaceFile}
         workspaceRoot={initial.workspace}
         pendingInputs={state.pendingInputs.flatMap((input) =>

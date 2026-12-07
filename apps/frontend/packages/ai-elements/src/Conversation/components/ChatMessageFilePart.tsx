@@ -37,7 +37,7 @@ export function ChatMessageFilePart({
   const fileId = conversationFileIdFromFilePart(part);
   const inlineUrl = inlineFileUrl(part);
   const isImage = part.mediaType.startsWith("image/");
-  const canOpen = fileId ? Boolean(onOpenFile) : isImage ? Boolean(onOpenImage) : Boolean(onOpenArtifact);
+  const canOpen = isImage ? Boolean(onOpenImage) : fileId ? Boolean(onOpenFile) : Boolean(onOpenArtifact);
   const thumbRef = useRef<HTMLSpanElement>(null);
   const inView = useInView(thumbRef);
   const { blobUrl, loading } = useDocumentBlobUrl(
@@ -82,8 +82,8 @@ export function ChatMessageFilePart({
               variant === "user" && "bg-background/90 shadow-sm",
             )}
             onClick={() => {
-              if (fileId) onOpenFile?.(fileId);
-              else if (isImage) onOpenImage?.(partIndex);
+              if (isImage) onOpenImage?.(partIndex);
+              else if (fileId) onOpenFile?.(fileId);
               else onOpenArtifact?.(documentId!);
             }}
           />

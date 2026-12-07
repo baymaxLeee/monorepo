@@ -50,7 +50,7 @@ const PromptInputEditor = forwardRef<PromptInputRef, PromptInputProps>((props, r
     value;
   const { insertFilesRef, retryRef } = usePromptFiles(props, editorRef, value);
   const apiRef = useRef<PromptInputApi | null>(null);
-  const extensions = usePromptExtensions(props, suggestions.controller, apiRef, retryRef);
+  const extensions = usePromptExtensions(props, suggestions.controller, apiRef, filesRef, retryRef);
 
   const syncCompositionEmptyState = (view: Editor["view"], event: CompositionEvent) => {
     const hasUnsettledText = event.data.length > 0 || Boolean(view.dom.textContent);

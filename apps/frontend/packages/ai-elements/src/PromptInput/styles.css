@@ -78,14 +78,14 @@
   margin-right: 0.5rem;
 }
 
+/* The FileTag itself owns the inline box. Extra shrink-to-fit wrappers
+   reserve the intrinsic width of long names after the chip truncates. */
+.prompt-input-prosemirror .node-promptToken,
 .prompt-input-token-wrap {
-  display: inline-flex;
-  max-width: 14rem;
-  vertical-align: middle;
+  display: inline;
 }
 
-.prompt-input-token-selected {
-  border-radius: var(--radius-md);
+.prompt-input-token-selected > .inline-flex {
   box-shadow: 0 0 0 2px color-mix(in oklch, var(--ring) 30%, transparent);
 }
 

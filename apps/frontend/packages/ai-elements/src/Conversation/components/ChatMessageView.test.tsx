@@ -1,3 +1,4 @@
+import * as chatApi from "@repo/api/chat";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { DynamicToolUIPart } from "ai";
 import { expect, test, vi } from "vitest";
@@ -7,6 +8,7 @@ import type {
   InteractionResponseController,
 } from "../hooks/useInteractionResponseController";
 import { useChatStore } from "../store/useChatStore";
+import { ChatImagePreview } from "./ChatImagePreview";
 import { ChatMessageView, type ChatMessageViewProps } from "./ChatMessageView";
 
 vi.stubGlobal(
@@ -123,11 +125,60 @@ test("local user image parts with a desktop ref render as a file tag", () => {
     />,
   );
   fireEvent.click(screen.getByRole("button", { name: "打开文件 photo.png" }));
-  expect(onOpenWorkspaceFile).toHaveBeenCalledWith("/private/attachments/photo.png");
+  expect(useChatStore.getState().imagePreview).toMatchObject({
+    open: true,
+    images: [{ workspacePath: "/private/attachments/photo.png" }],
+  });
+  expect(onOpenWorkspaceFile).not.toHaveBeenCalled();
   expect(screen.getByText("读取这个文件的内容")).toBeTruthy();
 });
 
-test("cloud and local user files share the same file tag interaction", () => {
+test("a referenced local history image uses the session preview URL", async () => {
+  const ref = "/private/attachments/photo.webp";
+  const resolveWorkspaceImage = vi.fn(async () => "app://platform/__desktop_preview__/test");
+  const { container } = render(
+    <ChatMessageView
+      {...props}
+      resolveWorkspaceImage={resolveWorkspaceImage}
+      message={{
+        id: "message",
+        role: "user",
+        parts: [
+          {
+            type: "file",
+            filename: "photo.webp",
+            mediaType: "image/webp",
+            url: ref,
+            providerMetadata: { desktop: { ref } },
+          },
+          { type: "text", text: "理解这张图片" },
+        ],
+      }}
+    />,
+  );
+  await waitFor(() =>
+    expect(container.querySelector("img")?.getAttribute("src")).toBe("app://platform/__desktop_preview__/test"),
+  );
+  expect(resolveWorkspaceImage).toHaveBeenCalledWith(ref);
+  fireEvent.click(screen.getByRole("button", { name: "打开文件 photo.webp" }));
+  render(<ChatImagePreview sessionId="conversation" resolveWorkspaceImage={resolveWorkspaceImage} />);
+  expect((await screen.findByRole("img", { name: "photo.webp" })).getAttribute("src")).toBe(
+    "app://platform/__desktop_preview__/test",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+});
+
+test("cloud and local user files share the same file tag interaction", async () => {
+  const delivery = vi.spyOn(chatApi, "authorizeConversationFileDelivery").mockResolvedValue({
+    url: "data:image/png;base64,cG5n",
+    filename: "image.png",
+    media_type: "image/png",
+    asset_id: "asset",
+    revision_id: "revision",
+    expires_at: "",
+    size_bytes: 3,
+  });
+  const create = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:cloud-thumbnail");
   const onOpenFile = vi.fn();
   const fileId = "a".repeat(32);
   render(
@@ -151,7 +202,24 @@ test("cloud and local user files share the same file tag interaction", () => {
   );
 
   fireEvent.click(screen.getByRole("button", { name: "打开文件 image.png" }));
-  expect(onOpenFile).toHaveBeenCalledWith(fileId);
+  expect(useChatStore.getState().imagePreview).toMatchObject({ open: true, images: [{ fileId }] });
+  expect(onOpenFile).not.toHaveBeenCalled();
+  try {
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "打开文件 image.png" }).querySelector("img")?.getAttribute("src")).toBe(
+        "blob:cloud-thumbnail",
+      ),
+    );
+    expect(delivery).toHaveBeenCalledWith("conversation", fileId, { max_dim: 192 });
+    create.mockReturnValue("blob:full-image");
+    render(<ChatImagePreview sessionId="conversation" />);
+    expect((await screen.findByRole("img", { name: "image.png" })).getAttribute("src")).toBe("blob:full-image");
+    expect(delivery).toHaveBeenCalledWith("conversation", fileId, undefined);
+    fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+  } finally {
+    create.mockRestore();
+    delivery.mockRestore();
+  }
   expect(screen.queryByText("附件无效")).toBeNull();
   expect(screen.getByText("阅读理解这个图片的内容")).toBeTruthy();
 });
@@ -507,7 +575,10 @@ test("generated media stays observable beside one persistent file tag without a 
   expect(screen.getAllByText("sunset.png")).toHaveLength(1);
   expect(screen.queryByRole("button", { name: "预览" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "打开文件 sunset.png" }));
-  expect(props.onOpenWorkspaceFile).toHaveBeenCalledWith("/workspace/generated-media/sunset.png");
+  expect(useChatStore.getState().imagePreview).toMatchObject({
+    open: true,
+    images: [{ fileId, workspacePath: file.workspace_path }],
+  });
 });
 
 test("artifact metadata never replaces the observable tool shell with a preview card", () => {
