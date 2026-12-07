@@ -1,6 +1,15 @@
 import { resolveArtifactPreviewKind } from "@repo/ai-elements";
 import type { StorageDeliveryRef } from "@repo/api";
-import { Button, Toolbar, ToolbarButton, Tooltip, TooltipContent, TooltipTrigger, toast } from "@repo/design-system";
+import {
+  Button,
+  FileIcon,
+  Toolbar,
+  ToolbarButton,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+  toast,
+} from "@repo/design-system";
 import { CodeEditor } from "@repo/editors/code-editor";
 import { MarkdownEditor } from "@repo/editors/markdown-editor";
 import { getErrorMessage } from "@repo/shared";
@@ -114,15 +123,15 @@ export function FileArtifactPanel({
       }}
     >
       <ArtifactRouteGuard dirty={editor.dirty} confirm={editor.requestNavigation} />
-      <div className="flex h-11 shrink-0 items-center gap-2 px-3">
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-medium">{file?.title ?? (editor.loading ? "加载中…" : "文件")}</p>
-          {file ? (
-            <p className="truncate text-xs text-muted-foreground">
-              {file.filename}
-              {file.mimeType ? ` · ${file.mimeType}` : ""}
-            </p>
-          ) : null}
+      <header className="flex h-11 shrink-0 items-center gap-2 px-3">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          {file ? <FileIcon filename={file.filename} className="size-4 shrink-0 text-muted-foreground" /> : null}
+          <span
+            className="truncate text-sm"
+            title={file ? [file.title, file.mimeType].filter(Boolean).join(" · ") : undefined}
+          >
+            {file?.filename ?? (editor.loading ? "加载中…" : "文件")}
+          </span>
         </div>
         {label ? (
           <span className="max-w-64 truncate text-xs text-muted-foreground" role="status" aria-live="polite">
@@ -200,7 +209,7 @@ export function FileArtifactPanel({
             <XIcon className="size-4" />
           </ToolbarButton>
         </Toolbar>
-      </div>
+      </header>
       {editor.error ? (
         <div role="alert" className="flex shrink-0 items-center gap-2 px-3 py-2 text-sm text-destructive">
           <span>{editor.error}</span>

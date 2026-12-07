@@ -5,6 +5,36 @@ import { expect, test } from "vitest";
 
 import { CodeEditor } from "./component";
 
+test.each([
+  ["example.ts", "const value = 'hello'", "const", "'hello'"],
+  ["example.json", '{"enabled": true}', '"enabled"', "true"],
+  ["example.py", 'return "hello"', "return", '"hello"'],
+])("renders distinct syntax tokens in %s", async (fileName, value, first, second) => {
+  const { container } = render(<CodeEditor fileName={fileName} value={value} />);
+  await waitFor(() => {
+    const spans = Array.from(container.querySelectorAll(".cm-line span"));
+    const firstClass = spans.find((span) => span.textContent === first)?.className;
+    const secondClass = spans.find((span) => span.textContent === second)?.className;
+    expect(firstClass).toBeTruthy();
+    expect(secondClass).toBeTruthy();
+    expect(firstClass).not.toBe(secondClass);
+  });
+});
+
+test("paints only the selected text across lines and clears it when the caret collapses", () => {
+  const { container } = render(<CodeEditor fileName="range.ts" value={"let alpha = 1;\n\nlet beta = 2;"} />);
+  const view = EditorView.findFromDOM(container.querySelector(".cm-content")!)!;
+  const start = 4;
+  const end = view.state.doc.line(3).from + 3;
+  view.dispatch({ selection: { anchor: end, head: start } });
+  expect(Array.from(container.querySelectorAll(".cm-fileSelection"), (el) => el.textContent).join("")).toBe(
+    "alpha = 1;let",
+  );
+  expect(container.querySelectorAll(".cm-fileSelectedBreak")).toHaveLength(1);
+  view.dispatch({ selection: { anchor: end } });
+  expect(container.querySelector(".cm-fileSelection, .cm-fileSelectedBreak")).toBeNull();
+});
+
 test("updates an open editor and a restored file without losing its selection", async () => {
   const { container, rerender } = render(<CodeEditor fileId="a" value="alpha" />);
   const view = EditorView.findFromDOM(container.querySelector(".cm-content")!)!;

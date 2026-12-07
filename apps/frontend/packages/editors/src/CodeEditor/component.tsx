@@ -5,7 +5,7 @@ import { cn } from "@repo/shared";
 import type React from "react";
 import { useEffect, useRef } from "react";
 
-import { basicSetup, editorAppearance } from "./constants";
+import { basicSetup, editorAppearance, fileEditorTheme } from "./constants";
 import type { CodeEditorProps } from "./interface";
 import { getLanguageExtension } from "./utils";
 
@@ -72,6 +72,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       doc,
       extensions: [
         basicSetup,
+        fileEditorTheme,
         themeCompartment.current.of(editorAppearance[theme]),
         EditorView.lineWrapping,
         EditorState.tabSize.of(2),

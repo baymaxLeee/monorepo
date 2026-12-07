@@ -86,6 +86,13 @@ describe("editable conversation file panel", () => {
     api.fetchAssetText.mockResolvedValue("old\n");
   });
 
+  it("uses the filename as the compact file toolbar label", async () => {
+    render(<ChatFileArtifactPanel />);
+    const label = await screen.findByTitle("Notes · text/markdown");
+    expect(label.textContent).toBe("notes.md");
+    expect(screen.queryByText("text/markdown")).toBeNull();
+  });
+
   it("keeps raw HTML Markdown in the MarkdownEditor", async () => {
     api.fetchAssetText.mockResolvedValue("<details><summary>Title</summary>Body</details>\n");
     render(<ChatFileArtifactPanel />);
