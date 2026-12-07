@@ -159,6 +159,46 @@ test("IME confirmation does not send, plain Enter sends once", async () => {
   expect(submit).toHaveBeenCalledTimes(1);
 });
 
+test("IME composition hides the placeholder before its text settles", async () => {
+  render(<Editor />);
+  const input = await screen.findByRole("textbox", { name: "消息" });
+  await waitFor(() => expect(input.dataset.empty).toBe("true"));
+
+  fireEvent.compositionStart(input);
+  fireEvent.compositionUpdate(input, { data: "nihao" });
+  expect(input.dataset.empty).toBe("false");
+
+  fireEvent.compositionUpdate(input, { data: "" });
+  expect(input.dataset.empty).toBe("true");
+  fireEvent.compositionEnd(input, { data: "" });
+});
+
+test("IME composition owns draft changes until the composed text settles", async () => {
+  const ref = createRef<PromptInputRef>();
+  const change = vi.fn();
+  const view = render(<Editor ref={ref} defaultValue="我要视频" onChange={change} />);
+  const input = await screen.findByRole("textbox", { name: "消息" });
+  const editor = ref.current?.editor;
+  expect(editor).toBeTruthy();
+  change.mockClear();
+
+  fireEvent.compositionStart(input);
+  act(() => {
+    editor?.chain().focus("end").insertContent("ban ben").run();
+    const textLength = editor?.state.doc.textContent.length ?? 0;
+    editor?.commands.deleteRange({ from: textLength - 2, to: textLength + 1 });
+  });
+  view.rerender(<Editor ref={ref} defaultValue="我要视频" onChange={change} loading />);
+
+  expect(ref.current?.editor).toBe(editor);
+  expect(input.textContent).toBe("我要视频ban ");
+  expect(change).not.toHaveBeenCalled();
+
+  fireEvent.compositionEnd(input);
+  await waitFor(() => expect(change).toHaveBeenCalledTimes(1));
+  expect(change.mock.lastCall?.[0].text).toBe("我要视频ban ");
+});
+
 test("draft restoration preserves inline tokens and empty lines", async () => {
   const ref = createRef<PromptInputRef>();
   render(<Editor ref={ref} />);

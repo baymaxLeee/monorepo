@@ -80,78 +80,13 @@
 
 .prompt-input-token-wrap {
   display: inline-flex;
-  vertical-align: middle;
-}
-
-.prompt-input-token {
-  display: inline-flex;
   max-width: 14rem;
-  user-select: none;
-  align-items: center;
-  gap: 0.375rem;
-  margin: 0 0.125rem;
-  padding: 0.0625rem 0.375rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--muted);
-  color: var(--muted-foreground);
   vertical-align: middle;
-  font-size: var(--text-xs);
-  line-height: 1.25rem;
 }
 
 .prompt-input-token-selected {
-  border-color: var(--ring);
-  background: var(--accent);
-  color: var(--accent-foreground);
+  border-radius: var(--radius-md);
   box-shadow: 0 0 0 2px color-mix(in oklch, var(--ring) 30%, transparent);
-}
-
-.prompt-input-token-image {
-  padding-left: 0.25rem;
-}
-
-.prompt-input-token-thumb {
-  width: 1.25rem;
-  height: 1.25rem;
-  border-radius: var(--radius-sm);
-  object-fit: cover;
-}
-
-.prompt-input-token-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.prompt-input-token-remove {
-  display: inline-flex;
-  width: 1.5rem;
-  height: 1.5rem;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: center;
-  margin-right: -0.125rem;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--muted-foreground);
-  cursor: pointer;
-}
-
-.prompt-input-token-remove:hover {
-  background: var(--background);
-  color: var(--foreground);
-}
-
-.prompt-input-token-failed {
-  border-color: var(--destructive);
-  color: var(--destructive);
-}
-
-.prompt-input-token-ready {
-  border-color: color-mix(in oklch, var(--foreground) 20%, transparent);
 }
 
 /* Highlight the live `@query` / `/query` text while the popup is open. The
@@ -257,8 +192,4 @@
   .prompt-input-suggestion-item {
     min-height: 2.75rem;
   }
-}
-.prompt-input-token-remove:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
 }

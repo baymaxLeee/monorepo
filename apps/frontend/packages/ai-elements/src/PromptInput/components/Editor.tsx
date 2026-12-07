@@ -42,12 +42,20 @@ const PromptInputEditor = forwardRef<PromptInputRef, PromptInputProps>((props, r
   const suggestions = usePromptSuggestions();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const editorRef = useRef<Editor | null>(null);
+  const compositionActiveRef = useRef(false);
+  const compositionChangePendingRef = useRef(false);
+  const compositionEndTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const value = usePromptValue(editorRef, onChange, Boolean(defaultValue?.trim()));
   const { attachmentsUploading, hasContent, getValue, setValue, emitChange, insertToken, updateToken, filesRef } =
     value;
   const { insertFilesRef, retryRef } = usePromptFiles(props, editorRef, value);
   const apiRef = useRef<PromptInputApi | null>(null);
   const extensions = usePromptExtensions(props, suggestions.controller, apiRef, retryRef);
+
+  const syncCompositionEmptyState = (view: Editor["view"], event: CompositionEvent) => {
+    const hasUnsettledText = event.data.length > 0 || Boolean(view.dom.textContent);
+    view.dom.dataset.empty = String(!hasUnsettledText && (editorRef.current?.isEmpty ?? true));
+  };
 
   const editor = useEditor(
     {
@@ -86,6 +94,47 @@ const PromptInputEditor = forwardRef<PromptInputRef, PromptInputProps>((props, r
           insertFilesRef.current(files);
           return true;
         },
+        handleDOMEvents: {
+          compositionstart: (view, event) => {
+            if (compositionEndTimerRef.current !== null) {
+              clearTimeout(compositionEndTimerRef.current);
+              compositionEndTimerRef.current = null;
+            }
+            compositionActiveRef.current = true;
+            syncCompositionEmptyState(view, event);
+            return false;
+          },
+          compositionupdate: (view, event) => {
+            // The native composition string can already be visible in the DOM
+            // while ProseMirror intentionally keeps the document unchanged.
+            // Hide the placeholder from that live DOM state without publishing
+            // an incomplete draft to React.
+            syncCompositionEmptyState(view, event);
+            return false;
+          },
+          compositionend: (view, event) => {
+            if (compositionEndTimerRef.current !== null) {
+              clearTimeout(compositionEndTimerRef.current);
+            }
+            syncCompositionEmptyState(view, event);
+            // ProseMirror flushes the final IME DOM mutation in a microtask.
+            // Keep React-side draft state out of the composition until that
+            // flush has produced the canonical editor document.
+            compositionEndTimerRef.current = setTimeout(() => {
+              compositionEndTimerRef.current = null;
+              compositionActiveRef.current = false;
+              if (!compositionChangePendingRef.current) {
+                return;
+              }
+              compositionChangePendingRef.current = false;
+              const currentEditor = editorRef.current;
+              if (currentEditor && !currentEditor.isDestroyed) {
+                emitChange(currentEditor);
+              }
+            }, 0);
+            return false;
+          },
+        },
         handleKeyDown: (view, event) => {
           if (event.isComposing || view.composing || event.keyCode === 229) return false;
           const suggestionOpen =
@@ -108,12 +157,26 @@ const PromptInputEditor = forwardRef<PromptInputRef, PromptInputProps>((props, r
         },
       },
       onUpdate: ({ editor: updatedEditor }) => {
+        if (compositionActiveRef.current || updatedEditor.view.composing) {
+          compositionChangePendingRef.current = true;
+          return;
+        }
+        compositionChangePendingRef.current = false;
         emitChange(updatedEditor);
       },
     },
     [extensions],
   );
   editorRef.current = editor;
+
+  useEffect(
+    () => () => {
+      if (compositionEndTimerRef.current !== null) {
+        clearTimeout(compositionEndTimerRef.current);
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
     if (!autoFocus || !editor || editor.isDestroyed) {

@@ -1,4 +1,4 @@
-import { link, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { link, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -30,14 +30,14 @@ describe("attachment admission", () => {
     const storedFile = join(f.attachmentRoot, "stored.png");
     await Promise.all([writeFile(workspaceFile, "workspace"), writeFile(storedFile, "stored")]);
 
-    await expect(
-      resolveAttachmentReference({
-        attachmentRoot: f.attachmentRoot,
-        protectedPaths: [f.control],
-        ref: "image.png",
-        workspace: f.workspace,
-      }),
-    ).resolves.toBe(await realpath(workspaceFile));
+    const capturedWorkspaceFile = await resolveAttachmentReference({
+      attachmentRoot: f.attachmentRoot,
+      protectedPaths: [f.control],
+      ref: "image.png",
+      workspace: f.workspace,
+    });
+    expect(capturedWorkspaceFile).toContain(f.attachmentRoot);
+    await expect(readFile(capturedWorkspaceFile, "utf8")).resolves.toBe("workspace");
     await expect(
       resolveAttachmentReference({
         attachmentRoot: f.attachmentRoot,

@@ -102,7 +102,7 @@ export interface LocalSessionSnapshot {
 }
 export type LocalFile =
   | { kind: "text"; content: string; hash: string; mediaType: string }
-  | { kind: "binary"; contentBase64: string; hash: string; mediaType: string };
+  | { kind: "binary"; previewUrl: string; mediaType: string };
 export interface LocalDirectoryEntry {
   name: string;
   directory: boolean;
@@ -124,7 +124,7 @@ export type DesktopEvent =
 // Only these capabilities cross preload. No arbitrary channel, path grant,
 // process spawn, fetch URL or provider credential is exposed to page code.
 export interface DesktopBridge {
-  readonly version: 13;
+  readonly version: 14;
   info(): Promise<{ platform: string; localAvailable: boolean; origin: string }>;
   bindSession(accessToken: string, expiresAt: string): Promise<void>;
   clearSession(): Promise<void>;

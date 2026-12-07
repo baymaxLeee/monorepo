@@ -4,6 +4,7 @@ import { pathToFileURL } from "node:url";
 export const APP_SCHEME = "app";
 export const APP_ORIGIN = "app://platform";
 export const APP_URL = `${APP_ORIGIN}/`;
+export const LOCAL_PREVIEW_PREFIX = "/__desktop_preview__/";
 
 type EmbeddedRequest =
   | { kind: "api"; path: string }
@@ -58,12 +59,16 @@ export function resolveEmbeddedRequest(root: string, rawUrl: string): EmbeddedRe
 export function registerEmbeddedPlatform(
   protocol: ProtocolLike,
   networkFetch: NetworkFetch,
-  root: string,
+  root: string | null,
   apiOrigin: string,
+  rendererOrigin = APP_ORIGIN,
+  preview?: (request: ProtocolRequest) => Response | Promise<Response>,
 ): void {
   protocol.handle(APP_SCHEME, async (request) => {
-    if (request.initiatorOrigin && request.initiatorOrigin !== APP_ORIGIN)
+    if (request.initiatorOrigin && request.initiatorOrigin !== rendererOrigin)
       return new Response("Not found", { status: 404 });
+    if (preview && new URL(request.url).pathname.startsWith(LOCAL_PREVIEW_PREFIX)) return preview(request);
+    if (!root) return new Response("Not found", { status: 404 });
     const resolved = resolveEmbeddedRequest(root, request.url);
     if (resolved.kind === "reject") return new Response("Not found", { status: resolved.status });
     if (resolved.kind === "file") {

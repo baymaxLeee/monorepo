@@ -111,14 +111,11 @@ it("renders local HTML through the same sandboxed artifact preview", async () =>
   expect(frame.getAttribute("sandbox")).toContain("allow-scripts");
 });
 
-it("renders a generated local PNG through a revocable Blob URL without treating it as text", async () => {
-  const createObjectURL = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:generated-image");
-  const revokeObjectURL = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+it("renders a generated local PNG through the Desktop preview capability URL", async () => {
   const bridge = {
     readFile: vi.fn(async () => ({
       kind: "binary" as const,
-      contentBase64: "iVBORw0KGgr/",
-      hash: "hash",
+      previewUrl: "app://platform/__desktop_preview__/00000000-0000-4000-8000-000000000000",
       mediaType: "image/png",
     })),
     subscribe: () => () => {},
@@ -134,19 +131,30 @@ it("renders a generated local PNG through a revocable Blob URL without treating 
   );
 
   const image = await screen.findByRole("img", { name: "generated.png" });
-  expect(image.getAttribute("src")).toBe("blob:generated-image");
-  expect(createObjectURL).toHaveBeenCalledOnce();
+  expect(image.getAttribute("src")).toBe("app://platform/__desktop_preview__/00000000-0000-4000-8000-000000000000");
   view.unmount();
-  expect(revokeObjectURL).toHaveBeenCalledWith("blob:generated-image");
+});
+
+it("streams a local video through the same shared artifact preview", async () => {
+  const previewUrl = "app://platform/__desktop_preview__/00000000-0000-4000-8000-000000000002";
+  const bridge = {
+    readFile: vi.fn(async () => ({ kind: "binary" as const, previewUrl, mediaType: "video/mp4" })),
+    subscribe: () => () => {},
+  } as unknown as DesktopBridge;
+
+  const view = render(
+    <LocalFileArtifactPanel bridge={bridge} sessionId="session" path="generated-media/movie.mp4" onClose={vi.fn()} />,
+  );
+
+  await screen.findByText("movie.mp4 · video/mp4");
+  expect(view.container.querySelector("video")?.getAttribute("src")).toBe(previewUrl);
 });
 
 it("keeps an Office binary out of the text editor and reports that no built-in preview exists", async () => {
-  const createObjectURL = vi.spyOn(URL, "createObjectURL");
   const bridge = {
     readFile: vi.fn(async () => ({
       kind: "binary" as const,
-      contentBase64: "UEs=",
-      hash: "hash",
+      previewUrl: "app://platform/__desktop_preview__/00000000-0000-4000-8000-000000000001",
       mediaType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     })),
     subscribe: () => () => {},
@@ -156,7 +164,6 @@ it("keeps an Office binary out of the text editor and reports that no built-in p
 
   expect(await screen.findByText("暂不支持预览此文件类型")).toBeTruthy();
   expect(screen.queryByRole("textbox")).toBeNull();
-  expect(createObjectURL).not.toHaveBeenCalled();
 });
 
 it("keeps a local draft when the file changes on disk", async () => {

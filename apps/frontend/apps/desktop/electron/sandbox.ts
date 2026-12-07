@@ -16,7 +16,6 @@ import {
   type PermissionProfile,
 } from "@repo/agent-runtime";
 
-import { MAX_FILE_BYTES } from "./local-user-message";
 import { ManagedNetworkProxy } from "./runtime/network-proxy";
 
 const NATIVE_EXECUTION = "--native";
@@ -423,8 +422,8 @@ export class LocalSandbox {
           sandboxed: permissionProfile.type !== "disabled",
           permissionProfile,
           attachmentRoot,
-          // Base64-encoded file plus the JSON envelope.
-          maxOutputBytes: 4 * Math.ceil(MAX_FILE_BYTES / 3) + 1024,
+          // Text reads are capped at 2 MiB; binary reads return metadata only.
+          maxOutputBytes: 2 * 1024 * 1024 + 64 * 1024,
           process,
           abortSignal,
         },

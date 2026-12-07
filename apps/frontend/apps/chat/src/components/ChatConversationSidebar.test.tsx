@@ -47,7 +47,7 @@ test("desktop groups local conversations by project above recent history", async
     },
   );
   vi.stubGlobal("desktop", {
-    version: 13,
+    version: 14,
     info: async () => ({ localAvailable: true }),
     listProjects: async () => ["/projects/monorepo", "/projects/magico"],
     listSessions: async ({ workspace, cursor }: { workspace?: string; cursor?: unknown } = {}) => ({
@@ -130,7 +130,7 @@ test.each([false, true])(
     });
     const listSessions = vi.fn(async () => ({ items: sessions, nextCursor: null }));
     vi.stubGlobal("desktop", {
-      version: 13,
+      version: 14,
       info: async () => ({ localAvailable: true }),
       listProjects: async () => [...new Set(sessions.map((t) => t.workspace))],
       listSessions,

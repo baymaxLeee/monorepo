@@ -1,5 +1,4 @@
 import { execFile, spawn } from "node:child_process";
-import { createHash } from "node:crypto";
 import { copyFile, mkdtemp, mkdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -92,13 +91,21 @@ describe.skipIf(process.platform !== "darwin")("macOS OS boundary and process ow
     }
   });
 
-  it("returns a complete preview for a binary file at the preview limit", async () => {
-    const bytes = Buffer.alloc(10 * 1024 * 1024, 0xaa);
+  it("returns stream metadata for a binary file above the former preview limit", async () => {
+    const bytes = Buffer.alloc(12 * 1024 * 1024, 0xaa);
     await writeFile(join(sandbox.options.root, "preview.png"), bytes);
     const result = (await sandbox.file(profile, { operation: "read", path: "preview.png" })) as {
-      contentBase64: string;
+      kind: string;
+      path: string;
+      mediaType: string;
     };
-    expect(Buffer.from(result.contentBase64, "base64").equals(bytes)).toBe(true);
+    expect(result).toEqual({
+      kind: "binary",
+      path: join(sandbox.options.root, "preview.png"),
+      device: expect.any(Number),
+      inode: expect.any(Number),
+      mediaType: "image/png",
+    });
   });
 
   it("runs terminal input and output through a real sandboxed PTY", async () => {
@@ -318,14 +325,15 @@ describe.skipIf(process.platform !== "darwin")("macOS OS boundary and process ow
     await expect(readFile(join(sandbox.options.root, "edit.txt"), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
   });
 
-  it("returns generated image bytes as binary preview data instead of decoding them as UTF-8", async () => {
+  it("returns binary preview metadata instead of decoding bytes as UTF-8", async () => {
     const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff]);
     await writeFile(join(sandbox.options.root, "generated.png"), bytes);
 
     await expect(sandbox.file(profile, { operation: "read", path: "generated.png" })).resolves.toEqual({
       kind: "binary",
-      contentBase64: bytes.toString("base64"),
-      hash: createHash("sha256").update(bytes).digest("hex"),
+      path: join(sandbox.options.root, "generated.png"),
+      device: expect.any(Number),
+      inode: expect.any(Number),
       mediaType: "image/png",
     });
 
@@ -333,7 +341,7 @@ describe.skipIf(process.platform !== "darwin")("macOS OS boundary and process ow
     await writeFile(join(sandbox.options.root, "report.xlsx"), workbook);
     await expect(sandbox.file(profile, { operation: "read", path: "report.xlsx" })).resolves.toMatchObject({
       kind: "binary",
-      contentBase64: workbook.toString("base64"),
+      path: join(sandbox.options.root, "report.xlsx"),
       mediaType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     });
   });

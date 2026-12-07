@@ -9,6 +9,7 @@ import { DesktopAuth } from "./auth";
 import { APP_ORIGIN, APP_SCHEME, APP_URL, registerEmbeddedPlatform } from "./embedded-platform";
 import { RuntimeHost } from "./host-runtime";
 import { appToolCall, cancelAppCall } from "./local-app-call";
+import { LocalPreviewRegistry } from "./local-preview";
 import {
   historyRequest,
   messageReference,
@@ -69,7 +70,15 @@ async function start() {
   const rendererUrl = launch.embedded ? APP_URL : url.href;
   const isRendererUrl = (value: string) =>
     launch.embedded ? value === APP_ORIGIN || value.startsWith(`${APP_ORIGIN}/`) : new URL(value).origin === url.origin;
-  if (launch.embedded) registerEmbeddedPlatform(protocol, net.fetch.bind(net), join(directory, "renderer"), url.origin);
+  const previews = new LocalPreviewRegistry();
+  registerEmbeddedPlatform(
+    protocol,
+    net.fetch.bind(net),
+    launch.embedded ? join(directory, "renderer") : null,
+    url.origin,
+    rendererOrigin,
+    (request) => previews.respond(request),
+  );
   const runtimeHome = resolveRuntimeHome();
   if (!app.requestSingleInstanceLock({ origin: url.origin })) {
     app.quit();
@@ -87,6 +96,7 @@ async function start() {
   const auth = new DesktopAuth(url.origin, async (scope) => {
     signedIn = false;
     workspaceGrants.clear();
+    previews.clear();
     if (scope) {
       await runtime!.call("open", {
         directory: scopedSessionDirectory(runtimeHome, scope),
@@ -244,6 +254,7 @@ async function start() {
         });
         if (confirmed.response !== 1) return false;
         await scopedCall("remove", sessionId);
+        previews.revokeSession(sessionId);
         return true;
       }
       case "changeHistory":
@@ -319,8 +330,29 @@ async function start() {
             .parse(payload),
         );
       case "listFiles":
-      case "readFile":
         return scopedCall(method, file.parse(payload));
+      case "readFile": {
+        const request = file.parse(payload);
+        const result = await scopedCall<unknown>(method, request);
+        const binary = z
+          .strictObject({
+            kind: z.literal("binary"),
+            path: z.string().min(1).max(4096),
+            device: z.number().int().nonnegative(),
+            inode: z.number().int().nonnegative(),
+            mediaType: z.string().min(1),
+          })
+          .safeParse(result);
+        if (!binary.success) return result;
+        return {
+          kind: "binary",
+          previewUrl: previews.issue(request.id, binary.data.path, binary.data.mediaType, {
+            device: binary.data.device,
+            inode: binary.data.inode,
+          }),
+          mediaType: binary.data.mediaType,
+        };
+      }
       case "writeFile":
         return scopedCall(
           method,

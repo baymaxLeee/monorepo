@@ -188,7 +188,6 @@ export function DesktopNewConversationPrompt({
               "[&_.prompt-input-footer]:mt-auto [&_.prompt-input-footer]:px-2! [&_.prompt-input-footer]:pt-1! [&_.prompt-input-footer]:pb-2! [&_.prompt-input-footer]:text-foreground",
               "[&_.prompt-input-tools]:shrink-0 [&_.prompt-input-tools]:gap-0! [&_.prompt-input-actions]:mr-0! [&_.prompt-input-actions]:justify-end",
               "[&_button[aria-haspopup]]:text-compact [&_button[aria-haspopup]]:font-normal [&_.prompt-input-actions_button[aria-haspopup]]:min-w-0 [&_.prompt-input-actions_button[aria-haspopup]]:shrink",
-              "[&_button[type=submit]]:size-7 [&_button[type=submit]]:bg-blue-600 [&_button[type=submit]]:text-white [&_button[type=submit]:hover]:bg-blue-700 [&_button[type=submit]>svg]:size-4",
               className,
             )}
           />

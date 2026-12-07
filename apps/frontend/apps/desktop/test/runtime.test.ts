@@ -1359,7 +1359,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       f.runtime.file(completed.id, { operation: "read", path: relative(completed.workspace, generated) }),
     ).resolves.toMatchObject({
       kind: "binary",
-      contentBase64: Buffer.from(bytes).toString("base64"),
+      path: generated,
       mediaType: "image/png",
     });
     expect(String(fetchMock.mock.calls[0]?.[0])).toBe("https://ark.example/generated-image");
@@ -2340,13 +2340,34 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     });
 
     const completed = await done(f.runtime, f.sessionSnapshot.id);
-    expect(JSON.stringify(requests[1]?.options.prompt)).toContain("use the updated requirement");
     const persisted = f.runtime.journal.loadProjection(f.sessionSnapshot.id).view.deliveries[messageId]?.parts;
+    const persistedFile = persisted?.[1];
+    if (!persistedFile || persistedFile.kind !== "file" || typeof persistedFile.ref !== "string") {
+      throw new Error("expected captured image attachment");
+    }
     expect(persisted).toEqual([
       { kind: "text", text: "use the updated requirement" },
-      { kind: "file", mediaType: "image/png", filename: "detail.png", ref: await realpath(imagePath) },
+      {
+        kind: "file",
+        mediaType: "image/png",
+        filename: "detail.png",
+        ref: expect.stringContaining(join("attachments", f.sessionSnapshot.id)),
+      },
     ]);
+    expect(persistedFile.ref).not.toBe(await realpath(imagePath));
     expect(JSON.stringify(persisted)).not.toContain("base64");
+    expect(JSON.stringify(requests[1]?.options.prompt)).toContain("use the updated requirement");
+    const projectedPrompt = JSON.stringify(requests[1]?.options.prompt);
+    expect(projectedPrompt).toContain("workspace_path");
+    expect(projectedPrompt).toContain(persistedFile.ref);
+    expect(projectedPrompt).toContain(
+      JSON.stringify({
+        type: "file",
+        mediaType: "image/png",
+        filename: "detail.png",
+        data: { type: "data", data: "AQID" },
+      }),
+    );
     expect(
       completed.messages.flatMap((message) => message.parts).find((part) => part.type === "steering-message"),
     ).toMatchObject({
@@ -2354,7 +2375,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       id: messageId,
       parts: [
         { type: "text", text: "use the updated requirement" },
-        { type: "file", mediaType: "image/png", filename: "detail.png", url: pathToFileURL(imagePath).href },
+        { type: "file", mediaType: "image/png", filename: "detail.png", url: pathToFileURL(persistedFile.ref).href },
       ],
     });
     expect(

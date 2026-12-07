@@ -1,9 +1,9 @@
 import { cn } from "@repo/shared";
 import { mergeAttributes, Node } from "@tiptap/core";
 import { type NodeViewProps, NodeViewWrapper, ReactNodeViewRenderer } from "@tiptap/react";
-import { AlertCircle, Check, FileText, ImageIcon, RotateCcw, X } from "lucide-react";
 import type { ReactNode } from "react";
 
+import { FileTag } from "../../FileTag";
 import type { PromptInputRenderContext, PromptInputToken } from "../interface";
 
 export interface PromptTokenOptions {
@@ -18,13 +18,6 @@ declare module "@tiptap/core" {
     };
   }
 }
-
-const getTokenIcon = (kind: string) => {
-  if (kind === "image") {
-    return <ImageIcon className="size-3.5" />;
-  }
-  return <FileText className="size-3.5" />;
-};
 
 const PromptTokenView = (props: NodeViewProps) => {
   const { editor, extension, node, selected, getPos } = props;
@@ -49,50 +42,19 @@ const PromptTokenView = (props: NodeViewProps) => {
   });
 
   const failed = token.status === "failed";
-  const isReady = token.status === "ready";
 
   return (
     <NodeViewWrapper as="span" className="prompt-input-token-wrap">
       {rendered ?? (
-        <span
-          className={cn(
-            "prompt-input-token",
-            token.kind === "image" && "prompt-input-token-image",
-            selected && "prompt-input-token-selected",
-            failed && "prompt-input-token-failed",
-            isReady && "prompt-input-token-ready",
-          )}
-          data-kind={token.kind}
-          title={token.error || token.label}
-        >
-          {isReady ? (
-            <Check className="size-3.5 text-foreground" />
-          ) : failed ? (
-            <AlertCircle className="size-3.5 text-destructive" />
-          ) : token.kind === "image" && token.url ? (
-            <img src={token.url} alt="" className="prompt-input-token-thumb" />
-          ) : (
-            getTokenIcon(token.kind)
-          )}
-          <span className="prompt-input-token-label">{token.label}</span>
-          {failed ? (
-            <button
-              type="button"
-              className="prompt-input-token-remove"
-              onClick={() => options.retryToken?.(token)}
-              aria-label={`重试上传 ${token.label}`}
-            >
-              <RotateCcw className="size-3" />
-            </button>
-          ) : null}
-          <button
-            type="button"
-            className="prompt-input-token-remove"
-            onClick={deleteToken}
-            aria-label={`移除 ${token.label}`}
-          >
-            <X className="size-3" />
-          </button>
+        <span className={cn(selected && "prompt-input-token-selected")} data-kind={token.kind}>
+          <FileTag
+            filename={token.label}
+            path={token.label}
+            status={failed ? "failed" : token.status === "uploading" ? "uploading" : "ready"}
+            error={token.error ?? undefined}
+            onRetry={failed ? () => options.retryToken?.(token) : undefined}
+            onRemove={deleteToken}
+          />
         </span>
       )}
     </NodeViewWrapper>

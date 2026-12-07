@@ -44,6 +44,12 @@ test("Desktop new conversation keeps the context bar separate from the editor", 
   expect(prompt?.className).toContain("[&_.prompt-input-prosemirror]:min-h-10!");
   expect(prompt?.className).toContain("[&_.prompt-input-footer]:mt-auto");
   expect(prompt?.className).toContain("[&_.prompt-input-footer]:pb-2!");
+  const submit = await screen.findByRole("button", { name: "发送消息" });
+  expect(submit.className).toContain("size-6");
+  expect(submit.className).toContain("bg-primary");
+  expect(submit.className).toContain("text-primary-foreground");
+  expect(submit.className).not.toContain("bg-blue-600");
+  expect(submit.querySelector("svg")?.classList.contains("size-3")).toBe(true);
   const locationTrigger = screen.getByRole("combobox", { name: "执行位置" });
   expect(locationTrigger.textContent).toContain("此计算机");
   const projectTrigger = screen.getByRole("combobox", { name: "选择项目" });

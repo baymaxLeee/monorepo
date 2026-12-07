@@ -4,7 +4,6 @@ import { lstat, mkdir, open, readdir, readFile, realpath, rename, rm, unlink } f
 import { dirname, resolve } from "node:path";
 import { createInterface } from "node:readline";
 
-import { MAX_FILE_BYTES } from "./local-user-message";
 import { isBinaryFileMediaType, localFileMediaType } from "./runtime/media-types";
 import { within } from "./sandbox";
 
@@ -74,43 +73,66 @@ async function run(input: {
       await handle.close();
     }
   }
+  if (input.operation === "read" || input.operation === "readOptional") {
+    let handle;
+    try {
+      handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT" && input.operation === "readOptional") return null;
+      throw error;
+    }
+    try {
+      const info = await handle.stat();
+      if (!info.isFile() || info.nlink !== 1) throw new Error("仅支持普通文件，拒绝符号链接和硬链接");
+      const declaredMediaType = localFileMediaType(path, false);
+      if (isBinaryFileMediaType(declaredMediaType)) {
+        return {
+          kind: "binary",
+          path,
+          device: info.dev,
+          inode: info.ino,
+          mediaType: localFileMediaType(path, true),
+        };
+      }
+      if (info.size > MAX_EDITABLE_FILE_BYTES) throw new Error("文本编辑上限为 2 MiB；可使用外部应用或命令处理该文件");
+      const original = await handle.readFile();
+      let content: string;
+      try {
+        content = new TextDecoder("utf-8", { fatal: true }).decode(original);
+      } catch {
+        return {
+          kind: "binary",
+          path,
+          device: info.dev,
+          inode: info.ino,
+          mediaType: localFileMediaType(path, true),
+        };
+      }
+      if (content.includes("\0")) {
+        return {
+          kind: "binary",
+          path,
+          device: info.dev,
+          inode: info.ino,
+          mediaType: localFileMediaType(path, true),
+        };
+      }
+      return { kind: "text", content, hash: hash(original), mediaType: declaredMediaType };
+    } finally {
+      await handle.close();
+    }
+  }
   let original: Buffer | null;
   let mode = 0o600;
   try {
     const info = await lstat(path);
     if (!info.isFile() || info.nlink !== 1) throw new Error("仅支持普通文件，拒绝符号链接和硬链接");
-    if (info.size > MAX_FILE_BYTES) throw new Error("本地文件预览上限为 10 MiB；可使用外部应用或命令处理该文件");
     mode = info.mode & 0o777;
     original = await readFile(path);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT" && input.operation === "readOptional") return null;
     if ((error as NodeJS.ErrnoException).code !== "ENOENT" || input.operation !== "write") throw error;
     original = null;
-  }
-  if (input.operation === "read" || input.operation === "readOptional") {
-    if (!original) throw new Error("文件不存在");
-    const declaredMediaType = localFileMediaType(path, false);
-    let content: string | null = null;
-    if (!isBinaryFileMediaType(declaredMediaType)) {
-      try {
-        const decoded = new TextDecoder("utf-8", { fatal: true }).decode(original);
-        if (!decoded.includes("\0")) content = decoded;
-      } catch {
-        // Binary workspace files use the same authorized read boundary but never
-        // enter the text editor or UTF-8 decoding path.
-      }
-    }
-    if (content === null) {
-      return {
-        kind: "binary",
-        contentBase64: original.toString("base64"),
-        hash: hash(original),
-        mediaType: localFileMediaType(path, true),
-      };
-    }
-    if (original.byteLength > MAX_EDITABLE_FILE_BYTES)
-      throw new Error("文本编辑上限为 2 MiB；可使用外部应用或命令处理该文件");
-    return { kind: "text", content, hash: hash(original), mediaType: declaredMediaType };
   }
   if (input.operation === "delete") {
     if (!original) throw new Error("文件不存在");

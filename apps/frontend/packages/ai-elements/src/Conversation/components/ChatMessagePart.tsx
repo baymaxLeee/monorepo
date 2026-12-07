@@ -10,12 +10,14 @@ import { isFileUIPart, isReasoningFileUIPart, isToolUIPart } from "ai";
 import { SparklesIcon } from "lucide-react";
 import { lazy, memo, Suspense } from "react";
 
+import { FileTag } from "../../FileTag";
 import type {
   InteractionPresentationBinding,
   InteractionResponseController,
 } from "../hooks/useInteractionResponseController";
 import type { ChatUIMessage } from "../lib/chat-message";
-import { workspaceFileDisplayPath } from "../lib/workspace-file-path";
+import { conversationFileIdFromFilePart, documentIdFromFilePart, inlineFileUrl } from "../lib/file-parts";
+import { workspaceFileDisplayPath, workspaceFileRef } from "../lib/workspace-file-path";
 import { shallowEqualSnapshot, shallowEqualSnapshotList } from "./chat-render-cache";
 import { ChatCitedResponse } from "./ChatCitedResponse";
 import { ChatFileTag } from "./ChatFileTag";
@@ -139,6 +141,35 @@ export const ChatMessagePart = memo(function ChatMessagePart({
   }
 
   if (isFileUIPart(part)) {
+    if (variant === "user") {
+      const ref = workspaceFileRef(part);
+      const fileId = conversationFileIdFromFilePart(part);
+      const documentId = documentIdFromFilePart(part);
+      const inline = inlineFileUrl(part);
+      const filename = part.filename || ref?.split(/[\\/]/u).at(-1) || "附件";
+      const open = ref
+        ? onOpenWorkspaceFile
+          ? () => onOpenWorkspaceFile(ref)
+          : undefined
+        : fileId
+          ? onOpenFile
+            ? () => onOpenFile(fileId)
+            : undefined
+          : documentId
+            ? onOpenArtifact
+              ? () => onOpenArtifact(documentId)
+              : undefined
+            : inline && part.mediaType.startsWith("image/")
+              ? () => onOpenImage(partIndex)
+              : undefined;
+      return (
+        <FileTag
+          filename={filename}
+          path={ref ? workspaceFileDisplayPath(workspaceRoot, ref) : filename}
+          onOpen={open}
+        />
+      );
+    }
     return (
       <ChatMessageFilePart
         part={part}

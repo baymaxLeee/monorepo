@@ -126,6 +126,9 @@ function isAllowedArtifactSrc(src: string): boolean {
   if (src.startsWith("blob:")) {
     return true;
   }
+  if (/^app:\/\/platform\/__desktop_preview__\/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u.test(src)) {
+    return true;
+  }
   return isPublicHttpUrl(src);
 }
 

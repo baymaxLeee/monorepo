@@ -42,7 +42,6 @@ const partSchema = z.discriminatedUnion("type", [
 ]);
 
 function validateFileReference(part: Extract<LocalUserMessagePart, { type: "file" }>) {
-  if (!part.mediaType.toLowerCase().startsWith("image/")) throw new Error("本地模型附件必须是图片");
   if (/^[a-z][a-z\d+.-]*:/iu.test(part.ref) || /[\u0000-\u001f\u007f]/u.test(part.ref)) {
     throw new Error("本地附件文件引用无效");
   }

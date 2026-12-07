@@ -74,6 +74,88 @@ test("local assistant Markdown links open workspace previews", () => {
   expect(onOpenWorkspaceFile).toHaveBeenCalledWith("reports/demo.md");
 });
 
+test("persisted local user file parts render as the shared file tag", () => {
+  const onOpenWorkspaceFile = vi.fn();
+  render(
+    <ChatMessageView
+      {...props}
+      onOpenWorkspaceFile={onOpenWorkspaceFile}
+      message={{
+        id: "message",
+        role: "user",
+        parts: [
+          {
+            type: "file",
+            mediaType: "text/plain",
+            filename: "brief.txt",
+            url: "file:///Users/test/session/8ca949d0/brief.txt",
+          },
+          { type: "text", text: "读取这个文件的内容" },
+        ],
+      }}
+    />,
+  );
+  expect(screen.getByText("读取这个文件的内容")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "打开文件 brief.txt" }));
+  expect(onOpenWorkspaceFile).toHaveBeenCalledWith("/Users/test/session/8ca949d0/brief.txt");
+});
+
+test("local user image parts with a desktop ref render as a file tag", () => {
+  const onOpenWorkspaceFile = vi.fn();
+  render(
+    <ChatMessageView
+      {...props}
+      onOpenWorkspaceFile={onOpenWorkspaceFile}
+      message={{
+        id: "message",
+        role: "user",
+        parts: [
+          {
+            type: "file",
+            mediaType: "image/png",
+            filename: "photo.png",
+            url: "data:image/png;base64,cG5n",
+            providerMetadata: { desktop: { ref: "/private/attachments/photo.png" } },
+          },
+          { type: "text", text: "读取这个文件的内容" },
+        ],
+      }}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "打开文件 photo.png" }));
+  expect(onOpenWorkspaceFile).toHaveBeenCalledWith("/private/attachments/photo.png");
+  expect(screen.getByText("读取这个文件的内容")).toBeTruthy();
+});
+
+test("cloud and local user files share the same file tag interaction", () => {
+  const onOpenFile = vi.fn();
+  const fileId = "a".repeat(32);
+  render(
+    <ChatMessageView
+      {...props}
+      onOpenFile={onOpenFile}
+      message={{
+        id: "message",
+        role: "user",
+        parts: [
+          {
+            type: "file",
+            mediaType: "image/png",
+            filename: "image.png",
+            url: `/api/chat-server/conversations/conversation/files/${fileId}/content`,
+          },
+          { type: "text", text: "阅读理解这个图片的内容" },
+        ],
+      }}
+    />,
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "打开文件 image.png" }));
+  expect(onOpenFile).toHaveBeenCalledWith(fileId);
+  expect(screen.queryByText("附件无效")).toBeNull();
+  expect(screen.getByText("阅读理解这个图片的内容")).toBeTruthy();
+});
+
 test("a running tool opens and closes when it completes", async () => {
   const view = render(message(running));
   expect((await screen.findByRole("button", { name: /fetch\s*执行中/ })).getAttribute("aria-expanded")).toBe("true");
@@ -670,7 +752,7 @@ test("sources wait for the reply to finish and appear with feedback actions", ()
   expect(trigger.getAttribute("aria-expanded")).toBe("false");
 });
 
-test("a local image attachment renders and opens the shared preview without a cloud document ID", () => {
+test("a local image attachment uses the shared file tag and opens the preview", () => {
   const url = "data:image/png;base64,aGVsbG8=";
   render(
     <ChatMessageView
@@ -683,8 +765,8 @@ test("a local image attachment renders and opens the shared preview without a cl
       }}
     />,
   );
-  expect(screen.getByRole("img", { name: "local.png" }).getAttribute("src")).toBe(url);
-  fireEvent.click(screen.getByRole("button", { name: /local.png/ }));
+  const tag = screen.getByRole("button", { name: "打开文件 local.png" });
+  fireEvent.click(tag);
   expect(useChatStore.getState().imagePreview).toMatchObject({ open: true, images: [{ inlineUrl: url }] });
   useChatStore.getState().closeImagePreview();
 });

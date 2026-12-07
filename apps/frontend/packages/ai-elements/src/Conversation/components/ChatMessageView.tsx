@@ -143,9 +143,7 @@ export function ChatMessageView({
         data-slot="message-turn-content"
         className={cn("flex min-w-0 flex-col", isUser ? "ml-auto w-fit max-w-[80%] items-end" : "w-full items-stretch")}
       >
-        <MessageContent
-          className={cn(isUser ? "flex flex-wrap items-center gap-x-1 gap-y-2 leading-relaxed" : "w-full space-y-3")}
-        >
+        <MessageContent className={cn(isUser ? "flex flex-col items-start gap-2 leading-relaxed" : "w-full space-y-3")}>
           {showHeader && message.role === "assistant" && <TurnDuration durationMs={message.metadata?.durationMs} />}
           {visibleParts.map(
             (part, index) =>

@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
-import { lstat, mkdir, realpath, rename, rm, writeFile } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { constants } from "node:fs";
+import { lstat, mkdir, open, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { basename, isAbsolute, join, relative, resolve } from "node:path";
 
 import { z } from "zod";
 
@@ -48,10 +49,18 @@ export async function resolveAttachmentReference(input: {
   if (inWorkspace && input.protectedPaths.some((root) => within(root, canonical))) {
     throw new Error("不能引用桌面运行时的控制文件");
   }
-  const info = await lstat(canonical);
-  if (!info.isFile() || info.nlink !== 1) throw new Error("请选择普通文件");
-  if (info.size > MAX_FILE_BYTES) throw new Error("本地附件不能超过 10 MiB");
-  return canonical;
+  const handle = await open(canonical, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const info = await handle.stat();
+    if (!info.isFile() || info.nlink !== 1) throw new Error("请选择普通文件");
+    if (info.size > MAX_FILE_BYTES) throw new Error("本地附件不能超过 10 MiB");
+    if (inAttachmentStore) return canonical;
+    const bytes = await handle.readFile();
+    if (bytes.byteLength > MAX_FILE_BYTES) throw new Error("本地附件不能超过 10 MiB");
+    return storeAttachment(input.attachmentRoot, basename(canonical), bytes);
+  } finally {
+    await handle.close();
+  }
 }
 
 export async function storeAttachment(root: string, filename: string, bytes: Uint8Array) {

@@ -251,7 +251,7 @@ Provider 提供的来源由 `sendSources: true` 进入原生 parts；原生 cita
 
 | 情况 | 使用的原生表达 | 产品行为 |
 | --- | --- | --- |
-| 用户上传附件 | user `file` part | 上传/授权成功后发送稳定引用，由 context host adapter 决定模型读取方式 |
+| 用户上传附件 | user `file` part | 上传/授权成功后发送一个稳定引用；Cloud 与 Desktop 都用共享 `FileTag` 展示并进入各自受权文件面板，由 context host adapter 决定模型读取方式 |
 | 模型直接输出图片/文件 | assistant `file` part | 文件发布后展示预览/下载卡，保留 MIME、filename 和原生 metadata |
 | `generate_images` / `generate_video` 发布媒体 | 一个普通 `tool-*` 终态 `files[]` output + 每文件一个 `data-file` | 与其他产物使用同一文件结果；工具结果保留生命周期和诊断，预览只由 MIME 决定 |
 | 云端 `upload_artifacts` 发布产物 | 一个批量 `tool-*` 终态 output + 每文件一个 `data-file` | 工具结果保留调用、审批、失败与执行记录；成功文件在正文显示紧凑 file tag |
@@ -264,7 +264,9 @@ Provider 提供的来源由 `sendSources: true` 进入原生 parts；原生 cita
 
 当前发布入口接收 SDK data URL 或已有受权会话资源，拒绝任意远端 URL。后续 provider 如需 hosted output，必须提供可验证的来源与现有网络边界，不能凭模型给出的 URL 增加通用服务器代取能力。前端点击时经资源 owner 解析访问能力，复用图片、音视频、PDF 和文件工作区。刷新、链接过期和取消加载都有明确状态。实际存储、授权与字节交付遵循 [Files and assets](files-and-assets.md)，不在 Chat 增加第二套签名或文件数据库。
 
-`reasoning-file` 保留自己的 part 类型，放入推理披露区域。服务端从 provider 产生的 `providerReference` 按 provider 语义保存和投影，不当作公开下载地址；客户端提交的 user file 不得自带 providerReference 绕过会话文档授权，入口与 context host adapter 都拒绝。图片投影通过 Cloud 的 Knowledge/Storage 或 Desktop host 的受权读取生成模型输入，不把原始图片的 base64 写入 journal；journal 只保存稳定资源引用。模型上下文预算把图片作为媒体项独立预留，不把最后一跳的 base64 传输编码计作文本 token。工具、附件和文档来源可以引用同一不可变资源，UI 通过资源身份避免重复交付展示。
+`reasoning-file` 保留自己的 part 类型，放入推理披露区域。服务端从 provider 产生的 `providerReference` 按 provider 语义保存和投影，不当作公开下载地址；客户端提交的 user file 不得自带 providerReference 绕过会话文档授权，入口与 context host adapter 都拒绝。Desktop 的用户附件同样只持久化一个原生 file ref，不另写包含 `workspace_path` 的 UI text part；Desktop context host 在模型调用前才从该 ref 派生工具可用的路径提示，并只把图片 hydrate 为模型媒体输入。图片投影通过 Cloud 的 Knowledge/Storage 或 Desktop host 的受权读取生成模型输入，不把原始图片的 base64 写入 journal；journal 只保存稳定资源引用。模型上下文预算把图片作为媒体项独立预留，不把最后一跳的 base64 传输编码计作文本 token。工具、附件和文档来源可以引用同一不可变资源，UI 通过资源身份避免重复交付展示。
+
+附件 admission 大小与文件预览 transport 是两个边界。Desktop 继续在模型附件 admission 处执行文件大小限制；本地二进制预览不经 bridge 搬运完整 base64，而由主进程为 sandbox 已验证的 file identity 签发不透明 capability URL，并以 Range response 提供给共享 ArtifactPanel。capability 不暴露本地路径，绑定会话与 `device + inode`，身份变化、会话删除或登录 scope 变化后失效；文本编辑仍由独立的 2 MiB 上限保护。
 
 ### 9.3 给模型的多模态工具结果
 

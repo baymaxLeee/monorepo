@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { workspaceFileDisplayPath } from "./workspace-file-path";
+import { workspaceFileDisplayPath, workspaceFileRef } from "./workspace-file-path";
 
 test.each([
   ["/workspace", "reports/demo.md", "/workspace/reports/demo.md"],
@@ -11,4 +11,21 @@ test.each([
   [undefined, "reports/demo.md", "reports/demo.md"],
 ])("resolves %s and %s to %s", (workspaceRoot, workspacePath, expected) => {
   expect(workspaceFileDisplayPath(workspaceRoot, workspacePath)).toBe(expected);
+});
+
+test("resolves optimistic and persisted Desktop file references", () => {
+  expect(
+    workspaceFileRef({
+      type: "file",
+      mediaType: "image/png",
+      url: "/private/attachments/photo.png",
+      providerMetadata: { desktop: { ref: "/private/attachments/photo.png" } },
+    }),
+  ).toBe("/private/attachments/photo.png");
+  expect(workspaceFileRef({ type: "file", mediaType: "image/png", url: "file:///Users/test/My%20Photo.png" })).toBe(
+    "/Users/test/My Photo.png",
+  );
+  expect(workspaceFileRef({ type: "file", mediaType: "image/png", url: "https://example.com/photo.png" })).toBe(
+    undefined,
+  );
 });

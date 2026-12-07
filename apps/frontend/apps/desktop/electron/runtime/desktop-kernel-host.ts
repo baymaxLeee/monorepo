@@ -125,21 +125,28 @@ function assertFrozenDesktopProvider(
 }
 
 async function prepareDesktopContextFiles(messages: UIMessage[], signal: AbortSignal): Promise<UIMessage[]> {
-  const projectParts = async (parts: UIMessage["parts"]): Promise<UIMessage["parts"]> =>
-    Promise.all(
-      parts.map(async (part) => {
-        if (part.type === "steering-message") {
-          return { ...part, parts: await projectParts(part.parts as UIMessage["parts"]) } as typeof part;
-        }
-        if ((part.type !== "file" && part.type !== "reasoning-file") || part.url.startsWith("data:")) return part;
-        signal.throwIfAborted();
-        const path = part.url.startsWith("file:") ? fileURLToPath(part.url) : part.url;
-        const bytes = await readFile(path);
-        signal.throwIfAborted();
-        return { ...part, url: `data:${part.mediaType};base64,${bytes.toString("base64")}` };
-      }),
-    );
-  return Promise.all(messages.map(async (message) => ({ ...message, parts: await projectParts(message.parts) })));
+  const projectParts = async (parts: UIMessage["parts"], role: UIMessage["role"]): Promise<UIMessage["parts"]> =>
+    (
+      await Promise.all(
+        parts.map(async (part): Promise<UIMessage["parts"]> => {
+          if (part.type === "steering-message") {
+            return [{ ...part, parts: await projectParts(part.parts as UIMessage["parts"], "user") } as typeof part];
+          }
+          if ((part.type !== "file" && part.type !== "reasoning-file") || part.url.startsWith("data:")) return [part];
+          signal.throwIfAborted();
+          const path = part.url.startsWith("file:") ? fileURLToPath(part.url) : part.url;
+          const reference =
+            role === "user" ? [{ type: "text" as const, text: JSON.stringify({ workspace_path: path }) }] : [];
+          if (role === "user" && !part.mediaType.startsWith("image/")) return reference;
+          const bytes = await readFile(path);
+          signal.throwIfAborted();
+          return [...reference, { ...part, url: `data:${part.mediaType};base64,${bytes.toString("base64")}` }];
+        }),
+      )
+    ).flat();
+  return Promise.all(
+    messages.map(async (message) => ({ ...message, parts: await projectParts(message.parts, message.role) })),
+  );
 }
 
 /** Desktop transport/effect adapter. It owns no logical lifecycle. */

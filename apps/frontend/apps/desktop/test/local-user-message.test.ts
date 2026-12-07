@@ -31,10 +31,11 @@ describe("local user message admission", () => {
     expect(parseLocalUserMessageParts(parts)).toEqual(parts);
   });
 
-  test("ordinary files cannot enter the vision attachment path", () => {
-    expect(() =>
-      parseLocalUserMessageParts([{ type: "file", mediaType: "text/plain", ref: "/private/attachments/note.txt" }]),
-    ).toThrow("图片");
+  test("accepts ordinary file references for workspace-tool projection", () => {
+    const parts: LocalUserMessagePart[] = [
+      { type: "file", mediaType: "text/plain", filename: "note.txt", ref: "/private/attachments/note.txt" },
+    ];
+    expect(parseLocalUserMessageParts(parts)).toEqual(parts);
   });
 
   test("rejects remote, data and malformed attachment references", () => {
