@@ -9,6 +9,16 @@ test.each([
   ["example.ts", "const value = 'hello'", "const", "'hello'"],
   ["example.json", '{"enabled": true}', '"enabled"', "true"],
   ["example.py", 'return "hello"', "return", '"hello"'],
+  ["example.css", "body { color: red; }", "color", "red"],
+  ["example.less", "@primary: red; .box { color: @primary; }", "color", "red"],
+  ["example.sql", "SELECT 'active' FROM users;", "SELECT", "'active'"],
+  ["example.cpp", "bool ready = true;", "bool", "true"],
+  ["example.swift", 'let greeting = "hello"', "let", '"hello"'],
+  ["example.go", "func main() { return }", "func", "main"],
+  ["example.rs", "fn main() { let ready = true; }", "fn", "true"],
+  ["example.rb", 'def greet; puts "hello"; end', "def", '"hello"'],
+  ["example.zig", 'const std = @import("std"); pub fn main() void {}', "const", '"std"'],
+  ["example.ex", 'def greet, do: "hello"', "def", '"hello"'],
 ])("renders distinct syntax tokens in %s", async (fileName, value, first, second) => {
   const { container } = render(<CodeEditor fileName={fileName} value={value} />);
   await waitFor(() => {

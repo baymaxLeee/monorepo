@@ -22,7 +22,7 @@ export interface CodeEditorProps {
   /**
    * @zh 文件名
    * @default ""
-   * @description 用于推断语言高亮，例如 `.ts`、`.json`、`.md`
+   * @description 用于从 CodeMirror 语言注册表推断并按需加载语法高亮，例如 `.ts`、`.css`、`.sql`、`.cpp`、`.go`、`.rs`；也支持 `Dockerfile` 等约定文件名
    */
   fileName?: string;
   /**

@@ -65,9 +65,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   onChangeRef.current = onChange;
   onSaveRef.current = onSave;
 
-  const createEditorState = (doc: string, name: string, nextReadOnly: boolean) => {
-    const language = getLanguageExtension(name, langMapExtensions) ?? [];
-
+  const createEditorState = (doc: string, nextReadOnly: boolean) => {
     return EditorState.create({
       doc,
       extensions: [
@@ -85,7 +83,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
           }
         }),
         saveKeymapRef.current,
-        langCompartmentRef.current.of(language),
+        langCompartmentRef.current.of([]),
         pluginCompartmentRef.current.of(extensions),
         readOnlyCompartmentRef.current.of(nextReadOnly ? EditorState.readOnly.of(true) : []),
       ],
@@ -128,7 +126,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
 
     if (cacheKey === null) {
       activeFileIdRef.current = null;
-      view.setState(createEditorState("", "", readOnly));
+      view.setState(createEditorState("", readOnly));
       return;
     }
 
@@ -148,7 +146,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       return;
     }
 
-    view.setState(createEditorState(value, fileName, readOnly));
+    view.setState(createEditorState(value, readOnly));
   }, [cacheKey, fileName, langMapExtensions, readOnly, value]);
 
   useEffect(() => {
@@ -174,10 +172,21 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       return;
     }
 
-    const language = getLanguageExtension(fileName, langMapExtensions) ?? [];
-    view.dispatch({
-      effects: langCompartmentRef.current.reconfigure(language),
-    });
+    let cancelled = false;
+    void getLanguageExtension(fileName, langMapExtensions)
+      .then((language) => {
+        if (cancelled || view !== viewRef.current) return;
+        view.dispatch({
+          effects: langCompartmentRef.current.reconfigure(language ?? []),
+        });
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) console.error(`Failed to load syntax highlighting for ${fileName}`, error);
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [cacheKey, fileName, langMapExtensions]);
 
   useEffect(() => {
