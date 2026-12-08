@@ -21,7 +21,7 @@
    transport 客户端把 `user_id/org_id` 当 query/body 传，已出现传错（chat 把 `userId`
    塞进期望 `orgId` 的位置；knowledge 传 `user_id` 给期望 `org_id` 的路由）。
 
-## 业内最佳实践对齐（plan skill 强制）
+## 业内最佳实践对齐
 
 - **Zero-trust 网关身份传播**：认证只在网关做一次 → 网关剥离入站身份头防伪造 →
   注入可信头（`X-User-Id` + `X-User-Roles`）→ 下游只信 header、不再验 JWT，据此做授权。

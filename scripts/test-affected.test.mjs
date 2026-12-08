@@ -101,7 +101,7 @@ test("shared workspace changes select transitive consumers without unrelated app
 });
 
 test("agent tooling changes run tooling checks while ordinary docs remain free", () => {
-  assert.deepEqual(affectedSelections([".agents/skills/plan/SKILL.md"], targets, root), ["tooling"]);
+  assert.deepEqual(affectedSelections([".agents/skills/refactor/SKILL.md"], targets, root), ["tooling"]);
 });
 
 test("diff includes deleted paths, staged edits, unstaged edits and untracked files", (t) => {

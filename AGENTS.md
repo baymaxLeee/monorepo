@@ -84,13 +84,12 @@ closer AGENTS file. See the
 | Registry mirror failure / domestic publish | [tooling](scripts/AGENTS.md) -> [registry recovery](infra/single-vps/README.md#recover-a-failed-cross-region-mirror) |
 | Repository scripts/CI/test tooling | [tooling](scripts/AGENTS.md) |
 | Architecture/business documentation | [documentation rules](docs/AGENTS.md) -> [current specs](docs/index.md) |
-| Design/architecture/review/refactor/non-trivial planning | [plan skill](.agents/skills/plan/SKILL.md) |
-| Full-stack feature | [full-stack playbook](.agents/playbooks/full-stack-feature.md) |
+| Introducing, selecting or replacing a technology | Start with [tech-research](.agents/skills/tech-research/SKILL.md) |
+| Refactoring an existing implementation or architecture | [refactor skill](.agents/skills/refactor/SKILL.md) |
+| Full-stack feature | [backend](apps/backend/AGENTS.md), [contracts](schemas/AGENTS.md), [frontend](apps/frontend/AGENTS.md) |
 | New service / MFE | [service](.agents/playbooks/new-microservice.md) / [MFE](.agents/playbooks/new-mfe.md) |
-| Cross-service refactor | [refactor playbook](.agents/playbooks/cross-service-refactor.md) |
 | Chat stream or custom `data-*`/`onData` | [stream contract](schemas/streaming/chat-uimessage-stream.md) |
 | Behavior/config/contract/lifecycle change | [change verification](.agents/playbooks/change-verification.md) |
-| Unclear edit scope | [scope guidance](.agents/scopes/default.yaml) |
 
 ## Repository-wide invariants
 
@@ -143,7 +142,7 @@ complete code gate for the pushed SHA. Runner/discovery changes that
 can alter every suite require root `just test`; repository-wide quality-policy
 changes require root `just lint`; contract changes require `just sync` plus
 producer and consumer verification. Multi-phase work follows the
-[completion review](.agents/playbooks/completion-review.md).
+[completion review](.agents/playbooks/change-verification.md#完成时核对).
 
 Reuse passing checks until affected code changes. Missing dependencies, skipped
 tests and absent suites are unverified, never passes. Distinguish tests, lint,

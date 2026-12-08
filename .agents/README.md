@@ -6,15 +6,10 @@ exposes the project graph without source dumps.
 
 - `skills/`: tool-independent workflows, loaded for matching tasks.
 - `playbooks/`: implementation and verification routes.
-- `scopes/`: scope guidance subordinate to the authorized task.
-- `subagents/`: optional mechanical, exploration and review briefs.
-- `tasks/`: gitignored current working state for long tasks.
 
 One primary agent owns a feature. Helpers receive bounded tasks, explicit files
 and return compact results. Concurrent writers may need isolated worktrees.
 
-Keep one current task plan with objective, scope, progress, decisions and
-validation gaps; replace stale state. Task notes are not architecture docs.
 Current specifications live behind [docs/index.md](../docs/index.md).
 
 Agents load hierarchical AGENTS files. Current Claude

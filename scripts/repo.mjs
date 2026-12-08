@@ -141,7 +141,7 @@ export function checkRepository(root) {
     ],
     {
       cwd: root,
-      exclude: [".agents/tasks/**", "docs/plans/**", "docs/baselines/**", "docs/阶段性进展/**", "docs/**/*-plan.md"],
+      exclude: ["docs/plans/**", "docs/baselines/**", "docs/阶段性进展/**", "docs/**/*-plan.md"],
     },
   );
   return [...graphErrors(discoverProjects(root)), ...navigationErrors(root, files)];

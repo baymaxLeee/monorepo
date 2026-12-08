@@ -46,10 +46,8 @@ age.key
 recovery.key
 *.agekey
 
-# Worktrees & agent runtime
+# Worktrees
 .worktrees/
-.agents/tasks/*/
-!.agents/tasks/_template/
 
 apps/test
 

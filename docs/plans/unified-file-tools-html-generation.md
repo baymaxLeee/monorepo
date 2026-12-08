@@ -139,7 +139,7 @@ primary proves independent outputs exceed its practical budget
 
 ## 实现后审查
 
-- 从 `.agents/playbooks/cross-service-refactor.md` 重新核对服务边界：Chat 只通过
+- 从 `.agents/skills/refactor/SKILL.md` 重新核对服务边界：Chat 只通过
   transport 调用 Knowledge/Executor，Executor worker 只写调用方创建的 change set。
 - 全仓检索旧工具、task type、compiler、verification state、delivery status 及其调用者；
   运行时代码和 streaming 契约均已清除，旧 ADR 明确标记由 ADR-0055 supersede。

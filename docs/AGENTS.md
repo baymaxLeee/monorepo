@@ -17,6 +17,6 @@ Do not append revision logs, overrides or a second architecture manual.
 - Plans, baselines and progress notes are opt-in history. Read only relevant
   current topics; do not load chronological history to reconstruct current rules.
 - Multi-phase work follows the current
-  [completion playbook](../.agents/playbooks/completion-review.md), not ADR logs.
+  [completion playbook](../.agents/playbooks/change-verification.md#完成时核对), not ADR logs.
 - Verify links, commands and consistency; run `just check-repo`.
   Documentation-only work does not require application tests or builds.

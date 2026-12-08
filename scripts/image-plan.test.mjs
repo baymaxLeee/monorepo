@@ -106,7 +106,7 @@ test("quality and instruction configuration reuse every immutable image", () => 
     ".pre-commit-config.yaml",
     "AGENTS.md",
     "apps/frontend/AGENTS.md",
-    ".agents/skills/plan/SKILL.md",
+    ".agents/skills/refactor/SKILL.md",
     ".cursor/mcp.json",
   ]) {
     const plan = imagePlan([file]);
