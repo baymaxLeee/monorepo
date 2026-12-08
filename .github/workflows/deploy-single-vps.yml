@@ -10,7 +10,7 @@ name: deploy-single-vps
 # Secrets model: the VPS assembles its own compose `.env` (see docs/ADR/0031),
 # so CI ships NO application secrets — it only needs SSH access. Postgres
 # passwords are generated on the VPS; operator secrets are decrypted on the VPS
-# from the committed, SOPS-encrypted infra/single-vps/secrets.sops.env.
+# from the committed, SOPS-encrypted operator secret files in infra/single-vps.
 #
 # Prerequisites (set ONCE in repo Settings → Secrets and variables → Actions):
 #   secrets.VPS_HOST         — public IP or hostname of the VPS
@@ -134,7 +134,7 @@ jobs:
           RESET_DATA: ${{ inputs.reset_data || 'false' }}
         run: |
           # deploy.sh rsyncs the ops files (incl. the SOPS-encrypted
-          # secrets.sops.env) and runs render-env.sh on the VPS, which
+          # operator secret files) and runs render-env.sh on the VPS, which
           # generates the internal Postgres passwords and decrypts the
           # operator secrets with the VPS-local age key. No secrets here.
           ./infra/single-vps/deploy.sh "${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}"

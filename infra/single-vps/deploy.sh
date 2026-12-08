@@ -5,7 +5,7 @@
 # this script ships NO plaintext secrets. It only:
 #   - passes IMAGE_REGISTRY / IMAGE_TAG / PUBLIC_PORT / PUBLIC_GATEWAY_URL through the environment
 #   - rsyncs the ops files (compose + render-env.sh + the SOPS-encrypted
-#     secrets.sops.env) to the VPS
+#     operator secret files) to the VPS
 #   - runs render-env.sh on the VPS (generates internal secrets, decrypts the
 #     operator secrets with the VPS-local age key) then `docker compose up`
 #
@@ -15,7 +15,8 @@
 #
 # Prereqs:
 #   - VPS bootstrapped (bootstrap.sh: installs docker + sops/age + age key)
-#   - infra/single-vps/secrets.sops.env exists and is committed (see .example)
+#   - infra/single-vps/secrets.sops.env and ai-gateway.secrets.sops.env exist
+#     and are committed (see their .example templates)
 #   - SSH key auth to the VPS
 #   - images for IMAGE_TAG built and pushed
 #
@@ -61,11 +62,13 @@ case "${PUBLIC_GATEWAY_URL}" in
         ;;
 esac
 
-if [ ! -f "${HERE}/secrets.sops.env" ]; then
-    echo "✗ ${HERE}/secrets.sops.env missing." >&2
-    echo "  Create it once with sops (see secrets.sops.env.example), then commit it." >&2
-    exit 1
-fi
+for secrets_file in secrets.sops.env ai-gateway.secrets.sops.env; do
+    if [ ! -f "${HERE}/${secrets_file}" ]; then
+        echo "✗ ${HERE}/${secrets_file} missing." >&2
+        echo "  Create it once with sops (see ${secrets_file}.example), then commit it." >&2
+        exit 1
+    fi
+done
 
 echo "→ syncing infra/single-vps → ${REMOTE}:${DEPLOY_DIR}"
 ssh "${REMOTE}" "mkdir -p ${DEPLOY_DIR}"
@@ -85,6 +88,7 @@ rsync -avz --delete \
     --include='clickhouse-low-memory.xml' \
     --include='clickhouse-users.xml' \
     --include='secrets.sops.env' \
+    --include='ai-gateway.secrets.sops.env' \
     --include='README.md' \
     --exclude='*' \
     "${HERE}/" "${REMOTE}:${DEPLOY_DIR}/"

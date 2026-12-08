@@ -16,6 +16,9 @@ test("Single-VPS exposes one full-volume reset and no Admin/IAM preservation pat
   assert.match(reset, /down -v --remove-orphans/);
   assert.doesNotMatch(reset, /docker\s+(?:image|system)\s+prune|docker\s+rmi|--rmi/);
   assert.match(deploy, /RESET_DATA/);
+  assert.match(deploy, /--include='secrets\.sops\.env'/);
+  assert.match(deploy, /--include='ai-gateway\.secrets\.sops\.env'/);
+  assert.match(deploy, /for secrets_file in secrets\.sops\.env ai-gateway\.secrets\.sops\.env/);
   assert.match(workflow, /reset_data:/);
   assert.doesNotMatch(combined, /RESET_APPLICATION_DATA|reset_application_data/);
   assert.doesNotMatch(combined, /preserv(?:e|es|ing).*(?:Admin|IAM)/i);
