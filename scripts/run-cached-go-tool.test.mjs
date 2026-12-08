@@ -8,41 +8,34 @@ import { test } from "node:test";
 test("cached Go tools build offline and execute from the caller directory", (t) => {
   const root = mkdtempSync(join(tmpdir(), "cached-go-tool-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  const fakeRoot = join(root, "goroot");
-  const fakeBin = join(root, "bin");
   const cache = join(root, "gomodcache");
   const caller = join(root, "caller");
   const module = "example.com/tool";
   const packageName = `${module}/cmd/tool`;
   const version = "v1.2.3";
-  const log = join(root, "tool.log");
-  mkdirSync(join(fakeRoot, "bin"), { recursive: true });
-  mkdirSync(fakeBin, { recursive: true });
   mkdirSync(join(cache, `${module}@${version}`, "cmd/tool"), { recursive: true });
   mkdirSync(caller);
+  writeFileSync(join(cache, `${module}@${version}`, "go.mod"), `module ${module}\n\ngo 1.22\n`);
+  writeFileSync(
+    join(cache, `${module}@${version}`, "cmd/tool/main.go"),
+    `package main
 
-  const fakeGo = `#!/usr/bin/env bash
-set -euo pipefail
-if [ "$1" = env ] && [ "$2" = GOROOT ]; then printf '%s\\n' "$FAKE_GOROOT"; exit 0; fi
-if [ "$1" = env ] && [ "$2" = GOMODCACHE ]; then printf '%s\\n' "$FAKE_GOMODCACHE"; exit 0; fi
-if [ "$1" = build ]; then
-  shift
-  test "$1" = -o
-  output="$2"
-  cat > "$output" <<'TOOL'
-#!/usr/bin/env bash
-printf '%s|%s\\n' "$PWD" "$*" > "$TOOL_LOG"
-TOOL
-  chmod +x "$output"
-  exit 0
-fi
-echo "unexpected go invocation: $*" >&2
-exit 1
-`;
-  for (const path of [join(fakeBin, "go"), join(fakeRoot, "bin/go")]) {
-    writeFileSync(path, fakeGo);
-    chmodSync(path, 0o755);
-  }
+import (
+  "fmt"
+  "os"
+  "runtime/debug"
+  "strings"
+)
+
+func main() {
+  info, ok := debug.ReadBuildInfo()
+  if !ok { panic("missing build info") }
+  cwd, err := os.Getwd()
+  if err != nil { panic(err) }
+  fmt.Printf("%s|%s|%s\\n", info.Main.Version, cwd, strings.Join(os.Args[1:], " "))
+}
+`,
+  );
 
   const result = spawnSync(
     "bash",
@@ -52,15 +45,14 @@ exit 1
       encoding: "utf8",
       env: {
         ...process.env,
-        PATH: `${fakeBin}:${process.env.PATH}`,
-        FAKE_GOROOT: fakeRoot,
-        FAKE_GOMODCACHE: cache,
-        TOOL_LOG: log,
+        GOMODCACHE: cache,
+        GOPROXY: "off",
+        GOSUMDB: "off",
       },
     },
   );
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(readFileSync(log, "utf8"), `${realpathSync(caller)}|generate --flag\n`);
+  assert.equal(result.stdout, `${version}|${realpathSync(caller)}|generate --flag\n`);
 });
 
 test("uncached Go tools use reachable proxy and checksum mirrors", (t) => {

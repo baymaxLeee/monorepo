@@ -31,14 +31,13 @@ cached_module="${module_cache}/${module}@${version}"
 if [ -d "${cached_module}" ]; then
   tool_dir="$(mktemp -d)"
   trap 'rm -rf "${tool_dir}"' EXIT
-  if [ "${package}" = "${module}" ]; then
-    tool_package="."
-  else
-    tool_package="./${package#"${module}"/}"
-  fi
   (
-    cd "${cached_module}"
-    GOWORK=off GOTOOLCHAIN=local "${go_bin}" build -o "${tool_dir}/tool" "${tool_package}"
+    cd "${tool_dir}"
+    GOWORK=off GOTOOLCHAIN=local "${go_bin}" mod init example.com/monorepo/cached-tool-runner >/dev/null
+    GOWORK=off GOTOOLCHAIN=local "${go_bin}" mod edit \
+      "-require=${module}@${version}" \
+      "-replace=${module}=${cached_module}"
+    GOWORK=off GOTOOLCHAIN=local "${go_bin}" build -mod=mod -o "${tool_dir}/tool" "${package}"
   )
   cd "${caller_dir}"
   exec "${tool_dir}/tool" "$@"
