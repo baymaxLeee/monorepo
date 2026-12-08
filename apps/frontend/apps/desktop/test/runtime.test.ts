@@ -1887,64 +1887,68 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
 
   it("executes model-visible read, CAS overwrite, and patch tools through the Seatbelt file worker", async () => {
     const requests: InferenceRequest[] = [];
+    const events: DesktopEvent[] = [];
     const alphaHash = createHash("sha256").update("alpha\n").digest("hex");
-    const f = await fixture(async (request) => {
-      requests.push(request);
-      switch (requests.length) {
-        case 1:
-          return reply([
-            {
-              type: "tool-call",
-              toolCallId: "seed-file",
-              toolName: "bash",
-              input: JSON.stringify({ command: "printf 'alpha\\n' > notes.txt" }),
-            },
-          ]);
-        case 2:
-          return reply([
-            {
-              type: "tool-call",
-              toolCallId: "read-alpha",
-              toolName: "read_file",
-              input: JSON.stringify({ path: "notes.txt" }),
-            },
-          ]);
-        case 3:
-          return reply([
-            {
-              type: "tool-call",
-              toolCallId: "overwrite-beta",
-              toolName: "write_file",
-              input: JSON.stringify({
-                path: "notes.txt",
-                content: "beta\n",
-                mode: "overwrite",
-                expected_sha256: alphaHash,
-              }),
-            },
-          ]);
-        case 4:
-          return reply([
-            {
-              type: "tool-call",
-              toolCallId: "read-beta",
-              toolName: "read_file",
-              input: JSON.stringify({ path: "notes.txt" }),
-            },
-          ]);
-        case 5:
-          return reply([
-            {
-              type: "tool-call",
-              toolCallId: "patch-gamma",
-              toolName: "apply_patch",
-              input: JSON.stringify("*** Begin Patch\n*** Update File: notes.txt\n@@\n-beta\n+gamma\n*** End Patch"),
-            },
-          ]);
-        default:
-          return reply(text());
-      }
-    });
+    const f = await fixture(
+      async (request) => {
+        requests.push(request);
+        switch (requests.length) {
+          case 1:
+            return reply([
+              {
+                type: "tool-call",
+                toolCallId: "seed-file",
+                toolName: "bash",
+                input: JSON.stringify({ command: "printf 'alpha\\n' > notes.txt" }),
+              },
+            ]);
+          case 2:
+            return reply([
+              {
+                type: "tool-call",
+                toolCallId: "read-alpha",
+                toolName: "read_file",
+                input: JSON.stringify({ path: "notes.txt" }),
+              },
+            ]);
+          case 3:
+            return reply([
+              {
+                type: "tool-call",
+                toolCallId: "overwrite-beta",
+                toolName: "write_file",
+                input: JSON.stringify({
+                  path: "notes.txt",
+                  content: "beta\n",
+                  mode: "overwrite",
+                  expected_sha256: alphaHash,
+                }),
+              },
+            ]);
+          case 4:
+            return reply([
+              {
+                type: "tool-call",
+                toolCallId: "read-beta",
+                toolName: "read_file",
+                input: JSON.stringify({ path: "notes.txt" }),
+              },
+            ]);
+          case 5:
+            return reply([
+              {
+                type: "tool-call",
+                toolCallId: "patch-gamma",
+                toolName: "apply_patch",
+                input: JSON.stringify("*** Begin Patch\n*** Update File: notes.txt\n@@\n-beta\n+gamma\n*** End Patch"),
+              },
+            ]);
+          default:
+            return reply(text());
+        }
+      },
+      { emit: (event) => events.push(event) },
+    );
 
     await f.runtime.send(f.sessionSnapshot.id, user("safely update the file"), randomUUID());
     const completed = await done(f.runtime, f.sessionSnapshot.id);
@@ -1954,6 +1958,24 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     expect(JSON.stringify(requests[2].options.prompt)).toContain(alphaHash);
     expect(JSON.stringify(requests[2].options.prompt)).toContain("alpha");
     expect(await readFile(join(f.sessionSnapshot.workspace, "notes.txt"), "utf8")).toBe("gamma\n");
+    const files = completed.messages.flatMap((message) => message.parts).filter((part) => part.type === "data-file");
+    expect(files).toMatchObject([{ data: { workspace_path: "notes.txt", updated: true } }]);
+    const liveFiles = events.flatMap((event) =>
+      event.type === "stream" && event.chunk?.type === "data-file" ? [event.chunk] : [],
+    );
+    expect(liveFiles).toHaveLength(2);
+    expect(liveFiles[0]?.id).toEqual(liveFiles[1]?.id);
+    expect(liveFiles[1]).toEqual(files[0]);
+    const file = liveFiles[1]!.data as { workspace_path: string };
+    const read = await f.runtime.file(completed.id, { operation: "read", path: file.workspace_path });
+    expect(read).toMatchObject({ content: "gamma\n" });
+    await f.runtime.file(completed.id, {
+      operation: "write",
+      path: file.workspace_path,
+      expectedHash: createHash("sha256").update("gamma\n").digest("hex"),
+      content: "user edit",
+    });
+    expect(await readFile(join(completed.workspace, "notes.txt"), "utf8")).toBe("user edit");
     expect(JSON.stringify(completed.messages)).toContain('"type":"tool-read_file"');
     expect(JSON.stringify(completed.messages)).toContain('"type":"tool-write_file"');
     expect(JSON.stringify(completed.messages)).toContain('"type":"tool-apply_patch"');

@@ -104,3 +104,31 @@ test("all artifact-producing tools project the same files output into persistent
     [{ type: "data-file", id: video.file_id, data: video }],
   );
 });
+
+test("Desktop write projection requires an in-workspace committed revision", () => {
+  const local = { root: "/workspace", tool: "write_file" };
+  const project = (path: string, sha256 = "b".repeat(64)) =>
+    fileDataChunks(
+      {
+        type: "tool-output-available",
+        toolCallId: "write",
+        output: { ok: true, status: "completed", data: { path, sha256, created: true } },
+      },
+      local,
+    );
+  assert.deepEqual(project("/workspace-other/report.md"), []);
+  assert.deepEqual(project("/workspace/../outside.md"), []);
+  assert.deepEqual(project("/workspace/report.md", "invalid"), []);
+  const [part] = project("/workspace/report.md");
+  assert.ok(part?.type === "data-file");
+  assert.match(part.id!, /^[a-f0-9]{32}$/);
+  assert.deepEqual(part.data, {
+    file_id: part.id,
+    workspace_path: "report.md",
+    filename: "report.md",
+    title: "report.md",
+    media_type: "text/markdown",
+    updated: false,
+    etag: `"${"b".repeat(32)}"`,
+  });
+});

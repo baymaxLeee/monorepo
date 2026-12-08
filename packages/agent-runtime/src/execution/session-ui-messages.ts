@@ -45,6 +45,7 @@ export interface RuntimeInteractionPresentationBinding {
 }
 
 export interface SessionUIMessageProjectionOptions {
+  readonly localWorkspaceRoot?: string;
   readonly providerForRevision?: (revision: number) => string | undefined;
   readonly resolveUserFileUrl?: (part: Extract<UserPart, { readonly kind: "file" }>) => string | undefined;
   readonly resolveContentFileUrl?: (part: ContentPartRow) => string | undefined;
@@ -310,9 +311,19 @@ function contentParts(row: ContentPartRow, options: SessionUIMessageProjectionOp
   return row.fallbackText === undefined ? [] : [{ type: "text", text: row.fallbackText }];
 }
 
-function companionParts(call: CallRow): RuntimeUIMessage["parts"] {
+function companionParts(call: CallRow, options: SessionUIMessageProjectionOptions): RuntimeUIMessage["parts"] {
   if (call.status !== "settled") return [];
   const metadata = call.capability.metadata;
+  const localWrite =
+    options.localWorkspaceRoot &&
+    call.executionOwner === "runtime" &&
+    metadata?.agent &&
+    typeof metadata.agent === "object" &&
+    "source" in metadata.agent &&
+    metadata.agent.source === "builtin" &&
+    ["write_file", "apply_patch"].includes(call.capability.name)
+      ? { root: options.localWorkspaceRoot, tool: call.capability.name }
+      : undefined;
   return [
     ...projectToolSources(metadata, call.output).map((source): RuntimeUIMessage["parts"][number] =>
       source.sourceType === "url"
@@ -331,17 +342,24 @@ function companionParts(call: CallRow): RuntimeUIMessage["parts"] {
             providerMetadata: source.providerMetadata,
           },
     ),
-    ...fileDataChunks({
-      type: "tool-output-available",
-      toolCallId: call.callId,
-      output: call.output,
-      toolMetadata: metadata as JSONObject,
-    }).map((chunk) => chunk as RuntimeUIMessage["parts"][number]),
+    ...fileDataChunks(
+      {
+        type: "tool-output-available",
+        toolCallId: call.callId,
+        output: call.output,
+        toolMetadata: metadata as JSONObject,
+      },
+      localWrite,
+    ).map((chunk) => chunk as RuntimeUIMessage["parts"][number]),
   ];
 }
 
 /** Tool citations use their first appearance in the Turn, including provider citations. */
-function turnCompanions(view: SessionView, turnId: string): Map<string, RuntimeUIMessage["parts"]> {
+function turnCompanions(
+  view: SessionView,
+  turnId: string,
+  options: SessionUIMessageProjectionOptions,
+): Map<string, RuntimeUIMessage["parts"]> {
   const native = Object.values(view.contentParts)
     .filter((row) => row.kind === "source" && contentPartTurn(view, row) === turnId)
     .sort((a, b) => a.introducedAt - b.introducedAt || a.introducedIndex - b.introducedIndex);
@@ -364,7 +382,7 @@ function turnCompanions(view: SessionView, turnId: string): Map<string, RuntimeU
     }
     result.set(
       call.callId,
-      companionParts(call).filter((part) => {
+      companionParts(call, options).filter((part) => {
         if (!("sourceId" in part)) return true;
         if (seen.has(part.sourceId)) return false;
         seen.add(part.sourceId);
@@ -468,7 +486,7 @@ export function projectSessionUIMessages(
         });
       }
     }
-    const companions = turnCompanions(view, turn.turnId);
+    const companions = turnCompanions(view, turn.turnId, options);
     for (const call of Object.values(view.calls)) {
       if (callTurn(view, call) !== turn.turnId || call.outcome === "abandoned") continue;
       const parts = [toolPart(view, call), ...(companions.get(call.callId) ?? [])];
@@ -817,8 +835,8 @@ export function* committedSessionChunks(
           providerMetadata: part.resultProviderMetadata,
         };
       if (part.state === "output-denied") yield { type: "tool-output-denied", toolCallId: call.callId };
-      if (companionParts(call).length === 0) continue;
-      companions ??= turnCompanions(view, turnId);
+      if (companionParts(call, options).length === 0) continue;
+      companions ??= turnCompanions(view, turnId, options);
       for (const companion of companions.get(call.callId) ?? []) {
         if (
           companion.type === "source-url" ||

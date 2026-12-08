@@ -71,11 +71,9 @@ export function renderExecutionEnvironment(environment: ExecutionEnvironment): s
   const body = [
     escapeXmlText(JSON.stringify(environment)),
     environment.deliverables === "workspace-reference"
-      ? "For each completed requested deliverable, include a Markdown link in the final response using ./ followed by its workspace-relative path."
-      : null,
-  ]
-    .filter((line): line is string => line !== null)
-    .join("\n");
+      ? "Completed workspace writes from write_file and apply_patch appear as openable files automatically. For deliverables created by shell commands, include a Markdown link using ./ followed by the workspace-relative path."
+      : "Use upload_artifacts for requested workspace deliverables that have not yet been published. Report delivery after publication succeeds. Generated media is already published.",
+  ].join("\n");
   return xmlSection(INSTRUCTION_SECTION_TAGS.executionEnvironment, body)!;
 }
 

@@ -1008,7 +1008,9 @@ export class DesktopSessionManager {
           Object.assign(sessionSnapshot, this.store.snapshot(sessionSnapshot.id, view));
           this.save(sessionSnapshot);
         }
-        for (const chunk of committedSessionChunks(line, view, sessionSnapshot.turnId!)) {
+        for (const chunk of committedSessionChunks(line, view, sessionSnapshot.turnId!, {
+          localWorkspaceRoot: sessionSnapshot.workspace,
+        })) {
           if (chunk.type === "steering-message")
             sessionSnapshot.pendingInputs = projectPendingInputs(view, sessionSnapshot.turnId ?? undefined);
           this.emitStreamChunk(sessionSnapshot.id, chunk);

@@ -39,7 +39,7 @@ test("invalid environment facts fail before a model call", () => {
   );
 });
 
-test("local workspace deliverables require relative Markdown links", () => {
+test("execution guidance describes each host’s file delivery boundary", () => {
   const rendered = attachExecutionEnvironment("core", {
     ...environment,
     location: "local",
@@ -52,7 +52,8 @@ test("local workspace deliverables require relative Markdown links", () => {
     },
     deliverables: "workspace-reference",
   });
-  assert.match(rendered, /Markdown link/u);
+  assert.match(rendered, /write_file and apply_patch appear as openable files/u);
+  assert.match(rendered, /deliverables created by shell commands, include a Markdown link/u);
   assert.match(rendered, /workspace-relative path/u);
-  assert.doesNotMatch(attachExecutionEnvironment("core", environment), /workspace-relative path/u);
+  assert.match(attachExecutionEnvironment("core", environment), /upload_artifacts/u);
 });

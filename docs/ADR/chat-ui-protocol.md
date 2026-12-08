@@ -53,7 +53,7 @@ SDK API 与协议机制属于官方能力。下文的权限校验、文件发布
 | 权威历史与分支 | PostgreSQL 保存 UIMessage journal、父子分支、selected leaf 与单调 history revision；编辑、重新生成、工具续跑和历史选择是不同操作。 |
 | schema 与交互响应 | [共享 metadata/data schema](../../schemas/streaming/chat-ui.ts) 经 `just sync` 生成双端校验器，与 SDK `validateUIMessages` 校验结构；[Session response machine](../../packages/agent-runtime/src/session/machine/responses.ts) 持有不可变 subject、响应 schema、去重与 settlement，Cloud/Desktop 只提交结构化 command。 |
 | 来源与引用 | 搜索 ToolOutcome 保留给模型并投影原生 source part；正文消费原生 citations。文档来源只通过 workspace ACL resolver 和 journal 关系生成可打开链接。 |
-| 文件与产物 | 原生 `file`/`reasoning-file` 发布为受权会话资源；两端生成媒体和云端 `upload_artifacts` 结果逐文件投影为持久 `data-file`，图片点击后进入共享 ImagePreview，其他文件进入对应 ArtifactPanel。Desktop 其他文件直接保留在用户选择的本地 workspace，终答中的 `./` 相对 Markdown 链接由本地 workspace opener 打开。任意远程 URL 不由 Chat 代取。 |
+| 文件与产物 | 原生 `file`/`reasoning-file` 发布为受权会话资源；两端生成媒体和云端 `upload_artifacts` 结果逐文件投影为持久 `data-file`，图片点击后进入共享 ImagePreview，其他文件进入对应 ArtifactPanel。Desktop 从已提交的 write_file 和 apply_patch 结果生成本地工作区文件标签，终答中的 `./` 相对 Markdown 链接由本地 workspace opener 打开。任意远程 URL 不由 Chat 代取。 |
 | 工具生命周期 | static/dynamic、preliminary、provider-executed、审批和 client tool 使用 SDK 原生状态；业务 ToolOutcome 只承载业务成功/失败数据。委派工具返回任务受理、等待或中断结果。 |
 | 并发与持久化 | `(conversation_id, request_id)` 和完整请求指纹绑定逻辑操作；claim 锁定 revision。工具终态、assistant 消息、run、selected leaf 和 lease 由同一个幂等 finalizer 事务提交。 |
 | 恢复与取消 | subscriber 断开后云端宿主继续执行 Turn，active hub 继续接收输出；前端先 replay materialized active snapshot 并接 live tail。hub 缺失且 Turn 正在执行或取消 时轻量探测 GET，idle 后一次性从 PostgreSQL journal 补读终态。传输或缓存故障不取消 run，显式 Stop 才传播用户取消并由同一 finalizer 收口。 |
@@ -256,7 +256,7 @@ Provider 提供的来源由 `sendSources: true` 进入原生 parts；原生 cita
 | `generate_images` / `generate_video` 发布媒体 | 一个普通 `tool-*` 终态 `files[]` output + 每文件一个 `data-file` | 与其他产物使用同一文件结果；工具结果保留生命周期和诊断，预览只由 MIME 决定 |
 | 云端 `upload_artifacts` 发布产物 | 一个批量 `tool-*` 终态 output + 每文件一个 `data-file` | 工具结果保留调用、审批、失败与执行记录；成功文件在正文显示紧凑 file tag |
 
-`generate_images|generate_video|upload_artifacts → { files[] } → data-file → ChatFileTag` 是持久化工具文件的唯一生成式 UI。Runtime 只有 file 这一种产物类型；Chat 根据 `PublishedWorkspaceFile.media_type` 将图片交给共享 ImagePreview，视频、音频、文档和代码交给 ArtifactPanel。工具 part 按通用规则始终可观测，展示调用、审批、进度、成功或错误，但不渲染图片/视频/上传专用预览卡；`data-file` 另行表达可访问的正文文件终态。这里的 `data-file` 是持久、有类型的 AI SDK data part，不是模型生成的 HTML/XML 标记，也不冒充原生附件 `file` part。媒体 Workflow 返回的 Ark 临时 URL 只存在于内部 task result：Cloud 将它写入 active sandbox 后走一次统一 artifact publication，Desktop 将它原子写入 workspace；URL 本身不进入消息、UI 或 `data-file`。媒体工具完成发布后返回文件引用，模型可继续处理同一请求中的后续任务。Desktop 不制造上传 tool part；只有生成媒体投影 `data-file`，其他文件仍由本地 workspace 直接承载并通过标准 Markdown 相对链接打开同一面板。
+生成媒体和云端发布工具返回 `files[]`，Desktop 原生文件工具返回已提交的路径和摘要。两者统一投影为 `data-file → ChatFileTag`。Runtime 只有 file 这一种产物类型；Chat 根据 `PublishedWorkspaceFile.media_type` 将图片交给共享 ImagePreview，视频、音频、文档和代码交给 ArtifactPanel。工具 part 按通用规则始终可观测，展示调用、审批、进度、成功或错误，但不渲染图片/视频/上传专用预览卡；`data-file` 另行表达可访问的正文文件终态。这里的 `data-file` 是持久、有类型的 AI SDK data part，不是模型生成的 HTML/XML 标记，也不冒充原生附件 `file` part。媒体 Workflow 返回的 Ark 临时 URL 只存在于内部 task result：Cloud 将它写入 active sandbox 后走一次统一 artifact publication，Desktop 将它原子写入 workspace；URL 本身不进入消息、UI 或 `data-file`。媒体工具完成发布后返回文件引用，模型可继续处理同一请求中的后续任务。Desktop 不制造上传 tool part；生成媒体及工作区内 write_file 和 apply_patch 的已提交写入投影 `data-file`，shell 生成的文件可通过相对链接打开同一面板。
 
 ### 9.2 文件发布与访问
 

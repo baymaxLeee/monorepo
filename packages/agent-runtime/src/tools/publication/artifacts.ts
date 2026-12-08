@@ -1,6 +1,9 @@
+import { basename, isAbsolute, relative } from "node:path";
+
 import { tool, type ToolExecutionOptions, type UIMessageChunk } from "ai";
 import { z } from "zod";
 
+import { canonicalDigest } from "../../protocol/canonical.js";
 import { defineAgentTool } from "../core/manifest.js";
 import {
   normalizeToolIssue,
@@ -133,10 +136,48 @@ export function projectToolFiles(toolMetadata: unknown, output: unknown): Publis
   });
 }
 
+const committedWrite = z.object({
+  path: z.string().min(1).max(4096),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  created: z.boolean().optional(),
+  before_sha256: z.string().optional(),
+});
+
+function localWriteFiles(root: string, name: string, output: unknown): PublishedWorkspaceFile[] {
+  const data = toolOutcomeData(output);
+  const changes =
+    name === "write_file"
+      ? [data]
+      : name === "apply_patch" && data && typeof data === "object" && "changes" in data && Array.isArray(data.changes)
+        ? data.changes
+        : [];
+  return changes.flatMap((change) => {
+    const parsed = committedWrite.safeParse(change);
+    if (!parsed.success || !isAbsolute(parsed.data.path)) return [];
+    const path = relative(root, parsed.data.path);
+    if (!path || path === ".." || path.startsWith("../") || isAbsolute(path)) return [];
+    const filename = basename(path);
+    return [
+      {
+        file_id: canonicalDigest([root, path]).slice(0, 32),
+        filename,
+        title: filename,
+        media_type: workspaceMediaType(filename),
+        workspace_path: path,
+        etag: `"${parsed.data.sha256.slice(0, 32)}"`,
+        updated: parsed.data.created === false || parsed.data.before_sha256 !== undefined,
+      },
+    ];
+  });
+}
+
 /** Project the trusted terminal tool result into an ordered, persistent UI data part. */
-export function fileDataChunks(chunk: UIMessageChunk): UIMessageChunk[] {
+export function fileDataChunks(chunk: UIMessageChunk, localWrite?: { root: string; tool: string }): UIMessageChunk[] {
   if (chunk.type !== "tool-output-available" || chunk.preliminary) return [];
-  return projectToolFiles(chunk.toolMetadata, chunk.output).map((data) => ({
+  const files = localWrite
+    ? localWriteFiles(localWrite.root, localWrite.tool, chunk.output)
+    : projectToolFiles(chunk.toolMetadata, chunk.output);
+  return files.map((data) => ({
     type: "data-file",
     id: data.file_id,
     data,

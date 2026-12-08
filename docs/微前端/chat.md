@@ -14,7 +14,7 @@
 - Interaction response 的 401 先由 `authFetch` 刷新 token，再以完全相同的 response identity 重放；网络失败也保留同一 `idempotencyKey` 供用户重试，不构造 assistant-message continuation。全部认证重放失败表示 refresh session 已失效，由全局 session 事件触发路由重新认证。失败回调不得用持久化读取覆盖尚未被 Runtime 接纳的用户输入。
 - active POST 与恢复 GET 返回 `x-agent-run-id`，用于 Stop 和执行轨迹查询；无本地 hub 时同时用 `x-agent-run-state: active-detached|idle` 消除 204 歧义。stream 内容仍完全遵循 AI SDK UIMessage 协议。
 - Cloud Plan 由 `tool-upload_artifacts` 批量结果投影成 `data-file`，携带稳定的运行时文件引用；后续 run 从服务端会话历史和 conversation-file registry 恢复。后端把该不可变 Plan 导入 `/workspace/sources/saved/<file_id>/`，runtime contract 要求先用 Bash 完整读取。Desktop Plan 直接保存在用户选择的本地 workspace，不经过上传或 `data-file`。执行结束后按钮变为“再次执行”而不是永久禁用，后续点击仍携带稳定 id，不依赖长对话里的旧计划内容。
-- `generate_images`、`generate_video` 和 Cloud `upload_artifacts` 的官方 tool output 保持普通工具生命周期；流层把其中已持久化的文件逐个投影为 `data-file` 正文 file tag，不再渲染图片/视频专用预览卡，也不复制成原生 `file` part。点击 tag 后统一由 Cloud 或本地 ArtifactPanel 预览、下载及在支持时编辑。Desktop 不注册上传工具；其他本地成果仍用 `./` 工作区相对 Markdown 链接打开同一面板。
+- `generate_images`、`generate_video` 和 Cloud `upload_artifacts` 的官方 tool output 保持普通工具生命周期；流层把其中已持久化的文件逐个投影为 `data-file` 正文 file tag，不再渲染图片/视频专用预览卡，也不复制成原生 `file` part。点击 tag 后统一由 Cloud 或本地 ArtifactPanel 预览、下载及在支持时编辑。Desktop 不注册上传工具；工作区内 write_file 和 apply_patch 已提交的写入自动产生同一文件标签，shell 生成的成果用 `./` 工作区相对 Markdown 链接打开同一面板。
 - 右侧面板按需取得会话文件。已存储的 HTML 加载为沙箱 iframe 的 `srcDoc`，签名资源 URL 用作相对路径的基准。预览允许脚本执行，隔离宿主页面的同源权限。具体边界由[预览组件](../../apps/frontend/packages/ai-elements/src/AiChat/artifact.tsx)和[预览测试](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatArtifactPreview.test.tsx)约束。
 
 - 图片和视频 Workflow 只返回内部 Ark 临时 URL；Cloud 在生成工具内写入 active sandbox 并走一次统一 artifact publication，Desktop 原子写入 workspace。URL 不进入会话，文件发布后投影统一文件引用，模型可引用该文件继续生成其他媒体。
