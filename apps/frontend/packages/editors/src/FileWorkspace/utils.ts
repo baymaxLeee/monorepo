@@ -1,7 +1,5 @@
 import { ChangeAction, type FileChange, type FileNode } from "./interface";
 
-export { getLanguageExtension } from "../CodeEditor/utils";
-
 /** Tree listing omitted file body — fetch via `onLoadContent`. */
 export function isFileContentPending(node: FileNode): boolean {
   return node.type === "file" && node.content === null;

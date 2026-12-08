@@ -7,7 +7,8 @@ import { useEffect, useRef } from "react";
 
 import { basicSetup, editorAppearance, fileEditorTheme } from "./constants";
 import type { CodeEditorProps } from "./interface";
-import { getLanguageExtension } from "./utils";
+import { getCodexLanguageId, getFileExtension } from "./language-id";
+import { loadCodexLanguage } from "./language-registry";
 
 import styles from "./styles.module.css";
 
@@ -173,7 +174,15 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     }
 
     let cancelled = false;
-    void getLanguageExtension(fileName, langMapExtensions)
+    const extension = getFileExtension(fileName);
+    const customLanguage = extension ? langMapExtensions[extension] : undefined;
+    const languageId = getCodexLanguageId(fileName);
+    const language = customLanguage
+      ? Promise.resolve(customLanguage() || null)
+      : languageId
+        ? loadCodexLanguage(languageId)
+        : Promise.resolve(null);
+    void language
       .then((language) => {
         if (cancelled || view !== viewRef.current) return;
         view.dispatch({
