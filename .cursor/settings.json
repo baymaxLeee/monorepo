@@ -1,8 +1,0 @@
-{
-  "js/ts.experimental.useTsgo": true,
-  "plugins": {
-    "vercel": {
-      "enabled": true
-    }
-  }
-}
