@@ -8,6 +8,9 @@
   ],
   "exports": {
     ".": "./src/AiChat/index.tsx",
+    "./message-response": "./src/AiChat/message-response.tsx",
+    "./artifact-preview": "./src/AiChat/artifact-preview.tsx",
+    "./reasoning-content": "./src/AiChat/reasoning-content.tsx",
     "./prompt-input": "./src/PromptInput/index.tsx",
     "./terminal": "./src/AiChat/terminal.tsx",
     "./code-block": "./src/AiChat/code-block.ts",
@@ -17,8 +20,7 @@
     "./conversation/lib/*": "./src/Conversation/lib/*.ts",
     "./conversation/store/*": "./src/Conversation/store/*.ts",
     "./agent-ui-route": "./src/AgentUI/document-route.ts",
-    "./agent-ui": "./src/AgentUI/index.ts",
-    "./components/*": "./src/components/*.tsx"
+    "./agent-ui": "./src/AgentUI/index.ts"
   },
   "scripts": {
     "lint": "pnpm --dir ../../../.. lint:ts apps/frontend/packages/ai-elements/src && pnpm --dir ../../../.. exec oxfmt --check 'apps/frontend/packages/ai-elements/src/**/*.{js,mjs,cjs,jsx,ts,tsx,mts,cts,json,jsonc}'",

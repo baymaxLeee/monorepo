@@ -1,4 +1,4 @@
-import { recentTraces, traceDetail, type TraceSummary } from "@repo/api/telemetry";
+import { recentTraces, traceDetail, type TraceSpan, type TraceSummary } from "@repo/api/telemetry";
 import {
   Badge,
   Button,
@@ -17,10 +17,13 @@ import {
   TableRow,
 } from "@repo/design-system";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { memo, useState } from "react";
 
 import { formatTraceDuration, formatTraceTime, shortTraceId } from "./trace-utils";
 import { TraceTimeline } from "./TraceTimeline";
+
+const EMPTY_TRACES: TraceSummary[] = [];
+const EMPTY_TRACE_SPANS: TraceSpan[] = [];
 
 export function TraceExplorer() {
   const [selectedTraceId, setSelectedTraceId] = useState<string | null>(null);
@@ -60,18 +63,22 @@ export function TraceExplorer() {
       </CardHeader>
       <CardContent className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(420px,1.2fr)]">
         <TraceList
-          items={tracesQuery.data?.items ?? []}
+          items={tracesQuery.data?.items ?? EMPTY_TRACES}
           loading={tracesQuery.isLoading}
           selectedTraceId={selected}
           onSelect={setSelectedTraceId}
         />
-        <TraceTimeline spans={detailQuery.data?.spans ?? []} loading={detailQuery.isLoading} traceId={selected} />
+        <TraceTimeline
+          spans={detailQuery.data?.spans ?? EMPTY_TRACE_SPANS}
+          loading={detailQuery.isLoading}
+          traceId={selected}
+        />
       </CardContent>
     </Card>
   );
 }
 
-function TraceList({
+const TraceList = memo(function TraceList({
   items,
   loading,
   selectedTraceId,
@@ -115,17 +122,19 @@ function TraceList({
             <TableRow key={trace.trace_id} className={selectedTraceId === trace.trace_id ? "bg-muted/60" : ""}>
               <TableCell className="whitespace-nowrap">{formatTraceTime(trace.started_at)}</TableCell>
               <TableCell>
-                <button
+                <Button
                   type="button"
+                  variant="ghost"
+                  size="sm"
                   aria-pressed={selectedTraceId === trace.trace_id}
-                  className="block max-w-52 space-y-1 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="block h-auto max-w-52 space-y-1 whitespace-normal px-2 py-1 text-left font-normal"
                   onClick={() => onSelect(trace.trace_id)}
                 >
                   <InlineCode>{shortTraceId(trace.trace_id)}</InlineCode>
                   <span className="block max-w-52 truncate text-xs text-muted-foreground">
                     {trace.root_span_name ?? "root span 未知"}
                   </span>
-                </button>
+                </Button>
               </TableCell>
               <TableCell>
                 <div className="flex max-w-48 flex-wrap gap-1">
@@ -149,4 +158,4 @@ function TraceList({
       </Table>
     </div>
   );
-}
+});

@@ -1,6 +1,6 @@
 import { type TraceSpan } from "@repo/api/telemetry";
 import { Badge, InlineCode, Skeleton } from "@repo/design-system";
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
 
 import { formatTraceDuration, formatTraceTime } from "./trace-utils";
 
@@ -26,7 +26,7 @@ function spanLabel(span: TraceSpan) {
   );
 }
 
-export function TraceTimeline({
+export const TraceTimeline = memo(function TraceTimeline({
   spans,
   loading,
   traceId,
@@ -88,4 +88,4 @@ export function TraceTimeline({
       </div>
     </div>
   );
-}
+});

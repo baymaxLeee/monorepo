@@ -1,4 +1,8 @@
-import { ArtifactPreview, type ArtifactPreviewProps, resolveArtifactPreviewKind } from "@repo/ai-elements";
+import {
+  ArtifactPreview,
+  type ArtifactPreviewProps,
+  resolveArtifactPreviewKind,
+} from "@repo/ai-elements/artifact-preview";
 import { type StorageDeliveryRef } from "@repo/api";
 import { Button } from "@repo/design-system";
 import { CodeEditor } from "@repo/editors/code-editor";

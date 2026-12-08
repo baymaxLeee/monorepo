@@ -1,4 +1,4 @@
-import { resolveArtifactPreviewKind } from "@repo/ai-elements";
+import { resolveArtifactPreviewKind } from "@repo/ai-elements/artifact-preview";
 import type {
   FileArtifactEditor,
   FileArtifactSaveState,

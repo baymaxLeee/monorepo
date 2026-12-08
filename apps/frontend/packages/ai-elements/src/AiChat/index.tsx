@@ -12,10 +12,6 @@ export {
   type ArtifactDescriptionProps,
   ArtifactHeader,
   type ArtifactHeaderProps,
-  ArtifactPreview,
-  resolveArtifactPreviewKind,
-  type ArtifactPreviewKind,
-  type ArtifactPreviewProps,
   type ArtifactProps,
   ArtifactTitle,
   type ArtifactTitleProps,
@@ -93,8 +89,6 @@ export {
   MessageContent,
   type MessageContentProps,
   type MessageProps,
-  MessageResponse,
-  type MessageResponseProps,
   MessageToolbar,
   type MessageToolbarProps,
 } from "./message";
@@ -130,9 +124,7 @@ export {
 } from "./model-selector";
 export {
   Reasoning,
-  ReasoningContent,
   ReasoningAttachmentContent,
-  type ReasoningContentProps,
   type ReasoningAttachmentContentProps,
   type ReasoningProps,
   ReasoningTrigger,

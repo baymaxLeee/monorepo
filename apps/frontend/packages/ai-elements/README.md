@@ -23,7 +23,7 @@ Both UI packages use the official CLI directly: `"ui:add": "shadcn add"`.
 
 Both packages declare the same catalog-pinned shadcn version. Root recipes only set the package directory through `pnpm --dir`; all arguments and behavior come from shadcn. Use `@ai-elements/<name>` for the official Vercel registry and bare names for shadcn Base Nova. Append `--dry-run`, `--diff` or `--view` to preview.
 
-Registry sources land in `src/components/ai-elements/`, separate from existing adapted compositions. They are available through `@repo/ai-elements/components/ai-elements/<name>`. `components.json` routes UI dependencies to `@repo/design-system/shadcn` and utilities to `@repo/shared`. The preview can include shared primitive and dependency updates: inspect the whole diff before applying, including design-system changes.
+Registry sources land in `src/components/ai-elements/`, separate from existing adapted compositions. Expose reviewed components through an explicit `package.json#exports` entry. `components.json` routes UI dependencies to `@repo/design-system/shadcn` and utilities to `@repo/shared`. The preview can include shared primitive and dependency updates: inspect the whole diff before applying, including design-system changes.
 
 The [Vercel registry](https://elements.ai-sdk.dev/docs/setup) supplies the older AI SDK Elements sources. Those may contain Radix-specific hooks or `asChild`; they are not automatically compatible with this repository's Base UI stack. Preview, adapt the owned source to Base UI and the public workspace imports, and run the checks below before exposing it to an app. Preserve modal layers, stream semantics, and existing customized components when updating a composition.
 

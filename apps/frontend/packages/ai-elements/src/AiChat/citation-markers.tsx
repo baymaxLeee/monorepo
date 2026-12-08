@@ -8,7 +8,7 @@ const BlocksContext = createContext<CitationBlock[]>([]);
 
 export function CitationBlocks({
   text,
-  citations = [],
+  citations,
   children,
 }: {
   text: string;
@@ -16,6 +16,7 @@ export function CitationBlocks({
   children: ReactNode;
 }) {
   const blocks = useMemo(() => {
+    if (!citations?.length) return [];
     let offset = 0;
     return parseMarkdownIntoBlocks(text).map((content) => {
       const start = offset;

@@ -10,7 +10,6 @@ import {
 import { BotIcon } from "lucide-react";
 import type { ComponentProps } from "react";
 
-import { MessageResponse } from "./message";
 import { SessionTraceLine } from "./session-trace-line";
 import { workflowTraceStatus, type WorkflowStatus } from "./workflow";
 
@@ -46,7 +45,4 @@ export function SubagentContent({ children, ...props }: ComponentProps<typeof Tr
       <Trace>{children}</Trace>
     </TraceCollapsibleContent>
   );
-}
-export function SubagentOutput(props: ComponentProps<typeof MessageResponse>) {
-  return <MessageResponse {...props} />;
 }

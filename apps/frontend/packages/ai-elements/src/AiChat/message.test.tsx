@@ -1,7 +1,8 @@
 import { render, screen } from "@testing-library/react";
-import { expect, test } from "vitest";
+import { parseMarkdownIntoBlocks } from "streamdown";
+import { expect, test, vi } from "vitest";
 
-import { MessageResponse } from "./message";
+import { MessageResponse } from "./message-response";
 
 test("unchanged Markdown still responds to presentation and renderer changes", () => {
   const { rerender, container } = render(<MessageResponse className="before">正文</MessageResponse>);
@@ -33,4 +34,15 @@ test("Markdown continues sanitizing executable HTML", () => {
     </MessageResponse>,
   );
   expect(container.querySelector("script, [onerror], [href^='javascript:']")).toBeNull();
+});
+
+vi.mock(import("streamdown"), async (importOriginal) => {
+  const original = await importOriginal();
+  return { ...original, parseMarkdownIntoBlocks: vi.fn(original.parseMarkdownIntoBlocks) };
+});
+
+test("uncited text skips citation block indexing", () => {
+  render(<MessageResponse citations={[]}>普通正文</MessageResponse>);
+  expect(screen.getByText("普通正文")).toBeTruthy();
+  expect(parseMarkdownIntoBlocks).not.toHaveBeenCalled();
 });

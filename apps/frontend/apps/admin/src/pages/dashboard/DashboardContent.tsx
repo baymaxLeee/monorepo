@@ -16,6 +16,7 @@ import { type EChartsType, init, use } from "echarts/core";
 import { CanvasRenderer } from "echarts/renderers";
 import { useEffect, useRef } from "react";
 
+import { MetricCard } from "../../components/MetricCard";
 import {
   barOption,
   type DashboardData,
@@ -112,17 +113,6 @@ export function DashboardContent({ data, items, loading, vitals }: DashboardCont
         </CardContent>
       </Card>
     </>
-  );
-}
-
-function MetricCard({ label, value }: { label: string; value: number }) {
-  return (
-    <Card>
-      <CardHeader className="pb-2">
-        <CardDescription>{label}</CardDescription>
-        <CardTitle className="text-2xl">{value}</CardTitle>
-      </CardHeader>
-    </Card>
   );
 }
 

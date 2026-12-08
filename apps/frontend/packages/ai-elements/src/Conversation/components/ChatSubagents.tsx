@@ -2,12 +2,12 @@ import {
   Subagent,
   SubagentContent,
   SubagentHeader,
-  SubagentOutput,
   Task,
   TaskDescription,
   TaskTitle,
   ToolJsonBlock,
 } from "@repo/ai-elements";
+import { MessageResponse } from "@repo/ai-elements/message-response";
 import { getConversationDelegatedTaskTrace, type DelegatedTaskTrace } from "@repo/api/chat";
 import { useQuery } from "@tanstack/react-query";
 import { getToolName, type UIMessage } from "ai";
@@ -68,7 +68,7 @@ export function ChildTaskTrace({
           </Task>
         ))}
         {(error || trace?.error) && <p role="alert">{error || trace?.error}</p>}
-        {trace?.report && <SubagentOutput>{trace.report}</SubagentOutput>}
+        {trace?.report && <MessageResponse>{trace.report}</MessageResponse>}
       </SubagentContent>
     </Subagent>
   );

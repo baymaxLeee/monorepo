@@ -10,8 +10,6 @@ import { cn } from "@repo/shared";
 import type { ComponentProps } from "react";
 import { createContext, useContext, useState } from "react";
 
-import { MessageResponse } from "./message";
-
 type ReasoningContextValue = {
   isOpen: boolean;
   isStreaming: boolean;
@@ -70,21 +68,6 @@ export function ReasoningTrigger({ children, ...props }: ReasoningTriggerProps) 
         <TraceTitle>{children ?? (isStreaming ? "思考中…" : "思考过程")}</TraceTitle>
       </TraceLine>
     </TraceCollapsibleTrigger>
-  );
-}
-
-export type ReasoningContentProps = ComponentProps<"div"> & { children: string };
-
-export function ReasoningContent({ className, children, ...props }: ReasoningContentProps) {
-  const { isStreaming } = useReasoning();
-  return (
-    <TraceCollapsibleContent
-      keepMounted
-      className={cn("my-2 ml-2 border-border pl-4 text-sm leading-relaxed", className)}
-      {...props}
-    >
-      <MessageResponse isAnimating={isStreaming}>{children}</MessageResponse>
-    </TraceCollapsibleContent>
   );
 }
 

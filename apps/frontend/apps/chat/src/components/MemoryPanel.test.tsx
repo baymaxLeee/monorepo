@@ -14,7 +14,7 @@ const api = vi.hoisted(() => ({
   update: vi.fn(),
 }));
 
-vi.mock("@repo/ai-elements", () => ({
+vi.mock("@repo/ai-elements/message-response", () => ({
   MessageResponse: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
 

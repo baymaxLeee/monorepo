@@ -1,4 +1,4 @@
-import { resolveArtifactPreviewKind } from "@repo/ai-elements";
+import { resolveArtifactPreviewKind } from "@repo/ai-elements/artifact-preview";
 import { FileArtifactPanel } from "@repo/ai-elements/conversation/components/FileArtifactPanel";
 import type { DesktopBridge } from "@repo/runtime/desktop";
 

@@ -1,4 +1,5 @@
-import { ArtifactAction, resolveArtifactPreviewKind } from "@repo/ai-elements";
+import { ArtifactAction } from "@repo/ai-elements";
+import { resolveArtifactPreviewKind } from "@repo/ai-elements/artifact-preview";
 import { createStorageDownloadUrl, downloadAssetUrl, fetchAssetText } from "@repo/api";
 import { type Document, getMyDocument, updateMyDocument } from "@repo/api/knowledge";
 import { Button, toast } from "@repo/design-system";

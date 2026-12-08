@@ -1,4 +1,4 @@
-import { resolveArtifactPreviewKind } from "@repo/ai-elements";
+import { resolveArtifactPreviewKind } from "@repo/ai-elements/artifact-preview";
 import type { StorageDeliveryRef } from "@repo/api";
 import {
   Button,

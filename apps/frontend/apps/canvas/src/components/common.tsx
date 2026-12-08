@@ -1,4 +1,4 @@
-import { MessageResponse } from "@repo/ai-elements";
+import { MessageResponse } from "@repo/ai-elements/message-response";
 import {
   AlertDialog,
   AlertDialogAction,

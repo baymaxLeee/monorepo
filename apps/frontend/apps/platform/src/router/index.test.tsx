@@ -1,0 +1,80 @@
+import { loadRemote } from "@module-federation/enhanced/runtime";
+import { expect, test, vi } from "vitest";
+
+import { type App, loadApps } from "./app-registry";
+import { loadRemoteRoutes, router } from "./index";
+
+vi.mock("@module-federation/enhanced/runtime", () => ({ loadRemote: vi.fn() }));
+
+vi.mock(import("./app-registry"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  loadApps: vi.fn(),
+}));
+vi.mock(import("./access"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  canDiscoverPlatformRoutes: async () => true,
+  platformAccessMiddleware: async () => {},
+  createAppAccessMiddleware: () => async () => {},
+}));
+vi.mock("../pages/layout", () => ({ Component: () => null }));
+
+const app: App = {
+  id: "remote-app",
+  title: "Remote app",
+  base_path: "/platform/remote-app",
+  remote_name: "remote_app",
+  expose_key: "./routes",
+  entry: "/remote.js",
+  requires_admin: false,
+  is_enabled: true,
+  sort_order: 0,
+  created_at: "",
+  updated_at: "",
+};
+
+test("retries loading remote routes after a failure", async () => {
+  const error = new Error("Network unavailable");
+  vi.mocked(loadRemote)
+    .mockRejectedValueOnce(error)
+    .mockResolvedValueOnce({ routes: [{ path: "dashboard" }] });
+
+  await expect(loadRemoteRoutes(app)).rejects.toBe(error);
+  await expect(loadRemoteRoutes(app)).resolves.toEqual([{ path: "dashboard" }]);
+
+  expect(loadRemote).toHaveBeenCalledTimes(2);
+});
+
+test("shares pending and successful remote route loads", async () => {
+  const routes = [{ path: "dashboard" }];
+  const cachedApp = { ...app, id: "cached-remote-app" };
+  vi.mocked(loadRemote).mockResolvedValue({ routes });
+
+  const pending = loadRemoteRoutes(cachedApp);
+  expect(loadRemoteRoutes(cachedApp)).toBe(pending);
+  await expect(pending).resolves.toEqual(routes);
+  expect(loadRemoteRoutes(cachedApp)).toBe(pending);
+
+  expect(loadRemote).toHaveBeenCalledTimes(1);
+});
+
+test("mounts the remote when returning after an interrupted discovery", async () => {
+  const remote = { ...app, id: "interrupted", base_path: "/platform/interrupted" };
+  vi.mocked(loadApps).mockResolvedValue([remote]);
+  let finishLoad!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    finishLoad = resolve;
+  });
+  vi.mocked(loadRemote).mockReturnValueOnce(pending.then(() => ({ routes: [{ path: "dashboard" }] })));
+
+  const path = remote.base_path + "/dashboard";
+  const firstNavigation = router.navigate(path);
+  await vi.waitFor(() => expect(loadRemote).toHaveBeenCalledOnce());
+  await router.navigate("/404");
+  finishLoad();
+  await firstNavigation;
+  await router.navigate(path);
+
+  expect(router.state.matches.at(-1)?.route.path).toBe("dashboard");
+  expect(router.state.errors).toBeNull();
+  expect(loadRemote).toHaveBeenCalledOnce();
+});

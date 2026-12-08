@@ -1,7 +1,7 @@
 import { Dialog, DialogContent, DialogTitle, ImagePreview } from "@repo/design-system";
 import { useEffect, useState } from "react";
 
-import { ArtifactPreview, resolveArtifactPreviewKind } from "../../AiChat/artifact";
+import { ArtifactPreview, resolveArtifactPreviewKind } from "../../AiChat/artifact-preview";
 
 const MAX_TEXT_PREVIEW_BYTES = 2 * 1024 * 1024;
 

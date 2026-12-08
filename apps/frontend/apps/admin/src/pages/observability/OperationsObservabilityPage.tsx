@@ -33,21 +33,17 @@ import {
 import { telemetry } from "@repo/observability";
 import { getErrorMessage } from "@repo/shared";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo } from "react";
+import { memo, useEffect, useMemo } from "react";
+
+import { MetricCard } from "../../components/MetricCard";
+import { formatObservabilityTime } from "./format";
 
 const adminTelemetry = telemetry.scope({
   app: "mfe-admin",
   remoteName: "mfe-admin",
 });
 
-function formatTime(value: string) {
-  return new Intl.DateTimeFormat("zh-CN", {
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    month: "2-digit",
-  }).format(new Date(value));
-}
+const EMPTY_ERROR_EVENTS: ErrorEvent[] = [];
 
 function shortId(value: string | null) {
   return value ? value.slice(0, 10) : "-";
@@ -63,7 +59,7 @@ export function OperationsObservabilityPage() {
     queryFn: () => observabilityStatus({ skipErrorNotify: true }),
     refetchInterval: 30_000,
   });
-  const items = errorsQuery.data?.items ?? [];
+  const items = errorsQuery.data?.items ?? EMPTY_ERROR_EVENTS;
   const error = errorsQuery.error ?? statusQuery.error;
 
   const summary = useMemo(() => {
@@ -211,18 +207,7 @@ function ObservabilityStatusPanel({ status, loading }: { status?: ObservabilityS
   );
 }
 
-function MetricCard({ label, value }: { label: string; value: number }) {
-  return (
-    <Card>
-      <CardHeader className="pb-2">
-        <CardDescription>{label}</CardDescription>
-        <CardTitle className="text-2xl">{value}</CardTitle>
-      </CardHeader>
-    </Card>
-  );
-}
-
-function OpsTable({ items }: { items: ErrorEvent[] }) {
+const OpsTable = memo(function OpsTable({ items }: { items: ErrorEvent[] }) {
   if (items.length === 0) {
     return <div className="rounded-md border border-dashed p-6 text-sm text-muted-foreground">暂无错误数据</div>;
   }
@@ -242,7 +227,7 @@ function OpsTable({ items }: { items: ErrorEvent[] }) {
       <TableBody>
         {items.map((item) => (
           <TableRow key={`${item.fingerprint}-${item.ts_server}`}>
-            <TableCell className="whitespace-nowrap">{formatTime(item.ts_server)}</TableCell>
+            <TableCell className="whitespace-nowrap">{formatObservabilityTime(item.ts_server)}</TableCell>
             <TableCell>
               <Badge variant="outline">{item.app}</Badge>
             </TableCell>
@@ -264,4 +249,4 @@ function OpsTable({ items }: { items: ErrorEvent[] }) {
       </TableBody>
     </Table>
   );
-}
+});

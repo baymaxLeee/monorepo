@@ -1,10 +1,5 @@
-import {
-  Reasoning,
-  ReasoningAttachmentContent,
-  ReasoningContent,
-  ReasoningTrigger,
-  type SourceItem,
-} from "@repo/ai-elements";
+import { Reasoning, ReasoningAttachmentContent, ReasoningTrigger, type SourceItem } from "@repo/ai-elements";
+import { ReasoningContent } from "@repo/ai-elements/reasoning-content";
 import { Badge, Spinner } from "@repo/design-system";
 import { isFileUIPart, isReasoningFileUIPart, isToolUIPart } from "ai";
 import { SparklesIcon } from "lucide-react";

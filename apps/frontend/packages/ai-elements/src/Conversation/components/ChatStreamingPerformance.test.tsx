@@ -1,4 +1,4 @@
-import type * as AiElements from "@repo/ai-elements";
+import type * as AiElements from "@repo/ai-elements/message-response";
 import { fireEvent, render, screen } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { beforeEach, expect, test, vi } from "vitest";
@@ -9,7 +9,7 @@ import { ChatMessageView, type ChatMessageViewProps } from "./ChatMessageView";
 import { ChatTerminalTool } from "./ChatTerminalTool";
 
 const work = vi.hoisted(() => ({ parseBlock: vi.fn(), parseTap: vi.fn(), terminal: vi.fn() }));
-vi.mock("@repo/ai-elements", async (original) => {
+vi.mock("@repo/ai-elements/message-response", async (original) => {
   const actual = await original<typeof AiElements>();
   const remarkPlugins = [
     () => () => {

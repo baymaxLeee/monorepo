@@ -9,11 +9,14 @@ import {
   ConfirmationTitle,
 } from "./confirmation";
 import { FileTree, FileTreeFile, FileTreeFolder } from "./file-tree";
-import { Reasoning, ReasoningContent, ReasoningTrigger } from "./reasoning";
+import { Reasoning, ReasoningTrigger } from "./reasoning";
+import { ReasoningContent } from "./reasoning-content";
 import { TestResults } from "./test-results";
 import { Tool, ToolContent, ToolHeader, ToolInput, ToolOutput } from "./tool";
 
-vi.mock("./message", () => ({ MessageResponse: ({ children }: { children: string }) => <div>{children}</div> }));
+vi.mock("./message-response", () => ({
+  MessageResponse: ({ children }: { children: string }) => <div>{children}</div>,
+}));
 
 test("tool input may be absent while streaming, and errors remain inspectable", () => {
   const { rerender } = render(

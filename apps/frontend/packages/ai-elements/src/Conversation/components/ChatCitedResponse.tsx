@@ -1,4 +1,5 @@
-import { InlineCitation, MessageResponse, Sources, type SourceItem } from "@repo/ai-elements";
+import { InlineCitation, Sources, type SourceItem } from "@repo/ai-elements";
+import { MessageResponse } from "@repo/ai-elements/message-response";
 import { isPublicHttpUrl } from "@repo/shared";
 import type { Citation } from "ai";
 import { createContext, useContext, type ComponentProps, type ReactNode } from "react";

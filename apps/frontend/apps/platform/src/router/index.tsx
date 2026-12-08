@@ -51,18 +51,25 @@ function findAppForPath(apps: App[], path: string): App | undefined {
     .sort((left, right) => normalizedBasePath(right).length - normalizedBasePath(left).length)[0];
 }
 
-function loadRemoteRoutes(app: App): Promise<RouteObject[]> {
+export function loadRemoteRoutes(app: App): Promise<RouteObject[]> {
   const cached = remoteRoutePromises.get(app.id);
   if (cached) {
     return cached;
   }
 
-  const promise = loadRemote<RemoteRoutesModule>(remoteModuleId(app)).then((module) => {
-    if (!module || !Array.isArray(module.routes)) {
-      throw new Error(`Remote "${app.remote_name}" did not expose a routes array at ${app.expose_key}`);
-    }
-    return module.routes;
-  });
+  const promise = loadRemote<RemoteRoutesModule>(remoteModuleId(app))
+    .then((module) => {
+      if (!module || !Array.isArray(module.routes)) {
+        throw new Error(`Remote "${app.remote_name}" did not expose a routes array at ${app.expose_key}`);
+      }
+      return module.routes;
+    })
+    .catch((error) => {
+      if (remoteRoutePromises.get(app.id) === promise) {
+        remoteRoutePromises.delete(app.id);
+      }
+      throw error;
+    });
   remoteRoutePromises.set(app.id, promise);
   return promise;
 }
@@ -78,12 +85,12 @@ async function discoverRemoteRoutes({ path, patch, signal }: PatchRoutesOnNaviga
 
   const apps = await loadApps();
   const app = findAppForPath(apps, path);
-  if (!app || patchedRemoteIds.has(app.id)) {
+  if (signal.aborted || !app || patchedRemoteIds.has(app.id)) {
     return;
   }
 
   const children = await loadRemoteRoutes(app);
-  if (patchedRemoteIds.has(app.id)) {
+  if (signal.aborted || patchedRemoteIds.has(app.id)) {
     return;
   }
 

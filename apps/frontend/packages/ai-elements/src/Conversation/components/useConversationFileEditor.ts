@@ -1,4 +1,4 @@
-import { resolveArtifactPreviewKind } from "@repo/ai-elements";
+import { resolveArtifactPreviewKind } from "@repo/ai-elements/artifact-preview";
 import { ApiError, createStorageDownloadUrl, fetchAssetText } from "@repo/api";
 import { getConversationFile, type ConversationFile, updateConversationFileContent } from "@repo/api/chat";
 import { getErrorMessage, randomId } from "@repo/shared";

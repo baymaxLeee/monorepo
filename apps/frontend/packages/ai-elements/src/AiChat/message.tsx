@@ -7,22 +7,10 @@ import {
 } from "@repo/design-system/shadcn/message";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@repo/design-system/shadcn/tooltip";
 import { cn } from "@repo/shared";
-import { cjk } from "@streamdown/cjk";
-import { code } from "@streamdown/code";
-import { math } from "@streamdown/math";
-import { mermaid } from "@streamdown/mermaid";
-import type { Citation, UIMessage } from "ai";
+import type { UIMessage } from "ai";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import type { ComponentProps, HTMLAttributes, ReactElement } from "react";
-import { createContext, memo, useCallback, useContext, useEffect, useMemo, useState } from "react";
-import { Streamdown } from "streamdown";
-
-import { CitedMarkdownBlock, CitationBlocks } from "./citation-markers";
-
-import "streamdown/styles.css";
-import { markdownRehypePlugins, markdownTranslations } from "./markdown-policy";
-
-import styles from "./message.module.css";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 
 export type MessageProps = HTMLAttributes<HTMLDivElement> & {
   from: UIMessage["role"];
@@ -238,37 +226,6 @@ export function MessageBranchPage({ className, ...props }: MessageBranchPageProp
     </span>
   );
 }
-
-export type MessageResponseProps = ComponentProps<typeof Streamdown> & {
-  citations?: Citation[];
-};
-
-const streamdownPlugins = { cjk, code, math, mermaid };
-
-export const MessageResponse = memo(
-  ({ className, translations, citations, rehypePlugins, ...props }: MessageResponseProps) => {
-    return (
-      <CitationBlocks text={typeof props.children === "string" ? props.children : ""} citations={citations}>
-        <Streamdown
-          className={cn(
-            styles.response,
-            "type-copy size-full break-words [&>*:first-child]:mt-0 [&>*:last-child]:mb-0 [&_[data-streamdown=table-wrapper]]:border-0 [&_[data-streamdown=table-wrapper]]:bg-transparent [&_[data-streamdown=table-wrapper]]:p-0",
-            className,
-          )}
-          plugins={streamdownPlugins}
-          codeBlockMaxHeight={0}
-          tableMaxHeight={0}
-          {...props}
-          translations={{ ...markdownTranslations, ...translations }}
-          BlockComponent={CitedMarkdownBlock}
-          rehypePlugins={rehypePlugins ?? markdownRehypePlugins}
-        />
-      </CitationBlocks>
-    );
-  },
-);
-
-MessageResponse.displayName = "MessageResponse";
 
 export type MessageToolbarProps = ComponentProps<"div">;
 
