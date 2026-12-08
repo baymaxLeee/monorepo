@@ -187,7 +187,7 @@ Runtime `v1.0.0.0` 直接包含文件引用、generation、ETag、保存操作�
 
 检查从根执行，以 `just test-list` 和 `just context` 确认实际 target：
 
-- 受影响测试：`just test backend/storage`、`just test backend/runtime`、transport-ts 对应 target、`just test frontend/@repo/ai-elements` 及受影响 API/编辑器包。
+- 受影响测试：`just test backend/storage`、`just test backend/runtime`、`just test backend/inner-api-ts`、`just test frontend/@repo/ai-elements` 及受影响 API/编辑器包。
 - 契约：`just sync`，核对 Storage → transport → Runtime → frontend 全链路，禁止手改生成输出。
 - 构建/静态检查：`just build storage`、`just build runtime`、`just build frontend`、根 `just lint` 与 `just check-repo`。
 - 迁移：所属新迁移校验和、`just migrate-check`、`just test-db-migrations`，在保留旧数据的测试库验证升级。

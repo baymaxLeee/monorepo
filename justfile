@@ -136,6 +136,25 @@ build-sandbox-runtime registry="local" tag="latest":
 gen-sql service:
     cd apps/backend && just gen-sql {{service}}
 
+# Report semantic REST API changes since a Git revision, including working-tree edits.
+[positional-arguments]
+openapi-changes base="HEAD":
+    @node scripts/openapi-changes.mjs "$1"
+
+# Generate Go, TypeScript and Python inner API SDKs from the versioned Protobuf contracts.
+gen-proto:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd schemas/proto
+    buf generate
+    proto_files=()
+    while IFS= read -r proto_file; do
+        proto_files+=("${proto_file}")
+    done < <(find . -name '*.proto' -type f -print | sort)
+    uv run --project ../../apps/backend --group codegen python -m grpc_tools.protoc -I . --grpc_python_out=../../apps/backend/libs/inner-api-py/generated "${proto_files[@]}"
+    pnpm --dir ../.. exec oxfmt --write 'apps/backend/libs/inner-api-ts/src/gen/**/*.ts'
+    echo "✓ proto codegen done"
+
 # ─── Cross-stack ────────────────────────────────────────────
 sync:
     cp schemas/mcp/system-plugins.json apps/backend/services/admin/seed/system-plugins.generated.json
@@ -143,7 +162,7 @@ sync:
     node schemas/codegen/generate-desktop.mjs
     cd apps/backend && just gen-openapi-all
     cd apps/frontend && just gen-client
-    cd apps/backend && just gen-transport-all
+    just gen-proto
     cd apps/backend && just gen-sql-all
     @echo "OK Schema synced"
 
@@ -256,17 +275,9 @@ check:
     @just test
     @just sync-check
 
-sync-check:
-    cmp schemas/mcp/system-plugins.json apps/backend/services/admin/seed/system-plugins.generated.json
-    node schemas/codegen/generate-chat-ui.mjs --check
-    node schemas/codegen/generate-desktop.mjs --check
-    cd apps/backend && just gen-openapi-all
-    cd apps/backend && just gen-transport-all
-    cd apps/backend && just gen-sql-all
-    cd apps/frontend && just gen-client
-    @untracked=$(git ls-files --others --exclude-standard -- 'apps/backend/services/*/internal/infrastructure/persistence/sqlc/*'); if [ -n "$untracked" ]; then echo "Untracked generated SQL bindings:"; echo "$untracked"; exit 1; fi
-    @git diff --exit-code schemas/openapi/ apps/backend/libs/inner-api-go/gen/ apps/backend/libs/inner-api-ts/src/gen/ apps/backend/libs/inner-api-py/generated/ apps/backend/services/admin/internal/api/generated/ 'apps/backend/services/*/internal/infrastructure/persistence/sqlc/*' apps/frontend/packages/api/src/ apps/frontend/packages/api/index.ts \
-      || (echo "ERROR: generated contracts out of sync — run 'just sync'" && exit 1)
+# Regenerate all contracts and report modified, missing or untracked outputs.
+sync-check: sync
+    @bash scripts/check-generated.sh
 
 status:
     @git status -sb

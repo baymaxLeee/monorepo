@@ -1,10 +1,86 @@
 import { existsSync, globSync, readFileSync } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { createRequire } from "node:module";
+import { dirname, join, posix, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { consumersOf, discoverProjects, graphErrors, instructionChain, ownerOf } from "./repository.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+// Keep ordinary repository navigation available before workspace dependencies are installed.
+function wireContext(root, path, projects) {
+  const rpc = /^schemas\/proto\/([^/]+)\/.+\.proto$/.exec(path);
+  if (!rpc && !/^schemas\/openapi\/[^/]+\.json$/.test(path)) return null;
+  const { parse } = createRequire(import.meta.url)("yaml");
+  const read = (file) => readFileSync(join(root, file), "utf8");
+  const { services } = parse(read("services.yaml"));
+  const role = /^schemas\/openapi\/runtime-(worker|sandbox)\.json$/.exec(path)?.[1];
+  const service = rpc
+    ? rpc[1].replaceAll("_", "-")
+    : role
+      ? "runtime"
+      : Object.keys(services).find((name) => services[name].openapi === path);
+  const provider = services[service];
+  if (!provider && !rpc) return null;
+  const owner = provider ? ownerOf(projects, root, provider.root)?.id : null;
+  const consumers = new Set();
+  // Shared proto packages can flow through several providers. Include all declared RPC edges.
+  for (const config of role ? [] : Object.values(services)) {
+    for (const bindings of [config.bindings, config.capabilityBindings]) {
+      for (const [target, transports] of Object.entries(bindings ?? {})) {
+        if ((provider && target !== service) || !transports.includes(rpc ? "rpc" : "http")) continue;
+        const caller = ownerOf(projects, root, config.root);
+        if (caller) consumers.add(caller.id);
+        if (!provider) consumers.add(ownerOf(projects, root, services[target].root).id);
+      }
+    }
+  }
+  let source = path;
+  let generated;
+  const testOwners = new Set();
+  if (rpc) {
+    const { plugins } = parse(read("schemas/proto/buf.gen.yaml"));
+    generated = [...new Set(plugins.map((plugin) => posix.normalize(posix.join("schemas/proto", plugin.out))))];
+    for (const path of generated) {
+      const sdk = ownerOf(projects, root, path);
+      if (sdk) testOwners.add(sdk.id);
+    }
+  } else {
+    const designFirst = Object.values(JSON.parse(read("schemas/codegen/admin-server-codegen.json"))).some(
+      (target) => target.source === path,
+    );
+    generated = designFirst ? [provider.root + "/internal/api/generated/"] : [path];
+    if (!designFirst) {
+      const entry = { go: "internal/api/openapi", python: "src/main.py", node: "src/gen-openapi.ts" };
+      source =
+        provider.root +
+        "/" +
+        (service === "runtime" ? `src/cmd/${role ?? "server"}/openapi.ts` : entry[provider.runtime]);
+    }
+    if (role) generated.push(`${provider.root}/src/infrastructure/transport/schema/runtime-${role}.ts`);
+    const api = projects.find((p) => p.id === "frontend/@repo/api");
+    if (api) {
+      const output = JSON.parse(read(api.path + "/package.json")).exports?.["./" + service];
+      if (typeof output === "string") {
+        generated.push(posix.join(api.path, output));
+        for (const id of consumersOf(projects, [api.id])) consumers.add(id);
+      }
+    }
+  }
+  consumers.delete(owner);
+  const tests = [...new Set([owner, ...consumers, ...testOwners])].filter(Boolean).sort();
+  return {
+    owner: owner ?? null,
+    source,
+    generated,
+    consumers: [...consumers].sort(),
+    commands: {
+      generate: rpc ? "just gen-proto" : "just sync",
+      check: "just sync-check",
+      test: tests.length ? tests.map((id) => `just test ${id}`).join(" && ") : "just test-affected HEAD all",
+    },
+  };
+}
 
 export function contextFor(root, input, projects = discoverProjects(root)) {
   const target = projects.find((p) => p.id === input);
@@ -15,8 +91,16 @@ export function contextFor(root, input, projects = discoverProjects(root)) {
   const routes = ["docs/index.md"];
   if (owner?.area === "frontend") routes.push("apps/frontend/AGENTS.md", "DESIGN.md");
   if (owner?.area === "backend") routes.push("services.yaml", "apps/backend/AGENTS.md");
+  const relativePath = relative(root, resolve(root, path)).split("\\").join("/") || ".";
+  const wire = wireContext(root, relativePath, projects);
+  if (wire)
+    routes.push(
+      "services.yaml",
+      "schemas/codegen/README.md",
+      ...instructionChain(root, projects.find((p) => p.id === wire.owner)?.path ?? "."),
+    );
   return {
-    path: relative(root, resolve(root, path)).split("\\").join("/") || ".",
+    path: relativePath,
     owner: owner?.id ?? null,
     instructions,
     routes: routes.filter((p) => existsSync(join(root, p)) && !instructions.includes(p)),
@@ -26,6 +110,7 @@ export function contextFor(root, input, projects = discoverProjects(root)) {
       ? { test: `just test ${owner.id}`, affected: `just test-affected HEAD ${owner.area} --list` }
       : { check: "just check-repo", test: "just test tooling" },
     dependencyErrors: owner?.dependencyErrors ?? [],
+    ...wire,
   };
 }
 
@@ -95,6 +180,7 @@ export function main(args, root = ROOT) {
         : [
             `Path: ${context.path}`,
             `Owner: ${context.owner ?? "repository / directory guidance"}`,
+            ...(context.source ? [`Source: ${context.source}`, `Generated: ${context.generated.join(", ")}`] : []),
             `Instructions: ${context.instructions.join(" -> ") || "none"}`,
             `Read when relevant: ${context.routes.join(", ")}`,
             `Dependencies: ${context.dependencies.join(", ") || "none declared"}`,

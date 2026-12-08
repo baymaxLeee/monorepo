@@ -67,13 +67,6 @@ function fullCodePlan(base, files) {
       ["protobuf-lint", "buf", "lint", "schemas/proto"],
       ["protobuf-format", "buf", "format", "--diff", "--exit-code", "schemas/proto"],
     );
-    if (!forceAll)
-      steps.push([
-        "protobuf-breaking",
-        "node",
-        "scripts/check-protobuf-breaking.mjs",
-        `.git#ref=${base},subdir=schemas/proto`,
-      ]);
   }
   return steps;
 }

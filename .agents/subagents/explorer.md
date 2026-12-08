@@ -4,7 +4,7 @@
 
 ## When main agent uses you
 - "How is permission checked in identity service?"
-- "Find consumers of @backend/transport-ts"
+- "Find consumers of @backend/inner-api"
 - "Summarize how the audit pipeline routes events"
 - "What MFEs consume @repo/api?"
 

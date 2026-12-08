@@ -5,7 +5,7 @@
 ## 决策
 
 需要稳定类型化方法的跨服务同步 API 使用 Proto 作为事实源、标准 gRPC 作为传输。
-当前这条边界用于 Admin 与 Storage；契约位于 [`schemas/proto`](../../schemas/proto)，
+契约位于 [`schemas/proto`](../../schemas/proto)，
 Buf 同时生成 Go、TypeScript 与 Python 绑定。流式、MCP 或 HTTP 本身就是语义一部分
 的边界保留原协议，具体边由 [`services.yaml`](../../services.yaml) 唯一声明。
 
@@ -23,9 +23,8 @@ application → service-local port/facade → generated gRPC client
 - 服务端 adapter 负责精确 caller-method policy、wire 校验和应用错误到 gRPC status 的映射；
 - 服务不导入另一服务源码，也不读取另一服务数据库。
 
-当前 RPC 端口只有 Admin `9001` 与 Storage `9013`。本地使用 `localhost:<port>`，
-容器/Kubernetes 使用服务 DNS。两个端口
-均可使用明文 HTTP/2（h2c）；单 VPS 与 localhost 不要求 service mesh、sidecar、
+服务的 RPC 监听端口由 `services.yaml` 的 `rpcPort` 指定。本地使用 `localhost:<port>`，
+容器/Kubernetes 使用服务 DNS。内网传输使用 HTTP/2（h2c）；单 VPS 与 localhost 不要求 service mesh、sidecar、
 托管网关或额外证书成本。公网 TLS 仍由现有 edge/nginx 终止，RPC 端口不暴露公网。
 
 ## 有意保留的 HTTP 边界
@@ -68,11 +67,11 @@ gRPC server、端口、Proto 与生成包已经直接删除；不提供兼容窗
 
 ## 演进与验证
 
-字段号永不复用；删除字段必须 `reserved`；枚举保留 unspecified 零值；破坏性协议
-变更使用新 package version。终态重构允许直接删除旧实现，但合并后的当前契约仍按
-上述规则演进。
+删除字段时保留其编号（`reserved`），枚举使用 unspecified 零值。变更同仓协议时，
+在同一变更中更新生产者和调用方，删除废弃定义与绑定。
 
-`just sync` 运行 Buf 生成、公开 OpenAPI、前端 client 与 SQL codegen；生成漂移由
+`just gen-proto` 生成 Go、TypeScript 和 Python 绑定。根 `just sync` 同时更新
+公开 OpenAPI、前端 client 与 SQL codegen。生成漂移由
 `just sync-check` 拒绝。契约变更必须验证 producer adapter、每个真实 consumer、caller
 授权、deadline/取消、流式失败清理和本地/容器目标。`services.yaml` 声明依赖与 RPC
 端口，工具同时校验 `.env.example`、Kubernetes 和 Single-VPS 的 target、credential

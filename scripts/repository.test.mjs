@@ -119,3 +119,19 @@ test("native and service hosts resolve a shared infrastructure package across st
     "shared/agent-runtime",
   ]);
 });
+
+test("schema context routes a new RPC and design-first HTTP contract to their maintainers", () => {
+  const root = process.cwd();
+  const rpc = contextFor(root, "schemas/proto/storage/v1/new.proto");
+  assert.equal(rpc.owner, "backend/storage");
+  assert.ok(rpc.consumers.includes("backend/runtime"));
+  assert.ok(!rpc.consumers.includes("backend/gateway"));
+  assert.equal(rpc.commands.generate, "just gen-proto");
+  const admin = contextFor(root, "schemas/openapi/admin-server.json");
+  assert.equal(admin.owner, "backend/admin");
+  assert.equal(admin.source, admin.path);
+  assert.ok(admin.consumers.includes("frontend/@repo/api"));
+  assert.ok(
+    contextFor(root, "schemas/openapi/runtime-worker.json").generated.some((p) => p.endsWith("/runtime-worker.ts")),
+  );
+});

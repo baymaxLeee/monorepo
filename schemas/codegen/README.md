@@ -6,7 +6,7 @@ Cross-service contracts are defined in `schemas/proto/` and generated with Buf:
 - TypeScript → `apps/backend/libs/inner-api-ts/src/gen/`
 - Python → `apps/backend/libs/inner-api-py/generated/`
 
-Run `cd apps/backend && just gen-proto`, or root `just sync`. Generated code is
+Run `just gen-proto`, or root `just sync`. Generated code is
 never edited by hand. Service adapters map generated wire messages to local
 application contracts; service domain models do not move into shared libraries.
 

@@ -1,6 +1,6 @@
 minimum_pre_commit_version: '4.7.0'
 # Native tool configs also exclude these paths when files are passed explicitly.
-exclude: '(^|/)(generated|__generated__|migrations|patches|dist|build|\.output|coverage)/|\.(gen|generated)\.|^apps/backend/libs/transport-ts/src/schema/'
+exclude: '(^|/)(generated|__generated__|migrations|patches|dist|build|\.output|coverage)/|\.(gen|generated)\.|^apps/backend/libs/inner-api-ts/src/gen/'
 repos:
   - repo: local
     hooks:

@@ -5,7 +5,18 @@ on:
   pull_request:
     paths:
       - "schemas/**"
-      - "apps/backend/libs/transport-ts/**"
+      - "scripts/check-generated.sh"
+      - "scripts/openapi-changes.mjs"
+      - "scripts/run-cached-go-tool.sh"
+      - "scripts/run-cached-protoc.sh"
+      - "apps/backend/libs/inner-api-*/**"
+      - "apps/frontend/justfile"
+      - "apps/frontend/packages/ai-elements/src/Conversation/lib/generated/**"
+      - "apps/frontend/packages/runtime/src/generated/**"
+      - "apps/frontend/apps/desktop/contracts/**"
+      - "services.yaml"
+      - "apps/backend/uv.lock"
+      - "apps/backend/pyproject.toml"
       - "apps/backend/services/**"
       - "package.json"
       - "pnpm-workspace.yaml"
@@ -24,40 +35,19 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: jdx/mise-action@v2
 
       - run: pnpm install --frozen-lockfile
       - run: uv sync --project apps/backend --all-packages --locked
       - run: just sync-check
-      - run: pnpm --dir apps/backend --filter @backend/transport-ts typecheck
+      - run: pnpm --dir apps/backend --filter @backend/inner-api --fail-if-no-match typecheck
       - run: pnpm --dir apps/frontend typecheck
-
-  buf:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Detect Protobuf changes
-        id: changes
+      - run: buf lint schemas/proto
+      - run: buf format --diff --exit-code schemas/proto
+      - name: Report REST API changes
+        if: github.event.pull_request.base.sha || github.event.before
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          if [ -z "$BASE_SHA" ] || ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
-            BASE_SHA=$(git rev-parse HEAD^)
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          elif ! git diff --quiet "$BASE_SHA" HEAD -- schemas/proto; then
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          fi
-          echo "base=$BASE_SHA" >> "$GITHUB_OUTPUT"
-      - uses: bufbuild/buf-action@v1
-        if: steps.changes.outputs.changed == 'true'
-        with:
-          input: schemas/proto
-          lint: true
-          format: true
-          push: false
-          pr_comment: false
-      - name: Check Protobuf compatibility
-        if: steps.changes.outputs.changed == 'true'
-        run: node scripts/check-protobuf-breaking.mjs ".git#ref=${{ steps.changes.outputs.base }},subdir=schemas/proto"
+        run: just openapi-changes "$BASE_SHA"

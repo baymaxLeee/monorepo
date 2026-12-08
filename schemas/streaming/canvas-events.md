@@ -1,6 +1,6 @@
 # Canvas snapshot + SSE
 
-Canvas 合同的生成源是 `apps/backend/services/canvas/internal/api/contracts/canvasnode/` 与 `internal/api/openapi/spec.go`；运行根 `just sync` 生成 OpenAPI、前端客户端与 transport-ts。架构依据见 [ADR-0077](../../docs/ADR/0077-canvas-event-projection.md)。这不是 Chat UIMessage stream。
+Canvas 合同的生成源是 `apps/backend/services/canvas/internal/api/contracts/canvasnode/` 与 `internal/api/openapi/spec.go`；运行根 `just sync` 生成 OpenAPI 和前端 `@repo/api/canvas` 客户端。架构依据见 [ADR-0077](../../docs/ADR/0077-canvas-event-projection.md)。这不是 Chat UIMessage stream。
 
 ## 快照与连接
 

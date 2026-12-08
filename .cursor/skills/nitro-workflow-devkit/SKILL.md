@@ -81,7 +81,7 @@ exported functions that never directly import `@ai-sdk/provider`.
 **Cause**: Two sibling services depend on different exact patch versions of
 `ai` (or `@ai-sdk/gateway`/`@ai-sdk/openai-compatible`), each of which pins
 an exact (non-range) version of `@ai-sdk/provider`. A shared workspace lib
-consumed by both (e.g. `@backend/transport-ts/provider-model`) then resolves
+consumed by both then resolves
 yet another physical copy. Non-hoisted pnpm gives each package its own
 `node_modules`, so TypeScript sees three *nominally distinct* copies of the
 same structural type and refuses to synthesize a portable reference.

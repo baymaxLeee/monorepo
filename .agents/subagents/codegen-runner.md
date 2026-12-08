@@ -17,7 +17,7 @@ Required input:
 
 1. From repo root, run the requested command:
    - openapi: `cd apps/backend && just gen-openapi-all` or per service
-   - proto:   `cd apps/backend && just gen-proto`
+   - proto:   `just gen-proto`
    - ts:      `cd apps/frontend && just gen-client`
    - all:     `just sync`
 2. Capture stdout/stderr

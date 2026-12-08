@@ -9,6 +9,9 @@ running `just <recipe>` from the repository root.
 |---|---|---|
 | Find a project or its exact target ID | `just repo-map [--json]` | Manifest-derived IDs, paths, runtimes and direct declared dependencies |
 | Before editing a known path or target | `just context <path-or-target> [--json]` | Owner, root-to-leaf AGENTS paths, relevant document routes, direct dependencies, transitive consumers and suggested test commands |
+| Trace a wire contract | `just context schemas/proto/storage/v1/storage.proto --json` | Editable source, generated outputs, declared transport consumers and suggested checks |
+| Generate Go, TypeScript and Python RPC bindings | `just gen-proto` | Regenerates all three SDKs from the Buf module |
+| Review REST changes against a commit | `just openapi-changes [base]` | Reports additions, removals and semantic changes. Defaults to HEAD and includes working-tree edits |
 | After changing project structure, dependencies or documentation links | `just check-repo` | Checks the declared project graph and routed Markdown link destinations; exits nonzero on errors |
 | Find runnable suites and coverage gaps | `just test-list` | Test target IDs and missing suites |
 | Preview tests affected by the working changes | `just test-affected HEAD all --list` | Selected targets only; does not execute tests |
@@ -26,7 +29,7 @@ just test-affected HEAD frontend --list
 
 - Use exact target IDs from `repo-map`; frontend packages keep `@repo/`, while root cross-stack packages use `shared/<directory>` IDs.
   Context also accepts repository paths, including files not yet created.
-  A path outside a discovered project has no project owner; follow its directory
+  For unmapped paths outside discovered projects, follow their directory
   instructions and the returned repository checks.
 - `--json` is available on `repo-map` and `context` for structured consumption.
   Context prints instruction paths, not their contents; it does not run tests.
@@ -36,7 +39,8 @@ just test-affected HEAD frontend --list
   unstaged and untracked changes; use the PR base SHA to include committed work.
   For a single target use `just test frontend/@repo/ai-elements`.
 - Dependency and consumer results describe declared workspace dependencies.
-  Trace HTTP, events and runtime federation consumers separately. `check-repo`
+  For wire contracts, context also follows service transport bindings and includes
+  declared consumers of the generated frontend package. Trace events and runtime federation separately. `check-repo`
   does not inspect source imports, validate document claims or run application
   tests; use the routed checks and root verification policy as well.
 - A successful preview is not a test pass. Missing suites, skipped tests and
@@ -134,8 +138,8 @@ images on native `linux/amd64` after the code gate. Use `just ci-release-plan`
 and `just ci-release` only when explicitly validating image or release-pipeline
 changes locally; they build affected images for the local native Linux architecture
 with `--load`, without publishing. This avoids treating Apple Silicon QEMU faults
-as application failures. Protobuf changes additionally require local `buf` lint,
-format and breaking checks. Documentation-only diffs run repository and tooling checks.
+as application failures. Protobuf changes additionally require local `buf` lint
+and format checks. Documentation-only diffs run repository and tooling checks.
 Agent/editor instructions, lint/format/pre-commit configuration and tooling workflows
 also reuse existing immutable images; when mixed with runtime source, they do not widen
 the source-derived image set.
@@ -167,7 +171,7 @@ Agent procedure:
    equivalent focused format/lint checks have not already covered the staged
    snapshot; committing is not a reason to repeat tests or builds. Generated-contract
    differences need review and commit; `sync-check` compares generated files with
-   Git, including intended changes.
+   the Git index and reports new untracked outputs.
 5. For an authorized push run `just push origin <current-branch>`. This requires
    a clean tree, fetches remote main and destination, rejects a branch behind
    main or a diverged destination, rechecks HEAD and remote refs, then pushes a

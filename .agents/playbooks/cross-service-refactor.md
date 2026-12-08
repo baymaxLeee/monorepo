@@ -46,6 +46,6 @@ ask only for an unresolved product, scope or external-state decision.
 
 ## Strict rules
 
-- **NO** silent breaking changes to `libs/transport/` clients
-- **NO** breaking changes to gRPC contracts without proto version bump
+- Migrate declared transport callers in the same change. Regenerate clients and
+  remove superseded wire definitions. Follow [the contract rules](../../schemas/AGENTS.md).
 - **NO** mixing "refactor" + "feature" in the same commit

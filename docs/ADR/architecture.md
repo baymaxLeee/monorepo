@@ -70,7 +70,7 @@ TypeScript 使用 `src/cmd/<role>` 与 `src/{bootstrap,api,application,domain,in
 
 | 能力                  | 消费者                         | 选择                                               |
 | --------------------- | ------------------------------ | -------------------------------------------------- |
-| 沙箱生命周期/命令 API | Runtime server → sandbox role | OpenAPI 契约与 transport-ts client；不共享角色源码 |
+| 沙箱生命周期/命令 API | Runtime server → sandbox role | OpenAPI 契约与 Runtime 自有的 `RuntimeSandboxClient` |
 | 原件流式读取 | Runtime server 的 sandbox bridge → Storage | 扩展既有 Storage transport client，沿用 scope 鉴权 |
 | 进程监督/文件传输 | Runtime sandbox role | Runtime 私有，不抽取通用业务库 |
 
