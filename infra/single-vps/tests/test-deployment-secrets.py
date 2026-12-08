@@ -24,9 +24,11 @@ class DeploymentSecretsTest(unittest.TestCase):
     def test_postgres_init_migrates_ai_gateway_with_its_service_identity(self):
         source = (VPS / "postgres-init.sh").read_text()
         services = re.search(r'^SERVICES="([^"]+)"$', source, re.MULTILINE)
+        image = (VPS / "Dockerfile.db-init").read_text()
 
         self.assertIsNotNone(services)
         self.assertIn("ai_gateway", services.group(1).split())
+        self.assertEqual(set(services.group(1).split()), set(re.findall(r"/schema/([a-z_]+)/migrations", image)))
         self.assertIn('DATABASE_NAME="$svc" DATABASE_USER="$svc" DATABASE_PASSWORD="$password"', source)
 
     def test_workflow_db_init_uses_image_absolute_cli_path(self):
