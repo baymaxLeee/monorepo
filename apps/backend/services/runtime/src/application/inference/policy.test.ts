@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 
+import { APICallError } from "@ai-sdk/provider";
 import type { LanguageModelV4StreamPart, LanguageModelV4CallOptions } from "@ai-sdk/provider";
 
 import type { InferenceRequest } from "./generated/inference.js";
@@ -331,6 +332,28 @@ test("a connection failure before semantic output is retryable and keeps the res
     },
   ]);
   assert.equal(f.calls.length, 1);
+});
+
+test("gateway quota refusal reaches Desktop as a terminal request rejection", async () => {
+  const error = new APICallError({
+    message: "AI token quota exceeded",
+    url: "https://gateway.example/responses",
+    requestBodyValues: {},
+    statusCode: 429,
+    data: { code: "USER_TOKEN_QUOTA_EXCEEDED" },
+    isRetryable: false,
+  });
+  const f = fixture([], 10_000, undefined, error);
+  const response = await inferenceResponse(f.provider, request(), new AbortController().signal);
+  assert.deepEqual((await responseParts(response)).at(-1), {
+    type: "error",
+    error: {
+      code: "model_request_rejected",
+      message: "当前可用 AI token 额度不足以预留本次请求。",
+      retryable: false,
+      reason: "request",
+    },
+  });
 });
 
 test("a provider connection failure before the stream starts uses the same retryable protocol", async () => {

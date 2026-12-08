@@ -50,6 +50,7 @@ func (service *Service) proxyTokenRequest(input ProxyInput, path, expectedKind s
 	}
 	input.Model = provider.Model
 	input.ProviderID = provider.ID
+	input.Now = service.Clock.Now()
 	attempt, balance, err := service.Repository.Reserve(input.Context, input.ReserveInput)
 	if err != nil {
 		return ProxyResult{Balance: balance}, err

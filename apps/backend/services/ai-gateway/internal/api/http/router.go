@@ -346,7 +346,11 @@ func writeErrorWithBalance(c *gin.Context, err error, balance *domain.Balance) {
 	}
 	switch {
 	case errors.Is(err, domain.ErrQuotaExceeded):
-		c.JSON(429, gin.H{"code": "USER_TOKEN_QUOTA_EXCEEDED", "message": "你的本月 AI token 额度已用完，请联系管理员调整额度", "balance": balance})
+		message := "当前可用 AI token 额度不足以预留本次请求。"
+		if balance != nil && balance.UsedTokens >= balance.LimitTokens {
+			message = "你的本月 AI token 额度已用完，请联系管理员调整额度。"
+		}
+		c.JSON(429, gin.H{"code": "USER_TOKEN_QUOTA_EXCEEDED", "message": message, "balance": balance})
 	case errors.Is(err, domain.ErrQuotaMissing):
 		c.JSON(503, gin.H{"code": "USER_TOKEN_QUOTA_UNAVAILABLE", "message": "暂时无法获取 AI token 额度，请稍后重试"})
 	case errors.Is(err, domain.ErrInvalidAttempt):

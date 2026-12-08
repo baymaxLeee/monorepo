@@ -325,7 +325,7 @@ test("shows each model reconnect attempt and clears the hint after recovery", as
     chunks: [
       {
         type: "data-model-retry",
-        data: { state: "retrying", attempt: 1, maxAttempts: 3, reason: "connection_reset" },
+        data: { state: "retrying", attempt: 1, maxAttempts: 5, reason: "connection_reset" },
         transient: true,
       },
     ],
@@ -335,7 +335,7 @@ test("shows each model reconnect attempt and clears the hint after recovery", as
   act(() => {
     void sessionViewApi.chat?.resumeStream();
   });
-  expect((await screen.findByRole("status")).textContent).toContain("模型连接被重置，正在重连（1/3）");
+  expect((await screen.findByRole("status")).textContent).toContain("模型连接被重置，正在重连（1/5）");
 
   act(() => {
     f.emit({
@@ -345,7 +345,7 @@ test("shows each model reconnect attempt and clears the hint after recovery", as
       index: 1,
       chunk: {
         type: "data-model-retry",
-        data: { state: "recovered", attempt: 1, maxAttempts: 3, reason: "connection_reset" },
+        data: { state: "recovered", attempt: 1, maxAttempts: 5, reason: "connection_reset" },
         transient: true,
       },
     });

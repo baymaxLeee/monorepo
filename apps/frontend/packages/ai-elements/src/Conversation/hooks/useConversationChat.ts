@@ -41,6 +41,7 @@ function startsLogicalTurn(body: BodyInit | null | undefined) {
 
 const QUOTA_FAILURE_MESSAGES = new Set([
   "你的本月 AI token 额度已用完，请联系管理员调整额度。",
+  "当前可用 AI token 额度不足以预留本次请求。",
   "暂时无法获取 AI token 额度，请稍后重试。",
 ]);
 

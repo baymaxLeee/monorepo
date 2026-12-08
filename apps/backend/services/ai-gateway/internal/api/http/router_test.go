@@ -100,12 +100,13 @@ func TestQuotaExceededResponseIncludesCurrentBalance(t *testing.T) {
 	}
 	var body struct {
 		Code    string         `json:"code"`
+		Message string         `json:"message"`
 		Balance domain.Balance `json:"balance"`
 	}
 	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
-	if body.Code != "USER_TOKEN_QUOTA_EXCEEDED" || body.Balance != balance {
+	if body.Code != "USER_TOKEN_QUOTA_EXCEEDED" || body.Balance != balance || body.Message != "当前可用 AI token 额度不足以预留本次请求。" {
 		t.Fatalf("response=%+v", body)
 	}
 }

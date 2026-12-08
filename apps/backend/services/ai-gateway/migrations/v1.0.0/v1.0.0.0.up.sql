@@ -83,7 +83,7 @@ CREATE TABLE llm_attempts (
     charged_tokens bigint,
     usage_exact boolean,
     status text NOT NULL CHECK (status IN ('reserved', 'captured', 'settled', 'released')),
-    created_at timestamptz NOT NULL,
+    created_at timestamptz NOT NULL CHECK (created_at <> timestamptz '0001-01-01 UTC'),
     last_active_at timestamptz NOT NULL,
     captured_at timestamptz,
     settled_at timestamptz,

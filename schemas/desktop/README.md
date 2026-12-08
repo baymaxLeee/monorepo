@@ -50,9 +50,9 @@ aborts the upstream request, including provider startup and late streams. Public
 a 60-second default; this stream has no total-duration timeout and retains the provider's
 operation-specific 120-second response-header limit. The relay maps only bounded transient reasons (`dns`, `timeout`,
 `connection_reset`, `incomplete_stream`, `provider_unavailable`) to a retryable error. The local
-shared Runtime model-step adapter may restart that current model sample at most three times with bounded exponential
-backoff; each attempt has a fresh request ID and accounting reservation. Partial output from the
-failed sample is discarded before resampling. Completed model steps, tool calls and side effects are
+shared Runtime model-step adapter may retry the current sample up to five times before semantic output.
+It uses bounded exponential backoff and requests a fresh accounting reservation with each new request ID.
+Quota rejections are terminal and carry a safe user-facing message. Completed model steps, tool calls and side effects are
 never replayed. Protocol errors and non-transient HTTP failures fail immediately. The relay stores
 only request ID, scope, model, token reservation/charge and deadline.
 

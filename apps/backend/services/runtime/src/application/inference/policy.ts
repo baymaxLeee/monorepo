@@ -6,6 +6,7 @@ import {
 } from "@repo/agent-runtime";
 
 import { ForbiddenError, RequestError } from "../errors.js";
+import { quotaFailureMessage } from "../quota-errors.js";
 import {
   inferenceRecordMaxBytes,
   inferenceRequestSchema,
@@ -230,6 +231,20 @@ export async function inferenceResponse(
         // This relay classifies the transport failure but never decides replay.
         // The shared Runtime middleware alone applies the semantic commit
         // boundary and refuses retries after text, reasoning or tool protocol.
+        const quotaMessage = quotaFailureMessage(error);
+        if (quotaMessage && !signal.aborted) {
+          enqueue(output, {
+            type: "error",
+            error: {
+              code: "model_request_rejected",
+              message: quotaMessage,
+              retryable: false,
+              reason: "request",
+            } satisfies InferenceRelayError,
+          });
+          output.close();
+          return;
+        }
         const reason = signal.aborted
           ? null
           : error instanceof ProviderProtocolError

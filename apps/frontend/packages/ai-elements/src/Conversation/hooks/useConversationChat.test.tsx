@@ -315,13 +315,13 @@ test("model retry data reports reconnect progress and clears after recovery", as
   });
   await chunk({
     type: "data-model-retry",
-    data: { state: "retrying", attempt: 2, maxAttempts: 3, reason: "dns" },
+    data: { state: "retrying", attempt: 2, maxAttempts: 5, reason: "dns" },
     transient: true,
   });
-  expect(view.result.current.modelRetry).toEqual({ state: "retrying", attempt: 2, maxAttempts: 3, reason: "dns" });
+  expect(view.result.current.modelRetry).toEqual({ state: "retrying", attempt: 2, maxAttempts: 5, reason: "dns" });
   await chunk({
     type: "data-model-retry",
-    data: { state: "recovered", attempt: 2, maxAttempts: 3, reason: "dns" },
+    data: { state: "recovered", attempt: 2, maxAttempts: 5, reason: "dns" },
     transient: true,
   });
   expect(view.result.current.modelRetry).toBeNull();
@@ -791,7 +791,7 @@ test("a quota SSE error survives failed Turn hydration as a terminal product iss
   await act(async () => {
     mocks.controller!.enqueue({
       type: "error",
-      errorText: "你的本月 AI token 额度已用完，请联系管理员调整额度。",
+      errorText: "当前可用 AI token 额度不足以预留本次请求。",
     });
     mocks.controller!.close();
     await sent;
@@ -799,7 +799,7 @@ test("a quota SSE error survives failed Turn hydration as a terminal product iss
   await waitFor(() => expect(chat.messages.at(-1)?.metadata?.status).toBe("failed"));
   expect(view.result.current.issue).toEqual({
     kind: "quota",
-    message: "你的本月 AI token 额度已用完，请联系管理员调整额度。",
+    message: "当前可用 AI token 额度不足以预留本次请求。",
   });
 });
 test("disconnect after server completion preserves streamed content until explicit resync", async () => {

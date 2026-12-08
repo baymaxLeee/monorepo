@@ -73,8 +73,8 @@ export const chatDataPartSchemas = {
   "model-retry": z
     .object({
       state: z.enum(["retrying", "recovered", "failed"]),
-      attempt: z.number().int().min(1).max(3),
-      maxAttempts: z.literal(3),
+      attempt: z.number().int().min(1).max(5),
+      maxAttempts: z.literal(5),
       reason: z.enum(["dns", "timeout", "connection_reset", "incomplete_stream", "provider_unavailable"]),
     })
     .strict(),

@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { ActiveStreamProjection } from "@repo/agent-runtime";
+import { ActiveStreamProjection, MODEL_STREAM_RETRIES } from "@repo/agent-runtime";
 import { readUIMessageStream, type UIMessage, type UIMessageChunk } from "ai";
 
+import { chatDataPartSchemas } from "../generated/chat-ui.js";
 import {
   ActiveRunStream,
   detachedActiveRunResponse,
@@ -12,6 +13,18 @@ import {
   releaseActiveRunStream,
   resumeActiveRunStream,
 } from "./live.js";
+
+test("the wire schema accepts the final runtime retry and rejects overflow", () => {
+  const retry = {
+    state: "retrying",
+    attempt: MODEL_STREAM_RETRIES,
+    maxAttempts: MODEL_STREAM_RETRIES,
+    reason: "incomplete_stream",
+  };
+  const schema = chatDataPartSchemas["model-retry"];
+  assert.equal(schema.safeParse(retry).success, true);
+  assert.equal(schema.safeParse({ ...retry, attempt: MODEL_STREAM_RETRIES + 1 }).success, false);
+});
 
 async function finalMessage(chunks: UIMessageChunk[]): Promise<UIMessage | undefined> {
   const stream = new ReadableStream<UIMessageChunk>({

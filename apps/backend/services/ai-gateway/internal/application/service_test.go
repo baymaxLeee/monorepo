@@ -67,3 +67,27 @@ func TestRewriteModelKeepsResponsesPayload(t *testing.T) {
 		t.Fatalf("body=%s", raw)
 	}
 }
+
+type reservationProbe struct {
+	Repository
+	now time.Time
+}
+
+func (r *reservationProbe) Get(context.Context, string, string, string) (domain.Provider, error) {
+	return domain.Provider{Kind: "chat", IsEnabled: true}, nil
+}
+
+func (r *reservationProbe) Reserve(_ context.Context, input ReserveInput) (domain.Attempt, domain.Balance, error) {
+	r.now = input.Now
+	return domain.Attempt{}, domain.Balance{}, domain.ErrQuotaExceeded
+}
+
+func TestQuotaAdmissionUsesServiceClock(t *testing.T) {
+	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	probe := &reservationProbe{}
+	service := Service{Repository: probe, Clock: fixedClock{now: now}}
+	_, err := service.ProxyResponses(ProxyInput{Context: context.Background()})
+	if !errors.Is(err, domain.ErrQuotaExceeded) || !probe.now.Equal(now) {
+		t.Fatalf("reserve time=%v, error=%v", probe.now, err)
+	}
+}
