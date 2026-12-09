@@ -88,6 +88,9 @@ const PromptInputEditor = forwardRef<PromptInputRef, PromptInputProps>((props, r
           insertFilesRef.current(files);
           return true;
         },
+        // 中文 IME 回归（Tiptap #8626）：nihao 退格到 niha 时，输入法仍持有整段拼音。
+        // ProseMirror 负责同步这次原生删除；在此重写内容、选区或模拟 Backspace 会打断组词。
+        // 这里只延迟发布 React 草稿。升级编辑器时请运行同目录的 native pinyin 回归用例。
         handleDOMEvents: {
           compositionstart: (view) => {
             if (compositionEndTimerRef.current !== null) {

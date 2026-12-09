@@ -39,24 +39,24 @@ catalog:
   "@tanstack/react-query": ^5.108.4
   "@tanstack/react-virtual": ^3.14.28
   "@testing-library/react": 16.3.0
-  "@tiptap/core": 3.33.0
-  "@tiptap/extension-code": 3.33.0
-  "@tiptap/extension-code-block-lowlight": 3.33.0
-  "@tiptap/extension-color": 3.33.0
-  "@tiptap/extension-highlight": 3.33.0
-  "@tiptap/extension-image": 3.33.0
-  "@tiptap/extension-mention": 3.33.0
-  "@tiptap/extension-table": 3.33.0
-  "@tiptap/extension-task-item": 3.33.0
-  "@tiptap/extension-task-list": 3.33.0
-  "@tiptap/extension-text-align": 3.33.0
-  "@tiptap/extension-text-style": 3.33.0
-  "@tiptap/extensions": 3.33.0
-  "@tiptap/markdown": 3.33.0
-  "@tiptap/pm": 3.33.0
-  "@tiptap/react": 3.33.0
-  "@tiptap/starter-kit": 3.33.0
-  "@tiptap/suggestion": 3.33.0
+  "@tiptap/core": 3.35.2
+  "@tiptap/extension-code": 3.35.2
+  "@tiptap/extension-code-block-lowlight": 3.35.2
+  "@tiptap/extension-color": 3.35.2
+  "@tiptap/extension-highlight": 3.35.2
+  "@tiptap/extension-image": 3.35.2
+  "@tiptap/extension-mention": 3.35.2
+  "@tiptap/extension-table": 3.35.2
+  "@tiptap/extension-task-item": 3.35.2
+  "@tiptap/extension-task-list": 3.35.2
+  "@tiptap/extension-text-align": 3.35.2
+  "@tiptap/extension-text-style": 3.35.2
+  "@tiptap/extensions": 3.35.2
+  "@tiptap/markdown": 3.35.2
+  "@tiptap/pm": 3.35.2
+  "@tiptap/react": 3.35.2
+  "@tiptap/starter-kit": 3.35.2
+  "@tiptap/suggestion": 3.35.2
   "@types/react": ^19.3.0
   "@types/react-dom": ^19.3.0
   "@typescript/native": npm:typescript@7.0.2
@@ -130,14 +130,17 @@ minimumReleaseAgeExclude:
 
 overrides:
   "@workflow/builders": 5.1.6
-  "@tiptap/core": 3.33.0
-  "@tiptap/pm": 3.33.0
+  "@tiptap/core": 3.35.2
+  "@tiptap/pm": 3.35.2
   "@types/react": "catalog:"
   "@types/react-dom": "catalog:"
   ai: "catalog:"
-  prosemirror-model: 1.25.12
-  prosemirror-transform: 1.12.4
-  prosemirror-view: 1.42.8
+  prosemirror-model: 1.25.13
+  prosemirror-transform: 1.12.8
+  # IME: 1.42.7–1.42.8 dispatch a synthetic Backspace when native pinyin shrinks.
+  # Keep the upstream composition guard in 1.42.9+ (Tiptap #8626). On upgrade,
+  # verify nihao → niha → nihao → 你好 in PromptInput before changing this pin.
+  prosemirror-view: 1.44.2
   react: "catalog:"
   react-dom: "catalog:"
   react-router-dom: "catalog:"

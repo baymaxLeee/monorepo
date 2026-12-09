@@ -159,6 +159,31 @@ test("IME confirmation does not send, plain Enter sends once", async () => {
   expect(submit).toHaveBeenCalledTimes(1);
 });
 
+test("a native pinyin suffix deletion reaches the document in one composition transaction", async () => {
+  const ref = createRef<PromptInputRef>();
+  const change = vi.fn();
+  render(<Editor ref={ref} defaultValue="nihao" onChange={change} />);
+  const input = await screen.findByRole("textbox", { name: "消息" });
+  const editor = ref.current!.editor!;
+  act(() => editor.commands.setTextSelection(6));
+  fireEvent.compositionStart(input);
+  change.mockClear();
+  const transaction = vi.fn();
+  editor.on("transaction", transaction);
+  const markedText = input.querySelector("p")!.firstChild as Text;
+  markedText.deleteData(4, 1);
+  await waitFor(() => expect(editor.state.doc.textContent).toBe("niha"));
+  expect(transaction).toHaveBeenCalledTimes(1);
+  expect(transaction.mock.calls[0]?.[0].transaction.getMeta("composition")).toBeTruthy();
+  expect(input.querySelector("p")!.firstChild).toBe(markedText);
+  expect(change).not.toHaveBeenCalled();
+
+  markedText.replaceData(0, 4, "你好");
+  fireEvent.compositionEnd(input, { data: "你好" });
+  await waitFor(() => expect(change).toHaveBeenCalledTimes(1));
+  expect(change.mock.lastCall?.[0].text).toBe("你好");
+});
+
 test("IME composition hides the placeholder before its text settles", async () => {
   render(<Editor />);
   const input = await screen.findByRole("textbox", { name: "消息" });

@@ -18,7 +18,7 @@ export const markdownEditorDemo = String.raw`# MarkdownEditor 全能力演示
 > 这是一个引用块，用于验证 Markdown 往返。
 
 ~~~ts
-const editor = "TipTap 3.33.0";
+const editor = "Tiptap";
 ~~~
 
 ## Table cell 内的 block
