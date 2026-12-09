@@ -36,7 +36,6 @@
     "@ai-sdk/tool-web-fetch": "catalog:",
     "@backend/inner-api": "workspace:*",
     "@hono/node-server": "catalog:",
-    "@hono/zod-validator": "catalog:",
     "@opentelemetry/api": "^1.9.1",
     "@opentelemetry/exporter-trace-otlp-http": "^0.220.0",
     "@opentelemetry/resources": "^2.9.0",

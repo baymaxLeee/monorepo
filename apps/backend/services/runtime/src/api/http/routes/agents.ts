@@ -1,6 +1,6 @@
-import { zValidator } from "@hono/zod-validator";
 import { validateResolvedSnapshot, type ResolvedTurnPluginSnapshot } from "@repo/agent-runtime";
 import { Hono } from "hono";
+import { defineHandler } from "hono/handler";
 import { z } from "zod";
 
 import {
@@ -18,11 +18,14 @@ import { wakeSessionTurn } from "../../../application/agent/runs/run.js";
 import type { ToolCatalog } from "../../../application/agent/tools/catalog.js";
 import { RequestError } from "../../../application/errors.js";
 import { callSessionAppTool } from "../../../application/mcp-app-call.js";
-import { logger } from "../../../infrastructure/observability/logger.js";
 import { mediaCapabilitiesSchema, providerCapabilitySchema } from "../../../infrastructure/provider/capability.js";
 
 export function createAgentsRoutes(dependencies: { toolCatalog: ToolCatalog }) {
   const agentsRoutes = new Hono();
+  const sessionParamSchema = z.object({ sessionId: z.string().min(1) });
+  const runParamSchema = sessionParamSchema.extend({ runId: z.string().min(1) });
+  const taskParamSchema = sessionParamSchema.extend({ taskId: z.string().min(1) });
+  const inputParamSchema = runParamSchema.extend({ clientMessageId: z.string().min(1) });
 
   const skillFileSchema = z.discriminatedUnion("storageKind", [
     z.object({ storageKind: z.literal("inline"), mimeType: z.string().nullable(), content: z.string() }).strict(),
@@ -59,9 +62,9 @@ export function createAgentsRoutes(dependencies: { toolCatalog: ToolCatalog }) {
   });
   agentsRoutes.post(
     "/:sessionId/mcp-apps/call",
-    zValidator(
-      "json",
-      z
+    defineHandler({
+      param: sessionParamSchema,
+      json: z
         .object({
           tool_call_id: z.string().min(1),
           name: z.string().min(1),
@@ -69,21 +72,19 @@ export function createAgentsRoutes(dependencies: { toolCatalog: ToolCatalog }) {
           plugins: pluginSnapshotSchema,
         })
         .strict(),
-    ),
-    async (c) => {
-      const input = c.req.valid("json");
+    })(async (c, { param, json }) => {
       c.header("Cache-Control", "no-store");
       return c.json(
         await callSessionAppTool(
-          c.req.param("sessionId"),
-          input.tool_call_id,
-          input.name,
-          input.arguments,
-          input.plugins,
+          param.sessionId,
+          json.tool_call_id,
+          json.name,
+          json.arguments,
+          json.plugins,
           c.req.raw.signal,
         ),
       );
-    },
+    }),
   );
   const capabilitiesSchema = z
     .object({
@@ -160,14 +161,8 @@ export function createAgentsRoutes(dependencies: { toolCatalog: ToolCatalog }) {
 
   agentsRoutes.post(
     "/:sessionId/stream",
-    zValidator("json", runSchema, (result) => {
-      if (!result.success) {
-        logger.warn({ issues: z.flattenError(result.error) }, "invalid run request");
-      }
-    }),
-    async (c) => {
-      const sessionId = c.req.param("sessionId");
-      const payload = c.req.valid("json");
+    defineHandler({ param: sessionParamSchema, json: runSchema })(async (c, { param, json: payload }) => {
+      const sessionId = param.sessionId;
       if (payload.id && payload.id !== sessionId) {
         throw new RequestError("chat request id does not match the route session");
       }
@@ -192,67 +187,88 @@ export function createAgentsRoutes(dependencies: { toolCatalog: ToolCatalog }) {
         },
         dependencies.toolCatalog,
       );
-    },
+    }),
   );
 
-  agentsRoutes.get("/:sessionId/stream", async (c) => resumeAgentRunResponse(c.req.param("sessionId")));
-
-  agentsRoutes.get("/:sessionId/agents/tasks/:taskId/trace", async (c) =>
-    c.json(await delegatedTaskTrace(c.req.param("sessionId"), c.req.param("taskId"))),
+  agentsRoutes.get(
+    "/:sessionId/stream",
+    defineHandler({ param: sessionParamSchema })(async (_c, { param }) => resumeAgentRunResponse(param.sessionId)),
   );
 
-  agentsRoutes.get("/:sessionId/agents/runs/:runId/trace", async (c) => {
-    const trace = await getAgentRunTrace(c.req.param("sessionId"), c.req.param("runId"));
-    return c.json(trace);
-  });
+  agentsRoutes.get(
+    "/:sessionId/agents/tasks/:taskId/trace",
+    defineHandler({ param: taskParamSchema })(async (c, { param }) =>
+      c.json(await delegatedTaskTrace(param.sessionId, param.taskId)),
+    ),
+  );
 
-  agentsRoutes.post("/:sessionId/agents/runs/:runId/inputs", zValidator("json", runInputSchema), async (c) => {
-    const sessionId = c.req.param("sessionId");
-    const runId = c.req.param("runId");
-    const payload = c.req.valid("json");
-    if (payload.expected_run_id !== runId) throw new RequestError("expected agent run does not match route");
-    const principalId = c.req.header("X-Authenticated-User-ID");
-    if (!principalId) return c.json({ code: "unauthorized", message: "authenticated requester is required" }, 401);
-    const input = await acceptAgentRunInput(
-      {
-        sessionId,
-        runId,
-        principalId,
-        clientMessageId: payload.client_message_id,
-        mode: payload.mode,
-        parts: payload.parts,
-      },
-      c.req.raw.signal,
-    );
-    if (payload.mode === "follow-up") await wakeSessionTurn(runId, dependencies.toolCatalog);
-    return c.json(input, 202);
-  });
+  agentsRoutes.get(
+    "/:sessionId/agents/runs/:runId/trace",
+    defineHandler({ param: runParamSchema })(async (c, { param }) => {
+      const trace = await getAgentRunTrace(param.sessionId, param.runId);
+      return c.json(trace);
+    }),
+  );
 
-  agentsRoutes.get("/:sessionId/agents/runs/:runId/inputs", async (c) => {
-    const inputs = await listAgentRunInputs({
-      sessionId: c.req.param("sessionId"),
-      runId: c.req.param("runId"),
-    });
-    return c.json(inputs);
-  });
+  agentsRoutes.post(
+    "/:sessionId/agents/runs/:runId/inputs",
+    defineHandler({
+      param: runParamSchema,
+      json: runInputSchema,
+    })(async (c, { param, json: payload }) => {
+      const { sessionId, runId } = param;
+      if (payload.expected_run_id !== runId) throw new RequestError("expected agent run does not match route");
+      const principalId = c.req.header("X-Authenticated-User-ID");
+      if (!principalId) return c.json({ code: "unauthorized", message: "authenticated requester is required" }, 401);
+      const input = await acceptAgentRunInput(
+        {
+          sessionId,
+          runId,
+          principalId,
+          clientMessageId: payload.client_message_id,
+          mode: payload.mode,
+          parts: payload.parts,
+        },
+        c.req.raw.signal,
+      );
+      if (payload.mode === "follow-up") await wakeSessionTurn(runId, dependencies.toolCatalog);
+      return c.json(input, 202);
+    }),
+  );
 
-  agentsRoutes.get("/:sessionId/agents/runs/:runId/inputs/:clientMessageId", async (c) => {
-    const input = await getAgentRunInput({
-      sessionId: c.req.param("sessionId"),
-      runId: c.req.param("runId"),
-      clientMessageId: c.req.param("clientMessageId"),
-    });
-    return c.json(input);
-  });
+  agentsRoutes.get(
+    "/:sessionId/agents/runs/:runId/inputs",
+    defineHandler({ param: runParamSchema })(async (c, { param }) => {
+      const inputs = await listAgentRunInputs({
+        sessionId: param.sessionId,
+        runId: param.runId,
+      });
+      return c.json(inputs);
+    }),
+  );
 
-  agentsRoutes.post("/:sessionId/agents/runs/:runId/cancel", async (c) => {
-    const sessionId = c.req.param("sessionId");
-    const runId = c.req.param("runId");
-    await getAgentRunTrace(sessionId, runId);
-    const cancelled = await cancelRun(sessionId, runId);
-    const run = await getAgentRunTrace(sessionId, runId);
-    return c.json({ cancelled, status: run.status });
-  });
+  agentsRoutes.get(
+    "/:sessionId/agents/runs/:runId/inputs/:clientMessageId",
+    defineHandler({ param: inputParamSchema })(async (c, { param }) => {
+      const input = await getAgentRunInput({
+        sessionId: param.sessionId,
+        runId: param.runId,
+        clientMessageId: param.clientMessageId,
+      });
+      return c.json(input);
+    }),
+  );
+
+  agentsRoutes.post(
+    "/:sessionId/agents/runs/:runId/cancel",
+    defineHandler({ param: runParamSchema })(async (c, { param }) => {
+      const { sessionId, runId } = param;
+      await getAgentRunTrace(sessionId, runId);
+      const cancelled = await cancelRun(sessionId, runId);
+      const run = await getAgentRunTrace(sessionId, runId);
+      return c.json({ cancelled, status: run.status });
+    }),
+  );
 
   return agentsRoutes;
 }

@@ -119,7 +119,7 @@
 
 - 校验直接用 AI SDK 原生 tool-input 契约,不自造 error code:tool `inputSchema`(Zod `discriminatedUnion` + `superRefine`)覆盖结构约束、数组范围、duration 合计、角色引用唯一性等所有可静态表达的规则。模型产出的参数不满足 schema 时,SDK 走原生 control flow,把 invalid-input 作为 tool 错误回灌同一个 `ToolLoopAgent`,由拥有完整上下文的模型重发修正后的 function call——`execute` 根本不会被调用(与本仓库既有约定一致:invalid input retains native control flow,ADR-0042)。
 - 无法在 schema 内表达的运行时校验(附件 ownership、reference document 的 MIME/会话归属)在 `execute` 内完成,失败以 `toolFailed` ToolOutcome 返回,同样回灌模型;这类失败也不会创建 task。
-- Executor 在 HTTP 边界用同一套 discriminated schema(`zValidator`)重新校验,作为跨服务信任边界;非法输入在创建 task row 和启动 Workflow 之前即被 400 拒绝。
+- Executor 在 HTTP 边界用 Hono 5 `defineHandler()` 的 Standard Schema 校验同一套 discriminated schema，作为跨服务信任边界；非法输入在创建 task row 和启动 Workflow 之前即被 400 拒绝。
 - Executor 不调用 LLM repair、不猜默认语义、不接受部分计划后补全;未知角色、duration 不一致或越权引用都不得启动 Workflow。
 
 ### 5.3 HTML Executor 收敛为执行器

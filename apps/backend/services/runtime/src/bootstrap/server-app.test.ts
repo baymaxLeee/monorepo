@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { defineHandler } from "hono/handler";
 import type { Logger } from "pino";
 
 import { markBootReady } from "../infrastructure/health/readiness.js";
 import { createApp } from "./server-app.js";
 
-test("unexpected request failures keep the client response generic and log the original error", async () => {
+void test("unexpected request failures keep the client response generic and log the original error", async () => {
   markBootReady();
   const errors: Array<{ bindings: Record<string, unknown>; message: string }> = [];
   const logger = {
@@ -17,9 +18,12 @@ test("unexpected request failures keep the client response generic and log the o
   } as unknown as Logger;
   const failure = new Error("database detail that must not reach the client");
   const app = createApp({ logger });
-  app.get("/_test/unhandled", () => {
-    throw failure;
-  });
+  app.get(
+    "/_test/unhandled",
+    defineHandler(() => {
+      throw failure;
+    }),
+  );
 
   const response = await app.request("/_test/unhandled", {
     headers: {
@@ -39,4 +43,41 @@ test("unexpected request failures keep the client response generic and log the o
   assert.equal(errors[0]?.bindings.method, "GET");
   assert.equal(errors[0]?.bindings.path, "/_test/unhandled");
   assert.equal(errors[0]?.message, "unhandled runtime request error");
+});
+
+void test("request validation uses the canonical Hono handler error contract", async () => {
+  markBootReady();
+  const response = await createApp().request("/v1/sessions", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json ; charset=utf-8",
+      "X-Caller-Service": "chat",
+      "X-Internal-Token": "dev-chat-internal-token",
+    },
+    body: JSON.stringify({ request_id: "request-1" }),
+  });
+
+  assert.equal(response.status, 400);
+  const body = (await response.json()) as { error?: string; issues?: Array<{ slot?: string }> };
+  assert.equal(body.error, "Validation failed");
+  assert.deepEqual(
+    body.issues?.map((failure) => failure.slot),
+    ["json"],
+  );
+});
+
+void test("malformed JSON remains a client error at the Hono handler boundary", async () => {
+  markBootReady();
+  const response = await createApp().request("/v1/sessions", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Caller-Service": "chat",
+      "X-Internal-Token": "dev-chat-internal-token",
+    },
+    body: "{",
+  });
+
+  assert.equal(response.status, 400);
+  assert.equal(await response.text(), "Malformed JSON in request body");
 });

@@ -7,6 +7,7 @@ import { pathToFileURL } from "node:url";
 
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
+import { defineHandler } from "hono/handler";
 
 type WorkflowHandler = (request: Request) => Response | Promise<Response>;
 type WorkflowHandlerModule = Readonly<Record<string, WorkflowHandler | undefined>>;
@@ -31,15 +32,21 @@ const [{ default: workerApp }, { workerShutdown }] = await Promise.all([
 ]);
 
 const app = new Hono();
-app.all("/.well-known/workflow/v1/flow", async (c) => {
-  const handler = (await loadRuntime())[c.req.method];
-  return handler ? handler(c.req.raw) : c.body(null, 405);
-});
-app.all("/.well-known/workflow/v1/webhook/:token", async (c) => {
-  const webhook = await importHandler("webhook");
-  const handler = webhook[c.req.method];
-  return handler ? handler(c.req.raw) : c.body(null, 405);
-});
+app.all(
+  "/.well-known/workflow/v1/flow",
+  defineHandler(async (c) => {
+    const handler = (await loadRuntime())[c.req.method];
+    return handler ? handler(c.req.raw) : c.body(null, 405);
+  }),
+);
+app.all(
+  "/.well-known/workflow/v1/webhook/:token",
+  defineHandler(async (c) => {
+    const webhook = await importHandler("webhook");
+    const handler = webhook[c.req.method];
+    return handler ? handler(c.req.raw) : c.body(null, 405);
+  }),
+);
 app.route("/", workerApp);
 
 const server = serve({ fetch: app.fetch, port: settings.port }, (info) => {

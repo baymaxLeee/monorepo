@@ -1,18 +1,21 @@
 import { timingSafeEqual } from "node:crypto";
 
-import type { Context, Next } from "hono";
+import type { Context } from "hono";
+import { defineMiddleware } from "hono/handler";
 
 import { UnauthorizedError } from "../../../application/errors.js";
 import { getWorkerSettings } from "../../../config/worker.js";
 
 const ALLOWED_CALLERS = new Set(["runtime"]);
 
-export async function internalAuthMiddleware(c: Context, next: Next) {
+export type WorkerAuthEnv = { Variables: { callerService: string } };
+
+export const internalAuthMiddleware = defineMiddleware<WorkerAuthEnv>(async (c: Context<WorkerAuthEnv>, next) => {
   const caller = c.req.header("X-Caller-Service");
   const token = c.req.header("X-Internal-Token");
   const expected =
     caller && ALLOWED_CALLERS.has(caller) ? getWorkerSettings().internalServiceTokens[caller] : undefined;
-  if (!token || !expected) {
+  if (!caller || !token || !expected) {
     throw new UnauthorizedError("invalid internal service credentials");
   }
   const actualBytes = Buffer.from(token);
@@ -22,11 +25,11 @@ export async function internalAuthMiddleware(c: Context, next: Next) {
   }
   c.set("callerService", caller);
   await next();
-}
+});
 
-export function requireCallerService(c: Context): string {
+export function requireCallerService(c: Context<WorkerAuthEnv>): string {
   const caller = c.get("callerService");
-  if (typeof caller !== "string" || !caller) {
+  if (!caller) {
     throw new UnauthorizedError("missing caller service context");
   }
   return caller;

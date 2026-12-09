@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 
 import { context as otelContext, propagation, SpanKind, SpanStatusCode, trace } from "@opentelemetry/api";
-import type { MiddlewareHandler } from "hono";
+import { defineMiddleware } from "hono/handler";
 import type { Logger } from "pino";
 
 import { PROPAGATED_FIELDS, runWithContext, type RequestContext } from "./trace.js";
@@ -48,8 +48,8 @@ const headerGetter = {
  * id on the response, and bind the whole context to async storage so logger +
  * transport pick it up without threading it through call sites.
  */
-export function traceMiddleware(): MiddlewareHandler {
-  return async (c, next) => {
+export function traceMiddleware() {
+  return defineMiddleware(async (c, next) => {
     const inboundTraceParent = normalizeTraceParent(c.req.header(TRACE_PARENT_HEADER));
     const traceId = traceIdFromTraceParent(inboundTraceParent) || randomBytes(16).toString("hex");
     const fallbackTraceParent = inboundTraceParent || newTraceParent(traceId);
@@ -104,11 +104,11 @@ export function traceMiddleware(): MiddlewareHandler {
         }
       },
     );
-  };
+  });
 }
 
-export function requestLogger(logger: Logger): MiddlewareHandler {
-  return async (c, next) => {
+export function requestLogger(logger: Logger) {
+  return defineMiddleware(async (c, next) => {
     if (SKIP_PATHS.has(c.req.path)) {
       await next();
       return;
@@ -124,5 +124,5 @@ export function requestLogger(logger: Logger): MiddlewareHandler {
       },
       "http",
     );
-  };
+  });
 }

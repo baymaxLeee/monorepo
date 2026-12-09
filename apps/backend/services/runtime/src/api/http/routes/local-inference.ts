@@ -4,6 +4,7 @@ import { UploadSessionState } from "@backend/inner-api/gen/storage/v1/storage";
 import { generateImagesInputSchema, generateVideoInputSchema, webSearchInputSchema } from "@repo/agent-runtime";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { defineHandler, defineMiddleware } from "hono/handler";
 import { z } from "zod";
 
 import { webSearch } from "../../../application/agent/adapters/web-search.js";
@@ -18,44 +19,42 @@ import { mediaCapabilitiesSchema, providerCapabilitySchema } from "../../../infr
 
 export const localInferenceRoutes = new Hono();
 const regularBodyLimit = bodyLimit({ maxSize: 2 * 1024 * 1024 });
-localInferenceRoutes.use("*", (c, next) => regularBodyLimit(c, next));
-localInferenceRoutes.post("/config", async (c) => {
-  const parsed = z
-    .object({
-      provider: providerCapabilitySchema,
-      reasoningEffort: z.enum(["none", "minimal", "low", "medium", "high", "xhigh", "max"]),
-    })
-    .strict()
-    .safeParse(await c.req.json().catch(() => null));
-  if (!parsed.success) throw new RequestError("Invalid inference capability");
-  c.header("Cache-Control", "no-store");
-  return c.json((await resolveInferenceProvider(parsed.data.provider, parsed.data.reasoningEffort)).config);
-});
-localInferenceRoutes.post("/stream", async (c) => {
-  let input: { provider?: unknown; request?: unknown };
-  try {
-    input = await c.req.json();
-  } catch {
-    throw new RequestError("Invalid JSON");
-  }
-  const provider = providerCapabilitySchema.safeParse(input.provider);
-  if (!provider.success) throw new RequestError("Invalid inference capability");
-  const request = input.request;
-  if (!request || typeof request !== "object" || !("reasoningEffort" in request)) {
-    throw new RequestError("Invalid local inference request");
-  }
-  const relay = await resolveInferenceProvider(
-    provider.data,
-    (request as { reasoningEffort: Parameters<typeof resolveInferenceProvider>[1] }).reasoningEffort,
-  );
-  return inferenceResponse(relay, request, c.req.raw.signal);
-});
-localInferenceRoutes.post("/web-search", async (c) => {
-  const input = webSearchInputSchema.safeParse(await c.req.json().catch(() => null));
-  if (!input.success) throw new RequestError("Invalid web search request");
-  c.header("Cache-Control", "no-store");
-  return c.json(await webSearch(input.data, { abortSignal: c.req.raw.signal }));
-});
+localInferenceRoutes.use(
+  "*",
+  defineMiddleware((c, next) => regularBodyLimit(c, next)),
+);
+const reasoningEffortSchema = z.enum(["none", "minimal", "low", "medium", "high", "xhigh", "max"]);
+const inferenceConfigSchema = z
+  .object({ provider: providerCapabilitySchema, reasoningEffort: reasoningEffortSchema })
+  .strict();
+const inferenceStreamSchema = z
+  .object({
+    provider: providerCapabilitySchema,
+    request: z.object({ reasoningEffort: reasoningEffortSchema }).passthrough(),
+  })
+  .strict();
+
+localInferenceRoutes.post(
+  "/config",
+  defineHandler({ json: inferenceConfigSchema })(async (c, { json }) => {
+    c.header("Cache-Control", "no-store");
+    return c.json((await resolveInferenceProvider(json.provider, json.reasoningEffort)).config);
+  }),
+);
+localInferenceRoutes.post(
+  "/stream",
+  defineHandler({ json: inferenceStreamSchema })(async (c, { json }) => {
+    const relay = await resolveInferenceProvider(json.provider, json.request.reasoningEffort);
+    return inferenceResponse(relay, json.request, c.req.raw.signal);
+  }),
+);
+localInferenceRoutes.post(
+  "/web-search",
+  defineHandler({ json: webSearchInputSchema })(async (c, { json }) => {
+    c.header("Cache-Control", "no-store");
+    return c.json(await webSearch(json, { abortSignal: c.req.raw.signal }));
+  }),
+);
 
 const localMediaReferenceSchema = z
   .object({
@@ -144,22 +143,23 @@ function localReferenceIntent(input: z.infer<typeof localMediaReferencePrepareSc
     .digest("hex");
 }
 
-localInferenceRoutes.post("/media/references", async (c) => {
-  const input = localMediaReferencePrepareSchema.safeParse(await c.req.json().catch(() => null));
-  if (!input.success) throw new RequestError("Invalid local media reference");
-  const upload = await storageClient().createUploadSession({
-    intentId: localReferenceIntent(input.data),
-    filename: input.data.filename,
-    mediaType: input.data.mediaType,
-    sizeBytes: input.data.sizeBytes,
-  });
-  c.header("Cache-Control", "no-store");
-  return c.json({
-    uploadId: upload.uploadSessionId,
-    uploadUrl: upload.uploadUrl,
-    completed: upload.state === UploadSessionState.UPLOAD_SESSION_STATE_COMPLETED,
-  });
-});
+localInferenceRoutes.post(
+  "/media/references",
+  defineHandler({ json: localMediaReferencePrepareSchema })(async (c, { json }) => {
+    const upload = await storageClient().createUploadSession({
+      intentId: localReferenceIntent(json),
+      filename: json.filename,
+      mediaType: json.mediaType,
+      sizeBytes: json.sizeBytes,
+    });
+    c.header("Cache-Control", "no-store");
+    return c.json({
+      uploadId: upload.uploadSessionId,
+      uploadUrl: upload.uploadUrl,
+      completed: upload.state === UploadSessionState.UPLOAD_SESSION_STATE_COMPLETED,
+    });
+  }),
+);
 
 async function resolveLocalReferences(input: z.infer<typeof localMediaRequestSchema>["request"]) {
   const requested = [...new Set(input.input.reference_paths)];
@@ -209,55 +209,57 @@ async function resolveLocalReferences(input: z.infer<typeof localMediaRequestSch
   );
 }
 
-localInferenceRoutes.post("/media", async (c) => {
-  const parsed = localMediaRequestSchema.safeParse(await c.req.json().catch(() => null));
-  if (!parsed.success) throw new RequestError("Invalid local media generation capability");
-  const { media, request } = parsed.data;
-  const references = await resolveLocalReferences(request);
-  c.req.raw.signal.throwIfAborted();
-  c.header("Cache-Control", "no-store");
-  try {
-    if (request.tool === "generate_images") {
-      const { result } = await runImageMediaTask({
+localInferenceRoutes.post(
+  "/media",
+  defineHandler({ json: localMediaRequestSchema })(async (c, { json }) => {
+    const { media, request } = json;
+    const references = await resolveLocalReferences(request);
+    c.req.raw.signal.throwIfAborted();
+    c.header("Cache-Control", "no-store");
+    try {
+      if (request.tool === "generate_images") {
+        const { result } = await runImageMediaTask({
+          ownerRef: request.ownerRef,
+          media,
+          request: request.input,
+          references,
+        });
+        return c.json({
+          kind: "image" as const,
+          files: result.images,
+          count: result.count,
+          failed: result.failed,
+        });
+      }
+      const filename =
+        workspaceFilename(request.input.filename ?? localMediaFilename(request.input.prompt, "mp4")) ??
+        "generated-video.mp4";
+      const { result } = await runVideoMediaTask({
         ownerRef: request.ownerRef,
         media,
         request: request.input,
         references,
+        filename,
       });
       return c.json({
-        kind: "image" as const,
-        files: result.images,
-        count: result.count,
-        failed: result.failed,
+        kind: "video" as const,
+        files: [result.video],
+        durationSeconds: result.durationSeconds,
       });
+    } catch (error) {
+      throw mediaGenerationError(error);
     }
-    const filename =
-      workspaceFilename(request.input.filename ?? localMediaFilename(request.input.prompt, "mp4")) ??
-      "generated-video.mp4";
-    const { result } = await runVideoMediaTask({
-      ownerRef: request.ownerRef,
-      media,
-      request: request.input,
-      references,
-      filename,
-    });
-    return c.json({
-      kind: "video" as const,
-      files: [result.video],
-      durationSeconds: result.durationSeconds,
-    });
-  } catch (error) {
-    throw mediaGenerationError(error);
-  }
-});
+  }),
+);
 
-localInferenceRoutes.post("/media/cancel", async (c) => {
-  const request = localMediaCancelRequestSchema.safeParse(await c.req.json().catch(() => null));
-  if (!request.success) throw new RequestError("Invalid local media cancellation request");
-  const task = await cancelTaskByOwner({
-    type: request.data.tool === "generate_images" ? "image-generation" : "video-generation",
-    ownerRef: request.data.ownerRef,
-  });
-  c.header("Cache-Control", "no-store");
-  return c.json({ status: task.status });
-});
+localInferenceRoutes.post(
+  "/media/cancel",
+  defineHandler({ json: localMediaCancelRequestSchema })(async (c, { json }) => {
+    const task = await cancelTaskByOwner({
+      type: json.tool === "generate_images" ? "image-generation" : "video-generation",
+      ownerRef: json.ownerRef,
+    });
+    c.header("Cache-Control", "no-store");
+    return c.json({ status: task.status });
+  }),
+);

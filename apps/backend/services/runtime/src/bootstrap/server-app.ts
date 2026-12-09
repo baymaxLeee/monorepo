@@ -1,6 +1,8 @@
 import { timingSafeEqual } from "node:crypto";
 
 import { Hono } from "hono";
+import { defineHandler, defineMiddleware } from "hono/handler";
+import { HTTPException } from "hono/http-exception";
 import type { Logger } from "pino";
 
 import { requestLogger, traceMiddleware } from "#runtime/foundation";
@@ -23,25 +25,38 @@ export function createApp(dependencies: { toolCatalog?: ToolCatalog; logger?: Lo
   app.use("*", traceMiddleware());
   app.use("*", requestLogger(appLogger));
 
-  app.get("/healthz", (c) => c.json({ status: "ok" }));
-  app.get("/livez", (c) =>
-    c.json({ status: currentBootState() === "failed" ? "failed" : "ok" }, currentBootState() === "failed" ? 503 : 200),
+  app.get(
+    "/healthz",
+    defineHandler((c) => c.json({ status: "ok" })),
   );
-  app.get("/readyz", async (c) => {
-    const report = await checkReadiness();
-    return c.json(
-      {
-        status: report.ok ? "ok" : "degraded",
-        boot: report.boot,
-        postgres: report.postgres,
-        redis: report.redis,
-        ...(report.error ? { error: report.error } : {}),
-      },
-      report.ok ? 200 : 503,
-    );
-  });
+  app.get(
+    "/livez",
+    defineHandler((c) =>
+      c.json(
+        { status: currentBootState() === "failed" ? "failed" : "ok" },
+        currentBootState() === "failed" ? 503 : 200,
+      ),
+    ),
+  );
+  app.get(
+    "/readyz",
+    defineHandler(async (c) => {
+      const report = await checkReadiness();
+      return c.json(
+        {
+          status: report.ok ? "ok" : "degraded",
+          boot: report.boot,
+          postgres: report.postgres,
+          redis: report.redis,
+          ...(report.error ? { error: report.error } : {}),
+        },
+        report.ok ? 200 : 503,
+      );
+    }),
+  );
 
   app.onError((err, c) => {
+    if (err instanceof HTTPException) return err.getResponse();
     const { status, body } = problemJson(err);
     if (status >= 500) {
       appLogger.error({ err, method: c.req.method, path: c.req.path }, "unhandled runtime request error");
@@ -50,19 +65,22 @@ export function createApp(dependencies: { toolCatalog?: ToolCatalog; logger?: Lo
   });
 
   const api = new Hono();
-  api.use("*", async (c, next) => {
-    if (!isBootReady()) {
-      return c.json({ code: "service_starting", message: "runtime server is not ready" }, 503);
-    }
-    const actual = Buffer.from(c.req.header("X-Internal-Token") ?? "");
-    const expected = Buffer.from(settings.chatCallerToken);
-    const valid =
-      c.req.header("X-Caller-Service") === "chat" &&
-      actual.length === expected.length &&
-      timingSafeEqual(actual, expected);
-    if (!valid) return c.json({ code: "unauthorized", message: "invalid Runtime caller" }, 401);
-    await next();
-  });
+  api.use(
+    "*",
+    defineMiddleware(async (c, next) => {
+      if (!isBootReady()) {
+        return c.json({ code: "service_starting", message: "runtime server is not ready" }, 503);
+      }
+      const actual = Buffer.from(c.req.header("X-Internal-Token") ?? "");
+      const expected = Buffer.from(settings.chatCallerToken);
+      const valid =
+        c.req.header("X-Caller-Service") === "chat" &&
+        actual.length === expected.length &&
+        timingSafeEqual(actual, expected);
+      if (!valid) return c.json({ code: "unauthorized", message: "invalid Runtime caller" }, 401);
+      await next();
+    }),
+  );
   api.route("/v1/sessions", createSessionsRoutes({ toolCatalog }));
   api.route("/v1/sessions", createAgentsRoutes({ toolCatalog }));
   api.route("/local-inference", localInferenceRoutes);
