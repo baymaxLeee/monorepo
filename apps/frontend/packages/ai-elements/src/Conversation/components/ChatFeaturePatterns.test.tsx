@@ -218,6 +218,24 @@ test("local workspace Markdown links render as file tags with their full path", 
   expect(screen.getByRole("link", { name: "外部说明" }).getAttribute("href")).toBe("https://example.com/help");
 });
 
+test.each([
+  ["/workspace/src/tables.ts:89", "/workspace/src/tables.ts", "tables.ts:89"],
+  ["./src/tables.ts:89:3", "src/tables.ts", "tables.ts:89:3"],
+  ["/workspace/src/tables.ts", "/workspace/src/tables.ts", "tables.ts"],
+])("opens the file referenced by %s", (href, path, label) => {
+  const openWorkspaceFile = vi.fn();
+  render(
+    <ChatCitedResponse
+      streaming={false}
+      text={`[定义](${href})`}
+      sources={[]}
+      onOpenWorkspaceFile={openWorkspaceFile}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: `打开文件 ${label}` }));
+  expect(openWorkspaceFile).toHaveBeenCalledExactlyOnceWith(path);
+});
+
 test("workspace-relative Markdown stays an ordinary link without a local opener", () => {
   render(<ChatCitedResponse streaming={false} text="[本地报告](./reports/local.md)" sources={[]} />);
   expect(screen.getByRole("link", { name: "本地报告" }).getAttribute("target")).toBe("_blank");

@@ -52,7 +52,15 @@ function listedCitationIndex(citation: Citation, sources: SourceItem[]) {
   );
 }
 
-function CitationLink({ href, children }: { href?: string; children?: ReactNode }) {
+function CitationLink({
+  href,
+  children,
+  node,
+}: {
+  href?: string;
+  children?: ReactNode;
+  node?: { properties: Record<string, unknown> };
+}) {
   const { citations, sources, resolveSourceHref, resolveSourceAction, onOpenWorkspaceFile, workspaceRoot } =
     useContext(CitationContext);
   // Match explicit links to native evidence without changing Streamdown's renderer
@@ -63,8 +71,7 @@ function CitationLink({ href, children }: { href?: string; children?: ReactNode 
         const value = source as Record<string, unknown>;
         return value.url === href && href && isPublicHttpUrl(href);
       });
-  const workspacePath = onOpenWorkspaceFile ? workspacePathFromHref(href) : null;
-  const workspaceFilename = workspacePath?.split("/").at(-1);
+  const file = onOpenWorkspaceFile ? workspaceFileFromHref(href, node?.properties.dataAbsoluteFilePath === true) : null;
   return index >= 0 ? (
     <InlineCitation
       source={sources[index]}
@@ -74,12 +81,12 @@ function CitationLink({ href, children }: { href?: string; children?: ReactNode 
     >
       {children}
     </InlineCitation>
-  ) : workspacePath && workspaceFilename ? (
+  ) : file ? (
     <ChatFileTag
-      filename={workspaceFilename}
-      title={workspaceFilename}
-      displayPath={workspaceFileDisplayPath(workspaceRoot, workspacePath)}
-      onOpen={() => onOpenWorkspaceFile?.(workspacePath)}
+      filename={file.filename}
+      title={file.filename + file.location}
+      displayPath={workspaceFileDisplayPath(workspaceRoot, file.path) + file.location}
+      onOpen={() => onOpenWorkspaceFile?.(file.path)}
     />
   ) : (
     <a href={href} target="_blank" rel="noreferrer">
@@ -88,13 +95,16 @@ function CitationLink({ href, children }: { href?: string; children?: ReactNode 
   );
 }
 
-function workspacePathFromHref(href: string | undefined): string | null {
+function workspaceFileFromHref(href: string | undefined, absolute: boolean) {
   if (!href) return null;
   try {
     const url = new URL(href, "https://workspace.invalid");
     if (url.origin !== "https://workspace.invalid" || url.search || url.hash) return null;
-    const path = decodeURIComponent(url.pathname.slice(1));
-    return path && path.split("/").every((segment) => segment !== "..") ? path : null;
+    const pathname = absolute ? url.pathname : url.pathname.slice(1);
+    const location = pathname.match(/:\d+(?::\d+)?$/u)?.[0] ?? "";
+    const path = decodeURIComponent(pathname.slice(0, pathname.length - location.length));
+    const filename = path.split("/").at(-1);
+    return filename && !path.split("/").includes("..") ? { path, filename, location } : null;
   } catch {
     return null;
   }

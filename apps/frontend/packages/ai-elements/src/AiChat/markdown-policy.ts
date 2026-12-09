@@ -1,11 +1,28 @@
 import { harden } from "rehype-harden";
 import { defaultRehypePlugins, type StreamdownProps, type StreamdownTranslations } from "streamdown";
 
+type MarkdownTree = Parameters<ReturnType<typeof harden>>[0];
+
+// harden normalizes both relative and absolute file links to a leading slash.
+function markAbsoluteFileLinks() {
+  function visit(node: MarkdownTree | MarkdownTree["children"][number]) {
+    if (node.type === "element" && node.tagName === "a") {
+      const href = node.properties.href;
+      if (typeof href === "string" && href.startsWith("/") && !href.startsWith("//")) {
+        node.properties.dataAbsoluteFilePath = true;
+      }
+    }
+    if ("children" in node) node.children.forEach(visit);
+  }
+  return visit;
+}
+
 // Model-generated images must not make ambient network requests. Uploaded and
 // generated media use the authenticated Artifact/file-part path instead.
 export const markdownRehypePlugins = [
   defaultRehypePlugins.raw,
   defaultRehypePlugins.sanitize,
+  markAbsoluteFileLinks,
   [
     harden,
     {
