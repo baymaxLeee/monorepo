@@ -31,6 +31,7 @@ import type { RuntimeSessionCommit } from "./journal.js";
 export type RuntimeUIMessage = UIMessage;
 
 export interface RuntimeInteractionPresentationBinding {
+  readonly sourceSessionId: string;
   readonly assistantMessageId: string;
   readonly toolCallId: string;
   readonly interactionId: string;
@@ -108,6 +109,43 @@ function importedMessages(delivery: DeliveryRow): RuntimeUIMessage[] {
 
 function requestsApproval(request: InteractionRow["request"]): boolean {
   return request.kind === "approval" || request.kind === "network-approval" || request.kind === "permission-grant";
+}
+
+/** Bind one durable Interaction to its exact owning Session and rendered Call. */
+export function projectCallInteractionBinding(
+  sessionId: string,
+  view: SessionView,
+  interaction: InteractionRow,
+): RuntimeInteractionPresentationBinding | undefined {
+  if (!("callId" in interaction.subject)) return undefined;
+  const call = view.calls[interaction.subject.callId];
+  const turnId = call === undefined ? undefined : callTurn(view, call);
+  if (call === undefined || turnId === undefined) return undefined;
+  const response = interactionResponseBinding(sessionId, interaction);
+  const optionIds = new Set(interaction.request.options?.map((option) => option.id) ?? []);
+  const approvalOptions =
+    requestsApproval(interaction.request) &&
+    optionIds.has(APPROVAL_ACCEPT_OPTION_ID) &&
+    optionIds.has(APPROVAL_DECLINE_OPTION_ID)
+      ? {
+          acceptOptionId: APPROVAL_ACCEPT_OPTION_ID,
+          declineOptionId: APPROVAL_DECLINE_OPTION_ID,
+          ...((interaction.request.kind === "approval" || interaction.request.kind === "network-approval") &&
+          optionIds.has(APPROVAL_SESSION_OPTION_ID)
+            ? { sessionOptionId: APPROVAL_SESSION_OPTION_ID }
+            : {}),
+        }
+      : undefined;
+  return {
+    sourceSessionId: sessionId,
+    assistantMessageId: turnId,
+    toolCallId: call.callId,
+    interactionId: response.interactionId,
+    subjectRevision: response.subjectRevision,
+    idempotencyKey: response.idempotencyKey,
+    status: interaction.status,
+    ...(approvalOptions === undefined ? {} : { approvalOptions }),
+  };
 }
 
 function approvalForCall(view: SessionView, callId: string): InteractionRow | undefined {
@@ -556,36 +594,8 @@ export function projectSessionInteractionBindings(
 ): RuntimeInteractionPresentationBinding[] {
   const selected = selectedTurns(view);
   return Object.values(view.interactions).flatMap((interaction) => {
-    if (!("callId" in interaction.subject)) return [];
-    const call = view.calls[interaction.subject.callId];
-    const turnId = call === undefined ? undefined : callTurn(view, call);
-    if (call === undefined || turnId === undefined || !selected.has(turnId)) return [];
-    const response = interactionResponseBinding(sessionId, interaction);
-    const optionIds = new Set(interaction.request.options?.map((option) => option.id) ?? []);
-    const approvalOptions =
-      requestsApproval(interaction.request) &&
-      optionIds.has(APPROVAL_ACCEPT_OPTION_ID) &&
-      optionIds.has(APPROVAL_DECLINE_OPTION_ID)
-        ? {
-            acceptOptionId: APPROVAL_ACCEPT_OPTION_ID,
-            declineOptionId: APPROVAL_DECLINE_OPTION_ID,
-            ...((interaction.request.kind === "approval" || interaction.request.kind === "network-approval") &&
-            optionIds.has(APPROVAL_SESSION_OPTION_ID)
-              ? { sessionOptionId: APPROVAL_SESSION_OPTION_ID }
-              : {}),
-          }
-        : undefined;
-    return [
-      {
-        assistantMessageId: turnId,
-        toolCallId: call.callId,
-        interactionId: response.interactionId,
-        subjectRevision: response.subjectRevision,
-        idempotencyKey: response.idempotencyKey,
-        status: interaction.status,
-        ...(approvalOptions === undefined ? {} : { approvalOptions }),
-      },
-    ];
+    const binding = projectCallInteractionBinding(sessionId, view, interaction);
+    return binding !== undefined && selected.has(binding.assistantMessageId) ? [binding] : [];
   });
 }
 

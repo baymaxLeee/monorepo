@@ -76,7 +76,7 @@
 
 上述 execution host 的基础工具还包含 `request_permissions`。它按请求的 turn 或 session scope 申请精确文件或宿主可实施的网络 authority。自动批准和人工批准均通过同一 Call 结算提交持久 grant。它不是产品授权、会话永久批准或 sandbox bypass。
 
-初始 model step 只携带高频且可直接完成工作的热工具。Code Mode 与 subagents 首步可见，支持批量资料处理及独立只读调研。Runtime Media/Memory、source refresh 和 plugin/MCP 等低频或大 schema 工具使用 AI SDK 原生 `deferLoading + tool_search` 渐进激活；`web_search`/`web_fetch`、Ask User 和 Todo 保持直接可见，Cloud artifact publication 由 Cloud adapter 直接提供。`tool_search` 是每个 Turn 默认可见的公共工具，即使当前没有 deferred manifest 也保留稳定入口。延迟加载不移出 Turn-frozen catalog，不建立 per-Agent 能力选择，也不改变 tool approval 或 executor admission。
+初始 model step 只携带高频且可直接完成工作的热工具。Code Mode 与 subagents 首步可见，支持批量资料处理及独立只读调研。Runtime Media/Memory、source refresh 和 plugin/MCP 等低频或大 schema 工具使用 AI SDK 原生 `deferLoading + tool_search` 渐进激活；`web_search`/`web_fetch` 和 Todo 保持直接可见，Cloud artifact publication 由 Cloud adapter 直接提供。Ask User 与 UI `snapshot/query/act` 依赖 root 产品页面的 client dispatcher，只进入 root Agent 目录；child 的语义或 UI 阻塞通过 mailbox 交给 parent。`tool_search` 是每个 Turn 默认可见的公共工具，即使当前没有 deferred manifest 也保留稳定入口。延迟加载不移出 Turn-frozen catalog，不建立可配置的 per-Agent profile，也不改变 tool approval 或 executor admission。
 
 固定提示词组装器共用核心策略和执行协议；工作区路径、网络与文件持久化/发布能力是环境事实。变更提示仅作为一次性临时上下文，不写成新用户请求。普通能力问答直接回答，不因工具存在或目录监听而启动检查循环。
 
@@ -254,8 +254,7 @@ relay 必须满足以下边界：
 
 本地 journal 是继续会话的唯一持久历史来源，relay 不维护服务端会话游标。默认逐次提交所需上下文，不依赖服务端保存的 `previous_response_id`；支持的 provider 应关闭可关闭的响应存储。供应商自身的日志、缓存与保留政策仍须按 provider 明示，不能把“平台不持久化”宣传为上游零保留。模型上下文包含被选择的本地文件内容时，界面需如实说明它会经 relay 传给模型服务。
 
-此边界是本项目基于既有 IAM 与 AI Gateway 集中 provider/quota 配置作出的设计。原始内部 snapshot 与
-opaque invocation grant 只留在受信服务端调用链，外部 provider credential 不离开 AI Gateway。
+此边界是本项目基于既有 IAM 与 AI Gateway 集中 provider/quota 配置作出的设计。原始内部 snapshot 与 opaque invocation grant 只留在受信服务端调用链，外部 provider credential 不离开 AI Gateway。
 
 ### 首发平台与 OS 强制机制
 
@@ -502,11 +501,7 @@ Runtime server 数据库按 [Session Runtime 的绿地模型](session-runtime.md
 - “完整输出 + 有界模型窗口”已通过 shared host port 落地；Cloud 引用只在当前 attempt rebind/finalize 前有效，Desktop 的 process/output service 同样在 Turn 结束时关闭，不允许 terminal handle 跨 Turn 续接。Desktop 截断日志仍物理保存在 Session attachment root；其 Session 级配额、GC/可观测性是残余边界，不能把这些字节误述为持久 artifact 或会话 journal。
 - Python runner 测试不能替代真实容器边界；本地 runc Docker 集成也不能替代 runsc/gVisor、Kubernetes 故障场景或正式签名 macOS 包验收。在对应环境通过前，这些能力只能按代码边界说明，不能宣称完成生产验证。
 
-所有权落点：Runtime 负责云端 Session、消息、文件路径/引用、Agent loop、durable Job 与编辑协调；Admin
-保留 Skill/plugin/Canvas/权益配置；AI Gateway 独占 provider 配置与凭据、外部模型调用、usage 和平台用户
-quota；Gateway 仅执行认证与路由；Storage 负责内容与保留；Runtime sandbox role 负责云端实例、进程及
-文件桥；本地运行时负责本地会话、Agent loop、工具及 OS 隔离。Chat 只保留 Web 产品投影。前端消费
-明确的文件和执行结果；新增流字段须遵守 [UIMessage 契约](../../schemas/streaming/chat-uimessage-stream.md)。
+所有权落点：Runtime 负责云端 Session、消息、文件路径/引用、Agent loop、durable Job 与编辑协调；Admin 保留 Skill/plugin/Canvas/权益配置；AI Gateway 独占 provider 配置与凭据、外部模型调用、usage 和平台用户 quota；Gateway 仅执行认证与路由；Storage 负责内容与保留；Runtime sandbox role 负责云端实例、进程及文件桥；本地运行时负责本地会话、Agent loop、工具及 OS 隔离。Chat 只保留 Web 产品投影。前端消费明确的文件和执行结果；新增流字段须遵守 [UIMessage 契约](../../schemas/streaming/chat-uimessage-stream.md)。
 
 Cloud 的工作区、沙箱终态与产物发布记录由 Runtime 持久化，Desktop 的本地存储边界见 [Session Runtime](session-runtime.md#runtime-server-数据库采用绿地建模)。
 

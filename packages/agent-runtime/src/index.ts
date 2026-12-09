@@ -253,6 +253,7 @@ export {
   committedSessionChunks,
   sessionTitleChunk,
   replaySessionAssistant,
+  projectCallInteractionBinding,
   projectSessionInteractionBindings,
   projectSessionUIMessages,
   projectRuntimeUserParts,

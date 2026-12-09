@@ -34,6 +34,7 @@ export function recordModelResult(
   event: ModelStepEvent,
   preview: ModelRunPreview,
   tools: ToolSet,
+  rootOnlyToolNames: readonly string[],
 ): RuntimeModelRunResult {
   const parts: NonNullable<RuntimeModelRunResult["parts"]>[number][] = [];
   let fileOrdinal = 0;
@@ -43,17 +44,22 @@ export function recordModelResult(
     if (part.type === "tool-call") {
       const toolMetadata = part.toolMetadata ?? tools[part.toolName]?.metadata;
       const policy = toolPolicyFromMetadata(toolMetadata);
+      const inputError = rootOnlyToolNames.includes(part.toolName)
+        ? {
+            code: "ROOT_CAPABILITY_RESTRICTED",
+            message: `${part.toolName} can only be used by the root agent`,
+          }
+        : part.dynamic === true && part.invalid === true
+          ? {
+              code: "INVALID_TOOL_INPUT",
+              message: part.error instanceof Error ? part.error.message : String(part.error),
+            }
+          : undefined;
       const call: RuntimeRecordedCall = {
         callId: part.toolCallId,
         executionOwner: part.providerExecuted ? "provider" : policy?.execution === "client" ? "client" : "runtime",
         input: part.input,
-        inputError:
-          part.dynamic === true && part.invalid === true
-            ? {
-                code: "INVALID_TOOL_INPUT",
-                message: part.error instanceof Error ? part.error.message : String(part.error),
-              }
-            : undefined,
+        inputError,
         kind: taskToolKind(part.toolName),
         label: part.title,
         name: part.toolName,

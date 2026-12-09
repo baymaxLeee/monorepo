@@ -266,7 +266,7 @@ func TestInteractionResponseUsesMappedSessionAndAuthenticatedResponder(t *testin
 	request := scopedRequest(
 		http.MethodPost,
 		"/conversations/chat-conversation/interactions/interaction-1/responses",
-		strings.NewReader(`{"subject_revision":3,"idempotency_key":"response-key","value":{"optionId":"allow","data":{"source":"client"}}}`),
+		strings.NewReader(`{"source_session_id":"runtime-child-session","subject_revision":3,"idempotency_key":"response-key","value":{"optionId":"allow","data":{"source":"client"}}}`),
 	)
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
@@ -288,7 +288,7 @@ func TestInteractionResponseUsesMappedSessionAndAuthenticatedResponder(t *testin
 	if err := json.Unmarshal(body, &got); err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal([]byte(`{"subject_revision":3,"idempotency_key":"response-key","value":{"optionId":"allow","data":{"source":"client"}}}`), &want); err != nil {
+	if err := json.Unmarshal([]byte(`{"source_session_id":"runtime-child-session","subject_revision":3,"idempotency_key":"response-key","value":{"optionId":"allow","data":{"source":"client"}}}`), &want); err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -301,7 +301,7 @@ func TestInteractionResponseRejectsClientOwnedExecutionFields(t *testing.T) {
 	request := scopedRequest(
 		http.MethodPost,
 		"/conversations/chat-conversation/interactions/interaction-1/responses",
-		strings.NewReader(`{"subject_revision":3,"idempotency_key":"response-key","value":{"optionId":"allow"},"assistant_message":{"id":"forged"}}`),
+		strings.NewReader(`{"source_session_id":"runtime-session","subject_revision":3,"idempotency_key":"response-key","value":{"optionId":"allow"},"assistant_message":{"id":"forged"}}`),
 	)
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
@@ -316,14 +316,16 @@ func TestInteractionResponseRejectsClientOwnedExecutionFields(t *testing.T) {
 
 func TestInteractionResponseRejectsInvalidStructuredInput(t *testing.T) {
 	tests := map[string]string{
-		"unknown top-level field":   `{"subject_revision":3,"idempotency_key":"key","assistant_message":{}}`,
-		"unknown value field":       `{"subject_revision":3,"idempotency_key":"key","value":{"optionId":"allow","output":"forged"}}`,
-		"missing revision":          `{"idempotency_key":"key"}`,
-		"negative revision":         `{"subject_revision":-1,"idempotency_key":"key"}`,
-		"fractional revision":       `{"subject_revision":1.5,"idempotency_key":"key"}`,
-		"empty idempotency key":     `{"subject_revision":3,"idempotency_key":""}`,
-		"oversized idempotency key": `{"subject_revision":3,"idempotency_key":"` + strings.Repeat("k", 257) + `"}`,
-		"empty option id":           `{"subject_revision":3,"idempotency_key":"key","value":{"optionId":""}}`,
+		"unknown top-level field":   `{"source_session_id":"runtime-session","subject_revision":3,"idempotency_key":"key","assistant_message":{}}`,
+		"unknown value field":       `{"source_session_id":"runtime-session","subject_revision":3,"idempotency_key":"key","value":{"optionId":"allow","output":"forged"}}`,
+		"missing source session":    `{"subject_revision":3,"idempotency_key":"key"}`,
+		"empty source session":      `{"source_session_id":"","subject_revision":3,"idempotency_key":"key"}`,
+		"missing revision":          `{"source_session_id":"runtime-session","idempotency_key":"key"}`,
+		"negative revision":         `{"source_session_id":"runtime-session","subject_revision":-1,"idempotency_key":"key"}`,
+		"fractional revision":       `{"source_session_id":"runtime-session","subject_revision":1.5,"idempotency_key":"key"}`,
+		"empty idempotency key":     `{"source_session_id":"runtime-session","subject_revision":3,"idempotency_key":""}`,
+		"oversized idempotency key": `{"source_session_id":"runtime-session","subject_revision":3,"idempotency_key":"` + strings.Repeat("k", 257) + `"}`,
+		"empty option id":           `{"source_session_id":"runtime-session","subject_revision":3,"idempotency_key":"key","value":{"optionId":""}}`,
 	}
 	for name, body := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -357,7 +359,7 @@ func TestInteractionResponseRejectsGenericProxyPathVariants(t *testing.T) {
 			handler.ServeHTTP(response, scopedRequest(
 				http.MethodPost,
 				target,
-				strings.NewReader(`{"subject_revision":3,"idempotency_key":"key"}`),
+				strings.NewReader(`{"source_session_id":"runtime-session","subject_revision":3,"idempotency_key":"key"}`),
 			))
 			if response.Code != http.StatusBadRequest {
 				t.Fatalf("response = %d %s", response.Code, response.Body.String())
@@ -375,7 +377,7 @@ func TestInteractionResponseEscapesOpaqueInteractionID(t *testing.T) {
 	handler.ServeHTTP(response, scopedRequest(
 		http.MethodPost,
 		"/conversations/chat-conversation/interactions/interaction%3Fopaque/responses",
-		strings.NewReader(`{"subject_revision":3,"idempotency_key":"key"}`),
+		strings.NewReader(`{"source_session_id":"runtime-session","subject_revision":3,"idempotency_key":"key"}`),
 	))
 	if response.Code != http.StatusAccepted {
 		t.Fatalf("response = %d %s", response.Code, response.Body.String())
@@ -390,7 +392,7 @@ func TestInteractionResponseRequiresOwnedConversationBeforeRuntime(t *testing.T)
 	request := scopedRequest(
 		http.MethodPost,
 		"/conversations/chat-conversation/interactions/interaction-1/responses",
-		strings.NewReader(`{"subject_revision":3,"idempotency_key":"key"}`),
+		strings.NewReader(`{"source_session_id":"runtime-session","subject_revision":3,"idempotency_key":"key"}`),
 	)
 	request.Header.Set("X-Auth-User-ID", "other-user")
 	response := httptest.NewRecorder()
@@ -422,7 +424,7 @@ func TestInteractionResponsePreservesRuntimeStatusAndBody(t *testing.T) {
 			handler.ServeHTTP(response, scopedRequest(
 				http.MethodPost,
 				"/conversations/chat-conversation/interactions/interaction-1/responses",
-				strings.NewReader(`{"subject_revision":3,"idempotency_key":"key"}`),
+				strings.NewReader(`{"source_session_id":"runtime-session","subject_revision":3,"idempotency_key":"key"}`),
 			))
 			if response.Code != status {
 				t.Fatalf("status = %d, want %d", response.Code, status)

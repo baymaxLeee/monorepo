@@ -171,7 +171,7 @@ export function ChatToolPart({
   }
 
   if (kind === "subagent") {
-    return <ChatSubagents conversationId={conversationId} part={part} />;
+    return <ChatSubagents conversationId={conversationId} interactionController={interactionController} part={part} />;
   }
 
   const app = readMCPAppView(part);

@@ -1,4 +1,9 @@
 import {
+  Confirmation,
+  ConfirmationAction,
+  ConfirmationActions,
+  ConfirmationRequest,
+  ConfirmationTitle,
   Subagent,
   SubagentContent,
   SubagentHeader,
@@ -13,6 +18,10 @@ import { useQuery } from "@tanstack/react-query";
 import { getToolName, type UIMessage } from "ai";
 import { useContext, useEffect, useRef } from "react";
 
+import type {
+  InteractionPresentationBinding,
+  InteractionResponseController,
+} from "../hooks/useInteractionResponseController";
 import { ConversationHostContext, SessionGeneratingContext } from "../lib/session-host";
 import { useToolDisclosure } from "./useToolDisclosure";
 
@@ -28,16 +37,48 @@ function activityStatus(value: string) {
   return "running";
 }
 
+function ChildApproval({
+  binding,
+  respond,
+}: {
+  binding: InteractionPresentationBinding;
+  respond: (binding: InteractionPresentationBinding, optionId: string) => Promise<void>;
+}) {
+  const options = binding.approvalOptions;
+  if (binding.status !== "open" || !options) return null;
+  const sessionOptionId = options.sessionOptionId;
+  return (
+    <Confirmation approval={{ id: binding.interactionId }} state="approval-requested">
+      <ConfirmationRequest>
+        <ConfirmationTitle>此子 Agent 的工具需要你的授权。</ConfirmationTitle>
+        <ConfirmationActions>
+          <ConfirmationAction variant="outline" onClick={() => void respond(binding, options.declineOptionId)}>
+            拒绝
+          </ConfirmationAction>
+          <ConfirmationAction onClick={() => void respond(binding, options.acceptOptionId)}>允许</ConfirmationAction>
+          {sessionOptionId && (
+            <ConfirmationAction variant="outline" onClick={() => void respond(binding, sessionOptionId)}>
+              允许本会话
+            </ConfirmationAction>
+          )}
+        </ConfirmationActions>
+      </ConfirmationRequest>
+    </Confirmation>
+  );
+}
+
 export function ChildTaskTrace({
   trace,
   name,
   message,
   error,
+  respondToApproval,
 }: {
   trace?: DelegatedTaskTrace;
   name: string;
   message?: string;
   error?: string;
+  respondToApproval?: (binding: InteractionPresentationBinding, optionId: string) => Promise<void>;
 }) {
   const status = trace ? activityStatus(trace.status) : "pending";
   const label =
@@ -56,7 +97,7 @@ export function ChildTaskTrace({
         {message && <p className="text-xs text-muted-foreground">{message}</p>}
         {trace?.tools.map((call) => (
           <Task key={call.id} status={activityStatus(call.status)}>
-            <TaskTitle>{call.label || call.name}</TaskTitle>
+            <TaskTitle>{`${call.agent} · ${call.label || call.name}`}</TaskTitle>
             <TaskDescription>{call.error || call.status}</TaskDescription>
             {(call.input !== null || call.output !== null) && (
               <details className="mt-1 text-xs">
@@ -64,6 +105,9 @@ export function ChildTaskTrace({
                 {call.input !== null && <ToolJsonBlock className="mt-2" value={call.input} />}
                 {call.output !== null && <ToolJsonBlock className="mt-2" value={call.output} />}
               </details>
+            )}
+            {call.interaction && respondToApproval && (
+              <ChildApproval binding={call.interaction} respond={respondToApproval} />
             )}
           </Task>
         ))}
@@ -79,11 +123,13 @@ function ConnectedChildTrace({
   taskId,
   name,
   message,
+  interactionController,
 }: {
   conversationId: string;
   taskId: string;
   name: string;
   message?: string;
+  interactionController?: InteractionResponseController;
 }) {
   const host = useContext(ConversationHostContext);
   const generating = useContext(SessionGeneratingContext);
@@ -98,6 +144,9 @@ function ConnectedChildTrace({
     refetchInterval: (q) => (!generating && q.state.data && q.state.data.status !== "running" ? false : 2000),
   });
   const { refetch } = query;
+  const respondToApproval = async (binding: InteractionPresentationBinding, optionId: string) => {
+    if (await interactionController?.submitTreeApproval(binding, { optionId })) await refetch();
+  };
   useEffect(() => {
     if (wasGenerating.current && !generating) void refetch();
     wasGenerating.current = generating;
@@ -108,11 +157,20 @@ function ConnectedChildTrace({
       name={name}
       message={message}
       error={query.isError ? "子任务进度暂时无法读取" : undefined}
+      respondToApproval={interactionController ? respondToApproval : undefined}
     />
   );
 }
 
-export function ChatSubagents({ part, conversationId }: { part: ToolPart; conversationId?: string }) {
+export function ChatSubagents({
+  part,
+  conversationId,
+  interactionController,
+}: {
+  part: ToolPart;
+  conversationId?: string;
+  interactionController?: InteractionResponseController;
+}) {
   const name = getToolName(part);
   const input = record(part.input);
   const output = record(part.state === "output-available" ? part.output : undefined);
@@ -128,6 +186,7 @@ export function ChatSubagents({ part, conversationId }: { part: ToolPart; conver
         taskId={output.taskId}
         name={String(input.task_name ?? name)}
         message={message}
+        interactionController={interactionController}
       />
     );
   }

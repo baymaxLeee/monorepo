@@ -117,6 +117,7 @@ export interface SessionDetail extends Session, HistoryPage {
 }
 
 export interface InteractionPresentationBinding {
+  source_session_id: string;
   assistant_message_id: string;
   tool_call_id: string;
   interaction_id: string;
@@ -198,6 +199,7 @@ export async function projectSessionUiMessages(
 
 export function projectInteractionBindings(sessionId: string, view: SessionView): InteractionPresentationBinding[] {
   return projectSessionInteractionBindings(sessionId, view).map((binding) => ({
+    source_session_id: binding.sourceSessionId,
     assistant_message_id: binding.assistantMessageId,
     tool_call_id: binding.toolCallId,
     interaction_id: binding.interactionId,

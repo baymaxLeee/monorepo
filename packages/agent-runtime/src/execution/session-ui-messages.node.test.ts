@@ -257,6 +257,7 @@ void test("projects an approval and its response binding from the same Interacti
   const bindings = projectSessionInteractionBindings("session", view);
   assert.deepEqual(bindings, [
     {
+      sourceSessionId: "session",
       assistantMessageId: "turn",
       toolCallId: "call",
       interactionId: "approval",

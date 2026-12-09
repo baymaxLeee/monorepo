@@ -1,5 +1,6 @@
 import { asSchema, type ToolSet } from "ai";
 
+import { resolveAgentInstructionRole } from "../../context/instructions/multi-agent.js";
 import { canonicalDigest } from "../../protocol/canonical.js";
 import { callTurn, conversation, openingDelivery } from "../../protocol/session-projection/selectors.js";
 import type { SessionView } from "../../protocol/session-projection/tables.js";
@@ -46,8 +47,16 @@ export async function projectModelCatalog(
   before = view.position,
 ) {
   const discovered = discoveredTools(view, before);
-  const direct = catalog.toolOrder.filter((name) => !catalog.tools[name]?.deferLoading);
-  const loaded = discovered.filter((name) => catalog.toolOrder.includes(name) && catalog.tools[name]?.deferLoading);
+  const rootCapabilitiesRestricted = resolveAgentInstructionRole(view) !== "root";
+  const rootOnlyToolNames = catalog.manifests
+    .filter((manifest) => manifest.policy.execution === "client")
+    .map((manifest) => manifest.name);
+  const rootOnlyTools = new Set(rootOnlyToolNames);
+  const allowed = (name: string) => !rootCapabilitiesRestricted || !rootOnlyTools.has(name);
+  const direct = catalog.toolOrder.filter((name) => allowed(name) && !catalog.tools[name]?.deferLoading);
+  const loaded = discovered.filter(
+    (name) => allowed(name) && catalog.toolOrder.includes(name) && catalog.tools[name]?.deferLoading,
+  );
   const toolOrder = [...direct, ...loaded];
   const tools: ToolSet = Object.fromEntries(
     toolOrder.map((name) => {
@@ -56,16 +65,25 @@ export async function projectModelCatalog(
     }),
   );
   const contracts = await Promise.all(
-    catalog.manifests.map(async (manifest) => ({
-      name: manifest.name,
-      exposure: manifest.exposure,
-      planning: manifest.planning,
-      policy: manifest.policy,
-      description: manifest.tool?.description,
-      schema: manifest.tool && (await asSchema(manifest.tool.inputSchema).jsonSchema),
-    })),
+    catalog.manifests
+      .filter((manifest) => allowed(manifest.name))
+      .map(async (manifest) => ({
+        name: manifest.name,
+        exposure: manifest.exposure,
+        planning: manifest.planning,
+        policy: manifest.policy,
+        description: manifest.tool?.description,
+        schema: manifest.tool && (await asSchema(manifest.tool.inputSchema).jsonSchema),
+      })),
   );
-  return { tools, activeTools: toolOrder, toolOrder, digest: canonicalDigest({ contracts, toolOrder }) };
+  return {
+    tools,
+    activeTools: toolOrder,
+    toolOrder,
+    digest: canonicalDigest({ contracts, toolOrder }),
+    rootCapabilitiesRestricted,
+    rootOnlyToolNames: rootCapabilitiesRestricted ? rootOnlyToolNames : [],
+  };
 }
 
 /** Reopen a complete boundary using its exact model and pending-Call catalog.

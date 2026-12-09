@@ -7,6 +7,7 @@ import {
 } from "./useInteractionResponseController";
 
 const binding: InteractionPresentationBinding = {
+  sourceSessionId: "session",
   assistantMessageId: "assistant",
   toolCallId: "call",
   interactionId: "interaction",
@@ -32,6 +33,7 @@ test("submits structured interaction data without assistant-message fields", asy
   );
 
   expect(submitInteractionResponse).toHaveBeenCalledWith({
+    sourceSessionId: "session",
     interactionId: "interaction",
     subjectRevision: 3,
     idempotencyKey: "response-once",

@@ -150,6 +150,7 @@ test("submits client answers and approvals through the shared Interaction port",
     <InteractionSessionView
       bindings={[
         {
+          sourceSessionId: "session",
           assistantMessageId: "assistant",
           toolCallId: "ask",
           interactionId: "question",
@@ -158,6 +159,7 @@ test("submits client answers and approvals through the shared Interaction port",
           status: "open",
         },
         {
+          sourceSessionId: "session",
           assistantMessageId: "assistant",
           toolCallId: "approval",
           interactionId: "approval-interaction",
@@ -174,6 +176,7 @@ test("submits client answers and approvals through the shared Interaction port",
   fireEvent.click(screen.getByRole("button", { name: "回答客户端工具" }));
   await waitFor(() =>
     expect(submitInteractionResponse).toHaveBeenCalledWith({
+      sourceSessionId: "session",
       interactionId: "question",
       subjectRevision: 2,
       idempotencyKey: "question-response",
@@ -184,6 +187,7 @@ test("submits client answers and approvals through the shared Interaction port",
   fireEvent.click(screen.getByRole("button", { name: "回答工具授权" }));
   await waitFor(() =>
     expect(submitInteractionResponse).toHaveBeenCalledWith({
+      sourceSessionId: "session",
       interactionId: "approval-interaction",
       subjectRevision: 4,
       idempotencyKey: "approval-response",

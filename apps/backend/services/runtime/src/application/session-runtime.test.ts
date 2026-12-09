@@ -343,6 +343,7 @@ test("Cloud projection publishes one exact Interaction binding for the rendered 
   assert.deepEqual(first, second);
   assert.deepEqual(first, [
     {
+      source_session_id: "session",
       approval_options: {
         accept_option_id: "accept",
         decline_option_id: "decline",

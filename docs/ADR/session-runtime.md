@@ -1,6 +1,6 @@
 # Session Runtime：单一执行内核与三运行角色
 
-状态：**accepted and implemented**。三角色与 BFF owner 已存在；统一 Session journal、shared Session Kernel、Cloud/Desktop action drivers、审批和恢复入口均使用 Turn/ModelRun/Call/Attempt/Effect/Interaction 终态。旧数据库形状和旧 continuation 不是兼容边界。
+状态：**accepted and implemented**。三角色与 BFF owner 已存在；统一 Session journal、shared Session Kernel、Cloud/Desktop action drivers、审批和恢复入口均使用 Turn/ModelRun/Call/Attempt/Effect/Interaction 终态，且没有并行兼容协议。
 
 决策键：如何让交互式 Agent loop、消息、Sandbox 与 detached durable Job 具有一个 owner，同时保持执行恢复与高权限计算的进程隔离？
 
@@ -38,7 +38,7 @@ flowchart LR
 
 每个 Turn 由 shared `SessionProgram` 的 durable projection 驱动，不是 Workflow run。`SessionProgram` 是内部唯一 next-action owner，公开 `SessionRuntimeHandle` 只允许宿主运行完整 `run()`；每个 `invoke-model` action 通过共享 ModelRun adapter 只调用一次 AI SDK 模型采样，再把官方 ToolCall part 接纳为 Runtime Call，由下一次 Kernel decision 调度 executor。AI SDK 内部的 `step` 只存在于 model adapter 边界，不拥有循环，也不进入 Runtime 领域或表名。AI SDK/provider 自己完成 provider tools，本地工具和阻塞 Interaction 则由 shared Runtime 持久化、调度和恢复。Host 只实现 journal、model transport、Effect executor、lease/fencing 和 UI sink；Delivery、context projection/compaction、tool admission 与 semantic finalization 由 shared Kernel 拥有。浏览器断线只影响订阅，不改变已经受理的 Turn。
 
-Workflow 只用于必须跨进程、重启、部署或长等待继续的 durable operation；它不承载整个 Agent loop。durable operation 可以被 detached Job 消费，也可以由当前 tool call 持续附着直到终态。图片和视频生成采用后者：`generate_images` / `generate_video` 用稳定 owner identity 提交一次任务，断流后读取同一任务并重新订阅，直到生成结果发布为普通 Session file 才向模型一次性返回终态 `ToolOutcome`；它们没有模型可见的进度协议。模型在调用前用 `ask_user` 补齐缺失选择；Runtime 不再维护 storyboard、production projection、审批工作台或“提交后先跳过工具结果”的特殊路径。不得为了“可能耗时”把普通工具或整个 Agent loop 包进 Workflow，也不引入 `WorkflowAgent`。
+Workflow 只用于必须跨进程、重启、部署或长等待继续的 durable operation；它不承载整个 Agent loop。durable operation 可以被 detached Job 消费，也可以由当前 tool call 持续附着直到终态。图片和视频生成采用后者：`generate_images` / `generate_video` 用稳定 owner identity 提交一次任务，断流后读取同一任务并重新订阅，直到生成结果发布为普通 Session file 才向模型一次性返回终态 `ToolOutcome`；它们没有模型可见的进度协议。root Agent 在调用前可用 `ask_user` 补齐缺失选择；child 只能先通过 mailbox 请求 parent 裁决。Runtime 不再维护 storyboard、production projection、审批工作台或“提交后先跳过工具结果”的特殊路径。不得为了“可能耗时”把普通工具或整个 Agent loop 包进 Workflow，也不引入 `WorkflowAgent`。
 
 Server 通过内部 role transport 调用 worker。Worker 先把幂等 task admission 写入 Runtime 业务库，再启动 Workflow；`owner_service=runtime` 与稳定 `owner_ref` 防止同一 tool call 重复创建任务。Workflow World 是引擎恢复数据，不是 messages 或 Job 业务真源，Runtime 代码不得查询 World 表来回答产品 API。
 
@@ -77,11 +77,11 @@ Runtime 必须提供按 Session 查询持久化 messages 的能力，包含稳�
 
 materialized step snapshot、分支 revision 与终态必须一致衔接；查询竞争通过下一次权威补读覆盖，不从不完整 delta 猜测消息。Session revision 保护历史结构，不能让每个 token/Job 进度推进用户命令的共同前置条件。请求 admission 持久化 canonical request fingerprint；幂等查询先于新操作的版本检查，同一 `request_id` 只有 fingerprint 相同才返回原结果，同键异参拒绝。
 
-同一 Session 最多一个 active Turn。直接发送、排队领取和分叉导入都由共享核心根据 Session 与 Delivery 生成 32 位 Turn ID。回执进入父 Session 的收件箱，在父 Turn 的 Call 和 Interaction 处理完后送入模型。父 Turn 已结束时，回执等待下一次显式输入。每个 Turn 的首次可见回复前，定向补充可中断尚未发出工具调用的采样。Turn 结束后，两端都由共享领取逻辑检查队列。steer 进入明确目标 Turn 的 inbox，queue 等待后续 Turn，二者不自动互换；accepted 不等于 delivered。待答工具或 Interaction 恢复同一 Turn。客户端只提交当前 waiting subject 的结构化 settlement，不能提交 server tool result、完整 assistant message 或覆盖 `toolCallId`。已提交的 UIMessage parts 始终以 journal 为权威。进程失联后旧 owner 的迟到写入由租约/执行代际拒绝。
+同一 Session 最多一个 active Turn。直接发送、排队领取和分叉导入都由共享核心根据 Session 与 Delivery 生成 32 位 Turn ID。回执进入父 Session 的收件箱，在父 Turn 的 Call 和 Interaction 处理完后送入模型。父 Turn 已结束时，回执等待下一次显式输入。每个 Turn 的首次可见回复前，定向补充可中断尚未发出工具调用的采样。Turn 结束后，两端都由共享领取逻辑检查队列。steer 进入明确目标 Turn 的 inbox，queue 等待后续 Turn，二者不自动互换；accepted 不等于 delivered。待答工具或 Interaction 恢复其 source Session 中的同一 Turn。客户端提交结构化 settlement 时必须携带真正 owner 的 source Session identity，不能提交 server tool result、完整 assistant message 或覆盖 `toolCallId`。产品路由中的 root Session 只校验 source 属于同一 Session tree，不成为 Interaction owner。已提交的 UIMessage parts 始终以 journal 为权威。进程失联后旧 owner 的迟到写入由租约/执行代际拒绝。
 
 Runtime 从 journal 恢复中断的 Call。Runtime 撤下未返回工具结果的 Call 时，在结算提交中记录中止原因；重建模型历史时，同一 Call ID 的工具结果取该原因。已有工具执行结果保留其冻结的模型输出。
 
-一个用户任务始终保持唯一 `session_turns.id`。Interaction settlement 不新建 Turn，也不依赖浏览器重放 assistant message。live physical owner 仍存在时，它结算 Interaction 后唤醒原 owner，不追加 `session_turn_attempts.attempt_epoch`。只有原 owner 已丢失并完成 fencing/cleanup 时，才为同一 logical Turn claim replacement attempt：Cloud 可以在回复事务中原子 claim；Desktop 必须先由 startup/wake recovery 建立 live `recovery` owner，再接受回复，不能用回复创建 attempt 或复用旧进程 service。`session_model_runs` 与 `session_calls` 保存模型签发事实， `session_execution_attempts` 保存实际执行 owner 和 authority。lease、execution 和 workspace writer 绑定当前物理 attempt；只有匹配 subject、clearance 和 epoch 的 settlement 可以推进 waiting Turn。
+一个用户任务始终保持唯一 `session_turns.id`。Interaction settlement 不新建 Turn，也不依赖浏览器重放 assistant message。Interaction、Response 和恢复均写入创建它们的 source Session；不得复制到 root、parent 或 sibling journal。source Session 的 live physical owner 仍存在时，它结算 Interaction 后唤醒原 owner，不追加 `session_turn_attempts.attempt_epoch`。只有原 owner 已丢失并完成 fencing/cleanup 时，才为同一 logical Turn claim replacement attempt：Cloud 可以在回复事务中原子 claim；Desktop 必须先由 startup/wake recovery 建立 live `recovery` owner，再接受回复，不能用回复创建 attempt 或复用旧进程 service。`session_model_runs` 与 `session_calls` 保存模型签发事实， `session_execution_attempts` 保存实际执行 owner 和 authority。lease、execution 和 workspace writer 绑定当前物理 attempt；只有匹配 source Session、subject、clearance 和 epoch 的 settlement 可以推进 waiting Turn。
 
 Turn admission 在同一事务写入 Delivery、Turn、physical attempt 和不可变、无 secret 的 `recoverySnapshot`。它保证 accepted 请求即使在 Host 准备前崩溃，也能被新 owner 识别为 provisional recovery，而不是因缺失 boundary 直接失败。snapshot 的 `contextSourceDigest` 冻结 skills、memory、媒体 catalog、client capability 和 canonical plugin projection，但明确排除 resolver 实例身份与 connection grants；首次 Host 准备写入的 `session_turn_plugin_snapshots` 是 logical Turn 的完整 plugin projection authority。宿主续期 secret-bearing capability 后必须先核对 digest，并把 fresh plugin projection 与该 Turn snapshot 比较，再准备或重绑 workspace。得到当前 generation 后，必须在首次模型或 Effect 前写入完整 `session_turn_recovery_boundaries`：`boundary_ordinal=-1` 是 attempt 入口，非负值是在每次模型请求前冻结的精确 step。完整 boundary 绑定 Session、history item/revision/digest、instruction/tool catalog/workspace digest、compactor version、remote binding，以及 provider/model、operation、reasoning、skills/plugin activation、单一 `authorizationMode`、非授权性 client capability 和 assistant item identity。tenant/workspace/user、派生的 sandbox profile 或产品 auth scope 不进入 snapshot/boundary；secret-bearing capability 由宿主在恢复前重新解析或签发。
 
@@ -107,7 +107,7 @@ controller 通过 Docker 或 Kubernetes adapter 管理 guest。生产 K8s 使用
 
 workspace 是 Session 的持久文件状态，guest 是临时计算资源。物理 guest 可在成功 finalization 后短时 retained，但执行权从不跨 attempt：Session 原子递增 `workspace_generation`，guest 的 process/file/snapshot/retain/destroy control 必须在同一操作内校验 `{ session_id, run_id, attempt_epoch, workspace_generation }`。命令以稳定 operation ID 创建/查询，响应丢失先查原命令；checkpoint 必须协调活跃写入。Job 如需文件计算，使用不可变输入与独立输出区，发布时按路径/revision CAS，冲突保留候选结果，不能覆盖用户或前台的新修改。
 
-根 Session 持有实际 guest，子任务和孙任务带自己的 Turn attempt 加入该 guest，共用同一个工作目录。每个成员的命令、取消和释放按自己的 attempt 校验。根 Session 负责工作区恢复与最终发布；Interaction 或运行中子任务让 Turn park 时，根 owner 写入完整 recovery boundary 后继续持有环境并等待 journal 活动。发给该 live owner 的 Interaction 回复或任务结果直接投递，同一 physical attempt 继续执行。只有 owner loss 才先终止并 fence 旧进程 authority，再由 replacement attempt 从 durable boundary 恢复；replacement 不接管旧进程句柄。
+根 Session 持有实际 guest，子任务和孙任务带自己的 Turn attempt 加入该 guest，共用同一个工作目录。每个成员的命令、取消和释放按自己的 attempt 校验。根 Session 负责工作区恢复与最终发布；某个 Session 的 Interaction 或运行中子任务让其 Turn park 时，该 source owner 写入完整 recovery boundary 后继续持有自己的执行权并等待 journal 活动。Interaction 回复只投递给 source Session 的 live owner；task result 按 mailbox 关系投递给 parent。两者都可让原 physical attempt 继续执行。只有 owner loss 才先终止并 fence 旧进程 authority，再由 replacement attempt 从 durable boundary 恢复；replacement 不接管旧进程句柄。
 
 `wait_agent` 从当前 journal 位置订阅输入。投递给当前 Turn 的 follow-up 或子任务寄回的消息可以唤醒等待。排到下一轮的用户消息保留在队列中。
 

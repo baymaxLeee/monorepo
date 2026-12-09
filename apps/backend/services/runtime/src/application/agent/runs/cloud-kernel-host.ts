@@ -421,6 +421,7 @@ export class CloudKernelHost
           contextLimits: this.#provider,
           inputTokens,
           retry: modelRetry,
+          rootOnlyToolNames: modelCatalog.rootOnlyToolNames,
           modelRun: {
             id: "chat-agent-model-run",
             model: binding.model,

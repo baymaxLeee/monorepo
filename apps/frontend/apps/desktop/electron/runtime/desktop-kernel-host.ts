@@ -536,6 +536,7 @@ export class DesktopKernelHost
           contextLimits: this.#config,
           inputTokens,
           retry: modelRetry,
+          rootOnlyToolNames: modelCatalog.rootOnlyToolNames,
           modelRun: {
             id: "desktop-model-run",
             model,

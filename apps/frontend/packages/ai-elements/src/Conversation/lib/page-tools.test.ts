@@ -17,6 +17,7 @@ const call: UIMessageChunk = {
   toolMetadata: { agent: { execution: "client", uiKind: "agent-ui" } },
 };
 const binding: InteractionPresentationBinding = {
+  sourceSessionId: "session",
   assistantMessageId: "assistant",
   toolCallId: "call",
   interactionId: "interaction",
@@ -40,6 +41,7 @@ function renderer(execute: ClientToolExecutor) {
     bindingFor: () => binding,
     canSubmit: () => true,
     submit,
+    submitTreeApproval: submit,
   };
   const chat = new Chat<ChatUIMessage>({
     transport: page.transport(base),

@@ -620,6 +620,7 @@ const openapi = {
         type: "object",
         additionalProperties: false,
         required: [
+          "source_session_id",
           "assistant_message_id",
           "tool_call_id",
           "interaction_id",
@@ -628,6 +629,7 @@ const openapi = {
           "status",
         ],
         properties: {
+          source_session_id: { type: "string", minLength: 1 },
           assistant_message_id: { type: "string", minLength: 1 },
           tool_call_id: { type: "string", minLength: 1 },
           interaction_id: { type: "string", minLength: 1 },
@@ -635,6 +637,38 @@ const openapi = {
           idempotency_key: { type: "string", minLength: 1, maxLength: 256 },
           status: { type: "string", enum: ["open", "settled"] },
           approval_options: ref("InteractionApprovalOptions"),
+        },
+      },
+      DelegatedTaskInteractionBinding: {
+        type: "object",
+        additionalProperties: false,
+        required: [
+          "sourceSessionId",
+          "assistantMessageId",
+          "toolCallId",
+          "interactionId",
+          "subjectRevision",
+          "idempotencyKey",
+          "status",
+        ],
+        properties: {
+          sourceSessionId: { type: "string", minLength: 1 },
+          assistantMessageId: { type: "string", minLength: 1 },
+          toolCallId: { type: "string", minLength: 1 },
+          interactionId: { type: "string", minLength: 1 },
+          subjectRevision: { type: "integer", minimum: 0 },
+          idempotencyKey: { type: "string", minLength: 1, maxLength: 256 },
+          status: { type: "string", enum: ["open", "settled"] },
+          approvalOptions: {
+            type: "object",
+            additionalProperties: false,
+            required: ["acceptOptionId", "declineOptionId"],
+            properties: {
+              acceptOptionId: { type: "string", minLength: 1 },
+              declineOptionId: { type: "string", minLength: 1 },
+              sessionOptionId: { type: "string", minLength: 1 },
+            },
+          },
         },
       },
       InteractionResponseValue: {
@@ -649,8 +683,9 @@ const openapi = {
       InteractionResponseInput: {
         type: "object",
         additionalProperties: false,
-        required: ["subject_revision", "idempotency_key"],
+        required: ["source_session_id", "subject_revision", "idempotency_key"],
         properties: {
+          source_session_id: { type: "string", minLength: 1 },
           subject_revision: { type: "integer", minimum: 0 },
           idempotency_key: { type: "string", minLength: 1, maxLength: 256 },
           value: ref("InteractionResponseValue"),
@@ -1090,15 +1125,17 @@ const openapi = {
             type: "array",
             items: {
               type: "object",
-              required: ["id", "name", "label", "status", "input", "output", "error"],
+              required: ["id", "name", "agent", "label", "status", "input", "output", "error"],
               properties: {
                 id: { type: "string" },
                 name: { type: "string" },
+                agent: { type: "string" },
                 label: { type: "string" },
                 status: { type: "string" },
                 input: { nullable: true },
                 output: { nullable: true },
                 error: { type: "string" },
+                interaction: ref("DelegatedTaskInteractionBinding"),
               },
             },
           },

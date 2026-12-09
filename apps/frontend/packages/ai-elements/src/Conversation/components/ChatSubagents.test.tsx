@@ -48,6 +48,7 @@ test("a developer task renders the model, steps, tool activity and final report"
           {
             id: "tool",
             name: "bash",
+            agent: "review",
             label: "Run focused tests",
             status: "completed",
             input: { command: "pnpm test" },
@@ -61,9 +62,56 @@ test("a developer task renders the model, steps, tool activity and final report"
     />,
   );
   expect(screen.getByText(/review · 已完成 · 2 步/)).toBeTruthy();
-  expect(screen.getByText("Run focused tests")).toBeTruthy();
+  expect(screen.getByText("review · Run focused tests")).toBeTruthy();
   expect(screen.getByText("查看调用内容")).toBeTruthy();
   expect(screen.getByText("测试通过")).toBeTruthy();
+});
+
+test("a child tool approval is answered with its exact source Session binding", async () => {
+  const respondToApproval = vi.fn(async () => {});
+  render(
+    <ChildTaskTrace
+      name="worker"
+      respondToApproval={respondToApproval}
+      trace={{
+        name: "worker",
+        status: "running",
+        model: "test-model",
+        steps: 1,
+        tools: [
+          {
+            id: "call",
+            name: "bash",
+            agent: "worker",
+            label: "Run command",
+            status: "requested",
+            input: { command: "touch approved" },
+            output: null,
+            error: "",
+            interaction: {
+              sourceSessionId: "child-session",
+              assistantMessageId: "child-turn",
+              toolCallId: "call",
+              interactionId: "approval",
+              subjectRevision: 2,
+              idempotencyKey: "response",
+              status: "open",
+              approvalOptions: { acceptOptionId: "accept", declineOptionId: "decline" },
+            },
+          },
+        ],
+        report: "",
+        error: "",
+      }}
+    />,
+  );
+
+  screen.getByRole("button", { name: /worker · 运行中/ }).click();
+  screen.getByRole("button", { name: "允许" }).click();
+  expect(respondToApproval).toHaveBeenCalledWith(
+    expect.objectContaining({ sourceSessionId: "child-session", interactionId: "approval" }),
+    "accept",
+  );
 });
 
 test("a local spawn reads its trace through the owning Desktop session", async () => {

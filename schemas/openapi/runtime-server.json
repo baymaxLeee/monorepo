@@ -2788,6 +2788,7 @@
         "type": "object",
         "additionalProperties": false,
         "required": [
+          "source_session_id",
           "assistant_message_id",
           "tool_call_id",
           "interaction_id",
@@ -2796,6 +2797,10 @@
           "status"
         ],
         "properties": {
+          "source_session_id": {
+            "type": "string",
+            "minLength": 1
+          },
           "assistant_message_id": {
             "type": "string",
             "minLength": 1
@@ -2829,6 +2834,75 @@
           }
         }
       },
+      "DelegatedTaskInteractionBinding": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sourceSessionId",
+          "assistantMessageId",
+          "toolCallId",
+          "interactionId",
+          "subjectRevision",
+          "idempotencyKey",
+          "status"
+        ],
+        "properties": {
+          "sourceSessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "assistantMessageId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "toolCallId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "interactionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "subjectRevision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "settled"
+            ]
+          },
+          "approvalOptions": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "acceptOptionId",
+              "declineOptionId"
+            ],
+            "properties": {
+              "acceptOptionId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "declineOptionId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "sessionOptionId": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      },
       "InteractionResponseValue": {
         "type": "object",
         "additionalProperties": false,
@@ -2847,10 +2921,15 @@
         "type": "object",
         "additionalProperties": false,
         "required": [
+          "source_session_id",
           "subject_revision",
           "idempotency_key"
         ],
         "properties": {
+          "source_session_id": {
+            "type": "string",
+            "minLength": 1
+          },
           "subject_revision": {
             "type": "integer",
             "minimum": 0
@@ -3906,6 +3985,7 @@
               "required": [
                 "id",
                 "name",
+                "agent",
                 "label",
                 "status",
                 "input",
@@ -3917,6 +3997,9 @@
                   "type": "string"
                 },
                 "name": {
+                  "type": "string"
+                },
+                "agent": {
                   "type": "string"
                 },
                 "label": {
@@ -3933,6 +4016,9 @@
                 },
                 "error": {
                   "type": "string"
+                },
+                "interaction": {
+                  "$ref": "#/components/schemas/DelegatedTaskInteractionBinding"
                 }
               }
             }

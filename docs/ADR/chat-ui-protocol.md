@@ -154,8 +154,8 @@ flowchart LR
 | 新消息 | `sendMessage`，`submit-message` | 接受新的 user message，接在选中历史末端，创建 run |
 | 编辑用户消息 | `sendMessage` 的目标 `messageId` 与新消息 id | 验证目标是所属 user message，以原父节点创建新版本；后续回复不进入新分支上下文 |
 | 重新生成 | `regenerate({ messageId })`，`regenerate-message` | 以目标 assistant 的父历史生成新回复，不把被替代回复当作输入 |
-| 客户端工具回填 | SDK tool part + Runtime Interaction response | 只提交与 interaction subject/revision 匹配的结构化结果；Runtime 投影官方 output 并恢复同一 Turn |
-| 审批 | SDK approval part + Runtime Interaction response | 记录匹配 Interaction 的决定；实际执行或拒绝由 Runtime Call executor 处理 |
+| 客户端工具回填 | SDK tool part + Runtime Interaction response | 提交 source Session identity 与 interaction subject/revision 匹配的结构化结果；Runtime 投影官方 output 并恢复 source Turn |
+| 审批 | SDK approval part + Runtime Interaction response | root 页面可响应 Session tree 中 child/grandchild 的 open approval；决定只写入 source Session，实际执行或拒绝由该 Runtime Call executor 处理 |
 | 恢复接收 | `resumeStream` / `useChat` 的 `resume` | GET 原子返回 active snapshot + live tail，不产生新模型调用；`204 active-detached` 只重试轻量 GET，`204 idle` 才一次性从 journal 补读 |
 | 显式停止 | 取消接口 + `chat.stop()` | 取消指定服务端 run，并断开本地接收 |
 
@@ -205,9 +205,9 @@ Chat 的存储层保留消息父子关系和当前选中路径；客户端仍只
 
 ### 7.2 客户端工具
 
-无 server execute 的工具分为人工交互和浏览器执行两种。人工交互由 Questionnaire 回填，浏览器执行通过 `onToolCall` 访问明确注册的本地能力；不因为收到任意工具名称就执行 JS、访问资源或发起外部写入。浏览器工具结果按 `interactionId + subjectRevision + idempotencyKey` 作为结构化 response 交付；SDK `addToolOutput` 只可用于当前 Chat 实例的官方 part 投影，不能替代 Runtime settlement、触发新 POST 或成为恢复权威。失败响应同样结算 Interaction，再由 Runtime 投影 `output-error`。存在外部副作用时还必须由资源 owner 实现幂等；客户端内存中的去重集合不能保证跨刷新或进程故障的 exactly-once 执行。
+无 server execute 的工具分为人工交互和浏览器执行两种。它们依赖 root 产品页面的 client dispatcher，只进入 root Agent 的 model catalog；child 的语义问题或 UI 操作先通过 mailbox 交给 parent。人工交互由 Questionnaire 回填，浏览器执行通过 `onToolCall` 访问明确注册的本地能力；不因为收到任意工具名称就执行 JS、访问资源或发起外部写入。浏览器工具结果按 `sourceSessionId + interactionId + subjectRevision + idempotencyKey` 作为结构化 response 交付；SDK `addToolOutput` 只可用于当前 Chat 实例的官方 part 投影，不能替代 Runtime settlement、触发新 POST 或成为恢复权威。失败响应同样结算 Interaction，再由 Runtime 投影 `output-error`。存在外部副作用时还必须由资源 owner 实现幂等；客户端内存中的去重集合不能保证跨刷新或进程故障的 exactly-once 执行。
 
-客户端工具 `ask_user` 接收 `questions[{id,header,question,options:[{label,description}]}]`，返回 `{answers:{[id]:{answers:[text]}}}`；尚未注册浏览器自动执行工具，不为展示能力而虚构权限或执行策略。新增浏览器工具时必须同时注册本地 `onToolCall` handler 与服务端 Interaction response 校验器；未知客户端工具结果默认拒绝。同一 Turn 的恢复只在 Runtime 已接受实际 InteractionResponse 后发生；用户在流结束前作出的响应必须先进入持久 settlement，再投影到当前 Chat。
+root-only 客户端工具 `ask_user` 接收 `questions[{id,header,question,options:[{label,description}]}]`，返回 `{answers:{[id]:{answers:[text]}}}`；尚未注册浏览器自动执行工具，不为展示能力而虚构权限或执行策略。新增浏览器工具时必须同时注册本地 `onToolCall` handler 与服务端 Interaction response 校验器，并保持 root-only catalog/admission 约束；未知客户端工具结果默认拒绝。同一 Turn 的恢复只在 Runtime 已接受实际 InteractionResponse 后发生；用户在流结束前作出的响应必须先进入 source Session 的持久 settlement，再投影到当前 Chat。
 
 SDK 的 `lastAssistantMessageIsCompleteWithToolCalls` 和 `lastAssistantMessageIsCompleteWithApprovalResponses` 仅可辅助判断 UI part 是否完整，不能自行触发新的逻辑 POST 或成为恢复权威。provider-executed 工具不进入客户端执行队列。不要 await 一个依赖当前 `onToolCall` 返回才能完成的整轮请求，避免形成等待环。
 
@@ -217,13 +217,13 @@ SDK 的 `lastAssistantMessageIsCompleteWithToolCalls` 和 `lastAssistantMessageI
 
 服务端从持久 Interaction 与冻结 subject 验证响应，客户端整条 assistant 消息不能直接替换它：
 
-1. 验证 Interaction 属于当前用户、scope、conversation、Turn 和可响应路径；`interactionId`、subject ID 与 subject revision 必须匹配。
+1. 路由中的 root Session 只作为产品会话和 Session tree authorization boundary；请求必须携带真正 owner 的 source Session identity，并验证 source 属于该树。Interaction 必须属于 source Session、当前用户、scope、conversation、Turn 和可响应路径；`interactionId`、subject ID 与 subject revision 必须匹配。
 2. Interaction 必须仍为 opened，且冻结的 toolCallId/attemptId 确实等待该 kind 的客户端结果或审批。
 3. 输入、工具类型/名称、tool metadata、providerExecuted、Action 与非响应 parts 均来自服务端；客户端不能提交或修改这些字段。
 4. 只有登记为 client execution 的 Call 可接受 output/output-error；server/provider 工具结果不可由浏览器伪造。preliminary 不能作为客户端终态提交。
 5. 审批只接受该 Interaction schema 允许的 decision 与可选 reason；不能以提交 output 绕过审批，也不能通过浏览器伪造 reviewer 结论。
 6. 按 Interaction response schema 验证结果。`ask_user` 按问题 ID 接收一个选项标签或自填答案。
-7. 原子认领响应、追加 InteractionResponse 并结算 Interaction；重复点击、并发响应和请求重试只得到同一个 settlement，不会执行两次。
+7. 只在 source Session journal 中原子认领响应、追加 InteractionResponse、结算 Interaction 并唤醒 source Turn；不向 root/parent journal relay 或复制。重复点击、并发响应和请求重试只得到同一个 settlement，不会执行两次。
 
 拒绝响应保留原权威 Interaction 和 UIMessage 投影并返回可识别错误；不能为了“继续聊”接受任意 assistant 消息或忽略无效 subject。Call approval 只为该精确 Action 派生一次性 Clearance；持久 PermissionGrant 必须由独立、明确的 grant Interaction 创建。
 

@@ -7,6 +7,7 @@ export interface InteractionResponseValue {
 }
 
 export interface InteractionResponseCommand {
+  readonly sourceSessionId: string;
   readonly interactionId: string;
   readonly subjectRevision: number;
   readonly idempotencyKey: string;
@@ -20,6 +21,7 @@ export type SubmitInteractionResponse = (command: InteractionResponseCommand) =>
  * select the card only; the response command is always bound by Interaction.
  */
 export interface InteractionPresentationBinding {
+  readonly sourceSessionId: string;
   readonly assistantMessageId: string;
   readonly toolCallId: string;
   readonly interactionId: string;
@@ -37,6 +39,7 @@ export interface InteractionResponseController {
   bindingFor(assistantMessageId: string, toolCallId: string): InteractionPresentationBinding | undefined;
   canSubmit(binding: InteractionPresentationBinding): boolean;
   submit(binding: InteractionPresentationBinding, value: InteractionResponseValue): Promise<boolean>;
+  submitTreeApproval(binding: InteractionPresentationBinding, value: InteractionResponseValue): Promise<boolean>;
 }
 
 function displayKey(assistantMessageId: string, toolCallId: string) {
@@ -44,12 +47,13 @@ function displayKey(assistantMessageId: string, toolCallId: string) {
 }
 
 function responseKey(binding: InteractionPresentationBinding) {
-  return `${binding.interactionId}\u0000${binding.subjectRevision}\u0000${binding.idempotencyKey}`;
+  return `${binding.sourceSessionId}\u0000${binding.interactionId}\u0000${binding.subjectRevision}\u0000${binding.idempotencyKey}`;
 }
 
 function validBinding(binding: InteractionPresentationBinding) {
   return (
     binding.status === "open" &&
+    binding.sourceSessionId.length > 0 &&
     binding.assistantMessageId.length > 0 &&
     binding.toolCallId.length > 0 &&
     binding.interactionId.length > 0 &&
@@ -61,6 +65,7 @@ function validBinding(binding: InteractionPresentationBinding) {
 
 function sameBinding(left: InteractionPresentationBinding, right: InteractionPresentationBinding) {
   return (
+    left.sourceSessionId === right.sourceSessionId &&
     left.assistantMessageId === right.assistantMessageId &&
     left.toolCallId === right.toolCallId &&
     left.interactionId === right.interactionId &&
@@ -123,15 +128,21 @@ export function useInteractionResponseController({
     [conversationId, pending],
   );
 
-  const submit = useCallback(
-    async (binding: InteractionPresentationBinding, value: InteractionResponseValue) => {
+  const submitBound = useCallback(
+    async (
+      binding: InteractionPresentationBinding,
+      value: InteractionResponseValue,
+      requireDisplayBinding: boolean,
+    ) => {
       const port = submitPortRef.current;
-      if (!port || !canSubmit(binding)) return false;
+      if (!port || !validBinding(binding) || (requireDisplayBinding && !canSubmit(binding))) return false;
       const key = responseKey(binding);
+      if (pending.has(key)) return false;
       pending.add(key);
       render((revision) => revision + 1);
       try {
         const result = await port({
+          sourceSessionId: binding.sourceSessionId,
           interactionId: binding.interactionId,
           subjectRevision: binding.subjectRevision,
           idempotencyKey: binding.idempotencyKey,
@@ -146,5 +157,18 @@ export function useInteractionResponseController({
     [canSubmit, pending],
   );
 
-  return useMemo(() => ({ bindingFor, canSubmit, submit }), [bindingIndex, bindingFor, canSubmit, revision, submit]);
+  const submit = useCallback(
+    (binding: InteractionPresentationBinding, value: InteractionResponseValue) => submitBound(binding, value, true),
+    [submitBound],
+  );
+  const submitTreeApproval = useCallback(
+    (binding: InteractionPresentationBinding, value: InteractionResponseValue) =>
+      binding.approvalOptions ? submitBound(binding, value, false) : Promise.resolve(false),
+    [submitBound],
+  );
+
+  return useMemo(
+    () => ({ bindingFor, canSubmit, submit, submitTreeApproval }),
+    [bindingIndex, bindingFor, canSubmit, revision, submit, submitTreeApproval],
+  );
 }

@@ -208,6 +208,7 @@ async function dispatch(method: string, payload: unknown) {
         .strictObject({
           id: idSchema,
           command: z.strictObject({
+            sourceSessionId: idSchema,
             interactionId: z.string().min(1).max(512),
             subjectRevision: z.number().int().nonnegative(),
             idempotencyKey: z.string().min(1).max(512),

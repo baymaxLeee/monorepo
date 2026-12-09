@@ -296,6 +296,7 @@ test("executes an Agent UI client tool and continues the waiting native turn", a
         status: "waiting",
         interactionBindings: [
           {
+            sourceSessionId: "local",
             assistantMessageId: "assistant",
             toolCallId: "snapshot-call",
             interactionId: "interaction",
@@ -621,6 +622,7 @@ test("shared tool approval submits the projected interaction response", async ()
       transport={f.transport}
       interactionBindings={[
         {
+          sourceSessionId: "local",
           assistantMessageId: "assistant",
           toolCallId: "shell",
           interactionId: "interaction",
@@ -707,6 +709,7 @@ test("stopping the native turn also aborts its page permission and suppresses co
       clientToolExecutor={execute}
       interactionBindings={[
         {
+          sourceSessionId: "local",
           assistantMessageId: "assistant",
           toolCallId: "write",
           interactionId: "interaction",

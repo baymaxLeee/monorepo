@@ -237,6 +237,37 @@ test("the first model request advertises research strategies and searchable tool
   assert.equal(probe.doGenerateCalls.length, 1);
 });
 
+test("child model catalogs route client capabilities through the parent", async () => {
+  await using resources = new AsyncDisposableStack();
+  const registry = createPortableToolRegistry({ resources, delegation, webSearch, uiAgent: true });
+  const compiled = buildAgentToolRouter(registry.manifests, []);
+  const child = emptySessionView();
+  Object.assign(child.deliveries, {
+    assignment: {
+      deliveryId: "assignment",
+      introducedAt: 1,
+      introducedIndex: 0,
+      startedAt: "2026-12-09T00:00:00.000Z",
+      status: "admitted",
+      principal: { type: "agent", id: "parent" },
+      source: { channel: "delegation", onBehalfOf: { type: "user", id: "user" } },
+    },
+  });
+
+  const rootProjection = await projectModelCatalog(compiled, emptySessionView());
+  const childProjection = await projectModelCatalog(compiled, child);
+
+  assert.ok(rootProjection.activeTools.includes("ask_user"));
+  for (const name of ["ask_user", "snapshot", "query", "act"]) {
+    assert.ok(rootProjection.activeTools.includes(name));
+    assert.ok(!childProjection.activeTools.includes(name));
+    assert.equal(childProjection.tools[name], undefined);
+    assert.ok(childProjection.rootOnlyToolNames.includes(name));
+  }
+  assert.deepEqual(rootProjection.rootOnlyToolNames, []);
+  assert.notEqual(childProjection.digest, rootProjection.digest);
+});
+
 test("Code Mode can call scheduled catalog tools without deadlocking on its own admission", async () => {
   await using resources = new AsyncDisposableStack();
   const registry = createPortableToolRegistry({ resources, delegation, webSearch });

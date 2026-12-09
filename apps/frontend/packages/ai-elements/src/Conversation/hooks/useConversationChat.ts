@@ -313,6 +313,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
     () =>
       (detail?.id === id && detail.interaction_bindings?.length ? detail.interaction_bindings : undefined)?.map(
         (binding) => ({
+          sourceSessionId: binding.source_session_id,
           assistantMessageId: binding.assistant_message_id,
           toolCallId: binding.tool_call_id,
           interactionId: binding.interaction_id,
@@ -354,6 +355,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
                 ...current,
                 interaction_bindings: current.interaction_bindings.filter(
                   (binding) =>
+                    binding.source_session_id !== command.sourceSessionId ||
                     binding.interaction_id !== command.interactionId ||
                     binding.subject_revision !== command.subjectRevision ||
                     binding.idempotency_key !== command.idempotencyKey,
@@ -362,6 +364,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
         );
       try {
         const response = await respondToConversationInteraction(id, command.interactionId, {
+          source_session_id: command.sourceSessionId,
           subject_revision: command.subjectRevision,
           idempotency_key: command.idempotencyKey,
           value: command.value,

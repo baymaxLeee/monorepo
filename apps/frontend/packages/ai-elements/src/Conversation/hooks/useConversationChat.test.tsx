@@ -194,6 +194,7 @@ test.each(["ask_user", "bash"] as const)(
       messages: [],
       interaction_bindings: [
         {
+          source_session_id: "session",
           assistant_message_id: "turn",
           tool_call_id: "call",
           interaction_id: "interaction",
@@ -847,6 +848,7 @@ test("a live approval fetches its binding and submits without reconnecting the r
     revision: 2,
     interaction_bindings: [
       {
+        source_session_id: "session",
         assistant_message_id: "assistant",
         tool_call_id: "bash",
         interaction_id: "network",
@@ -863,6 +865,7 @@ test("a live approval fetches its binding and submits without reconnecting the r
   mocks.respond.mockResolvedValueOnce({ outcome: "applied" });
   await act(() => controller.submit(binding, { optionId: "accept" }));
   expect(mocks.respond).toHaveBeenCalledWith("one", "network", {
+    source_session_id: "session",
     subject_revision: 1,
     idempotency_key: "respond",
     value: { optionId: "accept" },
@@ -883,6 +886,7 @@ test.each(["stale", "conflict", "refused"] as const)(
       messages: [],
       interaction_bindings: [
         {
+          source_session_id: "session",
           assistant_message_id: "assistant",
           tool_call_id: "tool",
           interaction_id: "permission",
@@ -901,6 +905,7 @@ test.each(["stale", "conflict", "refused"] as const)(
     const binding = controller.bindingFor("assistant", "tool")!;
     await act(() => controller.submit(binding, { optionId: binding.approvalOptions!.declineOptionId }));
     expect(mocks.respond).toHaveBeenCalledWith("one", "permission", {
+      source_session_id: "session",
       subject_revision: 3,
       idempotency_key: "respond",
       value: { optionId: "no" },
@@ -1200,6 +1205,7 @@ test("Stop aborts a live page tool after the SDK stream has already paused", asy
     messages: view.result.current.chat.messages.map(({ id, role, parts }) => ({ id, role, content: { parts } })),
     interaction_bindings: [
       {
+        source_session_id: "session",
         assistant_message_id: "assistant",
         tool_call_id: "update",
         interaction_id: "interaction",

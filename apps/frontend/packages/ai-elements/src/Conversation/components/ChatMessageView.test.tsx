@@ -22,6 +22,7 @@ vi.stubGlobal(
 
 const submitInteraction = vi.fn(async () => true);
 const bindingFor = (assistantMessageId: string, toolCallId: string): InteractionPresentationBinding => ({
+  sourceSessionId: "session",
   assistantMessageId,
   toolCallId,
   interactionId: `interaction-${toolCallId}`,
@@ -34,6 +35,7 @@ const interactionController: InteractionResponseController = {
   bindingFor,
   canSubmit: () => true,
   submit: submitInteraction,
+  submitTreeApproval: submitInteraction,
 };
 
 const props: Omit<ChatMessageViewProps, "message"> = {

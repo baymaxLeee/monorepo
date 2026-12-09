@@ -228,11 +228,12 @@ func (router *Router) deleteConversation(c *gin.Context) {
 func (router *Router) respondToInteraction(c *gin.Context, interactionID string) {
 	writer, request := c.Writer, c.Request
 	var body struct {
+		SourceSessionID  string                                `json:"source_session_id"`
 		SubjectRevision *int64                                `json:"subject_revision"`
 		IdempotencyKey  string                                `json:"idempotency_key"`
 		Value           *application.InteractionResponseValue `json:"value,omitempty"`
 	}
-	if err := decodeJSON(request, &body); err != nil || body.SubjectRevision == nil || *body.SubjectRevision < 0 ||
+	if err := decodeJSON(request, &body); err != nil || len(body.SourceSessionID) < 1 || body.SubjectRevision == nil || *body.SubjectRevision < 0 ||
 		len(body.IdempotencyKey) < 1 || len(body.IdempotencyKey) > 256 || len(interactionID) < 1 || len(interactionID) > 128 ||
 		(body.Value != nil && body.Value.OptionID != nil && *body.Value.OptionID == "") {
 		writeInvalidRequest(writer)
@@ -245,6 +246,7 @@ func (router *Router) respondToInteraction(c *gin.Context, interactionID string)
 		c.Param("conversationID"),
 		interactionID,
 		application.InteractionResponseInput{
+			SourceSessionID:  body.SourceSessionID,
 			SubjectRevision: *body.SubjectRevision,
 			IdempotencyKey:  body.IdempotencyKey,
 			Value:           body.Value,

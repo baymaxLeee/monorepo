@@ -19,6 +19,7 @@ export async function executeSessionModelRun(input: {
   readonly inputTokens: number;
   readonly contextLimits: ModelContextLimits;
   readonly retry: ModelStreamRetryPolicy;
+  readonly rootOnlyToolNames: readonly string[];
   readonly modelRun: Omit<Parameters<typeof createModelRun>[0], "onStepEnd" | "middleware" | "maxOutputTokens">;
   readonly messages: ModelMessage[];
   readonly signal: AbortSignal;
@@ -63,5 +64,13 @@ export async function executeSessionModelRun(input: {
   await input.publish({ result, preview, tools: agent.tools });
   if (step === undefined) throw new Error("single ModelRun ended without a provider step result");
   await input.onModelEnd?.(step);
-  return recordModelResult(input.sessionId, input.turnId, input.stepNumber, step, preview, agent.tools);
+  return recordModelResult(
+    input.sessionId,
+    input.turnId,
+    input.stepNumber,
+    step,
+    preview,
+    agent.tools,
+    input.rootOnlyToolNames,
+  );
 }

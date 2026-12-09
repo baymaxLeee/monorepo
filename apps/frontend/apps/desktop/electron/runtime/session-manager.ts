@@ -683,19 +683,29 @@ export class DesktopSessionManager {
       });
     });
   }
-  async submitInteractionResponse(id: string, command: LocalInteractionResponseCommand) {
+  async submitInteractionResponse(rootSessionId: string, command: LocalInteractionResponseCommand) {
     const delivery = {
       principal: { type: "user", id: "desktop-user" },
       source: { channel: "desktop" },
     } as const;
-    let live = this.active.get(id);
-    const session = live?.session ?? new StoredRuntimeSession(id, this.journal);
+    let ancestor = command.sourceSessionId;
+    const visited = new Set<string>();
+    while (ancestor !== rootSessionId && !visited.has(ancestor)) {
+      visited.add(ancestor);
+      const parent = this.journal.delegatedParent(ancestor);
+      if (!parent) throw new Error("Interaction 来源不属于当前 Session tree");
+      ancestor = parent.sessionId;
+    }
+    if (ancestor !== rootSessionId) throw new Error("Interaction 来源包含循环 Session ownership");
+    const sourceSessionId = command.sourceSessionId;
+    let live = this.active.get(sourceSessionId);
+    const session = live?.session ?? new StoredRuntimeSession(sourceSessionId, this.journal);
     if (await session.findInteractionResponseReplay(command, delivery)) return null;
     if (!live) {
-      await this.wakeSession(id);
-      live = this.active.get(id);
+      await this.wakeSession(sourceSessionId);
+      live = this.active.get(sourceSessionId);
     }
-    const view = this.journal.loadProjection(id).view;
+    const view = this.journal.loadProjection(sourceSessionId).view;
     const interaction = view.interactions[command.interactionId];
     const request = interaction?.request;
     if (live) {
@@ -717,7 +727,7 @@ export class DesktopSessionManager {
         turnId: live.sessionSnapshot.turnId!,
         attemptEpoch: live.attemptEpoch,
       });
-      Object.assign(live.sessionSnapshot, this.store.snapshot(id));
+      Object.assign(live.sessionSnapshot, this.store.snapshot(sourceSessionId));
       this.save(live.sessionSnapshot);
       return null;
     }

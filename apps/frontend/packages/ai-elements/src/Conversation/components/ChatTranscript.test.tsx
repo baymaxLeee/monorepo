@@ -97,6 +97,7 @@ test("an active host run keeps the pending row visible while the transport is re
 
 test("an approval remains open while the transport is ready", async () => {
   const binding = {
+    sourceSessionId: "session",
     assistantMessageId: "assistant",
     toolCallId: "approval",
     interactionId: "interaction",
@@ -110,6 +111,7 @@ test("an approval remains open while the transport is ready", async () => {
       assistantMessageId === binding.assistantMessageId && toolCallId === binding.toolCallId ? binding : undefined,
     canSubmit: (candidate) => candidate === binding,
     submit: vi.fn().mockResolvedValue(true),
+    submitTreeApproval: vi.fn().mockResolvedValue(true),
   };
   const assistant: ChatUIMessage = {
     id: "assistant",

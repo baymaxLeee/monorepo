@@ -4,6 +4,7 @@ import { defineHandler, defineMiddleware } from "hono/handler";
 import { z } from "zod";
 
 import { createInteractionResponse, getSessionContext } from "../../../application/agent/index.js";
+import { delegationRootSessionId } from "../../../application/agent/runs/delegation.js";
 import { cancelRun } from "../../../application/agent/runs/lease.js";
 import type { ToolCatalog } from "../../../application/agent/tools/catalog.js";
 import { editableFileByteLimit } from "../../../application/file-edit-limits.js";
@@ -69,6 +70,7 @@ const updateFileContentSchema = z
 
 const interactionResponseSchema = z
   .object({
+    source_session_id: z.string().min(1),
     subject_revision: z.number().int().nonnegative(),
     idempotency_key: z.string().min(1).max(256),
     value: z
@@ -108,9 +110,13 @@ export function createSessionsRoutes(dependencies: { toolCatalog: ToolCatalog })
       async (c, { param, json: body }) => {
         const principalId = c.req.header("X-Authenticated-User-ID");
         if (!principalId) return c.json({ code: "unauthorized", message: "authenticated responder is required" }, 401);
+        const rootSessionId = param.sessionId;
+        if ((await delegationRootSessionId(body.source_session_id)) !== rootSessionId) {
+          return c.json({ code: "not_found", message: "Interaction source is outside this Session tree" }, 404);
+        }
         return c.json(
           await createInteractionResponse(
-            param.sessionId,
+            body.source_session_id,
             {
               interactionId: param.interactionId,
               subjectRevision: body.subject_revision,

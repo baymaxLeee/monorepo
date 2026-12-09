@@ -514,6 +514,8 @@ export interface InteractionPresentationBinding {
   idempotency_key: string;
   /** @minLength 1 */
   interaction_id: string;
+  /** @minLength 1 */
+  source_session_id: string;
   status: InteractionPresentationBindingStatus;
   /** @minimum 0 */
   subject_revision: number;
@@ -665,10 +667,49 @@ export interface CreateConversationInput {
   title?: string;
 }
 
+export type DelegatedTaskInteractionBindingApprovalOptions = {
+  /** @minLength 1 */
+  acceptOptionId: string;
+  /** @minLength 1 */
+  declineOptionId: string;
+  /** @minLength 1 */
+  sessionOptionId?: string;
+};
+
+export type DelegatedTaskInteractionBindingStatus =
+  (typeof DelegatedTaskInteractionBindingStatus)[keyof typeof DelegatedTaskInteractionBindingStatus];
+
+export const DelegatedTaskInteractionBindingStatus = {
+  open: "open",
+  settled: "settled",
+} as const;
+
+export interface DelegatedTaskInteractionBinding {
+  approvalOptions?: DelegatedTaskInteractionBindingApprovalOptions;
+  /** @minLength 1 */
+  assistantMessageId: string;
+  /**
+   * @minLength 1
+   * @maxLength 256
+   */
+  idempotencyKey: string;
+  /** @minLength 1 */
+  interactionId: string;
+  /** @minLength 1 */
+  sourceSessionId: string;
+  status: DelegatedTaskInteractionBindingStatus;
+  /** @minimum 0 */
+  subjectRevision: number;
+  /** @minLength 1 */
+  toolCallId: string;
+}
+
 export type DelegatedTaskTraceToolsItem = {
+  agent: string;
   error: string;
   id: string;
   input: unknown | null;
+  interaction?: DelegatedTaskInteractionBinding;
   label: string;
   name: string;
   output: unknown | null;
@@ -709,6 +750,8 @@ export interface InteractionResponseInput {
    * @maxLength 256
    */
   idempotency_key: string;
+  /** @minLength 1 */
+  source_session_id: string;
   /** @minimum 0 */
   subject_revision: number;
   value?: InteractionResponseValue;
@@ -1252,8 +1295,8 @@ export type ForkConversationBody = {
 
 export type ForkConversation201 = {
   id: string;
-  source_conversation_id: string;
   source_message_id: string;
+  source_session_id: string;
 };
 
 export type GetConversationHistoryParams = {

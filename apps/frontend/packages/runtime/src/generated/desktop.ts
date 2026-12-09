@@ -48,6 +48,7 @@ export interface LocalContextUsage {
 }
 
 export interface LocalInteractionBinding {
+  sourceSessionId: string;
   assistantMessageId: string;
   toolCallId: string;
   interactionId: string;
@@ -60,6 +61,7 @@ export interface LocalInteractionBinding {
 export type LocalJsonValue = null | boolean | number | string | LocalJsonValue[] | { [key: string]: LocalJsonValue };
 
 export interface LocalInteractionResponseCommand {
+  sourceSessionId: string;
   interactionId: string;
   subjectRevision: number;
   idempotencyKey: string;
@@ -172,7 +174,7 @@ export interface DesktopBridge {
     messageId: string,
     clientCapabilities?: LocalClientCapabilities,
   ): Promise<string>;
-  submitInteractionResponse(id: string, command: LocalInteractionResponseCommand): Promise<string | null>;
+  submitInteractionResponse(rootSessionId: string, command: LocalInteractionResponseCommand): Promise<string | null>;
   submitRunInput(
     id: string,
     expectedTurnId: string,

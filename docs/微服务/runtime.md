@@ -10,30 +10,14 @@
 
 Chat 只持有 Web 产品 conversation 元数据与 Runtime Session 映射。Runtime 业务数据使用 PostgreSQL `runtime`；Workflow World 使用独立的 `workflow` database 和官方迁移，不作为业务查询接口。
 
-一个用户任务在会话内保持同一逻辑 Turn ID。ModelRun、immutable ToolCall、
-ExecutionAttempt、Interaction/Response、PermissionGrant 与 ToolEffect 分别持久化；approval settlement
-唤醒原 Call，不由客户端重放 assistant message，也不要求模型产生权限重试调用。Call 在进入
-host code 前原子 claim effect，结果未知时 fail closed。
+一个用户任务在会话内保持同一逻辑 Turn ID。ModelRun、immutable ToolCall、ExecutionAttempt、Interaction/Response、PermissionGrant 与 ToolEffect 分别持久化。Interaction 始终归创建它的 source Session/Call；产品路径中的 root Session 只校验 source 属于同一 Session tree，`source_session_id` 定位实际 settlement 和恢复 owner。Child approval 可以投影到 root 页面，但 Interaction/Response 不复制到 parent journal。approval settlement 唤醒 source Session 中的原 Call，不由客户端重放 assistant message，也不要求模型产生权限重试调用。Call 在进入 host code 前原子 claim effect，结果未知时 fail closed。
 
-Cloud PostgreSQL 与 Desktop SQLite 以
-[`persistence-core.json`](../../schemas/runtime/persistence-core.json)共享同一核心模型；Cloud 只增加
-分布式 lease/workspace 协调，Desktop 只增加本地 host metadata。shared recovery classifier 从
-完整 model boundary、Call/Attempt/Interaction 和 effect facts 判定重新采样、恢复本地调用、保持
-等待、对账或中断。Runtime 不凭 Session 反查 tenant/workspace/user。云端按服务迁移目录顺序升级，Desktop 在打开既有 journal 时检查 schema 版本和应用标识。详见
-[交互恢复](../ADR/session-runtime.md#messages-查询与交互恢复)、
-[greenfield schema](../ADR/session-runtime.md#runtime-server-数据库采用绿地建模)和
-[工具执行](../ADR/tool-execution-and-interactions.md)。
+Cloud PostgreSQL 与 Desktop SQLite 以 [`persistence-core.json`](../../schemas/runtime/persistence-core.json)共享同一核心模型；Cloud 只增加分布式 lease/workspace 协调，Desktop 只增加本地 host metadata。shared recovery classifier 从完整 model boundary、Call/Attempt/Interaction 和 effect facts 判定重新采样、恢复本地调用、保持等待、对账或中断。Runtime 不凭 Session 反查 tenant/workspace/user。云端按服务迁移目录顺序升级，Desktop 在打开既有 journal 时检查 schema 版本和应用标识。详见 [交互恢复](../ADR/session-runtime.md#messages-查询与交互恢复)、 [greenfield schema](../ADR/session-runtime.md#runtime-server-数据库采用绿地建模)和 [工具执行](../ADR/tool-execution-and-interactions.md)。
 
 Bash 继续只暴露一个工具和有界读取窗口；实际截断时附带 host-owned 完整日志路径，由模型用同一 Bash 按 byte offset/limit 读取。Cloud 日志位于独立 `/run/output` mount，随 Turn Sandbox 回收且不进入 workspace snapshot；Desktop 日志位于 Session attachment root，随 Session 删除。两端写入失败都不会发布不完整引用。
 
 媒体 Worker 通过 `PUBLIC_GATEWAY_URL` 将 Storage 的签名路径解析为 provider 可访问的绝对地址。本机未配置公网入口时，图片参考通过 Storage 的授权 JPEG 缩略图以内联数据传递；音频和视频参考需要可公开访问的 Gateway。
 
-Runtime 自有 blocking durable Media tools；产品 Memory 由 Chat 等上层宿主授权并投影为冻结 context。
-上层宿主按 tenant/workspace/user 从 Admin 解析 installation、Skill 与 plugin，并从 AI Gateway 取得
-短期 opaque provider capability；它只向 Runtime 传递 tenant-neutral 的 capability/snapshot。Runtime
-不调用 Admin 或 AI Gateway 恢复业务 scope，只按冻结 snapshot
-懒连接 Knowledge、Canvas 与外部 MCP，并在结束、失败或取消时释放资源。当前 `knowledge@platform`
-只有 `knowledge_search`，`canvas@platform` 只有只读 `get_canvas_context`，不提供节点更新、生成或故事板提交。完整边界见
-[Agent plugin ADR](../ADR/agent-plugins.md)。
+Runtime 自有 blocking durable Media tools；产品 Memory 由 Chat 等上层宿主授权并投影为冻结 context。上层宿主按 tenant/workspace/user 从 Admin 解析 installation、Skill 与 plugin，并从 AI Gateway 取得短期 opaque provider capability；它只向 Runtime 传递 tenant-neutral 的 capability/snapshot。Runtime 不调用 Admin 或 AI Gateway 恢复业务 scope，只按冻结 snapshot 懒连接 Knowledge、Canvas 与外部 MCP，并在结束、失败或取消时释放资源。当前 `knowledge@platform` 只有 `knowledge_search`，`canvas@platform` 只有只读 `get_canvas_context`，不提供节点更新、生成或故事板提交。完整边界见 [Agent plugin ADR](../ADR/agent-plugins.md)。
 
 本地命令：`pnpm dev:server`、`pnpm dev:worker`、`pnpm dev:sandbox`。验证：`just test backend/runtime`、`just build runtime`、`just check-repo`。

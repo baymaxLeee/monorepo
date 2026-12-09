@@ -153,6 +153,7 @@ function interactionFor(
 async function submitApproval(runtime: DesktopSessionManager, id: string, approved: boolean) {
   const binding = interactionFor(runtime.get(id), (candidate) => candidate.approvalOptions !== undefined);
   return runtime.submitInteractionResponse(id, {
+    sourceSessionId: binding.sourceSessionId,
     interactionId: binding.interactionId,
     subjectRevision: binding.subjectRevision,
     idempotencyKey: binding.idempotencyKey,
@@ -163,6 +164,7 @@ async function submitApproval(runtime: DesktopSessionManager, id: string, approv
 async function submitClientOutput(runtime: DesktopSessionManager, id: string, toolCallId: string, data: unknown) {
   const binding = interactionFor(runtime.get(id), (candidate) => candidate.toolCallId === toolCallId);
   return runtime.submitInteractionResponse(id, {
+    sourceSessionId: binding.sourceSessionId,
     interactionId: binding.interactionId,
     subjectRevision: binding.subjectRevision,
     idempotencyKey: binding.idempotencyKey,
@@ -1229,6 +1231,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     expect(childTools).toEqual(
       expect.arrayContaining(["bash", "read_file", "apply_patch", "write_file", "spawn_agent", "wait_agent"]),
     );
+    expect(childTools).not.toContain("ask_user");
     expect(f.runtime.store.snapshot(childSessionId).workspace).toBe(f.sessionSnapshot.workspace);
     expect(f.runtime.store.snapshot(childSessionId).authorizationMode).toBe("full-access");
 
@@ -1269,6 +1272,86 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     await f.runtime.remove(f.sessionSnapshot.id);
     expect(f.runtime.store.list().items).toHaveLength(0);
     expect(f.runtime.store.has(childSessionId)).toBe(false);
+  });
+
+  it("settles a child approval in its source Session through the root Session boundary", async () => {
+    let parentStep = 0;
+    let childStep = 0;
+    const f = await fixture(async (request) => {
+      const prompt = JSON.stringify(request.options.prompt);
+      if (prompt.includes("create approved-child.txt") && !prompt.includes("delegate approval work")) {
+        childStep += 1;
+        return childStep === 1
+          ? reply([
+              {
+                type: "tool-call",
+                toolCallId: "approved-child-command",
+                toolName: "bash",
+                input: JSON.stringify({
+                  command: "rm -rf temporary-child-dir && printf 'approved child\\n' > approved-child.txt",
+                }),
+              },
+            ])
+          : reply(text());
+      }
+      parentStep += 1;
+      return parentStep === 1
+        ? reply([
+            {
+              type: "tool-call",
+              toolCallId: "spawn-approved-child",
+              toolName: "spawn_agent",
+              input: JSON.stringify({
+                task_name: "approval-worker",
+                fork_turns: "none",
+                message: "create approved-child.txt",
+              }),
+            },
+          ])
+        : reply(text());
+    });
+
+    const rootId = f.sessionSnapshot.id;
+    await f.runtime.send(rootId, user("delegate approval work"), randomUUID());
+    await expect
+      .poll(() => Object.values(f.runtime.journal.loadProjection(rootId).view.childSessions).length, { timeout: 8000 })
+      .toBe(1);
+    const rootView = f.runtime.journal.loadProjection(rootId).view;
+    const taskId = Object.keys(rootView.tasks)[0];
+    const childSessionId = Object.values(rootView.childSessions)[0]?.sessionId;
+    if (!taskId || !childSessionId) throw new Error("missing delegated approval owner");
+    await expect
+      .poll(
+        async () => (await f.runtime.getDelegatedTaskTrace(rootId, taskId)).tools.some((tool) => tool.interaction),
+        {
+          timeout: 8000,
+        },
+      )
+      .toBe(true);
+    const trace = await f.runtime.getDelegatedTaskTrace(rootId, taskId);
+    const binding = trace.tools.find((tool) => tool.interaction)?.interaction;
+    expect(binding).toMatchObject({ sourceSessionId: childSessionId, status: "open" });
+    if (!binding?.approvalOptions) throw new Error("missing delegated approval binding");
+
+    const otherRoot = await f.runtime.create(f.sessionSnapshot.workspace, "provider", "medium", "ask-for-approval", []);
+    await expect(
+      f.runtime.submitInteractionResponse(otherRoot.id, {
+        ...binding,
+        value: { optionId: binding.approvalOptions.acceptOptionId },
+      }),
+    ).rejects.toThrow("不属于当前 Session tree");
+    await f.runtime.submitInteractionResponse(rootId, {
+      ...binding,
+      value: { optionId: binding.approvalOptions.acceptOptionId },
+    });
+
+    expect((await done(f.runtime, childSessionId)).status).toBe("idle");
+    await done(f.runtime, rootId);
+    expect(await readFile(join(f.sessionSnapshot.workspace, "approved-child.txt"), "utf8")).toBe("approved child\n");
+    expect(f.runtime.journal.loadProjection(childSessionId).view.interactions[binding.interactionId]?.outcome).toBe(
+      "accepted",
+    );
+    expect(f.runtime.journal.loadProjection(rootId).view.interactions[binding.interactionId]).toBeUndefined();
   });
 
   it("discovers the same deferred media tools in a local turn", async () => {
@@ -1456,7 +1539,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     expect(fetchMock.mock.calls[0]?.[1]?.signal).toBeDefined();
   });
 
-  it("exposes ask_user on every turn and resumes from a validated answer", async () => {
+  it("exposes ask_user on every root turn and resumes from a validated answer", async () => {
     const requests: InferenceRequest[] = [];
     const f = await fixture(async (request) => {
       requests.push(request);
@@ -2177,6 +2260,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       const binding = interactionFor(runtime.get(id), (candidate) => candidate.interactionId === approvalId);
       await expect(
         runtime.submitInteractionResponse(id, {
+          sourceSessionId: binding.sourceSessionId,
           interactionId: binding.interactionId,
           subjectRevision: binding.subjectRevision + 1,
           idempotencyKey: `${binding.idempotencyKey}:stale`,

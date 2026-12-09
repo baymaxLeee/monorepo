@@ -502,6 +502,7 @@ test.each([
     ];
     state.bindings = [
       {
+        source_session_id: "session",
         assistant_message_id: "live",
         tool_call_id: call,
         interaction_id: "interaction",
@@ -518,6 +519,7 @@ test.each([
     fireEvent.click(screen.getByRole("button", { name: button }));
     await waitFor(() =>
       expect(state.respond).toHaveBeenCalledWith("conversation", "interaction", {
+        source_session_id: "session",
         subject_revision: 2,
         idempotency_key: "response-key",
         value,

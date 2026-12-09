@@ -136,6 +136,7 @@ func TestRuntimeRunBodyRejectsAssistantToolContinuation(t *testing.T) {
 
 func TestProjectConversationPreservesRuntimeInteractionBindings(t *testing.T) {
 	bindings := []any{map[string]any{
+		"source_session_id":    "runtime-child-session",
 		"assistant_message_id": "assistant",
 		"tool_call_id":         "call",
 		// Binding identifiers are opaque. Even a value equal to the mapped

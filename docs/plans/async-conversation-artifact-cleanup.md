@@ -12,7 +12,7 @@
 - Use a transactional outbox because deleting Chat state and notifying Knowledge is a distributed dual write. The conversation delete and outbox insert commit in one Chat transaction; a background relay provides at-least-once delivery.
 - Make the Knowledge consumer idempotent. A conversation tombstone and a shared transaction-scoped advisory lock serialize cleanup with generated artifact writes, including writes already in flight when deletion begins.
 - Treat Knowledge's exact `conversation_deleted` conflict as a permanent Workflow DevKit failure using its native `FatalError`; other transport failures keep the normal retry policy.
-- This lifecycle operation does not change `ToolLoopAgent`, UIMessage streaming, or AI Elements. No AI SDK primitive applies and no agent-runtime abstraction is added.
+- This lifecycle operation does not change the shared Session Runtime, UIMessage streaming, or AI Elements. No AI SDK primitive applies and no new agent-runtime abstraction is added.
 - Storage cleanup uses a durable outbox and an idempotent consumer.
 
 ## Target flow

@@ -948,6 +948,75 @@
         ],
         "type": "object"
       },
+      "DelegatedTaskInteractionBinding": {
+        "additionalProperties": false,
+        "properties": {
+          "approvalOptions": {
+            "additionalProperties": false,
+            "properties": {
+              "acceptOptionId": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "declineOptionId": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "sessionOptionId": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "acceptOptionId",
+              "declineOptionId"
+            ],
+            "type": "object"
+          },
+          "assistantMessageId": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "idempotencyKey": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "interactionId": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "sourceSessionId": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "settled"
+            ],
+            "type": "string"
+          },
+          "subjectRevision": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "toolCallId": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "sourceSessionId",
+          "assistantMessageId",
+          "toolCallId",
+          "interactionId",
+          "subjectRevision",
+          "idempotencyKey",
+          "status"
+        ],
+        "type": "object"
+      },
       "DelegatedTaskTrace": {
         "properties": {
           "error": {
@@ -971,6 +1040,9 @@
           "tools": {
             "items": {
               "properties": {
+                "agent": {
+                  "type": "string"
+                },
                 "error": {
                   "type": "string"
                 },
@@ -979,6 +1051,9 @@
                 },
                 "input": {
                   "nullable": true
+                },
+                "interaction": {
+                  "$ref": "#/components/schemas/DelegatedTaskInteractionBinding"
                 },
                 "label": {
                   "type": "string"
@@ -996,6 +1071,7 @@
               "required": [
                 "id",
                 "name",
+                "agent",
                 "label",
                 "status",
                 "input",
@@ -1207,6 +1283,10 @@
             "minLength": 1,
             "type": "string"
           },
+          "source_session_id": {
+            "minLength": 1,
+            "type": "string"
+          },
           "status": {
             "enum": [
               "open",
@@ -1224,6 +1304,7 @@
           }
         },
         "required": [
+          "source_session_id",
           "assistant_message_id",
           "tool_call_id",
           "interaction_id",
@@ -1241,6 +1322,10 @@
             "minLength": 1,
             "type": "string"
           },
+          "source_session_id": {
+            "minLength": 1,
+            "type": "string"
+          },
           "subject_revision": {
             "minimum": 0,
             "type": "integer"
@@ -1250,6 +1335,7 @@
           }
         },
         "required": [
+          "source_session_id",
           "subject_revision",
           "idempotency_key"
         ],
@@ -3948,16 +4034,16 @@
                     "id": {
                       "type": "string"
                     },
-                    "source_conversation_id": {
+                    "source_message_id": {
                       "type": "string"
                     },
-                    "source_message_id": {
+                    "source_session_id": {
                       "type": "string"
                     }
                   },
                   "required": [
                     "id",
-                    "source_conversation_id",
+                    "source_session_id",
                     "source_message_id"
                   ],
                   "type": "object"
