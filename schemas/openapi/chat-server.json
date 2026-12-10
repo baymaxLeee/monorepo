@@ -3510,9 +3510,9 @@
         }
       }
     },
-    "/conversations/{conversation_id}/agents/tasks/{task_id}/stream": {
+    "/conversations/{conversation_id}/agents/stream": {
       "get": {
-        "operationId": "streamConversationDelegatedTask",
+        "operationId": "streamConversationDelegatedTree",
         "parameters": [
           {
             "in": "path",
@@ -3520,34 +3520,6 @@
             "required": true,
             "schema": {
               "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "task_id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "Direct parent ChildConversation for a recursive task; it must descend from conversation_id.",
-            "in": "query",
-            "name": "parent_session_id",
-            "required": false,
-            "schema": {
-              "minLength": 1,
-              "type": "string"
-            }
-          },
-          {
-            "description": "Last applied child journal position for reconnect.",
-            "in": "query",
-            "name": "cursor",
-            "required": false,
-            "schema": {
-              "minimum": 0,
-              "type": "integer"
             }
           }
         ],
@@ -3560,10 +3532,10 @@
                 }
               }
             },
-            "description": "authorized ChildConversation UIMessage projections with independent journal cursors"
+            "description": "Root-authorized descendant projections with a cursor per source journal"
           },
           "404": {
-            "description": "Task does not belong to this session"
+            "description": "Conversation not found"
           }
         }
       }

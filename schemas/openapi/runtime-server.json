@@ -1190,9 +1190,9 @@
         }
       }
     },
-    "/v1/sessions/{session_id}/agents/tasks/{task_id}/stream": {
+    "/v1/sessions/{session_id}/agents/stream": {
       "get": {
-        "operationId": "streamSessionDelegatedTask",
+        "operationId": "streamSessionDelegatedTree",
         "parameters": [
           {
             "name": "session_id",
@@ -1201,39 +1201,11 @@
             "schema": {
               "type": "string"
             }
-          },
-          {
-            "name": "task_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "parent_session_id",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "minLength": 1
-            },
-            "description": "Direct parent ChildSession for a recursive task; it must descend from session_id."
-          },
-          {
-            "name": "cursor",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 0
-            },
-            "description": "Last applied child journal position for reconnect."
           }
         ],
         "responses": {
           "200": {
-            "description": "authorized ChildSession UIMessage projections with independent journal cursors",
+            "description": "Root-authorized descendant projections with a cursor per source journal",
             "content": {
               "text/event-stream": {
                 "schema": {
@@ -1243,7 +1215,7 @@
             }
           },
           "404": {
-            "description": "Task does not belong to this session"
+            "description": "Session not found"
           }
         }
       }

@@ -12,6 +12,12 @@ import { ChatSubagents } from "./ChatSubagents";
 
 vi.mock("@repo/ai-elements/prompt-input", () => ({ PromptInput: () => null }));
 
+const bridge: Extract<ConversationHost, { kind: "local" }>["bridge"] = {
+  openDelegatedTaskStream: vi.fn(),
+  closeDelegatedTaskStream: vi.fn(),
+  subscribe: vi.fn(),
+};
+
 let publish: ((frame: DelegatedTaskStreamFrame) => void) | undefined;
 const streamCalls: Array<{
   conversationId: string;
@@ -41,14 +47,14 @@ function TestConversation({
   children,
   showCard = true,
 }: {
-  value: ConversationHost;
+  value: Pick<ConversationHost, "submitInteractionResponse">;
   children: ReactElement<ComponentProps<typeof ChatSubagents>>;
   showCard?: boolean;
 }) {
   const conversationId = children.props.conversationId!;
   const messages: ChatUIMessage[] = [{ id: "root-turn", role: "assistant", parts: [children.props.part] }];
   return (
-    <ConversationHostContext.Provider value={value}>
+    <ConversationHostContext.Provider value={{ kind: "local", bridge, ...value }}>
       <AgentTreeProvider conversationId={conversationId} rootMessages={messages}>
         <AgentTreeObserver messages={messages} />
         <ChatPrompt />
@@ -78,9 +84,7 @@ test("StrictMode reinstalls observation and ignores frames from the disposed sub
   );
   const view = render(
     <StrictMode>
-      <TestConversation value={{ kind: "cloud", submitInteractionResponse: vi.fn(async () => {}) }}>
-        {child}
-      </TestConversation>
+      <TestConversation value={{ submitInteractionResponse: vi.fn(async () => {}) }}>{child}</TestConversation>
     </StrictMode>,
   );
   expect(streamCalls).toHaveLength(2);
@@ -109,7 +113,9 @@ test("a followup receipt restores the existing child when spawn is outside the h
     ],
   };
   const tree = (messages: ChatUIMessage[]) => (
-    <ConversationHostContext.Provider value={{ kind: "cloud", submitInteractionResponse: vi.fn(async () => {}) }}>
+    <ConversationHostContext.Provider
+      value={{ kind: "local", bridge, submitInteractionResponse: vi.fn(async () => {}) }}
+    >
       <AgentTreeProvider conversationId="root">
         <AgentTreeObserver messages={messages} />
         <ChatPrompt />
@@ -156,17 +162,15 @@ test("a parent rerender with an equivalent Cloud host does not restart the child
       }}
     />
   );
-  const view = render(
-    <TestConversation value={{ kind: "cloud", submitInteractionResponse }}>{child}</TestConversation>,
-  );
+  const view = render(<TestConversation value={{ submitInteractionResponse }}>{child}</TestConversation>);
   expect(streamCalls).toHaveLength(1);
-  view.rerender(<TestConversation value={{ kind: "cloud", submitInteractionResponse }}>{child}</TestConversation>);
+  view.rerender(<TestConversation value={{ submitInteractionResponse }}>{child}</TestConversation>);
   expect(streamCalls).toHaveLength(1);
 });
 
 test("a nested Subagent keeps the root conversation route and authorizes through its direct parent ChildSession", async () => {
   render(
-    <TestConversation value={{ kind: "cloud", submitInteractionResponse: vi.fn(async () => {}) }}>
+    <TestConversation value={{ submitInteractionResponse: vi.fn(async () => {}) }}>
       <ChatSubagents
         conversationId="root-conversation"
         part={{
@@ -285,7 +289,7 @@ test("send_message stays a regular tool card in the sender transcript", () => {
 
 test("the same Subagent card continues with child reasoning and text across Turns", async () => {
   render(
-    <TestConversation value={{ kind: "cloud", submitInteractionResponse: vi.fn(async () => {}) }}>
+    <TestConversation value={{ submitInteractionResponse: vi.fn(async () => {}) }}>
       <ChatSubagents
         conversationId="parent"
         part={{
@@ -402,7 +406,7 @@ test("collapsed/unmounted child cards still expose descendant approvals only at 
     />
   );
   const view = render(
-    <TestConversation value={{ kind: "cloud", submitInteractionResponse: submit }} showCard={false}>
+    <TestConversation value={{ submitInteractionResponse: submit }} showCard={false}>
       {child}
     </TestConversation>,
   );
@@ -441,9 +445,7 @@ test("collapsed/unmounted child cards still expose descendant approvals only at 
     value: { optionId: "approve-for-session" },
   });
   expect(within(approvals).getAllByRole("button", { name: "更多批准选项" })).toHaveLength(1);
-  view.rerender(
-    <TestConversation value={{ kind: "cloud", submitInteractionResponse: submit }}>{child}</TestConversation>,
-  );
+  view.rerender(<TestConversation value={{ submitInteractionResponse: submit }}>{child}</TestConversation>);
   expect(await screen.findByText("等待你在主会话中审批。")).toBeTruthy();
   expect(streamCalls).toHaveLength(2);
   expect(screen.getAllByRole("button", { name: "更多批准选项" })).toHaveLength(1);

@@ -30,7 +30,7 @@ import {
 
 import { closeSql, getSql } from "../../../infrastructure/persistence/index.js";
 import { PostgresRuntimeSessionJournal } from "../../../infrastructure/persistence/session-journal.js";
-import { delegatedTaskStream } from "./delegation.js";
+import { delegatedTreeStream } from "./delegation.js";
 import { reconcileDelegatedTasks } from "./run.js";
 
 class MemoryStore implements RuntimeSessionStore<SessionView> {
@@ -1645,12 +1645,13 @@ test("execution rules are shared by existing and future tree members while permi
 });
 
 test(
-  "Postgres streams an authorized child from cursor zero before its first storage row",
+  "Postgres discovers concurrent children on one open root stream before the child storage rows exist",
   { skip: process.env.RUNTIME_POSTGRES_INTEGRATION !== "1", timeout: 8000 },
   async () => {
     const journal = new PostgresRuntimeSessionJournal();
     const rootId = randomUUID();
     const childId = randomUUID();
+    const siblingId = randomUUID();
     const settings = {
       providerId: "provider",
       model: "model",
@@ -1662,22 +1663,8 @@ test(
     try {
       await journal.createSession({ sessionId: rootId, settings });
       const parent = await fixture("none", new StoredRuntimeSession(rootId, journal));
-      await parent.transition({ commitId: "spawn", at: new Date().toISOString() }, (view) =>
-        SessionCommands.startTask(view, {
-          callId: "spawn-call",
-          taskId: "task",
-          name: "worker",
-          kind: "agent",
-          child: { sessionId: childId, deliveryId: "assign", name: "worker" },
-        }),
-      );
-      await assert.rejects(delegatedTaskStream(rootId, "unknown"), /not found/);
-      await assert.rejects(
-        delegatedTaskStream(randomUUID(), "task", { parentSessionId: rootId }),
-        /outside this Session tree/,
-      );
-      await assert.rejects(delegatedTaskStream(rootId, "task", { cursor: 1 }), /ahead/);
-      const response = await delegatedTaskStream(rootId, "task", {}, signal);
+      await assert.rejects(delegatedTreeStream(randomUUID()), /not found/);
+      const response = await delegatedTreeStream(rootId, signal);
       reader = response.body!.getReader();
       const next = async () => {
         const chunk = await reader!.read();
@@ -1688,22 +1675,45 @@ test(
           .find((line) => line.startsWith("data: "));
         return JSON.parse(data!.slice(6));
       };
+      await parent.transition({ commitId: "spawn", at: new Date().toISOString() }, (view) =>
+        SessionCommands.startTask(view, {
+          callId: "spawn-call",
+          taskId: "task",
+          name: "worker",
+          kind: "agent",
+          child: { sessionId: childId, deliveryId: "assign", name: "worker" },
+        }),
+      );
       assert.deepEqual(await next(), {
-        childSessionId: childId,
-        cursor: 0,
-        status: "working",
-        messages: [],
-        interactionBindings: [],
+        taskId: "task",
+        name: "worker",
+        frame: { childSessionId: childId, cursor: 0, status: "working", messages: [], interactionBindings: [] },
+      });
+      await parent.transition({ commitId: "spawn-sibling", at: new Date().toISOString() }, (view) =>
+        SessionCommands.startTask(view, {
+          callId: "spawn-call-2",
+          taskId: "sibling-task",
+          name: "sibling",
+          kind: "agent",
+          child: { sessionId: siblingId, deliveryId: "assign-sibling", name: "sibling" },
+        }),
+      );
+      assert.partialDeepStrictEqual(await next(), {
+        taskId: "sibling-task",
+        frame: { childSessionId: siblingId, cursor: 0, status: "working" },
       });
       await journal.createSession({ sessionId: childId, settings });
       const child = new StoredRuntimeSession(childId, journal);
       await child.transition({ at: new Date().toISOString(), commitId: "start" }, () =>
         transition([{ type: "session.started", data: { parent: { sessionId: rootId, callId: "spawn-call" } } }]),
       );
-      assert.partialDeepStrictEqual(await next(), { childSessionId: childId, cursor: 1, status: "working" });
+      assert.partialDeepStrictEqual(await next(), {
+        taskId: "task",
+        frame: { childSessionId: childId, cursor: 1, status: "working" },
+      });
     } finally {
       await reader?.cancel();
-      await getSql()`DELETE FROM sessions WHERE id IN (${rootId}, ${childId})`;
+      await getSql()`DELETE FROM sessions WHERE id IN (${rootId}, ${childId}, ${siblingId})`;
       await closeSql();
     }
   },

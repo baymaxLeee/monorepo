@@ -13,7 +13,7 @@ import {
   listAgentRunInputs,
 } from "../../../application/agent/index.js";
 import type { TurnCapabilities } from "../../../application/agent/runs/capabilities.js";
-import { delegatedTaskStream } from "../../../application/agent/runs/delegation.js";
+import { delegatedTreeStream } from "../../../application/agent/runs/delegation.js";
 import { wakeSessionTurn } from "../../../application/agent/runs/run.js";
 import type { ToolCatalog } from "../../../application/agent/tools/catalog.js";
 import { RequestError } from "../../../application/errors.js";
@@ -24,11 +24,6 @@ export function createAgentsRoutes(dependencies: { toolCatalog: ToolCatalog }) {
   const agentsRoutes = new Hono();
   const sessionParamSchema = z.object({ sessionId: z.string().min(1) });
   const runParamSchema = sessionParamSchema.extend({ runId: z.string().min(1) });
-  const taskParamSchema = sessionParamSchema.extend({ taskId: z.string().min(1) });
-  const taskStreamQuerySchema = z.object({
-    parent_session_id: z.string().min(1).optional(),
-    cursor: z.coerce.number().int().nonnegative().optional(),
-  });
   const inputParamSchema = runParamSchema.extend({ clientMessageId: z.string().min(1) });
 
   const skillFileSchema = z.discriminatedUnion("storageKind", [
@@ -200,14 +195,9 @@ export function createAgentsRoutes(dependencies: { toolCatalog: ToolCatalog }) {
   );
 
   agentsRoutes.get(
-    "/:sessionId/agents/tasks/:taskId/stream",
-    defineHandler({ param: taskParamSchema, query: taskStreamQuerySchema })(async (c, { param, query }) =>
-      delegatedTaskStream(
-        param.sessionId,
-        param.taskId,
-        { parentSessionId: query.parent_session_id, cursor: query.cursor },
-        c.req.raw.signal,
-      ),
+    "/:sessionId/agents/stream",
+    defineHandler({ param: sessionParamSchema })(async (c, { param }) =>
+      delegatedTreeStream(param.sessionId, c.req.raw.signal),
     ),
   );
 

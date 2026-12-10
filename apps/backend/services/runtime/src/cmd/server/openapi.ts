@@ -475,33 +475,16 @@ const openapi = {
         },
       },
     },
-    "/sessions/{session_id}/agents/tasks/{task_id}/stream": {
+    "/sessions/{session_id}/agents/stream": {
       get: {
-        operationId: "streamSessionDelegatedTask",
-        parameters: [
-          pathParam,
-          { ...pathParam, name: "task_id" },
-          {
-            name: "parent_session_id",
-            in: "query",
-            required: false,
-            schema: { type: "string", minLength: 1 },
-            description: "Direct parent ChildSession for a recursive task; it must descend from session_id.",
-          },
-          {
-            name: "cursor",
-            in: "query",
-            required: false,
-            schema: { type: "integer", minimum: 0 },
-            description: "Last applied child journal position for reconnect.",
-          },
-        ],
+        operationId: "streamSessionDelegatedTree",
+        parameters: [pathParam],
         responses: {
           "200": {
-            description: "authorized ChildSession UIMessage projections with independent journal cursors",
+            description: "Root-authorized descendant projections with a cursor per source journal",
             content: { "text/event-stream": { schema: { type: "string" } } },
           },
-          "404": { description: "Task does not belong to this session" },
+          "404": { description: "Session not found" },
         },
       },
     },

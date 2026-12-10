@@ -1239,19 +1239,6 @@ export type ListConversationsParams = {
   cursor?: string;
 };
 
-export type StreamConversationDelegatedTaskParams = {
-  /**
-   * Direct parent ChildConversation for a recursive task; it must descend from conversation_id.
-   * @minLength 1
-   */
-  parent_session_id?: string;
-  /**
-   * Last applied child journal position for reconnect.
-   * @minimum 0
-   */
-  cursor?: number;
-};
-
 export type CompleteConversationAttachmentBody = {
   /**
    * @minLength 1
@@ -1828,14 +1815,12 @@ export const getConversationAgentTrace = (
   );
 };
 
-export const streamConversationDelegatedTask = (
+export const streamConversationDelegatedTree = (
   conversationId: string,
-  taskId: string,
-  params?: StreamConversationDelegatedTaskParams,
   options?: SecondParameter<typeof apiMutator<string>>,
 ) => {
   return apiMutator<string>(
-    { url: `/api/chat-server/conversations/${conversationId}/agents/tasks/${taskId}/stream`, method: "GET", params },
+    { url: `/api/chat-server/conversations/${conversationId}/agents/stream`, method: "GET" },
     options,
   );
 };
@@ -2187,8 +2172,8 @@ export type SubmitConversationAgentRunInputResult = NonNullable<
 >;
 export type GetConversationAgentRunInputResult = NonNullable<Awaited<ReturnType<typeof getConversationAgentRunInput>>>;
 export type GetConversationAgentTraceResult = NonNullable<Awaited<ReturnType<typeof getConversationAgentTrace>>>;
-export type StreamConversationDelegatedTaskResult = NonNullable<
-  Awaited<ReturnType<typeof streamConversationDelegatedTask>>
+export type StreamConversationDelegatedTreeResult = NonNullable<
+  Awaited<ReturnType<typeof streamConversationDelegatedTree>>
 >;
 export type CompleteConversationAttachmentResult = NonNullable<
   Awaited<ReturnType<typeof completeConversationAttachment>>

@@ -5,16 +5,7 @@ import type { ConversationHost } from "./session-host";
 const { authFetch } = vi.hoisted(() => ({ authFetch: vi.fn() }));
 vi.mock("@repo/api", () => ({
   authFetch,
-  conversationDelegatedTaskStreamUrl: (
-    conversationId: string,
-    taskId: string,
-    options: { parentSessionId?: string; cursor?: number },
-  ) => {
-    const query = new URLSearchParams();
-    if (options.parentSessionId) query.set("parent_session_id", options.parentSessionId);
-    if (options.cursor !== undefined) query.set("cursor", String(options.cursor));
-    return `/conversations/${conversationId}/tasks/${taskId}?${query.toString()}`;
-  },
+  conversationDelegatedTreeStreamUrl: (id: string) => `/conversations/${id}/agents/stream`,
 }));
 
 import { AgentTreeStream, childStreamKey } from "./agent-tree-stream";
@@ -32,52 +23,48 @@ function frame(
   return { childSessionId: "child", cursor, status, messages: [], interactionBindings: [] };
 }
 
+const messages: ChatUIMessage[] = [
+  {
+    id: "spawn",
+    role: "assistant",
+    parts: [
+      {
+        type: "tool-spawn_agent",
+        toolCallId: "call",
+        state: "output-available",
+        input: { task_name: "worker" },
+        output: { taskId: "task" },
+      },
+    ],
+  },
+];
+
 function eventStream(...frames: DelegatedTaskStreamFrame[]) {
-  return new Response(frames.map((value) => `id: ${value.cursor}\ndata: ${JSON.stringify(value)}\n\n`).join(""), {
-    headers: { "Content-Type": "text/event-stream" },
-  });
+  return new Response(
+    frames.map((frame) => `data: ${JSON.stringify({ taskId: "task", name: "worker", frame })}\n\n`).join(""),
+  );
 }
 
-test("Cloud child stream reconnects from its journal cursor and ignores repeated frames", async () => {
+test("a cloud reconnect replays snapshots without rolling back a source's cursor", async () => {
   authFetch.mockReset();
-  authFetch.mockResolvedValueOnce(eventStream(frame(1)));
-  authFetch.mockResolvedValueOnce(eventStream(frame(1), frame(2)));
-  const stop = new AbortController();
+  authFetch.mockResolvedValueOnce(eventStream(frame(2)));
+  authFetch.mockResolvedValueOnce(eventStream(frame(1), frame(2), frame(3, "ended")));
+  const tree = new AgentTreeStream({ kind: "cloud" }, "root");
   const seen: number[] = [];
-  const host = { kind: "cloud", submitInteractionResponse: vi.fn() } as ConversationHost;
-
-  await followDelegatedTaskStream(
-    host,
-    "conversation",
-    "task",
-    "parent-child",
-    (value) => {
-      seen.push(value.cursor);
-      if (value.cursor === 2) stop.abort();
-    },
-    stop.signal,
-  );
-
-  expect(seen).toEqual([1, 2]);
-  expect(String(authFetch.mock.calls[0]?.[0])).toContain("parent_session_id=parent-child");
-  expect(String(authFetch.mock.calls[0]?.[0])).not.toContain("cursor=");
-  expect(String(authFetch.mock.calls[1]?.[0])).toContain("cursor=1");
-});
-
-test("Cloud child stream closes after its terminal frame", async () => {
-  authFetch.mockReset();
-  authFetch.mockResolvedValueOnce(eventStream(frame(3, "ended")));
-  const seen: number[] = [];
-  await followDelegatedTaskStream(
-    { kind: "cloud" },
-    "conversation",
-    "task",
-    undefined,
-    (value) => seen.push(value.cursor),
-    new AbortController().signal,
-  );
-  expect(seen).toEqual([3]);
-  expect(authFetch).toHaveBeenCalledTimes(1);
+  tree.subscribe(() => {
+    const cursor = tree.getSnapshot().get(childStreamKey("task"))?.frame?.cursor;
+    if (cursor !== undefined) seen.push(cursor);
+  });
+  try {
+    tree.observe(messages);
+    await vi.waitFor(() => expect(seen).toEqual([2, 3]));
+    expect(authFetch.mock.calls.map(([url]) => url)).toEqual([
+      "/conversations/root/agents/stream",
+      "/conversations/root/agents/stream",
+    ]);
+  } finally {
+    tree.dispose();
+  }
 });
 
 test("Desktop child stream closes a subscription when abort wins the open race", async () => {
@@ -130,21 +117,6 @@ test("a failed child subscription stays stopped until retry and then exposes its
     .mockResolvedValueOnce(new Response(null, { status: 404 }))
     .mockResolvedValueOnce(eventStream(frame(1, "ended")));
   const tree = new AgentTreeStream({ kind: "cloud" }, "root");
-  const messages: ChatUIMessage[] = [
-    {
-      id: "spawn",
-      role: "assistant",
-      parts: [
-        {
-          type: "tool-spawn_agent",
-          toolCallId: "call",
-          state: "output-available",
-          input: { task_name: "worker" },
-          output: { taskId: "task" },
-        },
-      ],
-    },
-  ];
   const key = childStreamKey("task");
   try {
     tree.observe([{ ...messages[0]!, metadata: { fork: { conversationId: "original", messageId: "spawn" } } }]);

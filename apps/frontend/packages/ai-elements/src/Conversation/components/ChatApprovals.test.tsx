@@ -1,3 +1,4 @@
+import { authFetch } from "@repo/api";
 import type * as Api from "@repo/api";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
@@ -21,7 +22,11 @@ vi.mock("@repo/api", async (importOriginal) => ({
       new Response(
         new ReadableStream<Uint8Array>({
           start(stream) {
-            publish = (frame) => stream.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(frame)}\n\n`));
+            publish = (frame) => {
+              const second = frame.childSessionId === "child-two";
+              const event = { taskId: second ? "task-two" : "task", name: second ? "检查员二" : "检查员", frame };
+              stream.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`));
+            };
             signal.addEventListener("abort", () => stream.close(), { once: true });
           },
         }),
@@ -345,4 +350,52 @@ test.each([
   expect(submit).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ sourceSessionId: "root", value: { optionId } }),
   );
+});
+
+test("cloud observes two delegated approvals over one connection and submits each to its source", async () => {
+  vi.mocked(authFetch).mockClear();
+  const submit = vi.fn<SubmitInteractionResponse>(async () => {});
+  const spawn = messages[0]!.parts[1]!;
+  if (spawn.type !== "tool-spawn_agent" || spawn.state !== "output-available") throw new Error("missing spawn fixture");
+  render(
+    <Conversation
+      bindings={[]}
+      submit={submit}
+      transcript={[
+        {
+          ...messages[0]!,
+          parts: [
+            spawn,
+            { ...spawn, toolCallId: "spawn-two", input: { task_name: "检查员二" }, output: { taskId: "task-two" } },
+          ],
+        },
+      ]}
+    />,
+  );
+  expect(authFetch).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    publish({
+      childSessionId: "child",
+      cursor: 1,
+      status: "working",
+      messages: [],
+      interactionBindings: [binding("child")],
+    });
+    publish({
+      childSessionId: "child-two",
+      cursor: 1,
+      status: "working",
+      messages: [],
+      interactionBindings: [binding("child-two")],
+    });
+  });
+  expect(screen.getByText("另有 1 项待审批")).toBeTruthy();
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "拒绝" })));
+  expect(screen.getByText("检查员二")).toBeTruthy();
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "允许一次" })));
+  expect(submit.mock.calls.map(([response]) => [response.sourceSessionId, response.value.optionId])).toEqual([
+    ["child", "decline"],
+    ["child-two", "accept"],
+  ]);
+  expect(screen.queryByRole("region", { name: "会话审批" })).toBeNull();
 });

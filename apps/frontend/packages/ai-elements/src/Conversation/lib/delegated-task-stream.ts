@@ -1,13 +1,10 @@
-import { authFetch, conversationDelegatedTaskStreamUrl } from "@repo/api";
+import { authFetch, conversationDelegatedTreeStreamUrl } from "@repo/api";
 
 import type { InteractionPresentationBinding } from "../hooks/useInteractionResponseController";
 import type { ChatUIMessage } from "./chat-message";
 import type { ConversationHost } from "./session-host";
 
-type DelegatedTaskStreamHost =
-  | { readonly kind: "cloud" }
-  | { readonly kind: "local"; readonly bridge: Extract<ConversationHost, { kind: "local" }>["bridge"] };
-type LocalDelegatedTaskStreamHost = Extract<DelegatedTaskStreamHost, { kind: "local" }>;
+type LocalDelegatedTaskStreamHost = Pick<Extract<ConversationHost, { kind: "local" }>, "bridge" | "kind">;
 
 export interface DelegatedTaskStreamFrame {
   readonly childSessionId: string;
@@ -17,21 +14,24 @@ export interface DelegatedTaskStreamFrame {
   readonly interactionBindings: InteractionPresentationBinding[];
 }
 
-async function followCloud(
+export interface DelegatedTreeStreamEvent {
+  readonly taskId: string;
+  readonly parentSessionId?: string;
+  readonly name: string;
+  readonly frame: DelegatedTaskStreamFrame;
+}
+
+export async function followCloudAgentTree(
   conversationId: string,
-  taskId: string,
-  parentSessionId: string | undefined,
-  onFrame: (frame: DelegatedTaskStreamFrame) => void,
+  onFrame: (event: DelegatedTreeStreamEvent) => void,
   signal: AbortSignal,
 ) {
-  let cursor: number | undefined;
-  let childSessionId: string | undefined;
   while (!signal.aborted) {
     try {
-      const response = await authFetch(
-        conversationDelegatedTaskStreamUrl(conversationId, taskId, { parentSessionId, cursor }),
-        { signal, headers: { Accept: "text/event-stream" } },
-      );
+      const response = await authFetch(conversationDelegatedTreeStreamUrl(conversationId), {
+        signal,
+        headers: { Accept: "text/event-stream" },
+      });
       if (!response.ok || !response.body) throw new Error(`子任务消息流连接失败（${response.status}）`);
       const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
       let buffer = "";
@@ -39,32 +39,23 @@ async function followCloud(
         while (true) {
           const next = await reader.read();
           if (next.done) break;
-          buffer += next.value.replaceAll("\r\n", "\n");
+          buffer += next.value;
           for (;;) {
-            const boundary = buffer.indexOf("\n\n");
-            if (boundary < 0) break;
-            const event = buffer.slice(0, boundary);
-            buffer = buffer.slice(boundary + 2);
+            const boundary = /\r?\n\r?\n/u.exec(buffer);
+            if (!boundary) break;
+            const event = buffer.slice(0, boundary.index);
+            buffer = buffer.slice(boundary.index + boundary[0].length);
             const data = event
-              .split("\n")
+              .split(/\r?\n/u)
               .filter((line) => line.startsWith("data:"))
               .map((line) => line.slice(5).trimStart())
               .join("\n");
             if (!data) continue;
-            const frame = JSON.parse(data) as DelegatedTaskStreamFrame;
-            if (childSessionId !== undefined && frame.childSessionId !== childSessionId)
-              throw new Error("子任务消息流的 ChildSession 身份发生变化");
-            childSessionId = frame.childSessionId;
-            if (cursor !== undefined && frame.cursor <= cursor) continue;
-            cursor = frame.cursor;
-            onFrame(frame);
-            if (frame.status === "ended") {
-              await reader.cancel();
-              return;
-            }
+            onFrame(JSON.parse(data) as DelegatedTreeStreamEvent);
           }
         }
       } finally {
+        await reader.cancel().catch(() => {});
         reader.releaseLock();
       }
     } catch (error) {
@@ -78,12 +69,13 @@ async function followCloud(
         resolve();
       };
       const timeout = globalThis.setTimeout(finish, 250);
-      signal.addEventListener("abort", finish, { once: true });
+      if (signal.aborted) finish();
+      else signal.addEventListener("abort", finish, { once: true });
     });
   }
 }
 
-async function followLocal(
+export async function followDelegatedTaskStream(
   host: LocalDelegatedTaskStreamHost,
   conversationId: string,
   taskId: string,
@@ -139,17 +131,4 @@ async function followLocal(
     off();
     if (subscriptionId) await host.bridge.closeDelegatedTaskStream(subscriptionId).catch(() => undefined);
   }
-}
-
-export function followDelegatedTaskStream(
-  host: DelegatedTaskStreamHost,
-  conversationId: string,
-  taskId: string,
-  parentSessionId: string | undefined,
-  onFrame: (frame: DelegatedTaskStreamFrame) => void,
-  signal: AbortSignal,
-) {
-  return host.kind === "local"
-    ? followLocal(host, conversationId, taskId, parentSessionId, onFrame, signal)
-    : followCloud(conversationId, taskId, parentSessionId, onFrame, signal);
 }

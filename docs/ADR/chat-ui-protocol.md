@@ -199,7 +199,7 @@ Chat 的存储层保留消息父子关系和当前选中路径；客户端仍只
 
 应用 ToolOutcome 继续承载 domain data、partial/blocked/failed 等业务事实； `toModelOutput` 控制给模型的表示。不能用 ToolOutcome 吞掉 Abort、审批拒绝或原生输入错误，也不能把 SDK `toolSearch` 的原生协议结果套入业务 envelope。
 
-委派工具共享 `uiKind: subagent`。`spawn_agent` 的 terminal tool output 只返回 taskId、childSessionId 与 durable acceptance 状态；它不是 child 进度流，也不使用 `preliminary` 保持 Call 打开。Subagent 卡片通过 root 授权的独立 ChildSession cursor stream 复用主消息 renderer，持续展示多个 child Turn 的 text、reasoning、tools 和 source-owned Interaction；它不轮询摘要，也不把 child transcript 复制进 parent journal。子 Session 的每次 assignment 完成、失败或取消仍由 journal 另行向 parent 投递 typed `task_result` framework message；只有后续 parent ModelRun 才消费该 mailbox 事实。
+委派工具共享 `uiKind: subagent`。`spawn_agent` 的 terminal tool output 只返回 taskId、childSessionId 与 durable acceptance 状态；它不是 child 进度流，也不使用 `preliminary` 保持 Call 打开。Subagent 卡片通过 root 授权的会话树订阅读取各 ChildSession 的独立游标 复用主消息 renderer，持续展示多个 child Turn 的 text、reasoning、tools 和 source-owned Interaction；它不轮询摘要，也不把 child transcript 复制进 parent journal。子 Session 的每次 assignment 完成、失败或取消仍由 journal 另行向 parent 投递 typed `task_result` framework message；只有后续 parent ModelRun 才消费该 mailbox 事实。
 
 普通文件由主 Agent 在 run sandbox 中生成；Cloud `upload_artifacts` 与两端 `generate_images` / `generate_video` 都保留一个 `uiKind: artifact` 工具结果，并统一返回 `files[]`。共享投影只从这一种结果生成逐文件 `data-file`，没有另一条 Runtime worker 文件批次、媒体产物类型或媒体卡 UI 语义；预览器只根据文件 MIME 选择。
 
