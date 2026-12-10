@@ -106,7 +106,7 @@ export function ExecutionPolicy({
           ref={triggerRef}
           aria-label="授权策略"
           size="sm"
-          className={`border-0 px-2.5 text-xs shadow-none data-[size=sm]:rounded-full ${triggerColor} ${composerPillClassName}`}
+          className={`border-0 px-2.5 text-xs shadow-none data-[size=sm]:rounded-full [&>svg:last-child]:hidden ${triggerColor} ${composerPillClassName}`}
         >
           <ActiveIcon className="size-4" />
           <SelectValue>{authorizationModeLabels[value]}</SelectValue>

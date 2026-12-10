@@ -22,7 +22,10 @@ implementation.
 - Keep Base Nova defaults and the Base UI `render={<Element />}` contract.
   Compose repository-wide accessibility and portal behavior through the package's
   public exports. Product layout, state presentation and interaction defaults
-  belong to the consuming app or capability package and its tests.
+  belong to the consuming app or capability package and its tests. Adapt the
+  component at the call site using existing props, composition or scoped styles.
+  Change shared primitive APIs, component defaults or global styles for a product
+  requirement only when the user explicitly requests a design-system change.
 - Modal and popup primitives use the existing portal-layer implementation and the
   overlay contract in `DESIGN.md`. Do not expose business z-index tables or pass
   numeric layering through component trees.
