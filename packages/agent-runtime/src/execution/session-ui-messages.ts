@@ -38,6 +38,7 @@ export interface RuntimeInteractionPresentationBinding {
   readonly subjectRevision: number;
   readonly idempotencyKey: string;
   readonly status: "open" | "settled";
+  readonly request: InteractionRow["request"];
   readonly approvalOptions?: {
     readonly acceptOptionId: string;
     readonly declineOptionId: string;
@@ -121,7 +122,10 @@ export function projectCallInteractionBinding(
   const call = view.calls[interaction.subject.callId];
   const turnId = call === undefined ? undefined : callTurn(view, call);
   if (call === undefined || turnId === undefined) return undefined;
-  const response = interactionResponseBinding(sessionId, interaction);
+  const response = interactionResponseBinding(sessionId, {
+    interactionId: interaction.interactionId,
+    subjectRevision: interaction.subjectRevision,
+  });
   const optionIds = new Set(interaction.request.options?.map((option) => option.id) ?? []);
   const approvalOptions =
     requestsApproval(interaction.request) &&
@@ -144,6 +148,7 @@ export function projectCallInteractionBinding(
     subjectRevision: response.subjectRevision,
     idempotencyKey: response.idempotencyKey,
     status: interaction.status,
+    request: interaction.request,
     ...(approvalOptions === undefined ? {} : { approvalOptions }),
   };
 }
@@ -750,6 +755,7 @@ export function sessionTitleChunk(view: SessionView, turnId: string) {
 export function* committedSessionChunks(
   line: RuntimeSessionCommit["line"],
   view: SessionView,
+  sessionId: string,
   turnId: string,
   options: SessionUIMessageProjectionOptions = {},
 ): Generator<UIMessageChunk> {
@@ -785,7 +791,12 @@ export function* committedSessionChunks(
     }
     if (event.type === "interaction.opened" || event.type === "interaction.settled") {
       const interaction = view.interactions[event.data.interactionId];
-      if (!interaction || !requestsApproval(interaction.request) || !("callId" in interaction.subject)) continue;
+      if (!interaction) continue;
+      const binding = projectCallInteractionBinding(sessionId, view, interaction);
+      if (binding?.assistantMessageId === turnId) {
+        yield { type: "data-interaction-binding", data: binding, transient: true } as UIMessageChunk;
+      }
+      if (!requestsApproval(interaction.request) || !("callId" in interaction.subject)) continue;
       const call = view.calls[interaction.subject.callId];
       if (!call || callTurn(view, call) !== turnId) continue;
       if (event.type === "interaction.opened") {

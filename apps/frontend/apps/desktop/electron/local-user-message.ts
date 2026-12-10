@@ -7,7 +7,12 @@ const MAX_FILE_PARTS = 8;
 const MAX_MESSAGE_PARTS = MAX_FILE_PARTS * 2 + 1;
 // Message ids address either an admitted delivery or its projected assistant Turn.
 export const messageReference = z.string().min(1).max(128);
-export const taskTraceRequest = z.strictObject({ id: z.uuid(), taskId: z.string().min(1).max(128) });
+export const delegatedTaskStreamRequest = z.strictObject({
+  id: z.uuid(),
+  taskId: z.string().min(1).max(128),
+  parentSessionId: z.string().min(1).max(128).optional(),
+});
+export const delegatedTaskStreamSubscription = z.uuid();
 export const messageTargetRequest = z.strictObject({ id: z.uuid(), target: messageReference });
 export const historyRequest = z.strictObject({
   id: z.uuid(),

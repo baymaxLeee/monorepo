@@ -65,15 +65,12 @@ test("portable manifests do not duplicate shared runtime core tools", async () =
   }
 });
 
-test("old Turns retain the exact spawn contract while fresh Turns use the role policy", async () => {
+test("Turn recovery accepts only the current exact tool catalog", async () => {
   await using resources = new AsyncDisposableStack();
   const view = emptySessionView();
   const catalog = buildAgentToolRouter(createPortableToolRegistry({ resources, delegation, webSearch }).manifests, []);
-  const boundary = {
-    historyRevision: view.position,
-    toolCatalogDigest: "5bcfdfe76a39f9cab4bc45ae76f20c4902493ecb472c948513fe0a4788e978e7",
-  };
   const firstRequest = await projectModelCatalog(catalog, view);
+  const boundary = { historyRevision: view.position, toolCatalogDigest: firstRequest.digest };
   for (const name of ["spawn_agent", "followup_task", "send_message", "wait_agent", "interrupt_agent", "list_agents"]) {
     assert.ok(firstRequest.tools[name], name);
     assert.ok(firstRequest.activeTools.includes(name), name);
@@ -81,8 +78,7 @@ test("old Turns retain the exact spawn contract while fresh Turns use the role p
   const restored = await restoreTurnToolCatalog(catalog, view, boundary);
   const projection = await projectModelCatalog(restored, view);
   assert.equal(projection.digest, boundary.toolCatalogDigest);
-  assert.match(String(projection.tools.spawn_agent?.description), /directly solvable/);
-  assert.doesNotMatch(String(catalog.tools.spawn_agent?.description), /directly solvable/);
+  assert.equal(restored, catalog);
   await assert.rejects(restoreTurnToolCatalog(catalog, view, { ...boundary, toolCatalogDigest: "unknown" }));
 });
 
@@ -237,7 +233,7 @@ test("the first model request advertises research strategies and searchable tool
   assert.equal(probe.doGenerateCalls.length, 1);
 });
 
-test("child model catalogs route client capabilities through the parent", async () => {
+test("child model catalogs reject root-only client capabilities", async () => {
   await using resources = new AsyncDisposableStack();
   const registry = createPortableToolRegistry({ resources, delegation, webSearch, uiAgent: true });
   const compiled = buildAgentToolRouter(registry.manifests, []);

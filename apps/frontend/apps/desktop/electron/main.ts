@@ -14,7 +14,8 @@ import {
   historyRequest,
   messageReference,
   messageTargetRequest,
-  taskTraceRequest,
+  delegatedTaskStreamRequest,
+  delegatedTaskStreamSubscription,
   parseLocalUserMessageParts,
 } from "./local-user-message";
 import { selectPlatform } from "./platform-selector";
@@ -259,8 +260,10 @@ async function start() {
       }
       case "changeHistory":
         return scopedCall(method, historyRequest.parse(payload));
-      case "getDelegatedTaskTrace":
-        return scopedCall(method, taskTraceRequest.parse(payload));
+      case "openDelegatedTaskStream":
+        return scopedCall(method, delegatedTaskStreamRequest.parse(payload));
+      case "closeDelegatedTaskStream":
+        return scopedCall(method, delegatedTaskStreamSubscription.parse(payload));
       case "getFeedbackTarget":
       case "forkSession":
         return scopedCall(method, messageTargetRequest.parse(payload));
@@ -283,6 +286,7 @@ async function start() {
             .strictObject({
               id,
               command: z.strictObject({
+                sourceSessionId: z.string().min(1).max(512),
                 interactionId: z.string().min(1).max(512),
                 subjectRevision: z.number().int().nonnegative(),
                 idempotencyKey: z.string().min(1).max(512),

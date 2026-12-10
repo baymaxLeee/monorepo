@@ -125,7 +125,7 @@ export function createAgentToolManifests<CONTEXT extends Record<string, unknown>
       "send_message",
       tool({
         description:
-          "Send ordinary mailbox input to a child task, or use target parent to report progress to the calling agent. A running child consumes ordinary mail at its next safe model boundary; an idle child starts a worker Turn. Use followup_task when input must join the child's active Turn as follow-up steering.",
+          "Send ordinary mailbox input to a running child task, or use target parent to report progress or ask a question. A running child consumes ordinary mail at its next safe model boundary. This does not intentionally start a new Turn; use followup_task after a child becomes idle.",
         inputSchema: z.object({ target, message: z.string().min(1).max(12_000) }),
         ...withContext,
         execute: (input, options: ToolExecutionOptions<CONTEXT>) =>
@@ -151,13 +151,13 @@ export function createAgentToolManifests<CONTEXT extends Record<string, unknown>
         trust: "closed",
         uiKind: "subagent",
       },
-      { summary: "Send ordinary mailbox input and wake an idle child worker." },
+      { summary: "Send ordinary mailbox input to a running child or its parent." },
     ),
     defineAgentTool(
       "followup_task",
       tool({
         description:
-          "Deliver follow-up input into a child's active Turn at the next safe model boundary, or start a new Turn when that child is idle.",
+          "Give an idle child task another assignment using its existing ChildSession and full conversation history. This resumes the durable task and starts a new child Turn. Use send_message for supplemental input while the child is still running.",
         inputSchema: z.object({ target, message: z.string().min(1).max(12_000) }),
         ...withContext,
         execute: (input, options: ToolExecutionOptions<CONTEXT>) =>
@@ -183,7 +183,7 @@ export function createAgentToolManifests<CONTEXT extends Record<string, unknown>
         trust: "closed",
         uiKind: "subagent",
       },
-      { summary: "Trigger or queue a follow-up Turn for an existing child task." },
+      { summary: "Start a new Turn for an idle child task in its existing ChildSession." },
     ),
     defineAgentTool(
       TASK_WAIT_TOOL_NAME,

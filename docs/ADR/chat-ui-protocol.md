@@ -199,15 +199,15 @@ Chat 的存储层保留消息父子关系和当前选中路径；客户端仍只
 
 应用 ToolOutcome 继续承载 domain data、partial/blocked/failed 等业务事实； `toModelOutput` 控制给模型的表示。不能用 ToolOutcome 吞掉 Abort、审批拒绝或原生输入错误，也不能把 SDK `toolSearch` 的原生协议结果套入业务 envelope。
 
-委派工具共享 `uiKind: subagent`。`spawn_agent` 的 terminal tool output 只返回 taskId、childSessionId 与 durable acceptance 状态；它不是 child 进度流，也不使用 `preliminary` 保持 Call 打开。子 Session 独立推进，最终完成、失败或取消由 journal 另行投递 typed `task_result` framework message；只有后续 ModelRun 才消费该 mailbox 事实。
+委派工具共享 `uiKind: subagent`。`spawn_agent` 的 terminal tool output 只返回 taskId、childSessionId 与 durable acceptance 状态；它不是 child 进度流，也不使用 `preliminary` 保持 Call 打开。Subagent 卡片通过 root 授权的独立 ChildSession cursor stream 复用主消息 renderer，持续展示多个 child Turn 的 text、reasoning、tools 和 source-owned Interaction；它不轮询摘要，也不把 child transcript 复制进 parent journal。子 Session 的每次 assignment 完成、失败或取消仍由 journal 另行向 parent 投递 typed `task_result` framework message；只有后续 parent ModelRun 才消费该 mailbox 事实。
 
 普通文件由主 Agent 在 run sandbox 中生成；Cloud `upload_artifacts` 与两端 `generate_images` / `generate_video` 都保留一个 `uiKind: artifact` 工具结果，并统一返回 `files[]`。共享投影只从这一种结果生成逐文件 `data-file`，没有另一条 Runtime worker 文件批次、媒体产物类型或媒体卡 UI 语义；预览器只根据文件 MIME 选择。
 
 ### 7.2 客户端工具
 
-无 server execute 的工具分为人工交互和浏览器执行两种。它们依赖 root 产品页面的 client dispatcher，只进入 root Agent 的 model catalog；child 的语义问题或 UI 操作先通过 mailbox 交给 parent。人工交互由 Questionnaire 回填，浏览器执行通过 `onToolCall` 访问明确注册的本地能力；不因为收到任意工具名称就执行 JS、访问资源或发起外部写入。浏览器工具结果按 `sourceSessionId + interactionId + subjectRevision + idempotencyKey` 作为结构化 response 交付；SDK `addToolOutput` 只可用于当前 Chat 实例的官方 part 投影，不能替代 Runtime settlement、触发新 POST 或成为恢复权威。失败响应同样结算 Interaction，再由 Runtime 投影 `output-error`。存在外部副作用时还必须由资源 owner 实现幂等；客户端内存中的去重集合不能保证跨刷新或进程故障的 exactly-once 执行。
+无 server execute 的工具分为人工交互和浏览器执行两种。它们依赖 root 产品页面的 client dispatcher，只进入 root Agent 的 model catalog；child 需要用户判断或 UI 操作时先通过 Codex `send_message` 交给 parent，然后结束当前 Turn。root 的 `ask_user` 在 root Session 创建 question Interaction；child 不创建或 handoff question Interaction。root 得到普通语义答案后以 `followup_task` 在同一 ChildSession 开启新 Turn。浏览器执行通过 `onToolCall` 访问明确注册的本地能力；不因为收到任意工具名称就执行 JS、访问资源或发起外部写入。浏览器工具结果按 `sourceSessionId + interactionId + subjectRevision + idempotencyKey` 作为结构化 response 交付；SDK `addToolOutput` 只可用于当前 Chat 实例的官方 part 投影，不能替代 Runtime settlement、触发新 POST 或成为恢复权威。失败响应同样结算 Interaction，再由 Runtime 投影 `output-error`。存在外部副作用时还必须由资源 owner 实现幂等；客户端内存中的去重集合不能保证跨刷新或进程故障的 exactly-once 执行。
 
-root-only 客户端工具 `ask_user` 接收 `questions[{id,header,question,options:[{label,description}]}]`，返回 `{answers:{[id]:{answers:[text]}}}`；尚未注册浏览器自动执行工具，不为展示能力而虚构权限或执行策略。新增浏览器工具时必须同时注册本地 `onToolCall` handler 与服务端 Interaction response 校验器，并保持 root-only catalog/admission 约束；未知客户端工具结果默认拒绝。同一 Turn 的恢复只在 Runtime 已接受实际 InteractionResponse 后发生；用户在流结束前作出的响应必须先进入 source Session 的持久 settlement，再投影到当前 Chat。
+`ask_user` 接收 `questions[{id,header,question,options:[{label,description}]}]`，返回 `{answers:{[id]:{answers:[text]}}}`。尚未注册浏览器自动执行工具，不为展示能力而虚构权限或执行策略。新增浏览器工具时必须同时注册本地 `onToolCall` handler 与服务端 Interaction response 校验器，并保持 root-only catalog/admission 约束；未知客户端工具结果默认拒绝。同一 Turn 的恢复只在 Runtime 已接受实际 InteractionResponse 后发生；用户在流结束前作出的响应必须先进入 source Session 的持久 settlement，再投影到当前 Chat。每个 committed `interaction.opened/settled` 都发布 transient `data-interaction-binding`；opened 直接 upsert 可答绑定，settled 精确退休它，断线恢复从 Session detail 读取同一投影。前端不得根据 tool part 轮询详情猜测 binding 到达时间。用户提交后，presentation controller 立即把卡片收起，并在 Runtime 接受响应后保持 `accepted` 状态，直到正式 tool output 到达；binding 退休不允许重新解释成 loading。
 
 SDK 的 `lastAssistantMessageIsCompleteWithToolCalls` 和 `lastAssistantMessageIsCompleteWithApprovalResponses` 仅可辅助判断 UI part 是否完整，不能自行触发新的逻辑 POST 或成为恢复权威。provider-executed 工具不进入客户端执行队列。不要 await 一个依赖当前 `onToolCall` 返回才能完成的整轮请求，避免形成等待环。
 

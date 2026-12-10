@@ -311,7 +311,6 @@ export function projectSessionCommit(sessionId: string, previous: SessionView, l
       approval_plan_json: value(row.approvalPlan),
       permission_binding_json: value(row.permissionBinding),
       expires_at: row.expiresAt ?? null,
-      origin_json: value(row.origin),
       audience_json: value(row.audience),
       status: row.status,
       outcome: row.outcome ?? null,

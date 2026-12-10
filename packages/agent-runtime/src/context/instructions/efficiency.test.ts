@@ -59,7 +59,8 @@ test("root and child roles replace one stable multi-agent section", () => {
   assert.match(rootRole?.content ?? "", /delegate before reading.*fork_turns=none/i);
   assert.match(childRole?.content ?? "", /keep raw logs.*in your own context/i);
   assert.match(rootRole?.content ?? "", /expected deliverable/);
-  assert.match(childRole?.content ?? "", /follow-up/);
+  assert.match(childRole?.content ?? "", /send_message.*finish your current assignment and become idle/i);
+  assert.match(childRole?.content ?? "", /followup_task.*new Turn/i);
   assert.match(childRole?.content ?? "", /child agent working for a parent agent/);
   assert.match(childRole?.content ?? "", /final response is delivered to the parent/);
   assert.deepEqual(child.diff(root), { added: [], replaced: [childRole!], removed: [] });

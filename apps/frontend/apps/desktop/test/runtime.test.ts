@@ -1264,10 +1264,24 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       ),
     ).toBe(false);
     const taskId = Object.keys(parentView.tasks)[0]!;
-    const trace = await f.runtime.getDelegatedTaskTrace(f.sessionSnapshot.id, taskId);
-    expect(trace.tools.map((call) => call.name)).toContain("apply_patch");
-    expect(trace.name).toBe("developer");
-    await expect(f.runtime.getDelegatedTaskTrace(f.sessionSnapshot.id, "unknown")).rejects.toThrow();
+    const stream = f.runtime.openDelegatedTaskStream(f.sessionSnapshot.id, taskId);
+    expect(stream.frame.messages.flatMap((message) => message.parts.map((part) => part.type))).toContain(
+      "tool-apply_patch",
+    );
+    expect(
+      stream.frame.messages
+        .flatMap((message) => message.parts)
+        .find(
+          (part) =>
+            part.type === "data-file" &&
+            typeof part.data === "object" &&
+            part.data !== null &&
+            "workspace_path" in part.data &&
+            part.data.workspace_path === "child-marker.txt",
+        ),
+    ).toBeDefined();
+    f.runtime.closeDelegatedTaskStream(stream.subscriptionId);
+    expect(() => f.runtime.openDelegatedTaskStream(f.sessionSnapshot.id, "unknown")).toThrow();
     await done(f.runtime, f.sessionSnapshot.id);
     await f.runtime.remove(f.sessionSnapshot.id);
     expect(f.runtime.store.list().items).toHaveLength(0);
@@ -1320,17 +1334,24 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     const taskId = Object.keys(rootView.tasks)[0];
     const childSessionId = Object.values(rootView.childSessions)[0]?.sessionId;
     if (!taskId || !childSessionId) throw new Error("missing delegated approval owner");
+    let sourceBinding:
+      | ReturnType<typeof f.runtime.openDelegatedTaskStream>["frame"]["interactionBindings"][number]
+      | undefined;
     await expect
       .poll(
-        async () => (await f.runtime.getDelegatedTaskTrace(rootId, taskId)).tools.some((tool) => tool.interaction),
-        {
-          timeout: 8000,
+        () => {
+          const stream = f.runtime.openDelegatedTaskStream(rootId, taskId);
+          sourceBinding = stream.frame.interactionBindings[0];
+          f.runtime.closeDelegatedTaskStream(stream.subscriptionId);
+          return sourceBinding?.status;
         },
+        { timeout: 8000 },
       )
-      .toBe(true);
-    const trace = await f.runtime.getDelegatedTaskTrace(rootId, taskId);
-    const binding = trace.tools.find((tool) => tool.interaction)?.interaction;
-    expect(binding).toMatchObject({ sourceSessionId: childSessionId, status: "open" });
+      .toBe("open");
+    expect(sourceBinding).toMatchObject({ sourceSessionId: childSessionId, status: "open" });
+    expect(f.runtime.get(rootId).interactionBindings).toEqual([]);
+    const binding = sourceBinding;
+    if (!binding) throw new Error("missing source approval binding");
     if (!binding?.approvalOptions) throw new Error("missing delegated approval binding");
 
     const otherRoot = await f.runtime.create(f.sessionSnapshot.workspace, "provider", "medium", "ask-for-approval", []);

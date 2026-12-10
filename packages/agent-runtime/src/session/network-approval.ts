@@ -87,7 +87,6 @@ async function performNetworkReview(
     const approved = Object.values(view.interactions).find((row) => {
       if (
         row.request.kind !== "network-approval" ||
-        row.origin ||
         row.outcome !== "accepted" ||
         row.response?.optionId !== APPROVAL_SESSION_OPTION_ID ||
         !row.request.networkTarget

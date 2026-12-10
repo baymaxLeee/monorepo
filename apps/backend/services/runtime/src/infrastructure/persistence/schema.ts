@@ -544,7 +544,6 @@ export const sessionInteractions = pgTable(
     approvalPlanJson: jsonb("approval_plan_json").$type<unknown>(),
     permissionBindingJson: jsonb("permission_binding_json").$type<unknown>(),
     expiresAt: timestamp("expires_at", { mode: "date", withTimezone: true, precision: 6 }),
-    originJson: jsonb("origin_json").$type<unknown>(),
     audienceJson: jsonb("audience_json").$type<unknown>(),
     status: text("status").notNull(),
     outcome: text("outcome"),

@@ -14,6 +14,7 @@ const binding: InteractionPresentationBinding = {
   subjectRevision: 3,
   idempotencyKey: "response-once",
   status: "open",
+  request: { kind: "question", prompt: "Continue?" },
 };
 
 test("submits structured interaction data without assistant-message fields", async () => {
@@ -63,11 +64,13 @@ test("admits one response while duplicate clicks are in flight", async () => {
     first = view.result.current.submit(binding, { text: "继续" });
     duplicate = view.result.current.submit(binding, { text: "继续" });
   });
+  expect(view.result.current.responseStateFor("assistant", "call")).toBe("submitting");
   expect(await duplicate).toBe(false);
   expect(submitInteractionResponse).toHaveBeenCalledOnce();
   release();
   await act(() => first);
-  expect(view.result.current.canSubmit(binding)).toBe(true);
+  expect(view.result.current.responseStateFor("assistant", "call")).toBe("accepted");
+  expect(view.result.current.canSubmit(binding)).toBe(false);
 });
 
 test("does not submit a missing, settled, or replaced exact binding", async () => {
@@ -96,7 +99,7 @@ test("recovers an open interaction after switching sessions with the same respon
 
   const firstConversation = result.current;
   await act(() => result.current.submit(binding, { optionId: "allow" }));
-  expect(result.current.canSubmit(binding)).toBe(true);
+  expect(result.current.canSubmit(binding)).toBe(false);
 
   rerender({ conversationId: "conversation-b", bindings: [binding] });
   expect(await firstConversation.submit(binding, { optionId: "allow" })).toBe(false);
@@ -105,6 +108,26 @@ test("recovers an open interaction after switching sessions with the same respon
   await act(() => result.current.submit(binding, { optionId: "allow" }));
   expect(submitInteractionResponse).toHaveBeenCalledTimes(2);
   expect(submitInteractionResponse.mock.calls[1]).toEqual(submitInteractionResponse.mock.calls[0]);
+});
+
+test("keeps an accepted response collapsed until a different exact binding replaces it", async () => {
+  const submitInteractionResponse = vi.fn(async () => true);
+  const { result, rerender } = renderHook(
+    ({ bindings }: { bindings: InteractionPresentationBinding[] }) =>
+      useInteractionResponseController({ conversationId: "conversation", bindings, submitInteractionResponse }),
+    { initialProps: { bindings: [binding] } },
+  );
+
+  await act(() => result.current.submit(binding, { text: "继续" }));
+  expect(result.current.responseStateFor("assistant", "call")).toBe("accepted");
+
+  rerender({ bindings: [] });
+  expect(result.current.responseStateFor("assistant", "call")).toBe("accepted");
+
+  const replacement = { ...binding, interactionId: "replacement", idempotencyKey: "replacement-response" };
+  rerender({ bindings: [replacement] });
+  expect(result.current.responseStateFor("assistant", "call")).toBe("idle");
+  expect(result.current.canSubmit(replacement)).toBe(true);
 });
 
 test("retries a failed request with the exact same response identity", async () => {
@@ -123,6 +146,7 @@ test("retries a failed request with the exact same response identity", async () 
   await act(async () => {
     await expect(view.result.current.submit(binding, { text: "继续" })).rejects.toThrow("network unavailable");
   });
+  expect(view.result.current.responseStateFor("assistant", "call")).toBe("idle");
   await act(() => view.result.current.submit(binding, { text: "继续" }));
 
   expect(submitInteractionResponse).toHaveBeenCalledTimes(2);

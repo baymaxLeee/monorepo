@@ -24,6 +24,7 @@ const binding: InteractionPresentationBinding = {
   subjectRevision: 1,
   idempotencyKey: "response",
   status: "open",
+  request: { kind: "question", prompt: "Continue?" },
 };
 function renderer(execute: ClientToolExecutor) {
   const page = new PageToolSession(execute);
@@ -38,10 +39,10 @@ function renderer(execute: ClientToolExecutor) {
   const base: ChatTransport<ChatUIMessage> = { sendMessages: stream, reconnectToStream: stream };
   const submit = vi.fn(async () => true);
   const interactionController: InteractionResponseController = {
-    bindingFor: () => binding,
+    bindingsFor: () => [binding],
+    responseStateFor: () => "idle",
     canSubmit: () => true,
     submit,
-    submitTreeApproval: submit,
   };
   const chat = new Chat<ChatUIMessage>({
     transport: page.transport(base),

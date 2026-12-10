@@ -63,6 +63,7 @@ export interface ChatMessageViewProps {
   onFeedback?: (id: string, rating: MessageRating | null) => Promise<void>;
   onFork?: (messageId: string) => Promise<void>;
   conversationId: string;
+  delegatedParentSessionId?: string;
   streaming: boolean;
   onOpenArtifact?: (documentId: string) => void;
   onOpenFile?: (fileId: string) => void;
@@ -88,6 +89,7 @@ export function ChatMessageView({
   onFeedback,
   onFork,
   conversationId,
+  delegatedParentSessionId,
   streaming,
   onOpenArtifact,
   onOpenFile,
@@ -162,6 +164,7 @@ export function ChatMessageView({
                   sources={sources}
                   partIndex={index}
                   conversationId={conversationId}
+                  delegatedParentSessionId={delegatedParentSessionId}
                   streaming={streaming}
                   variant={variant}
                   onOpenArtifact={onOpenArtifact}
@@ -172,8 +175,13 @@ export function ChatMessageView({
                   resolveSourceHref={resolveSourceHref}
                   resolveSourceAction={resolveSourceAction}
                   onOpenImage={onOpenImage}
-                  interactionBinding={
-                    isToolUIPart(part) ? interactionController?.bindingFor(message.id, part.toolCallId) : undefined
+                  interactionBindings={
+                    isToolUIPart(part) ? interactionController?.bindingsFor(message.id, part.toolCallId) : undefined
+                  }
+                  interactionResponseState={
+                    isToolUIPart(part)
+                      ? interactionController?.responseStateFor(message.id, part.toolCallId)
+                      : undefined
                   }
                   interactionController={interactionController}
                 />

@@ -104,14 +104,15 @@ test("an approval remains open while the transport is ready", async () => {
     subjectRevision: 1,
     idempotencyKey: "response",
     status: "open",
+    request: { kind: "approval", prompt: "Allow?" },
     approvalOptions: { acceptOptionId: "accept", declineOptionId: "decline" },
   } as const;
   const interactionController: InteractionResponseController = {
-    bindingFor: (assistantMessageId, toolCallId) =>
-      assistantMessageId === binding.assistantMessageId && toolCallId === binding.toolCallId ? binding : undefined,
+    bindingsFor: (assistantMessageId, toolCallId) =>
+      assistantMessageId === binding.assistantMessageId && toolCallId === binding.toolCallId ? [binding] : [],
+    responseStateFor: () => "idle",
     canSubmit: (candidate) => candidate === binding,
     submit: vi.fn().mockResolvedValue(true),
-    submitTreeApproval: vi.fn().mockResolvedValue(true),
   };
   const assistant: ChatUIMessage = {
     id: "assistant",

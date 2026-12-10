@@ -116,4 +116,12 @@ func TestProjectionPublishesInteractionTransport(t *testing.T) {
 	if !reflect.DeepEqual(properties["interaction_bindings"], projectRuntimeContract(runtimeBinding)) {
 		t.Fatal("ConversationDetail interaction_bindings is not an exact Runtime projection")
 	}
+	stream := object(object(paths["/conversations/{conversation_id}/agents/tasks/{task_id}/stream"])["get"])
+	parameterNames := make([]string, 0)
+	for _, parameter := range array(stream["parameters"]) {
+		parameterNames = append(parameterNames, object(parameter)["name"].(string))
+	}
+	if !slices.Contains(parameterNames, "parent_session_id") || slices.Contains(parameterNames, "parent_conversation_id") {
+		t.Fatalf("delegated stream must preserve Runtime parent_session_id, got %v", parameterNames)
+	}
 }

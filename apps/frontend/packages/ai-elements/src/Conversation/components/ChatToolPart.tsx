@@ -11,12 +11,14 @@ import {
   ToolHeader,
   ToolJsonBlock,
 } from "@repo/ai-elements";
+import { Skeleton } from "@repo/design-system";
 import { getToolName, type UIMessage } from "ai";
 import type { ReactNode } from "react";
 
 import type {
   InteractionPresentationBinding,
   InteractionResponseController,
+  InteractionResponsePresentationState,
 } from "../hooks/useInteractionResponseController";
 import { parseAskUserInput } from "../lib/ask-user";
 import { isClientTool, toolUiKind } from "../lib/conversation-messages";
@@ -32,15 +34,20 @@ import { useToolDisclosure } from "./useToolDisclosure";
 export function ChatToolPart({
   part,
   conversationId,
-  interactionBinding,
+  delegatedParentSessionId,
+  interactionBindings = [],
+  interactionResponseState = "idle",
   interactionController,
 }: {
   part: Extract<UIMessage["parts"][number], { toolCallId: string }>;
   conversationId?: string;
-  interactionBinding?: InteractionPresentationBinding;
+  delegatedParentSessionId?: string;
+  interactionBindings?: readonly InteractionPresentationBinding[];
+  interactionResponseState?: InteractionResponsePresentationState;
   interactionController?: InteractionResponseController;
 }) {
   const toolName = getToolName(part);
+  const interactionBinding = interactionBindings.length === 1 ? interactionBindings[0] : undefined;
   const kind = toolUiKind(part);
   const input = "input" in part ? part.input : undefined;
   const rawInput = "rawInput" in part ? compactRawInput(part.rawInput) : undefined;
@@ -50,17 +57,25 @@ export function ChatToolPart({
   );
 
   if (part.state === "approval-requested") {
+    const responseSettled = interactionResponseState !== "idle";
     return (
-      <ChatToolDisclosure part={part}>
+      <ChatToolDisclosure part={part} settled={responseSettled}>
         <ToolHeader
           type={part.type}
           title={part.title}
           toolName={part.type === "dynamic-tool" ? toolName : undefined}
+          statusLabel={
+            interactionResponseState === "submitting"
+              ? "提交中"
+              : interactionResponseState === "accepted"
+                ? "已处理"
+                : undefined
+          }
           state={part.state}
         />
         <ToolContent>
-          <ToolJsonBlock value={input} />
-          {part.approval.isAutomatic ? (
+          {responseSettled ? null : <ToolJsonBlock value={input} />}
+          {responseSettled ? null : part.approval.isAutomatic ? (
             <div className="text-xs text-muted-foreground">正在检查工具授权策略…</div>
           ) : !interactionBinding ||
             interactionBinding.interactionId !== part.approval.id ||
@@ -171,7 +186,15 @@ export function ChatToolPart({
   }
 
   if (kind === "subagent") {
-    return <ChatSubagents conversationId={conversationId} interactionController={interactionController} part={part} />;
+    return (
+      <ChatSubagents
+        conversationId={conversationId}
+        delegatedParentSessionId={delegatedParentSessionId}
+        interactionBindings={interactionBindings}
+        interactionController={interactionController}
+        part={part}
+      />
+    );
   }
 
   const app = readMCPAppView(part);
@@ -184,10 +207,18 @@ export function ChatToolPart({
   return (
     <>
       {app && <MCPAppView key={part.toolCallId} view={app} />}
-      <ChatToolDisclosure part={part}>
+      <ChatToolDisclosure part={part} settled={askUserInput !== null && interactionResponseState !== "idle"}>
         <ToolHeader
           title={part.title}
-          statusLabel={askUserInput && part.state === "input-available" ? "等待回答" : undefined}
+          statusLabel={
+            askUserInput && part.state === "input-available"
+              ? interactionResponseState === "submitting"
+                ? "提交中"
+                : interactionResponseState === "accepted"
+                  ? "已回答"
+                  : "等待回答"
+              : undefined
+          }
           preliminary={!hasError && part.state === "output-available" && part.preliminary}
           type={part.type}
           toolName={part.type === "dynamic-tool" ? toolName : undefined}
@@ -201,12 +232,16 @@ export function ChatToolPart({
           )}
           {part.state === "input-available" &&
           askUserInput &&
-          interactionBinding &&
-          interactionController?.canSubmit(interactionBinding) ? (
+          interactionResponseState !== "idle" ? null : part.state === "input-available" &&
+            askUserInput &&
+            interactionBinding &&
+            interactionController?.canSubmit(interactionBinding) ? (
             <AskUserToolCard
               input={askUserInput}
               onSubmit={(answer) => void interactionController.submit(interactionBinding, { data: answer })}
             />
+          ) : part.state === "input-available" && askUserInput && !interactionBinding ? (
+            <AskUserBindingSkeleton />
           ) : part.state === "input-available" && askUserInput ? (
             <p className="text-sm text-muted-foreground">当前客户端缺少此问题的有效响应绑定。</p>
           ) : null}
@@ -235,6 +270,25 @@ export function ChatToolPart({
   );
 }
 
+function AskUserBindingSkeleton() {
+  return (
+    <div role="status" aria-label="正在加载问题" className="max-w-2xl space-y-3 rounded-xl border bg-card p-3 sm:p-4">
+      <div className="space-y-2.5">
+        <Skeleton className="h-3 w-16" />
+        <Skeleton className="h-5 w-3/5" />
+      </div>
+      <div className="space-y-1">
+        <Skeleton className="h-12 w-full rounded-lg" />
+        <Skeleton className="h-12 w-full rounded-lg" />
+      </div>
+      <Skeleton className="h-9 w-full rounded-md" />
+      <div className="flex justify-end">
+        <Skeleton className="h-8 w-16 rounded-md" />
+      </div>
+    </div>
+  );
+}
+
 function userFacingToolError(errorText: string | undefined) {
   if (!errorText) return undefined;
   if (/AI_TypeValidationError|Invalid input for tool|Type validation failed/iu.test(errorText)) {
@@ -245,8 +299,16 @@ function userFacingToolError(errorText: string | undefined) {
 
 type ChatToolPartValue = Extract<UIMessage["parts"][number], { toolCallId: string }>;
 
-function ChatToolDisclosure({ part, children }: { part: ChatToolPartValue; children: ReactNode }) {
-  const disclosure = useToolDisclosure(toolSettled(part));
+function ChatToolDisclosure({
+  part,
+  children,
+  settled = false,
+}: {
+  part: ChatToolPartValue;
+  children: ReactNode;
+  settled?: boolean;
+}) {
+  const disclosure = useToolDisclosure(settled || toolSettled(part));
   return <Tool {...disclosure}>{children}</Tool>;
 }
 

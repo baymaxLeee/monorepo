@@ -492,7 +492,6 @@
         "approval_plan_json": "json?",
         "permission_binding_json": "json?",
         "expires_at": "timestamp?",
-        "origin_json": "json?",
         "audience_json": "json?",
         "status": "string!",
         "outcome": "string?",

@@ -29,13 +29,14 @@ const bindingFor = (assistantMessageId: string, toolCallId: string): Interaction
   subjectRevision: 1,
   idempotencyKey: `response-${toolCallId}`,
   status: "open",
+  request: { kind: "approval", prompt: "Allow?" },
   approvalOptions: { acceptOptionId: "allow", declineOptionId: "deny", sessionOptionId: "allow-session" },
 });
 const interactionController: InteractionResponseController = {
-  bindingFor,
+  bindingsFor: (assistantMessageId, toolCallId) => [bindingFor(assistantMessageId, toolCallId)],
+  responseStateFor: () => "idle",
   canSubmit: () => true,
   submit: submitInteraction,
-  submitTreeApproval: submitInteraction,
 };
 
 const props: Omit<ChatMessageViewProps, "message"> = {
@@ -356,7 +357,7 @@ test("an approval without an exact display binding is not actionable", async () 
   render(
     <ChatMessageView
       {...props}
-      interactionController={{ ...interactionController, bindingFor: () => undefined }}
+      interactionController={{ ...interactionController, bindingsFor: () => [] }}
       message={{
         id: "message",
         role: "assistant",

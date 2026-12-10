@@ -475,12 +475,32 @@ const openapi = {
         },
       },
     },
-    "/sessions/{session_id}/agents/tasks/{task_id}/trace": {
+    "/sessions/{session_id}/agents/tasks/{task_id}/stream": {
       get: {
-        operationId: "getSessionDelegatedTaskTrace",
-        parameters: [pathParam, { ...pathParam, name: "task_id" }],
+        operationId: "streamSessionDelegatedTask",
+        parameters: [
+          pathParam,
+          { ...pathParam, name: "task_id" },
+          {
+            name: "parent_session_id",
+            in: "query",
+            required: false,
+            schema: { type: "string", minLength: 1 },
+            description: "Direct parent ChildSession for a recursive task; it must descend from session_id.",
+          },
+          {
+            name: "cursor",
+            in: "query",
+            required: false,
+            schema: { type: "integer", minimum: 0 },
+            description: "Last applied child journal position for reconnect.",
+          },
+        ],
         responses: {
-          "200": jsonResponse("Child task activity", ref("DelegatedTaskTrace")),
+          "200": {
+            description: "authorized ChildSession UIMessage projections with independent journal cursors",
+            content: { "text/event-stream": { schema: { type: "string" } } },
+          },
           "404": { description: "Task does not belong to this session" },
         },
       },
@@ -616,6 +636,52 @@ const openapi = {
           session_option_id: { type: "string", minLength: 1 },
         },
       },
+      InteractionPresentationRequest: {
+        type: "object",
+        additionalProperties: false,
+        required: ["kind", "prompt"],
+        properties: {
+          kind: {
+            type: "string",
+            enum: [
+              "approval",
+              "network-approval",
+              "permission-grant",
+              "question",
+              "client-result",
+              "sign-in",
+              "budget",
+            ],
+          },
+          prompt: { type: "string" },
+          title: { type: "string" },
+          options: {
+            type: "array",
+            items: {
+              type: "object",
+              additionalProperties: false,
+              required: ["id", "label"],
+              properties: {
+                id: { type: "string" },
+                label: { type: "string" },
+                description: { type: "string" },
+                style: { type: "string", enum: ["primary", "danger", "default"] },
+              },
+            },
+          },
+          allowFreeform: { type: "boolean" },
+          display: { type: "string", enum: ["confirmation", "select", "text"] },
+          initialOptionId: { type: "string" },
+          link: {
+            type: "object",
+            additionalProperties: false,
+            required: ["url"],
+            properties: { url: { type: "string" }, label: { type: "string" } },
+          },
+          signIn: { type: "object", additionalProperties: true },
+          networkTarget: { type: "object", additionalProperties: true },
+        },
+      },
       InteractionPresentationBinding: {
         type: "object",
         additionalProperties: false,
@@ -627,6 +693,7 @@ const openapi = {
           "subject_revision",
           "idempotency_key",
           "status",
+          "request",
         ],
         properties: {
           source_session_id: { type: "string", minLength: 1 },
@@ -636,39 +703,8 @@ const openapi = {
           subject_revision: { type: "integer", minimum: 0 },
           idempotency_key: { type: "string", minLength: 1, maxLength: 256 },
           status: { type: "string", enum: ["open", "settled"] },
+          request: ref("InteractionPresentationRequest"),
           approval_options: ref("InteractionApprovalOptions"),
-        },
-      },
-      DelegatedTaskInteractionBinding: {
-        type: "object",
-        additionalProperties: false,
-        required: [
-          "sourceSessionId",
-          "assistantMessageId",
-          "toolCallId",
-          "interactionId",
-          "subjectRevision",
-          "idempotencyKey",
-          "status",
-        ],
-        properties: {
-          sourceSessionId: { type: "string", minLength: 1 },
-          assistantMessageId: { type: "string", minLength: 1 },
-          toolCallId: { type: "string", minLength: 1 },
-          interactionId: { type: "string", minLength: 1 },
-          subjectRevision: { type: "integer", minimum: 0 },
-          idempotencyKey: { type: "string", minLength: 1, maxLength: 256 },
-          status: { type: "string", enum: ["open", "settled"] },
-          approvalOptions: {
-            type: "object",
-            additionalProperties: false,
-            required: ["acceptOptionId", "declineOptionId"],
-            properties: {
-              acceptOptionId: { type: "string", minLength: 1 },
-              declineOptionId: { type: "string", minLength: 1 },
-              sessionOptionId: { type: "string", minLength: 1 },
-            },
-          },
         },
       },
       InteractionResponseValue: {
@@ -1109,36 +1145,6 @@ const openapi = {
           content: { type: "string" },
           expected_etag: { type: "string", pattern: '^"[a-f0-9]{32}"$' },
           operation_id: { type: "string", minLength: 1, maxLength: 80 },
-        },
-      },
-      DelegatedTaskTrace: {
-        type: "object",
-        required: ["name", "status", "model", "steps", "tools", "report", "error"],
-        properties: {
-          name: { type: "string" },
-          status: { type: "string" },
-          model: { type: "string" },
-          steps: { type: "integer" },
-          report: { type: "string" },
-          error: { type: "string" },
-          tools: {
-            type: "array",
-            items: {
-              type: "object",
-              required: ["id", "name", "agent", "label", "status", "input", "output", "error"],
-              properties: {
-                id: { type: "string" },
-                name: { type: "string" },
-                agent: { type: "string" },
-                label: { type: "string" },
-                status: { type: "string" },
-                input: { nullable: true },
-                output: { nullable: true },
-                error: { type: "string" },
-                interaction: ref("DelegatedTaskInteractionBinding"),
-              },
-            },
-          },
         },
       },
       AgentRunTrace: {

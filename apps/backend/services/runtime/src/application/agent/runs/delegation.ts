@@ -1,9 +1,9 @@
-import { readDelegatedTaskTrace } from "@repo/agent-runtime";
+import { delegatedTaskChildSessionId, projectDelegatedTaskStreamFrame } from "@repo/agent-runtime";
 import { and, eq, ne, or } from "drizzle-orm";
 
 import { getDb } from "../../../infrastructure/persistence/index.js";
 import { sessionChildSessions, sessionTasks, sessions } from "../../../infrastructure/persistence/schema.js";
-import { NotFoundError } from "../../errors.js";
+import { NotFoundError, RequestError } from "../../errors.js";
 import { getSessionRecord, runtimeSession } from "../../session-runtime.js";
 
 export function listDelegatedTaskWork(): Promise<Array<{ parentSessionId: string; taskId: string }>> {
@@ -43,17 +43,58 @@ export async function delegationRootSessionId(sessionId: string): Promise<string
   throw new Error("Cyclic delegated Session ownership");
 }
 
-export async function delegatedTaskTrace(parentSessionId: string, taskId: string) {
+export async function delegatedTaskStream(
+  rootSessionId: string,
+  taskId: string,
+  options: { parentSessionId?: string; cursor?: number } = {},
+  requestSignal?: AbortSignal,
+): Promise<Response> {
+  const parentSessionId = options.parentSessionId ?? rootSessionId;
+  if (parentSessionId !== rootSessionId && (await delegationRootSessionId(parentSessionId)) !== rootSessionId)
+    throw new NotFoundError("delegated task parent is outside this Session tree");
   const parent = (await runtimeSession(parentSessionId).load()).view;
-  const trace = await readDelegatedTaskTrace(parent, taskId, async (id) => {
-    try {
-      await getSessionRecord(id);
-      return (await runtimeSession(id).load()).view;
-    } catch (error) {
-      if (error instanceof NotFoundError) return null;
-      throw error;
-    }
+  const childSessionId = delegatedTaskChildSessionId(parent, taskId);
+  if (!childSessionId) throw new NotFoundError("delegated task not found");
+  await getSessionRecord(childSessionId);
+  const child = runtimeSession(childSessionId);
+  const initial = await child.load();
+  if (options.cursor !== undefined && options.cursor > initial.position)
+    throw new RequestError("delegated task stream cursor is ahead of the child journal");
+  const stop = new AbortController();
+  const signal = requestSignal ? AbortSignal.any([requestSignal, stop.signal]) : stop.signal;
+  const encoder = new TextEncoder();
+  const encode = (projection: Awaited<ReturnType<typeof child.load>>) => {
+    const frame = projectDelegatedTaskStreamFrame(childSessionId, projection);
+    return encoder.encode(`id: ${frame.cursor}\ndata: ${JSON.stringify(frame)}\n\n`);
+  };
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      if (options.cursor === undefined || options.cursor < initial.position) controller.enqueue(encode(initial));
+      let publication = Promise.resolve();
+      void child
+        .observeJournal(initial.position, signal, () => {
+          publication = publication.then(async () => {
+            const projection = await child.load();
+            if (!signal.aborted) controller.enqueue(encode(projection));
+          });
+        })
+        .then(() => publication)
+        .then(() => {
+          if (!signal.aborted) controller.close();
+        })
+        .catch((error) => {
+          if (!signal.aborted) controller.error(error);
+        });
+    },
+    cancel(reason) {
+      stop.abort(reason);
+    },
   });
-  if (!trace) throw new NotFoundError("delegated task not found");
-  return trace;
+  return new Response(body, {
+    headers: {
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive",
+      "Content-Type": "text/event-stream; charset=utf-8",
+    },
+  });
 }

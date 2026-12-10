@@ -295,7 +295,7 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
         approval_binding_json TEXT CHECK(approval_binding_json IS NULL OR json_valid(approval_binding_json)),
         approval_plan_json TEXT CHECK(approval_plan_json IS NULL OR json_valid(approval_plan_json)),
         permission_binding_json TEXT CHECK(permission_binding_json IS NULL OR json_valid(permission_binding_json)), expires_at TEXT,
-        origin_json TEXT CHECK(origin_json IS NULL OR json_valid(origin_json)), audience_json TEXT CHECK(audience_json IS NULL OR json_valid(audience_json)),
+        audience_json TEXT CHECK(audience_json IS NULL OR json_valid(audience_json)),
         status TEXT NOT NULL CHECK(status IN ('open','settled')), outcome TEXT, reason TEXT,
         cause_json TEXT CHECK(cause_json IS NULL OR json_valid(cause_json)), response_json TEXT CHECK(response_json IS NULL OR json_valid(response_json)),
         started_at TEXT NOT NULL, ended_at TEXT, PRIMARY KEY(session_id,id),

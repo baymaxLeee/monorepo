@@ -594,7 +594,7 @@ test("late task mail waits for a new input, then joins its Turn without owning a
   assert.deepEqual(next, { type: "receive-task-messages", turnId, deliveryIds: ["mail"] });
 });
 
-test("ordinary agent mail can start an idle worker Turn", async () => {
+test("already-admitted agent mail can wake a child that raced into idle", async () => {
   const session = new StoredRuntimeSession("session", new MemoryJournal());
   await session.transition({ at: "2026-12-02T00:00:00.000Z", commitId: "agent-mail" }, () =>
     transition([

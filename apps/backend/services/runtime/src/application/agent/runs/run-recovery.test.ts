@@ -331,7 +331,7 @@ test("Interaction response dispatches the atomically admitted physical attempt",
   const result = await createInteractionResponse(
     "session",
     { interactionId: "interaction", subjectRevision: 1, idempotencyKey: "response" },
-    { principalId: "user", channel: "chat" },
+    { principal: { type: "user", id: "user" }, channel: "chat" },
     {} as ToolCatalog,
     deps,
   );
@@ -361,7 +361,7 @@ test("duplicate Interaction response returns the same result without scheduling 
     await createInteractionResponse(
       "session",
       { interactionId: "interaction", subjectRevision: 1, idempotencyKey: "response" },
-      { principalId: "user", channel: "chat" },
+      { principal: { type: "user", id: "user" }, channel: "chat" },
       {} as ToolCatalog,
       deps,
     ),
@@ -396,7 +396,7 @@ test("Interaction scheduling failure terminalizes and releases the admitted atte
     createInteractionResponse(
       "session",
       { interactionId: "interaction", subjectRevision: 1, idempotencyKey: "response" },
-      { principalId: "user", channel: "chat" },
+      { principal: { type: "user", id: "user" }, channel: "chat" },
       {} as ToolCatalog,
       deps,
     ),

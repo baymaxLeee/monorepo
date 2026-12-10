@@ -215,7 +215,6 @@ export {
   type RecoveryClaim,
   type RecoverySettlement,
 } from "./session/recovery/interrupted-step.js";
-export { readDelegatedTaskTrace, type DelegatedTaskTrace } from "./session/tasks/trace.js";
 export {
   AgentTreeController,
   publishAgentCompletion,
@@ -261,6 +260,11 @@ export {
   type RuntimeUIMessage,
   type SessionUIMessageProjectionOptions,
 } from "./execution/session-ui-messages.js";
+export {
+  delegatedTaskChildSessionId,
+  projectDelegatedTaskStreamFrame,
+  type DelegatedTaskStreamFrame,
+} from "./session/tasks/stream.js";
 export { freezeProviderOptions, freezeToolResultOutput, providerToolSettlements } from "./execution/ai-sdk-values.js";
 export {
   isRuntimePersistenceJsonColumn,

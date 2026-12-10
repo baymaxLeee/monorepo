@@ -352,6 +352,16 @@ test("Cloud projection publishes one exact Interaction binding for the rendered 
       assistant_message_id: "turn",
       idempotency_key: first[0]?.idempotency_key,
       interaction_id: "approval",
+      request: {
+        display: "confirmation",
+        kind: "approval",
+        options: [
+          { id: "accept", label: "Allow" },
+          { id: "approve-for-session", label: "Allow for session" },
+          { id: "decline", label: "Deny" },
+        ],
+        prompt: "Allow write_file?",
+      },
       status: "open",
       subject_revision: 3,
       tool_call_id: "call",

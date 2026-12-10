@@ -1,4 +1,4 @@
-import type { DelegatedTaskTrace } from "@repo/agent-runtime";
+import type { DelegatedTaskStreamFrame } from "@repo/agent-runtime";
 import type { UIMessage, UIMessageChunk } from "ai";
 
 export type LocalReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
@@ -46,6 +46,34 @@ export interface LocalContextUsage {
   categories: Array<{ id: LocalContextUsageCategoryId; tokens: number }>;
 }
 
+export interface LocalInteractionRequest {
+  kind: "approval" | "network-approval" | "permission-grant" | "question" | "client-result" | "sign-in" | "budget";
+  prompt: string;
+  title?: string;
+  options?: ReadonlyArray<{
+    id: string;
+    label: string;
+    description?: string;
+    style?: "primary" | "danger" | "default";
+  }>;
+  allowFreeform?: boolean;
+  display?: "confirmation" | "select" | "text";
+  initialOptionId?: string;
+  link?: { url: string; label?: string };
+  signIn?: {
+    name: string;
+    displayName?: string;
+    url?: string;
+    userCode?: string;
+    expiresAt?: string;
+    instructions?: string;
+    callbackUrl?: string;
+    grant?: string;
+    principal?: { type: string; id?: string; issuer?: string };
+    waitsOn?: string;
+  };
+}
+
 export interface LocalInteractionBinding {
   sourceSessionId: string;
   assistantMessageId: string;
@@ -54,6 +82,7 @@ export interface LocalInteractionBinding {
   subjectRevision: number;
   idempotencyKey: string;
   status: "open" | "settled";
+  request: LocalInteractionRequest;
   approvalOptions?: { acceptOptionId: string; declineOptionId: string; sessionOptionId?: string };
 }
 
@@ -113,10 +142,15 @@ export interface LocalStream {
   sessionSnapshot: LocalSessionSnapshot;
   segment: { id: string; chunks: UIMessageChunk[]; nextIndex: number } | null;
 }
+export interface LocalDelegatedTaskStream {
+  subscriptionId: string;
+  frame: DelegatedTaskStreamFrame;
+}
 export type LocalSessionState = Omit<LocalSessionSnapshot, "messages" | "branches" | "historyCursor">;
 
 export type DesktopEvent =
   | { type: "stream"; sessionId: string; segmentId: string; index: number; chunk: UIMessageChunk | null }
+  | { type: "delegated-task-stream"; subscriptionId: string; frame: DelegatedTaskStreamFrame | null }
   | { type: "session-updated"; sessionSnapshot: LocalSessionState }
   | { type: "files"; sessionId: string; paths: string[] }
   | { type: "runtime-ready" }
@@ -125,7 +159,7 @@ export type DesktopEvent =
 // Only these capabilities cross preload. No arbitrary channel, path grant,
 // process spawn, fetch URL or provider credential is exposed to page code.
 export interface DesktopBridge {
-  readonly version: 14;
+  readonly version: 15;
   info(): Promise<{ platform: string; localAvailable: boolean; origin: string }>;
   bindSession(accessToken: string, expiresAt: string): Promise<void>;
   clearSession(): Promise<void>;
@@ -143,7 +177,12 @@ export interface DesktopBridge {
     pluginActivations: LocalPluginActivation[],
   ): Promise<LocalSessionSnapshot>;
   referenceFile(id: string, file: File): Promise<string>;
-  getDelegatedTaskTrace(sessionId: string, taskId: string): Promise<DelegatedTaskTrace>;
+  openDelegatedTaskStream(
+    sessionId: string,
+    taskId: string,
+    parentSessionId?: string,
+  ): Promise<LocalDelegatedTaskStream>;
+  closeDelegatedTaskStream(subscriptionId: string): Promise<void>;
   getFeedbackTarget(
     id: string,
     target: string,

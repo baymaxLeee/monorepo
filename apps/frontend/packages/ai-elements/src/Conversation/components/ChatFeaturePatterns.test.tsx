@@ -151,6 +151,70 @@ test("invalid model-generated tool input does not expose internal validation dia
   expect(screen.queryByText(diagnostic)).toBeNull();
 });
 
+const liveAskUserPart = {
+  type: "tool-ask_user" as const,
+  toolCallId: "ask-live",
+  state: "input-available" as const,
+  input: {
+    questions: [
+      {
+        id: "scope",
+        header: "部署",
+        question: "选择环境",
+        options: [{ label: "云端", description: "托管" }],
+      },
+    ],
+  },
+  toolMetadata: { agent: { execution: "client", uiKind: "ask-user" } },
+};
+
+test("live ask_user renders a questionnaire-shaped skeleton until its response binding hydrates", () => {
+  render(<ChatToolPart part={liveAskUserPart} />);
+
+  expect(screen.getByRole("status", { name: "正在加载问题" })).toBeTruthy();
+  expect(screen.queryByText("当前客户端缺少此问题的有效响应绑定。")).toBeNull();
+  expect(screen.queryByRole("button", { name: "提交" })).toBeNull();
+});
+
+test.each(["submitting", "accepted"] as const)(
+  "ask_user hides the questionnaire immediately while a response is %s",
+  (state) => {
+    render(<ChatToolPart part={liveAskUserPart} interactionResponseState={state} />);
+
+    expect(screen.queryByRole("status", { name: "正在加载问题" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "提交" })).toBeNull();
+  },
+);
+
+test("ask_user keeps the fail-closed message for a hydrated binding that cannot submit", () => {
+  render(
+    <ChatToolPart
+      part={liveAskUserPart}
+      interactionBindings={[
+        {
+          sourceSessionId: "session",
+          assistantMessageId: "message",
+          toolCallId: "ask-live",
+          interactionId: "interaction",
+          subjectRevision: 1,
+          idempotencyKey: "response",
+          status: "open",
+          request: { kind: "question", prompt: "Continue?" },
+        },
+      ]}
+      interactionController={{
+        bindingsFor: () => [],
+        responseStateFor: () => "idle",
+        canSubmit: () => false,
+        submit: vi.fn(async () => false),
+      }}
+    />,
+  );
+
+  expect(screen.getByText("当前客户端缺少此问题的有效响应绑定。")).toBeTruthy();
+  expect(screen.queryByRole("status", { name: "正在加载问题" })).toBeNull();
+});
+
 for (const [text, startIndex, endIndex] of [
   ["First.\n\nSecond paragraph.", 0, 5],
   ["First paragraph.\n\nSecond.", 18, 24],

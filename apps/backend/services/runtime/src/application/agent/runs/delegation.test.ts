@@ -135,6 +135,15 @@ function reconcileAgent(parent: StoredRuntimeSession, taskId: string, host: Omit
   }).reconcile(parent.sessionId, taskId);
 }
 
+async function eventually<T>(read: () => T | Promise<T>, accept: (value: T) => boolean): Promise<T> {
+  for (let attempt = 0; attempt < 200; attempt++) {
+    const value = await read();
+    if (accept(value)) return value;
+    await nextTick();
+  }
+  throw new Error("condition did not settle");
+}
+
 async function fixture(forkTurns: "none" | "all" = "none") {
   const session = new StoredRuntimeSession("parent", new MemoryStore());
   await session.transition({ at: "2026-12-02T00:00:00.000Z", commitId: "call" }, () =>
@@ -497,7 +506,7 @@ test("closing the controller drains backoff and prevents queued and future retri
   assert.equal(attempts, 1);
 });
 
-test("send_message and followup_task persist child activity before rescheduling the child", async () => {
+test("send_message persists child activity only while the delegated task is running", async () => {
   const session = await fixture();
   const kicked: string[] = [];
   const port = testAgentTools(
@@ -523,29 +532,29 @@ test("send_message and followup_task persist child activity before rescheduling 
     }),
     { taskId: receipt.taskId, status: "queued" },
   );
-  assert.deepEqual(
-    await port.send({
+  await assert.rejects(
+    port.send({
       callId: "followup-call",
       target: receipt.taskId,
       message: "continue",
       mode: "follow-up",
       context: { runId: "turn", sessionId: "parent" },
     }),
-    { taskId: receipt.taskId, status: "triggered" },
+    /followup_task requires delegated task .* to be idle/,
   );
   const view = (await session.load()).view;
   const child = view.childSessions[receipt.childSessionId];
-  assert.equal(child?.deliveries?.length, 3);
+  assert.equal(child?.deliveries?.length, 2);
   assert.equal(view.calls["send-call"]?.status, "settled");
-  assert.equal(view.calls["followup-call"]?.status, "settled");
-  assert.deepEqual(kicked, [receipt.taskId, receipt.taskId, receipt.taskId]);
+  assert.equal(view.calls["followup-call"]?.status, "requested");
+  assert.deepEqual(kicked, [receipt.taskId, receipt.taskId]);
   assert.deepEqual(
     (await readAgentWork("parent", receipt.taskId, session))?.deliveries.map((delivery) => delivery.mode),
-    ["trigger-turn", "wake-worker", "trigger-turn"],
+    ["trigger-turn", "wake-worker"],
   );
 });
 
-test("agent delivery modes preserve mailbox, trigger-turn, and completion queue-only semantics", async () => {
+test("running child input uses mailbox delivery without steering its active Turn", async () => {
   const parent = await fixture();
   const port = testAgentTools(
     { sessionId: "parent", turnId: "turn", attemptEpoch: 1 },
@@ -579,7 +588,7 @@ test("agent delivery modes preserve mailbox, trigger-turn, and completion queue-
   };
 
   await reconcileAgent(parent, receipt.taskId, host);
-  const childTurnId = (await child.load()).view.session.latestTurnId!;
+  assert.ok((await child.load()).view.session.latestTurnId);
   assert.deepEqual(wakes, [receipt.childSessionId]);
 
   await port.send({
@@ -599,23 +608,6 @@ test("agent delivery modes preserve mailbox, trigger-turn, and completion queue-
   assert.equal(queued?.status, "admitted");
   assert.equal(queued?.source && "turnInput" in queued.source, false);
   assert.deepEqual(wakes, [receipt.childSessionId, receipt.childSessionId]);
-
-  await port.send({
-    callId: "followup-call",
-    target: receipt.taskId,
-    message: "continue",
-    mode: "follow-up",
-    context: { runId: "turn", sessionId: "parent" },
-  });
-  await reconcileAgent(parent, receipt.taskId, host);
-  const followup = Object.values((await child.load()).view.deliveries).find(
-    (delivery) =>
-      delivery.parts?.[0]?.kind === "text" &&
-      delivery.parts[0].text.includes("<agent_message ") &&
-      delivery.parts[0].text.includes("continue"),
-  );
-  assert.deepEqual(followup?.source, { turnInput: "follow-up", targetTurnId: childTurnId });
-  assert.deepEqual(wakes, [receipt.childSessionId, receipt.childSessionId, receipt.childSessionId]);
 });
 
 test("child completion is mailbox-only and never wakes an idle parent", async () => {
@@ -772,6 +764,121 @@ test("reconciliation retains the canonical child and retries transient delivery 
   assert.equal(Object.keys((await child.load()).view.turns).length, 1);
 });
 
+test("late child interactions remain owned only by the ChildSession", async () => {
+  const parent = await fixture();
+  const port = testAgentTools(
+    { sessionId: "parent", turnId: "turn", attemptEpoch: 1 },
+    { kick() {} },
+    parent,
+    async () => {},
+  );
+  const receipt = await port.spawn({
+    callId: "spawn-call",
+    taskName: "worker",
+    message: "research",
+    forkTurns: "none",
+    context: { runId: "turn", sessionId: "parent" },
+  });
+  const child = new StoredRuntimeSession(receipt.childSessionId, new MemoryStore());
+  const controller = new AgentTreeController({
+    open: (id) => (id === child.sessionId ? child : parent),
+    parentOf: async () => null,
+    openChild: async () => child,
+    readForkHistory: async () => [],
+    wake: async () => {},
+    findChild: async () => child,
+    cancelTurn: async () => {},
+  });
+
+  await controller.reconcile(parent.sessionId, receipt.taskId);
+  const owner = await bootQueuedOwner(child, () => ({
+    ownerToken: "child-owner",
+    settingsRevision: 1,
+    workspaceGeneration: "workspace",
+  }));
+  assert.ok(owner);
+  const action = { path: "note.md" };
+  const authority = { workspace: "write" };
+  const inputDigest = canonicalDigest(action);
+  const actionDigest = canonicalDigest(action);
+  const authorityDigest = canonicalDigest(authority);
+  await child.transition({ at: "2026-12-02T00:00:01.000Z", commitId: "child-approval" }, () =>
+    transition([
+      {
+        type: "model.requested",
+        data: { modelRunId: "child-model", owner: { turnId: owner.attempt.turnId }, settingsRevision: 1 },
+      },
+      { type: "model.started", data: { attempt: 0, modelId: "model", modelRunId: "child-model" } },
+      {
+        type: "call.requested",
+        data: {
+          callId: "child-write",
+          capability: { kind: "tool", name: "write_file" },
+          catalogRevision: "catalog",
+          executionOwner: "runtime",
+          input: action,
+          inputDigest,
+          ordinal: 0,
+          owner: { modelRunId: "child-model" },
+        },
+      },
+      {
+        type: "interaction.opened",
+        data: {
+          interactionId: "child-approval",
+          subject: { callId: "child-write" },
+          subjectRevision: 1,
+          request: {
+            kind: "approval",
+            prompt: "Allow write_file?",
+            display: "confirmation",
+            options: [
+              { id: "accept", label: "Allow" },
+              { id: "approve-for-session", label: "Allow for session" },
+              { id: "decline", label: "Deny" },
+            ],
+          },
+          audience: { principals: [{ type: "user", id: "user" }] },
+          approvalBinding: {
+            callId: "child-write",
+            inputDigest,
+            actionDigest,
+            authorityDigest,
+            policyRevision: "policy",
+          },
+          approvalPlan: {
+            version: "codex-execution-plan-v3",
+            sessionId: child.sessionId,
+            turnId: owner.attempt.turnId,
+            modelRunId: "child-model",
+            callId: "child-write",
+            tool: { name: "write_file", catalogRevision: "catalog" },
+            inputDigest,
+            action,
+            actionDigest,
+            authority,
+            authorityDigest,
+            policyRevision: "policy",
+            sandboxProfile: "workspace-write",
+            workspaceGeneration: "workspace",
+            hostCapabilityDigest: "capability",
+            executionContractRevision: "codex-execution-contract-v1",
+            effectClass: "write",
+            operationId: "child-write",
+            authorizationMode: "ask-for-approval",
+            environment: { id: "cloud" },
+          },
+        },
+      },
+      { type: "model.settled", data: { modelRunId: "child-model", outcome: "completed" } },
+    ]),
+  );
+  const parentView = (await parent.load()).view;
+  assert.equal(parentView.interactions["child-approval"], undefined);
+  assert.equal((await child.load()).view.interactions["child-approval"]?.status, "open");
+  await controller.close();
+});
+
 test("child result settlement idles the durable Task exactly once", async () => {
   const session = await fixture();
   const port = testAgentTools(
@@ -848,6 +955,17 @@ test("follow-up resumes the same ChildSession after an assignment completed", as
   assert.ok(first);
   assert.equal(await publishAgentCompletion(first, { outcome: "completed", output: { text: "first" } }, session), true);
 
+  await assert.rejects(
+    port.send({
+      callId: "send-call",
+      target: receipt.taskId,
+      message: "late ordinary message",
+      mode: "queue",
+      context: { runId: "turn", sessionId: "parent" },
+    }),
+    /send_message requires delegated task .* to be running; use followup_task/,
+  );
+
   assert.deepEqual(
     await port.send({
       callId: "followup-call",
@@ -872,6 +990,77 @@ test("follow-up resumes the same ChildSession after an assignment completed", as
   assert.equal(view.tasks[receipt.taskId]?.status, "idle");
   assert.equal(Object.values(view.deliveries).filter((delivery) => "taskId" in (delivery.source ?? {})).length, 2);
   assert.deepEqual(kicked, [receipt.taskId, receipt.taskId]);
+});
+
+test("an immediate idle-to-follow-up transition installs a fresh child watcher", async () => {
+  const parent = await fixture();
+  const child = new StoredRuntimeSession("child", new MemoryStore());
+  const host: AgentTreeHost = {
+    open: () => parent,
+    parentOf: async () => null,
+    openChild: async () => child,
+    readForkHistory: async () => [],
+    findChild: async () => child,
+    wake: async () => {
+      await bootQueuedOwner(child, () => ({
+        ownerToken: "child-owner",
+        settingsRevision: 1,
+        workspaceGeneration: "workspace",
+      }));
+    },
+    cancelTurn: async () => {},
+  };
+  const controller = new AgentTreeController<Record<string, unknown>>(host);
+  const port = controller.tools({ sessionId: "parent", turnId: "turn", attemptEpoch: 1 }, parent);
+  const receipt = await port.spawn({
+    callId: "spawn-call",
+    taskName: "worker",
+    message: "research",
+    forkTurns: "none",
+    context: { runId: "turn", sessionId: "parent" },
+  });
+  const firstTurnId = await eventually(
+    async () => (await child.load()).view.session.latestTurnId,
+    (value): value is string => typeof value === "string",
+  );
+  assert.ok(firstTurnId);
+  await settleOwnedTurn(
+    child,
+    { turnId: firstTurnId, attemptEpoch: 1 },
+    { status: "completed", position: (await child.load()).position, reply: [] },
+  );
+  await eventually(
+    async () => (await parent.load()).view.tasks[receipt.taskId]?.status,
+    (value) => value === "idle",
+  );
+
+  await port.send({
+    callId: "followup-call",
+    target: receipt.taskId,
+    message: "continue",
+    mode: "follow-up",
+    context: { runId: "turn", sessionId: "parent" },
+  });
+  const secondTurnId = await eventually(
+    async () => (await child.load()).view.session.latestTurnId,
+    (value): value is string => typeof value === "string" && value !== firstTurnId,
+  );
+  assert.ok(secondTurnId);
+  await settleOwnedTurn(
+    child,
+    { turnId: secondTurnId, attemptEpoch: 1 },
+    { status: "completed", position: (await child.load()).position, reply: [] },
+  );
+  await eventually(
+    async () => (await parent.load()).view.tasks[receipt.taskId]?.status,
+    (value) => value === "idle",
+  );
+  assert.equal(
+    Object.values((await parent.load()).view.deliveries).filter((delivery) => "taskId" in (delivery.source ?? {}))
+      .length,
+    2,
+  );
+  await controller.close();
 });
 
 test("wait_agent observes persisted activity and otherwise reaches its timeout", async () => {

@@ -605,7 +605,7 @@ test("PostgreSQL replays only the physical owner admitted by this response", { s
   const journal = new PostgresRuntimeSessionJournal();
   const session = new StoredRuntimeSession(sessionId, journal);
   const at = new Date().toISOString();
-  const requester = { principalId: "user", channel: "chat" };
+  const requester = { principal: { type: "user" as const, id: "user" }, channel: "chat" };
   await journal.createSession({
     sessionId,
     settings: {
@@ -665,7 +665,10 @@ test("PostgreSQL replays only the physical owner admitted by this response", { s
       return { interactionId, idempotencyKey: interactionId, subjectRevision: 1, value: { text: "yes" } };
     };
     const live = await question(0, "live");
-    const refused = await submitSessionInteractionResponse(sessionId, live, { ...requester, principalId: "outsider" });
+    const refused = await submitSessionInteractionResponse(sessionId, live, {
+      ...requester,
+      principal: { type: "user", id: "outsider" },
+    });
     assert.equal(refused.outcome, "refused");
     assert.equal(refused.token, null);
     const answered = await submitSessionInteractionResponse(sessionId, live, requester);

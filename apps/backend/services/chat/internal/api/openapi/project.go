@@ -351,14 +351,20 @@ func Equivalent(left, right []byte) bool {
 func productName(value string) string {
 	const sourceSessionCamel = "__RUNTIME_OWNER_CAMEL__"
 	const sourceSessionSnake = "__RUNTIME_OWNER_SNAKE__"
+	const parentSessionCamel = "__RUNTIME_PARENT_CAMEL__"
+	const parentSessionSnake = "__RUNTIME_PARENT_SNAKE__"
 	value = strings.ReplaceAll(value, "sourceSessionId", sourceSessionCamel)
 	value = strings.ReplaceAll(value, "source_session_id", sourceSessionSnake)
+	value = strings.ReplaceAll(value, "parentSessionId", parentSessionCamel)
+	value = strings.ReplaceAll(value, "parent_session_id", parentSessionSnake)
 	value = strings.ReplaceAll(value, "Sessions", "Conversations")
 	value = strings.ReplaceAll(value, "Session", "Conversation")
 	value = strings.ReplaceAll(value, "sessionId", "conversationId")
 	value = strings.ReplaceAll(value, "session_id", "conversation_id")
 	value = strings.ReplaceAll(value, sourceSessionCamel, "sourceSessionId")
-	return strings.ReplaceAll(value, sourceSessionSnake, "source_session_id")
+	value = strings.ReplaceAll(value, sourceSessionSnake, "source_session_id")
+	value = strings.ReplaceAll(value, parentSessionCamel, "parentSessionId")
+	return strings.ReplaceAll(value, parentSessionSnake, "parent_session_id")
 }
 
 func projectRuntimeContract(value any) any {

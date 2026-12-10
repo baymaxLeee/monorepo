@@ -151,7 +151,6 @@ export function openInteractions(
         const call = view.calls[about.callId];
         return (
           ("callId" in row.subject && row.subject.callId === about.callId) ||
-          row.origin?.call?.callId === about.callId ||
           (call?.taskId !== undefined && interactionOwner(view, row).taskId === call.taskId)
         );
       }
@@ -235,16 +234,7 @@ export function waiting(view: SessionView, turnId: string): Waiting | undefined 
   if (unread) return { on: "session" };
   const interactions = Object.values(view.interactions);
   const about = (outcome: (row: InteractionRow) => boolean) =>
-    new Set(
-      interactions.flatMap((row) =>
-        !outcome(row)
-          ? []
-          : [
-              ...("callId" in row.subject ? [row.subject.callId] : []),
-              ...(row.origin?.call === undefined ? [] : [row.origin.call.callId]),
-            ],
-      ),
-    );
+    new Set(interactions.flatMap((row) => (!outcome(row) ? [] : "callId" in row.subject ? [row.subject.callId] : [])));
   const asked = about((row) => row.status === "open");
   for (const callId of asked) {
     let owner = view.calls[callId]?.owner;
@@ -311,13 +301,7 @@ function heardBack(view: SessionView, row: InteractionRow): boolean {
 export function ownApproval(view: SessionView, callId: string): InteractionRow | undefined {
   let found: InteractionRow | undefined;
   for (const row of Object.values(view.interactions)) {
-    if (
-      row.request.kind === "approval" &&
-      row.origin === undefined &&
-      "callId" in row.subject &&
-      row.subject.callId === callId
-    )
-      found = row;
+    if (row.request.kind === "approval" && "callId" in row.subject && row.subject.callId === callId) found = row;
   }
   return found;
 }

@@ -10,6 +10,7 @@ import { useChatImageSource } from "../hooks/useChatImageSource";
 import type {
   InteractionPresentationBinding,
   InteractionResponseController,
+  InteractionResponsePresentationState,
 } from "../hooks/useInteractionResponseController";
 import type { ChatUIMessage } from "../lib/chat-message";
 import { conversationFileIdFromFilePart, documentIdFromFilePart, inlineFileUrl } from "../lib/file-parts";
@@ -25,6 +26,7 @@ type ChatMessagePartProps = {
   sources: SourceItem[];
   partIndex: number;
   conversationId: string;
+  delegatedParentSessionId?: string;
   streaming: boolean;
   variant: "user" | "assistant";
   onOpenArtifact?: (documentId: string) => void;
@@ -35,7 +37,8 @@ type ChatMessagePartProps = {
   resolveSourceHref?: (source: SourceItem) => string | undefined;
   resolveSourceAction?: (source: SourceItem) => (() => Promise<void>) | undefined;
   onOpenImage: (partIndex: number) => void;
-  interactionBinding?: InteractionPresentationBinding;
+  interactionBindings?: readonly InteractionPresentationBinding[];
+  interactionResponseState?: InteractionResponsePresentationState;
   interactionController?: InteractionResponseController;
 };
 
@@ -68,6 +71,7 @@ export const ChatMessagePart = memo(function ChatMessagePart({
   sources,
   partIndex,
   conversationId,
+  delegatedParentSessionId,
   streaming,
   variant,
   onOpenArtifact,
@@ -78,7 +82,8 @@ export const ChatMessagePart = memo(function ChatMessagePart({
   resolveSourceHref,
   resolveSourceAction,
   onOpenImage,
-  interactionBinding,
+  interactionBindings,
+  interactionResponseState,
   interactionController,
 }: ChatMessagePartProps) {
   if (part.type === "reasoning") {
@@ -250,8 +255,10 @@ export const ChatMessagePart = memo(function ChatMessagePart({
       >
         <ToolPartView
           conversationId={conversationId}
+          delegatedParentSessionId={delegatedParentSessionId}
           part={part}
-          interactionBinding={interactionBinding}
+          interactionBindings={interactionBindings}
+          interactionResponseState={interactionResponseState}
           interactionController={interactionController}
         />
       </Suspense>
@@ -269,6 +276,7 @@ function sameMessagePartProps(previous: ChatMessagePartProps, next: ChatMessageP
     shallowEqualSnapshotList(previous.sources, next.sources) &&
     previous.partIndex === next.partIndex &&
     previous.conversationId === next.conversationId &&
+    previous.delegatedParentSessionId === next.delegatedParentSessionId &&
     previous.streaming === next.streaming &&
     previous.variant === next.variant &&
     previous.onOpenArtifact === next.onOpenArtifact &&
@@ -279,7 +287,8 @@ function sameMessagePartProps(previous: ChatMessagePartProps, next: ChatMessageP
     previous.resolveSourceHref === next.resolveSourceHref &&
     previous.resolveSourceAction === next.resolveSourceAction &&
     previous.onOpenImage === next.onOpenImage &&
-    previous.interactionBinding === next.interactionBinding &&
+    previous.interactionBindings === next.interactionBindings &&
+    previous.interactionResponseState === next.interactionResponseState &&
     previous.interactionController === next.interactionController
   );
 }

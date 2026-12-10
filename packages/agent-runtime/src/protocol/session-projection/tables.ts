@@ -245,7 +245,6 @@ export interface InteractionRow extends Introduced, Ended {
   readonly approvalPlan?: InteractionOpenedData["approvalPlan"];
   readonly permissionBinding?: InteractionOpenedData["permissionBinding"];
   readonly expiresAt?: string;
-  readonly origin?: InteractionOpenedData["origin"];
   readonly audience?: InteractionOpenedData["audience"];
   readonly status: "open" | "settled";
   readonly outcome?: InteractionOutcome;

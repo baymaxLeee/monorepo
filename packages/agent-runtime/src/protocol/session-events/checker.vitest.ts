@@ -372,7 +372,7 @@ describe("createStreamChecker", () => {
       scope: run,
       type: "call.requested",
     });
-    const asked = (callId: string, interactionId: string, origin?: object) => {
+    const asked = (callId: string, interactionId: string) => {
       const action = { command: "deploy" };
       const authority = { network: false };
       return {
@@ -392,7 +392,6 @@ describe("createStreamChecker", () => {
             workspaceGeneration: "workspace-1",
           },
           interactionId,
-          ...(origin !== undefined && { origin }),
           audience: { principals: [{ id: "user", type: "user" }] },
           request: { kind: "approval", prompt: "Deploy?" },
           subject: { callId },
@@ -532,11 +531,6 @@ describe("createStreamChecker", () => {
           [...settled("i_1", "accepted"), started("c_0", { interactionId: "i_1" })],
         ),
       ).toEqual([]);
-    });
-
-    it("leaves a relayed approval to the child that asked", () => {
-      const origin = { interactionId: "child_i", sessionId: "child" };
-      expect(rules([requested("c_0"), asked("c_0", "i_0", origin)], [started("c_0")])).toEqual([]);
     });
   });
 

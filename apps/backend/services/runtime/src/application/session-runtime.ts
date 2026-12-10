@@ -10,9 +10,11 @@ import {
   subjectTurn,
   StoredRuntimeSession,
   type AuthorizationMode,
+  type Principal,
   importSessionFork,
   importedSessionHistory,
   type ResponseValue,
+  type RuntimeInteractionPresentationBinding,
   type RuntimeTurnAttemptRecord,
   type RuntimeTurnAttemptOwnership,
   type SessionView,
@@ -124,6 +126,7 @@ export interface InteractionPresentationBinding {
   subject_revision: number;
   idempotency_key: string;
   status: "open" | "settled";
+  request: RuntimeInteractionPresentationBinding["request"];
   approval_options?: {
     accept_option_id: string;
     decline_option_id: string;
@@ -206,6 +209,7 @@ export function projectInteractionBindings(sessionId: string, view: SessionView)
     subject_revision: binding.subjectRevision,
     idempotency_key: binding.idempotencyKey,
     status: binding.status,
+    request: binding.request,
     ...(binding.approvalOptions === undefined
       ? {}
       : {
@@ -231,7 +235,7 @@ export async function admitSessionInteractionResponse(input: {
     value?: ResponseValue;
   };
   delivery: {
-    principal: { id: string; type: "user" };
+    principal: Principal;
     source: { channel: string };
   };
   selectOwner(input: { turnId: string; position: number }): Promise<InteractionOwner> | InteractionOwner;
@@ -276,7 +280,7 @@ export async function submitSessionInteractionResponse(
     idempotencyKey: string;
     value?: ResponseValue;
   },
-  responder: { principalId: string; channel: string },
+  responder: { principal: Principal; channel: string },
 ) {
   await getSessionRecord(sessionId);
   const session = runtimeSession(sessionId);
@@ -286,7 +290,7 @@ export async function submitSessionInteractionResponse(
       session,
       command,
       delivery: {
-        principal: { id: responder.principalId, type: "user" },
+        principal: responder.principal,
         source: { channel: responder.channel },
       },
       selectOwner: async ({ turnId, position }) => {

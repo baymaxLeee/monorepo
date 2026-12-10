@@ -23,7 +23,7 @@ import { PageToolSession, type ClientToolExecutor } from "../lib/page-tools";
 import { nextSessionSettingsNotice } from "../lib/runtime-status";
 import { createConversationTransport } from "../lib/transport";
 import { useChatStore } from "../store/useChatStore";
-import { useInteractionResponseController, type SubmitInteractionResponse } from "./useInteractionResponseController";
+import { type SubmitInteractionResponse, useInteractionResponseController } from "./useInteractionResponseController";
 
 function isRunning(status: Chat<ChatUIMessage>["status"]) {
   return status === "streaming" || status === "submitted";
@@ -173,6 +173,52 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
           }
         },
         onData: (dataPart) => {
+          if (dataPart.type === "data-interaction-binding") {
+            const binding = dataPart.data;
+            setDetail((current) => {
+              if (current?.id !== id) return current;
+              const remaining = current.interaction_bindings.filter(
+                (candidate) =>
+                  candidate.source_session_id !== binding.sourceSessionId ||
+                  candidate.interaction_id !== binding.interactionId ||
+                  candidate.subject_revision !== binding.subjectRevision ||
+                  candidate.idempotency_key !== binding.idempotencyKey,
+              );
+              if (binding.status === "settled") {
+                return remaining.length === current.interaction_bindings.length
+                  ? current
+                  : { ...current, interaction_bindings: remaining };
+              }
+              return {
+                ...current,
+                interaction_bindings: [
+                  ...remaining,
+                  {
+                    source_session_id: binding.sourceSessionId,
+                    assistant_message_id: binding.assistantMessageId,
+                    tool_call_id: binding.toolCallId,
+                    interaction_id: binding.interactionId,
+                    subject_revision: binding.subjectRevision,
+                    idempotency_key: binding.idempotencyKey,
+                    status: binding.status,
+                    request: binding.request,
+                    ...(binding.approvalOptions === undefined
+                      ? {}
+                      : {
+                          approval_options: {
+                            accept_option_id: binding.approvalOptions.acceptOptionId,
+                            decline_option_id: binding.approvalOptions.declineOptionId,
+                            ...(binding.approvalOptions.sessionOptionId === undefined
+                              ? {}
+                              : { session_option_id: binding.approvalOptions.sessionOptionId }),
+                          },
+                        }),
+                  },
+                ],
+              };
+            });
+            return;
+          }
           if (dataPart.type === "data-model-retry") {
             setModelRetry(dataPart.data.state === "recovered" ? null : dataPart.data);
             return;
@@ -320,6 +366,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
           subjectRevision: binding.subject_revision,
           idempotencyKey: binding.idempotency_key,
           status: binding.status,
+          request: binding.request,
           approvalOptions: binding.approval_options && {
             acceptOptionId: binding.approval_options.accept_option_id,
             declineOptionId: binding.approval_options.decline_option_id,
@@ -329,20 +376,6 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
       ),
     [detail?.id, detail?.interaction_bindings, id],
   );
-
-  const refreshApprovalBindings = useCallback(async () => {
-    try {
-      const next = await getConversation(id, { skipErrorNotify: true });
-      if (connectedChatRef.current !== chat) return;
-      setDetail((current) =>
-        current?.id === id && current.revision <= next.revision
-          ? { ...current, revision: next.revision, interaction_bindings: next.interaction_bindings }
-          : current,
-      );
-    } catch (error) {
-      if (connectedChatRef.current === chat) setIssue({ kind: "connection", message: getErrorMessage(error) });
-    }
-  }, [id, chat]);
 
   const submitResponse = useCallback<SubmitInteractionResponse>(
     async (command) => {
@@ -638,7 +671,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
   return {
     chat,
     interactionController,
-    refreshApprovalBindings,
+    submitInteractionResponse: submitResponse,
     resumeOnLoad,
     detail,
     loading,

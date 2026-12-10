@@ -91,7 +91,7 @@ vi.mock("@repo/ai-elements/conversation", async (importOriginal) => ({
         {composer(null)}
         <button
           onClick={() => {
-            const binding = interactionController?.bindingFor("assistant", "shell");
+            const binding = interactionController?.bindingsFor("assistant", "shell")[0];
             if (interactionController && binding) void interactionController.submit(binding, { optionId: "allow" });
           }}
         >
@@ -303,6 +303,7 @@ test("executes an Agent UI client tool and continues the waiting native turn", a
             subjectRevision: 2,
             idempotencyKey: "response",
             status: "open",
+            request: { kind: "client-result", prompt: "Run the requested client tool." },
           },
         ],
       },
@@ -311,6 +312,7 @@ test("executes an Agent UI client tool and continues the waiting native turn", a
   await waitFor(() => expect(execute).toHaveBeenCalledWith("snapshot", {}, expect.any(Object)));
   await waitFor(() =>
     expect(submitInteractionResponse).toHaveBeenCalledWith({
+      sourceSessionId: "local",
       interactionId: "interaction",
       subjectRevision: 2,
       idempotencyKey: "response",
@@ -629,6 +631,11 @@ test("shared tool approval submits the projected interaction response", async ()
           subjectRevision: 4,
           idempotencyKey: "response",
           status: "open",
+          request: {
+            kind: "approval",
+            prompt: "Allow touch marker.txt?",
+            display: "confirmation",
+          },
           approvalOptions: { acceptOptionId: "allow", declineOptionId: "deny" },
         },
       ]}
@@ -638,6 +645,7 @@ test("shared tool approval submits the projected interaction response", async ()
   fireEvent.click(screen.getByText("共享授权"));
   await waitFor(() =>
     expect(submitInteractionResponse).toHaveBeenCalledWith({
+      sourceSessionId: "local",
       interactionId: "interaction",
       subjectRevision: 4,
       idempotencyKey: "response",
@@ -651,7 +659,7 @@ test("provides the shared interaction controller while the native turn is waitin
   render(<LocalSession bridge={f.bridge} initial={f.sessionSnapshot} transport={f.transport} />);
 
   expect(sessionViewApi.interactionController).not.toBeNull();
-  expect(sessionViewApi.interactionController?.bindingFor("assistant", "shell")).toBeUndefined();
+  expect(sessionViewApi.interactionController?.bindingsFor("assistant", "shell")).toEqual([]);
 });
 
 test("runtime recovery reloads persisted state and navigation only detaches", async () => {
@@ -716,6 +724,7 @@ test("stopping the native turn also aborts its page permission and suppresses co
           subjectRevision: 1,
           idempotencyKey: "response",
           status: "open",
+          request: { kind: "client-result", prompt: "Run the requested browser action." },
         },
       ]}
       submitInteractionResponse={submitInteractionResponse}

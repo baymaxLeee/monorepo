@@ -87,7 +87,7 @@ Host completed evidence 必须同时保存 raw output 与冻结后的 `modelOutp
 - local shell/file/plugin/media tool 使用上述完整链路；
 - delegation 等 journal-native control 直接通过 Session machine 提交语义事实，不伪造物理 Attempt/Effect；`wait_agent` 与 `interrupt_agent` 统一记录为 `control` capability；
 - client tool 的 frozen plan、Attempt、Effect dispatch 与 Interaction 原子准入，结构化 response 原子结算；
-- root-only client capability（当前为 `ask_user` 与 UI `snapshot/query/act`）只暴露给 root Agent，并在 ModelRun 结果准入再次校验；child 的语义阻塞或 UI 操作通过 mailbox 询问 parent，不直接创建 client Interaction。`ask_user` 是 question Interaction，不创建执行 Attempt。
+- root-only client capability（当前为 `ask_user` 与 `snapshot/query/act`）只暴露给 root Agent，并在 ModelRun 结果准入再次校验。child 通过 Codex `send_message` 向 parent 提问后结束当前 Turn；parent 需要用户判断时由 root 自己调用 `ask_user`，其 Call 在 root Session 原子创建 question Interaction 且不创建 Attempt。child idle 后，答案通过 `followup_task` 在同一 ChildSession 开启新 Turn；普通语义问题不创建 child Interaction，也不挂住旧 Turn。
 
 同一 ModelRun 内明确声明 parallelizable 的 Calls 可以并行；每个结果独立提交，下一 ModelRun 等待整个批次 terminal 或显式转为 detached task。
 
@@ -114,5 +114,5 @@ Context Engine 在采样前验证 checkpoint 的 history/instruction/catalog/wor
 - fresh-vs-existing operation admission 与 terminal owner fencing；
 - sandbox denial 不自动重放；retained stdin/poll 及时观察 cancellation；
 - Cloud/Desktop 共用同一 factory、catalog、Interaction 和结果语义；
-- root-only client capability 的 catalog 与结果 admission 双重约束；child/grandchild approval 能从 root 页面响应但只结算 source Session，tree 外 source 被拒绝；
+- root-only client capability 的 catalog 与结果 admission 双重约束；child/grandchild execution Interaction 只存在于 source Session stream，response receipt 只结算一次 source Session，tree 外 source 被拒绝；
 - sampling、recovery 与 compaction 从同一 frozen model output 重建历史。

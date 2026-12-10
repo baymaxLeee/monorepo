@@ -175,7 +175,8 @@ vi.mock("../../components/ChatMessageView", () => ({
               key={part.toolCallId}
               part={part}
               interactionController={interactionController}
-              interactionBinding={interactionController?.bindingFor(message.id, part.toolCallId)}
+              interactionBindings={interactionController?.bindingsFor(message.id, part.toolCallId)}
+              interactionResponseState={interactionController?.responseStateFor(message.id, part.toolCallId)}
             />
           ))}
       </div>
@@ -509,6 +510,7 @@ test.each([
         subject_revision: 2,
         idempotency_key: "response-key",
         status: "open",
+        request: { kind: call === "approval" ? "approval" : "question", prompt: "Continue?" },
         ...(call === "approval" && {
           approval_options: { accept_option_id: "accept-once", decline_option_id: "reject-once" },
         }),
@@ -527,6 +529,13 @@ test.each([
     );
     expect(state.resumeStream).toHaveBeenCalledOnce();
     expect(screen.queryByRole("button", { name: button })).toBeNull();
+    expect(screen.queryByRole("status", { name: "正在加载问题" })).toBeNull();
+    expect(
+      screen
+        .getByRole("button", { name: call === "ask" ? /ask_user\s*已回答/ : /bash\s*已处理/ })
+        .getAttribute("aria-expanded"),
+    ).toBe("false");
+    expect(screen.queryByText("当前客户端不能处理此工具授权。")).toBeNull();
     expect(state.respond).toHaveBeenCalledOnce();
   },
 );

@@ -15,5 +15,5 @@ export type {
 
 export function getDesktopBridge(): DesktopBridge | null {
   const bridge = (globalThis as typeof globalThis & { desktop?: DesktopBridge }).desktop;
-  return bridge?.version === 14 ? bridge : null;
+  return bridge?.version === 15 ? bridge : null;
 }

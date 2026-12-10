@@ -118,7 +118,7 @@ canonical journal 与 bounded model projection 分离。每次 ModelRun 从权�
 4. skills、memory、时间与 execution environment 等动态 world state；
 5. journal 投影、附件、当前 Turn 输入与必要的 compaction replacement。
 
-这些 section 只由 shared Runtime 的 `InstructionPlan` 排序、渲染、diff 和 digest。Cloud 与 Desktop 只提交结构化输入和当前 `SessionView`，不得复制 policy、拼接 host-private prompt 或维护第二套 role 判定。新 Turn 按当时发布的策略和 Turn 开始日期生成指令；首个完整 boundary 及后续 boundary 的 `snapshot.execution.instructions` 只存内置策略段和日期段。恢复从这些冻结段与重新授权的模型、技能、memory 和执行环境重建文本，再核对完整指令摘要；切换模型或授权模式时，下一次模型调用更新对应动态段。阻塞性选择通过 question Interaction 在同一 Turn 内收集并继续。
+这些 section 只由 shared Runtime 的 `InstructionPlan` 排序、渲染、diff 和 digest。Cloud 与 Desktop 只提交结构化输入和当前 `SessionView`，不得复制 policy、拼接 host-private prompt 或维护第二套 role 判定。新 Turn 按当时发布的策略和 Turn 开始日期生成指令；首个完整 boundary 及后续 boundary 的 `snapshot.execution.instructions` 只存内置策略段和日期段。恢复从这些冻结段与重新授权的模型、技能、memory 和执行环境重建文本，再核对完整指令摘要；切换模型或授权模式时，下一次模型调用更新对应动态段。只有 root 可为自己的 `ask_user` Call 创建 question Interaction；child 的普通语义问题走 agent mailbox，并在后续新 Turn 获得答案。
 
 无指令快照的历史完整 boundary 由 shared Runtime 按历史策略和可能的宿主日期重建，仅接受完整摘要匹配的文本。下一次写完整 boundary 即持久化冻结段；可从最新完整 boundary 的 `execution.instructions` 检查迁移状态。待所有受支持宿主中仍可恢复的 Turn 都已拥有冻结段或终结后，移除 digest-only 重建和历史策略数据。工具的使用条件、参数语义和生命周期约束属于唯一 tool manifest，不在 system prompt 再维护一份近似说明。workspace、tool output、memory 和检索内容默认是数据，不能通过 markup 注入为 authority instructions。
 
@@ -138,7 +138,7 @@ compaction 只替换 model projection，不删除 canonical history。每个模�
 
 - provider tools：由 provider/AI SDK 完成，例如原生 web search；
 - local tools：由 Runtime executor 执行，例如 Bash、文件、artifact、host plugin；
-- client tools：只进入 root Agent 的 model catalog，由受信浏览器能力完成；frozen plan、Attempt、claimed/dispatched Effect 与 client-result Interaction 必须在一个 Runtime commit 原子准入，request/result 仍由 journal 结算。ChildSession 在 catalog projection 和 ModelRun result admission 两处都拒绝这类 capability。
+- UI client tools：只进入 root Agent 的 model catalog，由受信浏览器能力完成；frozen plan、Attempt、claimed/dispatched Effect 与 client-result Interaction 必须在一个 Runtime commit 原子准入，request/result 仍由 journal 结算。ChildSession 在 catalog projection 和 ModelRun result admission 两处都拒绝 UI capability。`ask_user` 同样只由 root Agent 发起；它在 root Session 持有自己的 question Interaction，且不创建 Attempt/Effect。
 
 `ask_user` 是 question Interaction；`request_permissions` 是主动 PermissionGrant 请求。二者都不能替代精确 ToolCall approval。
 
@@ -146,7 +146,7 @@ compaction 只替换 model projection，不删除 canonical history。每个模�
 
 模型与工具继续投影为官方 AI SDK UIMessage parts；自定义 `data-*` 只表达官方原语没有覆盖的持久产品事实，并遵守 [Chat UIMessage stream contract](../../schemas/streaming/chat-uimessage-stream.md)。
 
-一个逻辑 Turn 对应一个稳定 assistant UIMessage 容器。时间线保留各次采样的过程输出，Turn 终结直接提交当前投影的 reply。Call 的 requested/started/settled 和 Interaction 的 opened/settled 是 durable facts；运行中的 token 与 tool-input preview 只存在于 AI SDK live stream。重连先读取当前 materialized live snapshot，进程恢复则只从 journal 重建已提交状态；客户端不能覆盖服务器已提交的 tool part 或 `toolCallId`。
+一个逻辑 Turn 对应一个稳定 assistant UIMessage 容器。时间线保留各次采样的过程输出，Turn 终结直接提交当前投影的 reply。Call 的 requested/started/settled 和 Interaction 的 opened/settled 是 durable facts；运行中的 token 与 tool-input preview 只存在于 AI SDK live stream。重连先读取当前 materialized live snapshot，进程恢复则只从 journal 重建已提交状态；客户端不能覆盖服务器已提交的 tool part 或 `toolCallId`。每个 ChildSession 另有 source-owned journal cursor stream；root 页面通过 Session tree 授权递归订阅，在同一 Subagent 卡片复用主消息 renderer 展示多次 child Turn。child transcript 不复制到 parent journal 或 parent 模型上下文。
 
 页面切换只释放订阅；显式 Stop 才取消 Turn。早到、重复或属于旧 attempt 的 settlement 必须幂等拒绝或返回原结果。
 
@@ -156,11 +156,11 @@ compaction 只替换 model projection，不删除 canonical history。每个模�
 
 delegation 是父 Call 创建的 Session-owned Task actor 与 ChildSession，ChildSession 使用同一 Runtime 状态机、context 和 executor；它不创建可配置 Agent/Bot 产品模型，也不把 actor 生命周期挂在创建它的 Turn 上。ChildSession 默认继承父 Host 已冻结的 workspace、provider、授权策略、plugin/skill snapshot 和执行环境，因而可以独立调研、review、编辑和验证。root/child role 是 shared instruction plan 中由 journal facts 选择的稳定 section，禁止用 research-only allowlist 把 child 降格成第二套 harness。
 
-需要 Root 页面 client dispatcher 的工具不进入 child 模型目录。`ask_user` 与 UI `snapshot/query/act` 都属于 root-only client capability；child 的语义问题或 UI 操作先用 `send_message` 询问 parent，parent 能裁决或操作就直接回信，只有 root 无法裁决时才由 root 建立 question Interaction。目录投影和 ModelRun 结果准入都执行该限制，Code Mode 或伪造 ToolCall 不能让 child 创建 client Interaction。child 的执行审批由 Runtime execution policy 产生，仍由其自身 Session/Call 持有，只把审批卡投影到 root 产品页面；用户响应以 root Session 作为 tree authorization boundary，并以强制的 source Session identity 回写和恢复真正 owner，禁止把 Interaction 复制到 parent journal。
+需要 Root 页面 client dispatcher 的 UI `snapshot/query/act` 和 `ask_user` 不进入 child 模型目录；目录投影和 ModelRun 结果准入都执行该限制。child 需要判断时通过 Codex `send_message` 向 parent 发送普通协作消息，然后完成当前 assignment 并进入 idle；parent 能决定时直接形成答案，需要用户决定时由 root 自己调用 `ask_user`。获得答案后只能用 `followup_task` 在同一 ChildSession 创建新 Turn，不能为等待普通答案挂住旧 child Turn，也不能用 Interaction 或专用回复工具承载它。approval、permission、sign-in、network approval 和 budget 等绑定具体执行 Call 的 blocking Interaction 仍由 source child Session 持有并挂起原 Turn。root 页面通过独立 child stream 展示并响应它；响应精确携带 `{sourceSessionId, interactionId}`，以 root Session 校验 tree authorization 后直接在 source Session 结算，不创建 parent mirror。
 
 只要委派有望保护当前推理所需的上下文、提高结果质量或缩短完成时间，发起委派的 agent 就应主动使用模型工具目录中直接可见的 spawn_agent，说明交付物、上下文和写入范围，并继续自己的关键路径。若预计要筛查大量日志、文件或搜索结果，而父 agent 只需要结论，应在读取前以 fork_turns=none 派发；child 在独立上下文内筛选材料，只回传结论、可定位的关键证据和影响判断的不确定性。需要已有上下文的后续任务复用原 child。此判断由共享角色指令负责；工具清单描述实际调用契约。恢复使用受 root/child 约束后的完整目录摘要校验。共享协议不设置固定的 child 数量或 active-Turn 门禁；模型可以在同一步签发多个独立 `spawn_agent` Call，Host 的物理资源背压不能改写 durable admission、tree 或 mailbox 语义。若未来增加 Program 调用预算或执行池并发，它们分别属于 Eve-style Program policy 和 Host execution admission，不能伪装成 Agent tree 限额。递归深度等减法必须是 shared policy，并由 Cloud/Desktop 同一组契约测试证明。
 
-`spawn_agent` 在父 Session 的同一次提交中记录 Task、ChildSession、首个 `child.sent` 和 Call 回执；task name 在一个 Session 内必须唯一，寻址歧义 fail closed。回执只证明 durable acceptance，不等待 child 终态，也不是 preliminary tool output。共享 `AgentTreeController` 把首个请求投影为带 task、parent provenance 的 `<agent_assignment>` framework message，后续跨 agent 输入投影为 `<agent_message>`；`fork_turns=none` 不导入父对话，`fork_turns=all` 只导入 `child.opened` 前的冻结前缀。`send_message` 是 ordinary mailbox message，active child 在下一安全边界消费，idle child 启动一个 worker Turn；`followup_task` 在 active child 上形成 follow-up steering，在 idle child 上启动一个新 Turn；interrupt 显式取消当前 child work。
+`spawn_agent` 在父 Session 的同一次提交中记录 Task、ChildSession、首个 `child.sent` 和 Call 回执；task name 在一个 Session 内必须唯一，寻址歧义 fail closed。回执只证明 durable acceptance，不等待 child 终态，也不是 preliminary tool output。共享 `AgentTreeController` 把首个请求投影为带 task、parent provenance 的 `<agent_assignment>` framework message，后续跨 agent 输入统一使用普通 agent mailbox envelope；执行型 blocking Interaction 的 request 与 source identity 只存在于 source journal/stream，不编码进协作消息或专用 XML 协议。`fork_turns=none` 不导入父对话，`fork_turns=all` 只导入 `child.opened` 前的冻结前缀。`send_message` 只向 running child 的活动 Turn 投递 ordinary mailbox message；它在已准入后恰逢 child idle 时可以由 WakeWorker 可靠唤醒，但调用方不能把它当作 idle continuation。`followup_task` 只接受 idle Task，以 `TriggerTurn/NewTask` 在同一 ChildSession 启动新 Turn。interrupt 显式取消当前 child work。
 
 每个 Cloud Runtime 宿主和 Desktop manager 各持有一个 AgentTreeController。工具调用、启动恢复和周期扫描共享它；同一个 Task 同时最多有一个 reconciliation 或退避等待，运行中到达的新 Delivery 在随后一轮读取。宿主关闭时停止接收调度，取消退避并等待在途 reconciliation 退出；瞬时 reconcile 失败保留 canonical child 与 scheduled state，按有界退避重试，不能用 `load(new) -> delete` 清理可能已被另一 owner 启动的 child。跨实例或重启允许重复 reconcile，但 journal commit identity、child Delivery identity 和 physical Turn admission 必须把它们收敛到同一 durable child、一次 active owner 与一次 completion。子 assignment 结束只向父 mailbox QueueOnly 投递一个 typed `<task_result>` framework message，不主动制造父 Turn，也不复用 spawn Call 的 tool output channel。一次 assignment 完成只把 Task 持久化为 `idle`，后续 `followup_task` 以 `task.resumed + child.sent` 原子复用同一个 ChildSession；只有显式终止 actor 或 Session tree 终结才写 `task.ended`。父上下文只接收有界进度和每次 assignment 的最终结果，不能把 ChildSession 完整 transcript 再复制回父模型。
 

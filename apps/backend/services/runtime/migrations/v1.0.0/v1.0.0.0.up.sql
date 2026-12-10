@@ -77,6 +77,7 @@ CREATE TABLE public.session_deliveries (
     turn_id text,
     parts_json jsonb,
     history_json jsonb,
+    request_digest text,
     outcome text,
     reason text,
     started_at timestamptz NOT NULL,
@@ -201,7 +202,6 @@ CREATE TABLE public.session_calls (
     task_id text,
     outcome text,
     terminal_attempt_id text,
-    output_of_call_id text,
     error_json jsonb,
     reason text,
     cause_json jsonb,
@@ -333,7 +333,6 @@ CREATE TABLE public.session_interactions (
     approval_plan_json jsonb,
     permission_binding_json jsonb,
     expires_at timestamptz,
-    origin_json jsonb,
     audience_json jsonb,
     status text NOT NULL,
     outcome text,
@@ -544,6 +543,7 @@ CREATE TABLE public.session_turn_attempts (
     settings_revision bigint NOT NULL,
     next_settings_revision bigint NOT NULL,
     workspace_generation text NOT NULL,
+    recovery_snapshot_json jsonb,
     status text NOT NULL,
     error_json jsonb,
     started_at timestamptz NOT NULL,
@@ -739,11 +739,6 @@ ALTER TABLE public.session_calls
     DEFERRABLE INITIALLY DEFERRED;
 
 ALTER TABLE public.session_calls
-    ADD CONSTRAINT fk_session_calls_3
-    FOREIGN KEY (session_id, output_of_call_id)
-    REFERENCES public.session_calls (session_id, id);
-
-ALTER TABLE public.session_calls
     ADD CONSTRAINT fk_session_calls_introduced_position_commit
     FOREIGN KEY (session_id, introduced_position)
     REFERENCES public.session_commits (session_id, position)
@@ -852,7 +847,8 @@ ALTER TABLE public.session_responses
 ALTER TABLE public.session_responses
     ADD CONSTRAINT fk_session_responses_2
     FOREIGN KEY (session_id, delivery_id)
-    REFERENCES public.session_deliveries (session_id, id);
+    REFERENCES public.session_deliveries (session_id, id)
+    DEFERRABLE INITIALLY DEFERRED;
 
 ALTER TABLE public.session_responses
     ADD CONSTRAINT fk_session_responses_introduced_position_commit
@@ -882,6 +878,11 @@ ALTER TABLE public.session_permission_grants
     FOREIGN KEY (session_id, closed_position)
     REFERENCES public.session_commits (session_id, position)
     DEFERRABLE INITIALLY DEFERRED;
+
+ALTER TABLE public.session_approval_grants
+    ADD CONSTRAINT fk_session_approval_grants_session
+    FOREIGN KEY (session_id)
+    REFERENCES public.sessions (id) ON DELETE CASCADE;
 
 ALTER TABLE public.session_approval_grants
     ADD CONSTRAINT fk_session_approval_grants_interaction

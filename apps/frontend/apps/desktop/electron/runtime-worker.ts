@@ -10,7 +10,8 @@ import {
   historyRequest,
   messageReference,
   messageTargetRequest,
-  taskTraceRequest,
+  delegatedTaskStreamRequest,
+  delegatedTaskStreamSubscription,
   parseLocalUserMessageParts,
 } from "./local-user-message";
 import { importAttachmentRequest, workspaceFileRequest } from "./runtime/attachments";
@@ -175,9 +176,13 @@ async function dispatch(method: string, payload: unknown) {
       const { id } = z.strictObject({ id: idSchema, cursor: z.string().min(1).max(128).optional() }).parse(payload);
       return runtime.store.snapshot(id);
     }
-    case "getDelegatedTaskTrace": {
-      const p = taskTraceRequest.parse(payload);
-      return runtime.getDelegatedTaskTrace(p.id, p.taskId);
+    case "openDelegatedTaskStream": {
+      const p = delegatedTaskStreamRequest.parse(payload);
+      return runtime.openDelegatedTaskStream(p.id, p.taskId, p.parentSessionId);
+    }
+    case "closeDelegatedTaskStream": {
+      runtime.closeDelegatedTaskStream(delegatedTaskStreamSubscription.parse(payload));
+      return null;
     }
     case "getFeedbackTarget": {
       const p = messageTargetRequest.parse(payload);
@@ -208,7 +213,7 @@ async function dispatch(method: string, payload: unknown) {
         .strictObject({
           id: idSchema,
           command: z.strictObject({
-            sourceSessionId: idSchema,
+            sourceSessionId: z.string().min(1).max(512),
             interactionId: z.string().min(1).max(512),
             subjectRevision: z.number().int().nonnegative(),
             idempotencyKey: z.string().min(1).max(512),

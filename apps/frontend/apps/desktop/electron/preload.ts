@@ -8,7 +8,7 @@ if (process.isMainFrame && expected && location.origin === decodeURIComponent(ex
   const call = <T>(method: string, payload?: unknown): Promise<T> =>
     ipcRenderer.invoke("desktop:invoke", method, payload);
   const bridge: DesktopBridge = {
-    version: 14,
+    version: 15,
     info: () => call("info"),
     bindSession: (accessToken, expiresAt) => call("bindSession", { accessToken, expiresAt }),
     clearSession: () => call("clearSession"),
@@ -39,7 +39,9 @@ if (process.isMainFrame && expected && location.origin === decodeURIComponent(ex
         bytes: new Uint8Array(await file.arrayBuffer()),
       });
     },
-    getDelegatedTaskTrace: (id, taskId) => call("getDelegatedTaskTrace", { id, taskId }),
+    openDelegatedTaskStream: (id, taskId, parentSessionId) =>
+      call("openDelegatedTaskStream", { id, taskId, parentSessionId }),
+    closeDelegatedTaskStream: (subscriptionId) => call("closeDelegatedTaskStream", subscriptionId),
     getFeedbackTarget: (id, target) => call("getFeedbackTarget", { id, target }),
     getSession: (id, cursor) => call("get", { id, cursor }),
     forkSession: (id, target) => call("forkSession", { id, target }),

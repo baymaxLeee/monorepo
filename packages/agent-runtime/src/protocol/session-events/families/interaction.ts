@@ -152,17 +152,6 @@ export interface SignInChallenge {
   readonly waitsOn?: string;
 }
 
-/** Where a relayed request was asked: the child session's request, and the call it asks about. */
-export interface InteractionOrigin {
-  readonly sessionId: string;
-  readonly interactionId: string;
-  /**
-   * The asker's call, when it asks about one, such as the tool a child wants approved. This
-   * session's tables hold only the call that delegated to the child.
-   */
-  readonly call?: { readonly callId: string; readonly name: string; readonly input?: JsonValue };
-}
-
 /** The payload of `interaction.opened`: a person is asked something, such as an approval, question, or sign-in. */
 export interface InteractionOpenedData {
   readonly interactionId: string;
@@ -173,8 +162,6 @@ export interface InteractionOpenedData {
   readonly approvalPlan?: ApprovalExecutionPlan;
   readonly permissionBinding?: PermissionBinding;
   readonly expiresAt?: string;
-  /** The child session's request this one relays. */
-  readonly origin?: InteractionOrigin;
   /** Who the request is for, such as the principal that started a sign-in. */
   readonly audience?: { readonly principals: readonly Principal[] };
 }
@@ -306,13 +293,6 @@ export const interactionSchemas = {
           .optional(),
         expiresAt: z.string().optional(),
         interactionId: id,
-        origin: z
-          .object({
-            call: z.object({ callId: id, input: jsonValue.optional(), name: z.string() }).optional(),
-            interactionId: id,
-            sessionId: id,
-          })
-          .optional(),
         request: interactionRequestSchema,
         subject,
         subjectRevision: z.number().int().nonnegative(),

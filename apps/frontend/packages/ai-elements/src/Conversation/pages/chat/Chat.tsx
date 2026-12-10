@@ -144,7 +144,7 @@ export function ChatSession({
 
   const {
     interactionController,
-    refreshApprovalBindings,
+    submitInteractionResponse,
     resumeOnLoad,
     chat,
     detail,
@@ -377,7 +377,7 @@ export function ChatSession({
   );
   return (
     <ConversationSessionView
-      host={{ kind: "cloud" }}
+      host={{ kind: "cloud", submitInteractionResponse }}
       promptRef={promptRef}
       appContext={appContext}
       headerAction={headerAction}
@@ -393,7 +393,6 @@ export function ChatSession({
       readHistory={readHistory}
       pendingInputs={pendingInputs}
       interactionController={interactionController}
-      onApprovalWaiting={refreshApprovalBindings}
       onPageToolWaiting={setPageToolWaiting}
       onPendingInputsDelivered={acknowledgeDeliveredRunInputs}
       scrollRef={conversationScrollRef}

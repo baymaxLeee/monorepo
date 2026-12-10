@@ -411,7 +411,11 @@ export function LocalSession({
         />
       )}
       <ConversationSessionView
-        host={{ kind: "local", bridge }}
+        host={{
+          kind: "local",
+          bridge,
+          submitInteractionResponse: submitInteractionResponse ?? submitNativeInteraction,
+        }}
         verifyFeedbackReply={verifyFeedbackReply}
         promptRef={promptRef}
         appContext={appContext}

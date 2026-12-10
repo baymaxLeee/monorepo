@@ -948,152 +948,6 @@
         ],
         "type": "object"
       },
-      "DelegatedTaskInteractionBinding": {
-        "additionalProperties": false,
-        "properties": {
-          "approvalOptions": {
-            "additionalProperties": false,
-            "properties": {
-              "acceptOptionId": {
-                "minLength": 1,
-                "type": "string"
-              },
-              "declineOptionId": {
-                "minLength": 1,
-                "type": "string"
-              },
-              "sessionOptionId": {
-                "minLength": 1,
-                "type": "string"
-              }
-            },
-            "required": [
-              "acceptOptionId",
-              "declineOptionId"
-            ],
-            "type": "object"
-          },
-          "assistantMessageId": {
-            "minLength": 1,
-            "type": "string"
-          },
-          "idempotencyKey": {
-            "maxLength": 256,
-            "minLength": 1,
-            "type": "string"
-          },
-          "interactionId": {
-            "minLength": 1,
-            "type": "string"
-          },
-          "sourceSessionId": {
-            "minLength": 1,
-            "type": "string"
-          },
-          "status": {
-            "enum": [
-              "open",
-              "settled"
-            ],
-            "type": "string"
-          },
-          "subjectRevision": {
-            "minimum": 0,
-            "type": "integer"
-          },
-          "toolCallId": {
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": [
-          "sourceSessionId",
-          "assistantMessageId",
-          "toolCallId",
-          "interactionId",
-          "subjectRevision",
-          "idempotencyKey",
-          "status"
-        ],
-        "type": "object"
-      },
-      "DelegatedTaskTrace": {
-        "properties": {
-          "error": {
-            "type": "string"
-          },
-          "model": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "report": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string"
-          },
-          "steps": {
-            "type": "integer"
-          },
-          "tools": {
-            "items": {
-              "properties": {
-                "agent": {
-                  "type": "string"
-                },
-                "error": {
-                  "type": "string"
-                },
-                "id": {
-                  "type": "string"
-                },
-                "input": {
-                  "nullable": true
-                },
-                "interaction": {
-                  "$ref": "#/components/schemas/DelegatedTaskInteractionBinding"
-                },
-                "label": {
-                  "type": "string"
-                },
-                "name": {
-                  "type": "string"
-                },
-                "output": {
-                  "nullable": true
-                },
-                "status": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "id",
-                "name",
-                "agent",
-                "label",
-                "status",
-                "input",
-                "output",
-                "error"
-              ],
-              "type": "object"
-            },
-            "type": "array"
-          }
-        },
-        "required": [
-          "name",
-          "status",
-          "model",
-          "steps",
-          "tools",
-          "report",
-          "error"
-        ],
-        "type": "object"
-      },
       "DeletedMemory": {
         "properties": {
           "deleted": {
@@ -1283,6 +1137,9 @@
             "minLength": 1,
             "type": "string"
           },
+          "request": {
+            "$ref": "#/components/schemas/InteractionPresentationRequest"
+          },
           "source_session_id": {
             "minLength": 1,
             "type": "string"
@@ -1310,7 +1167,103 @@
           "interaction_id",
           "subject_revision",
           "idempotency_key",
-          "status"
+          "status",
+          "request"
+        ],
+        "type": "object"
+      },
+      "InteractionPresentationRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "allowFreeform": {
+            "type": "boolean"
+          },
+          "display": {
+            "enum": [
+              "confirmation",
+              "select",
+              "text"
+            ],
+            "type": "string"
+          },
+          "initialOptionId": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "approval",
+              "network-approval",
+              "permission-grant",
+              "question",
+              "client-result",
+              "sign-in",
+              "budget"
+            ],
+            "type": "string"
+          },
+          "link": {
+            "additionalProperties": false,
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "url"
+            ],
+            "type": "object"
+          },
+          "networkTarget": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "options": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "description": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "style": {
+                  "enum": [
+                    "primary",
+                    "danger",
+                    "default"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "label"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "signIn": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "prompt"
         ],
         "type": "object"
       },
@@ -3557,9 +3510,9 @@
         }
       }
     },
-    "/conversations/{conversation_id}/agents/tasks/{task_id}/trace": {
+    "/conversations/{conversation_id}/agents/tasks/{task_id}/stream": {
       "get": {
-        "operationId": "getConversationDelegatedTaskTrace",
+        "operationId": "streamConversationDelegatedTask",
         "parameters": [
           {
             "in": "path",
@@ -3576,18 +3529,38 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Direct parent ChildConversation for a recursive task; it must descend from conversation_id.",
+            "in": "query",
+            "name": "parent_session_id",
+            "required": false,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Last applied child journal position for reconnect.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
           }
         ],
         "responses": {
           "200": {
             "content": {
-              "application/json": {
+              "text/event-stream": {
                 "schema": {
-                  "$ref": "#/components/schemas/DelegatedTaskTrace"
+                  "type": "string"
                 }
               }
             },
-            "description": "Child task activity"
+            "description": "authorized ChildConversation UIMessage projections with independent journal cursors"
           },
           "404": {
             "description": "Task does not belong to this session"

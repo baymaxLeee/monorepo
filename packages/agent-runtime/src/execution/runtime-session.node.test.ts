@@ -804,6 +804,30 @@ test("ask_user accepts only raw complete answers and owns the CallResult in resp
         subject: { callId: "ask" },
         subjectRevision: 1,
       }),
+      callRequested({
+        callId: "ask-second",
+        capability: { kind: "tool", name: "ask_user" },
+        catalogRevision: "catalog",
+        executionOwner: "client",
+        input: {
+          questions: [
+            {
+              id: "format",
+              header: "Format",
+              question: "Which format should I use?",
+              options: [{ label: "JSON", description: "Return JSON." }],
+            },
+          ],
+        },
+        ordinal: 1,
+        owner: { modelRunId: "model" },
+      }),
+      fact("interaction.opened", {
+        interactionId: "question-second",
+        request: { kind: "question", prompt: "Answer the second requested question." },
+        subject: { callId: "ask-second" },
+        subjectRevision: 1,
+      }),
       fact("model.settled", { modelRunId: "model", outcome: "completed" }),
     ]),
   );
@@ -886,7 +910,7 @@ test("ask_user accepts only raw complete answers and owns the CallResult in resp
     session: activeStreamSession,
     initial: await activeStreamSession.load(),
     deliver: (line, projection) => {
-      streamed.push(...committedSessionChunks(line, projection, "turn"));
+      streamed.push(...committedSessionChunks(line, projection, "session", "turn"));
     },
   });
   // A durable cursor must recover even when the answer is the last commit and
@@ -922,6 +946,8 @@ test("ask_user accepts only raw complete answers and owns the CallResult in resp
   const view = (await session.load()).view;
   assert.equal(view.interactions.question?.outcome, "accepted");
   assert.equal(view.calls.ask?.outcome, "completed");
+  assert.equal(view.interactions["question-second"]?.status, "open");
+  assert.equal(view.calls["ask-second"]?.status, "requested");
   assert.deepEqual(view.calls.ask?.output, {
     ok: true,
     status: "completed",

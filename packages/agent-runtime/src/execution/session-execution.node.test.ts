@@ -429,7 +429,6 @@ test("an approval cannot be bypassed and its accepted Call effect replays withou
   const acceptedApproval = (await session.load()).view.interactions.approval;
   assert.equal(acceptedApproval?.status, "settled");
   assert.equal(acceptedApproval?.outcome, "accepted");
-  assert.equal(acceptedApproval?.origin, undefined);
   assert.ok(acceptedApproval?.cause && "responseId" in acceptedApproval.cause);
   const acceptedResponse =
     acceptedApproval?.cause && "responseId" in acceptedApproval.cause

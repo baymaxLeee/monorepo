@@ -18,7 +18,7 @@ const at = "2026-12-02T00:00:00.000Z";
 function apply(view: SessionView, facts: Parameters<typeof transition>[0]) {
   const commit = toRuntimeSessionCommit(transition(facts), { at, commitId: String(view.position) });
   foldLine(view, commit.line, view.position);
-  return [...committedSessionChunks(commit.line, view, "turn")];
+  return [...committedSessionChunks(commit.line, view, "session", "turn")];
 }
 
 void test("the title event yields a transient live notification and a durable Session field", () => {
@@ -203,7 +203,7 @@ void test("projects one stable Turn message with ordered content, calls, steerin
 void test("projects an approval and its response binding from the same Interaction fact", () => {
   const view = emptySessionView();
   const input = { command: "curl https://example.com" };
-  apply(view, [
+  const opened = apply(view, [
     fact("session.started", {}),
     fact("turn.started", { cause: { policy: "test" }, follows: null, turnId: "turn" }),
     fact("model.requested", { modelRunId: "model", owner: { turnId: "turn" }, settingsRevision: 1 }),
@@ -264,6 +264,16 @@ void test("projects an approval and its response binding from the same Interacti
       subjectRevision: 2,
       idempotencyKey: bindings.at(0)?.idempotencyKey,
       status: "open",
+      request: {
+        display: "confirmation",
+        kind: "approval",
+        options: [
+          { id: "accept", label: "Allow" },
+          { id: "approve-for-session", label: "Allow for session" },
+          { id: "decline", label: "Deny" },
+        ],
+        prompt: "Allow network access?",
+      },
       approvalOptions: {
         acceptOptionId: "accept",
         declineOptionId: "decline",
@@ -271,6 +281,28 @@ void test("projects an approval and its response binding from the same Interacti
       },
     },
   ]);
+  assert.deepEqual(
+    opened.filter((chunk) => chunk.type === "data-interaction-binding"),
+    [{ type: "data-interaction-binding", transient: true, data: bindings[0] }],
+  );
+
+  const settled = apply(view, [
+    fact("interaction.settled", {
+      cause: { policy: "test" },
+      interactionId: "approval",
+      outcome: "declined",
+    }),
+  ]);
+  assert.deepEqual(
+    settled.filter((chunk) => chunk.type === "data-interaction-binding"),
+    [
+      {
+        type: "data-interaction-binding",
+        transient: true,
+        data: { ...bindings[0], status: "settled" },
+      },
+    ],
+  );
 });
 
 void test("only an explicitly declined approval projects output-denied", () => {

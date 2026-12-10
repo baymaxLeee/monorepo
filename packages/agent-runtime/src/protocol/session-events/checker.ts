@@ -553,7 +553,7 @@ export function createStreamChecker(
         });
       if (fact?.type !== "interaction.settled") return;
       if (fact.data.outcome !== "accepted" && fact.data.outcome !== "declined") return;
-      const own = (row: InteractionRow | undefined) => row?.request.kind === "approval" && row.origin === undefined;
+      const own = (row: InteractionRow | undefined) => row?.request.kind === "approval";
       const row = view.interactions[fact.data.interactionId];
       if (!own(row)) return;
       const open = Object.values(view.interactions).filter(
@@ -569,13 +569,7 @@ export function createStreamChecker(
   function checkCleared(data: CallStartedData, fail: (rule: ViolationRule, message: string) => void): void {
     const { callId, clearedBy } = data;
     const own = Object.values(view.interactions)
-      .filter(
-        (row) =>
-          row.request.kind === "approval" &&
-          row.origin === undefined &&
-          "callId" in row.subject &&
-          row.subject.callId === callId,
-      )
+      .filter((row) => row.request.kind === "approval" && "callId" in row.subject && row.subject.callId === callId)
       .sort((a, b) => a.introducedAt - b.introducedAt);
     const named = clearedBy !== undefined && "interactionId" in clearedBy ? clearedBy.interactionId : undefined;
     const latest = own.at(-1);

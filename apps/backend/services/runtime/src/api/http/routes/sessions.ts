@@ -123,7 +123,7 @@ export function createSessionsRoutes(dependencies: { toolCatalog: ToolCatalog })
               idempotencyKey: body.idempotency_key,
               ...(body.value === undefined ? {} : { value: body.value }),
             },
-            { principalId, channel: "chat" },
+            { principal: { type: "user", id: principalId }, channel: "chat" },
             dependencies.toolCatalog,
           ),
           202,

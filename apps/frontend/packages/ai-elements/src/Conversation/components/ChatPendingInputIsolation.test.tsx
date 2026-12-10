@@ -63,7 +63,6 @@ test("text deltas do not publish another pending-input delivery event", async ()
   await waitFor(() => expect(onPendingInputsDelivered).toHaveBeenCalledTimes(2));
   expect(onPendingInputsDelivered.mock.calls[1]?.[0]).toEqual(new Set(["first", "second"]));
 });
-
 test("tool input snapshots reach the transcript without a stale deferred commit", () => {
   const onStatusChange = vi.fn();
   const content = (loading: boolean) => (

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { asSchema } from "ai";
+
 import { isToolOutcome } from "../core/outcome.js";
 import { createAgentToolManifests, type AgentToolPort, type AgentTaskSummary } from "./agent-tools.js";
 
@@ -49,7 +51,7 @@ async function execute(port: AgentToolPort<TestContext>, name: string, input: un
   return { manifest, output };
 }
 
-void test("delegation tools expose durable lifecycle operations instead of one inline aggregate", () => {
+void test("delegation tools expose durable lifecycle operations with provider-compatible object schemas", async () => {
   const { port } = createPort();
   const manifests = createAgentToolManifests({ port });
 
@@ -66,6 +68,9 @@ void test("delegation tools expose durable lifecycle operations instead of one i
     manifests.some(({ name }) => name === "subagents"),
     false,
   );
+  for (const manifest of manifests) {
+    assert.equal((await asSchema(manifest.tool!.inputSchema).jsonSchema).type, "object", manifest.name);
+  }
   const spawn = manifests.find(({ name }) => name === "spawn_agent")?.tool?.description ?? "";
   const send = manifests.find(({ name }) => name === "send_message")?.tool?.description ?? "";
   const followup = manifests.find(({ name }) => name === "followup_task")?.tool?.description ?? "";
@@ -77,8 +82,9 @@ void test("delegation tools expose durable lifecycle operations instead of one i
   }
   assert.match(spawn, /receives no surrounding parent conversation/);
   assert.match(send, /next safe model boundary/);
-  assert.match(send, /Use followup_task/);
-  assert.match(followup, /active Turn at the next safe model boundary/);
+  assert.match(send, /does not intentionally start a new Turn/);
+  assert.match(followup, /idle child task/);
+  assert.match(followup, /starts a new child Turn/);
 });
 
 void test("spawn returns the durable acceptance receipt without waiting for child completion", async () => {

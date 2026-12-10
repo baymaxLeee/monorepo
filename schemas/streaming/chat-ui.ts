@@ -87,6 +87,88 @@ export const chatDataPartSchemas = {
       effectiveAt: z.enum(["next-step", "current-step"]),
     })
     .strict(),
+  "interaction-binding": z
+    .object({
+      sourceSessionId: z.string().min(1).max(200),
+      assistantMessageId: z.string().min(1).max(32),
+      toolCallId: z.string().min(1).max(200),
+      // Runtime Interaction identities are namespaced digests (for example,
+      // `interaction_${sha256}`), not database entity IDs. Preserve the
+      // complete durable identity across the stream instead of truncating it
+      // to the 32-character product-ID envelope.
+      interactionId: z.string().min(1).max(200),
+      subjectRevision: z.number().int().nonnegative(),
+      idempotencyKey: z.string().min(1).max(200),
+      status: z.enum(["open", "settled"]),
+      request: z
+        .object({
+          kind: z.enum([
+            "approval",
+            "network-approval",
+            "permission-grant",
+            "question",
+            "client-result",
+            "sign-in",
+            "budget",
+          ]),
+          prompt: z.string(),
+          title: z.string().optional(),
+          options: z
+            .array(
+              z
+                .object({
+                  id: z.string(),
+                  label: z.string(),
+                  description: z.string().optional(),
+                  style: z.enum(["primary", "danger", "default"]).optional(),
+                })
+                .strict(),
+            )
+            .optional(),
+          allowFreeform: z.boolean().optional(),
+          display: z.enum(["confirmation", "select", "text"]).optional(),
+          initialOptionId: z.string().optional(),
+          link: z.object({ url: z.string(), label: z.string().optional() }).strict().optional(),
+          signIn: z
+            .object({
+              name: z.string(),
+              displayName: z.string().optional(),
+              url: z.string().optional(),
+              userCode: z.string().optional(),
+              expiresAt: z.string().optional(),
+              instructions: z.string().optional(),
+              callbackUrl: z.string().optional(),
+              grant: z.string().optional(),
+              principal: z
+                .object({ type: z.string(), id: z.string().optional(), issuer: z.string().optional() })
+                .strict()
+                .optional(),
+              waitsOn: z.string().optional(),
+            })
+            .strict()
+            .optional(),
+          networkTarget: z
+            .object({
+              attemptId: z.string(),
+              environmentId: z.string(),
+              host: z.string(),
+              port: z.number().int().min(1).max(65535),
+              protocol: z.enum(["http", "https"]),
+            })
+            .strict()
+            .optional(),
+        })
+        .strict(),
+      approvalOptions: z
+        .object({
+          acceptOptionId: z.string().min(1).max(100),
+          declineOptionId: z.string().min(1).max(100),
+          sessionOptionId: z.string().min(1).max(100).optional(),
+        })
+        .strict()
+        .optional(),
+    })
+    .strict(),
   "skill-activation": z.object({ name: z.string().min(1).max(120) }).strict(),
   file: z
     .object({

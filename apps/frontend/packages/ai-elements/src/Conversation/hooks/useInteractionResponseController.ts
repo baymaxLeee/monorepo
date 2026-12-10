@@ -16,6 +16,8 @@ export interface InteractionResponseCommand {
 
 export type SubmitInteractionResponse = (command: InteractionResponseCommand) => Promise<void | boolean>;
 
+export type InteractionResponsePresentationState = "idle" | "submitting" | "accepted";
+
 /**
  * A Runtime projection binding for one rendered tool part. Message and tool IDs
  * select the card only; the response command is always bound by Interaction.
@@ -28,6 +30,29 @@ export interface InteractionPresentationBinding {
   readonly subjectRevision: number;
   readonly idempotencyKey: string;
   readonly status: "open" | "settled";
+  readonly request: {
+    readonly kind:
+      | "approval"
+      | "network-approval"
+      | "permission-grant"
+      | "question"
+      | "client-result"
+      | "sign-in"
+      | "budget";
+    readonly prompt: string;
+    readonly title?: string;
+    readonly options?: readonly {
+      readonly id: string;
+      readonly label: string;
+      readonly description?: string;
+      readonly style?: "primary" | "danger" | "default";
+    }[];
+    readonly allowFreeform?: boolean;
+    readonly display?: "confirmation" | "select" | "text";
+    readonly initialOptionId?: string;
+    readonly link?: { readonly url: string; readonly label?: string };
+    readonly signIn?: { readonly url?: string; readonly userCode?: string; readonly instructions?: string };
+  };
   readonly approvalOptions?: {
     readonly acceptOptionId: string;
     readonly declineOptionId: string;
@@ -36,10 +61,10 @@ export interface InteractionPresentationBinding {
 }
 
 export interface InteractionResponseController {
-  bindingFor(assistantMessageId: string, toolCallId: string): InteractionPresentationBinding | undefined;
+  bindingsFor(assistantMessageId: string, toolCallId: string): readonly InteractionPresentationBinding[];
+  responseStateFor(assistantMessageId: string, toolCallId: string): InteractionResponsePresentationState;
   canSubmit(binding: InteractionPresentationBinding): boolean;
   submit(binding: InteractionPresentationBinding, value: InteractionResponseValue): Promise<boolean>;
-  submitTreeApproval(binding: InteractionPresentationBinding, value: InteractionResponseValue): Promise<boolean>;
 }
 
 function displayKey(assistantMessageId: string, toolCallId: string) {
@@ -48,6 +73,23 @@ function displayKey(assistantMessageId: string, toolCallId: string) {
 
 function responseKey(binding: InteractionPresentationBinding) {
   return `${binding.sourceSessionId}\u0000${binding.interactionId}\u0000${binding.subjectRevision}\u0000${binding.idempotencyKey}`;
+}
+
+function acceptedResponseFor(
+  accepted: Map<string, Set<string>>,
+  key: string,
+  current: readonly InteractionPresentationBinding[],
+) {
+  const acceptedResponses = accepted.get(key);
+  if (
+    acceptedResponses &&
+    current.length > 0 &&
+    !current.some((binding) => acceptedResponses.has(responseKey(binding)))
+  ) {
+    accepted.delete(key);
+    return undefined;
+  }
+  return acceptedResponses;
 }
 
 function validBinding(binding: InteractionPresentationBinding) {
@@ -71,18 +113,17 @@ function sameBinding(left: InteractionPresentationBinding, right: InteractionPre
     left.interactionId === right.interactionId &&
     left.subjectRevision === right.subjectRevision &&
     left.idempotencyKey === right.idempotencyKey &&
+    left.request === right.request &&
     left.status === right.status
   );
 }
 
 function indexBindings(bindings: readonly InteractionPresentationBinding[]) {
-  const index = new Map<string, InteractionPresentationBinding | null>();
+  const index = new Map<string, InteractionPresentationBinding[]>();
   for (const binding of bindings) {
     if (!validBinding(binding)) continue;
     const key = displayKey(binding.assistantMessageId, binding.toolCallId);
-    // Ambiguous display ownership is not actionable. The Runtime projection
-    // must provide exactly one open Interaction for a rendered tool part.
-    index.set(key, index.has(key) ? null : binding);
+    index.set(key, [...(index.get(key) ?? []), binding]);
   }
   return index;
 }
@@ -103,42 +144,57 @@ export function useInteractionResponseController({
   const submitPortRef = useRef(submitInteractionResponse);
   const conversationRef = useRef(conversationId);
   conversationRef.current = conversationId;
-  const pending = useMemo(() => new Set<string>(), [conversationId]);
+  const presentation = useMemo(
+    () => ({
+      pendingResponses: new Set<string>(),
+      pendingDisplays: new Set<string>(),
+      accepted: new Map<string, Set<string>>(),
+    }),
+    [conversationId],
+  );
   const [revision, render] = useState(0);
   bindingIndexRef.current = bindingIndex;
   submitPortRef.current = submitInteractionResponse;
 
-  const bindingFor = useCallback((assistantMessageId: string, toolCallId: string) => {
-    return bindingIndexRef.current.get(displayKey(assistantMessageId, toolCallId)) ?? undefined;
+  const bindingsFor = useCallback((assistantMessageId: string, toolCallId: string) => {
+    return bindingIndexRef.current.get(displayKey(assistantMessageId, toolCallId)) ?? EMPTY_BINDINGS;
   }, []);
+
+  const responseStateFor = useCallback(
+    (assistantMessageId: string, toolCallId: string): InteractionResponsePresentationState => {
+      const key = displayKey(assistantMessageId, toolCallId);
+      const current = bindingIndexRef.current.get(key) ?? EMPTY_BINDINGS;
+      if (acceptedResponseFor(presentation.accepted, key, current)) return "accepted";
+      return presentation.pendingDisplays.has(key) ? "submitting" : "idle";
+    },
+    [presentation],
+  );
 
   const canSubmit = useCallback(
     (binding: InteractionPresentationBinding) => {
-      const current = bindingIndexRef.current.get(displayKey(binding.assistantMessageId, binding.toolCallId));
+      const display = displayKey(binding.assistantMessageId, binding.toolCallId);
+      const current = bindingIndexRef.current.get(display) ?? EMPTY_BINDINGS;
       const key = responseKey(binding);
       return (
         conversationRef.current === conversationId &&
         submitPortRef.current !== undefined &&
-        current !== null &&
-        current !== undefined &&
-        sameBinding(current, binding) &&
-        !pending.has(key)
+        current.some((candidate) => sameBinding(candidate, binding)) &&
+        !presentation.pendingResponses.has(key) &&
+        !presentation.accepted.get(display)?.has(key)
       );
     },
-    [conversationId, pending],
+    [conversationId, presentation],
   );
 
   const submitBound = useCallback(
-    async (
-      binding: InteractionPresentationBinding,
-      value: InteractionResponseValue,
-      requireDisplayBinding: boolean,
-    ) => {
+    async (binding: InteractionPresentationBinding, value: InteractionResponseValue) => {
       const port = submitPortRef.current;
-      if (!port || !validBinding(binding) || (requireDisplayBinding && !canSubmit(binding))) return false;
+      if (!port || !validBinding(binding) || !canSubmit(binding)) return false;
       const key = responseKey(binding);
-      if (pending.has(key)) return false;
-      pending.add(key);
+      const display = displayKey(binding.assistantMessageId, binding.toolCallId);
+      if (presentation.pendingResponses.has(key)) return false;
+      presentation.pendingResponses.add(key);
+      presentation.pendingDisplays.add(display);
       render((revision) => revision + 1);
       try {
         const result = await port({
@@ -148,27 +204,28 @@ export function useInteractionResponseController({
           idempotencyKey: binding.idempotencyKey,
           value,
         });
-        return result !== false;
+        const accepted = result !== false;
+        if (accepted) {
+          const responses = presentation.accepted.get(display) ?? new Set<string>();
+          responses.add(key);
+          presentation.accepted.set(display, responses);
+        }
+        return accepted;
       } finally {
-        pending.delete(key);
+        presentation.pendingResponses.delete(key);
+        presentation.pendingDisplays.delete(display);
         render((revision) => revision + 1);
       }
     },
-    [canSubmit, pending],
+    [canSubmit, presentation],
   );
 
   const submit = useCallback(
-    (binding: InteractionPresentationBinding, value: InteractionResponseValue) => submitBound(binding, value, true),
+    (binding: InteractionPresentationBinding, value: InteractionResponseValue) => submitBound(binding, value),
     [submitBound],
   );
-  const submitTreeApproval = useCallback(
-    (binding: InteractionPresentationBinding, value: InteractionResponseValue) =>
-      binding.approvalOptions ? submitBound(binding, value, false) : Promise.resolve(false),
-    [submitBound],
-  );
-
   return useMemo(
-    () => ({ bindingFor, canSubmit, submit, submitTreeApproval }),
-    [bindingIndex, bindingFor, canSubmit, revision, submit, submitTreeApproval],
+    () => ({ bindingsFor, responseStateFor, canSubmit, submit }),
+    [bindingIndex, bindingsFor, responseStateFor, canSubmit, revision, submit],
   );
 }

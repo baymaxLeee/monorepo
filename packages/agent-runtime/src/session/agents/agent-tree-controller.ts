@@ -161,6 +161,18 @@ function bindAgentTools<C extends Record<string, unknown>>(
       if (!child) throw new Error(`delegated task ${task.taskId} has no ChildSession`);
       const childDeliveryId = stableId("delivery", child.sessionId, input.callId);
       await attemptSession.transition({ at: new Date().toISOString(), commitId: `${childDeliveryId}:sent` }, (view) => {
+        const call = view.calls[input.callId];
+        const expectedTool = input.mode === "queue" ? "send_message" : "followup_task";
+        if (call?.capability.name !== expectedTool) throw new Error(`${expectedTool} requires its admitted Call`);
+        const currentTask = view.tasks[task.taskId];
+        if (!currentTask || currentTask.status === "ended")
+          throw new Error(`delegated task ${task.taskId} already ended`);
+        if (input.mode === "queue" && currentTask.status !== "running")
+          throw new Error(
+            `send_message requires delegated task ${task.taskId} to be running; use followup_task for idle continuation`,
+          );
+        if (input.mode === "follow-up" && currentTask.status !== "idle")
+          throw new Error(`followup_task requires delegated task ${task.taskId} to be idle`);
         return SessionCommands.startTaskCall(view, {
           callId: input.callId,
           taskId: task.taskId,
@@ -365,6 +377,7 @@ export async function publishAgentCompletion(
 
 export class AgentTreeController<C extends Record<string, unknown> = Record<string, never>> {
   private readonly stopped = new AbortController();
+  private readonly watched = new Map<string, { readonly stop: AbortController; readonly done: Promise<void> }>();
   private readonly scheduled = new Map<
     string,
     {
@@ -409,7 +422,11 @@ export class AgentTreeController<C extends Record<string, unknown> = Record<stri
 
   async close(): Promise<void> {
     this.stopped.abort();
-    await Promise.all(Array.from(this.scheduled.values(), ({ done }) => done));
+    for (const { stop } of this.watched.values()) stop.abort();
+    await Promise.all([
+      ...Array.from(this.scheduled.values(), ({ done }) => done),
+      ...Array.from(this.watched.values(), ({ done }) => done),
+    ]);
   }
 
   private async drainScheduled(
@@ -450,10 +467,17 @@ export class AgentTreeController<C extends Record<string, unknown> = Record<stri
     const work = await readAgentWork(parentSessionId, taskId, parent);
     if (!work) {
       const { view } = await parent.load();
-      if (view.tasks[taskId]?.status !== "ended") return;
+      const task = view.tasks[taskId];
+      if (!task) {
+        this.stopWatching(parentSessionId, taskId);
+        return;
+      }
       const ref = Object.values(view.childSessions).find((row) => "taskId" in row.owner && row.owner.taskId === taskId);
       const child = ref && (await this.host.findChild(ref.sessionId));
-      if (child) await finalizeSessionTree(child, this.host, "parent-task-ended");
+      if (child) {
+        if (task.status === "ended") await finalizeSessionTree(child, this.host, "parent-task-ended");
+      }
+      this.stopWatching(parentSessionId, taskId);
       return;
     }
     const child = await this.host.openChild(work);
@@ -550,6 +574,7 @@ export class AgentTreeController<C extends Record<string, unknown> = Record<stri
     }
     const latest = work.deliveries.at(-1);
     const beforeWake = await child.load();
+    this.watchChild(parentSessionId, taskId, child, beforeWake.position);
     if (
       latest &&
       beforeWake.view.deliveries[latest.childDeliveryId]?.status === "admitted" &&
@@ -580,5 +605,41 @@ export class AgentTreeController<C extends Record<string, unknown> = Record<stri
               error: turn.error ?? { code: "DELEGATED_CHILD_FAILED", message: "Delegated child failed" },
             };
     await publishAgentCompletion(work, result, parent);
+    this.stopWatching(parentSessionId, taskId);
+  }
+
+  private stopWatching(parentSessionId: string, taskId: string): void {
+    const key = `${parentSessionId}\0${taskId}`;
+    const watcher = this.watched.get(key);
+    if (!watcher) return;
+    if (this.watched.get(key) === watcher) this.watched.delete(key);
+    watcher.stop.abort();
+  }
+
+  private watchChild(parentSessionId: string, taskId: string, child: StoredRuntimeSession, position: number): void {
+    const key = `${parentSessionId}\0${taskId}`;
+    if (this.watched.has(key) || this.stopped.signal.aborted) return;
+    const stop = new AbortController();
+    const signal = AbortSignal.any([this.stopped.signal, stop.signal]);
+    const done = child
+      .observeJournal(position, signal, (line) => {
+        if (
+          line.facts.some(
+            (entry) =>
+              entry.type === "interaction.opened" ||
+              entry.type === "interaction.settled" ||
+              entry.type === "turn.settled" ||
+              entry.type === "session.ended",
+          )
+        )
+          this.schedule(parentSessionId, taskId);
+      })
+      .catch((error: unknown) => {
+        if (!signal.aborted) this.host.onError?.(error, { parentSessionId, taskId });
+      })
+      .finally(() => {
+        if (this.watched.get(key)?.stop === stop) this.watched.delete(key);
+      });
+    this.watched.set(key, { stop, done });
   }
 }

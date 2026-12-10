@@ -82,6 +82,7 @@ beforeEach(() => {
     title: "Conversation",
     messages: [],
     attachments: [],
+    interaction_bindings: [],
     active_run_id: null,
     revision: 0,
   });
@@ -201,6 +202,7 @@ test.each(["ask_user", "bash"] as const)(
           subject_revision: 1,
           idempotency_key: "response",
           status: "open",
+          request: { kind: approval ? "approval" : "question", prompt: "Continue?" },
           ...(approval && { approval_options: { accept_option_id: "accept", decline_option_id: "deny" } }),
         },
       ],
@@ -224,7 +226,7 @@ test.each(["ask_user", "bash"] as const)(
     const controller = view.result.current.interactionController;
     await act(() =>
       controller.submit(
-        controller.bindingFor("turn", "call")!,
+        controller.bindingsFor("turn", "call")[0]!,
         approval ? { optionId: "accept" } : { data: { answers: { choice: { answers: ["yes"] } } } },
       ),
     );
@@ -828,7 +830,7 @@ test("disconnect after server completion preserves streamed content until explic
   expect(mocks.reconnect).not.toHaveBeenCalled();
 });
 
-test("a live approval fetches its binding and submits without reconnecting the running command", async () => {
+test("a live approval hydrates its binding and submits without reconnecting the running command", async () => {
   const view = await mount();
   const chat = view.result.current.chat;
   let sent!: Promise<void>;
@@ -843,29 +845,27 @@ test("a live approval fetches its binding and submits without reconnecting the r
     input: { command: "curl example.com" },
   });
   await chunk({ type: "tool-approval-request", toolCallId: "bash", approvalId: "network" });
-  mocks.fetch.mockResolvedValueOnce({
-    id: "one",
-    revision: 2,
-    interaction_bindings: [
-      {
-        source_session_id: "session",
-        assistant_message_id: "assistant",
-        tool_call_id: "bash",
-        interaction_id: "network",
-        status: "open",
-        subject_revision: 1,
-        idempotency_key: "respond",
-        approval_options: { accept_option_id: "accept", decline_option_id: "decline" },
-      },
-    ],
+  await chunk({
+    type: "data-interaction-binding",
+    transient: true,
+    data: {
+      sourceSessionId: "8f3dd6be-99dd-4f34-b3e7-0f3ddb7ee299",
+      assistantMessageId: "assistant",
+      toolCallId: "bash",
+      interactionId: "network",
+      status: "open",
+      request: { kind: "approval", prompt: "Allow?" },
+      subjectRevision: 1,
+      idempotencyKey: "respond",
+      approvalOptions: { acceptOptionId: "accept", declineOptionId: "decline" },
+    },
   });
-  await act(() => view.result.current.refreshApprovalBindings());
   const controller = view.result.current.interactionController;
-  const binding = controller.bindingFor("assistant", "bash")!;
+  const binding = controller.bindingsFor("assistant", "bash")[0]!;
   mocks.respond.mockResolvedValueOnce({ outcome: "applied" });
   await act(() => controller.submit(binding, { optionId: "accept" }));
   expect(mocks.respond).toHaveBeenCalledWith("one", "network", {
-    source_session_id: "session",
+    source_session_id: "8f3dd6be-99dd-4f34-b3e7-0f3ddb7ee299",
     subject_revision: 1,
     idempotency_key: "respond",
     value: { optionId: "accept" },
@@ -875,6 +875,97 @@ test("a live approval fetches its binding and submits without reconnecting the r
     mocks.controller!.close();
     await sent;
   });
+});
+
+test("a committed live ask_user binding becomes actionable without a detail poll", async () => {
+  const view = await mount();
+  const interactionId = `interaction_${"a".repeat(64)}`;
+  await act(async () => {
+    void view.result.current.chat.sendMessage({ text: "need a decision" });
+  });
+  await chunk({ type: "start", messageId: "assistant" });
+  await chunk({
+    type: "data-interaction-binding",
+    transient: true,
+    data: {
+      sourceSessionId: "session",
+      assistantMessageId: "assistant",
+      toolCallId: "question",
+      interactionId,
+      status: "open",
+      request: { kind: "question", prompt: "Continue?" },
+      subjectRevision: 1,
+      idempotencyKey: "respond",
+    },
+  });
+  expect(mocks.fetch).toHaveBeenCalledTimes(1);
+  expect(view.result.current.interactionController.bindingsFor("assistant", "question")[0]).toEqual(
+    expect.objectContaining({ interactionId, status: "open" }),
+  );
+});
+
+test("a committed settlement retires only its matching live interaction binding", async () => {
+  const view = await mount();
+  await act(async () => {
+    void view.result.current.chat.sendMessage({ text: "need a decision" });
+  });
+  await chunk({ type: "start", messageId: "assistant" });
+  const binding = {
+    sourceSessionId: "child",
+    assistantMessageId: "assistant",
+    toolCallId: "question",
+    interactionId: "interaction",
+    subjectRevision: 1,
+    idempotencyKey: "respond",
+    request: { kind: "question", prompt: "Continue?" },
+  } as const;
+  await chunk({ type: "data-interaction-binding", transient: true, data: { ...binding, status: "open" } });
+  expect(view.result.current.interactionController.bindingsFor("assistant", "question")).toHaveLength(1);
+  await chunk({ type: "data-interaction-binding", transient: true, data: { ...binding, status: "settled" } });
+  expect(view.result.current.interactionController.bindingsFor("assistant", "question")).toEqual([]);
+  expect(mocks.fetch).toHaveBeenCalledTimes(1);
+});
+
+test("parallel child approvals sharing one spawn card remain independently actionable", async () => {
+  const view = await mount();
+  await act(async () => {
+    void view.result.current.chat.sendMessage({ text: "delegate in parallel" });
+  });
+  await chunk({ type: "start", messageId: "assistant" });
+  const shared = {
+    assistantMessageId: "assistant",
+    toolCallId: "spawn",
+    status: "open" as const,
+    request: { kind: "approval" as const, prompt: "Allow?" },
+    approvalOptions: { acceptOptionId: "accept", declineOptionId: "decline" },
+  };
+  await chunk({
+    type: "data-interaction-binding",
+    transient: true,
+    data: {
+      ...shared,
+      sourceSessionId: "child-a",
+      interactionId: "approval",
+      subjectRevision: 1,
+      idempotencyKey: "respond-a",
+    },
+  });
+  await chunk({
+    type: "data-interaction-binding",
+    transient: true,
+    data: {
+      ...shared,
+      sourceSessionId: "child-b",
+      interactionId: "approval",
+      subjectRevision: 1,
+      idempotencyKey: "respond-b",
+    },
+  });
+
+  expect(view.result.current.interactionController.bindingsFor("assistant", "spawn")).toEqual([
+    expect.objectContaining({ sourceSessionId: "child-a", idempotencyKey: "respond-a" }),
+    expect.objectContaining({ sourceSessionId: "child-b", idempotencyKey: "respond-b" }),
+  ]);
 });
 
 test.each(["stale", "conflict", "refused"] as const)(
@@ -893,6 +984,7 @@ test.each(["stale", "conflict", "refused"] as const)(
           subject_revision: 3,
           idempotency_key: "respond",
           status: "open",
+          request: { kind: "permission-grant", prompt: "Allow?" },
           approval_options: { accept_option_id: "yes", decline_option_id: "no" },
         },
       ],
@@ -902,7 +994,7 @@ test.each(["stale", "conflict", "refused"] as const)(
     else mocks.respond.mockResolvedValueOnce({ outcome });
     const view = await mount();
     const controller = view.result.current.interactionController;
-    const binding = controller.bindingFor("assistant", "tool")!;
+    const binding = controller.bindingsFor("assistant", "tool")[0]!;
     await act(() => controller.submit(binding, { optionId: binding.approvalOptions!.declineOptionId }));
     expect(mocks.respond).toHaveBeenCalledWith("one", "permission", {
       source_session_id: "session",
@@ -1212,6 +1304,7 @@ test("Stop aborts a live page tool after the SDK stream has already paused", asy
         subject_revision: 1,
         idempotency_key: "response",
         status: "open",
+        request: { kind: "question", prompt: "Continue?" },
       },
     ],
   });

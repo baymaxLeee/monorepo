@@ -495,6 +495,66 @@ export interface InteractionApprovalOptions {
   session_option_id?: string;
 }
 
+export type InteractionPresentationRequestDisplay =
+  (typeof InteractionPresentationRequestDisplay)[keyof typeof InteractionPresentationRequestDisplay];
+
+export const InteractionPresentationRequestDisplay = {
+  confirmation: "confirmation",
+  select: "select",
+  text: "text",
+} as const;
+
+export type InteractionPresentationRequestKind =
+  (typeof InteractionPresentationRequestKind)[keyof typeof InteractionPresentationRequestKind];
+
+export const InteractionPresentationRequestKind = {
+  approval: "approval",
+  "network-approval": "network-approval",
+  "permission-grant": "permission-grant",
+  question: "question",
+  "client-result": "client-result",
+  "sign-in": "sign-in",
+  budget: "budget",
+} as const;
+
+export type InteractionPresentationRequestOptionsItemStyle =
+  (typeof InteractionPresentationRequestOptionsItemStyle)[keyof typeof InteractionPresentationRequestOptionsItemStyle];
+
+export const InteractionPresentationRequestOptionsItemStyle = {
+  primary: "primary",
+  danger: "danger",
+  default: "default",
+} as const;
+
+export type InteractionPresentationRequestLink = {
+  label?: string;
+  url: string;
+};
+
+export type InteractionPresentationRequestNetworkTarget = { [key: string]: unknown };
+
+export type InteractionPresentationRequestOptionsItem = {
+  description?: string;
+  id: string;
+  label: string;
+  style?: InteractionPresentationRequestOptionsItemStyle;
+};
+
+export type InteractionPresentationRequestSignIn = { [key: string]: unknown };
+
+export interface InteractionPresentationRequest {
+  allowFreeform?: boolean;
+  display?: InteractionPresentationRequestDisplay;
+  initialOptionId?: string;
+  kind: InteractionPresentationRequestKind;
+  link?: InteractionPresentationRequestLink;
+  networkTarget?: InteractionPresentationRequestNetworkTarget;
+  options?: InteractionPresentationRequestOptionsItem[];
+  prompt: string;
+  signIn?: InteractionPresentationRequestSignIn;
+  title?: string;
+}
+
 export type InteractionPresentationBindingStatus =
   (typeof InteractionPresentationBindingStatus)[keyof typeof InteractionPresentationBindingStatus];
 
@@ -514,6 +574,7 @@ export interface InteractionPresentationBinding {
   idempotency_key: string;
   /** @minLength 1 */
   interaction_id: string;
+  request: InteractionPresentationRequest;
   /** @minLength 1 */
   source_session_id: string;
   status: InteractionPresentationBindingStatus;
@@ -665,65 +726,6 @@ export interface CreateConversationInput {
    * @maxLength 200
    */
   title?: string;
-}
-
-export type DelegatedTaskInteractionBindingApprovalOptions = {
-  /** @minLength 1 */
-  acceptOptionId: string;
-  /** @minLength 1 */
-  declineOptionId: string;
-  /** @minLength 1 */
-  sessionOptionId?: string;
-};
-
-export type DelegatedTaskInteractionBindingStatus =
-  (typeof DelegatedTaskInteractionBindingStatus)[keyof typeof DelegatedTaskInteractionBindingStatus];
-
-export const DelegatedTaskInteractionBindingStatus = {
-  open: "open",
-  settled: "settled",
-} as const;
-
-export interface DelegatedTaskInteractionBinding {
-  approvalOptions?: DelegatedTaskInteractionBindingApprovalOptions;
-  /** @minLength 1 */
-  assistantMessageId: string;
-  /**
-   * @minLength 1
-   * @maxLength 256
-   */
-  idempotencyKey: string;
-  /** @minLength 1 */
-  interactionId: string;
-  /** @minLength 1 */
-  sourceSessionId: string;
-  status: DelegatedTaskInteractionBindingStatus;
-  /** @minimum 0 */
-  subjectRevision: number;
-  /** @minLength 1 */
-  toolCallId: string;
-}
-
-export type DelegatedTaskTraceToolsItem = {
-  agent: string;
-  error: string;
-  id: string;
-  input: unknown | null;
-  interaction?: DelegatedTaskInteractionBinding;
-  label: string;
-  name: string;
-  output: unknown | null;
-  status: string;
-};
-
-export interface DelegatedTaskTrace {
-  error: string;
-  model: string;
-  name: string;
-  report: string;
-  status: string;
-  steps: number;
-  tools: DelegatedTaskTraceToolsItem[];
 }
 
 export interface DeletedMemory {
@@ -1235,6 +1237,19 @@ export type ListConversationsParams = {
    * @maxLength 256
    */
   cursor?: string;
+};
+
+export type StreamConversationDelegatedTaskParams = {
+  /**
+   * Direct parent ChildConversation for a recursive task; it must descend from conversation_id.
+   * @minLength 1
+   */
+  parent_session_id?: string;
+  /**
+   * Last applied child journal position for reconnect.
+   * @minimum 0
+   */
+  cursor?: number;
 };
 
 export type CompleteConversationAttachmentBody = {
@@ -1813,13 +1828,14 @@ export const getConversationAgentTrace = (
   );
 };
 
-export const getConversationDelegatedTaskTrace = (
+export const streamConversationDelegatedTask = (
   conversationId: string,
   taskId: string,
-  options?: SecondParameter<typeof apiMutator<DelegatedTaskTrace>>,
+  params?: StreamConversationDelegatedTaskParams,
+  options?: SecondParameter<typeof apiMutator<string>>,
 ) => {
-  return apiMutator<DelegatedTaskTrace>(
-    { url: `/api/chat-server/conversations/${conversationId}/agents/tasks/${taskId}/trace`, method: "GET" },
+  return apiMutator<string>(
+    { url: `/api/chat-server/conversations/${conversationId}/agents/tasks/${taskId}/stream`, method: "GET", params },
     options,
   );
 };
@@ -2171,8 +2187,8 @@ export type SubmitConversationAgentRunInputResult = NonNullable<
 >;
 export type GetConversationAgentRunInputResult = NonNullable<Awaited<ReturnType<typeof getConversationAgentRunInput>>>;
 export type GetConversationAgentTraceResult = NonNullable<Awaited<ReturnType<typeof getConversationAgentTrace>>>;
-export type GetConversationDelegatedTaskTraceResult = NonNullable<
-  Awaited<ReturnType<typeof getConversationDelegatedTaskTrace>>
+export type StreamConversationDelegatedTaskResult = NonNullable<
+  Awaited<ReturnType<typeof streamConversationDelegatedTask>>
 >;
 export type CompleteConversationAttachmentResult = NonNullable<
   Awaited<ReturnType<typeof completeConversationAttachment>>

@@ -10,6 +10,7 @@ import {
   resolveContextWindow,
   resolveTurnPluginSnapshot,
   type AuthorizationMode,
+  type Principal,
   type ResponseValue,
   type SessionContextSnapshot,
   type PersistedTurnRecoverySnapshot,
@@ -178,7 +179,7 @@ export async function createInteractionResponse(
     idempotencyKey: string;
     value?: ResponseValue;
   },
-  responder: { principalId: string; channel: string },
+  responder: { principal: Principal; channel: string },
   toolCatalog: ToolCatalog,
   deps: InteractionResponseRunDependencies = interactionResponseRunDefaults,
 ) {
@@ -564,7 +565,7 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
         initial: initialProjection,
         signal: commitPublication.signal,
         deliver: (line, view) => {
-          for (const chunk of committedSessionChunks(line, view, runId, {
+          for (const chunk of committedSessionChunks(line, view, session.id, runId, {
             resolveUserFileUrl: (part) => (part.ref ? sessionFileUrl(session.id, part.ref) : undefined),
           }))
             writer.write(chunk);

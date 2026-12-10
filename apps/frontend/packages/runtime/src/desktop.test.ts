@@ -8,7 +8,7 @@ it("keeps ordinary Web capability-free and rejects incompatible bridge versions"
   expect(getDesktopBridge()).toBe(null);
   Object.defineProperty(globalThis, "desktop", { configurable: true, value: { version: 12 } });
   expect(getDesktopBridge()).toBe(null);
-  const bridge = { version: 14 };
+  const bridge = { version: 15 };
   Object.defineProperty(globalThis, "desktop", { configurable: true, value: bridge });
   expect(getDesktopBridge()).toBe(bridge);
 });

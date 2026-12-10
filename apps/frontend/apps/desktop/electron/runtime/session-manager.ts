@@ -27,7 +27,8 @@ import {
   type ResolvedPluginSet,
   type ResolvedTurnPluginSnapshot,
   AgentTreeController,
-  readDelegatedTaskTrace,
+  delegatedTaskChildSessionId,
+  projectDelegatedTaskStreamFrame,
   type AgentToolPort,
   finalizeInterruptedMessages,
   type WebSearchInput,
@@ -39,6 +40,8 @@ import {
   StoredRuntimeSession,
   RuntimeTurnAttemptOwnershipConflictError,
   TurnServices,
+  type InteractionResponseCommand,
+  type Principal,
 } from "@repo/agent-runtime";
 import type { UIMessage, UIMessageChunk } from "ai";
 
@@ -156,6 +159,7 @@ export class DesktopSessionManager {
   private active = new Map<string, ActiveRun>();
   private readonly admissions = new Map<string, Promise<unknown>>();
   private readonly waitingSegments = new Map<string, ActiveRun["segment"]>();
+  private readonly delegatedStreams = new Map<string, AbortController>();
   private closed = false;
   private readonly agentTree = this.createAgentTree();
   private readonly startupCleanup: Promise<void>;
@@ -308,13 +312,57 @@ export class DesktopSessionManager {
     });
   }
 
-  async getDelegatedTaskTrace(id: string, taskId: string) {
-    const parent = this.journal.loadProjection(id).view;
-    const trace = await readDelegatedTaskTrace(parent, taskId, async (childId) =>
-      this.store.has(childId) ? this.journal.loadProjection(childId).view : null,
-    );
-    if (!trace) throw new Error("此会话中没有该子任务");
-    return trace;
+  openDelegatedTaskStream(id: string, taskId: string, parentSessionId = id) {
+    let ancestor = parentSessionId;
+    const visited = new Set<string>();
+    while (ancestor !== id && !visited.has(ancestor)) {
+      visited.add(ancestor);
+      const parent = this.journal.delegatedParent(ancestor);
+      if (!parent) throw new Error("子任务来源不属于当前 Session tree");
+      ancestor = parent.sessionId;
+    }
+    if (ancestor !== id) throw new Error("子任务来源包含循环 Session ownership");
+    const childSessionId = delegatedTaskChildSessionId(this.journal.loadProjection(parentSessionId).view, taskId);
+    if (!childSessionId || !this.store.has(childSessionId)) throw new Error("此会话中没有该子任务");
+    const subscriptionId = randomUUID();
+    const controller = new AbortController();
+    const projection = this.journal.loadProjection(childSessionId);
+    const projectionOptions = { localWorkspaceRoot: this.store.snapshot(childSessionId).workspace };
+    const initialFrame = projectDelegatedTaskStreamFrame(childSessionId, projection, projectionOptions);
+    if (initialFrame.status === "ended") return { subscriptionId, frame: initialFrame };
+    this.delegatedStreams.set(subscriptionId, controller);
+    void (async () => {
+      try {
+        for await (const _line of this.journal.subscribe(childSessionId, projection.position, controller.signal)) {
+          if (controller.signal.aborted) break;
+          const frame = projectDelegatedTaskStreamFrame(
+            childSessionId,
+            this.journal.loadProjection(childSessionId),
+            projectionOptions,
+          );
+          this.options.emit({
+            type: "delegated-task-stream",
+            subscriptionId,
+            frame,
+          });
+          if (frame.status === "ended") break;
+        }
+      } catch (error) {
+        if (!controller.signal.aborted)
+          this.options.emit({ type: "runtime-error", message: failureMessage(error, "子任务消息流读取失败") });
+      } finally {
+        if (this.delegatedStreams.get(subscriptionId) === controller) this.delegatedStreams.delete(subscriptionId);
+        this.options.emit({ type: "delegated-task-stream", subscriptionId, frame: null });
+      }
+    })();
+    return { subscriptionId, frame: initialFrame };
+  }
+  closeDelegatedTaskStream(subscriptionId: string) {
+    const controller = this.delegatedStreams.get(subscriptionId);
+    if (controller) {
+      this.delegatedStreams.delete(subscriptionId);
+      controller.abort();
+    }
   }
   getFeedbackTarget(id: string, messageId: string): Awaited<ReturnType<DesktopBridge["getFeedbackTarget"]>> {
     const { view } = this.journal.loadProjection(id);
@@ -684,10 +732,6 @@ export class DesktopSessionManager {
     });
   }
   async submitInteractionResponse(rootSessionId: string, command: LocalInteractionResponseCommand) {
-    const delivery = {
-      principal: { type: "user", id: "desktop-user" },
-      source: { channel: "desktop" },
-    } as const;
     let ancestor = command.sourceSessionId;
     const visited = new Set<string>();
     while (ancestor !== rootSessionId && !visited.has(ancestor)) {
@@ -697,7 +741,16 @@ export class DesktopSessionManager {
       ancestor = parent.sessionId;
     }
     if (ancestor !== rootSessionId) throw new Error("Interaction 来源包含循环 Session ownership");
-    const sourceSessionId = command.sourceSessionId;
+    await this.respondToInteraction(command.sourceSessionId, command, { type: "user", id: "desktop-user" }, "desktop");
+    return null;
+  }
+  private async respondToInteraction(
+    sourceSessionId: string,
+    command: InteractionResponseCommand,
+    principal: Principal,
+    channel = "delegation",
+  ) {
+    const delivery = { principal, source: { channel } };
     let live = this.active.get(sourceSessionId);
     const session = live?.session ?? new StoredRuntimeSession(sourceSessionId, this.journal);
     if (await session.findInteractionResponseReplay(command, delivery)) return null;
@@ -729,7 +782,7 @@ export class DesktopSessionManager {
       });
       Object.assign(live.sessionSnapshot, this.store.snapshot(sourceSessionId));
       this.save(live.sessionSnapshot);
-      return null;
+      return;
     }
     throw new Error(
       request?.kind === "network-approval"
@@ -1018,7 +1071,7 @@ export class DesktopSessionManager {
           Object.assign(sessionSnapshot, this.store.snapshot(sessionSnapshot.id, view));
           this.save(sessionSnapshot);
         }
-        for (const chunk of committedSessionChunks(line, view, sessionSnapshot.turnId!, {
+        for (const chunk of committedSessionChunks(line, view, sessionSnapshot.id, sessionSnapshot.turnId!, {
           localWorkspaceRoot: sessionSnapshot.workspace,
         })) {
           if (chunk.type === "steering-message")
@@ -1225,6 +1278,8 @@ export class DesktopSessionManager {
   }
   async close() {
     this.closed = true;
+    for (const controller of this.delegatedStreams.values()) controller.abort();
+    this.delegatedStreams.clear();
     await Promise.allSettled(this.admissions.values());
     for (const call of this.appCalls.values()) call.controller.abort();
     await Promise.all([...this.active.keys()].map((id) => this.stop(id, "host-shutdown")));

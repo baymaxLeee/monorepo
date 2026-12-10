@@ -259,6 +259,12 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
     );
     assert.equal(feedback.turn_id, state.turnId);
     const parentId = JSON.stringify(sessionSnapshot.id);
+    await assert.rejects(
+      execute(
+        `desktop.submitInteractionResponse(${parentId}, { sourceSessionId: ${JSON.stringify(`child_${"a".repeat(64)}`)}, interactionId: "missing", subjectRevision: 0, idempotencyKey: "smoke", value: {} })`,
+      ),
+      /Interaction 来源不属于当前 Session tree/u,
+    );
     await execute(
       `window.sessionEvents = []; desktop.subscribe(e => window.sessionEvents.push(e.type === "session-updated" ? e.sessionSnapshot.id : e.sessionId)); true`,
     );
@@ -266,20 +272,32 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
     await execute(
       `desktop.send(${parentId}, [{ type: "text", text: "Delegate a short task" }], ${JSON.stringify(randomUUID())})`,
     );
-    let trace;
+    let childFrame;
     for (let i = 0; i < 200; i++) {
       const parent = await execute(`desktop.getSession(${parentId})`);
       const spawn = parent.messages
         .flatMap((message) => message.parts)
         .find((part) => part.type === "tool-spawn_agent" && part.output?.taskId);
       if (spawn) {
-        trace = await execute(`desktop.getDelegatedTaskTrace(${parentId}, ${JSON.stringify(spawn.output.taskId)})`);
-        if (trace.status === "completed" && parent.status === "idle") break;
+        childFrame = await execute(
+          `(async () => { const opened = await desktop.openDelegatedTaskStream(${parentId}, ${JSON.stringify(spawn.output.taskId)}); await desktop.closeDelegatedTaskStream(opened.subscriptionId); return opened.frame; })()`,
+        );
+        if (
+          childFrame.messages.some((message) =>
+            message.parts.some((part) => part.type === "text" && part.text === "done"),
+          ) &&
+          parent.status === "idle"
+        )
+          break;
       }
       await delay(50);
     }
-    assert.equal(trace?.status, "completed");
-    assert.equal(trace.report, "done");
+    assert.equal(
+      childFrame?.messages.some((message) =>
+        message.parts.some((part) => part.type === "text" && part.text === "done"),
+      ),
+      true,
+    );
     for (const query of [{}, { workspace: sessionSnapshot.workspace }]) {
       const page = await execute(`desktop.listSessions(${JSON.stringify(query)})`);
       assert.deepEqual(

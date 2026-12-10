@@ -57,13 +57,7 @@ export function policyClearance(binding: ApprovalBinding, policy: string): Clear
 
 export function acceptedCallApproval(view: Readonly<SessionView>, callId: string) {
   const latest = Object.values(view.interactions)
-    .filter(
-      (row) =>
-        row.request.kind === "approval" &&
-        row.origin === undefined &&
-        "callId" in row.subject &&
-        row.subject.callId === callId,
-    )
+    .filter((row) => row.request.kind === "approval" && "callId" in row.subject && row.subject.callId === callId)
     .sort((left, right) => left.introducedAt - right.introducedAt)
     .at(-1);
   if (

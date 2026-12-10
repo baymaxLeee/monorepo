@@ -46,7 +46,7 @@ vi.mock("./ChatStream", () => ({
         <button
           type="button"
           onClick={() => {
-            const binding = interactionController.bindingFor("assistant", "ask");
+            const binding = interactionController.bindingsFor("assistant", "ask")[0];
             if (binding)
               void interactionController.submit(binding, {
                 data: { answers: { scope: { answers: ["云端"] } } },
@@ -58,7 +58,7 @@ vi.mock("./ChatStream", () => ({
         <button
           type="button"
           onClick={() => {
-            const binding = interactionController.bindingFor("assistant", "approval");
+            const binding = interactionController.bindingsFor("assistant", "approval")[0];
             if (binding?.approvalOptions)
               void interactionController.submit(binding, { optionId: binding.approvalOptions.acceptOptionId });
           }}
@@ -94,7 +94,7 @@ function InteractionSessionView({
   });
   return (
     <ConversationSessionView
-      host={{ kind: "cloud" }}
+      host={{ kind: "cloud", submitInteractionResponse }}
       title="会话"
       chat={{} as Chat<ChatUIMessage>}
       interactionController={interactionController}
@@ -111,7 +111,7 @@ function InteractionSessionView({
 test("steering, settings, compaction and the collapsed todo survive transcript updates together", () => {
   render(
     <ConversationSessionView
-      host={{ kind: "cloud" }}
+      host={{ kind: "cloud", submitInteractionResponse: vi.fn(async () => {}) }}
       title="会话"
       chat={{} as Chat<ChatUIMessage>}
       conversationId="conversation"
@@ -157,6 +157,7 @@ test("submits client answers and approvals through the shared Interaction port",
           subjectRevision: 2,
           idempotencyKey: "question-response",
           status: "open",
+          request: { kind: "question", prompt: "Continue?" },
         },
         {
           sourceSessionId: "session",
@@ -166,6 +167,7 @@ test("submits client answers and approvals through the shared Interaction port",
           subjectRevision: 4,
           idempotencyKey: "approval-response",
           status: "open",
+          request: { kind: "approval", prompt: "Allow?" },
           approvalOptions: { acceptOptionId: "allow", declineOptionId: "deny" },
         },
       ]}
