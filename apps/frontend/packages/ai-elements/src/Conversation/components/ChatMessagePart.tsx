@@ -118,9 +118,14 @@ export const ChatMessagePart = memo(function ChatMessagePart({
   }
 
   if (part.type === "steering-message") {
+    const parentMessage = part.id.startsWith("agent-message-parent:");
+    const label = parentMessage ? "主 Agent" : "补充";
     return (
-      <aside className="rounded-xl border border-dashed bg-muted/50 px-3 py-2 text-sm" aria-label="用户补充">
-        <span className="mr-2 text-xs font-medium text-muted-foreground">补充</span>
+      <aside
+        className="ml-auto w-fit max-w-[80%] rounded-xl bg-muted px-3 py-2 text-sm"
+        aria-label={parentMessage ? "Agent 消息" : "用户补充"}
+      >
+        <span className="mr-2 text-xs font-medium text-muted-foreground">{label}</span>
         {part.parts.map((item, index) =>
           item.type === "text" ? (
             <span key={`${part.id}-${index}`} className="whitespace-pre-wrap break-words">

@@ -4,7 +4,7 @@ import {
   type AuthorizationMode,
   type CompiledAuthorizationMode,
 } from "./authorization-mode.js";
-import { permissionProfileHasDeniedReads, type PermissionProfile } from "./permissions.js";
+import type { PermissionProfile } from "./permissions.js";
 
 export type ExecPolicyDecision = "allow" | "prompt" | "prompt-user" | "forbidden";
 
@@ -433,6 +433,51 @@ export class ExecPolicy {
     return canonicalDigest(this.rules);
   }
 
+  withRules(rules: readonly ExecPolicyRule[]): ExecPolicy {
+    return new ExecPolicy([...this.rules, ...rules]);
+  }
+
+  /** Codex requested-prefix / heuristic-command amendment selection. The shell
+   * adapter only offers rules for completely classified, literal argv. */
+  proposedAmendment(
+    command: string,
+    prefix?: readonly string[],
+    sandboxPermissions?: "use_default" | "require_escalated",
+  ): { command: string[] } | undefined {
+    const parsed = canonicalizeShellCommand(command);
+    if (!parsed.analyzable || !parsed.classificationComplete || parsed.commands.length === 0) return undefined;
+    const matches = parsed.commands.map((argv) => ({ argv, rule: this.evaluateCommand(argv).matchedRule }));
+    if (matches.some(({ rule }) => rule && rule.decision !== "allow")) return undefined;
+    const requiresPrompt = (argv: readonly string[]) =>
+      sandboxPermissions === "require_escalated" || dangerousReason(argv) !== null;
+    const hasPolicyMatch = matches.some(({ rule }) => rule !== null);
+    if (prefix?.length && !hasPolicyMatch) {
+      try {
+        const amended = this.withRules([{ prefix: [...prefix], decision: "allow", bypassSandbox: true }]);
+        if (
+          parsed.commands.every(
+            (argv) => amended.evaluateCommand(argv).matchedRule?.decision === "allow" || !requiresPrompt(argv),
+          )
+        ) {
+          // A proposal must actually match a command; unrelated model input is
+          // not an authority the user has been asked to grant.
+          if (parsed.commands.some((argv) => matchesPrefix(argv, prefix))) return { command: [...prefix] };
+        }
+      } catch {
+        /* An invalid suggestion still permits an exact-command proposal. */
+      }
+    }
+    const prompted = matches.find(({ argv, rule }) => !rule && requiresPrompt(argv));
+    const candidate = prompted?.argv ?? (!hasPolicyMatch ? parsed.commands[0] : undefined);
+    if (!candidate) return undefined;
+    try {
+      validateRule({ prefix: candidate, decision: "allow", bypassSandbox: true });
+      return { command: [...candidate] };
+    } catch {
+      return undefined;
+    }
+  }
+
   evaluateCommand(command: readonly string[]) {
     const matches = this.rules.filter((rule) => matchesPrefix(command, rule.prefix));
     const matchedRule =
@@ -507,7 +552,7 @@ export class ExecPolicy {
       case "allow": {
         commandRequirement = {
           type: "skip",
-          bypassSandbox: bypassRequested && !permissionProfileHasDeniedReads(input.permissionProfile),
+          bypassSandbox: bypassRequested,
           reason: null,
         };
         break;

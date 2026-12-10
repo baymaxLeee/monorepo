@@ -4,7 +4,7 @@ import { and, eq, ne, or } from "drizzle-orm";
 import { getDb } from "../../../infrastructure/persistence/index.js";
 import { sessionChildSessions, sessionTasks, sessions } from "../../../infrastructure/persistence/schema.js";
 import { NotFoundError, RequestError } from "../../errors.js";
-import { getSessionRecord, runtimeSession } from "../../session-runtime.js";
+import { findStoredChild, runtimeSession } from "../../session-runtime.js";
 
 export function listDelegatedTaskWork(): Promise<Array<{ parentSessionId: string; taskId: string }>> {
   return getDb()
@@ -55,36 +55,35 @@ export async function delegatedTaskStream(
   const parent = (await runtimeSession(parentSessionId).load()).view;
   const childSessionId = delegatedTaskChildSessionId(parent, taskId);
   if (!childSessionId) throw new NotFoundError("delegated task not found");
-  await getSessionRecord(childSessionId);
-  const child = runtimeSession(childSessionId);
-  const initial = await child.load();
-  if (options.cursor !== undefined && options.cursor > initial.position)
+  const stored = await findStoredChild(childSessionId);
+  const child = stored ?? runtimeSession(childSessionId);
+  const initial = stored ? await stored.load() : null;
+  const position = initial?.position ?? 0;
+  if (options.cursor !== undefined && options.cursor > position)
     throw new RequestError("delegated task stream cursor is ahead of the child journal");
   const stop = new AbortController();
   const signal = requestSignal ? AbortSignal.any([requestSignal, stop.signal]) : stop.signal;
   const encoder = new TextEncoder();
-  const encode = (projection: Awaited<ReturnType<typeof child.load>>) => {
-    const frame = projectDelegatedTaskStreamFrame(childSessionId, projection);
-    return encoder.encode(`id: ${frame.cursor}\ndata: ${JSON.stringify(frame)}\n\n`);
-  };
   const body = new ReadableStream<Uint8Array>({
-    start(controller) {
-      if (options.cursor === undefined || options.cursor < initial.position) controller.enqueue(encode(initial));
-      let publication = Promise.resolve();
-      void child
-        .observeJournal(initial.position, signal, () => {
-          publication = publication.then(async () => {
+    async start(controller) {
+      const publish = (frame: ReturnType<typeof projectDelegatedTaskStreamFrame>) =>
+        controller.enqueue(encoder.encode(`id: ${frame.cursor}\ndata: ${JSON.stringify(frame)}\n\n`));
+      const first = projectDelegatedTaskStreamFrame(childSessionId, initial);
+      if (options.cursor === undefined || options.cursor < position) publish(first);
+      try {
+        if (first.status !== "ended") {
+          for await (const _line of child.streamJournal(position, signal)) {
             const projection = await child.load();
-            if (!signal.aborted) controller.enqueue(encode(projection));
-          });
-        })
-        .then(() => publication)
-        .then(() => {
-          if (!signal.aborted) controller.close();
-        })
-        .catch((error) => {
-          if (!signal.aborted) controller.error(error);
-        });
+            if (signal.aborted) break;
+            const frame = projectDelegatedTaskStreamFrame(childSessionId, projection);
+            publish(frame);
+            if (frame.status === "ended") break;
+          }
+        }
+        if (!stop.signal.aborted) controller.close();
+      } catch (error) {
+        if (!stop.signal.aborted) controller.error(error);
+      }
     },
     cancel(reason) {
       stop.abort(reason);

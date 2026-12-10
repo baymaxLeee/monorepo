@@ -201,7 +201,7 @@ test("unclassified compound shell syntax fails closed instead of bypassing revie
   );
 });
 
-test("explicit allow cannot bypass sandbox while the profile contains denied reads", () => {
+test("explicit allow selects approved-command execution even with mandatory denied reads", () => {
   const denyRead: PermissionProfile = {
     type: "managed",
     fileSystem: {
@@ -221,7 +221,63 @@ test("explicit allow cannot bypass sandbox while the profile contains denied rea
     authorizationMode: "ask-for-approval",
     permissionProfile: denyRead,
   });
-  assert.deepEqual(requirement, { type: "skip", bypassSandbox: false, reason: null });
+  assert.deepEqual(requirement, { type: "skip", bypassSandbox: true, reason: null });
+});
+
+test("execution rule proposals cover all command segments and cannot override configured rules", () => {
+  const policy = new ExecPolicy();
+  assert.deepEqual(policy.proposedAmendment("git fetch origin main", ["git", "fetch"]), { command: ["git", "fetch"] });
+  assert.deepEqual(policy.proposedAmendment("git fetch origin main", ["git"]), {
+    command: ["git", "fetch", "origin", "main"],
+  });
+  assert.deepEqual(
+    policy.proposedAmendment("git fetch origin main; curl example.com", ["git", "fetch"], "require_escalated"),
+    { command: ["git", "fetch", "origin", "main"] },
+  );
+  assert.equal(policy.proposedAmendment("git fetch $(echo origin)", ["git", "fetch"]), undefined);
+  assert.deepEqual(policy.proposedAmendment("git fetch origin", ["curl"]), { command: ["git", "fetch", "origin"] });
+  assert.equal(
+    new ExecPolicy([{ prefix: ["git", "fetch"], decision: "forbidden" }]).proposedAmendment("git fetch origin", [
+      "git",
+      "fetch",
+    ]),
+    undefined,
+  );
+});
+
+test("automatic rule proposals preserve the full argv and never bypass an explicit review rule", () => {
+  const policy = new ExecPolicy();
+  assert.deepEqual(policy.proposedAmendment("python3 -c 'print(123)'"), { command: ["python3", "-c", "print(123)"] });
+  assert.deepEqual(policy.proposedAmendment("git status; rm -rf ./build"), { command: ["rm", "-rf", "./build"] });
+  assert.equal(policy.proposedAmendment('touch "$TARGET"'), undefined);
+  for (const decision of ["prompt", "prompt-user", "forbidden"] as const) {
+    assert.equal(
+      new ExecPolicy([{ prefix: ["git", "status"], decision }]).proposedAmendment("git status; rm -rf ./build"),
+      undefined,
+    );
+  }
+  const configured = new ExecPolicy([{ prefix: ["git", "status"], decision: "allow" }]);
+  assert.deepEqual(configured.proposedAmendment("git status; rm -rf ./build"), { command: ["rm", "-rf", "./build"] });
+  assert.equal(configured.proposedAmendment("git status; touch ./build"), undefined);
+  const amendment = policy.proposedAmendment("python3 -c 'print(123)'")!;
+  const amended = policy.withRules([{ prefix: amendment.command, decision: "allow", bypassSandbox: true }]);
+  assert.equal(
+    amended.requirement({
+      command: "python3 -c 'print(123)'",
+      authorizationMode: "ask-for-approval",
+      permissionProfile: workspace,
+    }).type,
+    "skip",
+  );
+  assert.equal(
+    amended.requirement({
+      command: "python3 -c 'print(456)'",
+      sandboxPermissions: "require_escalated",
+      authorizationMode: "ask-for-approval",
+      permissionProfile: workspace,
+    }).type,
+    "needs-human-approval",
+  );
 });
 
 test("heredocs and partially allowed compound commands stay inside the sandbox", () => {

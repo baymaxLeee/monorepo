@@ -69,6 +69,116 @@ void test("task deliveries reach the model without generating a user message or 
   );
 });
 
+void test("child send_message is model-visible without rendering in the parent transcript", async () => {
+  const view = emptySessionView();
+  apply(view, [
+    fact("session.started", {}),
+    fact("turn.started", { cause: { policy: "test" }, follows: null, turnId: "turn" }),
+  ]);
+  const frames = apply(view, [
+    fact("delivery.admitted", {
+      deliveryId: "agent-message_child_call",
+      source: {
+        agentMessage: { callId: "call", sender: "child", taskId: "task", taskName: "review" },
+      },
+      parts: [{ kind: "text", text: "  const lease = owner;\n" }],
+    }),
+    fact("delivery.consumed", {
+      deliveryId: "agent-message_child_call",
+      parts: [{ kind: "text", text: "  const lease = owner;\n" }],
+      turnId: "turn",
+    }),
+  ]);
+
+  assert.deepEqual(frames, []);
+  assert.deepEqual(projectSessionUIMessages(view), [{ id: "turn", role: "assistant", parts: [] }]);
+  assert.deepEqual(await projectSessionModelMessages(view), [
+    {
+      role: "user",
+      content: [
+        {
+          type: "text",
+          text: '<agent_message task_id="task" task_name="review" sender="child">\n  const lease = owner;\n\n</agent_message>',
+        },
+      ],
+    },
+  ]);
+});
+
+void test("parent send_message renders in the child transcript and retains model provenance", async () => {
+  const view = emptySessionView();
+  apply(view, [
+    fact("session.started", {}),
+    fact("turn.started", { cause: { policy: "test" }, follows: null, turnId: "turn" }),
+  ]);
+  const frames = apply(view, [
+    fact("delivery.admitted", {
+      deliveryId: "agent-message_parent_call",
+      source: {
+        agentMessage: { callId: "call", sender: "parent", taskId: "task", taskName: "review" },
+      },
+      parts: [{ kind: "text", text: "Use the three-year budget." }],
+    }),
+    fact("delivery.consumed", {
+      deliveryId: "agent-message_parent_call",
+      parts: [{ kind: "text", text: "Use the three-year budget." }],
+      turnId: "turn",
+    }),
+  ]);
+  const visible = {
+    type: "steering-message" as const,
+    id: "agent-message-parent:agent-message_parent_call",
+    parts: [{ type: "text" as const, text: "Use the three-year budget." }],
+  };
+  assert.deepEqual(frames, [visible]);
+  assert.deepEqual(projectSessionUIMessages(view), [{ id: "turn", role: "assistant", parts: [visible] }]);
+  assert.deepEqual(await projectSessionModelMessages(view), [
+    {
+      role: "user",
+      content: [
+        {
+          type: "text",
+          text: '<agent_message task_id="task" task_name="review" sender="parent">\nUse the three-year budget.\n</agent_message>',
+        },
+      ],
+    },
+  ]);
+});
+
+void test("parent followup_task opens a new child Turn as one user message", async () => {
+  const view = emptySessionView();
+  apply(view, [fact("session.started", {})]);
+  const frames = apply(view, [
+    fact("delivery.admitted", {
+      deliveryId: "agent-message_parent_followup",
+      source: {
+        agentMessage: { callId: "call", sender: "parent", taskId: "task", taskName: "review" },
+      },
+      parts: [{ kind: "text", text: "Use the three-year budget." }],
+    }),
+    fact("turn.started", {
+      cause: { deliveryId: "agent-message_parent_followup" },
+      follows: null,
+      turnId: "turn",
+    }),
+    fact("delivery.consumed", {
+      deliveryId: "agent-message_parent_followup",
+      parts: [{ kind: "text", text: "Use the three-year budget." }],
+      turnId: "turn",
+    }),
+  ]);
+
+  assert.deepEqual(frames, []);
+  assert.deepEqual(projectSessionUIMessages(view), [
+    {
+      id: "agent-message_parent_followup",
+      role: "user",
+      parts: [{ type: "text", text: "Use the three-year budget." }],
+    },
+    { id: "turn", role: "assistant", parts: [] },
+  ]);
+});
+
 void test("projects one stable Turn message with ordered content, calls, steering, and exact metadata", () => {
   const view = emptySessionView();
   const input = { query: "runtime" };

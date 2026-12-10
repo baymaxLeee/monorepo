@@ -35,6 +35,8 @@ interface ProposedAction {
   category: AuthorizationReviewKind;
   requirement: ExecApprovalRequirement;
   details?: string[];
+  prompt?: string;
+  proposedExecPolicyAmendment?: { readonly command: readonly string[] };
 }
 
 function propose(call: ToolPlanInput, input: unknown, policy: ToolPolicy, commands: CommandSessions): ProposedAction {
@@ -56,15 +58,13 @@ function propose(call: ToolPlanInput, input: unknown, policy: ToolPolicy, comman
     }
     const command = commandForPolicy(args);
     const original = { toolName, input: command };
-    const { authority, requirement } = policy.bash(command);
+    const { authority, requirement, proposedExecPolicyAmendment } = policy.bash(command);
     return {
       authority,
       requirement,
+      proposedExecPolicyAmendment,
       action: original,
-      details:
-        command.sandbox_permissions === "require_escalated"
-          ? ["Execution outside the command sandbox", JSON.stringify(command)]
-          : undefined,
+      prompt: command.justification,
       category: requirement.type === "needs-human-approval" ? "dangerous-command" : "exec-policy-rule",
     };
   }
@@ -144,7 +144,8 @@ export async function planToolCall(
             subjectRevision: 1,
             interactionId: `approval_${canonicalDigest({ action, authority, callId, policyRevision })}`,
             request: canonicalApprovalRequest(
-              [status.reason ?? `Allow ${toolName}?`, ...(candidate.details ?? [])].join("\n"),
+              [candidate.prompt ?? status.reason ?? `Allow ${toolName}?`, ...(candidate.details ?? [])].join("\n"),
+              candidate.proposedExecPolicyAmendment,
             ),
           }
         : { type: "deny", policy: policyRevision, reason: status.reason ?? "tool execution denied by policy" };

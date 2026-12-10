@@ -40,6 +40,7 @@ export interface InteractionPresentationBinding {
       | "sign-in"
       | "budget";
     readonly prompt: string;
+    readonly proposedExecPolicyAmendment?: { readonly command: readonly string[] };
     readonly title?: string;
     readonly options?: readonly {
       readonly id: string;
@@ -61,8 +62,13 @@ export interface InteractionPresentationBinding {
 }
 
 export interface InteractionResponseController {
+  readonly bindings: readonly InteractionPresentationBinding[];
   bindingsFor(assistantMessageId: string, toolCallId: string): readonly InteractionPresentationBinding[];
-  responseStateFor(assistantMessageId: string, toolCallId: string): InteractionResponsePresentationState;
+  responseStateFor(
+    assistantMessageId: string,
+    toolCallId: string,
+    binding?: InteractionPresentationBinding,
+  ): InteractionResponsePresentationState;
   canSubmit(binding: InteractionPresentationBinding): boolean;
   submit(binding: InteractionPresentationBinding, value: InteractionResponseValue): Promise<boolean>;
 }
@@ -161,8 +167,17 @@ export function useInteractionResponseController({
   }, []);
 
   const responseStateFor = useCallback(
-    (assistantMessageId: string, toolCallId: string): InteractionResponsePresentationState => {
+    (
+      assistantMessageId: string,
+      toolCallId: string,
+      binding?: InteractionPresentationBinding,
+    ): InteractionResponsePresentationState => {
       const key = displayKey(assistantMessageId, toolCallId);
+      if (binding) {
+        const response = responseKey(binding);
+        if (presentation.accepted.get(key)?.has(response)) return "accepted";
+        return presentation.pendingResponses.has(response) ? "submitting" : "idle";
+      }
       const current = bindingIndexRef.current.get(key) ?? EMPTY_BINDINGS;
       if (acceptedResponseFor(presentation.accepted, key, current)) return "accepted";
       return presentation.pendingDisplays.has(key) ? "submitting" : "idle";
@@ -225,7 +240,7 @@ export function useInteractionResponseController({
     [submitBound],
   );
   return useMemo(
-    () => ({ bindingsFor, responseStateFor, canSubmit, submit }),
+    () => ({ bindings, bindingsFor, responseStateFor, canSubmit, submit }),
     [bindingIndex, bindingsFor, responseStateFor, canSubmit, revision, submit],
   );
 }

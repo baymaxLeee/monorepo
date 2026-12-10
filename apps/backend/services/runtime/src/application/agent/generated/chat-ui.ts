@@ -113,6 +113,10 @@ export const chatDataPartSchemas = {
             "budget",
           ]),
           prompt: z.string(),
+          proposedExecPolicyAmendment: z
+            .object({ command: z.array(z.string().min(1)).min(1) })
+            .strict()
+            .optional(),
           title: z.string().optional(),
           options: z
             .array(

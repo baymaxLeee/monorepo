@@ -5,6 +5,7 @@ import type { RuntimeTurnAttemptOwnership } from "../execution/journal.js";
 import type { OperationRegistry } from "../execution/operation-registry.js";
 import { createExecutionPlane, type ExecutionPlane, type ExecutionPlaneSettings } from "../execution/orchestrator.js";
 import type { AgentToolManifest } from "../tools/core/types.js";
+import type { ReadExecPolicyRules } from "./agents/exec-policy-rules.js";
 import type { StoredRuntimeSession } from "./journal-session.js";
 import { reviewNetworkConnection } from "./network-approval.js";
 import type { SessionLifecycleHostPorts, SessionModelHostPorts, SessionProgramScope } from "./program/ports.js";
@@ -35,6 +36,7 @@ export type SessionRuntimeModelHost = SessionModelHostPorts;
 export type SessionRuntimeLifecycleHost = SessionLifecycleHostPorts;
 
 export interface CreateSessionRuntimeInput {
+  readonly readExecPolicyRules?: ReadExecPolicyRules;
   readonly session: StoredRuntimeSession;
   readonly owner: RuntimeTurnAttemptOwnership;
   readonly frozenSettings: SessionRuntimeFrozenSettings;
@@ -69,8 +71,9 @@ class SessionRuntime implements SessionRuntimeHandle {
  * SessionProgram, execution plane and operation-evidence adapter.
  */
 export function createSessionRuntime(input: CreateSessionRuntimeInput): SessionRuntimeHandle {
-  const executionPlane = createExecutionPlane(input.frozenSettings, (permit, endpoint, signal) =>
-    reviewNetworkConnection(input.session, input.owner, permit, endpoint, signal),
+  const executionPlane = createExecutionPlane(
+    { ...input.frozenSettings, readExecPolicyRules: input.readExecPolicyRules },
+    (permit, endpoint, signal) => reviewNetworkConnection(input.session, input.owner, permit, endpoint, signal),
   );
   const executionHost = new ToolRegistryHost({
     ...input.frozenCatalog,

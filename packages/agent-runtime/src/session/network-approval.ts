@@ -31,6 +31,7 @@ export async function reviewNetworkConnection(
     target.environmentId !== permit.environment.id
   )
     return false;
+  signal.throwIfAborted();
   let reviews = pendingReviews.get(session);
   if (!reviews) {
     reviews = new Map();
@@ -87,9 +88,11 @@ async function performNetworkReview(
     const approved = Object.values(view.interactions).find((row) => {
       if (
         row.request.kind !== "network-approval" ||
+        row.status !== "settled" ||
         row.outcome !== "accepted" ||
         row.response?.optionId !== APPROVAL_SESSION_OPTION_ID ||
-        !row.request.networkTarget
+        !row.request.networkTarget ||
+        (row.expiresAt !== undefined && row.expiresAt <= new Date().toISOString())
       )
         return false;
       const { attemptId, ...previous } = row.request.networkTarget;

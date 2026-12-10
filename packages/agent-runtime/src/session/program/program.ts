@@ -65,9 +65,7 @@ class SessionProgram {
       case "wait-client":
       case "wait-execution":
       case "wait-tasks": {
-        const hasRunningTask = Object.values(scope.view.tasks).some(
-          (task) => task.status === "running" && task.kind !== "agent",
-        );
+        const hasRunningTask = Object.values(scope.view.tasks).some((task) => task.status === "running");
         if (
           this.host.persistAttachedBoundary &&
           this.host.waitAfter &&

@@ -26,6 +26,7 @@ import { Outlet, useLocation, useMatch } from "react-router-dom";
 import { selectLocalArtifact, useLocalArtifact } from "../stores/useLocalArtifact";
 import { ChatConversationSidebar } from "./ChatConversationSidebar";
 import { ChatInspector } from "./ChatInspector";
+import { ChatScrollPane } from "./ChatScrollPane";
 
 const ChatContent = memo(function ChatContent() {
   const { open, isMobile } = useSidebar();
@@ -45,7 +46,9 @@ const ChatContent = memo(function ChatContent() {
           </TooltipContent>
         </Tooltip>
       ) : null}
-      <Outlet />
+      <ChatScrollPane viewportSelector='[data-slot="conversation-virtual-viewport"]'>
+        <Outlet />
+      </ChatScrollPane>
     </Main>
   );
 });

@@ -1,14 +1,8 @@
 import { Subagent, SubagentContent, SubagentHeader, Task, TaskTitle } from "@repo/ai-elements";
+import { Button } from "@repo/design-system";
 import { getToolName, type UIMessage } from "ai";
-import { useContext, useEffect, useMemo, useState } from "react";
 
-import type {
-  InteractionPresentationBinding,
-  InteractionResponseController,
-} from "../hooks/useInteractionResponseController";
-import { useInteractionResponseController } from "../hooks/useInteractionResponseController";
-import { followDelegatedTaskStream, type DelegatedTaskStreamFrame } from "../lib/delegated-task-stream";
-import { ConversationHostContext } from "../lib/session-host";
+import { useChildStream } from "./AgentTreeView";
 import { ChatMessageView } from "./ChatMessageView";
 import { useToolDisclosure } from "./useToolDisclosure";
 
@@ -31,31 +25,9 @@ function ConnectedChildStream({
   name: string;
   message?: string;
 }) {
-  const host = useContext(ConversationHostContext);
-  if (!host) throw new Error("缺少会话来源");
-  const localBridge = host.kind === "local" ? host.bridge : undefined;
-  const streamHost = useMemo(
-    () => (localBridge ? { kind: "local" as const, bridge: localBridge } : { kind: "cloud" as const }),
-    [localBridge],
-  );
-  const [frame, setFrame] = useState<DelegatedTaskStreamFrame | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    const stop = new AbortController();
-    setFrame(null);
-    setError(null);
-    void followDelegatedTaskStream(streamHost, conversationId, taskId, parentSessionId, setFrame, stop.signal).catch(
-      (cause: unknown) => {
-        if (!stop.signal.aborted) setError(cause instanceof Error ? cause.message : "子任务消息流读取失败");
-      },
-    );
-    return () => stop.abort();
-  }, [conversationId, parentSessionId, streamHost, taskId]);
-  const interactionController = useInteractionResponseController({
-    conversationId: frame?.childSessionId ?? `${conversationId}:${taskId}`,
-    bindings: frame?.interactionBindings ?? [],
-    submitInteractionResponse: host.submitInteractionResponse,
-  });
+  const snapshot = useChildStream(taskId, parentSessionId);
+  const frame = snapshot?.frame;
+  const error = snapshot?.error;
   const status = error ? "failed" : frame?.status === "working" || !frame ? "pending" : "completed";
   const disclosure = useToolDisclosure(status !== "pending");
   const label = error
@@ -63,7 +35,7 @@ function ConnectedChildStream({
     : frame?.status === "working"
       ? "运行中"
       : frame?.status === "idle"
-        ? "空闲"
+        ? "已完成"
         : frame?.status === "ended"
           ? "已结束"
           : "已派发";
@@ -82,11 +54,17 @@ function ConnectedChildStream({
             conversationId={conversationId}
             delegatedParentSessionId={frame?.childSessionId}
             streaming={childMessage.metadata?.status === "streaming"}
-            interactionController={interactionController}
             busy={false}
           />
         ))}
-        {error && <p role="alert">{error}</p>}
+        {error && (
+          <div>
+            <p role="alert">{error}</p>
+            <Button type="button" size="sm" variant="outline" onClick={snapshot?.retry}>
+              重新连接
+            </Button>
+          </div>
+        )}
       </SubagentContent>
     </Subagent>
   );
@@ -100,8 +78,6 @@ export function ChatSubagents({
   part: ToolPart;
   conversationId?: string;
   delegatedParentSessionId?: string;
-  interactionController?: InteractionResponseController;
-  interactionBindings?: readonly InteractionPresentationBinding[];
 }) {
   const name = getToolName(part);
   const input = record(part.input);
@@ -134,7 +110,7 @@ export function ChatSubagents({
             output.tasks.map((value) => {
               const task = record(value);
               return (
-                <Task key={String(task.taskId)} status={task.status === "ended" ? "completed" : "running"}>
+                <Task key={String(task.taskId)} status={task.status === "working" ? "running" : "completed"}>
                   <TaskTitle>{String(task.name)}</TaskTitle>
                 </Task>
               );

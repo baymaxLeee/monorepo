@@ -1,9 +1,16 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { StrictMode, type ComponentProps, type ReactElement } from "react";
 import { beforeEach, expect, test, vi } from "vitest";
 
+import type { InteractionPresentationBinding } from "../hooks/useInteractionResponseController";
+import type { ChatUIMessage } from "../lib/chat-message";
 import type { DelegatedTaskStreamFrame } from "../lib/delegated-task-stream";
-import { ConversationHostContext } from "../lib/session-host";
+import { ConversationHostContext, type ConversationHost } from "../lib/session-host";
+import { AgentTreeProvider, AgentTreeObserver } from "./AgentTreeView";
+import { ChatPrompt } from "./ChatPrompt";
 import { ChatSubagents } from "./ChatSubagents";
+
+vi.mock("@repo/ai-elements/prompt-input", () => ({ PromptInput: () => null }));
 
 let publish: ((frame: DelegatedTaskStreamFrame) => void) | undefined;
 const streamCalls: Array<{
@@ -11,6 +18,7 @@ const streamCalls: Array<{
   taskId: string;
   parentSessionId: string | undefined;
   publish: (frame: DelegatedTaskStreamFrame) => void;
+  signal: AbortSignal;
 }> = [];
 vi.mock("../lib/delegated-task-stream", () => ({
   followDelegatedTaskStream: vi.fn(
@@ -20,16 +28,117 @@ vi.mock("../lib/delegated-task-stream", () => ({
       taskId: string,
       parentSessionId: string | undefined,
       onFrame: (frame: DelegatedTaskStreamFrame) => void,
+      signal: AbortSignal,
     ) => {
       publish = onFrame;
-      streamCalls.push({ conversationId, taskId, parentSessionId, publish: onFrame });
+      streamCalls.push({ conversationId, taskId, parentSessionId, publish: onFrame, signal });
     },
   ),
 }));
 
+function TestConversation({
+  value,
+  children,
+  showCard = true,
+}: {
+  value: ConversationHost;
+  children: ReactElement<ComponentProps<typeof ChatSubagents>>;
+  showCard?: boolean;
+}) {
+  const conversationId = children.props.conversationId!;
+  const messages: ChatUIMessage[] = [{ id: "root-turn", role: "assistant", parts: [children.props.part] }];
+  return (
+    <ConversationHostContext.Provider value={value}>
+      <AgentTreeProvider conversationId={conversationId} rootMessages={messages}>
+        <AgentTreeObserver messages={messages} />
+        <ChatPrompt />
+        {showCard && children}
+      </AgentTreeProvider>
+    </ConversationHostContext.Provider>
+  );
+}
+
 beforeEach(() => {
   publish = undefined;
   streamCalls.length = 0;
+});
+
+test("StrictMode reinstalls observation and ignores frames from the disposed subscription", async () => {
+  const child = (
+    <ChatSubagents
+      conversationId="root"
+      part={{
+        type: "tool-spawn_agent",
+        toolCallId: "spawn",
+        state: "output-available",
+        input: { task_name: "child" },
+        output: { taskId: "task" },
+      }}
+    />
+  );
+  const view = render(
+    <StrictMode>
+      <TestConversation value={{ kind: "cloud", submitInteractionResponse: vi.fn(async () => {}) }}>
+        {child}
+      </TestConversation>
+    </StrictMode>,
+  );
+  expect(streamCalls).toHaveLength(2);
+  expect(streamCalls[0]!.signal.aborted).toBe(true);
+  expect(streamCalls[1]!.signal.aborted).toBe(false);
+  await act(async () => streamCalls[0]!.publish(approvalFrame("obsolete-child")));
+  expect(screen.queryByRole("region", { name: "会话审批" })).toBeNull();
+  await act(async () => streamCalls[1]!.publish(approvalFrame("child")));
+  expect(screen.getByRole("region", { name: "会话审批" })).toBeTruthy();
+  view.unmount();
+  expect(streamCalls.every(({ signal }) => signal.aborted)).toBe(true);
+});
+
+test("a followup receipt restores the existing child when spawn is outside the history page", async () => {
+  const followup: ChatUIMessage = {
+    id: "later",
+    role: "assistant",
+    parts: [
+      {
+        type: "tool-followup_task",
+        toolCallId: "continue",
+        state: "output-available",
+        input: { target: "child", message: "继续" },
+        output: { taskId: "task" },
+      },
+    ],
+  };
+  const tree = (messages: ChatUIMessage[]) => (
+    <ConversationHostContext.Provider value={{ kind: "cloud", submitInteractionResponse: vi.fn(async () => {}) }}>
+      <AgentTreeProvider conversationId="root">
+        <AgentTreeObserver messages={messages} />
+        <ChatPrompt />
+      </AgentTreeProvider>
+    </ConversationHostContext.Provider>
+  );
+  const view = render(tree([followup]));
+  expect(streamCalls).toHaveLength(1);
+  await act(async () => streamCalls[0]!.publish(approvalFrame("child")));
+  expect(screen.getByRole("region", { name: "会话审批" })).toBeTruthy();
+  view.rerender(
+    tree([
+      {
+        id: "earlier",
+        role: "assistant",
+        parts: [
+          {
+            type: "tool-spawn_agent",
+            toolCallId: "spawn",
+            state: "output-available",
+            input: { task_name: "child" },
+            output: { taskId: "task" },
+          },
+        ],
+      },
+      followup,
+    ]),
+  );
+  expect(streamCalls).toHaveLength(1);
 });
 
 test("a parent rerender with an equivalent Cloud host does not restart the child stream", () => {
@@ -48,22 +157,16 @@ test("a parent rerender with an equivalent Cloud host does not restart the child
     />
   );
   const view = render(
-    <ConversationHostContext.Provider value={{ kind: "cloud", submitInteractionResponse }}>
-      {child}
-    </ConversationHostContext.Provider>,
+    <TestConversation value={{ kind: "cloud", submitInteractionResponse }}>{child}</TestConversation>,
   );
   expect(streamCalls).toHaveLength(1);
-  view.rerender(
-    <ConversationHostContext.Provider value={{ kind: "cloud", submitInteractionResponse }}>
-      {child}
-    </ConversationHostContext.Provider>,
-  );
+  view.rerender(<TestConversation value={{ kind: "cloud", submitInteractionResponse }}>{child}</TestConversation>);
   expect(streamCalls).toHaveLength(1);
 });
 
 test("a nested Subagent keeps the root conversation route and authorizes through its direct parent ChildSession", async () => {
   render(
-    <ConversationHostContext.Provider value={{ kind: "cloud", submitInteractionResponse: vi.fn(async () => {}) }}>
+    <TestConversation value={{ kind: "cloud", submitInteractionResponse: vi.fn(async () => {}) }}>
       <ChatSubagents
         conversationId="root-conversation"
         part={{
@@ -75,7 +178,7 @@ test("a nested Subagent keeps the root conversation route and authorizes through
           output: { taskId: "child-task" },
         }}
       />
-    </ConversationHostContext.Provider>,
+    </TestConversation>,
   );
   expect(streamCalls[0]).toMatchObject({
     conversationId: "root-conversation",
@@ -145,9 +248,44 @@ test("a successful empty list of tasks completes", () => {
   expect(screen.getByRole("button", { name: "list_agents · 已完成" })).toBeTruthy();
 });
 
+test("an idle task is presented as completed rather than as an active run", () => {
+  const view = render(
+    <ChatSubagents
+      part={{
+        type: "tool-list_agents",
+        toolCallId: "list",
+        input: {},
+        state: "output-available",
+        output: { tasks: [{ taskId: "task", name: "worker", status: "idle" }] },
+      }}
+    />,
+  );
+
+  expect(screen.getByText("worker")).toBeTruthy();
+  expect(view.container.querySelector('[data-status="completed"]')).toBeTruthy();
+});
+
+test("send_message stays a regular tool card in the sender transcript", () => {
+  render(
+    <ChatSubagents
+      part={{
+        type: "tool-send_message",
+        toolCallId: "send",
+        input: { target: "child-task", message: "请先核对成本口径。" },
+        state: "output-available",
+        output: { delivered: true },
+      }}
+    />,
+  );
+
+  expect(screen.getByRole("button", { name: "send_message · 已完成" })).toBeTruthy();
+  expect(screen.getByText("请先核对成本口径。")).toBeTruthy();
+  expect(screen.queryByRole("complementary", { name: "Agent 消息" })).toBeNull();
+});
+
 test("the same Subagent card continues with child reasoning and text across Turns", async () => {
   render(
-    <ConversationHostContext.Provider value={{ kind: "cloud", submitInteractionResponse: vi.fn(async () => {}) }}>
+    <TestConversation value={{ kind: "cloud", submitInteractionResponse: vi.fn(async () => {}) }}>
       <ChatSubagents
         conversationId="parent"
         part={{
@@ -159,7 +297,7 @@ test("the same Subagent card continues with child reasoning and text across Turn
           output: { taskId: "task" },
         }}
       />
-    </ConversationHostContext.Provider>,
+    </TestConversation>,
   );
   expect(await screen.findByRole("button", { name: "worker · 已派发" })).toBeTruthy();
   await act(async () => {
@@ -179,6 +317,7 @@ test("the same Subagent card continues with child reasoning and text across Turn
     });
   });
   expect(screen.getByText("需要主 Agent 决策")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "worker · 已完成" })).toBeTruthy();
   await act(async () => {
     publish?.({
       childSessionId: "child",
@@ -193,6 +332,11 @@ test("the same Subagent card continues with child reasoning and text across Turn
           parts: [{ type: "text", text: "需要主 Agent 决策" }],
         },
         {
+          id: "agent-message_parent_followup",
+          role: "user",
+          parts: [{ type: "text", text: "预算按三年口径继续。" }],
+        },
+        {
           id: "turn-2",
           role: "assistant",
           metadata: { status: "streaming" },
@@ -205,6 +349,104 @@ test("the same Subagent card continues with child reasoning and text across Turn
     });
   });
   expect(screen.getAllByRole("button", { name: /worker · 运行中|推理过程/ }).length).toBeGreaterThan(0);
+  expect(screen.getByText("预算按三年口径继续。")).toBeTruthy();
   expect(screen.getByText("正在执行新 Turn")).toBeTruthy();
   expect(screen.getAllByText("需要主 Agent 决策")).toHaveLength(1);
+});
+
+const approvalBinding = (sourceSessionId: string): InteractionPresentationBinding => ({
+  sourceSessionId,
+  assistantMessageId: "turn",
+  toolCallId: "bash",
+  interactionId: "approval",
+  subjectRevision: 1,
+  idempotencyKey: "answer",
+  status: "open",
+  request: { kind: "approval", prompt: "Run command?" },
+  approvalOptions: { acceptOptionId: "accept", declineOptionId: "decline", sessionOptionId: "approve-for-session" },
+});
+const approvalFrame = (sourceSessionId: string): DelegatedTaskStreamFrame => ({
+  childSessionId: sourceSessionId,
+  cursor: 1,
+  status: "working",
+  interactionBindings: [approvalBinding(sourceSessionId)],
+  messages: [
+    {
+      id: "turn",
+      role: "assistant",
+      parts: [
+        {
+          type: "tool-bash",
+          toolCallId: "bash",
+          input: { command: "ls" },
+          state: "approval-requested",
+          approval: { id: "approval" },
+        },
+      ],
+    },
+  ],
+});
+
+test("collapsed/unmounted child cards still expose descendant approvals only at the root and route exact responses", async () => {
+  const submit = vi.fn(async () => true);
+  const child = (
+    <ChatSubagents
+      conversationId="root"
+      part={{
+        type: "tool-spawn_agent",
+        toolCallId: "spawn",
+        state: "output-available",
+        input: { task_name: "child" },
+        output: { taskId: "task" },
+      }}
+    />
+  );
+  const view = render(
+    <TestConversation value={{ kind: "cloud", submitInteractionResponse: submit }} showCard={false}>
+      {child}
+    </TestConversation>,
+  );
+  await act(async () =>
+    streamCalls[0]!.publish({
+      ...approvalFrame("child"),
+      messages: [
+        ...approvalFrame("child").messages,
+        {
+          id: "spawn-turn",
+          role: "assistant",
+          parts: [
+            {
+              type: "tool-spawn_agent",
+              toolCallId: "spawn-nested",
+              input: { task_name: "grandchild" },
+              state: "output-available",
+              output: { taskId: "nested" },
+            },
+          ],
+        },
+      ],
+    }),
+  );
+  expect(streamCalls).toHaveLength(2);
+  await act(async () => streamCalls[1]!.publish(approvalFrame("grandchild")));
+  const approvals = screen.getByRole("region", { name: "会话审批" });
+  expect(within(approvals).getByText("另有 1 项待审批")).toBeTruthy();
+  fireEvent.click(within(approvals).getByRole("button", { name: "更多批准选项" }));
+  await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "允许本会话" })));
+  expect(submit).toHaveBeenCalledExactlyOnceWith({
+    sourceSessionId: "child",
+    interactionId: "approval",
+    subjectRevision: 1,
+    idempotencyKey: "answer",
+    value: { optionId: "approve-for-session" },
+  });
+  expect(within(approvals).getAllByRole("button", { name: "更多批准选项" })).toHaveLength(1);
+  view.rerender(
+    <TestConversation value={{ kind: "cloud", submitInteractionResponse: submit }}>{child}</TestConversation>,
+  );
+  expect(await screen.findByText("等待你在主会话中审批。")).toBeTruthy();
+  expect(streamCalls).toHaveLength(2);
+  expect(screen.getAllByRole("button", { name: "更多批准选项" })).toHaveLength(1);
+  view.unmount();
+  expect(streamCalls.every(({ signal }) => signal.aborted)).toBe(true);
 });

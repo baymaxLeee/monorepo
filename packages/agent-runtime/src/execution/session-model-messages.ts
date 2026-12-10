@@ -22,7 +22,7 @@ import type {
   UserPart,
   ValueReference,
 } from "../protocol/session-events/index.js";
-import { callTurn, conversation } from "../protocol/session-projection/selectors.js";
+import { callTurn, conversation, isAgentMessageSource } from "../protocol/session-projection/selectors.js";
 import type {
   CallRow,
   ContentPartRow,
@@ -30,6 +30,7 @@ import type {
   ModelRunRow,
   SessionView,
 } from "../protocol/session-projection/tables.js";
+import { renderAgentMessage } from "../session/agents/agent-prompt.js";
 import { assertAnswersFollowCalls } from "../session/machine/history.js";
 
 type AssistantPart = Exclude<AssistantContent, string>[number];
@@ -70,6 +71,25 @@ export interface SessionModelMessageProjectionOptions {
     input: Readonly<{ call: CallRow; reference: ValueReference }>,
   ) => Promise<ModelToolOutput | undefined> | ModelToolOutput | undefined;
   readonly signApproval?: (input: RuntimeApprovalSignatureRequest) => Promise<string | undefined> | string | undefined;
+}
+
+function modelDeliveryParts(delivery: SessionView["deliveries"][string]): readonly UserPart[] {
+  if (!isAgentMessageSource(delivery.source)) return delivery.parts ?? [];
+  const textParts = delivery.parts?.filter((part) => part.kind === "text");
+  if (!textParts?.length) return [];
+  const message = textParts.map((part) => part.text).join("");
+  const source = delivery.source!.agentMessage;
+  return [
+    {
+      kind: "text",
+      text: renderAgentMessage({
+        taskId: source.taskId,
+        taskName: source.taskName,
+        sender: source.sender,
+        message,
+      }),
+    },
+  ];
 }
 
 /** Delegate only attachment hydration to the host. Calls and results remain journal-owned. */
@@ -477,7 +497,41 @@ async function projectModelRun(
   const messages: ModelMessage[] = [];
   if (assistant.length > 0) messages.push({ role: "assistant", content: assistant });
   if (tool.length > 0) messages.push({ role: "tool", content: tool });
+  const approvals = humanApprovalReceipts(view, calls);
+  if (approvals.length > 0)
+    messages.push({
+      role: "user",
+      content: `Execution approval records from this Session: ${JSON.stringify(approvals)}. Tool execution duration excludes the time spent waiting for these decisions.`,
+    });
   return messages;
+}
+
+function humanApprovalReceipts(view: SessionView, calls: readonly CallRow[]) {
+  return ordered(Object.values(view.interactions)).flatMap((interaction) => {
+    if (
+      interaction.request.kind === "question" ||
+      interaction.request.kind === "client-result" ||
+      interaction.status !== "settled" ||
+      !interaction.cause ||
+      !("responseId" in interaction.cause) ||
+      !("callId" in interaction.subject)
+    )
+      return [];
+    const callId = interaction.subject.callId;
+    const call = calls.find((call) => call.callId === callId);
+    if (!call || call.executionOwner === "provider" || call.status !== "settled") return [];
+    const response = view.responses[interaction.cause.responseId];
+    if (response?.outcome !== "applied" || view.deliveries[response.deliveryId]?.principal?.type !== "user") return [];
+    return [
+      {
+        callId,
+        kind: interaction.request.kind,
+        outcome: interaction.outcome,
+        decidedBy: "user",
+        response: response.value,
+      },
+    ];
+  });
 }
 
 /** A checkpoint can end only after a whole input or model response (including its tool results). */
@@ -522,14 +576,15 @@ export function sessionModelHistory(view: SessionView): SessionHistoryItem[] {
             project: (options) => importedMessages(delivery.deliveryId, [imported], options, index),
           });
         }
-        if (!delivery.parts?.length) continue;
+        const parts = modelDeliveryParts(delivery);
+        if (!parts.length) continue;
         history.push({
           id: `delivery:${delivery.deliveryId}`,
           turnId,
           role: "user",
-          digest: canonicalDigest(delivery.parts),
+          digest: canonicalDigest(parts),
           async project(options) {
-            const message = await userMessage(delivery.parts!, options);
+            const message = await userMessage(parts, options);
             return message ? [message] : [];
           },
         });
@@ -560,7 +615,7 @@ export function sessionModelHistory(view: SessionView): SessionHistoryItem[] {
           id: `model:${run.modelRunId}`,
           turnId,
           role: "assistant",
-          digest: canonicalDigest({ parts, calls: facts }),
+          digest: canonicalDigest({ parts, calls: facts, humanApprovals: humanApprovalReceipts(view, calls) }),
           project: (options) => projectModelRun(view, run, options),
         });
       }

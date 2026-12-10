@@ -14,6 +14,20 @@ export const delegatedTaskStreamRequest = z.strictObject({
 });
 export const delegatedTaskStreamSubscription = z.uuid();
 export const messageTargetRequest = z.strictObject({ id: z.uuid(), target: messageReference });
+export const interactionResponseRequest = z.strictObject({
+  id: z.uuid(),
+  command: z.strictObject({
+    sourceSessionId: z.string().min(1).max(512),
+    interactionId: z.string().min(1).max(512),
+    subjectRevision: z.number().int().nonnegative(),
+    idempotencyKey: z.string().min(1).max(512),
+    value: z.strictObject({
+      optionId: z.string().optional(),
+      text: z.string().optional(),
+      data: z.json().optional(),
+    }),
+  }),
+});
 export const historyRequest = z.strictObject({
   id: z.uuid(),
   expectedLeaf: messageReference,

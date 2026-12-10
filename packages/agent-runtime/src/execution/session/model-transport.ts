@@ -30,6 +30,7 @@ export async function executeSessionModelRun(input: {
     readonly result: ModelRunStream;
     readonly preview: ModelRunPreview;
     readonly tools: ModelRun["tools"];
+    captureError(error: unknown): void;
   }): Promise<void>;
   onModelEnd?(event: ModelStepEvent): void | Promise<void>;
 }): Promise<RuntimeModelRunResult> {
@@ -61,8 +62,21 @@ export async function executeSessionModelRun(input: {
     ...(input.experimentalSandbox ? { experimental_sandbox: input.experimentalSandbox } : {}),
   });
   const preview = new ModelRunPreview(`${input.turnId}:model:${input.stepNumber}`, input.publishChunk, input.onOutput);
-  await input.publish({ result, preview, tools: agent.tools });
-  if (step === undefined) throw new Error("single ModelRun ended without a provider step result");
+  let capturedStreamError = false;
+  let streamError: unknown;
+  await input.publish({
+    result,
+    preview,
+    tools: agent.tools,
+    captureError(error) {
+      capturedStreamError = true;
+      streamError = error;
+    },
+  });
+  if (step === undefined) {
+    if (capturedStreamError) throw streamError;
+    throw new Error("single ModelRun ended without a provider step result");
+  }
   await input.onModelEnd?.(step);
   return recordModelResult(
     input.sessionId,

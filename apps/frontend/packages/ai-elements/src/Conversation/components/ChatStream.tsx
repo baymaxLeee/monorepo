@@ -5,6 +5,7 @@ import { type ComponentProps, type Ref, memo, useDeferredValue, useEffect, useMe
 import type { ChatUIMessage } from "../lib/chat-message";
 import { toolUiKind } from "../lib/conversation-messages";
 import { SessionGeneratingContext } from "../lib/session-host";
+import { AgentTreeObserver } from "./AgentTreeView";
 import { createSnapshotTailProjection } from "./chat-render-cache";
 import { projectMessageActiveTodoList, type ActiveTodoList } from "./ChatPlanState";
 import { ChatTranscript, type ChatTranscriptHandle } from "./ChatTranscript";
@@ -165,6 +166,7 @@ export const ChatStreamContent = memo(function ChatStreamContent({
   ) : null;
   return (
     <SessionGeneratingContext.Provider value={status === "streaming" || status === "submitted"}>
+      <AgentTreeObserver messages={messages} />
       <ChatTranscript
         {...props}
         messages={transcript.messages}

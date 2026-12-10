@@ -8,6 +8,7 @@ import { inferenceConfigSchema } from "../contracts/inference.generated";
 import { appToolCall, cancelAppCall } from "./local-app-call";
 import {
   historyRequest,
+  interactionResponseRequest,
   messageReference,
   messageTargetRequest,
   delegatedTaskStreamRequest,
@@ -209,22 +210,7 @@ async function dispatch(method: string, payload: unknown) {
       return runtime.send(p.id, parseLocalUserMessageParts(p.parts), p.messageId, p.clientCapabilities);
     }
     case "submitInteractionResponse": {
-      const p = z
-        .strictObject({
-          id: idSchema,
-          command: z.strictObject({
-            sourceSessionId: z.string().min(1).max(512),
-            interactionId: z.string().min(1).max(512),
-            subjectRevision: z.number().int().nonnegative(),
-            idempotencyKey: z.string().min(1).max(512),
-            value: z.strictObject({
-              optionId: z.string().optional(),
-              text: z.string().optional(),
-              data: z.json().optional(),
-            }),
-          }),
-        })
-        .parse(payload);
+      const p = interactionResponseRequest.parse(payload);
       return runtime.submitInteractionResponse(p.id, p.command);
     }
     case "submitRunInput": {

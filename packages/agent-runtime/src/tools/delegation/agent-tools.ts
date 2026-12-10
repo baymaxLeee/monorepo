@@ -71,7 +71,7 @@ export function createAgentToolManifests<CONTEXT extends Record<string, unknown>
       "spawn_agent",
       tool({
         description:
-          'Start one independent delegated task in a durable ChildSession and return immediately after it accepts the request. The child uses the same Runtime Kernel and inherits the parent Host\'s available tools, workspace, permissions, provider capabilities, plugins and skills. With fork_turns="none" the child receives no surrounding parent conversation, so the assignment must contain everything needed; fork_turns="all" imports the selected parent Turn history. Call this tool multiple times in the same step to start independent work concurrently. The result arrives later; use wait_agent only when the current reply actually depends on it.',
+          'Start one independent delegated task in a durable ChildSession and return immediately after it accepts the request. The child uses the same Runtime Kernel and inherits the parent Host\'s available tools, workspace, configured authorization policy, provider capabilities, plugins and skills. With fork_turns="none" the child receives no surrounding parent conversation, so the assignment must contain everything needed; fork_turns="all" imports the selected parent Turn history. Call this tool multiple times in the same step to start independent work concurrently.',
         inputSchema: z.object({
           task_name: z
             .string()
@@ -101,7 +101,7 @@ export function createAgentToolManifests<CONTEXT extends Record<string, unknown>
         },
         toModelOutput: ({ output }) => ({
           type: "text",
-          value: `Started task ${output.taskId} (${output.name}). Its result will arrive separately.`,
+          value: `Accepted task ${output.taskId} (${output.name}).`,
         }),
       }),
       {
@@ -117,7 +117,7 @@ export function createAgentToolManifests<CONTEXT extends Record<string, unknown>
         constraints: [
           "Start independent tasks with separate calls in the same model step.",
           "Treat the child as a complete peer agent, not a research-only worker.",
-          "The receipt completes the spawn call. The child reports separately.",
+          "If you need a result, ask the child to report it to you with send_message in the initial assignment.",
         ],
       },
     ),
@@ -125,7 +125,7 @@ export function createAgentToolManifests<CONTEXT extends Record<string, unknown>
       "send_message",
       tool({
         description:
-          "Send ordinary mailbox input to a running child task, or use target parent to report progress or ask a question. A running child consumes ordinary mail at its next safe model boundary. This does not intentionally start a new Turn; use followup_task after a child becomes idle.",
+          "Send ordinary mailbox input to a running child task, or use target parent to report progress, deliver the completed result, or ask a question. A running child consumes ordinary mail at its next safe model boundary. This does not intentionally start a new Turn; use followup_task after a child becomes idle.",
         inputSchema: z.object({ target, message: z.string().min(1).max(12_000) }),
         ...withContext,
         execute: (input, options: ToolExecutionOptions<CONTEXT>) =>
@@ -189,7 +189,7 @@ export function createAgentToolManifests<CONTEXT extends Record<string, unknown>
       TASK_WAIT_TOOL_NAME,
       tool({
         description:
-          "Wait until delegated-task activity, new user input, or timeout. This never cancels a task; use it only when you cannot usefully reply before a result arrives.",
+          "Wait for a child assignment to finish, a mailbox message, new user input, or timeout. Use it when your next step depends on that activity.",
         inputSchema: z.object({
           timeout_ms: z.number().int().min(1_000).max(3_600_000).optional(),
         }),

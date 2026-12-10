@@ -116,6 +116,28 @@ export function clonePermissionProfile(profile: PermissionProfile): PermissionPr
   };
 }
 
+/** Codex FileSystemSandboxPolicy::for_approved_command: widen writes, retain denials and network enforcement. */
+export function permissionProfileForApprovedCommand(
+  profile: PermissionProfile,
+  immutableWriteRoots: readonly string[] = [],
+): PermissionProfile {
+  if (profile.type !== "managed" || profile.fileSystem.type !== "restricted") return clonePermissionProfile(profile);
+  const denied = profile.fileSystem.entries.filter((entry) => entry.access === "deny");
+  if (denied.some((entry) => normalizedAbsolutePath(entry.path) === "/")) return clonePermissionProfile(profile);
+  return clonePermissionProfile({
+    type: "managed",
+    fileSystem: {
+      type: "restricted",
+      entries: [
+        { path: "/", access: "write" },
+        ...denied,
+        ...immutableWriteRoots.map((path) => ({ path, access: "read" as const })),
+      ],
+    },
+    network: profile.network,
+  });
+}
+
 export function compilePermissionProfile(
   id: PermissionProfileId,
   context: { workspaceRoot: string; profiles?: Record<string, PermissionProfile> },

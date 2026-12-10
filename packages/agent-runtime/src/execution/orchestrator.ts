@@ -3,6 +3,7 @@ import type { ModelMessage } from "ai";
 import { frozenSnapshot, canonicalDigest } from "../protocol/canonical.js";
 import { callTurn } from "../protocol/session-projection/selectors.js";
 import type { EffectRow, SessionView } from "../protocol/session-projection/tables.js";
+import { sessionExecPolicyRules, type ReadExecPolicyRules } from "../session/agents/exec-policy-rules.js";
 import type {
   RuntimeCallExecutionInput,
   RuntimeCallExecutionSettlement,
@@ -17,6 +18,7 @@ import { assertPermittedAction, type ExecutionPermit, type ExecutionPolicyDecisi
 import type { HostDispatchEvidence } from "./operation-registry.js";
 import { planToolCall } from "./planning/plan.js";
 import type { AuthorizationMode } from "./policy/authorization-mode.js";
+import { ExecPolicy } from "./policy/exec-policy.js";
 import { ToolPolicy, type ToolPolicySettings } from "./policy/tool-policy.js";
 import { sandboxDeniedSettlement } from "./sandbox/escalation.js";
 import { ToolInvocation, type NetworkConnectionReview } from "./tools/invocation.js";
@@ -165,6 +167,7 @@ export interface ExecutionPlane {
 }
 
 export interface ExecutionPlaneSettings extends ToolPolicySettings {
+  readonly readExecPolicyRules?: ReadExecPolicyRules;
   readonly turnServices?: TurnServices;
   readonly approvalReviewer?: ApprovalReviewer;
 }
@@ -208,8 +211,21 @@ class ToolOrchestrator implements ExecutionPlane {
     if (mode !== undefined) await this.activateAuthorizationMode(mode);
     const turnId = callTurn(view, call);
     if (!turnId) throw new Error("Call has no issuing Turn");
-    this.policy = new ToolPolicy(this.settings, this.policy.mode, activePermissionGrants(view, turnId));
-    const approved = acceptedCallApproval(view, callId);
+    const amendments = [...sessionExecPolicyRules(view), ...((await this.settings.readExecPolicyRules?.()) ?? [])];
+    const rules = amendments.filter((entry) => entry.policyRevision === policyRevision).map((entry) => entry.rule);
+    this.policy = new ToolPolicy(
+      {
+        ...this.settings,
+        execPolicy: (this.settings.execPolicy ?? new ExecPolicy()).withRules(rules),
+      },
+      this.policy.mode,
+      activePermissionGrants(view, turnId),
+    );
+    const approved =
+      acceptedCallApproval(view, callId) ??
+      Object.values(view.interactions).find(
+        (row) => row.status === "open" && row.request.kind === "approval" && row.approvalPlan?.callId === callId,
+      );
     const frozen = approved?.approvalPlan;
     if (
       frozen &&

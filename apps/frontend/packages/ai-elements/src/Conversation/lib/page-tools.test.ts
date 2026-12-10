@@ -39,6 +39,7 @@ function renderer(execute: ClientToolExecutor) {
   const base: ChatTransport<ChatUIMessage> = { sendMessages: stream, reconnectToStream: stream };
   const submit = vi.fn(async () => true);
   const interactionController: InteractionResponseController = {
+    bindings: [],
     bindingsFor: () => [binding],
     responseStateFor: () => "idle",
     canSubmit: () => true,

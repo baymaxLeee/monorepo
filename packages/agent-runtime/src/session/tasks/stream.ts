@@ -28,16 +28,18 @@ export function delegatedTaskChildSessionId(parent: SessionView, taskId: string)
 /** Canonical child journal projection consumed by both Cloud and Desktop transports. */
 export function projectDelegatedTaskStreamFrame(
   childSessionId: string,
-  child: RuntimeSessionProjection<SessionView>,
+  child: RuntimeSessionProjection<SessionView> | null,
   options: SessionUIMessageProjectionOptions = {},
 ): DelegatedTaskStreamFrame {
+  if (!child || child.view.session.status === "new")
+    return { childSessionId, cursor: child?.position ?? 0, status: "working", messages: [], interactionBindings: [] };
   return {
     childSessionId,
     cursor: child.position,
     status:
       child.view.session.status === "ended"
         ? "ended"
-        : Object.values(child.view.turns).some((turn) => turn.status === "running")
+        : !child.view.session.latestTurnId || Object.values(child.view.turns).some((turn) => turn.status === "running")
           ? "working"
           : "idle",
     messages: projectSessionUIMessages(child.view, options),

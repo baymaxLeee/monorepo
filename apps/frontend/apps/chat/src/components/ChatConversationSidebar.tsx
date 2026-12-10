@@ -16,6 +16,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { useConversationHistory } from "../hooks/useConversationHistory";
 import { useLocalHistory } from "../hooks/useLocalHistory";
 import { ChatConversationActions } from "./ChatConversationActions";
+import { ChatScrollPane } from "./ChatScrollPane";
 import { ConversationHistoryList } from "./ConversationHistoryList";
 import { LocalProjectHistory } from "./LocalProjectHistory";
 
@@ -111,61 +112,63 @@ export const ChatConversationSidebar = memo(function ChatConversationSidebar() {
         <SquarePenIcon />
         新建会话
       </Button>
-      <SidebarContent className="px-2 py-4">
-        {desktop ? (
-          <LocalProjectHistory
-            projects={local.projects}
-            initialWorkspace={localItems.find((row) => row.active)?.workspace ?? local.projects[0]}
-            bridge={desktop}
-            toItem={localItem}
-            error={local.error}
-            retry={local.retry}
-            onSelect={closeMobile}
-          />
-        ) : null}
-        <SidebarGroupLabel
-          className={
-            desktop
-              ? "mb-0.5 h-8 px-2 type-caption text-muted-foreground"
-              : "mt-2 px-2 type-caption text-muted-foreground"
-          }
-        >
-          最近
-        </SidebarGroupLabel>
-        {history.error ? (
-          <div role="alert" className="p-2 text-sm text-muted-foreground">
-            {history.error}
-            <Button variant="link" onClick={() => void history.load()}>
-              重试
-            </Button>
-          </div>
-        ) : null}
-        {recent.length === 0 && history.conversations === null && !history.error ? (
-          <Skeleton className="mx-1 h-24 rounded-lg" />
-        ) : recent.length === 0 ? (
-          history.error ? null : (
-            <p className="p-2 text-xs text-muted-foreground">暂无会话</p>
-          )
-        ) : (
-          <ConversationHistoryList
-            label="会话列表"
-            onSelect={closeMobile}
-            items={recent.slice(0, visible)}
-            onLoadMore={
-              recent.length > visible || local.hasMore || history.hasMore
-                ? async () => {
-                    const next = visible + HISTORY_PAGE_SIZE;
-                    await Promise.all([
-                      history.hasMore && (history.conversations?.length ?? 0) < next && history.loadMore(),
-                      local.hasMore && local.sessions.length < next && local.loadMore(),
-                    ]);
-                    setVisible(next);
-                  }
-                : undefined
+      <ChatScrollPane viewportSelector='[data-slot="sidebar-content"]'>
+        <SidebarContent className="scrollbar-none px-2 py-4">
+          {desktop ? (
+            <LocalProjectHistory
+              projects={local.projects}
+              initialWorkspace={localItems.find((row) => row.active)?.workspace ?? local.projects[0]}
+              bridge={desktop}
+              toItem={localItem}
+              error={local.error}
+              retry={local.retry}
+              onSelect={closeMobile}
+            />
+          ) : null}
+          <SidebarGroupLabel
+            className={
+              desktop
+                ? "mb-0.5 h-8 px-2 type-caption text-muted-foreground"
+                : "mt-2 px-2 type-caption text-muted-foreground"
             }
-          />
-        )}
-      </SidebarContent>
+          >
+            最近
+          </SidebarGroupLabel>
+          {history.error ? (
+            <div role="alert" className="p-2 text-sm text-muted-foreground">
+              {history.error}
+              <Button variant="link" onClick={() => void history.load()}>
+                重试
+              </Button>
+            </div>
+          ) : null}
+          {recent.length === 0 && history.conversations === null && !history.error ? (
+            <Skeleton className="mx-1 h-24 rounded-lg" />
+          ) : recent.length === 0 ? (
+            history.error ? null : (
+              <p className="p-2 text-xs text-muted-foreground">暂无会话</p>
+            )
+          ) : (
+            <ConversationHistoryList
+              label="会话列表"
+              onSelect={closeMobile}
+              items={recent.slice(0, visible)}
+              onLoadMore={
+                recent.length > visible || local.hasMore || history.hasMore
+                  ? async () => {
+                      const next = visible + HISTORY_PAGE_SIZE;
+                      await Promise.all([
+                        history.hasMore && (history.conversations?.length ?? 0) < next && history.loadMore(),
+                        local.hasMore && local.sessions.length < next && local.loadMore(),
+                      ]);
+                      setVisible(next);
+                    }
+                  : undefined
+              }
+            />
+          )}
+        </SidebarContent>
+      </ChatScrollPane>
     </Sidebar>
   );
 });

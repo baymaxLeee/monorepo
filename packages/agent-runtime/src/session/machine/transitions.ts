@@ -277,6 +277,9 @@ export function completeTurn(view: SessionView, turnId: string, reply?: readonly
   const turn = view.turns[turnId];
   if (turn === undefined || turn.status === "settled") throw new Error(`Turn ${turnId} is not active`);
   const open = openWork(view, { turnId });
+  if (open.tasks.some((task) => task.status === "running" && task.kind === "agent")) {
+    throw new Error(`Turn ${turnId} still owns running delegated tasks`);
+  }
   if (
     open.calls.length > 0 ||
     open.contextChanges.length > 0 ||

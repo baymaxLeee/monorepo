@@ -4,6 +4,8 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { ImportedMessage } from "../../protocol/session-events/families/delivery.js";
 import {
   activeTurn,
+  callModelRun,
+  callTurn,
   isAgentMailboxMessage,
   isTurnFollowUp,
   taskAssignmentTurn,
@@ -16,7 +18,8 @@ import { SessionCommands } from "../commands.js";
 import type { StoredRuntimeSession } from "../journal-session.js";
 import { fact, transition } from "../machine/commit.js";
 import { finalizeSessionTree, type SessionCleanupHost } from "../program/finalization.js";
-import { renderAgentAssignment, renderAgentMessage } from "./agent-prompt.js";
+import { renderAgentAssignment } from "./agent-prompt.js";
+import { sessionExecPolicyRules, type SessionExecPolicyRule } from "./exec-policy-rules.js";
 export function stableId(prefix: string, ...parts: string[]): string {
   return `${prefix}_${createHash("sha256").update(parts.join("\0")).digest("hex").slice(0, 24)}`;
 }
@@ -120,6 +123,17 @@ function bindAgentTools<C extends Record<string, unknown>>(
     async send(input, signal) {
       signal?.throwIfAborted();
       if (input.target === "parent") {
+        if (input.mode !== "queue") throw new Error("followup_task requires a delegated child target");
+        const { view: source } = await session.load();
+        const call = source.calls[input.callId];
+        if (call?.capability.name !== "send_message") throw new Error("send_message requires its admitted Call");
+        const command = call.input as { target?: unknown; message?: unknown } | undefined;
+        if (
+          callTurn(source, call) !== owner.turnId ||
+          command?.target !== "parent" ||
+          command.message !== input.message
+        )
+          throw new Error("Upstream message does not match the admitted send_message Call");
         const parent = await directory.parentOf(owner.sessionId);
         if (!parent) throw new Error("This Session has no parent");
         const deliveryId = stableId("agent-message", owner.sessionId, input.callId);
@@ -134,18 +148,15 @@ function bindAgentTools<C extends Record<string, unknown>>(
                 type: "delivery.admitted",
                 data: {
                   deliveryId,
-                  source: { taskId: task.taskId, callId: task.startedBy.callId },
-                  parts: [
-                    {
-                      kind: "text",
-                      text: renderAgentMessage({
-                        taskId: task.taskId,
-                        taskName: task.name,
-                        sender: "child",
-                        message: input.message,
-                      }),
+                  source: {
+                    agentMessage: {
+                      callId: input.callId,
+                      sender: "child",
+                      taskId: task.taskId,
+                      taskName: task.name,
                     },
-                  ],
+                  },
+                  parts: [{ kind: "text", text: input.message }],
                 },
               },
             ]);
@@ -194,22 +205,35 @@ function bindAgentTools<C extends Record<string, unknown>>(
         .find((activity) => activity !== undefined);
       if (pending) return { status: pending, tasks: summary(initial.view) };
 
+      const assignments = Object.values(initial.view.tasks).filter(
+        (task) => task.kind === "agent" && taskAssignmentTurn(initial.view, task) === owner.turnId,
+      );
+      const running = new Set(assignments.filter((task) => task.status === "running").map((task) => task.taskId));
+      if (assignments.length && !running.size) return { status: "activity", tasks: summary(initial.view) };
+
+      const waitCall = initial.view.calls[input.callId];
+      const runId = waitCall && callModelRun(initial.view, waitCall);
+      // The model may have issued wait before one of several assignments finished.
+      const completed = new Set(assignments.filter((task) => task.status !== "running").map((task) => task.taskId));
+      const cursor = completed.size && runId ? initial.view.modelRuns[runId]!.introducedAt : initial.position;
       const stop = new AbortController();
       const watching = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
       const timeout = setTimeout(() => stop.abort(), input.timeoutMs ?? 30_000);
       let status: "activity" | "input" | "timeout" = "timeout";
       try {
-        await session.observeJournal(initial.position, watching, (line) => {
+        let position = cursor;
+        for await (const line of session.streamJournal(cursor, watching)) {
+          const historical = position++ < initial.position;
           for (const fact of line.facts) {
-            if (fact.type !== "delivery.admitted") continue;
-            const activity = inputActivity(fact.data.source, owner.turnId);
-            if (activity) {
-              status = activity;
-              stop.abort();
-              break;
+            if (fact.type === "task.idled" || fact.type === "task.ended") {
+              if ((historical ? completed : running).has(fact.data.taskId)) status = "activity";
+            } else if (!historical && fact.type === "delivery.admitted") {
+              status = inputActivity(fact.data.source, owner.turnId) ?? status;
             }
+            if (status !== "timeout") break;
           }
-        });
+          if (status !== "timeout") break;
+        }
         signal?.throwIfAborted();
         return { status, tasks: summary((await session.load()).view) };
       } finally {
@@ -348,7 +372,7 @@ export async function readAgentWork(
 export async function publishAgentCompletion(
   work: AgentTaskWork,
   result:
-    | { outcome: "completed"; output: unknown }
+    | { outcome: "completed" }
     | { outcome: "failed"; error: { code: string; message: string; name?: string } }
     | { outcome: "cancelled"; reason: string },
   session: StoredRuntimeSession,
@@ -388,6 +412,47 @@ export class AgentTreeController<C extends Record<string, unknown> = Record<stri
   >();
 
   constructor(private readonly host: AgentTreeHost) {}
+
+  /** Read shared command rules through the durable tree; approval caches and permission grants remain local. */
+  async readExecPolicyRules(sessionId: string): Promise<readonly SessionExecPolicyRule[]> {
+    const ancestors = new Set<string>();
+    let root = sessionId;
+    for (;;) {
+      if (ancestors.has(root)) throw new Error("Agent session tree contains a cycle");
+      ancestors.add(root);
+      const parent = await this.host.parentOf(root);
+      if (!parent) break;
+      const view = (await this.host.open(parent.sessionId).load()).view;
+      const link = view.childSessions[root];
+      if (!link || !("taskId" in link.owner) || link.owner.taskId !== parent.taskId)
+        throw new Error("Agent session parent relationship is invalid");
+      root = parent.sessionId;
+    }
+    const result: SessionExecPolicyRule[] = [];
+    const seen = new Set<string>();
+    const visit = async (source: StoredRuntimeSession): Promise<void> => {
+      if (seen.has(source.sessionId)) throw new Error("Agent session tree contains duplicate membership");
+      seen.add(source.sessionId);
+      const { view } = await source.load();
+      if (source.sessionId === root && view.session.status !== "open") return;
+      if (source.sessionId !== sessionId) result.push(...sessionExecPolicyRules(view));
+      for (const link of Object.values(view.childSessions)) {
+        if (!("taskId" in link.owner)) continue;
+        const child = await this.host.findChild(link.sessionId);
+        if (!child) continue; // The spawn journal may precede physical ChildSession creation.
+        const childView = (await child.load()).view;
+        if (childView.session.status === "new") continue;
+        if (
+          childView.session.parent?.sessionId !== source.sessionId ||
+          childView.session.parent.callId !== view.tasks[link.owner.taskId]?.startedBy.callId
+        )
+          throw new Error("Agent child journal does not belong to its parent");
+        await visit(child);
+      }
+    };
+    await visit(this.host.open(root));
+    return result;
+  }
 
   tools(
     owner: { sessionId: string; turnId: string; attemptEpoch: number },
@@ -551,19 +616,26 @@ export class AgentTreeController<C extends Record<string, unknown> = Record<stri
                         parentSessionId: work.parentSessionId,
                         message: delivery.message,
                       })
-                    : renderAgentMessage({
-                        taskId: work.taskId,
-                        taskName: work.taskName,
-                        sender: "parent",
-                        message: delivery.message,
-                      }),
+                    : delivery.message,
               },
             ],
             history,
             principal: { type: "agent", id: parent.sessionId },
-            source: steering
-              ? { turnInput: "follow-up", targetTurnId: steering.turnId }
-              : { channel: "delegation", onBehalfOf: requester },
+            source:
+              delivery.kind === "message"
+                ? {
+                    onBehalfOf: requester,
+                    agentMessage: {
+                      callId: delivery.callId,
+                      sender: "parent",
+                      taskId: work.taskId,
+                      taskName: work.taskName,
+                    },
+                    ...(steering ? { turnInput: "follow-up" as const, targetTurnId: steering.turnId } : {}),
+                  }
+                : steering
+                  ? { turnInput: "follow-up", targetTurnId: steering.turnId }
+                  : { channel: "delegation", onBehalfOf: requester },
           }),
         ]);
       });
@@ -589,15 +661,9 @@ export class AgentTreeController<C extends Record<string, unknown> = Record<stri
     const turnId = latest && view.deliveries[latest.childDeliveryId]?.turnId;
     const turn = turnId && view.turns[turnId];
     if (!turn || turn.status !== "settled") return;
-    const parts = (turn.reply ?? []).flatMap((id) => {
-      const part = view.contentParts[id];
-      return part?.kind === "text" && typeof part.value === "string"
-        ? [{ type: "text" as const, text: part.value }]
-        : [];
-    });
     const result =
       turn.outcome === "completed"
-        ? { outcome: "completed" as const, output: { childSessionId: work.childSessionId, parts } }
+        ? { outcome: "completed" as const }
         : turn.outcome === "cancelled"
           ? { outcome: "cancelled" as const, reason: turn.error?.message ?? "child-cancelled" }
           : {

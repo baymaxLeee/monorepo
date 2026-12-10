@@ -7,7 +7,9 @@ import {
   callTurn,
   contentPartTurn,
   conversation,
+  isAgentMessageSource,
   isTurnFollowUp,
+  isVisibleAgentMessage,
   openingDelivery,
 } from "../protocol/session-projection/selectors.js";
 import type {
@@ -63,6 +65,12 @@ interface PlacedPart {
 
 function providerMetadata(value: ContentPartRow["providerOptions"]): ProviderMetadata | undefined {
   return value === undefined ? undefined : (structuredClone(value) as unknown as ProviderMetadata);
+}
+
+function visibleDeliveryId(delivery: Pick<DeliveryRow, "deliveryId" | "source">): string {
+  return isVisibleAgentMessage(delivery.source)
+    ? `agent-message-${delivery.source!.agentMessage.sender}:${delivery.deliveryId}`
+    : delivery.deliveryId;
 }
 
 export function projectRuntimeUserParts(
@@ -474,7 +482,10 @@ export function projectSessionUIMessages(
     const initial = openingDelivery(view, turn.turnId);
     if (initial !== undefined) {
       messages.push(...importedMessages(initial));
-      if ((initial.parts?.length ?? 0) > 0) {
+      if (
+        (initial.parts?.length ?? 0) > 0 &&
+        (isVisibleAgentMessage(initial.source) || !isAgentMessageSource(initial.source))
+      ) {
         messages.push({
           id: initial.deliveryId,
           role: "user",
@@ -496,7 +507,12 @@ export function projectSessionUIMessages(
       }
     }
     for (const delivery of deliveries) {
-      if (delivery === initial || !isTurnFollowUp(delivery.source, turn.turnId) || !delivery.parts?.length) continue;
+      if (
+        delivery === initial ||
+        (!isTurnFollowUp(delivery.source, turn.turnId) && !isVisibleAgentMessage(delivery.source)) ||
+        !delivery.parts?.length
+      )
+        continue;
       if (
         delivery.status === "settled" &&
         (delivery.outcome === "ignored" || delivery.outcome === "refused" || delivery.outcome === "failed")
@@ -510,7 +526,7 @@ export function projectSessionUIMessages(
         ordinal: 0,
         part: {
           type: "steering-message",
-          id: delivery.deliveryId,
+          id: visibleDeliveryId(delivery),
           parts: projectRuntimeUserParts(delivery.parts ?? [], options),
         } as RuntimeUIMessage["parts"][number],
       });
@@ -768,10 +784,17 @@ export function* committedSessionChunks(
     }
     if (event.type === "delivery.consumed") {
       const { deliveryId, parts } = event.data;
-      if (event.data.turnId === turnId && parts.length && isTurnFollowUp(view.deliveries[deliveryId]?.source, turnId)) {
+      const source = view.deliveries[deliveryId]?.source;
+      const opensTurn = openingDelivery(view, event.data.turnId)?.deliveryId === deliveryId;
+      if (
+        event.data.turnId === turnId &&
+        parts.length &&
+        !opensTurn &&
+        (isTurnFollowUp(source, turnId) || isVisibleAgentMessage(source))
+      ) {
         yield {
           type: "steering-message",
-          id: deliveryId,
+          id: visibleDeliveryId({ deliveryId, source }),
           parts: projectRuntimeUserParts(parts, options) as Extract<
             UIMessageChunk,
             { type: "steering-message" }

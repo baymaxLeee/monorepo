@@ -106,6 +106,7 @@ export interface InteractionOption {
  */
 export interface InteractionRequest {
   readonly kind: InteractionKind;
+  readonly proposedExecPolicyAmendment?: { readonly command: readonly string[] };
   readonly networkTarget?: {
     readonly attemptId: string;
     readonly environmentId: string;
@@ -227,6 +228,7 @@ export const interactionRequestSchema = conforming<InteractionRequest>()(
       )
       .optional(),
     prompt: z.string(),
+    proposedExecPolicyAmendment: z.object({ command: z.array(z.string().min(1)).min(1) }).optional(),
     signIn: z
       .object({
         callbackUrl: z.string().optional(),

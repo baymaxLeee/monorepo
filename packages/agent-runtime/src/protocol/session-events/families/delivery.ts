@@ -3,16 +3,29 @@ import { z } from "zod";
 import { conforming, envelopeOf, id, jsonObject, jsonValue, principal, userPart, known } from "../common.js";
 import type { Envelope, JsonObject, JsonValue, Principal, UserPart } from "../envelope.js";
 
+interface AgentMessageSource {
+  readonly onBehalfOf?: Principal;
+  readonly agentMessage: {
+    readonly callId: string;
+    readonly sender: "parent" | "child";
+    readonly taskId: string;
+    readonly taskName: string;
+  };
+}
+
 /**
  * Where a delivery came from: a channel (with the schedule or hook that sent it), a control, or a
  * sign-in callback. A hook's `ctx.continue()` names the hook's slug and the session's channel.
- * The set is open. A parent session records which of its calls sent a child's delivery on its own
- * `child.sent`.
+ * `agentMessage` identifies ordinary inter-agent mail so the same plain payload can be wrapped for
+ * model context and, for parent-to-child input, rendered in the ChildSession transcript. The set is
+ * open. A parent session records which of its calls sent a child's delivery on its own `child.sent`.
  */
 export type DeliverySource =
   | { readonly channel: string; readonly scheduleId?: string; readonly hook?: string; readonly onBehalfOf?: Principal }
   | { readonly control: string }
   | { readonly turnInput: "follow-up" | "next-turn"; readonly targetTurnId: string }
+  | (AgentMessageSource & { readonly turnInput: "follow-up"; readonly targetTurnId: string })
+  | AgentMessageSource
   | { readonly taskId: string; readonly callId: string }
   | { readonly callback: string };
 
@@ -134,6 +147,13 @@ export type DeliverySettled = Envelope<"delivery.settled", DeliverySettledData>;
 /** Any fact in the `delivery` family. */
 export type DeliveryFact = DeliveryAdmitted | DeliveryConsumed | DeliverySettled;
 
+const agentMessageSource = z.object({
+  callId: id,
+  sender: z.enum(["parent", "child"]),
+  taskId: id,
+  taskName: z.string().min(1),
+});
+
 const deliverySource = conforming<DeliverySource>()(
   z.union([
     z.object({
@@ -143,6 +163,16 @@ const deliverySource = conforming<DeliverySource>()(
       onBehalfOf: principal.optional(),
     }),
     z.object({ control: z.string() }),
+    z.object({
+      agentMessage: agentMessageSource,
+      onBehalfOf: principal.optional(),
+      turnInput: z.literal("follow-up"),
+      targetTurnId: id,
+    }),
+    z.object({
+      agentMessage: agentMessageSource,
+      onBehalfOf: principal.optional(),
+    }),
     z.object({ turnInput: z.enum(["follow-up", "next-turn"]), targetTurnId: id }),
     z.object({ callId: id, taskId: id }),
     z.object({ callback: z.string() }),

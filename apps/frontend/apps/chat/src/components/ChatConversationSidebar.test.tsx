@@ -1,4 +1,5 @@
 import { SidebarProvider } from "@repo/design-system";
+import type { DesktopBridge } from "@repo/runtime/desktop";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -14,6 +15,7 @@ vi.mock("../hooks/useConversationHistory", () => ({
 }));
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+const desktopBridgeVersion: DesktopBridge["version"] = 15;
 
 afterEach(() => {
   queryClient.clear();
@@ -47,7 +49,7 @@ test("desktop groups local conversations by project above recent history", async
     },
   );
   vi.stubGlobal("desktop", {
-    version: 14,
+    version: desktopBridgeVersion,
     info: async () => ({ localAvailable: true }),
     listProjects: async () => ["/projects/monorepo", "/projects/magico"],
     listSessions: async ({ workspace, cursor }: { workspace?: string; cursor?: unknown } = {}) => ({
@@ -130,7 +132,7 @@ test.each([false, true])(
     });
     const listSessions = vi.fn(async () => ({ items: sessions, nextCursor: null }));
     vi.stubGlobal("desktop", {
-      version: 14,
+      version: desktopBridgeVersion,
       info: async () => ({ localAvailable: true }),
       listProjects: async () => [...new Set(sessions.map((t) => t.workspace))],
       listSessions,

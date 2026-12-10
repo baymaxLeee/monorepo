@@ -36,6 +36,21 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
   );
   let calls = 0;
   let delegateNext = false;
+  let childAsked = false;
+  let rootAsked = false;
+  let rootFollowedUp = false;
+  let childStartedCommand = false;
+  let childReported = false;
+  const choice = "Create the marker";
+  const assignment = "Confirm the requested marker action with me, then report the outcome to me with send_message.";
+  const childQuestion = "Which action should I take?";
+  const parentAnswer = "The user selected the marker. Create it now.";
+  let parentReusedRule = false;
+  const approvedCommand = {
+    command: "touch approved-rule.txt",
+    sandbox_permissions: "require_escalated",
+    prefix_rule: ["touch", "approved-rule.txt"],
+  };
   const server = createServer((request, response) => {
     if (request.url === "/") {
       response.setHeader("Content-Type", "text/html");
@@ -110,44 +125,96 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
     }
     if (request.url === "/api/chat-server/local-inference/stream") {
       assert.equal(request.headers.authorization, "Bearer fixture-token");
-      request.resume();
-      const parts = [
-        { type: "stream-start", warnings: [] },
-        ...(delegateNext
-          ? [
-              {
-                type: "tool-call",
-                toolCallId: "delegate",
-                toolName: "spawn_agent",
-                input: JSON.stringify({ task_name: "smoke_child", message: "Report done", fork_turns: "none" }),
-              },
-            ]
-          : calls++ === 0
-            ? [
+      let body = "";
+      request.setEncoding("utf8");
+      request.on("data", (chunk) => {
+        body += chunk;
+      });
+      request.on("end", () => {
+        const inference = JSON.parse(body);
+        const prompt = JSON.stringify(inference.options.prompt);
+        const child = prompt.includes("<agent_assignment task_id=");
+        const tool = (toolCallId, toolName, input) => ({
+          type: "tool-call",
+          toolCallId,
+          toolName,
+          input: JSON.stringify(input),
+        });
+        const final = [
+          { type: "text-start", id: "text" },
+          { type: "text-delta", id: "text", delta: "done" },
+          { type: "text-end", id: "text" },
+        ];
+        let content;
+        if (delegateNext) {
+          delegateNext = false;
+          content = [
+            tool("delegate", "spawn_agent", { task_name: "smoke_child", message: assignment, fork_turns: "none" }),
+          ];
+        } else if (child) {
+          assert.ok(!inference.options.tools.some((entry) => entry.name === "ask_user"));
+          if (!childAsked) {
+            assert.ok(prompt.includes(assignment), "the first worker turn must receive the requested reporting terms");
+            childAsked = true;
+            content = [tool("child-question", "send_message", { target: "parent", message: childQuestion })];
+          } else if (prompt.includes(parentAnswer) && !childStartedCommand) {
+            childStartedCommand = true;
+            content = [tool("child-rule", "bash", approvedCommand)];
+          } else if (childStartedCommand && !childReported) {
+            childReported = true;
+            content = [tool("child-report", "send_message", { target: "parent", message: "child-rule-finished" })];
+          } else content = final;
+        } else if (prompt.includes(childQuestion) && !rootAsked) {
+          rootAsked = true;
+          content = [
+            tool("root-question", "ask_user", {
+              questions: [
                 {
-                  type: "tool-call",
-                  toolCallId: "write",
-                  toolName: "bash",
-                  input: JSON.stringify({ command: "node nested-node.cjs > demo.js" }),
+                  id: "action",
+                  header: "Action",
+                  question: childQuestion,
+                  options: [
+                    { label: choice, description: "Write the marker file." },
+                    { label: "Skip", description: "Leave the workspace as it is." },
+                  ],
                 },
-              ]
-            : [
-                { type: "text-start", id: "text" },
-                { type: "text-delta", id: "text", delta: "done" },
-                { type: "text-end", id: "text" },
-              ]),
-        {
-          type: "finish",
-          finishReason: { unified: "stop", raw: "stop" },
-          usage: {
-            inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
-            outputTokens: { total: 5, text: 5, reasoning: 0 },
+              ],
+            }),
+          ];
+        } else if (
+          rootAsked &&
+          !rootFollowedUp &&
+          inference.options.prompt.some(
+            (message) =>
+              message.role === "tool" &&
+              message.content.some(
+                (part) => part.toolCallId === "root-question" && JSON.stringify(part).includes(choice),
+              ),
+          )
+        ) {
+          rootFollowedUp = true;
+          content = [tool("resume-child", "followup_task", { target: "smoke_child", message: parentAnswer })];
+        } else if (prompt.includes("child-rule-finished") && !parentReusedRule) {
+          parentReusedRule = true;
+          content = [tool("parent-rule", "bash", approvedCommand)];
+        } else {
+          content = calls++ === 0 ? [tool("write", "bash", { command: "node nested-node.cjs > demo.js" })] : final;
+        }
+        const parts = [
+          { type: "stream-start", warnings: [] },
+          ...content,
+          {
+            type: "finish",
+            finishReason: { unified: "stop", raw: "stop" },
+            usage: {
+              inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
+              outputTokens: { total: 5, text: 5, reasoning: 0 },
+            },
           },
-        },
-      ];
-      delegateNext = false;
-      response.setHeader("Content-Type", "application/x-ndjson");
-      response.end(parts.map((part) => JSON.stringify(part)).join("\n") + "\n");
+        ];
+        response.setHeader("Content-Type", "application/x-ndjson");
+        response.end(parts.map((part) => JSON.stringify(part)).join("\n") + "\n");
+      });
       return;
     }
     response.statusCode = 404;
@@ -273,6 +340,19 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
       `desktop.send(${parentId}, [{ type: "text", text: "Delegate a short task" }], ${JSON.stringify(randomUUID())})`,
     );
     let childFrame;
+    let answeredRule = false;
+    let questionOwner;
+    let firstChildTurn;
+    const answer = (binding, value) =>
+      execute(
+        `desktop.submitInteractionResponse(${parentId}, ${JSON.stringify({
+          sourceSessionId: binding.sourceSessionId,
+          interactionId: binding.interactionId,
+          subjectRevision: binding.subjectRevision,
+          idempotencyKey: binding.idempotencyKey,
+          value,
+        })})`,
+      );
     for (let i = 0; i < 200; i++) {
       const parent = await execute(`desktop.getSession(${parentId})`);
       const spawn = parent.messages
@@ -282,7 +362,32 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
         childFrame = await execute(
           `(async () => { const opened = await desktop.openDelegatedTaskStream(${parentId}, ${JSON.stringify(spawn.output.taskId)}); await desktop.closeDelegatedTaskStream(opened.subscriptionId); return opened.frame; })()`,
         );
+        const question = parent.interactionBindings.find(
+          (binding) => binding.toolCallId === "root-question" && binding.status === "open",
+        );
+        if (question && !questionOwner && childFrame.status === "idle") {
+          assert.equal(question.sourceSessionId, sessionSnapshot.id);
+          assert.equal(childFrame.interactionBindings.filter((binding) => binding.status === "open").length, 0);
+          firstChildTurn = childFrame.messages.find((message) =>
+            message.parts.some((part) => part.toolCallId === "child-question"),
+          )?.id;
+          assert.ok(firstChildTurn);
+          questionOwner = childFrame.childSessionId;
+          await answer(question, { data: { answers: { action: { answers: [choice] } } } });
+        }
+        const approval = childFrame.interactionBindings.find((binding) => binding.status === "open");
+        if (approval && !answeredRule) {
+          assert.equal(parent.status, "running", "parent must remain active while child approval is pending");
+          assert.deepEqual(approval.request.proposedExecPolicyAmendment, { command: approvedCommand.prefix_rule });
+          assert.match(approval.sourceSessionId, /^child_/u);
+          await assert.rejects(readFile(join(workspace, "approved-rule.txt")));
+          assert.equal(approval.sourceSessionId, questionOwner, "followup must reuse the original child");
+          assert.notEqual(approval.assistantMessageId, firstChildTurn, "followup starts a new logical Turn");
+          await answer(approval, { optionId: "approve-execpolicy-amendment" });
+          answeredRule = true;
+        }
         if (
+          answeredRule &&
           childFrame.messages.some((message) =>
             message.parts.some((part) => part.type === "text" && part.text === "done"),
           ) &&
@@ -298,6 +403,19 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
       ),
       true,
     );
+    assert.equal(answeredRule, true, "real renderer IPC must answer the source child approval");
+    assert.equal(parentReusedRule, true, "parent must receive the child's explicit report");
+    const completed = await execute(`desktop.getSession(${parentId})`);
+    assert.equal(completed.status, "idle");
+    const reused = completed.messages
+      .flatMap((message) => message.parts)
+      .find((part) => part.toolCallId === "parent-rule");
+    assert.equal(
+      reused?.state,
+      "output-available",
+      "parent must reuse the child-approved rule without another approval",
+    );
+    assert.equal(await readFile(join(workspace, "approved-rule.txt"), "utf8"), "");
     for (const query of [{}, { workspace: sessionSnapshot.workspace }]) {
       const page = await execute(`desktop.listSessions(${JSON.stringify(query)})`);
       assert.deepEqual(

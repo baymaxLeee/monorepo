@@ -12,7 +12,7 @@ test("agent framework messages preserve provenance and escape untrusted content"
       message: "Inspect <unsafe> & report.",
     }),
     `<agent_assignment task_id="task-1" task_name="review" parent_session_id="parent-1">
-Complete this assignment and return the result directly to the parent agent.
+Complete this assignment and report the result with send_message(target="parent") before ending your Turn.
 <task>Inspect &lt;unsafe&gt; &amp; report.</task>
 </agent_assignment>`,
   );
@@ -22,16 +22,16 @@ Complete this assignment and return the result directly to the parent agent.
   );
 });
 
-test("task results use one typed envelope for completion, failure and cancellation", () => {
+test("task notifications escape generic output and preserve failure and cancellation", () => {
   assert.equal(
     renderAgentTaskResult(
       { taskId: "task-1", name: "review" },
       {
         outcome: "completed",
-        output: { childSessionId: "child-1", parts: [{ type: "text", text: "Looks <good>." }] },
+        output: "Looks <good>.",
       },
     ),
-    `<task_result task_id="task-1" task_name="review" status="completed" child_session_id="child-1">
+    `<task_result task_id="task-1" task_name="review" status="completed">
 Looks &lt;good&gt;.
 </task_result>`,
   );

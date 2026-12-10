@@ -1,9 +1,24 @@
 import { describe, expect, test } from "vitest";
 
 import type { LocalUserMessagePart } from "../contracts/bridge.generated";
-import { parseLocalUserMessageParts } from "../electron/local-user-message";
+import { interactionResponseRequest, parseLocalUserMessageParts } from "../electron/local-user-message";
 
 describe("local user message admission", () => {
+  test("preserves a source ChildSession identity through the shared Interaction IPC contract", () => {
+    const payload = {
+      id: "8f3dd6be-99dd-4f34-b3e7-0f3ddb7ee299",
+      command: {
+        sourceSessionId: "child_0123456789abcdef01234567",
+        interactionId: "interaction_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        subjectRevision: 3,
+        idempotencyKey: "response_0123456789abcdef01234567",
+        value: { optionId: "approve" },
+      },
+    };
+
+    expect(interactionResponseRequest.parse(payload)).toEqual(payload);
+  });
+
   test("accepts native text and referenced image parts", () => {
     const parts: LocalUserMessagePart[] = [
       { type: "text", text: "检查附件" },

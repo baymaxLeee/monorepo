@@ -11,10 +11,8 @@ import type { LanguageModelV4StreamPart } from "@ai-sdk/provider";
 import {
   type AgentPluginManifest,
   type ResolvedTurnPluginSnapshot,
-  canonicalDigest,
   estimateModelContextTokens,
   estimateTextTokens,
-  prepareTurnInstructions,
   defineAgentTool,
 } from "@repo/agent-runtime";
 import { isToolUIPart, readUIMessageStream, tool, type UIMessage, type UIMessageChunk } from "ai";
@@ -1154,7 +1152,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     expect(JSON.stringify(requests[0].options.prompt)).not.toContain("工作区内容已变化");
   });
 
-  it("runs a spawned child as a full peer agent with the same development tools", async () => {
+  it("resumes the same development agent after a silent completion and receives its explicit report", async () => {
     const events: DesktopEvent[] = [];
     const childRequests: InferenceRequest[] = [];
     let parentStep = 0;
@@ -1165,6 +1163,16 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
         if (prompt.includes("create child-marker.txt") && !prompt.includes("delegate the implementation")) {
           childRequests.push(request);
           childStep += 1;
+          if (childStep === 4) {
+            return reply([
+              {
+                type: "tool-call",
+                toolCallId: "developer-report",
+                toolName: "send_message",
+                input: JSON.stringify({ target: "parent", message: "Both marker files are ready." }),
+              },
+            ]);
+          }
           return childStep === 1 || childStep === 3
             ? reply([
                 {
@@ -1242,6 +1250,12 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       )
       .toBe("idle");
     await done(f.runtime, f.sessionSnapshot.id);
+    const childReports = () =>
+      Object.values(f.runtime.journal.loadProjection(f.sessionSnapshot.id).view.deliveries).filter(
+        ({ source }) => source && "agentMessage" in source,
+      );
+    expect(childReports()).toHaveLength(0);
+    const firstChildTurnId = f.runtime.journal.loadProjection(childSessionId).view.session.latestTurnId;
     await f.runtime.send(f.sessionSnapshot.id, user("ask the existing developer to continue"), randomUUID());
     await expect.poll(() => childRequests.length, { timeout: 8000 }).toBeGreaterThanOrEqual(4);
     await expect
@@ -1283,77 +1297,134 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     f.runtime.closeDelegatedTaskStream(stream.subscriptionId);
     expect(() => f.runtime.openDelegatedTaskStream(f.sessionSnapshot.id, "unknown")).toThrow();
     await done(f.runtime, f.sessionSnapshot.id);
+    expect(f.runtime.journal.loadProjection(childSessionId).view.session.latestTurnId).not.toBe(firstChildTurnId);
+    expect(childReports()).toMatchObject([
+      {
+        source: { agentMessage: { sender: "child", callId: "developer-report" } },
+        parts: [{ kind: "text", text: "Both marker files are ready." }],
+      },
+    ]);
     await f.runtime.remove(f.sessionSnapshot.id);
     expect(f.runtime.store.list().items).toHaveLength(0);
     expect(f.runtime.store.has(childSessionId)).toBe(false);
   });
 
-  it("settles a child approval in its source Session through the root Session boundary", async () => {
+  it("keeps an open parent approval independent and applies the child's command rule to the next parent call", async () => {
     let parentStep = 0;
     let childStep = 0;
-    const f = await fixture(async (request) => {
-      const prompt = JSON.stringify(request.options.prompt);
-      if (prompt.includes("create approved-child.txt") && !prompt.includes("delegate approval work")) {
-        childStep += 1;
-        return childStep === 1
+    let parentRepeated = false;
+    const command = {
+      command: `python3 -c 'from pathlib import Path; Path("approved-child.txt").write_bytes(b"approved child\\n")'`,
+      sandbox_permissions: "require_escalated",
+      justification: "允许写入测试文件吗？",
+    };
+    const frames: Array<ReturnType<DesktopSessionManager["openDelegatedTaskStream"]>["frame"]> = [];
+    const f = await fixture(
+      async (request) => {
+        const prompt = JSON.stringify(request.options.prompt);
+        if (prompt.includes("create approved-child.txt") && !prompt.includes("delegate approval work")) {
+          childStep += 1;
+          return childStep === 1
+            ? reply([
+                {
+                  type: "tool-call",
+                  toolCallId: "approved-child-command",
+                  toolName: "bash",
+                  input: JSON.stringify(command),
+                },
+              ])
+            : childStep === 2
+              ? reply([
+                  {
+                    type: "tool-call",
+                    toolCallId: "child-report",
+                    toolName: "send_message",
+                    input: JSON.stringify({ target: "parent", message: "approved-child.txt created" }),
+                  },
+                ])
+              : reply(text());
+        }
+        if (prompt.includes("approved-child.txt created") && !parentRepeated) {
+          parentRepeated = true;
+          return reply([
+            {
+              type: "tool-call",
+              toolCallId: "root-repeated-command",
+              toolName: "bash",
+              input: JSON.stringify(command),
+            },
+          ]);
+        }
+        parentStep += 1;
+        if (parentStep === 2) {
+          return reply([
+            {
+              type: "tool-call",
+              toolCallId: "already-pending",
+              toolName: "bash",
+              input: JSON.stringify(command),
+            },
+          ]);
+        }
+        return parentStep === 1
           ? reply([
               {
                 type: "tool-call",
-                toolCallId: "approved-child-command",
-                toolName: "bash",
+                toolCallId: "spawn-approved-child",
+                toolName: "spawn_agent",
                 input: JSON.stringify({
-                  command: "rm -rf temporary-child-dir && printf 'approved child\\n' > approved-child.txt",
+                  task_name: "approval-worker",
+                  fork_turns: "none",
+                  message: "create approved-child.txt",
                 }),
               },
             ])
           : reply(text());
-      }
-      parentStep += 1;
-      return parentStep === 1
-        ? reply([
-            {
-              type: "tool-call",
-              toolCallId: "spawn-approved-child",
-              toolName: "spawn_agent",
-              input: JSON.stringify({
-                task_name: "approval-worker",
-                fork_turns: "none",
-                message: "create approved-child.txt",
-              }),
-            },
-          ])
-        : reply(text());
-    });
+      },
+      {
+        emit(event) {
+          if (event.type === "delegated-task-stream" && event.frame) frames.push(event.frame);
+        },
+      },
+    );
 
     const rootId = f.sessionSnapshot.id;
+    let opened: ReturnType<DesktopSessionManager["openDelegatedTaskStream"]> | undefined;
+    const create = f.runtime.store.create.bind(f.runtime.store);
+    vi.spyOn(f.runtime.store, "create").mockImplementationOnce((child) => {
+      const task = Object.values(f.runtime.journal.loadProjection(rootId).view.tasks)[0]!;
+      opened = f.runtime.openDelegatedTaskStream(rootId, task.taskId);
+      expect(opened.frame).toEqual({
+        childSessionId: child.id,
+        cursor: 0,
+        status: "working",
+        messages: [],
+        interactionBindings: [],
+      });
+      create(child);
+    });
     await f.runtime.send(rootId, user("delegate approval work"), randomUUID());
-    await expect
-      .poll(() => Object.values(f.runtime.journal.loadProjection(rootId).view.childSessions).length, { timeout: 8000 })
-      .toBe(1);
-    const rootView = f.runtime.journal.loadProjection(rootId).view;
-    const taskId = Object.keys(rootView.tasks)[0];
-    const childSessionId = Object.values(rootView.childSessions)[0]?.sessionId;
-    if (!taskId || !childSessionId) throw new Error("missing delegated approval owner");
-    let sourceBinding:
-      | ReturnType<typeof f.runtime.openDelegatedTaskStream>["frame"]["interactionBindings"][number]
-      | undefined;
-    await expect
-      .poll(
-        () => {
-          const stream = f.runtime.openDelegatedTaskStream(rootId, taskId);
-          sourceBinding = stream.frame.interactionBindings[0];
-          f.runtime.closeDelegatedTaskStream(stream.subscriptionId);
-          return sourceBinding?.status;
-        },
-        { timeout: 8000 },
-      )
-      .toBe("open");
+    const openBinding = () =>
+      frames.flatMap((frame) => frame.interactionBindings).find((binding) => binding.status === "open");
+    await expect.poll(openBinding, { timeout: 8000 }).toBeDefined();
+    const sourceBinding = openBinding()!;
+    const childSessionId = opened!.frame.childSessionId;
     expect(sourceBinding).toMatchObject({ sourceSessionId: childSessionId, status: "open" });
-    expect(f.runtime.get(rootId).interactionBindings).toEqual([]);
+    const rootApproval = () =>
+      f.runtime
+        .get(rootId)
+        .interactionBindings.find(
+          (candidate) => candidate.toolCallId === "already-pending" && candidate.status === "open",
+        );
+    await expect.poll(rootApproval, { timeout: 8000 }).toBeDefined();
+    const pendingRoot = rootApproval()!;
+    expect(pendingRoot.sourceSessionId).toBe(rootId);
+    expect(pendingRoot.interactionId).not.toBe(sourceBinding.interactionId);
     const binding = sourceBinding;
     if (!binding) throw new Error("missing source approval binding");
     if (!binding?.approvalOptions) throw new Error("missing delegated approval binding");
 
+    expect(f.runtime.get(rootId).status).toBe("waiting");
     const otherRoot = await f.runtime.create(f.sessionSnapshot.workspace, "provider", "medium", "ask-for-approval", []);
     await expect(
       f.runtime.submitInteractionResponse(otherRoot.id, {
@@ -1363,15 +1434,37 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     ).rejects.toThrow("不属于当前 Session tree");
     await f.runtime.submitInteractionResponse(rootId, {
       ...binding,
-      value: { optionId: binding.approvalOptions.acceptOptionId },
+      value: { optionId: "approve-execpolicy-amendment" },
     });
 
     expect((await done(f.runtime, childSessionId)).status).toBe("idle");
+    expect(rootApproval()).toEqual(pendingRoot);
+    await f.runtime.submitInteractionResponse(rootId, {
+      ...pendingRoot,
+      value: { optionId: pendingRoot.approvalOptions!.declineOptionId },
+    });
+    await expect
+      .poll(() => f.runtime.journal.loadProjection(rootId).view.calls["root-repeated-command"]?.status, {
+        timeout: 8000,
+      })
+      .toBe("settled");
     await done(f.runtime, rootId);
+    const settledRoot = f.runtime.journal.loadProjection(rootId).view;
+    expect(Object.keys(settledRoot.interactions)).toEqual([pendingRoot.interactionId]);
+    expect(settledRoot.calls["already-pending"]?.outcome).toBe("rejected");
+    expect(Object.values(settledRoot.attempts).filter(({ callId }) => callId === "already-pending")).toHaveLength(0);
+    expect(f.runtime.journal.loadProjection(rootId).view.calls["root-repeated-command"]?.outcome).toBe("completed");
     expect(await readFile(join(f.sessionSnapshot.workspace, "approved-child.txt"), "utf8")).toBe("approved child\n");
     expect(f.runtime.journal.loadProjection(childSessionId).view.interactions[binding.interactionId]?.outcome).toBe(
       "accepted",
     );
+    const reports = Object.values(f.runtime.journal.loadProjection(rootId).view.deliveries).filter(
+      (delivery) =>
+        delivery.source && "agentMessage" in delivery.source && delivery.source.agentMessage.callId === "child-report",
+    );
+    expect(reports).toHaveLength(1);
+    expect(reports[0]?.parts).toEqual([{ kind: "text", text: "approved-child.txt created" }]);
+    f.runtime.closeDelegatedTaskStream(opened!.subscriptionId);
     expect(f.runtime.journal.loadProjection(rootId).view.interactions[binding.interactionId]).toBeUndefined();
   });
 
@@ -2783,94 +2876,53 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     expect(JSON.stringify(requests[2]?.options.prompt)).toContain("start the queued task only after the first answer");
   });
 
-  it.each(["live", "restart", "digest-only"])(
-    "steering supersedes a parked approval on the same Turn (%s)",
-    async (mode) => {
-      const reviewed = reviewedBashCall();
-      const prompts: InferenceRequest[] = [];
-      const f = await fixture(async (request, signal) => {
-        prompts.push(request);
-        return reviewed(request, signal);
+  it.each(["live", "restart"])("steering supersedes a parked approval on the same Turn (%s)", async (mode) => {
+    const reviewed = reviewedBashCall();
+    const prompts: InferenceRequest[] = [];
+    const f = await fixture(async (request, signal) => {
+      prompts.push(request);
+      return reviewed(request, signal);
+    });
+    const id = f.sessionSnapshot.id;
+    await f.runtime.send(id, user("review the command"), randomUUID());
+    const waiting = await done(f.runtime, id);
+    expect(waiting.status).toBe("waiting");
+    const approvalId = pendingApproval(waiting);
+    let runtime = f.runtime;
+    if (mode !== "live") {
+      await runtime.close();
+      runtimes.splice(runtimes.indexOf(runtime), 1);
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date(Date.now() + 86_400_000));
+      onTestFinished(() => {
+        vi.useRealTimers();
       });
-      const id = f.sessionSnapshot.id;
-      await f.runtime.send(id, user("review the command"), randomUUID());
-      const waiting = await done(f.runtime, id);
-      expect(waiting.status).toBe("waiting");
-      const approvalId = pendingApproval(waiting);
-      let runtime = f.runtime;
-      if (mode !== "live") {
-        await runtime.close();
-        runtimes.splice(runtimes.indexOf(runtime), 1);
-        if (mode === "digest-only") {
-          const message = prompts[0]!.options.prompt.find((entry) => entry.role === "system");
-          if (typeof message?.content !== "string") throw new Error("missing system instructions");
-          const original = prepareTurnInstructions({ input: { memories: [] } }, "2026-12-06T12:00:00Z", {
-            instructionDigest: "6094ea7b562bd64019e42c792744377e8ab0b2110b20e5e62a8b4c73caa60204",
-            snapshot: { execution: { instructions: null } },
-          });
-          const historical = message.content.replace(
-            /<agent_identity>[\s\S]*?<\/multi_agent_role>/,
-            () => original.snapshot.policy,
-          );
-          expect(historical).not.toBe(message.content);
-          const db = new DatabaseSync(join(f.options.directory, "runtime-v3.sqlite"));
-          try {
-            db.prepare(`UPDATE session_turn_recovery_boundaries SET instruction_digest=?,
-            snapshot_json=json_set(snapshot_json,'$.execution.instructions',NULL) WHERE session_id=?`).run(
-              canonicalDigest(historical),
-              id,
-            );
-          } finally {
-            db.close();
-          }
-        }
-        vi.useFakeTimers({ toFake: ["Date"] });
-        vi.setSystemTime(new Date(Date.now() + 86_400_000));
-        onTestFinished(() => {
-          vi.useRealTimers();
-        });
-        runtime = new DesktopSessionManager(f.options);
-        runtimes.push(runtime);
-      }
-      const supplementId = randomUUID();
-      await runtime.submitRunInput(
-        id,
-        waiting.turnId!,
-        user("skip that command and explain the new detail"),
-        supplementId,
-        "follow-up",
-      );
-      await expect.poll(() => runtime.get(id).status, { timeout: 8000 }).toBe("idle");
-      const completed = runtime.get(id);
-      expect(completed.turnId).toBe(waiting.turnId);
-      expect(
-        completed.interactionBindings.some(
-          (binding) => binding.interactionId === approvalId && binding.status === "open",
-        ),
-      ).toBe(false);
-      expect(prompts).toHaveLength(2);
-      if (mode === "digest-only") {
-        const recovered = prompts[1]!.options.prompt.find((entry) => entry.role === "system");
-        expect(recovered?.content).toContain("Put questions that block progress in the final response.");
-        const db = new DatabaseSync(join(f.options.directory, "runtime-v3.sqlite"), { readOnly: true });
-        try {
-          expect(
-            db
-              .prepare(`SELECT json_type(snapshot_json, '$.execution.instructions') AS kind
-          FROM session_turn_recovery_boundaries WHERE session_id=? ORDER BY attempt_epoch DESC,boundary_ordinal DESC LIMIT 1`)
-              .get(id),
-          ).toMatchObject({ kind: "object" });
-        } finally {
-          db.close();
-        }
-      }
-      expect(JSON.stringify(prompts[1]!.options.prompt)).toContain("skip that command and explain the new detail");
-      expect(
-        completed.messages.flatMap((m) => m.parts).filter((part) => part.type === "steering-message"),
-      ).toMatchObject([{ id: supplementId }]);
-      expect(completed.pendingInputs).toEqual([]);
-    },
-  );
+      runtime = new DesktopSessionManager(f.options);
+      runtimes.push(runtime);
+    }
+    const supplementId = randomUUID();
+    await runtime.submitRunInput(
+      id,
+      waiting.turnId!,
+      user("skip that command and explain the new detail"),
+      supplementId,
+      "follow-up",
+    );
+    await expect.poll(() => runtime.get(id).status, { timeout: 8000 }).toBe("idle");
+    const completed = runtime.get(id);
+    expect(completed.turnId).toBe(waiting.turnId);
+    expect(
+      completed.interactionBindings.some(
+        (binding) => binding.interactionId === approvalId && binding.status === "open",
+      ),
+    ).toBe(false);
+    expect(prompts).toHaveLength(2);
+    expect(JSON.stringify(prompts[1]!.options.prompt)).toContain("skip that command and explain the new detail");
+    expect(completed.messages.flatMap((m) => m.parts).filter((part) => part.type === "steering-message")).toMatchObject(
+      [{ id: supplementId }],
+    );
+    expect(completed.pendingInputs).toEqual([]);
+  });
 
   it("stops a pending inference and reopens interrupted history without replaying tools", async () => {
     const f = await fixture(

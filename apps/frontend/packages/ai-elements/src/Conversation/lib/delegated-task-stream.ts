@@ -94,11 +94,17 @@ async function followLocal(
   let subscriptionId: string | undefined;
   const pending: Parameters<Parameters<typeof host.bridge.subscribe>[0]>[0][] = [];
   let terminal = false;
+  let disconnected = false;
   let finish: (() => void) | undefined;
   const receive = (event: (typeof pending)[number]) => {
     if (event.type !== "delegated-task-stream") return;
     if (!subscriptionId) pending.push(event);
-    else if (event.subscriptionId === subscriptionId && event.frame) {
+    else if (event.subscriptionId === subscriptionId && !terminal) {
+      if (!event.frame) {
+        disconnected = true;
+        finish?.();
+        return;
+      }
       const frame = event.frame as DelegatedTaskStreamFrame;
       onFrame(frame);
       if (frame.status === "ended") {
@@ -113,6 +119,7 @@ async function followLocal(
     const opened = await host.bridge.openDelegatedTaskStream(conversationId, taskId, parentSessionId);
     subscriptionId = opened.subscriptionId;
     const initial = opened.frame as DelegatedTaskStreamFrame;
+    if (signal.aborted) return;
     onFrame(initial);
     terminal = initial.status === "ended";
     for (const event of pending) receive(event);
@@ -124,9 +131,10 @@ async function followLocal(
         resolve();
       };
       finish = done;
-      if (signal.aborted || terminal) done();
+      if (signal.aborted || terminal || disconnected) done();
       else signal.addEventListener("abort", done, { once: true });
     });
+    if (disconnected && !signal.aborted) throw new Error("子任务消息流已断开");
   } finally {
     off();
     if (subscriptionId) await host.bridge.closeDelegatedTaskStream(subscriptionId).catch(() => undefined);

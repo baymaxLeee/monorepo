@@ -152,3 +152,18 @@ test("retries a failed request with the exact same response identity", async () 
   expect(submitInteractionResponse).toHaveBeenCalledTimes(2);
   expect(submitInteractionResponse.mock.calls[1]).toEqual(submitInteractionResponse.mock.calls[0]);
 });
+
+test("responses with the same display and local identity remain independent across source Sessions", async () => {
+  const sibling = { ...binding, sourceSessionId: "sibling" };
+  const { result } = renderHook(() =>
+    useInteractionResponseController({
+      conversationId: "root",
+      bindings: [binding, sibling],
+      submitInteractionResponse: vi.fn(async () => true),
+    }),
+  );
+  await act(() => result.current.submit(binding, { optionId: "allow" }));
+  expect(result.current.responseStateFor("assistant", "call", binding)).toBe("accepted");
+  expect(result.current.responseStateFor("assistant", "call", sibling)).toBe("idle");
+  expect(result.current.canSubmit(sibling)).toBe(true);
+});

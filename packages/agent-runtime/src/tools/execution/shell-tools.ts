@@ -20,6 +20,13 @@ export const bashArgs = z
       .min(1)
       .optional()
       .describe("User-facing approval question explaining why the command needs escalated execution."),
+    prefix_rule: z
+      .array(z.string().min(1))
+      .min(1)
+      .optional()
+      .describe(
+        'Optional command prefix to propose as a reusable execution rule, for example ["git", "fetch"]. Only an explicit user approval installs it. Omit broad shell or interpreter prefixes.',
+      ),
     session_id: z.number().int().positive().optional(),
     stdin: z.string().optional(),
     workdir: z.string().min(1).optional(),
@@ -47,7 +54,15 @@ export const bashArgs = z
       });
     }
     if (continuesSession) {
-      for (const field of ["workdir", "shell", "login", "tty", "sandbox_permissions", "justification"] as const) {
+      for (const field of [
+        "workdir",
+        "shell",
+        "login",
+        "tty",
+        "sandbox_permissions",
+        "justification",
+        "prefix_rule",
+      ] as const) {
         if (input[field] !== undefined) {
           context.addIssue({ code: "custom", path: [field], message: `${field} applies only when starting a command` });
         }

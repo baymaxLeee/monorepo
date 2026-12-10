@@ -203,6 +203,7 @@ test("ask_user keeps the fail-closed message for a hydrated binding that cannot 
         },
       ]}
       interactionController={{
+        bindings: [],
         bindingsFor: () => [],
         responseStateFor: () => "idle",
         canSubmit: () => false,

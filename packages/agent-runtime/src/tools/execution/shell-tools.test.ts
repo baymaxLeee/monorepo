@@ -19,6 +19,7 @@ test("Bash accepts a per-command escalation request and rejects invalid permissi
     command: "docker version",
     sandbox_permissions: "require_escalated",
     justification: "Read the Docker daemon version",
+    prefix_rule: ["docker", "version"],
   };
   assert.deepEqual(bashArgs.parse(request), request);
   assert.equal(bashArgs.safeParse({ ...request, command: undefined, session_id: 1 }).success, false);

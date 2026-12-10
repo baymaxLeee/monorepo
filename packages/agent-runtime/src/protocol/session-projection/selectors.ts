@@ -37,10 +37,22 @@ export function isTaskMessage(source: DeliveryRow["source"]): boolean {
   return source !== undefined && "taskId" in source;
 }
 
-/** Inter-agent mailbox input is ordinary mail, not steering. It may join an
- * active Turn at its next safe model boundary or start an idle worker Turn. */
+export function isAgentMessageSource(
+  source: DeliveryRow["source"],
+): source is Extract<NonNullable<DeliveryRow["source"]>, { readonly agentMessage: unknown }> {
+  return source !== undefined && "agentMessage" in source;
+}
+
+/** Inter-agent mailbox input is ordinary mail, not a new assignment. It may join an
+ * active Turn at its next safe model boundary or start a Turn after a WakeWorker race. */
 export function isAgentMessage(source: DeliveryRow["source"]): boolean {
-  return source !== undefined && "channel" in source && source.channel === "delegation";
+  return isAgentMessageSource(source);
+}
+
+export function isVisibleAgentMessage(
+  source: DeliveryRow["source"],
+): source is Extract<NonNullable<DeliveryRow["source"]>, { readonly agentMessage: unknown }> {
+  return isAgentMessageSource(source) && source.agentMessage.sender === "parent";
 }
 
 export function isAgentMailboxMessage(source: DeliveryRow["source"]): boolean {
@@ -50,7 +62,9 @@ export function isAgentMailboxMessage(source: DeliveryRow["source"]): boolean {
 /** Task mail waits for an active Turn. Directed follow-ups belong to their existing Turn. */
 export function canStartTurn(delivery: DeliveryRow): boolean {
   const { source } = delivery;
-  return !isTaskMessage(source) && !(source && "turnInput" in source && source.turnInput === "follow-up");
+  if (isTaskMessage(source) || (source && "turnInput" in source && source.turnInput === "follow-up")) return false;
+  if (isAgentMessageSource(source)) return source.agentMessage.sender === "parent";
+  return true;
 }
 
 export function activeTurn(view: SessionView): TurnRow | undefined {
@@ -433,7 +447,7 @@ export function turnRequester(view: SessionView, turnId: string) {
   if (
     delivery?.principal?.type === "agent" &&
     delivery.source &&
-    "channel" in delivery.source &&
+    "onBehalfOf" in delivery.source &&
     delivery.source.onBehalfOf?.type === "user"
   )
     return delivery.source.onBehalfOf;

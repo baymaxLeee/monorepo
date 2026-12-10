@@ -173,7 +173,7 @@ test("ordinary text and file steering joins the active logical Turn", () => {
   ]);
 });
 
-test("a spawned agent becomes a Session-owned actor and does not hold its spawning Turn open", () => {
+test("a spawned agent remains persistent but prevents normal parent completion until its assignment idles", () => {
   const view = emptySessionView();
   applyFacts(view, [
     { data: {}, type: "session.started" },
@@ -221,8 +221,7 @@ test("a spawned agent becomes a Session-owned actor and does not hold its spawni
   assert.equal(view.calls["call-1"]?.taskId, "task-1");
   assert.equal(view.tasks["task-1"]?.status, "running");
   assert.equal(view.childSessions["child-session-1"]?.deliveries?.[0]?.deliveryId, "child-delivery-1");
-  apply(view, completeTurn(view, "turn-1"));
-  assert.equal(view.turns["turn-1"]?.outcome, "completed");
+  assert.throws(() => completeTurn(view, "turn-1"), /running delegated tasks/);
 
   apply(
     view,
@@ -235,8 +234,9 @@ test("a spawned agent becomes a Session-owned actor and does not hold its spawni
 
   assert.equal(view.calls["call-1"]?.status, "settled");
   assert.equal(view.tasks["task-1"]?.status, "idle");
-  assert.equal(view.deliveries["task-result-1"]?.status, "admitted");
-  assert.equal(view.deliveries["task-result-1"]?.turnId, undefined);
+  assert.equal(view.deliveries["task-result-1"], undefined);
+  apply(view, completeTurn(view, "turn-1"));
+  assert.equal(view.turns["turn-1"]?.outcome, "completed");
 });
 
 test("a provider failure closes the Turn but preserves its spawned agent actor", () => {

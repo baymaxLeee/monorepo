@@ -81,6 +81,7 @@ void test("delegation tools expose durable lifecycle operations with provider-co
     throw new TypeError("delegation tools require static model-visible descriptions");
   }
   assert.match(spawn, /receives no surrounding parent conversation/);
+  assert.match(spawn, /ask the child to report.*send_message/i);
   assert.match(send, /next safe model boundary/);
   assert.match(send, /does not intentionally start a new Turn/);
   assert.match(followup, /idle child task/);

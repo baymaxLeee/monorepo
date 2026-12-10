@@ -17,6 +17,8 @@ vi.mock("@repo/api", () => ({
   },
 }));
 
+import { AgentTreeStream, childStreamKey } from "./agent-tree-stream";
+import type { ChatUIMessage } from "./chat-message";
 import { followDelegatedTaskStream, type DelegatedTaskStreamFrame } from "./delegated-task-stream";
 
 type LocalBridge = Extract<ConversationHost, { kind: "local" }>["bridge"];
@@ -120,4 +122,41 @@ test("Desktop child stream closes immediately after an ended initial frame", asy
     new AbortController().signal,
   );
   expect(bridge.closeDelegatedTaskStream).toHaveBeenCalledWith("subscription");
+});
+
+test("a failed child subscription stays stopped until retry and then exposes its first frame", async () => {
+  authFetch.mockReset();
+  authFetch
+    .mockResolvedValueOnce(new Response(null, { status: 404 }))
+    .mockResolvedValueOnce(eventStream(frame(1, "ended")));
+  const tree = new AgentTreeStream({ kind: "cloud" }, "root");
+  const messages: ChatUIMessage[] = [
+    {
+      id: "spawn",
+      role: "assistant",
+      parts: [
+        {
+          type: "tool-spawn_agent",
+          toolCallId: "call",
+          state: "output-available",
+          input: { task_name: "worker" },
+          output: { taskId: "task" },
+        },
+      ],
+    },
+  ];
+  const key = childStreamKey("task");
+  try {
+    tree.observe([{ ...messages[0]!, metadata: { fork: { conversationId: "original", messageId: "spawn" } } }]);
+    expect(authFetch).not.toHaveBeenCalled();
+    tree.observe(messages);
+    await vi.waitFor(() => expect(tree.getSnapshot().get(key)?.error).toContain("404"));
+    tree.observe(messages);
+    expect(authFetch).toHaveBeenCalledTimes(1);
+    tree.getSnapshot().get(key)?.retry?.();
+    await vi.waitFor(() => expect(tree.getSnapshot().get(key)?.frame?.status).toBe("ended"));
+    expect(authFetch).toHaveBeenCalledTimes(2);
+  } finally {
+    tree.dispose();
+  }
 });

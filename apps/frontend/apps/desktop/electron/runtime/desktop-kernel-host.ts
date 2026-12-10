@@ -546,14 +546,17 @@ export class DesktopKernelHost
             maxRetries: 0,
             instructions: this.#instructions,
           },
-          publish: async ({ result, preview }) => {
+          publish: async ({ result, preview, captureError }) => {
             await preview.publish(
               result.toUIMessageStream({
                 sendSources: true,
                 sendStart: false,
                 sendFinish: false,
                 generateMessageId: () => this.#input.sessionSnapshot.turnId!,
-                onError: (error) => (error instanceof Error ? error.message : String(error)),
+                onError: (error) => {
+                  captureError(error);
+                  return error instanceof Error ? error.message : String(error);
+                },
               }),
               signal,
             );

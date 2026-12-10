@@ -34,6 +34,16 @@ test("delegated task stream authorization resolves only the exact parent Task", 
   assert.equal(delegatedTaskChildSessionId(parent, "other"), null);
 });
 
+test("an admitted child can be observed at cursor zero before its storage exists", () => {
+  assert.deepEqual(projectDelegatedTaskStreamFrame("child", null), {
+    childSessionId: "child",
+    cursor: 0,
+    status: "working",
+    messages: [],
+    interactionBindings: [],
+  });
+});
+
 test("child frames keep sibling-local Interaction identity and official UIMessage parts", () => {
   const child = emptySessionView();
   Object.assign(child.session, {

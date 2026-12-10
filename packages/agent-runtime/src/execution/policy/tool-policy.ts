@@ -21,6 +21,7 @@ import {
 import {
   applyAdditionalPermissions,
   permissionProfileHasDeniedReads,
+  permissionProfileForApprovedCommand,
   validateAdditionalPermissions,
   type AdditionalPermissionProfile,
   type PermissionProfile,
@@ -82,12 +83,21 @@ export class ToolPolicy {
     });
     if (requirement.type === "forbidden") throw new Error(requirement.reason);
     const escalated = input.sandbox_permissions === "require_escalated" && this.profile.type !== "disabled";
-    if (escalated && (this.profile.type === "external" || permissionProfileHasDeniedReads(this.profile)))
-      throw new Error("The executor cannot run outside the command sandbox while preserving mandatory restrictions");
     const bypass = requirement.type === "skip" && requirement.bypassSandbox;
-    const profile = escalated || bypass ? ({ type: "disabled" } as const) : this.profile;
+    if ((escalated || bypass) && this.profile.type === "external")
+      throw new Error("The executor cannot run outside the command sandbox while preserving mandatory restrictions");
+    const profile =
+      (escalated || bypass) && permissionProfileHasDeniedReads(this.profile)
+        ? permissionProfileForApprovedCommand(this.profile, this.settings.fileSystemPolicy?.immutableWriteRoots)
+        : escalated || bypass
+          ? ({ type: "disabled" } as const)
+          : this.profile;
     return {
       requirement,
+      proposedExecPolicyAmendment:
+        requirement.type === "needs-approval" || requirement.type === "needs-human-approval"
+          ? this.rules.proposedAmendment(input.command, input.prefix_rule, input.sandbox_permissions)
+          : undefined,
       authority: {
         toolName: "bash" as const,
         permissionProfile: profile,

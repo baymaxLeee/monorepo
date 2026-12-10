@@ -319,7 +319,8 @@ Chat 工作台与 Canvas 创作页使用 UI SDK 给现有设计系统组件声�
 - 推理区域默认可折叠，并以帮助用户理解决策的摘要为目标；不得伪装或暴露不应展示的内部 chain-of-thought。
 - 长生命周期输出使用 Artifact，不把完整文档、代码或媒体编辑器塞进消息气泡。Artifact 的保存、版本、关闭和未保存状态必须清楚。
 - composer 在生成期间仍应允许用户查看和编辑下一条输入；是否允许排队由产品语义明确决定。附件显示上传、处理、失败和删除状态。
-- `update_plan` 从当前 logical Turn 的持久化工具 parts 投影为 Composer 外框内、编辑区上方唯一的任务清单，两区只用分割线区隔。同一 Turn 内新快照准备中或失败时保留该 Turn 最近成功快照，成功空快照清除；新 Turn 的 assistant message 开始后不再展示上一 Turn 的清单。成功调用不在 transcript 重复展示，授权与失败仍留在消息流中。
+- `update_plan` 从当前 logical Turn 的持久化工具 parts 投影为 Composer 外框内、编辑区上方唯一的任务清单，两区只用分割线区隔。同一 Turn 内新快照准备中或失败时保留该 Turn 最近成功快照，成功空快照清除；新 Turn 的 assistant message 开始后不再展示上一 Turn 的清单。成功调用不在 transcript 重复展示，审批状态与失败仍留在消息流中。存在执行审批时暂时收起任务清单，在 Composer 外框正上方显示一张独立的圆角审批卡。主 Agent 与各层子 Agent 共用该入口。卡头显示类型和来源，等待队列非空时显示剩余数量。新请求保留正在阅读的卡，当前请求结算后接续最近到达的待批请求，队列清空后恢复任务清单。
+- 审批卡用同一操作区呈现命令、网络和权限请求。默认操作与“拒绝”靠右排列，有更多授权范围时在默认按钮右侧显示下拉箭头。菜单向上展开，规则或会话选项的说明随悬停或键盘聚焦出现，触屏直接显示。命令以等宽字体展示，“允许类似命令”说明包含服务端冻结的完整命令前缀及当前对话内所有 Agent 的适用范围。网络请求显示连接目标，“本会话允许此地址”说明指明发起请求的 Agent。卡片获得焦点时 Enter 提交默认操作，Esc 拒绝，编辑器保留自身的键盘行为。消息流只呈现工具状态与拒绝原因。
 - PromptInput 的公开附件状态为 `uploading` / `ready` / `failed`，业务方负责将文件服务状态映射为可发送状态；业务标识保留在 opaque `meta`，UI 不解析 `artifactId` / `ingestStatus`。失败重试进入 uploading，移除和卸载释放本地文件/预览资源，草稿恢复保持 inline token 与空行。
 - 输入区提供可访问名称；多行输入和候选导航兼容中文 IME。候选列表由 React 树内的 Base UI Popover 承载，复用 modal layer，并通过 controls/active-descendant 关联编辑器。触控输入至少 16px，主要操作命中区至少 44px；减少动态效果设置覆盖等待动画。
 - Markdown 保留 Streamdown sanitize/harden；模型生成的远程图片及 data 图片不自动加载，上传/生成媒体走受权文件入口。宿主 CSS 扫描 Streamdown 与插件分发文件。Streamdown 配置与 renderer 更新必须能触发响应，不用只比较正文的 memo comparator。
@@ -327,6 +328,7 @@ Chat 工作台与 Canvas 创作页使用 UI SDK 给现有设计系统组件声�
 - 流式正文保持 Markdown renderer 身份稳定；来源通过 Context 更新引用，不因新的 parts 数组重新解析已完成块。终端以 stdout 和完成状态缓存 TAP 解析，普通日志先检查格式标识；已完成终端以标量 props 隔离后续文字更新。
 - Subagent 展示后端实际委派批次进度，FileTree 打开真实文件/文档。TestResults 消费完整 TAP 13 报告；部分、格式不支持或中断的输出保留为终端原文，不从退出码推导测试通过。
 - Checkpoint 使用“从此处创建分支”：保留到选定回复为止的消息和当前文件不可变快照，保留原会话，不回滚文件、不重放工具、不接续授权或 provider response chain。未完成调用在副本中终止，视频等外部任务仍在原会话审批。
+- Chat 的会话记录、消息列表和 Artifact 面板各自在纵向滚动时显示细短滑块，停止后淡出。Artifact 面板根据富文本或代码编辑器的实际滚动位置显示滑块，编辑器内部隐藏原生滚动条。
 - 自动滚动只在用户处于底部附近时跟随输出。用户向上阅读后不得抢回滚动位置，应提供“回到底部”。
 - 除 Bash 输出按官方 Terminal 示例使用 `max-h-64` 外，Chat 正文、展开的推理和工具详情共用 `Conversation` 的滚动视口和触底状态，不另设限高滚动区或返回底部按钮。`Conversation` 组合当前 shadcn/ui `MessageScroller`，已进入 transcript 的消息与占位行使用 `MessageScrollerItem`，用户消息作为轮次锚点。active-run admission 后、正式 `steering-message` 到达前的 pending input 尚不属于 transcript，固定渲染在 composer 上方的独立非滚动队列，不进入 `MessageScrollerContent` 的 ResizeObserver/滚动校正边界；正式 part 到达后才进入 transcript。滚动位置和跟随状态由官方组件管理；触底后的继续向下操作通过其公开命令恢复跟随，不维护第二套状态机。消息内代码块和表格取消默认纵向限高，保留必要的横向滚动。
 - 统一滚动采用渐进披露：普通工具默认只展示名称与状态，原始输入输出按需展开；Bash 摘要展示命令与执行状态，运行期间收到输出后自动展开，用户手动选择优先。推理随生成状态自动展开或收起，用户手动选择优先；授权、待回答问题和错误反馈保持直接可见。

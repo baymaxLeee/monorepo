@@ -12,6 +12,7 @@ import { appToolCall, cancelAppCall } from "./local-app-call";
 import { LocalPreviewRegistry } from "./local-preview";
 import {
   historyRequest,
+  interactionResponseRequest,
   messageReference,
   messageTargetRequest,
   delegatedTaskStreamRequest,
@@ -280,25 +281,7 @@ async function start() {
           parts: parseLocalUserMessageParts((payload as { parts?: unknown }).parts),
         });
       case "submitInteractionResponse":
-        return scopedCall(
-          "submitInteractionResponse",
-          z
-            .strictObject({
-              id,
-              command: z.strictObject({
-                sourceSessionId: z.string().min(1).max(512),
-                interactionId: z.string().min(1).max(512),
-                subjectRevision: z.number().int().nonnegative(),
-                idempotencyKey: z.string().min(1).max(512),
-                value: z.strictObject({
-                  optionId: z.string().optional(),
-                  text: z.string().optional(),
-                  data: z.json().optional(),
-                }),
-              }),
-            })
-            .parse(payload),
-        );
+        return scopedCall("submitInteractionResponse", interactionResponseRequest.parse(payload));
       case "submitRunInput":
         return scopedCall(
           "submitRunInput",

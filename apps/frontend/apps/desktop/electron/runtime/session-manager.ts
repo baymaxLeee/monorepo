@@ -323,17 +323,23 @@ export class DesktopSessionManager {
     }
     if (ancestor !== id) throw new Error("子任务来源包含循环 Session ownership");
     const childSessionId = delegatedTaskChildSessionId(this.journal.loadProjection(parentSessionId).view, taskId);
-    if (!childSessionId || !this.store.has(childSessionId)) throw new Error("此会话中没有该子任务");
+    if (!childSessionId) throw new Error("此会话中没有该子任务");
     const subscriptionId = randomUUID();
     const controller = new AbortController();
-    const projection = this.journal.loadProjection(childSessionId);
-    const projectionOptions = { localWorkspaceRoot: this.store.snapshot(childSessionId).workspace };
-    const initialFrame = projectDelegatedTaskStreamFrame(childSessionId, projection, projectionOptions);
+    const stored = this.store.has(childSessionId);
+    const projectionOptions = {
+      localWorkspaceRoot: this.store.snapshot(stored ? childSessionId : parentSessionId).workspace,
+    };
+    const initialFrame = projectDelegatedTaskStreamFrame(
+      childSessionId,
+      stored ? this.journal.loadProjection(childSessionId) : null,
+      projectionOptions,
+    );
     if (initialFrame.status === "ended") return { subscriptionId, frame: initialFrame };
     this.delegatedStreams.set(subscriptionId, controller);
     void (async () => {
       try {
-        for await (const _line of this.journal.subscribe(childSessionId, projection.position, controller.signal)) {
+        for await (const _line of this.journal.subscribe(childSessionId, initialFrame.cursor, controller.signal)) {
           if (controller.signal.aborted) break;
           const frame = projectDelegatedTaskStreamFrame(
             childSessionId,
@@ -1110,6 +1116,7 @@ export class DesktopSessionManager {
         preparedCapabilities,
       });
       const runtime = createSessionRuntime({
+        readExecPolicyRules: () => this.agentTree.readExecPolicyRules(sessionSnapshot.id),
         session: storedSession,
         owner: { turnId: sessionSnapshot.turnId!, attemptEpoch },
         frozenSettings: host.frozenSettings,

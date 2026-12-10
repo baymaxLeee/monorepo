@@ -16,6 +16,7 @@ import {
   type RuntimeSessionProjection,
 } from "../../execution/journal.js";
 import type { ExecutionPlane, ToolPlan } from "../../execution/orchestrator.js";
+import { canonicalDigest } from "../../protocol/canonical.js";
 import { emptySessionView, foldLine } from "../../protocol/session-projection/index.js";
 import type { SessionView } from "../../protocol/session-projection/tables.js";
 import { runTrackedPolicyReview, RuntimeContextChangeExecution } from "../context-execution.js";
@@ -594,14 +595,21 @@ test("late task mail waits for a new input, then joins its Turn without owning a
   assert.deepEqual(next, { type: "receive-task-messages", turnId, deliveryIds: ["mail"] });
 });
 
-test("already-admitted agent mail can wake a child that raced into idle", async () => {
+test("structured agent mail can wake a child that raced into idle", async () => {
   const session = new StoredRuntimeSession("session", new MemoryJournal());
   await session.transition({ at: "2026-12-02T00:00:00.000Z", commitId: "agent-mail" }, () =>
     transition([
       fact("session.started", {}),
       fact("delivery.admitted", {
         deliveryId: "agent-mail",
-        source: { channel: "delegation", onBehalfOf: { type: "agent", id: "parent" } },
+        source: {
+          agentMessage: {
+            callId: "send-call",
+            sender: "parent",
+            taskId: "task",
+            taskName: "worker",
+          },
+        },
         parts: [{ kind: "text", text: "status request" }],
       }),
     ]),
@@ -614,6 +622,51 @@ test("already-admitted agent mail can wake a child that raced into idle", async 
   assert.ok(claim);
   assert.deepEqual(claim.projection.view.turns[claim.attempt.turnId]?.cause, { deliveryId: "agent-mail" });
   assert.equal(claim.projection.view.deliveries["agent-mail"]?.status, "consumed");
+});
+
+test("child mail waits for real root input and then joins that Turn", async () => {
+  const session = new StoredRuntimeSession("session", new MemoryJournal());
+  const at = "2026-12-02T00:00:00.000Z";
+  await session.transition({ at, commitId: "child-mail" }, () =>
+    transition([
+      fact("session.started", {}),
+      fact("delivery.admitted", {
+        deliveryId: "child-mail",
+        source: {
+          agentMessage: {
+            callId: "send-call",
+            sender: "child",
+            taskId: "task",
+            taskName: "worker",
+          },
+        },
+        parts: [{ kind: "text", text: "Need a decision." }],
+      }),
+    ]),
+  );
+
+  assert.equal(await bootQueuedOwner(session, () => assert.fail("child mail started a root Turn")), null);
+  await session.transition({ at, commitId: "user-input" }, () =>
+    transition([
+      fact("delivery.admitted", {
+        deliveryId: "user-input",
+        source: { channel: "chat" },
+        parts: [{ kind: "text", text: "Continue after the child report." }],
+      }),
+    ]),
+  );
+  const claim = await bootQueuedOwner(session, () => ({
+    ownerToken: "root-owner",
+    settingsRevision: 1,
+    workspaceGeneration: "workspace",
+  }));
+  assert.ok(claim);
+  assert.deepEqual(claim.projection.view.turns[claim.attempt.turnId]?.cause, { deliveryId: "user-input" });
+  assert.deepEqual(decideSessionAction(claim.projection.view), {
+    type: "receive-task-messages",
+    turnId: claim.attempt.turnId,
+    deliveryIds: ["child-mail"],
+  });
 });
 
 test("driver stops after completing its Turn and leaves an ordinary queued delivery untouched", async () => {
@@ -1103,4 +1156,104 @@ test("restarting the Program at every length boundary preserves the prompt and t
     [undefined, 1, 2, 3],
   );
   assert.equal(sampled.filter((text) => text.includes("previous response reached the output length limit")).length, 3);
+});
+
+test("an attached owner waits on child journal activity and integrates its explicit report before completing", async () => {
+  const session = new StoredRuntimeSession("session", new MemoryJournal());
+  await session.transition({ at: new Date().toISOString(), commitId: "spawn" }, () =>
+    transition([
+      fact("session.started", {}),
+      fact("turn.started", { turnId: "turn-1", cause: { policy: "test" }, follows: null }),
+      fact("model.requested", { modelRunId: "spawn-model", owner: { turnId: "turn-1" }, settingsRevision: 1 }),
+      fact("model.started", { modelRunId: "spawn-model", modelId: "model", attempt: 0 }),
+      fact("call.requested", {
+        callId: "spawn",
+        capability: { kind: "tool", name: "spawn_agent" },
+        catalogRevision: "catalog",
+        executionOwner: "runtime",
+        input: {},
+        inputDigest: canonicalDigest({}),
+        ordinal: 0,
+        owner: { modelRunId: "spawn-model" },
+      }),
+      fact("task.started", { taskId: "child-task", kind: "agent", name: "child", startedBy: { callId: "spawn" } }),
+      fact("call.settled", {
+        callId: "spawn",
+        outcome: "completed",
+        output: { taskId: "child-task" },
+        modelOutput: { type: "json", value: { taskId: "child-task" } },
+      }),
+      fact("model.settled", { modelRunId: "spawn-model", outcome: "completed" }),
+      fact("model.requested", { modelRunId: "premature-final", owner: { turnId: "turn-1" }, settingsRevision: 1 }),
+      fact("model.started", { modelRunId: "premature-final", modelId: "model", attempt: 0 }),
+      fact("model.settled", { modelRunId: "premature-final", outcome: "completed" }),
+    ]),
+  );
+  let waiting!: () => void;
+  const attached = new Promise<void>((resolve) => {
+    waiting = resolve;
+  });
+  let modelCalls = 0;
+  const host = programTestHost({
+    workspaceAttached: false,
+    bindExecution: async () => ({ execution: execution(session) }),
+    persistAttachedBoundary: async (scope) => {
+      assert.equal(scope.action.type, "wait-tasks");
+    },
+    attachedWaitStarted: waiting,
+    waitAfter: async (position, signal) => {
+      const stop = new AbortController();
+      await session.observeJournal(position, signal ? AbortSignal.any([signal, stop.signal]) : stop.signal, () =>
+        stop.abort(),
+      );
+    },
+    modelTransport: async (action) => ({
+      context: {
+        loadCheckpoint: () => null,
+        model: new MockLanguageModelV4(),
+        limits: { contextWindow: 12000, maxOutputTokens: 1000 },
+        generation: { instructionDigest: "i", toolCatalogDigest: "t", workspaceDigest: "w", compactorVersion: "v" },
+      },
+      settingsRevision: 1,
+      modelId: "model",
+      claim: async () => {},
+      invoke: async (messages) => {
+        assert.match(JSON.stringify(messages), /verified result from child/);
+        modelCalls++;
+        return {
+          stepNumber: action.type === "resume-model" ? 0 : action.stepNumber,
+          outcome: "completed",
+          finishReason: "stop",
+        };
+      },
+    }),
+    planSyntheticCall: async () => {
+      throw new Error("unexpected tool call");
+    },
+    reconcileSyntheticEffect: async () => {
+      throw new Error("unexpected effect");
+    },
+  });
+  const program = createSessionProgram(session, { turnId: "turn-1", attemptEpoch: 1 }, host);
+  let ended = false;
+  const running = program.run().then((outcome) => {
+    ended = true;
+    return outcome;
+  });
+  await attached;
+  assert.equal(ended, false);
+  assert.equal((await session.load()).view.turns["turn-1"]?.status, "running");
+  await session.transition({ at: new Date().toISOString(), commitId: "child-report" }, () =>
+    transition([
+      fact("delivery.admitted", {
+        deliveryId: "mail",
+        source: { agentMessage: { sender: "child", taskId: "child-task", taskName: "child", callId: "send" } },
+        parts: [{ kind: "text", text: "verified result from child" }],
+      }),
+      fact("task.idled", { taskId: "child-task", outcome: "completed" }),
+    ]),
+  );
+  assert.deepEqual(await running, { status: "completed" });
+  assert.equal(modelCalls, 1);
+  assert.equal((await session.load()).view.deliveries.mail?.outcome, "handled");
 });

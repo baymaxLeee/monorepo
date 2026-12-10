@@ -1,22 +1,6 @@
 import { escapeXmlAttr, escapeXmlText } from "../../context/instructions/xml.js";
 import type { ErrorInfo } from "../../protocol/session-events/envelope.js";
 
-function textParts(output: unknown): { childSessionId?: string; text?: string } {
-  if (output === null || typeof output !== "object" || Array.isArray(output)) return {};
-  const value = output as { childSessionId?: unknown; parts?: unknown };
-  const parts = Array.isArray(value.parts)
-    ? value.parts.flatMap((part) => {
-        if (part === null || typeof part !== "object" || Array.isArray(part)) return [];
-        const candidate = part as { type?: unknown; text?: unknown };
-        return candidate.type === "text" && typeof candidate.text === "string" ? [candidate.text] : [];
-      })
-    : [];
-  return {
-    ...(typeof value.childSessionId === "string" ? { childSessionId: value.childSessionId } : {}),
-    ...(parts.length > 0 ? { text: parts.join("\n") } : {}),
-  };
-}
-
 function fallbackOutput(output: unknown): string {
   if (typeof output === "string") return output;
   try {
@@ -33,7 +17,7 @@ export function renderAgentAssignment(input: {
   message: string;
 }): string {
   return `<agent_assignment task_id="${escapeXmlAttr(input.taskId)}" task_name="${escapeXmlAttr(input.taskName)}" parent_session_id="${escapeXmlAttr(input.parentSessionId)}">
-Complete this assignment and return the result directly to the parent agent.
+Complete this assignment and report the result with send_message(target="parent") before ending your Turn.
 <task>${escapeXmlText(input.message)}</task>
 </agent_assignment>`;
 }
@@ -63,9 +47,7 @@ export function renderAgentTaskResult(
   ];
   let body: string;
   if (result.outcome === "completed") {
-    const projected = textParts(result.output);
-    if (projected.childSessionId) attributes.push(`child_session_id="${escapeXmlAttr(projected.childSessionId)}"`);
-    body = projected.text ?? fallbackOutput(result.output);
+    body = fallbackOutput(result.output);
   } else if (result.outcome === "failed") {
     attributes.push(`error_code="${escapeXmlAttr(result.error.code)}"`);
     body = result.error.message;

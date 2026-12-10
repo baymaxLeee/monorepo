@@ -432,7 +432,7 @@ export class CloudKernelHost
             toolOrder: modelCatalog.toolOrder,
             toolsContext: toolsContext as never,
           },
-          publish: async ({ result, preview, tools }) => {
+          publish: async ({ result, preview, tools, captureError }) => {
             const published = createPublishedAgentPartStream({
               modelStream: result.stream,
               steeringParts: new Map(),
@@ -447,7 +447,10 @@ export class CloudKernelHost
                 signal: runSignal,
                 stageWorkspaceFile: (file, content, active) => this.#sandbox.stagePublishedFile(file, content, active),
               },
-              onError: (error) => (error instanceof Error ? error.message : String(error)),
+              onError: (error) => {
+                captureError(error);
+                return error instanceof Error ? error.message : String(error);
+              },
             });
             await Promise.all([preview.publish(published.stream, signal), published.end]);
           },

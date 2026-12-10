@@ -5,6 +5,7 @@ import type { ExecutionEnvironment } from "../context/environment.js";
 import { canonicalDigest } from "../protocol/canonical.js";
 import { emptySessionView, foldLine } from "../protocol/session-projection/index.js";
 import type { SessionView } from "../protocol/session-projection/tables.js";
+import { sessionExecPolicyRules, type ReadExecPolicyRules } from "../session/agents/exec-policy-rules.js";
 import { SessionExecution } from "../session/execution.js";
 import { StoredRuntimeSession } from "../session/journal-session.js";
 import { toJsonValue } from "../session/machine/call-facts.js";
@@ -90,7 +91,11 @@ class MemoryJournal implements RuntimeSessionStore<SessionView> {
 
 function createTestExecutor(
   authorizationMode: "ask-for-approval" | "risk-based-approval" | "full-access",
-  options: { approvalReviewer?: ApprovalReviewer; execPolicy?: ExecPolicy } = {},
+  options: {
+    approvalReviewer?: ApprovalReviewer;
+    execPolicy?: ExecPolicy;
+    readExecPolicyRules?: ReadExecPolicyRules;
+  } = {},
 ) {
   return createExecutionPlane({
     authorizationMode,
@@ -98,6 +103,7 @@ function createTestExecutor(
     fileSystemPolicy: { workspaceRoot: "/workspace", workingDirectory: "/workspace" },
     execPolicy: options.execPolicy ?? new ExecPolicy(),
     approvalReviewer: options.approvalReviewer,
+    readExecPolicyRules: options.readExecPolicyRules,
   });
 }
 
@@ -184,7 +190,7 @@ function executionInput(plan: PlannedCall, policy = "policy", attempt = 1) {
 async function respond(
   session: StoredRuntimeSession,
   plan: PlannedCall,
-  optionId: "accept" | "decline",
+  optionId: string,
   idempotencyKey: string,
   scope?: "turn" | "session",
 ) {
@@ -222,6 +228,61 @@ test("ask-for-approval invokes nothing before approval and a decline invokes not
   assert.equal(Object.keys(view.attempts).length, 0);
   assert.equal(invocations, 0);
   await executor.close();
+});
+
+test("explicit escalation with denied reads asks the user and retains enforced restrictions", async () => {
+  const profile: PermissionProfile = {
+    type: "managed",
+    fileSystem: {
+      type: "restricted",
+      entries: [
+        { path: "/workspace", access: "write" },
+        { path: "/run/control", access: "deny" },
+      ],
+    },
+    network: { type: "managed", endpoints: [] },
+  };
+  const { session } = await callFixture({ command: "echo approved", sandbox_permissions: "require_escalated" });
+  const executor = createExecutionPlane({
+    authorizationMode: "ask-for-approval",
+    workspacePermissionProfile: profile,
+    fileSystemPolicy: {
+      workspaceRoot: "/workspace",
+      workingDirectory: "/workspace",
+      immutableWriteRoots: ["/workspace/sources"],
+    },
+  });
+  try {
+    const plan = await executor.freezePlan((await session.load()).view, "call", [], "policy");
+    assert.equal(plan.decision.type, "approval");
+    assert.deepEqual(plan.authority, {
+      toolName: "bash",
+      sandboxed: true,
+      permissionProfile: {
+        type: "managed",
+        fileSystem: {
+          type: "restricted",
+          entries: [
+            { path: "/", access: "write" },
+            { path: "/workspace/sources", access: "read" },
+            { path: "/run/control", access: "deny" },
+          ],
+        },
+        network: profile.network,
+      },
+    });
+    const current = execution(session, 1);
+    const planned = executionInput(plan);
+    await current.planCallExecution({ ...planned, decision: plan.decision });
+    await assert.rejects(current.permitCallExecution(planned));
+    await respond(session, plan, "accept", "accept-escalation");
+    const resumed = await executor.freezePlan((await session.load()).view, "call", [], "policy");
+    assert.deepEqual(resumed.authority, plan.authority);
+    await current.planCallExecution({ ...planned, decision: resumed.decision });
+    assert.equal((await session.load()).view.attempts[planned.attemptId]?.status, "running");
+  } finally {
+    await executor.close();
+  }
 });
 
 for (const input of [
@@ -839,4 +900,195 @@ test("recovery tells the model that an unknown operation may already have taken 
     /may already have taken effect.*check whether it already happened/i,
   );
   await executionPlane.close();
+});
+
+test("one explicit command rule covers later tree calls without settling other open Interactions", async () => {
+  const input = {
+    command: "touch ./build",
+    sandbox_permissions: "require_escalated",
+    prefix_rule: ["touch", "./build"],
+  };
+  const { session: source } = await callFixture(input);
+  const { session: sibling } = await callFixture(input);
+  const sourceExecutor = createTestExecutor("ask-for-approval");
+  const siblingExecutor = createTestExecutor("ask-for-approval", {
+    readExecPolicyRules: async () => sessionExecPolicyRules((await source.load()).view),
+  });
+  try {
+    const plan = await sourceExecutor.freezePlan((await source.load()).view, "call", [], "policy");
+    assert.equal(plan.decision.type, "approval");
+    if (plan.decision.type !== "approval") return;
+    await execution(source, 1).planCallExecution({ ...executionInput(plan), decision: plan.decision });
+    const siblingPlan = await siblingExecutor.freezePlan((await sibling.load()).view, "call", [], "policy");
+    await execution(sibling, 1).planCallExecution({ ...executionInput(siblingPlan), decision: siblingPlan.decision });
+    await source.respondToInteraction(
+      {
+        interactionId: plan.decision.interactionId,
+        subjectRevision: 1,
+        idempotencyKey: "rule-approval",
+        value: { optionId: "approve-execpolicy-amendment" },
+      },
+      { principal: { type: "user", id: "user" } },
+    );
+    assert.equal(Object.values((await sibling.load()).view.interactions)[0]?.status, "open");
+    assert.equal(Object.keys((await sibling.load()).view.attempts).length, 0);
+    assert.equal(
+      (await siblingExecutor.freezePlan((await sibling.load()).view, "call", [], "policy")).decision.type,
+      "approval",
+    );
+    const { session: later } = await callFixture(input);
+    assert.equal(
+      (await siblingExecutor.freezePlan((await later.load()).view, "call", [], "policy")).decision.type,
+      "allow",
+    );
+    assert.equal(
+      (await siblingExecutor.freezePlan((await later.load()).view, "call", [], "changed-policy")).decision.type,
+      "approval",
+    );
+    const { session: other } = await callFixture({
+      command: "touch ./other",
+      sandbox_permissions: "require_escalated",
+    });
+    assert.equal(
+      (await siblingExecutor.freezePlan((await other.load()).view, "call", [], "policy")).decision.type,
+      "approval",
+    );
+    assert.equal(Object.keys((await source.load()).view.approvalGrants).length, 0);
+    const changedReason = await callFixture({ ...input, justification: "Another reason for the same command" });
+    assert.equal(
+      (await siblingExecutor.freezePlan((await changedReason.session.load()).view, "call", [], "policy")).decision.type,
+      "allow",
+    );
+  } finally {
+    await sourceExecutor.close();
+    await siblingExecutor.close();
+  }
+});
+
+test("a human session permission grant stays local even when execution rules are shared", async () => {
+  const input = { permissions: { file_system: { write: ["/release/approved.txt"] } }, reason: "Publish report" };
+  const { session: source } = await callFixture(input, "request_permissions");
+  const sourceExecutor = createTestExecutor("ask-for-approval");
+  const siblingExecutor = createTestExecutor("ask-for-approval", {
+    readExecPolicyRules: async () => sessionExecPolicyRules((await source.load()).view),
+  });
+  try {
+    const plan = await sourceExecutor.freezePlan((await source.load()).view, "call", [], "policy");
+    assert.equal(plan.decision.type, "permission-grant");
+    await execution(source, 1).planCallExecution({ ...executionInput(plan), decision: plan.decision });
+    await respond(source, plan, "accept", "grant-session", "session");
+    const receipt = JSON.stringify(await projectSessionModelMessages((await source.load()).view));
+    assert.match(receipt, /Execution approval records/);
+    assert.match(receipt, /decidedBy/);
+    assert.match(receipt, /excludes the time spent waiting/);
+    const { session: sibling } = await callFixture(input, "request_permissions");
+    assert.equal(
+      (await siblingExecutor.freezePlan((await sibling.load()).view, "call", [], "policy")).decision.type,
+      "permission-grant",
+    );
+    assert.equal(
+      (await siblingExecutor.freezePlan((await sibling.load()).view, "call", [], "different-policy")).decision.type,
+      "permission-grant",
+    );
+    assert.equal(Object.keys((await sibling.load()).view.permissionGrants).length, 0);
+  } finally {
+    await sourceExecutor.close();
+    await siblingExecutor.close();
+  }
+});
+
+for (const optionId of ["accept", "approve-for-session"]) {
+  test(`${optionId} never installs a shared execution rule`, async () => {
+    const input = {
+      command: "touch ./build",
+      sandbox_permissions: "require_escalated",
+      prefix_rule: ["touch", "./build"],
+    };
+    const { session: source } = await callFixture(input);
+    const { session: child } = await callFixture(input);
+    const executor = createTestExecutor("ask-for-approval", {
+      // An explicit prompt rule offers the exact, source-session approval instead of a prefix amendment.
+      execPolicy:
+        optionId === "approve-for-session" ? new ExecPolicy([{ prefix: ["touch"], decision: "prompt" }]) : undefined,
+      readExecPolicyRules: async () => sessionExecPolicyRules((await source.load()).view),
+    });
+    try {
+      const plan = await executor.freezePlan((await source.load()).view, "call", [], "policy");
+      assert.equal(plan.decision.type, "approval");
+      await execution(source, 1).planCallExecution({ ...executionInput(plan), decision: plan.decision });
+      await respond(source, plan, optionId, "answer");
+      assert.deepEqual(sessionExecPolicyRules((await source.load()).view), []);
+      assert.equal(
+        (await executor.freezePlan((await child.load()).view, "call", [], "policy")).decision.type,
+        "approval",
+      );
+    } finally {
+      await executor.close();
+    }
+  });
+}
+
+test("an automatic full-command rule is reconstructed from the journal and cannot be widened by response data", async () => {
+  const input = { command: "python3 -c 'print(123)'", sandbox_permissions: "require_escalated" };
+  const { session: source } = await callFixture(input);
+  const executor = createTestExecutor("ask-for-approval");
+  try {
+    const plan = await executor.freezePlan((await source.load()).view, "call", [], "policy");
+    assert.equal(plan.decision.type, "approval");
+    if (plan.decision.type !== "approval") return;
+    assert.deepEqual(plan.decision.request.proposedExecPolicyAmendment, { command: ["python3", "-c", "print(123)"] });
+    assert.deepEqual(
+      plan.decision.request.options?.map(({ id }) => id),
+      ["accept", "approve-execpolicy-amendment", "decline"],
+    );
+    await execution(source, 1).planCallExecution({ ...executionInput(plan), decision: plan.decision });
+    await source.respondToInteraction(
+      {
+        interactionId: plan.decision.interactionId,
+        subjectRevision: 1,
+        idempotencyKey: "rule",
+        value: {
+          optionId: "approve-execpolicy-amendment",
+          data: { amendment: { command: ["python3"] } },
+        },
+      },
+      { principal: { type: "user", id: "user" } },
+    );
+    const restored = createTestExecutor("ask-for-approval", {
+      readExecPolicyRules: async () => sessionExecPolicyRules((await source.load()).view),
+    });
+    try {
+      const { session: child } = await callFixture(input);
+      assert.equal((await restored.freezePlan((await child.load()).view, "call", [], "policy")).decision.type, "allow");
+      const { session: other } = await callFixture({ ...input, command: "python3 -c 'print(456)'" });
+      assert.equal(
+        (await restored.freezePlan((await other.load()).view, "call", [], "policy")).decision.type,
+        "approval",
+      );
+      assert.deepEqual(sessionExecPolicyRules((await source.load()).view), [
+        {
+          rule: { prefix: ["python3", "-c", "print(123)"], decision: "allow", bypassSandbox: true },
+          policyRevision: "policy",
+        },
+      ]);
+    } finally {
+      await restored.close();
+    }
+  } finally {
+    await executor.close();
+  }
+});
+
+test("a response cannot introduce an execution rule without a frozen proposal", async () => {
+  const { session } = await callFixture({ command: 'touch "$TARGET"', sandbox_permissions: "require_escalated" });
+  const executor = createTestExecutor("ask-for-approval");
+  try {
+    const plan = await executor.freezePlan((await session.load()).view, "call", [], "policy");
+    assert.equal(plan.decision.type, "approval");
+    await execution(session, 1).planCallExecution({ ...executionInput(plan), decision: plan.decision });
+    await assert.rejects(respond(session, plan, "approve-execpolicy-amendment", "forged-rule"), /approval response/);
+    assert.deepEqual(sessionExecPolicyRules((await session.load()).view), []);
+  } finally {
+    await executor.close();
+  }
 });

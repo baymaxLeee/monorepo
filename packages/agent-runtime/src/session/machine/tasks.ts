@@ -142,10 +142,16 @@ export function completeTaskAssignment(
       ...(result.outcome === "failed" ? { error: result.error } : {}),
       ...(result.outcome === "cancelled" ? { reason: result.reason } : {}),
     }),
-    fact("delivery.admitted", {
-      deliveryId: input.deliveryId,
-      source: { taskId: task.taskId, callId },
-      parts: [{ kind: "text", text: renderAgentTaskResult(task, result) }],
-    }),
+    // Codex V3: successful workers report through send_message themselves.
+    // Completion is activity, never a second copy of the child's final text.
+    ...(task.kind === "agent" && result.outcome === "completed"
+      ? []
+      : [
+          fact("delivery.admitted", {
+            deliveryId: input.deliveryId,
+            source: { taskId: task.taskId, callId },
+            parts: [{ kind: "text", text: renderAgentTaskResult(task, result) }],
+          }),
+        ]),
   ]);
 }

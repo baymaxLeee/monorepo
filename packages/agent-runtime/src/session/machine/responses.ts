@@ -35,19 +35,31 @@ export interface AdmittedInteractionResponseCommand extends InteractionResponseC
 export const APPROVAL_ACCEPT_OPTION_ID = "accept";
 export const APPROVAL_DECLINE_OPTION_ID = "decline";
 export const APPROVAL_SESSION_OPTION_ID = "approve-for-session";
+export const APPROVAL_RULE_OPTION_ID = "approve-execpolicy-amendment";
 
 /**
  * The one host-neutral approval request shape. Hosts supply only the prompt;
  * option identity and disposition remain shared Runtime protocol.
  */
-export function canonicalApprovalRequest(prompt: string): InteractionRequest {
+export function canonicalApprovalRequest(
+  prompt: string,
+  amendment?: InteractionRequest["proposedExecPolicyAmendment"],
+): InteractionRequest {
   return {
     kind: "approval",
     prompt,
     display: "confirmation",
+    ...(amendment ? { proposedExecPolicyAmendment: amendment } : {}),
     options: [
       { id: APPROVAL_ACCEPT_OPTION_ID, label: "Allow", style: "primary" },
-      { id: APPROVAL_SESSION_OPTION_ID, label: "Allow for session", style: "default" },
+      amendment
+        ? {
+            id: APPROVAL_RULE_OPTION_ID,
+            label: "允许类似命令",
+            description: "匹配此命令前缀的操作可由本会话中的主、子 Agent 复用。",
+            style: "default",
+          }
+        : { id: APPROVAL_SESSION_OPTION_ID, label: "Allow for session", style: "default" },
       { id: APPROVAL_DECLINE_OPTION_ID, label: "Deny", style: "default" },
     ],
   };
@@ -99,6 +111,14 @@ export function interactionResponseDecision(
   }
   if (optionId === APPROVAL_ACCEPT_OPTION_ID) return "accepted";
   if (
+    optionId === APPROVAL_RULE_OPTION_ID &&
+    available.has(optionId) &&
+    interaction.request.kind === "approval" &&
+    interaction.request.proposedExecPolicyAmendment &&
+    interaction.approvalPlan?.tool.name === "bash"
+  )
+    return "accepted";
+  if (
     optionId === APPROVAL_SESSION_OPTION_ID &&
     available.has(optionId) &&
     (interaction.request.kind === "approval" || interaction.request.kind === "network-approval")
@@ -113,6 +133,11 @@ function approvalReviewDecision(view: SessionView, input: InteractionResponseCom
   if (interaction?.request.kind !== "approval") return undefined;
   if (input.value?.optionId === APPROVAL_ACCEPT_OPTION_ID) return { type: "approved" };
   if (input.value?.optionId === APPROVAL_SESSION_OPTION_ID) return { type: "approved-for-session" };
+  if (input.value?.optionId === APPROVAL_RULE_OPTION_ID && interaction.request.proposedExecPolicyAmendment)
+    return {
+      type: "approved-execpolicy-amendment",
+      amendment: { command: [...interaction.request.proposedExecPolicyAmendment.command] },
+    };
   if (input.value?.optionId === APPROVAL_DECLINE_OPTION_ID)
     return { type: "denied", rejection: interaction.request.prompt };
   return undefined;

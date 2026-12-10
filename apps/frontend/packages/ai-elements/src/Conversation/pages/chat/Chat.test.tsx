@@ -463,7 +463,7 @@ test("hydrating an advertised UI tool never executes an action or submits a resu
 
 test.each([
   { call: "ask", button: "提交", value: { data: { answers: { scope: { answers: ["云端"] } } } } },
-  { call: "approval", button: "允许", value: { optionId: "accept-once" } },
+  { call: "approval", button: "允许一次", value: { optionId: "accept-once" } },
 ])(
   "Cloud submits the projected $call binding and attaches to the replacement attempt",
   async ({ call, button, value }) => {

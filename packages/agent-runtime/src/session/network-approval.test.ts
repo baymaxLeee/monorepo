@@ -190,4 +190,32 @@ test("same-execution network requests share one Interaction and one session deci
   );
   assert.deepEqual(await Promise.all([first, second]), [true, true]);
   assert.equal(Object.keys((await session.load()).view.interactions).length, 1);
+  assert.equal(
+    await reviewNetworkConnection(
+      session,
+      { turnId: "turn", attemptEpoch: 1 },
+      permit,
+      endpoint,
+      new AbortController().signal,
+    ),
+    true,
+  );
+  await execution.settleCallExecution({
+    callId: "call",
+    attemptId: input.attemptId,
+    effectId: input.effectId,
+    outcome: "completed",
+    output: {},
+    modelOutput: { type: "json", value: {} },
+  });
+  await assert.rejects(
+    reviewNetworkConnection(
+      session,
+      { turnId: "turn", attemptEpoch: 1 },
+      permit,
+      endpoint,
+      new AbortController().signal,
+    ),
+    /no longer belongs to a running/,
+  );
 });

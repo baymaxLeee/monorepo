@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { setImmediate as nextTick } from "node:timers/promises";
 
@@ -17,6 +18,7 @@ import {
   SessionExecution,
   StoredRuntimeSession,
   transition,
+  turnRequester,
   type AppendCommitResult,
   type RuntimeSessionCommit,
   type RuntimeSessionProjection,
@@ -26,6 +28,9 @@ import {
   type SessionView,
 } from "@repo/agent-runtime";
 
+import { closeSql, getSql } from "../../../infrastructure/persistence/index.js";
+import { PostgresRuntimeSessionJournal } from "../../../infrastructure/persistence/session-journal.js";
+import { delegatedTaskStream } from "./delegation.js";
 import { reconcileDelegatedTasks } from "./run.js";
 
 class MemoryStore implements RuntimeSessionStore<SessionView> {
@@ -144,12 +149,16 @@ async function eventually<T>(read: () => T | Promise<T>, accept: (value: T) => b
   throw new Error("condition did not settle");
 }
 
-async function fixture(forkTurns: "none" | "all" = "none") {
-  const session = new StoredRuntimeSession("parent", new MemoryStore());
+async function fixture(
+  forkTurns: "none" | "all" = "none",
+  session = new StoredRuntimeSession("parent", new MemoryStore()),
+) {
   await session.transition({ at: "2026-12-02T00:00:00.000Z", commitId: "call" }, () =>
     transition([
       { type: "session.started", data: {} },
-      { type: "turn.started", data: { cause: { policy: "test" }, follows: null, turnId: "turn" } },
+      { type: "delivery.admitted", data: { deliveryId: "user-input", principal: { type: "user", id: "user" } } },
+      { type: "turn.started", data: { cause: { deliveryId: "user-input" }, follows: null, turnId: "turn" } },
+      { type: "delivery.consumed", data: { deliveryId: "user-input", turnId: "turn", parts: [] } },
       { type: "model.requested", data: { modelRunId: "model", owner: { turnId: "turn" }, settingsRevision: 1 } },
       { type: "model.started", data: { attempt: 0, modelId: "model", modelRunId: "model" } },
       {
@@ -600,17 +609,74 @@ test("running child input uses mailbox delivery without steering its active Turn
   });
   await reconcileAgent(parent, receipt.taskId, host);
   const queued = Object.values((await child.load()).view.deliveries).find(
-    (delivery) =>
-      delivery.parts?.[0]?.kind === "text" &&
-      delivery.parts[0].text.includes("<agent_message ") &&
-      delivery.parts[0].text.includes("status"),
+    (delivery) => delivery.parts?.[0]?.kind === "text" && delivery.parts[0].text === "status",
   );
   assert.equal(queued?.status, "admitted");
   assert.equal(queued?.source && "turnInput" in queued.source, false);
+  assert.deepEqual(queued?.source && "agentMessage" in queued.source ? queued.source.agentMessage : undefined, {
+    callId: "send-call",
+    sender: "parent",
+    taskId: receipt.taskId,
+    taskName: "worker",
+  });
   assert.deepEqual(wakes, [receipt.childSessionId, receipt.childSessionId]);
 });
 
-test("child completion is mailbox-only and never wakes an idle parent", async () => {
+test("an accepted running-child send survives the child settling before physical delivery", async () => {
+  const parent = await fixture();
+  const context = { runId: "turn", sessionId: "parent" };
+  const port = testAgentTools(
+    { sessionId: "parent", turnId: "turn", attemptEpoch: 1 },
+    { kick() {} },
+    parent,
+    async () => {},
+  );
+  const { taskId, childSessionId } = await port.spawn({
+    callId: "spawn-call",
+    taskName: "worker",
+    message: "research",
+    forkTurns: "none",
+    context,
+  });
+  const child = new StoredRuntimeSession(childSessionId, new MemoryStore());
+  const tree = new AgentTreeController({
+    open: () => parent,
+    parentOf: async () => null,
+    openChild: async () => child,
+    findChild: async () => child,
+    readForkHistory: async () => [],
+    cancelTurn: async () => {},
+    wake: async () => {
+      await bootQueuedOwner(child, () => ({
+        ownerToken: "owner",
+        settingsRevision: 1,
+        workspaceGeneration: "workspace",
+      }));
+    },
+  });
+  try {
+    await tree.reconcile("parent", taskId);
+    const initial = await child.load();
+    const turnId = initial.view.session.latestTurnId!;
+    await port.send({ callId: "send-call", target: taskId, message: "status", mode: "queue", context });
+    await settleOwnedTurn(
+      child,
+      { turnId, attemptEpoch: 1 },
+      { status: "completed", position: initial.position, reply: [] },
+    );
+    await tree.reconcile("parent", taskId);
+    const { view } = await child.load();
+    assert.equal(view.session.turnCount, 2);
+    assert.notEqual(view.session.latestTurnId, turnId);
+    const mail = Object.values(view.deliveries).filter((d) => d.source && "agentMessage" in d.source);
+    assert.equal(mail.length, 1);
+    assert.equal(mail[0]?.turnId, view.session.latestTurnId);
+  } finally {
+    await tree.close();
+  }
+});
+
+test("successful completion only updates activity and never forwards final text or wakes the parent", async () => {
   const parent = await fixture();
   const port = testAgentTools(
     { sessionId: "parent", turnId: "turn", attemptEpoch: 1 },
@@ -656,7 +722,7 @@ test("child completion is mailbox-only and never wakes an idle parent", async ()
   const completion = Object.values((await parent.load()).view.deliveries).find(
     (delivery) => delivery.source && "taskId" in delivery.source,
   );
-  assert.equal(completion?.status, "admitted");
+  assert.equal(completion, undefined);
   assert.deepEqual(wakes, [receipt.childSessionId]);
 });
 
@@ -896,8 +962,8 @@ test("child result settlement idles the durable Task exactly once", async () => 
   });
   const work = await readAgentWork("parent", receipt.taskId, session);
   assert.ok(work);
-  assert.equal(await publishAgentCompletion(work, { outcome: "completed", output: { text: "done" } }, session), true);
-  assert.equal(await publishAgentCompletion(work, { outcome: "completed", output: { text: "done" } }, session), false);
+  assert.equal(await publishAgentCompletion(work, { outcome: "completed" }, session), true);
+  assert.equal(await publishAgentCompletion(work, { outcome: "completed" }, session), false);
   const view = (await session.load()).view;
   assert.equal(view.tasks[receipt.taskId]?.status, "idle");
   assert.equal(view.calls["spawn-call"]?.status, "settled");
@@ -953,7 +1019,7 @@ test("follow-up resumes the same ChildSession after an assignment completed", as
   });
   const first = await readAgentWork("parent", receipt.taskId, session);
   assert.ok(first);
-  assert.equal(await publishAgentCompletion(first, { outcome: "completed", output: { text: "first" } }, session), true);
+  assert.equal(await publishAgentCompletion(first, { outcome: "completed" }, session), true);
 
   await assert.rejects(
     port.send({
@@ -981,14 +1047,11 @@ test("follow-up resumes the same ChildSession after an assignment completed", as
   assert.equal(resumed.childSessionId, receipt.childSessionId);
   assert.equal(resumed.deliveries.length, 2);
   assert.equal((await session.load()).view.tasks[receipt.taskId]?.status, "running");
-  assert.equal(
-    await publishAgentCompletion(resumed, { outcome: "completed", output: { text: "second" } }, session),
-    true,
-  );
+  assert.equal(await publishAgentCompletion(resumed, { outcome: "completed" }, session), true);
 
   const view = (await session.load()).view;
   assert.equal(view.tasks[receipt.taskId]?.status, "idle");
-  assert.equal(Object.values(view.deliveries).filter((delivery) => "taskId" in (delivery.source ?? {})).length, 2);
+  assert.equal(Object.values(view.deliveries).filter((delivery) => "taskId" in (delivery.source ?? {})).length, 0);
   assert.deepEqual(kicked, [receipt.taskId, receipt.taskId]);
 });
 
@@ -1046,6 +1109,7 @@ test("an immediate idle-to-follow-up transition installs a fresh child watcher",
     (value): value is string => typeof value === "string" && value !== firstTurnId,
   );
   assert.ok(secondTurnId);
+  assert.deepEqual(turnRequester((await child.load()).view, secondTurnId), { type: "user", id: "user" });
   await settleOwnedTurn(
     child,
     { turnId: secondTurnId, attemptEpoch: 1 },
@@ -1058,9 +1122,110 @@ test("an immediate idle-to-follow-up transition installs a fresh child watcher",
   assert.equal(
     Object.values((await parent.load()).view.deliveries).filter((delivery) => "taskId" in (delivery.source ?? {}))
       .length,
-    2,
+    0,
   );
   await controller.close();
+});
+
+test("followup cannot target the parent and upstream mail requires an admitted send_message", async () => {
+  const session = await fixture();
+  const port = testAgentTools(
+    { sessionId: "parent", turnId: "turn", attemptEpoch: 1 },
+    { kick() {} },
+    session,
+    async () => {},
+  );
+  const context = { runId: "turn", sessionId: "parent" };
+  await assert.rejects(
+    port.send({ callId: "followup-call", mode: "follow-up", target: "parent", message: "continue", context }),
+    /followup_task.*child/,
+  );
+  await assert.rejects(
+    port.send({ callId: "followup-call", mode: "queue", target: "parent", message: "continue", context }),
+    /send_message requires its admitted Call/,
+  );
+});
+
+test("wait_agent returns child completion across the subscription boundary and after completion", async () => {
+  const session = await fixture();
+  const context = { runId: "turn", sessionId: "parent" };
+  const port = testAgentTools(
+    { sessionId: context.sessionId, turnId: context.runId, attemptEpoch: 1 },
+    { kick() {} },
+    session,
+    async () => {},
+  );
+  const { taskId } = await port.spawn({
+    callId: "spawn-call",
+    taskName: "worker",
+    message: "research",
+    forkTurns: "none",
+    context,
+  });
+  const work = await readAgentWork("parent", taskId, session);
+  assert.ok(work);
+  const args = { callId: "wait", timeoutMs: 80, context };
+  const waiting = port.wait(args);
+  await publishAgentCompletion(work, { outcome: "completed" }, session);
+  for (const result of [await waiting, await port.wait(args)]) {
+    assert.equal(result.status, "activity");
+    assert.equal(result.tasks.find((task) => task.taskId === taskId)?.status, "idle");
+  }
+});
+
+test("wait_agent sees completion during its model request while another child is still running", async () => {
+  const session = await fixture();
+  const context = { runId: "turn", sessionId: "parent" };
+  const port = testAgentTools(
+    { sessionId: "parent", turnId: "turn", attemptEpoch: 1 },
+    { kick() {} },
+    session,
+    async () => {},
+  );
+  const { taskId } = await port.spawn({
+    callId: "spawn-call",
+    taskName: "worker",
+    message: "research",
+    forkTurns: "none",
+    context,
+  });
+  await port.spawn({
+    callId: "spawn-call-2",
+    taskName: "worker-2",
+    message: "research two",
+    forkTurns: "none",
+    context,
+  });
+  const work = await readAgentWork("parent", taskId, session);
+  assert.ok(work);
+  await session.transition({ at: new Date().toISOString(), commitId: "waiting-model" }, () =>
+    transition([
+      { type: "model.requested", data: { modelRunId: "waiting", owner: { turnId: "turn" }, settingsRevision: 1 } },
+      { type: "model.started", data: { modelRunId: "waiting", attempt: 0, modelId: "model" } },
+    ]),
+  );
+  await publishAgentCompletion(work, { outcome: "completed" }, session);
+  await session.transition({ at: new Date().toISOString(), commitId: "waiting-call" }, () =>
+    transition([
+      {
+        type: "call.requested",
+        data: {
+          callId: "wait",
+          capability: { kind: "control", name: "wait_agent" },
+          ordinal: 0,
+          catalogRevision: "catalog",
+          executionOwner: "runtime",
+          input: {},
+          inputDigest: canonicalDigest({}),
+          owner: { modelRunId: "waiting" },
+        },
+      },
+      { type: "model.settled", data: { modelRunId: "waiting", outcome: "completed" } },
+    ]),
+  );
+  const result = await port.wait({ callId: "wait", timeoutMs: 30, context });
+  assert.equal(result.status, "activity");
+  assert.deepEqual(result.tasks.map((task) => task.status).sort(), ["idle", "working"]);
 });
 
 test("wait_agent observes persisted activity and otherwise reaches its timeout", async () => {
@@ -1107,7 +1272,14 @@ test("wait_agent observes persisted activity and otherwise reaches its timeout",
         type: "delivery.admitted",
         data: {
           deliveryId: "ordinary-agent-mail",
-          source: { channel: "delegation", onBehalfOf: { type: "agent", id: "parent" } },
+          source: {
+            agentMessage: {
+              callId: "spawn-call",
+              sender: "child",
+              taskId: receipt.taskId,
+              taskName: "worker",
+            },
+          },
         },
       },
     ]),
@@ -1255,3 +1427,284 @@ test("recovery dispatches from the parent journal and parent Turn cancellation p
   assert.equal(view.deliveries.later?.status, "admitted");
   assert.equal(view.session.status, "open");
 });
+
+test("execution rules are shared by existing and future tree members while permission grants stay local", async () => {
+  const parent = await fixture();
+  const sessions = new Map<string, StoredRuntimeSession>([["parent", parent]]);
+  const host: AgentTreeHost = {
+    open: (id) => {
+      const session = sessions.get(id);
+      assert.ok(session);
+      return session;
+    },
+    parentOf: async (id) => {
+      if (id === "parent") return null;
+      const link = (await parent.load()).view.childSessions[id];
+      return link && "taskId" in link.owner ? { sessionId: "parent", taskId: link.owner.taskId } : null;
+    },
+    openChild: async (work) => {
+      let child = sessions.get(work.childSessionId);
+      if (!child) {
+        child = new StoredRuntimeSession(work.childSessionId, new MemoryStore());
+        sessions.set(work.childSessionId, child);
+      }
+      return child;
+    },
+    findChild: async (id) => sessions.get(id) ?? null,
+    readForkHistory: async () => [],
+    wake: async () => {},
+    cancelTurn: async () => {},
+  };
+  const controller = new AgentTreeController<Record<string, unknown>>(host);
+  try {
+    const port = controller.tools({ sessionId: "parent", turnId: "turn", attemptEpoch: 1 }, parent);
+    const spawn = async (callId: string, taskName: string) => {
+      const input = (await parent.load()).view.calls[callId]!.input as { message: string };
+      const receipt = await port.spawn({
+        callId,
+        taskName,
+        message: input.message,
+        forkTurns: "none",
+        context: { runId: "turn", sessionId: "parent" },
+      });
+      await eventually(
+        async () => (await sessions.get(receipt.childSessionId)?.load())?.view.session.status,
+        (status) => status === "open",
+      );
+      return sessions.get(receipt.childSessionId)!;
+    };
+    const first = await spawn("spawn-call", "worker");
+    const sibling = await spawn("spawn-call-2", "worker-2");
+    const claim = await bootQueuedOwner(first, () => ({
+      ownerToken: "grant-owner",
+      settingsRevision: 1,
+      workspaceGeneration: "workspace",
+    }));
+    assert.ok(claim);
+    const authority = { network: { enabled: true } };
+    await first.transition({ at: new Date().toISOString(), commitId: "permission-call" }, () =>
+      transition([
+        {
+          type: "model.requested",
+          data: { modelRunId: "grant-model", owner: { turnId: claim.attempt.turnId }, settingsRevision: 1 },
+        },
+        { type: "model.started", data: { modelRunId: "grant-model", modelId: "model", attempt: 0 } },
+        ...["session", "turn"].flatMap((scope, ordinal) => [
+          {
+            type: "call.requested" as const,
+            data: {
+              callId: scope,
+              capability: { kind: "tool" as const, name: "request_permissions" },
+              catalogRevision: "catalog",
+              executionOwner: "runtime" as const,
+              input: { permissions: authority },
+              inputDigest: canonicalDigest({ permissions: authority }),
+              ordinal,
+              owner: { modelRunId: "grant-model" },
+            },
+          },
+          {
+            type: "interaction.opened" as const,
+            data: {
+              interactionId: scope,
+              subject: { callId: scope },
+              subjectRevision: 1,
+              request: {
+                kind: "permission-grant" as const,
+                prompt: "Allow network?",
+                options: [
+                  { id: "accept", label: "Allow" },
+                  { id: "decline", label: "Deny" },
+                ],
+              },
+              permissionBinding: { authority, authorityDigest: canonicalDigest(authority), policyRevision: "policy" },
+            },
+          },
+        ]),
+        { type: "model.settled", data: { modelRunId: "grant-model", outcome: "completed" } },
+      ]),
+    );
+    for (const scope of ["session", "turn"])
+      await first.respondToInteraction(
+        {
+          interactionId: scope,
+          subjectRevision: 1,
+          idempotencyKey: scope,
+          value: { optionId: "accept", data: { scope } },
+        },
+        { principal: { type: "user", id: "user" } },
+      );
+    for (const member of [parent, sibling]) {
+      assert.deepEqual(await controller.readExecPolicyRules(member.sessionId), []);
+      assert.deepEqual((await member.load()).view.permissionGrants, {});
+    }
+    const command = {
+      command: "touch report.txt",
+      sandbox_permissions: "require_escalated",
+      prefix_rule: ["touch", "report.txt"],
+    };
+    const action = { toolName: "bash", input: command };
+    const execAuthority = { toolName: "bash", sandboxed: false, permissionProfile: { type: "disabled" } };
+    await first.transition({ at: new Date().toISOString(), commitId: "rule-call" }, () =>
+      transition([
+        {
+          type: "model.requested",
+          data: { modelRunId: "rule-model", owner: { turnId: claim.attempt.turnId }, settingsRevision: 1 },
+        },
+        { type: "model.started", data: { modelRunId: "rule-model", modelId: "model", attempt: 0 } },
+        {
+          type: "call.requested",
+          data: {
+            callId: "rule-call",
+            capability: { kind: "tool", name: "bash" },
+            catalogRevision: "catalog",
+            executionOwner: "runtime",
+            input: command,
+            inputDigest: canonicalDigest(command),
+            ordinal: 0,
+            owner: { modelRunId: "rule-model" },
+          },
+        },
+        {
+          type: "interaction.opened",
+          data: {
+            interactionId: "rule-approval",
+            subject: { callId: "rule-call" },
+            subjectRevision: 1,
+            request: {
+              kind: "approval",
+              prompt: "Allow touch?",
+              proposedExecPolicyAmendment: { command: command.prefix_rule },
+              options: [
+                { id: "accept", label: "Allow" },
+                { id: "decline", label: "Deny" },
+                { id: "approve-execpolicy-amendment", label: "Allow rule" },
+              ],
+            },
+            approvalBinding: {
+              callId: "rule-call",
+              inputDigest: canonicalDigest(command),
+              actionDigest: canonicalDigest(action),
+              authorityDigest: canonicalDigest(execAuthority),
+              policyRevision: "policy",
+            },
+            approvalPlan: {
+              version: "codex-execution-plan-v3",
+              sessionId: first.sessionId,
+              turnId: claim.attempt.turnId,
+              modelRunId: "rule-model",
+              callId: "rule-call",
+              tool: { name: "bash", catalogRevision: "catalog" },
+              inputDigest: canonicalDigest(command),
+              action,
+              actionDigest: canonicalDigest(action),
+              authority: execAuthority,
+              authorityDigest: canonicalDigest(execAuthority),
+              policyRevision: "policy",
+              sandboxProfile: "workspace",
+              workspaceGeneration: "workspace",
+              hostCapabilityDigest: "capability",
+              executionContractRevision: "contract",
+              effectClass: "write",
+              operationId: "rule-call",
+              authorizationMode: "ask-for-approval",
+              environment: { id: "cloud" },
+            },
+          },
+        },
+        { type: "model.settled", data: { modelRunId: "rule-model", outcome: "completed" } },
+      ]),
+    );
+    await first.respondToInteraction(
+      {
+        interactionId: "rule-approval",
+        subjectRevision: 1,
+        idempotencyKey: "rule",
+        value: { optionId: "approve-execpolicy-amendment" },
+      },
+      { principal: { type: "user", id: "user" } },
+    );
+    for (const member of [parent, sibling, await spawn("spawn-call-3", "worker-3")]) {
+      assert.deepEqual(await controller.readExecPolicyRules(member.sessionId), [
+        { rule: { prefix: command.prefix_rule, decision: "allow", bypassSandbox: true }, policyRevision: "policy" },
+      ]);
+      assert.deepEqual((await member.load()).view.permissionGrants, {});
+      assert.deepEqual((await member.load()).view.approvalGrants, {});
+      assert.deepEqual((await member.load()).view.interactions, {});
+    }
+    assert.deepEqual(await controller.readExecPolicyRules(first.sessionId), []);
+    const unrelated = new StoredRuntimeSession("unrelated", new MemoryStore());
+    sessions.set("unrelated", unrelated);
+    await unrelated.transition({ at: new Date().toISOString(), commitId: "open" }, () =>
+      transition([{ type: "session.started", data: {} }]),
+    );
+    assert.deepEqual(await controller.readExecPolicyRules("unrelated"), []);
+  } finally {
+    await controller.close();
+  }
+});
+
+test(
+  "Postgres streams an authorized child from cursor zero before its first storage row",
+  { skip: process.env.RUNTIME_POSTGRES_INTEGRATION !== "1", timeout: 8000 },
+  async () => {
+    const journal = new PostgresRuntimeSessionJournal();
+    const rootId = randomUUID();
+    const childId = randomUUID();
+    const settings = {
+      providerId: "provider",
+      model: "model",
+      reasoningEffort: "medium",
+      authorizationMode: "ask-for-approval",
+    } as const;
+    const signal = AbortSignal.timeout(5000);
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    try {
+      await journal.createSession({ sessionId: rootId, settings });
+      const parent = await fixture("none", new StoredRuntimeSession(rootId, journal));
+      await parent.transition({ commitId: "spawn", at: new Date().toISOString() }, (view) =>
+        SessionCommands.startTask(view, {
+          callId: "spawn-call",
+          taskId: "task",
+          name: "worker",
+          kind: "agent",
+          child: { sessionId: childId, deliveryId: "assign", name: "worker" },
+        }),
+      );
+      await assert.rejects(delegatedTaskStream(rootId, "unknown"), /not found/);
+      await assert.rejects(
+        delegatedTaskStream(randomUUID(), "task", { parentSessionId: rootId }),
+        /outside this Session tree/,
+      );
+      await assert.rejects(delegatedTaskStream(rootId, "task", { cursor: 1 }), /ahead/);
+      const response = await delegatedTaskStream(rootId, "task", {}, signal);
+      reader = response.body!.getReader();
+      const next = async () => {
+        const chunk = await reader!.read();
+        assert.ok(chunk.value);
+        const data = new TextDecoder()
+          .decode(chunk.value)
+          .split("\n")
+          .find((line) => line.startsWith("data: "));
+        return JSON.parse(data!.slice(6));
+      };
+      assert.deepEqual(await next(), {
+        childSessionId: childId,
+        cursor: 0,
+        status: "working",
+        messages: [],
+        interactionBindings: [],
+      });
+      await journal.createSession({ sessionId: childId, settings });
+      const child = new StoredRuntimeSession(childId, journal);
+      await child.transition({ at: new Date().toISOString(), commitId: "start" }, () =>
+        transition([{ type: "session.started", data: { parent: { sessionId: rootId, callId: "spawn-call" } } }]),
+      );
+      assert.partialDeepStrictEqual(await next(), { childSessionId: childId, cursor: 1, status: "working" });
+    } finally {
+      await reader?.cancel();
+      await getSql()`DELETE FROM sessions WHERE id IN (${rootId}, ${childId})`;
+      await closeSql();
+    }
+  },
+);

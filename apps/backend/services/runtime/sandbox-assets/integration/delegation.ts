@@ -3,12 +3,17 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 
 import { serve } from "@hono/node-server";
-import { admitAndReceive, canonicalDigest, StoredRuntimeSession, transition } from "@repo/agent-runtime";
+import {
+  admitAndReceive,
+  canonicalDigest,
+  SessionCommands,
+  StoredRuntimeSession,
+  transition,
+} from "@repo/agent-runtime";
 import { inArray } from "drizzle-orm";
 
 import { RunSandbox } from "../../src/application/agent/adapters/cloud-sandbox.js";
 import { resolveContextProjectionBinding } from "../../src/application/agent/context/model-context.js";
-import { createSessionDelegationPort } from "../../src/application/agent/runs/delegation.js";
 import {
   parkTurnAttempt,
   persistTurnRecoveryBoundary,
@@ -95,6 +100,7 @@ test("delegated Cloud attempts use the root's live working directory and persist
           reasoningEffort: "medium",
           authorizationMode: "ask-for-approval",
           pluginActivations: [],
+          contextSourceDigest: canonicalDigest({ client: null, media: [], memories: [], plugins: [], skills: [] }),
           skills: [],
           activeSkillName: null,
           instructions: null,
@@ -126,20 +132,19 @@ test("delegated Cloud attempts use the root's live working directory and persist
         { type: "model.settled", data: { modelRunId: "model", outcome: "completed" } },
       ]),
     );
-    const delegation = createSessionDelegationPort(
-      { sessionId: rootId, turnId: root.turnId, attemptEpoch: 1 },
-      { kick() {} },
-      root.session,
-      async () => {},
-    );
-    const receipt = await delegation.spawn({
-      callId: "spawn",
-      taskName: "worker",
-      message: "edit",
-      forkTurns: "none",
-      context: { runId: root.turnId, sessionId: rootId },
-    });
-    const child = await open(receipt.childSessionId);
+    const childId = randomUUID();
+    await root.session
+      .forTurnAttempt(root.turnId, 1)
+      .transition({ at: new Date().toISOString(), commitId: "spawn-task" }, (view) =>
+        SessionCommands.startTask(view, {
+          callId: "spawn",
+          taskId: "worker",
+          kind: "agent",
+          name: input.task_name,
+          child: { sessionId: childId, deliveryId: "assignment", name: input.task_name },
+        }),
+      );
+    const child = await open(childId);
     try {
       assert.equal((await child.sandbox.ensure()).id, (await root.sandbox.ensure()).id);
       assert.equal(await child.sandbox.readTextFile({ path }), "parent");
@@ -163,7 +168,7 @@ test("delegated Cloud attempts use the root's live working directory and persist
       (await listSessionFiles({ sessionId: rootId })).map((file) => file.workspace_path),
       [path],
     );
-    assert.deepEqual(await listSessionFiles({ sessionId: receipt.childSessionId }), []);
+    assert.deepEqual(await listSessionFiles({ sessionId: childId }), []);
   } finally {
     await engine.remove(resourceName({ session_id: rootId }));
     await getDb().transaction(async (tx) => {

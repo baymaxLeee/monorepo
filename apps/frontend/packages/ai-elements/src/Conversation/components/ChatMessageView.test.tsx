@@ -10,6 +10,7 @@ import type {
 import { useChatStore } from "../store/useChatStore";
 import { ChatImagePreview } from "./ChatImagePreview";
 import { ChatMessageView, type ChatMessageViewProps } from "./ChatMessageView";
+import { SessionApproval } from "./SessionApproval";
 
 vi.stubGlobal(
   "IntersectionObserver",
@@ -33,6 +34,7 @@ const bindingFor = (assistantMessageId: string, toolCallId: string): Interaction
   approvalOptions: { acceptOptionId: "allow", declineOptionId: "deny", sessionOptionId: "allow-session" },
 });
 const interactionController: InteractionResponseController = {
+  bindings: [],
   bindingsFor: (assistantMessageId, toolCallId) => [bindingFor(assistantMessageId, toolCallId)],
   responseStateFor: () => "idle",
   canSubmit: () => true,
@@ -77,6 +79,29 @@ test("local assistant Markdown links open workspace previews", () => {
 
   fireEvent.click(screen.getByRole("button", { name: "打开文件 demo.md" }));
   expect(onOpenWorkspaceFile).toHaveBeenCalledWith("reports/demo.md");
+});
+
+test("received parent Agent messages render as transcript content instead of a send_message tool shell", () => {
+  render(
+    <ChatMessageView
+      {...props}
+      message={{
+        id: "message",
+        role: "assistant",
+        parts: [
+          {
+            type: "steering-message",
+            id: "agent-message-parent:delivery_call",
+            parts: [{ type: "text", text: "需要主 Agent 确认预算边界。" }],
+          },
+        ],
+      }}
+    />,
+  );
+
+  expect(screen.getByRole("complementary", { name: "Agent 消息" })).toBeTruthy();
+  expect(screen.getByText("主 Agent")).toBeTruthy();
+  expect(screen.getByText("需要主 Agent 确认预算边界。")).toBeTruthy();
 });
 
 test("persisted local user file parts render as the shared file tag", () => {
@@ -307,18 +332,19 @@ test("completion closes a tool even after a user opened it", async () => {
 
 test("required approval submits its exact accept and decline options", async () => {
   submitInteraction.mockClear();
-  const view = render(message({ ...running, state: "approval-requested", approval: { id: "interaction-tool" } }));
-  fireEvent.click(await screen.findByRole("button", { name: "允许" }));
+  const view = render(
+    <SessionApproval binding={bindingFor("message", "tool")} controller={interactionController} source="主 Agent" />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "允许一次" }));
   expect(submitInteraction).toHaveBeenCalledWith(bindingFor("message", "tool"), { optionId: "allow" });
 
   submitInteraction.mockClear();
   view.rerender(
-    message({
-      ...running,
-      toolCallId: "declined",
-      state: "approval-requested",
-      approval: { id: "interaction-declined" },
-    }),
+    <SessionApproval
+      binding={bindingFor("message", "declined")}
+      controller={interactionController}
+      source="主 Agent"
+    />,
   );
   fireEvent.click(await screen.findByRole("button", { name: "拒绝" }));
   expect(submitInteraction).toHaveBeenCalledWith(bindingFor("message", "declined"), { optionId: "deny" });
@@ -326,31 +352,46 @@ test("required approval submits its exact accept and decline options", async () 
 
 test("a regular tool approval can grant its endpoint for the session", async () => {
   submitInteraction.mockClear();
-  render(message({ ...running, state: "approval-requested", approval: { id: "interaction-tool" } }));
-  fireEvent.click(await screen.findByRole("button", { name: "允许本会话" }));
+  render(
+    <SessionApproval binding={bindingFor("message", "tool")} controller={interactionController} source="主 Agent" />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "更多批准选项" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "允许本会话" }));
   expect(submitInteraction).toHaveBeenCalledWith(bindingFor("message", "tool"), { optionId: "allow-session" });
+});
+
+test("tool cards show approval status without embedding approval controls", async () => {
+  render(message({ ...running, state: "approval-requested", approval: { id: "interaction-tool" } }));
+  expect(await screen.findByText("等待你在主会话中审批。")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "允许一次" })).toBeNull();
 });
 
 test("a session permission grant comes from the user's explicit approval choice", async () => {
   submitInteraction.mockClear();
   render(
-    message({
-      ...running,
-      toolName: "request_permissions",
-      state: "approval-requested",
-      approval: { id: "interaction-tool" },
-    }),
+    <SessionApproval
+      binding={{
+        ...bindingFor("message", running.toolCallId),
+        request: { kind: "permission-grant", prompt: "Grant workspace access?" },
+      }}
+      controller={interactionController}
+      source="主 Agent"
+    />,
   );
-  fireEvent.click(await screen.findByRole("button", { name: "允许本会话" }));
-  expect(submitInteraction).toHaveBeenCalledWith(bindingFor("message", running.toolCallId), {
-    optionId: "allow",
-    data: { scope: "session" },
-  });
+  fireEvent.click(await screen.findByRole("button", { name: "更多批准选项" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "允许本会话" }));
+  expect(submitInteraction).toHaveBeenCalledWith(
+    expect.objectContaining({ sourceSessionId: "session", interactionId: "interaction-tool" }),
+    {
+      optionId: "allow",
+      data: { scope: "session" },
+    },
+  );
 });
 
 test("a previous approval for the same Bash card cannot answer a new connection", () => {
   render(message({ ...running, state: "approval-requested", approval: { id: "next-connection" } }));
-  expect(screen.queryByRole("button", { name: "允许" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "允许一次" })).toBeNull();
 });
 
 test("an approval without an exact display binding is not actionable", async () => {
@@ -365,8 +406,8 @@ test("an approval without an exact display binding is not actionable", async () 
       }}
     />,
   );
-  expect(await screen.findByText("当前客户端不能处理此工具授权。")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "允许" })).toBeNull();
+  expect(await screen.findByText("等待你在主会话中审批。")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "允许一次" })).toBeNull();
 });
 
 test("tool failure stays collapsed until the user inspects it", async () => {
@@ -412,7 +453,7 @@ test("tool metadata cannot hide a tool call", async () => {
   expect(await screen.findByRole("button", { name: /previously_internal\s*执行中/ })).toBeTruthy();
 });
 
-test("successful todo snapshots leave the transcript while approval remains actionable", async () => {
+test("successful todo snapshots leave the transcript while pending approval points to the root", async () => {
   render(
     <ChatMessageView
       {...props}
@@ -459,8 +500,9 @@ test("successful todo snapshots leave the transcript while approval remains acti
   expect(screen.queryByText("新计划")).toBeNull();
   expect(screen.queryByText("旧计划")).toBeNull();
   submitInteraction.mockClear();
-  fireEvent.click(await screen.findByRole("button", { name: "允许" }));
-  expect(submitInteraction).toHaveBeenCalledWith(bindingFor("message", "awaiting-approval"), { optionId: "allow" });
+  expect(await screen.findByText("等待你在主会话中审批。")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "允许一次" })).toBeNull();
+  expect(submitInteraction).not.toHaveBeenCalled();
 });
 
 test("structured tool failures drive the native header state", async () => {
@@ -1013,6 +1055,6 @@ test("an assistant segment renders only its selected tool part", async () => {
     />,
   );
   expect(await screen.findByRole("button", { name: /read_99/ })).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "允许" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "允许一次" })).toBeNull();
   expect(screen.getAllByRole("button", { name: /read_\d+/ })).toHaveLength(1);
 });

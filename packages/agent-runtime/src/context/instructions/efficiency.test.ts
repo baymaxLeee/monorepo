@@ -49,8 +49,9 @@ test("root and child roles replace one stable multi-agent section", () => {
   const childRole = child.sections.find(({ id }) => id === "multi-agent-role");
 
   assert.match(rootRole?.content ?? "", /primary agent/);
-  assert.match(rootRole?.content ?? "", /task_result/);
+  assert.match(rootRole?.content ?? "", /report results through send_message/);
   for (const role of [rootRole, childRole]) {
+    assert.match(role?.content ?? "", /if you need a report.*initial assignment.*send_message/i);
     assert.match(
       role?.content ?? "",
       /proactively use spawn_agent whenever.*protect your working context, improve the quality.*or.*finish sooner/i,
@@ -62,7 +63,8 @@ test("root and child roles replace one stable multi-agent section", () => {
   assert.match(childRole?.content ?? "", /send_message.*finish your current assignment and become idle/i);
   assert.match(childRole?.content ?? "", /followup_task.*new Turn/i);
   assert.match(childRole?.content ?? "", /child agent working for a parent agent/);
-  assert.match(childRole?.content ?? "", /final response is delivered to the parent/);
+  assert.match(childRole?.content ?? "", /report your result with send_message/);
+  assert.match(childRole?.content ?? "", /Successful final text is not forwarded automatically/);
   assert.deepEqual(child.diff(root), { added: [], replaced: [childRole!], removed: [] });
 });
 
@@ -132,20 +134,27 @@ test("instruction plans keep stable policy before replaceable world-state sectio
   assert.notEqual(first.digest(), second.digest());
 });
 
-test("migrates digest-only boundaries from both deployed prompt layouts without accepting drift", () => {
+test("recovery uses only the durable instruction snapshot and rejects missing snapshots or provider drift", () => {
   const startedAt = "2026-12-06T12:00:00Z";
-  for (const [role, instructionDigest] of [
-    ["root", "802866ebdb3cb5b51896db3642fc357394db2089a2fa6f0b29f0a4adbafed9bf"],
-    ["root", "6094ea7b562bd64019e42c792744377e8ab0b2110b20e5e62a8b4c73caa60204"],
-    ["child", "b4834648e93ea36950417d6163aa68c53614878a9242b48a6ce67479a46181cf"],
-  ] as const) {
+  for (const role of ["root", "child"] as const) {
     const input = { input: { memories: [], agentRole: role } };
-    const old = { instructionDigest, snapshot: { execution: { instructions: null } } };
-    const migrated = prepareTurnInstructions(input, startedAt, old);
-    assert.equal(canonicalDigest(migrated.text), instructionDigest);
-    const stored = { instructionDigest, snapshot: { execution: { instructions: migrated.snapshot } } };
-    assert.deepEqual(prepareTurnInstructions(input, startedAt, stored), migrated);
-    assert.throws(() => prepareTurnInstructions({ ...input, modelInstructions: "different provider" }, startedAt, old));
+    const prepared = prepareTurnInstructions(input, startedAt);
+    const stored = {
+      instructionDigest: canonicalDigest(prepared.text),
+      snapshot: { execution: { instructions: prepared.snapshot } },
+    };
+    assert.deepEqual(prepareTurnInstructions(input, startedAt, stored), prepared);
+    assert.throws(
+      () =>
+        prepareTurnInstructions(input, startedAt, {
+          instructionDigest:
+            role === "root"
+              ? "6094ea7b562bd64019e42c792744377e8ab0b2110b20e5e62a8b4c73caa60204"
+              : "b4834648e93ea36950417d6163aa68c53614878a9242b48a6ce67479a46181cf",
+          snapshot: { execution: { instructions: null } },
+        }),
+      /durable boundary/,
+    );
     assert.throws(() =>
       prepareTurnInstructions({ ...input, modelInstructions: "different provider" }, startedAt, stored),
     );

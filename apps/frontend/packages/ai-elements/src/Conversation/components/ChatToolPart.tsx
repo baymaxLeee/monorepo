@@ -1,16 +1,4 @@
-import {
-  Confirmation,
-  ConfirmationAccepted,
-  ConfirmationAction,
-  ConfirmationActions,
-  ConfirmationRejected,
-  ConfirmationRequest,
-  ConfirmationTitle,
-  Tool,
-  ToolContent,
-  ToolHeader,
-  ToolJsonBlock,
-} from "@repo/ai-elements";
+import { Tool, ToolContent, ToolHeader, ToolJsonBlock } from "@repo/ai-elements";
 import { Skeleton } from "@repo/design-system";
 import { getToolName, type UIMessage } from "ai";
 import type { ReactNode } from "react";
@@ -47,7 +35,12 @@ export function ChatToolPart({
   interactionController?: InteractionResponseController;
 }) {
   const toolName = getToolName(part);
-  const interactionBinding = interactionBindings.length === 1 ? interactionBindings[0] : undefined;
+  const interactionBinding =
+    part.state === "approval-requested"
+      ? interactionBindings.find((binding) => binding.interactionId === part.approval.id)
+      : interactionBindings.length === 1
+        ? interactionBindings[0]
+        : undefined;
   const kind = toolUiKind(part);
   const input = "input" in part ? part.input : undefined;
   const rawInput = "rawInput" in part ? compactRawInput(part.rawInput) : undefined;
@@ -74,70 +67,10 @@ export function ChatToolPart({
           state={part.state}
         />
         <ToolContent>
-          {responseSettled ? null : <ToolJsonBlock value={input} />}
-          {responseSettled ? null : part.approval.isAutomatic ? (
-            <div className="text-xs text-muted-foreground">正在检查工具授权策略…</div>
-          ) : !interactionBinding ||
-            interactionBinding.interactionId !== part.approval.id ||
-            !interactionController ||
-            !interactionBinding.approvalOptions ||
-            !interactionController.canSubmit(interactionBinding) ? (
-            <div className="text-xs text-muted-foreground">当前客户端不能处理此工具授权。</div>
-          ) : (
-            <Confirmation approval={part.approval} state={part.state}>
-              <ConfirmationRequest>
-                <ConfirmationTitle>此工具需要你的授权后才能继续执行。</ConfirmationTitle>
-                {part.approval.requestReason && (
-                  <p className="text-sm text-muted-foreground">{part.approval.requestReason}</p>
-                )}
-                <ConfirmationActions>
-                  <ConfirmationAction
-                    variant="outline"
-                    onClick={() =>
-                      void interactionController.submit(interactionBinding, {
-                        optionId: interactionBinding.approvalOptions!.declineOptionId,
-                      })
-                    }
-                  >
-                    拒绝
-                  </ConfirmationAction>
-                  <ConfirmationAction
-                    onClick={() =>
-                      void interactionController.submit(interactionBinding, {
-                        optionId: interactionBinding.approvalOptions!.acceptOptionId,
-                      })
-                    }
-                  >
-                    {toolName === "request_permissions" ? "允许本轮" : "允许"}
-                  </ConfirmationAction>
-                  {toolName === "request_permissions" && (
-                    <ConfirmationAction
-                      variant="outline"
-                      onClick={() =>
-                        void interactionController.submit(interactionBinding, {
-                          optionId: interactionBinding.approvalOptions!.acceptOptionId,
-                          data: { scope: "session" },
-                        })
-                      }
-                    >
-                      允许本会话
-                    </ConfirmationAction>
-                  )}
-                  {toolName !== "request_permissions" && interactionBinding.approvalOptions.sessionOptionId && (
-                    <ConfirmationAction
-                      variant="outline"
-                      onClick={() =>
-                        void interactionController.submit(interactionBinding, {
-                          optionId: interactionBinding.approvalOptions!.sessionOptionId,
-                        })
-                      }
-                    >
-                      允许本会话
-                    </ConfirmationAction>
-                  )}
-                </ConfirmationActions>
-              </ConfirmationRequest>
-            </Confirmation>
+          {!responseSettled && (
+            <p className="text-xs text-muted-foreground">
+              {part.approval.isAutomatic ? "正在检查工具授权策略…" : "等待你在主会话中审批。"}
+            </p>
           )}
         </ToolContent>
       </ChatToolDisclosure>
@@ -154,17 +87,18 @@ export function ChatToolPart({
           state={part.state}
         />
         <ToolContent>
-          <Confirmation approval={part.approval} state={part.state}>
-            <ConfirmationAccepted>
-              <ConfirmationTitle>工具调用已授权。</ConfirmationTitle>
-            </ConfirmationAccepted>
-            <ConfirmationRejected>
-              <ConfirmationTitle>
-                {part.approval?.isAutomatic ? "工具调用被自动拒绝。" : "工具调用已被拒绝。"}
-              </ConfirmationTitle>
-              {part.approval?.reason && <p className="text-sm text-muted-foreground">{part.approval.reason}</p>}
-            </ConfirmationRejected>
-          </Confirmation>
+          {part.approval && (
+            <p className="text-xs text-muted-foreground">
+              {part.approval.approved
+                ? "工具调用已授权。"
+                : part.approval.isAutomatic
+                  ? "工具调用被自动拒绝。"
+                  : "工具调用已被拒绝。"}
+            </p>
+          )}
+          {part.approval?.approved === false && part.approval.reason && (
+            <p className="text-sm text-muted-foreground">{part.approval.reason}</p>
+          )}
         </ToolContent>
       </ChatToolDisclosure>
     );
@@ -187,13 +121,7 @@ export function ChatToolPart({
 
   if (kind === "subagent") {
     return (
-      <ChatSubagents
-        conversationId={conversationId}
-        delegatedParentSessionId={delegatedParentSessionId}
-        interactionBindings={interactionBindings}
-        interactionController={interactionController}
-        part={part}
-      />
+      <ChatSubagents conversationId={conversationId} delegatedParentSessionId={delegatedParentSessionId} part={part} />
     );
   }
 

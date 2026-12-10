@@ -15,6 +15,7 @@ import { useMessageFeedback } from "../hooks/useMessageFeedback";
 import { useSourceAction } from "../hooks/useSourceAction";
 import { MCPAppContext, type createMCPAppContext } from "../lib/mcp-app-context";
 import { ConversationHostContext, type ConversationHost } from "../lib/session-host";
+import { AgentTreeProvider } from "./AgentTreeView";
 import { ChatImagePreview } from "./ChatImagePreview";
 import type { ActiveTodoList } from "./ChatPlanState";
 import { ChatStream } from "./ChatStream";
@@ -91,31 +92,38 @@ export function ConversationSessionView({
         <h1 className="sr-only">{title}</h1>
       )}
       <ConversationHostContext.Provider value={host}>
-        <MCPAppContext.Provider value={appContext}>
-          <MCPAppComposer.Provider value={promptRef}>
-            <ChatStream
-              inputReceipts={outstanding?.filter((input) => input.state === "not_delivered")}
-              resolveSourceAction={resolveSourceAction}
-              {...stream}
-              onPendingInputsDelivered={setDeliveredIds}
-              ratings={feedback.query.data?.ratings}
-              onFeedback={feedback.query.data ? feedback.save : undefined}
-              onActivePlanChange={onActivePlanChange}
-            />
-          </MCPAppComposer.Provider>
-        </MCPAppContext.Provider>
+        <AgentTreeProvider
+          key={conversationId}
+          conversationId={conversationId}
+          rootController={stream.interactionController}
+          rootMessages={stream.chat.messages}
+        >
+          <MCPAppContext.Provider value={appContext}>
+            <MCPAppComposer.Provider value={promptRef}>
+              <ChatStream
+                inputReceipts={outstanding?.filter((input) => input.state === "not_delivered")}
+                resolveSourceAction={resolveSourceAction}
+                {...stream}
+                onPendingInputsDelivered={setDeliveredIds}
+                ratings={feedback.query.data?.ratings}
+                onFeedback={feedback.query.data ? feedback.save : undefined}
+                onActivePlanChange={onActivePlanChange}
+              />
+            </MCPAppComposer.Provider>
+          </MCPAppContext.Provider>
+          <PendingInputStack inputs={outstanding?.filter((input) => input.state === "accepted") ?? []} />
+          {feedback.query.isError && (
+            <div role="alert" className="mx-auto flex items-center gap-2 text-sm">
+              读取评价失败
+              <Button variant="ghost" onClick={() => void feedback.query.refetch()}>
+                重试
+              </Button>
+            </div>
+          )}
+          {issue}
+          {composer(displayedPlan)}
+        </AgentTreeProvider>
       </ConversationHostContext.Provider>
-      <PendingInputStack inputs={outstanding?.filter((input) => input.state === "accepted") ?? []} />
-      {feedback.query.isError && (
-        <div role="alert" className="mx-auto flex items-center gap-2 text-sm">
-          读取评价失败
-          <Button variant="ghost" onClick={() => void feedback.query.refetch()}>
-            重试
-          </Button>
-        </div>
-      )}
-      {issue}
-      {composer(displayedPlan)}
       <ChatImagePreview sessionId={conversationId} resolveWorkspaceImage={stream.resolveWorkspaceImage} />
       {overlay}
     </div>

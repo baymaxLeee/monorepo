@@ -108,6 +108,7 @@ test("an approval remains open while the transport is ready", async () => {
     approvalOptions: { acceptOptionId: "accept", declineOptionId: "decline" },
   } as const;
   const interactionController: InteractionResponseController = {
+    bindings: [],
     bindingsFor: (assistantMessageId, toolCallId) =>
       assistantMessageId === binding.assistantMessageId && toolCallId === binding.toolCallId ? [binding] : [],
     responseStateFor: () => "idle",
@@ -142,7 +143,7 @@ test("an approval remains open while the transport is ready", async () => {
   expect((await screen.findByRole("button", { name: /write_file.*等待授权/ })).getAttribute("aria-expanded")).toBe(
     "true",
   );
-  expect(screen.getByRole("button", { name: "允许" })).toBeTruthy();
+  expect(screen.getByText("等待你在主会话中审批。")).toBeTruthy();
 });
 
 test("submission keeps the same pending indicator until assistant content arrives", () => {

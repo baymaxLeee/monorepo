@@ -221,7 +221,7 @@ function modelRunsForTurn(view: Readonly<SessionView>, turnId: string): ModelRun
 function runningTasksForTurn(view: Readonly<SessionView>, turnId: string): TaskRow[] {
   return Object.values(view.tasks)
     .filter((task) => {
-      if (task.status !== "running" || task.kind === "agent") return false;
+      if (task.status !== "running") return false;
       return taskAssignmentTurn(view, task) === turnId;
     })
     .sort((left, right) => left.introducedAt - right.introducedAt);

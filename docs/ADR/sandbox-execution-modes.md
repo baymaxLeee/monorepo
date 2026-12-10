@@ -147,14 +147,14 @@ reviewer 先判断证据来源，再分别给出四级 `userAuthorization` 与�
 
 ### 命令审批、网络审批与执行结果
 
-单次 Bash 升级采用本地 Codex 源码 `8e5955ebab` 的 OnRequest 路径。上游 `core/src/tools/handlers/shell_spec.rs` 暴露单次命令的 sandbox override，`core/src/exec_policy.rs` 对 restricted profile 下请求 override 的未匹配命令返回 Prompt，`core/src/tools/orchestrator.rs` 先处理 approval requirement，再由 `core/src/tools/sandboxing.rs::sandbox_override_for_first_attempt` 选择执行边界。这里由共享 Session journal 持有冻结 Action、审批结果与 Effect。Codex 对保留 deny-read 的升级另有 executor 能力验证，本产品宿主尚未提供该能力，遇到该组合时直接拒绝升级。已返回的拒绝遵循 OnRequest 语义，由模型在新的 Bash 调用中显式申请所需权限。
+单次 Bash 升级采用 Codex `0f2f1d2c` 的 OnRequest 路径。上游 `core/src/tools/handlers/shell_spec.rs` 暴露单次命令的 sandbox override，`core/src/exec_policy.rs` 对 restricted profile 下请求 override 的未匹配命令返回 Prompt，`core/src/tools/orchestrator.rs` 先处理 approval requirement，再由 `core/src/tools/sandboxing.rs::sandbox_override_for_first_attempt` 选择执行边界。这里由共享 Session journal 持有冻结 Action、审批结果与 Effect。包含 mandatory deny-read 的 profile 按 `FileSystemSandboxPolicy::for_approved_command` 派生扩大写范围的 managed profile，保留 deny、宿主只读根和网络边界，再由两端原有 executor 强制执行；external profile 不能解除外部隔离。已返回的拒绝遵循 OnRequest 语义，由模型在新的 Bash 调用中显式申请所需权限。用户主动创建的命令规则与单次批准、Session cache、permission grants 分离，作用域见[工具执行与交互](tool-execution-and-interactions.md#独立审批入口与授权作用域)。
 
 `execution plane` 是所有可执行工具的唯一入口，严格执行以下顺序：
 
 1. 对模型 ToolCall 完成 schema validation，并用 frozen `PermissionProfile`、`ExecPolicy`、workspace generation 与 policy revision 规范化 exact Action/authority。此时尚未创建 Attempt，更不得调用 host。
 2. 计算 `Skip | NeedsApproval | NeedsHumanApproval | Forbidden`。需要审批时先原子持久化带完整 `ApprovalPlan` 的 Interaction；接受后按同一 action、authority、policy binding 恢复 call-bound Clearance，拒绝时直接结算 Call。审批 pending 或 declined 时 host 执行次数必须为零。
 3. 根据 frozen profile、平台能力、managed network 与工具偏好选择 sandbox，创建唯一 durable Attempt，再签发不可伪造且只供本 Attempt 消费的 `ExecutionPermit`。sandbox 选择失败即拒绝；不能把 unavailable 当作普通命令失败，也不能自动无隔离执行。
-4. 首次 Attempt 默认在 sandbox 内运行。显式 allow rule 只有在 profile 不含 deny-read 且规则本身授权 bypass 时才可首轮绕过；显式 `require_escalated` 则在审批和派发前冻结 native authority，已有显式 deny-read 或外部隔离时拒绝解除隔离。
+4. 首次 Attempt 默认在 sandbox 内运行。全部命令片段匹配显式 allow rule 且规则授权 bypass，或用户批准显式 `require_escalated` 后，冻结 approved-command authority：无 mandatory deny-read 时可 native 执行，存在 deny-read 时保留 managed enforcement 和不可越过的限制；external profile 拒绝解除外部隔离。
 5. executor 用 typed result 区分普通非零退出、启动错误、timeout、filesystem denial、network denial 与 sandbox unavailable。平台 adapter 可以用 OS violation 事件或有界 exit/output signature 归类，但必须集中实现并测试后返回统一类型；executor、工具和业务层不得各自用任意 stderr regex 猜测升级。
 6. 已经返回的 sandbox 拒绝按失败结算。命令可能在拒绝前写过文件；新授权不能证明重跑安全。
 7. 前台 Bash 发起 HTTP 或 CONNECT 时，代理把待决定的目标与当前执行中的 Attempt 绑定，按环境、协议、主机和端口通过 journal 请求审批。同一 Session 中相同 Attempt、policy revision 和 exact endpoint 的并发连接共享一个 pending Interaction；批准结果同时唤醒这些 waiter，最后一个 waiter 离开后才撤回仍未结算的 Interaction。允许一次只放行这些原连接，会话允许可在同一策略下复用。拒绝、取消和连接关闭结束各自等待。私有地址不通过这个对话框放行。Cloud 逐命令 broker 通过原进程的查询接口报告待审连接 ID；Runtime 从同一 journal 取得答复，broker 只将该答复应用到仍在等待的原连接。出口网关继续按部署策略校验签名。

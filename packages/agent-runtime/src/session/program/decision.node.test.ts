@@ -61,7 +61,7 @@ test("a failed ModelRun fails the Turn instead of completing it", () => {
   });
 });
 
-test("a running delegated agent does not hold its spawning Turn open", () => {
+test("a running delegated agent holds its spawning Turn until the result is consumed", () => {
   const view = activeView();
   Object.assign(view.modelRuns, {
     "run-0": settledModelRun(0),
@@ -97,6 +97,26 @@ test("a running delegated agent does not hold its spawning Turn open", () => {
     },
   });
 
+  assert.deepEqual(decideSessionAction(view), { turnId: "turn-1", type: "wait-tasks", taskIds: ["task-1"] });
+  Object.assign(view.tasks["task-1"]!, { status: "idle" });
+  Object.assign(view.deliveries, {
+    result: {
+      deliveryId: "result",
+      source: { agentMessage: { taskId: "task-1", taskName: "reviewer", sender: "child", callId: "send-result" } },
+      status: "admitted",
+      introducedAt: 5,
+      introducedIndex: 0,
+      startedAt: at,
+    },
+  });
+  assert.deepEqual(decideSessionAction(view), {
+    turnId: "turn-1",
+    type: "receive-task-messages",
+    deliveryIds: ["result"],
+  });
+  Object.assign(view.deliveries.result!, { status: "consumed", turnId: "turn-1", consumedAt: 6 });
+  assert.deepEqual(decideSessionAction(view), { turnId: "turn-1", type: "invoke-model", stepNumber: 2 });
+  Object.assign(view.modelRuns, { "run-2": { ...settledModelRun(2), introducedAt: 7 } });
   assert.deepEqual(decideSessionAction(view), { turnId: "turn-1", type: "complete-turn" });
 });
 
@@ -256,7 +276,7 @@ test("an interrupted ModelRun resumes before newly admitted task mail changes hi
       deliveryId: "result",
       introducedAt: 2,
       introducedIndex: 0,
-      source: { taskId: "task-1", callId: "spawn-1" },
+      source: { agentMessage: { taskId: "task-1", taskName: "reviewer", sender: "child", callId: "send-result" } },
       startedAt: at,
       status: "admitted",
     },
@@ -277,7 +297,14 @@ test("ordinary agent mail joins an active Turn at the next safe boundary", () =>
       deliveryId: "message",
       introducedAt: 2,
       introducedIndex: 0,
-      source: { channel: "delegation", onBehalfOf: { type: "agent", id: "parent" } },
+      source: {
+        agentMessage: {
+          callId: "send-call",
+          sender: "parent",
+          taskId: "task",
+          taskName: "worker",
+        },
+      },
       startedAt: at,
       status: "admitted",
     },

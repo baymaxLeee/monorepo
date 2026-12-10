@@ -650,6 +650,7 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
             },
           });
         const runtime = createSessionRuntime({
+          readExecPolicyRules: () => cloudAgentTree(toolCatalog).readExecPolicyRules(session.id),
           session: kernelSession,
           owner: { turnId: runId, attemptEpoch: Number(leaseToken.attemptEpoch) },
           frozenSettings: host.frozenSettings,
