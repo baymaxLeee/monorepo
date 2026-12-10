@@ -252,7 +252,7 @@ test("a successful empty list of tasks completes", () => {
   expect(screen.getByRole("button", { name: "list_agents · 已完成" })).toBeTruthy();
 });
 
-test("an idle task is presented as completed rather than as an active run", () => {
+test("list_agents shows an idle task without marking its latest Turn successful", () => {
   const view = render(
     <ChatSubagents
       part={{
@@ -265,8 +265,8 @@ test("an idle task is presented as completed rather than as an active run", () =
     />,
   );
 
-  expect(screen.getByText("worker")).toBeTruthy();
-  expect(view.container.querySelector('[data-status="completed"]')).toBeTruthy();
+  expect(screen.getByText("worker · 空闲")).toBeTruthy();
+  expect(view.container.querySelectorAll('[data-status="completed"]')).toHaveLength(1);
 });
 
 test("send_message stays a regular tool card in the sender transcript", () => {
@@ -285,6 +285,40 @@ test("send_message stays a regular tool card in the sender transcript", () => {
   expect(screen.getByRole("button", { name: "send_message · 已完成" })).toBeTruthy();
   expect(screen.getByText("请先核对成本口径。")).toBeTruthy();
   expect(screen.queryByRole("complementary", { name: "Agent 消息" })).toBeNull();
+});
+
+test.each([
+  ["completed", "已完成"],
+  ["failed", "失败"],
+  ["cancelled", "已取消"],
+  [undefined, "空闲"],
+] as const)("an idle child with outcome %s displays %s", async (latestTurnOutcome, label) => {
+  render(
+    <TestConversation value={{ submitInteractionResponse: vi.fn(async () => {}) }}>
+      <ChatSubagents
+        conversationId="parent"
+        part={{
+          type: "tool-spawn_agent",
+          toolCallId: "spawn",
+          state: "output-available",
+          input: { task_name: "worker" },
+          output: { taskId: "task" },
+        }}
+      />
+    </TestConversation>,
+  );
+  const frame = {
+    ...approvalFrame("child"),
+    status: "idle" as const,
+    latestTurnOutcome,
+    messages: [],
+    interactionBindings: [],
+  };
+  await act(async () => publish?.(frame));
+  expect(screen.getByRole("button", { name: `worker · ${label}` })).toBeTruthy();
+
+  await act(async () => publish?.({ ...frame, cursor: 2, status: "working" }));
+  expect(screen.getByRole("button", { name: "worker · 运行中" })).toBeTruthy();
 });
 
 test("the same Subagent card continues with child reasoning and text across Turns", async () => {
@@ -309,6 +343,7 @@ test("the same Subagent card continues with child reasoning and text across Turn
       childSessionId: "child",
       cursor: 4,
       status: "idle",
+      latestTurnOutcome: "completed",
       interactionBindings: [],
       messages: [
         {

@@ -304,7 +304,7 @@ export function admitAndSettleResponse(
             cause: { responseId: input.responseId },
             modelOutput: {
               type: "execution-denied" as const,
-              reason: interaction.request.prompt,
+              reason: "The user declined the permission request. No permissions were granted.",
             },
             outcome: "rejected" as const,
             reason: "permission-grant-declined",

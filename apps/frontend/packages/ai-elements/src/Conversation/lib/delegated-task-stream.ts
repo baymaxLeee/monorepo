@@ -5,11 +5,14 @@ import type { ChatUIMessage } from "./chat-message";
 import type { ConversationHost } from "./session-host";
 
 type LocalDelegatedTaskStreamHost = Pick<Extract<ConversationHost, { kind: "local" }>, "bridge" | "kind">;
+type RuntimeDelegatedTaskStreamFrame = Awaited<
+  ReturnType<LocalDelegatedTaskStreamHost["bridge"]["openDelegatedTaskStream"]>
+>["frame"];
 
-export interface DelegatedTaskStreamFrame {
-  readonly childSessionId: string;
-  readonly cursor: number;
-  readonly status: "working" | "idle" | "ended";
+export interface DelegatedTaskStreamFrame extends Omit<
+  RuntimeDelegatedTaskStreamFrame,
+  "messages" | "interactionBindings"
+> {
   readonly messages: ChatUIMessage[];
   readonly interactionBindings: InteractionPresentationBinding[];
 }

@@ -707,6 +707,40 @@ test("already covered authority settles the permission request without creating 
   }
 });
 
+test("a declined request_permissions reports the denial to the model without granting access", async () => {
+  const { session } = await callFixture(
+    { permissions: { file_system: { write: ["/workspace/output.txt"] } }, reason: "Write the requested output." },
+    "request_permissions",
+  );
+  const executor = createTestExecutor("ask-for-approval");
+  try {
+    const plan = await executor.freezePlan((await session.load()).view, "call", [], "policy");
+    await execution(session, 1).planCallExecution({ ...executionInput(plan), decision: plan.decision });
+    await respond(session, plan, "decline", "decline-permission-grant");
+
+    const { view } = await session.load();
+    assert.equal(view.calls.call?.outcome, "rejected");
+    assert.deepEqual(view.permissionGrants, {});
+    const messages = await projectSessionModelMessages(view);
+    assert.deepEqual(
+      messages.filter((message) => message.role === "tool").flatMap((message) => message.content),
+      [
+        {
+          type: "tool-result",
+          toolCallId: "call",
+          toolName: "request_permissions",
+          output: {
+            type: "execution-denied",
+            reason: "The user declined the permission request. No permissions were granted.",
+          },
+        },
+      ],
+    );
+  } finally {
+    await executor.close();
+  }
+});
+
 test("request_permissions grants are absent before approval and obey turn/session scope", async () => {
   for (const scope of ["turn", "session"] as const) {
     const input = {

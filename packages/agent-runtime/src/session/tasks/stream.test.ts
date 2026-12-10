@@ -44,6 +44,32 @@ test("an admitted child can be observed at cursor zero before its storage exists
   });
 });
 
+test("child frames project the latest settled Turn outcome without a ModelRun", () => {
+  const child = emptySessionView();
+  Object.assign(child.session, { status: "open", latestTurnId: "turn" });
+  const turn = {
+    turnId: "turn",
+    cause: { policy: "test" },
+    follows: null,
+    introducedAt: 1,
+    introducedIndex: 0,
+    startedAt: "2026-12-10T00:00:00.000Z",
+  };
+  const project = () => projectDelegatedTaskStreamFrame("child", { sessionId: "child", position: 4, view: child });
+
+  for (const outcome of ["completed", "failed", "cancelled"] as const) {
+    Object.assign(child.turns, { turn: { ...turn, status: "settled", outcome } });
+    const frame = project();
+    assert.equal(frame.status, "idle");
+    assert.equal(frame.latestTurnOutcome, outcome);
+  }
+
+  Object.assign(child.session, { latestTurnId: "next" });
+  Object.assign(child.turns, { next: { ...turn, turnId: "next", follows: "turn", status: "running" } });
+  assert.equal(project().status, "working");
+  assert.equal(project().latestTurnOutcome, undefined);
+});
+
 test("child frames keep sibling-local Interaction identity and official UIMessage parts", () => {
   const child = emptySessionView();
   Object.assign(child.session, {

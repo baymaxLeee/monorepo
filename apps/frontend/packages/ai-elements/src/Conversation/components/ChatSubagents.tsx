@@ -8,6 +8,8 @@ import { useToolDisclosure } from "./useToolDisclosure";
 
 type ToolPart = Extract<UIMessage["parts"][number], { toolCallId: string }>;
 
+const turnOutcomeLabels = { completed: "已完成", failed: "失败", cancelled: "已取消" };
+
 function record(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
 }
@@ -28,14 +30,17 @@ function ConnectedChildStream({
   const snapshot = useChildStream(taskId, parentSessionId);
   const frame = snapshot?.frame;
   const error = snapshot?.error;
-  const status = error ? "failed" : frame?.status === "working" || !frame ? "pending" : "completed";
-  const disclosure = useToolDisclosure(status !== "pending");
+  const outcome = frame?.status === "idle" ? frame.latestTurnOutcome : undefined;
+  const status = error ? "failed" : frame?.status === "working" ? "running" : outcome;
+  const disclosure = useToolDisclosure(Boolean(error || (frame && frame.status !== "working")));
   const label = error
     ? "失败"
     : frame?.status === "working"
       ? "运行中"
       : frame?.status === "idle"
-        ? "已完成"
+        ? outcome
+          ? turnOutcomeLabels[outcome]
+          : "空闲"
         : frame?.status === "ended"
           ? "已结束"
           : "已派发";
@@ -110,8 +115,11 @@ export function ChatSubagents({
             output.tasks.map((value) => {
               const task = record(value);
               return (
-                <Task key={String(task.taskId)} status={task.status === "working" ? "running" : "completed"}>
-                  <TaskTitle>{String(task.name)}</TaskTitle>
+                <Task key={String(task.taskId)} status={task.status === "working" ? "running" : "pending"}>
+                  <TaskTitle>
+                    {String(task.name)} ·{" "}
+                    {task.status === "working" ? "运行中" : task.status === "ended" ? "已结束" : "空闲"}
+                  </TaskTitle>
                 </Task>
               );
             })
