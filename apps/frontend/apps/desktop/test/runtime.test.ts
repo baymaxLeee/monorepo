@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import { syncBuiltinESMExports } from "node:module";
@@ -212,6 +213,64 @@ function docsSnapshot(): ResolvedTurnPluginSnapshot {
 }
 
 describe.skipIf(process.platform !== "darwin")("local assistant owns execution and recovery", () => {
+  const chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+  it.skipIf(!existsSync(chrome))(
+    "renders a local page with variable-invoked Chrome after one escalation",
+    async () => {
+      const command = [
+        `CH="${chrome}"`,
+        '"$CH" --headless --no-first-run --disable-background-networking --user-data-dir="$PWD/profile" --window-size=640,480 --screenshot="$PWD/shot.png" "file://$PWD/preview.html"',
+      ].join("\n");
+      const call = vi
+        .fn<DesktopSessionOptions["call"]>()
+        .mockImplementationOnce(async () =>
+          reply([
+            {
+              type: "tool-call",
+              toolName: "bash",
+              toolCallId: "create-page",
+              input: JSON.stringify({
+                command: 'P=/usr/bin/printf\n"$P" "%s" "<body>Local preview</body>" > preview.html',
+              }),
+            },
+          ]),
+        )
+        .mockImplementationOnce(async () =>
+          reply([
+            {
+              type: "tool-call",
+              toolName: "bash",
+              toolCallId: "screenshot",
+              input: JSON.stringify({
+                command,
+                sandbox_permissions: "require_escalated",
+                justification: "Render the local test page with Chrome",
+                yield_time_ms: 30_000,
+              }),
+            },
+          ]),
+        )
+        .mockImplementation(async () => reply(text()));
+      const {
+        runtime,
+        sessionSnapshot: { id, workspace },
+      } = await fixture(call);
+      await runtime.send(id, user("render the local page"), randomUUID());
+      await expect.poll(() => runtime.get(id).status, { timeout: 10_000 }).toBe("waiting");
+      expect(interactionFor(runtime.get(id), (b) => b.status === "open").toolCallId).toBe("screenshot");
+      expect(await readFile(join(workspace, "preview.html"), "utf8")).toBe("<body>Local preview</body>");
+      expect(existsSync(join(workspace, "shot.png"))).toBe(false);
+      await submitApproval(runtime, id, true);
+      await expect.poll(() => runtime.get(id).status, { timeout: 30_000 }).toBe("idle");
+      const { calls, interactions } = runtime.journal.loadProjection(id).view;
+      expect(Object.values(interactions)).toHaveLength(1);
+      expect(calls.screenshot).toMatchObject({ outcome: "completed", output: { data: { exit_code: 0 } } });
+      const png = await readFile(join(workspace, "shot.png"));
+      expect(png.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+      expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([640, 480]);
+    },
+    45_000,
+  );
   it("recovers after deletion committed before attachment and metadata cleanup", async () => {
     const f = await fixture(async () => reply(text()));
     const id = f.sessionSnapshot.id;

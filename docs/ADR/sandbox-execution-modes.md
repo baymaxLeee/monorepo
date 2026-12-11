@@ -125,7 +125,9 @@ flowchart LR
 
 ### ExecPolicy 取代命令正则
 
-所有 shell 调用先规范化为 argv，拆解 pipeline、chain、控制流和命令替换；策略对 token prefix 匹配，不对原始字符串做关键词正则。规则决策为 `allow | prompt | prompt-user | forbidden`，多段命令及多条匹配取最严格结果。`bash | sh | zsh -c/-lc`、`sudo`、`env`、`trap`、`case`、`select` 和 shell function 包装继续递归分类；嵌套危险命令仍取最严格结果。任何 compound/dynamic program 无法完整分类时，交互模式固定转人工，`full-access` 固定拒绝；包装深度超过上限同样 fail closed。
+所有 shell 调用先规范化为 argv，拆解 pipeline、chain、控制流和命令替换；策略对 token prefix 匹配，不对原始字符串做关键词正则。规则决策为 `allow | prompt | prompt-user | forbidden`，多段命令及多条匹配取最严格结果。`bash | sh | zsh -c/-lc`、`sudo`、`env`、`trap`、`case`、`select` 和 shell function 包装继续递归分类；嵌套危险命令仍取最严格结果。普通复合脚本（包括通过变量调用 CLI）以原始文本交给宿主，在当前权限下执行。共享策略沿用 Codex 的 unmatched-command 决策：静态提取的片段可触发限制，只有完整的字面命令才能通过 allow 前缀获得沙箱豁免或产生可复用规则。显式提权仍单独审批。产品保留更严格的边界：动态 eval 或无法核实的审查规则要求人工审查，无法核实禁止规则时拒绝，无法判明目标程序的强制删除选项仍触发审查。
+
+源码依据为 Codex `8e5955ebab` 的 `core/src/exec_policy.rs::{commands_for_exec_policy_for_platform, render_decision_for_unmatched_command_for_platform}` 和 `shell-command/src/bash.rs::parse_shell_lc_literal_commands`。上游将复杂脚本保留为整次 shell 调用，继续检查可识别的危险命令。此处由宿主选择实际 shell，Runtime 冻结原始脚本与权限。Eve `2a0e63c44` 的 `harness/hitl/approved-calls.ts::runApprovedCalls` 恢复原 Call，pi `edfe6b2ef` 的 `core/tools/bash.ts::createLocalShellOperations` 透传原文、退出状态与取消信号。
 
 未命中规则时使用POSIX 内建危险命令 heuristic：`rm` 参数在 `--` 前含 `-f` 或 `--force` 时归为人工专属风险。`ask-for-approval` 和 `risk-based-approval` 都必须请求用户，不能交给自动 reviewer；`full-access` 对该危险命令按无审批路径拒绝执行。显式 owner/admin `forbidden` 规则在三种 mode 下都不可覆盖。
 

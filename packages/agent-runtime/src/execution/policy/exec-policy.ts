@@ -22,7 +22,6 @@ export type ExecApprovalRequirement =
   | { type: "forbidden"; reason: string };
 
 export interface CanonicalShellCommand {
-  argv: string[];
   commands: string[][];
   analyzable: boolean;
   classificationComplete: boolean;
@@ -193,7 +192,10 @@ function lowerShellScript(script: string): {
   };
   const flushCommand = () => {
     flushToken();
-    while (command[0] && /^[A-Za-z_][A-Za-z0-9_]*=/u.test(command[0])) command.shift();
+    while (command[0] && /^[A-Za-z_][A-Za-z0-9_]*=/u.test(command[0])) {
+      analyzable = false;
+      command.shift();
+    }
     while (command[0] && SHELL_CONTROL_PREFIXES.has(command[0])) command.shift();
     if (command.length) commands.push(command);
     command = [];
@@ -202,7 +204,7 @@ function lowerShellScript(script: string): {
   for (let index = 0; index < script.length; index++) {
     const char = script[index]!;
     if (escaped) {
-      token += char;
+      if (char !== "\n") token += char;
       escaped = false;
       continue;
     }
@@ -215,7 +217,7 @@ function lowerShellScript(script: string): {
       escaped = true;
       continue;
     }
-    if (char === "'") {
+    if (char === "'" && quote === null) {
       quote = "single";
       continue;
     }
@@ -231,6 +233,7 @@ function lowerShellScript(script: string): {
       token += char;
       continue;
     }
+    if (char === ">" || char === "<") analyzable = false;
     if (/\s/u.test(char) && char !== "\n") {
       flushToken();
       continue;
@@ -304,7 +307,6 @@ export function canonicalizeShellCommand(command: string): CanonicalShellCommand
   const lowered = lowerShellScript(command);
   const policyCommands = commandsForPolicy(lowered.commands);
   return {
-    argv: ["/bin/bash", "--noprofile", "--norc", "-c", command],
     commands: policyCommands.commands,
     analyzable: lowered.analyzable && policyCommands.analyzable,
     classificationComplete: lowered.classificationComplete && policyCommands.classificationComplete,
@@ -333,7 +335,7 @@ function dangerousReason(command: readonly string[], wrapperDepth = 0): string |
   if (wrapperDepth > MAX_DANGEROUS_COMMAND_WRAPPER_DEPTH) return "command wrapper nesting exceeds safety limit";
   const program = commandProgram(command[0]);
   if (!program) return null;
-  if (program === "rm") {
+  if (program === "rm" || program.startsWith("$")) {
     const args = command.slice(1);
     const optionEnd = args.indexOf("--");
     const forced = args
@@ -343,7 +345,10 @@ function dangerousReason(command: readonly string[], wrapperDepth = 0): string |
           argument === "--force" ||
           (argument.startsWith("-") && !argument.startsWith("--") && argument.slice(1).includes("f")),
       );
-    if (forced) return "forced deletion requires explicit review";
+    if (forced)
+      return program === "rm"
+        ? "forced deletion requires explicit review"
+        : "force option on an unresolved executable requires explicit review";
   }
   if (program === "sudo") return dangerousReason(command.slice(1), wrapperDepth + 1);
   if (program === "env") {
@@ -493,27 +498,48 @@ export class ExecPolicy {
   }): ExecApprovalRequirement {
     const authorization = compileAuthorizationMode(input.authorizationMode);
     const canonical = canonicalizeShellCommand(input.command);
-    const commands = canonical.commands.length ? canonical.commands : [canonical.argv];
+    const literal = canonical.analyzable && canonical.classificationComplete && canonical.commands.length > 0;
+    // The host receives the original script. Words extracted from an opaque
+    // shell invocation are evidence for restrictions, never for extra authority.
+    const commands = canonical.commands;
     let selected: { decision: ExecPolicyDecision; reason: string | null; rule: ExecPolicyRule | null } = {
       decision: "allow",
       reason: null,
       rule: null,
     };
-    let bypassRequested = canonical.analyzable;
+    let bypassRequested = literal;
     for (const command of commands) {
       const evaluation = this.evaluateCommand(command);
-      const candidate = evaluation.matchedRule
-        ? { decision: evaluation.decision, reason: evaluation.matchedRule.reason ?? null, rule: evaluation.matchedRule }
-        : { ...fallbackDecision(command, authorization), rule: null };
+      const candidate =
+        evaluation.matchedRule && (literal || evaluation.decision !== "allow")
+          ? {
+              decision: evaluation.decision,
+              reason: evaluation.matchedRule.reason ?? null,
+              rule: evaluation.matchedRule,
+            }
+          : { ...fallbackDecision(command, authorization), rule: null };
       bypassRequested &&= candidate.rule?.decision === "allow" && candidate.rule.bypassSandbox === true;
       if (DECISION_WEIGHT[candidate.decision] > DECISION_WEIGHT[selected.decision]) selected = candidate;
     }
-    if (!canonical.classificationComplete && selected.decision === "allow" && selected.rule === null) {
-      selected = {
-        decision: authorization.mode === "full-access" ? "forbidden" : "prompt-user",
-        reason: "shell control flow cannot be classified safely",
-        rule: null,
-      };
+    if (!canonical.classificationComplete) {
+      // Runtime-specific floor: dynamically evaluated code and configured
+      // restrictions must remain enforceable even when argv is opaque.
+      const restriction = this.rules.reduce<ExecPolicyDecision>(
+        (strongest, rule) => (DECISION_WEIGHT[rule.decision] > DECISION_WEIGHT[strongest] ? rule.decision : strongest),
+        "allow",
+      );
+      const review = restriction !== "allow" || commands.some(isDynamicEvaluation);
+      if (review) {
+        const decision =
+          authorization.mode === "full-access" || restriction === "forbidden" ? "forbidden" : "prompt-user";
+        if (DECISION_WEIGHT[decision] > DECISION_WEIGHT[selected.decision]) {
+          selected = {
+            decision,
+            reason: "Shell command cannot be verified against the active execution policy",
+            rule: null,
+          };
+        }
+      }
     }
 
     if (

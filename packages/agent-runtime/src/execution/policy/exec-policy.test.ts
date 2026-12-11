@@ -9,7 +9,6 @@ const fullAccess = compilePermissionProfile(":danger-full-access", { workspaceRo
 
 test("shell lowering evaluates canonical argv segments instead of raw command substrings", () => {
   assert.deepEqual(canonicalizeShellCommand(`printf '%s\\n' "curl is text" && git status --short`), {
-    argv: ["/bin/bash", "--noprofile", "--norc", "-c", `printf '%s\\n' "curl is text" && git status --short`],
     commands: [
       ["printf", "%s\\n", "curl is text"],
       ["git", "status", "--short"],
@@ -189,15 +188,72 @@ test("forced deletion inside valid shell control flow remains a hard denial", ()
   );
 });
 
-test("unclassified compound shell syntax fails closed instead of bypassing review", () => {
-  const command = "case x in x) printf safe;; esac";
-  assert.deepEqual(
-    new ExecPolicy().requirement({ command, authorizationMode: "ask-for-approval", permissionProfile: workspace }),
-    { type: "needs-human-approval", reason: "shell control flow cannot be classified safely" },
-  );
-  assert.deepEqual(
-    new ExecPolicy().requirement({ command, authorizationMode: "full-access", permissionProfile: fullAccess }),
-    { type: "forbidden", reason: "shell control flow cannot be classified safely" },
+test("ordinary compound bash runs with its current authority and escalation is a separate decision", () => {
+  const policy = new ExecPolicy([{ prefix: ["printf"], decision: "allow", bypassSandbox: true }]);
+  const screenshot = [
+    "cd /workspace",
+    'CH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"',
+    '"$CH" --headless=new --user-data-dir="$PWD/profile" \\',
+    '  --screenshot="$PWD/shot.png" "file://$PWD/preview.html" > chrome.log 2>&1',
+    'echo "exit=$?"',
+    "wc -l chrome.log; tail -30 chrome.log; ls -la .",
+  ].join("\n");
+  for (const command of [screenshot, "case x in x) printf safe;; esac"]) {
+    for (const authorizationMode of ["ask-for-approval", "risk-based-approval", "full-access"] as const) {
+      const permissionProfile = authorizationMode === "full-access" ? fullAccess : workspace;
+      assert.deepEqual(
+        policy.requirement({
+          command,
+          authorizationMode,
+          permissionProfile,
+        }),
+        {
+          type: "skip",
+          bypassSandbox: false,
+          reason: null,
+        },
+      );
+    }
+    assert.equal(policy.proposedAmendment(command), undefined);
+    assert.equal(
+      policy.requirement({
+        command,
+        authorizationMode: "ask-for-approval",
+        permissionProfile: workspace,
+        sandboxPermissions: "require_escalated",
+      }).type,
+      "needs-human-approval",
+    );
+  }
+});
+
+test("opaque shell evidence can restrict an invocation but cannot authorize extra permissions", () => {
+  const request = { authorizationMode: "ask-for-approval" as const, permissionProfile: workspace };
+  const policy = new ExecPolicy([
+    { prefix: ["printf"], decision: "allow", bypassSandbox: true },
+    { prefix: ["publish"], decision: "forbidden", reason: "release freeze" },
+  ]);
+  assert.deepEqual(policy.requirement({ ...request, command: 'printf "$value"; publish' }), {
+    type: "forbidden",
+    reason: "release freeze",
+  });
+  assert.equal(policy.requirement({ ...request, command: '"$PROGRAM" release' }).type, "forbidden");
+  const allowed = new ExecPolicy([{ prefix: ["printf"], decision: "allow", bypassSandbox: true }]);
+  for (const command of ["LABEL=x printf ok", "printf ok > result", 'printf ok; "$PROGRAM"']) {
+    assert.deepEqual(allowed.requirement({ ...request, command }), {
+      type: "skip",
+      bypassSandbox: false,
+      reason: null,
+    });
+    assert.equal(allowed.proposedAmendment(command), undefined);
+  }
+  assert.equal(
+    allowed.requirement({
+      command: '"$PROGRAM" --force file',
+      authorizationMode: "full-access",
+      permissionProfile: fullAccess,
+    }).type,
+    "forbidden",
   );
 });
 
