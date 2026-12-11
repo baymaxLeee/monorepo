@@ -9,7 +9,7 @@ export interface SessionExecPolicyRule {
 
 export type ReadExecPolicyRules = () => Promise<readonly SessionExecPolicyRule[]>;
 
-/** Codex's shared exec policy, reconstructed from accepted rule decisions in source journals. */
+/** Shared exec policy reconstructed from accepted rule decisions in source journals. */
 export function sessionExecPolicyRules(view: Readonly<SessionView>): SessionExecPolicyRule[] {
   return Object.values(view.responses).flatMap((response) => {
     if (response.outcome !== "applied" || response.reviewDecision?.type !== "approved-execpolicy-amendment") return [];

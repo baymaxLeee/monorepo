@@ -63,8 +63,7 @@ function normalizeCompactionSummary(text: string, maxTokens: number): string {
   return truncateTextToTokenBudget(trimmed.slice(0, 16_000), maxTokens);
 }
 
-/** Codex installs the last completed assistant output, not a convenience text
- * accumulator. This also covers providers that publish valid output items while
+/** Use the last completed assistant output. Some providers publish valid output items while
  * leaving `StreamTextResult.text` empty. Reasoning and tool content are never
  * promoted into a summary. */
 export function compactionSummaryFromResponse(messages: readonly ModelMessage[]): string {

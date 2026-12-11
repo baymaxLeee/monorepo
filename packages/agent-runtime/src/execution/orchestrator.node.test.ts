@@ -29,11 +29,11 @@ import { createExecutionPlane, type ExecutionPlane } from "./orchestrator.js";
 import type { PlannedCall } from "./planning/plan.js";
 import { ExecPolicy } from "./policy/exec-policy.js";
 import { permissionProfileFileAccess } from "./policy/file-access.js";
-import { compilePermissionProfile, type PermissionProfile } from "./policy/permissions.js";
+import { clonePermissionProfile, compilePermissionProfile, type PermissionProfile } from "./policy/permissions.js";
 import { sandboxDeniedSettlement, type SandboxViolation } from "./sandbox/escalation.js";
 import { projectSessionModelMessages } from "./session-model-messages.js";
 
-const workspace = compilePermissionProfile(":workspace", { workspaceRoot: "/workspace" }).profile;
+const workspace = compilePermissionProfile(":workspace", { workspaceRoots: ["/workspace"] }).profile;
 
 class MemoryJournal implements RuntimeSessionStore<SessionView> {
   private readonly view = emptySessionView();
@@ -116,7 +116,7 @@ function reviewer(decision: ApprovalReviewDecision, requests: Parameters<Approva
   } satisfies ApprovalReviewer;
 }
 
-async function callFixture(input: unknown, name = "bash") {
+async function callFixture(input: unknown, name = "bash", metadata?: Record<string, string | Record<string, string>>) {
   const journal = new MemoryJournal();
   const session = new StoredRuntimeSession("session", journal);
   const jsonInput = toJsonValue(input);
@@ -130,7 +130,7 @@ async function callFixture(input: unknown, name = "bash") {
       fact("model.started", { attempt: 0, modelId: "test-model", modelRunId: "model" }),
       fact("call.requested", {
         callId: "call",
-        capability: { kind: "tool", name },
+        capability: { kind: "tool", name, ...(metadata ? { metadata } : {}) },
         catalogRevision: "catalog",
         executionOwner: "runtime",
         input: jsonInput,
@@ -230,6 +230,45 @@ test("ask-for-approval invokes nothing before approval and a decline invokes not
   await executor.close();
 });
 
+test("a command prefix cannot widen a mandatory sandbox, even when the call requests escalation", async () => {
+  const profile = compilePermissionProfile(":workspace", { workspaceRoots: ["/workspace"] }).profile;
+  assert.equal(profile.type, "managed");
+  assert.equal(profile.fileSystem.type, "restricted");
+  profile.fileSystem.entries.push({ path: "/private", access: "deny" });
+  for (const sandbox_permissions of ["use_default", "require_escalated"]) {
+    const { session } = await callFixture({ command: "inspect file", sandbox_permissions });
+    const executor = createExecutionPlane({
+      authorizationMode: "ask-for-approval",
+      workspacePermissionProfile: profile,
+      execPolicy: new ExecPolicy([{ prefix: ["inspect"], decision: "allow", bypassSandbox: true }]),
+    });
+    try {
+      const plan = await executor.freezePlan((await session.load()).view, "call", [], "policy");
+      assert.equal(plan.decision.type, "allow");
+      assert.deepEqual(plan.authority, { toolName: "bash", permissionProfile: clonePermissionProfile(profile) });
+    } finally {
+      await executor.close();
+    }
+  }
+});
+
+test("an explicit prompt-user rule only offers a one-time human decision", async () => {
+  const { session } = await callFixture({ command: "inspect file" });
+  const executor = createTestExecutor("risk-based-approval", {
+    execPolicy: new ExecPolicy([{ prefix: ["inspect"], decision: "prompt-user" }]),
+  });
+  try {
+    const plan = await executor.freezePlan((await session.load()).view, "call", [], "policy");
+    assert.equal(plan.decision.type, "approval");
+    assert.deepEqual(
+      plan.decision.request.options?.map((option) => option.id),
+      ["accept", "decline"],
+    );
+  } finally {
+    await executor.close();
+  }
+});
+
 test("explicit escalation with denied reads asks the user and retains enforced restrictions", async () => {
   const profile: PermissionProfile = {
     type: "managed",
@@ -257,7 +296,6 @@ test("explicit escalation with denied reads asks the user and retains enforced r
     assert.equal(plan.decision.type, "approval");
     assert.deepEqual(plan.authority, {
       toolName: "bash",
-      sandboxed: true,
       permissionProfile: {
         type: "managed",
         fileSystem: {
@@ -326,12 +364,18 @@ for (const input of [
       /permit does not match/,
     );
     let invocations = 0;
-    const output = await resumedExecutor.tools.executeTerminal(permit, input, undefined, async (_command, attempt) => {
-      invocations += 1;
-      assert.equal(attempt.sandboxed, !("sandbox_permissions" in input));
-      if ("sandbox_permissions" in input) assert.deepEqual(attempt.permissionProfile, { type: "disabled" });
-      return { type: "exit", exitCode: 0, stdout: "removed", stderr: "" };
-    });
+    const output = await resumedExecutor.tools.executeTerminal(
+      permit,
+      input,
+      undefined,
+      [],
+      async (_command, attempt) => {
+        invocations += 1;
+        assert.equal(attempt.permissionProfile.type !== "disabled", !("sandbox_permissions" in input));
+        if ("sandbox_permissions" in input) assert.deepEqual(attempt.permissionProfile, { type: "disabled" });
+        return { type: "exit", exitCode: 0, stdout: "removed", stderr: "" };
+      },
+    );
     await resumedExecution.settleCallExecution({
       attemptId: resumedInput.attemptId,
       callId: "call",
@@ -355,12 +399,11 @@ for (const input of [
   });
 }
 
-test("risk-based approval maps reviewer approve, deny, and escalate before execution", async () => {
+test("risk-based approval maps reviewer approve and deny before execution", async () => {
   const policy = new ExecPolicy([{ prefix: ["echo"], decision: "prompt", reason: "rule requires review" }]);
   for (const [outcome, expected] of [
     ["approve", "allow"],
     ["deny", "deny"],
-    ["escalate", "approval"],
   ] as const) {
     const requests: Parameters<ApprovalReviewer["review"]>[0][] = [];
     const executor = createTestExecutor("risk-based-approval", {
@@ -395,6 +438,28 @@ test("risk-based approval maps reviewer approve, deny, and escalate before execu
   }
 });
 
+test("MCP auto policy reviews unknown, destructive and open-world writes but admits classified closed operations", async () => {
+  const executor = createTestExecutor("ask-for-approval");
+  try {
+    for (const [effect, trust, expected] of [
+      ["read", "open-world", "allow"],
+      ["update", "closed", "allow"],
+      ["write", "open-world", "approval"],
+      ["destructive", "closed", "approval"],
+      ["unknown", "closed", "approval"],
+      ["write", "unknown", "approval"],
+    ] as const) {
+      const { session } = await callFixture({}, "mcp__test__op", {
+        agent: { source: "mcp", capability: "external", execution: "inline", effect, trust },
+      });
+      const plan = await executor.freezePlan((await session.load()).view, "call", [], "policy");
+      assert.equal(plan.decision.type, expected, effect + "/" + trust);
+    }
+  } finally {
+    await executor.close();
+  }
+});
+
 test("explicit escalation reviews the native authority under each authorization mode", async () => {
   const input = { command: "docker version", sandbox_permissions: "require_escalated" };
   for (const [mode, decision] of [
@@ -417,14 +482,14 @@ test("explicit escalation reviews the native authority under each authorization 
     const { session } = await callFixture(input);
     const plan = await executor.freezePlan((await session.load()).view, "call", [], "policy");
     assert.equal(plan.decision.type, decision);
-    assert.deepEqual(plan.authority, { toolName: "bash", permissionProfile: { type: "disabled" }, sandboxed: false });
+    assert.deepEqual(plan.authority, { toolName: "bash", permissionProfile: { type: "disabled" } });
     assert.equal(requests.length, mode === "risk-based-approval" ? 1 : 0);
     if (requests.length) assert.deepEqual(requests[0]?.action.authority, plan.authority);
     await executor.close();
   }
 });
 
-test("risk-based request_permissions maps reviewer approve, deny, and escalate before granting authority", async () => {
+test("risk-based request_permissions maps reviewer approve and deny before granting authority", async () => {
   const input = {
     permissions: { file_system: { write: ["/release/approved.txt"] } },
     reason: "Publish the requested release file.",
@@ -432,7 +497,6 @@ test("risk-based request_permissions maps reviewer approve, deny, and escalate b
   for (const [outcome, expected] of [
     ["approve", "grant"],
     ["deny", "deny"],
-    ["escalate", "permission-grant"],
   ] as const) {
     const requests: Parameters<ApprovalReviewer["review"]>[0][] = [];
     const executor = createTestExecutor("risk-based-approval", {
@@ -494,7 +558,7 @@ test("risk-based request_permissions maps reviewer approve, deny, and escalate b
       await owner.planCallExecution({ ...nextCall, decision: next.decision });
       assert.equal((await owner.claimCallEffect({ ...nextCall, effectInput: args })).type, "claimed");
       const permit = await owner.permitCallExecution(nextCall);
-      const result = await executor.tools.executeTerminal(permit, args, undefined, async (_command, attempt) => {
+      const result = await executor.tools.executeTerminal(permit, args, undefined, [], async (_command, attempt) => {
         assert.equal(
           permissionProfileFileAccess(attempt.permissionProfile, { path: "/release/approved.txt", access: "write" }),
           "allowed",
@@ -574,7 +638,7 @@ test("a sandbox denial is terminal because added authority cannot prove replay i
   await current.planCallExecution({ ...planned, decision: plan.decision });
   assert.equal((await current.claimCallEffect({ ...planned, effectInput: input })).type, "claimed");
   const permit = await current.permitCallExecution(planned);
-  const command = await executor.tools.executeTerminal(permit, input, undefined, async () => ({
+  const command = await executor.tools.executeTerminal(permit, input, undefined, [], async () => ({
     type: "sandbox-violation",
     violation,
     stdout: "",
@@ -611,7 +675,6 @@ test("terminal stdin reviews the actual launch, while polling and denied-read dr
     attemptId: "launch:1",
     command: { command: "cat", tty: true, workdir: "/workspace" },
     workspaceGeneration: "generation",
-    sandboxed: true,
     permissionProfile: workspace,
     escalated: true,
   };
@@ -631,6 +694,11 @@ test("terminal stdin reviews the actual launch, while polling and denied-read dr
   };
   const reviewed = await plan(runtime, "hello\n");
   assert.equal(reviewed.decision.type, "approval");
+  assert.deepEqual(
+    reviewed.decision.request.options?.map(({ id }) => id),
+    ["accept", "decline"],
+  );
+  assert.equal((await plan(runtime, "数".repeat(2700))).decision.type, "deny");
   assert.match(reviewed.decision.request.prompt, /cat/);
   assert.match(reviewed.decision.request.prompt, /hello/);
   assert.equal((await plan(runtime, "")).decision.type, "allow");
@@ -678,7 +746,7 @@ test("a forged TypeScript permit cannot reach host I/O", async () => {
   } as unknown as ExecutionPermit;
   let invocations = 0;
   await assert.rejects(
-    executor.tools.executeTerminal(forged, input, undefined, async () => {
+    executor.tools.executeTerminal(forged, input, undefined, [], async () => {
       invocations += 1;
       return { type: "exit", exitCode: 0, stdout: "", stderr: "" };
     }),

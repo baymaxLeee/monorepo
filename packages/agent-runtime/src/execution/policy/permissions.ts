@@ -11,6 +11,9 @@ export type BuiltInPermissionProfileId =
   | typeof BUILT_IN_PERMISSION_PROFILE_DANGER_FULL_ACCESS;
 export type PermissionProfileId = BuiltInPermissionProfileId | (string & {});
 
+export const TEMP_DIRECTORY_PATH = ":tmpdir";
+export const protectedMetadataNames = [".git", ".agents", ".codex", ".aws"] as const;
+
 export interface FileSystemPermissionEntry {
   path: string;
   access: "read" | "write" | "deny";
@@ -88,10 +91,14 @@ function cloneNetwork(policy: NetworkSandboxPolicy): NetworkSandboxPolicy {
 
 const FILE_SYSTEM_ACCESS_PRIORITY = { read: 0, write: 1, deny: 2 } as const;
 
-function cloneFileSystemEntries(entries: readonly FileSystemPermissionEntry[]): FileSystemPermissionEntry[] {
+export function cloneFileSystemEntries(
+  entries: readonly FileSystemPermissionEntry[],
+  temporaryDirectory?: string,
+): FileSystemPermissionEntry[] {
   const byPath = new Map<string, FileSystemPermissionEntry>();
   for (const source of entries) {
-    const entry = { ...source, path: normalizedAbsolutePath(source.path) };
+    const path = source.path === TEMP_DIRECTORY_PATH ? (temporaryDirectory ?? TEMP_DIRECTORY_PATH) : source.path;
+    const entry = { ...source, path: path === TEMP_DIRECTORY_PATH ? path : normalizedAbsolutePath(path) };
     const existing = byPath.get(entry.path);
     if (!existing || FILE_SYSTEM_ACCESS_PRIORITY[entry.access] > FILE_SYSTEM_ACCESS_PRIORITY[existing.access]) {
       byPath.set(entry.path, entry);
@@ -116,14 +123,14 @@ export function clonePermissionProfile(profile: PermissionProfile): PermissionPr
   };
 }
 
-/** Codex FileSystemSandboxPolicy::for_approved_command: widen writes, retain denials and network enforcement. */
+/** Widen writes for an approved command while retaining denials and network enforcement. */
 export function permissionProfileForApprovedCommand(
   profile: PermissionProfile,
   immutableWriteRoots: readonly string[] = [],
 ): PermissionProfile {
   if (profile.type !== "managed" || profile.fileSystem.type !== "restricted") return clonePermissionProfile(profile);
   const denied = profile.fileSystem.entries.filter((entry) => entry.access === "deny");
-  if (denied.some((entry) => normalizedAbsolutePath(entry.path) === "/")) return clonePermissionProfile(profile);
+  if (denied.some((entry) => entry.path === "/")) return clonePermissionProfile(profile);
   return clonePermissionProfile({
     type: "managed",
     fileSystem: {
@@ -140,9 +147,9 @@ export function permissionProfileForApprovedCommand(
 
 export function compilePermissionProfile(
   id: PermissionProfileId,
-  context: { workspaceRoot: string; profiles?: Record<string, PermissionProfile> },
+  context: { workspaceRoots: readonly string[]; profiles?: Record<string, PermissionProfile> },
 ): ActivePermissionProfile {
-  const workspaceRoot = normalizedAbsolutePath(context.workspaceRoot);
+  const workspaceRoots = [...new Set(context.workspaceRoots.map(normalizedAbsolutePath))];
   switch (id) {
     case BUILT_IN_PERMISSION_PROFILE_READ_ONLY:
       return {
@@ -162,7 +169,11 @@ export function compilePermissionProfile(
             type: "restricted",
             entries: [
               { path: "/", access: "read" },
-              { path: workspaceRoot, access: "write" },
+              ...workspaceRoots.flatMap((root) => [
+                { path: root, access: "write" as const },
+                ...protectedMetadataNames.map((name) => ({ path: posix.join(root, name), access: "read" as const })),
+              ]),
+              { path: TEMP_DIRECTORY_PATH, access: "write" },
             ],
           },
           network: { type: "managed", endpoints: [] },

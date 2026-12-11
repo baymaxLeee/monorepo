@@ -10,7 +10,7 @@ const launch = {
   command: { command: "test" },
   workspaceGeneration: "workspace",
   permissionProfile: { type: "disabled" as const },
-  sandboxed: false,
+
   escalated: false,
 };
 

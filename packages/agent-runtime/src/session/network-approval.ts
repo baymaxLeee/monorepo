@@ -1,12 +1,22 @@
 import { randomUUID } from "node:crypto";
 
+import type { ModelMessage } from "ai";
+
+import { reviewAction } from "../execution/approval/resolution.js";
+import type { ApprovalReviewer } from "../execution/approval/reviewer.js";
 import type { ExecutionPermit } from "../execution/authorization/permit.js";
 import type { RuntimeTurnAttemptOwnership } from "../execution/journal.js";
 import { canonicalNetworkEndpoint, type NetworkEndpointAuthority } from "../execution/policy/permissions.js";
 import { canonicalDigest } from "../protocol/canonical.js";
+import type { SessionView } from "../protocol/session-projection/tables.js";
 import type { StoredRuntimeSession } from "./journal-session.js";
 import { fact, transition } from "./machine/commit.js";
 import { APPROVAL_SESSION_OPTION_ID, canonicalApprovalRequest } from "./machine/responses.js";
+
+interface NetworkReviewContext {
+  readonly messages: readonly ModelMessage[];
+  readonly reviewer?: ApprovalReviewer;
+}
 
 interface PendingNetworkReview {
   readonly controller: AbortController;
@@ -23,6 +33,7 @@ export async function reviewNetworkConnection(
   permit: ExecutionPermit,
   endpoint: NetworkEndpointAuthority,
   signal: AbortSignal,
+  context: NetworkReviewContext,
 ) {
   const target = canonicalNetworkEndpoint(endpoint);
   if (
@@ -47,7 +58,7 @@ export async function reviewNetworkConnection(
     const controller = new AbortController();
     const created: PendingNetworkReview = {
       controller,
-      promise: performNetworkReview(session, owner, permit, target, controller.signal).finally(() => {
+      promise: performNetworkReview(session, owner, permit, target, controller.signal, context).finally(() => {
         if (reviews?.get(key) === created) reviews.delete(key);
       }),
       waiters: 0,
@@ -73,10 +84,11 @@ async function performNetworkReview(
   permit: ExecutionPermit,
   target: NetworkEndpointAuthority,
   signal: AbortSignal,
+  context: NetworkReviewContext,
 ) {
   const interactionId = "network_" + randomUUID();
   const writer = session.forTurnAttempt(owner.turnId, owner.attemptEpoch);
-  const result = await writer.transition({ at: new Date().toISOString(), commitId: interactionId }, (view) => {
+  const assertRunning = (view: Readonly<SessionView>) => {
     signal.throwIfAborted();
     const attempt = view.attempts[permit.attemptId];
     if (
@@ -85,7 +97,10 @@ async function performNetworkReview(
       attempt.turnAttemptEpoch !== owner.attemptEpoch
     )
       throw new Error("The network request no longer belongs to a running Bash attempt");
-    const approved = Object.values(view.interactions).find((row) => {
+  };
+  const previousApproval = (view: Readonly<SessionView>) => {
+    assertRunning(view);
+    return Object.values(view.interactions).find((row) => {
       if (
         row.request.kind !== "network-approval" ||
         row.status !== "settled" ||
@@ -101,6 +116,33 @@ async function performNetworkReview(
         canonicalDigest(previous) === canonicalDigest(target)
       );
     });
+  };
+  const prompt = `允许这条命令连接 ${target.protocol}://${target.host}:${target.port} 吗？`;
+  if (permit.authorizationMode === "full-access") return false;
+  if (previousApproval((await writer.load()).view)) return true;
+  const status = await reviewAction(
+    permit.authorizationMode,
+    context.reviewer,
+    permit.callId,
+    {
+      toolName: "bash",
+      action: { requestId: interactionId, attemptId: permit.attemptId, command: permit.action },
+      authority: target,
+      policyRevision: permit.policyRevision,
+    },
+    context.messages,
+    "network-access",
+    { type: "needs-approval", reason: prompt },
+    signal,
+  );
+  if (signal.aborted || status.type === "denied") return false;
+  if (status.type === "approved") {
+    assertRunning((await writer.load()).view);
+    return true;
+  }
+  if (status.type !== "user-approval") return false;
+  const result = await writer.transition({ at: new Date().toISOString(), commitId: interactionId }, (view) => {
+    const approved = previousApproval(view);
     if (approved) return { replayOf: approved.interactionId };
     return transition([
       fact("interaction.opened", {
@@ -108,7 +150,7 @@ async function performNetworkReview(
         subject: { callId: permit.callId },
         subjectRevision: 1,
         request: {
-          ...canonicalApprovalRequest(`允许这条命令连接 ${target.protocol}://${target.host}:${target.port} 吗？`),
+          ...canonicalApprovalRequest(prompt),
           kind: "network-approval",
           networkTarget: { ...target, attemptId: permit.attemptId },
         },

@@ -3,11 +3,13 @@
 import base64
 import os
 import pathlib
+import shutil
 import socket
 import tempfile
 import threading
 import time
 import unittest
+from contextlib import ExitStack
 from unittest import mock
 
 from runner import (
@@ -28,9 +30,10 @@ from runner import (
 
 class RuntimeTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(mock.patch("runner.PLAN_NODE", shutil.which("node")))
         self.temp = tempfile.TemporaryDirectory()
         self.scratch = tempfile.TemporaryDirectory()
-        self.root = pathlib.Path(self.temp.name)
+        self.root = pathlib.Path(self.temp.name).resolve()
         self.temp_root = pathlib.Path(self.scratch.name)
         self.runtime = Runtime(
             self.root,
@@ -49,8 +52,7 @@ class RuntimeTests(unittest.TestCase):
         self.request({"op": "bind_scope", "scope": self.scope, "expires_at": int(time.time() * 1000) + 60_000})
         self.sandbox = {
             "attempt": 1,
-            "sandboxed": False,
-            "permission_profile": {"type": "disabled"},
+            "launch": {"type": "none"},
             "process": {"process_id": 1, "entry_id": "runner-test"},
         }
 
@@ -64,7 +66,7 @@ class RuntimeTests(unittest.TestCase):
             {
                 "op": "start",
                 "request_id": str(time.time_ns()),
-                "command": command,
+                "command": ["/bin/bash", "-c", command],
                 "yield_time_ms": 1000,
                 "sandbox": self.sandbox,
                 **kw,
@@ -103,23 +105,22 @@ class RuntimeTests(unittest.TestCase):
 
     def test_rejects_commands_without_an_explicit_sandbox_attempt(self):
         with self.assertRaisesRegex(ValueError, "sandbox attempt is required"):
-            self.request({"op": "start", "request_id": "missing", "command": "true"})
+            self.request({"op": "start", "request_id": "missing", "command": ["/bin/bash", "-c", "true"]})
 
     def test_bubblewrap_profile_uses_read_only_root_and_specific_mounts(self):
         sources = self.root / "sources"
         sources.mkdir(exist_ok=True)
         request = {
-            "command": "true",
+            "command": ["/bin/bash", "-c", "true"],
             "workdir": str(self.root),
             "sandbox": {
                 "attempt": 1,
-                "sandboxed": True,
-                "permission_profile": {
-                    "type": "managed",
+                "launch": {
+                    "type": "linux-seccomp",
                     "file_system": {
-                        "type": "restricted",
+                        "root": "read",
                         "entries": [
-                            {"path": "/", "access": "read"},
+                            {"path": "/tmp", "access": "write"},
                             {"path": str(self.root), "access": "write"},
                             {"path": str(sources), "access": "read"},
                         ],
@@ -129,7 +130,9 @@ class RuntimeTests(unittest.TestCase):
             },
         }
         with mock.patch("pathlib.Path.is_file", return_value=True):
-            argv = bwrap_argv(request, self.root, os.getuid(), os.getgid(), 32)
+            argv = bwrap_argv(
+                request, self.root, os.getuid(), os.getgid(), 32, self.runtime.targets, self.enterContext(ExitStack())
+            )
         mounts = [argv[index : index + 3] for index in range(len(argv) - 2)]
         self.assertEqual(mounts.count(["--ro-bind", "/", "/"]), 1)
         self.assertIn(["--bind", "/tmp", "/tmp"], mounts)
@@ -147,17 +150,15 @@ class RuntimeTests(unittest.TestCase):
         denied = self.root / "secret"
         denied.write_text("secret")
         request = {
-            "command": "true",
+            "command": ["/bin/bash", "-c", "true"],
             "workdir": str(self.root),
             "sandbox": {
                 "attempt": 2,
-                "sandboxed": True,
-                "permission_profile": {
-                    "type": "managed",
+                "launch": {
+                    "type": "linux-seccomp",
                     "file_system": {
-                        "type": "restricted",
+                        "root": "write",
                         "entries": [
-                            {"path": "/", "access": "write"},
                             {"path": str(denied), "access": "deny"},
                         ],
                     },
@@ -166,10 +167,12 @@ class RuntimeTests(unittest.TestCase):
             },
         }
         with mock.patch("pathlib.Path.is_file", return_value=True):
-            argv = bwrap_argv(request, self.root, os.getuid(), os.getgid(), 32)
+            argv = bwrap_argv(
+                request, self.root, os.getuid(), os.getgid(), 32, self.runtime.targets, self.enterContext(ExitStack())
+            )
         mounts = [argv[index : index + 3] for index in range(len(argv) - 2)]
         root_index = mounts.index(["--bind", "/", "/"])
-        tmp_index = mounts.index(["--bind", "/tmp", "/tmp"])
+        tmp_index = argv.index("--dev")
         deny_index = mounts.index(["--ro-bind", "/dev/null", str(denied)])
         self.assertLess(root_index, tmp_index)
         self.assertLess(tmp_index, deny_index)
@@ -177,17 +180,15 @@ class RuntimeTests(unittest.TestCase):
 
     def test_bubblewrap_rejects_a_missing_denied_path(self):
         request = {
-            "command": "true",
+            "command": ["/bin/bash", "-c", "true"],
             "workdir": str(self.root),
             "sandbox": {
                 "attempt": 1,
-                "sandboxed": True,
-                "permission_profile": {
-                    "type": "managed",
+                "launch": {
+                    "type": "linux-seccomp",
                     "file_system": {
-                        "type": "restricted",
+                        "root": "read",
                         "entries": [
-                            {"path": "/", "access": "read"},
                             {"path": str(self.root), "access": "write"},
                             {"path": str(self.root / "missing-secret"), "access": "deny"},
                         ],
@@ -200,7 +201,22 @@ class RuntimeTests(unittest.TestCase):
             mock.patch("pathlib.Path.is_file", return_value=True),
             self.assertRaisesRegex(RuntimeError, "denied sandbox path does not exist"),
         ):
-            bwrap_argv(request, self.root, os.getuid(), os.getgid(), 32)
+            bwrap_argv(
+                request, self.root, os.getuid(), os.getgid(), 32, self.runtime.targets, self.enterContext(ExitStack())
+            )
+
+    def test_synthetic_metadata_mounts_outlive_concurrent_launches_and_preserve_existing_directories(self):
+        missing = self.root / ".codex"
+        existing = self.root / ".git"
+        existing.mkdir()
+        with ExitStack() as last:
+            with ExitStack() as first:
+                self.runtime.targets.acquire(missing, first)
+                self.runtime.targets.acquire(existing, first)
+                self.runtime.targets.acquire(missing, last)
+            self.assertTrue(missing.is_dir())
+        self.assertFalse(missing.exists())
+        self.assertTrue(existing.is_dir())
 
     def test_command_seccomp_rules_keep_proxy_on_ip_and_socketpairs_on_unix(self):
         proxy_rule_list = command_seccomp_rules("proxy")
@@ -407,7 +423,7 @@ class RuntimeTests(unittest.TestCase):
         request = {
             "op": "start",
             "request_id": "once",
-            "command": "echo x >> count",
+            "command": ["/bin/bash", "-c", "echo x >> count"],
             "yield_time_ms": 1000,
             "sandbox": self.sandbox,
         }
@@ -415,13 +431,13 @@ class RuntimeTests(unittest.TestCase):
         self.request(request)
         self.assertEqual((self.root / "count").read_text(), "x\n")
         with self.assertRaises(ValueError):
-            self.request({**request, "command": "echo y >> count"})
+            self.request({**request, "command": ["/bin/bash", "-c", "echo y >> count"]})
 
     def test_completed_command_retry_survives_workspace_edit_and_close(self):
         request = {
             "op": "start",
             "request_id": "once",
-            "command": "echo x >> count",
+            "command": ["/bin/bash", "-c", "echo x >> count"],
             "yield_time_ms": 1000,
             "sandbox": self.sandbox,
         }
@@ -432,7 +448,7 @@ class RuntimeTests(unittest.TestCase):
         self.runtime.close()
         self.assertEqual(self.request(request)["session_id"], first["session_id"])
         with self.assertRaisesRegex(ValueError, "different input"):
-            self.request({**request, "command": "echo y >> count"})
+            self.request({**request, "command": ["/bin/bash", "-c", "echo y >> count"]})
         self.assertEqual((self.root / "count").read_text(), "x\n")
 
     def test_file_transfer_rejects_escape_symlink_and_fifo(self):
@@ -483,7 +499,7 @@ class RuntimeTests(unittest.TestCase):
                     "op": "start",
                     "scope": self.scope,
                     "request_id": "short",
-                    "command": "sleep 0.1",
+                    "command": ["/bin/bash", "-c", "sleep 0.1"],
                     "yield_time_ms": 0,
                     "sandbox": self.sandbox,
                 }

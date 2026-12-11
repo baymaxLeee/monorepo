@@ -328,10 +328,13 @@ export {
   clonePermissionProfile,
   compilePermissionProfile,
   permissionProfileSummary,
+  protectedMetadataNames,
   type NetworkEndpointAuthority,
   type NetworkSandboxPolicy,
   type PermissionProfile,
 } from "./execution/policy/permissions.js";
+export { prepareLinuxFileSystem } from "./execution/sandbox/linux.js";
+export { SandboxManager, type SandboxOperation, type SandboxFileSystem } from "./execution/sandbox/manager.js";
 export { permissionProfileFileAccess } from "./execution/policy/file-access.js";
 export type { ToolPlan, ToolRuntime, EffectInspection } from "./execution/orchestrator.js";
 export {

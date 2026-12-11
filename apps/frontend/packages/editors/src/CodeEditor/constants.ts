@@ -26,8 +26,7 @@ import { tags } from "@lezer/highlight";
 
 import { selectionBackground } from "./selection-outline";
 
-// Codex Desktop 26.1201.41126, Pierre file view (331458). Map the Codex
-// Light/Dark TextMate scopes (61942/366084) onto the installed Lezer grammars.
+// Map Lezer syntax tags to the editor theme.
 const fileHighlightStyle = HighlightStyle.define([
   { tag: [tags.comment, tags.punctuation, tags.operator, tags.quote], color: "var(--code-muted)" },
   { tag: [tags.keyword, tags.modifier, tags.tagName, tags.heading], color: "var(--code-keyword)" },

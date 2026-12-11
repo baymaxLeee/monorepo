@@ -73,7 +73,11 @@ class SessionRuntime implements SessionRuntimeHandle {
 export function createSessionRuntime(input: CreateSessionRuntimeInput): SessionRuntimeHandle {
   const executionPlane = createExecutionPlane(
     { ...input.frozenSettings, readExecPolicyRules: input.readExecPolicyRules },
-    (permit, endpoint, signal) => reviewNetworkConnection(input.session, input.owner, permit, endpoint, signal),
+    (permit, endpoint, signal, messages) =>
+      reviewNetworkConnection(input.session, input.owner, permit, endpoint, signal, {
+        messages,
+        reviewer: input.frozenSettings.approvalReviewer,
+      }),
   );
   const executionHost = new ToolRegistryHost({
     ...input.frozenCatalog,

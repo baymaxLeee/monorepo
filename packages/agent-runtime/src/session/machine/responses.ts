@@ -43,25 +43,28 @@ export const APPROVAL_RULE_OPTION_ID = "approve-execpolicy-amendment";
  */
 export function canonicalApprovalRequest(
   prompt: string,
-  amendment?: InteractionRequest["proposedExecPolicyAmendment"],
+  reuse: "once" | "session" | NonNullable<InteractionRequest["proposedExecPolicyAmendment"]> = "session",
 ): InteractionRequest {
+  const options: NonNullable<InteractionRequest["options"]>[number][] = [
+    { id: APPROVAL_ACCEPT_OPTION_ID, label: "Allow", style: "primary" },
+  ];
+  if (reuse === "session") {
+    options.push({ id: APPROVAL_SESSION_OPTION_ID, label: "Allow for session", style: "default" });
+  } else if (typeof reuse === "object") {
+    options.push({
+      id: APPROVAL_RULE_OPTION_ID,
+      label: "允许类似命令",
+      description: "匹配此命令前缀的操作可由本会话中的主、子 Agent 复用。",
+      style: "default",
+    });
+  }
+  options.push({ id: APPROVAL_DECLINE_OPTION_ID, label: "Deny", style: "default" });
   return {
     kind: "approval",
     prompt,
     display: "confirmation",
-    ...(amendment ? { proposedExecPolicyAmendment: amendment } : {}),
-    options: [
-      { id: APPROVAL_ACCEPT_OPTION_ID, label: "Allow", style: "primary" },
-      amendment
-        ? {
-            id: APPROVAL_RULE_OPTION_ID,
-            label: "允许类似命令",
-            description: "匹配此命令前缀的操作可由本会话中的主、子 Agent 复用。",
-            style: "default",
-          }
-        : { id: APPROVAL_SESSION_OPTION_ID, label: "Allow for session", style: "default" },
-      { id: APPROVAL_DECLINE_OPTION_ID, label: "Deny", style: "default" },
-    ],
+    ...(typeof reuse === "object" ? { proposedExecPolicyAmendment: reuse } : {}),
+    options,
   };
 }
 

@@ -292,7 +292,7 @@ export class DesktopKernelHost
       },
     });
     const workspacePermission = compilePermissionProfile(":workspace", {
-      workspaceRoot: input.sessionSnapshot.workspace,
+      workspaceRoots: [input.sessionSnapshot.workspace],
     });
     const permission = permissionProfileForAuthorizationMode(settings.authorizationMode, workspacePermission.profile);
     const services = input.turnServices;
@@ -389,7 +389,7 @@ export class DesktopKernelHost
           id: permissionProfileIdForAuthorizationMode(settings.authorizationMode),
           profile: permissionProfileForAuthorizationMode(
             settings.authorizationMode,
-            compilePermissionProfile(":workspace", { workspaceRoot: this.#input.sessionSnapshot.workspace }).profile,
+            compilePermissionProfile(":workspace", { workspaceRoots: [this.#input.sessionSnapshot.workspace] }).profile,
           ),
         },
       ),
@@ -424,7 +424,7 @@ export class DesktopKernelHost
       );
     }
     const workspacePermission = compilePermissionProfile(":workspace", {
-      workspaceRoot: this.#input.sessionSnapshot.workspace,
+      workspaceRoots: [this.#input.sessionSnapshot.workspace],
     });
     const permission = permissionProfileForAuthorizationMode(settings.authorizationMode, workspacePermission.profile);
     const environment = localExecutionEnvironment(

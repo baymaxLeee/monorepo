@@ -25,7 +25,7 @@ import time
 import uuid
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import suppress
+from contextlib import ExitStack, suppress
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
@@ -357,109 +357,123 @@ class CommandEgressBroker:
         self.thread.join(timeout=2)
 
 
-def bwrap_argv(request, root, uid, gid, pids):
-    sandbox = request["sandbox"]
-    profile = sandbox["permission_profile"]
-    if not sandbox["sandboxed"]:
-        if profile["type"] != "disabled":
-            raise RuntimeError("sandbox bypass requires a disabled permission profile")
-        return [
-            sys.executable,
-            "-I",
-            str(pathlib.Path(__file__).resolve()),
-            "guest",
-            str(pids),
-            "none",
-            request["command"],
-        ]
-    if profile["type"] != "managed":
-        raise RuntimeError("cloud executor cannot enforce the requested permission profile")
-    bwrap = "/usr/bin/bwrap"
-    if not pathlib.Path(bwrap).is_file():
-        raise RuntimeError("bubblewrap is unavailable")
-    file_system = profile["file_system"]
-    priority = {"read": 0, "write": 1, "deny": 2}
-    entries = []
-    root_access = "write" if file_system["type"] == "unrestricted" else "read"
-    if file_system["type"] == "restricted":
-        for entry in file_system["entries"]:
-            path = pathlib.Path(entry["path"])
-            if not path.is_absolute() or "\x00" in entry["path"]:
-                raise RuntimeError("permission profile contains an invalid path")
-            normalized = pathlib.Path(os.path.normpath(path))
-            normalized_entry = {**entry, "path": str(normalized)}
-            entries.append(normalized_entry)
-            if normalized == pathlib.Path("/") and priority[entry["access"]] > priority[root_access]:
-                root_access = entry["access"]
-        if root_access == "deny":
-            raise RuntimeError("permission profile cannot deny the sandbox root")
-        entries.sort(
-            key=lambda entry: (len(pathlib.PurePosixPath(entry["path"]).parts), priority[entry["access"]]),
-        )
-    argv = [
-        bwrap,
-        "--die-with-parent",
-        "--new-session",
-        "--unshare-user",
-        "--uid",
-        str(uid),
-        "--gid",
-        str(gid),
-        "--unshare-pid",
-        "--unshare-uts",
-        "--unshare-ipc",
-        "--cap-drop",
-        "ALL",
-        "--bind" if root_access == "write" else "--ro-bind",
-        "/",
-        "/",
-        "--proc",
-        "/proc",
-        "--dev",
-        "/dev",
-        "--bind",
-        "/tmp",
-        "/tmp",
-    ]
-    if file_system["type"] == "restricted":
-        writable_paths = [pathlib.Path(entry["path"]) for entry in entries if entry["access"] == "write"]
-        for entry in entries:
-            normalized = pathlib.Path(entry["path"])
-            # Root authority is installed once as the base mount before the
-            # fresh procfs, devfs and writable /tmp. Repeating any root bind here
-            # would cover those safer, more specific mounts again.
-            if normalized == pathlib.Path("/"):
-                continue
-            if not normalized.exists():
-                if entry["access"] == "deny" and any(normalized.is_relative_to(root) for root in writable_paths):
-                    raise RuntimeError(f"denied sandbox path does not exist: {normalized}")
-                continue
-            if entry["access"] == "write":
-                argv.extend(["--bind", str(normalized), str(normalized)])
-            elif entry["access"] == "read":
-                argv.extend(["--ro-bind", str(normalized), str(normalized)])
-            elif normalized.is_dir():
-                argv.extend(["--tmpfs", str(normalized)])
+@dataclass
+class MountRegistration:
+    parent_fd: int
+    identity: os.stat_result
+    users: int = 1
+
+
+class SyntheticMountTargets:
+    """One guest supervisor owns the temporary mountpoints of all active launches."""
+
+    def __init__(self, root):
+        self.root = root.resolve()
+        self.lock = threading.Lock()
+        self.targets = {}
+
+    def acquire(self, path, lifetime, *, directory=True):
+        with self.lock:
+            if path in self.targets:
+                self.targets[path].users += 1
+            elif path.exists():
+                return
             else:
-                argv.extend(["--ro-bind", "/dev/null", str(normalized)])
+                # Anchor creation and cleanup to directories in the authorized guest
+                # workspace. Never follow a replaceable path as the supervisor.
+                parts = path.relative_to(self.root).parts
+                parent = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+                try:
+                    for part in parts[:-1]:
+                        child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+                        os.close(parent)
+                        parent = child
+                    try:
+                        if directory:
+                            os.mkdir(parts[-1], 0o555, dir_fd=parent)
+                        else:
+                            fd = os.open(
+                                parts[-1], os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o444, dir_fd=parent
+                            )
+                            os.close(fd)
+                    except FileExistsError:
+                        return
+                    identity = os.stat(parts[-1], dir_fd=parent, follow_symlinks=False)
+                    self.targets[path] = MountRegistration(os.dup(parent), identity)
+                finally:
+                    os.close(parent)
+            lifetime.callback(self.release, path)
+
+    def release(self, path):
+        with self.lock:
+            target = self.targets[path]
+            target.users -= 1
+            if target.users:
+                return
+            del self.targets[path]
+            parent, identity = target.parent_fd, target.identity
+            try:
+                current = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
+                if os.path.samestat(identity, current):
+                    if stat.S_ISDIR(identity.st_mode):
+                        os.rmdir(path.name, dir_fd=parent)
+                    elif current.st_size == 0:
+                        os.unlink(path.name, dir_fd=parent)
+            except OSError as error:
+                if error.errno not in (errno.ENOENT, errno.ENOTEMPTY, errno.EEXIST):
+                    raise
+            finally:
+                os.close(parent)
+
+
+PLAN_NODE = "/usr/local/bin/node"
+
+
+def bwrap_argv(request, root, uid, gid, pids, targets, lifetime):
+    argv = request.get("command")
+    if (
+        not isinstance(argv, list)
+        or not argv
+        or not argv[0]
+        or not all(isinstance(arg, str) and "\0" not in arg for arg in argv)
+    ):
+        raise RuntimeError("invalid sandbox command argv")
+    sandbox = request["sandbox"]
+    profile = sandbox["launch"]
+    guest = [sys.executable, "-I", str(pathlib.Path(__file__).resolve()), "guest", str(pids)]
+    if profile["type"] == "none":
+        return [*guest, "none", *argv]
+    if profile["type"] != "linux-seccomp":
+        raise RuntimeError("cloud executor cannot enforce the requested permission profile")
+    if not pathlib.Path("/usr/bin/bwrap").is_file():
+        raise RuntimeError("bubblewrap is unavailable")
     if "network" not in profile:
         raise RuntimeError("managed permission profile requires a network policy")
-    network_mode = "proxy"
-    argv.extend(
-        [
-            "--chdir",
-            request.get("workdir") or str(root),
-            "--",
-            sys.executable,
-            "-I",
-            str(pathlib.Path(__file__).resolve()),
-            "guest",
-            str(pids),
-            network_mode,
-            request["command"],
-        ]
+    restricted = profile["network"] is None
+    launch = {
+        "fileSystem": profile["file_system"],
+        "restrictedNetwork": restricted,
+        "uid": uid,
+        "gid": gid,
+        "cwd": request.get("workdir") or str(root),
+        "command": [*guest, "restricted" if restricted else "proxy", *argv],
+    }
+    plan = subprocess.run(
+        [PLAN_NODE, str(pathlib.Path(__file__).resolve().with_name("bwrap.mts"))],
+        input=json.dumps(launch),
+        capture_output=True,
+        text=True,
+        cwd="/",
+        env={"PATH": "/usr/local/bin:/usr/bin:/bin", "LANG": "C.UTF-8"},
+        check=False,
+        **({"user": uid, "group": gid, "extra_groups": []} if os.getuid() == 0 else {}),
     )
-    return argv
+    if plan.returncode:
+        raise RuntimeError(plan.stderr.strip() or "Linux sandbox preparation failed")
+    prepared = json.loads(plan.stdout)
+    for target in prepared["targets"]:
+        targets.acquire(pathlib.Path(target["path"]), lifetime, directory=target["directory"])
+    return prepared["args"]
 
 
 def safe_open(root, name, *, write=False, owner=None):
@@ -549,7 +563,8 @@ class Output:
 
 
 class Process:
-    def __init__(self, request, root, output_root, uid, gid, output_limit, max_timeout, expire, pids):
+    def __init__(self, request, root, output_root, uid, gid, output_limit, max_timeout, expire, pids, targets):
+        self.mount_lifetime = ExitStack()
         self.id = uuid.uuid4().hex
         self.scope = request.get("scope")
         self.request = {
@@ -625,11 +640,11 @@ class Process:
         sandbox = request.get("sandbox")
         if not isinstance(sandbox, dict):
             raise ValueError("sandbox attempt is required")
-        profile = sandbox.get("permission_profile")
+        profile = sandbox.get("launch")
         if not isinstance(profile, dict):
-            raise ValueError("permission profile is required")
-        network = profile.get("network") if profile.get("type") in ("managed", "external") else None
-        if sandbox.get("sandboxed") and network and network.get("type") in ("managed", "public"):
+            raise ValueError("sandbox launch is required")
+        network = profile.get("network") if profile.get("type") == "linux-seccomp" else None
+        if network and network.get("type") in ("managed", "public"):
             upstream = os.environ.get("SANDBOX_EGRESS_GATEWAY")
             if not upstream:
                 self.finish_start_error("sandbox-unavailable", "sandbox egress gateway is unavailable")
@@ -650,8 +665,8 @@ class Process:
                 return
         options = {"cwd": cwd, "env": env, "start_new_session": True}
         try:
-            argv = bwrap_argv(request, root, uid, gid, pids)
-        except RuntimeError as error:
+            argv = bwrap_argv(request, root, uid, gid, pids, targets, self.mount_lifetime)
+        except (RuntimeError, OSError, ValueError) as error:
             if self.egress_broker:
                 self.egress_broker.close()
             self.finish_start_error("sandbox-unavailable", str(error))
@@ -662,7 +677,13 @@ class Process:
         if os.getuid() == 0:
             options.update(user=uid, group=gid, extra_groups=[])
         if request.get("tty"):
-            master, slave = pty.openpty()
+            try:
+                master, slave = pty.openpty()
+            except OSError as error:
+                if self.egress_broker:
+                    self.egress_broker.close()
+                self.finish_start_error("start-error", str(error))
+                return
             self.pty_fd = master
             try:
                 self.process = subprocess.Popen(argv, stdin=slave, stdout=slave, stderr=slave, **options)
@@ -705,6 +726,10 @@ class Process:
         self.waiter.start()
 
     def finish_start_error(self, kind, message):
+        try:
+            self.mount_lifetime.close()
+        except OSError as error:
+            message = f"{message}; sandbox mount cleanup failed: {error}"
         if self.retained_output is not None:
             with suppress(OSError):
                 self.retained_output.close()
@@ -752,7 +777,7 @@ class Process:
             self.kill()
             # A managed command has a private PID namespace with a parent-death signal.
             # Bypassed commands share the guest namespace and require guest-wide cleanup.
-            if not self.request["sandbox"]["sandboxed"]:
+            if self.request["sandbox"]["launch"]["type"] == "none":
                 self.expire()
             code = self.process.wait()
             termination = {"type": "timeout", "timeout_ms": int(timeout * 1000)}
@@ -760,6 +785,10 @@ class Process:
             # A completed shell must not leave descendants holding pipes or running
             # without a live session. Long-lived programs run as foreground commands.
             self.kill()
+        try:
+            self.mount_lifetime.close()
+        except OSError as error:
+            termination = {"type": "start-error", "message": f"sandbox mount cleanup failed: {error}"}
         for reader in self.readers:
             reader.join(timeout=2)
         if self.retained_output is not None:
@@ -787,13 +816,16 @@ class Process:
                 }
             else:
                 violation = self.egress_broker.violation if self.egress_broker else None
-                if code != 0 and not violation and any(signature in stderr for signature in DENIAL_SIGNATURES):
+                if (
+                    self.request["sandbox"]["launch"]["type"] == "linux-seccomp"
+                    and code != 0
+                    and not violation
+                    and any(signature in stderr for signature in DENIAL_SIGNATURES)
+                ):
                     denied = next(
                         (
                             entry
-                            for entry in self.request["sandbox"]["permission_profile"]
-                            .get("file_system", {})
-                            .get("entries", [])
+                            for entry in self.request["sandbox"]["launch"].get("file_system", {}).get("entries", [])
                             if entry["access"] == "deny" and entry["path"].encode() in stderr
                         ),
                         None,
@@ -991,6 +1023,7 @@ class Runtime:
         self.workspace_edit = None
         self.workspace_edit_wait = workspace_edit_wait
         self.temp_root = pathlib.Path(temp_root) if temp_root is not None else None
+        self.targets = SyntheticMountTargets(self.root)
         self.pids = pids
         (self.root / ".home").mkdir(exist_ok=True)
         if os.getuid() == 0:
@@ -1230,6 +1263,7 @@ class Runtime:
                         self.max_timeout,
                         self.expire,
                         self.pids,
+                        self.targets,
                     ).result()
                     self.processes[process.id] = process
                     self.requests[key] = process.id
@@ -1401,7 +1435,7 @@ def main():
             except Exception as error:
                 print(f"sandbox hardening failed: {error}", file=sys.stderr, flush=True)
                 raise SystemExit(125) from error
-        os.execv("/bin/bash", ["bash", "--noprofile", "--norc", "-c", sys.argv[4]])
+        os.execvp(sys.argv[4], sys.argv[4:])
     elif sys.argv[1] == "request":
         data = sys.stdin.buffer.read(262145)
         if len(data) > 262144:

@@ -79,6 +79,7 @@ export function createToolManifests<CONTEXT extends Record<string, unknown> = Re
         executionPermit(execution),
         args,
         execution.abortSignal,
+        execution.messages,
         (command, attempt, io) => host.run(command, attempt, execution as ToolExecutionOptions<CONTEXT>, io),
       ),
     ),

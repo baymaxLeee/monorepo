@@ -81,7 +81,7 @@ class MemoryStore implements RuntimeSessionStore<SessionView> {
   }
 }
 
-test("same-execution network requests share one Interaction and one session decision", async () => {
+async function networkFixture(mode: "ask-for-approval" | "risk-based-approval") {
   const session = new StoredRuntimeSession("session", new MemoryStore());
   await session.transition({ at: "2026-12-05T00:00:00.000Z", commitId: "call" }, () =>
     transition([
@@ -120,7 +120,7 @@ test("same-execution network requests share one Interaction and one session deci
     permissions: {
       profileId: ":workspace",
       enforcement: "managed" as const,
-      authorizationMode: "ask-for-approval" as const,
+      authorizationMode: mode,
     },
   } satisfies ExecutionEnvironment;
   const execution = new SessionExecution(
@@ -131,7 +131,7 @@ test("same-execution network requests share one Interaction and one session deci
     "policy",
     ":workspace",
     "workspace",
-    "ask-for-approval",
+    mode,
     environment,
   );
   const input = {
@@ -141,7 +141,6 @@ test("same-execution network requests share one Interaction and one session deci
     action: { toolName: "bash", input: { command: "curl https://example.com" } },
     authority: {
       toolName: "bash",
-      sandboxed: true,
       permissionProfile: {
         type: "managed",
         fileSystem: { type: "restricted", entries: [] },
@@ -156,12 +155,102 @@ test("same-execution network requests share one Interaction and one session deci
   await execution.claimCallEffect({ ...input, effectInput: input.action });
   const permit = await execution.permitCallExecution(input);
   const endpoint = { environmentId: "environment", protocol: "https" as const, host: "example.com", port: 443 };
+  return { session, permit, endpoint, execution, input };
+}
+
+test("network review routes the exact running action and target to the automatic reviewer", async () => {
+  const { session, permit, endpoint } = await networkFixture("risk-based-approval");
+  const messages = [{ role: "user" as const, content: "Read the example site" }];
+  for (const outcome of ["approve", "deny"] as const) {
+    let calls = 0;
+    const result = await reviewNetworkConnection(
+      session,
+      { turnId: "turn", attemptEpoch: 1 },
+      permit,
+      endpoint,
+      AbortSignal.timeout(500),
+      {
+        messages,
+        reviewer: {
+          async review(request) {
+            calls++;
+            assert.equal(request.category, "network-access");
+            assert.deepEqual(request.action.authority, endpoint);
+            assert.equal(request.toolCallId, permit.callId);
+            assert.deepEqual(request.messages, messages);
+            return { outcome, reason: "test decision", riskLevel: "low", userAuthorization: "high" };
+          },
+        },
+      },
+    );
+    assert.equal(calls, 1);
+    assert.equal(result, outcome === "approve");
+    assert.deepEqual((await session.load()).view.interactions, {});
+  }
+});
+
+test("disconnecting the last socket cancels automatic review and a late approval grants nothing", async () => {
+  const { session, permit, endpoint } = await networkFixture("risk-based-approval");
+  const socket = new AbortController();
+  let startReview!: (signal: AbortSignal) => void;
+  const started = new Promise<AbortSignal>((resolve) => {
+    startReview = resolve;
+  });
+  let finishReview!: () => void;
+  const released = new Promise<void>((resolve) => {
+    finishReview = resolve;
+  });
+  const pending = reviewNetworkConnection(
+    session,
+    { turnId: "turn", attemptEpoch: 1 },
+    permit,
+    endpoint,
+    socket.signal,
+    {
+      messages: [],
+      reviewer: {
+        async review(_request, signal) {
+          assert.ok(signal);
+          startReview(signal);
+          await released;
+          return { outcome: "approve", reason: "late", riskLevel: "low", userAuthorization: "high" };
+        },
+      },
+    },
+  );
+  const reviewing = await started;
+  socket.abort();
+  assert.equal(await pending, false);
+  assert.equal(reviewing.aborted, true);
+  finishReview();
+  const failure = await reviewNetworkConnection(
+    session,
+    { turnId: "turn", attemptEpoch: 1 },
+    permit,
+    endpoint,
+    new AbortController().signal,
+    {
+      messages: [],
+      reviewer: {
+        async review() {
+          throw new Error("review unavailable");
+        },
+      },
+    },
+  );
+  assert.equal(failure, false);
+  assert.deepEqual((await session.load()).view.interactions, {});
+});
+
+test("same-execution network requests share one Interaction and one session decision", async () => {
+  const { session, permit, endpoint, execution, input } = await networkFixture("ask-for-approval");
   const first = reviewNetworkConnection(
     session,
     { turnId: "turn", attemptEpoch: 1 },
     permit,
     endpoint,
     new AbortController().signal,
+    { messages: [] },
   );
   const second = reviewNetworkConnection(
     session,
@@ -169,6 +258,7 @@ test("same-execution network requests share one Interaction and one session deci
     permit,
     endpoint,
     new AbortController().signal,
+    { messages: [] },
   );
   let interactionId: string | undefined;
   for (let tries = 0; tries < 20 && !interactionId; tries++) {
@@ -197,6 +287,7 @@ test("same-execution network requests share one Interaction and one session deci
       permit,
       endpoint,
       new AbortController().signal,
+      { messages: [] },
     ),
     true,
   );
@@ -215,6 +306,7 @@ test("same-execution network requests share one Interaction and one session deci
       permit,
       endpoint,
       new AbortController().signal,
+      { messages: [] },
     ),
     /no longer belongs to a running/,
   );

@@ -3,6 +3,7 @@ import type { PermissionGrantRow } from "../../protocol/session-projection/table
 import { toolPolicyFromMetadata } from "../../tools/core/manifest.js";
 import { permissionAuthoritySchema, type RequestPermissionsInput } from "../../tools/execution/request-permissions.js";
 import type { BashCommandArgs } from "../../tools/execution/shell-tools.js";
+import { firstAttemptPermissionProfile } from "../sandbox/first-attempt.js";
 import {
   compileAuthorizationMode,
   permissionProfileForAuthorizationMode,
@@ -20,8 +21,6 @@ import {
 } from "./file-access.js";
 import {
   applyAdditionalPermissions,
-  permissionProfileHasDeniedReads,
-  permissionProfileForApprovedCommand,
   validateAdditionalPermissions,
   type AdditionalPermissionProfile,
   type PermissionProfile,
@@ -68,40 +67,34 @@ export class ToolPolicy {
     });
   }
 
-  prompt(category: AuthorizationReviewKind, reason: string): ExecApprovalRequirement {
-    const disposition = this.authorization.review(category);
-    if (disposition === "allow") return allowed;
-    return { type: disposition === "prompt-user" ? "needs-human-approval" : "needs-approval", reason };
+  prompt(reason: string): ExecApprovalRequirement {
+    if (this.authorization.approvalPolicy === "never") return allowed;
+    return { type: "needs-approval", reason };
   }
 
   bash(input: BashCommandArgs) {
     const requirement = this.rules.requirement({
       sandboxPermissions: input.sandbox_permissions,
       command: input.command,
-      authorizationMode: this.mode,
+      approvalPolicy: this.authorization.approvalPolicy,
       permissionProfile: this.profile,
     });
     if (requirement.type === "forbidden") throw new Error(requirement.reason);
-    const escalated = input.sandbox_permissions === "require_escalated" && this.profile.type !== "disabled";
-    const bypass = requirement.type === "skip" && requirement.bypassSandbox;
-    if ((escalated || bypass) && this.profile.type === "external")
-      throw new Error("The executor cannot run outside the command sandbox while preserving mandatory restrictions");
-    const profile =
-      (escalated || bypass) && permissionProfileHasDeniedReads(this.profile)
-        ? permissionProfileForApprovedCommand(this.profile, this.settings.fileSystemPolicy?.immutableWriteRoots)
-        : escalated || bypass
-          ? ({ type: "disabled" } as const)
-          : this.profile;
+    const profile = firstAttemptPermissionProfile(
+      this.profile,
+      requirement,
+      input.sandbox_permissions,
+      this.settings.fileSystemPolicy?.immutableWriteRoots,
+    );
     return {
       requirement,
       proposedExecPolicyAmendment:
-        requirement.type === "needs-approval" || requirement.type === "needs-human-approval"
+        requirement.type === "needs-approval"
           ? this.rules.proposedAmendment(input.command, input.prefix_rule, input.sandbox_permissions)
           : undefined,
       authority: {
         toolName: "bash" as const,
         permissionProfile: profile,
-        sandboxed: profile.type !== "disabled",
       },
     };
   }
@@ -118,9 +111,7 @@ export class ToolPolicy {
       throw new Error("external sandbox enforcement cannot grant host file access");
     return {
       authority: { toolName, accesses, permissionProfile: permissionProfileForFileAccesses(this.profile, accesses) },
-      requirement: missing
-        ? this.prompt("file-authority", "file operation requires additional exact-path authority")
-        : allowed,
+      requirement: missing ? this.prompt("file operation requires additional exact-path authority") : allowed,
     };
   }
 
@@ -133,7 +124,7 @@ export class ToolPolicy {
       this.validate(this.profile, additional);
       if (canonicalDigest(applyAdditionalPermissions(this.profile, additional)) === canonicalDigest(this.profile))
         return allowed;
-      return this.prompt("permission-request", request.reason ?? "Additional permissions requested");
+      return this.prompt(request.reason ?? "Additional permissions requested");
     } catch (error) {
       return { type: "forbidden", reason: error instanceof Error ? error.message : "permission request failed" };
     }
@@ -141,24 +132,25 @@ export class ToolPolicy {
 
   manifest(metadata: unknown): { category: AuthorizationReviewKind; requirement: ExecApprovalRequirement } {
     const policy = toolPolicyFromMetadata(metadata);
-    if (policy?.execution === "client" || policy?.capability === "interaction")
-      return { category: "external-side-effect", requirement: allowed };
-    if (policy?.source === "mcp")
+    if (policy?.source === "mcp") {
+      // The release manifest supplies the trusted equivalent of MCP annotations.
+      const readOnly = policy.trust !== "unknown" && (policy.effect === "read" || policy.effect === "none");
+      const closedWrite = policy.trust === "closed" && ["write", "add", "update"].includes(policy.effect);
       return {
         category: "mcp-tool",
-        requirement:
-          policy.effect === "read" && policy.trust !== "unknown"
-            ? allowed
-            : this.prompt("mcp-tool", "tool may cause an external side effect"),
+        requirement: readOnly || closedWrite ? allowed : this.prompt("tool may cause an external side effect"),
       };
+    }
+    if (policy?.execution === "client" || policy?.capability === "interaction")
+      return { category: "external-side-effect", requirement: allowed };
     const category = "external-side-effect";
     if (!policy || policy.effect === "unknown" || policy.effect === "destructive")
       return {
         category,
-        requirement: this.prompt(category, "approval policy forbids unclassified or external side effects"),
+        requirement: this.prompt("approval policy forbids unclassified or external side effects"),
       };
     if (policy.trust === "open-world" && !["none", "read"].includes(policy.effect))
-      return { category, requirement: this.prompt(category, "tool acts on an open-world target") };
+      return { category, requirement: this.prompt("tool acts on an open-world target") };
     return { category, requirement: allowed };
   }
 }

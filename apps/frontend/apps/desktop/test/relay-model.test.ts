@@ -57,7 +57,12 @@ describe("Desktop inference relay model", () => {
       toolCallId: "pending",
       category: "exec-policy-rule",
       reason: "Host Docker socket",
-      action: { toolName: "bash", action: input, authority: { sandboxed: false }, policyRevision: "policy" },
+      action: {
+        toolName: "bash",
+        action: input,
+        authority: { permissionProfile: { type: "disabled" } },
+        policyRevision: "policy",
+      },
       messages: [
         { role: "user", content: "Check my local Docker version" },
         { role: "assistant", content: [{ type: "tool-call", toolCallId: "pending", toolName: "bash", input }] },

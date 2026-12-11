@@ -20,20 +20,29 @@ export function stdinRequirement(
   if (
     current.type === "managed" &&
     permissionProfileHasDeniedReads(current) &&
-    (!launch.sandboxed ||
-      previous.type !== "managed" ||
-      canonicalDigest(previous.fileSystem) !== canonicalDigest(current.fileSystem))
+    (previous.type !== "managed" || canonicalDigest(previous.fileSystem) !== canonicalDigest(current.fileSystem))
   )
     return { type: "forbidden", reason: "terminal cannot enforce current denied-read restrictions" };
   if (
     !launch.escalated &&
-    !launch.command.shell &&
-    !launch.command.login &&
-    launch.sandboxed === (current.type !== "disabled") &&
     canonicalDigest(previous) === canonicalDigest(current) &&
     canonicalDigest(previous) === canonicalDigest(policy.baseline)
   )
     return allowed;
+  const reason = "terminal input requires approval for its retained launch permissions";
+  const requirement = policy.prompt(reason);
+  if (requirement.type === "skip") return requirement;
   if (stdin.includes("\0")) return { type: "forbidden", reason: "terminal input contains a NUL byte" };
-  return policy.prompt("terminal-input", "terminal input requires approval for its retained launch permissions");
+  const reviewDetails = {
+    input: stdin,
+    session_id: terminal.retainedSessionId,
+    cwd: launch.command.workdir,
+    launchProfile: previous,
+    currentProfile: current,
+  };
+  // The size limit applies to escaped input, retained authority
+  // and the reason. The original launch command has its own context budget.
+  if (Buffer.byteLength(JSON.stringify(reviewDetails, null, 2)) + Buffer.byteLength(reason) > 8_000)
+    return { type: "forbidden", reason: "terminal input and permission details are too large to review safely" };
+  return requirement;
 }

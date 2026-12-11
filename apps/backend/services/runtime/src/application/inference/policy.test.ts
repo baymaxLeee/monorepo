@@ -125,7 +125,7 @@ test("relay forwards a constrained structured response format", async () => {
     name: "approval_review",
     schema: {
       type: "object",
-      properties: { outcome: { type: "string", enum: ["approve", "deny", "escalate"] } },
+      properties: { outcome: { type: "string", enum: ["allow", "deny"] } },
       required: ["outcome"],
       additionalProperties: false,
     },

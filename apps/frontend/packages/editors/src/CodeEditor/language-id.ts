@@ -1,5 +1,4 @@
-// Codex Desktop 26.1201.41126, webview module lCie. Keep file detection
-// separate from grammar loading so every consumer observes the same language ID.
+// Resolve the language ID without loading its grammar.
 export const CODEX_EXTENSIONS_BY_LANGUAGE = {
   bash: ["sh", "zsh", "bash"],
   c: ["c"],

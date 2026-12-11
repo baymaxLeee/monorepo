@@ -49,14 +49,13 @@ test(
     let processId = 0;
     const sandbox = (network = false) => ({
       attempt: 1 as const,
-      sandboxed: true,
-      permission_profile: {
-        type: "managed" as const,
+      launch: {
+        type: "linux-seccomp" as const,
         file_system: {
-          type: "restricted" as const,
+          root: "read" as const,
           entries: [
-            { path: "/", access: "read" as const },
             { path: "/workspace", access: "write" as const },
+            { path: "/tmp", access: "write" as const },
             { path: "/workspace/sources", access: "read" as const },
             { path: "/run/control", access: "deny" as const },
             { path: "/run/egress", access: "deny" as const },
@@ -77,7 +76,7 @@ test(
     const start = (script: string, extra: { tty?: boolean; yield_time_ms?: number; timeout_ms?: number } = {}) =>
       client.start(id, {
         scope: activeScope,
-        command: script,
+        command: ["/bin/bash", "-c", script],
         request_id: randomUUID(),
         workdir: "/workspace/work",
         env: {},
@@ -92,6 +91,37 @@ test(
       id = session.id;
       t.diagnostic(`warm-image allocation: ${Math.round(performance.now() - startAt)}ms; runtime=${config.runtime}`);
       assert.equal((await client.create(scope)).id, id);
+      await t.test("argv boundaries, offline helper and workspace metadata reach the real Linux executor", async () => {
+        const policy = sandbox();
+        policy.launch.file_system.entries.push({ path: "/workspace/work/.codex", access: "read" });
+        const args = ["printf", "%s", 'argument with spaces and "$HOME"'];
+        const request = {
+          scope,
+          env: {},
+          workdir: "/workspace/work",
+          tty: false,
+          yield_time_ms: 5000,
+          timeout_ms: 10000,
+          sandbox: { ...policy, launch: { ...policy.launch, network: null } },
+        };
+        const exact = await client.start(id, { ...request, request_id: randomUUID(), command: args });
+        assert.equal(exitCode(exact), 0, exact.stderr);
+        assert.equal(exact.stdout, args[2]);
+        const helper = await client.start(id, {
+          ...request,
+          request_id: randomUUID(),
+          command: [
+            "/bin/bash",
+            "-c",
+            'test -z "$HTTP_PROXY" && test -d .codex && ! touch .codex/probe && python3 -c "import socket; socket.socket()"',
+          ],
+        });
+        assert.notEqual(exitCode(helper), 0);
+        assert.match(helper.stderr, /Read-only file system|Permission denied/iu);
+        assert.match(helper.stderr, /Operation not permitted/iu);
+        const cleanup = await start("test ! -e .codex");
+        assert.equal(exitCode(cleanup), 0, cleanup.stderr);
+      });
       const streamed = await start("sleep 0.3; printf finished; exit 7", { yield_time_ms: 0 });
       assert.equal(streamed.termination, null);
       const terminal = await client.write(id, streamed.session_id, {
@@ -136,7 +166,7 @@ test(
         client.start(id, {
           scope: { ...scope, run_id: "other" },
           request_id: "foreign",
-          command: "true",
+          command: ["/bin/bash", "-c", "true"],
           workdir: "/workspace/work",
           env: {},
           tty: false,
@@ -148,7 +178,7 @@ test(
       const request = {
         scope,
         request_id: "once",
-        command: "echo once >> once",
+        command: ["/bin/bash", "-c", "echo once >> once"],
         workdir: "/workspace/work",
         env: {},
         tty: false,
@@ -173,7 +203,7 @@ test(
       assert.equal(exitCode(continued), 0);
       const pipe = await client.start(id, {
         ...request,
-        command: "cat",
+        command: ["/bin/bash", "-c", "cat"],
         request_id: randomUUID(),
         sandbox: sandbox(),
         binary_io: true,
@@ -214,7 +244,11 @@ test(
             env: {},
             workdir: "/workspace/work",
             tty: false,
-            command: `echo once >> ${marker}; curl -fsS --max-time 15 ${protocol}://example.com -o /dev/null -w '%{http_code}'`,
+            command: [
+              "/bin/bash",
+              "-c",
+              `echo once >> ${marker}; curl -fsS --max-time 15 ${protocol}://example.com -o /dev/null -w '%{http_code}'`,
+            ],
             yield_time_ms: 10_000,
             timeout_ms: 20_000,
             sandbox: { ...sandbox(), review_network: true },
@@ -254,9 +288,12 @@ test(
           env: {},
           workdir: "/workspace/work",
           tty: false,
-          command:
+          command: [
+            "/bin/bash",
+            "-c",
             "curl -fsS --max-time 15 https://example.com -o /dev/null -w 200 & " +
-            "curl -fsS --max-time 15 https://example.com -o /dev/null -w 200 & wait",
+              "curl -fsS --max-time 15 https://example.com -o /dev/null -w 200 & wait",
+          ],
           yield_time_ms: 10_000,
           timeout_ms: 20_000,
           sandbox: { ...sandbox(), review_network: true },
@@ -292,7 +329,7 @@ test(
       const alive = await replacement.process(id, scope, {
         op: "start",
         request_id: "replacement",
-        command: "cat x",
+        command: ["/bin/bash", "-c", "cat x"],
         workdir: "/workspace/work",
         env: {},
         tty: false,

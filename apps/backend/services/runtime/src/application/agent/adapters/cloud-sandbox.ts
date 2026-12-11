@@ -6,6 +6,10 @@ import {
   type SandboxAttemptResult,
   type ProcessIO,
   ProcessManager,
+  SandboxManager,
+  prepareLinuxFileSystem,
+  type SandboxOperation,
+  type NetworkSandboxPolicy,
   workspaceMediaType,
   compilePermissionProfile,
   type PermissionProfile,
@@ -86,46 +90,60 @@ function appendProcessOutput(
   target.outputMetadata.stderr.truncated ||= retention.stderr_truncated ?? process.truncated;
 }
 
-function transportSandboxAttempt(attempt: SandboxAttempt) {
-  const network = (profile: Extract<PermissionProfile, { type: "managed" | "external" }>) => {
-    if (profile.network.type === "public") {
-      return { type: "public" as const, environment_id: attempt.environmentId };
-    }
+const sandboxManager = new SandboxManager("linux-seccomp", "/tmp");
+
+function wrapLinuxCommand(
+  attempt: SandboxAttempt,
+  operation: SandboxOperation,
+  options: {
+    command: string;
+    workingDirectory?: string;
+    shell?: string;
+    login?: boolean;
+    env?: Record<string, string>;
+  },
+) {
+  const shell = options.shell ?? "/bin/bash";
+  const argv =
+    options.shell || options.login
+      ? [shell, options.login ? "-lc" : "-c", options.command]
+      : [shell, "--noprofile", "--norc", "-c", options.command];
+  const wrapped = sandboxManager.transform(attempt.permissionProfile, {
+    operation,
+    command: argv,
+    env: options.env ?? {},
+    cwd: options.workingDirectory ?? "/workspace/work",
+  });
+  const launch = wrapped.sandbox;
+  const network = (policy: NetworkSandboxPolicy) => {
+    if (policy.type === "public") return { type: "public" as const, environment_id: attempt.environmentId };
     return {
       type: "managed" as const,
       environment_id: attempt.environmentId,
-      endpoints: profile.network.endpoints.map((endpoint) => {
-        if (endpoint.environmentId !== attempt.environmentId) {
+      endpoints: policy.endpoints.map((endpoint) => {
+        if (endpoint.environmentId !== attempt.environmentId)
           throw new Error("network endpoint belongs to a different execution environment");
-        }
         return { host: endpoint.host, port: endpoint.port, protocol: endpoint.protocol };
       }),
     };
   };
   return {
-    attempt: attempt.attempt,
-    sandboxed: attempt.sandboxed,
-    ...(attempt.reviewNetwork ? { review_network: true as const } : {}),
-    permission_profile:
-      attempt.permissionProfile.type === "managed"
-        ? {
-            type: "managed" as const,
-            file_system:
-              attempt.permissionProfile.fileSystem.type === "unrestricted"
-                ? { type: "unrestricted" as const }
-                : {
-                    type: "restricted" as const,
-                    entries: attempt.permissionProfile.fileSystem.entries.map((entry) => ({ ...entry })),
-                  },
-            network: network(attempt.permissionProfile),
-          }
-        : attempt.permissionProfile.type === "external"
-          ? {
-              type: "external" as const,
-              network: network(attempt.permissionProfile),
-            }
-          : { type: "disabled" as const },
-    process: { process_id: attempt.process.processId, entry_id: attempt.process.entryId },
+    command: wrapped.command,
+    workdir: wrapped.cwd,
+    env: wrapped.env,
+    sandbox: {
+      attempt: attempt.attempt,
+      ...(attempt.reviewNetwork && launch.type !== "none" && launch.network ? { review_network: true as const } : {}),
+      launch:
+        launch.type === "none"
+          ? launch
+          : {
+              type: launch.type,
+              file_system: prepareLinuxFileSystem(launch.fileSystem),
+              network: launch.network && network(launch.network),
+            },
+      process: { process_id: attempt.process.processId, entry_id: attempt.process.entryId },
+    },
   };
 }
 
@@ -194,7 +212,7 @@ export class RunSandbox implements Experimental_SandboxSession {
     private readonly deps: SandboxDependencies = defaults,
     ownerSignal?: AbortSignal,
     private helperPermissionProfile: PermissionProfile = compilePermissionProfile(":workspace", {
-      workspaceRoot: "/workspace",
+      workspaceRoots: ["/workspace", "/workspace/work"],
     }).profile,
     private readonly helperProcesses: ProcessManager = new ProcessManager(),
   ) {
@@ -385,6 +403,7 @@ export class RunSandbox implements Experimental_SandboxSession {
       timeoutMs?: number;
       abortSignal?: AbortSignal;
     },
+    operation: SandboxOperation = "command",
   ): Promise<SandboxAttemptResult> {
     const attemptSignal = options.abortSignal
       ? AbortSignal.any([attempt.abortSignal, options.abortSignal])
@@ -396,12 +415,7 @@ export class RunSandbox implements Experimental_SandboxSession {
       const process = await client.start(
         session.id,
         {
-          command:
-            options.shell || options.login
-              ? `exec ${shellQuote(options.shell ?? "/bin/bash")} ${options.login ? "-lc" : "-c"} ${shellQuote(options.command)}`
-              : options.command,
-          workdir: options.workingDirectory ?? "/workspace/work",
-          env: options.env ?? {},
+          ...wrapLinuxCommand(attempt, operation, options),
           tty: options.io?.tty ?? false,
           retain_output: Boolean(options.io),
           yield_time_ms: options.io ? (attempt.reviewNetwork ? 250 : 0) : 10_000,
@@ -412,7 +426,6 @@ export class RunSandbox implements Experimental_SandboxSession {
               : { timeout_ms: 120_000 }),
           scope: this.scope,
           request_id: randomBytes(16).toString("hex"),
-          sandbox: transportSandboxAttempt(attempt),
         },
         signal,
       );
@@ -549,24 +562,28 @@ export class RunSandbox implements Experimental_SandboxSession {
     throw new Error("Sandbox returned an unknown process termination.");
   }
 
-  private async runHelper(options: {
-    command: string;
-    workingDirectory?: string;
-    env?: Record<string, string>;
-    timeoutMs?: number;
-    abortSignal?: AbortSignal;
-  }): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+  private async runHelper(
+    options: {
+      command: string;
+      workingDirectory?: string;
+      env?: Record<string, string>;
+      timeoutMs?: number;
+      abortSignal?: AbortSignal;
+    },
+    operation: SandboxOperation = "file-system-helper",
+    permissionProfile = this.helperPermissionProfile,
+  ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
     return this.helperProcesses.run(async (identity, abortSignal) => {
       const result = await this.runAttempt(
         {
           attempt: 1,
           environmentId: "cloud",
-          sandboxed: this.helperPermissionProfile.type !== "disabled",
-          permissionProfile: this.helperPermissionProfile,
+          permissionProfile,
           process: identity,
           abortSignal,
         },
         options,
+        operation,
       );
       switch (result.type) {
         case "exit":
@@ -590,32 +607,36 @@ export class RunSandbox implements Experimental_SandboxSession {
     timeoutMs?: number;
     abortSignal?: AbortSignal;
   }): Promise<{ exitCode: number; stdout: string; stderr: string }> {
-    return this.runHelper(options);
+    return this.runHelper(options, "command");
   }
 
-  private checkFileAccess(relative: string, access: "read" | "write") {
+  private checkFileAccess(relative: string, access: "read" | "write", profile = this.helperPermissionProfile) {
     const path = `/workspace/${relative}`;
-    if (permissionProfileFileAccess(this.helperPermissionProfile, { path, access }) !== "allowed") {
+    if (permissionProfileFileAccess(profile, { path, access }) !== "allowed") {
       throw new Error(`The active permission profile does not grant ${access} access to ${path}.`);
     }
   }
 
-  async readFile(options: { path: string; abortSignal?: AbortSignal }) {
+  async readFile(options: { path: string; permissionProfile?: PermissionProfile; abortSignal?: AbortSignal }) {
     const relative = sandboxRelativePath(options.path);
-    this.checkFileAccess(relative, "read");
+    this.checkFileAccess(relative, "read", options.permissionProfile);
     const absolute = `/workspace/${relative}`;
-    const check = await this.runHelper({
-      command: `test -f ${shellQuote(absolute)}`,
-      workingDirectory: "/workspace/work",
-      abortSignal: options.abortSignal,
-    });
+    const check = await this.runHelper(
+      {
+        command: `test -f ${shellQuote(absolute)}`,
+        workingDirectory: "/workspace/work",
+        abortSignal: options.abortSignal,
+      },
+      "file-system-helper",
+      options.permissionProfile,
+    );
     if (check.exitCode === 1) return null;
     if (check.exitCode !== 0) throw new Error(check.stderr || `Could not inspect sandbox file ${absolute}.`);
     const session = await this.ensure(options.abortSignal);
     return this.deps.sandbox().download(session.id, this.scope, relative, this.operationSignal(options.abortSignal));
   }
 
-  async readBinaryFile(options: { path: string; abortSignal?: AbortSignal }) {
+  async readBinaryFile(options: { path: string; permissionProfile?: PermissionProfile; abortSignal?: AbortSignal }) {
     const body = await this.readFile(options);
     return body ? new Uint8Array(await new Response(body).arrayBuffer()) : null;
   }
@@ -647,7 +668,7 @@ export class RunSandbox implements Experimental_SandboxSession {
       .join("\n");
   }
 
-  async readTextSnapshot(options: { path: string; abortSignal?: AbortSignal }) {
+  async readTextSnapshot(options: { path: string; permissionProfile?: PermissionProfile; abortSignal?: AbortSignal }) {
     const bytes = await this.readBinaryFile(options);
     if (!bytes) return null;
     if (bytes.byteLength > 2 * 1024 * 1024) {
@@ -696,6 +717,7 @@ export class RunSandbox implements Experimental_SandboxSession {
 
   async writeTextFileConditional(options: {
     path: string;
+    permissionProfile?: PermissionProfile;
     content: string;
     mode: "create" | "overwrite";
     expectedSha256?: string;
@@ -704,6 +726,7 @@ export class RunSandbox implements Experimental_SandboxSession {
     const bytes = new TextEncoder().encode(options.content);
     if (bytes.byteLength > 2 * 1024 * 1024) throw new Error("File content exceeds the 2 MiB direct-edit limit.");
     const relative = writableSandboxPath(options.path);
+    this.checkFileAccess(relative, "write", options.permissionProfile);
     const session = await this.ensure(options.abortSignal);
     await this.deps
       .sandbox()
@@ -724,8 +747,14 @@ export class RunSandbox implements Experimental_SandboxSession {
     };
   }
 
-  async deleteTextFile(options: { path: string; expectedSha256: string; abortSignal?: AbortSignal }) {
+  async deleteTextFile(options: {
+    path: string;
+    expectedSha256: string;
+    permissionProfile?: PermissionProfile;
+    abortSignal?: AbortSignal;
+  }) {
     const relative = writableSandboxPath(options.path);
+    this.checkFileAccess(relative, "write", options.permissionProfile);
     const session = await this.ensure(options.abortSignal);
     await this.deps
       .sandbox()
@@ -864,7 +893,6 @@ rm -- ${shellQuote(absolute)}`,
     const attempt: SandboxAttempt = {
       attempt: 1,
       environmentId: "cloud",
-      sandboxed: this.helperPermissionProfile.type !== "disabled",
       permissionProfile: this.helperPermissionProfile,
       process: identity,
       abortSignal: controller.signal,
@@ -879,9 +907,7 @@ rm -- ${shellQuote(absolute)}`,
       process = await client.start(
         session.id,
         {
-          command: options.command,
-          workdir: options.workingDirectory ?? "/workspace/work",
-          env: options.env ?? {},
+          ...wrapLinuxCommand(attempt, "command", options),
           tty: false,
           binary_io: true,
           pipe_stdin: options.stdin === true,
@@ -889,7 +915,6 @@ rm -- ${shellQuote(absolute)}`,
           timeout_ms: 120_000,
           scope: this.scope,
           request_id: randomBytes(16).toString("hex"),
-          sandbox: transportSandboxAttempt(attempt),
         },
         signal,
       );

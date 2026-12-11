@@ -15,7 +15,9 @@ const context = {
   attemptEpoch: "1",
 };
 const bytes = Uint8Array.from([0, 255, 1, 128, 10]);
-const permissionProfile = compilePermissionProfile(":workspace", { workspaceRoot: "/workspace" }).profile;
+const permissionProfile = compilePermissionProfile(":workspace", {
+  workspaceRoots: ["/workspace", "/workspace/work"],
+}).profile;
 function sessionFile(overrides: Partial<SessionFile> = {}): SessionFile {
   return {
     id: "source",
@@ -45,7 +47,6 @@ function attempt(): SandboxAttempt {
   return {
     attempt: 1,
     environmentId: "cloud",
-    sandboxed: true,
     permissionProfile,
     process: { processId, entryId: `cloud-test-${processId}` },
     abortSignal: new AbortController().signal,
@@ -683,15 +684,40 @@ test("official SDK file methods preserve bytes and keep source snapshots read-on
   await run.dispose();
 });
 
+test("a full-access file helper keeps file authority while binding no network route", async () => {
+  const f = fixture();
+  const run = new RunSandbox(context, f.deps);
+  run.setHelperPermissionProfile({ type: "disabled" });
+  f.client.start = async (_id, input) => {
+    assert.deepEqual(input.sandbox.launch, {
+      type: "linux-seccomp",
+      file_system: { root: "write", entries: [] },
+      network: null,
+    });
+    assert.equal(input.sandbox.review_network, undefined);
+    return {
+      session_id: "helper",
+      stdout: "",
+      stderr: "",
+      stdout_offset: 0,
+      stderr_offset: 0,
+      truncated: false,
+      termination: { type: "exit", exit_code: 0 },
+    };
+  };
+  assert.deepEqual(await run.readBinaryFile({ path: "/workspace/work/data.bin" }), bytes);
+  await run.dispose();
+});
+
 test("file existence checks use the portable test operand form", async () => {
   const f = fixture();
   f.client.start = async (_id, input) => ({
     session_id: "portable-test",
     stdout: "",
-    stderr: input.command.includes("test -f --") ? "test: --: binary operator expected" : "",
-    termination: { type: "exit", exit_code: input.command.includes("test -f --") ? 2 : 0 },
+    stderr: input.command.at(-1)?.includes("test -f --") ? "test: --: binary operator expected" : "",
+    termination: { type: "exit", exit_code: input.command.at(-1)?.includes("test -f --") ? 2 : 0 },
     stdout_offset: 0,
-    stderr_offset: input.command.includes("test -f --") ? 32 : 0,
+    stderr_offset: input.command.at(-1)?.includes("test -f --") ? 32 : 0,
     truncated: false,
   });
   const run = new RunSandbox(context, f.deps);

@@ -1,22 +1,14 @@
 import type { ModelMessage } from "ai";
 
-import type { AuthorizationMode, AuthorizationReviewKind } from "../policy/authorization-mode.js";
+import {
+  compileAuthorizationMode,
+  type AuthorizationMode,
+  type AuthorizationReviewKind,
+} from "../policy/authorization-mode.js";
 import type { ExecApprovalRequirement } from "../policy/exec-policy.js";
 import type { ApprovalReviewer, ApprovalReviewRequest } from "./reviewer.js";
 
 type ReviewStatus = { type: "not-applicable" | "approved" | "denied" | "user-approval"; reason?: string };
-function approvalStatus(requirement: ExecApprovalRequirement): ReviewStatus {
-  switch (requirement.type) {
-    case "skip":
-      return { type: "not-applicable" };
-    case "needs-approval":
-    case "needs-human-approval":
-      return { type: "user-approval" as const, ...(requirement.reason ? { reason: requirement.reason } : {}) };
-    case "forbidden":
-      return { type: "denied" as const, reason: requirement.reason };
-  }
-}
-
 export async function reviewAction(
   mode: AuthorizationMode,
   reviewer: ApprovalReviewer | undefined,
@@ -25,17 +17,26 @@ export async function reviewAction(
   messages: readonly ModelMessage[],
   category: AuthorizationReviewKind,
   requirement: ExecApprovalRequirement,
+  signal?: AbortSignal,
 ): Promise<ReviewStatus> {
-  if (requirement.type !== "needs-approval" || mode !== "risk-based-approval" || !reviewer)
-    return approvalStatus(requirement);
+  if (requirement.type === "skip") return { type: "not-applicable" };
+  if (requirement.type === "forbidden") return { type: "denied", reason: requirement.reason };
+  const preset = compileAuthorizationMode(mode);
+  if (preset.approvalPolicy === "never") return { type: "denied", reason: "required approval is disabled" };
+  if (requirement.type === "needs-human-approval" || preset.approvalsReviewer === "user")
+    return { type: "user-approval", reason: requirement.reason ?? undefined };
+  if (!reviewer) return { type: "denied", reason: "automatic risk reviewer is unavailable" };
   const reviewed = await reviewer
-    .review({
-      toolCallId,
-      category,
-      reason: requirement.reason ?? "operation requires approval",
-      action,
-      messages,
-    })
+    .review(
+      {
+        toolCallId,
+        category,
+        reason: requirement.reason ?? "operation requires approval",
+        action,
+        messages,
+      },
+      signal,
+    )
     .catch((error: unknown) => ({
       outcome: "error" as const,
       reason: `reviewer invocation for ${toolCallId} failed (${error instanceof Error ? error.name : "unknown error"})`,
@@ -45,8 +46,6 @@ export async function reviewAction(
       return { type: "approved" as const, reason: reviewed.reason };
     case "deny":
       return { type: "denied" as const, reason: reviewed.reason };
-    case "escalate":
-      return { type: "user-approval" as const, reason: reviewed.reason };
     case "error":
       return { type: "denied" as const, reason: `automatic risk review failed: ${reviewed.reason}` };
   }

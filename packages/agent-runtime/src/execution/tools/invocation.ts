@@ -1,3 +1,5 @@
+import type { ModelMessage } from "ai";
+
 import { canonicalDigest, frozenSnapshot } from "../../protocol/canonical.js";
 import { commandForPolicy, type BashArgs, type BashCommandArgs } from "../../tools/execution/shell-tools.js";
 import { assertPermittedAction, type ExecutionPermit } from "../authorization/permit.js";
@@ -13,6 +15,7 @@ export type NetworkConnectionReview = (
   permit: ExecutionPermit,
   endpoint: NetworkEndpointAuthority,
   signal: AbortSignal,
+  messages: readonly ModelMessage[],
 ) => Promise<boolean>;
 
 /** Dispatches a claimed Effect to host I/O with the authority bound to its permit. */
@@ -44,7 +47,6 @@ export class ToolInvocation {
       !authority ||
       typeof authority !== "object" ||
       (authority as { toolName?: unknown }).toolName !== "bash" ||
-      typeof (authority as { sandboxed?: unknown }).sandboxed !== "boolean" ||
       !(authority as { permissionProfile?: unknown }).permissionProfile
     ) {
       throw new Error("frozen Bash authority is invalid");
@@ -56,6 +58,7 @@ export class ToolInvocation {
     permit: ExecutionPermit,
     args: BashArgs,
     signal: AbortSignal | undefined,
+    messages: readonly ModelMessage[],
     execute: (command: BashCommandArgs, attempt: SandboxAttempt, io: ProcessIO) => Promise<SandboxAttemptResult>,
   ) {
     this.assertOpen();
@@ -89,9 +92,8 @@ export class ToolInvocation {
             ...command,
             workdir: command.workdir ?? this.workingDirectory,
           }),
-          sandboxed: authority.sandboxed,
           permissionProfile: authority.permissionProfile,
-          escalated: !authority.sandboxed && this.currentProfile().type !== "disabled",
+          escalated: authority.permissionProfile.type === "disabled" && permit.authorizationMode !== "full-access",
         },
       },
       (io) =>
@@ -108,10 +110,10 @@ export class ToolInvocation {
                     permit,
                     endpoint,
                     AbortSignal.any([abortSignal, io.signal, socketSignal, ...(signal ? [signal] : [])]),
+                    messages,
                   );
                   return io.holdForReview ? io.holdForReview(review) : review;
                 }),
-              sandboxed: authority.sandboxed,
               permissionProfile: authority.permissionProfile,
               process,
               abortSignal: AbortSignal.any([abortSignal, io.signal, ...(signal ? [signal] : [])]),

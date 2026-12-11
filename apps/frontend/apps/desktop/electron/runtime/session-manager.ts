@@ -467,7 +467,7 @@ export class DesktopSessionManager {
     const profile = compilePermissionProfile(
       permissionProfileIdForAuthorizationMode(sessionSnapshot.authorizationMode),
       {
-        workspaceRoot: sessionSnapshot.workspace,
+        workspaceRoots: [sessionSnapshot.workspace],
       },
     ).profile;
     return this.workspaces.access(sessionSnapshot.workspace, (workspace) =>

@@ -65,7 +65,7 @@ function propose(call: ToolPlanInput, input: unknown, policy: ToolPolicy, comman
       proposedExecPolicyAmendment,
       action: original,
       prompt: command.justification,
-      category: requirement.type === "needs-human-approval" ? "dangerous-command" : "exec-policy-rule",
+      category: "exec-policy-rule",
     };
   }
   if (toolName === "read_file" || toolName === "write_file" || toolName === "apply_patch")
@@ -145,7 +145,9 @@ export async function planToolCall(
             interactionId: `approval_${canonicalDigest({ action, authority, callId, policyRevision })}`,
             request: canonicalApprovalRequest(
               [candidate.prompt ?? status.reason ?? `Allow ${toolName}?`, ...(candidate.details ?? [])].join("\n"),
-              candidate.proposedExecPolicyAmendment,
+              candidate.requirement.type === "needs-human-approval" || candidate.category === "terminal-input"
+                ? "once"
+                : candidate.proposedExecPolicyAmendment,
             ),
           }
         : { type: "deny", policy: policyRevision, reason: status.reason ?? "tool execution denied by policy" };

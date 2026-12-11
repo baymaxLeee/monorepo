@@ -968,152 +968,143 @@
                   }
                 ]
               },
-              "sandboxed": {
-                "type": "boolean"
-              },
               "review_network": {
                 "type": "boolean",
                 "const": true
               },
-              "permission_profile": {
+              "launch": {
                 "oneOf": [
                   {
                     "type": "object",
                     "properties": {
                       "type": {
                         "type": "string",
-                        "const": "managed"
+                        "const": "linux-seccomp"
                       },
                       "file_system": {
-                        "oneOf": [
-                          {
-                            "type": "object",
-                            "properties": {
-                              "type": {
-                                "type": "string",
-                                "const": "restricted"
-                              },
-                              "entries": {
-                                "maxItems": 64,
-                                "type": "array",
-                                "items": {
-                                  "type": "object",
-                                  "properties": {
-                                    "path": {
-                                      "type": "string",
-                                      "minLength": 1,
-                                      "maxLength": 4096
-                                    },
-                                    "access": {
-                                      "type": "string",
-                                      "enum": [
-                                        "read",
-                                        "write",
-                                        "deny"
-                                      ]
-                                    }
-                                  },
-                                  "required": [
-                                    "path",
-                                    "access"
-                                  ],
-                                  "additionalProperties": false
-                                }
-                              }
-                            },
-                            "required": [
-                              "type",
-                              "entries"
-                            ],
-                            "additionalProperties": false
+                        "type": "object",
+                        "properties": {
+                          "root": {
+                            "type": "string",
+                            "enum": [
+                              "none",
+                              "read",
+                              "write"
+                            ]
                           },
-                          {
-                            "type": "object",
-                            "properties": {
-                              "type": {
-                                "type": "string",
-                                "const": "unrestricted"
-                              }
-                            },
-                            "required": [
-                              "type"
-                            ],
-                            "additionalProperties": false
+                          "entries": {
+                            "maxItems": 64,
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "path": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 4096
+                                },
+                                "access": {
+                                  "type": "string",
+                                  "enum": [
+                                    "read",
+                                    "write",
+                                    "deny"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "path",
+                                "access"
+                              ],
+                              "additionalProperties": false
+                            }
                           }
-                        ]
+                        },
+                        "required": [
+                          "root",
+                          "entries"
+                        ],
+                        "additionalProperties": false
                       },
                       "network": {
-                        "oneOf": [
+                        "anyOf": [
                           {
-                            "type": "object",
-                            "properties": {
-                              "type": {
-                                "type": "string",
-                                "const": "managed"
-                              },
-                              "environment_id": {
-                                "type": "string",
-                                "minLength": 1,
-                                "maxLength": 128
-                              },
-                              "endpoints": {
-                                "maxItems": 64,
-                                "type": "array",
-                                "items": {
-                                  "type": "object",
-                                  "properties": {
-                                    "host": {
-                                      "type": "string",
-                                      "minLength": 1,
-                                      "maxLength": 253
-                                    },
-                                    "port": {
-                                      "type": "integer",
-                                      "minimum": 1,
-                                      "maximum": 65535
-                                    },
-                                    "protocol": {
-                                      "type": "string",
-                                      "enum": [
-                                        "http",
-                                        "https"
-                                      ]
-                                    }
+                            "oneOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "type": {
+                                    "type": "string",
+                                    "const": "managed"
                                   },
-                                  "required": [
-                                    "host",
-                                    "port",
-                                    "protocol"
-                                  ],
-                                  "additionalProperties": false
-                                }
+                                  "environment_id": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 128
+                                  },
+                                  "endpoints": {
+                                    "maxItems": 64,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "host": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 253
+                                        },
+                                        "port": {
+                                          "type": "integer",
+                                          "minimum": 1,
+                                          "maximum": 65535
+                                        },
+                                        "protocol": {
+                                          "type": "string",
+                                          "enum": [
+                                            "http",
+                                            "https"
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "host",
+                                        "port",
+                                        "protocol"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "environment_id",
+                                  "endpoints"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "type": {
+                                    "type": "string",
+                                    "const": "public"
+                                  },
+                                  "environment_id": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 128
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "environment_id"
+                                ],
+                                "additionalProperties": false
                               }
-                            },
-                            "required": [
-                              "type",
-                              "environment_id",
-                              "endpoints"
-                            ],
-                            "additionalProperties": false
+                            ]
                           },
                           {
-                            "type": "object",
-                            "properties": {
-                              "type": {
-                                "type": "string",
-                                "const": "public"
-                              },
-                              "environment_id": {
-                                "type": "string",
-                                "minLength": 1,
-                                "maxLength": 128
-                              }
-                            },
-                            "required": [
-                              "type",
-                              "environment_id"
-                            ],
-                            "additionalProperties": false
+                            "type": "null"
                           }
                         ]
                       }
@@ -1130,100 +1121,11 @@
                     "properties": {
                       "type": {
                         "type": "string",
-                        "const": "disabled"
+                        "const": "none"
                       }
                     },
                     "required": [
                       "type"
-                    ],
-                    "additionalProperties": false
-                  },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "type": {
-                        "type": "string",
-                        "const": "external"
-                      },
-                      "network": {
-                        "oneOf": [
-                          {
-                            "type": "object",
-                            "properties": {
-                              "type": {
-                                "type": "string",
-                                "const": "managed"
-                              },
-                              "environment_id": {
-                                "type": "string",
-                                "minLength": 1,
-                                "maxLength": 128
-                              },
-                              "endpoints": {
-                                "maxItems": 64,
-                                "type": "array",
-                                "items": {
-                                  "type": "object",
-                                  "properties": {
-                                    "host": {
-                                      "type": "string",
-                                      "minLength": 1,
-                                      "maxLength": 253
-                                    },
-                                    "port": {
-                                      "type": "integer",
-                                      "minimum": 1,
-                                      "maximum": 65535
-                                    },
-                                    "protocol": {
-                                      "type": "string",
-                                      "enum": [
-                                        "http",
-                                        "https"
-                                      ]
-                                    }
-                                  },
-                                  "required": [
-                                    "host",
-                                    "port",
-                                    "protocol"
-                                  ],
-                                  "additionalProperties": false
-                                }
-                              }
-                            },
-                            "required": [
-                              "type",
-                              "environment_id",
-                              "endpoints"
-                            ],
-                            "additionalProperties": false
-                          },
-                          {
-                            "type": "object",
-                            "properties": {
-                              "type": {
-                                "type": "string",
-                                "const": "public"
-                              },
-                              "environment_id": {
-                                "type": "string",
-                                "minLength": 1,
-                                "maxLength": 128
-                              }
-                            },
-                            "required": [
-                              "type",
-                              "environment_id"
-                            ],
-                            "additionalProperties": false
-                          }
-                        ]
-                      }
-                    },
-                    "required": [
-                      "type",
-                      "network"
                     ],
                     "additionalProperties": false
                   }
@@ -1252,16 +1154,18 @@
             },
             "required": [
               "attempt",
-              "sandboxed",
-              "permission_profile",
+              "launch",
               "process"
             ],
             "additionalProperties": false
           },
           "command": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 65536
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 65536
+            }
           },
           "workdir": {
             "default": "/workspace/work",

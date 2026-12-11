@@ -30,7 +30,7 @@ Federation remote. Browser product UI remains in Platform/Chat.
   personal installs under authenticated identity scope and pass platform choices
   to Admin.
 - Persist local history atomically outside workspaces. Managed shell/file
-  execution uses Seatbelt; `full-access` follows the shared Codex-compatible
+  execution uses Seatbelt; `full-access` follows the shared
   disabled profile and launches natively as the current user. Both paths retain
   process ownership and clean descendants on cancellation or parent death. Linux
   and Windows refuse local execution.

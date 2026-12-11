@@ -24,27 +24,27 @@ const networkPolicySchema = z.discriminatedUnion("type", [
     .strict(),
   z.object({ type: z.literal("public"), environment_id: identity }).strict(),
 ]);
-export const permissionProfileSchema = z.discriminatedUnion("type", [
+const linuxLaunchSchema = z.discriminatedUnion("type", [
   z
     .object({
-      type: z.literal("managed"),
-      file_system: z.discriminatedUnion("type", [
-        z.object({ type: z.literal("restricted"), entries: z.array(fileSystemEntrySchema).max(64) }).strict(),
-        z.object({ type: z.literal("unrestricted") }).strict(),
-      ]),
-      network: networkPolicySchema,
+      type: z.literal("linux-seccomp"),
+      file_system: z
+        .object({
+          root: z.enum(["none", "read", "write"]),
+          entries: z.array(fileSystemEntrySchema).max(64),
+        })
+        .strict(),
+      network: networkPolicySchema.nullable(),
     })
     .strict(),
-  z.object({ type: z.literal("disabled") }).strict(),
-  z.object({ type: z.literal("external"), network: networkPolicySchema }).strict(),
+  z.object({ type: z.literal("none") }).strict(),
 ]);
 const processIdentitySchema = z.object({ process_id: z.number().int().positive(), entry_id: identity }).strict();
 export const sandboxAttemptSchema = z
   .object({
     attempt: z.union([z.literal(1), z.literal(2)]),
-    sandboxed: z.boolean(),
     review_network: z.literal(true).optional(),
-    permission_profile: permissionProfileSchema,
+    launch: linuxLaunchSchema,
     process: processIdentitySchema,
   })
   .strict();
@@ -90,7 +90,15 @@ export const startSchema = z
     scope: scopeSchema,
     request_id: identity,
     sandbox: sandboxAttemptSchema,
-    command: z.string().min(1).max(65536),
+    command: z
+      .array(
+        z
+          .string()
+          .max(65536)
+          .refine((arg) => !arg.includes("\0")),
+      )
+      .min(1)
+      .refine((args) => Boolean(args[0]) && args.join("\0").length <= 65536, "invalid command argv"),
     workdir: z.string().max(1024).default("/workspace/work"),
     env: z
       .record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/), z.string().max(4096))

@@ -2,8 +2,6 @@ import type { SessionView } from "../../protocol/session-projection/tables.js";
 
 export type AgentInstructionRole = "root" | "child";
 
-// Adapted to the local mailbox contract from Codex multi_agent.rs (proactive
-// mode), pi P2 subagents/tools.ts (background work), and Eve subagents/invocation.ts.
 const DELEGATION_RULE =
   "Proactively use spawn_agent whenever delegation could protect your working context, improve the quality of the result, or help finish sooner. If you need a report, specify in the initial assignment what the child should send back to you with send_message.";
 

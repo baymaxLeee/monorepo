@@ -46,7 +46,7 @@ const environment = {
 function executor() {
   return createExecutionPlane({
     authorizationMode: "ask-for-approval",
-    workspacePermissionProfile: compilePermissionProfile(":workspace", { workspaceRoot: "/project" }).profile,
+    workspacePermissionProfile: compilePermissionProfile(":workspace", { workspaceRoots: ["/project"] }).profile,
     fileSystemPolicy: { workspaceRoot: "/project", workingDirectory: "/project" },
     execPolicy: new ExecPolicy(),
   });

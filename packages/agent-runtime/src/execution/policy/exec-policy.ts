@@ -1,9 +1,5 @@
 import { canonicalDigest } from "../../protocol/canonical.js";
-import {
-  compileAuthorizationMode,
-  type AuthorizationMode,
-  type CompiledAuthorizationMode,
-} from "./authorization-mode.js";
+import type { CommandApprovalPolicy } from "./authorization-mode.js";
 import type { PermissionProfile } from "./permissions.js";
 
 export type ExecPolicyDecision = "allow" | "prompt" | "prompt-user" | "forbidden";
@@ -405,17 +401,13 @@ function commandProgram(value: string | undefined): string | undefined {
 
 function fallbackDecision(
   command: readonly string[],
-  authorization: CompiledAuthorizationMode,
+  approvalPolicy: CommandApprovalPolicy,
 ): { decision: ExecPolicyDecision; reason: string | null } {
   const reason = dangerousReason(command);
   if (reason) {
     // Full access has no review path for dangerous unmatched commands.
-    if (authorization.mode === "full-access") return { decision: "forbidden", reason };
-    const disposition = authorization.review("dangerous-command", { humanOnly: true });
-    return {
-      decision: disposition === "allow" ? "allow" : disposition === "prompt-user" ? "prompt-user" : "prompt",
-      reason,
-    };
+    if (approvalPolicy === "never") return { decision: "forbidden", reason };
+    return { decision: "prompt", reason };
   }
   return { decision: "allow", reason: null };
 }
@@ -442,7 +434,7 @@ export class ExecPolicy {
     return new ExecPolicy([...this.rules, ...rules]);
   }
 
-  /** Codex requested-prefix / heuristic-command amendment selection. The shell
+  /** Select a requested prefix or derive a rule from the command. The shell
    * adapter only offers rules for completely classified, literal argv. */
   proposedAmendment(
     command: string,
@@ -493,10 +485,10 @@ export class ExecPolicy {
   requirement(input: {
     command: string;
     sandboxPermissions?: "use_default" | "require_escalated";
-    authorizationMode: AuthorizationMode;
+    approvalPolicy: CommandApprovalPolicy;
     permissionProfile: PermissionProfile;
   }): ExecApprovalRequirement {
-    const authorization = compileAuthorizationMode(input.authorizationMode);
+    const { approvalPolicy } = input;
     const canonical = canonicalizeShellCommand(input.command);
     const literal = canonical.analyzable && canonical.classificationComplete && canonical.commands.length > 0;
     // The host receives the original script. Words extracted from an opaque
@@ -517,7 +509,7 @@ export class ExecPolicy {
               reason: evaluation.matchedRule.reason ?? null,
               rule: evaluation.matchedRule,
             }
-          : { ...fallbackDecision(command, authorization), rule: null };
+          : { ...fallbackDecision(command, approvalPolicy), rule: null };
       bypassRequested &&= candidate.rule?.decision === "allow" && candidate.rule.bypassSandbox === true;
       if (DECISION_WEIGHT[candidate.decision] > DECISION_WEIGHT[selected.decision]) selected = candidate;
     }
@@ -530,8 +522,7 @@ export class ExecPolicy {
       );
       const review = restriction !== "allow" || commands.some(isDynamicEvaluation);
       if (review) {
-        const decision =
-          authorization.mode === "full-access" || restriction === "forbidden" ? "forbidden" : "prompt-user";
+        const decision = approvalPolicy === "never" || restriction === "forbidden" ? "forbidden" : "prompt-user";
         if (DECISION_WEIGHT[decision] > DECISION_WEIGHT[selected.decision]) {
           selected = {
             decision,
@@ -560,19 +551,14 @@ export class ExecPolicy {
         break;
       case "prompt-user":
       case "prompt": {
-        if (selected.rule && authorization.mode === "full-access") {
+        if (approvalPolicy === "never") {
           commandRequirement = { type: "forbidden", reason: selected.reason ?? "exec policy requires approval" };
           break;
         }
-        const disposition = authorization.review(selected.rule ? "exec-policy-rule" : "dangerous-command", {
-          humanOnly: selected.decision === "prompt-user",
-        });
-        commandRequirement =
-          disposition === "allow"
-            ? { type: "skip", bypassSandbox: false, reason: null }
-            : disposition === "prompt-user"
-              ? { type: "needs-human-approval", reason: selected.reason }
-              : { type: "needs-approval", reason: selected.reason };
+        commandRequirement = {
+          type: selected.decision === "prompt-user" ? "needs-human-approval" : "needs-approval",
+          reason: selected.reason,
+        };
         break;
       }
       case "allow": {

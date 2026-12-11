@@ -11,6 +11,7 @@ import type {
 } from "../session/execution.js";
 import { acceptedCallApproval, approvalCacheKeyDigest } from "../session/machine/clearance.js";
 import { activePermissionGrants } from "../session/machine/permissions.js";
+import { APPROVAL_SESSION_OPTION_ID, APPROVAL_RULE_OPTION_ID } from "../session/machine/responses.js";
 import type { SessionProgramScope } from "../session/program/ports.js";
 import { freezeToolResultOutput } from "./ai-sdk-values.js";
 import type { ApprovalReviewer } from "./approval/reviewer.js";
@@ -275,7 +276,12 @@ class ToolOrchestrator implements ExecutionPlane {
       this.tools.services.commands,
       this.settings.approvalReviewer,
     );
-    if (plan.decision.type === "approval") {
+    if (
+      plan.decision.type === "approval" &&
+      plan.decision.request.options?.some(
+        ({ id }) => id === APPROVAL_SESSION_OPTION_ID || id === APPROVAL_RULE_OPTION_ID,
+      )
+    ) {
       const cacheKeyDigest = approvalCacheKeyDigest({
         actionDigest: canonicalDigest(plan.action),
         authorityDigest: canonicalDigest(plan.authority),

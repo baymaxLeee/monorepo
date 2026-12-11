@@ -24,7 +24,6 @@ export interface SandboxAttempt {
   attempt: 1 | 2;
   environmentId: string;
   reviewNetwork?: (endpoint: NetworkEndpointAuthority, signal: AbortSignal) => Promise<boolean>;
-  sandboxed: boolean;
   permissionProfile: PermissionProfile;
   process: ProcessIdentity;
   abortSignal: AbortSignal;

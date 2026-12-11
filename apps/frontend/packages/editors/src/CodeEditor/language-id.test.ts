@@ -15,10 +15,10 @@ test.each([
   ["nested/Dockerfile", "dockerfile"],
   ["nested/Containerfile", "dockerfile"],
   ["nested/Makefile", "makefile"],
-] as const)("maps %s to the Codex language ID %s", (filePath, languageId) => {
+] as const)("maps %s to the language ID %s", (filePath, languageId) => {
   expect(getCodexLanguageId(filePath)).toBe(languageId);
 });
 
-test("returns null for file types outside the Codex file editor registry", () => {
+test("returns null for file types outside the file editor registry", () => {
   expect(getCodexLanguageId("archive.unknown")).toBeNull();
 });

@@ -9,9 +9,9 @@ import {
 } from "./permissions.js";
 
 test("built-in permission profiles compile to runtime enforcement variants", () => {
-  const readOnly = compilePermissionProfile(":read-only", { workspaceRoot: "/workspace" });
-  const workspace = compilePermissionProfile(":workspace", { workspaceRoot: "/workspace" });
-  const danger = compilePermissionProfile(":danger-full-access", { workspaceRoot: "/workspace" });
+  const readOnly = compilePermissionProfile(":read-only", { workspaceRoots: ["/workspace"] });
+  const workspace = compilePermissionProfile(":workspace", { workspaceRoots: ["/workspace"] });
+  const danger = compilePermissionProfile(":danger-full-access", { workspaceRoots: ["/workspace"] });
 
   assert.equal(readOnly.profile.type, "managed");
   assert.equal(workspace.profile.type, "managed");
@@ -22,6 +22,8 @@ test("built-in permission profiles compile to runtime enforcement variants", () 
   assert.deepEqual(workspace.profile.fileSystem.entries, [
     { path: "/", access: "read" },
     { path: "/workspace", access: "write" },
+    ...[".git", ".agents", ".codex", ".aws"].map((name) => ({ path: `/workspace/${name}`, access: "read" })),
+    { path: ":tmpdir", access: "write" },
   ]);
   assert.deepEqual(workspace.profile.network, { type: "managed", endpoints: [] });
 });
@@ -107,7 +109,7 @@ test("additional permissions are redundant when sandbox enforcement is disabled"
 
 test("permission profiles normalize filesystem conflicts and reject invalid paths", () => {
   const profile = compilePermissionProfile("custom", {
-    workspaceRoot: "/workspace",
+    workspaceRoots: ["/workspace"],
     profiles: {
       custom: {
         type: "managed",
@@ -137,7 +139,7 @@ test("permission profiles normalize filesystem conflicts and reject invalid path
   assert.throws(
     () =>
       compilePermissionProfile("invalid", {
-        workspaceRoot: "/workspace",
+        workspaceRoots: ["/workspace"],
         profiles: {
           invalid: {
             type: "managed",

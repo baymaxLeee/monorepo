@@ -19,6 +19,7 @@ const compiler = rspack({
   externals: { electron: "commonjs electron", "node:sqlite": "commonjs node:sqlite" },
   module: {
     rules: [
+      { test: /\.sbpl$/, resourceQuery: /raw/, type: "asset/source" },
       {
         test: /\.ts$/,
         loader: "builtin:swc-loader",
@@ -41,6 +42,8 @@ await new Promise((resolve, reject) => {
   });
 });
 if (process.platform === "darwin") {
+  for (const name of ["NOTICE", "LICENSE"])
+    await copyFile(path.resolve(root, "../../../../packages/agent-runtime", name), path.join(root, "dist", name));
   // A cleaned child environment must still start Node via process.execPath.
   await copyFile(process.execPath, path.join(root, "dist/node"));
   await copyFile(path.resolve(process.execPath, "../../LICENSE"), path.join(root, "dist/node-LICENSE"));

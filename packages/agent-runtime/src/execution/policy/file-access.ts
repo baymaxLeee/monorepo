@@ -53,7 +53,9 @@ export function permissionProfileFileAccess(profile: PermissionProfile, access: 
   if (profile.type === "disabled") return "allowed";
   if (profile.type === "external") return "missing";
   if (profile.fileSystem.type === "unrestricted") return "allowed";
-  const applicable = profile.fileSystem.entries.filter((entry) => pathContains(entry.path, access.path));
+  const applicable = profile.fileSystem.entries.filter(
+    (entry) => isAbsolute(entry.path) && pathContains(entry.path, access.path),
+  );
   const priority = { read: 0, write: 1, deny: 2 } as const;
   const mostSpecific = applicable.sort(
     (left, right) => right.path.length - left.path.length || priority[right.access] - priority[left.access],

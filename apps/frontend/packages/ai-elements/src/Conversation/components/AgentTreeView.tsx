@@ -107,7 +107,7 @@ export function useAgentTreeApprovals() {
       return [JSON.stringify([sourceSessionId, interactionId, subjectRevision]), request] as const;
     }),
   );
-  // Codex keeps the current overlay and takes the newest waiting request next.
+  // Keep the current overlay open, then show the newest waiting request.
   // Only display order lives here. Every response still uses the current source binding.
   const [order, setOrder] = useState<readonly string[]>([]);
   const known = new Set(order);

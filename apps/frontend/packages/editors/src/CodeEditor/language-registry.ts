@@ -9,7 +9,6 @@ function legacy(parser: StreamParser<unknown>): LanguageSupport {
   return new LanguageSupport(StreamLanguage.define(parser));
 }
 
-// Codex keeps file detection and highlighter registration in separate modules.
 // Mirror that boundary here: this table owns grammar loading and nothing else.
 const LANGUAGE_LOADERS: Record<CodexLanguageId, LanguageLoader> = {
   bash: () => import("@codemirror/legacy-modes/mode/shell").then(({ shell }) => legacy(shell)),

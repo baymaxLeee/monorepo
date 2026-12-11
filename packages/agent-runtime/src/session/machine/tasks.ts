@@ -142,7 +142,7 @@ export function completeTaskAssignment(
       ...(result.outcome === "failed" ? { error: result.error } : {}),
       ...(result.outcome === "cancelled" ? { reason: result.reason } : {}),
     }),
-    // Codex V3: successful workers report through send_message themselves.
+    // Successful workers report through send_message themselves.
     // Completion is activity, never a second copy of the child's final text.
     ...(task.kind === "agent" && result.outcome === "completed"
       ? []

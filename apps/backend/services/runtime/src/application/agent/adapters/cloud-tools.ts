@@ -33,7 +33,7 @@ export const CLOUD_EXECUTION_ENVIRONMENT = {
 } as const satisfies ExecutionEnvironment;
 
 function cloudWorkspacePermissionProfile(): PermissionProfile {
-  const profile = compilePermissionProfile(":workspace", { workspaceRoot: "/workspace" }).profile;
+  const profile = compilePermissionProfile(":workspace", { workspaceRoots: ["/workspace", "/workspace/work"] }).profile;
   if (profile.type === "managed" && profile.fileSystem.type === "restricted") {
     profile.fileSystem.entries.push(
       { path: "/workspace/sources", access: "read" },
@@ -90,6 +90,7 @@ export async function createCloudToolAdapters(
         readText: (input, authority, options) =>
           requireRunSandbox(options.experimental_sandbox).readTextSnapshot({
             path: input.path,
+            permissionProfile: authority.permissionProfile,
             abortSignal: options.abortSignal
               ? AbortSignal.any([options.abortSignal, authority.abortSignal])
               : authority.abortSignal,
@@ -97,6 +98,7 @@ export async function createCloudToolAdapters(
         writeText: (input, authority, options) =>
           requireRunSandbox(options.experimental_sandbox).writeTextFileConditional({
             ...input,
+            permissionProfile: authority.permissionProfile,
             abortSignal: options.abortSignal
               ? AbortSignal.any([options.abortSignal, authority.abortSignal])
               : authority.abortSignal,
@@ -104,6 +106,7 @@ export async function createCloudToolAdapters(
         deleteFile: (input, authority, options) =>
           requireRunSandbox(options.experimental_sandbox).deleteTextFile({
             ...input,
+            permissionProfile: authority.permissionProfile,
             abortSignal: options.abortSignal
               ? AbortSignal.any([options.abortSignal, authority.abortSignal])
               : authority.abortSignal,

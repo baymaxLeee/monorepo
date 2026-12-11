@@ -12,5 +12,5 @@
     "declaration": true,
     "lib": ["ES2022"]
   },
-  "include": ["src/**/*", "workflows/**/*", "scripts/**/*", "nitro.config.ts"]
+  "include": ["src/**/*", "workflows/**/*", "scripts/**/*", "sandbox-assets/runtime/*.mts", "nitro.config.ts"]
 }

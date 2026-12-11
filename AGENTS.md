@@ -18,11 +18,10 @@ unification or architecture change. These rules are non-optional. A closer
 - **Core Runtime architecture is source-gated.** Before proposing, implementing
   or approving a decision about Turns, messages, tool schema or execution,
   approvals, blocking user input, suspension and resumption, streaming,
-  artifacts, cancellation, compaction or recovery, read the corresponding local
-  Eve, Codex and pi modules that own the relevant lifecycle chain end to end--not
-  entire repositories. Verify ownership, state machines and invariants. For the
-  shared core, reuse applicable Eve source and port applicable Codex Rust
-  execution semantics to TypeScript. Trace entry, transitions,
+  artifacts, cancellation, compaction or recovery, follow the source and porting
+  requirements in the [refactor skill](.agents/skills/refactor/SKILL.md#core-runtime-源码核验).
+  Read the local modules that own the relevant lifecycle chain end to end.
+  Verify ownership, state machines and invariants. Trace entry, transitions,
   side effects, failure, cleanup and tests; record the exact files and symbols,
   verified behavior, inference and intentional deviations. If that focused trace
   is incomplete or unavailable, report the design as unverified.

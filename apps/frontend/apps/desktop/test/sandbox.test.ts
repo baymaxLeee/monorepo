@@ -8,6 +8,7 @@ import { promisify } from "node:util";
 import {
   type SandboxAttempt,
   type SandboxAttemptResult,
+  SandboxManager,
   applyAdditionalPermissions,
   compilePermissionProfile,
   type PermissionProfile,
@@ -24,7 +25,6 @@ describe.skipIf(process.platform !== "darwin")("macOS OS boundary and process ow
   const attempt = (): SandboxAttempt => ({
     attempt: 1,
     environmentId: "desktop:test",
-    sandboxed: true,
     permissionProfile: profile,
     process: { processId: ++processId, entryId: `desktop-test-${processId}` },
     abortSignal: new AbortController().signal,
@@ -55,7 +55,7 @@ describe.skipIf(process.platform !== "darwin")("macOS OS boundary and process ow
       runtimePaths: [dirname(process.execPath)],
     });
     await sandbox.initialize();
-    profile = compilePermissionProfile(":workspace", { workspaceRoot: sandbox.options.root }).profile;
+    profile = compilePermissionProfile(":workspace", { workspaceRoots: [sandbox.options.root] }).profile;
   }, 60_000);
   afterAll(async () => {
     sandbox?.cancel();
@@ -106,6 +106,62 @@ describe.skipIf(process.platform !== "darwin")("macOS OS boundary and process ow
       inode: expect.any(Number),
       mediaType: "image/png",
     });
+  });
+
+  it("protects workspace metadata before creation and after a linked worktree is reopened", async () => {
+    const root = sandbox.options.root;
+    const project = join(root, ".codex");
+    const fresh = new LocalSandbox(sandbox.options);
+    await fresh.initialize();
+    try {
+      const result = await fresh.execute(attempt(), "/bin/mkdir", [project]);
+      expect(result).not.toMatchObject({ type: "exit", exitCode: 0 });
+      await expect(realpath(project)).rejects.toMatchObject({ code: "ENOENT" });
+      const gitdir = join(root, "worktree-metadata");
+      await mkdir(gitdir);
+      await writeFile(join(root, ".git"), "gitdir: worktree-metadata\n");
+      const target = join(gitdir, "config");
+      await writeFile(target, "original");
+      const linked = await fresh.execute(attempt(), "/bin/sh", ["-c", 'echo updated > "$1"', "test", target]);
+      expect(linked).not.toMatchObject({ type: "exit", exitCode: 0 });
+      expect(await readFile(target, "utf8")).toBe("original");
+    } finally {
+      fresh.cancel();
+      await rm(project, { force: true, recursive: true });
+      await rm(join(root, ".git"), { force: true });
+    }
+  });
+
+  it("binds TMPDIR on the executor only when the active profile grants temporary writes", async () => {
+    const path = join(sandbox.options.scratch, "temp-authority");
+    const readonly = compilePermissionProfile(":read-only", { workspaceRoots: [] }).profile;
+    const denied = await sandbox.execute({ ...attempt(), permissionProfile: readonly }, "/usr/bin/touch", [path]);
+    expect(denied).not.toMatchObject({ type: "exit", exitCode: 0 });
+    await expect(realpath(path)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await sandbox.execute(attempt(), "/usr/bin/touch", [path])).toMatchObject({ type: "exit", exitCode: 0 });
+  });
+
+  it("enforces a read-only subtree inside a writable sandbox root", async () => {
+    const path = join(sandbox.options.root, "readonly-subtree");
+    await mkdir(path);
+    const protectedFile = join(path, "value");
+    await writeFile(protectedFile, "original");
+    if (profile.type !== "managed" || profile.fileSystem.type !== "restricted")
+      throw new Error("expected workspace profile");
+    const reply = await sandbox.execute(
+      {
+        ...attempt(),
+        permissionProfile: {
+          ...profile,
+          fileSystem: { type: "restricted", entries: [...profile.fileSystem.entries, { path, access: "read" }] },
+        },
+      },
+      "/bin/sh",
+      ["-c", 'cat "$1" && echo changed > "$1"', "test", protectedFile],
+    );
+    expect(reply.stdout).toBe("original");
+    expect(reply).not.toMatchObject({ exitCode: 0 });
+    expect(await readFile(protectedFile, "utf8")).toBe("original");
   });
 
   it("runs terminal input and output through a real sandboxed PTY", async () => {
@@ -195,14 +251,17 @@ describe.skipIf(process.platform !== "darwin")("macOS OS boundary and process ow
     expect(await readFile(secret, "utf8")).toBe("must stay outside tools");
   });
 
-  it("does not blacklist repository metadata inside the selected workspace", async () => {
-    const result = await run("/bin/sh", [
+  it("allows an explicit metadata write grant on the intended directory", async () => {
+    const path = join(sandbox.options.root, ".agents");
+    const granted = applyAdditionalPermissions(profile, { file_system: { write: [path] } });
+    const result = await sandbox.execute({ ...attempt(), permissionProfile: granted }, "/bin/sh", [
       "-c",
-      "mkdir -p .git .agents; printf git > .git/agent-write; printf agents > .agents/agent-write",
+      'mkdir -p "$1" && printf granted > "$1/agent-write"',
+      "test",
+      path,
     ]);
     expect(result).toMatchObject({ type: "exit", exitCode: 0 });
-    await expect(readFile(join(sandbox.options.root, ".git/agent-write"), "utf8")).resolves.toBe("git");
-    await expect(readFile(join(sandbox.options.root, ".agents/agent-write"), "utf8")).resolves.toBe("agents");
+    await expect(readFile(join(path, "agent-write"), "utf8")).resolves.toBe("granted");
   });
 
   it("uses the effective profile for working directories outside the selected workspace", async () => {
@@ -235,7 +294,7 @@ describe.skipIf(process.platform !== "darwin")("macOS OS boundary and process ow
     expect(await readFile(join(external, "result.txt"), "utf8")).toBe("approved");
 
     const unrestricted = await sandbox.execute(
-      { ...attempt(), sandboxed: false },
+      { ...attempt(), permissionProfile: { type: "disabled" } },
       "/bin/pwd",
       [],
       undefined,
@@ -255,7 +314,7 @@ describe.skipIf(process.platform !== "darwin")("macOS OS boundary and process ow
     expect(result.stdout.split("\n")[1]).toBe(process.env.HOME);
     expect(result.stdout.split("\n")[2]).toBe(sandbox.options.scratch);
 
-    const fullAccess = await sandbox.execute({ ...attempt(), sandboxed: false }, "/bin/sh", [
+    const fullAccess = await sandbox.execute({ ...attempt(), permissionProfile: { type: "disabled" } }, "/bin/sh", [
       "-c",
       'printf "%s\\n%s\\n%s" "$PATH" "$HOME" "$TMPDIR"',
     ]);
@@ -269,7 +328,7 @@ describe.skipIf(process.platform !== "darwin")("macOS OS boundary and process ow
   it("publishes full-access CLI installations to the host user", async () => {
     const bin = join(directory, "user-bin");
     const cli = join(bin, "desktop-installed-cli");
-    const installed = await sandbox.execute({ ...attempt(), sandboxed: false }, "/bin/sh", [
+    const installed = await sandbox.execute({ ...attempt(), permissionProfile: { type: "disabled" } }, "/bin/sh", [
       "-c",
       'mkdir -p "$1"; printf \'#!/bin/sh\\nprintf installed\' > "$2"; chmod +x "$2"',
       "sh",
@@ -404,11 +463,11 @@ describe.skipIf(process.platform !== "darwin")("macOS OS boundary and process ow
       ]);
       expect(fileEscape).toMatchObject({ type: "exit", exitCode: 1, stdout: "" });
 
-      const unrestricted = await sandbox.execute({ ...attempt(), sandboxed: false }, "/usr/bin/curl", [
-        "--max-time",
-        "2",
-        url,
-      ]);
+      const unrestricted = await sandbox.execute(
+        { ...attempt(), permissionProfile: { type: "disabled" } },
+        "/usr/bin/curl",
+        ["--max-time", "2", url],
+      );
       expect(unrestricted).toMatchObject({ type: "exit", exitCode: 0, stdout: "reachable" });
       expect(hits).toBe(3);
     } finally {
@@ -437,7 +496,7 @@ describe.skipIf(process.platform !== "darwin")("macOS OS boundary and process ow
     expect(await readFile(source, "utf8")).toBe("selected");
 
     const fullAccess = (cmd: string, ...args: string[]) =>
-      sandbox.execute({ ...attempt(), sandboxed: false, attachmentRoot: root }, cmd, args);
+      sandbox.execute({ ...attempt(), permissionProfile: { type: "disabled" }, attachmentRoot: root }, cmd, args);
     expect(await fullAccess("/bin/cat", other)).toMatchObject({ exitCode: 0, stdout: "private" });
     expect(await fullAccess("/bin/cat", join(control, "secret"))).toMatchObject({
       exitCode: 0,
@@ -447,7 +506,7 @@ describe.skipIf(process.platform !== "darwin")("macOS OS boundary and process ow
 
   it("keeps concurrent full-access commands isolated during descendant cleanup", async () => {
     const started = join(sandbox.options.scratch, "concurrent-command-started");
-    const longRunning = sandbox.execute({ ...attempt(), sandboxed: false }, "/bin/sh", [
+    const longRunning = sandbox.execute({ ...attempt(), permissionProfile: { type: "disabled" } }, "/bin/sh", [
       "-c",
       'printf started > "$1"; sleep 1; printf survived',
       "sh",
@@ -455,23 +514,23 @@ describe.skipIf(process.platform !== "darwin")("macOS OS boundary and process ow
     ]);
     await expect.poll(async () => readFile(started, "utf8").catch(() => ""), { timeout: 3000 }).toBe("started");
 
-    const quick = await sandbox.execute({ ...attempt(), sandboxed: false }, "/usr/bin/true", []);
+    const quick = await sandbox.execute({ ...attempt(), permissionProfile: { type: "disabled" } }, "/usr/bin/true", []);
     expect(quick).toMatchObject({ type: "exit", exitCode: 0 });
     expect(await longRunning).toMatchObject({ type: "exit", exitCode: 0, stdout: "survived" });
   });
 
   it("preserves macOS user services in full-access mode", async () => {
-    const result = await sandbox.execute({ ...attempt(), sandboxed: false }, "/usr/bin/security", [
-      "list-keychains",
-      "-d",
-      "user",
-    ]);
+    const result = await sandbox.execute(
+      { ...attempt(), permissionProfile: { type: "disabled" } },
+      "/usr/bin/security",
+      ["list-keychains", "-d", "user"],
+    );
     expect(result).toMatchObject({ type: "exit", exitCode: 0 });
   });
 
   it("runs full-access commands without an inherited Seatbelt policy", async () => {
     const result = await sandbox.execute(
-      { ...attempt(), sandboxed: false, permissionProfile: { type: "disabled" } },
+      { ...attempt(), permissionProfile: { type: "disabled" } },
       "/usr/bin/sandbox-exec",
       ["-p", "(version 1)(allow default)", "/usr/bin/true"],
     );
@@ -485,11 +544,13 @@ describe.skipIf(process.platform !== "darwin")("macOS OS boundary and process ow
       server.listen(socket, resolve);
     });
     try {
-      const result = await sandbox.execute(
-        { ...attempt(), sandboxed: false, permissionProfile: { type: "disabled" } },
-        "/usr/bin/curl",
-        ["--unix-socket", socket, "--max-time", "2", "http://localhost"],
-      );
+      const result = await sandbox.execute({ ...attempt(), permissionProfile: { type: "disabled" } }, "/usr/bin/curl", [
+        "--unix-socket",
+        socket,
+        "--max-time",
+        "2",
+        "http://localhost",
+      ]);
       expect(result).toMatchObject({ type: "exit", exitCode: 0, stdout: "host-service" });
     } finally {
       await new Promise<void>((resolve) => {
@@ -552,7 +613,21 @@ describe.skipIf(process.platform !== "darwin")("macOS OS boundary and process ow
   it("cleans detached children after the runtime parent is killed", async () => {
     const { root, scratch, supervisor, executable, fileWorker } = sandbox.options;
     const marker = `com.monorepo.desktop.death.${Date.now()}`;
-    const seatbelt = seatbeltProfile(root, scratch, [dirname(executable), dirname(fileWorker)], [], profile, marker);
+    if (profile.type !== "managed") throw new Error("expected managed permission profile");
+    const { sandbox: launch } = new SandboxManager("macos-seatbelt", scratch).transform(profile, {
+      operation: "command",
+      env: {},
+      command: [executable],
+      cwd: root,
+    });
+    if (launch.type !== "macos-seatbelt") throw new Error("expected Seatbelt");
+    const seatbelt = await seatbeltProfile(
+      scratch,
+      [dirname(executable), dirname(fileWorker)],
+      [],
+      launch.fileSystem,
+      marker,
+    );
     const childCode = `const {spawn}=require('node:child_process'); const c=spawn('/bin/sleep',['60'],{detached:true,stdio:'ignore'});console.log(c.pid);setInterval(()=>{},1000)`;
     const code = `const {spawn}=require('node:child_process');const c=spawn(${JSON.stringify(supervisor)},${JSON.stringify([marker, seatbelt, executable, "-e", childCode])},{cwd:${JSON.stringify(root)},stdio:['pipe','inherit','inherit']});setInterval(()=>{},1000)`;
     const parent = spawn(executable, ["-e", code], {

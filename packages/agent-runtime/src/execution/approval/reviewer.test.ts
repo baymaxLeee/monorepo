@@ -8,7 +8,7 @@ import { createModelApprovalReviewer } from "./reviewer.js";
 
 test("model reviewer receives user intent and returns one structured decision without tools", async () => {
   let assessment = {
-    outcome: "escalate",
+    outcome: "deny",
     risk_level: "high",
     user_authorization: "low",
     rationale: "the destination is ambiguous",
@@ -74,7 +74,7 @@ test("model reviewer receives user intent and returns one structured decision wi
   });
 
   assert.deepEqual(decision, {
-    outcome: "escalate",
+    outcome: "deny",
     riskLevel: "high",
     userAuthorization: "low",
     reason: "the destination is ambiguous",
@@ -166,7 +166,12 @@ test("an incomplete reviewer decision fails closed with a diagnostic tied to the
       (_request, invoke) => invoke(),
     ),
     "pending",
-    { toolName: "bash", action: { command: "docker ps" }, authority: { sandboxed: false }, policyRevision: "test" },
+    {
+      toolName: "bash",
+      action: { command: "docker ps" },
+      authority: { permissionProfile: { type: "disabled" } },
+      policyRevision: "test",
+    },
     [{ role: "user", content: "List containers" }],
     "exec-policy-rule",
     { type: "needs-approval", reason: "native execution" },

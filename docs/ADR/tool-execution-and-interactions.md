@@ -87,7 +87,7 @@ Host completed evidence 必须同时保存 raw output 与冻结后的 `modelOutp
 - local shell/file/plugin/media tool 使用上述完整链路；
 - delegation 等 journal-native control 直接通过 Session machine 提交语义事实，不伪造物理 Attempt/Effect；`wait_agent` 与 `interrupt_agent` 统一记录为 `control` capability；
 - client tool 的 frozen plan、Attempt、Effect dispatch 与 Interaction 原子准入，结构化 response 原子结算；
-- root-only client capability（当前为 `ask_user` 与 `snapshot/query/act`）只暴露给 root Agent，并在 ModelRun 结果准入再次校验。child 通过 Codex `send_message` 向 parent 提问后结束当前 Turn；parent 需要用户判断时由 root 自己调用 `ask_user`，其 Call 在 root Session 原子创建 question Interaction 且不创建 Attempt。child idle 后，答案通过 `followup_task` 在同一 ChildSession 开启新 Turn；普通语义问题不创建 child Interaction，也不挂住旧 Turn。
+- root-only client capability（当前为 `ask_user` 与 `snapshot/query/act`）只暴露给 root Agent，并在 ModelRun 结果准入再次校验。child 通过 `send_message` 向 parent 提问后结束当前 Turn；parent 需要用户判断时由 root 自己调用 `ask_user`，其 Call 在 root Session 原子创建 question Interaction 且不创建 Attempt。child idle 后，答案通过 `followup_task` 在同一 ChildSession 开启新 Turn；普通语义问题不创建 child Interaction，也不挂住旧 Turn。
 
 同一 ModelRun 内明确声明 parallelizable 的 Calls 可以并行；每个结果独立提交，下一 ModelRun 等待整个批次 terminal 或显式转为 detached task。
 
@@ -103,13 +103,13 @@ root 与 child 在 spawn 时继承有效 authorization policy、sandbox profile 
 
 审批卡展示发起 Agent、请求原因、操作内容、可选规则与准确授权范围。所有提交复用现有 `InteractionResponse`，以 `{sourceSessionId, interactionId, subjectRevision}` 定位。Cloud 与 Desktop 共用一张卡，每次呈现一个请求。新到请求进入等待队列。当前项成功提交或由其他客户端结算后，接续最近到达且仍待批的请求。提交失败保留当前项供重试，刷新依据持久投影恢复。订阅生命周期不依赖虚拟列表中的子卡片。
 
-只有用户明确选择 `approved-execpolicy-amendment` 才产生共享命令规则。有服务端提案时，默认按钮只批准当前 Call。用户从下拉菜单预览完整 argv 前缀后，可选择“允许类似命令”，供当前及后续创建的同一会话树成员使用。Bash 的 `prefix_rule` 是建议，Runtime 核验其能允许全部已解析命令、不含动态展开且不与现有显式策略冲突后采用；没有有效建议时，按 Codex 的 heuristic prompt/allow 选择当前命令的完整 argv，冻结为 `proposedExecPolicyAmendment`。显式 prompt/deny 规则不会被自动提案绕过。响应只能批准该服务端提案，不能提交更宽的前缀。后续 Call 仍经过 exec policy、mandatory deny、当前执行环境和冻结计划校验；全部命令片段匹配规则时才能走 approved-command authority，保留不可越过的读拒绝与宿主只读根。规则生效前已经打开的审批继续按原 interaction ID 等待用户决定。Codex 的 `session/mod.rs::request_command_approval` 登记独立的应答通道，`notify_approval` 只唤醒对应 approval ID 的请求。
+只有用户明确选择 `approved-execpolicy-amendment` 才产生共享命令规则。有服务端提案时，默认按钮只批准当前 Call。用户从下拉菜单预览完整 argv 前缀后，可选择“允许类似命令”，供当前及后续创建的同一会话树成员使用。Bash 的 `prefix_rule` 是建议，Runtime 核验其能允许全部已解析命令、不含动态展开且不与现有显式策略冲突后采用；没有有效建议时，根据 prompt/allow 裁决选择当前命令的完整 argv，冻结为 `proposedExecPolicyAmendment`。显式 prompt/deny 规则不会被自动提案绕过。响应只能批准该服务端提案，不能提交更宽的前缀。后续 Call 仍经过 exec policy、mandatory deny、当前执行环境和冻结计划校验；所有命令片段匹配规则时才可按前缀授权执行；存在强制读拒绝时，前缀授权完整保留原权限，只有经本次审查的显式升级才可扩大写范围。规则生效前已经打开的审批继续按原 interaction ID 等待用户决定。
 
 源 Session journal 中已应用的人工 rule response 是唯一持久事实。共享 `AgentTreeController.readExecPolicyRules` 校验双向树关系后提供规则投影，Cloud/Desktop 都在新 Call planning 时消费。规则不复制到其他 Session 的 approval cache 或 permission grants；只有匹配当前基础执行 policy revision 的规则生效。宿主重启后从 journal 恢复，不依赖内存授权或定时扫描。
 
-上游核验：Codex `0f2f1d2c` 的 `agent/child_config.rs::apply_spawn_agent_runtime_overrides` 继承基础策略；`agent/control.rs::inherited_exec_policy_for_parent` 在策略配置来源一致时共享 `Arc<ExecPolicyManager>`，V3 走同一公共链路。`tools/sandboxing.rs::with_cached_approval` 与 `session/session.rs` 证明审批缓存各 Session 独立；`session/mod.rs::record_granted_request_permissions_for_turn` 保持 grant 的 Turn/Session 作用域。`exec_policy.rs::derive_requested_execpolicy_amendment_from_prefix_rule`、`try_derive_execpolicy_amendment_for_prompt_rules`、`try_derive_execpolicy_amendment_for_allow_rules`、`append_amendment_and_update` 拥有规则验证与更新；上游 `tests/suite/approvals.rs::spawned_subagent_execpolicy_amendment_propagates_to_parent_session` 验证跨父子复用。统一审批 UI 参考 `tui/src/bottom_pane/approval_overlay.rs` 与 `tui/src/app/thread_routing.rs` 的 source thread 路由。
+审批缓存归各自的 Session。Turn 授权随 Turn 结束失效。审批应答只唤醒对应 interaction ID 的 Call。
 
-宿主适配边界：Codex 的规则文件/共享内存改为本产品的 root 会话树 journal 投影，不写用户机器的全局命令规则；AI SDK binding/SSE 和 composer 布局仅承载展示与提交。Eve `e30424b2` 的 source-owned Interaction 与 `execution/hitl/approved-calls.ts` 用于精确恢复 source Call；不移植其 parent mirror。pi `b097416c` 的持久 child conversation 可复用，`apps/p2/docs/questions.md` 仍是 design target，`permission-gate.ts` 只是 extension 示例，不能作为已实现的树级授权依据。禁止把三者合成“所有权限在整棵树共享”的新模型。
+命令规则由根会话树的 journal 持有。用户决定回到发起请求的 Session，恢复原 Call。客户端负责展示和提交。
 
 ## Context、steering 与恢复
 

@@ -12,7 +12,6 @@ export interface TerminalLaunch {
   readonly attemptId: string;
   readonly command: BashCommandArgs;
   readonly workspaceGeneration: string;
-  readonly sandboxed: boolean;
   readonly permissionProfile: PermissionProfile;
   readonly escalated: boolean;
 }

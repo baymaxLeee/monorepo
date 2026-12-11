@@ -1,6 +1,5 @@
 @layer components {
   .root {
-    /* Codex Desktop's bundled Codex Light / Codex Dark source themes. */
     --code-size: calc(var(--text-compact) - 1px);
     --code-text: light-dark(#0d0d0d, #fcfcfc);
     --code-muted: light-dark(#666, #999);

@@ -3,7 +3,7 @@ import type { ModelMessage } from "ai";
 
 import { estimateTextTokens } from "./token-estimate.js";
 
-/** Matches Codex's conservative original-image patch ceiling without charging transport encoding as text. */
+/** Cap original-image patches without charging transport encoding as text. */
 export const MODEL_MEDIA_TOKEN_RESERVATION = 10_000;
 
 export interface ActiveContextUsageBoundary {

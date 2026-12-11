@@ -10,7 +10,7 @@ COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && ln -s /usr/local/lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
-COPY apps/backend/services/runtime/sandbox-assets/runtime/runner.py /opt/sandbox/runner.py
+COPY apps/backend/services/runtime/sandbox-assets/runtime/runner.py apps/backend/services/runtime/sandbox-assets/runtime/bwrap.mts /opt/sandbox/
 RUN chmod 0555 /opt/sandbox/runner.py
 WORKDIR /workspace
 ENTRYPOINT ["python3", "-I", "/opt/sandbox/runner.py"]

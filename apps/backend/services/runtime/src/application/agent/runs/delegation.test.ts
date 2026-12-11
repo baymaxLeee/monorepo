@@ -1544,7 +1544,7 @@ test("execution rules are shared by existing and future tree members while permi
       prefix_rule: ["touch", "report.txt"],
     };
     const action = { toolName: "bash", input: command };
-    const execAuthority = { toolName: "bash", sandboxed: false, permissionProfile: { type: "disabled" } };
+    const execAuthority = { toolName: "bash", permissionProfile: { type: "disabled" } };
     await first.transition({ at: new Date().toISOString(), commitId: "rule-call" }, () =>
       transition([
         {

@@ -693,76 +693,52 @@ export interface components {
       request_id: string;
       sandbox: {
         attempt: 1 | 2;
-        sandboxed: boolean;
         /** @constant */
         review_network?: true;
-        permission_profile:
+        launch:
           | {
               /** @constant */
-              type: "managed";
-              file_system:
-                | {
-                    /** @constant */
-                    type: "restricted";
-                    entries: {
-                      path: string;
-                      /** @enum {string} */
-                      access: "read" | "write" | "deny";
-                    }[];
-                  }
-                | {
-                    /** @constant */
-                    type: "unrestricted";
-                  };
+              type: "linux-seccomp";
+              file_system: {
+                /** @enum {string} */
+                root: "none" | "read" | "write";
+                entries: {
+                  path: string;
+                  /** @enum {string} */
+                  access: "read" | "write" | "deny";
+                }[];
+              };
               network:
-                | {
-                    /** @constant */
-                    type: "managed";
-                    environment_id: string;
-                    endpoints: {
-                      host: string;
-                      port: number;
-                      /** @enum {string} */
-                      protocol: "http" | "https";
-                    }[];
-                  }
-                | {
-                    /** @constant */
-                    type: "public";
-                    environment_id: string;
-                  };
+                | (
+                    | {
+                        /** @constant */
+                        type: "managed";
+                        environment_id: string;
+                        endpoints: {
+                          host: string;
+                          port: number;
+                          /** @enum {string} */
+                          protocol: "http" | "https";
+                        }[];
+                      }
+                    | {
+                        /** @constant */
+                        type: "public";
+                        environment_id: string;
+                      }
+                  )
+                | null;
             }
           | {
               /** @constant */
-              type: "disabled";
-            }
-          | {
-              /** @constant */
-              type: "external";
-              network:
-                | {
-                    /** @constant */
-                    type: "managed";
-                    environment_id: string;
-                    endpoints: {
-                      host: string;
-                      port: number;
-                      /** @enum {string} */
-                      protocol: "http" | "https";
-                    }[];
-                  }
-                | {
-                    /** @constant */
-                    type: "public";
-                    environment_id: string;
-                  };
+              type: "none";
             };
         process: {
           process_id: number;
           entry_id: string;
         };
       };
-      command: string;
+      command: string[];
       /** @default /workspace/work */
       workdir: string;
       env?: {
