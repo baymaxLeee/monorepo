@@ -92,6 +92,7 @@ async function fixture(
     },
     call,
     emit() {},
+    reportTaskError: vi.fn(),
     ...overrides,
   };
   const runtime = new DesktopSessionManager(options);
@@ -1212,6 +1213,73 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     expect(toolSearchDescription).toContain("generate_images");
     expect(toolSearchDescription).toContain("generate_video");
     expect(JSON.stringify(requests[0].options.prompt)).not.toContain("工作区内容已变化");
+  });
+
+  it.each(["schedule", "subscribe"] as const)("keeps the root stream live on child %s failure", async (operation) => {
+    const events: DesktopEvent[] = [];
+    const childRan = gate();
+    const finishRoot = gate();
+    let parentSamples = 0;
+    let childSamples = 0;
+    const f = await fixture(
+      async (request) => {
+        if (!JSON.stringify(request.options.prompt).includes("root request")) {
+          childSamples++;
+          childRan.resolve();
+          return reply(text());
+        }
+        if (++parentSamples === 1) {
+          if (operation === "schedule")
+            vi.mocked(f.options.config).mockRejectedValueOnce(new Error("The operation was aborted due to timeout"));
+          return reply([
+            {
+              type: "tool-call",
+              toolCallId: "delegate",
+              toolName: "spawn_agent",
+              input: JSON.stringify({ task_name: "worker", fork_turns: "none", message: "do the check" }),
+            },
+          ]);
+        }
+        await finishRoot.promise;
+        return reply(text());
+      },
+      { emit: (event) => events.push(event) },
+    );
+    const id = f.sessionSnapshot.id;
+    await f.runtime.send(id, user("root request"), randomUUID());
+    await childRan.promise;
+    const taskId = Object.keys(f.runtime.journal.loadProjection(id).view.tasks)[0]!;
+    try {
+      if (operation === "subscribe") {
+        vi.spyOn(f.runtime.journal, "subscribe").mockImplementationOnce(() => {
+          throw new Error("child subscription failed");
+        });
+        const { subscriptionId } = f.runtime.openDelegatedTaskStream(id, taskId);
+        expect(events.filter((event) => event.type === "delegated-task-stream")).toEqual([
+          { type: "delegated-task-stream", subscriptionId, frame: null },
+        ]);
+      }
+    } finally {
+      finishRoot.resolve();
+    }
+    expect((await done(f.runtime, id)).status).toBe("idle");
+    expect(childSamples).toBe(1);
+    const { view } = f.runtime.journal.loadProjection(id);
+    expect(Object.keys(view.childSessions)).toHaveLength(1);
+    const child = Object.values(view.childSessions)[0]!.sessionId;
+    await done(f.runtime, child);
+    expect(Object.keys(f.runtime.journal.loadProjection(child).view.turns)).toHaveLength(1);
+    expect(f.options.reportTaskError).toHaveBeenCalledExactlyOnceWith(expect.any(Error), {
+      parentSessionId: id,
+      taskId,
+      operation,
+    });
+    expect(events.filter((event) => event.type === "runtime-error")).toEqual([]);
+    const stream = events.filter((event) => event.type === "stream" && event.sessionId === id);
+    expect(stream).toContainEqual(
+      expect.objectContaining({ chunk: expect.objectContaining({ type: "text-delta", delta: "已完成" }) }),
+    );
+    expect(stream.at(-1)).toMatchObject({ chunk: null });
   });
 
   it("resumes the same development agent after a silent completion and receives its explicit report", async () => {

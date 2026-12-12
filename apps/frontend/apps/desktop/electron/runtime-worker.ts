@@ -1,7 +1,11 @@
 import { randomUUID } from "node:crypto";
 
 import type { LanguageModelV4StreamPart } from "@ai-sdk/provider";
-import { type ResolvedTurnPluginSnapshot, webSearchOutputSchema } from "@repo/agent-runtime";
+import {
+  classifyModelNetworkFailure,
+  type ResolvedTurnPluginSnapshot,
+  webSearchOutputSchema,
+} from "@repo/agent-runtime";
 import { z } from "zod";
 
 import { inferenceConfigSchema } from "../contracts/inference.generated";
@@ -105,6 +109,8 @@ async function dispatch(method: string, payload: unknown) {
         });
       },
       emit: (event) => port.postMessage({ type: "event", event }),
+      reportTaskError: (error, context) =>
+        port.postMessage({ type: "task-error", ...context, reason: classifyModelNetworkFailure(error) }),
     });
     closing = false;
     return null;

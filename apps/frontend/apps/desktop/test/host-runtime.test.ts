@@ -60,6 +60,22 @@ const videoMediaRequest = (ownerRef: string) => ({
   references: [],
 });
 
+it("keeps task diagnostics in the host without failing renderer subscriptions", () => {
+  const child = new FakeUtilityProcess();
+  electron.fork.mockReturnValueOnce(child);
+  const emit = vi.fn();
+  new RuntimeHost("/app", vi.fn(), emit);
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const context = { parentSessionId: "root", taskId: "child", operation: "schedule", reason: "timeout" };
+  try {
+    child.emit("message", { type: "task-error", ...context, message: "private detail" });
+    expect(warn).toHaveBeenCalledExactlyOnceWith("Local delegated task error", context);
+    expect(emit).not.toHaveBeenCalled();
+  } finally {
+    warn.mockRestore();
+  }
+});
+
 it("restarts an exited worker and reopens the persisted local runtime", async () => {
   const first = new FakeUtilityProcess();
   const second = new FakeUtilityProcess();

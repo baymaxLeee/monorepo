@@ -226,6 +226,7 @@ Electron 仍是现有 Platform 的宿主。Web 与 Electron 共享云端 Chat �
 - AI Gateway 只执行一次物理模型 attempt：调用方先完成 IAM scope 与资源授权，再提交 AI Gateway 签发的短期 opaque provider grant。AI Gateway 在自己的 PostgreSQL 事务中执行平台级用户 token quota 预占、capture 与 usage 结算；未知结果保留 captured 用量，不因断连当作零消耗。本地与云端共享同一平台用户额度，tenant/workspace/product 只作为 attribution。AI Gateway 不保存 prompt、工具结果或文件；调用方继续负责 AI SDK `stream-start`、空闲 `ping` 和 UIMessage 投影，AI Gateway 原样转发 provider HTTP/SSE body 并观测 usage。
 - 工作区创建不产生虚假变更提示。真实 watcher 变更按会话和版本仅通知一次，以 `<runtime_context type="workspace_changes">` 的 user-role runtime fact 进入 transcript，不修改 system prompt，也不被当作新的产品用户请求；普通问候和能力介绍不要求读取目录。
 - native runtime 的运行中补充输入经带 `expectedTurnId` 的受限 IPC admission 写入 shared Delivery；Chat UI 保持 composer 可交互。Kernel 在 action boundary 决定 join 当前 Turn 或 start next Turn。`not_delivered` 持久可见且不自动成为下一 Turn；不存在脱离 journal facts 的 `unconfirmed` 状态。
+- [Desktop 调度器](../../apps/frontend/apps/desktop/electron/runtime/session-manager.ts)将子任务调度、恢复、资源释放和订阅异常按父会话与任务标识报告给主进程，不向页面广播 `runtime-error`。瞬时调度故障由[会话树控制器](agent-runtime.md#运行中输入子任务与长任务)退避重试。子任务详情读取失败只结束该订阅，主消息流继续。子任务终态仍从 journal 和父会话收件箱读取。
 - 窗口重载或关闭时，仍在运行的 utility process 持有任务。退出应用会停止执行。崩溃后，[本地 journal](../../apps/frontend/apps/desktop/electron/runtime/journal.ts) 调用 `SessionRecovery.classify`，根据已提交状态保持等待、为原 Turn 领取新 attempt 或结算中断。新 attempt 不继承旧进程句柄。
 - utility 进程意外退出后，Electron main 只允许一次替代进程恢复同一 scope journal；原 IPC 调用失败且不重放，`runtime-ready` 后客户端重新读取权威 thread。替代进程再次退出则 fail closed 并要求重启，不能形成无限崩溃循环。实现验证含真实 Electron + mock provider 集成和真实 macOS 沙箱测试；不代表真实 provider、分发签名或所有 macOS 版本验收。
 

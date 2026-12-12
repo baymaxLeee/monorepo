@@ -165,6 +165,9 @@ export class RuntimeHost {
         this.pending.delete(id);
         if (message.error) callback?.reject(new Error(String(message.error)));
         else callback?.resolve(message.result);
+      } else if (message.type === "task-error") {
+        const { parentSessionId, taskId, operation, reason } = message;
+        console.warn("Local delegated task error", { parentSessionId, taskId, operation, reason });
       } else if (message.type === "event") this.emit(message.event as DesktopEvent);
       else if (message.type === "request") {
         const abort = new AbortController();

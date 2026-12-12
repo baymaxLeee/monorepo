@@ -82,6 +82,10 @@ export interface DesktopSessionOptions {
   media(input: RemoteMediaRequest, signal?: AbortSignal): Promise<RemoteMediaResult>;
   call: RelayCall;
   emit(event: DesktopEvent): void;
+  reportTaskError(
+    error: unknown,
+    context: { parentSessionId: string; taskId: string; operation: "schedule" | "subscribe" | "recover" | "release" },
+  ): void;
   waitForModelRetry?(attempt: number, signal: AbortSignal): Promise<void>;
   pluginLoader?: {
     load(snapshot: ResolvedTurnPluginSnapshot, context: AgentPluginContext): Promise<ResolvedPluginSet>;
@@ -206,14 +210,20 @@ export class DesktopSessionManager {
         for (const task of Object.values(this.journal.loadProjection(id).view.tasks)) {
           if (task.kind === "agent") this.scheduleTask(id, task.taskId);
         }
-        void this.wakeSession(id).catch((error) =>
-          this.options.emit({
-            type: "runtime-error",
-            message: failureMessage(error, "本地轮次恢复失败"),
-          }),
-        );
+        void this.wakeSession(id).catch((error) => this.reportSessionError(id, "recover", error));
       });
     }
+  }
+
+  private reportSessionError(id: string, operation: "recover" | "release", error: unknown) {
+    if (this.closed) return;
+    const parent = this.journal.delegatedParent(id);
+    if (parent) {
+      this.options.reportTaskError(error, { parentSessionId: parent.sessionId, taskId: parent.taskId, operation });
+      return;
+    }
+    const fallback = operation === "recover" ? "本地轮次恢复失败" : "本地运行资源释放失败";
+    this.options.emit({ type: "runtime-error", message: failureMessage(error, fallback) });
   }
 
   private async prepareTurnCapabilities(
@@ -265,10 +275,7 @@ export class DesktopSessionManager {
         .then(() => this.save(this.store.snapshot(sessionSnapshot.id)))
         .catch((error) => {
           if (!(error instanceof RuntimeTurnAttemptOwnershipConflictError))
-            this.options.emit({
-              type: "runtime-error",
-              message: failureMessage(error, "本地轮次恢复失败"),
-            });
+            this.reportSessionError(sessionSnapshot.id, "recover", error);
         });
       return;
     }
@@ -322,7 +329,7 @@ export class DesktopSessionManager {
         }
       } catch (error) {
         if (!controller.signal.aborted)
-          this.options.emit({ type: "runtime-error", message: failureMessage(error, "子任务消息流读取失败") });
+          this.options.reportTaskError(error, { parentSessionId, taskId, operation: "subscribe" });
       } finally {
         if (this.delegatedStreams.get(subscriptionId) === controller) this.delegatedStreams.delete(subscriptionId);
         this.options.emit({ type: "delegated-task-stream", subscriptionId, frame: null });
@@ -823,9 +830,7 @@ export class DesktopSessionManager {
         if (!this.closed && turnAbortKind(controller.signal) !== "host-shutdown")
           await this.wakeSession(sessionSnapshot.id);
       })
-      .catch((error) =>
-        this.options.emit({ type: "runtime-error", message: failureMessage(error, "本地轮次恢复失败") }),
-      );
+      .catch((error) => this.reportSessionError(sessionSnapshot.id, "recover", error));
     this.save(sessionSnapshot);
     return segment.id;
   }
@@ -916,8 +921,7 @@ export class DesktopSessionManager {
       },
       wake: (id) => this.wakeSession(id),
       ...this.cleanupHost(),
-      onError: (error) =>
-        this.options.emit({ type: "runtime-error", message: failureMessage(error, "子会话调度失败") }),
+      onError: (error, work) => this.options.reportTaskError(error, { ...work, operation: "schedule" }),
     });
   }
 
@@ -986,8 +990,7 @@ export class DesktopSessionManager {
           status: "interrupted",
           error,
         }),
-      reportError: (error) =>
-        this.options.emit({ type: "runtime-error", message: failureMessage(error, "本地运行资源释放失败") }),
+      reportError: (error) => this.reportSessionError(sessionSnapshot.id, "release", error),
     });
     try {
       const result = await runtime.run(controller.signal);
