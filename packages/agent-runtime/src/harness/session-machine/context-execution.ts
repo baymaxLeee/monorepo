@@ -25,7 +25,7 @@ export class RuntimeContextChangeExecution {
     readonly changeId: string,
     private readonly turnId: string,
     private readonly options: {
-      readonly kind: string;
+      readonly kind: "compaction" | "policy-review";
       readonly triggerInputTokens?: () => number;
     },
   ) {}

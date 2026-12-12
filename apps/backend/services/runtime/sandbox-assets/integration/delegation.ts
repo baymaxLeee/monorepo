@@ -6,12 +6,11 @@ import { serve } from "@hono/node-server";
 import {
   admitTurnOwner,
   RUNTIME_CONTEXT_PROJECTION_VERSION,
-  sessionModelHistoryDigest,
   canonicalDigest,
   SessionCommands,
   StoredRuntimeSession,
-  transition,
 } from "@repo/agent-runtime";
+import { sessionModelHistoryDigest, transition } from "@repo/agent-runtime/testing";
 import { inArray } from "drizzle-orm";
 
 import { RunSandbox } from "../../src/application/agent/adapters/cloud-sandbox.js";
@@ -56,14 +55,10 @@ test("delegated Cloud attempts share and publish one workspace", async (t) => {
         const journal = new PostgresRuntimeSessionJournal();
         const ids: string[] = [];
         const snapshot = {
-          schemaVersion: 1,
           execution: {
             operation: "delivery",
-            reasoningEffort: "medium",
-            authorizationMode: "ask-for-approval",
             pluginActivations: [],
             contextSourceDigest: canonicalDigest({ client: null, media: [], memories: [], plugins: [], skills: [] }),
-            skills: [],
             activeSkillName: null,
             instructions: null,
             providerBinding: { id: "test", model: "test", supportsImageInput: false },

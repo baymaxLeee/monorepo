@@ -5,18 +5,20 @@ import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import {
-  admitAndReceive,
   canonicalDigest,
+  SessionCommands,
+  StoredRuntimeSession,
+  RuntimeTurnAttemptOwnershipConflictError,
+} from "@repo/agent-runtime";
+import {
+  admitAndReceive,
   failTurn,
   completeTurn,
   fact,
-  SessionCommands,
-  StoredRuntimeSession,
   RUNTIME_SESSION_COMMIT_RESCAN_MS,
-  RuntimeTurnAttemptOwnershipConflictError,
   toRuntimeSessionCommit,
   transition,
-} from "@repo/agent-runtime";
+} from "@repo/agent-runtime/testing";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { LocalJournal } from "../electron/runtime/journal";
@@ -746,14 +748,10 @@ it("persists a recovery boundary before replay and fences the replacement attemp
     compactorVersion: "compactor-1",
     remoteBinding: null,
     snapshot: {
-      schemaVersion: 1,
       execution: {
         operation: "delivery",
-        reasoningEffort: "medium",
-        authorizationMode: "ask-for-approval",
         pluginActivations: [],
         contextSourceDigest: "context",
-        skills: [],
         activeSkillName: null,
         instructions: null,
         providerBinding: { id: "provider", model: "model", supportsImageInput: true },
@@ -926,14 +924,10 @@ it("recovers an admitted Turn from its atomic attempt snapshot before the first 
       status: "running",
       turnId,
       recoverySnapshot: {
-        schemaVersion: 1,
         execution: {
           operation: "delivery",
-          reasoningEffort: "medium",
-          authorizationMode: "ask-for-approval",
           pluginActivations: [],
           contextSourceDigest: "context",
-          skills: [],
           activeSkillName: null,
           instructions: null,
           providerBinding: { id: "provider", model: "model", supportsImageInput: true },

@@ -6,16 +6,19 @@ import { setTimeout as delay } from "node:timers/promises";
 import {
   AgentTreeController,
   canonicalDigest,
-  RUNTIME_SESSION_COMMIT_RESCAN_MS,
   RUNTIME_CONTEXT_PROJECTION_VERSION,
-  admitAndReceive,
-  cancelTurn,
   SessionCommands,
   StoredRuntimeSession,
+} from "@repo/agent-runtime";
+import {
+  RUNTIME_SESSION_COMMIT_RESCAN_MS,
+  admitAndReceive,
+  cancelTurn,
   toRuntimeSessionCommit,
   transition,
-} from "@repo/agent-runtime";
+} from "@repo/agent-runtime/testing";
 
+import { cancelRun } from "../../application/agent/runs/lease.js";
 import { releaseRunLease } from "../../application/agent/runs/ownership.js";
 import {
   bootCloudTurn,
@@ -31,11 +34,13 @@ import {
   requestAgentRunCancellation,
   settleSessionTurnAttempt,
 } from "../../application/agent/runs/physical.js";
+import { resumeClaimedAgentRun } from "../../application/agent/runs/run.js";
 import {
   sandboxExecutionLifecycle,
   reconcileSandboxExecutions,
   type SandboxExecutionReconcilerDependencies,
 } from "../../application/agent/runs/sandbox-executions.js";
+import { ToolCatalog } from "../../application/agent/tools/catalog.js";
 import { coordinateCloudWorkspaceUserEdit } from "../../application/cloud-workspace-edit.js";
 import { trackModelRunSettings } from "../../application/model-run-settings.js";
 import {
@@ -257,10 +262,18 @@ test("PostgreSQL Session journal commits once and projects the same Session fact
     );
     const nextBoundary = await persistTurnRecoveryBoundary(
       { sessionId: ownedSessionId, runId: ownedTurnId, attemptEpoch: 0n },
-      { ...recoveryBoundary, modelRunId: resumedModel, historyRevision: (await owned.load()).position },
+      {
+        ...recoveryBoundary,
+        modelRunId: resumedModel,
+        historyRevision: (await owned.load()).position,
+      },
     );
     assert.equal(nextBoundary.settingsRevision, 2n);
-    assert.equal(nextBoundary.snapshot.execution.reasoningEffort, "high");
+    const boundSettings = await currentModelRunSettings(
+      { sessionId: ownedSessionId, runId: ownedTurnId, attemptEpoch: 0n },
+      Number(nextBoundary.settingsRevision),
+    );
+    assert.equal(boundSettings.reasoningEffort, "high");
     await owned
       .forTurnAttempt(ownedTurnId, 0)
       .transition({ at: new Date().toISOString(), commitId: "owned-turn:current-writer" }, (view) =>
@@ -368,14 +381,10 @@ function initialBoundary(sessionId: string, turnId: string, position: number, at
       compactorVersion: RUNTIME_CONTEXT_PROJECTION_VERSION,
       remoteBinding: null,
       snapshot: {
-        schemaVersion: 1,
         execution: {
           operation: "delivery",
-          reasoningEffort: "medium",
-          authorizationMode: "ask-for-approval",
           pluginActivations: [],
           contextSourceDigest: "context",
-          skills: [],
           activeSkillName: null,
           instructions: null,
           providerBinding: { id: "provider", model: "model", supportsImageInput: false },
@@ -395,14 +404,10 @@ function submission(session: Awaited<ReturnType<typeof getSessionRecord>>) {
     source: { channel: "chat" },
     parts: [{ kind: "text", text: "hello" }],
     recoverySnapshot: {
-      schemaVersion: 1,
       execution: {
         operation: "delivery",
-        reasoningEffort: "medium",
-        authorizationMode: "ask-for-approval",
         pluginActivations: [],
         contextSourceDigest: "context",
-        skills: [],
         activeSkillName: null,
         instructions: null,
         providerBinding: { id: "provider", model: "model", supportsImageInput: false },
@@ -576,7 +581,7 @@ test(
         await transaction`
           INSERT INTO session_commits (session_id, position, commit_id, digest, line_json, committed_at)
           VALUES (${sessionId}, 0, ${commit.commitId}, ${commit.digest},
-            ${JSON.stringify(commit.line)}::jsonb, ${commit.line.at})
+            ${JSON.stringify(commit.line)}::text::jsonb, ${commit.line.at})
         `;
         await transaction`
           UPDATE sessions SET next_commit_position = 1, updated_at = ${commit.line.at}
@@ -995,6 +1000,65 @@ test(
     }
   },
 );
+
+for (const timing of ["after claim", "during renewal"] as const)
+  test(
+    "recovery cancellation closes the attempt and preserves the checkpoint, " + timing,
+    { skip: !enabled, timeout: 10000 },
+    async (t) => {
+      const sessionId = randomUUID();
+      const journal = new PostgresRuntimeSessionJournal();
+      await journal.createSession({
+        sessionId,
+        settings: { providerId: "provider", model: "model", authorizationMode: "ask-for-approval" },
+      });
+      try {
+        const session = await getSessionRecord(sessionId);
+        const first = await claimSessionTurn(submission(session));
+        assert.ok("token" in first);
+        const { token } = first;
+        const point = await initialBoundary(
+          sessionId,
+          token.runId,
+          (await journal.load(sessionId)).position,
+          token.attemptEpoch,
+        );
+        assert.equal(await parkTurnAttempt(token, point), true);
+        const claimed = await claimCloudTurnRecovery(token.runId);
+        assert.ok(claimed?.state === "claimed");
+        if (timing === "after claim") {
+          await requestAgentRunCancellation(sessionId, token.runId);
+          await resumeClaimedAgentRun(claimed, new ToolCatalog());
+        } else {
+          let cancellation: Promise<boolean> | undefined;
+          t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+            cancellation = cancelRun(sessionId, token.runId);
+            const signal = init.signal;
+            assert.ok(signal, "capability renewal must use the claimed attempt signal");
+            signal.throwIfAborted();
+            return new Promise<Response>((_, reject) => {
+              signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")), { once: true });
+            });
+          });
+          await resumeClaimedAgentRun(claimed, new ToolCatalog());
+          assert.equal(await cancellation, true);
+        }
+        const saved = await latestTurnRecoveryBoundary(sessionId, token.runId);
+        assert.equal(saved.workspaceDigest, point.workspaceDigest);
+        assert.equal(saved.attemptEpoch, point.attemptEpoch);
+        assert.equal((await journal.load(sessionId)).view.turns[token.runId]?.outcome, "cancelled");
+        assert.equal((await getSql()`SELECT 1 FROM session_turn_leases WHERE turn_id=${token.runId}`).length, 0);
+        assert.equal(
+          (
+            await getSql()`SELECT status FROM session_turn_attempts WHERE turn_id=${token.runId} ORDER BY attempt_epoch DESC LIMIT 1`
+          )[0]?.status,
+          "cancelled",
+        );
+      } finally {
+        await getSql()`DELETE FROM sessions WHERE id=${sessionId}`;
+      }
+    },
+  );
 
 for (const state of ["running", "parked", "terminal"] as const)
   test("PostgreSQL cancellation and ownership handoff at " + state, { skip: !enabled }, async () => {

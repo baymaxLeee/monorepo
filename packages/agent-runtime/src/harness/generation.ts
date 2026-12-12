@@ -1,4 +1,4 @@
-import { awaitingProvider } from "#kernel/projection.js";
+import { pendingProviderCallIds } from "#kernel/projection.js";
 
 import { isContextWindowExceeded } from "../context/overflow.js";
 import { LENGTH_CONTINUATION_PROMPT, type SessionAction } from "../execution/core/kernel-host.js";
@@ -22,10 +22,11 @@ export class GenerationTask {
     scope: SessionProgramScope,
     bindExecution: () => Promise<HostTransitions>,
   ): Promise<"progressed" | "recheck"> {
-    const canSteer = !awaitingProvider(scope.view, action.turnId);
+    const pending = pendingProviderCallIds(scope.view, action.turnId);
+    const canSteer = pending.size === 0;
     const needsRecheck = async () =>
       canSteer && prepareBoundary((await this.session.load()).view, action.turnId).steering.length > 0;
-    const run = await this.host.modelTransport(action, scope);
+    const run = await this.host.modelTransport(action, scope, pending);
     const execution = await bindExecution();
     const modelRunId = action.type === "resume-model" ? action.modelRunId : execution.modelRunId(action.stepNumber);
     let projection = await this.host.contextEngine.prepare(
@@ -52,7 +53,7 @@ export class GenerationTask {
         modelId: run.modelId,
       });
     }
-    await run.claim(modelRunId);
+    await run.claim(modelRunId, "start");
     const continuation =
       action.type === "continue-model" || scope.view.modelRuns[modelRunId]?.continuation !== undefined;
     let acceptedOutput = false;
@@ -62,6 +63,7 @@ export class GenerationTask {
         scope,
         action.turnId,
         modelRunId,
+        canSteer,
         (signal, onOutput) =>
           run.invoke(
             projection.messages,
@@ -89,7 +91,7 @@ export class GenerationTask {
       );
       scope.signal?.throwIfAborted();
       if (await needsRecheck()) return "recheck";
-      await run.claim(modelRunId);
+      await run.claim(modelRunId, "reproject");
       result = await sample();
     }
     if (!result) return "recheck";

@@ -1,7 +1,5 @@
-import type { ErrorInfo } from "#protocol/session-events/envelope.js";
-import type { CallOwner, Capability } from "#protocol/session-events/families/call.js";
+import type { CallOwner } from "#protocol/session-events/families/call.js";
 import type { InteractionSubject } from "#protocol/session-events/families/interaction.js";
-import { displayTitle } from "#protocol/session-projection/display-name.js";
 import {
   type Family,
   isOpen,
@@ -96,37 +94,6 @@ export function reply(view: SessionView, turnId: string): readonly ContentPartRo
     const part = view.contentParts[partId];
     return part === undefined ? [] : [part];
   });
-}
-
-export function replyText(view: SessionView, turnId: string): string | undefined {
-  const text = reply(view, turnId).flatMap((part) =>
-    part.kind === "text" && typeof part.value === "string" ? [part.value] : [],
-  );
-  return text.length === 0 ? undefined : text.join("\n");
-}
-
-export function interactionBatches(
-  view: SessionView,
-  options: { readonly signIns?: boolean } = {},
-): readonly (readonly InteractionRow[])[] {
-  const batches = new Map<number, InteractionRow[]>();
-  const rows = Object.values(view.interactions).sort((a, b) => a.introducedAt - b.introducedAt);
-  for (const row of rows) {
-    if (row.request.kind === "sign-in" && options.signIns !== true) continue;
-    const batch = batches.get(row.introducedAt);
-    if (batch === undefined) batches.set(row.introducedAt, [row]);
-    else batch.push(row);
-  }
-  return [...batches.values()];
-}
-
-export function failure(view: SessionView, turnId?: string): ErrorInfo | undefined {
-  const row = turnId === undefined ? undefined : view.turns[turnId];
-  if (row?.outcome === "failed") return row.error ?? { code: "TURN_FAILED", message: "The turn failed." };
-  if (view.session.outcome === "failed") {
-    return view.session.error ?? { code: "SESSION_FAILED", message: "The session failed." };
-  }
-  return undefined;
 }
 
 export function isWorking(view: SessionView, taskId: string): boolean {
@@ -312,117 +279,6 @@ function heardBack(view: SessionView, row: InteractionRow): boolean {
   return shown !== undefined && view.interactions[shown]?.status === "settled";
 }
 
-export function ownApproval(view: SessionView, callId: string): InteractionRow | undefined {
-  let found: InteractionRow | undefined;
-  for (const row of Object.values(view.interactions)) {
-    if (row.request.kind === "approval" && "callId" in row.subject && row.subject.callId === callId) found = row;
-  }
-  return found;
-}
-
-/**
- * Where a call stands, for a display: `requested` until the session starts it, `approval` while
- * its own approval is open, `running`, `blocked` while its work waits on an interaction, then how it
- * ended. A call interrupted or abandoned reads as `cancelled`; an outcome a newer writer adds
- * reads as `failed`.
- */
-export type CallState =
-  | "requested"
-  | "approval"
-  | "running"
-  | "blocked"
-  | "completed"
-  | "failed"
-  | "rejected"
-  | "cancelled";
-
-export function callState(view: SessionView, callId: string): CallState | undefined {
-  const row = view.calls[callId];
-  if (row === undefined) return undefined;
-  if (row.status === "settled") {
-    switch (row.outcome) {
-      case "completed":
-      case "failed":
-      case "rejected":
-        return row.outcome;
-      case "interrupted":
-      case "abandoned":
-        return "cancelled";
-      default:
-        return "failed";
-    }
-  }
-  const answered = answeredInteractionIds(view);
-  const waits = openInteractions(view, { about: { callId } }).filter((entry) => !answered.has(entry.interactionId));
-  if (waits.length > 0) {
-    const own = ownApproval(view, callId);
-    return waits.some((entry) => entry === own) ? "approval" : "blocked";
-  }
-  return row.status === "requested" ? "requested" : "running";
-}
-
-export function callLabel(
-  row: Pick<CallRow, "capability"> & Partial<Pick<CallRow, "status" | "label">>,
-  preview?: { readonly label?: string },
-): string {
-  return (
-    row.label ??
-    (row.status === "settled" ? undefined : preview?.label) ??
-    row.capability.label ??
-    displayTitle(row.capability.name)
-  );
-}
-
-/**
- * Whether readers showing activity show a call, from its capability or observation: not the runtime's task
- * controls, and not a call whose tool set `label: false`.
- */
-export function showsActivity(call: Pick<Capability, "kind" | "hidden">): boolean {
-  return call.kind !== "control" && call.hidden !== true;
-}
-
-export type Activity =
-  | { readonly kind: "idle" }
-  | { readonly kind: "thinking" }
-  | { readonly kind: "calling"; readonly names: readonly string[] }
-  | { readonly kind: "waiting-on-interaction"; readonly interactions: readonly InteractionRow[] }
-  | { readonly kind: "waiting-on-tasks"; readonly tasks: readonly TaskRow[] }
-  | { readonly kind: "compacting" };
-
-export function activity(view: SessionView, filter: { readonly turnId?: string } = {}): Activity {
-  const row = filter.turnId === undefined ? activeTurn(view) : view.turns[filter.turnId];
-  const compacting = Object.values(view.contextChanges).some(
-    (change) =>
-      change.status === "running" &&
-      change.kind === "compaction" &&
-      (row === undefined || change.turnId === undefined || change.turnId === row.turnId),
-  );
-  if (compacting) return { kind: "compacting" };
-  if (row === undefined || row.status === "settled") return { kind: "idle" };
-
-  const waits = waiting(view, row.turnId);
-  if (waits?.on === "interaction") return { interactions: waits.interactions, kind: "waiting-on-interaction" };
-  if (waits?.on === "work") {
-    const working = waits.tasks.filter((task) => {
-      const starter = view.calls[task.startedBy.callId];
-      return starter === undefined || showsActivity(starter.capability);
-    });
-    if (working.length > 0) return { kind: "waiting-on-tasks", tasks: working };
-    const shown = waits.calls.filter((entry) => showsActivity(entry.capability));
-    if (shown.length === 0 && waits.calls.length > 0) return { kind: "thinking" };
-    return { kind: "calling", names: shown.map((entry) => callLabel(entry)) };
-  }
-  const running = Object.values(view.calls).filter(
-    (entry) =>
-      entry.status === "running" &&
-      showsActivity(entry.capability) &&
-      callTask(view, entry) === undefined &&
-      callTurn(view, entry) === row.turnId,
-  );
-  if (running.length > 0) return { kind: "calling", names: running.map((entry) => callLabel(entry)) };
-  return { kind: "thinking" };
-}
-
 export function callModelRun(view: SessionView, entry: CallRow): string | undefined {
   const owner = callOwnerRoot(view, entry);
   return owner !== undefined && "modelRunId" in owner ? owner.modelRunId : undefined;
@@ -479,10 +335,6 @@ export function taskAssignmentTurn(view: SessionView, task: TaskRow): string | u
   );
   const call = view.calls[child?.deliveries?.at(-1)?.callId ?? task.startedBy.callId];
   return call && callTurn(view, call);
-}
-
-export function callTask(view: SessionView, entry: CallRow): string | undefined {
-  return ownerOf(view, { family: "call", id: entry.callId }, "task");
 }
 
 export function modelRunTurn(view: SessionView, modelRunId: string): string | undefined {

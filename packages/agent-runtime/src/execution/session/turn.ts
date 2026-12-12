@@ -33,7 +33,12 @@ export class SessionExecution {
       return { type: "progressed", action };
     }
     const action = driveKernel(projection.view);
-    return this.step.run({ action, signal, view: projection.view });
+    return this.step.run({
+      action,
+      signal,
+      view: projection.view,
+      currentSettingsRevision: projection.currentSettingsRevision,
+    });
   }
 
   runTurnSteps(signal?: AbortSignal): Promise<TurnProgramOutcome> {

@@ -5,9 +5,8 @@ import type { ModelContextLimits } from "../../../context/budget.js";
 import { estimateTextTokens } from "../../../context/token-estimate.js";
 import { historyCallNames } from "../../../harness/execute-call.js";
 import type { RuntimeModelRunResult } from "../../../harness/session-machine/runs.js";
-import { awaitsProviderToolResult, normalizeProviderToolHistory } from "../../../shared/provider-tool-history.js";
+import { normalizeProviderToolHistory } from "../../../shared/provider-tool-history.js";
 import { ModelRunPreview, type PublishModelFile } from "../stream/emission.js";
-import { repairToolHistory } from "../tool-history-repair.js";
 import { modelRequest } from "./model.js";
 import type { ModelRequest } from "./request.js";
 import { recordModelResult, type ModelStepEvent } from "./response.js";
@@ -15,9 +14,14 @@ import type { ModelStreamRetryPolicy } from "./retry.js";
 import { uniqueCallIds } from "./unique-call-ids.js";
 
 /** Keep the assistant call and its deferred provider result together. */
-function callFraming(messages: ModelMessage[], instructions: string | undefined, note?: string) {
+function callFraming(
+  messages: ModelMessage[],
+  instructions: string | undefined,
+  awaitsProvider: boolean,
+  note?: string,
+) {
   if (note === undefined) return { instructions, messages };
-  if (awaitsProviderToolResult(messages)) {
+  if (awaitsProvider) {
     return { instructions: [instructions, note].filter((part) => part !== undefined).join("\n\n"), messages };
   }
   return { instructions, messages: [...messages, { role: "user" as const, content: note }] };
@@ -31,6 +35,7 @@ export async function executeSessionModelRun(input: {
   readonly contextLimits: ModelContextLimits;
   readonly retry: ModelStreamRetryPolicy;
   readonly rootOnlyToolNames: readonly string[];
+  readonly pendingProviderCallIds: ReadonlySet<string>;
   readonly takenCallIds: readonly string[];
   readonly modelRun: Omit<ModelRequest, "middleware" | "instructions"> & { readonly instructions?: string };
   readonly trailingUserNote?: string;
@@ -72,13 +77,17 @@ export async function executeSessionModelRun(input: {
     providerExecutedOutcomeIds,
     profile: { gateway: provider.startsWith("gateway"), provider: provider.split(".")[0]! },
   });
-  const { messages } = repairToolHistory({ messages: normalized.messages, endsRequest: true });
   const result = streamText({
     ...request,
     onStepEnd: (event) => {
       step = event;
     },
-    ...callFraming(messages, input.modelRun.instructions, input.trailingUserNote),
+    ...callFraming(
+      normalized.messages,
+      input.modelRun.instructions,
+      input.pendingProviderCallIds.size > 0,
+      input.trailingUserNote,
+    ),
     abortSignal: input.signal,
   });
   const preview = new ModelRunPreview(`${input.turnId}:model:${input.stepNumber}`, input.publishChunk, input.onOutput);

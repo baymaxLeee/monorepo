@@ -1,11 +1,7 @@
 import type { ModelMessage } from "ai";
 import { describe, expect, it } from "vitest";
 
-import {
-  awaitedProviderToolCallIds,
-  awaitsProviderToolResult,
-  normalizeProviderToolHistory,
-} from "./provider-tool-history.js";
+import { normalizeProviderToolHistory } from "./provider-tool-history.js";
 
 describe("normalizeProviderToolHistory", () => {
   it("preserves text ordering around provider-executed tool results", () => {
@@ -427,7 +423,6 @@ describe("normalizeProviderToolHistory", () => {
     });
 
     expect(normalized.messages).toEqual(expected);
-    expect(awaitsProviderToolResult(normalized.messages)).toBe(false);
   });
 
   const secondSearchCall = {
@@ -520,7 +515,6 @@ describe("normalizeProviderToolHistory", () => {
     });
 
     expect(normalized.messages).toEqual(expected);
-    expect(awaitsProviderToolResult(normalized.messages)).toBe(false);
   });
 
   it("still tracks deferred provider calls across split trailing assistant messages", () => {
@@ -547,7 +541,11 @@ describe("normalizeProviderToolHistory", () => {
       providerExecutedOutcomeIds: new Set(["srvtoolu_01"]),
     });
 
-    expect([...awaitedProviderToolCallIds(normalized.messages)]).toEqual(["srvtoolu_code"]);
-    expect(awaitsProviderToolResult(normalized.messages)).toBe(true);
+    expect(normalized.messages[0]).toMatchObject({
+      role: "assistant",
+      content: expect.arrayContaining([
+        expect.objectContaining({ type: "tool-call", toolCallId: "srvtoolu_code", providerExecuted: true }),
+      ]),
+    });
   });
 });

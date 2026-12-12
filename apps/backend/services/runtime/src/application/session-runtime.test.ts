@@ -4,24 +4,18 @@ import { test } from "node:test";
 import {
   canonicalDigest,
   emptySessionView,
-  fact,
-  foldLine,
-  RuntimeSession,
-  HostTransitions,
   RuntimeInteractionResponseStaleError,
   RuntimeSessionPositionConflictError,
   StoredRuntimeSession,
-  toCommitLine,
-  transition,
   type AppendCommitResult,
   type RuntimeSessionCommit,
-  type RuntimeSessionJournal,
   type RuntimeSessionStore,
   type RuntimeTurnAttemptRecord,
   type RuntimeTurnAttemptSettlement,
-  type RuntimeSessionProjection,
+  type RuntimeSessionRead,
   type SessionView,
 } from "@repo/agent-runtime";
+import { fact, foldLine, RuntimeSession, HostTransitions, toCommitLine, transition } from "@repo/agent-runtime/testing";
 
 import { projectInteractionBindings, projectSessionUiMessages } from "./session-runtime.js";
 
@@ -127,8 +121,8 @@ class MemoryJournal implements RuntimeSessionStore<SessionView> {
     return expectedRevision + 1;
   }
 
-  async load(sessionId: string): Promise<RuntimeSessionProjection<SessionView>> {
-    return { sessionId, position: this.view.position, view: structuredClone(this.view) };
+  async load(sessionId: string): Promise<RuntimeSessionRead<SessionView>> {
+    return { sessionId, currentSettingsRevision: 1, position: this.view.position, view: structuredClone(this.view) };
   }
 
   async append(

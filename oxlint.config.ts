@@ -66,6 +66,20 @@ export default defineConfig({
   },
   overrides: [
     {
+      files: ["apps/**", "packages/**"],
+      excludeFiles: [
+        "**/*.{test,spec,vitest}.*",
+        "**/{test,tests,__tests__}/**",
+        "apps/backend/services/runtime/sandbox-assets/integration/**",
+      ],
+      rules: {
+        "no-restricted-imports": [
+          "error",
+          { paths: [{ name: "@repo/agent-runtime/testing", message: "Use the runtime root API outside tests." }] },
+        ],
+      },
+    },
+    {
       files: ["apps/frontend/apps/**", "apps/frontend/packages/**"],
       excludeFiles: [
         "apps/frontend/packages/shared/config/**",

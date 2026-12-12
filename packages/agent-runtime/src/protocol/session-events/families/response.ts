@@ -1,6 +1,7 @@
 import { z } from "zod";
 
-import { conforming, envelopeOf, id, jsonValue, known } from "../common.js";
+import { RESPONSE_OUTCOMES } from "../catalog.js";
+import { conforming, envelopeOf, id, jsonValue } from "../common.js";
 import type { Envelope, JsonValue } from "../envelope.js";
 
 /** A person's answer. A sign-in callback's response carries none: its payload stays private. */
@@ -58,13 +59,13 @@ export type ResponseFact = ResponseSubmitted | ResponseAdmitted | ResponseSettle
 export const responseSchemas = {
   "response.admitted": envelopeOf(
     "response.admitted",
-    conforming<ResponseAdmittedData>()(z.object({ responseId: id })),
+    conforming<ResponseAdmittedData>()(z.strictObject({ responseId: id })),
   ),
   "response.settled": envelopeOf(
     "response.settled",
     conforming<ResponseSettledData>()(
-      z.object({
-        outcome: known<ResponseOutcome>(),
+      z.strictObject({
+        outcome: z.enum(RESPONSE_OUTCOMES),
         reason: z.string().optional(),
         responseId: id,
       }),
@@ -80,7 +81,7 @@ export const responseSchemas = {
         responseId: id,
         subjectRevision: z.number().int().nonnegative(),
         value: z
-          .object({
+          .strictObject({
             data: jsonValue.optional(),
             optionId: z.string().optional(),
             text: z.string().optional(),

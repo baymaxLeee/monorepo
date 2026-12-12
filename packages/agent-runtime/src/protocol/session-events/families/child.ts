@@ -35,15 +35,15 @@ export const childSchemas = {
   "child.opened": envelopeOf(
     "child.opened",
     conforming<ChildOpenedData>()(
-      z.object({
+      z.strictObject({
         name: z.string(),
-        owner: z.union([z.object({ callId: id }), z.object({ taskId: id })]),
+        owner: z.union([z.strictObject({ callId: id }), z.strictObject({ taskId: id })]),
         sessionId: id,
       }),
     ),
   ),
   "child.sent": envelopeOf(
     "child.sent",
-    conforming<ChildSentData>()(z.object({ callId: id, childDeliveryId: id, sessionId: id })),
+    conforming<ChildSentData>()(z.strictObject({ callId: id, childDeliveryId: id, sessionId: id })),
   ),
 };

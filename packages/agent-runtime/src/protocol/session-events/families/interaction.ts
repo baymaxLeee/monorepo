@@ -1,6 +1,7 @@
 import { z } from "zod";
 
-import { cause, conforming, envelopeOf, id, jsonValue, known, principal } from "../common.js";
+import { INTERACTION_OUTCOMES } from "../catalog.js";
+import { cause, conforming, envelopeOf, id, jsonValue, principal } from "../common.js";
 import type { Cause, Envelope, JsonValue, Principal } from "../envelope.js";
 import { frozenExecutionPlan, type FrozenExecutionPlan } from "./attempt.js";
 
@@ -11,18 +12,16 @@ export type InteractionSubject =
   | { readonly taskId: string }
   | { readonly responseId: string };
 
-/**
- * What kind of thing a person is asked. A newer runtime can add a kind: a reader shows one it doesn't
- * know from the common fields, so its switch keeps a default branch.
- */
-export type InteractionKind =
-  | "approval"
-  | "network-approval"
-  | "permission-grant"
-  | "question"
-  | "client-result"
-  | "sign-in"
-  | "budget";
+const interactionKinds = [
+  "approval",
+  "network-approval",
+  "permission-grant",
+  "question",
+  "client-result",
+  "sign-in",
+  "budget",
+] as const;
+export type InteractionKind = (typeof interactionKinds)[number];
 
 export interface ApprovalBinding {
   readonly callId: string;
@@ -39,11 +38,13 @@ export interface PermissionBinding {
   readonly policyRevision: string;
 }
 
-/** How a request suggests showing its choices. A hint: a newer runtime can add one. */
-export type InteractionDisplay = "confirmation" | "select" | "text";
+/** How a request suggests showing its choices. */
+const interactionDisplays = ["confirmation", "select", "text"] as const;
+export type InteractionDisplay = (typeof interactionDisplays)[number];
 
-/** How an option suggests looking. A hint: a newer runtime can add one. */
-export type InteractionOptionStyle = "primary" | "danger" | "default";
+/** How an option suggests looking. */
+const interactionOptionStyles = ["primary", "danger", "default"] as const;
+export type InteractionOptionStyle = (typeof interactionOptionStyles)[number];
 
 /** One choice a person can pick to answer an interaction. */
 export interface InteractionOption {
@@ -158,11 +159,11 @@ const subject = conforming<InteractionSubject>()(
 );
 
 export const interactionRequestSchema = conforming<InteractionRequest>()(
-  z.object({
+  z.strictObject({
     allowFreeform: z.boolean().optional(),
-    display: known<InteractionDisplay>().optional(),
+    display: z.enum(interactionDisplays).optional(),
     initialOptionId: z.string().optional(),
-    kind: known<InteractionKind>(),
+    kind: z.enum(interactionKinds),
     networkTarget: z
       .strictObject({
         attemptId: id,
@@ -172,28 +173,30 @@ export const interactionRequestSchema = conforming<InteractionRequest>()(
         protocol: z.enum(["http", "https"]),
       })
       .optional(),
-    link: z.object({ label: z.string().optional(), url: z.string() }).optional(),
+    link: z.strictObject({ label: z.string().optional(), url: z.string() }).optional(),
     options: z
       .array(
-        z.object({
+        z.strictObject({
           description: z.string().optional(),
           id: z.string(),
           label: z.string(),
-          style: known<InteractionOptionStyle>().optional(),
+          style: z.enum(interactionOptionStyles).optional(),
         }),
       )
       .optional(),
     prompt: z.string(),
-    proposedExecPolicyAmendment: z.object({ command: z.array(z.string().min(1)).min(1) }).optional(),
+    proposedExecPolicyAmendment: z.strictObject({ command: z.array(z.string().min(1)).min(1) }).optional(),
     signIn: z
-      .object({
+      .strictObject({
         callbackUrl: z.string().optional(),
         displayName: z.string().optional(),
         expiresAt: z.string().optional(),
         grant: z.string().optional(),
         instructions: z.string().optional(),
         name: z.string(),
-        principal: z.object({ id: z.string().optional(), issuer: z.string().optional(), type: z.string() }).optional(),
+        principal: z
+          .strictObject({ id: z.string().optional(), issuer: z.string().optional(), type: z.string() })
+          .optional(),
         url: z.string().optional(),
         userCode: z.string().optional(),
         waitsOn: z.string().optional(),
@@ -207,10 +210,10 @@ export const interactionSchemas = {
   "interaction.opened": envelopeOf(
     "interaction.opened",
     conforming<InteractionOpenedData>()(
-      z.object({
-        audience: z.object({ principals: z.array(principal) }).optional(),
+      z.strictObject({
+        audience: z.strictObject({ principals: z.array(principal) }).optional(),
         approvalBinding: z
-          .object({
+          .strictObject({
             actionDigest: z.string().min(1),
             authorityDigest: z.string().min(1),
             callId: id,
@@ -220,7 +223,7 @@ export const interactionSchemas = {
           .optional(),
         approvalPlan: frozenExecutionPlan.optional(),
         permissionBinding: z
-          .object({
+          .strictObject({
             authority: jsonValue,
             authorityDigest: z.string().min(1),
             policyRevision: z.string().min(1),
@@ -240,7 +243,7 @@ export const interactionSchemas = {
       z.strictObject({
         cause: cause.optional(),
         interactionId: id,
-        outcome: known<InteractionOutcome>(),
+        outcome: z.enum(INTERACTION_OUTCOMES),
         reason: z.string().optional(),
       }),
     ),

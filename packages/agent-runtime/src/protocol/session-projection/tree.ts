@@ -1,3 +1,4 @@
+import type { Family as FactFamily } from "#protocol/session-events/catalog.js";
 import { isObject } from "#protocol/session-events/json.js";
 import type {
   AttemptRow,
@@ -32,6 +33,25 @@ export type Family =
   | "delivery"
   | "childSession"
   | "contentPart";
+
+export const TREE_FAMILY: Readonly<Record<FactFamily, Family | undefined>> = {
+  session: undefined,
+  usage: undefined,
+  approval: "approval",
+  child: "childSession",
+  attempt: "attempt",
+  call: "call",
+  content: "contentPart",
+  context: "contextChange",
+  delivery: "delivery",
+  effect: "effect",
+  interaction: "interaction",
+  model: "modelRun",
+  permission: "permission",
+  response: "response",
+  task: "task",
+  turn: "turn",
+};
 
 export interface Ref {
   readonly family: Family;
@@ -85,8 +105,8 @@ const CLOSABLE = [
   "turn",
 ] as const satisfies readonly Family[];
 
-export function tableOf(family: Family): (typeof TABLES)[Family] {
-  return TABLES[family];
+export function isClosable(family: Family): boolean {
+  return CLOSABLE.some((candidate) => candidate === family);
 }
 
 export function rowOf<F extends Family>(view: SessionView, family: F, id: string): Rows[F] | undefined {
@@ -183,16 +203,26 @@ export function isOpen(view: SessionView, ref: Ref): boolean {
   return row?.status !== undefined && row.status !== "settled" && row.status !== "ended";
 }
 
-export function openUnder(view: SessionView, owner: Ref | "session"): Ref[] {
-  const found: { readonly ref: Ref; readonly depth: number; readonly at: number }[] = [];
+export function* openRefs(view: SessionView): Generator<Ref> {
   for (const family of CLOSABLE) {
-    for (const [id, row] of Object.entries(view[TABLES[family]])) {
-      const ref = { family, id };
-      if (!isOpen(view, ref)) continue;
-      const above = ancestors(view, ref);
-      if (owner !== "session" && !above.some((a) => a.family === owner.family && a.id === owner.id)) continue;
-      found.push({ at: (row as { introducedAt: number }).introducedAt, depth: above.length, ref });
+    const table = view[TABLES[family]];
+    for (const id in table) {
+      const row = table[id]!;
+      if (row.status !== "settled" && row.status !== "ended") yield { family, id };
     }
+  }
+}
+
+export function openUnder(
+  view: SessionView,
+  owner: Ref | "session",
+  candidates: Iterable<Ref> = openRefs(view),
+): Ref[] {
+  const found: { readonly ref: Ref; readonly depth: number; readonly at: number }[] = [];
+  for (const ref of candidates) {
+    const above = ancestors(view, ref);
+    if (owner !== "session" && !above.some((a) => a.family === owner.family && a.id === owner.id)) continue;
+    found.push({ at: rowOf(view, ref.family, ref.id)!.introducedAt, depth: above.length, ref });
   }
   return found.sort((a, b) => b.depth - a.depth || b.at - a.at).map((entry) => entry.ref);
 }

@@ -9,10 +9,10 @@ import {
   type SandboxAttempt,
   type SandboxAttemptResult,
   SandboxManager,
-  applyAdditionalPermissions,
   compilePermissionProfile,
   type PermissionProfile,
 } from "@repo/agent-runtime";
+import { applyAdditionalPermissions } from "@repo/agent-runtime/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { LocalSandbox } from "../electron/sandbox";

@@ -9,8 +9,7 @@ export type UsageOwner = { readonly modelRunId: string } | { readonly callId: st
 /** The payload of `usage.recorded`: tokens and cost spent, and what spent them. */
 export interface UsageRecordedData {
   readonly owner?: UsageOwner;
-  /** Open: `model` today. */
-  readonly kind: "model" | (string & {});
+  readonly kind: "model";
   readonly usage: Usage;
 }
 
@@ -23,9 +22,11 @@ export const usageSchemas = {
   "usage.recorded": envelopeOf(
     "usage.recorded",
     conforming<UsageRecordedData>()(
-      z.object({
-        kind: z.string(),
-        owner: z.union([z.object({ modelRunId: id }), z.object({ callId: id }), z.object({ changeId: id })]).optional(),
+      z.strictObject({
+        kind: z.literal("model"),
+        owner: z
+          .union([z.strictObject({ modelRunId: id }), z.strictObject({ callId: id }), z.strictObject({ changeId: id })])
+          .optional(),
         usage,
       }),
     ),

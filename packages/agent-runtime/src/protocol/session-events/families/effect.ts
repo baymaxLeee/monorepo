@@ -1,9 +1,11 @@
 import { z } from "zod";
 
-import { conforming, envelopeOf, errorInfo, id, jsonValue, known } from "../common.js";
+import { EFFECT_OUTCOMES } from "../catalog.js";
+import { conforming, envelopeOf, errorInfo, id, jsonValue } from "../common.js";
 import type { Envelope, ErrorInfo, JsonValue } from "../envelope.js";
 
-export type EffectClass = "read" | "write" | "destructive" | "unknown";
+const effectClasss = ["read", "write", "destructive", "unknown"] as const;
+export type EffectClass = (typeof effectClasss)[number];
 
 export interface EffectClaimedData {
   readonly effectId: string;
@@ -43,10 +45,10 @@ export const effectSchemas = {
   "effect.claimed": envelopeOf(
     "effect.claimed",
     conforming<EffectClaimedData>()(
-      z.object({
+      z.strictObject({
         attemptId: id,
         callId: id,
-        effectClass: known<EffectClass>(),
+        effectClass: z.enum(effectClasss),
         effectId: id,
         inputDigest: z.string().min(1),
         operationId: z.string().min(1),
@@ -56,7 +58,7 @@ export const effectSchemas = {
   "effect.dispatched": envelopeOf(
     "effect.dispatched",
     conforming<EffectDispatchedData>()(
-      z.object({
+      z.strictObject({
         effectId: id,
         hostCapabilityDigest: z.string().min(1),
         hostExecutionId: z.string().min(1),
@@ -67,11 +69,11 @@ export const effectSchemas = {
   "effect.settled": envelopeOf(
     "effect.settled",
     conforming<EffectSettledData>()(
-      z.object({
+      z.strictObject({
         effectId: id,
         error: errorInfo.optional(),
         externalRef: z.string().optional(),
-        outcome: known<EffectOutcome>(),
+        outcome: z.enum(EFFECT_OUTCOMES),
         result: jsonValue.optional(),
       }),
     ),

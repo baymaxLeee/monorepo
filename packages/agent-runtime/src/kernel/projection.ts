@@ -23,8 +23,12 @@ export function runningTasksForTurn(view: Readonly<SessionView>, turnId: string)
 }
 
 /** A provider result is indexed by its original call across SDK steps. */
-export function awaitingProvider(view: SessionView, turnId: string) {
-  return Object.values(view.calls).some(
-    (call) => call.executionOwner === "provider" && call.status !== "settled" && callTurn(view, call) === turnId,
-  );
+export function pendingProviderCallIds(view: SessionView, turnId: string): ReadonlySet<string> {
+  const pending = new Set<string>();
+  for (const call of Object.values(view.calls)) {
+    if (call.executionOwner === "provider" && call.status !== "settled" && callTurn(view, call) === turnId) {
+      pending.add(call.callId);
+    }
+  }
+  return pending;
 }

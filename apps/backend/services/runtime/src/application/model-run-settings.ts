@@ -55,15 +55,7 @@ class ModelRunSettingsTracker implements ModelRunSettingsSubscription {
       next.revision <= this.#current.revision
     )
       return;
-    const previous = this.#current;
     this.#current = next;
-    if (
-      previous.providerId === next.providerId &&
-      previous.model === next.model &&
-      previous.reasoningEffort === next.reasoningEffort &&
-      previous.authorizationMode === next.authorizationMode
-    )
-      return;
     for (const listener of this.#listeners) {
       try {
         listener(next);

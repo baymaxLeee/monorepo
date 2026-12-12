@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { canonicalDigest } from "#protocol/canonical.js";
 import { createStreamChecker, type ViolationRule } from "#protocol/session-events/checker.js";
 import type { StoredLine } from "#protocol/session-events/envelope.js";
+import { FACT_SCHEMAS } from "#protocol/session-events/schemas.js";
 import { emptySessionView, foldLines } from "#protocol/session-projection/fold.js";
 
 const at = "2026-10-09T00:00:00.000Z";
@@ -72,7 +73,7 @@ function rulesOf(lines: readonly StoredLine[], seedFrom?: readonly StoredLine[])
   let seed: ReturnType<typeof emptySessionView> | undefined;
   if (seedFrom !== undefined) {
     seed = emptySessionView();
-    foldLines(seed, seedFrom, 0, { retention: "operational" });
+    foldLines(seed, seedFrom, 0);
   }
   const checker = createStreamChecker({ seed });
   const offset = seedFrom?.length ?? 0;
@@ -129,6 +130,20 @@ describe("createStreamChecker", () => {
       ],
     };
     expect(rulesOf(lines)).toEqual(["closed-outcome"]);
+  });
+
+  it("checks descendants added after the first terminal line on full replay and on a seeded suffix", () => {
+    const lines = repliedTurn().slice(0, 5);
+    const suffix = commits(
+      [{ type: "model.requested", data: { modelRunId: "run_1", owner: turn, settingsRevision: 1 } }],
+      [{ type: "model.started", data: { modelRunId: "run_1", attempt: 0, modelId: "test" } }],
+      [
+        { type: "turn.settled", data: { ...turn, outcome: "completed" } },
+        { type: "delivery.settled", data: { deliveryId: "d_0", outcome: "handled", ...turn } },
+      ],
+    );
+    expect(rulesOf([...lines, ...suffix])).toEqual(["closure"]);
+    expect(rulesOf(suffix, lines)).toEqual(["closure"]);
   });
 
   it("refuses a turn that ends while its run is still open", () => {
@@ -251,9 +266,25 @@ describe("createStreamChecker", () => {
     expect(rulesOf([...repliedTurn(), ...ended])).toEqual(["after-session-end"]);
   });
 
-  it("refuses an empty commit and passes facts it doesn't know", () => {
+  it("closes the journal schema over supported fields, content and interaction kinds", () => {
+    const content = { partId: "text", phase: "reply", kind: "text", value: "ok" };
+    const accepts = (data: object) =>
+      FACT_SCHEMAS["content.completed"].safeParse({ type: "content.completed", data }).success;
+    expect(accepts(content)).toBe(true);
+    for (const invalid of [{ phase: "other" }, { kind: "other" }, { fallbackText: "another body" }, { value: null }])
+      expect(accepts({ ...content, ...invalid })).toBe(false);
+    const interaction = (kind: string) =>
+      FACT_SCHEMAS["interaction.opened"].safeParse({
+        type: "interaction.opened",
+        data: { interactionId: "i", subjectRevision: 1, subject: { turnId: "t" }, request: { kind, prompt: "ok?" } },
+      }).success;
+    expect(interaction("question")).toBe(true);
+    expect(interaction("unrecognized")).toBe(false);
+  });
+
+  it("rejects empty commits and facts outside the current catalog", () => {
     expect(rulesOf([...repliedTurn(), { at, facts: [] }])).toEqual(["envelope"]);
-    expect(rulesOf([...repliedTurn(), ...commits([{ data: {}, type: "future.thing" }])])).toEqual([]);
+    expect(rulesOf([...repliedTurn(), ...commits([{ data: {}, type: "future.thing" }])])).toEqual(["envelope"]);
   });
 
   it("refuses a call served by a task that ended", () => {

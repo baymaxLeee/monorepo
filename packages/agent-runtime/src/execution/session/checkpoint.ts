@@ -1,18 +1,13 @@
 import type { TurnInstructionSnapshot } from "../../context/instructions/plan.js";
 import type { PluginActivation } from "../../plugins/types.js";
-import type { AuthorizationMode } from "../policy/authorization-mode.js";
 
 /** Durable inputs needed to re-enter the same Kernel after ownership changes. */
 export interface PersistedTurnRecoverySnapshot {
-  readonly schemaVersion: 1;
   readonly execution: {
     readonly operation: "delivery" | "regenerate";
-    readonly reasoningEffort: string;
-    readonly authorizationMode: AuthorizationMode;
     readonly pluginActivations: readonly (PluginActivation & { readonly origin?: "local" })[];
     /** Digest of the non-secret capability inputs used to rebuild instructions and the tool catalog. */
     readonly contextSourceDigest: string;
-    readonly skills: readonly unknown[];
     readonly activeSkillName: string | null;
     readonly clientCapabilities?: Readonly<Record<string, unknown>>;
     readonly instructions: TurnInstructionSnapshot | null;
@@ -40,11 +35,23 @@ export interface ContextProjectionBinding {
   readonly remoteBinding: string | null;
 }
 
+export interface TurnRecoveryBoundary<Counter extends number | bigint> extends ContextProjectionBinding {
+  readonly sessionId: string;
+  readonly turnId: string;
+  readonly attemptEpoch: Counter;
+  readonly settingsRevision: Counter;
+  readonly modelRunId: string | null;
+  readonly snapshot: PersistedTurnRecoverySnapshot;
+}
+
 /** Admission can be recovered before the host has materialized its first
  * generation. Only the second arm is acceptable as a sampling boundary. */
-export type TurnRecovery<T extends ContextProjectionBinding> =
-  | (Omit<T, keyof ContextProjectionBinding> & { readonly historyRevision: number; readonly provisional: true })
-  | (T & { readonly provisional?: never });
+export type TurnRecovery<Counter extends number | bigint> =
+  | (Omit<TurnRecoveryBoundary<Counter>, keyof ContextProjectionBinding> & {
+      readonly historyRevision: number;
+      readonly provisional: true;
+    })
+  | (TurnRecoveryBoundary<Counter> & { readonly provisional?: never });
 
 export type ExpectedContextGeneration = Pick<
   ContextProjectionBinding,

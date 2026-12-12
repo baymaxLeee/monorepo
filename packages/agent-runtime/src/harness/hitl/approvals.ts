@@ -10,7 +10,12 @@ export function settleApprovals(view: SessionView, interactionIds: readonly stri
   const events: Fact[] = [];
   for (const interactionId of interactionIds) {
     const request = view.interactions[interactionId];
-    if (request?.status !== "open" || request.request.kind !== "approval" || !("callId" in request.subject)) continue;
+    if (
+      request?.status !== "open" ||
+      (request.request.kind !== "approval" && request.request.kind !== "permission-grant") ||
+      !("callId" in request.subject)
+    )
+      continue;
     events.push(
       fact("interaction.settled", { interactionId, outcome: "withdrawn", reason: SUPERSEDED_BY_MESSAGE }),
       fact("call.settled", {

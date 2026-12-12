@@ -1,9 +1,19 @@
 import { canonicalDigest } from "../canonical.js";
-import { copyView, emptySessionView, foldReceivedEvent } from "../session-projection/fold.js";
+import { projectionDraft, emptySessionView } from "../session-projection/fold.js";
 import { activeTurn, responderInAudience, waiting } from "../session-projection/selectors.js";
 import type { InteractionRow, SessionView } from "../session-projection/tables.js";
-import { type Family as TreeFamily, isOpen, openUnder, type Ref, refOf, rowOf } from "../session-projection/tree.js";
-import { FACT_CATALOG, isFactType, isKnownOutcome, isTerminalType, type Family } from "./catalog.js";
+import {
+  type Family as TreeFamily,
+  TREE_FAMILY,
+  isOpen,
+  isClosable,
+  openRefs,
+  openUnder,
+  type Ref,
+  refOf,
+  rowOf,
+} from "../session-projection/tree.js";
+import { FACT_CATALOG, factEnvelopeViolation } from "./catalog.js";
 import type { StoredLine } from "./envelope.js";
 import type { Fact } from "./facts.js";
 import { APPROVAL_SESSION_OPTION_ID, approvalCacheKeyDigest, responseOutcome } from "./families/approval.js";
@@ -55,23 +65,6 @@ export interface StreamChecker {
   check(line: StoredLine, position: number): readonly Violation[];
 }
 
-const TREE_FAMILY: Partial<Record<Family, TreeFamily>> = {
-  approval: "approval",
-  child: "childSession",
-  attempt: "attempt",
-  call: "call",
-  content: "contentPart",
-  context: "contextChange",
-  delivery: "delivery",
-  effect: "effect",
-  interaction: "interaction",
-  model: "modelRun",
-  permission: "permission",
-  response: "response",
-  task: "task",
-  turn: "turn",
-};
-
 const ID_FIELDS: Readonly<Record<string, TreeFamily>> = {
   attemptId: "attempt",
   callId: "call",
@@ -106,11 +99,16 @@ function referencesOf(data: Readonly<Record<string, unknown>>, ownId: string): R
 
 export function createStreamChecker(
   options: {
-    readonly validate?: (record: unknown) => string | undefined;
+    readonly validate?: (record: Fact) => string | undefined;
     readonly seed?: SessionView;
+    readonly changed?: SessionView;
   } = {},
 ): StreamChecker {
-  const view = options.seed === undefined ? emptySessionView() : copyView(options.seed);
+  const { view, apply } = projectionDraft(options.seed ?? emptySessionView(), options.changed);
+  // Track open identities for this replay only. Resolve ancestry against the post-line
+  // projection, since a completed model run transfers its calls to the Turn.
+  let openRows: Map<string, Ref> | undefined;
+  const key = (ref: Ref) => ref.family + ":" + ref.id;
   let lastPosition = view.position - 1;
 
   return {
@@ -136,39 +134,47 @@ export function createStreamChecker(
         const fact = raw as Fact;
         const at = { index, type: fact?.type };
         const fail = (rule: ViolationRule, message: string) => report(rule, message, at);
-        if (fact === null || typeof fact !== "object" || typeof fact.type !== "string") {
-          fail("envelope", "A fact has no type.");
+        const violation = factEnvelopeViolation(raw);
+        if (violation) {
+          fail(violation.rule, violation.message);
           return;
         }
-        if (fact.type.split(".").length !== 2) fail("envelope", `"${fact.type}" isn't family.verb.`);
-        if (isFactType(fact.type)) {
-          const invalid = options.validate?.(fact);
-          if (invalid !== undefined) {
-            fail("schema", invalid);
-            return;
-          }
-          if (view.session.status === "ended") {
-            fail("after-session-end", `${fact.type} follows session.ended.`);
-            return;
-          }
-          const ended = checkFact(fact, fail);
-          if (ended !== undefined) closed.push({ index, ref: ended });
+        const invalid = options.validate?.(fact);
+        if (invalid !== undefined) {
+          fail("schema", invalid);
+          return;
         }
-        foldReceivedEvent(view, {
-          ...fact,
-          meta: {
-            at: line.at,
-            endOfLine: index === line.facts.length - 1,
-            position: { index, line: position },
-          },
-        });
+        if (view.session.status === "ended") {
+          fail("after-session-end", `${fact.type} follows session.ended.`);
+          return;
+        }
+        const ended = checkFact(fact, fail);
+        if (ended !== undefined) closed.push({ index, ref: ended });
+        apply(fact, { at: line.at, position, index });
+        if (openRows) {
+          const descriptor = FACT_CATALOG[fact.type];
+          const family = TREE_FAMILY[descriptor.family];
+          const id = (fact.data as Readonly<Record<string, unknown>>)[descriptor.idField];
+          if (family && isClosable(family) && typeof id === "string") {
+            const ref = { family, id };
+            if (descriptor.role === "introduces" && isOpen(view, ref)) openRows.set(key(ref), ref);
+            else if (descriptor.role === "terminal" && !isOpen(view, ref)) openRows.delete(key(ref));
+          }
+        }
       });
 
+      if (violations.some(({ rule }) => rule === "envelope" || rule === "schema" || rule === "closed-outcome"))
+        return violations;
+      view.position = position + 1;
       checkWaitPromises(line.facts as readonly Fact[], report);
       for (const { index, ref } of closed) {
         const owner = ref === "session" ? "the session" : `${ref.family} "${ref.id}"`;
-        for (const open of openUnder(view, ref)) {
-          report("closure", `${open.family} "${open.id}" is still open when ${owner} ends.`, {
+        if (!openRows) {
+          openRows = new Map();
+          for (const entry of openRefs(view)) openRows.set(key(entry), entry);
+        }
+        for (const child of openUnder(view, ref, openRows.values())) {
+          report("closure", `${child.family} "${child.id}" is still open when ${owner} ends.`, {
             index,
           });
         }
@@ -180,9 +186,6 @@ export function createStreamChecker(
   function checkFact(fact: Fact, fail: (rule: ViolationRule, message: string) => void): Ref | "session" | undefined {
     const descriptor = FACT_CATALOG[fact.type];
     const data = fact.data as Readonly<Record<string, unknown>>;
-    if (isTerminalType(fact.type) && !isKnownOutcome(fact.type, data.outcome)) {
-      fail("closed-outcome", `${fact.type} has outcome "${String(data.outcome)}", outside its closed set.`);
-    }
     if (fact.type === "session.started") {
       if (view.session.status !== "new") fail("introduced-twice", "session.started appears twice.");
       return undefined;

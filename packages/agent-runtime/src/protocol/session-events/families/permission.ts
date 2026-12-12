@@ -1,9 +1,10 @@
 import { z } from "zod";
 
-import { conforming, envelopeOf, id, jsonValue, known } from "../common.js";
+import { conforming, envelopeOf, id, jsonValue } from "../common.js";
 import type { Envelope, JsonValue } from "../envelope.js";
 
-export type PermissionGrantScope = "turn" | "session";
+const permissionGrantScopes = ["turn", "session"] as const;
+export type PermissionGrantScope = (typeof permissionGrantScopes)[number];
 
 /** Scope belongs to the approver's response. The default is the current Turn. */
 export function approvedGrantScope(data: JsonValue | undefined): PermissionGrantScope | undefined {
@@ -36,19 +37,19 @@ export const permissionSchemas = {
   "permission.granted": envelopeOf(
     "permission.granted",
     conforming<PermissionGrantedData>()(
-      z.object({
+      z.strictObject({
         authority: jsonValue,
         authorityDigest: z.string().min(1),
         expiresAt: z.string().optional(),
         grantId: id,
         policyRevision: z.string().min(1),
-        scope: known<PermissionGrantScope>(),
+        scope: z.enum(permissionGrantScopes),
         sourceCallId: id,
       }),
     ),
   ),
   "permission.revoked": envelopeOf(
     "permission.revoked",
-    conforming<PermissionRevokedData>()(z.object({ grantId: id, reason: z.string().optional() })),
+    conforming<PermissionRevokedData>()(z.strictObject({ grantId: id, reason: z.string().optional() })),
   ),
 };

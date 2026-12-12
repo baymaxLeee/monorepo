@@ -1,6 +1,5 @@
 export * from "./catalog.js";
-export * from "./envelope.js";
-export * from "./guards.js";
+export type * from "./envelope.js";
 export type * from "./facts.js";
 export type * from "./families/call.js";
 export type * from "./families/attempt.js";

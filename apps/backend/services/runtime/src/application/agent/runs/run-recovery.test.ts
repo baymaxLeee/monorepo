@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { RUNTIME_CONTEXT_PROJECTION_VERSION } from "@repo/agent-runtime";
+import { TurnAbortError, RUNTIME_CONTEXT_PROJECTION_VERSION } from "@repo/agent-runtime";
 
 import type { ToolCatalog } from "../tools/catalog.js";
 import type { TurnCapabilities } from "./capabilities.js";
@@ -13,7 +13,6 @@ import {
   wakeSessionTurn,
   type ClaimedRecoveryDependencies,
   type InteractionResponseRunDependencies,
-  type RunAgentInput,
 } from "./run.js";
 
 const providerBinding = {
@@ -41,7 +40,8 @@ const capabilities: TurnCapabilities = {
 };
 
 const boundary: TurnRecoveryBoundary = {
-  runId: "run",
+  turnId: "run",
+  modelRunId: null,
   attemptEpoch: 2n,
   sessionId: "session",
   historyRevision: 7,
@@ -53,14 +53,10 @@ const boundary: TurnRecoveryBoundary = {
   compactorVersion: RUNTIME_CONTEXT_PROJECTION_VERSION,
   remoteBinding: "remote",
   snapshot: {
-    schemaVersion: 1,
     execution: {
       operation: "delivery",
-      reasoningEffort: "medium",
-      authorizationMode: "ask-for-approval",
       pluginActivations: [],
       contextSourceDigest: cloudContextSourceDigest(capabilities),
-      skills: [],
       activeSkillName: null,
       instructions: null,
       providerBinding,
@@ -70,11 +66,11 @@ const boundary: TurnRecoveryBoundary = {
 
 const recovery = (): Extract<CloudRecoveryClaim, { state: "claimed" }> => ({
   state: "claimed",
-  token: { sessionId: boundary.sessionId, runId: boundary.runId, attemptEpoch: boundary.attemptEpoch },
+  token: { sessionId: boundary.sessionId, runId: boundary.turnId, attemptEpoch: boundary.attemptEpoch },
   boundary,
   modelRunSettings: {
     sessionId: boundary.sessionId,
-    turnId: boundary.runId,
+    turnId: boundary.turnId,
     attemptEpoch: boundary.attemptEpoch,
     revision: boundary.settingsRevision,
     providerId: providerBinding.id,
@@ -88,28 +84,23 @@ function dependencies(overrides: Partial<ClaimedRecoveryDependencies> = {}) {
   let failed = 0;
   let released = 0;
   let executed = 0;
-  let drained = 0;
-  let executionInput: RunAgentInput | undefined;
+  let executionCapabilities: TurnCapabilities | undefined;
   const deps: ClaimedRecoveryDependencies = {
+    register: () => new AbortController().signal,
+    assertLease: async () => {},
     getSession: async () => ({ id: boundary.sessionId }) as never,
     renewCapabilities: async () => capabilities,
     getRun: async () =>
       ({
-        id: boundary.runId,
+        id: boundary.turnId,
         sessionId: boundary.sessionId,
-        outputMessageId: boundary.runId,
+        outputMessageId: boundary.turnId,
       }) as never,
-    execute: async (execution) => {
+    start: (execution) => {
       executed++;
-      executionInput = execution.input;
-      return {
-        arrayBuffer: async () => {
-          drained++;
-          return new ArrayBuffer(0);
-        },
-      };
+      executionCapabilities = execution.capabilities;
     },
-    fail: async () => {
+    settle: async () => {
       failed++;
     },
     release: async () => {
@@ -119,11 +110,11 @@ function dependencies(overrides: Partial<ClaimedRecoveryDependencies> = {}) {
   };
   return {
     deps,
-    state: () => ({ failed, released, executed, drained, executionInput }),
+    state: () => ({ failed, released, executed, executionCapabilities }),
   };
 }
 
-test("claimed recovery reacquires authority, resumes the selected boundary, and drains the response", async () => {
+test("claimed recovery reacquires authority and transfers the selected boundary to one producer", async () => {
   const { deps, state } = dependencies();
   await resumeClaimedAgentRun(recovery(), {} as ToolCatalog, deps);
 
@@ -131,26 +122,7 @@ test("claimed recovery reacquires authority, resumes the selected boundary, and 
     failed: 0,
     released: 0,
     executed: 1,
-    drained: 1,
-    executionInput: {
-      reasoningEffort: "medium",
-      capabilities: {
-        provider: { ...providerBinding, accessToken: "secret" },
-        plugins: {
-          schemaVersion: 1,
-          snapshotId: "snapshot",
-          snapshotDigest: "0".repeat(64),
-          plugins: [],
-          connectionGrants: [],
-        },
-        skills: [],
-        media: { providers: [] },
-        memories: [],
-      },
-      trigger: "submit-message",
-      expectedRevision: 7,
-      requestId: "recovery-run-2",
-    },
+    executionCapabilities: capabilities,
   });
 });
 
@@ -170,8 +142,7 @@ test("claimed recovery ignores a renewed plugin resolver identity when the froze
   assert.equal(state().failed, 0);
   assert.equal(state().released, 0);
   assert.equal(state().executed, 1);
-  assert.equal(state().drained, 1);
-  assert.equal(state().executionInput?.capabilities.plugins.snapshotId, "renewed-snapshot");
+  assert.equal(state().executionCapabilities?.plugins.snapshotId, "renewed-snapshot");
 });
 
 test("context source digest tracks plugin semantics without adopting resolver identity", () => {
@@ -220,6 +191,20 @@ test("context source digest tracks plugin semantics without adopting resolver id
   assert.notEqual(cloudContextSourceDigest(changedProjection), cloudContextSourceDigest(withPlugin));
 });
 
+test("a recovery snapshot cannot rebind a different model to the selected settings revision", async () => {
+  const claim = recovery();
+  const { deps, state } = dependencies();
+  await assert.rejects(
+    resumeClaimedAgentRun(
+      { ...claim, modelRunSettings: { ...claim.modelRunSettings, model: "different" } },
+      {} as ToolCatalog,
+      deps,
+    ),
+    /provider binding differs/,
+  );
+  assert.deepEqual(state(), { failed: 1, released: 1, executed: 0, executionCapabilities: undefined });
+});
+
 test("provider generation drift fails before SDK re-entry and releases the claimed attempt", async () => {
   const { deps, state } = dependencies({
     renewCapabilities: async () => ({
@@ -242,8 +227,7 @@ test("provider generation drift fails before SDK re-entry and releases the claim
     failed: 1,
     released: 1,
     executed: 0,
-    drained: 0,
-    executionInput: undefined,
+    executionCapabilities: undefined,
   });
 });
 
@@ -269,16 +253,12 @@ test("direct Turn wake resumes only the admitted replacement owner", async () =>
       order.push("claim");
       return claimed;
     },
-    prepare: async (value) => {
-      order.push("prepare");
-      return value;
-    },
     resume: async () => {
       order.push("resume");
     },
     settleInterrupted: async () => assert.fail("claimed recovery must not settle"),
   });
-  assert.deepEqual(order, ["claim", "prepare", "resume"]);
+  assert.deepEqual(order, ["claim", "resume"]);
 });
 
 test("production recovery fails closed without a renewed upper-host capability", async () => {
@@ -293,13 +273,11 @@ test("production recovery fails closed without a renewed upper-host capability",
   assert.equal(state().executed, 0);
 });
 
-test("response drain failure terminalizes and releases the recovered attempt", async () => {
+test("producer startup failure terminalizes and releases the recovered attempt", async () => {
   const { deps, state } = dependencies({
-    execute: async () => ({
-      arrayBuffer: async () => {
-        throw new Error("stream failed");
-      },
-    }),
+    start: () => {
+      throw new Error("stream failed");
+    },
   });
 
   await assert.rejects(resumeClaimedAgentRun(recovery(), {} as ToolCatalog, deps), /stream failed/);
@@ -328,3 +306,25 @@ test("only a newly resolved Interaction wakes the Session, even when scheduling 
     assert.deepEqual(scheduled, wake ? ["session"] : []);
   }
 });
+
+for (const kind of ["user-cancelled", "ownership-lost", "failed", "cancel-at-settlement"] as const)
+  test("recovery preparation releases the claimed epoch on " + kind, async () => {
+    const actions: string[] = [];
+    const { deps, state } = dependencies({
+      assertLease: async () => {
+        if (kind === "failed" || kind === "cancel-at-settlement") throw new Error("preparation failed");
+        throw new TurnAbortError(kind);
+      },
+      settle: async (token, result) => {
+        assert.deepEqual(token, recovery().token);
+        if (kind === "cancel-at-settlement" && result.status === "failed") throw new TurnAbortError("user-cancelled");
+        actions.push(result.status);
+      },
+    });
+    const resume = resumeClaimedAgentRun(recovery(), {} as ToolCatalog, deps);
+    if (kind === "failed") await assert.rejects(resume, /preparation failed/);
+    else await resume;
+    assert.deepEqual(actions, kind === "ownership-lost" ? [] : [kind === "failed" ? "failed" : "cancelled"]);
+    assert.equal(state().released, 1);
+    assert.equal(state().executed, 0);
+  });

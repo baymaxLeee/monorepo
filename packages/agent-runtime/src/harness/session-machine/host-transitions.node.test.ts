@@ -12,7 +12,7 @@ import {
   type RuntimeTurnAttemptRecord,
   type RuntimeTurnAttemptSettlement,
   type CreateRuntimeSessionInput,
-  type RuntimeSessionProjection,
+  type RuntimeSessionRead,
 } from "../../hosts/fenced/storage.js";
 import { canonicalDigest } from "../../protocol/canonical.js";
 import { emptySessionView, foldLine } from "../../protocol/session-projection/index.js";
@@ -43,8 +43,8 @@ class MemoryJournal implements RuntimeSessionStore<SessionView> {
   private readonly commits = new Map<string, string>();
   readonly appended: RuntimeSessionCommit[] = [];
 
-  async load(sessionId: string): Promise<RuntimeSessionProjection<SessionView>> {
-    return { sessionId, position: this.view.position, view: structuredClone(this.view) };
+  async load(sessionId: string): Promise<RuntimeSessionRead<SessionView>> {
+    return { sessionId, currentSettingsRevision: 1, position: this.view.position, view: structuredClone(this.view) };
   }
 
   async append(

@@ -40,7 +40,7 @@ export function openSessionCommitPublisher(input: {
         signal.throwIfAborted();
         if (handoff && (await handoff)) break;
         signal.throwIfAborted();
-        const next = freezeJson(advanceSessionView(view, line).view);
+        const next = freezeJson(advanceSessionView(view, line));
         await input.deliver(line, next);
         signal.throwIfAborted();
         view = next;

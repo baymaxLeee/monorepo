@@ -1,6 +1,12 @@
 import { driveKernel } from "../execution/core/kernel-host.js";
+import type {
+  PersistedTurnRecoverySnapshot,
+  TurnRecovery,
+  TurnRecoveryBoundary,
+} from "../execution/session/checkpoint.js";
 import type { StoredRuntimeSession } from "../execution/session/session.js";
 import type { RuntimeTurnAttemptOwnership } from "../hosts/fenced/storage.js";
+import { canonicalDigest } from "../protocol/canonical.js";
 import type { ErrorInfo } from "../protocol/session-events/envelope.js";
 import type { SessionView } from "../protocol/session-projection/tables.js";
 import { cancelTurn, failTurn } from "./session-machine/transitions.js";
@@ -30,23 +36,51 @@ export function sessionCanProgress(view: SessionView, turnId: string): boolean {
 }
 
 export const SessionRecovery = {
-  classify<B>(input: {
+  validateCapabilities(
+    snapshot: PersistedTurnRecoverySnapshot,
+    current: Pick<PersistedTurnRecoverySnapshot["execution"], "contextSourceDigest" | "providerBinding">,
+  ) {
+    if (current.contextSourceDigest !== snapshot.execution.contextSourceDigest)
+      throw new Error("Turn recovery context capabilities changed after admission");
+    if (canonicalDigest(current.providerBinding) !== canonicalDigest(snapshot.execution.providerBinding))
+      throw new Error("Turn recovery provider binding changed after admission");
+  },
+
+  classify<Counter extends number | bigint>(input: {
     readonly status: string;
     readonly previousError: unknown;
-    readonly boundary: B | null | undefined;
+    readonly boundary: TurnRecoveryBoundary<Counter> | null | undefined;
+    readonly sessionId: string;
+    readonly attemptEpoch: Counter;
+    readonly settingsRevision: Counter;
+    readonly historyRevision: number;
+    readonly admission: PersistedTurnRecoverySnapshot | null | undefined;
     /** Already-durable interrupted physical attempts for this Turn. */
     readonly interruptedAttempts: number;
     readonly view?: SessionView;
     readonly turnId: string;
   }):
     | { state: "stable" }
-    | { state: "resume"; boundary: B }
+    | { state: "resume"; boundary: TurnRecovery<Counter> }
     | { state: "interrupted"; settlement: RecoverySettlement } {
     const error = input.previousError as Partial<ErrorInfo> | null;
     if (input.status === "cancelling" || error?.code === "RECOVERY_CANCELLED") {
       return { state: "interrupted", settlement: { status: "cancelled", reason: "user-cancelled-during-recovery" } };
     }
-    if (input.boundary == null) {
+    const { sessionId, turnId, attemptEpoch, settingsRevision, historyRevision, admission } = input;
+    const boundary =
+      input.boundary ??
+      (admission && {
+        sessionId,
+        turnId,
+        attemptEpoch,
+        settingsRevision,
+        historyRevision,
+        modelRunId: null,
+        snapshot: admission,
+        provisional: true as const,
+      });
+    if (!boundary) {
       return {
         state: "interrupted",
         settlement: {
@@ -54,6 +88,23 @@ export const SessionRecovery = {
           error: {
             code: error?.code ?? "RECOVERY_BOUNDARY_MISSING",
             message: error?.message ?? "Turn has no durable recovery boundary; refusing to replay",
+          },
+        },
+      };
+    }
+    if (
+      boundary.sessionId !== sessionId ||
+      boundary.turnId !== turnId ||
+      boundary.attemptEpoch > attemptEpoch ||
+      boundary.historyRevision > historyRevision
+    ) {
+      return {
+        state: "interrupted",
+        settlement: {
+          status: "failed",
+          error: {
+            code: "RECOVERY_BOUNDARY_MISMATCH",
+            message: "Recovery boundary does not belong to this Turn prefix",
           },
         },
       };
@@ -75,7 +126,7 @@ export const SessionRecovery = {
         },
       };
     }
-    return { state: "resume", boundary: input.boundary };
+    return { state: "resume", boundary };
   },
 
   settle(session: StoredRuntimeSession, owner: RuntimeTurnAttemptOwnership, settlement: RecoverySettlement) {

@@ -43,6 +43,20 @@ test("active ModelRun settings target one exact physical Turn attempt", () => {
   assert.deepEqual(activeModelRunSettingsTargets(), []);
 });
 
+test("reconnect publishes the latest revision even after switching away and back", () => {
+  const first = settings(1n);
+  const tracker = trackModelRunSettings(first);
+  const observed: bigint[] = [];
+  tracker.subscribe(({ revision }) => observed.push(revision));
+  try {
+    publishModelRunSettings({ ...first, revision: 3n });
+    publishModelRunSettings({ ...first, revision: 2n, model: "intermediate" });
+    assert.deepEqual(observed, [3n]);
+  } finally {
+    tracker.close();
+  }
+});
+
 test("ModelRun settings payload preserves attempt identity and revision", () => {
   const initial = settings(9n);
   assert.deepEqual(parseModelRunSettings(serializeModelRunSettings(initial)), initial);

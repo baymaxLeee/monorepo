@@ -50,7 +50,6 @@ export interface SessionUIMessageProjectionOptions {
   readonly localWorkspaceRoot?: string;
   readonly providerForRevision?: (revision: number) => string | undefined;
   readonly resolveUserFileUrl?: (part: Extract<UserPart, { readonly kind: "file" }>) => string | undefined;
-  readonly resolveContentFileUrl?: (part: ContentPartRow) => string | undefined;
 }
 
 interface PlacedPart {
@@ -85,28 +84,26 @@ export function projectRuntimeUserParts(
 
 function importedMessages(delivery: DeliveryRow): RuntimeUIMessage[] {
   return (delivery.history ?? []).map((message, index) => {
-    const parts: RuntimeUIMessage["parts"] = (message.parts ?? [{ type: "text", text: message.text }]).flatMap(
-      (part, partIndex): RuntimeUIMessage["parts"] => {
-        if (part.type === "step-start") return [part];
-        if (part.type === "text")
-          return [{ type: "text", text: part.text, ...(message.role === "assistant" && { state: "done" as const }) }];
-        if (part.type === "file") {
-          return part.url === undefined
-            ? []
-            : [{ type: "file", url: part.url, filename: part.filename, mediaType: part.mediaType }];
-        }
-        const base = {
-          type: `tool-${part.name}`,
-          toolCallId: `${delivery.deliveryId}:imported:${index}:tool:${partIndex}`,
-          input: part.input ?? {},
-        };
-        return part.error === undefined
-          ? [{ ...base, state: "output-available", output: part.output } as RuntimeUIMessage["parts"][number]]
-          : [{ ...base, state: "output-error", errorText: part.error } as RuntimeUIMessage["parts"][number]];
-      },
-    );
+    const parts: RuntimeUIMessage["parts"] = message.parts.flatMap((part, partIndex): RuntimeUIMessage["parts"] => {
+      if (part.type === "step-start") return [part];
+      if (part.type === "text")
+        return [{ type: "text", text: part.text, ...(message.role === "assistant" && { state: "done" as const }) }];
+      if (part.type === "file") {
+        return part.url === undefined
+          ? []
+          : [{ type: "file", url: part.url, filename: part.filename, mediaType: part.mediaType }];
+      }
+      const base = {
+        type: `tool-${part.name}`,
+        toolCallId: `${delivery.deliveryId}:imported:${index}:tool:${partIndex}`,
+        input: part.input ?? {},
+      };
+      return part.error === undefined
+        ? [{ ...base, state: "output-available", output: part.output } as RuntimeUIMessage["parts"][number]]
+        : [{ ...base, state: "output-error", errorText: part.error } as RuntimeUIMessage["parts"][number]];
+    });
     return {
-      id: message.id ?? `${delivery.deliveryId}:imported:${index}`,
+      id: message.id,
       role: message.role,
       ...(message.metadata && { metadata: message.metadata }),
       parts,
@@ -295,7 +292,7 @@ function sourcePart(value: JsonValue | undefined): RuntimeUIMessage["parts"] {
   return [];
 }
 
-function contentParts(row: ContentPartRow, options: SessionUIMessageProjectionOptions): RuntimeUIMessage["parts"] {
+function contentParts(row: ContentPartRow): RuntimeUIMessage["parts"] {
   const metadata = providerMetadata(row.providerOptions);
   if ((row.kind === "text" || row.kind === "reasoning") && typeof row.value === "string") {
     return [
@@ -316,32 +313,8 @@ function contentParts(row: ContentPartRow, options: SessionUIMessageProjectionOp
     ];
   }
   if (row.kind === "source") return sourcePart(row.value);
-  if (row.kind === "file" || row.kind === "reasoning-file") {
-    if (
-      row.value &&
-      typeof row.value === "object" &&
-      "type" in row.value &&
-      "url" in row.value &&
-      row.value.type === row.kind &&
-      typeof row.value.url === "string"
-    ) {
-      return [row.value as unknown as Extract<RuntimeUIMessage["parts"][number], { type: "file" | "reasoning-file" }>];
-    }
-    const mediaType = row.mediaType ?? row.valueRef?.mediaType ?? "application/octet-stream";
-    const url =
-      options.resolveContentFileUrl?.(row) ??
-      (typeof row.value === "string" ? `data:${mediaType};base64,${row.value}` : undefined);
-    return url === undefined
-      ? []
-      : ([
-          {
-            type: row.kind,
-            mediaType,
-            url,
-            ...(metadata === undefined ? {} : { providerMetadata: metadata }),
-          },
-        ] as RuntimeUIMessage["parts"]);
-  }
+  if (row.kind === "file" || row.kind === "reasoning-file")
+    return [row.value as unknown as Extract<RuntimeUIMessage["parts"][number], { type: "file" | "reasoning-file" }>];
   if (row.kind === "custom" && row.value !== undefined) {
     const value =
       row.value !== null && typeof row.value === "object" && !Array.isArray(row.value)
@@ -357,10 +330,7 @@ function contentParts(row: ContentPartRow, options: SessionUIMessageProjectionOp
       },
     ];
   }
-  if (row.kind.startsWith("data-") && row.value !== undefined) {
-    return [row.value as RuntimeUIMessage["parts"][number]];
-  }
-  return row.fallbackText === undefined ? [] : [{ type: "text", text: row.fallbackText }];
+  return [];
 }
 
 export function companionParts(call: CallRow, options: SessionUIMessageProjectionOptions): RuntimeUIMessage["parts"] {
@@ -539,7 +509,7 @@ export function projectSessionUIMessages(
       const modelRun = content.modelRunId === undefined ? undefined : view.modelRuns[content.modelRunId];
       const turnId = content.turnId ?? (modelRun && "turnId" in modelRun.owner ? modelRun.owner.turnId : undefined);
       if (turnId !== turn.turnId) continue;
-      for (const part of contentParts(content, options)) {
+      for (const part of contentParts(content)) {
         placed.push({
           position: content.introducedAt,
           index: content.introducedIndex,

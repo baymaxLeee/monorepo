@@ -1,6 +1,7 @@
 import { z } from "zod";
 
-import { conforming, envelopeOf, id, jsonObject, jsonValue, principal, userPart, known } from "../common.js";
+import { DELIVERY_OUTCOMES } from "../catalog.js";
+import { conforming, envelopeOf, id, jsonObject, jsonValue, principal, userPart } from "../common.js";
 import type { Envelope, JsonObject, JsonValue, Principal, UserPart } from "../envelope.js";
 
 interface AgentMessageSource {
@@ -101,16 +102,9 @@ export type ImportedPart = { readonly type: "step-start" } | ImportedTextPart | 
  */
 export interface ImportedMessage {
   readonly metadata?: JsonObject;
-  /** The app's own id for the message, when it gave one. The runtime never reads it. */
-  readonly id?: string;
+  readonly id: string;
   readonly role: "user" | "assistant";
-  /**
-   * The message's plain text. When `parts` is present, holds the message's text parts joined by
-   * newlines, or `""` for a file-only user entry or tool-only assistant entry.
-   */
-  readonly text: string;
-  /** Ordered structured parts when the message was imported with `parts`. */
-  readonly parts?: readonly ImportedPart[];
+  readonly parts: readonly ImportedPart[];
 }
 
 /** The payload of `delivery.consumed`: a turn took in a delivery and what the person sent. */
@@ -147,7 +141,7 @@ export type DeliverySettled = Envelope<"delivery.settled", DeliverySettledData>;
 /** Any fact in the `delivery` family. */
 export type DeliveryFact = DeliveryAdmitted | DeliveryConsumed | DeliverySettled;
 
-const agentMessageSource = z.object({
+const agentMessageSource = z.strictObject({
   callId: id,
   sender: z.enum(["parent", "child"]),
   taskId: id,
@@ -156,33 +150,33 @@ const agentMessageSource = z.object({
 
 const deliverySource = conforming<DeliverySource>()(
   z.union([
-    z.object({
+    z.strictObject({
       channel: z.string(),
       scheduleId: z.string().optional(),
       hook: z.string().optional(),
       onBehalfOf: principal.optional(),
     }),
-    z.object({ control: z.string() }),
-    z.object({
+    z.strictObject({ control: z.string() }),
+    z.strictObject({
       agentMessage: agentMessageSource,
       onBehalfOf: principal.optional(),
       turnInput: z.literal("follow-up"),
       targetTurnId: id,
     }),
-    z.object({
+    z.strictObject({
       agentMessage: agentMessageSource,
       onBehalfOf: principal.optional(),
     }),
-    z.object({ turnInput: z.enum(["follow-up", "next-turn"]), targetTurnId: id }),
-    z.object({ callId: id, taskId: id }),
-    z.object({ callback: z.string() }),
+    z.strictObject({ turnInput: z.enum(["follow-up", "next-turn"]), targetTurnId: id }),
+    z.strictObject({ callId: id, taskId: id }),
+    z.strictObject({ callback: z.string() }),
   ]),
 );
 
-const importedTextPart = conforming<ImportedTextPart>()(z.object({ text: z.string(), type: z.literal("text") }));
+const importedTextPart = conforming<ImportedTextPart>()(z.strictObject({ text: z.string(), type: z.literal("text") }));
 
 const importedFilePart = conforming<ImportedFilePart>()(
-  z.object({
+  z.strictObject({
     filename: z.string().optional(),
     mediaType: z.string(),
     size: z.number().optional(),
@@ -194,14 +188,14 @@ const importedFilePart = conforming<ImportedFilePart>()(
 
 const importedToolPart = conforming<ImportedToolPart>()(
   z.union([
-    z.object({
+    z.strictObject({
       error: z.never().optional(),
       input: jsonValue.optional(),
       name: z.string(),
       output: jsonValue,
       type: z.literal("tool"),
     }),
-    z.object({
+    z.strictObject({
       error: z.string(),
       input: jsonValue.optional(),
       name: z.string(),
@@ -212,16 +206,15 @@ const importedToolPart = conforming<ImportedToolPart>()(
 );
 
 const importedPart = conforming<ImportedPart>()(
-  z.union([z.object({ type: z.literal("step-start") }), importedTextPart, importedFilePart, importedToolPart]),
+  z.union([z.strictObject({ type: z.literal("step-start") }), importedTextPart, importedFilePart, importedToolPart]),
 );
 
 const importedMessage = conforming<ImportedMessage>()(
-  z.object({
-    id: z.string().optional(),
-    parts: z.array(importedPart).optional(),
+  z.strictObject({
+    id,
+    parts: z.array(importedPart),
     metadata: jsonObject.optional(),
     role: z.enum(["user", "assistant"]),
-    text: z.string(),
   }),
 );
 
@@ -229,7 +222,7 @@ export const deliverySchemas = {
   "delivery.admitted": envelopeOf(
     "delivery.admitted",
     conforming<DeliveryAdmittedData>()(
-      z.object({
+      z.strictObject({
         deliveryId: id,
         history: z.array(importedMessage).optional(),
         parts: z.array(userPart).optional(),
@@ -242,7 +235,7 @@ export const deliverySchemas = {
   "delivery.consumed": envelopeOf(
     "delivery.consumed",
     conforming<DeliveryConsumedData>()(
-      z.object({
+      z.strictObject({
         deliveryId: id,
         history: z.array(importedMessage).optional(),
         parts: z.array(userPart),
@@ -253,9 +246,9 @@ export const deliverySchemas = {
   "delivery.settled": envelopeOf(
     "delivery.settled",
     conforming<DeliverySettledData>()(
-      z.object({
+      z.strictObject({
         deliveryId: id,
-        outcome: known<DeliveryOutcome>(),
+        outcome: z.enum(DELIVERY_OUTCOMES),
         reason: z.string().optional(),
         turnId: id.optional(),
       }),

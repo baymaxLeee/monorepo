@@ -1,4 +1,4 @@
-import type { ModelMessage, StepResult, ToolSet, ToolResultPart } from "ai";
+import type { StepResult, ToolSet, ToolResultPart } from "ai";
 
 import { normalizeAssistantStepFinishReason } from "../../../harness/finish-reason.js";
 import type { RuntimeRecordedCall } from "../../../harness/session-machine/calls.js";
@@ -176,22 +176,4 @@ export function recordModelResult(
     parts,
     usage: runUsageOf(event.usage),
   };
-}
-
-export function extractToolResultCallIds(messages: readonly ModelMessage[]): ReadonlySet<string> {
-  const callIds = new Set<string>();
-
-  for (const message of messages) {
-    if (!Array.isArray(message.content)) {
-      continue;
-    }
-
-    for (const part of message.content) {
-      if (typeof part === "object" && part !== null && part.type === "tool-result") {
-        callIds.add(part.toolCallId);
-      }
-    }
-  }
-
-  return callIds;
 }

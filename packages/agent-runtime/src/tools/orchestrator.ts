@@ -21,6 +21,7 @@ import type {
 } from "../harness/session-machine/host-transitions.js";
 import { frozenSnapshot, canonicalDigest } from "../protocol/canonical.js";
 import { APPROVAL_SESSION_OPTION_ID, APPROVAL_RULE_OPTION_ID } from "../protocol/session-events/families/approval.js";
+import { isObject } from "../protocol/session-events/json.js";
 import { callTurn } from "../protocol/session-projection/selectors.js";
 import type { EffectRow, SessionView } from "../protocol/session-projection/tables.js";
 import type { TurnServices } from "../unified-exec/turn-services.js";
@@ -142,22 +143,25 @@ class ToolOrchestrator implements ExecutionPlane {
     const operationId = callId;
     const turnId = callTurn(view, call);
     if (!turnId) throw new Error("Call has no issuing Turn");
-    const amendments = [...sessionExecPolicyRules(view), ...((await this.settings.readExecPolicyRules?.()) ?? [])];
-    const rules = amendments.filter((entry) => entry.policyRevision === policyRevision).map((entry) => entry.rule);
-    const policy = new ToolPolicy(
-      {
-        ...this.settings,
-        execPolicy: (this.settings.execPolicy ?? new ExecPolicy()).withRules(rules),
-      },
-      mode ?? this.mode,
-      activePermissionGrants(view, turnId, policyRevision),
-    );
     const approved =
       acceptedCallApproval(view, callId) ??
       Object.values(view.interactions).find(
         (row) => row.status === "open" && row.request.kind === "approval" && row.approvalPlan?.callId === callId,
       );
     const frozen = approved?.approvalPlan;
+    // Only a new command can consume tree-wide rule amendments. Every call
+    // still validates its local grants and the authority of a frozen plan.
+    let { execPolicy } = this.settings;
+    if (!frozen && call.capability.name === "bash" && isObject(call.input) && "command" in call.input) {
+      const amendments = [...sessionExecPolicyRules(view), ...((await this.settings.readExecPolicyRules?.()) ?? [])];
+      const rules = amendments.filter((entry) => entry.policyRevision === policyRevision).map((entry) => entry.rule);
+      if (rules.length) execPolicy = (execPolicy ?? new ExecPolicy()).withRules(rules);
+    }
+    const policy = new ToolPolicy(
+      { ...this.settings, execPolicy },
+      mode ?? this.mode,
+      activePermissionGrants(view, turnId, policyRevision),
+    );
     if (
       frozen &&
       (frozen.policyRevision !== policyRevision ||

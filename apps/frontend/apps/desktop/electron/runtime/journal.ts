@@ -21,7 +21,7 @@ import {
   type RuntimeCommitGuard,
   type RuntimeMailboxDelivery,
   type RuntimeSessionStore,
-  type RuntimeSessionProjection,
+  type RuntimeSessionRead,
   RuntimeSessionPositionConflictError,
   RuntimeTurnAttemptOwnershipConflictError,
   subscribeSessionLines,
@@ -29,7 +29,7 @@ import {
   type RuntimeSessionSettings,
   type RuntimeContextCheckpoint,
   type RuntimeContextCheckpointBinding,
-  type ContextProjectionBinding,
+  type TurnRecoveryBoundary,
   type RuntimeContextCheckpointRecord,
   type RuntimeHostOperationRecord,
   type RuntimeTurnAttemptRecord,
@@ -50,14 +50,7 @@ type SqlValue = string | number | bigint | Uint8Array | null;
 
 export interface StoredLocalContextCheckpoint extends RuntimeContextCheckpoint, RuntimeContextCheckpointBinding {}
 
-export interface LocalTurnRecoveryBoundary extends ContextProjectionBinding {
-  readonly sessionId: string;
-  readonly turnId: string;
-  readonly attemptEpoch: number;
-  readonly settingsRevision: number;
-  readonly modelRunId: string | null;
-  readonly snapshot: PersistedTurnRecoverySnapshot;
-}
+type LocalTurnRecoveryBoundary = TurnRecoveryBoundary<number>;
 
 /** Greenfield SQLite implementation of the shared Runtime Session journal. */
 export class LocalJournal implements RuntimeSessionStore<SessionView> {
@@ -367,7 +360,7 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
     }
   }
 
-  async load(sessionId: string, beforePosition?: number): Promise<RuntimeSessionProjection<SessionView>> {
+  async load(sessionId: string, beforePosition?: number): Promise<RuntimeSessionRead<SessionView>> {
     return this.loadProjection(sessionId, beforePosition);
   }
 
@@ -662,7 +655,7 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
     readonly sessionId: string;
     readonly turnId: string;
     readonly startedAt: string;
-  }): RecoveryClaim<number, { readonly boundary: TurnRecovery<LocalTurnRecoveryBoundary> }> {
+  }): RecoveryClaim<number, { readonly boundary: TurnRecovery<number> }> {
     this.db.exec("BEGIN IMMEDIATE");
     try {
       const row = this.db
@@ -688,23 +681,18 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
         .prepare(`SELECT COUNT(*) AS value FROM session_turn_attempts
           WHERE session_id=? AND turn_id=? AND status='interrupted'`)
         .get(input.sessionId, input.turnId);
-      const provisional = admitted?.recovery_snapshot_json
-        ? {
-            sessionId: input.sessionId,
-            turnId: input.turnId,
-            attemptEpoch: previous,
-            settingsRevision: Number(row.settings_revision),
-            modelRunId: null,
-            historyRevision: Number(row.next_commit_position),
-            snapshot: JSON.parse(String(admitted.recovery_snapshot_json)) as PersistedTurnRecoverySnapshot,
-            provisional: true as const,
-          }
-        : null;
       const classification = SessionRecovery.classify({
+        sessionId: input.sessionId,
+        attemptEpoch: previous,
+        settingsRevision: Number(row.settings_revision),
+        historyRevision: Number(row.next_commit_position),
+        admission: admitted?.recovery_snapshot_json
+          ? (JSON.parse(String(admitted.recovery_snapshot_json)) as PersistedTurnRecoverySnapshot)
+          : null,
+        boundary,
         status: String(row.status),
         interruptedAttempts: Number(interruptionCount?.value ?? 0),
         previousError: row.error_json ? JSON.parse(String(row.error_json)) : null,
-        boundary: boundary ?? provisional,
         turnId: input.turnId,
         view: row.status === "waiting" ? this.loadProjection(input.sessionId).view : undefined,
       });
@@ -983,16 +971,21 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
     };
   }
 
-  loadProjection(sessionId: string, beforePosition?: number): RuntimeSessionProjection<SessionView> {
+  loadProjection(sessionId: string, beforePosition?: number): RuntimeSessionRead<SessionView> {
     const context = SessionProjectionContext.open(this, sessionId);
     const read = () => {
       const session = this.db
-        .prepare("SELECT next_commit_position, CAST(rowid AS TEXT) AS incarnation FROM sessions WHERE id=?")
+        .prepare(
+          "SELECT next_commit_position, current_settings_revision, CAST(rowid AS TEXT) AS incarnation FROM sessions WHERE id=?",
+        )
         .get(sessionId);
       if (!session) throw new Error(`Runtime Session ${sessionId} does not exist`);
       const incarnation = String(session.incarnation);
       const view = this.readView(context, incarnation, Number(session.next_commit_position), beforePosition);
-      return context.publish(incarnation, view);
+      return {
+        ...context.publish(incarnation, view),
+        currentSettingsRevision: Number(session.current_settings_revision),
+      };
     };
     if (this.db.isTransaction) return read();
     this.db.exec("BEGIN");

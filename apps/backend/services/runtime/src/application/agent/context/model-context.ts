@@ -1,6 +1,10 @@
 import { createHash } from "node:crypto";
 
-import { parseCheckpointState } from "@repo/agent-runtime";
+import {
+  parseCheckpointState,
+  type RuntimeContextCheckpoint,
+  type RuntimeContextCheckpointBinding,
+} from "@repo/agent-runtime";
 import { and, asc, desc, eq } from "drizzle-orm";
 
 import { getDb } from "../../../infrastructure/persistence/index.js";
@@ -41,7 +45,9 @@ function storedCheckpointState(value: unknown) {
   return state ? { coveredThroughMessageId: candidate.coveredThroughMessageId, state } : null;
 }
 
-export async function loadContextCheckpoint(sessionId: string) {
+export async function loadContextCheckpoint(
+  sessionId: string,
+): Promise<(RuntimeContextCheckpoint & RuntimeContextCheckpointBinding) | null> {
   const [stored] = await getDb()
     .select()
     .from(sessionContextCheckpoints)

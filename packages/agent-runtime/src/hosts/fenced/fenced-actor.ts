@@ -94,7 +94,7 @@ async function driveClaimed(input: CreateSessionRuntimeInput, signal: AbortSigna
       }
       await close(resources);
       const abortKind = turnAbortKind(signal) ?? (error instanceof TurnAbortError ? error.kind : undefined);
-      if (abortKind === "ownership-lost") throw signal.reason;
+      if (abortKind === "ownership-lost") throw signal.reason ?? error;
       if (abortKind === "host-shutdown") {
         if (!input.interrupt) throw error;
         await input.interrupt(error);

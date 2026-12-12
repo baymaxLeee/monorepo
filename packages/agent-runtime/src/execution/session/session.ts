@@ -5,21 +5,15 @@ import {
   type InteractionResponseIdentity,
 } from "../../harness/hitl/responses.js";
 import { historyPrefixDigest, sessionModelHistory } from "../../harness/messages.js";
-import {
-  commitTransitions,
-  fact,
-  toRuntimeSessionCommit,
-  transition,
-  type Transition,
-} from "../../harness/session-machine/commit.js";
-import { checkedLine, SessionLineContractError } from "../../harness/session-machine/lines.js";
+import { commitTransitions, fact, transition, type Transition } from "../../harness/session-machine/commit.js";
+import { checkedCommit } from "../../harness/session-machine/lines.js";
 import { SessionProjectionContext } from "../../hosts/fenced/session-lines.js";
 import {
   RuntimeSessionPositionConflictError,
   type AppendCommitResult,
   type RuntimeSessionCommit,
   type RuntimeSessionJournal,
-  type RuntimeSessionProjection,
+  type RuntimeSessionRead,
   type RuntimeSessionStore,
   type RuntimeTurnAttemptRecord,
   type RuntimeTurnAttemptSettlement,
@@ -81,7 +75,7 @@ export class RuntimeSession {
     return this.projectionContext.sessionId;
   }
 
-  load(beforePosition?: number): Promise<RuntimeSessionProjection<SessionView>> {
+  load(beforePosition?: number): Promise<RuntimeSessionRead<SessionView>> {
     return this.journal.load(this.sessionId, beforePosition);
   }
 
@@ -319,10 +313,7 @@ export class StoredRuntimeSession extends RuntimeSession {
   private async writeWithAttempt(
     input: RuntimeSessionTransitionInput,
     decide: RuntimeSessionTransition,
-    append: (
-      position: number,
-      commit: ReturnType<typeof toRuntimeSessionCommit>,
-    ) => Promise<AppendCommitResult<SessionView>>,
+    append: (position: number, commit: RuntimeSessionCommit) => Promise<AppendCommitResult<SessionView>>,
   ): Promise<AppendCommitResult<SessionView> | { readonly type: "replayed"; readonly replayOf: string }> {
     for (;;) {
       const projection = await this.load();
@@ -356,7 +347,7 @@ export class RuntimeTurnAttemptSession {
     return this.session.sessionId;
   }
 
-  load(): Promise<RuntimeSessionProjection<SessionView>> {
+  load(): Promise<RuntimeSessionRead<SessionView>> {
     return this.session.load();
   }
 
@@ -370,17 +361,6 @@ export class RuntimeTurnAttemptSession {
  * facts: terminal facts first close their open descendants and the resulting
  * line must satisfy both the event schemas and stream invariants.
  */
-function checkedCommit(
-  view: SessionView,
-  change: Transition,
-  input: RuntimeSessionTransitionInput,
-): ReturnType<typeof toRuntimeSessionCommit> {
-  const { canonical } = checkedLine(view, change, input.at);
-  return toRuntimeSessionCommit(canonical, input);
-}
-
-export { SessionLineContractError as RuntimeSessionContractError };
-
 export class RuntimeInteractionResponseStaleError extends Error {
   readonly name = "RuntimeInteractionResponseStaleError";
 

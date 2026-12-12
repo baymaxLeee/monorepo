@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { StoredLine, UserPart } from "#protocol/session-events/envelope.js";
-import { emptySessionView, copyView, foldLines } from "#protocol/session-projection/fold.js";
+import { emptySessionView, advanceSessionView, foldLines } from "#protocol/session-projection/fold.js";
 import {
   activeTurn,
   idle,
@@ -14,22 +14,6 @@ import {
 
 const at = "2026-10-09T00:00:00.000Z";
 const spent = { inputTokens: 10, outputTokens: 2 };
-
-function turnInput(
-  view: ReturnType<typeof emptySessionView>,
-  row: ReturnType<typeof emptySessionView>["turns"][string],
-): readonly UserPart[] {
-  const cause = "deliveryId" in row.cause ? row.cause.deliveryId : undefined;
-  return Object.values(view.deliveries)
-    .filter(
-      (delivery) =>
-        delivery.turnId === row.turnId &&
-        delivery.parts !== undefined &&
-        (delivery.deliveryId === cause || delivery.introducedAt < row.introducedAt),
-    )
-    .sort((left, right) => left.introducedAt - right.introducedAt)
-    .flatMap((delivery) => delivery.parts ?? []);
-}
 
 function turnLines(
   index: number,
@@ -82,9 +66,9 @@ function turnLines(
   ];
 }
 
-function folded(lines: readonly StoredLine[], retention?: "operational") {
+function folded(lines: readonly StoredLine[]) {
   const view = emptySessionView();
-  foldLines(view, lines, 0, { retention });
+  foldLines(view, lines, 0);
   return view;
 }
 
@@ -239,8 +223,12 @@ describe("the shared fold", () => {
       deliveryId: "constructor",
       status: "admitted",
     });
-    const next = copyView(view);
-    foldLines(next, [{ at, facts: [{ type: "delivery.admitted", data: { deliveryId: "toString" } }] }], 1);
+    const next = advanceSessionView(view, {
+      at,
+      facts: [{ type: "delivery.admitted", data: { deliveryId: "toString" } }],
+    });
+    expect(next.calls).toBe(view.calls);
+    expect(next.deliveries).not.toBe(view.deliveries);
     expect(next.deliveries.toString).toMatchObject({ deliveryId: "toString", status: "admitted" });
     expect(Object.keys(view.deliveries)).toEqual(["constructor"]);
   });
@@ -412,13 +400,17 @@ describe("the shared fold", () => {
     expect(view.modelRuns.run_0).toMatchObject({ attempt: 1, status: "running" });
   });
 
-  it("ends a row on an outcome a newer writer added", () => {
+  it("refuses unknown events and outcomes without advancing the published prefix", () => {
     const lines = turnLines(0, { opensSession: true });
-    const [settled] = (lines[3] as { readonly facts: readonly { readonly data: object }[] }).facts;
-    const newer = { ...settled!, data: { ...settled!.data, outcome: "handed-off" } };
-    const view = folded([...lines.slice(0, 3), { at, facts: [newer] }]);
-    expect(view.turns.turn_0).toMatchObject({ outcome: "handed-off", status: "settled" });
-    expect(activeTurn(view)).toBeUndefined();
+    const prefix = folded(lines.slice(0, 3));
+    for (const invalid of [
+      { type: "future.thing", data: {} },
+      { type: "turn.settled", data: { turnId: "turn_0", outcome: "handed-off" } },
+    ]) {
+      expect(() => advanceSessionView(prefix, { at, facts: [invalid] })).toThrow(/future\.thing|handed-off/);
+      expect(prefix.turns.turn_0?.status).toBe("running");
+      expect(prefix.position).toBe(3);
+    }
   });
 
   it("folds a line once, however often a reader replays it", () => {
@@ -428,182 +420,15 @@ describe("the shared fold", () => {
     expect(view.usage.total).toMatchObject(spent);
   });
 
-  it("keeps a long session's operational view to its open work", () => {
-    const lines = [
-      ...turnLines(0, { opensSession: true }),
-      ...Array.from({ length: 20 }, (_, index) => turnLines(index + 1)).flat(),
-    ];
-    const view = folded(lines, "operational");
-
-    expect(Object.keys(view.turns)).toEqual(["turn_20"]);
-    expect(Object.keys(view.modelRuns).length).toBeLessThanOrEqual(1);
-    expect(Object.keys(view.contentParts)).toEqual(["p_20"]);
-    expect(view.usage.total.inputTokens).toBe(21 * spent.inputTokens);
-  });
-
-  it("keeps a call's ancestors while the call outlives its run", () => {
-    const [admitted, started] = turnLines(0, { opensSession: true });
-    const scope = { modelRunId: "run_0", turnId: "turn_0" };
-    const lines: StoredLine[] = [
-      admitted!,
-      started!,
-      {
-        at,
-        facts: [
-          {
-            data: {
-              callId: "c_0",
-              capability: { kind: "agent", name: "helper" },
-              owner: { modelRunId: "run_0" },
-            },
-            scope,
-            type: "call.requested",
-          },
-          {
-            data: { name: "helper", owner: { callId: "c_0" }, sessionId: "child" },
-            scope,
-            type: "child.opened",
-          },
-          {
-            data: { callId: "c_0", childDeliveryId: "child_delivery", sessionId: "child" },
-            scope,
-            type: "child.sent",
-          },
-          { data: { outcome: "completed", modelRunId: "run_0" }, scope, type: "model.settled" },
-        ],
-      },
-      { at, facts: [{ data: { deliveryId: "d_1" }, type: "delivery.admitted" }] },
-      { at, facts: [{ data: { deliveryId: "d_2" }, type: "delivery.admitted" }] },
-    ];
-    const view = folded(lines, "operational");
-    expect(view.calls.c_0?.status).toBe("requested");
-    expect(view.modelRuns.run_0?.status).toBe("settled");
-    expect(view.turns.turn_0).toBeDefined();
-    expect(view.childSessions.child).toBeDefined();
-    expect(view.childSessions.child?.deliveries).toBeUndefined();
-    expect(folded(lines).childSessions.child?.deliveries).toMatchObject([
-      { callId: "c_0", deliveryId: "child_delivery" },
-    ]);
-  });
-
-  it("keeps an idle task without the call that started it, so its payloads don't pile up", () => {
-    const [admitted, started] = turnLines(0, { opensSession: true });
-    const scope = { modelRunId: "run_0", turnId: "turn_0" };
-    const lines: StoredLine[] = [
-      admitted!,
-      started!,
-      {
-        at,
-        facts: [
-          {
-            data: {
-              callId: "c_0",
-              capability: { kind: "agent", name: "helper" },
-              input: { brief: "x".repeat(1000) },
-              owner: { modelRunId: "run_0" },
-            },
-            scope,
-            type: "call.requested",
-          },
-          {
-            data: { kind: "agent", name: "helper", startedBy: { callId: "c_0" }, taskId: "t_0" },
-            type: "task.started",
-          },
-          { data: { callId: "c_0", taskId: "t_0" }, type: "call.started" },
-          { data: { callId: "c_0", outcome: "completed", output: "done" }, type: "call.settled" },
-          { data: { outcome: "completed", modelRunId: "run_0" }, scope, type: "model.settled" },
-          { data: { outcome: "completed", turnId: "turn_0" }, type: "turn.settled" },
-        ],
-      },
-      ...turnLines(1).slice(0, 2),
-      { at, facts: [{ data: { deliveryId: "d_2" }, type: "delivery.admitted" }] },
-    ];
-    const view = folded(lines, "operational");
-    expect(view.tasks.t_0?.status).toBe("running");
-    expect(view.calls.c_0).toBeUndefined();
-  });
-
-  it("keeps a waiting turn's input until the next turn starts", () => {
-    const parts: UserPart[] = [{ kind: "text", text: "Release version 1.2 for Alice." }];
-    const [admitted, started] = turnLines(0, { opensSession: true, parts });
-    const paused: StoredLine[] = [
-      admitted!,
-      started!,
-      {
-        at,
-        facts: [
-          {
-            data: {
-              interactionId: "approval",
-              subject: { turnId: "turn_0" },
-              request: { kind: "approval", prompt: "Release this version?" },
-            },
-            type: "interaction.opened",
-          },
-          { data: { outcome: "completed", modelRunId: "run_0" }, type: "model.settled" },
-          {
-            data: { deliveryId: "d_0", outcome: "awaiting-input", turnId: "turn_0" },
-            type: "delivery.settled",
-          },
-        ],
-      },
-      { at, facts: [] },
-    ];
-    const view = folded(paused, "operational");
-    expect(turnInput(view, view.turns.turn_0!)).toEqual(parts);
-
-    const completed: StoredLine[] = [
-      ...paused,
-      {
-        at,
-        facts: [
-          { data: { interactionId: "approval", outcome: "accepted" }, type: "interaction.settled" },
-          { data: { outcome: "completed", turnId: "turn_0" }, type: "turn.settled" },
-        ],
-      },
-      { at, facts: [] },
-    ];
-    const latest = folded(completed, "operational");
-    expect(turnInput(latest, latest.turns.turn_0!)).toEqual(parts);
-
-    const next = folded([...completed, ...turnLines(1).slice(0, 2), { at, facts: [] }], "operational");
-    expect(next.deliveries.d_0).toBeUndefined();
-  });
-
-  it("keeps the latest turn's rows until the next turn starts, withholding large values", () => {
-    const scope = { modelRunId: "run_0", turnId: "turn_0" };
-    const call = (callId: string, output: unknown): unknown[] => [
-      {
-        data: {
-          callId,
-          capability: { kind: "tool", name: "read" },
-          input: {},
-          owner: { modelRunId: "run_0" },
-        },
-        scope,
-        type: "call.requested",
-      },
-      { data: { callId, outcome: "completed", output }, scope, type: "call.settled" },
-    ];
-    const settledTurn: StoredLine[] = [
-      ...turnLines(0, { opensSession: true }).slice(0, 2),
-      { at, facts: [...call("small", "done"), ...call("large", "x".repeat(20_000))] },
-      {
-        at,
-        facts: [{ data: { outcome: "completed", modelRunId: "run_0" }, scope, type: "model.settled" }],
-      },
-      { at, facts: [{ data: { outcome: "completed", turnId: "turn_0" }, type: "turn.settled" }] },
-      { at, facts: [{ data: { deliveryId: "d_1" }, type: "delivery.admitted" }] },
-    ];
-    const kept = folded(settledTurn, "operational");
-    expect(kept.calls.small?.output).toBe("done");
-    expect(kept.calls.large?.output).toBeUndefined();
-    expect(kept.calls.large?.outputRef).toEqual({ mediaType: "application/json", size: 20_002 });
-    expect(kept.modelRuns.run_0?.status).toBe("settled");
-
-    const next = folded([...settledTurn, ...turnLines(1).slice(1, 2), { at, facts: [] }], "operational");
-    expect(next.calls.small).toBeUndefined();
-    expect(next.modelRuns.run_0).toBeUndefined();
+  it("a checked suffix preserves the original immutable prefix and every completed Turn", () => {
+    const lines = Array.from({ length: 100 }, (_, i) => turnLines(i, { opensSession: i === 0 })).flat();
+    const view = folded(lines);
+    const next = advanceSessionView(view, { at, facts: [{ type: "delivery.admitted", data: { deliveryId: "next" } }] });
+    expect(next.turns).toBe(view.turns);
+    expect(Object.keys(view.turns)).toHaveLength(100);
+    expect(view.deliveries.next).toBeUndefined();
+    expect(next.deliveries.next?.status).toBe("admitted");
+    expect(next.deliveries.d_0).toBe(view.deliveries.d_0);
   });
 
   it("keeps the latest turn's reply readable, with every reply part its run completed", () => {
@@ -629,8 +454,6 @@ describe("the shared fold", () => {
         facts: [{ data: { outcome: "completed", modelRunId: "run_0" }, scope, type: "model.settled" }],
       },
     ];
-    const operational = folded(lines, "operational");
-    expect(operational.turns.turn_0?.reply).toEqual(folded(lines).turns.turn_0?.reply);
-    expect(reply(operational, "turn_0").map((row) => row.partId)).toEqual(["p_text", "p_file"]);
+    expect(reply(folded(lines), "turn_0").map((row) => row.partId)).toEqual(["p_text", "p_file"]);
   });
 });

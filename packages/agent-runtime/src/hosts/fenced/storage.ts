@@ -37,6 +37,12 @@ export interface RuntimeSessionProjection<TView = unknown> {
   readonly view: TView;
 }
 
+/** Read atomically with the journal head. A historical prefix still reports
+ * the current Session revision. Existing ModelRuns retain their own revision. */
+export interface RuntimeSessionRead<TView = unknown> extends RuntimeSessionProjection<TView> {
+  readonly currentSettingsRevision: number;
+}
+
 export interface RuntimeSessionSettings {
   readonly providerId: string;
   readonly model: string;
@@ -180,7 +186,7 @@ export class RuntimeTurnAttemptOwnershipConflictError extends Error {
  * database transaction guarded by expectedPosition.
  */
 export interface RuntimeSessionJournal<TView = unknown> {
-  load(sessionId: string, beforePosition?: number): Promise<RuntimeSessionProjection<TView>>;
+  load(sessionId: string, beforePosition?: number): Promise<RuntimeSessionRead<TView>>;
   append(sessionId: string, expectedPosition: number, commit: RuntimeSessionCommit): Promise<AppendCommitResult<TView>>;
   /** Tail durable lines starting at the next unread zero-based position. */
   subscribe?(sessionId: string, fromPosition: number, signal?: AbortSignal): AsyncIterable<StoredLine<Fact>>;

@@ -1,6 +1,7 @@
 import { z } from "zod";
 
-import { conforming, envelopeOf, errorInfo, id, known } from "../common.js";
+import { TASK_OUTCOMES } from "../catalog.js";
+import { conforming, envelopeOf, errorInfo, id } from "../common.js";
 import type { Envelope, ErrorInfo } from "../envelope.js";
 
 /** The payload of `task.started`: a call started a task, such as a subagent or an authored tool. */
@@ -8,8 +9,8 @@ export interface TaskStartedData {
   readonly taskId: string;
   /** The call that started the task; it also gets `call.started {taskId}`. */
   readonly startedBy: { readonly callId: string };
-  /** `agent` for a subagent, `tool` for an authored tool. Open. */
-  readonly kind: "agent" | "tool" | (string & {});
+  /** `agent` for a subagent, `tool` for an authored tool. */
+  readonly kind: "agent" | "tool";
   readonly name: string;
 }
 
@@ -53,9 +54,9 @@ export const taskSchemas = {
   "task.idled": envelopeOf(
     "task.idled",
     conforming<TaskIdledData>()(
-      z.object({
+      z.strictObject({
         error: errorInfo.optional(),
-        outcome: known<TaskOutcome>(),
+        outcome: z.enum(TASK_OUTCOMES),
         reason: z.string().optional(),
         taskId: id,
       }),
@@ -64,7 +65,7 @@ export const taskSchemas = {
   "task.resumed": envelopeOf(
     "task.resumed",
     conforming<TaskResumedData>()(
-      z.object({
+      z.strictObject({
         taskId: id,
       }),
     ),
@@ -72,9 +73,9 @@ export const taskSchemas = {
   "task.ended": envelopeOf(
     "task.ended",
     conforming<TaskEndedData>()(
-      z.object({
+      z.strictObject({
         error: errorInfo.optional(),
-        outcome: known<TaskOutcome>(),
+        outcome: z.enum(TASK_OUTCOMES),
         reason: z.string().optional(),
         taskId: id,
       }),
@@ -83,10 +84,10 @@ export const taskSchemas = {
   "task.started": envelopeOf(
     "task.started",
     conforming<TaskStartedData>()(
-      z.object({
-        kind: z.string(),
+      z.strictObject({
+        kind: z.enum(["agent", "tool"]),
         name: z.string(),
-        startedBy: z.object({ callId: id }),
+        startedBy: z.strictObject({ callId: id }),
         taskId: id,
       }),
     ),

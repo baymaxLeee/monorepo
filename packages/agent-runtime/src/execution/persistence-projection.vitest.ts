@@ -167,7 +167,7 @@ describe("the Runtime persistence projection", () => {
           modelRunId: "run-1",
           kind: "text",
           phase: "reply",
-          value: { text: "working" },
+          value: "working",
         }),
         fact("call.requested", {
           callId: "call-1",
@@ -331,7 +331,7 @@ describe("the Runtime persistence projection", () => {
     });
     expect(restored.responses["response-1"]?.value).toEqual({ text: "yes" });
     expect(restored.childSessions["child-1"]?.deliveries).toHaveLength(1);
-    expect(restored.contentParts["part-1"]?.value).toEqual({ text: "working" });
+    expect(restored.contentParts["part-1"]?.value).toBe("working");
     expect(row(tables, "session_tasks")).toMatchObject({ turn_id: "turn-1", started_by_call_id: "call-1" });
     expect(row(tables, "session_child_sessions")).toMatchObject({
       turn_id: "turn-1",
@@ -351,9 +351,10 @@ describe("the Runtime persistence projection", () => {
   });
 });
 
-it("refuses invented approval grants and references in the journal, live and after restart", async () => {
+it("rejects unknown facts, forged grants and broken references both at commit and cold replay", async () => {
   const { replaySessionCommits } = await import("../hosts/fenced/session-lines.js");
   for (const facts of [
+    [{ type: "future.thing", data: {} } as unknown as ReturnType<typeof fact>],
     [
       fact("approval.granted", {
         grantId: "g",
@@ -366,8 +367,13 @@ it("refuses invented approval grants and references in the journal, live and aft
     ],
     [fact("child.sent", { sessionId: "missing", childDeliveryId: "msg", callId: "unknown" })],
     [
-      fact("context.started", { changeId: "c", kind: "clear" }),
-      fact("context.settled", { changeId: "c", kind: "clear", outcome: "completed", selects: { turnId: "absent" } }),
+      fact("context.started", { changeId: "c", kind: "history-selection" }),
+      fact("context.settled", {
+        changeId: "c",
+        kind: "history-selection",
+        outcome: "completed",
+        selects: { turnId: "absent" },
+      }),
     ],
   ]) {
     const commit = toRuntimeSessionCommit(transition([fact("session.started", {}), ...facts]), {

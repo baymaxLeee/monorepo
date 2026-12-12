@@ -35,21 +35,6 @@ import { assertAnswersFollowCalls } from "./session-machine/history.js";
 
 type AssistantPart = Exclude<AssistantContent, string>[number];
 
-export interface RuntimeModelFile {
-  readonly data: FilePart["data"];
-  readonly filename?: string;
-  readonly mediaType: string;
-}
-
-export interface RuntimeModelFileRequest {
-  readonly filename?: string;
-  readonly mediaType: string;
-  readonly ref?: string;
-  readonly source: "assistant" | "user";
-  readonly value?: JsonValue;
-  readonly valueRef?: ValueReference;
-}
-
 export interface RuntimeApprovalSignatureRequest {
   readonly approvalId: string;
   readonly input: JsonValue | undefined;
@@ -64,9 +49,6 @@ export interface SessionModelMessageProjectionOptions {
     part: FileUIPart | ReasoningFileUIPart,
     role: "assistant" | "user",
   ) => Promise<Array<TextPart | FilePart | Extract<AssistantPart, { type: "reasoning-file" }>>>;
-  readonly resolveFile?: (
-    input: RuntimeModelFileRequest,
-  ) => Promise<RuntimeModelFile | undefined> | RuntimeModelFile | undefined;
   readonly resolveModelOutput?: (
     input: Readonly<{ call: CallRow; reference: ValueReference }>,
   ) => Promise<ModelToolOutput | undefined> | ModelToolOutput | undefined;
@@ -207,16 +189,7 @@ async function projectUserPart(
     }
     return [{ type: "file", data: new URL(url), filename: part.filename, mediaType: part.mediaType }];
   }
-  const file = await options.resolveFile?.({
-    filename: part.filename,
-    mediaType: part.mediaType,
-    ref: part.ref,
-    source: "user",
-  });
-  if (file === undefined) {
-    throw new Error(`No model file resolver handled user file ${part.ref ?? "without a ref"}`);
-  }
-  return [{ type: "file", ...file }];
+  throw new Error(`No model file resolver handled user file ${part.ref ?? "without a ref"}`);
 }
 
 async function userMessage(
@@ -255,10 +228,6 @@ async function importedMessages(
 ): Promise<ModelMessage[]> {
   const result: ModelMessage[] = [];
   for (const [messageIndex, message] of history.entries()) {
-    if (message.parts === undefined) {
-      result.push({ role: message.role, content: message.text });
-      continue;
-    }
     if (message.role === "user") {
       const content = await importedUserContent(message.parts, options);
       if (typeof content === "string" || content.length > 0) result.push({ role: "user", content });
@@ -358,67 +327,13 @@ async function contentPart(
       ...(metadata === undefined ? {} : { providerOptions: metadata }),
     };
   }
-  if (
-    (part.kind === "file" || part.kind === "reasoning-file") &&
-    part.value &&
-    typeof part.value === "object" &&
-    "url" in part.value &&
-    typeof part.value.url === "string" &&
-    options.prepareFile
-  ) {
-    const input = {
-      ...part.value,
-      type: part.kind,
-      mediaType: part.mediaType ?? part.value.mediaType ?? "application/octet-stream",
-    } as FileUIPart | ReasoningFileUIPart;
+  if (part.kind === "file" || part.kind === "reasoning-file") {
+    const input = part.value as unknown as FileUIPart | ReasoningFileUIPart;
+    if (!options.prepareFile) throw new Error("Assistant files require the host attachment projection");
     const [file] = await options.prepareFile(input, "assistant");
     return file && { ...file, providerOptions: metadata ?? file.providerOptions };
   }
-  if (part.kind === "reasoning-file" && typeof part.value === "string") {
-    return {
-      type: "reasoning-file",
-      data: part.value,
-      mediaType: part.mediaType ?? "application/octet-stream",
-      ...(metadata === undefined ? {} : { providerOptions: metadata }),
-    };
-  }
-  if (part.kind === "file" || part.kind === "reasoning-file") {
-    if (typeof part.value === "string") {
-      return {
-        type: "file",
-        data: part.value,
-        mediaType: part.mediaType ?? "application/octet-stream",
-        ...(metadata === undefined ? {} : { providerOptions: metadata }),
-      };
-    }
-    const file = await options.resolveFile?.({
-      mediaType: part.mediaType ?? part.valueRef?.mediaType ?? "application/octet-stream",
-      source: "assistant",
-      value: part.value,
-      valueRef: part.valueRef,
-    });
-    if (file !== undefined) {
-      if (part.kind === "reasoning-file") {
-        if (
-          !(
-            typeof file.data === "string" ||
-            file.data instanceof Uint8Array ||
-            file.data instanceof ArrayBuffer ||
-            file.data instanceof URL
-          )
-        )
-          throw new Error("Reasoning file resolver must return bytes or a URL");
-        return { type: "reasoning-file", data: file.data, mediaType: file.mediaType, providerOptions: metadata };
-      }
-      return { type: "file", ...file, providerOptions: metadata };
-    }
-  }
-  const fallback =
-    part.fallbackText ??
-    (typeof part.value === "string" ? part.value : part.value === undefined ? undefined : JSON.stringify(part.value));
-  return fallback === undefined
-    ? undefined
-    : { type: "text", text: fallback, ...(metadata === undefined ? {} : { providerOptions: metadata }) };
+  throw new Error(`Invalid content part ${part.partId}`);
 }
 
 async function resultOf(call: CallRow, options: SessionModelMessageProjectionOptions) {

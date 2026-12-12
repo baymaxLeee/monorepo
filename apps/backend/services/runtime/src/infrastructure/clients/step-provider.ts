@@ -1,7 +1,7 @@
 import { validateResolvedSnapshot, type ResolvedTurnPluginSnapshot } from "@repo/agent-runtime";
 import { z } from "zod";
 
-import type { TurnCapabilities } from "../../application/agent/runs/capabilities.js";
+import type { RuntimeProviderCapability, TurnCapabilities } from "../../application/agent/runs/capabilities.js";
 import { getServerSettings } from "../../config/server.js";
 import { mediaCapabilitiesSchema, providerCapabilitySchema } from "../provider/capability.js";
 
@@ -64,7 +64,20 @@ const renewedTurnCapabilitiesSchema = z
   })
   .strict();
 
-export async function resolveStepProvider(sessionId: string, providerId: string, signal?: AbortSignal) {
+type ModelSelection = { providerId: string; model: string };
+
+export function matchesModel(provider: Pick<RuntimeProviderCapability, "id" | "model">, selected: ModelSelection) {
+  return provider.id === selected.providerId && provider.model === selected.model;
+}
+
+export async function resolveStepProvider(
+  sessionId: string,
+  selected: ModelSelection,
+  current: RuntimeProviderCapability,
+  signal?: AbortSignal,
+): Promise<RuntimeProviderCapability> {
+  if (matchesModel(current, selected)) return current;
+  const { providerId } = selected;
   const settings = getServerSettings();
   const response = await fetch(
     `${settings.chatServiceUrl}/internal/sessions/${encodeURIComponent(sessionId)}/providers/${encodeURIComponent(providerId)}`,
@@ -77,7 +90,7 @@ export async function resolveStepProvider(sessionId: string, providerId: string,
   );
   if (!response.ok) throw new Error(`Step provider authorization failed (HTTP ${response.status})`);
   const capability = providerCapabilitySchema.parse(await response.json());
-  if (capability.id !== providerId || (capability.providerKind ?? "chat") !== "chat")
+  if (!matchesModel(capability, selected) || (capability.providerKind ?? "chat") !== "chat")
     throw new Error("Step provider authorization returned a different model provider");
   return capability;
 }

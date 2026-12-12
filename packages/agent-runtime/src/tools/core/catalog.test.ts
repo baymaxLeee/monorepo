@@ -10,7 +10,7 @@ import { emptySessionView } from "../../protocol/session-projection/fold.js";
 import type { AgentToolPort } from "../delegation/agent-tools.js";
 import { AgentToolRegistry } from "../router.js";
 import { buildAgentToolRouter, createPortableToolRegistry } from "./catalog.js";
-import { projectModelCatalog } from "./loadout.js";
+import { ModelCatalog } from "./loadout.js";
 import { defineAgentTool, withToolExposure } from "./manifest.js";
 
 const delegation = {
@@ -69,13 +69,15 @@ test("each main sampling request includes the complete direct agent catalog", as
   await using resources = new AsyncDisposableStack();
   const view = emptySessionView();
   const catalog = buildAgentToolRouter(createPortableToolRegistry({ resources, delegation, webSearch }).manifests, []);
-  const firstRequest = await projectModelCatalog(catalog, view);
+  const projectionOwner = new ModelCatalog(catalog);
+  const firstRequest = await projectionOwner.project(view);
   const boundary = { historyRevision: view.position, toolCatalogDigest: firstRequest.digest };
   for (const name of ["spawn_agent", "followup_task", "send_message", "wait_agent", "interrupt_agent", "list_agents"]) {
     assert.ok(firstRequest.tools[name], name);
     assert.ok(firstRequest.activeTools.includes(name), name);
   }
-  const projection = await projectModelCatalog(catalog, view, boundary.historyRevision);
+  const projection = await projectionOwner.project(view, boundary.historyRevision);
+  assert.strictEqual(projection, firstRequest);
   assert.equal(projection.digest, boundary.toolCatalogDigest);
 });
 
@@ -210,7 +212,7 @@ test("the first model request advertises research strategies and searchable tool
   });
   await generateText({
     model: probe,
-    ...(await projectModelCatalog(compiled, emptySessionView())),
+    ...(await new ModelCatalog(compiled).project(emptySessionView())),
     prompt: "Research repositories and illustrate the result",
   });
   const first = probe.doGenerateCalls[0].tools ?? [];
@@ -253,8 +255,9 @@ test("child model catalogs reject root-only client capabilities", async () => {
     },
   });
 
-  const rootProjection = await projectModelCatalog(compiled, emptySessionView());
-  const childProjection = await projectModelCatalog(compiled, child);
+  const catalog = new ModelCatalog(compiled);
+  const rootProjection = await catalog.project(emptySessionView());
+  const childProjection = await catalog.project(child);
 
   assert.ok(rootProjection.activeTools.includes("ask_user"));
   for (const name of ["ask_user", "snapshot", "query", "act"]) {

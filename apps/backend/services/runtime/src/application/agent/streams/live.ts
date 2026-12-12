@@ -123,10 +123,7 @@ export function releaseActiveRunStream(stream: ActiveRunStream): void {
 export function resumeActiveRunStream(sessionId: string, runId: string, attemptEpoch: bigint): Response | null {
   const stream = activeBySession.get(sessionId);
   if (!stream || stream.runId !== runId || stream.attemptEpoch !== attemptEpoch) return null;
-  return createUIMessageStreamResponse({
-    stream: stream.subscribe(),
-    headers: { "x-agent-run-id": runId, "x-agent-attempt-epoch": stream.attemptEpoch.toString() },
-  });
+  return activeRunStreamResponse(stream);
 }
 
 export function activeRunStreamResponse(stream: ActiveRunStream): Response {

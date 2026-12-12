@@ -15,7 +15,7 @@ import {
   type AppendCommitResult,
   type CreateRuntimeSessionInput,
   type RuntimeSessionCommit,
-  type RuntimeSessionProjection,
+  type RuntimeSessionRead,
   type RuntimeSessionSettings,
   type RuntimeSessionStore,
   type RuntimeTurnAttemptRecord,
@@ -74,8 +74,13 @@ function executable(manifests: ReturnType<typeof createToolManifests>, name: str
 class MemoryRuntimeStore implements RuntimeSessionStore<SessionView> {
   private readonly view = emptySessionView();
 
-  load(sessionId: string): Promise<RuntimeSessionProjection<SessionView>> {
-    return Promise.resolve({ sessionId, position: this.view.position, view: structuredClone(this.view) });
+  load(sessionId: string): Promise<RuntimeSessionRead<SessionView>> {
+    return Promise.resolve({
+      sessionId,
+      currentSettingsRevision: 1,
+      position: this.view.position,
+      view: structuredClone(this.view),
+    });
   }
 
   async append(

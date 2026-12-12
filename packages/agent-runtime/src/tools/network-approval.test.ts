@@ -9,7 +9,7 @@ import { HostTransitions } from "../harness/session-machine/host-transitions.js"
 import type {
   AppendCommitResult,
   RuntimeSessionCommit,
-  RuntimeSessionProjection,
+  RuntimeSessionRead,
   RuntimeSessionStore,
   RuntimeTurnAttemptRecord,
   RuntimeTurnAttemptSettlement,
@@ -49,8 +49,13 @@ class MemoryStore implements RuntimeSessionStore<SessionView> {
       signal?.removeEventListener("abort", wake);
     }
   }
-  load(sessionId: string): Promise<RuntimeSessionProjection<SessionView>> {
-    return Promise.resolve({ sessionId, position: this.view.position, view: structuredClone(this.view) });
+  load(sessionId: string): Promise<RuntimeSessionRead<SessionView>> {
+    return Promise.resolve({
+      sessionId,
+      currentSettingsRevision: 1,
+      position: this.view.position,
+      view: structuredClone(this.view),
+    });
   }
   async append(sessionId: string, expectedPosition: number, commit: RuntimeSessionCommit) {
     assert.equal(expectedPosition, this.view.position);

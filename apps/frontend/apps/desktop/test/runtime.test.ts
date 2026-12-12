@@ -9,13 +9,8 @@ import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 
 import type { LanguageModelV4StreamPart } from "@ai-sdk/provider";
-import {
-  type AgentPluginManifest,
-  type ResolvedTurnPluginSnapshot,
-  estimateModelContextTokens,
-  estimateTextTokens,
-  defineAgentTool,
-} from "@repo/agent-runtime";
+import { type AgentPluginManifest, type ResolvedTurnPluginSnapshot, estimateTextTokens } from "@repo/agent-runtime";
+import { estimateModelContextTokens, defineAgentTool } from "@repo/agent-runtime/testing";
 import { isToolUIPart, readUIMessageStream, tool, type UIMessage, type UIMessageChunk } from "ai";
 import { afterEach, describe, expect, expectTypeOf, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
@@ -257,6 +252,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       } = await fixture(call);
       await runtime.send(id, user("render the local page"), randomUUID());
       await expect.poll(() => runtime.get(id).status, { timeout: 10_000 }).toBe("waiting");
+      expect(JSON.stringify(call.mock.calls[0]![0].options.prompt)).toMatch(/Chrome.*--headless.*require_escalated/u);
       expect(interactionFor(runtime.get(id), (b) => b.status === "open").toolCallId).toBe("screenshot");
       expect(await readFile(join(workspace, "preview.html"), "utf8")).toBe("<body>Local preview</body>");
       expect(existsSync(join(workspace, "shot.png"))).toBe(false);
@@ -971,6 +967,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
             (event) =>
               event.type === "stream" &&
               event.chunk?.type === "data-session-settings" &&
+              (event.chunk.data as { settingsRevision?: string }).settingsRevision === "3" &&
               (event.chunk.data as { effectiveAt?: string }).effectiveAt === "current-step",
           );
           return reply([

@@ -7,7 +7,6 @@ import {
 } from "../../execution/session-events/session-publisher.js";
 import type { StoredRuntimeSession } from "../../execution/session/session.js";
 import { normalizeAssistantStepFinishReason } from "../../harness/finish-reason.js";
-import { eventsOfLine } from "../../protocol/session-lines.js";
 import {
   callTurn,
   isTurnFollowUp,
@@ -15,7 +14,7 @@ import {
   openingDelivery,
 } from "../../protocol/session-projection/selectors.js";
 import type { SessionView } from "../../protocol/session-projection/tables.js";
-import type { RuntimeSessionProjection, RuntimeSessionCommit } from "../fenced/storage.js";
+import type { RuntimeSessionSettings, RuntimeSessionProjection, RuntimeSessionCommit } from "../fenced/storage.js";
 import {
   assistantMetadata,
   companionParts,
@@ -122,10 +121,13 @@ export function* committedSessionChunks(
   options: SessionUIMessageProjectionOptions = {},
 ): Generator<UIMessageChunk> {
   let companions: ReturnType<typeof turnCompanions> | undefined;
-  const events = eventsOfLine(line, view.position - 1);
-  // Approval responses in AI SDK are boolean. Withdrawing an unanswered
-  // request removes it by rebuilding the blocked step from the journal.
+  const events = line.facts;
+  // Remove withdrawn prompts and superseded client calls from the live SDK step.
   const rebuild = events.some((event) => {
+    if (event.type === "call.settled" && event.data.outcome === "abandoned") {
+      const call = view.calls[event.data.callId];
+      return call && callTurn(view, call) === turnId;
+    }
     if (event.type !== "interaction.settled" || event.data.outcome === "accepted" || event.data.outcome === "declined")
       return false;
     const interaction = view.interactions[event.data.interactionId];
@@ -255,7 +257,7 @@ export function* committedSessionChunks(
   }
   if (rebuild) {
     const message = projectSessionUIMessages(view, options).find((m) => m.id === turnId);
-    if (!message) throw new Error("Withdrawn approval has no owning assistant message");
+    if (!message) throw new Error("Superseded request has no owning assistant message");
     yield { type: "reset-step" };
     let from = message.parts.length;
     while (from > 0 && message.parts[from - 1]?.type !== "step-start") from--;
@@ -277,6 +279,21 @@ export interface SessionUIStreamOptions extends SessionUIMessageProjectionOption
  * journal prefix before consuming any live chunks. A waiting IPC subscription
  * keeps its last published cursor across physical owners. */
 export class SessionUIStream {
+  static settingsChunk(
+    settings: Pick<RuntimeSessionSettings, "providerId" | "authorizationMode"> & {
+      readonly reasoningEffort: string;
+      readonly revision: number | bigint;
+    },
+    effectiveAt: "next-step" | "current-step",
+  ) {
+    const { providerId, reasoningEffort, authorizationMode, revision } = settings;
+    return {
+      type: "data-session-settings",
+      transient: true,
+      data: { providerId, reasoningEffort, authorizationMode, settingsRevision: revision.toString(), effectiveAt },
+    } as const satisfies UIMessageChunk;
+  }
+
   #cursor?: RuntimeSessionProjection<SessionView>;
   constructor(private readonly options: SessionUIStreamOptions) {}
   get cursor() {

@@ -27,43 +27,7 @@ export interface Envelope<TType extends string, TData> {
   readonly data: TData;
 }
 
-/** Where one fact or progress record sits: its line's position, and its index in the line. */
-export interface FactPosition {
-  readonly line: number;
-  readonly index: number;
-}
-
-export function encodeLine(line: StoredLine): string {
-  return `${JSON.stringify(line)}\n`;
-}
-
-export const MAX_SESSION_LINE_BYTES = 8 * 1024 * 1024;
-
-export class SessionLineTooLargeError extends Error {
-  readonly bytes: number;
-
-  constructor(bytes: number) {
-    super(
-      `Session commit is ${bytes} bytes; the limit is ${MAX_SESSION_LINE_BYTES}. ` +
-        "A commit cannot be split. Reduce inline content or use a supported value reference.",
-    );
-    this.name = "SessionLineTooLargeError";
-    this.bytes = bytes;
-  }
-}
-
-const lineEncoder = new TextEncoder();
-
-export function encodeLineBytes(line: StoredLine): Uint8Array {
-  const bytes = lineEncoder.encode(encodeLine(line));
-  if (bytes.byteLength > MAX_SESSION_LINE_BYTES) throw new SessionLineTooLargeError(bytes.byteLength);
-  return bytes;
-}
-
-/**
- * What caused something, by the entity that did. The set is open: a reader that meets a cause it
- * doesn't know treats it as the system's.
- */
+/** The journal entity or policy that caused a transition. */
 export type Cause =
   | { readonly deliveryId: string }
   | { readonly turnId: string }
@@ -124,7 +88,7 @@ export interface ValueReference {
 
 export type { JsonObject, JsonValue } from "./json.js";
 
-/** One part of what a person sent. The kind set is open. */
+/** One part of what a person sent. */
 export type UserPart =
   | { readonly kind: "text"; readonly text: string }
   | {

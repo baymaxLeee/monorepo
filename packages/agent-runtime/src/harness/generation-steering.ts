@@ -1,6 +1,5 @@
 import type { UIMessageChunk } from "ai";
 
-import { awaitingProvider } from "#kernel/projection.js";
 import { isTurnFollowUp } from "#protocol/session-projection/selectors.js";
 
 import type { StoredRuntimeSession } from "../execution/session/session.js";
@@ -104,14 +103,16 @@ export async function sampleWithSteering(
   scope: SessionProgramScope,
   turnId: string,
   modelRunId: string,
+  canSteer: boolean,
   sample: (signal: AbortSignal, onChunk: (chunk: UIMessageChunk) => void) => Promise<RuntimeModelRunResult>,
   onAcceptedOutput?: () => void,
 ): Promise<RuntimeModelRunResult | undefined> {
-  const canSteer = !awaitingProvider(scope.view, turnId);
   const outputStarted = Object.values(scope.view.contentParts).some((part) => {
     return (
       part.modelRunId === modelRunId &&
-      (part.kind === "result" || (part.kind === "text" && typeof part.value === "string" && part.value.length > 0))
+      (part.kind === "file" ||
+        part.kind === "source" ||
+        (part.kind === "text" && typeof part.value === "string" && part.value.length > 0))
     );
   });
   const watching = new AbortController();

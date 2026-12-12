@@ -9,7 +9,7 @@ import { fact, transition, type Transition } from "./commit.js";
 export interface StartTaskInput {
   readonly callId: string;
   readonly taskId: string;
-  readonly kind: "agent" | "tool" | (string & {});
+  readonly kind: "agent" | "tool";
   readonly name: string;
   readonly clearedBy?: ClearedBy;
   readonly child?: {

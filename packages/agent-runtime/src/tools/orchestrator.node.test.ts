@@ -22,7 +22,7 @@ import {
   type AppendCommitResult,
   type CreateRuntimeSessionInput,
   type RuntimeSessionCommit,
-  type RuntimeSessionProjection,
+  type RuntimeSessionRead,
   type RuntimeSessionSettings,
   type RuntimeSessionStore,
   type RuntimeTurnAttemptRecord,
@@ -46,8 +46,8 @@ class MemoryJournal implements RuntimeSessionStore<SessionView> {
   private readonly view = emptySessionView();
   private readonly commits = new Map<string, string>();
 
-  async load(sessionId: string): Promise<RuntimeSessionProjection<SessionView>> {
-    return { sessionId, position: this.view.position, view: structuredClone(this.view) };
+  async load(sessionId: string): Promise<RuntimeSessionRead<SessionView>> {
+    return { sessionId, currentSettingsRevision: 1, position: this.view.position, view: structuredClone(this.view) };
   }
 
   async append(
@@ -867,11 +867,11 @@ test("journal-native delegation settles without a physical Attempt or Effect", a
   const { session } = await callFixture({ task_name: "child", message: "work" }, "spawn_agent");
   const executionPlane = createTestExecutor("full-access");
   let journalInvocations = 0;
-  const view = (await session.load()).view;
+  const { view, currentSettingsRevision } = await session.load();
   await executionPlane.execute(
     ["call"],
     "turn",
-    { action: { type: "execute-calls", turnId: "turn", callIds: ["call"] }, view },
+    { action: { type: "execute-calls", turnId: "turn", callIds: ["call"] }, view, currentSettingsRevision },
     {
       supportsParallel: () => false,
       async resolveCall() {
@@ -909,11 +909,11 @@ test("journal-native delegation settles without a physical Attempt or Effect", a
 test("journal-native policy rejection freezes a model-visible denial", async () => {
   const { session } = await callFixture({ task_name: "child", message: "work" }, "spawn_agent");
   const executionPlane = createTestExecutor("ask-for-approval");
-  const view = (await session.load()).view;
+  const { view, currentSettingsRevision } = await session.load();
   await executionPlane.execute(
     ["call"],
     "turn",
-    { action: { type: "execute-calls", turnId: "turn", callIds: ["call"] }, view },
+    { action: { type: "execute-calls", turnId: "turn", callIds: ["call"] }, view, currentSettingsRevision },
     {
       supportsParallel: () => false,
       async resolveCall() {
@@ -968,7 +968,7 @@ test("recovery preserves a completed operation's business failure and frozen mod
     effect,
     {
       action: { type: "reconcile-effect", turnId: "turn", callId: "call", effectId: effect.effectId },
-      view: (await session.load()).view,
+      ...(await session.load()),
     },
     {
       supportsParallel: () => false,
@@ -1010,7 +1010,7 @@ test("a write with an unconfirmed receipt is unknown to the journal and to the n
     await executionPlane.execute(
       ["call"],
       "turn",
-      { action: { type: "execute-calls", turnId: "turn", callIds: ["call"] }, view: (await session.load()).view },
+      { action: { type: "execute-calls", turnId: "turn", callIds: ["call"] }, ...(await session.load()) },
       {
         supportsParallel: () => false,
         async resolveCall() {
@@ -1076,7 +1076,7 @@ test("recovery tells the model that an unknown operation may already have taken 
     effect,
     {
       action: { type: "reconcile-effect", turnId: "turn", callId: "call", effectId: effect.effectId },
-      view: (await session.load()).view,
+      ...(await session.load()),
     },
     {
       supportsParallel: () => false,
@@ -1100,6 +1100,36 @@ test("recovery tells the model that an unknown operation may already have taken 
     /may already have taken effect.*check whether it already happened/i,
   );
   await executionPlane.close();
+});
+
+test("tree rules are read once for a new command and never for a poll, other tool or frozen plan", async () => {
+  let reads = 0;
+  const executor = createTestExecutor("ask-for-approval", {
+    readExecPolicyRules: async () => {
+      reads++;
+      return [];
+    },
+  });
+  try {
+    const file = await callFixture({ path: "report.txt" }, "read_file");
+    const poll = await callFixture({ session_id: 123 });
+    await executor.freezePlan((await file.session.load()).view, "call", "policy");
+    await executor.freezePlan((await poll.session.load()).view, "call", "policy");
+    assert.equal(reads, 0);
+    const { session } = await callFixture({ command: "touch ./report", sandbox_permissions: "require_escalated" });
+    const plan = await executor.freezePlan((await session.load()).view, "call", "policy");
+    assert.equal(plan.decision.type, "approval");
+    assert.equal(reads, 1);
+    await execution(session, 1).planCallExecution({ ...executionInput(plan), decision: plan.decision });
+    const pending = await executor.freezePlan((await session.load()).view, "call", "policy");
+    assert.deepEqual(pending.authority, plan.authority);
+    await respond(session, plan, "accept", "accept-once");
+    const approved = await executor.freezePlan((await session.load()).view, "call", "policy");
+    assert.deepEqual(approved.authority, plan.authority);
+    assert.equal(reads, 1);
+  } finally {
+    await executor.close();
+  }
 });
 
 test("one explicit command rule covers later tree calls without settling other open Interactions", async () => {
@@ -1330,7 +1360,7 @@ import { z } from "zod";
 
 import { driveKernel } from "../execution/core/kernel-host.js";
 import { buildAgentToolRouter } from "./core/catalog.js";
-import { projectModelCatalog } from "./core/loadout.js";
+import { ModelCatalog } from "./core/loadout.js";
 import { defineAgentTool } from "./core/manifest.js";
 import { ToolRegistryHost } from "./registry.js";
 
@@ -1390,7 +1420,8 @@ async function probe(names: string[], freeze?: string, cancel = false) {
     ),
   );
   const catalog = buildAgentToolRouter(manifests, []);
-  const digest = (await projectModelCatalog(catalog, (await session.load()).view)).digest;
+  const loadout = new ModelCatalog(catalog);
+  const digest = (await loadout.project((await session.load()).view)).digest;
   const exec = new HostTransitions(
     session.forTurnAttempt("turn", 1),
     "turn",
@@ -1414,7 +1445,7 @@ async function probe(names: string[], freeze?: string, cancel = false) {
   });
   const store = new MemoryOperationStore();
   const registry = new ToolRegistryHost({
-    ...catalog,
+    catalog: loadout,
     operations: new OperationRegistry("test", store),
     invocation: plane.tools,
     async messages() {
@@ -1425,11 +1456,11 @@ async function probe(names: string[], freeze?: string, cancel = false) {
     },
   });
   const loadView = async () => (await session.load()).view;
-  const view = await loadView();
+  const { view, currentSettingsRevision } = await session.load();
   const action = driveKernel(view);
   assert.equal(action.type, "execute-calls");
   const outcome = plane
-    .execute(action.callIds, "turn", { action, view, signal: abort.signal }, registry, {
+    .execute(action.callIds, "turn", { action, view, currentSettingsRevision, signal: abort.signal }, registry, {
       loadView,
       bindExecution: async (_turnId, _view, callId) => {
         trace.push("bind:" + callId);

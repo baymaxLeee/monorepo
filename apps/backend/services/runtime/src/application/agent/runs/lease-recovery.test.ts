@@ -32,9 +32,6 @@ for (const fenced of [false, true])
             "interrupted-terminalization",
           );
       },
-      async prepare() {
-        assert.fail("refusal must not prepare a replacement");
-      },
       async resume() {
         assert.fail("refusal must not rerun the kernel");
       },

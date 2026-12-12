@@ -14,7 +14,7 @@ function discoveredTools(view: SessionView, before: number): string[] {
     if (!initial || initial.introducedAt >= before) continue;
     for (const message of initial.history ?? []) {
       if (message.role !== "assistant") continue;
-      for (const part of message.parts ?? []) {
+      for (const part of message.parts) {
         if (part.type === "tool" && part.name === "tool_search" && part.error === undefined)
           discoveries.push({ position: initial.introducedAt, index: initial.introducedIndex, output: part.output });
       }
@@ -39,18 +39,33 @@ function discoveredTools(view: SessionView, before: number): string[] {
   return [...names];
 }
 
-/** Freeze the schema surface for one sampling request from the committed Session view. */
-export async function projectModelCatalog(
-  catalog: {
-    readonly tools: ToolSet;
-    readonly toolOrder: readonly string[];
-    readonly manifests: readonly AgentToolRouter["manifests"][number][];
-  },
-  view: SessionView,
-  before = view.position,
-) {
-  const discovered = discoveredTools(view, before);
-  const rootCapabilitiesRestricted = resolveAgentInstructionRole(view) !== "root";
+type FrozenCatalog = Pick<AgentToolRouter, "tools" | "toolOrder" | "manifests">;
+
+/** One physical owner shares the current schema projection across sampling, checkpointing and execution.
+ * Every historical read still derives exposure from its own branch and cutoff. */
+export class ModelCatalog {
+  readonly #byName;
+  #current?: { key: string; projection: ReturnType<typeof project> };
+
+  constructor(private readonly frozen: FrozenCatalog) {
+    this.#byName = new Map(frozen.manifests.map((manifest) => [manifest.name, manifest]));
+  }
+
+  manifest(name: string) {
+    return this.#byName.get(name);
+  }
+
+  project(view: SessionView, before = view.position) {
+    const discovered = discoveredTools(view, before);
+    const role = resolveAgentInstructionRole(view);
+    const key = JSON.stringify([role, discovered]);
+    if (this.#current?.key !== key)
+      this.#current = { key, projection: project(this.frozen, discovered, role !== "root") };
+    return this.#current.projection;
+  }
+}
+
+async function project(catalog: FrozenCatalog, discovered: string[], rootCapabilitiesRestricted: boolean) {
   const rootOnlyToolNames = catalog.manifests
     .filter((manifest) => manifest.policy.execution === "client")
     .map((manifest) => manifest.name);

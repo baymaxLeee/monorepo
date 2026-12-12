@@ -1,6 +1,7 @@
 import { z } from "zod";
 
-import { conforming, envelopeOf, errorInfo, id, jsonValue, known, valueReference } from "../common.js";
+import { ATTEMPT_OUTCOMES } from "../catalog.js";
+import { conforming, envelopeOf, errorInfo, id, jsonValue, valueReference } from "../common.js";
 import type { Envelope, ErrorInfo, JsonValue, ValueReference } from "../envelope.js";
 
 export const EXECUTION_PLAN_VERSION = "execution-plan-v4";
@@ -29,7 +30,7 @@ export interface FrozenExecutionPlan {
 }
 
 export const frozenExecutionPlan = conforming<FrozenExecutionPlan>()(
-  z.object({
+  z.strictObject({
     authorizationMode: z.enum(["ask-for-approval", "risk-based-approval", "full-access"]),
     action: jsonValue,
     actionDigest: z.string().min(1),
@@ -45,7 +46,7 @@ export const frozenExecutionPlan = conforming<FrozenExecutionPlan>()(
     policyRevision: z.string().min(1),
     authority: jsonValue,
     sandboxProfile: z.string().min(1),
-    tool: z.object({ catalogRevision: z.string().min(1), name: z.string().min(1) }),
+    tool: z.strictObject({ catalogRevision: z.string().min(1), name: z.string().min(1) }),
     sessionId: id,
     turnId: id,
     version: z.literal(EXECUTION_PLAN_VERSION),
@@ -92,7 +93,7 @@ export const attemptSchemas = {
   "attempt.prepared": envelopeOf(
     "attempt.prepared",
     conforming<AttemptPreparedData>()(
-      z.object({
+      z.strictObject({
         attemptId: id,
         actionDigest: z.string().min(1),
         authorityDigest: z.string().min(1),
@@ -110,10 +111,10 @@ export const attemptSchemas = {
   "attempt.settled": envelopeOf(
     "attempt.settled",
     conforming<AttemptSettledData>()(
-      z.object({
+      z.strictObject({
         attemptId: id,
         error: errorInfo.optional(),
-        outcome: known<AttemptOutcome>(),
+        outcome: z.enum(ATTEMPT_OUTCOMES),
         output: jsonValue.optional(),
         outputRef: valueReference.optional(),
         requiredAuthorityDigest: z.string().min(1).optional(),
@@ -121,5 +122,5 @@ export const attemptSchemas = {
       }),
     ),
   ),
-  "attempt.started": envelopeOf("attempt.started", conforming<AttemptStartedData>()(z.object({ attemptId: id }))),
+  "attempt.started": envelopeOf("attempt.started", conforming<AttemptStartedData>()(z.strictObject({ attemptId: id }))),
 };

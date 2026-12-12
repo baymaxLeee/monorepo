@@ -1,27 +1,21 @@
-import { FACT_CATALOG, isFactType, isTerminalType } from "#protocol/session-events/catalog.js";
+import { FACT_CATALOG, isTerminalType } from "#protocol/session-events/catalog.js";
 import type { Fact } from "#protocol/session-events/facts.js";
-import { copyView, foldReceivedEvent } from "#protocol/session-projection/fold.js";
+import { projectionDraft } from "#protocol/session-projection/fold.js";
 import { subjectTurn, turnRequester } from "#protocol/session-projection/selectors.js";
 import type { SessionView } from "#protocol/session-projection/tables.js";
-import { type Family, isOpen, openUnder, type Ref, refOf, rowOf, scopeOf } from "#protocol/session-projection/tree.js";
+import {
+  type Family,
+  TREE_FAMILY,
+  isOpen,
+  openUnder,
+  type Ref,
+  refOf,
+  rowOf,
+  scopeOf,
+} from "#protocol/session-projection/tree.js";
 
 import type { Commit } from "../types.js";
 import { commitOf } from "./commit.js";
-
-const TREE_FAMILY: Partial<Record<string, Family>> = {
-  attempt: "attempt",
-  call: "call",
-  content: "contentPart",
-  context: "contextChange",
-  delivery: "delivery",
-  effect: "effect",
-  interaction: "interaction",
-  model: "modelRun",
-  permission: "permission",
-  response: "response",
-  task: "task",
-  turn: "turn",
-};
 
 const ENDS_WITH: Record<
   Exclude<Family, "childSession" | "contentPart" | "permission" | "approval">,
@@ -40,8 +34,7 @@ const ENDS_WITH: Record<
 };
 
 export function cascade(view: SessionView, events: readonly Fact[]): Fact[] {
-  if (!events.some((event) => isFactType(event.type))) return [...events];
-  const scratch = copyView(view);
+  const { view: scratch, apply: fold } = projectionDraft(view);
   const out: Fact[] = [];
   const apply = (event: Fact) => {
     if (event.type === "interaction.opened" && event.data.audience === undefined) {
@@ -49,7 +42,7 @@ export function cascade(view: SessionView, events: readonly Fact[]): Fact[] {
       const requester = turnId && turnRequester(scratch, turnId);
       event = { ...event, data: { ...event.data, audience: { principals: requester ? [requester] : [] } } };
     }
-    foldReceivedEvent(scratch, { ...event, meta: { endOfLine: false } });
+    fold(event);
     out.push(stamped(scratch, event));
   };
   const explicit = new Set(
@@ -70,8 +63,8 @@ export function cascade(view: SessionView, events: readonly Fact[]): Fact[] {
       readonly reason?: string;
     };
     const why = { reason: reasonFor(owner, outcome, reason), superseded: outcome === "abandoned" };
-    const probe = copyView(scratch);
-    foldReceivedEvent(probe, { ...event, meta: { endOfLine: false } });
+    const { view: probe, apply: preview } = projectionDraft(scratch);
+    preview(event);
     const under = cascaded(openUnder(probe, owner));
     const after = (ref: Ref) => ref.family === "delivery" && owner !== "session";
     for (const ref of under.filter((entry) => !after(entry))) apply(closing(scratch, ref, why, owner === "session"));
@@ -82,7 +75,6 @@ export function cascade(view: SessionView, events: readonly Fact[]): Fact[] {
 }
 
 function stamped(view: SessionView, event: Fact): Fact {
-  if (!isFactType(event.type)) return event;
   const descriptor = FACT_CATALOG[event.type];
   const data = event.data as Readonly<Record<string, unknown>>;
   const family = TREE_FAMILY[descriptor.family];
@@ -97,21 +89,21 @@ function stamped(view: SessionView, event: Fact): Fact {
 }
 
 export function closeUnder(view: SessionView, owner: Ref, reason: string): Fact[] {
-  const scratch = copyView(view);
+  const { view: scratch, apply: fold } = projectionDraft(view);
   return openUnder(scratch, owner).map((ref) => {
     const fact = closing(scratch, ref, { reason, superseded: false }, false);
-    foldReceivedEvent(scratch, { ...fact, meta: { endOfLine: false } });
+    fold(fact);
     return fact;
   });
 }
 
 export function supersede(view: SessionView, which: (ref: Ref) => boolean, reason: string): Commit {
-  const scratch = copyView(view);
+  const { view: scratch, apply: fold } = projectionDraft(view);
   const facts: Fact[] = [];
   for (const ref of openUnder(scratch, "session")) {
     if (!isOpen(scratch, ref) || !which(ref)) continue;
     const fact = closing(scratch, ref, { reason, superseded: true }, false);
-    foldReceivedEvent(scratch, { ...fact, meta: { endOfLine: false } });
+    fold(fact);
     facts.push(fact);
   }
   return commitOf(facts);
@@ -136,7 +128,7 @@ function reasonFor(owner: Ref | "session", outcome?: string, reason?: string): s
 }
 
 function endedBy(view: SessionView, event: Fact, onlyOpen = true): Ref | "session" | undefined {
-  if (!isFactType(event.type) || !isTerminalType(event.type)) return undefined;
+  if (!isTerminalType(event.type)) return undefined;
   if (event.type === "session.ended") return "session";
   const descriptor = FACT_CATALOG[event.type];
   const family = TREE_FAMILY[descriptor.family];

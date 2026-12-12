@@ -116,11 +116,9 @@ export interface ContentPartRow extends Introduced {
   readonly ordinal?: number;
   readonly kind: ContentKind;
   readonly phase: ContentPhase;
-  readonly value?: JsonValue;
-  readonly valueRef?: ValueReference;
+  readonly value: JsonValue;
   readonly interrupted?: true;
   readonly mediaType?: string;
-  readonly fallbackText?: string;
   readonly providerOptions?: JsonObject;
 }
 

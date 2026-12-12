@@ -249,15 +249,12 @@ export function steer(
     return consumed({ deliveryId, parts: delivery.parts ?? [], history: delivery.history }, input.turnId);
   });
   const approvals = settleApprovals(view, input.interactionIds);
-  if (!deliveries.length) {
-    if (!approvals.length) throw new Error("Steering requires a pending follow-up");
-    return transition(approvals);
-  }
+  if (!deliveries.length && !input.interactionIds.length) throw new Error("Steering requires a pending follow-up");
   const withdrawn = new Set(
     approvals.flatMap((event) => (event.type === "interaction.settled" ? [event.data.interactionId] : [])),
   );
   const denied = new Set(approvals.flatMap((event) => (event.type === "call.settled" ? [event.data.callId] : [])));
-  const work = openWork(view, { turnId: input.turnId });
+  const work = deliveries.length ? openWork(view, { turnId: input.turnId }) : { contextChanges: [], modelRuns: [] };
   const cancelledChanges = new Set(work.contextChanges.map((change) => change.changeId));
   const generation = work.modelRuns.filter((run) => "turnId" in run.owner);
   const closing = supersede(

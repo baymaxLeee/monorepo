@@ -7,25 +7,27 @@ import {
   AgentTreeController,
   SessionCommands,
   canonicalDigest,
-  readAgentWork,
   runSessionLoop,
-  type AgentTreeHost,
   settleOwnedTurn,
-  publishAgentCompletion,
   emptySessionView,
-  foldLine,
   RuntimeSessionPositionConflictError,
   StoredRuntimeSession,
-  transition,
-  turnRequester,
   type AppendCommitResult,
   type RuntimeSessionCommit,
-  type RuntimeSessionProjection,
+  type RuntimeSessionRead,
   type RuntimeSessionStore,
   type RuntimeTurnAttemptRecord,
   type RuntimeTurnAttemptSettlement,
   type SessionView,
 } from "@repo/agent-runtime";
+import {
+  readAgentWork,
+  publishAgentCompletion,
+  foldLine,
+  transition,
+  turnRequester,
+  type AgentTreeHost,
+} from "@repo/agent-runtime/testing";
 
 import { closeSql, getSql } from "../../../infrastructure/persistence/index.js";
 import { PostgresRuntimeSessionJournal } from "../../../infrastructure/persistence/session-journal.js";
@@ -66,8 +68,8 @@ class MemoryStore implements RuntimeSessionStore<SessionView> {
   async appendSettings(_sessionId: string, revision: number): Promise<number> {
     return revision + 1;
   }
-  async load(sessionId: string): Promise<RuntimeSessionProjection<SessionView>> {
-    return { sessionId, position: this.view.position, view: structuredClone(this.view) };
+  async load(sessionId: string): Promise<RuntimeSessionRead<SessionView>> {
+    return { sessionId, currentSettingsRevision: 1, position: this.view.position, view: structuredClone(this.view) };
   }
   async append(
     sessionId: string,
@@ -1341,7 +1343,7 @@ test("recovery dispatches from the parent journal and parent Turn cancellation p
     readForkHistory: async (id: string, position: number) => {
       assert.equal(id, parent.sessionId);
       assert.equal(position, forkPosition);
-      return [{ id: "original", role: "user" as const, text: "original request" }];
+      return [{ id: "original", role: "user" as const, parts: [{ type: "text" as const, text: "original request" }] }];
     },
     findChild: async () => child,
     wake: async (id: string) => {

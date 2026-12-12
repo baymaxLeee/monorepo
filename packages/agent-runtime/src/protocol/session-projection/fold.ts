@@ -1,18 +1,10 @@
-import { FACT_CATALOG, isFactType } from "#protocol/session-events/catalog.js";
+import { FACT_CATALOG, factEnvelopeViolation } from "#protocol/session-events/catalog.js";
 import type { StoredLine, Usage } from "#protocol/session-events/envelope.js";
 import type { Fact } from "#protocol/session-events/facts.js";
 import { isObject } from "#protocol/session-events/json.js";
-import { type Family, isOpen, parentOf, type Ref, refOf, tableOf, turnOf } from "#protocol/session-projection/tree.js";
 
 import { addTokenUsage } from "../../shared/token-usage-math.js";
 import type { SessionView, UsageTotals } from "./tables.js";
-
-export type Retention = "complete" | "operational";
-
-export interface FoldOptions {
-  readonly retention?: Retention;
-  readonly keep?: (table: TableName, id: string) => boolean;
-}
 
 export type TableName =
   | "deliveries"
@@ -71,93 +63,48 @@ function setRow<K extends TableName>(view: SessionView, table: K, id: string, ro
   (view[table] as Record<string, SessionView[K][string]>)[id] = row;
 }
 
-export function advanceSessionView(previous: SessionView, line: StoredLine) {
+/** Copy only tables touched by the fold. Validation and persistence consume the same draft. */
+export function projectionDraft(previous: SessionView, changed?: SessionView) {
   const view = { ...previous };
-  const changed = emptySessionView();
   const write: WriteRow = (table, id, row) => {
     if (view[table] === previous[table])
       Object.assign(view, { [table]: dictionary(previous[table] as Record<string, unknown>) });
     setRow(view, table, id, row);
-    setRow(changed, table, id, row);
+    if (changed) setRow(changed, table, id, row);
   };
-  applyLine(view, line, previous.position, {}, write);
-  return { view, changed };
+  const apply = (fact: Fact, at: At = { at: "", index: 0, position: view.position }) =>
+    foldFact(view as MutableView, fact, at, write);
+  return { view, apply };
 }
 
-export function foldLine(view: SessionView, line: StoredLine, position: number, options: FoldOptions = {}): void {
-  applyLine(view, line, position, options, (table, id, row) => setRow(view, table, id, row));
+export function advanceSessionView(previous: SessionView, line: StoredLine) {
+  const { view, apply } = projectionDraft(previous);
+  applyLine(view, line, previous.position, apply);
+  return view;
 }
 
-function applyLine(view: SessionView, line: StoredLine, position: number, options: FoldOptions, write: WriteRow): void {
-  const state = view as MutableView;
-  if (position < state.position) return;
-  if (options.retention === "operational") prune(state, options.keep);
-  state.position = position + 1;
-  if (!Array.isArray(line.facts)) return;
+export function foldLine(view: SessionView, line: StoredLine, position: number): void {
+  const write: WriteRow = (table, id, row) => setRow(view, table, id, row);
+  applyLine(view, line, position, (fact, at) => foldFact(view as MutableView, fact, at, write));
+}
+
+function applyLine(view: SessionView, line: StoredLine, position: number, apply: (fact: Fact, at: At) => void): void {
+  if (position < view.position) return;
+  if (!Array.isArray(line.facts) || !line.facts.length) throw new Error("A commit holds at least one fact");
   for (const [index, fact] of line.facts.entries()) {
-    foldFact(state, fact, { at: line.at, index, position }, write);
+    const violation = factEnvelopeViolation(fact);
+    if (violation) throw new Error(violation.message);
+    apply(fact, { at: line.at, index, position });
   }
+  (view as MutableView).position = position + 1;
 }
 
-export function foldLines(
-  view: SessionView,
-  lines: Iterable<StoredLine>,
-  startPosition: number,
-  options: FoldOptions = {},
-): void {
+export function foldLines(view: SessionView, lines: Iterable<StoredLine>, startPosition: number): void {
   let position = startPosition;
   for (const line of lines) {
-    foldLine(view, line, position, options);
+    foldLine(view, line, position);
     position += 1;
   }
-}
-
-export function copyView(view: SessionView): SessionView {
-  return {
-    ...view,
-    attempts: dictionary(view.attempts),
-    calls: dictionary(view.calls),
-    contextChanges: dictionary(view.contextChanges),
-    childSessions: dictionary(view.childSessions),
-    deliveries: dictionary(view.deliveries),
-    effects: dictionary(view.effects),
-    interactions: dictionary(view.interactions),
-    contentParts: dictionary(view.contentParts),
-    permissionGrants: dictionary(view.permissionGrants),
-    approvalGrants: dictionary(view.approvalGrants),
-    responses: dictionary(view.responses),
-    modelRuns: dictionary(view.modelRuns),
-    tasks: dictionary(view.tasks),
-    turns: dictionary(view.turns),
-  };
-}
-
-export function foldReceivedEvent(
-  view: SessionView,
-  event: {
-    readonly type: string;
-    readonly meta?: {
-      readonly position?: { readonly line: number; readonly index: number };
-      readonly at?: string;
-      readonly endOfLine?: boolean;
-    };
-  },
-): void {
-  const state = view as MutableView;
-  const line = event.meta?.position?.line ?? state.position;
-  if (line < state.position) return;
-  if (isFactType(event.type))
-    foldFact(
-      state,
-      event,
-      {
-        at: event.meta?.at ?? "",
-        index: event.meta?.position?.index ?? 0,
-        position: line,
-      },
-      (table, id, row) => setRow(view, table, id, row),
-    );
-  if (event.meta?.endOfLine !== false) state.position = line + 1;
 }
 
 interface At {
@@ -166,10 +113,7 @@ interface At {
   readonly position: number;
 }
 
-function foldFact(view: MutableView, raw: unknown, at: At, write: WriteRow): void {
-  if (raw === null || typeof raw !== "object") return;
-  const fact = raw as Fact;
-  if (!isFactType(fact.type) || fact.data === null || typeof fact.data !== "object") return;
+function foldFact(view: MutableView, fact: Fact, at: At, write: WriteRow): void {
   if (view.session.status === "ended") return;
   if (
     (fact.type === "model.requested" || fact.type === "call.requested" || fact.type === "child.opened") &&
@@ -482,105 +426,6 @@ function foldSpecifics(view: MutableView, fact: Fact, at: At, write: WriteRow): 
       return;
     }
   }
-}
-
-function prune(view: MutableView, keep: FoldOptions["keep"]): void {
-  const pinned = new Set<string>();
-  const pinPath = (start: Ref | undefined) => {
-    const stack = start === undefined ? [] : [start];
-    while (stack.length > 0) {
-      const ref = stack.pop()!;
-      const key = `${tableOf(ref.family)}:${ref.id}`;
-      if (pinned.has(key)) continue;
-      pinned.add(key);
-      const parent = parentOf(view, ref);
-      if (parent !== undefined) stack.push(parent);
-      const madeBy = ref.family === "call" ? refOf(view.calls[ref.id]?.owner) : undefined;
-      if (madeBy !== undefined) stack.push(madeBy);
-    }
-  };
-  for (const family of ["call", "attempt", "effect", "modelRun", "contextChange", "interaction", "delivery"] as const) {
-    for (const id of Object.keys(view[tableOf(family)])) {
-      if (isOpen(view, { family, id })) pinPath({ family, id });
-    }
-  }
-  for (const row of Object.values(view.responses)) {
-    if (row.status === "settled") continue;
-    pinPath({ family: "response", id: row.responseId });
-    pinPath({ family: "delivery", id: row.deliveryId });
-  }
-  const turns = liveTurns(view);
-  const latest = view.session.latestTurnId;
-  for (const partId of (latest === undefined ? undefined : view.turns[latest]?.reply) ?? [])
-    pinned.add(`contentParts:${partId}`);
-  const retained = (family: Family, id: string) => {
-    if (pinned.has(`${tableOf(family)}:${id}`) || keep?.(tableOf(family), id) === true) return true;
-    const turnId =
-      family === "contentPart"
-        ? undefined
-        : family === "delivery"
-          ? view.deliveries[id]?.turnId
-          : turnOf(view, { family, id });
-    return turnId !== undefined && turns.has(turnId);
-  };
-  const dropWhere = <TRow>(family: Family, rows: Record<string, TRow>, closed: (row: TRow) => boolean) => {
-    for (const [id, row] of Object.entries(rows)) {
-      if (closed(row) && !retained(family, id)) delete rows[id];
-    }
-  };
-  dropWhere("delivery", view.deliveries, (row) => row.status === "settled");
-  dropWhere("turn", view.turns, (row) => row.status === "settled");
-  dropWhere("modelRun", view.modelRuns, (row) => row.status === "settled");
-  dropWhere("contentPart", view.contentParts, () => true);
-  dropWhere("call", view.calls, (row) => row.status === "settled");
-  dropWhere("attempt", view.attempts, (row) => row.status === "settled");
-  dropWhere("effect", view.effects, (row) => row.status === "settled");
-  dropWhere("task", view.tasks, (row) => row.status === "ended");
-  dropWhere("interaction", view.interactions, (row) => row.status === "settled");
-  dropWhere("response", view.responses, (row) => row.status === "settled");
-  dropWhere("permission", view.permissionGrants, (row) => row.status === "revoked");
-  dropWhere("approval", view.approvalGrants, (row) => row.status === "revoked");
-  dropWhere("contextChange", view.contextChanges, (row) => row.status === "settled");
-  for (const [id, row] of Object.entries(view.childSessions)) {
-    const owner = "callId" in row.owner ? view.calls[row.owner.callId] : view.tasks[row.owner.taskId];
-    if (owner === undefined) delete view.childSessions[id];
-    else if (row.deliveries !== undefined) view.childSessions[id] = { ...row, deliveries: undefined };
-  }
-  for (const row of Object.values(view.calls)) {
-    if (row.status === "settled" && !pinned.has(`calls:${row.callId}`)) withholdLarge(view, row);
-  }
-}
-
-function liveTurns(view: SessionView): ReadonlySet<string> {
-  const turns = new Set<string>();
-  if (view.session.latestTurnId !== undefined) turns.add(view.session.latestTurnId);
-  for (const row of Object.values(view.calls)) {
-    if (row.status === "settled") continue;
-    const turnId = turnOf(view, { family: "call", id: row.callId });
-    if (turnId !== undefined) turns.add(turnId);
-  }
-  return turns;
-}
-
-const MAX_KEPT_VALUE_LENGTH = 16_384;
-
-function withholdLarge(view: MutableView, row: SessionView["calls"][string]): void {
-  const size = (value: unknown) => (value === undefined ? 0 : (JSON.stringify(value)?.length ?? 0));
-  const inputSize = size(row.input);
-  const outputSize = size(row.output);
-  if (inputSize <= MAX_KEPT_VALUE_LENGTH && outputSize <= MAX_KEPT_VALUE_LENGTH) return;
-  const { input, output, ...rest } = row;
-  view.calls[row.callId] = {
-    ...rest,
-    ...(inputSize <= MAX_KEPT_VALUE_LENGTH
-      ? { input }
-      : { inputRef: { size: inputSize, mediaType: "application/json" } }),
-    ...(outputSize <= MAX_KEPT_VALUE_LENGTH
-      ? output === undefined
-        ? {}
-        : { output }
-      : { outputRef: { size: outputSize, mediaType: "application/json" } }),
-  };
 }
 
 function addToTotals(totals: UsageTotals, kind: string, usage: Usage): UsageTotals {

@@ -53,10 +53,13 @@ export async function requireOwnedAttempt(tx: RuntimeTransaction, token: RunLeas
   return attempt;
 }
 
-export function withRunLease<T>(token: RunLeaseToken, operation: (tx: RuntimeTransaction) => Promise<T>): Promise<T> {
+export function withRunLease<T>(
+  token: RunLeaseToken,
+  operation: (tx: RuntimeTransaction, attempt: Awaited<ReturnType<typeof requireOwnedAttempt>>) => Promise<T>,
+): Promise<T> {
   return getDb().transaction(async (tx) => {
-    await requireOwnedAttempt(tx, token);
-    return operation(tx);
+    const attempt = await requireOwnedAttempt(tx, token);
+    return operation(tx, attempt);
   });
 }
 

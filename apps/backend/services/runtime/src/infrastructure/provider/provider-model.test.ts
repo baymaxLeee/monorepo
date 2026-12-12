@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import type { LanguageModelV4CallOptions } from "@ai-sdk/provider";
-import { projectRuntimeContext, type RuntimeContextCheckpointWrite } from "@repo/agent-runtime";
+import { projectRuntimeContext, type RuntimeContextCheckpointWrite } from "@repo/agent-runtime/testing";
 import { streamText } from "ai";
 
 import { createProviderModel, createProviderModelBinding } from "./provider-model.js";

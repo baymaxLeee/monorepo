@@ -5,11 +5,11 @@ export function normalizeProviderToolHistory(input: {
   readonly providerExecutedOutcomeIds: ReadonlySet<string>;
   readonly profile?: { readonly gateway: boolean; readonly provider: string };
 }): { readonly messages: ModelMessage[]; readonly outcomeEndsResponse: boolean } {
-  const toolCallIdsToNormalize = findProviderToolCallsToNormalize(input);
   if (input.providerExecutedOutcomeIds.size === 0) {
     return { messages: [...input.messages], outcomeEndsResponse: false };
   }
 
+  const toolCallIdsToNormalize = findProviderToolCallsToNormalize(input);
   const normalized: ModelMessage[] = [];
   let lastOutcomePosition = -1;
   let lastTextPosition = -1;
@@ -88,53 +88,6 @@ export function normalizeProviderToolHistory(input: {
   };
 }
 
-export function awaitsProviderToolResult(messages: readonly ModelMessage[]): boolean {
-  return awaitedProviderToolCallIds(messages).size > 0;
-}
-
-export function awaitedProviderToolCallIndex(messages: readonly ModelMessage[]): number | undefined {
-  if (awaitedProviderToolCallIds(messages).size === 0) return undefined;
-  let index = messages.length;
-  while (index > 0 && messages[index - 1]!.role === "tool") index -= 1;
-  while (index > 0 && messages[index - 1]!.role === "assistant") index -= 1;
-  return index;
-}
-
-export function awaitedProviderToolCallIds(messages: readonly ModelMessage[]): ReadonlySet<string> {
-  let index = messages.length;
-  while (index > 0 && messages[index - 1]!.role === "tool") index -= 1;
-  let assistantStart = index;
-  while (assistantStart > 0 && messages[assistantStart - 1]!.role === "assistant") {
-    assistantStart -= 1;
-  }
-  // A deferred SDK tool can be the only Call. There need not be a local
-  // tool-result message following the last assistant message.
-  if (assistantStart === index) {
-    return new Set();
-  }
-  const assistantParts = messages.slice(assistantStart, index).flatMap(contentParts);
-  if (
-    index === messages.length &&
-    assistantParts.some((part) => part.type === "tool-call" && part.providerExecuted !== true)
-  )
-    return new Set();
-  const answered = new Set<string>();
-  for (const part of messages.slice(assistantStart).flatMap(contentParts)) {
-    if (part.type === "tool-result") answered.add(part.toolCallId);
-  }
-  return new Set(
-    assistantParts.flatMap((part) =>
-      part.type === "tool-call" && part.providerExecuted === true && !answered.has(part.toolCallId)
-        ? [part.toolCallId]
-        : [],
-    ),
-  );
-}
-
-function contentParts(message: ModelMessage): readonly Extract<ModelMessage["content"], readonly unknown[]>[number][] {
-  return Array.isArray(message.content) ? message.content : [];
-}
-
 function findProviderToolCallsToNormalize(input: {
   readonly messages: readonly ModelMessage[];
   readonly providerExecutedOutcomeIds: ReadonlySet<string>;
@@ -155,11 +108,16 @@ function findProviderToolCallsToNormalize(input: {
           !input.providerExecutedOutcomeIds.has(part.toolCallId),
       );
 
+    // A deferred receipt can follow other Steps and human decisions. Only
+    // split a mixed batch when the provider completed the call inline.
+    const inlineResults = hasLocalToolCall
+      ? new Set(message.content.flatMap((part) => (part.type === "tool-result" ? [part.toolCallId] : [])))
+      : undefined;
     for (const part of message.content) {
       if (
         part.type === "tool-call" &&
         input.providerExecutedOutcomeIds.has(part.toolCallId) &&
-        (part.providerExecuted !== true || hasLocalToolCall)
+        (part.providerExecuted !== true || inlineResults?.has(part.toolCallId))
       ) {
         result.add(part.toolCallId);
       }

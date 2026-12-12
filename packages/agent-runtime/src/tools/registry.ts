@@ -9,16 +9,14 @@ import type { SessionProgramScope } from "../execution/session/turn-step-types.j
 import type { HostTransitions } from "../harness/session-machine/host-transitions.js";
 import { callModelRun } from "../protocol/session-projection/selectors.js";
 import { isAsyncIterable } from "../shared/async-iterable.js";
-import { projectModelCatalog } from "./core/loadout.js";
+import type { ModelCatalog } from "./core/loadout.js";
 import type { AgentToolManifest } from "./core/types.js";
 import type { OperationRegistry } from "./executed-tool-calls.js";
 import type { ToolRuntime, ExecutionHost } from "./orchestrator.js";
 import type { ToolInvocation } from "./runtimes/invocation.js";
 
 export interface ToolRegistryHostInput {
-  readonly tools: ToolSet;
-  readonly toolOrder: string[];
-  readonly manifests: readonly AgentToolManifest[];
+  readonly catalog: ModelCatalog;
   readonly operations: OperationRegistry;
   readonly invocation: ToolInvocation;
   messages(scope: SessionProgramScope, issuer: string, tools: ToolSet): Promise<readonly ModelMessage[]>;
@@ -50,11 +48,11 @@ function effectClass(manifest: AgentToolManifest): "read" | "write" | "destructi
 export class ToolRegistryHost implements ExecutionHost {
   constructor(private readonly input: ToolRegistryHostInput) {}
 
-  private issued?: { issuer: string; catalog: ReturnType<typeof projectModelCatalog> };
+  private issued?: { issuer: string; catalog: ReturnType<ModelCatalog["project"]> };
 
   supportsParallel(callId: string, view: SessionView) {
     const name = view.calls[callId]?.capability.name;
-    return this.input.manifests.find((manifest) => manifest.name === name)?.planning.parallelizable === true;
+    return name !== undefined && this.input.catalog.manifest(name)?.planning.parallelizable === true;
   }
 
   async resolveCall(callId: string, scope: SessionProgramScope, execution: HostTransitions): Promise<ToolRuntime> {
@@ -65,14 +63,14 @@ export class ToolRegistryHost implements ExecutionHost {
     if (this.issued?.issuer !== issuer)
       this.issued = {
         issuer,
-        catalog: projectModelCatalog(this.input, scope.view, scope.view.modelRuns[issuer]!.introducedAt),
+        catalog: this.input.catalog.project(scope.view, scope.view.modelRuns[issuer]!.introducedAt),
       };
     const issued = await this.issued.catalog;
     if (issued.digest !== call.catalogRevision || !issued.toolOrder.includes(call.capability.name)) {
       throw new Error("Call is outside its issuing tool catalog");
     }
-    const manifest = this.input.manifests.find((candidate) => candidate.name === call.capability.name);
-    const definition = this.input.tools[call.capability.name] as
+    const manifest = this.input.catalog.manifest(call.capability.name);
+    const definition = issued.tools[call.capability.name] as
       | (ToolSet[string] & { execute?: (input: unknown, options: Record<string, unknown>) => unknown })
       | undefined;
     if (!manifest?.tool || !definition) {

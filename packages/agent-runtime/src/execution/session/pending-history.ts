@@ -46,7 +46,6 @@ export function importedSessionHistory(
         id: message.id,
         role: message.role,
         parts,
-        text: parts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n"),
         ...(message.role === "assistant" && {
           metadata: { fork: { conversationId: sourceId, messageId: message.id } },
         }),

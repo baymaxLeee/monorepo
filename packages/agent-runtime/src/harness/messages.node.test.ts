@@ -421,7 +421,7 @@ test("rebuild preserves interleaved response order, provider metadata, and froze
         modelRunId: "model",
         ordinal: 2,
         partId: "reasoning",
-        phase: "analysis",
+        phase: "narration",
         providerOptions: { openai: { itemId: "reasoning-item" } },
         value: "done",
       }),

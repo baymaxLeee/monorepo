@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { renewTurnCapabilities } from "./step-provider.js";
+import { renewTurnCapabilities, resolveStepProvider } from "./step-provider.js";
 
 const capability = {
   provider: {
@@ -25,6 +25,13 @@ const capability = {
   skills: [],
   memories: [],
 };
+
+test("the same provider ID cannot bind a stale model to new settings", async (t) => {
+  const selected = { providerId: capability.provider.id, model: "replacement" };
+  const fetcher = t.mock.method(globalThis, "fetch", async () => Response.json(capability.provider));
+  await assert.rejects(resolveStepProvider("session", selected, capability.provider), /different model provider/);
+  assert.equal(fetcher.mock.callCount(), 1);
+});
 
 test("recovery renews complete capabilities with workload identity and no submitted credential", async () => {
   let request: Request | undefined;

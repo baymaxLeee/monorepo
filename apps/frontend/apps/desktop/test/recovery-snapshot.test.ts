@@ -2,7 +2,6 @@ import type { PersistedTurnPluginSnapshot } from "@repo/agent-runtime";
 import { describe, expect, it } from "vitest";
 
 import type { LocalSessionSnapshot } from "../contracts/bridge.generated";
-import type { LocalJournal } from "../electron/runtime/journal";
 import {
   desktopRecoverySnapshot,
   restoreDesktopRecoverySnapshot,
@@ -15,14 +14,6 @@ function session(): LocalSessionSnapshot {
     clientCapabilities: { uiAgent: "ui-sdk" },
   } as unknown as LocalSessionSnapshot;
 }
-
-const settings = {
-  revision: 1,
-  providerId: "provider",
-  model: "model",
-  reasoningEffort: "medium",
-  authorizationMode: "ask-for-approval",
-} as ReturnType<LocalJournal["settings"]>;
 
 const plugins: PersistedTurnPluginSnapshot = {
   schemaVersion: 1,
@@ -63,7 +54,7 @@ const capabilities = {
 describe("Desktop provisional recovery snapshot", () => {
   it("restores the admitted plugin and client capabilities before Host preparation", () => {
     const admitted = session();
-    const snapshot = desktopRecoverySnapshot(admitted, settings, "delivery", capabilities);
+    const snapshot = desktopRecoverySnapshot(admitted, "delivery", capabilities);
     const stale = { ...admitted, pluginActivations: [], clientCapabilities: {} };
 
     restoreDesktopRecoverySnapshot(stale, snapshot);
@@ -74,7 +65,7 @@ describe("Desktop provisional recovery snapshot", () => {
 
   it("fails closed when the resolved plugin or model instructions drift", () => {
     const admitted = session();
-    const snapshot = desktopRecoverySnapshot(admitted, settings, "delivery", capabilities);
+    const snapshot = desktopRecoverySnapshot(admitted, "delivery", capabilities);
     const changed = {
       ...capabilities,
       provider: { ...capabilities.provider, instructions: "changed instructions" },
@@ -85,7 +76,7 @@ describe("Desktop provisional recovery snapshot", () => {
 
   it("fails closed when provider limits drift before the first full boundary", () => {
     const admitted = session();
-    const snapshot = desktopRecoverySnapshot(admitted, settings, "delivery", capabilities);
+    const snapshot = desktopRecoverySnapshot(admitted, "delivery", capabilities);
 
     expect(() =>
       validateDesktopRecoverySnapshot(admitted, snapshot, {
@@ -97,7 +88,7 @@ describe("Desktop provisional recovery snapshot", () => {
 
   it("ignores resolver instance identity while binding the canonical plugin projection", () => {
     const admitted = session();
-    const snapshot = desktopRecoverySnapshot(admitted, settings, "delivery", capabilities);
+    const snapshot = desktopRecoverySnapshot(admitted, "delivery", capabilities);
 
     expect(() =>
       validateDesktopRecoverySnapshot(admitted, snapshot, {

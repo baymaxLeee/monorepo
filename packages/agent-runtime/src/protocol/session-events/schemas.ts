@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import type { FactType } from "./catalog.js";
+import type { Fact } from "./facts.js";
 import { approvalSchemas } from "./families/approval.js";
 import { attemptSchemas } from "./families/attempt.js";
 import { callSchemas } from "./families/call.js";
@@ -37,11 +38,7 @@ export const FACT_SCHEMAS = {
   ...usageSchemas,
 } satisfies { readonly [TType in FactType]: z.ZodType };
 
-export function schemaViolation(record: unknown): string | undefined {
-  const type = record !== null && typeof record === "object" ? (record as { readonly type?: unknown }).type : undefined;
-  if (typeof type !== "string") return "A fact has no type.";
-  const schema: z.ZodType | undefined = (FACT_SCHEMAS as Readonly<Record<string, z.ZodType>>)[type];
-  if (schema === undefined) return undefined;
-  const parsed = schema.safeParse(record);
-  return parsed.success ? undefined : `${type}: ${z.prettifyError(parsed.error)}`;
+export function schemaViolation(record: Fact): string | undefined {
+  const parsed = FACT_SCHEMAS[record.type].safeParse(record);
+  return parsed.success ? undefined : `${record.type}: ${z.prettifyError(parsed.error)}`;
 }

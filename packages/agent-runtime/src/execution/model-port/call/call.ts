@@ -3,26 +3,28 @@ import type { UIMessageChunk } from "ai";
 
 import type { SessionModelContext } from "../../../context/engine/context-engine.js";
 import { appendWorkspaceChangeEvent } from "../../../context/environment.js";
-import type { projectModelCatalog } from "../../../tools/core/loadout.js";
+import type { ModelCatalog } from "../../../tools/core/loadout.js";
 import type { AuthorizationMode } from "../../policy/authorization-mode.js";
 import { assertContextGeneration, type ContextProjectionBinding } from "../../session/checkpoint.js";
 import type { SessionModelHostPorts, SessionProgramScope } from "../../session/turn-step-types.js";
 import type { ModelFileChunk } from "../stream/emission.js";
 import { createModelStreamRetryPolicy, type ModelRetryEvent } from "./retry.js";
 import { executeSessionModelRun } from "./run.js";
-type Catalog = Awaited<ReturnType<typeof projectModelCatalog>>;
+type Catalog = Awaited<ReturnType<ModelCatalog["project"]>>;
 export interface PreparedModel extends Pick<
   SessionModelContext,
   "model" | "limits" | "instructions" | "remoteCompaction"
 > {
   readonly modelId: string;
+  readonly providerId: string;
+  readonly reasoningEffort: string;
   readonly settingsRevision: number;
   readonly authorizationMode: AuthorizationMode;
 }
 
 export interface ModelProvider {
   readonly currentModel: PreparedModel;
-  prepareModel(view: SessionProgramScope["view"], revision: number | undefined, signal: AbortSignal): Promise<void>;
+  prepareModel(view: SessionProgramScope["view"], revision: number, signal: AbortSignal): Promise<void>;
   loadCheckpoint: SessionModelContext["loadCheckpoint"];
   fileOptions(signal: AbortSignal): SessionModelContext["fileOptions"];
   onUsage?: SessionModelContext["onUsage"];
@@ -41,13 +43,14 @@ export function prepareModelCall(input: {
   readonly turnId: string;
   readonly stepNumber: number;
   publishChunk(chunk: UIMessageChunk): void;
+  readonly pendingProviderCallIds: ReadonlySet<string>;
   readonly takenCallIds: readonly string[];
   readonly signal: AbortSignal;
   readonly provider: ModelProvider;
   readonly catalog: Catalog;
   readonly generation: ContextProjectionBinding;
   currentGeneration(): Promise<ContextProjectionBinding>;
-  claim(modelRunId: string): Promise<void>;
+  claim(modelRunId: string, phase: "start" | "reproject" | "compaction"): Promise<void>;
 }): Awaited<ReturnType<SessionModelHostPorts["modelTransport"]>> {
   const { sessionId, turnId, stepNumber, provider, catalog, generation } = input;
   const { modelId, settingsRevision, model, limits, instructions, remoteCompaction } = provider.currentModel;
@@ -86,7 +89,8 @@ export function prepareModelCall(input: {
         turnId,
         stepNumber,
         trailingUserNote,
-        messages: paths?.length ? appendWorkspaceChangeEvent(messages, [...paths]) : messages,
+        pendingProviderCallIds: input.pendingProviderCallIds,
+        messages: paths?.length ? appendWorkspaceChangeEvent(messages, paths, input.pendingProviderCallIds) : messages,
         signal,
         publishChunk: input.publishChunk,
         onOutput,

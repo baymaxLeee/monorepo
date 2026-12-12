@@ -18,6 +18,7 @@ import {
   type ResolvedTurnPluginSnapshot,
   type RuntimeTurnAttemptRecord,
   type TurnRecovery,
+  type TurnRecoveryBoundary as RecoveryBoundary,
   type ContextProjectionBinding,
 } from "@repo/agent-runtime";
 import { and, desc, eq, sql } from "drizzle-orm";
@@ -25,7 +26,6 @@ import { and, desc, eq, sql } from "drizzle-orm";
 import { getDb, getSql } from "../../../infrastructure/persistence/index.js";
 import {
   sessionCommits,
-  sessionModelRuns,
   sessionSettings,
   sessionTurnAttempts,
   sessionTurnLeases,
@@ -39,25 +39,17 @@ import { foldStoredCommits } from "../../../infrastructure/persistence/session-j
 import { ConflictError, NotFoundError } from "../../errors.js";
 import type { ModelRunSettings } from "../../model-run-settings.js";
 import { getSessionRecord, runtimeSession, type SessionRecord } from "../../session-runtime.js";
-import { workspaceContentDigest } from "../context/model-context.js";
 import { RUN_LEASE_MS } from "./lease-policy.js";
 import { requireOwnedAttempt, withRunLease, type RunLeaseToken } from "./ownership.js";
 
 export type AgentRunOperation = TurnSubmission["operation"] | "recovery";
 
-export interface TurnRecoveryBoundary extends ContextProjectionBinding {
-  runId: string;
-  attemptEpoch: bigint;
-  modelRunId?: string;
-  sessionId: string;
-  settingsRevision: bigint;
-  snapshot: PersistedTurnRecoverySnapshot;
-}
+export type TurnRecoveryBoundary = RecoveryBoundary<bigint>;
 
 export type CloudRecoveryClaim = RecoveryClaim<
   RunLeaseToken,
   {
-    boundary: TurnRecovery<TurnRecoveryBoundary>;
+    boundary: TurnRecovery<bigint>;
     modelRunSettings: ModelRunSettings;
   }
 >;
@@ -431,20 +423,13 @@ export async function claimCloudTurnRecovery(runId: string): Promise<CloudRecove
           .where(and(eq(sessionTurnAttempts.sessionId, turn.sessionId), eq(sessionTurnAttempts.turnId, runId)))
           .orderBy(sessionTurnAttempts.attemptEpoch)
           .limit(1);
-    const provisional =
-      !boundary && admission?.recoverySnapshotJson
-        ? ({
-            runId,
-            attemptEpoch: attempt.attemptEpoch,
-            sessionId: turn.sessionId,
-            historyRevision: Number(owner.position),
-            settingsRevision: attempt.settingsRevision,
-            snapshot: admission.recoverySnapshotJson,
-            provisional: true,
-          } satisfies TurnRecovery<TurnRecoveryBoundary>)
-        : undefined;
     const recovery = SessionRecovery.classify({
-      boundary: boundary ? recoveryBoundary(boundary) : provisional,
+      sessionId: turn.sessionId,
+      attemptEpoch: attempt.attemptEpoch,
+      settingsRevision: attempt.settingsRevision,
+      historyRevision: Number(owner.position),
+      admission: admission?.recoverySnapshotJson,
+      boundary: boundary ? recoveryBoundary(boundary) : null,
       interruptedAttempts: interruptionCount?.value ?? 0,
       status: attempt.status,
       previousError: attempt.errorJson,
@@ -550,31 +535,6 @@ export async function claimCloudTurnRecovery(runId: string): Promise<CloudRecove
   });
 }
 
-export async function prepareClaimedTurnRecovery(
-  recovery: Extract<CloudRecoveryClaim, { state: "claimed" }>,
-): Promise<Extract<CloudRecoveryClaim, { state: "claimed" }>> {
-  if (recovery.boundary.provisional) return recovery;
-  const workspaceDigest = await workspaceContentDigest(recovery.token.sessionId);
-  await withRunLease(recovery.token, async (tx) => {
-    const [saved] = await tx
-      .update(sessionTurnRecoveryBoundaries)
-      .set({ workspaceDigest, attemptEpoch: recovery.token.attemptEpoch })
-      .where(
-        and(
-          eq(sessionTurnRecoveryBoundaries.sessionId, recovery.token.sessionId),
-          eq(sessionTurnRecoveryBoundaries.turnId, recovery.token.runId),
-          eq(sessionTurnRecoveryBoundaries.attemptEpoch, recovery.boundary.attemptEpoch),
-        ),
-      )
-      .returning({ id: sessionTurnRecoveryBoundaries.turnId });
-    if (!saved) throw new ConflictError("Turn recovery point changed during workspace restoration");
-  });
-  return {
-    ...recovery,
-    boundary: { ...recovery.boundary, attemptEpoch: recovery.token.attemptEpoch, workspaceDigest },
-  };
-}
-
 /** Commit the Kernel terminal outcome only while the interrupted attempt is
  * still the latest physical owner. A concurrently admitted replacement wins. */
 export async function settleInterruptedTurnRecovery(
@@ -659,9 +619,9 @@ export async function persistAgentRunPluginSnapshot(
 
 function recoveryBoundary(row: typeof sessionTurnRecoveryBoundaries.$inferSelect): TurnRecoveryBoundary {
   return {
-    runId: row.turnId,
+    turnId: row.turnId,
     attemptEpoch: row.attemptEpoch,
-    modelRunId: row.modelRunId ?? undefined,
+    modelRunId: row.modelRunId,
     sessionId: row.sessionId,
     historyRevision: Number(row.historyRevision),
     settingsRevision: row.settingsRevision,
@@ -689,39 +649,18 @@ export async function latestTurnRecoveryBoundary(sessionId: string, turnId: stri
 
 export async function persistTurnRecoveryBoundary(
   token: RunLeaseToken,
-  input: Omit<TurnRecoveryBoundary, "runId" | "attemptEpoch" | "settingsRevision"> & {
+  input: Omit<TurnRecoveryBoundary, "turnId" | "attemptEpoch" | "settingsRevision" | "modelRunId"> & {
     modelRunId?: string | null;
   },
 ): Promise<TurnRecoveryBoundary> {
-  return withRunLease(token, async (tx) => {
-    const [attempt] = await tx
-      .select()
-      .from(sessionTurnAttempts)
-      .where(
-        and(
-          eq(sessionTurnAttempts.sessionId, token.sessionId),
-          eq(sessionTurnAttempts.turnId, token.runId),
-          eq(sessionTurnAttempts.attemptEpoch, token.attemptEpoch),
-        ),
-      );
-    if (!attempt || input.sessionId !== token.sessionId) throw new ConflictError("recovery boundary mismatch");
+  return withRunLease(token, async (tx, attempt) => {
+    if (input.sessionId !== token.sessionId) throw new ConflictError("recovery boundary mismatch");
     const commitPosition = input.historyRevision - 1;
     if (commitPosition < 0) throw new Error("Runtime recovery boundary requires a committed Session state");
-    // A later ModelRun may have consumed newer settings than the physical owner.
-    const [modelSettings] = input.modelRunId
-      ? await tx
-          .select({ revision: sessionModelRuns.settingsRevision, reasoningEffort: sessionSettings.reasoningEffort })
-          .from(sessionModelRuns)
-          .innerJoin(
-            sessionSettings,
-            and(
-              eq(sessionSettings.sessionId, sessionModelRuns.sessionId),
-              eq(sessionSettings.revision, sessionModelRuns.settingsRevision),
-            ),
-          )
-          .where(and(eq(sessionModelRuns.sessionId, token.sessionId), eq(sessionModelRuns.id, input.modelRunId)))
-      : [];
-    if (input.modelRunId && !modelSettings) throw new ConflictError("recovery boundary requires its recorded ModelRun");
+    // Bind to the issuing ModelRun inside the upsert. A missing issuer fails the NOT NULL constraint.
+    const settingsRevision = input.modelRunId
+      ? sql<bigint>`(SELECT settings_revision FROM session_model_runs WHERE session_id=${token.sessionId} AND id=${input.modelRunId})`
+      : attempt.settingsRevision;
     const value = {
       sessionId: token.sessionId,
       turnId: token.runId,
@@ -729,19 +668,14 @@ export async function persistTurnRecoveryBoundary(
       modelRunId: input.modelRunId ?? null,
       commitPosition,
       historyRevision: BigInt(input.historyRevision),
-      settingsRevision: modelSettings ? modelSettings.revision : attempt.settingsRevision,
+      settingsRevision,
       historyDigest: input.historyDigest,
       instructionDigest: input.instructionDigest,
       toolCatalogDigest: input.toolCatalogDigest,
       workspaceDigest: input.workspaceDigest,
       compactorVersion: input.compactorVersion,
       remoteBindingJson: input.remoteBinding,
-      snapshot: modelSettings
-        ? {
-            ...input.snapshot,
-            execution: { ...input.snapshot.execution, reasoningEffort: modelSettings.reasoningEffort ?? "none" },
-          }
-        : input.snapshot,
+      snapshot: input.snapshot,
       createdAt: new Date(),
     };
     const [boundary] = await tx
@@ -749,7 +683,7 @@ export async function persistTurnRecoveryBoundary(
       .values(value)
       .onConflictDoUpdate({
         target: [sessionTurnRecoveryBoundaries.sessionId, sessionTurnRecoveryBoundaries.turnId],
-        set: value,
+        set: { ...value, settingsRevision: sql`excluded.settings_revision` },
       })
       .returning();
     if (!boundary) throw new Error("Turn recovery boundary was not persisted");
@@ -759,7 +693,7 @@ export async function persistTurnRecoveryBoundary(
 
 export async function currentModelRunSettings(token: RunLeaseToken, revision?: number): Promise<ModelRunSettings> {
   const [row] = await getDb()
-    .select({ attempt: sessionTurnAttempts, settings: sessionSettings })
+    .select({ settings: sessionSettings })
     .from(sessionTurnAttempts)
     .innerJoin(sessions, eq(sessions.id, sessionTurnAttempts.sessionId))
     .innerJoin(

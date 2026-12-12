@@ -1,6 +1,7 @@
 import { z } from "zod";
 
-import { cause, conforming, envelopeOf, errorInfo, id, known } from "../common.js";
+import { SESSION_OUTCOMES } from "../catalog.js";
+import { cause, conforming, envelopeOf, errorInfo, id } from "../common.js";
 import type { Cause, Envelope, ErrorInfo } from "../envelope.js";
 
 /** W3C trace coordinates, for correlating a session with an observability backend. */
@@ -33,11 +34,6 @@ export type SessionOutcome = "completed" | "failed";
 /** The payload of `session.ended`: the session ends, with its outcome and, for a failure, what failed. */
 export interface SessionEndedData {
   readonly outcome: SessionOutcome;
-  /**
-   * What failed, for a failed session, such as the `{turnId}` it failed in. The error is
-   * {@link SessionEndedData.error}: the turn settles `cancelled` without one of its own, and
-   * `failure(view, turnId)` reads this one for it.
-   */
   readonly cause?: Cause;
   readonly error?: ErrorInfo;
 }
@@ -50,30 +46,30 @@ export type SessionEnded = Envelope<"session.ended", SessionEndedData>;
 export type SessionTitleSet = Envelope<"session.title-set", { readonly text: string; readonly turnId: string }>;
 export type SessionFact = SessionStarted | SessionEnded | SessionTitleSet;
 
-export const traceContext = z.object({
+export const traceContext = z.strictObject({
   spanId: z.string(),
   traceFlags: z.number().int(),
   traceId: z.string(),
 });
 
 const sessionStartedData = conforming<SessionStartedData>()(
-  z.object({
-    parent: z.object({ callId: id, sessionId: id }).optional(),
-    predecessor: z.object({ sessionId: id }).optional(),
+  z.strictObject({
+    parent: z.strictObject({ callId: id, sessionId: id }).optional(),
+    predecessor: z.strictObject({ sessionId: id }).optional(),
     trace: traceContext.optional(),
   }),
 );
 
 const sessionEndedData = conforming<SessionEndedData>()(
-  z.object({
+  z.strictObject({
     cause: cause.optional(),
     error: errorInfo.optional(),
-    outcome: known<SessionOutcome>(),
+    outcome: z.enum(SESSION_OUTCOMES),
   }),
 );
 
 export const sessionSchemas = {
-  "session.title-set": envelopeOf("session.title-set", z.object({ text: z.string().min(1), turnId: id })),
+  "session.title-set": envelopeOf("session.title-set", z.strictObject({ text: z.string().min(1), turnId: id })),
   "session.ended": envelopeOf("session.ended", sessionEndedData),
   "session.started": envelopeOf("session.started", sessionStartedData),
 };

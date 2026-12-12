@@ -1,16 +1,7 @@
 import { z } from "zod";
 
-import {
-  cause,
-  conforming,
-  envelopeOf,
-  errorInfo,
-  id,
-  jsonValue,
-  jsonObject,
-  known,
-  valueReference,
-} from "../common.js";
+import { CALL_OUTCOMES } from "../catalog.js";
+import { cause, conforming, envelopeOf, errorInfo, id, jsonValue, jsonObject, valueReference } from "../common.js";
 import type { Cause, Envelope, ErrorInfo, JsonObject, JsonValue, ValueReference } from "../envelope.js";
 
 export type ModelFileData =
@@ -68,16 +59,16 @@ export type ModelToolOutput =
 
 /**
  * What made a call: a model run, the call it runs inside, or its turn, for a call no model run
- * asked for. A newer runtime can add one.
+ * asked for.
  */
 export type CallOwner = { readonly modelRunId: string } | { readonly callId: string } | { readonly turnId: string };
 
 /**
  * What a call can invoke: a tool, an agent, a skill to load, or `control`, the model managing its
- * own tasks (waiting on or cancelling them), which readers showing activity usually leave out. A
- * newer runtime can add one: a reader's switch keeps a default branch.
+ * own tasks (waiting on or cancelling them), which readers showing activity usually leave out.
  */
-export type CapabilityKind = "tool" | "agent" | "skill" | "control";
+const capabilityKinds = ["tool", "agent", "skill", "control"] as const;
+export type CapabilityKind = (typeof capabilityKinds)[number];
 
 /** What a call invokes. */
 export interface Capability {
@@ -173,76 +164,76 @@ const owner = conforming<CallOwner>()(
 
 const providerOptions = jsonObject;
 const modelFileData = z.union([
-  z.object({ data: z.string(), type: z.literal("data") }),
-  z.object({ type: z.literal("url"), url: z.string() }),
-  z.object({ reference: z.record(z.string(), z.string()), type: z.literal("reference") }),
-  z.object({ text: z.string(), type: z.literal("text") }),
+  z.strictObject({ data: z.string(), type: z.literal("data") }),
+  z.strictObject({ type: z.literal("url"), url: z.string() }),
+  z.strictObject({ reference: z.record(z.string(), z.string()), type: z.literal("reference") }),
+  z.strictObject({ text: z.string(), type: z.literal("text") }),
 ]);
 const contentProviderOptions = providerOptions.optional();
 const modelToolContentPart = z.discriminatedUnion("type", [
-  z.object({ providerOptions: contentProviderOptions, text: z.string(), type: z.literal("text") }),
-  z.object({
+  z.strictObject({ providerOptions: contentProviderOptions, text: z.string(), type: z.literal("text") }),
+  z.strictObject({
     data: modelFileData,
     filename: z.string().optional(),
     mediaType: z.string(),
     providerOptions: contentProviderOptions,
     type: z.literal("file"),
   }),
-  z.object({
+  z.strictObject({
     data: z.string(),
     filename: z.string().optional(),
     mediaType: z.string(),
     providerOptions: contentProviderOptions,
     type: z.literal("file-data"),
   }),
-  z.object({
+  z.strictObject({
     data: z.string(),
     filename: z.string().optional(),
     mediaType: z.string(),
     providerOptions: contentProviderOptions,
     type: z.literal("image-data"),
   }),
-  z.object({
+  z.strictObject({
     mediaType: z.string().optional(),
     providerOptions: contentProviderOptions,
     type: z.literal("file-url"),
     url: z.string(),
   }),
-  z.object({ providerOptions: contentProviderOptions, type: z.literal("image-url"), url: z.string() }),
-  z.object({
+  z.strictObject({ providerOptions: contentProviderOptions, type: z.literal("image-url"), url: z.string() }),
+  z.strictObject({
     fileId: z.union([z.string(), z.record(z.string(), z.string())]),
     providerOptions: contentProviderOptions,
     type: z.literal("file-id"),
   }),
-  z.object({
+  z.strictObject({
     fileId: z.union([z.string(), z.record(z.string(), z.string())]),
     providerOptions: contentProviderOptions,
     type: z.literal("image-file-id"),
   }),
-  z.object({
+  z.strictObject({
     providerOptions: contentProviderOptions,
     providerReference: z.record(z.string(), z.string()),
     type: z.literal("file-reference"),
   }),
-  z.object({
+  z.strictObject({
     providerOptions: contentProviderOptions,
     providerReference: z.record(z.string(), z.string()),
     type: z.literal("image-file-reference"),
   }),
-  z.object({ providerOptions: contentProviderOptions, type: z.literal("custom") }),
+  z.strictObject({ providerOptions: contentProviderOptions, type: z.literal("custom") }),
 ]);
 const modelToolOutput = conforming<ModelToolOutput>()(
   z.union([
-    z.object({ providerOptions: providerOptions.optional(), type: z.literal("text"), value: z.string() }),
-    z.object({ providerOptions: providerOptions.optional(), type: z.literal("json"), value: jsonValue }),
-    z.object({
+    z.strictObject({ providerOptions: providerOptions.optional(), type: z.literal("text"), value: z.string() }),
+    z.strictObject({ providerOptions: providerOptions.optional(), type: z.literal("json"), value: jsonValue }),
+    z.strictObject({
       providerOptions: providerOptions.optional(),
       reason: z.string().optional(),
       type: z.literal("execution-denied"),
     }),
-    z.object({ providerOptions: providerOptions.optional(), type: z.literal("error-text"), value: z.string() }),
-    z.object({ providerOptions: providerOptions.optional(), type: z.literal("error-json"), value: jsonValue }),
-    z.object({
+    z.strictObject({ providerOptions: providerOptions.optional(), type: z.literal("error-text"), value: z.string() }),
+    z.strictObject({ providerOptions: providerOptions.optional(), type: z.literal("error-json"), value: jsonValue }),
+    z.strictObject({
       providerOptions: providerOptions.optional(),
       type: z.literal("content"),
       value: z.array(modelToolContentPart),
@@ -251,17 +242,17 @@ const modelToolOutput = conforming<ModelToolOutput>()(
 );
 
 export const clearedBySchema = conforming<ClearedBy>()(
-  z.union([z.object({ policy: z.string() }), z.object({ interactionId: id })]),
+  z.union([z.strictObject({ policy: z.string() }), z.strictObject({ interactionId: id })]),
 );
 
 export const callSchemas = {
   "call.requested": envelopeOf(
     "call.requested",
     conforming<CallRequestedData>()(
-      z.object({
+      z.strictObject({
         callId: id,
-        capability: z.object({
-          kind: known<CapabilityKind>(),
+        capability: z.strictObject({
+          kind: z.enum(capabilityKinds),
           name: z.string(),
           metadata: jsonObject.optional(),
           remote: z.literal(true).optional(),
@@ -284,19 +275,19 @@ export const callSchemas = {
   "call.settled": envelopeOf(
     "call.settled",
     conforming<CallSettledData>()(
-      z.object({
+      z.strictObject({
         callId: id,
         terminalAttemptId: id.optional(),
         cause: cause.optional(),
         error: errorInfo.optional(),
-        outcome: known<CallOutcome>(),
+        outcome: z.enum(CALL_OUTCOMES),
         modelOutput: modelToolOutput.optional(),
         modelOutputRef: valueReference.optional(),
         output: jsonValue.optional(),
         outputRef: valueReference.optional(),
         reason: z.string().optional(),
         resultProviderOptions: providerOptions.optional(),
-        providerResult: z.object({ modelRunId: id, ordinal: z.number().int().nonnegative() }).optional(),
+        providerResult: z.strictObject({ modelRunId: id, ordinal: z.number().int().nonnegative() }).optional(),
         label: z.string().optional(),
       }),
     ),
@@ -304,7 +295,7 @@ export const callSchemas = {
   "call.started": envelopeOf(
     "call.started",
     conforming<CallStartedData>()(
-      z.object({ callId: id, clearedBy: clearedBySchema.optional(), taskId: id.optional() }),
+      z.strictObject({ callId: id, clearedBy: clearedBySchema.optional(), taskId: id.optional() }),
     ),
   ),
 };

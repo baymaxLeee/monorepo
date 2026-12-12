@@ -35,11 +35,6 @@ type DeepReadonly<T> = T extends readonly (infer U)[]
     ? { readonly [K in keyof T]: DeepReadonly<T[K]> }
     : T;
 
-export function known<T extends string>(): z.ZodType<T>;
-export function known(): z.ZodType<string> {
-  return z.string();
-}
-
 export const id = z.string().min(1);
 
 export const jsonValue: z.ZodType<JsonValue> = z.lazy(() =>
@@ -49,7 +44,7 @@ export const jsonValue: z.ZodType<JsonValue> = z.lazy(() =>
 export const jsonObject: z.ZodType<JsonObject> = z.record(z.string(), jsonValue);
 
 export const scope = conforming<Scope>()(
-  z.object({
+  z.strictObject({
     changeId: id.optional(),
     modelRunId: id.optional(),
     taskId: id.optional(),
@@ -59,22 +54,24 @@ export const scope = conforming<Scope>()(
 
 export const cause = conforming<Cause>()(
   z.union([
-    z.object({ deliveryId: id }),
-    z.object({ turnId: id }),
-    z.object({ taskId: id }),
-    z.object({ callId: id }),
-    z.object({ interactionId: id }),
-    z.object({ responseId: id }),
-    z.object({ changeId: id }),
-    z.object({ policy: z.string() }),
-    z.object({ hook: z.string() }),
+    z.strictObject({ deliveryId: id }),
+    z.strictObject({ turnId: id }),
+    z.strictObject({ taskId: id }),
+    z.strictObject({ callId: id }),
+    z.strictObject({ interactionId: id }),
+    z.strictObject({ responseId: id }),
+    z.strictObject({ changeId: id }),
+    z.strictObject({ policy: z.string() }),
+    z.strictObject({ hook: z.string() }),
   ]),
 );
 
-export const principal = conforming<Principal>()(z.object({ id, issuer: z.string().optional(), type: z.string() }));
+export const principal = conforming<Principal>()(
+  z.strictObject({ id, issuer: z.string().optional(), type: z.string() }),
+);
 
 export const errorInfo = conforming<ErrorInfo>()(
-  z.object({
+  z.strictObject({
     code: z.string(),
     name: z.string().optional(),
     hint: z.string().optional(),
@@ -86,7 +83,7 @@ export const errorInfo = conforming<ErrorInfo>()(
 const count = z.number().int().nonnegative();
 
 export const usage = conforming<Usage>()(
-  z.object({
+  z.strictObject({
     cacheReadTokens: count,
     cacheWriteTokens: count,
     reasoningTokens: count.optional(),
@@ -97,7 +94,7 @@ export const usage = conforming<Usage>()(
 );
 
 export const valueReference = conforming<ValueReference>()(
-  z.object({
+  z.strictObject({
     mediaType: z.string().optional(),
     preview: z.string().optional(),
     ref: z.string().optional(),
@@ -108,8 +105,8 @@ export const valueReference = conforming<ValueReference>()(
 
 export const userPart = conforming<UserPart>()(
   z.union([
-    z.object({ kind: z.literal("text"), text: z.string() }),
-    z.object({
+    z.strictObject({ kind: z.literal("text"), text: z.string() }),
+    z.strictObject({
       filename: z.string().optional(),
       kind: z.literal("file"),
       mediaType: z.string(),
@@ -122,5 +119,5 @@ export const userPart = conforming<UserPart>()(
 );
 
 export function envelopeOf<TType extends string>(type: TType, data: z.ZodType) {
-  return z.object({ data, scope: scope.optional(), type: z.literal(type) });
+  return z.strictObject({ data, scope: scope.optional(), type: z.literal(type) });
 }

@@ -10,6 +10,7 @@ import type { AuthorizationMode } from "../policy/authorization-mode.js";
 
 export interface SessionProgramScope {
   readonly action: SessionAction;
+  readonly currentSettingsRevision: number;
   readonly signal?: AbortSignal;
   readonly view: Readonly<SessionView>;
 }
@@ -31,10 +32,11 @@ export interface SessionModelHostPorts {
   modelTransport(
     action: Extract<SessionAction, { readonly type: "invoke-model" | "continue-model" | "resume-model" }>,
     scope: SessionProgramScope,
+    pendingProviderCallIds: ReadonlySet<string>,
   ): Promise<{
     readonly modelId: string;
     readonly settingsRevision: number;
-    claim(modelRunId: string): Promise<void>;
+    claim(modelRunId: string, phase: "start" | "reproject" | "compaction"): Promise<void>;
     readonly context: SessionModelContext;
     invoke(
       messages: ModelMessage[],

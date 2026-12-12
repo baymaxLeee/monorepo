@@ -107,7 +107,7 @@ root 与 child 在 spawn 时继承有效 authorization policy、sandbox profile 
 
 [`canonicalizeShellCommand`](../../packages/agent-runtime/src/shell-command/bash.ts) 区分可核实的字面参数和仅用于收紧限制的片段。[`exec-policy.ts`](../../packages/agent-runtime/src/exec-policy.ts) 检查可执行文件名，并用 `BANNED_PREFIX_SUGGESTIONS` 排除权限过宽的解释器和包装命令前缀。写入根路径由 [Desktop](../../apps/frontend/apps/desktop/electron/sandboxing/seatbelt.ts) 和 [Linux guest](../../apps/backend/services/runtime/sandbox-assets/runtime/bwrap.mts) 在启动时校验，均拒绝可变符号链接。见 `exec-policy.test.ts`、Desktop `sandbox.test.ts` 和 Linux `test_runner.py`。
 
-源 Session journal 中已应用的人工 rule response 是唯一持久事实。共享 `AgentTreeController.readExecPolicyRules` 校验双向树关系后提供规则投影，Cloud/Desktop 都在新 Call planning 时消费。规则不复制到其他 Session 的 approval cache 或 permission grants；只有匹配当前基础执行 policy revision 的规则生效。宿主重启后从 journal 恢复，不依赖内存授权或定时扫描。
+源 Session journal 中已应用的人工 rule response 是唯一持久事实。共享 `AgentTreeController.readExecPolicyRules` 校验双向树关系后提供规则投影，只有规划新 Bash 命令时才读取这份投影。终端轮询、其他工具和已经冻结的审批计划无需遍历会话树。两端始终校验本地权限和冻结计划的执行权限。规则不复制到其他 Session 的 approval cache 或 permission grants；只有匹配当前基础执行 policy revision 的规则生效。宿主重启后从 journal 恢复，不依赖内存授权或定时扫描。
 
 审批缓存归各自的 Session。Turn 授权随 Turn 结束失效。审批应答只唤醒对应 interaction ID 的 Call。
 

@@ -62,10 +62,10 @@ import {
   DesktopKernelHost,
   type DesktopPreparedCapabilities,
 } from "./desktop-kernel-host";
-import { LocalJournal, type LocalTurnRecoveryBoundary } from "./journal";
+import { LocalJournal } from "./journal";
 import { resolveDesktopPlugins } from "./local-plugins";
 import type { RemoteMediaRequest, RemoteMediaResult } from "./media-tools";
-import { desktopRecoverySnapshot, restoreDesktopRecoverySnapshot } from "./recovery-snapshot";
+import { desktopRecoverySnapshot } from "./recovery-snapshot";
 import type { RelayCall } from "./relay-model";
 import { projectPendingInputs, DesktopSessionStore } from "./session-store";
 import { LocalWorkspaces } from "./workspace";
@@ -93,6 +93,7 @@ interface ActiveRun {
     id: string;
     initialPage: LocalSessionSnapshot;
     stream: SessionUIStream;
+    settings: ReturnType<LocalJournal["settings"]>;
     projection: ActiveStreamProjection;
     statusFrames: Map<string, UIMessageChunk>;
     nextIndex: number;
@@ -106,7 +107,7 @@ interface ActiveRun {
 interface PreparedTurnAttempt {
   readonly session: StoredRuntimeSession;
   readonly attemptEpoch: number;
-  readonly recoveryBoundary?: TurnRecovery<LocalTurnRecoveryBoundary>;
+  readonly recoveryBoundary?: TurnRecovery<number>;
   readonly capabilities?: DesktopPreparedCapabilities;
 }
 
@@ -236,9 +237,10 @@ export class DesktopSessionManager {
       throw new Error("model settings changed before the Desktop Turn was admitted");
     }
     return {
+      settings,
       config,
       plugins,
-      recoverySnapshot: desktopRecoverySnapshot(sessionSnapshot, settings, operation, {
+      recoverySnapshot: desktopRecoverySnapshot(sessionSnapshot, operation, {
         provider: config,
         plugins: toPersistedTurnPluginSnapshot(plugins.snapshot),
       }),
@@ -270,8 +272,7 @@ export class DesktopSessionManager {
         });
       return;
     }
-    const operation = restoreDesktopRecoverySnapshot(sessionSnapshot, recovery.boundary.snapshot);
-    this.start(sessionSnapshot, operation, {
+    this.start(sessionSnapshot, recovery.boundary.snapshot.execution.operation, {
       session,
       attemptEpoch: recovery.token,
       recoveryBoundary: recovery.boundary,
@@ -379,6 +380,7 @@ export class DesktopSessionManager {
     return {
       id: randomUUID(),
       initialPage,
+      settings: this.journal.settings(sessionId),
       projection: new ActiveStreamProjection(),
       nextIndex: 0,
       statusFrames: new Map(),
@@ -738,7 +740,7 @@ export class DesktopSessionManager {
     const revision = this.journal.appendSettings(id, current.revision, { ...current, authorizationMode });
     const updated = { ...sessionSnapshot, authorizationMode };
     Object.assign(sessionSnapshot, updated);
-    this.emitSessionSettings(updated, "next-step", revision.toString());
+    this.publishSettings(id, { ...current, authorizationMode, revision });
   }
   async setModelBinding(id: string, providerId: string, reasoningEffort: ReasoningEffort) {
     const sessionSnapshot = this.get(id);
@@ -748,35 +750,24 @@ export class DesktopSessionManager {
     assertDesktopProviderConfig(providerId, config);
     const updated = { ...sessionSnapshot, providerId, reasoningEffort };
     if (!this.active.has(id) && sessionSnapshot.status !== "waiting") updated.contextUsage = null;
-    const revision = this.journal.appendSettings(id, current.revision, {
+    const settings = {
       providerId,
       model: config.model,
       reasoningEffort,
       authorizationMode: current.authorizationMode,
-    });
+    };
+    const revision = this.journal.appendSettings(id, current.revision, settings);
     this.save(updated);
     Object.assign(sessionSnapshot, updated);
-    this.emitSessionSettings(updated, "next-step", revision.toString());
+    this.publishSettings(id, { ...settings, revision });
   }
-  private emitSessionSettings(
-    sessionSnapshot: Pick<LocalSessionSnapshot, "id" | "providerId" | "reasoningEffort" | "authorizationMode">,
-    effectiveAt: "next-step" | "current-step",
-    settingsRevision: string,
-  ) {
+  private publishSettings(id: string, settings: ReturnType<LocalJournal["settings"]>) {
+    const segment = this.active.get(id)?.segment ?? this.waitingSegments.get(id);
+    if (!segment) return;
+    segment.settings = settings;
     this.emitStreamChunk(
-      sessionSnapshot.id,
-      {
-        type: "data-session-settings",
-        data: {
-          providerId: sessionSnapshot.providerId,
-          reasoningEffort: sessionSnapshot.reasoningEffort,
-          authorizationMode: sessionSnapshot.authorizationMode,
-          settingsRevision,
-          effectiveAt,
-        },
-        transient: true,
-      },
-      `settings-${effectiveAt}`,
+      id,
+      SessionUIStream.settingsChunk({ ...settings, reasoningEffort: settings.reasoningEffort ?? "none" }, "next-step"),
     );
   }
   private start(
@@ -795,7 +786,7 @@ export class DesktopSessionManager {
     const done = Promise.resolve()
       .then(async () => {
         await this.runKernel(
-          segment.stream,
+          segment,
           sessionSnapshot,
           controller,
           session,
@@ -939,12 +930,12 @@ export class DesktopSessionManager {
     };
   }
   private async runKernel(
-    stream: SessionUIStream,
+    segment: ActiveRun["segment"],
     sessionSnapshot: LocalSessionSnapshot,
     controller: AbortController,
     storedSession: StoredRuntimeSession,
     attemptEpoch: number,
-    recoveryBoundary?: TurnRecovery<LocalTurnRecoveryBoundary>,
+    recoveryBoundary?: TurnRecovery<number>,
     operation: "delivery" | "regenerate" = "delivery",
     preparedCapabilities?: DesktopPreparedCapabilities,
   ) {
@@ -953,7 +944,7 @@ export class DesktopSessionManager {
       session: storedSession,
       owner,
       readExecPolicyRules: () => this.agentTree.readExecPolicyRules(sessionSnapshot.id),
-      stream,
+      stream: segment.stream,
       onCommit: (line, view) => {
         if (line.facts.some((f) => f.type === "interaction.opened" || f.type === "interaction.settled")) {
           Object.assign(sessionSnapshot, this.store.snapshot(sessionSnapshot.id, view));
@@ -965,6 +956,7 @@ export class DesktopSessionManager {
       open: ({ signal, initial }) =>
         DesktopKernelHost.create({
           sessionSnapshot,
+          latestSettings: () => segment.settings,
           initial,
           attemptEpoch,
           operation,

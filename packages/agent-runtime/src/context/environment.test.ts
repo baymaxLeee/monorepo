@@ -39,21 +39,40 @@ test("invalid environment facts fail before a model call", () => {
   );
 });
 
+const local = {
+  ...environment,
+  location: "local",
+  workspace: {
+    ...environment.workspace,
+    root: "/project",
+    isolation: "direct",
+    persistence: "host",
+    externalSources: "unavailable",
+  },
+  deliverables: "workspace-reference",
+} as const satisfies ExecutionEnvironment;
+
 test("execution guidance describes each host’s file delivery boundary", () => {
-  const rendered = attachExecutionEnvironment("core", {
-    ...environment,
-    location: "local",
-    workspace: {
-      ...environment.workspace,
-      root: "/project",
-      isolation: "direct",
-      persistence: "host",
-      externalSources: "unavailable",
-    },
-    deliverables: "workspace-reference",
-  });
+  const rendered = attachExecutionEnvironment("core", local);
   assert.match(rendered, /write_file and apply_patch appear as openable files/u);
   assert.match(rendered, /deliverables created by shell commands, include a Markdown link/u);
   assert.match(rendered, /workspace-relative path/u);
   assert.match(attachExecutionEnvironment("core", environment), /upload_artifacts/u);
+});
+
+test("local on-request guidance follows the active policy across both approval reviewers", () => {
+  const native = {
+    ...local,
+    permissions: { profileId: ":danger-full-access", enforcement: "disabled", authorizationMode: "full-access" },
+  } as const satisfies ExecutionEnvironment;
+  for (const authorizationMode of ["ask-for-approval", "risk-based-approval"] as const) {
+    const rendered = attachExecutionEnvironment("core", {
+      ...local,
+      permissions: { ...local.permissions, authorizationMode },
+    });
+    assert.match(rendered, /GUI app.*--headless.*require_escalated.*justification/u);
+    for (const target of [native, environment]) {
+      assert.doesNotMatch(attachExecutionEnvironment(rendered, target), /require_escalated/u);
+    }
+  }
 });

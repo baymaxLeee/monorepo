@@ -10,9 +10,10 @@ import type { ExecutionEnvironment } from "../../context/environment.js";
 import { sessionModelHistoryDigest } from "../../harness/messages.js";
 import { runTrackedPolicyReview } from "../../harness/session-machine/context-execution.js";
 import type { RuntimeTurnAttemptOwnership } from "../../hosts/fenced/storage.js";
+import { SessionUIStream } from "../../hosts/runtime/ui-message-stream.js";
 import { canonicalDigest } from "../../protocol/canonical.js";
 import type { SessionView } from "../../protocol/session-projection/tables.js";
-import { projectModelCatalog } from "../../tools/core/loadout.js";
+import { ModelCatalog } from "../../tools/core/loadout.js";
 import { OperationRegistry } from "../../tools/executed-tool-calls.js";
 import { createModelApprovalReviewer } from "../../tools/guardian/reviewer.js";
 import { collectTranscript } from "../../tools/guardian/transcript.js";
@@ -59,6 +60,7 @@ export interface SessionRuntimeHost extends AsyncDisposable, ModelProvider {
 
 export class ActiveTurn implements SessionHostPorts {
   readonly contextEngine = new ContextEngine();
+  readonly #catalog: ModelCatalog;
   readonly executionPlane;
   readonly executionHost;
   readonly waitAfter;
@@ -96,8 +98,9 @@ export class ActiveTurn implements SessionHostPorts {
       (permit, endpoint, signal) =>
         reviewNetworkConnection(session, owner, permit, endpoint, signal, { reviewer: approvalReviewer }),
     );
+    this.#catalog = new ModelCatalog(host.frozenCatalog);
     this.executionHost = new ToolRegistryHost({
-      ...host.frozenCatalog,
+      catalog: this.#catalog,
       invocation: this.executionPlane.tools,
       operations: new OperationRegistry(session.sessionId, session.operationStore),
       messages: (scope, issuer, tools) =>
@@ -131,13 +134,17 @@ export class ActiveTurn implements SessionHostPorts {
     else await this.host.saveBoundary({ binding });
   }
 
-  async #boundary(before?: number, view?: Readonly<SessionView>): Promise<ContextProjectionBinding> {
+  async #boundary(
+    before?: number,
+    view?: Readonly<SessionView>,
+    catalogDigest?: string,
+  ): Promise<ContextProjectionBinding> {
     const source = view ?? (await this.session.load()).view;
     const { instructions, remoteCompaction } = this.host.currentModel;
     return {
       historyRevision: source.position,
       historyDigest: sessionModelHistoryDigest(source),
-      toolCatalogDigest: (await projectModelCatalog(this.host.frozenCatalog, source, before)).digest,
+      toolCatalogDigest: catalogDigest ?? (await this.#catalog.project(source, before)).digest,
       workspaceDigest: await this.host.workspaceDigest(),
       instructionDigest: canonicalDigest(instructions),
       compactorVersion: RUNTIME_CONTEXT_PROJECTION_VERSION,
@@ -146,7 +153,10 @@ export class ActiveTurn implements SessionHostPorts {
   }
 
   async #claim(modelRunId?: string, before?: number) {
-    const binding = await this.#boundary(before);
+    const { view } = await this.session.load();
+    if (modelRunId && view.modelRuns[modelRunId]?.settingsRevision !== this.host.currentModel.settingsRevision)
+      throw new Error("Recovery settings do not match the issuing ModelRun");
+    const binding = await this.#boundary(before, view);
     this.signal.throwIfAborted();
     await this.host.saveBoundary({ modelRunId, binding });
   }
@@ -178,9 +188,7 @@ export class ActiveTurn implements SessionHostPorts {
     const environment = await this.host.environment(revision);
     const { authorizationMode } = environment.permissions;
     return {
-      catalogRevision: callId
-        ? view.calls[callId]!.catalogRevision
-        : (await projectModelCatalog(this.host.frozenCatalog, view)).digest,
+      catalogRevision: callId ? view.calls[callId]!.catalogRevision : (await this.#catalog.project(view)).digest,
       policyRevision: executionPolicyRevision(this.host.frozenSettings, authorizationMode),
       sandboxProfile: permissionProfileIdForAuthorizationMode(authorizationMode),
       workspaceGeneration: await this.host.workspaceDigest(),
@@ -189,24 +197,25 @@ export class ActiveTurn implements SessionHostPorts {
     };
   }
 
-  async modelTransport(action: Parameters<SessionHostPorts["modelTransport"]>[0], scope: SessionProgramScope) {
+  async modelTransport(
+    action: Parameters<SessionHostPorts["modelTransport"]>[0],
+    scope: SessionProgramScope,
+    pendingProviderCallIds: ReadonlySet<string>,
+  ) {
     const signal = scope.signal ?? this.signal;
     const { view } = scope;
     const previous = action.type === "resume-model" ? view.modelRuns[action.modelRunId] : undefined;
     const stepNumber = action.type === "resume-model" ? previous?.ordinal : action.stepNumber;
     if (stepNumber === undefined) throw new Error("Cannot resume a missing ModelRun");
-    await this.host.prepareModel(view, previous?.settingsRevision, signal);
+    const revision = previous?.settingsRevision ?? scope.currentSettingsRevision;
+    if (this.host.currentModel.settingsRevision !== revision) await this.host.prepareModel(view, revision, signal);
     const current = this.host.currentModel;
-    if (
-      previous &&
-      (previous.settingsRevision !== current.settingsRevision ||
-        (previous.modelId && previous.modelId !== current.modelId))
-    )
-      throw new Error("Provider changed while resuming a ModelRun");
+    if (current.settingsRevision !== revision || (previous?.modelId && previous.modelId !== current.modelId))
+      throw new Error("Provider does not match the captured ModelRun settings");
     await this.executionPlane.activateAuthorizationMode(current.authorizationMode);
     const before = previous?.introducedAt ?? view.position;
-    const catalog = await projectModelCatalog(this.host.frozenCatalog, view, before);
-    const generation = await this.#boundary(before, view);
+    const catalog = await this.#catalog.project(view, before);
+    const generation = await this.#boundary(before, view, catalog.digest);
     signal.throwIfAborted();
     return prepareModelCall({
       sessionId: this.session.sessionId,
@@ -217,9 +226,16 @@ export class ActiveTurn implements SessionHostPorts {
       provider: this.host,
       catalog,
       generation,
+      pendingProviderCallIds,
       takenCallIds: Object.keys(view.calls),
       currentGeneration: () => this.#boundary(before),
-      claim: (modelRunId) => this.#claim(modelRunId, before),
+      claim: async (modelRunId, phase) => {
+        await this.#claim(modelRunId, before);
+        if (phase === "start")
+          this.publishChunk(
+            SessionUIStream.settingsChunk({ ...current, revision: current.settingsRevision }, "current-step"),
+          );
+      },
     });
   }
 }

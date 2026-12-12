@@ -93,7 +93,7 @@ export const approvalSchemas = {
   "approval.granted": envelopeOf(
     "approval.granted",
     conforming<ApprovalGrantedData>()(
-      z.object({
+      z.strictObject({
         cacheKey: jsonValue,
         cacheKeyDigest: z.string().min(1),
         expiresAt: z.string().optional(),
@@ -106,6 +106,6 @@ export const approvalSchemas = {
   ),
   "approval.revoked": envelopeOf(
     "approval.revoked",
-    conforming<ApprovalRevokedData>()(z.object({ grantId: id, reason: z.string().optional() })),
+    conforming<ApprovalRevokedData>()(z.strictObject({ grantId: id, reason: z.string().optional() })),
   ),
 };

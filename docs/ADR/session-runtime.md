@@ -83,11 +83,11 @@ Runtime 从 journal 恢复中断的 Call。Runtime 撤下未返回工具结果�
 
 `RuntimeSession.respondToInteraction` 只在创建 Interaction 的 Session 中校验 subject、revision、选择及当前执行权，原子写入响应与结算。`response.submitted.value` 保存实际选择，权限从冻结请求和选择派生。原 owner 在线时继续同一 attempt。没有在线 owner 时，提交后的唤醒经 `runSessionLoop` 进入恢复流程，只有接管执行权才增加 epoch。联网请求只对仍存活的原连接有效。客户端无需回放 assistant message。
 
-受理 Turn 时原子写入 Delivery、Turn、physical attempt 和去密 `recoverySnapshot`。首次宿主准备写入 `session_turn_plugin_snapshots`。接管者重取临时凭据，核对上下文来源及完整插件配置。只有受理快照时可继续准备宿主。`session_turn_recovery_boundaries` 每个 Turn 仅保存当前完整边界，记录来源 attempt、历史位置与摘要、指令、工具目录、工作区、压缩版本和远端绑定。关联的 ModelRun 保留原始设置版本。`ActiveTurn.open` 按原历史位置重放并核验边界。凭据、租户身份及派生权限不写入恢复快照。
+受理 Turn 时原子写入 Delivery、Turn、physical attempt 和去密 `recoverySnapshot`。首次宿主准备写入 `session_turn_plugin_snapshots`。接管者重取临时凭据，核对上下文来源及完整插件配置。[SessionRecovery](../../packages/agent-runtime/src/harness/interrupted-attempt.ts) 统一判定取消、等待、可恢复或拒绝恢复，校验上下文来源和 provider 绑定。仅当缺少完整边界时才允许从受理快照准备宿主。完整边界与当前 Turn 或已提交历史不符时，由持有对应 epoch 的执行者结算失败。`session_turn_recovery_boundaries` 每个 Turn 仅保存当前完整边界，记录来源 attempt、历史位置与摘要、指令、工具目录、工作区、压缩版本和远端绑定。关联的 ModelRun 保留原始设置版本。接管时保留原边界的来源代际和工作区摘要。只有通过校验后提交新的采样或等待边界，才能替换该记录。`ActiveTurn.open` 按原历史位置重放并核验边界。凭据、租户身份及派生权限不写入恢复快照。
 
 Call 的稳定身份是 `(turn_id, call_id)`。executor 在进入 host code 前以当前 lease 原子 claim effect，并把 execution attempt 关联到不可变 Call。完整 canonical input digest 负责身份判等，redacted input 只用于观察。completed Call 可跨物理 attempt 返回已持久化结果；tool/input/authority 不一致直接冲突，任何结果未知的 started effect 都不能执行第二次。
 
-Cloud 的 `reconcileSandboxExecutions` 在回收旧工作区后才允许接管。`listPendingSessions` 跳过仍有租约、等待条件未变或仍需清理的会话。定期扫描与普通唤醒共用 `wakeCloudSession`。Desktop 启动恢复也进入原有 Session 调度。执行权与资源清理遵守以下约束。
+Cloud 的 `reconcileSandboxExecutions` 在回收旧工作区后才允许接管。`listPendingSessions` 跳过仍有租约、等待条件未变或仍需清理的会话。定期扫描与普通唤醒共用 `wakeCloudSession`。Desktop 启动恢复也进入原有 Session 调度。云端后台领取和恢复直接启动执行者，只有实际 HTTP 消费者订阅 SSE。[接管者](../../apps/backend/services/runtime/src/application/agent/runs/run.ts)领取后立即注册本代执行控制器。租约检查、临时凭据续签、宿主准备和运行共用同一取消信号。准备失败或取消由领取者结算并释放租约，移交后由运行时负责清理。丢失执行权后禁止写入终态。执行权与资源清理遵守以下约束。
 
 1. waiting Interaction 保持稳定等待；周期 orphan scan 不把它变成新的执行；
 2. 旧 attempt 必须通过 exact epoch 的原子 ownership check 提交 interrupted/refused terminal facts；
@@ -131,9 +131,9 @@ Runtime PostgreSQL 从空库建立 `v1.0.0.0` 基线。`FrozenExecutionPlan` 冻
 
 [SessionProjectionContext](../../packages/agent-runtime/src/hosts/fenced/session-lines.ts) 保留已提交视图与下一位置。宿主按游标补读其他 writer 提交的后缀，首次打开或读取较早位置时从头校验连续性与摘要。追加和重放使用同一行校验与 reducer。事务校验执行权和位置，提交 journal 与查询所需的行后公布视图。发布失败单独报告，消费者从已知位置补读。
 
-同一次数据库提交同时保护语义事实和查询投影，完整历史供分支与审计读取。当前进程的投影可随 Session 上下文释放。
+同一次数据库提交同时保护语义事实和查询投影，完整历史供分支与审计读取。写入和冷恢复按当前事件定义严格校验字段。实时发布、写入和冷恢复均拒绝目录外的事件类型和终态。共享投影按提交复制有变动的表，检查通过后复用该次折叠的结果。旧前缀保持只读，提交失败时丢弃草稿。当前进程的投影可随 Session 上下文释放。
 
-Session 当前设置通过 revision 指向不可变配置，每个 ModelRun 记录实际采样设置。更改配置只影响后续新采样，恢复已请求的模型调用时沿用原版本。
+Session 当前设置通过 revision 指向不可变配置，每个 ModelRun 记录实际采样设置。相同设置的重复提交不分配版本，也不发送通知。更改配置只影响后续新采样，恢复已请求的模型调用时沿用原版本。模型与凭据的绑定、版本捕获和通知顺序见[采样与设置](agent-runtime.md#turnmodelrun-与设置)。
 
 契约列出共享表、列、物理类型和事实顺序。云端另保存租约、工作区文件、沙箱归属和产物发布记录。显式发布由 Turn、attempt、tool call 和产物序号定位，文件保存事务记录对应的不可变 Storage revision。跨服务保存失败由文件所属流程对账。核对两端实现可从 [PostgreSQL 契约测试](../../apps/backend/services/runtime/src/infrastructure/persistence/schema-contract.test.ts)和 [Desktop journal 测试](../../apps/frontend/apps/desktop/test/journal.test.ts)进入。
 

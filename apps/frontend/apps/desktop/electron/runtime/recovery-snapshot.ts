@@ -1,5 +1,6 @@
 import {
   canonicalDigest,
+  SessionRecovery,
   normalizePersistedTurnPluginSnapshot,
   type PersistedTurnPluginSnapshot,
   type PersistedTurnRecoverySnapshot,
@@ -12,9 +13,7 @@ import type {
   LocalSessionSnapshot,
 } from "../../contracts/bridge.generated";
 import type { InferenceConfig } from "../../contracts/inference.generated";
-import type { LocalJournal } from "./journal";
 
-type Settings = ReturnType<LocalJournal["settings"]>;
 export type DesktopRecoveryOperation = "delivery" | "regenerate";
 type RecoveryProvider = Pick<
   InferenceConfig,
@@ -50,23 +49,18 @@ function providerBinding(provider: RecoveryProvider) {
 
 export function desktopRecoverySnapshot(
   session: LocalSessionSnapshot,
-  settings: Settings,
   operation: DesktopRecoveryOperation,
   capabilities: DesktopRecoveryCapabilities,
   instructions: TurnInstructionSnapshot | null = null,
 ): PersistedTurnRecoverySnapshot {
   return {
-    schemaVersion: 1,
     execution: {
       operation,
-      reasoningEffort: settings.reasoningEffort ?? "none",
-      authorizationMode: settings.authorizationMode,
       pluginActivations: structuredClone(session.pluginActivations),
       contextSourceDigest: contextSourceDigest({
         clientCapabilities: session.clientCapabilities,
         ...capabilities,
       }),
-      skills: [],
       activeSkillName: null,
       clientCapabilities: session.clientCapabilities?.uiAgent === "ui-sdk" ? { uiAgent: "ui-sdk" } : undefined,
       instructions,
@@ -104,14 +98,8 @@ export function validateDesktopRecoverySnapshot(
   snapshot: PersistedTurnRecoverySnapshot,
   capabilities: DesktopRecoveryCapabilities,
 ): void {
-  const digest = contextSourceDigest({
-    clientCapabilities: session.clientCapabilities,
-    ...capabilities,
+  SessionRecovery.validateCapabilities(snapshot, {
+    contextSourceDigest: contextSourceDigest({ clientCapabilities: session.clientCapabilities, ...capabilities }),
+    providerBinding: providerBinding(capabilities.provider),
   });
-  if (digest !== snapshot.execution.contextSourceDigest) {
-    throw new Error("Desktop recovery context capabilities changed after admission");
-  }
-  if (canonicalDigest(providerBinding(capabilities.provider)) !== canonicalDigest(snapshot.execution.providerBinding)) {
-    throw new Error("Desktop recovery provider binding changed after admission");
-  }
 }

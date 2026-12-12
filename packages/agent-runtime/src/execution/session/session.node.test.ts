@@ -16,7 +16,7 @@ import {
   type RuntimeSessionCommit,
   type RuntimeContextCheckpointRecord,
   type RuntimeSessionJournal,
-  type RuntimeSessionProjection,
+  type RuntimeSessionRead,
   type RuntimeSessionSettings,
   type RuntimeSessionStore,
   type RuntimeTurnAttemptRecord,
@@ -35,8 +35,8 @@ class ConflictingJournal implements RuntimeSessionJournal<SessionView> {
   private readonly commits = new Map<string, string>();
   private conflict = true;
 
-  async load(sessionId: string): Promise<RuntimeSessionProjection<SessionView>> {
-    return { sessionId, position: this.view.position, view: structuredClone(this.view) };
+  async load(sessionId: string): Promise<RuntimeSessionRead<SessionView>> {
+    return { sessionId, currentSettingsRevision: 1, position: this.view.position, view: structuredClone(this.view) };
   }
 
   async append(
@@ -119,8 +119,13 @@ class MemoryStore implements RuntimeSessionStore<SessionView> {
     }
   }
 
-  load(sessionId: string): Promise<RuntimeSessionProjection<SessionView>> {
-    return Promise.resolve({ sessionId, position: this.view.position, view: structuredClone(this.view) });
+  load(sessionId: string): Promise<RuntimeSessionRead<SessionView>> {
+    return Promise.resolve({
+      sessionId,
+      currentSettingsRevision: 1,
+      position: this.view.position,
+      view: structuredClone(this.view),
+    });
   }
 
   async append(
@@ -944,6 +949,7 @@ test("a fork atomically imports one immutable transcript without admitting execu
     ],
     "original",
   );
+  assert.ok(history.every((entry) => !("text" in entry)));
   assert.deepEqual(history[0]?.parts, [
     { type: "file", mediaType: "image/png", filename: undefined, unavailable: true },
   ]);
@@ -1044,3 +1050,12 @@ for (const parked of [true, false])
     else await publisher.publishedThrough(1);
     assert.deepEqual(seen, parked ? [] : [1]);
   });
+
+test("fork import rejects an unstructured or duplicated transcript before committing", async () => {
+  for (const extra of [{ text: "old" }, { text: "untrusted", parts: [{ type: "text", text: "canonical" }] }]) {
+    const session = new RuntimeSession("forked", new MemoryStore());
+    const invalid = [{ id: "u", role: "user", ...extra }] as unknown as Parameters<typeof importSessionFork>[1];
+    await assert.rejects(importSessionFork(session, invalid, { type: "user", id: "owner" }), /schema/);
+    assert.equal((await session.load()).position, 0);
+  }
+});

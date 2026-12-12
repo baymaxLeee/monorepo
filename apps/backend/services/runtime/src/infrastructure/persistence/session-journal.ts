@@ -13,7 +13,7 @@ import {
   type RuntimeCommitGuard,
   type RuntimeMailboxDelivery,
   type RuntimeSessionStore,
-  type RuntimeSessionProjection,
+  type RuntimeSessionRead,
   RuntimeSessionPositionConflictError,
   TurnAbortError,
   RuntimeTurnAttemptOwnershipConflictError,
@@ -183,7 +183,7 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
     };
   }
 
-  subscribe(sessionId: string, fromPosition: number, signal?: AbortSignal) {
+  subscribe(sessionId: string, fromPosition: number, signal?: AbortSignal): ReturnType<typeof subscribeSessionLines> {
     const sql = getSql();
     return subscribeSessionLines(sessionId, fromPosition, signal, {
       watch: async (wake) => {
@@ -285,16 +285,6 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
       `;
       if (!session) return false;
 
-      await sql`SELECT turn_id FROM session_turn_leases WHERE session_id=${sessionId} FOR UPDATE`;
-      const [owner] = await sql<{ turn_id: string; attempt_epoch: string }[]>`
-        SELECT attempt.turn_id, attempt.attempt_epoch
-        FROM session_turn_attempts AS attempt
-        JOIN session_turn_leases AS lease USING (session_id, turn_id, attempt_epoch)
-        WHERE attempt.session_id = ${sessionId}
-          AND attempt.status = 'running'
-          AND lease.expires_at > clock_timestamp()
-        FOR UPDATE OF attempt, lease
-      `;
       const [current] = await sql<
         {
           provider_id: string;
@@ -307,13 +297,31 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
         WHERE session_id = ${sessionId} AND revision = ${session.current_settings_revision}
       `;
       if (!current) throw new Error(`Runtime Session ${sessionId} is missing its current settings`);
-      const revision = (BigInt(session.current_settings_revision) + 1n).toString();
       const settings = {
         providerId: patch.providerId ?? current.provider_id,
         model: patch.model ?? current.model,
         reasoningEffort: patch.reasoningEffort ?? current.reasoning_effort ?? "medium",
         authorizationMode: patch.authorizationMode ?? current.authorization_mode,
       };
+      if (
+        settings.providerId === current.provider_id &&
+        settings.model === current.model &&
+        settings.reasoningEffort === (current.reasoning_effort ?? "medium") &&
+        settings.authorizationMode === current.authorization_mode
+      )
+        return true;
+
+      await sql`SELECT turn_id FROM session_turn_leases WHERE session_id=${sessionId} FOR UPDATE`;
+      const [owner] = await sql<{ turn_id: string; attempt_epoch: string }[]>`
+        SELECT attempt.turn_id, attempt.attempt_epoch
+        FROM session_turn_attempts AS attempt
+        JOIN session_turn_leases AS lease USING (session_id, turn_id, attempt_epoch)
+        WHERE attempt.session_id = ${sessionId}
+          AND attempt.status = 'running'
+          AND lease.expires_at > clock_timestamp()
+        FOR UPDATE OF attempt, lease
+      `;
+      const revision = (BigInt(session.current_settings_revision) + 1n).toString();
       const at = new Date().toISOString();
       await sql`
         INSERT INTO session_settings
@@ -342,25 +350,34 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
     });
   }
 
-  async load(sessionId: string, beforePosition?: number): Promise<RuntimeSessionProjection<SessionView>> {
+  async load(sessionId: string, beforePosition?: number): Promise<RuntimeSessionRead<SessionView>> {
     const context = SessionProjectionContext.open(this, sessionId);
-    const { incarnation, view } = await getSql().begin("isolation level repeatable read read only", async (sql) => {
-      const [session] = await sql<{ next_commit_position: number; incarnation: string }[]>`
-        SELECT s.next_commit_position, initial.xmin::text AS incarnation
+    const { incarnation, view, currentSettingsRevision } = await getSql().begin(
+      "isolation level repeatable read read only",
+      async (sql) => {
+        const [session] = await sql<
+          { next_commit_position: number; current_settings_revision: string; incarnation: string }[]
+        >`
+        SELECT s.next_commit_position, s.current_settings_revision, initial.xmin::text AS incarnation
         FROM sessions s JOIN session_settings initial ON initial.session_id=s.id AND initial.revision=1
         WHERE s.id = ${sessionId}
       `;
-      if (!session) throw new Error(`Runtime Session ${sessionId} does not exist`);
-      const view = await readView(
-        sql,
-        context,
-        session.incarnation,
-        Number(session.next_commit_position),
-        beforePosition,
-      );
-      return { incarnation: session.incarnation, view };
-    });
-    return context.publish(incarnation, view);
+        if (!session) throw new Error(`Runtime Session ${sessionId} does not exist`);
+        const view = await readView(
+          sql,
+          context,
+          session.incarnation,
+          Number(session.next_commit_position),
+          beforePosition,
+        );
+        return {
+          incarnation: session.incarnation,
+          view,
+          currentSettingsRevision: Number(session.current_settings_revision),
+        };
+      },
+    );
+    return { ...context.publish(incarnation, view), currentSettingsRevision };
   }
 
   async append(

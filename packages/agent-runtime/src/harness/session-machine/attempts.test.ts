@@ -11,7 +11,7 @@ import { admitAndSettleResponse, canonicalApprovalRequest } from "../hitl/respon
 import { planExecution, resumeApprovedExecution, settleExecutionAttempt } from "./attempts.js";
 import { cascade } from "./cascade.js";
 import { toCommitLine, transition, type Transition } from "./commit.js";
-import { checkedLine } from "./lines.js";
+import { checkedCommit } from "./lines.js";
 
 const at = "2026-12-02T00:00:00.000Z";
 const action = { command: "curl https://example.com", authority: "network" };
@@ -204,7 +204,7 @@ test("approved-for-session creates an exact approval cache grant instead of a pe
       return event;
     }),
   );
-  assert.throws(() => checkedLine(view, inconsistent, at), /approval-binding/);
+  assert.throws(() => checkedCommit(view, inconsistent, { at, commitId: "inconsistent" }), /approval-binding/);
   apply(view, response);
 
   assert.equal(view.responses.response?.value?.optionId, "approve-for-session");

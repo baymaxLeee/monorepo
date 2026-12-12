@@ -8,7 +8,7 @@ import { z } from "zod";
 import { modelRequest } from "../../execution/model-port/call/model.js";
 import { emptySessionView, foldLine } from "../../protocol/session-projection/fold.js";
 import { buildAgentToolRouter } from "../core/catalog.js";
-import { projectModelCatalog } from "../core/loadout.js";
+import { ModelCatalog } from "../core/loadout.js";
 import { defineAgentTool, withToolExposure } from "../core/manifest.js";
 
 test("only a committed discovery exposes a deferred schema in a fresh ModelRun", async () => {
@@ -23,7 +23,8 @@ test("only a committed discovery exposes a deferred schema in a fresh ModelRun",
   );
   const router = buildAgentToolRouter([optional], []);
   const view = emptySessionView();
-  const initial = await projectModelCatalog(router, view);
+  const catalog = new ModelCatalog(router);
+  const initial = await catalog.project(view);
   const model = new MockLanguageModelV4({
     doGenerate: async () => ({
       content: [{ type: "tool-call", toolCallId: "c", toolName: "tool_search", input: '{"query":"image"}' }],
@@ -46,7 +47,7 @@ test("only a committed discovery exposes a deferred schema in a fresh ModelRun",
     (output as { tools: { name: string }[] }).tools.map((t) => t.name),
     ["image"],
   );
-  const imported = { role: "assistant", text: "", parts: [{ type: "tool", name: "tool_search", output }] };
+  const imported = { id: "history", role: "assistant", parts: [{ type: "tool", name: "tool_search", output }] };
   foldLine(
     view,
     {
@@ -60,7 +61,7 @@ test("only a committed discovery exposes a deferred schema in a fresh ModelRun",
     } as Parameters<typeof foldLine>[1],
     0,
   );
-  const next = await projectModelCatalog(router, view);
+  const next = await catalog.project(view);
   await generateText({ ...modelRequest({ model, ...next }), prompt: "Next request" });
   assert.ok(model.doGenerateCalls[1].tools?.some((t) => t.name === "image"));
   assert.notEqual(initial.digest, next.digest);

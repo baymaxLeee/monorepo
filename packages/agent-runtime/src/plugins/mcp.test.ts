@@ -381,6 +381,35 @@ test("a close failure reaches the owning turn and concurrent disposal closes onc
   assert.equal(closes, 1);
 });
 
+test("MCP Apps require a structured UI resource declaration", async () => {
+  const base = fakeClient({ closes: () => {}, calls: () => {} });
+  let reads = 0;
+  const loaded = loadMcpServer(
+    resolved(),
+    context,
+    {},
+    {
+      createClient: async () => ({
+        ...base,
+        listTools: async () => ({
+          tools: [{ name: "search", inputSchema, _meta: { "ui/resourceUri": "ui://knowledge/results" } }],
+        }),
+        readResource: async () => {
+          reads++;
+          throw new Error("resource has no UI declaration");
+        },
+      }),
+    },
+  );
+  try {
+    const tool = loaded.manifests[0]!.tool as { execute(input: unknown, options: object): Promise<unknown> };
+    await tool.execute({ query: "one" }, {});
+    assert.equal(reads, 0);
+  } finally {
+    await loaded.dispose?.();
+  }
+});
+
 test("MCP Apps cache verified views within a connection and keep app-only tools out of model inventory", async () => {
   const uri = "ui://knowledge/results";
   let calls = 0;

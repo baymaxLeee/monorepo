@@ -4,7 +4,8 @@ import { test } from "node:test";
 import { MockLanguageModelV4 } from "ai/test";
 
 import { ContextEngine, type SessionModelContext } from "../../context/engine/context-engine.js";
-import { canonicalApprovalRequest } from "../../harness/hitl/responses.js";
+import { canonicalPermissionGrantRequest, canonicalApprovalRequest } from "../../harness/hitl/responses.js";
+import { sessionCanProgress } from "../../harness/interrupted-attempt.js";
 import { sessionModelHistory, historyPrefixDigest, projectSessionModelMessages } from "../../harness/messages.js";
 import { fact, transition } from "../../harness/session-machine/commit.js";
 import {
@@ -23,9 +24,10 @@ import {
   type RuntimeTurnAttemptRecord,
   type RuntimeTurnAttemptSettlement,
   type CreateRuntimeSessionInput,
-  type RuntimeSessionProjection,
+  type RuntimeSessionRead,
 } from "../../hosts/fenced/storage.js";
-import { SessionUIStream } from "../../hosts/runtime/ui-message-stream.js";
+import { committedSessionChunks, SessionUIStream } from "../../hosts/runtime/ui-message-stream.js";
+import { pendingProviderCallIds } from "../../kernel/projection.js";
 import { canonicalDigest } from "../../protocol/canonical.js";
 import { emptySessionView, foldLine } from "../../protocol/session-projection/index.js";
 import type { SessionView } from "../../protocol/session-projection/tables.js";
@@ -74,8 +76,8 @@ class MemoryJournal implements RuntimeSessionStore<SessionView> {
     }
   }
 
-  async load(sessionId: string): Promise<RuntimeSessionProjection<SessionView>> {
-    return { sessionId, position: this.view.position, view: structuredClone(this.view) };
+  async load(sessionId: string): Promise<RuntimeSessionRead<SessionView>> {
+    return { sessionId, currentSettingsRevision: 1, position: this.view.position, view: structuredClone(this.view) };
   }
 
   async append(
@@ -250,9 +252,9 @@ test("tool peers and cold recovery use the issuing projection while the guardian
         principal: { type: "user", id: "me" },
         parts: [{ kind: "text", text: "continue" }],
         history: [
-          { role: "user", text: "", parts: [file("old.png")] },
-          { role: "user", text: "", parts: [file("recent.png")] },
-          { role: "assistant", text: "previous" },
+          { id: "old", role: "user", parts: [file("old.png")] },
+          { id: "recent", role: "user", parts: [file("recent.png")] },
+          { id: "answer", role: "assistant", parts: [{ type: "text", text: "previous" }] },
         ],
       },
     }),
@@ -1500,38 +1502,41 @@ test("one fenced actor owns preparation, failure publication and release", async
   assert.equal((await session.load()).position, 2);
 });
 
-test("a superseded owner releases resources without terminalizing its replacement", async () => {
-  const { createSessionRuntime } = await import("../../hosts/fenced/fenced-actor.js");
-  const { TurnAbortError } = await import("./turn-control.js");
-  const session = new StoredRuntimeSession("lost", new MemoryJournal());
-  await session.transition({ at: new Date().toISOString(), commitId: "admit" }, (view) =>
-    admitAndReceive(view, {
-      turnId: "turn",
-      delivery: { deliveryId: "delivery", parts: [], principal: { id: "u", type: "user" } },
-    }),
-  );
-  const controller = new AbortController();
-  let released = 0;
-  const actor = createSessionRuntime({
-    session,
-    owner: { turnId: "turn", attemptEpoch: 1 },
-    open: async () => {
-      controller.abort(new TurnAbortError("ownership-lost"));
-      throw controller.signal.reason;
-    },
-    stream: new SessionUIStream({
-      sessionId: session.sessionId,
-      turnId: "turn",
-      write: (chunk) => assert.equal(chunk.type, "start"),
-    }),
-    release: async () => {
-      released++;
-    },
+for (const source of ["signal", "host"]) {
+  test(`a superseded owner releases resources without terminalizing its replacement (${source})`, async () => {
+    const { createSessionRuntime } = await import("../../hosts/fenced/fenced-actor.js");
+    const { TurnAbortError } = await import("./turn-control.js");
+    const session = new StoredRuntimeSession("lost", new MemoryJournal());
+    await session.transition({ at: new Date().toISOString(), commitId: "admit" }, (view) =>
+      admitAndReceive(view, {
+        turnId: "turn",
+        delivery: { deliveryId: "delivery", parts: [], principal: { id: "u", type: "user" } },
+      }),
+    );
+    const controller = new AbortController();
+    const lost = new TurnAbortError("ownership-lost");
+    let released = 0;
+    const actor = createSessionRuntime({
+      session,
+      owner: { turnId: "turn", attemptEpoch: 1 },
+      open: async () => {
+        if (source === "signal") controller.abort(lost);
+        throw lost;
+      },
+      stream: new SessionUIStream({
+        sessionId: session.sessionId,
+        turnId: "turn",
+        write: (chunk) => assert.equal(chunk.type, "start"),
+      }),
+      release: async () => {
+        released++;
+      },
+    });
+    await assert.rejects(actor.run(controller.signal), (error) => error === lost);
+    assert.equal(released, 1);
+    assert.equal((await session.load()).view.turns.turn?.status, "running");
   });
-  await assert.rejects(actor.run(controller.signal), /ownership-lost/);
-  assert.equal(released, 1);
-  assert.equal((await session.load()).view.turns.turn?.status, "running");
-});
+}
 
 test("a recovered generation and its steering delivery cross one boundary and the old prompt is never rewritten", async () => {
   const session = new StoredRuntimeSession("s", new MemoryJournal());
@@ -1752,6 +1757,7 @@ async function providerRound() {
         event,
         preview,
         {
+          ...manifestsToTools(createInteractionToolManifests()),
           search: { type: "provider", id: "test.search", args: {}, supportsDeferredResults: deferred } as never,
         },
         [],
@@ -1816,12 +1822,23 @@ test("a provider result cannot settle an unknown, duplicate or unrelated call", 
   await assert.rejects(duplicate.run(0, [duplicate.call, duplicate.result, duplicate.result]), /duplicate|twice/i);
 });
 
-for (const arrival of ["queued", "preparation", "sampling", "unanswered approval"])
+for (const arrival of ["queued", "preparation", "sampling", "unanswered approval", "unanswered question"])
   test("deferred provider results precede steering during " + arrival, async () => {
     const { session, writer, run, call } = await providerRound();
     const mixed = arrival === "unanswered approval";
     const write = { type: "tool-call", toolName: "write_file", toolCallId: "write", input: {} };
-    await run(0, mixed ? [call, write] : [call], true);
+    const asking = arrival === "unanswered question";
+    const question = {
+      type: "tool-call",
+      toolName: "ask_user",
+      toolCallId: "ask",
+      input: {
+        questions: [
+          { id: "name", header: "Name", question: "Choose?", options: [{ label: "one", description: "one" }] },
+        ],
+      },
+    };
+    await run(0, asking ? [call, question] : mixed ? [call, write] : [call], true);
     const steer = () =>
       session.transition({ at: new Date().toISOString(), commitId: "steer" }, (view) =>
         admitTurnInput(view, {
@@ -1836,7 +1853,8 @@ for (const arrival of ["queued", "preparation", "sampling", "unanswered approval
     let samples = 0;
     const host = programTestHost({
       bindExecution: async () => ({ execution: writer }),
-      async modelTransport() {
+      async modelTransport(_action, _scope, pending) {
+        assert.deepEqual([...pending], ["provider-tool"]);
         return {
           modelId: "provider",
           settingsRevision: 1,
@@ -1892,14 +1910,31 @@ for (const arrival of ["queued", "preparation", "sampling", "unanswered approval
       reconcileSyntheticEffect: async () => assert.fail(),
     });
     const program = new TurnExecution(session, { turnId: "turn-1", attemptEpoch: 1 }, host);
-    if (mixed) {
-      assert.equal((await program.next()).action.type, "execute-calls");
+    if (mixed || asking) {
+      if (!asking) assert.equal((await program.next()).action.type, "execute-calls");
       assert.equal(driveKernel((await session.load()).view).type, "wait-interaction");
       await steer();
+      assert.equal(sessionCanProgress((await session.load()).view, "turn-1"), true);
+      const prefix = await session.load();
       assert.equal((await program.next()).action.type, "apply-steering");
       const { view } = await session.load();
-      assert.equal(view.interactions["approve-write"]?.outcome, "withdrawn");
-      assert.equal(view.calls.write?.outcome, "rejected");
+      for await (const line of session.streamJournal(prefix.position)) {
+        const frames = [...committedSessionChunks(line, view, "s", "turn-1")];
+        assert.equal(frames.filter((frame) => frame.type === "reset-step").length, 1);
+        assert.ok(
+          frames.some((frame) => frame.type === "tool-input-available" && frame.toolCallId === "provider-tool"),
+        );
+        assert.ok(!frames.some((frame) => frame.type === "tool-input-available" && frame.toolCallId === "ask"));
+        assert.ok(!frames.some((frame) => frame.type === "steering-message"));
+        break;
+      }
+      if (asking) {
+        assert.equal(view.calls.ask?.status, "settled");
+        assert.equal(Object.values(view.interactions)[0]?.status, "settled");
+      } else {
+        assert.equal(view.interactions["approve-write"]?.outcome, "withdrawn");
+        assert.equal(view.calls.write?.outcome, "rejected");
+      }
       assert.equal(view.deliveries.steer?.status, "admitted");
     }
     assert.equal((await program.next()).action.type, "invoke-model");
@@ -1911,8 +1946,9 @@ for (const arrival of ["queued", "preparation", "sampling", "unanswered approval
     assert.equal((await session.load()).view.deliveries.steer?.status, "consumed");
   });
 
-for (const batch of [false, true])
-  test("steering yields to accepted approval at the journal boundary, partial batch=" + batch, async () => {
+for (const sibling of ["none", "approval", "permission-grant"] as const)
+  test("steering yields to accepted approval at the journal boundary, sibling=" + sibling, async () => {
+    const batch = sibling !== "none";
     const session = new StoredRuntimeSession("s", new MemoryJournal());
     const at = new Date().toISOString(),
       principal = { type: "user" as const, id: "u" };
@@ -1927,7 +1963,15 @@ for (const batch of [false, true])
       stepNumber: 0,
       parts: (batch ? ["a", "b"] : ["a"]).map((callId, ordinal) => ({
         type: "call",
-        call: { name: "bash", callId, input: {}, ordinal },
+        call: {
+          name: callId === "b" && sibling === "permission-grant" ? "request_permissions" : "bash",
+          callId,
+          input:
+            callId === "b" && sibling === "permission-grant"
+              ? { permissions: { file_system: { write: ["/workspace/output.txt"] } }, reason: "Write" }
+              : {},
+          ordinal,
+        },
       })),
     });
     const accept = () =>
@@ -1954,12 +1998,20 @@ for (const batch of [false, true])
       async planSyntheticCall(callId) {
         return {
           execution: { callId, action: {}, authority: {}, effectClass: "write", operationId: callId, policy: "policy" },
-          decision: {
-            type: "approval",
-            interactionId: "approval-" + callId,
-            subjectRevision: 1,
-            request: canonicalApprovalRequest("Run Bash?"),
-          },
+          decision:
+            callId === "b" && sibling === "permission-grant"
+              ? {
+                  type: "permission-grant",
+                  interactionId: "approval-b",
+                  subjectRevision: 1,
+                  request: canonicalPermissionGrantRequest("Write?"),
+                }
+              : {
+                  type: "approval",
+                  interactionId: "approval-" + callId,
+                  subjectRevision: 1,
+                  request: canonicalApprovalRequest("Run Bash?"),
+                },
           effectInput: {},
           async execute() {
             invoked.push(callId);
@@ -1983,6 +2035,7 @@ for (const batch of [false, true])
         parts: [{ kind: "text", text: "change" }],
       }),
     );
+    assert.equal(sessionCanProgress((await session.load()).view, "turn-1"), true);
     const boundary = await program.next();
     if (!batch) assert.equal(boundary.type, "recheck");
     else assert.equal((await session.load()).view.interactions["approval-b"]?.outcome, "withdrawn");
@@ -1992,3 +2045,26 @@ for (const batch of [false, true])
     assert.equal((await program.next()).action.type, "apply-steering");
     assert.equal((await session.load()).view.deliveries.steer?.status, "consumed");
   });
+
+test("the same deferred provider call stays open across two local receipts and closes exactly once", async () => {
+  const { session, writer, run, call, result, text } = await providerRound();
+  for (const step of [0, 1]) {
+    const callId = "local-" + step;
+    const local = { type: "tool-call", toolCallId: callId, toolName: "write_file", input: {} };
+    await run(step, step === 0 ? [call, local] : [local], true);
+    await writer.settleCallWithoutExecution({
+      callId,
+      source: "journal-native",
+      outcome: "completed",
+      output: "ok",
+      modelOutput: { type: "text", value: "ok" },
+    });
+    const { view } = await session.load();
+    assert.deepEqual([...pendingProviderCallIds(view, "turn-1")], ["provider-tool"]);
+    assert.deepEqual(driveKernel(view), { type: "invoke-model", turnId: "turn-1", stepNumber: step + 1 });
+  }
+  const closed = await run(2, [result, text]);
+  assert.equal(pendingProviderCallIds(closed, "turn-1").size, 0);
+  assert.equal(driveKernel(closed).type, "complete-turn");
+  assert.equal(JSON.stringify(await projectSessionModelMessages(closed)).split("sdk output").length, 2);
+});

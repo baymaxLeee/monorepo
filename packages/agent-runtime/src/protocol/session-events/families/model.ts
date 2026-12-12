@@ -1,6 +1,7 @@
 import { z } from "zod";
 
-import { conforming, envelopeOf, errorInfo, id, known } from "../common.js";
+import { MODEL_OUTCOMES } from "../catalog.js";
+import { conforming, envelopeOf, errorInfo, id } from "../common.js";
 import type { Envelope, ErrorInfo } from "../envelope.js";
 
 /** What a model run belongs to: a turn, or a context change's summary. */
@@ -63,38 +64,38 @@ export type ModelFact = ModelRequested | ModelStarted | ModelRetried | ModelSett
 
 const attempt = z.number().int().nonnegative();
 
-const owner = conforming<ModelOwner>()(z.union([z.object({ turnId: id }), z.object({ changeId: id })]));
+const owner = conforming<ModelOwner>()(z.union([z.strictObject({ turnId: id }), z.strictObject({ changeId: id })]));
 
 export const modelSchemas = {
   "model.requested": envelopeOf(
     "model.requested",
     conforming<ModelRequestedData>()(
-      z.object({
+      z.strictObject({
         owner,
         modelRunId: id,
         settingsRevision: z.number().int().positive(),
-        continuation: z.object({ reason: z.literal("length"), ordinal: z.number().int().positive() }).optional(),
+        continuation: z.strictObject({ reason: z.literal("length"), ordinal: z.number().int().positive() }).optional(),
       }),
     ),
   ),
   "model.retried": envelopeOf(
     "model.retried",
-    conforming<ModelRetriedData>()(z.object({ attempt, error: errorInfo, modelRunId: id })),
+    conforming<ModelRetriedData>()(z.strictObject({ attempt, error: errorInfo, modelRunId: id })),
   ),
   "model.settled": envelopeOf(
     "model.settled",
     conforming<ModelSettledData>()(
-      z.object({
+      z.strictObject({
         error: errorInfo.optional(),
         finishReason: z.string().optional(),
         generationId: z.string().optional(),
-        outcome: known<ModelOutcome>(),
+        outcome: z.enum(MODEL_OUTCOMES),
         modelRunId: id,
       }),
     ),
   ),
   "model.started": envelopeOf(
     "model.started",
-    conforming<ModelStartedData>()(z.object({ attempt, modelId: z.string(), modelRunId: id })),
+    conforming<ModelStartedData>()(z.strictObject({ attempt, modelId: z.string(), modelRunId: id })),
   ),
 };

@@ -1,10 +1,11 @@
 import { z } from "zod";
 
-import { cause, conforming, envelopeOf, errorInfo, id, known } from "../common.js";
+import { CONTEXT_OUTCOMES } from "../catalog.js";
+import { cause, conforming, envelopeOf, errorInfo, id } from "../common.js";
 import type { Cause, Envelope, ErrorInfo } from "../envelope.js";
 
-/** A context change's kind. Open: `compaction` and `clear` today. */
-export type ContextKind = "compaction" | "clear" | (string & {});
+const contextKinds = ["compaction", "history-selection", "policy-review"] as const;
+export type ContextKind = (typeof contextKinds)[number];
 
 /** The payload of `context.started`: a context change, such as a compaction or clear, begins. */
 export interface ContextStartedData {
@@ -45,23 +46,23 @@ export const contextSchemas = {
   "context.settled": envelopeOf(
     "context.settled",
     conforming<ContextSettledData>()(
-      z.object({
+      z.strictObject({
         changeId: id,
         error: errorInfo.optional(),
-        kind: z.string(),
-        outcome: known<ContextOutcome>(),
-        selects: z.object({ turnId: id }).nullable().optional(),
+        kind: z.enum(contextKinds),
+        outcome: z.enum(CONTEXT_OUTCOMES),
+        selects: z.strictObject({ turnId: id }).nullable().optional(),
       }),
     ),
   ),
   "context.started": envelopeOf(
     "context.started",
     conforming<ContextStartedData>()(
-      z.object({
+      z.strictObject({
         cause: cause.optional(),
         changeId: id,
-        kind: z.string(),
-        trigger: z.object({ inputTokens: z.number().int().nonnegative() }).optional(),
+        kind: z.enum(contextKinds),
+        trigger: z.strictObject({ inputTokens: z.number().int().nonnegative() }).optional(),
         turnId: id.optional(),
       }),
     ),

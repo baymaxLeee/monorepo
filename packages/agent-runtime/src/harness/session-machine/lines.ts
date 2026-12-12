@@ -5,23 +5,21 @@ import { schemaViolation } from "#protocol/session-events/schemas.js";
 import type { SessionView } from "#protocol/session-projection/tables.js";
 
 import { cascade } from "./cascade.js";
-import { toCommitLine, transition, type Transition } from "./commit.js";
-
-export interface CheckedLine {
-  readonly canonical: Transition;
-  readonly line: CommitLine<Fact>;
-}
+import { toRuntimeSessionCommit, transition, type Transition } from "./commit.js";
 
 /**
  * The only semantic publication boundary. Terminal facts first cascade over
  * their still-open descendants, then the resulting line is schema-checked and
  * replayed through the stream checker seeded from the durable projection.
  */
-export function checkedLine(view: SessionView, change: Transition, at: string): CheckedLine {
-  const canonical = transition({ events: cascade(view, change.events), messages: change.messages });
-  const line = toCommitLine(canonical, at);
-  assertSessionLine(view, line);
-  return { canonical, line };
+export function checkedCommit(
+  view: SessionView,
+  change: Transition,
+  input: { readonly at: string; readonly commitId: string },
+) {
+  const commit = toRuntimeSessionCommit(transition(cascade(view, change.events)), input);
+  assertSessionLine(view, commit.line);
+  return commit;
 }
 
 export class SessionLineContractError extends Error {
@@ -39,7 +37,9 @@ export class SessionLineContractError extends Error {
   }
 }
 
-export function assertSessionLine(view: SessionView, line: CommitLine<Fact>) {
-  const violations = createStreamChecker({ seed: view, validate: schemaViolation }).check(line, view.position);
+export function assertSessionLine(view: SessionView, line: CommitLine<Fact>, changed?: SessionView) {
+  const checker = createStreamChecker({ seed: view, validate: schemaViolation, changed });
+  const violations = checker.check(line, view.position);
   if (violations.length) throw new SessionLineContractError(violations);
+  return checker.view;
 }

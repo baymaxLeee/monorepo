@@ -10,6 +10,7 @@ import type { ResponseOutcome } from "./families/response.js";
 import type { SessionOutcome } from "./families/session.js";
 import type { TaskOutcome } from "./families/task.js";
 import type { TurnOutcome } from "./families/turn.js";
+import { isObject } from "./json.js";
 
 /** The family a fact or progress record belongs to: the `family` part of its `family.verb` type. */
 export type Family =
@@ -187,6 +188,13 @@ export function isKnownOutcome(type: TerminalType, outcome: unknown): boolean {
   return typeof outcome === "string" && TERMINAL_OUTCOMES[type].includes(outcome);
 }
 
-export function contentPhase(phase: unknown): "narration" | "reply" {
-  return phase === "reply" ? "reply" : "narration";
+/** The stored journal and live publisher consume the same closed fact vocabulary. */
+export function factEnvelopeViolation(record: unknown) {
+  if (!isObject(record) || typeof record.type !== "string" || !isObject(record.data))
+    return { rule: "envelope", message: "A fact requires a type and an object payload." } as const;
+  const { type, data } = record;
+  if (!isFactType(type)) return { rule: "envelope", message: `Unknown session fact "${type}".` } as const;
+  if (isTerminalType(type) && !isKnownOutcome(type, data.outcome))
+    return { rule: "closed-outcome", message: `${type} has unknown outcome "${String(data.outcome)}".` } as const;
+  return undefined;
 }

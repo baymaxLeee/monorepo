@@ -64,7 +64,7 @@ async function captureContextRange(
   const estimate: SessionModelMessageProjectionOptions = {
     ...options,
     prepareFile: estimateFile,
-    resolveFile: ({ mediaType, filename }) => ({ mediaType, filename, data: new URL("file:runtime-attachment") }),
+    userFileUrl: () => "file:runtime-attachment",
   };
   const latestModelIndex = facts.map((item) => item.role).lastIndexOf("assistant");
   const pending = new Set(
@@ -117,7 +117,7 @@ export class ContextEngine {
       modelId: string;
       settingsRevision: number;
       context: SessionModelContext;
-      claim(id: string): Promise<void>;
+      claim(id: string, phase: "compaction"): Promise<void>;
     },
     signal?: AbortSignal,
     forceCompaction = false,
@@ -161,7 +161,7 @@ export class ContextEngine {
           change.runModel({
             modelId: transport.modelId,
             settingsRevision: transport.settingsRevision,
-            claim: (id) => transport.claim(id),
+            claim: (id) => transport.claim(id, "compaction"),
             invoke,
           }),
         saveCheckpoint: async (next) => {

@@ -1,7 +1,7 @@
 import { nextTurnDelivery } from "../../execution/session/next-input.js";
 import { assertSessionLine } from "../../harness/session-machine/lines.js";
 import { canonicalDigest, freezeJson } from "../../protocol/canonical.js";
-import { advanceSessionView } from "../../protocol/session-projection/fold.js";
+import { emptySessionView } from "../../protocol/session-projection/fold.js";
 import type { SessionView } from "../../protocol/session-projection/index.js";
 import { subjectTurn } from "../../protocol/session-projection/selectors.js";
 import type { RuntimeSessionCommit } from "./storage.js";
@@ -92,8 +92,8 @@ export function projectSessionCommit(
   line: RuntimeSessionCommit["line"],
   checkpoint?: { turnId: string; changeId: string },
 ) {
-  assertSessionLine(previous, line);
-  const { view, changed } = advanceSessionView(previous, line);
+  const changed = emptySessionView();
+  const view = assertSessionLine(previous, line, changed);
   if (checkpoint) {
     const change = view.contextChanges[checkpoint.changeId];
     if (

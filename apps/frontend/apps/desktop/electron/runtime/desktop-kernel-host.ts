@@ -38,7 +38,7 @@ import type { LocalSessionSnapshot } from "../../contracts/bridge.generated";
 import type { InferenceConfig, ReasoningEffort } from "../../contracts/inference.generated";
 import { attachmentDirectory } from "./attachments";
 import { localExecutionEnvironment, localExecutionTools } from "./execution-tools";
-import type { LocalJournal, LocalTurnRecoveryBoundary } from "./journal";
+import type { LocalJournal } from "./journal";
 import { resolveDesktopPlugins } from "./local-plugins";
 import {
   persistRemoteMedia,
@@ -50,6 +50,7 @@ import {
   desktopRecoverySnapshot,
   type DesktopRecoveryCapabilities,
   validateDesktopRecoverySnapshot,
+  restoreDesktopRecoverySnapshot,
 } from "./recovery-snapshot";
 import { relayModel, type RelayCall } from "./relay-model";
 import type { LocalWorkspaces } from "./workspace";
@@ -59,9 +60,10 @@ export interface DesktopKernelHostInput {
   readonly initial: SessionView;
   readonly attemptEpoch: number;
   readonly operation: "delivery" | "regenerate";
-  readonly recoveryBoundary?: TurnRecovery<LocalTurnRecoveryBoundary>;
+  readonly recoveryBoundary?: TurnRecovery<number>;
   readonly preparedCapabilities?: DesktopPreparedCapabilities;
   readonly journal: LocalJournal;
+  latestSettings(): ReturnType<LocalJournal["settings"]>;
   readonly directory: string;
   readonly controlDirectories: readonly string[];
   readonly workspaces: LocalWorkspaces;
@@ -83,6 +85,7 @@ export interface DesktopKernelHostInput {
 }
 
 export interface DesktopPreparedCapabilities {
+  readonly settings: ReturnType<LocalJournal["settings"]>;
   readonly config: InferenceConfig;
   readonly plugins: Awaited<ReturnType<typeof resolveDesktopPlugins>>;
   readonly recoverySnapshot: PersistedTurnRecoverySnapshot;
@@ -171,7 +174,10 @@ export class DesktopKernelHost implements SessionRuntimeHost {
     if (input.preparedCapabilities && input.recoveryBoundary) {
       throw new Error("Desktop Host cannot combine fresh admission capabilities with a recovery boundary");
     }
-    const settings = input.journal.settings(input.sessionSnapshot.id, input.recoveryBoundary?.settingsRevision);
+    if (input.recoveryBoundary) restoreDesktopRecoverySnapshot(input.sessionSnapshot, input.recoveryBoundary.snapshot);
+    const settings = input.recoveryBoundary
+      ? input.journal.settings(input.sessionSnapshot.id, input.recoveryBoundary.settingsRevision)
+      : (input.preparedCapabilities?.settings ?? input.latestSettings());
     const reasoningEffort = (settings.reasoningEffort ?? "none") as ReasoningEffort;
     const config =
       input.preparedCapabilities?.config ?? (await input.config(settings.providerId, reasoningEffort, input.signal));
@@ -189,16 +195,8 @@ export class DesktopKernelHost implements SessionRuntimeHost {
         input.signal,
       ));
     const recoveryCapabilities = { provider: config, plugins: toPersistedTurnPluginSnapshot(snapshot) };
-    if (input.preparedCapabilities) {
-      validateDesktopRecoverySnapshot(
-        input.sessionSnapshot,
-        input.preparedCapabilities.recoverySnapshot,
-        recoveryCapabilities,
-      );
-    }
-    if (input.recoveryBoundary?.provisional) {
-      validateDesktopRecoverySnapshot(input.sessionSnapshot, input.recoveryBoundary.snapshot, recoveryCapabilities);
-    }
+    const admitted = input.preparedCapabilities?.recoverySnapshot ?? input.recoveryBoundary?.snapshot;
+    if (admitted) validateDesktopRecoverySnapshot(input.sessionSnapshot, admitted, recoveryCapabilities);
     if (!frozenPluginSnapshot)
       input.journal.saveTurnPluginSnapshot({
         sessionId: input.sessionSnapshot.id,
@@ -276,15 +274,6 @@ export class DesktopKernelHost implements SessionRuntimeHost {
     const staticManifests = [...portable.manifests, ...media];
     const catalog = buildAgentToolRouter([...staticManifests, ...executionManifests], pluginSet.manifests);
     const initialView = input.initial;
-    const expectedProvider = input.recoveryBoundary?.snapshot.execution.providerBinding;
-    if (
-      expectedProvider &&
-      (expectedProvider.id !== config.providerId ||
-        expectedProvider.model !== config.model ||
-        expectedProvider.contextWindow !== config.contextWindow ||
-        expectedProvider.maxOutputTokens !== config.maxOutputTokens)
-    )
-      throw new Error("Desktop recovery provider binding changed after admission");
     const instructions = prepareTurnInstructions(
       {
         modelInstructions: config.instructions,
@@ -339,6 +328,8 @@ export class DesktopKernelHost implements SessionRuntimeHost {
     return {
       model: this.#model,
       modelId: this.#config.model,
+      providerId: this.#settings.providerId,
+      reasoningEffort: this.#settings.reasoningEffort ?? "none",
       limits: this.#config,
       instructions: this.#instructions,
       settingsRevision: this.#settings.revision,
@@ -346,30 +337,25 @@ export class DesktopKernelHost implements SessionRuntimeHost {
     };
   }
 
-  async prepareModel(view: SessionView, revision: number | undefined, runSignal: AbortSignal) {
-    const settings = this.#input.journal.settings(this.#input.sessionSnapshot.id, revision);
-    const reasoningEffort = (settings.reasoningEffort ?? "none") as ReasoningEffort;
-    if (this.#settings.revision !== settings.revision) {
-      const config = await this.#input.config(settings.providerId, reasoningEffort, runSignal);
+  async prepareModel(view: SessionView, revision: number, runSignal: AbortSignal) {
+    const cached = this.#input.latestSettings();
+    const settings =
+      cached.revision === revision ? cached : this.#input.journal.settings(this.#input.sessionSnapshot.id, revision);
+    if (
+      settings.providerId !== this.#settings.providerId ||
+      settings.model !== this.#settings.model ||
+      settings.reasoningEffort !== this.#settings.reasoningEffort
+    ) {
+      const config = await this.#input.config(
+        settings.providerId,
+        (settings.reasoningEffort ?? "none") as ReasoningEffort,
+        runSignal,
+      );
       assertFrozenDesktopProvider(settings, config);
       this.#config = config;
       this.#model = relayModel(this.#config, this.#input.call);
-      this.#settings = settings;
-      this.#input.emit(
-        {
-          type: "data-session-settings",
-          data: {
-            providerId: settings.providerId,
-            reasoningEffort,
-            authorizationMode: settings.authorizationMode,
-            settingsRevision: settings.revision.toString(),
-            effectiveAt: "current-step",
-          },
-          transient: true,
-        } as UIMessageChunk,
-        "settings-current-step",
-      );
     }
+    this.#settings = settings;
     const environment = this.environment(settings.revision);
     this.#instructions = buildInstructionPlan({
       modelInstructions: this.#config.instructions,
@@ -436,7 +422,6 @@ export class DesktopKernelHost implements SessionRuntimeHost {
       ...binding,
       snapshot: desktopRecoverySnapshot(
         this.#input.sessionSnapshot,
-        settings,
         this.#input.operation,
         {
           provider: this.#config,

@@ -1,4 +1,4 @@
-import { createModelApprovalReviewer } from "@repo/agent-runtime";
+import { createModelApprovalReviewer } from "@repo/agent-runtime/testing";
 import { describe, expect, it } from "vitest";
 
 import type { InferenceRequest } from "../contracts/inference.generated";

@@ -1,7 +1,9 @@
 import {
   canonicalDigest,
+  TurnAbortError,
   RuntimeTurnAttemptOwnershipConflictError,
   SessionUIStream,
+  SessionRecovery,
   AgentTreeController,
   normalizePersistedTurnPluginSnapshot,
   createSessionRuntime,
@@ -23,10 +25,14 @@ import {
   attachPlatformMcpCredential,
   bindTurnPluginGrants,
 } from "../../../infrastructure/clients/plugin-capabilities.js";
-import { renewTurnCapabilities } from "../../../infrastructure/clients/step-provider.js";
+import {
+  matchesModel,
+  renewTurnCapabilities,
+  resolveStepProvider,
+} from "../../../infrastructure/clients/step-provider.js";
 import { logger } from "../../../infrastructure/observability/logger.js";
-import { NotFoundError, RequestError } from "../../errors.js";
-import { publishModelRunSettings, trackModelRunSettings, type ModelRunSettings } from "../../model-run-settings.js";
+import { ConflictError, NotFoundError, RequestError } from "../../errors.js";
+import { publishModelRunSettings, trackModelRunSettings } from "../../model-run-settings.js";
 import { quotaFailureMessage } from "../../quota-errors.js";
 import {
   getSessionRecord,
@@ -38,7 +44,6 @@ import {
   submitSessionInteractionResponse,
 } from "../../session-runtime.js";
 import { chatDataSchemas, chatMessageMetadataSchema } from "../chat-ui-schema.js";
-import type { ContextCategoryId } from "../context/context-snapshot.js";
 import {
   activatedSkillNameFromParts,
   authorizedUserFilePart,
@@ -60,13 +65,12 @@ import type { RuntimeProviderCapability, TurnCapabilities } from "./capabilities
 import { CloudKernelHost } from "./cloud-kernel-host.js";
 import { delegationRootSessionId, listDelegatedTaskWork, delegatedParent } from "./delegation.js";
 import { abortRun, cancelRun, registerRunController, releaseRun } from "./lease.js";
-import type { RunLeaseToken } from "./ownership.js";
+import { assertRunLease, type RunLeaseToken } from "./ownership.js";
 import {
   listPendingSessions,
   currentModelRunSettings,
   bootCloudTurn,
   claimCloudTurnRecovery,
-  prepareClaimedTurnRecovery,
   settleInterruptedTurnRecovery,
   claimSessionTurn,
   getAgentRunById,
@@ -82,7 +86,6 @@ import {
 } from "./physical.js";
 
 export interface RunAgentInput {
-  reasoningEffort: ReasoningEffort;
   /** Frozen upper-host capabilities for exactly this admitted Turn. */
   capabilities: TurnCapabilities;
   trigger: "submit-message" | "regenerate-message";
@@ -93,20 +96,14 @@ export interface RunAgentInput {
 
 function cloudRecoverySnapshot(input: {
   readonly operation: Exclude<AgentRunOperation, "recovery">;
-  readonly reasoningEffort: string;
-  readonly authorizationMode: AuthorizationMode;
   readonly capabilities: TurnCapabilities;
   readonly activeSkillName: string | null;
 }): PersistedTurnRecoverySnapshot {
   return {
-    schemaVersion: 1,
     execution: {
       operation: input.operation === "regenerate-message" ? "regenerate" : "delivery",
-      reasoningEffort: input.reasoningEffort,
-      authorizationMode: input.authorizationMode,
       pluginActivations: input.capabilities.plugins.plugins.map(({ activation }) => activation),
       contextSourceDigest: cloudContextSourceDigest(input.capabilities),
-      skills: input.capabilities.skills.map(({ id, name, description }) => ({ id, name, description })),
       activeSkillName: input.activeSkillName,
       clientCapabilities: input.capabilities.client,
       instructions: null,
@@ -173,12 +170,9 @@ export async function wakeCloudSession(sessionId: string, toolCatalog: ToolCatal
   const boot = await bootCloudTurn(
     sessionId,
     async (session) => {
-      const providerId = session.providerId;
-      const capabilities = await authorize(providerId);
+      const capabilities = await authorize(session);
       const snapshot = cloudRecoverySnapshot({
         operation: "submit-message",
-        reasoningEffort: session.reasoningEffort,
-        authorizationMode: session.authorizationMode as AuthorizationMode,
         capabilities,
         activeSkillName: null,
       });
@@ -186,10 +180,10 @@ export async function wakeCloudSession(sessionId: string, toolCatalog: ToolCatal
     },
     (turnId) => wakeSessionTurn(turnId, toolCatalog),
   );
-  if (boot) await launchQueuedTurn(boot.claim, boot.prepared.capabilities, toolCatalog);
+  if (boot) await launchAdmittedTurn(boot.claim, boot.prepared.capabilities, toolCatalog);
 
-  async function authorize(providerId: string) {
-    if (inherited?.provider.id === providerId) return inherited;
+  async function authorize(selected: Parameters<typeof matchesModel>[1]) {
+    if (inherited && matchesModel(inherited.provider, selected)) return inherited;
     const parent = await delegatedParent(sessionId);
     const source = parent?.sessionId ?? sessionId;
     const turnId = (await runtimeSession(source).load()).view.session.latestTurnId;
@@ -197,9 +191,10 @@ export async function wakeCloudSession(sessionId: string, toolCatalog: ToolCatal
     const boundary = await latestTurnRecoveryBoundary(source, turnId);
     const renewed = await renewTurnCapabilities(
       await delegationRootSessionId(sessionId),
-      providerId,
+      selected.providerId,
       boundary.snapshot.execution.pluginActivations,
     );
+    if (!matchesModel(renewed.provider, selected)) throw new Error("Queued provider differs from Session settings");
     return inherited ? { ...renewed, client: inherited.client } : renewed;
   }
 }
@@ -327,11 +322,10 @@ function assertUserSubmissionParts(message: AnyUIMessage): void {
 export async function createAgentRunResponse(
   sessionId: string,
   uiMessagesInput: unknown[],
-  input: Omit<RunAgentInput, "reasoningEffort"> & Pick<Parameters<typeof claimSessionTurn>[0], "principal" | "source">,
+  input: RunAgentInput & Pick<Parameters<typeof claimSessionTurn>[0], "principal" | "source">,
   toolCatalog: ToolCatalog,
 ): Promise<Response> {
-  const provider = input.capabilities.provider;
-  if ((provider.providerKind ?? "chat") !== "chat") {
+  if ((input.capabilities.provider.providerKind ?? "chat") !== "chat") {
     throw new RequestError("selected provider is not a chat model provider");
   }
 
@@ -373,11 +367,13 @@ export async function createAgentRunResponse(
     },
   );
   const activeSkillName = submittedUser ? activatedSkillNameFromParts(submittedUser.parts) : null;
+  const capabilities = {
+    ...input.capabilities,
+    provider: await resolveStepProvider(sessionId, session, input.capabilities.provider),
+  };
   const recoverySnapshot = cloudRecoverySnapshot({
     operation,
-    reasoningEffort: session.reasoningEffort,
-    authorizationMode: session.authorizationMode as AuthorizationMode,
-    capabilities: input.capabilities,
+    capabilities,
     activeSkillName,
   });
   const claim = await claimSessionTurn({
@@ -405,35 +401,30 @@ export async function createAgentRunResponse(
       input.capabilities.client?.uiAgent === "ui-sdk",
     );
   }
-  const response = await executeClaimedAgentRunResponse({
-    provider,
-    claim,
-    input: { ...input, reasoningEffort: claim.modelRunSettings.reasoningEffort },
-    toolCatalog,
-  });
+  const liveStream = await launchAdmittedTurn(claim, capabilities, toolCatalog);
+  const response = activeRunStreamResponse(liveStream);
   response.headers.set("x-agent-run-started-at", claim.startedAt);
   return response;
 }
 
 interface ClaimedAgentRunExecution {
-  provider: RuntimeProviderCapability;
   claim: ClaimedSessionTurn;
-  input: RunAgentInput;
+  capabilities: TurnCapabilities;
+  signal: AbortSignal;
   toolCatalog: ToolCatalog;
   resume?: {
     boundary: Extract<CloudRecoveryClaim, { state: "claimed" }>["boundary"];
   };
 }
 
-async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecution): Promise<Response> {
-  const { provider, claim, input, toolCatalog } = execution;
+/** The producer runs independently of HTTP readers, including on a wake with no subscriber. */
+function startClaimedAgentRun(execution: ClaimedAgentRunExecution) {
+  const { claim, capabilities, toolCatalog, signal: runSignal } = execution;
+  const { provider } = capabilities;
   const { session } = claim;
-  const { authorizationMode } = claim.recoverySnapshot.execution;
   const runId = claim.token.runId;
   const leaseToken = claim.token;
   const recoveryBoundary = execution.resume?.boundary;
-  const liveStream = registerActiveRunStream(session.id, runId, leaseToken.attemptEpoch);
-  const runSignal = registerRunController(leaseToken);
   const kernelSession = runtimeSession(session.id);
   const owner = { turnId: runId, attemptEpoch: Number(leaseToken.attemptEpoch) };
   const { recoverySnapshot } = claim;
@@ -459,11 +450,12 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
         open: async ({ processes, resources, initial }) => {
           const modelRunSettings = trackModelRunSettings(claim.modelRunSettings);
           resources.defer(() => modelRunSettings.close());
+          modelRunSettings.subscribe((settings) => writer.write(SessionUIStream.settingsChunk(settings, "next-step")));
           const frozenPlugins = await readAgentRunPluginSnapshot(leaseToken);
           const resolvedPlugins = await resolveTurnPluginSnapshot(
             frozenPlugins,
-            input.capabilities.plugins.plugins.map(({ activation }) => activation),
-            async () => input.capabilities.plugins,
+            capabilities.plugins.plugins.map(({ activation }) => activation),
+            async () => capabilities.plugins,
           );
           const pluginSnapshot = bindTurnPluginGrants(
             attachPlatformMcpCredential(resolvedPlugins, getServerSettings()),
@@ -473,36 +465,22 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
           const delegation = cloudAgentTree(toolCatalog).tools(
             { sessionId: session.id, turnId: runId, attemptEpoch: Number(leaseToken.attemptEpoch) },
             kernelSession,
-            (id) => wakeCloudSession(id, toolCatalog, input.capabilities),
+            (id) => wakeCloudSession(id, toolCatalog, capabilities),
           );
-          const emitSettings = (settings: ModelRunSettings, effectiveAt: "next-step" | "current-step") =>
-            writer.write({
-              type: "data-session-settings",
-              transient: true,
-              data: {
-                providerId: settings.providerId,
-                reasoningEffort: settings.reasoningEffort,
-                authorizationMode: settings.authorizationMode,
-                settingsRevision: settings.revision.toString(),
-                effectiveAt,
-              },
-            });
-          modelRunSettings.subscribe((settings) => emitSettings(settings, "next-step"));
           publishModelRunSettings(await currentModelRunSettings(leaseToken));
           return CloudKernelHost.create({
             initial,
             processes,
             lease: leaseToken,
-            provider,
-            capabilities: input.capabilities,
-            authorizationMode,
-            modelRunSettings: claim.modelRunSettings,
+            capabilities,
+            initialSettings: claim.modelRunSettings,
+            latestSettings: () => modelRunSettings.snapshot(),
             capturedSettings: (settings) => {
+              if (settings.revision > modelRunSettings.snapshot().revision) publishModelRunSettings(settings);
               providers.set(Number(settings.revision), settings.providerId);
-              emitSettings(settings, "current-step");
             },
             pluginSnapshot,
-            instructionInput: loadInstructionContext(input.capabilities.memories),
+            instructionInput: loadInstructionContext(capabilities.memories),
             activeSkillName,
             delegation,
             toolCatalog,
@@ -526,7 +504,7 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
             emitContextCompaction: (event) =>
               writer.write({ type: "data-context-compaction", data: event, transient: true }),
             expectedContextGeneration: recoveryBoundary?.provisional ? undefined : recoveryBoundary,
-            persistModelRunBoundary: ({ modelRunId, binding, provider, settings, instructions }) =>
+            persistModelRunBoundary: ({ modelRunId, binding, provider, instructions }) =>
               persistTurnRecoveryBoundary(leaseToken, {
                 sessionId: session.id,
                 ...binding,
@@ -536,7 +514,6 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
                   execution: {
                     ...recoverySnapshot.execution,
                     instructions,
-                    authorizationMode: settings.authorizationMode,
                     providerBinding: providerResumeBinding(provider),
                   },
                 },
@@ -554,32 +531,30 @@ async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecutio
             ? { status: "failed", error: result.error.message }
             : { status: "completed" },
       );
-      await wakeCloudSession(session.id, toolCatalog, input.capabilities).catch((error) =>
+      await wakeCloudSession(session.id, toolCatalog, capabilities).catch((error) =>
         logger.error({ err: error, sessionId: session.id, runId }, "queued Session Turn dispatch failed"),
       );
     },
     onError: describeStreamError,
   });
-  const response = activeRunStreamResponse(liveStream);
+  const liveStream = registerActiveRunStream(session.id, runId, leaseToken.attemptEpoch);
   void liveStream
     .consume(uiStream, (error) => {
       abortRun(leaseToken, error);
     })
     .catch((error) => logger.error({ err: error }, "Kernel UI stream consumption failed"))
     .finally(() => releaseActiveRunStream(liveStream));
-  return response;
+  return liveStream;
 }
 
 export interface WakeSessionTurnDependencies {
   claim: typeof claimCloudTurnRecovery;
-  prepare: typeof prepareClaimedTurnRecovery;
   resume: typeof resumeClaimedAgentRun;
   settleInterrupted: typeof settleInterruptedTurnRecovery;
 }
 
 const wakeSessionTurnDefaults: WakeSessionTurnDependencies = {
   claim: claimCloudTurnRecovery,
-  prepare: prepareClaimedTurnRecovery,
   resume: resumeClaimedAgentRun,
   settleInterrupted: settleInterruptedTurnRecovery,
 };
@@ -591,8 +566,7 @@ export async function wakeSessionTurn(
 ) {
   const claim = await deps.claim(runId);
   if (claim?.state === "claimed") {
-    const prepared = await deps.prepare(claim);
-    void deps.resume(prepared, toolCatalog).catch((error) => logger.error({ err: error, runId }, "Turn wake failed"));
+    void deps.resume(claim, toolCatalog).catch((error) => logger.error({ err: error, runId }, "Turn wake failed"));
   } else if (claim?.state === "interrupted") {
     try {
       await deps.settleInterrupted(claim);
@@ -602,31 +576,11 @@ export async function wakeSessionTurn(
   }
 }
 
-async function launchQueuedTurn(claim: ClaimedSessionTurn, capabilities: TurnCapabilities, toolCatalog: ToolCatalog) {
+async function launchAdmittedTurn(claim: ClaimedSessionTurn, capabilities: TurnCapabilities, toolCatalog: ToolCatalog) {
   try {
-    const response = await executeClaimedAgentRunResponse({
-      provider: capabilities.provider,
-      claim,
-      input: {
-        reasoningEffort: claim.modelRunSettings.reasoningEffort,
-        capabilities,
-        trigger: "submit-message",
-        expectedRevision: claim.historyRevision,
-        requestId: `queued-${claim.token.runId}`,
-      },
-      toolCatalog,
-    });
-    void response
-      .arrayBuffer()
-      .catch((error) =>
-        logger.error(
-          { err: error, sessionId: claim.session.id, runId: claim.token.runId },
-          "queued Session Turn stream drain failed",
-        ),
-      );
+    return startClaimedAgentRun({ claim, capabilities, signal: registerRunController(claim.token), toolCatalog });
   } catch (error) {
-    await settleSessionTurnAttempt(claim.token, { status: "failed", error }).catch(() => undefined);
-    await releaseRun(claim.token).catch(() => undefined);
+    await closeClaimOnError(claim.token, error);
     throw error;
   }
 }
@@ -665,32 +619,35 @@ function providerResumeBinding(provider: RuntimeProviderCapability) {
 }
 
 export interface ClaimedRecoveryDependencies {
+  register: typeof registerRunController;
+  assertLease: typeof assertRunLease;
   getSession: typeof getSessionRecord;
   getRun: typeof getAgentRunById;
   renewCapabilities(
     boundary: Pick<TurnRecoveryBoundary, "snapshot" | "sessionId">,
-    token: RunLeaseToken,
+    signal: AbortSignal,
   ): Promise<TurnCapabilities>;
-  execute(execution: ClaimedAgentRunExecution): Promise<Pick<Response, "arrayBuffer">>;
-  fail(token: RunLeaseToken, error: unknown): Promise<void>;
+  start(execution: ClaimedAgentRunExecution): void;
+  settle: typeof settleSessionTurnAttempt;
   release(token: RunLeaseToken): Promise<void>;
 }
 
 const claimedRecoveryDefaults: ClaimedRecoveryDependencies = {
+  register: registerRunController,
+  assertLease: assertRunLease,
   getSession: getSessionRecord,
   getRun: getAgentRunById,
-  renewCapabilities: async (boundary) => {
+  renewCapabilities: async (boundary, signal) => {
     const ownerSessionId = await delegationRootSessionId(boundary.sessionId);
     return renewTurnCapabilities(
       ownerSessionId,
       boundary.snapshot.execution.providerBinding.id,
       boundary.snapshot.execution.pluginActivations,
+      signal,
     );
   },
-  execute: executeClaimedAgentRunResponse,
-  fail: async (token, error) => {
-    await settleSessionTurnAttempt(token, { status: "failed", error });
-  },
+  start: startClaimedAgentRun,
+  settle: settleSessionTurnAttempt,
   release: releaseRun,
 };
 
@@ -701,67 +658,93 @@ export async function resumeClaimedAgentRun(
   toolCatalog: ToolCatalog,
   deps: ClaimedRecoveryDependencies = claimedRecoveryDefaults,
 ): Promise<void> {
-  const { boundary, token } = recovery;
+  const { token, boundary, modelRunSettings } = recovery;
+  let signal: AbortSignal | undefined;
   try {
+    signal = deps.register(token);
+    await deps.assertLease(token);
+    signal.throwIfAborted();
     const execution = boundary.snapshot.execution;
     if (!boundary.provisional && boundary.compactorVersion !== RUNTIME_CONTEXT_PROJECTION_VERSION) {
       throw new Error("turn recovery compactor version no longer matches its recovery boundary");
     }
-    if (!REASONING_EFFORTS.has(execution.reasoningEffort as ReasoningEffort)) {
+    if (
+      modelRunSettings.revision !== boundary.settingsRevision ||
+      !matchesModel(execution.providerBinding, modelRunSettings)
+    )
+      throw new Error("turn recovery provider binding differs from the captured settings revision");
+    if (!REASONING_EFFORTS.has(modelRunSettings.reasoningEffort)) {
       throw new Error("turn recovery contains an invalid reasoning effort");
     }
-    if (!AUTHORIZATION_MODES.has(execution.authorizationMode)) {
+    if (!AUTHORIZATION_MODES.has(modelRunSettings.authorizationMode)) {
       throw new Error("turn recovery contains an invalid authorization mode");
     }
     const [session, renewedCapabilities, run] = await Promise.all([
       deps.getSession(boundary.sessionId),
-      deps.renewCapabilities(boundary, token),
+      deps.renewCapabilities(boundary, signal),
       deps.getRun(token.runId),
     ]);
+    signal.throwIfAborted();
     const capabilities: TurnCapabilities = {
       ...renewedCapabilities,
       ...(execution.clientCapabilities ? { client: execution.clientCapabilities } : {}),
     };
-    if (cloudContextSourceDigest(capabilities) !== execution.contextSourceDigest) {
-      throw new Error("turn recovery context capabilities changed after the attempt was admitted");
-    }
-    const provider = capabilities.provider;
     if (!run || run.sessionId !== boundary.sessionId) {
       throw new Error("turn recovery run no longer matches its recovery boundary");
     }
-    if (canonicalDigest(providerResumeBinding(provider)) !== canonicalDigest(execution.providerBinding)) {
-      throw new Error("turn recovery provider binding changed after the attempt was admitted");
-    }
-    const response = await deps.execute({
-      provider,
+    if (run.status === "cancelling") throw new TurnAbortError("user-cancelled");
+    SessionRecovery.validateCapabilities(boundary.snapshot, {
+      contextSourceDigest: cloudContextSourceDigest(capabilities),
+      providerBinding: providerResumeBinding(capabilities.provider),
+    });
+    deps.start({
+      capabilities,
+      signal,
       claim: {
         acquired: true,
         session,
         token,
         startedAt: run.startedAt,
-        modelRunSettings: recovery.modelRunSettings,
+        modelRunSettings,
         historyRevision: boundary.historyRevision,
         recoverySnapshot: boundary.snapshot,
-      },
-      input: {
-        reasoningEffort: execution.reasoningEffort as ReasoningEffort,
-        capabilities,
-        trigger: execution.operation === "regenerate" ? "regenerate-message" : "submit-message",
-        expectedRevision: boundary.historyRevision,
-        requestId: `recovery-${token.runId}-${token.attemptEpoch.toString()}`,
       },
       toolCatalog,
       resume: { boundary },
     });
-    await response.arrayBuffer();
   } catch (error) {
-    await deps
-      .fail(token, error)
-      .catch((finishError) =>
-        logger.error({ err: finishError, runId: token.runId }, "failed to terminalize recovered run"),
-      );
-    await deps.release(token).catch(() => undefined);
-    throw error;
+    await closeClaimOnError(token, signal?.aborted ? signal.reason : error, deps);
+  }
+}
+
+/** Before the actor opens, the claimant already owns cancellation and lease cleanup. */
+async function closeClaimOnError(
+  token: RunLeaseToken,
+  error: unknown,
+  deps: Pick<ClaimedRecoveryDependencies, "settle" | "release"> = claimedRecoveryDefaults,
+) {
+  try {
+    if (
+      error instanceof RuntimeTurnAttemptOwnershipConflictError ||
+      (error instanceof ConflictError && error.code === "run_lease_lost") ||
+      (error instanceof TurnAbortError && error.kind === "ownership-lost")
+    )
+      return;
+    if (!(error instanceof TurnAbortError && error.kind === "user-cancelled")) {
+      try {
+        await deps.settle(token, { status: "failed", error });
+      } catch (settlementError) {
+        // Stop can acquire the row lock just before failure settlement.
+        if (!(settlementError instanceof TurnAbortError && settlementError.kind === "user-cancelled"))
+          throw settlementError;
+        await deps.settle(token, { status: "cancelled", reason: settlementError.kind });
+        return;
+      }
+      throw error;
+    }
+    await deps.settle(token, { status: "cancelled", reason: error.kind });
+  } finally {
+    await deps.release(token);
   }
 }
 
@@ -871,10 +854,7 @@ export interface SessionContextView {
   usedTokens: number;
   estimated: boolean;
   compacted: boolean;
-  categories: Array<{
-    id: ContextCategoryId;
-    tokens: number;
-  }>;
+  categories: SessionContextSnapshot["categories"];
 }
 
 export async function getSessionContext(sessionId: string): Promise<{ context: SessionContextView | null }> {

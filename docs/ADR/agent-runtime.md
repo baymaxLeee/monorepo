@@ -67,9 +67,11 @@ Turn 是一次用户需求到最终回复的逻辑边界；它在审批、客户
 - [ActiveTurn](../../packages/agent-runtime/src/execution/session/active-turn.ts) 通过 `callPolicySettingsRevision` 取得签发 Call 时的设置版本。
 - [工具编排器](../../packages/agent-runtime/src/tools/orchestrator.ts) 在规划执行时读取 journal 中仍有效且作用域匹配的授权。审批恢复要校验冻结的计划与授权条件。
 
-设置修改影响后续采样。已签发的 Call 不得因用户切换授权模式而获得更宽的权限。
+Session 只为实际变化的设置创建版本。首次受理、队列领取和采样切换都要求授权凭据的 provider ID 与模型名匹配所选版本。宿主在写入受理快照前取得匹配的凭据，恢复时核验原版本和冻结的绑定。内核在读取日志位置的同一快照中取得 Session 的设置版本。新采样按该版本复用模型绑定，重试沿用签发版本。通知延迟时，宿主按缺失的版本读取配置。
 
-一个 ModelRun 可以有多个并行 Call。调度遵守 manifest 的并行性与副作用声明；默认工具独占，只有明确声明的只读调用共享 admission。等待审批的调用不授权其他调用，也不让下一 ModelRun 越过未结算的调用。
+宿主收到新版本时通过 `SessionUIStream` 通知下一步生效。跨过中间版本后即使设置值又相同，仍按新版本通知。共享内核在 ModelRun 的恢复边界持久化后才发布本次采样使用的版本。迟到的同版本通知不得再次显示为待生效。已签发的 Call 不得因用户切换授权模式而获得更宽的权限。
+
+一个 ModelRun 可以有多个并行 Call。调度遵守 manifest 的并行性与副作用声明；默认工具独占，只有明确声明的只读调用共享 admission。审批仅授权对应的调用。纠偏输入与已批准调用或未返回的服务端工具并存时，内核先撤回尚未答复的本地交互和对应调用，保留输入。已批准的工作和服务端回执完成后，同一输入只消费一次。预算等待仍需显式解除。
 
 ### 受保护的现有产品能力
 
@@ -91,7 +93,7 @@ PostgreSQL/SQLite journal 是唯一可重建事实源。Desktop 删除会话树�
 
 journal 每个位置只保存一个原子 `CommitLine<Fact>`；不存在 `ProgressLine`、`content.delta`、`call.input` 或 `call.progress` 并行协议。实时 text/reasoning/tool-input delta 由 AI SDK `UIMessageChunk` stream 和 `ActiveStreamProjection` 拥有，可以在订阅断开后从当前 materialized live snapshot 重接，但不能参与语义恢复。完成的 ContentPart、CallResult、Interaction 和 Delivery 才进入 journal。
 
-Turn 受理事务同时写入 Delivery、Turn、首次 physical attempt 和去密的 `recoverySnapshot`。快照冻结 provider binding、插件选择、客户端能力及上下文来源摘要。摘要涵盖 skills、memory、媒体、客户端能力与插件配置，排除 resolver 每次签发的身份及临时凭据。`session_turn_plugin_snapshots` 由首次准备宿主的 owner 写入。接管者重取凭据并核对 manifest、activation 和 binding，漂移时中止。只有受理快照时，接管者可以完成宿主准备。每个 Turn 只有一个当前完整恢复边界，记录来源 attempt、journal 前缀、上下文绑定及关联的 ModelRun。首次采样或 Effect 前必须完成边界校验。模型响应在一个提交内写入正文、Call 与结算事实，本地 Call 在宿主 I/O 前先提交 Attempt 和 Effect。
+Turn 受理事务同时写入 Delivery、Turn、首次 physical attempt 和去密的 `recoverySnapshot`。快照冻结 provider binding、插件选择、客户端能力及上下文来源摘要。推理强度和授权模式由关联的设置版本确定。快照不另存技能清单。摘要涵盖 skills、memory、媒体、客户端能力与插件配置，排除 resolver 每次签发的身份及临时凭据。`session_turn_plugin_snapshots` 由首次准备宿主的 owner 写入。接管者重取凭据并核对 manifest、activation 和 binding，漂移时中止。只有受理快照时，接管者可以完成宿主准备。每个 Turn 只有一个当前完整恢复边界，记录来源 attempt、journal 前缀、上下文绑定及关联的 ModelRun。首次采样或 Effect 前必须完成边界校验。模型响应在一个提交内写入正文、Call 与结算事实，本地 Call 在宿主 I/O 前先提交 Attempt 和 Effect。
 
 - 完整模型输入但未产生语义输出，可以显式重新采样；
 - ToolCall 已持久化但未启动，可以重新进入 policy/executor；
@@ -106,7 +108,7 @@ Turn 受理事务同时写入 Delivery、Turn、首次 physical attempt 和去�
 
 工作区由同一会话树的成员共享。Cloud 宿主等最后一个成员退出后才冻结工作区。代际和接管规则见[会话生命周期](session-runtime.md)。
 
-子任务设置 `fork_turns=all` 时，首次 Delivery 从 `child.opened` 之前的父会话 journal 前缀导入历史。延迟调度和崩溃恢复使用同一个位置。
+子任务设置 `fork_turns=all` 时，首次 Delivery 从 `child.opened` 之前的父会话 journal 前缀导入历史。导入消息以唯一的 `id` 和结构化 `parts` 保存。延迟调度和崩溃恢复使用同一个位置。
 
 `settleOwnedTurn` 在一笔事务中写入 Turn 终态和 physical attempt 终态，并校验当前执行权。投影位置已变化时，完成动作重新读取 journal。活动 physical attempt 从位置 `P` 的一致快照启动有序 stream，先发布该快照，再由共享 `SessionCommitPublisher` 从 `P` 起读取 journal；每条 line 按自身位置折叠出唯一 post-commit view 后发布，不能依赖写入该 line 的 `RuntimeSession` 对象通知。`publishedState` 在每次决策前等待 publisher 覆盖其读取的 journal 前缀，等待 Interaction 的唤醒发生在同一 line 发布之后；正常结束也要先发布最终前缀再写 `finish`。PostgreSQL `LISTEN/NOTIFY` 与 Desktop `EventTarget` 只是低延迟唤醒提示，按位置补读和有界重查负责丢失最后一条提示后的恢复。旧 attempt 释放 publisher 后不得发布 replacement attempt 的 line。stream/telemetry 发布失败不能把已经 durable 的 append 重新报告为失败。
 
@@ -124,7 +126,7 @@ canonical journal 与 bounded model projection 分离。每次 ModelRun 从权�
 
 恢复已有完整边界时，[prepareTurnInstructions](../../packages/agent-runtime/src/context/instructions/turn.ts) 要求指令快照存在且渲染后的摘要一致。任一条件不满足即拒绝恢复。[恢复测试](../../packages/agent-runtime/src/context/instructions/efficiency.test.ts)覆盖快照缺失与模型指令漂移。工具的参数、使用条件与生命周期由唯一 manifest 维护。工作区内容、工具输出、记忆和检索结果都作为数据处理。
 
-共享 Runtime 按消费顺序从 Session journal 生成模型历史。每条 Delivery 和每次 ModelRun 都有独立的历史位置，同一次 ModelRun 的工具调用与冻结的模型结果一起进入历史。正常采样、崩溃恢复和压缩都读这份历史。检查点记录实际覆盖的最后一项、前缀摘要和生成配置。写入与恢复时都核对前缀，追加在后面的输入继续保留。checkpoint replay 先用不读取文件字节的轻量投影和 token budget 选出有界 user suffix，再只对入选项调用 Host file hydration；未入选或已不可用的旧附件不能拖垮当前恢复。Cloud 和 Desktop 提供附件读取与存储。 `ContextEngine` 为同一 ModelRun 的工具保留一次选定的消息。接管者从签发前的 journal 前缀和同一检查点只读重建，不触发新压缩。审批审查从尚未被检查点覆盖的原始记录确定发言者，历史摘要不能证明用户授权。
+共享 Runtime 按消费顺序从 Session journal 生成模型历史。每条 Delivery 和每次 ModelRun 都有独立的历史位置，同一次 ModelRun 的工具调用与冻结的模型结果一起进入历史。尚未结算的服务端工具按 journal 的 Call 身份跨多轮本地工具执行保持开放。混合调用只拆分同一响应内已返回的结果。跨审批或跨步骤返回的服务端结果保留原调用的执行方、回执位置与顺序。压缩保留签发步骤，构造模型请求时禁止根据消息尾部补造工具结果。正常采样、崩溃恢复和压缩都读这份历史。检查点记录实际覆盖的最后一项、前缀摘要和生成配置。写入与恢复时都核对前缀，追加在后面的输入继续保留。checkpoint replay 先用不读取文件字节的轻量投影和 token budget 选出有界 user suffix，再只对入选项调用 Host file hydration；未入选或已不可用的旧附件不能拖垮当前恢复。Cloud 和 Desktop 提供附件读取与存储。 `ContextEngine` 为同一 ModelRun 的工具保留一次选定的消息。接管者从签发前的 journal 前缀和同一检查点只读重建，不触发新压缩。审批审查从尚未被检查点覆盖的原始记录确定发言者，历史摘要不能证明用户授权。
 
 共享 Runtime 在主模型调用边界核算输出额度。输入预算取当前上下文估算（包含已确认用量及后续增量）与 SDK 最终提示、工具声明和请求选项估算的较大值。输出额度受剩余窗口和配置上限共同约束。Desktop 中继校验授权上限，并将 provider 的结构化溢出传给共享内核。
 
@@ -134,7 +136,7 @@ compaction 只替换 model projection，不删除 canonical history。每个模�
 
 一个工具只有一份共享 name、schema、description、policy、planning metadata、UI metadata 和 terminal outcome。Cloud/Desktop 分别注入 implementation port，不能复制近似 manifest。
 
-小核心是 exposure contract，不是固定工具名单：初始 ModelRun 保留完成读、改、执行、检索、规划、澄清所需的稳定能力；其余通过 `tool_search` 延迟加载。catalog 在 Turn/ModelRun boundary 冻结并持久化 digest，恢复时重建相同 loadout。共享内核从选中分支的已提交 CallResult 和导入历史恢复发现顺序，把允许暴露的定义交给本次单步采样。恢复校验使用边界的历史位置。工具搜索由 Runtime executor 执行。
+小核心是 exposure contract，不是固定工具名单：初始 ModelRun 保留完成读、改、执行、检索、规划、澄清所需的稳定能力；其余通过 `tool_search` 延迟加载。catalog 在 Turn/ModelRun boundary 冻结并持久化 digest，恢复时重建相同 loadout。共享内核从选中分支的已提交 CallResult 和导入历史恢复发现顺序，把允许暴露的定义交给本次单步采样。恢复校验使用边界的历史位置。[ModelCatalog](../../packages/agent-runtime/src/tools/core/loadout.ts) 只在当前执行者内复用最近一次目录投影，每次按指定的日志前缀确定角色和发现顺序。接管后重新构造目录。工具搜索由 Runtime executor 执行。
 
 工具按执行 owner 分三类：
 
@@ -186,7 +188,7 @@ Bash 保持一个模型工具，支持启动、轮询和 stdin；完整 stdout/s
 
 ## 共享模块的职责与验证
 
-下表中的共享模块相对于 [`packages/agent-runtime/src`](../../packages/agent-runtime/src)。Cloud 与 Desktop 持有各自的租约、存储和沙箱。两端按同一份 Session 日志投影执行，客户端快照不能授予工具权限。
+下表中的共享模块相对于 [`packages/agent-runtime/src`](../../packages/agent-runtime/src)。Cloud 与 Desktop 持有各自的租约、存储和沙箱。两端按同一份 Session 日志投影执行，客户端快照不能授予工具权限。宿主生产代码只从[包根入口](../../packages/agent-runtime/src/index.ts)引入公开能力。宿主测试通过[独立测试入口](../../packages/agent-runtime/src/testing.ts)构造底层事实与状态转换。[静态检查](../../oxlint.config.ts)禁止生产代码导入该入口。
 
 | 模块 | 职责与约束 | 验证 |
 | --- | --- | --- |

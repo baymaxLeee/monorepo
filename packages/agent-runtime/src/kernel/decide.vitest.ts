@@ -1,95 +1,27 @@
-import { describe, expect, it } from "vitest";
+import { expect, it } from "vitest";
 
-import { decideNext, parksBeforeTurn, queueTurnInputFirst, type KernelSnapshot } from "#kernel/decide.js";
+import { decideNext, type KernelSnapshot } from "#kernel/decide.js";
 
 const idle: KernelSnapshot = {
-  activeTurnId: "turn-1",
-  awaitsProviderToolResult: false,
+  pendingInput: false,
+  hasApprovedCall: false,
+  awaitsProvider: false,
   blocked: false,
-  continuations: [],
-  endingStepCommitted: false,
-  hasQueuedClientContext: false,
-  hasQueuedTurnInput: false,
-  queuedMessagePresent: false,
-  workingTaskIds: [],
+  budgetBlocked: false,
+  hasLocalWork: false,
+  canReceiveMail: false,
 };
-const step = { hasTurnMessages: true, runtimeEndsTurn: false };
-const sleeping = { callId: "c1", kind: "builtin-durable", onSteer: "keep", version: 1 } as const;
-
-describe("kernel/decide", () => {
-  it("parks before the turn with the earliest wakeAt when blocked and nothing is runnable", () => {
-    const blocked = {
-      ...idle,
-      blocked: true,
-      continuations: [
-        { ...sleeping, waiting: { wakeAt: 9_000 } },
-        { ...sleeping, callId: "c2", waiting: { wakeAt: 5_000 } },
-      ],
-    };
-    expect(parksBeforeTurn(blocked, 0)).toBe(true);
-    expect(parksBeforeTurn(blocked, 1)).toBe(false);
-    expect(decideNext(blocked, { ...step, hasTurnMessages: false })).toEqual({
-      kind: "park",
-      wakeAt: 5_000,
-    });
-    expect(queueTurnInputFirst(idle, { approvedCount: 1, settledApprovals: false })).toBe(true);
-    expect(
-      queueTurnInputFirst(
-        { ...idle, awaitsProviderToolResult: true },
-        {
-          approvedCount: 0,
-          settledApprovals: false,
-        },
-      ),
-    ).toBe(true);
-  });
-
-  it("resumes a runnable continuation unless steered, and cancels cancelable ones when steered", () => {
-    const program = { callId: "p1", kind: "code-mode", onSteer: "cancel", version: 1 } as const;
-    expect(decideNext({ ...idle, continuations: [program] }, { ...step, hasTurnMessages: false })).toEqual({
-      callId: "p1",
-      continuationKind: "code-mode",
-      kind: "resume_continuation",
-      requeueTurnInput: false,
-    });
-    expect(decideNext({ ...idle, continuations: [program] }, step)).toEqual({
-      callId: "p1",
-      continuationKind: "code-mode",
-      kind: "cancel_continuation",
-    });
-  });
-
-  it("finishes a runnable keep continuation before a steering message, requeueing the message", () => {
-    expect(decideNext({ ...idle, continuations: [sleeping] }, step)).toEqual({
-      callId: "c1",
-      continuationKind: "builtin-durable",
-      kind: "resume_continuation",
-      requeueTurnInput: true,
-    });
-  });
-
-  it("holds an ending turn on working tasks, and settles once they finish", () => {
-    const ending = { hasTurnMessages: false, runtimeEndsTurn: true };
-    expect(decideNext({ ...idle, workingTaskIds: ["t1"] }, ending)).toEqual({
-      kind: "hold",
-      taskIds: ["t1"],
-    });
-    expect(decideNext(idle, ending)).toEqual({ kind: "settle_turn" });
-    expect(decideNext({ ...idle, endingStepCommitted: true }, ending)).toEqual({
-      kind: "settle_turn",
-    });
-  });
-
-  it("yields queued turn input unless a provider tool result is awaited", () => {
-    const queued = { ...idle, hasQueuedClientContext: true, hasQueuedTurnInput: true };
-    expect(decideNext(queued, step)).toEqual({ kind: "yield_queued" });
-    expect(decideNext({ ...queued, awaitsProviderToolResult: true }, step)).toEqual({
-      kind: "call_model",
-      takeQueuedClientContext: false,
-    });
-    expect(decideNext({ ...idle, hasQueuedClientContext: true }, step)).toEqual({
-      kind: "call_model",
-      takeQueuedClientContext: true,
-    });
-  });
+it.each([
+  [{}, "model"],
+  [{ canReceiveMail: true }, "receive"],
+  [{ pendingInput: true, canReceiveMail: true, blocked: true }, "steer"],
+  [{ pendingInput: true, budgetBlocked: true, blocked: true }, "park"],
+  [{ blocked: true, hasApprovedCall: true, hasLocalWork: true }, "park"],
+  [{ pendingInput: true, blocked: true, hasApprovedCall: true, hasLocalWork: true }, "withdraw"],
+  [{ pendingInput: true, blocked: true, awaitsProvider: true }, "withdraw"],
+  [{ pendingInput: true, hasApprovedCall: true, hasLocalWork: true }, "execute"],
+  [{ pendingInput: true, canReceiveMail: true, awaitsProvider: true }, "model"],
+  [{ canReceiveMail: true, hasLocalWork: true }, "execute"],
+] as const)("resolves %o to %s", (facts, decision) => {
+  expect(decideNext({ ...idle, ...facts })).toBe(decision);
 });

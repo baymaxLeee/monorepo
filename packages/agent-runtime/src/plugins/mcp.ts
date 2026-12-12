@@ -1,5 +1,4 @@
 import {
-  createMCPTools,
   createMCPClient,
   mcpAppClientCapabilities,
   readMCPAppResource,
@@ -18,6 +17,7 @@ import { createGuardedFetch, type GuardedFetch } from "guarded-fetch";
 import { z } from "zod";
 
 import { canonicalDigest } from "../protocol/canonical.js";
+import { isObject } from "../protocol/session-events/json.js";
 import { defineAgentTool } from "../tools/core/manifest.js";
 import { normalizeToolIssue, toolFailed } from "../tools/core/outcome.js";
 import type {
@@ -282,13 +282,8 @@ export function loadMcpServer(
                 `MCP server ${server.name} tool ${expected.name} schema differs from the installed release`,
               );
             }
-          }
-          // Normalize both current and legacy MCP Apps metadata with the SDK.
-          for (const [name, tool] of Object.entries(createMCPTools(inventory.filter((item) => item._meta)))) {
-            const app = tool.metadata?.app;
-            if (app && typeof app === "object" && "resourceUri" in app && typeof app.resourceUri === "string") {
-              appUris.set(name, app.resourceUri);
-            }
+            const ui = actual._meta?.ui;
+            if (isObject(ui) && typeof ui.resourceUri === "string") appUris.set(actual.name, ui.resourceUri);
           }
           await observe(options, {
             type: "mcp-inventory",

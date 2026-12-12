@@ -928,7 +928,10 @@ test("repeated tool steps retain user corrections and never promote runtime even
       limits: { contextWindow: 18_000, maxOutputTokens: 1500, autoCompactTokenLimit: 3_000 },
       summarize: async () => summary,
     });
-  const once = await compact([...appendWorkspaceChangeEvent(users, ["outside.txt"]), work], "previous summary");
+  const once = await compact(
+    [...appendWorkspaceChangeEvent(users, ["outside.txt"], new Set()), work],
+    "previous summary",
+  );
   const twice = await compact([...once, work], "new summary");
   assert.deepEqual(
     twice.filter((message) => userInputs.has(message)),

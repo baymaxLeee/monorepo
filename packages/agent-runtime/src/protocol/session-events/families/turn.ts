@@ -1,6 +1,7 @@
 import { z } from "zod";
 
-import { cause, conforming, envelopeOf, errorInfo, id, known } from "../common.js";
+import { TURN_OUTCOMES } from "../catalog.js";
+import { cause, conforming, envelopeOf, errorInfo, id } from "../common.js";
 import type { Cause, Envelope, ErrorInfo } from "../envelope.js";
 import { type TraceContext, traceContext } from "./session.js";
 
@@ -37,10 +38,10 @@ export const turnSchemas = {
   "turn.settled": envelopeOf(
     "turn.settled",
     conforming<TurnSettledData>()(
-      z.object({
+      z.strictObject({
         cause: cause.optional(),
         error: errorInfo.optional(),
-        outcome: known<TurnOutcome>(),
+        outcome: z.enum(TURN_OUTCOMES),
         reply: z.array(id).optional(),
         turnId: id,
       }),
@@ -49,7 +50,7 @@ export const turnSchemas = {
   "turn.started": envelopeOf(
     "turn.started",
     conforming<TurnStartedData>()(
-      z.object({
+      z.strictObject({
         cause,
         follows: id.nullable(),
         trace: traceContext.optional(),

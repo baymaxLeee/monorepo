@@ -1,6 +1,8 @@
 import type { ModelMessage } from "ai";
 
+import { compileAuthorizationMode, type AuthorizationMode } from "../execution/policy/authorization-mode.js";
 import { withClientContext } from "../execution/step/prompt.js";
+import { LOCAL_ON_REQUEST_GUIDANCE } from "./instructions/authority-policy.js";
 import { INSTRUCTION_SECTION_TAGS } from "./instructions/section-tags.js";
 import { escapeXmlText, xmlSection } from "./instructions/xml.js";
 
@@ -31,7 +33,7 @@ export interface ExecutionEnvironment {
   permissions: {
     profileId: string;
     enforcement: "managed" | "disabled" | "external";
-    authorizationMode: "ask-for-approval" | "risk-based-approval" | "full-access";
+    authorizationMode: AuthorizationMode;
   };
 }
 
@@ -55,7 +57,11 @@ export function assertEnvironment(environment: ExecutionEnvironment): void {
  * instructions. Returning the original array for an empty event keeps SDK prompt
  * caching stable when the host has nothing new to report.
  */
-export function appendWorkspaceChangeEvent(messages: ModelMessage[], paths: string[]): ModelMessage[] {
+export function appendWorkspaceChangeEvent(
+  messages: ModelMessage[],
+  paths: readonly string[],
+  pendingProviderCallIds: ReadonlySet<string>,
+): ModelMessage[] {
   if (paths.length === 0) return messages;
   const uniquePaths = [...new Set(paths)].sort();
   const event = [
@@ -64,13 +70,19 @@ export function appendWorkspaceChangeEvent(messages: ModelMessage[], paths: stri
     `Re-read only paths relevant to the active task: ${escapeXmlText(JSON.stringify(uniquePaths))}`,
     "</runtime_context>",
   ].join("\n");
-  return withClientContext(messages, event);
+  return withClientContext(messages, event, pendingProviderCallIds);
 }
 
 export function renderExecutionEnvironment(environment: ExecutionEnvironment): string {
   assertEnvironment(environment);
+  const { permissions } = environment;
+  const localOnRequest =
+    environment.location === "local" &&
+    permissions.enforcement === "managed" &&
+    compileAuthorizationMode(permissions.authorizationMode).approvalPolicy === "on-request";
   const body = [
     escapeXmlText(JSON.stringify(environment)),
+    ...(localOnRequest ? [LOCAL_ON_REQUEST_GUIDANCE] : []),
     environment.deliverables === "workspace-reference"
       ? "Completed workspace writes from write_file and apply_patch appear as openable files automatically. For deliverables created by shell commands, include a Markdown link using ./ followed by the workspace-relative path."
       : "Use upload_artifacts for requested workspace deliverables that have not yet been published. Report delivery after publication succeeds. Generated media is already published.",
