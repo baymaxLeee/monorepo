@@ -78,6 +78,7 @@ async function captureContextRange(
     return {
       id: item.id,
       role: item.role,
+      source: item.source,
       joinsPrevious,
       protected:
         pending.has(item.id) || (index > latestModelIndex && item.turnId === turnId && item.id.startsWith("delivery:")),

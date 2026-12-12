@@ -2,6 +2,7 @@ import type { LanguageModelV4 } from "@ai-sdk/provider";
 import { asSchema, createSummaryMessage, mapToolResults, pruneMessages, type ModelMessage, type ToolSet } from "ai";
 
 import type { ModelStreamRetryPolicy } from "../execution/model-port/call/retry.js";
+import type { SessionHistoryItem } from "../harness/messages.js";
 import { assertValidModelHistory } from "../harness/session-machine/history.js";
 import {
   estimateModelContextTokens,
@@ -24,7 +25,7 @@ import {
   type RemoteCheckpoint,
   type RemoteCompactionAdapter,
 } from "./compaction/remote.js";
-import { buildCompactionReplacement, retainUserText, userTextBudget } from "./compaction/replacement.js";
+import { buildCompactionReplacement } from "./compaction/replacement.js";
 import { escapeXmlAttr, escapeXmlText } from "./instructions/xml.js";
 import { ContextCompactionIneffectiveError } from "./overflow.js";
 import { estimateTextTokens } from "./token-estimate.js";
@@ -48,9 +49,7 @@ export function parseCheckpointState(value: unknown) {
   return parseRuntimeCompactionState(value) ?? remoteCheckpointSchema.safeParse(value).data ?? null;
 }
 
-export interface ContextHistoryItem {
-  id: string;
-  role: "user" | "assistant";
+export interface ContextHistoryItem extends Pick<SessionHistoryItem, "id" | "role" | "source"> {
   protected?: boolean;
   joinsPrevious?: boolean;
   project(hydrate: boolean): Promise<ModelMessage[]>;
@@ -103,10 +102,6 @@ function projectRecent(items: readonly ContextHistoryItem[], steps: ModelMessage
   return { steps: projected, shared };
 }
 
-async function project(items: readonly ContextHistoryItem[], hydrate: boolean) {
-  return pruneSteps(await Promise.all(items.map((item) => item.project(hydrate)))).flat();
-}
-
 /** Journal spans cover provider receipts even across user-role approval records. */
 function* exchanges(items: readonly ContextHistoryItem[]) {
   if (items[0]?.joinsPrevious) throw new Error("Context checkpoint splits a provider exchange");
@@ -133,36 +128,6 @@ async function* hydrateExchanges(
     const group = pruneSteps(steps, start <= last && last < end).flat();
     if (group.length) yield group;
   }
-}
-
-async function projectSerial(
-  items: readonly ContextHistoryItem[],
-  hydrate: boolean,
-  signal?: AbortSignal,
-): Promise<ModelMessage[]> {
-  const messages: ModelMessage[] = [];
-  for (const item of items) {
-    signal?.throwIfAborted();
-    messages.push(...(await project([item], hydrate)));
-  }
-  return messages;
-}
-
-async function selectRetainedUserItems(items: readonly ContextHistoryItem[], budget: number) {
-  let remaining = budget;
-  const selected: ContextHistoryItem[] = [];
-  for (let index = items.length - 1; index >= 0 && remaining > 0; index--) {
-    const item = items[index]!;
-    const messages = (await project([item], false)).filter((message) => message.role === "user");
-    if (messages.length === 0) continue;
-    const retained = retainUserText(messages, messages.length, remaining);
-    if (retained.selected.length === 0) break;
-    selected.push(item);
-    remaining -= retained.tokens;
-    const complete = retained.selected.length === messages.length && !retained.truncated;
-    if (!complete) break;
-  }
-  return selected.reverse();
 }
 
 interface ProjectionInput {
@@ -238,28 +203,13 @@ export async function openContextWindow(
       return { messages: recent, tokens: estimateModelContextTokens(recent), unreportedTokens, original, remoteTokens };
     }
     const compacted = marker(state, end);
-    const coveredUsers = history.slice(0, end).filter((item) => item.role === "user");
-    const retainedItems =
-      state.version === "responses-compaction-v2"
-        ? []
-        : await selectRetainedUserItems(
-            coveredUsers,
-            Math.min(
-              userTextBudget(),
-              Math.max(0, window.inputCapacity - fixed - estimateModelContextTokens([compacted, ...recent])),
-            ),
-          );
-    // Retained files may each require a bounded but still material host read.
-    // Keep the suffix selection cheap, then hydrate one journal item at a time
-    // so a long checkpoint cannot fan every historical attachment into memory.
-    const users = hydrate ? await projectSerial(retainedItems, true, signal) : await project(retainedItems, false);
-    const result = buildCompactionReplacement({
-      history: users,
-      coveredThrough: users.length,
+    const result = await buildCompactionReplacement({
+      history: history.slice(0, end),
       compacted,
       recent,
       inputCapacity: window.inputCapacity - fixed,
-      retainUsers: users.length > 0,
+      hydrate,
+      signal,
     });
     assertValidModelHistory(result.messages, "sampling");
     return { ...result, unreportedTokens, original, remoteTokens };

@@ -495,6 +495,7 @@ test("Responses compaction chains opaque batches through the installed SDK and e
   const history = ["a".repeat(12_000), "b".repeat(12_000), "continue here"].map((text, i) => ({
     id: String(i),
     role: "user" as const,
+    source: "user" as const,
     project: async () => [{ role: "user" as const, content: text }],
   }));
   let saved: RuntimeContextCheckpointWrite | undefined;

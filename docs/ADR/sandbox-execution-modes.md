@@ -222,7 +222,7 @@ Electron 仍是现有 Platform 的宿主。Web 与 Electron 共享云端 Chat �
 - 本地受管模式在[采样前](../../packages/agent-runtime/src/context/environment.ts)按当前授权策略注入[按需授权提示](../../packages/agent-runtime/src/context/instructions/authority-policy.ts)。模型使用图形应用打开网页或文件前应单独为启动命令申请授权。macOS 的 Chrome 和 Chromium 应用包即使传入 `--headless` 也可能需要应用注册服务。人工和自动审批共用这一提示。实际权限仍由共享执行策略裁决，宿主不按浏览器名称或路径额外拦截。
 - 文件工具与用户保存按同一本地目录串行；同目录至多一个活跃 Agent。普通 UTF-8 文件编辑上限 2 MiB，hash 比较拒绝旧内容覆盖，保留文件执行权限。目录观察提供变更提示，文件真实内容仍是权威来源；外部编辑器与 shell 不参与全局事务。
 - Desktop adapter 将 `Managed` profile 编译为 Seatbelt 权限，将 `Disabled` profile 原样落成 current-user native launch；不能为 `Disabled` 生成 allow-all Seatbelt profile。`execution plane` 按 Call 冻结 Action/authority/policy，只有 durable Attempt 签发的 `ExecutionPermit` 能进入本地 I/O；进程表由当前 Turn 的 physical owner 持有。模型终端使用前台进程和真实 PTY；文件工具使用无网络的 Seatbelt file worker，完整访问时保留当前用户的文件权限。条件写入继续校验 SHA-256。模型调用的等待时间独立于命令退出时间。文件 helper 的 deadline 为 30 秒。Desktop 和 Cloud 共用 UIMessage 回放投影，合并文本增量和工具进度。重连取快照并从该快照对应的事件序号继续订阅；历史记录由 SQLite 保存。
-- 本地模型不使用远端 stored response lineage。shared context manager 从 SQLite canonical journal 重建已完成 model window，以最多 20,000 token 用户原文、单份有界 summary 和未采样 steering suffix 组成唯一 replacement，并 CAS 写入 checkpoint；不保留旧 assistant/tool recent tail。relay 预算不足、压缩失败或 checkpoint 冲突时本次调用失败且保留完整 journal，不能静默丢弃内容或声称无限上下文。
+- 本地模型不使用远端 stored response lineage。共享 Runtime 从 SQLite journal [恢复压缩后的上下文](agent-runtime.md#contextinstructions-与-compaction)，依次放入按来源筛选的用户原文、单份摘要和未覆盖的输入。用户正文的 20,000 tokens 额度独立于工具结果、子任务回传和附件开销。宿主只读取入选的近期附件。检查点按版本条件写入。中继预算不足、压缩失败或检查点冲突时本次调用失败，完整 journal 保留。
 - AI Gateway 只执行一次物理模型 attempt：调用方先完成 IAM scope 与资源授权，再提交 AI Gateway 签发的短期 opaque provider grant。AI Gateway 在自己的 PostgreSQL 事务中执行平台级用户 token quota 预占、capture 与 usage 结算；未知结果保留 captured 用量，不因断连当作零消耗。本地与云端共享同一平台用户额度，tenant/workspace/product 只作为 attribution。AI Gateway 不保存 prompt、工具结果或文件；调用方继续负责 AI SDK `stream-start`、空闲 `ping` 和 UIMessage 投影，AI Gateway 原样转发 provider HTTP/SSE body 并观测 usage。
 - 工作区创建不产生虚假变更提示。真实 watcher 变更按会话和版本仅通知一次，以 `<runtime_context type="workspace_changes">` 的 user-role runtime fact 进入 transcript，不修改 system prompt，也不被当作新的产品用户请求；普通问候和能力介绍不要求读取目录。
 - native runtime 的运行中补充输入经带 `expectedTurnId` 的受限 IPC admission 写入 shared Delivery；Chat UI 保持 composer 可交互。Kernel 在 action boundary 决定 join 当前 Turn 或 start next Turn。`not_delivered` 持久可见且不自动成为下一 Turn；不存在脱离 journal facts 的 `unconfirmed` 状态。
@@ -435,19 +435,19 @@ Runtime server 数据库按 [Session Runtime 的绿地模型](session-runtime.md
 
 ## 故障、取消与恢复
 
-| 情况                                | 必须行为                                                             |
-| ----------------------------------- | -------------------------------------------------------------------- |
-| 创建成功但响应丢失，或创建期间 Stop | 通过操作身份和资源标签确定结果；观察迟到创建并回收，不能留下无主实例 |
-| 内容恢复失败、缺文件或摘要错误      | 不开放执行，不静默启动空目录；回收部分实例并报告失败                 |
-| 用户编辑与恢复/收尾竞争             | 按会话操作顺序处理；warm/cold workspace 都必须包含已经确认保存的编辑 |
-| 上传失败或超配额                    | 不推进对应文件引用；报告未保存内容，不默默排除大文件或截断           |
-| 引用已提交但响应丢失                | 同幂等键返回真实结果，不重复创建文件或重复追加内容                   |
-| 用户显式 Stop                       | 停止进程写入，保存可稳定捕获的修改；取消不等于文件回滚               |
-| Runtime server 或控制器崩溃 | 恢复流程依据 attempt、租约和工作区执行记录对账，确认持久化与资源清理结果 |
-| 节点或实例直接丢失                  | 标记执行中断，保留最后已提交文件；未确认写入可能丢失                 |
-| 命令结果未知                        | 不自动重放 shell 或外部副作用；记录未知结果并由新执行明确处理        |
-| 删除会话后旧执行者返回              | tombstone/代际校验拒绝重新发布；仅清理旧实例及其候选                 |
-| 本地应用重启或用户移动目录          | 核对真实目录和授权；不使用旧快照自动覆盖，不转为云端执行             |
+| 情况                                | 必须行为                                                                 |
+| ----------------------------------- | ------------------------------------------------------------------------ |
+| 创建成功但响应丢失，或创建期间 Stop | 通过操作身份和资源标签确定结果；观察迟到创建并回收，不能留下无主实例     |
+| 内容恢复失败、缺文件或摘要错误      | 不开放执行，不静默启动空目录；回收部分实例并报告失败                     |
+| 用户编辑与恢复/收尾竞争             | 按会话操作顺序处理；warm/cold workspace 都必须包含已经确认保存的编辑     |
+| 上传失败或超配额                    | 不推进对应文件引用；报告未保存内容，不默默排除大文件或截断               |
+| 引用已提交但响应丢失                | 同幂等键返回真实结果，不重复创建文件或重复追加内容                       |
+| 用户显式 Stop                       | 停止进程写入，保存可稳定捕获的修改；取消不等于文件回滚                   |
+| Runtime server 或控制器崩溃         | 恢复流程依据 attempt、租约和工作区执行记录对账，确认持久化与资源清理结果 |
+| 节点或实例直接丢失                  | 标记执行中断，保留最后已提交文件；未确认写入可能丢失                     |
+| 命令结果未知                        | 不自动重放 shell 或外部副作用；记录未知结果并由新执行明确处理            |
+| 删除会话后旧执行者返回              | tombstone/代际校验拒绝重新发布；仅清理旧实例及其候选                     |
+| 本地应用重启或用户移动目录          | 核对真实目录和授权；不使用旧快照自动覆盖，不转为云端执行                 |
 
 恢复语义是“恢复对话记录和已保存文件后开始新的执行”，不是恢复旧程序指令位置。SSE 重新订阅、会话加载、文件恢复与命令续跑必须分别报告。
 

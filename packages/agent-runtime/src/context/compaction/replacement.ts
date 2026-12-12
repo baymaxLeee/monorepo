@@ -1,78 +1,55 @@
-import { isSummaryMessage, type FilePart, type ModelMessage, type UIMessage, type UserModelMessage } from "ai";
+import { isSummaryMessage, type ModelMessage, type UserModelMessage } from "ai";
 
 import { estimateModelContextTokens } from "../active-context.js";
+import type { ContextHistoryItem } from "../history.js";
 import { estimateTextTokens } from "../token-estimate.js";
 
 const COMPACTION_USER_MESSAGE_MAX_TOKENS = 20_000;
 
-export function userTextBudget(): number {
-  return COMPACTION_USER_MESSAGE_MAX_TOKENS;
+interface UserTextBudget {
+  textTokens: number;
+  inputTokens: number;
 }
 
-type TranscriptMessage = ModelMessage | UIMessage;
+export function userTextBudget(inputCapacity: number): UserTextBudget {
+  return { textTokens: COMPACTION_USER_MESSAGE_MAX_TOKENS, inputTokens: Math.max(0, inputCapacity) };
+}
 
-function userContent(message: TranscriptMessage): UserModelMessage["content"] | undefined {
-  if (message.role !== "user") return;
-  if ("content" in message && isSummaryMessage(message)) return;
-  const parts = "parts" in message ? message.parts : message.content;
-  if (typeof parts === "string") return parts;
-  const content = parts.flatMap((part): Exclude<UserModelMessage["content"], string> => {
-    if (part.type === "text") return [{ type: "text" as const, text: part.text }];
-    if (part.type !== "file") return [];
-    const record = part as unknown as {
-      data?: FilePart["data"];
-      filename?: string;
-      mediaType?: string;
-      providerOptions?: FilePart["providerOptions"];
-      url?: string;
+function promptText(content: UserModelMessage["content"]): string {
+  return typeof content === "string"
+    ? content
+    : content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("");
+}
+
+/** Only prompt text spends the retention allowance. The whole message must fit the model input. */
+function fitText(original: UserModelMessage, budget: UserTextBudget) {
+  function fit(content: UserModelMessage["content"]) {
+    const textTokens = estimateTextTokens(promptText(content));
+    if (textTokens > budget.textTokens) return;
+    const message = content === original.content ? original : { ...original, content };
+    const inputTokens = estimateModelContextTokens([message]);
+    if (inputTokens > budget.inputTokens) return;
+    return {
+      message,
+      remaining: { textTokens: budget.textTokens - textTokens, inputTokens: budget.inputTokens - inputTokens },
     };
-    let data = record.data;
-    if (data === undefined && record.url !== undefined) {
-      try {
-        data = new URL(record.url);
-      } catch {
-        return [];
-      }
-    }
-    if (data === undefined) return [];
-    return [
-      {
-        type: "file" as const,
-        data,
-        filename: record.filename,
-        mediaType: record.mediaType ?? "application/octet-stream",
-        providerOptions: record.providerOptions,
-      },
-    ];
-  });
-  return content.length ? content : undefined;
-}
-
-function textCost(content: UserModelMessage["content"]): number {
-  if (typeof content === "string" || content.every((part) => part.type === "text"))
-    return estimateTextTokens(JSON.stringify({ role: "user", content })) + 64;
-  return estimateModelContextTokens([{ role: "user", content }]) + 64;
-}
-
-function fitText(original: UserModelMessage["content"], budget: number): UserModelMessage["content"] | undefined {
-  if (textCost(original) <= budget) return original;
-  const text =
-    typeof original === "string"
-      ? original
-      : original.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
+  }
+  const whole = fit(original.content);
+  if (whole) return whole;
+  const text = promptText(original.content);
   if (text.length === 0) return undefined;
   const withExcerpt = (length: number): UserModelMessage["content"] =>
-    typeof original === "string" ? excerptText(original, length) : excerptParts(original, length);
+    typeof original.content === "string"
+      ? excerptText(original.content, length)
+      : excerptParts(original.content, length);
   let low = 0;
-  let high = Math.min(text.length, budget * 2);
+  let high = Math.min(text.length, budget.textTokens * 2, budget.inputTokens * 2);
   while (low < high) {
     const middle = Math.ceil((low + high) / 2);
-    if (textCost(withExcerpt(middle)) <= budget) low = middle;
+    if (fit(withExcerpt(middle))) low = middle;
     else high = middle - 1;
   }
-  if (low > 0) return withExcerpt(low);
-  const filesOnly = withExcerpt(0);
-  return textCost(filesOnly) <= budget ? filesOnly : undefined;
+  return fit(withExcerpt(low));
 }
 
 const OMISSION = "\n[… truncated]\n";
@@ -132,60 +109,112 @@ function excerptParts(
     const marker = marked ? "" : OMISSION;
     marked = true;
     const value = head + marker + tail;
-    if (value) content.push({ type: "text", text: value });
+    if (value) content.push({ ...part, text: value });
   }
   return content;
 }
 
-export function retainUserText<T extends TranscriptMessage>(
-  messages: readonly T[],
-  end: number,
-  budget: number,
-  exclude?: ReadonlySet<T>,
-) {
+export function retainUserText(messages: readonly ModelMessage[], budget: UserTextBudget) {
   let remaining = budget;
   const selected: UserModelMessage[] = [];
   let truncated = false;
-  for (let index = end - 1; index >= 0 && remaining > 0; index--) {
-    const source = messages[index]!;
-    if (exclude?.has(source)) continue;
-    const original = userContent(source);
-    if (!original) continue;
-    const content = fitText(original, remaining);
-    if (!content) break;
-    const tokens = textCost(content);
-    selected.push({ role: "user", content });
-    remaining -= tokens;
-    if (content !== original) {
+  for (let index = messages.length - 1; index >= 0 && remaining.inputTokens > 0 && remaining.textTokens > 0; index--) {
+    const original = messages[index]!;
+    if (original.role !== "user" || isSummaryMessage(original)) continue;
+    const fitted = fitText(original, remaining);
+    if (!fitted) break;
+    selected.push(fitted.message);
+    remaining = fitted.remaining;
+    if (fitted.message !== original) {
       truncated = true;
       break;
     }
   }
-  return { selected: selected.reverse(), tokens: budget - remaining, truncated };
+  return { selected: selected.reverse(), remaining, truncated };
 }
 
-/** Builds the only post-compaction model-history shape.
- *
- * Local summaries retain bounded user-authored text before the replacement. Provider-native compaction is already a
- * complete replacement and therefore receives no parallel plaintext history.
- */
-export function buildCompactionReplacement<T extends TranscriptMessage>(input: {
-  history: readonly T[];
-  coveredThrough: number;
+/** Only user-authored text is guaranteed retention. Restore recent native files with the remaining space. */
+async function projectRetainedUsers(
+  items: readonly ContextHistoryItem[],
+  inputCapacity: number,
+  hydrate: boolean,
+  signal?: AbortSignal,
+) {
+  let remaining = userTextBudget(inputCapacity);
+  // Keep historical file reads bounded by the original recent-message allowance.
+  let recentInputTokens = Math.min(remaining.inputTokens, remaining.textTokens);
+  const selected: { item: ContextHistoryItem; text: UserModelMessage[]; fileTokens: number; cut?: UserTextBudget }[] =
+    [];
+  for (let index = items.length - 1; index >= 0 && remaining.inputTokens > 0 && remaining.textTokens > 0; index--) {
+    signal?.throwIfAborted();
+    const item = items[index]!;
+    // Agent mail and host notices can also have the SDK user role.
+    if (item.role !== "user" || (item.source !== "user" && item.source !== "history")) continue;
+    const messages = (await item.project(false)).filter(
+      (message): message is UserModelMessage => message.role === "user" && !isSummaryMessage(message),
+    );
+    const text = messages.flatMap((message) => {
+      if (typeof message.content === "string" || message.content.every((part) => part.type === "text"))
+        return [message];
+      const content = message.content.filter((part) => part.type === "text");
+      return content.length ? [{ ...message, content }] : [];
+    });
+    const retained = retainUserText(text, remaining);
+    if (text.length && !retained.selected.length) break;
+    const tokens = estimateModelContextTokens(messages);
+    const fileTokens = tokens - estimateModelContextTokens(text);
+    const keepFiles = fileTokens > 0 && fileTokens <= recentInputTokens;
+    if (text.length || keepFiles)
+      selected.push({
+        item,
+        text: retained.selected,
+        fileTokens: keepFiles ? fileTokens : 0,
+        cut: retained.truncated ? remaining : undefined,
+      });
+    remaining = retained.remaining;
+    recentInputTokens -= tokens;
+    if (retained.truncated || retained.selected.length !== text.length) break;
+  }
+
+  // A host can add text such as a workspace path. Account for it only in the
+  // model window, without charging the user's prompt allowance a second time.
+  const users: ModelMessage[][] = [];
+  let spare = remaining.inputTokens;
+  for (const { item, text, fileTokens, cut } of selected) {
+    signal?.throwIfAborted();
+    if (fileTokens > 0 && fileTokens <= spare) {
+      const prepared = await item.project(hydrate);
+      const candidate = cut ? retainUserText(prepared, cut).selected : prepared;
+      const cost = estimateModelContextTokens(candidate) - estimateModelContextTokens(text);
+      if (candidate.length && cost <= spare) {
+        users.push(candidate);
+        spare -= cost;
+        continue;
+      }
+    }
+    users.push(text);
+  }
+  return users.reverse().flat();
+}
+
+/** Provider-native compaction is a complete replacement with no parallel plaintext history. */
+export async function buildCompactionReplacement(input: {
+  history: readonly ContextHistoryItem[];
   compacted: ModelMessage;
   recent: ModelMessage[];
   inputCapacity: number;
-  retainUsers: boolean;
+  hydrate: boolean;
+  signal?: AbortSignal;
 }) {
   const base = [input.compacted, ...input.recent];
-  const baseTokens = estimateModelContextTokens(base);
-  const retained = input.retainUsers
-    ? retainUserText(
+  const users = isSummaryMessage(input.compacted)
+    ? await projectRetainedUsers(
         input.history,
-        input.coveredThrough,
-        Math.min(userTextBudget(), Math.max(0, input.inputCapacity - baseTokens)),
+        input.inputCapacity - estimateModelContextTokens(base),
+        input.hydrate,
+        input.signal,
       )
-    : { selected: [], tokens: 0 };
-  const messages = [...retained.selected, ...base];
-  return { messages, retained, tokens: baseTokens + retained.tokens };
+    : [];
+  const messages = [...users, ...base];
+  return { messages, tokens: estimateModelContextTokens(messages) };
 }

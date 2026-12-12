@@ -2333,6 +2333,74 @@ test("each paid compaction batch settles once even when the last request fails b
   );
 });
 
+test("checkpoint replay reserves the prompt budget for users even when child reports have the same SDK role", async () => {
+  const { session } = await providerRound();
+  const user = { type: "user" as const, id: "user" };
+  const mail = { agentMessage: { sender: "child", taskId: "child-task", taskName: "child", callId: "send" } } as const;
+  const quoted = "<agent_message>literal user text</agent_message>";
+  await session.transition({ at: new Date().toISOString(), commitId: "messages" }, () =>
+    transition([
+      fact("delivery.admitted", { deliveryId: "mail", source: mail }),
+      fact("delivery.consumed", {
+        deliveryId: "mail",
+        turnId: "turn-1",
+        parts: [{ kind: "text", text: "报告".repeat(13_000) }],
+      }),
+      fact("delivery.admitted", { deliveryId: "host", source: { channel: "runtime" } }),
+      fact("delivery.consumed", {
+        deliveryId: "host",
+        turnId: "turn-1",
+        parts: [{ kind: "text", text: "host notice" }],
+      }),
+      fact("delivery.admitted", { deliveryId: "follow-up", principal: user }),
+      fact("delivery.consumed", { deliveryId: "follow-up", turnId: "turn-1", parts: [{ kind: "text", text: quoted }] }),
+      fact("delivery.admitted", {
+        deliveryId: "live",
+        source: { agentMessage: { ...mail.agentMessage, callId: "latest" } },
+      }),
+      fact("delivery.consumed", {
+        deliveryId: "live",
+        turnId: "turn-1",
+        parts: [{ kind: "text", text: "live evidence" }],
+      }),
+    ]),
+  );
+  const { view } = await session.load();
+  const history = sessionModelHistory(view);
+  const original = await projectSessionModelMessages(view);
+  assert.deepEqual(
+    history.map((item) => item.source),
+    ["user", "agent", "host", "user", "agent"],
+  );
+  assert.ok(original.every((message) => message.role === "user"));
+  const generation = {
+    instructionDigest: "i",
+    toolCatalogDigest: "t",
+    workspaceDigest: "w",
+    compactorVersion: "current",
+  };
+  const coveredThroughMessageId = "delivery:follow-up";
+  const context: SessionModelContext = {
+    generation,
+    model: new MockLanguageModelV4(),
+    limits: { contextWindow: 128_000, maxOutputTokens: 1_000 },
+    loadCheckpoint: () => ({
+      ...generation,
+      revision: 1,
+      sourceHistoryRevision: view.position,
+      sourceHistoryDigest: historyPrefixDigest(history, coveredThroughMessageId)!,
+      coveredThroughMessageId,
+      state: { version: "runtime-context-v1", summary: "covered reports" },
+    }),
+  };
+  const replay = await new ContextEngine().messagesForTools("next", async () => ({ view, context }));
+  assert.equal(replay.length, 4);
+  assert.deepEqual(replay.slice(0, 2), [original[0], original[3]]);
+  assert.match(JSON.stringify(replay[2]), /covered reports/);
+  assert.deepEqual(replay[3], original[4]);
+  assert.equal((await session.load()).position, view.position);
+});
+
 test("repeated web reads keep the journal and review evidence intact across cold tool recovery", async () => {
   const { session, view } = await recordedPageReads(["original evidence", "original evidence", "corrected evidence"]);
   const history = sessionModelHistory(view);

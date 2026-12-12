@@ -7,7 +7,7 @@ import { z } from "zod";
 
 import { estimateModelContextTokens } from "./active-context.js";
 import { COMPACTION_STATE_VERSION } from "./compaction/compactor.js";
-import { retainUserText } from "./compaction/replacement.js";
+import { retainUserText, userTextBudget } from "./compaction/replacement.js";
 import { appendWorkspaceChangeEvent } from "./environment.js";
 import { projectRuntimeContext as projectRuntimeContextImpl, type RuntimeContextCheckpointWrite } from "./history.js";
 import { estimateTextTokens } from "./token-estimate.js";
@@ -28,6 +28,7 @@ function projectRuntimeContext(
     history: input.messages.map((item) => ({
       id: item.id,
       role: item.role === "assistant" ? "assistant" : "user",
+      source: item.role === "assistant" ? "model" : "user",
       async project(hydrate) {
         const selected = hydrate && input.prepareRecent ? await input.prepareRecent([item]) : [item];
         return convertToModelMessages(selected, { tools: input.tools });
@@ -80,7 +81,7 @@ function fetchStep(id: string, value: string, toolName = "web_fetch"): ContextPr
     { role: "assistant", content: [{ type: "tool-call", ...call, input: { url: "https://example.org/" } }] },
     { role: "tool", content: [{ type: "tool-result", ...call, output: { type: "text", value } }] },
   ];
-  return { id: "model:" + id, role: "assistant", project: async () => messages };
+  return { id: "model:" + id, role: "assistant", source: "model", project: async () => messages };
 }
 
 test("identical page reads share one full result in the active window and its measured tail", async () => {
@@ -295,6 +296,7 @@ test("compactor overflow keeps a delayed provider exchange in the first successf
       {
         id: "model:issuer",
         role: "assistant",
+        source: "model",
         project: async () => [
           { role: "assistant", content: [{ ...provider, type: "tool-call", providerExecuted: true, input: {} }] },
         ],
@@ -302,6 +304,7 @@ test("compactor overflow keeps a delayed provider exchange in the first successf
       {
         id: "model:receipt",
         role: "assistant",
+        source: "model",
         joinsPrevious: true,
         project: async () => [
           {
@@ -464,6 +467,61 @@ test("local checkpoint replay rehydrates retained files through the canonical mo
   assert.match(JSON.stringify(file.data), /aA==/);
 });
 
+test("the full 20k prompt allowance survives message framing, files and repeated inputs in order", async () => {
+  const first = message("first", "问".repeat(10_000));
+  const repeat = "续".repeat(5_000);
+  const messages = [
+    first,
+    {
+      ...message("second", repeat),
+      parts: [
+        { type: "text" as const, text: repeat },
+        { type: "file" as const, mediaType: "image/png", url: "asset://example" },
+      ],
+    },
+    message("third", repeat),
+    message("live", "continue"),
+  ];
+  const writes: RuntimeContextCheckpointWrite[] = [];
+  const prepareRecent = async (items: UIMessage[]) =>
+    items.map((item) =>
+      item.id === "second"
+        ? {
+            ...item,
+            parts: [item.parts[0]!, { type: "text" as const, text: "workspace_path: /image" }, item.parts[1]!],
+          }
+        : item,
+    );
+  const input = {
+    messages,
+    limits: { contextWindow: 128_000, maxOutputTokens: 4_096 },
+    prepareRecent,
+    model: compactionModel("durable notes"),
+    checkpoint: null,
+    previousUsage: { throughMessageId: "third", activeContextTokens: 120_000 },
+    saveCheckpoint: async (write: RuntimeContextCheckpointWrite) => {
+      writes.push(write);
+    },
+  };
+  const projected = await projectRuntimeContext(input);
+  assert.equal(writes.length, 1);
+  assert.equal(projected.messages.length, 5);
+  assert.deepEqual(
+    projected.messages.slice(0, 3),
+    await convertToModelMessages(await prepareRecent(messages.slice(0, 3))),
+  );
+  assert.ok(isSummaryMessage(projected.messages[3]));
+  assert.match(JSON.stringify(projected.messages[4]), /continue/);
+  assert.equal(projected.inputTokens, estimateModelContextTokens(projected.messages));
+  const restored = await projectRuntimeContext({
+    ...input,
+    previousUsage: undefined,
+    checkpoint: { ...writes[0], revision: 1 },
+  });
+  assert.deepEqual(restored.messages, projected.messages);
+  assert.equal(writes.length, 1);
+});
+
 test("checkpoint replay hydrates the bounded retained user suffix sequentially", async () => {
   let hydrated = 0;
   let activeHydrations = 0;
@@ -510,8 +568,7 @@ test("truncating retained multimodal input preserves text and file order", () =>
         ],
       } satisfies ModelMessage,
     ],
-    1,
-    10_300,
+    userTextBudget(10_300),
   );
   const content = retained.selected[0]?.content;
   assert.ok(Array.isArray(content));
@@ -1128,7 +1185,7 @@ test("a deselected plugin's frozen result reaches the model without its display 
     model: compactionModel("unused"),
     limits: compactLimits,
     checkpoint: null,
-    history: [{ id: "model:1", role: "assistant", project: async () => evidence }],
+    history: [{ id: "model:1", role: "assistant", source: "model", project: async () => evidence }],
     runCompactionModel: directCompactionModel,
     saveCheckpoint: async () => assert.fail(),
   });
@@ -1163,7 +1220,11 @@ async function projectStep(input: {
     });
   }
   const result = await projectRuntimeContextImpl({
-    history: groups.map((group) => ({ ...group, project: async () => group.messages })),
+    history: groups.map((group) => ({
+      ...group,
+      source: group.role === "user" ? "user" : "model",
+      project: async () => group.messages,
+    })),
     model,
     limits: input.limits,
     checkpoint: null,

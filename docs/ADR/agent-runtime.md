@@ -126,7 +126,7 @@ canonical journal 与 bounded model projection 分离。每次 ModelRun 从权�
 
 恢复已有完整边界时，[prepareTurnInstructions](../../packages/agent-runtime/src/context/instructions/turn.ts) 要求指令快照存在且渲染后的摘要一致。任一条件不满足即拒绝恢复。[恢复测试](../../packages/agent-runtime/src/context/instructions/efficiency.test.ts)覆盖快照缺失与模型指令漂移。工具的参数、使用条件与生命周期由唯一 manifest 维护。工作区内容、工具输出、记忆和检索结果都作为数据处理。
 
-共享 Runtime 按消费顺序从 Session journal 生成模型历史。每条 Delivery 和每次 ModelRun 都有独立的历史位置，同一次 ModelRun 的工具调用与冻结的模型结果一起进入历史。尚未结算的服务端工具按 journal 的 Call 身份跨多轮本地工具执行保持开放。混合调用只拆分同一响应内已返回的结果。跨审批或跨步骤返回的服务端结果保留原调用的执行方、回执位置与顺序。未结算的调用保护其签发步骤。已结算的跨步骤调用从签发到回执构成一个整体，重叠区间合并。压缩切点落在区间内时退回开头，禁止补造工具结果。正常采样、崩溃恢复和压缩都读这份历史。检查点记录实际覆盖的最后一项、前缀摘要和生成配置。写入与恢复时都核对前缀，追加在后面的输入继续保留。checkpoint replay 先用不读取文件字节的轻量投影和 token budget 选出有界 user suffix，再只对入选项调用 Host file hydration；未入选或已不可用的旧附件不能拖垮当前恢复。Cloud 和 Desktop 提供附件读取与存储。 `ContextEngine` 为同一 ModelRun 的工具保留一次选定的消息。接管者从签发前的 journal 前缀和同一检查点只读重建，不触发新压缩。审批审查从尚未被检查点覆盖的原始记录确定发言者，历史摘要不能证明用户授权。
+共享 Runtime 按消费顺序从 Session journal 生成模型历史。每条 Delivery 和每次 ModelRun 都有独立的历史位置，同一次 ModelRun 的工具调用与冻结的模型结果一起进入历史。尚未结算的服务端工具按 journal 的 Call 身份跨多轮本地工具执行保持开放。混合调用只拆分同一响应内已返回的结果。跨审批或跨步骤返回的服务端结果保留原调用的执行方、回执位置与顺序。未结算的调用保护其签发步骤。已结算的跨步骤调用从签发到回执构成一个整体，重叠区间合并。压缩切点落在区间内时退回开头，禁止补造工具结果。正常采样、崩溃恢复和压缩都读这份历史。检查点记录实际覆盖的最后一项、前缀摘要和生成配置。写入与恢复时都核对前缀，追加在后面的输入继续保留。Cloud 和 Desktop 提供附件读取与存储。`ContextEngine` 为同一 ModelRun 的工具保留一次选定的消息。接管者从签发前的 journal 前缀和同一检查点只读重建，不触发新压缩。审批审查从尚未被检查点覆盖的原始记录确定发言者，历史摘要不能证明用户授权。
 
 [模型历史投影](../../packages/agent-runtime/src/context/history.ts)用 AI SDK 的 `validateModelMessages` 校验工具调用与结果。只读检查允许末尾仍有待结算的本地调用。同批审批可以先完成一项。检查时按 journal 来源区分宿主审批回执与真实用户输入，校验工具序列时跳过宿主合成的 user 角色回执，用 SDK 的 `previousMessages` 验证待处理调用未改变。检查结果和审批证据仍包含回执。采样前的轻量投影、附件准备后的最终输入、冷恢复的工具上下文和远端压缩请求都执行严格校验，允许 provider 延后返回结果。失败只报告问题代码和消息位置，不提交新检查点。journal 仍负责判断调用身份、执行方、授权和结算状态。
 
@@ -148,7 +148,9 @@ canonical journal 与 bounded model projection 分离。每次 ModelRun 从权�
 
 生成额度覆盖推理与摘要正文。[摘要提取](../../packages/agent-runtime/src/harness/compaction.ts)要求正常停止，拼接最后一条 assistant 消息的可见文本，拒绝空结果、工具调用和截断输出。中间摘要必须完整放入下一批请求。最终摘要用 `createSummaryMessage` 标记并转义为不可信历史，连同指令、工具声明、保留的用户输入和受保护的尾部消息一起按安全输入容量验收。禁止截断摘要后推进检查点。见[分批与回放测试](../../packages/agent-runtime/src/context/history.test.ts)。
 
-[用户输入保留逻辑](../../packages/agent-runtime/src/context/compaction/replacement.ts)通过 `isSummaryMessage` 排除复制后的摘要，正文相同的真实用户输入仍按预算保留。所有文本分块和摘录按完整 Unicode 码点切分。宿主按当前输入的方式恢复原生文件，保持多模态消息的图文顺序。远端原生替换项不附带旧明文历史。禁止 provider 隐式截断或宿主自行压缩。模型内容、工具参数和文件内容不得进入普通日志、trace 或错误上报。
+[本地压缩后的原文保留](../../packages/agent-runtime/src/context/compaction/replacement.ts)按 [journal 来源](../../packages/agent-runtime/src/harness/messages.ts)筛选用户 Delivery 和导入历史中的用户消息。子任务回传、宿主通知、审批回执和旧摘要不占用户原文额度。它们即便使用 SDK 的 `user` 角色也不代表用户发言。摘要由 `isSummaryMessage` 识别，用户引用相同文本仍保留。压缩器照常接收已覆盖的任务证据，未覆盖的消息继续按原顺序进入当前输入。
+
+已覆盖的用户正文按共享估算器独立计量，上限 20,000 tokens。轻量投影从最新一条向前选择，按原顺序放在摘要之前。正文及完整请求都能放下时，逐字保留每次输入，包括重复和纠偏。超限时只对边界消息做带标记的首尾摘录，按完整 Unicode 码点切分。优先为正文留出空间，再从近期输入中按原有窗口选择附件并逐项读取。文件、宿主补入的路径和消息封装计入模型总输入。新压缩和冷恢复共用这份投影。远端原生替换项不附带旧明文历史。禁止 provider 隐式截断或宿主自行压缩。模型内容、工具参数和文件内容不得进入普通日志、trace 或错误上报。
 
 ## 工具 catalog 与暴露
 
