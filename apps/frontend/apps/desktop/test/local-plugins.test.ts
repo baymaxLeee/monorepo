@@ -22,6 +22,7 @@ const empty: ResolvedTurnPluginSnapshot = {
   connectionGrants: [],
 };
 const signal = new AbortController().signal;
+const mcpSchema = "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json";
 
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "plugin-install-"));
@@ -68,9 +69,37 @@ it("imports a portable package atomically, isolates accounts and pins skill refe
   expect(JSON.stringify(resolvePlatform.mock.calls)).not.toContain("writer");
 });
 
+it("requires a supported root manifest and ignores nested manifests", async () => {
+  const { source, state } = await fixture();
+  const path = join(source, "plugin.json");
+  await mkdir(join(source, "extra"));
+  await writeFile(
+    join(source, "extra/plugin.json"),
+    JSON.stringify({
+      $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+      name: "nested",
+    }),
+  );
+  await mkdir(join(source, "skills", "edit"), { recursive: true });
+  await writeFile(join(source, "skills/edit/SKILL.md"), "---\nname: edit\ndescription: Edit\n---\nEdit.");
+  await rm(path);
+  await expect(importLocalPlugin(state, source)).rejects.toThrow();
+  await writeFile(path, JSON.stringify({ name: "writer" }));
+  await expect(importLocalPlugin(state, source)).rejects.toThrow();
+  await writeFile(
+    path,
+    JSON.stringify({ $schema: "https://agent-plugins.org/schemas/2.0.0/plugin.schema.json", name: "writer" }),
+  );
+  await expect(importLocalPlugin(state, source)).rejects.toThrow();
+  expect(await listLocalPlugins(state)).toEqual([]);
+});
+
 it("rejects unsupported executable contributions and symlinks without publishing a partial install", async () => {
   const { source, state } = await fixture();
-  await writeFile(join(source, "mcp.json"), JSON.stringify({ mcpServers: { local: { command: "example" } } }));
+  await writeFile(
+    join(source, "mcp.json"),
+    JSON.stringify({ $schema: mcpSchema, mcpServers: { local: { type: "stdio", command: "example" } } }),
+  );
   await expect(importLocalPlugin(state, source)).rejects.toThrow();
   await symlink(join(source, "plugin.json"), join(source, "linked"));
   await expect(importLocalPlugin(state, source)).rejects.toThrow("普通文件");
@@ -125,10 +154,12 @@ it("opens HTTP MCP only for selected local plugins and keeps the credential out 
     await writeFile(
       join(source, "mcp.json"),
       JSON.stringify({
+        $schema: mcpSchema,
         mcpServers: {
           terms: {
+            type: "streamable-http",
             url: `http://127.0.0.1:${address.port}/mcp`,
-            http_headers: { Authorization: "Bearer fixture-only" },
+            headers: { Authorization: "Bearer fixture-only" },
           },
         },
       }),
@@ -149,7 +180,10 @@ it("opens HTTP MCP only for selected local plugins and keeps the credential out 
     const earlierRequests = [...seen];
     await writeFile(
       join(state, "plugins/writer/mcp.json"),
-      JSON.stringify({ mcpServers: { terms: { url: `http://127.0.0.1:${address.port}/changed` } } }),
+      JSON.stringify({
+        $schema: mcpSchema,
+        mcpServers: { terms: { type: "streamable-http", url: `http://127.0.0.1:${address.port}/changed` } },
+      }),
     );
     await expect(resolveDesktopPlugins(state, frozen, [], async () => empty, signal)).rejects.toThrow("已变更");
     expect(seen).toEqual(earlierRequests);

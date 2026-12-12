@@ -228,7 +228,7 @@ func (router *Router) deleteConversation(c *gin.Context) {
 func (router *Router) respondToInteraction(c *gin.Context, interactionID string) {
 	writer, request := c.Writer, c.Request
 	var body struct {
-		SourceSessionID  string                                `json:"source_session_id"`
+		SourceSessionID string                                `json:"source_session_id"`
 		SubjectRevision *int64                                `json:"subject_revision"`
 		IdempotencyKey  string                                `json:"idempotency_key"`
 		Value           *application.InteractionResponseValue `json:"value,omitempty"`
@@ -246,7 +246,7 @@ func (router *Router) respondToInteraction(c *gin.Context, interactionID string)
 		c.Param("conversationID"),
 		interactionID,
 		application.InteractionResponseInput{
-			SourceSessionID:  body.SourceSessionID,
+			SourceSessionID: body.SourceSessionID,
 			SubjectRevision: *body.SubjectRevision,
 			IdempotencyKey:  body.IdempotencyKey,
 			Value:           body.Value,

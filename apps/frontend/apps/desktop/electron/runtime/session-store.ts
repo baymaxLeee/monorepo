@@ -166,7 +166,7 @@ export class DesktopSessionStore {
     this.host.prepare("ATTACH DATABASE ? AS runtime").run(journal.databasePath);
     this.host.exec(`PRAGMA foreign_keys=ON;
       CREATE TEMP VIEW interactive_sessions AS
-      SELECT h.*, json_extract(s.session_json, '$.title.text') AS runtime_title FROM host_sessions h JOIN runtime.sessions s ON s.id=h.session_id
+      SELECT h.*, s.title AS runtime_title FROM host_sessions h JOIN runtime.sessions s ON s.id=h.session_id
       WHERE NOT EXISTS (SELECT 1 FROM runtime.session_child_sessions c WHERE c.id=h.session_id)`);
   }
 

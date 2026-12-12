@@ -1,16 +1,22 @@
+import type { CommandOutputStreamMetadata } from "./unified-exec/sandbox-attempt.js";
+
 // Preserve a stable output prefix and a bounded recent suffix in a circular byte buffer.
 export class HeadTailBuffer {
   private data?: Buffer;
   private tailOffset = 0;
   private bytes = 0;
+  private totalBytes = 0;
+  private sourceTruncated = false;
   private newlines = 0;
   private endsWithNewline = false;
 
   constructor(private readonly capacity: number) {}
 
-  push(text: string) {
-    if (!text) return;
+  push(text: string, source?: CommandOutputStreamMetadata) {
     const chunk = Buffer.from(text);
+    this.totalBytes += source?.totalBytes ?? chunk.length;
+    this.sourceTruncated ||= source?.truncated ?? false;
+    if (!chunk.length) return;
     const data = (this.data ??= Buffer.allocUnsafe(this.capacity));
     const headSize = Math.floor(this.capacity / 2);
     const tailSize = this.capacity - headSize;
@@ -32,12 +38,12 @@ export class HeadTailBuffer {
   }
 
   drain(maxTokens: number) {
-    const originalTokens = Math.ceil(this.bytes / 4);
+    const originalTokens = Math.ceil(this.totalBytes / 4);
     const limit = Math.min(maxTokens * 4, this.capacity);
     const retained = this.retained();
-    const truncated = this.bytes > limit;
+    const truncated = this.sourceTruncated || this.bytes > limit;
     let output: string;
-    if (!truncated) {
+    if (this.bytes <= limit) {
       output = retained.toString("utf8");
     } else {
       let headEnd = Math.floor(limit / 2);
@@ -51,13 +57,17 @@ export class HeadTailBuffer {
       }
       while (tailStart < retained.length && (retained[tailStart]! & 0xc0) === 0x80) tailStart++;
       const omitted = Math.ceil((this.bytes - headEnd - retained.length + tailStart) / 4);
-      const lines = this.newlines + Number(!this.endsWithNewline);
       output =
-        `Warning: truncated output (original token count: ${originalTokens})\nTotal output lines: ${lines}\n\n` +
-        retained.toString("utf8", 0, headEnd) +
-        `…${omitted} tokens truncated…` +
-        retained.toString("utf8", tailStart);
+        retained.toString("utf8", 0, headEnd) + `…${omitted} tokens truncated…` + retained.toString("utf8", tailStart);
     }
+    if (truncated) {
+      const lines = this.sourceTruncated
+        ? ""
+        : `Total output lines: ${this.newlines + Number(!this.endsWithNewline)}\n`;
+      output = `Warning: truncated output (original token count: ${originalTokens})\n${lines}\n${output}`;
+    }
+    this.totalBytes = 0;
+    this.sourceTruncated = false;
     this.data = undefined;
     this.bytes = this.tailOffset = this.newlines = 0;
     this.endsWithNewline = false;

@@ -3,9 +3,10 @@ import test from "node:test";
 
 import type { LanguageModelV4, LanguageModelV4StreamPart } from "@ai-sdk/provider";
 
-import { createModelStreamRetryPolicy } from "../model/retry.js";
+import { createModelStreamRetryPolicy } from "../execution/model-port/call/retry.js";
+import { summaryText } from "../harness/compaction.js";
 import { serializeModelMessage } from "./active-context.js";
-import { compactTranscript, compactionSummaryFromResponse } from "./compaction/compactor.js";
+import { compactTranscript } from "./compaction/compactor.js";
 
 const runModel: Parameters<typeof compactTranscript>[0]["runModel"] = (invoke) => invoke();
 
@@ -20,23 +21,42 @@ const finish: LanguageModelV4StreamPart = {
 
 test("extracts the last assistant visible text when the convenience text result is empty", () => {
   assert.equal(
-    compactionSummaryFromResponse([
-      { role: "assistant", content: [{ type: "text", text: "older" }] },
-      { role: "tool", content: [] },
-      {
-        role: "assistant",
-        content: [
-          { type: "reasoning", text: "private reasoning" },
-          { type: "text", text: "durable " },
-          { type: "text", text: "summary" },
-        ],
-      },
-    ]),
+    summaryText(
+      [
+        { role: "assistant", content: [{ type: "text", text: "older" }] },
+        { role: "tool", content: [] },
+        {
+          role: "assistant",
+          content: [
+            { type: "reasoning", text: "private reasoning" },
+            { type: "text", text: "durable " },
+            { type: "text", text: "summary" },
+          ],
+        },
+      ],
+      "stop",
+    ),
     "durable summary",
   );
-  assert.equal(
-    compactionSummaryFromResponse([{ role: "assistant", content: [{ type: "reasoning", text: "not a summary" }] }]),
-    "",
+  assert.throws(
+    () => summaryText([{ role: "assistant", content: [{ type: "reasoning", text: "not a summary" }] }], "stop"),
+    /produced no text/,
+  );
+  assert.throws(
+    () =>
+      summaryText(
+        [
+          {
+            role: "assistant",
+            content: [
+              { type: "text", text: "some" },
+              { type: "tool-call", toolCallId: "a", toolName: "a", input: {} },
+            ],
+          },
+        ],
+        "stop",
+      ),
+    /call a tool/,
   );
 });
 
@@ -405,3 +425,41 @@ function hasLoneSurrogate(value: string): boolean {
   }
   return false;
 }
+
+test("a truncated summary cannot replace its complete transcript", async () => {
+  const model: LanguageModelV4 = {
+    specificationVersion: "v4",
+    provider: "test",
+    modelId: "compactor",
+    supportedUrls: {},
+    async doGenerate() {
+      throw new Error("stream only");
+    },
+    async doStream() {
+      return {
+        stream: new ReadableStream({
+          start(controller) {
+            controller.enqueue({ type: "stream-start", warnings: [] });
+            controller.enqueue({ type: "text-start", id: "s" });
+            controller.enqueue({ type: "text-delta", id: "s", delta: "looks complete" });
+            controller.enqueue({ type: "text-end", id: "s" });
+            controller.enqueue({
+              ...(finish as Extract<LanguageModelV4StreamPart, { type: "finish" }>),
+              finishReason: { unified: "length", raw: "length" },
+            });
+            controller.close();
+          },
+        }),
+      };
+    },
+  };
+  await assert.rejects(
+    compactTranscript({
+      runModel,
+      model,
+      limits: { contextWindow: 2000, maxOutputTokens: 512 },
+      transcript: ["important history"],
+    }),
+    /summary is incomplete/,
+  );
+});

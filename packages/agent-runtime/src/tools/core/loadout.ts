@@ -4,7 +4,7 @@ import { resolveAgentInstructionRole } from "../../context/instructions/multi-ag
 import { canonicalDigest } from "../../protocol/canonical.js";
 import { callTurn, conversation, openingDelivery } from "../../protocol/session-projection/selectors.js";
 import type { SessionView } from "../../protocol/session-projection/tables.js";
-import type { AgentToolRouter } from "./registry.js";
+import type { AgentToolRouter } from "../router.js";
 
 function discoveredTools(view: SessionView, before: number): string[] {
   const turns = new Set(conversation(view).map((turn) => turn.turnId));
@@ -41,7 +41,11 @@ function discoveredTools(view: SessionView, before: number): string[] {
 
 /** Freeze the schema surface for one sampling request from the committed Session view. */
 export async function projectModelCatalog(
-  catalog: Pick<AgentToolRouter, "tools" | "toolOrder" | "manifests">,
+  catalog: {
+    readonly tools: ToolSet;
+    readonly toolOrder: readonly string[];
+    readonly manifests: readonly AgentToolRouter["manifests"][number][];
+  },
   view: SessionView,
   before = view.position,
 ) {
@@ -86,16 +90,4 @@ export async function projectModelCatalog(
     rootCapabilitiesRestricted,
     rootOnlyToolNames: rootCapabilitiesRestricted ? rootOnlyToolNames : [],
   };
-}
-
-/** Reopen a complete boundary only when its frozen catalog still matches exactly. */
-export async function restoreTurnToolCatalog<T extends Pick<AgentToolRouter, "tools" | "toolOrder" | "manifests">>(
-  catalog: T,
-  view: SessionView,
-  boundary: { historyRevision: number; toolCatalogDigest: string },
-): Promise<T> {
-  const matches = async (candidate: T) =>
-    (await projectModelCatalog(candidate, view, boundary.historyRevision)).digest === boundary.toolCatalogDigest;
-  if (await matches(catalog)) return catalog;
-  throw new Error("Turn recovery tool catalog does not match the durable boundary");
 }

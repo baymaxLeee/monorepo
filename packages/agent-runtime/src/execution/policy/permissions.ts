@@ -12,7 +12,7 @@ export type BuiltInPermissionProfileId =
 export type PermissionProfileId = BuiltInPermissionProfileId | (string & {});
 
 export const TEMP_DIRECTORY_PATH = ":tmpdir";
-export const protectedMetadataNames = [".git", ".agents", ".codex", ".aws"] as const;
+export const protectedMetadataNames = [".git", ".agents", ".aws"] as const;
 
 export interface FileSystemPermissionEntry {
   path: string;

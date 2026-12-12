@@ -1,11 +1,12 @@
 import type { LanguageModelV4 } from "@ai-sdk/provider";
-import { streamText, wrapLanguageModel, type ModelMessage } from "ai";
+import { streamText, wrapLanguageModel } from "ai";
 import { z } from "zod";
 
-import type { ModelStreamRetryPolicy } from "../../model/retry.js";
+import type { ModelStreamRetryPolicy } from "../../execution/model-port/call/retry.js";
+import { summaryText } from "../../harness/compaction.js";
 import { resolveContextWindow, type ModelContextLimits } from "../budget.js";
 import { isContextWindowExceeded } from "../overflow.js";
-import { estimateTextTokens, truncateTextToTokenBudget } from "../token-estimate.js";
+import { estimateTextTokens } from "../token-estimate.js";
 import {
   addRuntimeTokenUsage,
   EMPTY_RUNTIME_TOKEN_USAGE,
@@ -23,7 +24,7 @@ const COMPACTION_PROMPT_OVERHEAD_TOKENS = 1_000;
 const BATCH_TOKEN_RESERVE = 256;
 
 const compactionOutputSchema = z.object({
-  summary: z.string().min(1).max(16_000),
+  summary: z.string().min(1),
 });
 
 export interface RuntimeCompactionState {
@@ -56,26 +57,6 @@ function escapePromptData(value: string): string {
 
 function renderPrompt(previous: string, batch: string): string {
   return `<previous_compaction>\n${previous}\n</previous_compaction>\n<older_transcript>\n${batch}\n</older_transcript>`;
-}
-
-function normalizeCompactionSummary(text: string, maxTokens: number): string {
-  const trimmed = text.trim();
-  return truncateTextToTokenBudget(trimmed.slice(0, 16_000), maxTokens);
-}
-
-/** Use the last completed assistant output. Some providers publish valid output items while
- * leaving `StreamTextResult.text` empty. Reasoning and tool content are never
- * promoted into a summary. */
-export function compactionSummaryFromResponse(messages: readonly ModelMessage[]): string {
-  for (let index = messages.length - 1; index >= 0; index--) {
-    const message = messages[index];
-    if (message?.role !== "assistant") continue;
-    if (typeof message.content === "string") return message.content;
-    return message.content
-      .flatMap((part) => (part.type === "text" && typeof part.text === "string" ? [part.text] : []))
-      .join("");
-  }
-  return "";
 }
 
 interface CompactionCursor {
@@ -170,8 +151,12 @@ export async function compactTranscript(input: {
         maxRetries: 0,
         abortSignal: input.signal,
       });
-      const [messages, modelUsage] = await Promise.all([result.responseMessages, result.usage]);
-      return { text: compactionSummaryFromResponse(messages), usage: runtimeTokenUsage(modelUsage) };
+      const [messages, modelUsage, finish] = await Promise.all([
+        result.responseMessages,
+        result.usage,
+        result.finishReason,
+      ]);
+      return { text: summaryText(messages, finish), usage: runtimeTokenUsage(modelUsage) };
     };
     let sampled: Awaited<ReturnType<typeof sample>>;
     try {
@@ -185,8 +170,9 @@ export async function compactTranscript(input: {
       cursor = { messageIndex: cursor.messageIndex + 1, offset: 0 };
       continue;
     }
-    const summary = normalizeCompactionSummary(sampled.text, window.summaryMaxTokens);
-    if (!summary) throw new Error("context compaction returned no summary");
+    const summary = sampled.text;
+    if (estimateTextTokens(summary) > window.summaryMaxTokens)
+      throw new Error("Summarization exceeded the available context budget");
     const batchUsage = sampled.usage;
     usage = addRuntimeTokenUsage(usage, batchUsage);
     input.onUsage?.(batchUsage);

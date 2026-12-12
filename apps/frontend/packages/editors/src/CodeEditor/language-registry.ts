@@ -1,7 +1,7 @@
 import { LanguageSupport, StreamLanguage, type StreamParser } from "@codemirror/language";
 import type { Extension } from "@codemirror/state";
 
-import type { CodexLanguageId } from "./language-id";
+import type { LanguageId } from "./language-id";
 
 type LanguageLoader = () => Promise<Extension>;
 
@@ -10,7 +10,7 @@ function legacy(parser: StreamParser<unknown>): LanguageSupport {
 }
 
 // Mirror that boundary here: this table owns grammar loading and nothing else.
-const LANGUAGE_LOADERS: Record<CodexLanguageId, LanguageLoader> = {
+const LANGUAGE_LOADERS: Record<LanguageId, LanguageLoader> = {
   bash: () => import("@codemirror/legacy-modes/mode/shell").then(({ shell }) => legacy(shell)),
   c: () => import("@codemirror/lang-cpp").then(({ cpp }) => cpp()),
   cmd: () => import("@codemirror/legacy-modes/mode/shell").then(({ shell }) => legacy(shell)),
@@ -49,6 +49,6 @@ const LANGUAGE_LOADERS: Record<CodexLanguageId, LanguageLoader> = {
   yaml: () => import("@codemirror/lang-yaml").then(({ yaml }) => yaml()),
 };
 
-export function loadCodexLanguage(languageId: CodexLanguageId): Promise<Extension> {
+export function loadLanguage(languageId: LanguageId): Promise<Extension> {
   return LANGUAGE_LOADERS[languageId]();
 }

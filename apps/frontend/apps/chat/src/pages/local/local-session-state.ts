@@ -12,7 +12,6 @@ export function localSessionState(
     providerId: sessionSnapshot.providerId,
     reasoningEffort: sessionSnapshot.reasoningEffort,
     contextUsage: sessionSnapshot.contextUsage,
-    interactionBindings: sessionSnapshot.interactionBindings,
     authorizationMode: sessionSnapshot.authorizationMode,
   };
 }

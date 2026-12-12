@@ -15,7 +15,8 @@ import {
 } from "@repo/agent-runtime";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { LocalSandbox, seatbeltProfile } from "../electron/sandbox";
+import { LocalSandbox } from "../electron/sandbox";
+import { seatbeltProfile } from "../electron/sandboxing/seatbelt";
 
 const executeFile = promisify(execFile);
 
@@ -110,7 +111,7 @@ describe.skipIf(process.platform !== "darwin")("macOS OS boundary and process ow
 
   it("protects workspace metadata before creation and after a linked worktree is reopened", async () => {
     const root = sandbox.options.root;
-    const project = join(root, ".codex");
+    const project = join(root, ".agents");
     const fresh = new LocalSandbox(sandbox.options);
     await fresh.initialize();
     try {
@@ -249,6 +250,22 @@ describe.skipIf(process.platform !== "darwin")("macOS OS boundary and process ow
     if (writeOutside.type !== "exit") throw new Error(`unexpected result: ${writeOutside.type}`);
     expect(writeOutside.exitCode).not.toBe(0);
     expect(await readFile(secret, "utf8")).toBe("must stay outside tools");
+  });
+
+  it("keeps writable files literal and rejects a mutable link anywhere in a writable root", async () => {
+    const { root, scratch } = sandbox.options;
+    const path = join(root, "literal-file");
+    await writeFile(path, "file");
+    const policy = (path: string) =>
+      seatbeltProfile(scratch, [], [], { type: "restricted", entries: [{ path, access: "write" }] });
+    expect(await policy(path)).toContain(`(allow file-read* file-write* (literal ${JSON.stringify(path)}))`);
+    const link = join(root, "writable-link");
+    await symlink(scratch, link);
+    for (const candidate of [link, join(link, "not-created")]) {
+      await expect(policy(candidate)).rejects.toThrow(/symlink/);
+    }
+    const alias = "/tmp/desktop-write-test";
+    expect(await policy(alias)).toContain(`(subpath "/private${alias}")`);
   });
 
   it("allows an explicit metadata write grant on the intended directory", async () => {

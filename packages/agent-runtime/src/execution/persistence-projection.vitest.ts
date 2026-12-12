@@ -3,14 +3,14 @@ import { resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { canonicalDigest } from "../protocol/canonical.js";
-import { emptySessionView } from "../protocol/session-projection/index.js";
-import { fact, toRuntimeSessionCommit, transition } from "../session/machine/commit.js";
+import { fact, toRuntimeSessionCommit, transition } from "../harness/session-machine/commit.js";
 import {
   projectSessionCommit,
   type RuntimePersistenceRecord,
   type RuntimeSessionPersistenceTableName,
-} from "./persistence-projection.js";
+} from "../hosts/fenced/session-record.js";
+import { canonicalDigest } from "../protocol/canonical.js";
+import { emptySessionView } from "../protocol/session-projection/index.js";
 
 interface PersistenceContract {
   readonly tables: Readonly<
@@ -75,8 +75,8 @@ describe("the Runtime persistence projection", () => {
             policyRevision: "policy-1",
           },
           approvalPlan: {
-            version: "codex-execution-plan-v3",
-            executionContractRevision: "codex-execution-contract-v1",
+            version: "execution-plan-v4",
+            executionContractRevision: "execution-contract-v1",
             sessionId: "session-1",
             turnId: "turn-1",
             modelRunId: "run-1",
@@ -119,17 +119,14 @@ describe("the Runtime persistence projection", () => {
       { at: "2026-12-02T00:00:00.000Z", commitId: "approval" },
     );
 
-    const interaction = projectSessionCommit("session-1", view, commit.line)
-      .tables.find(({ table }) => table === "session_interactions")
-      ?.records.find((record) => record.id === "approval-1");
-
+    const interaction = projectSessionCommit("session-1", view, commit.line).view.interactions["approval-1"];
     expect(interaction).toMatchObject({
-      approval_binding_json: {
+      approvalBinding: {
         actionDigest: canonicalDigest(action),
         authorityDigest: canonicalDigest(authority),
         policyRevision: "policy-1",
       },
-      approval_plan_json: {
+      approvalPlan: {
         action,
         authority,
         policyRevision: "policy-1",
@@ -182,6 +179,12 @@ describe("the Runtime persistence projection", () => {
           executionOwner: "runtime",
           ordinal: 0,
         }),
+        fact("task.started", {
+          taskId: "task-1",
+          startedBy: { callId: "call-1" },
+          kind: "agent",
+          name: "helper",
+        }),
         fact("call.started", {
           callId: "call-1",
           clearedBy: { policy: "workspace" },
@@ -198,8 +201,8 @@ describe("the Runtime persistence projection", () => {
           sandboxProfile: "workspace",
           workspaceGeneration: "workspace-1",
           plan: {
-            version: "codex-execution-plan-v3",
-            executionContractRevision: "codex-execution-contract-v1",
+            version: "execution-plan-v4",
+            executionContractRevision: "execution-contract-v1",
             sessionId: "session-1",
             turnId: "turn-1",
             modelRunId: "run-1",
@@ -210,7 +213,7 @@ describe("the Runtime persistence projection", () => {
             inputDigest: canonicalDigest({ path: "a.txt" }),
             action: { path: "a.txt" },
             actionDigest: "action-1",
-            requestedAuthority: { path: "a.txt" },
+            authority: { path: "a.txt" },
             authorityDigest: "authority-1",
             policyRevision: "policy-1",
             sandboxProfile: "workspace",
@@ -231,23 +234,10 @@ describe("the Runtime persistence projection", () => {
         }),
         fact("interaction.opened", {
           interactionId: "interaction-1",
+          audience: { principals: [{ type: "user", id: "user" }] },
           subject: { callId: "call-1" },
           subjectRevision: 0,
           request: { kind: "question", prompt: "Continue?" },
-        }),
-        fact("permission.granted", {
-          grantId: "grant-1",
-          sourceCallId: "call-1",
-          scope: "turn",
-          authority: { paths: ["a.txt"] },
-          authorityDigest: "authority-1",
-          policyRevision: "policy-1",
-        }),
-        fact("task.started", {
-          taskId: "task-1",
-          startedBy: { callId: "call-1" },
-          kind: "agent",
-          name: "helper",
         }),
         fact("child.opened", {
           sessionId: "child-1",
@@ -269,12 +259,6 @@ describe("the Runtime persistence projection", () => {
           valueDigest: canonicalDigest({ text: "yes" }),
           value: { text: "yes" },
         }),
-        fact("interaction.opened", {
-          interactionId: "interaction-2",
-          subject: { responseId: "response-1" },
-          subjectRevision: 0,
-          request: { kind: "question", prompt: "Confirm response?" },
-        }),
       ]),
       { at: "2026-12-02T00:00:01.000Z", commitId: "commit-1" },
     );
@@ -282,19 +266,24 @@ describe("the Runtime persistence projection", () => {
 
     const settled = toRuntimeSessionCommit(
       transition([
+        fact("response.admitted", { responseId: "response-1" }),
+        fact("interaction.settled", {
+          interactionId: "interaction-1",
+          cause: { responseId: "response-1" },
+          outcome: "accepted",
+        }),
+        fact("response.settled", { responseId: "response-1", outcome: "applied" }),
         fact("effect.settled", { effectId: "effect-1", outcome: "completed", result: { ok: true } }),
         fact("attempt.settled", { attemptId: "attempt-1", outcome: "completed", output: { ok: true } }),
         fact("call.settled", {
           callId: "call-1",
           terminalAttemptId: "attempt-1",
+          modelOutput: { type: "json", value: { ok: true } },
           outcome: "completed",
           output: { ok: true },
         }),
         fact("task.ended", { taskId: "task-1", outcome: "completed" }),
         fact("model.settled", { modelRunId: "run-1", outcome: "completed", finishReason: "stop" }),
-        fact("interaction.settled", { interactionId: "interaction-1", outcome: "accepted" }),
-        fact("interaction.settled", { interactionId: "interaction-2", outcome: "accepted" }),
-        fact("permission.revoked", { grantId: "grant-1", reason: "turn-ended" }),
         fact("context.settled", {
           changeId: "change-1",
           kind: "compaction",
@@ -306,7 +295,7 @@ describe("the Runtime persistence projection", () => {
       ]),
       { at: "2026-12-02T00:00:02.000Z", commitId: "commit-2" },
     );
-    const { tables: projections } = projectSessionCommit("session-1", first.view, settled.line);
+    const { tables: projections, view: restored } = projectSessionCommit("session-1", first.view, settled.line);
     const tables = Object.fromEntries(
       first.tables.map(({ table, primaryKey, records }, index): [string, readonly RuntimePersistenceRecord[]] => {
         const byKey = new Map(
@@ -331,67 +320,24 @@ describe("the Runtime persistence projection", () => {
       }
     }
 
-    expect(row(tables, "session_calls")).toMatchObject({
-      session_id: "session-1",
-      turn_id: "turn-1",
-      owner_type: "model_run",
-      owner_id: "run-1",
-      introduced_position: 0,
-      introduced_index: 7,
-      capability_json: { kind: "tool", name: "write_file" },
-      input_json: { path: "a.txt" },
+    expect(restored.calls["call-1"]).toMatchObject({
+      introducedAt: 0,
+      introducedIndex: 7,
+      closedAt: 1,
+      closedIndex: 5,
+      output: { ok: true },
+      capability: { kind: "tool", name: "write_file" },
+      input: { path: "a.txt" },
     });
-    expect(row(tables, "session_call_results")).toMatchObject({
-      session_id: "session-1",
-      call_id: "call-1",
-      terminal_attempt_id: "attempt-1",
-      output_json: { ok: true },
-      settled_position: 1,
-      settled_index: 2,
-      settled_at: settled.line.at,
-    });
-    expect(tables.session_interactions).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          id: "interaction-1",
-          turn_id: "turn-1",
-          subject_type: "call",
-          subject_id: "call-1",
-          request_json: { kind: "question", prompt: "Continue?" },
-        }),
-        expect.objectContaining({
-          id: "interaction-2",
-          turn_id: "turn-1",
-          subject_type: "response",
-          subject_id: "response-1",
-        }),
-      ]),
-    );
-    expect(row(tables, "session_responses")).toMatchObject({
-      turn_id: "turn-1",
-      interaction_id: "interaction-1",
-      value_json: { text: "yes" },
-    });
+    expect(restored.responses["response-1"]?.value).toEqual({ text: "yes" });
+    expect(restored.childSessions["child-1"]?.deliveries).toHaveLength(1);
+    expect(restored.contentParts["part-1"]?.value).toEqual({ text: "working" });
     expect(row(tables, "session_tasks")).toMatchObject({ turn_id: "turn-1", started_by_call_id: "call-1" });
     expect(row(tables, "session_child_sessions")).toMatchObject({
       turn_id: "turn-1",
       owner_type: "task",
       owner_id: "task-1",
     });
-    expect(row(tables, "session_child_deliveries")).toMatchObject({
-      introduced_position: 0,
-      introduced_index: 16,
-      created_at: opening.line.at,
-    });
-    expect(row(tables, "session_content_parts")).toMatchObject({
-      value_json: { text: "working" },
-      interrupted: false,
-    });
-    expect(row(tables, "session_context_changes")).toMatchObject({
-      selects_turn_id: "turn-1",
-      selects_none: false,
-    });
-
     for (const table of [
       "session_commits",
       "session_settings",
@@ -403,4 +349,39 @@ describe("the Runtime persistence projection", () => {
       expect(tables[table], table).toEqual([]);
     }
   });
+});
+
+it("refuses invented approval grants and references in the journal, live and after restart", async () => {
+  const { replaySessionCommits } = await import("../hosts/fenced/session-lines.js");
+  for (const facts of [
+    [
+      fact("approval.granted", {
+        grantId: "g",
+        sourceResponseId: "missing",
+        sourceInteractionId: "missing",
+        cacheKey: {},
+        cacheKeyDigest: "bad",
+        policyRevision: "policy",
+      }),
+    ],
+    [fact("child.sent", { sessionId: "missing", childDeliveryId: "msg", callId: "unknown" })],
+    [
+      fact("context.started", { changeId: "c", kind: "clear" }),
+      fact("context.settled", { changeId: "c", kind: "clear", outcome: "completed", selects: { turnId: "absent" } }),
+    ],
+  ]) {
+    const commit = toRuntimeSessionCommit(transition([fact("session.started", {}), ...facts]), {
+      at: "2026-12-02T00:00:00.000Z",
+      commitId: "forged",
+    });
+    expect(() => projectSessionCommit("s", emptySessionView(), commit.line)).toThrow(/Session event contract/);
+    expect(() =>
+      replaySessionCommits(
+        "s",
+        emptySessionView(),
+        [{ position: 0, digest: commit.digest, line_json: commit.line }],
+        1,
+      ),
+    ).toThrow(/Session event contract/);
+  }
 });

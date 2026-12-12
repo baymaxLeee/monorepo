@@ -50,6 +50,13 @@ export class RuntimeSandboxClient {
       headers: { "X-Sandbox-Scope": JSON.stringify(scope) },
     });
   }
+  terminateAllProcesses(id: string, scope: SandboxScope): Promise<{ terminated: boolean }> {
+    return this.http.requestJson({
+      method: "DELETE",
+      path: `/sessions/${encodeURIComponent(id)}/processes`,
+      headers: { "X-Sandbox-Scope": JSON.stringify(scope) },
+    });
+  }
   destroy(scope: SandboxScope): Promise<{ destroyed: boolean }> {
     return this.http.requestJson({
       method: "DELETE",
@@ -140,8 +147,8 @@ export class RuntimeSandboxClient {
     const response = await this.file("PUT", id, scope, path, signal, body, workspaceEditToken, conditions);
     await response.json();
   }
-  async download(id: string, scope: SandboxScope, path: string, signal?: AbortSignal) {
-    const response = await this.file("GET", id, scope, path, signal);
+  async download(id: string, scope: SandboxScope, path: string, signal?: AbortSignal, workspaceEditToken?: string) {
+    const response = await this.file("GET", id, scope, path, signal, undefined, workspaceEditToken);
     if (!response.body) throw new Error("sandbox returned no file body");
     return response.body;
   }

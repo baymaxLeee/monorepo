@@ -1,8 +1,10 @@
-import type { ChatUIMessage } from "@repo/ai-elements/conversation";
+import { validateChatMessages, type ChatUIMessage } from "@repo/ai-elements/conversation";
 import type { DesktopBridge, DesktopEvent, LocalStream, LocalSessionSnapshot } from "@repo/runtime/desktop";
 import type { ChatTransport, UIMessageChunk } from "ai";
 
 import { localUIMessageParts } from "./local-user-message";
+
+export type LocalChatSnapshot = Omit<LocalSessionSnapshot, "messages"> & { messages: ChatUIMessage[] };
 
 type StreamEvent = Extract<DesktopEvent, { type: "stream" }>;
 
@@ -123,12 +125,18 @@ export class LocalChatTransport implements ChatTransport<ChatUIMessage> {
     this.subscription = new AbortController();
     return parent ? AbortSignal.any([parent, this.subscription.signal]) : this.subscription.signal;
   }
-  async load(): Promise<LocalSessionSnapshot> {
+  async load(): Promise<LocalChatSnapshot> {
     const signal = this.subscribe();
     const connection = await attachLocalStream(this.bridge, this.id, signal);
-    signal.throwIfAborted();
-    this.initial = connection;
-    return this.initial.sessionSnapshot;
+    try {
+      const messages = await validateChatMessages(connection.sessionSnapshot.messages);
+      signal.throwIfAborted();
+      this.initial = connection;
+      return { ...connection.sessionSnapshot, messages };
+    } catch (error) {
+      connection.dispose();
+      throw error;
+    }
   }
   async sendMessages(options: Parameters<ChatTransport<ChatUIMessage>["sendMessages"]>[0]) {
     if (options.trigger !== "submit-message") throw new Error("本地会话不支持重新生成已执行的工具");

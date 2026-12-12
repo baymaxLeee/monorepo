@@ -1,7 +1,7 @@
 import { isAbsolute, relative, resolve } from "node:path";
 
 import { parseApplyPatch } from "../../tools/files/patch/parser.js";
-import type { ProcessIdentity } from "../unified-exec/process-manager.js";
+import type { ProcessIdentity } from "../../unified-exec/process-manager.js";
 import { applyAdditionalPermissions, type PermissionProfile } from "./permissions.js";
 
 export type FileAccess = { path: string; access: "read" | "write" };

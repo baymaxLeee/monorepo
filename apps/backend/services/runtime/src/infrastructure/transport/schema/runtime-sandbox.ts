@@ -268,6 +268,7 @@ export interface paths {
         header: {
           /** @description JSON-encoded SandboxScope */
           "X-Sandbox-Scope": string;
+          "X-Sandbox-Workspace-Edit"?: string;
         };
         path: {
           id: string;
@@ -377,6 +378,66 @@ export interface paths {
           };
           content: {
             "application/json": components["schemas"]["SandboxNotFound"];
+          };
+        };
+      };
+    };
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/sessions/{id}/processes": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    delete: {
+      parameters: {
+        query?: never;
+        header: {
+          /** @description JSON-encoded SandboxScope */
+          "X-Sandbox-Scope": string;
+        };
+        path: {
+          id: string;
+        };
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description success */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              terminated: boolean;
+            };
+          };
+        };
+        /** @description The scoped sandbox no longer exists */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": components["schemas"]["SandboxNotFound"];
+          };
+        };
+        /** @description The reusable workspace is attached to a newer attempt */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": components["schemas"]["SandboxScopeSuperseded"];
           };
         };
       };

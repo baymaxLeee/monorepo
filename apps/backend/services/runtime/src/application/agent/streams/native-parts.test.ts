@@ -1,0 +1,384 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  consumeStream,
+  createUIMessageStreamResponse,
+  createUIMessageStream,
+  readUIMessageStream,
+  type UIMessage,
+  type UIMessageChunk,
+} from "ai";
+
+import type { SessionFile } from "../../session-files.js";
+import {
+  publishNativeFile,
+  type NativeFilePublicationContext,
+  type NativePartDependencies,
+} from "../streams/native-parts.js";
+
+const publicationContext: NativeFilePublicationContext = {
+  modelRunOrdinal: 0,
+  index: 0,
+  runId: "run",
+  attemptEpoch: "1",
+  sessionId: "session",
+  signal: new AbortController().signal,
+};
+
+function sessionFile(overrides: Partial<SessionFile> = {}): SessionFile {
+  return {
+    id: "file",
+    session_id: "session",
+    title: "Saved",
+    filename: "saved.bin",
+    workspace_path: "/workspace/saved.bin",
+    workspace_state: "live",
+    path_generation: 1,
+    mime_type: "application/octet-stream",
+    size: 3,
+    asset_id: "asset",
+    revision_id: "revision",
+    sha256: "sha",
+    editable: false,
+    edit_max_bytes: 2_097_152,
+    etag: '"00000000000000000000000000000000"',
+    last_writer: { type: "agent", id: "run" },
+    created_at: new Date(0).toISOString(),
+    updated_at: new Date(0).toISOString(),
+    ...overrides,
+  };
+}
+
+function dependencies(overrides: Partial<NativePartDependencies> = {}): NativePartDependencies {
+  return {
+    fetchDataUrl: fetch,
+    uploadAsset: async (input) => ({
+      assetId: "asset",
+      revisionId: "revision",
+      filename: input.filename,
+      mediaType: input.mediaType,
+      sizeBytes: 3,
+      sha256: "sha",
+    }),
+    publishSessionFile: async (input) =>
+      sessionFile({
+        id: `file-${input.idempotencyKey.split(":").at(-1) ?? "saved"}`,
+        session_id: input.sessionId,
+        title: input.title,
+        filename: input.filename,
+        workspace_path: input.workspacePath,
+        mime_type: input.mediaType,
+        size: input.sizeBytes,
+        asset_id: input.assetId,
+        revision_id: input.revisionId,
+        sha256: input.sha256,
+      }),
+    getSessionFile: async (sessionId, fileId) =>
+      sessionFile({
+        id: fileId,
+        session_id: sessionId,
+      }),
+    ...overrides,
+  };
+}
+
+test("real SDK file and reasoning-file parts are published before persistence", async () => {
+  const uploads: Array<{ category: string; bytes: number[] }> = [];
+  const deps = dependencies({
+    uploadAsset: async (input) => {
+      uploads.push({ category: input.category, bytes: [...input.bytes] });
+      return {
+        assetId: `asset-${uploads.length}`,
+        revisionId: `revision-${uploads.length}`,
+        filename: input.filename,
+        mediaType: input.mediaType,
+        sizeBytes: 3,
+        sha256: "sha",
+      };
+    },
+    publishSessionFile: async (input) =>
+      sessionFile({
+        id: `file-${input.assetId}`,
+        session_id: input.sessionId,
+        title: input.title,
+        filename: input.filename,
+        workspace_path: input.workspacePath,
+        mime_type: input.mediaType,
+        size: input.sizeBytes,
+        asset_id: input.assetId,
+        revision_id: input.revisionId,
+        sha256: input.sha256,
+      }),
+  });
+  const chunks = await Promise.all([
+    publishNativeFile(
+      { type: "file", mediaType: "image/png", url: "data:image/png;base64,AQID" },
+      { ...publicationContext, index: 0 },
+      deps,
+    ),
+    publishNativeFile(
+      { type: "reasoning-file", mediaType: "application/pdf", url: "data:application/pdf;base64,BAUG" },
+      { ...publicationContext, index: 1 },
+      deps,
+    ),
+  ]);
+  assert.deepEqual(uploads, [
+    { category: "model-file", bytes: [1, 2, 3] },
+    { category: "reasoning-file", bytes: [4, 5, 6] },
+  ]);
+  assert.deepEqual(
+    chunks.filter((chunk) => chunk.type === "file" || chunk.type === "reasoning-file"),
+    [
+      {
+        type: "file",
+        mediaType: "image/png",
+        url: "/api/chat-server/sessions/session/files/file-asset-1/content",
+      },
+      {
+        type: "reasoning-file",
+        mediaType: "application/pdf",
+        url: "/api/chat-server/sessions/session/files/file-asset-2/content",
+      },
+    ],
+  );
+});
+
+test("publication failure cannot stage a model file", async () => {
+  await assert.rejects(
+    publishNativeFile(
+      { type: "file", mediaType: "image/png", url: "data:image/png;base64,AQ==" },
+      { ...publicationContext, stageWorkspaceFile: async () => assert.fail("unpublished file staged") },
+      dependencies({
+        uploadAsset: async () => {
+          throw new Error("storage unavailable");
+        },
+      }),
+    ),
+    /storage unavailable/,
+  );
+});
+
+test("a journaled session file rechecks ownership and reuses its canonical reference", async () => {
+  const part = {
+    type: "file" as const,
+    mediaType: "text/plain",
+    url: "/api/chat-server/sessions/session/files/file/content",
+  };
+  const deps = dependencies({
+    fetchDataUrl: async () => assert.fail("a registered file must not be reuploaded"),
+    getSessionFile: async (sessionId, fileId) => {
+      assert.equal(sessionId, publicationContext.sessionId);
+      assert.equal(fileId, "file");
+      return sessionFile();
+    },
+  });
+  assert.deepEqual(await publishNativeFile(part, publicationContext, deps), part);
+  await assert.rejects(
+    publishNativeFile(part, publicationContext, {
+      ...deps,
+      getSessionFile: async () => {
+        throw new Error("unauthorized file");
+      },
+    }),
+    /unauthorized file/,
+  );
+});
+
+test("native model file publication rejects arbitrary remote URLs", async () => {
+  await assert.rejects(
+    publishNativeFile(
+      { type: "file", mediaType: "image/png", url: "http://127.0.0.1/private" },
+      publicationContext,
+      dependencies(),
+    ),
+    /SDK data URLs or an authorized session resource/,
+  );
+});
+
+test("native model file publication rejects upper-app document URLs", async () => {
+  await assert.rejects(
+    publishNativeFile(
+      {
+        type: "file",
+        mediaType: "application/pdf",
+        url: "/api/chat-server/sessions/session/documents/document/content?document_id=document",
+      },
+      publicationContext,
+      dependencies(),
+    ),
+    /SDK data URLs or an authorized session resource/,
+  );
+});
+
+test("native output publication fences the writer before touching the guest, with one stable path per emission", async () => {
+  const paths: string[] = [];
+  const events: string[] = [];
+  const piece = { type: "file" as const, mediaType: "text/plain", url: "data:text/plain;base64,aGk=" };
+  const context = {
+    ...publicationContext,
+    stageWorkspaceFile: async (file: SessionFile, content: Uint8Array) => {
+      assert.deepEqual([...content], [104, 105]);
+      events.push("stage");
+      paths.push(file.workspace_path);
+    },
+  };
+  const deps = dependencies({
+    publishSessionFile: async (input) => {
+      events.push("publish");
+      assert.deepEqual(input.sandboxAttempt, { runId: "run", attemptEpoch: "1" });
+      assert.equal(input.checkedOut, false);
+      return dependencies().publishSessionFile(input);
+    },
+  });
+  for (const index of [0, 1]) await publishNativeFile(piece, { ...context, index }, deps);
+  await publishNativeFile({ ...piece, filename: "result.txt" }, { ...context, index: 2 }, deps);
+  await publishNativeFile({ ...piece, filename: "result.txt" }, { ...context, index: 3 }, deps);
+  assert.deepEqual(events, ["publish", "stage", "publish", "stage", "publish", "stage", "publish", "stage"]);
+  assert.deepEqual(paths, [
+    "/workspace/outputs/run/0/1/file-1.txt",
+    "/workspace/outputs/run/0/2/file-2.txt",
+    "/workspace/outputs/run/0/3/result.txt",
+    "/workspace/outputs/run/0/4/result.txt",
+  ]);
+  await assert.rejects(
+    publishNativeFile(piece, context, {
+      ...deps,
+      publishSessionFile: async () => {
+        throw new Error("writer superseded");
+      },
+    }),
+    /writer superseded/,
+  );
+  assert.equal(paths.length, 4);
+});
+
+test("the official producer and consumer preserve Unicode reasoning and multi-step boundaries", async () => {
+  const stream = createUIMessageStream({
+    generateId: () => "assistant",
+    execute: ({ writer }) => {
+      writer.write({ type: "start", messageId: "assistant" });
+      writer.write({ type: "start-step" });
+      writer.write({ type: "reasoning-start", id: "reasoning" });
+      writer.write({ type: "reasoning-delta", id: "reasoning", delta: "推理😀" });
+      writer.write({ type: "reasoning-end", id: "reasoning" });
+      writer.write({ type: "finish-step" });
+      writer.write({ type: "start-step" });
+      writer.write({ type: "text-start", id: "answer" });
+      writer.write({ type: "text-delta", id: "answer", delta: "结论 café 🚀" });
+      writer.write({ type: "text-end", id: "answer" });
+      writer.write({ type: "finish-step" });
+      writer.write({ type: "finish", finishReason: "stop" });
+    },
+  });
+
+  let finalMessage: UIMessage | undefined;
+  for await (const snapshot of readUIMessageStream({ stream })) finalMessage = snapshot;
+  assert.equal(finalMessage?.id, "assistant");
+  assert.deepEqual(finalMessage?.parts, [
+    { type: "step-start" },
+    { type: "reasoning", id: "reasoning", text: "推理😀", providerMetadata: undefined, state: "done" },
+    { type: "step-start" },
+    { type: "text", text: "结论 café 🚀", providerMetadata: undefined, state: "done" },
+  ]);
+});
+
+test("the official consumer merges metadata, reconciles stable data ids, and excludes transient data", async () => {
+  type ProtocolMessage = UIMessage<
+    { phase?: string; usage?: { totalTokens: number } },
+    { evidence: { value: string }; notice: { text: string } }
+  >;
+  const wireChunks: UIMessageChunk[] = [];
+  let persisted: ProtocolMessage | undefined;
+  const stream = createUIMessageStream<ProtocolMessage>({
+    generateId: () => "assistant",
+    execute: ({ writer }) => {
+      writer.write({ type: "start", messageId: "assistant", messageMetadata: { phase: "started" } });
+      writer.write({ type: "data-evidence", id: "evidence", data: { value: "first" } });
+      writer.write({ type: "data-notice", data: { text: "ephemeral" }, transient: true });
+      writer.write({ type: "data-evidence", id: "evidence", data: { value: "final" } });
+      writer.write({ type: "message-metadata", messageMetadata: { usage: { totalTokens: 12 } } });
+      writer.write({ type: "finish", finishReason: "stop", messageMetadata: { phase: "completed" } });
+    },
+    onEnd: ({ responseMessage }) => {
+      persisted = responseMessage;
+    },
+  });
+  const [consumerStream, auditStream] = stream.tee();
+  for await (const chunk of auditStream) wireChunks.push(chunk);
+  let consumed: ProtocolMessage | undefined;
+  for await (const snapshot of readUIMessageStream<ProtocolMessage>({ stream: consumerStream })) consumed = snapshot;
+
+  assert.ok(wireChunks.some((chunk) => chunk.type === "data-notice" && chunk.transient));
+  for (const message of [consumed, persisted]) {
+    assert.deepEqual(message?.metadata, { phase: "completed", usage: { totalTokens: 12 } });
+    assert.deepEqual(message?.parts, [{ type: "data-evidence", id: "evidence", data: { value: "final" } }]);
+  }
+});
+
+test("official error chunks fail consumers while abort remains an explicit finalizer outcome", async () => {
+  const failed = createUIMessageStream({
+    execute: ({ writer }) => {
+      writer.write({ type: "start", messageId: "failed" });
+      writer.write({ type: "error", errorText: "provider stream failed" });
+    },
+  });
+  await assert.rejects(async () => {
+    for await (const _snapshot of readUIMessageStream({ stream: failed, terminateOnError: true })) {
+      // Error delivery is owned by the SDK consumer.
+    }
+  }, /provider stream failed/);
+
+  let aborted: { isAborted: boolean; status: string } | undefined;
+  const abortStream = createUIMessageStream({
+    execute: ({ writer }) => {
+      writer.write({ type: "start", messageId: "aborted" });
+      writer.write({ type: "text-start", id: "partial" });
+      writer.write({ type: "text-delta", id: "partial", delta: "partial" });
+      writer.write({ type: "abort", reason: "cancelled" });
+    },
+    onEnd: ({ isAborted, outcome }) => {
+      aborted = { isAborted, status: outcome.status };
+    },
+  });
+  await consumeStream({ stream: abortStream });
+  assert.deepEqual(aborted, { isAborted: true, status: "aborted" });
+});
+
+test("the official response consumer completes persistence after the HTTP subscriber disconnects", async () => {
+  let finish!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  let persisted: UIMessage | undefined;
+  let consumed: Promise<void> | undefined;
+  const response = createUIMessageStreamResponse({
+    stream: createUIMessageStream({
+      execute: async ({ writer }) => {
+        writer.write({ type: "start", messageId: "assistant" });
+        writer.write({ type: "text-start", id: "text" });
+        writer.write({ type: "text-delta", id: "text", delta: "before" });
+        await gate;
+        writer.write({ type: "text-delta", id: "text", delta: " after" });
+        writer.write({ type: "text-end", id: "text" });
+        writer.write({ type: "finish", finishReason: "stop" });
+      },
+      onEnd: ({ responseMessage }) => {
+        persisted = responseMessage;
+      },
+    }),
+    consumeSseStream: ({ stream }) => {
+      consumed = consumeStream({ stream });
+    },
+  });
+  assert.equal(response.headers.get("content-type"), "text/event-stream");
+  assert.equal(response.headers.get("x-vercel-ai-ui-message-stream"), "v1");
+  assert.equal(response.headers.get("x-accel-buffering"), "no");
+  const reader = response.body!.getReader();
+  await reader.read();
+  const detached = reader.cancel();
+  finish();
+  await Promise.all([detached, consumed]);
+  assert.equal(persisted?.id, "assistant");
+  assert.ok(persisted?.parts.some((part) => part.type === "text" && part.text === "before after"));
+});

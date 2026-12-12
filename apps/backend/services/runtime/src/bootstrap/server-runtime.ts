@@ -1,9 +1,6 @@
 import {
-  reconcileOrphanedRuns,
   wakePendingSessions,
   reconcileSandboxExecutions,
-  resumeClaimedAgentRun,
-  startOrphanRunReconciler,
   startSessionReconciler,
   startSandboxExecutionReconciler,
 } from "../application/agent/index.js";
@@ -16,12 +13,8 @@ import { getSql } from "../infrastructure/persistence/index.js";
 export async function bootstrapServer(toolCatalog: ToolCatalog): Promise<() => Promise<void>> {
   try {
     await getSql()`SELECT 1`;
-    const recoverClaimed = (recovery: Parameters<typeof resumeClaimedAgentRun>[0]) =>
-      resumeClaimedAgentRun(recovery, toolCatalog);
-    await reconcileOrphanedRuns(recoverClaimed);
-    await wakePendingSessions(toolCatalog);
     await reconcileSandboxExecutions();
-    startOrphanRunReconciler(recoverClaimed);
+    await wakePendingSessions(toolCatalog);
     startSandboxExecutionReconciler();
     startAssetClaimRelay();
     markBootReady();

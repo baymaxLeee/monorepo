@@ -39,6 +39,8 @@ export interface AgentToolPolicy {
   execution: ToolExecution;
   source: ToolSource;
   pluginId?: string;
+  /** Scope MCP approval to an authenticated tool registration. */
+  mcpApprovalKey?: { readonly digest: string; readonly session: boolean };
   sourceProjection?: ToolSourceProjection;
   streaming?: boolean;
   uiKind?: "artifact" | "ask-user" | "todo-list" | "terminal" | "subagent" | "agent-ui";

@@ -5,7 +5,7 @@ description: Review a GitHub pull request or a specified local diff for introduc
 
 # Code review
 
-Adapted from [Anthropic’s code-review command](https://github.com/anthropics/claude-plugins-official/blob/c089d18a459b7dbe7f9bef0b72051eff412c5f80/plugins/code-review/commands/code-review.md). This Codex version supports local diffs, uses the repository’s AGENTS.md chain, and runs the review passes in the current session by default.
+Adapted from [Anthropic’s code-review command](https://github.com/anthropics/claude-plugins-official/blob/c089d18a459b7dbe7f9bef0b72051eff412c5f80/plugins/code-review/commands/code-review.md). This review workflow supports local diffs, uses the repository’s AGENTS.md chain, and runs the review passes in the current session by default.
 
 1. Establish the review target. For a PR, read the title, description, base, head, diff and existing review comments. For an automatic review, skip a closed or draft PR or a head already reviewed. Honor an explicit request to review a particular change. For a local review, use the requested range or working-tree changes and state what was inspected.
 2. Summarize the intended behavior. Read the root AGENTS.md and applicable ancestor instructions for each changed path. Follow the repository’s required review routes.

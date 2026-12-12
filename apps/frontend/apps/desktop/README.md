@@ -25,7 +25,7 @@ Desktop 依据 journal 中的父子归属向 Chat 发布交互会话。委派任
 
 本地 journal 不归属于某个 Electron 应用名。默认 runtime home 是 `~/.monorepo-agent`，新 Session/Turn 数据库位于 `sessions/<identity-scope>/runtime-v3.sqlite`；可通过绝对路径环境变量 `MONOREPO_AGENT_HOME` 覆盖，供同机 Desktop 与未来 CLI 指向同一 authority。这个 schema 是零兼容切换：旧 `runtime.sqlite`、`runtime-v1.sqlite`、`runtime-v2.sqlite`、`sessions.sqlite` 与旧 Electron `userData/local/<scope>` 不读取、不导入，也不由应用自动覆盖或删除。退出 Desktop 后执行 `just reset dev` 会清空开发版 Electron 配置和默认 runtime home，并按 seed 重建本地后端。若启动时设置了 `MONOREPO_AGENT_HOME`，重置时传入同一值，只清除该目录下的全部会话身份分区。下次启动需要重新登录。日常 Agent 操作不得进入 runtime home 或 Electron `userData`；用户明确要求重置本地 Desktop 数据时，可以在解析并校验精确目录后清理这两个目录。
 
-在“此计算机 → 插件 → 导入本地插件…”选择插件包根目录。导入器会读取包内的 `plugin.json` 清单。导入会创建当前账号和工作区的本机副本。新会话可同时勾选该插件和 Admin 已开放的本机可用插件。个人插件默认未勾选，支持 Skill 正文、`references/` 文本资源和 HTTP MCP。平台系统插件及含平台 Skill 的 release 仍在云端运行。
+在“此计算机 → 插件 → 导入本地插件…”选择插件包根目录。包根需要 `plugin.json`，其中 `$schema` 为 `https://agent-plugins.org/schemas/1.0.0/plugin.schema.json`。将 Skill 放在 `skills/<name>/SKILL.md`。如果插件提供 MCP 工具，在包根的 `mcp.json` 中用 `https://agent-plugins.org/schemas/1.0.0/mcp.schema.json` 声明 `$schema`，并在 `mcpServers` 中为每项服务设置 `type` 为 `streamable-http`、填写 `url` 和可选的 `headers`。导入会创建当前账号和工作区的本机副本。新会话可同时勾选该插件和 Admin 已开放的本机可用插件。个人插件默认未勾选，支持 Skill 正文、`references/` 文本资源和 HTTP MCP。平台系统插件及含平台 Skill 的 release 仍在云端运行。
 
 Desktop bridge v8 传递所选插件 ID、来源和非秘密 bindings。utility process 经 main、Chat BFF 和 Runtime 解析平台选择，再合并本机选择。模型调用前持久化去密的 Turn 快照，MCP 工具执行使用内存中的授权，请求结束后释放连接。用户消息经过 main 与 utility process 双重校验，接收文本和有大小限制的内联图片。普通附件通过 `referenceFile` 取得可供本地 sandbox 读取的路径。
 
@@ -41,7 +41,7 @@ Chat 部署需应用新增版本化迁移。本地和云端共用 IAM 身份与 
 
 utility runtime 意外退出时，main 只启动一次替代进程并重新打开同一 scope 的 SQLite journal；出错中的 IPC 明确失败且不自动重放，恢复完成后页面重载权威会话。替代进程再次退出则 fail closed，要求重启应用，避免崩溃循环。
 
-Agent 核心与云端共用 `@repo/agent-runtime` 的 `SessionProgram`、Delivery inbox、context manager、Call scheduler 和 AI SDK 单 ModelRun adapter。Turn admission 把去密 recovery snapshot 与 physical attempt 原子保存；完整 workspace/capability boundary 在首次采样或 Effect 前补齐，异常退出可从 provisional snapshot 继续 Host 准备。`electron/runtime/session-manager.ts` 只装配本地 journal、工作区、relay、sandbox、physical ownership 和流订阅，并调用完整 Kernel run；文件操作使用同一个 Bash manifest、ToolOutcome 与终端 UI，不维护本地专属文件工具。Stop 从 journal active Turn 判断，因等待子任务而 parked 的 Turn 也能取消。审批响应、待审批判断及取消/异常退出后的工具终态复用共享 lifecycle；本地 IPC 与云端 SSE 只是 transport adapter，不产生第二套 Agent 协议。
+Agent 核心与云端共用 `@repo/agent-runtime` 的 `runSessionLoop`、`SessionExecution`、`driveKernel`、Delivery inbox、context manager、Call scheduler 和 AI SDK 单 ModelRun adapter。Turn admission 把去密 recovery snapshot 与 physical attempt 原子保存；完整 workspace/capability boundary 在首次采样或 Effect 前补齐，异常退出可从 provisional snapshot 继续 Host 准备。`electron/runtime/session-manager.ts` 只装配本地 journal、工作区、relay、sandbox、physical ownership 和流订阅，并调用完整 Kernel run；文件操作使用同一个 Bash manifest、ToolOutcome 与终端 UI，不维护本地专属文件工具。Stop 从 journal active Turn 判断，因等待子任务而 parked 的 Turn 也能取消。审批响应、待审批判断及取消/异常退出后的工具终态复用共享 lifecycle；本地 IPC 与云端 SSE 只是 transport adapter，不产生第二套 Agent 协议。
 
 插件 catalog/release/installation/activation 与凭据边界见 [Agent plugin ADR](../../../../docs/ADR/agent-plugins.md)。
 

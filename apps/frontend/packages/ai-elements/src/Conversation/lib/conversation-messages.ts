@@ -4,14 +4,20 @@ import { validateUIMessages } from "ai";
 import { chatDataPartSchemas, chatMessageMetadataSchema, type ChatUIMessage } from "./chat-message";
 
 export function validateConversationMessages(messages: ConversationMessage[]): Promise<ChatUIMessage[]> {
-  if (messages.length === 0) return Promise.resolve([]);
-  return validateUIMessages<ChatUIMessage>({
-    messages: messages.map((message) => ({
+  return validateChatMessages(
+    messages.map((message) => ({
       id: message.id,
       role: message.role,
       parts: message.content?.parts,
       ...(message.content?.metadata ? { metadata: message.content.metadata } : {}),
     })),
+  );
+}
+
+export function validateChatMessages(messages: unknown[]): Promise<ChatUIMessage[]> {
+  if (messages.length === 0) return Promise.resolve([]);
+  return validateUIMessages<ChatUIMessage>({
+    messages,
     metadataSchema: chatMessageMetadataSchema.optional(),
     dataSchemas: chatDataPartSchemas,
   }).catch((cause: unknown) => {

@@ -5,7 +5,7 @@ import { dirname, resolve } from "node:path";
 import { createInterface } from "node:readline";
 
 import { isBinaryFileMediaType, localFileMediaType } from "./runtime/media-types";
-import { within } from "./sandbox";
+import { within } from "./sandboxing/path";
 
 const hash = (data: Uint8Array) => createHash("sha256").update(data).digest("hex");
 const MAX_EDITABLE_FILE_BYTES = 2 * 1024 * 1024;

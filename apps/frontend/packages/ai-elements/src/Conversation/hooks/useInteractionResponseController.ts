@@ -77,8 +77,29 @@ function displayKey(assistantMessageId: string, toolCallId: string) {
   return `${assistantMessageId}\u0000${toolCallId}`;
 }
 
-function responseKey(binding: InteractionPresentationBinding) {
+function responseKey(
+  binding: Pick<
+    InteractionPresentationBinding,
+    "sourceSessionId" | "interactionId" | "subjectRevision" | "idempotencyKey"
+  >,
+) {
   return `${binding.sourceSessionId}\u0000${binding.interactionId}\u0000${binding.subjectRevision}\u0000${binding.idempotencyKey}`;
+}
+
+/** Apply a source-owned Interaction to the current presentation, including replay. */
+export function updateInteractionBindings(
+  current: readonly InteractionPresentationBinding[],
+  next:
+    | InteractionPresentationBinding
+    | (Pick<
+        InteractionPresentationBinding,
+        "sourceSessionId" | "interactionId" | "subjectRevision" | "idempotencyKey"
+      > & { status: "settled" }),
+) {
+  const key = responseKey(next);
+  const other = current.filter((binding) => responseKey(binding) !== key);
+  if (next.status === "open") other.push(next);
+  return other;
 }
 
 function acceptedResponseFor(

@@ -15,7 +15,11 @@ description: 在原地重构现有代码或架构时使用。适用于旧结构�
 
 ## Core Runtime 源码核验
 
-对根规则列出的生命周期决策，逐一核对本地 Eve、Codex 和 pi 中负责该链路的模块。共享内核复用适用的 Eve 源码，将适用的 Codex Rust 执行语义移植为 TypeScript，并通过 pi 的对应实现核对宿主边界。
+对根规则列出的生命周期决策，必须逐一核对以下三个本地上游仓库中负责该链路的模块。用仓库归属和源码路径定位各自的实现，沿调用链核验完整生命周期。
+
+- Vercel 的 TypeScript 控制面从 `src/execution/session/program.ts` 和 `src/kernel/decide.ts` 定位。共享内核直接复用适用的源码。
+- OpenAI 的 Rust 执行面从 `core/src/tools/orchestrator.rs` 定位。将适用的执行语义移植为 TypeScript。
+- Earendil 的 TypeScript 核心循环从 `packages/agent/src/agent-loop.ts` 定位。通过对应实现核对宿主边界。
 
 ## 在现有所有者处一次替换
 

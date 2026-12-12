@@ -116,11 +116,6 @@ it("deletes a Runtime Session tree through the journal owner", async () => {
           VALUES(?,?,?,?,?,?,?,?,?)`)
         .run("model", "parent", "turn", "turn", 1, 0, 0, "running", "2026-12-02T00:00:00.000Z");
       database
-        .prepare(`INSERT INTO session_context_changes
-          (id,session_id,turn_id,introduced_position,introduced_index,kind,status,selects_none,started_at)
-          VALUES(?,?,?,?,?,?,?,?,?)`)
-        .run("context", "parent", "turn", 0, 0, "compaction", "running", 1, "2026-12-02T00:00:00.000Z");
-      database
         .prepare(`INSERT INTO session_host_operations
           (session_id,operation_id,input_digest,host_execution_id,host_incarnation,host_capability_digest,state,dispatched_at)
           VALUES(?,?,?,?,?,?,?,?)`)
@@ -132,51 +127,6 @@ it("deletes a Runtime Session tree through the journal owner", async () => {
           "incarnation",
           "capabilities",
           "running",
-          "2026-12-02T00:00:00.000Z",
-        );
-      database
-        .prepare(`INSERT INTO session_deliveries
-          (id,session_id,introduced_position,introduced_index,status,turn_id,started_at)
-          VALUES(?,?,?,?,?,?,?)`)
-        .run("delivery", "parent", 0, 0, "admitted", "turn", "2026-12-02T00:00:00.000Z");
-      database
-        .prepare(`INSERT INTO session_interactions
-          (id,session_id,turn_id,introduced_position,introduced_index,subject_type,subject_id,subject_revision,request_json,status,started_at)
-          VALUES(?,?,?,?,?,?,?,?,?,?,?)`)
-        .run("interaction", "parent", "turn", 0, 0, "turn", "turn", 0, "{}", "open", "2026-12-02T00:00:00.000Z");
-      database
-        .prepare(`INSERT INTO session_responses
-          (id,session_id,turn_id,interaction_id,delivery_id,introduced_position,introduced_index,subject_revision,idempotency_key,value_digest,status,started_at)
-          VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`)
-        .run(
-          "response",
-          "parent",
-          "turn",
-          "interaction",
-          "delivery",
-          0,
-          0,
-          0,
-          "response-key",
-          "response-value",
-          "submitted",
-          "2026-12-02T00:00:00.000Z",
-        );
-      database
-        .prepare(`INSERT INTO session_approval_grants
-          (id,session_id,source_interaction_id,source_response_id,introduced_position,introduced_index,cache_key_json,cache_key_digest,policy_revision,status,started_at)
-          VALUES(?,?,?,?,?,?,?,?,?,?,?)`)
-        .run(
-          "approval",
-          "parent",
-          "interaction",
-          "response",
-          0,
-          0,
-          "{}",
-          "approval-key",
-          "policy",
-          "active",
           "2026-12-02T00:00:00.000Z",
         );
       database
@@ -195,9 +145,7 @@ it("deletes a Runtime Session tree through the journal owner", async () => {
       expect(after.prepare("SELECT id FROM sessions ORDER BY id").all()).toEqual([]);
       expect(after.prepare("SELECT id FROM session_child_sessions").all()).toEqual([]);
       expect(after.prepare("SELECT id FROM session_model_runs").all()).toEqual([]);
-      expect(after.prepare("SELECT id FROM session_context_changes").all()).toEqual([]);
       expect(after.prepare("SELECT operation_id FROM session_host_operations").all()).toEqual([]);
-      expect(after.prepare("SELECT id FROM session_approval_grants").all()).toEqual([]);
       expect(after.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
     } finally {
       after.close();
@@ -297,14 +245,12 @@ it("[journal conformance] concurrent writers preserve one owner and every admitt
       {
         attemptEpoch: 0,
         historyRevision: 0,
-        nextSettingsRevision: 1,
         operation: "delivery",
-        ownerToken: "owner-concurrent-writers",
+
         settingsRevision: 1,
         startedAt: "2026-12-02T00:00:01.000Z",
         status: "running",
         turnId,
-        workspaceGeneration: "workspace-1",
       },
       (view) =>
         admitAndReceive(view, {
@@ -476,6 +422,7 @@ it("commits one canonical Session line and every projection atomically", async (
         ordinal: 1,
         providerOptions: { model: { trace: "call" } },
       }),
+      fact("task.started", { taskId: "task-1", startedBy: { callId: "call-1" }, kind: "agent", name: "helper" }),
       fact("call.started", { callId: "call-1", clearedBy: { policy: "workspace" }, taskId: "task-1" }),
       fact("attempt.prepared", {
         actionDigest: "action-1",
@@ -488,11 +435,11 @@ it("commits one canonical Session line and every projection atomically", async (
         sandboxProfile: "workspace",
         workspaceGeneration: "workspace-1",
         plan: {
-          version: "codex-execution-plan-v3",
-          executionContractRevision: "codex-execution-contract-v1",
+          version: "execution-plan-v4",
+          executionContractRevision: "execution-contract-v1",
           sessionId: "session-1",
           turnId: "turn-1",
-          modelRunId: "model-1",
+          modelRunId: "run-1",
           authorizationMode: "ask-for-approval",
           environment: { location: "local" },
           callId: "call-1",
@@ -500,7 +447,7 @@ it("commits one canonical Session line and every projection atomically", async (
           inputDigest: canonicalDigest({ path: "a.txt" }),
           action: { path: "a.txt" },
           actionDigest: "action-1",
-          requestedAuthority: { paths: ["a.txt"] },
+          authority: { paths: ["a.txt"] },
           authorityDigest: "authority-1",
           policyRevision: "policy-1",
           sandboxProfile: "workspace",
@@ -525,15 +472,6 @@ it("commits one canonical Session line and every projection atomically", async (
         subjectRevision: 0,
         request: { kind: "question", prompt: "Continue?" },
       }),
-      fact("permission.granted", {
-        grantId: "grant-1",
-        sourceCallId: "call-1",
-        scope: "turn",
-        authority: { paths: ["a.txt"] },
-        authorityDigest: "authority-1",
-        policyRevision: "policy-1",
-      }),
-      fact("task.started", { taskId: "task-1", startedBy: { callId: "call-1" }, kind: "agent", name: "helper" }),
       fact("child.opened", { sessionId: "child-1", owner: { taskId: "task-1" }, name: "helper" }),
       fact("child.sent", { sessionId: "child-1", childDeliveryId: "child-delivery-1", callId: "call-1" }),
       fact("context.started", { changeId: "change-1", kind: "compaction", turnId: "turn-1" }),
@@ -547,17 +485,9 @@ it("commits one canonical Session line and every projection atomically", async (
 
   const database = openDatabase(path);
   try {
-    expect(database.prepare("SELECT introduced_position,introduced_index,turn_id FROM session_calls").get()).toEqual({
-      introduced_position: 0,
-      introduced_index: 7,
-      turn_id: "turn-1",
-    });
-    expect(database.prepare("SELECT introduced_position,introduced_index FROM session_child_deliveries").get()).toEqual(
-      {
-        introduced_position: 0,
-        introduced_index: 16,
-      },
-    );
+    const openingView = journal.loadProjection(sessionId).view;
+    expect(openingView.calls["call-1"]).toMatchObject({ introducedAt: 0, introducedIndex: 7 });
+    expect(openingView.childSessions["child-1"]?.deliveries).toHaveLength(1);
     expect(database.prepare("SELECT next_commit_position,selected_turn_id FROM sessions").get()).toEqual({
       next_commit_position: 1,
       selected_turn_id: "turn-1",
@@ -586,8 +516,7 @@ it("commits one canonical Session line and every projection atomically", async (
       }),
       fact("task.ended", { taskId: "task-1", outcome: "completed" }),
       fact("model.settled", { modelRunId: "run-1", outcome: "completed", finishReason: "stop" }),
-      fact("interaction.settled", { interactionId: "interaction-1", outcome: "accepted" }),
-      fact("permission.revoked", { grantId: "grant-1", reason: "turn-ended" }),
+      fact("interaction.settled", { interactionId: "interaction-1", outcome: "withdrawn" }),
       fact("context.settled", {
         changeId: "change-1",
         kind: "compaction",
@@ -605,46 +534,105 @@ it("commits one canonical Session line and every projection atomically", async (
 
   const reopenedDatabase = openDatabase(path);
   try {
-    expect(
-      reopenedDatabase.prepare("SELECT settled_position,settled_index,outcome FROM session_call_results").get(),
-    ).toEqual({
-      settled_position: 1,
-      settled_index: 3,
-      outcome: "completed",
-    });
-    expect(
-      reopenedDatabase
-        .prepare(
-          "SELECT ordinal,json_extract(provider_options_json,'$.model.trace') AS trace FROM session_content_parts",
-        )
-        .get(),
-    ).toEqual({ ordinal: 0, trace: "content" });
-    expect(
-      reopenedDatabase
-        .prepare(
-          "SELECT ordinal,json_extract(input_schema_json,'$.raw') AS raw,json_extract(provider_options_json,'$.model.trace') AS trace FROM session_calls",
-        )
-        .get(),
-    ).toEqual({ ordinal: 1, raw: 1, trace: "call" });
-    expect(
-      reopenedDatabase
-        .prepare(
-          "SELECT json_extract(model_output_json,'$.type') AS type,json_extract(model_output_json,'$.value.ok') AS ok,json_extract(provider_options_json,'$.model.trace') AS trace FROM session_call_results",
-        )
-        .get(),
-    ).toEqual({ type: "json", ok: 1, trace: "result" });
-    expect(
-      reopenedDatabase.prepare("SELECT status,outcome,closed_position,closed_index FROM session_effects").get(),
-    ).toEqual({
-      status: "settled",
-      outcome: "completed",
-      closed_position: 1,
-      closed_index: 1,
-    });
+    const cold = new LocalJournal(path);
+    try {
+      const { view } = await cold.load(sessionId);
+      expect(view.calls["call-1"]).toMatchObject({
+        closedAt: 1,
+        closedIndex: 3,
+        outcome: "completed",
+        ordinal: 1,
+        inputSchemaInput: { raw: true },
+        providerOptions: { model: { trace: "call" } },
+        modelOutput: { type: "json", value: { ok: true } },
+        resultProviderOptions: { model: { trace: "result" } },
+      });
+      expect(view.contentParts["part-1"]).toMatchObject({
+        ordinal: 0,
+        providerOptions: { model: { trace: "content" } },
+      });
+      expect(view.effects["effect-1"]).toMatchObject({
+        status: "settled",
+        outcome: "completed",
+        closedAt: 1,
+        closedIndex: 1,
+      });
+      expect(view).toEqual(journal.loadProjection(sessionId).view);
+    } finally {
+      cold.close();
+    }
     expect(reopenedDatabase.prepare("SELECT count(*) AS count FROM session_commits").get()?.count).toBe(2);
   } finally {
     reopenedDatabase.close();
     journal.close();
+  }
+});
+
+it("publishes neither journal prefix when a mailbox write rolls back, then reopens both on disk", async () => {
+  const path = await directory("paired-mail-");
+  const journal = new LocalJournal(path);
+  const at = "2026-12-02T00:00:01.000Z";
+  const turnId = "child-turn";
+  const child = new StoredRuntimeSession("child", journal);
+  const parent = new StoredRuntimeSession("parent", journal);
+  const db = openDatabase(path);
+  try {
+    createSession(journal, "parent");
+    createSession(journal, "child");
+    await parent.transition({ at, commitId: "start" }, () => transition([fact("session.started", {})]));
+    await child.startTurnAttempt(
+      { at, commitId: "assignment" },
+      {
+        attemptEpoch: 0,
+        historyRevision: 0,
+        operation: "delivery",
+        settingsRevision: 1,
+        startedAt: at,
+        status: "running",
+        turnId,
+      },
+      (view) =>
+        admitAndReceive(view, {
+          delivery: {
+            deliveryId: "assignment",
+            parts: [{ kind: "text", text: "work" }],
+            principal: { id: "user", type: "user" },
+            source: { channel: "chat" },
+          },
+          turnId,
+        }),
+    );
+    const send = (epoch: number) =>
+      child
+        .forTurnAttempt(turnId, epoch)
+        .transition(
+          { at, commitId: "upstream" },
+          () => transition([fact("delivery.admitted", { deliveryId: "receipt" })]),
+          {
+            sessionId: "parent",
+            admit: () => transition([fact("delivery.admitted", { deliveryId: "message" })]),
+          },
+        );
+    await expect(send(1)).rejects.toThrow("ownership");
+    db.exec(`CREATE TRIGGER reject_mail BEFORE INSERT ON session_commits WHEN NEW.session_id='parent'
+      BEGIN SELECT RAISE(ABORT, 'rejected message'); END`);
+    await expect(send(0)).rejects.toThrow("rejected message");
+    expect((await parent.load()).position).toBe(1);
+    expect((await child.load()).position).toBe(1);
+    db.exec("DROP TRIGGER reject_mail");
+    await send(0);
+    expect((await child.load()).position).toBe(2);
+    expect((await parent.load()).position).toBe(2);
+  } finally {
+    db.close();
+    journal.close();
+  }
+  const reopened = new LocalJournal(path);
+  try {
+    expect((await reopened.load("child")).view.deliveries.receipt?.status).toBe("admitted");
+    expect((await reopened.load("parent")).view.deliveries.message?.status).toBe("admitted");
+  } finally {
+    reopened.close();
   }
 });
 
@@ -660,14 +648,12 @@ it("starts and settles physical Turn ownership in the same transactions as its s
     {
       attemptEpoch: 0,
       historyRevision: 0,
-      nextSettingsRevision: 1,
       operation: "delivery",
-      ownerToken: "owner-attempt",
+
       settingsRevision: 1,
       startedAt: "2026-12-02T00:00:01.000Z",
       status: "running",
       turnId,
-      workspaceGeneration: "0",
     },
     (view) =>
       admitAndReceive(view, {
@@ -682,15 +668,11 @@ it("starts and settles physical Turn ownership in the same transactions as its s
   );
   let database = openDatabase(path);
   try {
-    expect(
-      database
-        .prepare("SELECT json_extract(session_json, '$.title.text') AS title FROM sessions WHERE id=?")
-        .get(sessionId)?.title,
-    ).toBe("run");
+    expect(database.prepare("SELECT title FROM sessions WHERE id=?").get(sessionId)?.title).toBe("run");
     expect(database.prepare("SELECT status FROM session_turns WHERE id=?").get(turnId)?.status).toBe("running");
     expect(
-      database.prepare("SELECT status,owner_token FROM session_turn_attempts WHERE turn_id=?").get(turnId),
-    ).toEqual({ status: "running", owner_token: "owner-attempt" });
+      database.prepare("SELECT status,attempt_epoch FROM session_turn_attempts WHERE turn_id=?").get(turnId),
+    ).toEqual({ status: "running", attempt_epoch: 0 });
   } finally {
     database.close();
   }
@@ -732,14 +714,12 @@ it("persists a recovery boundary before replay and fences the replacement attemp
     {
       attemptEpoch: 0,
       historyRevision: 0,
-      nextSettingsRevision: 1,
       operation: "delivery",
-      ownerToken: "owner-before-crash",
+
       settingsRevision: 1,
       startedAt: "2026-12-02T00:00:01.000Z",
       status: "running",
       turnId,
-      workspaceGeneration: "workspace-1",
     },
     (view) =>
       admitAndReceive(view, {
@@ -757,11 +737,9 @@ it("persists a recovery boundary before replay and fences the replacement attemp
     sessionId,
     turnId,
     attemptEpoch: 0,
-    stepIndex: -1,
     modelRunId: null,
     historyRevision: 1,
-    sourceHistoryRevision: 1,
-    sourceHistoryDigest: "history-1",
+    historyDigest: "history-1",
     instructionDigest: "instructions-1",
     toolCatalogDigest: "catalog-1",
     workspaceDigest: "workspace-1",
@@ -786,14 +764,12 @@ it("persists a recovery boundary before replay and fences the replacement attemp
   const claimed = journal.claimRecoveryAttempt({
     sessionId,
     turnId,
-    settingsRevision: 1,
-    workspaceGeneration: "workspace-1",
     startedAt: "2026-12-02T00:00:02.000Z",
   });
   expect(claimed).toMatchObject({
     state: "claimed",
     token: 1,
-    boundary: { attemptEpoch: 1, stepIndex: -1, sourceHistoryDigest: "history-1" },
+    boundary: { attemptEpoch: 0, historyDigest: "history-1" },
   });
   await expect(
     session.forTurnAttempt(turnId, 0).transition({ at: "2026-12-02T00:00:03.000Z", commitId: "stale-writer" }, (view) =>
@@ -831,8 +807,7 @@ it("persists a recovery boundary before replay and fences the replacement attemp
   expect((await session.load()).view.deliveries["stale-delivery"]).toBeUndefined();
   expect((await session.load()).view.deliveries["current-delivery"]?.status).toBe("admitted");
   expect(journal.latestTurnRecoveryBoundary(sessionId, turnId)).toMatchObject({
-    attemptEpoch: 1,
-    stepIndex: -1,
+    attemptEpoch: 0,
     toolCatalogDigest: "catalog-1",
   });
 
@@ -849,13 +824,10 @@ it("persists a recovery boundary before replay and fences the replacement attemp
     expect(
       database
         .prepare(
-          "SELECT attempt_epoch,boundary_ordinal,history_digest FROM session_turn_recovery_boundaries WHERE turn_id=? ORDER BY attempt_epoch",
+          "SELECT attempt_epoch,history_digest FROM session_turn_recovery_boundaries WHERE turn_id=? ORDER BY attempt_epoch",
         )
         .all(turnId),
-    ).toEqual([
-      { attempt_epoch: 0, boundary_ordinal: -1, history_digest: "history-1" },
-      { attempt_epoch: 1, boundary_ordinal: -1, history_digest: "history-1" },
-    ]);
+    ).toEqual([{ attempt_epoch: 0, history_digest: "history-1" }]);
   } finally {
     database.close();
     journal.close();
@@ -874,14 +846,12 @@ it("refuses recovery without a durable boundary and interrupts the orphan", asyn
     {
       attemptEpoch: 0,
       historyRevision: 0,
-      nextSettingsRevision: 1,
       operation: "delivery",
-      ownerToken: "owner-without-boundary",
+
       settingsRevision: 1,
       startedAt: "2026-12-02T00:00:01.000Z",
       status: "running",
       turnId,
-      workspaceGeneration: "workspace-1",
     },
     (view) =>
       admitAndReceive(view, {
@@ -898,8 +868,6 @@ it("refuses recovery without a durable boundary and interrupts the orphan", asyn
     journal.claimRecoveryAttempt({
       sessionId,
       turnId,
-      settingsRevision: 1,
-      workspaceGeneration: "workspace-1",
       startedAt: "2026-12-02T00:00:02.000Z",
     }),
   ).toMatchObject({
@@ -951,14 +919,12 @@ it("recovers an admitted Turn from its atomic attempt snapshot before the first 
     {
       attemptEpoch: 0,
       historyRevision: 0,
-      nextSettingsRevision: 1,
       operation: "delivery",
-      ownerToken: "owner-admission-snapshot",
+
       settingsRevision: 1,
       startedAt: "2026-12-02T00:00:01.000Z",
       status: "running",
       turnId,
-      workspaceGeneration: "workspace-1",
       recoverySnapshot: {
         schemaVersion: 1,
         execution: {
@@ -988,14 +954,12 @@ it("recovers an admitted Turn from its atomic attempt snapshot before the first 
   const claimed = journal.claimRecoveryAttempt({
     sessionId,
     turnId,
-    settingsRevision: 1,
-    workspaceGeneration: "workspace-1",
     startedAt: "2026-12-02T00:00:02.000Z",
   });
   expect(claimed).toMatchObject({
     state: "claimed",
     token: 1,
-    boundary: { provisional: true, attemptEpoch: 1, snapshot: { execution: { operation: "delivery" } } },
+    boundary: { provisional: true, attemptEpoch: 0, snapshot: { execution: { operation: "delivery" } } },
   });
   journal.close();
 });
@@ -1055,12 +1019,12 @@ it("advances only changed rows, preserves earlier reads and discards a rolled-ba
     createSession(journal, sessionId);
     const first = (await append(journal, 0, "first")).projection;
     database.exec(
-      "CREATE TRIGGER forbid_rewrite BEFORE UPDATE ON session_deliveries BEGIN SELECT RAISE(ABORT, 'rewrote unrelated delivery'); END",
+      "CREATE TRIGGER forbid_rewrite BEFORE UPDATE ON session_commits BEGIN SELECT RAISE(ABORT, 'rewrote unrelated delivery'); END",
     );
     expect((await reader.load()).view).toBe(first.view);
     await append(other, 1, "second");
     database.exec(
-      "CREATE TRIGGER fail_write BEFORE INSERT ON session_deliveries WHEN NEW.id='third' BEGIN SELECT RAISE(ABORT, 'projection failure'); END",
+      "CREATE TRIGGER fail_write BEFORE UPDATE ON sessions WHEN NEW.next_commit_position=3 BEGIN SELECT RAISE(ABORT, 'projection failure'); END",
     );
     await expect(append(journal, 2, "third")).rejects.toThrow("projection failure");
     const recovered = (await reader.load()).view;
@@ -1085,6 +1049,30 @@ it("advances only changed rows, preserves earlier reads and discards a rolled-ba
   } finally {
     database.close();
     other.close();
+    journal.close();
+  }
+});
+
+it.each(["digest", "gap"])("rejects a corrupt %s on the live SQLite cursor", async (corruption) => {
+  const journal = new LocalJournal(await directory("runtime-live-corruption-"));
+  createSession(journal, "test");
+  const db = new DatabaseSync(journal.databasePath);
+  const controller = new AbortController();
+  try {
+    const session = new StoredRuntimeSession("test", journal);
+    await session.transition({ at: new Date().toISOString(), commitId: "start" }, () =>
+      transition([{ type: "session.started", data: {} }]),
+    );
+    await session.transition({ at: new Date().toISOString(), commitId: "next" }, () =>
+      transition([{ type: "delivery.admitted", data: { deliveryId: "mail" } }]),
+    );
+    if (corruption === "digest")
+      db.exec("UPDATE session_commits SET digest=lower(hex(randomblob(32))) WHERE position=0");
+    else db.exec("DELETE FROM session_commits WHERE position=0");
+    await expect(journal.subscribe("test", 0, controller.signal).next()).rejects.toThrow(/corrupt|contiguous/);
+  } finally {
+    controller.abort();
+    db.close();
     journal.close();
   }
 });

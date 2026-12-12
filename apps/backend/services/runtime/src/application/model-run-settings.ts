@@ -15,11 +15,8 @@ export interface ModelRunSettings {
   authorizationMode: AuthorizationMode;
 }
 
-export interface ModelRunSettingsReader {
+export interface ModelRunSettingsSubscription {
   snapshot(): ModelRunSettings;
-}
-
-export interface ModelRunSettingsSubscription extends ModelRunSettingsReader {
   subscribe(listener: (settings: ModelRunSettings) => void): () => void;
   close(): void;
 }

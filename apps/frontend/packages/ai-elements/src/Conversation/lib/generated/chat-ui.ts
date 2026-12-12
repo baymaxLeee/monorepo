@@ -25,7 +25,7 @@ export const chatMessageMetadataSchema = z
     historyRevision: z.number().int().nonnegative().optional(),
     fork: z
       .object({
-        conversationId: z.string().min(1).max(32),
+        conversationId: z.union([z.string().min(1).max(32), z.uuid()]),
         messageId: z.string().min(1).max(32),
         turnId: z.string().min(1).max(32).optional(),
         providerId: z.string().max(32).optional(),

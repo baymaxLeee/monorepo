@@ -3,18 +3,6 @@ import { z } from "zod";
 import { cause, conforming, envelopeOf, errorInfo, id, known } from "../common.js";
 import type { Cause, Envelope, ErrorInfo } from "../envelope.js";
 
-/** The runtime instance serving a session, for eval reporters. */
-export interface RuntimeIdentity {
-  readonly agentId: string;
-  readonly agentName?: string;
-  readonly eveVersion: string;
-  readonly build?: {
-    readonly deployedAt?: string;
-    readonly gitBranch?: string;
-    readonly gitSha?: string;
-  };
-}
-
 /** W3C trace coordinates, for correlating a session with an observability backend. */
 export interface TraceContext {
   readonly traceId: string;
@@ -27,7 +15,7 @@ export interface SessionPredecessor {
   readonly sessionId: string;
 }
 
-/** The payload of `session.started`: the session begins, with its parent, predecessor, runtime, and trace when known. */
+/** The payload of `session.started`: the session begins, with its parent, predecessor, and trace when known. */
 export interface SessionStartedData {
   /** The call whose agent opened this session, for a child session. */
   readonly parent?: { readonly sessionId: string; readonly callId: string };
@@ -36,7 +24,6 @@ export interface SessionStartedData {
    * retired. Its recorded stream stays readable.
    */
   readonly predecessor?: SessionPredecessor;
-  readonly runtime?: RuntimeIdentity;
   readonly trace?: TraceContext;
 }
 
@@ -73,20 +60,6 @@ const sessionStartedData = conforming<SessionStartedData>()(
   z.object({
     parent: z.object({ callId: id, sessionId: id }).optional(),
     predecessor: z.object({ sessionId: id }).optional(),
-    runtime: z
-      .object({
-        agentId: z.string(),
-        agentName: z.string().optional(),
-        build: z
-          .object({
-            deployedAt: z.string().optional(),
-            gitBranch: z.string().optional(),
-            gitSha: z.string().optional(),
-          })
-          .optional(),
-        eveVersion: z.string(),
-      })
-      .optional(),
     trace: traceContext.optional(),
   }),
 );

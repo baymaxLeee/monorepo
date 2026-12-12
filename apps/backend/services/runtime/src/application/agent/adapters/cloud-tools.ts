@@ -1,5 +1,4 @@
 import {
-  TurnServices,
   createToolManifests,
   createUploadArtifactsTool,
   type ExecutionEnvironment,
@@ -9,7 +8,6 @@ import {
   permissionProfileIdForAuthorizationMode,
   permissionProfileSummary,
   type AuthorizationMode,
-  type ApprovalReviewer,
   type PermissionProfile,
 } from "@repo/agent-runtime";
 
@@ -46,26 +44,23 @@ function cloudWorkspacePermissionProfile(): PermissionProfile {
   return clonePermissionProfile(profile);
 }
 
-export async function createCloudToolAdapters(
-  authorizationMode: AuthorizationMode = "ask-for-approval",
-  approvalReviewer?: ApprovalReviewer,
-) {
+export async function createCloudToolAdapters(authorizationMode: AuthorizationMode = "ask-for-approval") {
   const workspacePermissionProfile = cloudWorkspacePermissionProfile();
   const permissionProfile = permissionProfileForAuthorizationMode(authorizationMode, workspacePermissionProfile);
-  const environment: ExecutionEnvironment = {
-    ...CLOUD_EXECUTION_ENVIRONMENT,
-    permissions: {
-      profileId: permissionProfileIdForAuthorizationMode(authorizationMode),
-      enforcement: permissionProfileSummary(permissionProfile),
-      authorizationMode,
-    },
-  };
-  const turnServices = new TurnServices();
+  function executionEnvironment(mode: AuthorizationMode): ExecutionEnvironment {
+    return {
+      ...CLOUD_EXECUTION_ENVIRONMENT,
+      permissions: {
+        profileId: permissionProfileIdForAuthorizationMode(mode),
+        enforcement: permissionProfileSummary(permissionProfileForAuthorizationMode(mode, workspacePermissionProfile)),
+        authorizationMode: mode,
+      },
+    };
+  }
+  const environment = executionEnvironment(authorizationMode);
   const runtimeSettings = {
     authorizationMode,
     workspacePermissionProfile,
-    approvalReviewer,
-    turnServices,
     fileSystemPolicy: {
       workspaceRoot: "/workspace",
       workingDirectory: "/workspace/work",
@@ -129,19 +124,14 @@ export async function createCloudToolAdapters(
   );
   return {
     environment,
+    executionEnvironment,
     activateAuthorizationMode: async (mode: AuthorizationMode) => {
       const profile = permissionProfileForAuthorizationMode(mode, workspacePermissionProfile);
-      environment.permissions = {
-        profileId: permissionProfileIdForAuthorizationMode(mode),
-        enforcement: permissionProfileSummary(profile),
-        authorizationMode: mode,
-      };
+      environment.permissions = executionEnvironment(mode).permissions;
       return profile;
     },
     manifests,
     runtimeSettings,
     permissionProfile,
-    processManager: turnServices.processes,
-    dispose: async () => turnServices.close(),
   };
 }

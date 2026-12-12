@@ -1,5 +1,6 @@
 import type { ModelMessage } from "ai";
 
+import { withClientContext } from "../execution/step/prompt.js";
 import { INSTRUCTION_SECTION_TAGS } from "./instructions/section-tags.js";
 import { escapeXmlText, xmlSection } from "./instructions/xml.js";
 
@@ -63,7 +64,7 @@ export function appendWorkspaceChangeEvent(messages: ModelMessage[], paths: stri
     `Re-read only paths relevant to the active task: ${escapeXmlText(JSON.stringify(uniquePaths))}`,
     "</runtime_context>",
   ].join("\n");
-  return [...messages, { role: "user", content: event }];
+  return withClientContext(messages, event);
 }
 
 export function renderExecutionEnvironment(environment: ExecutionEnvironment): string {

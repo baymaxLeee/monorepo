@@ -48,11 +48,15 @@ describe("Desktop inference relay model", () => {
       },
     );
 
+    const input = { command: "docker version", sandbox_permissions: "require_escalated" };
     const reviewer = createModelApprovalReviewer(
       () => model,
       (_request, invoke) => invoke(),
+      async () => [
+        { author: "user", content: "Check my local Docker version" },
+        { author: "assistant", content: [{ type: "tool-call", toolCallId: "pending", toolName: "bash", input }] },
+      ],
     );
-    const input = { command: "docker version", sandbox_permissions: "require_escalated" };
     const decision = await reviewer.review({
       toolCallId: "pending",
       category: "exec-policy-rule",
@@ -63,10 +67,6 @@ describe("Desktop inference relay model", () => {
         authority: { permissionProfile: { type: "disabled" } },
         policyRevision: "policy",
       },
-      messages: [
-        { role: "user", content: "Check my local Docker version" },
-        { role: "assistant", content: [{ type: "tool-call", toolCallId: "pending", toolName: "bash", input }] },
-      ],
     });
 
     expect(decision.outcome).toBe("approve");

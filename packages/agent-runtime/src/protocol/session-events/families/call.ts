@@ -146,6 +146,8 @@ export interface CallSettledData {
   readonly modelOutputRef?: ValueReference;
   /** Frozen provider metadata for the model-facing tool-result part. */
   readonly resultProviderOptions?: JsonObject;
+  /** Position of the SDK tool-result, which can arrive in a later response. */
+  readonly providerResult?: { readonly modelRunId: string; readonly ordinal: number };
   /** The call whose `call.settled` carries this call's output, for calls a reply settled together. */
   readonly error?: ErrorInfo;
   /** Open: `turn-cancelled` and `authorization-required` for interrupted calls, among others. */
@@ -166,7 +168,7 @@ export type CallSettled = Envelope<"call.settled", CallSettledData>;
 export type CallFact = CallRequested | CallStarted | CallSettled;
 
 const owner = conforming<CallOwner>()(
-  z.union([z.object({ modelRunId: id }), z.object({ callId: id }), z.object({ turnId: id })]),
+  z.union([z.strictObject({ modelRunId: id }), z.strictObject({ callId: id }), z.strictObject({ turnId: id })]),
 );
 
 const providerOptions = jsonObject;
@@ -272,7 +274,7 @@ export const callSchemas = {
         inputError: errorInfo.optional(),
         inputRef: valueReference.optional(),
         catalogRevision: z.string().min(1),
-        executionOwner: known<ExecutionOwner>(),
+        executionOwner: z.enum(["runtime", "client", "provider"]),
         ordinal: z.number().int().nonnegative(),
         providerOptions: providerOptions.optional(),
         owner,
@@ -294,6 +296,7 @@ export const callSchemas = {
         outputRef: valueReference.optional(),
         reason: z.string().optional(),
         resultProviderOptions: providerOptions.optional(),
+        providerResult: z.object({ modelRunId: id, ordinal: z.number().int().nonnegative() }).optional(),
         label: z.string().optional(),
       }),
     ),

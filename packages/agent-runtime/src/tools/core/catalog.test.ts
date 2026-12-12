@@ -8,10 +8,10 @@ import { z } from "zod";
 
 import { emptySessionView } from "../../protocol/session-projection/fold.js";
 import type { AgentToolPort } from "../delegation/agent-tools.js";
+import { AgentToolRegistry } from "../router.js";
 import { buildAgentToolRouter, createPortableToolRegistry } from "./catalog.js";
-import { projectModelCatalog, restoreTurnToolCatalog } from "./loadout.js";
+import { projectModelCatalog } from "./loadout.js";
 import { defineAgentTool, withToolExposure } from "./manifest.js";
-import { AgentToolRegistry } from "./registry.js";
 
 const delegation = {
   spawn: async ({ taskName }) => ({
@@ -65,7 +65,7 @@ test("portable manifests do not duplicate shared runtime core tools", async () =
   }
 });
 
-test("Turn recovery accepts only the current exact tool catalog", async () => {
+test("each main sampling request includes the complete direct agent catalog", async () => {
   await using resources = new AsyncDisposableStack();
   const view = emptySessionView();
   const catalog = buildAgentToolRouter(createPortableToolRegistry({ resources, delegation, webSearch }).manifests, []);
@@ -75,11 +75,14 @@ test("Turn recovery accepts only the current exact tool catalog", async () => {
     assert.ok(firstRequest.tools[name], name);
     assert.ok(firstRequest.activeTools.includes(name), name);
   }
-  const restored = await restoreTurnToolCatalog(catalog, view, boundary);
-  const projection = await projectModelCatalog(restored, view);
+  const projection = await projectModelCatalog(catalog, view, boundary.historyRevision);
   assert.equal(projection.digest, boundary.toolCatalogDigest);
-  assert.equal(restored, catalog);
-  await assert.rejects(restoreTurnToolCatalog(catalog, view, { ...boundary, toolCatalogDigest: "unknown" }));
+});
+
+test("only the built-in router can register tool_search", () => {
+  const registry = new AgentToolRegistry();
+  const search = registry.finalize().manifests.find((manifest) => manifest.name === "tool_search")!;
+  assert.throws(() => registry.register(search), /duplicate agent tool tool_search/);
 });
 
 test("interaction and tool discovery are public runtime tools", async () => {

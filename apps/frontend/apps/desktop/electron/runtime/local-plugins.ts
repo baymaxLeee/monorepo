@@ -19,28 +19,29 @@ import { z } from "zod";
 
 import type { LocalPluginActivation } from "../../contracts/bridge.generated";
 
-const portableSchemaUri = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json";
 const platformFields = z.object({
   interface: z.object({ displayName: z.string().optional() }).optional(),
   hooks: z.never().optional(),
   apps: z.never().optional(),
   onboardingSkill: z.never().optional(),
 });
-const manifestSchema = platformFields.extend({
+const manifestSchema = z.object({
+  $schema: z.literal("https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"),
   name: z.string().min(1),
   version: z.string().optional(),
   description: z.string().optional(),
-  skills: z.union([z.string(), z.array(z.string())]).optional(),
-  mcpServers: z.union([z.string(), z.record(z.string(), z.unknown())]).optional(),
+  extensions: z.object({ "com.openai": platformFields.optional() }).optional(),
 });
 const skillMetadata = z.object({ name: z.string().trim().min(1).max(64), description: z.string().trim().min(1) });
 const serverConfig = z.strictObject({
-  type: z.literal("http").optional(),
+  type: z.literal("streamable-http"),
   url: z.url(),
-  http_headers: z.record(z.string(), z.string()).optional(),
   headers: z.record(z.string(), z.string()).optional(),
 });
-const serverMap = z.record(z.string().regex(/^[a-z0-9][a-z0-9_-]*$/), serverConfig);
+const mcpSchema = z.strictObject({
+  $schema: z.literal("https://agent-plugins.org/schemas/1.0.0/mcp.schema.json"),
+  mcpServers: z.record(z.string().regex(/^[a-z0-9][a-z0-9_-]*$/), serverConfig),
+});
 const digest = (data: string) => createHash("sha256").update(data).digest("hex");
 
 function inside(root: string, path: string) {
@@ -62,30 +63,18 @@ async function resource(root: string, path: string, optional = false) {
 }
 
 async function readManifest(root: string) {
-  const portablePath = await resource(root, "plugin.json", true);
-  const portable = portablePath ? JSON.parse(await readFile(portablePath, "utf8")) : null;
-  const isPortable =
-    typeof portable?.$schema === "string" && portable.$schema.startsWith("https://agent-plugins.org/schemas/");
-  if (isPortable && portable.$schema !== portableSchemaUri) throw new Error("不支持此 Agent Plugins schema 版本");
-  const extension = portable?.extensions?.["com.openai"];
-  const inline = isPortable && extension && typeof extension === "object" && !Array.isArray(extension);
-  const overlayPath = inline ? null : await resource(root, ".codex-plugin/plugin.json", isPortable);
-  const overlay = overlayPath ? JSON.parse(await readFile(overlayPath, "utf8")) : {};
-  // Portable packages have fixed component paths. Only presentation and
-  // platform-specific fields come from the inline extension or legacy overlay.
-  const manifest = isPortable
-    ? manifestSchema.parse({
-        name: portable.name,
-        version: portable.version,
-        description: portable.description,
-        ...platformFields.parse(inline ? extension : overlay),
-      })
-    : manifestSchema.parse(overlay);
+  const file = await resource(root, "plugin.json");
+  const manifest = manifestSchema.parse(JSON.parse(await readFile(file!, "utf8")));
   assertPluginId(`${manifest.name}@local`);
   for (const path of ["hooks/hooks.json", ".app.json"]) {
     if (await resource(root, path, true)) throw new Error("本地插件暂不支持 Hooks 或 Apps");
   }
-  return { ...manifest, defaultMcpFile: isPortable ? "mcp.json" : ".mcp.json" };
+  return {
+    name: manifest.name,
+    version: manifest.version,
+    description: manifest.description,
+    displayName: manifest.extensions?.["com.openai"]?.interface?.displayName || manifest.name,
+  };
 }
 
 export async function importLocalPlugin(directory: string, selected: string) {
@@ -113,7 +102,7 @@ export async function importLocalPlugin(directory: string, selected: string) {
   } finally {
     await rm(staging, { recursive: true, force: true });
   }
-  return { pluginId: `${manifest.name}@local`, displayName: manifest.interface?.displayName || manifest.name };
+  return { pluginId: `${manifest.name}@local`, displayName: manifest.displayName };
 }
 
 async function installationDirectory(directory: string) {
@@ -131,7 +120,7 @@ export async function listLocalPlugins(directory: string) {
     if (entry.name !== manifest.name) throw new Error("本地插件目录与插件名不一致");
     installed.push({
       pluginId: `${manifest.name}@local`,
-      displayName: manifest.interface?.displayName || manifest.name,
+      displayName: manifest.displayName,
     });
   }
   return installed;
@@ -156,86 +145,66 @@ async function skillReferences(skillRoot: string) {
   return files;
 }
 
-async function loadSkills(root: string, paths: string[], defaultPath: boolean, pluginId: string) {
+async function loadSkills(root: string, pluginId: string) {
   const bodies = new Map<string, SkillSourceEntry>();
   const skills: NonNullable<AgentPluginManifest["skills"]>[number][] = [];
-  for (const path of paths) {
-    const dir = await resource(root, path, defaultPath);
-    if (!dir) continue;
-    const direct = await resource(root, join(path, "SKILL.md"), true);
-    const children = direct
-      ? [path]
-      : (await readdir(dir, { withFileTypes: true }))
-          .filter((entry) => entry.isDirectory())
-          .map((entry) => join(path, entry.name))
-          .sort();
-    for (const child of children) {
-      const file = await resource(root, join(child, "SKILL.md"), true);
-      if (!file) continue;
-      const body = await readFile(file, "utf8");
-      const header = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u.exec(body);
-      if (!header) throw new Error("插件 SKILL.md 缺少 frontmatter");
-      const { name, description } = skillMetadata.parse(parse(header[1]));
-      const hash = digest(body);
-      const qualified = `${pluginId}:${name}`;
-      if (bodies.has(qualified)) throw new Error(`重复的插件 Skill ${qualified}`);
-      const skillRoot = await resource(root, child);
-      const references = await skillReferences(skillRoot!);
-      bodies.set(qualified, {
-        id: qualified,
-        name: qualified,
-        description,
-        loadBody: async () => body.slice(header[0].length),
-        ...(references.size
-          ? {
-              loadFile: async (path: string) => {
-                const expected = references.get(path);
-                if (!expected) throw new Error("该资源不在已启用 Skill 的 references 目录中");
-                const file = await resource(skillRoot!, path);
-                const content = await readFile(file!);
-                if (createHash("sha256").update(content).digest("hex") !== expected)
-                  throw new Error("Skill 引用资源已变更");
-                return {
-                  storageKind: "inline" as const,
-                  mimeType: "text/plain",
-                  content: new TextDecoder("utf-8", { fatal: true }).decode(content),
-                };
-              },
-            }
-          : {}),
-      });
-      skills.push({
-        name,
-        description,
-        id: name,
-        assetId: qualified,
-        revisionId: digest(JSON.stringify([hash, ...references])),
-        sha256: hash,
-      });
-    }
+  const dir = await resource(root, "skills", true);
+  if (!dir) return { skills, bodies };
+  const children = (await readdir(dir, { withFileTypes: true }))
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => join("skills", entry.name))
+    .sort();
+  for (const child of children) {
+    const file = await resource(root, join(child, "SKILL.md"), true);
+    if (!file) continue;
+    const body = await readFile(file, "utf8");
+    const header = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u.exec(body);
+    if (!header) throw new Error("插件 SKILL.md 缺少 frontmatter");
+    const { name, description } = skillMetadata.parse(parse(header[1]));
+    const hash = digest(body);
+    const qualified = `${pluginId}:${name}`;
+    if (bodies.has(qualified)) throw new Error(`重复的插件 Skill ${qualified}`);
+    const skillRoot = await resource(root, child);
+    const references = await skillReferences(skillRoot!);
+    bodies.set(qualified, {
+      id: qualified,
+      name: qualified,
+      description,
+      loadBody: async () => body.slice(header[0].length),
+      ...(references.size
+        ? {
+            loadFile: async (path: string) => {
+              const expected = references.get(path);
+              if (!expected) throw new Error("该资源不在已启用 Skill 的 references 目录中");
+              const file = await resource(skillRoot!, path);
+              const content = await readFile(file!);
+              if (createHash("sha256").update(content).digest("hex") !== expected)
+                throw new Error("Skill 引用资源已变更");
+              return {
+                storageKind: "inline" as const,
+                mimeType: "text/plain",
+                content: new TextDecoder("utf-8", { fatal: true }).decode(content),
+              };
+            },
+          }
+        : {}),
+    });
+    skills.push({
+      name,
+      description,
+      id: name,
+      assetId: qualified,
+      revisionId: digest(JSON.stringify([hash, ...references])),
+      sha256: hash,
+    });
   }
   return { skills, bodies };
 }
 
 async function readContributions(root: string, manifest: Awaited<ReturnType<typeof readManifest>>) {
-  const paths = manifest.skills ?? "./skills";
-  const { skills, bodies } = await loadSkills(
-    root,
-    Array.isArray(paths) ? paths : [paths],
-    manifest.skills === undefined,
-    `${manifest.name}@local`,
-  );
-  const config = manifest.mcpServers ?? manifest.defaultMcpFile;
-  let declarations: unknown = config;
-  if (typeof config === "string") {
-    const file = await resource(root, config, manifest.mcpServers === undefined);
-    declarations = file ? JSON.parse(await readFile(file, "utf8")) : {};
-  }
-  const servers = serverMap.parse(
-    declarations && typeof declarations === "object" && "mcpServers" in declarations
-      ? declarations.mcpServers
-      : declarations,
-  );
+  const { skills, bodies } = await loadSkills(root, `${manifest.name}@local`);
+  const file = await resource(root, "mcp.json", true);
+  const servers = file ? mcpSchema.parse(JSON.parse(await readFile(file, "utf8"))).mcpServers : {};
   for (const server of Object.values(servers)) {
     const url = new URL(server.url);
     if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.hash || url.search)
@@ -270,7 +239,7 @@ async function readInstalledPlugin(
   const grants: McpConnectionGrant[] = [];
   const mcpServers = [];
   for (const [name, server] of Object.entries(servers).sort(([a], [b]) => a.localeCompare(b))) {
-    const headers = { ...server.http_headers, ...server.headers };
+    const headers = server.headers ?? {};
     mcpServers.push(await discoverInstalledMcpServer(name, server.url, headers, signal));
     grants.push({ pluginId: id, serverName: name, headers });
   }
@@ -278,7 +247,7 @@ async function readInstalledPlugin(
     schemaVersion: 1,
     id,
     version: manifest.version ?? "local",
-    displayName: manifest.interface?.displayName || manifest.name,
+    displayName: manifest.displayName,
     description: manifest.description || manifest.name,
     source: "local",
     trust: "unverified",

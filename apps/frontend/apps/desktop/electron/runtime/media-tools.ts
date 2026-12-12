@@ -14,7 +14,7 @@ import { z } from "zod";
 
 import type { LocalSessionSnapshot } from "../../contracts/bridge.generated";
 import { MAX_FILE_BYTES } from "../local-user-message";
-import { within } from "../sandbox";
+import { within } from "../sandboxing/path";
 import { localFileMediaType } from "./media-types";
 
 const MAX_LOCAL_MEDIA_BYTES = 512 * 1024 * 1024;

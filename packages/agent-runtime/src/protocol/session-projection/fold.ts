@@ -4,6 +4,7 @@ import type { Fact } from "#protocol/session-events/facts.js";
 import { isObject } from "#protocol/session-events/json.js";
 import { type Family, isOpen, parentOf, type Ref, refOf, tableOf, turnOf } from "#protocol/session-projection/tree.js";
 
+import { addTokenUsage } from "../../shared/token-usage-math.js";
 import type { SessionView, UsageTotals } from "./tables.js";
 
 export type Retention = "complete" | "operational";
@@ -189,8 +190,8 @@ function foldFact(view: MutableView, raw: unknown, at: At, write: WriteRow): voi
   switch (fact.type) {
     case "session.started": {
       if (view.session.status !== "new") return;
-      const { parent, runtime } = fact.data;
-      view.session = { ...view.session, parent, runtime, startedAt: at.at, status: "open" };
+      const { parent } = fact.data;
+      view.session = { ...view.session, parent, startedAt: at.at, status: "open" };
       return;
     }
     case "session.title-set":
@@ -257,12 +258,12 @@ function foldFact(view: MutableView, raw: unknown, at: At, write: WriteRow): voi
         if (modelRun !== undefined)
           write("modelRuns", modelRun.modelRunId, {
             ...modelRun,
-            usage: addUsage(modelRun.usage, usage),
+            usage: addTokenUsage(modelRun.usage, usage),
           });
       } else if ("callId" in owner) {
         const call = view.calls[owner.callId];
         if (call !== undefined) {
-          write("calls", call.callId, { ...call, usage: addUsage(call.usage, usage) });
+          write("calls", call.callId, { ...call, usage: addTokenUsage(call.usage, usage) });
         }
       }
       return;
@@ -582,23 +583,9 @@ function withholdLarge(view: MutableView, row: SessionView["calls"][string]): vo
   };
 }
 
-function addUsage(a: Usage | undefined, b: Usage): Usage {
-  if (a === undefined) return b;
-  const sum: { -readonly [K in keyof Usage]: Usage[K] } = {
-    cacheReadTokens: a.cacheReadTokens + b.cacheReadTokens,
-    cacheWriteTokens: a.cacheWriteTokens + b.cacheWriteTokens,
-    inputTokens: a.inputTokens + b.inputTokens,
-    outputTokens: a.outputTokens + b.outputTokens,
-  };
-  if (a.costUsd !== undefined || b.costUsd !== undefined) {
-    sum.costUsd = (a.costUsd ?? 0) + (b.costUsd ?? 0);
-  }
-  return sum;
-}
-
 function addToTotals(totals: UsageTotals, kind: string, usage: Usage): UsageTotals {
   return {
-    byKind: dictionary({ ...totals.byKind, [kind]: addUsage(totals.byKind[kind], usage) }),
-    total: addUsage(totals.total, usage),
+    byKind: dictionary({ ...totals.byKind, [kind]: addTokenUsage(totals.byKind[kind], usage) }),
+    total: addTokenUsage(totals.total, usage),
   };
 }

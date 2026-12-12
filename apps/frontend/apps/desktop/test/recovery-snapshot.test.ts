@@ -72,18 +72,6 @@ describe("Desktop provisional recovery snapshot", () => {
     expect(stale.clientCapabilities).toEqual({ uiAgent: "ui-sdk" });
   });
 
-  it("rejects the Cloud-only Interaction response attempt instead of starting a Desktop owner", () => {
-    const admitted = session();
-    const snapshot = desktopRecoverySnapshot(admitted, settings, "delivery", capabilities);
-
-    expect(() =>
-      restoreDesktopRecoverySnapshot(admitted, {
-        ...snapshot,
-        execution: { ...snapshot.execution, operation: "interaction-response" },
-      }),
-    ).toThrow("cannot resume an Interaction response attempt");
-  });
-
   it("fails closed when the resolved plugin or model instructions drift", () => {
     const admitted = session();
     const snapshot = desktopRecoverySnapshot(admitted, settings, "delivery", capabilities);

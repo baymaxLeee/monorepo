@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { TurnAbortError } from "@repo/agent-runtime";
+import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
 
 import { getDb } from "../infrastructure/persistence/index.js";
 import {
@@ -9,11 +10,10 @@ import {
   sessionFiles,
   sessionFileSaveOperations,
   sessions,
-  sessionTurnLeases,
   sessionTurnSandboxExecutions,
-  sessionTurns,
   sessionWorkspaceEffects,
 } from "../infrastructure/persistence/schema.js";
+import { requireOwnedAttempt } from "./agent/runs/ownership.js";
 import { ConflictError, NotFoundError, RequestError } from "./errors.js";
 import { assertEditableFileSize, editableFileByteLimit } from "./file-edit-limits.js";
 import { recordWorkspaceCheckout, type WorkspaceAttempt } from "./workspace-checkout.js";
@@ -134,9 +134,67 @@ function scopeCondition(scope: FileScope) {
   return eq(sessions.id, scope.sessionId);
 }
 
-async function lockFileWriter(tx: ChatTransaction, scope: FileScope) {
+async function lockFileSession(tx: ChatTransaction, scope: FileScope) {
   const [session] = await tx.select({ id: sessions.id }).from(sessions).where(scopeCondition(scope)).for("update");
   if (!session) throw new NotFoundError(`session ${scope.sessionId} not found`);
+}
+
+async function requireWorkspaceWriter(
+  tx: ChatTransaction,
+  sessionId: string,
+  attempt: WorkspaceAttempt,
+  conflict: () => ConflictError,
+) {
+  try {
+    await requireOwnedAttempt(tx, { sessionId, runId: attempt.runId, attemptEpoch: BigInt(attempt.attemptEpoch) });
+  } catch (error) {
+    if (error instanceof TurnAbortError || (error instanceof ConflictError && error.code === "run_lease_lost"))
+      throw conflict();
+    throw error;
+  }
+}
+
+// A missing lease is not evidence of an empty workspace. The execution
+// remains authoritative until its finalizer releases the guest.
+export async function lockWorkspaceForEdit(tx: ChatTransaction, sessionId: string) {
+  await lockFileSession(tx, { sessionId });
+  const [execution] = await tx
+    .select()
+    .from(sessionTurnSandboxExecutions)
+    .where(
+      and(eq(sessionTurnSandboxExecutions.sessionId, sessionId), ne(sessionTurnSandboxExecutions.state, "released")),
+    )
+    .limit(1);
+  if (!execution) return null;
+  if (execution.state !== "active" || !execution.sandboxId) throw workspaceBusy();
+  await requireWorkspaceWriter(
+    tx,
+    sessionId,
+    {
+      runId: execution.turnId,
+      attemptEpoch: execution.attemptEpoch.toString(),
+    },
+    workspaceBusy,
+  );
+  return execution;
+}
+
+function workspaceBusy() {
+  return new ConflictError("workspace guest is changing or has lost ownership", "workspace_busy");
+}
+
+async function lockFileSave(tx: ChatTransaction, input: SessionFileSaveInput) {
+  if (input.writerType !== "user") return lockFileWriter(tx, input);
+  const execution = await lockWorkspaceForEdit(tx, input.sessionId);
+  if (
+    execution?.turnId !== input.sandboxAttempt?.runId ||
+    execution?.attemptEpoch.toString() !== input.sandboxAttempt?.attemptEpoch
+  )
+    throw workspaceBusy();
+}
+
+async function lockFileWriter(tx: ChatTransaction, scope: FileScope) {
+  await lockFileSession(tx, scope);
   if (!scope.sandboxAttempt) return;
   if (scope.workspaceEffect?.producer === "workspace-finalizer") {
     // The Turn may have already parked or settled. The finalizer owns its frozen
@@ -156,23 +214,12 @@ async function lockFileWriter(tx: ChatTransaction, scope: FileScope) {
     if (!execution) throw new ConflictError("workspace finalizer has been superseded", "workspace_writer_superseded");
     return;
   }
-  const [owner] = await tx
-    .select({ id: sessionTurns.id })
-    .from(sessionTurns)
-    .innerJoin(
-      sessionTurnLeases,
-      and(eq(sessionTurnLeases.turnId, sessionTurns.id), eq(sessionTurnLeases.sessionId, sessionTurns.sessionId)),
-    )
-    .where(
-      and(
-        eq(sessionTurns.sessionId, scope.sessionId),
-        eq(sessionTurns.id, scope.sandboxAttempt.runId),
-        eq(sessionTurns.status, "running"),
-        eq(sessionTurnLeases.attemptEpoch, BigInt(scope.sandboxAttempt.attemptEpoch)),
-      ),
-    )
-    .for("share", { of: sessionTurns });
-  if (!owner) throw new ConflictError("sandbox workspace writer has been superseded", "workspace_writer_superseded");
+  await requireWorkspaceWriter(
+    tx,
+    scope.sessionId,
+    scope.sandboxAttempt,
+    () => new ConflictError("sandbox workspace writer has been superseded", "workspace_writer_superseded"),
+  );
 }
 
 async function recordWorkspaceEffect(
@@ -463,7 +510,7 @@ async function prepareSessionFileSave(input: SessionFileSaveInput): Promise<Save
   const now = new Date();
   const leaseUntil = new Date(now.getTime() + 2 * 60_000);
   return getDb().transaction(async (tx) => {
-    await lockFileWriter(tx, input);
+    await lockFileSave(tx, input);
     const [row] = await tx
       .select()
       .from(sessionFiles)
@@ -609,7 +656,7 @@ export async function saveSessionFile(
   if (input.workspacePath === undefined) assertEditableFileSize(candidate.sizeBytes);
 
   const outcome = await getDb().transaction(async (tx) => {
-    await lockFileWriter(tx, input);
+    await lockFileSave(tx, input);
     const [row] = await tx
       .select()
       .from(sessionFiles)
@@ -795,11 +842,11 @@ async function recordArtifactOccurrence(tx: ChatTransaction, input: FileScope, f
   }
 }
 
-export async function releaseSessionFileClaims(tx: ChatTransaction, scope: FileScope): Promise<void> {
+export async function releaseSessionFileClaims(tx: ChatTransaction, sessionIds: readonly string[]): Promise<void> {
   const rows = await tx
     .select({ id: sessionFiles.id })
     .from(sessionFiles)
-    .where(eq(sessionFiles.sessionId, scope.sessionId))
+    .where(inArray(sessionFiles.sessionId, [...sessionIds]))
     .for("update");
   if (rows.length === 0) return;
   const now = new Date();

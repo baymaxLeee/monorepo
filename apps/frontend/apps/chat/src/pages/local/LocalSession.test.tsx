@@ -7,7 +7,7 @@ import { beforeEach, expect, test, vi } from "vitest";
 
 import { useLocalArtifact } from "../../stores/useLocalArtifact";
 import { LocalSession } from "./LocalSession";
-import { LocalChatTransport } from "./transport";
+import { type LocalChatSnapshot, LocalChatTransport } from "./transport";
 
 type InteractionController = NonNullable<
   Parameters<typeof ConversationModule.ConversationSessionView>[0]["interactionController"]
@@ -166,7 +166,7 @@ vi.mock("@repo/ai-elements/conversation", async (importOriginal) => ({
 }));
 
 function fixture(status: LocalSessionSnapshot["status"] = "idle", segment: LocalStream["segment"] = null) {
-  const sessionSnapshot: LocalSessionSnapshot = {
+  const sessionSnapshot: LocalChatSnapshot = {
     id: "local",
     mode: "local",
     title: "Local",
@@ -197,6 +197,7 @@ function fixture(status: LocalSessionSnapshot["status"] = "idle", segment: Local
       };
     }),
     stop: vi.fn(async () => {}),
+    submitInteractionResponse: vi.fn(async () => {}),
     send: vi.fn(async () => {
       sessionSnapshot.turnId = "turn";
       for (const [index, chunk] of [...(segment?.chunks ?? []), null].entries()) {
@@ -271,47 +272,34 @@ test("executes an Agent UI client tool and continues the waiting native turn", a
         input: {},
         toolMetadata: { agent: { execution: "client", uiKind: "agent-ui" } },
       },
+      {
+        type: "data-interaction-binding",
+        transient: true,
+        data: {
+          sourceSessionId: "local",
+          assistantMessageId: "assistant",
+          toolCallId: "snapshot-call",
+          interactionId: "interaction",
+          subjectRevision: 2,
+          idempotencyKey: "response",
+          status: "open",
+          request: { kind: "client-result", prompt: "Run the requested client tool." },
+        },
+      },
       { type: "finish" },
     ],
   });
   const transport = new LocalChatTransport(f.bridge, f.sessionSnapshot.id, true);
   const execute = vi.fn(async () => []);
-  const submitInteractionResponse = vi.fn(async () => {});
+  const submitInteractionResponse = f.bridge.submitInteractionResponse;
   render(
-    <LocalSession
-      bridge={f.bridge}
-      initial={f.sessionSnapshot}
-      transport={transport}
-      clientToolExecutor={execute}
-      submitInteractionResponse={submitInteractionResponse}
-    />,
+    <LocalSession bridge={f.bridge} initial={f.sessionSnapshot} transport={transport} clientToolExecutor={execute} />,
   );
   fireEvent.click(screen.getByText("发送测试"));
   await waitFor(() => expect(JSON.stringify(sessionViewApi.chat?.messages)).toContain("snapshot-call"));
-  act(() =>
-    f.emit({
-      type: "session-updated",
-      sessionSnapshot: {
-        ...f.sessionSnapshot,
-        status: "waiting",
-        interactionBindings: [
-          {
-            sourceSessionId: "local",
-            assistantMessageId: "assistant",
-            toolCallId: "snapshot-call",
-            interactionId: "interaction",
-            subjectRevision: 2,
-            idempotencyKey: "response",
-            status: "open",
-            request: { kind: "client-result", prompt: "Run the requested client tool." },
-          },
-        ],
-      },
-    }),
-  );
   await waitFor(() => expect(execute).toHaveBeenCalledWith("snapshot", {}, expect.any(Object)));
   await waitFor(() =>
-    expect(submitInteractionResponse).toHaveBeenCalledWith({
+    expect(submitInteractionResponse).toHaveBeenCalledWith("local", {
       sourceSessionId: "local",
       interactionId: "interaction",
       subjectRevision: 2,
@@ -616,35 +604,28 @@ test("shared tool approval submits the projected interaction response", async ()
       ],
     },
   ];
-  const submitInteractionResponse = vi.fn(async () => {});
-  render(
-    <LocalSession
-      bridge={f.bridge}
-      initial={f.sessionSnapshot}
-      transport={f.transport}
-      interactionBindings={[
-        {
-          sourceSessionId: "local",
-          assistantMessageId: "assistant",
-          toolCallId: "shell",
-          interactionId: "interaction",
-          subjectRevision: 4,
-          idempotencyKey: "response",
-          status: "open",
-          request: {
-            kind: "approval",
-            prompt: "Allow touch marker.txt?",
-            display: "confirmation",
-          },
-          approvalOptions: { acceptOptionId: "allow", declineOptionId: "deny" },
-        },
-      ]}
-      submitInteractionResponse={submitInteractionResponse}
-    />,
-  );
+  const submitInteractionResponse = f.bridge.submitInteractionResponse;
+  f.sessionSnapshot.interactionBindings = [
+    {
+      sourceSessionId: "local",
+      assistantMessageId: "assistant",
+      toolCallId: "shell",
+      interactionId: "interaction",
+      subjectRevision: 4,
+      idempotencyKey: "response",
+      status: "open",
+      request: {
+        kind: "approval",
+        prompt: "Allow touch marker.txt?",
+        display: "confirmation",
+      },
+      approvalOptions: { acceptOptionId: "allow", declineOptionId: "deny" },
+    },
+  ];
+  render(<LocalSession bridge={f.bridge} initial={f.sessionSnapshot} transport={f.transport} />);
   fireEvent.click(screen.getByText("共享授权"));
   await waitFor(() =>
-    expect(submitInteractionResponse).toHaveBeenCalledWith({
+    expect(submitInteractionResponse).toHaveBeenCalledWith("local", {
       sourceSessionId: "local",
       interactionId: "interaction",
       subjectRevision: 4,
@@ -699,24 +680,10 @@ test("stopping the native turn also aborts its page permission and suppresses co
         input: { steps: [] },
         toolMetadata: { agent: { execution: "client", uiKind: "agent-ui" } },
       },
-      { type: "finish" },
-    ],
-  });
-  const execute = vi.fn(
-    (_name: string, _input: unknown, { signal }: { signal: AbortSignal }) =>
-      new Promise<void>((resolve) => {
-        signal.addEventListener("abort", () => resolve(), { once: true });
-      }),
-  );
-  const submitInteractionResponse = vi.fn(async () => {});
-  render(
-    <LocalSession
-      bridge={f.bridge}
-      initial={f.sessionSnapshot}
-      transport={new LocalChatTransport(f.bridge, f.sessionSnapshot.id, true)}
-      clientToolExecutor={execute}
-      interactionBindings={[
-        {
+      {
+        type: "data-interaction-binding",
+        transient: true,
+        data: {
           sourceSessionId: "local",
           assistantMessageId: "assistant",
           toolCallId: "write",
@@ -726,8 +693,23 @@ test("stopping the native turn also aborts its page permission and suppresses co
           status: "open",
           request: { kind: "client-result", prompt: "Run the requested browser action." },
         },
-      ]}
-      submitInteractionResponse={submitInteractionResponse}
+      },
+      { type: "finish" },
+    ],
+  });
+  const execute = vi.fn(
+    (_name: string, _input: unknown, { signal }: { signal: AbortSignal }) =>
+      new Promise<void>((resolve) => {
+        signal.addEventListener("abort", () => resolve(), { once: true });
+      }),
+  );
+  const submitInteractionResponse = f.bridge.submitInteractionResponse;
+  render(
+    <LocalSession
+      bridge={f.bridge}
+      initial={f.sessionSnapshot}
+      transport={new LocalChatTransport(f.bridge, f.sessionSnapshot.id, true)}
+      clientToolExecutor={execute}
     />,
   );
   fireEvent.click(screen.getByText("发送测试"));
@@ -736,4 +718,46 @@ test("stopping the native turn also aborts its page permission and suppresses co
   expect(execute.mock.calls[0]?.[2].signal.aborted).toBe(true);
   expect(f.bridge.stop).toHaveBeenCalledWith(f.sessionSnapshot.id);
   expect(submitInteractionResponse).not.toHaveBeenCalled();
+});
+
+test("an approval opened after load but before mount is actionable from the buffered SDK stream alone", async () => {
+  const f = fixture("running", { id: "segment", nextIndex: 1, chunks: [{ type: "start", messageId: "assistant" }] });
+  const session = await f.transport.load();
+  const binding = {
+    sourceSessionId: "local",
+    assistantMessageId: "assistant",
+    toolCallId: "shell",
+    interactionId: "open",
+    subjectRevision: 2,
+    idempotencyKey: "response",
+    request: { kind: "approval", prompt: "Continue?" },
+    approvalOptions: { acceptOptionId: "allow", declineOptionId: "deny" },
+  } as const;
+  const emit = (index: number, status: "open" | "settled") =>
+    f.emit({
+      type: "stream",
+      sessionId: "local",
+      segmentId: "segment",
+      index,
+      chunk: { type: "data-interaction-binding", transient: true, data: { ...binding, status } },
+    });
+  emit(1, "open");
+  render(<LocalSession bridge={f.bridge} initial={session} transport={f.transport} />);
+  act(() => {
+    void sessionViewApi.chat!.resumeStream();
+  });
+  await waitFor(() => expect(sessionViewApi.interactionController?.bindingsFor("assistant", "shell")).toHaveLength(1));
+  fireEvent.click(screen.getByText("共享授权"));
+  await waitFor(() =>
+    expect(f.bridge.submitInteractionResponse).toHaveBeenCalledWith("local", {
+      sourceSessionId: "local",
+      interactionId: "open",
+      subjectRevision: 2,
+      idempotencyKey: "response",
+      value: { optionId: "allow" },
+    }),
+  );
+  act(() => emit(2, "settled"));
+  await waitFor(() => expect(sessionViewApi.interactionController?.bindingsFor("assistant", "shell")).toEqual([]));
+  expect(f.bridge.submitInteractionResponse).toHaveBeenCalledTimes(1);
 });

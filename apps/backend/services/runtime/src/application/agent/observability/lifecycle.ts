@@ -30,7 +30,7 @@ export function addUsage(left: UsageTokens, right: UsageTokens): UsageTokens {
 }
 
 /** Normalize provider usage for transport metadata only. Durable usage is
- * recorded by SessionExecution with the owning ModelRun fact. */
+ * recorded by HostTransitions with the owning ModelRun fact. */
 export function extractUsageTokens(usage: unknown): UsageTokens {
   const source = usage && typeof usage === "object" ? (usage as Record<string, unknown>) : {};
   const inputDetails = source.inputTokenDetails as { cacheReadTokens?: unknown } | undefined;

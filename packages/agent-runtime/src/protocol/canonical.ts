@@ -30,13 +30,20 @@ export function canonicalDigest(value: unknown): string {
     .digest("hex");
 }
 
-function freezeValue<T>(value: T): T {
-  if (!value || typeof value !== "object") return value;
-  for (const item of Object.values(value as Record<string, unknown>)) freezeValue(item);
-  return Object.freeze(value);
+// Adapted under the MIT license. See NOTICE.
+/** Objects `freezeJson()` froze with everything in them. `Object.isFrozen()` holds for shallow freezes too. */
+const deeplyFrozen = new WeakSet<object>();
+
+/** Freeze a JSON value and everything in it. */
+export function freezeJson<T>(value: T): T {
+  if (value === null || typeof value !== "object" || deeplyFrozen.has(value)) return value;
+  for (const child of Object.values(value)) freezeJson(child);
+  Object.freeze(value);
+  deeplyFrozen.add(value);
+  return value;
 }
 
 /** Copy a policy value before it crosses an asynchronous review or host boundary. */
 export function frozenSnapshot<T>(value: T): T {
-  return freezeValue(structuredClone(value));
+  return freezeJson(structuredClone(value));
 }

@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 
-import { getCodexLanguageId } from "./language-id";
-import { loadCodexLanguage } from "./language-registry";
+import { getLanguageId } from "./language-id";
+import { loadLanguage } from "./language-registry";
 
 test.each([
   "script.bash",
@@ -70,7 +70,7 @@ test.each([
   "Containerfile",
   "Makefile",
 ])("loads the registered grammar for %s", async (fileName) => {
-  const languageId = getCodexLanguageId(fileName);
+  const languageId = getLanguageId(fileName);
   expect(languageId).not.toBeNull();
-  await expect(loadCodexLanguage(languageId!)).resolves.toBeTruthy();
+  await expect(loadLanguage(languageId!)).resolves.toBeTruthy();
 });

@@ -6,7 +6,7 @@
 
 ## 决定
 
-云端 Runtime server 和 Desktop utility process 都通过 [`createSessionRuntime`](../../packages/agent-runtime/src/session/runtime.ts) 绑定当前 Turn attempt 的执行权、工具目录和宿主能力。宿主调用 `run()`，共享 [`SessionProgram`](../../packages/agent-runtime/src/session/program/program.ts) 从已提交的 Session 投影决定下一步。每个 ModelRun 通过 `executeSessionModelRun` 发起一次 AI SDK 采样。模型签发的 Call 各自结算，本批结果齐备后才能进入下一次采样。
+云端 Runtime server 和 Desktop utility process 都通过 [`createSessionRuntime`](../../packages/agent-runtime/src/hosts/fenced/fenced-actor.ts) 绑定当前 Turn 的执行权、工具目录和宿主能力。宿主调用 `run()`。[`runSessionLoop`](../../packages/agent-runtime/src/execution/session/program.ts) 处理跨 Turn 唤醒，[`SessionExecution.runTurnSteps`](../../packages/agent-runtime/src/execution/session/turn.ts) 驱动当前 Turn，[`driveKernel`](../../packages/agent-runtime/src/execution/core/kernel-host.ts) 从已提交的 Session 投影决定下一动作。每个 ModelRun 通过 `executeSessionModelRun` 发起一次 AI SDK 采样。模型签发的本地 Call 各自结算，本批结果齐备后才能进入下一次采样。
 
 空闲 Session 领取可启动的 Delivery 时创建逻辑 Turn。运行中的纠偏输入、审批响应和子任务回执可以进入已有 Turn。若仍绑定工作区或有运行中的子任务，宿主保持当前 attempt 并等待 journal 推进；其余等待由宿主持久化后交回控制权。
 
@@ -34,7 +34,7 @@ Workflow 只承载 detached durable Job 或工具内部可查询的长任务，�
 
 `@repo/agent-runtime` 拥有：
 
-- `SessionProgram`、ModelRun action loop、Delivery admission/consumption、取消与资源释放；
+- Session 唤醒、Turn 循环、ModelRun、Delivery 受理与消费、取消与资源释放；
 - canonical journal 到 model context 的投影、预算和 compaction；
 - tool manifest、catalog、exposure、search、scheduler 与 outcome；
 - local ToolCall executor、approval policy、Interaction、Clearance、PermissionGrant；
@@ -91,7 +91,7 @@ PostgreSQL/SQLite journal 是唯一可重建事实源。Desktop 删除会话树�
 
 journal 每个位置只保存一个原子 `CommitLine<Fact>`；不存在 `ProgressLine`、`content.delta`、`call.input` 或 `call.progress` 并行协议。实时 text/reasoning/tool-input delta 由 AI SDK `UIMessageChunk` stream 和 `ActiveStreamProjection` 拥有，可以在订阅断开后从当前 materialized live snapshot 重接，但不能参与语义恢复。完成的 ContentPart、CallResult、Interaction 和 Delivery 才进入 journal。
 
-新 Turn 的 Delivery、Turn、physical attempt 与去密 `recoverySnapshot` 在同一 admission 事务提交。该 snapshot 保存 provider binding、插件选择、client capability 和非密 context source digest；digest 只签名 skills、memory、媒体、client capability 与 canonical plugin projection，不采用 resolver 每次签发的 `snapshotId`/`snapshotDigest` 或 connection grants。首次 Host 准备持久化的 `session_turn_plugin_snapshots` 是该 logical Turn 的唯一冻结 plugin projection；新 physical owner 必须续期 secret-bearing capability，并把 fresh projection 与它比较，真实 manifest、activation 或 binding 漂移时 fail closed。snapshot 只足以让新 owner恢复 Host 准备；workspace、capability 和 generation 准备完成后，Host 必须在首次模型请求或 Effect 前补齐 `boundary_ordinal=-1` 的完整 recovery boundary。每个 ModelRun 在模型请求前再提交精确 boundary；模型响应完成后提交 ContentPart/Call facts；local Call 在 Host I/O 前提交 Attempt 和 effect claim。Runtime 只从匹配当前 attempt/generation 的完整 boundary 进入模型或副作用；只有 admission snapshot 时先完成 Host 准备和完整 boundary，不能以 provisional 数据采样或执行：
+Turn 受理事务同时写入 Delivery、Turn、首次 physical attempt 和去密的 `recoverySnapshot`。快照冻结 provider binding、插件选择、客户端能力及上下文来源摘要。摘要涵盖 skills、memory、媒体、客户端能力与插件配置，排除 resolver 每次签发的身份及临时凭据。`session_turn_plugin_snapshots` 由首次准备宿主的 owner 写入。接管者重取凭据并核对 manifest、activation 和 binding，漂移时中止。只有受理快照时，接管者可以完成宿主准备。每个 Turn 只有一个当前完整恢复边界，记录来源 attempt、journal 前缀、上下文绑定及关联的 ModelRun。首次采样或 Effect 前必须完成边界校验。模型响应在一个提交内写入正文、Call 与结算事实，本地 Call 在宿主 I/O 前先提交 Attempt 和 Effect。
 
 - 完整模型输入但未产生语义输出，可以显式重新采样；
 - ToolCall 已持久化但未启动，可以重新进入 policy/executor；
@@ -102,11 +102,13 @@ journal 每个位置只保存一个原子 `CommitLine<Fact>`；不存在 `Progre
 
 模型签发的 Call 结算时必须已经冻结 `modelOutput` 或 `modelOutputRef`；checker 在 commit 进入 journal 前拒绝缺失结果的结算，历史投影继续 fail closed。Call 之间不通过 `outputOf` 别名借用结果。Host evidence 为 `unknown` 时，该 Call 的冻结错误结果必须说明操作可能已经发生，并要求模型在重复前先检查。该说明属于 canonical CallResult，由历史投影按 Call ID 读取。
 
-`session/program` 拥有 Turn 主循环。空闲 Session 由 `bootQueuedOwner` 一次领取 Delivery 并建立 physical attempt。已有 Turn 由 `SessionRecovery.classify` 判断是否可恢复，随后进入 `SessionProgram.run()`；同一 Turn 最多容忍三次基础设施中断，次数来自持久化 physical attempt，而不是进程内计数。requested/running ModelRun 必须先按原 boundary 恢复，同一逻辑 ModelRun 的重试输入不能被后来到达的 task mail 改写；恢复完成后，新的子任务结果才按下一安全边界消费。等待中的用户纠偏、Interaction 回复和子任务结果都通过 journal 唤醒同一 Turn。主模型遇到 length 最多续写三次，每次请求记录原因与序号。运行中的 agent Task 记录最近 assignment 的来源 Turn，并阻止该 Turn 正常完成。`SessionProgram` 保留 journal owner 等待 task activity，`completeTurn` 在提交边界再次拒绝 running assignment；父 Turn 在这些 assignment 结算后可以正常完成。child 显式发送的消息由父 Turn 在安全边界消费。父 Turn 的 provider failure/cancel 不终止这个 Session-owned actor；只有 `interrupt_agent` 取消 child 当前工作，Session tree finalization 才递归终结 actor。
+`runSessionLoop` 优先唤醒当前 Turn。空闲时按 `nextTurnDelivery` 读取队首，在位置未变时原子领取并建立 physical attempt。并发提交不能越过队首。当前 Turn 的 `SessionExecution` 通过 `publishedState` 等待发布进度并交给 `driveKernel`。同一 Turn 最多容忍三次基础设施中断，次数来自持久化 physical attempt，而不是进程内计数。requested/running ModelRun 必须先按原 boundary 恢复，同一逻辑 ModelRun 的重试输入不能被后来到达的 task mail 改写；恢复完成后，新的子任务结果才按下一安全边界消费。等待中的用户纠偏、Interaction 回复和子任务结果都通过 journal 唤醒同一 Turn。主模型遇到 length 最多续写三次，每次请求记录原因与序号。运行中的 agent Task 记录最近 assignment 的来源 Turn，并阻止该 Turn 正常完成。共享执行循环保留 journal owner 等待 task activity，`completeTurn` 在提交边界再次拒绝 running assignment；父 Turn 在这些 assignment 结算后可以正常完成。child 显式发送的消息由父 Turn 在安全边界消费。父 Turn 的 provider failure/cancel 不终止这个 Session-owned actor；只有 `interrupt_agent` 取消 child 当前工作，Session tree finalization 才递归终结 actor。
+
+工作区由同一会话树的成员共享。Cloud 宿主等最后一个成员退出后才冻结工作区。代际和接管规则见[会话生命周期](session-runtime.md)。
 
 子任务设置 `fork_turns=all` 时，首次 Delivery 从 `child.opened` 之前的父会话 journal 前缀导入历史。延迟调度和崩溃恢复使用同一个位置。
 
-`settleOwnedTurn` 在一笔事务中写入 Turn 终态和 physical attempt 终态，并校验当前执行权。投影位置已变化时，完成动作重新读取 journal。活动 physical attempt 从位置 `P` 的一致快照启动有序 stream，先发布该快照，再由共享 `SessionCommitPublisher` 从 `P` 起读取 journal；每条 line 按自身位置折叠出唯一 post-commit view 后发布，不能依赖写入该 line 的 `RuntimeSession` 对象通知。`SessionProgram.next()` 在每次决策前等待 publisher 覆盖其读取的 journal 前缀，等待 Interaction 的唤醒发生在同一 line 发布之后；正常结束也要先发布最终前缀再写 `finish`。PostgreSQL `LISTEN/NOTIFY` 与 Desktop `EventTarget` 只是低延迟唤醒提示，按位置补读和有界重查负责丢失最后一条提示后的恢复。旧 attempt 释放 publisher 后不得发布 replacement attempt 的 line。stream/telemetry 发布失败不能把已经 durable 的 append 重新报告为失败。`prepareSessionModelContext` 统一判断压缩条件，checkpoint 记录所覆盖的历史，写入权限取自当前 Turn。Cloud 和 Desktop 提供 provider、checkpoint 读取、文件读取和存储事务。
+`settleOwnedTurn` 在一笔事务中写入 Turn 终态和 physical attempt 终态，并校验当前执行权。投影位置已变化时，完成动作重新读取 journal。活动 physical attempt 从位置 `P` 的一致快照启动有序 stream，先发布该快照，再由共享 `SessionCommitPublisher` 从 `P` 起读取 journal；每条 line 按自身位置折叠出唯一 post-commit view 后发布，不能依赖写入该 line 的 `RuntimeSession` 对象通知。`publishedState` 在每次决策前等待 publisher 覆盖其读取的 journal 前缀，等待 Interaction 的唤醒发生在同一 line 发布之后；正常结束也要先发布最终前缀再写 `finish`。PostgreSQL `LISTEN/NOTIFY` 与 Desktop `EventTarget` 只是低延迟唤醒提示，按位置补读和有界重查负责丢失最后一条提示后的恢复。旧 attempt 释放 publisher 后不得发布 replacement attempt 的 line。stream/telemetry 发布失败不能把已经 durable 的 append 重新报告为失败。`prepareSessionModelContext` 统一判断压缩条件，checkpoint 记录所覆盖的历史，写入权限取自当前 Turn。Cloud 和 Desktop 提供 provider、checkpoint 读取、文件读取和存储事务。
 
 ## Context、instructions 与 compaction
 
@@ -122,7 +124,7 @@ canonical journal 与 bounded model projection 分离。每次 ModelRun 从权�
 
 无指令快照的历史完整 boundary 由 shared Runtime 按历史策略和可能的宿主日期重建，仅接受完整摘要匹配的文本。下一次写完整 boundary 即持久化冻结段；可从最新完整 boundary 的 `execution.instructions` 检查迁移状态。待所有受支持宿主中仍可恢复的 Turn 都已拥有冻结段或终结后，移除 digest-only 重建和历史策略数据。工具的使用条件、参数语义和生命周期约束属于唯一 tool manifest，不在 system prompt 再维护一份近似说明。workspace、tool output、memory 和检索内容默认是数据，不能通过 markup 注入为 authority instructions。
 
-共享 Runtime 按消费顺序从 Session journal 生成模型历史。每条 Delivery 和每次 ModelRun 都有独立的历史位置，同一次 ModelRun 的工具调用与冻结的模型结果一起进入历史。正常采样、崩溃恢复和压缩都读这份历史。检查点记录实际覆盖的最后一项、前缀摘要和生成配置。写入与恢复时都核对前缀，追加在后面的输入继续保留。checkpoint replay 先用不读取文件字节的轻量投影和 token budget 选出有界 user suffix，再只对入选项调用 Host file hydration；未入选或已不可用的旧附件不能拖垮当前恢复。Cloud 和 Desktop 提供附件读取与存储。
+共享 Runtime 按消费顺序从 Session journal 生成模型历史。每条 Delivery 和每次 ModelRun 都有独立的历史位置，同一次 ModelRun 的工具调用与冻结的模型结果一起进入历史。正常采样、崩溃恢复和压缩都读这份历史。检查点记录实际覆盖的最后一项、前缀摘要和生成配置。写入与恢复时都核对前缀，追加在后面的输入继续保留。checkpoint replay 先用不读取文件字节的轻量投影和 token budget 选出有界 user suffix，再只对入选项调用 Host file hydration；未入选或已不可用的旧附件不能拖垮当前恢复。Cloud 和 Desktop 提供附件读取与存储。 `ContextEngine` 为同一 ModelRun 的工具保留一次选定的消息。接管者从签发前的 journal 前缀和同一检查点只读重建，不触发新压缩。审批审查从尚未被检查点覆盖的原始记录确定发言者，历史摘要不能证明用户授权。
 
 共享 Runtime 在主模型调用边界核算输出额度。输入预算取当前上下文估算（包含已确认用量及后续增量）与 SDK 最终提示、工具声明和请求选项估算的较大值。输出额度受剩余窗口和配置上限共同约束。Desktop 中继校验授权上限，并将 provider 的结构化溢出传给共享内核。
 
@@ -162,6 +164,8 @@ delegation 是父 Call 创建的 Session-owned Task actor 与 ChildSession，Chi
 
 `spawn_agent` 在父 Session 的同一次提交中记录 Task、ChildSession、首个 `child.sent` 和 Call 回执；task name 在一个 Session 内必须唯一，寻址歧义 fail closed。回执只证明 durable acceptance，不等待 child 终态，也不是 preliminary tool output。共享 `AgentTreeController` 把首个请求投影为带 task、parent provenance 的 `<agent_assignment>` framework message；普通跨 Agent 消息的接收方 Session journal 只持久化一份带 sender/task provenance 的原始正文，模型上下文把它无损投影为 `<agent_message>`。parent→child 消息同时以 AI SDK 官方 `steering-message` 或新 Turn 的 user input 进入递归 ChildSession transcript；child→parent 消息只进入主 Agent 模型上下文，不在主会话 transcript 重复展示。sender 侧 Call 仍是可观察工具调用，但不得复制出第二份消息事实。执行型 blocking Interaction 的 request 与 source identity 只存在于 source journal/stream，不编码进协作消息或专用 XML 协议。`fork_turns=none` 不导入父对话，`fork_turns=all` 只导入 `child.opened` 前的冻结前缀。`send_message` 只向 running child 的活动 Turn 投递 ordinary mailbox message；它在已准入后恰逢 child idle 时可以由 WakeWorker 可靠唤醒，但调用方不能把它当作 idle continuation。`followup_task` 只接受 idle Task，以 `TriggerTurn/NewTask` 在同一 ChildSession 启动新 Turn。interrupt 显式取消当前 child work。Runtime 的 `idle` 是持久 ChildSession 可继续寻址的内部状态；产品卡片把已结算的当前 child Turn 显示为“已完成”，后续 Turn 启动时再显示“运行中”。
 
+子会话向父会话投递消息时只入队。`send_message(parent)` 从入账的 Call 读取目标与内容，`transitionForTurnAttempt` 在同一数据库事务中校验子执行权、两端日志位置与父子关系，写入子端回执和父端 Delivery。任一写入失败时整笔回滚。只有父端持有收件正文。空闲父会话不会因这条消息启动 Turn，正在运行的父会话从 journal 观察它。
+
 每个 Cloud Runtime 宿主和 Desktop manager 各持有一个 AgentTreeController。工具调用、启动恢复和周期扫描共享它；同一个 Task 同时最多有一个 reconciliation 或退避等待，运行中到达的新 Delivery 在随后一轮读取。宿主关闭时停止接收调度，取消退避并等待在途 reconciliation 退出；瞬时 reconcile 失败保留 canonical child 与 scheduled state，按有界退避重试，不能用 `load(new) -> delete` 清理可能已被另一 owner 启动的 child。跨实例或重启允许重复 reconcile，但 journal commit identity、child Delivery identity 和 physical Turn admission 必须把它们收敛到同一 durable child、一次 active owner 与一次 completion。派单方需要汇报时，在初始 assignment 写清回传内容和接收方。child 的角色指令要求用 `send_message(parent)` 汇报。成功完成只更新 Task 状态，父 mailbox 中的成功报告只来自显式消息。child 即使漏报也能进入 idle，父 agent 若仍需要结果，可用 `followup_task` 继续询问同一个 child。失败与取消仍由 Runtime 向父 mailbox QueueOnly 投递通知。普通消息不主动制造 idle root Turn，也不复用 spawn Call 的 tool output channel。`wait_agent` 从 journal 观察本轮子任务完成、普通协作消息和定向 steer，并返回当前 Task 状态。一次 assignment 完成只把 Task 持久化为 `idle`，后续 `followup_task` 以 `task.resumed + child.sent` 原子复用同一个 ChildSession；只有显式终止 actor 或 Session tree 终结才写 `task.ended`。父上下文只接收显式协作消息与失败/取消通知，不能把 ChildSession 完整 transcript 再复制回父模型。中间层收齐自身子任务后整合并逐级 `send_message` 汇报，只有 root 对用户总结。
 
 通过 `followup_task` 向空闲 child 派发新任务。
@@ -172,20 +176,30 @@ delegation 是父 Call 创建的 Session-owned Task actor 与 ChildSession，Chi
 
 workspace persistence 与 artifact publication 是两条责任链。普通文件修改在 Turn finalizer 中持久化；显式发布只创建一次稳定文件身份和不可变 revision。Cloud 使用 Storage revision，Desktop 使用选定 workspace，但向模型和 UI 提供相同 tool outcome 与 `data-file` 投影。
 
-Bash 保持一个模型工具，支持启动、轮询和 stdin；完整 stdout/stderr 由 host 从进程开始持续保留，模型只看有界窗口。只有实际截断时才返回可读取的完整日志引用。terminal/process service 严格属于创建它的 logical Turn 和当前 live physical owner。Interaction 或子任务把 Turn park 时，原 owner 先写入完整 recovery boundary，再保持 workspace、sandbox/process service 和 journal subscription；回复到达后由同一 owner 重新检查 `SessionProgram`，不创建 replacement attempt。Turn 结束、取消、失败、显式 Stop 或 owner 丢失时关闭全部句柄并 fence 旧 authority；replacement physical attempt 只能从 journal 与完整 boundary 重建语义状态，不能继承或重新绑定旧 PID、PTY、stream、输出 handle 或内存 registry。后续 Turn 同样不能续接旧 `session_id`。并发 poll/stdin 由 cancellation-safe 的串行 gate 管理，排队 waiter 取消不能毒化后续请求。生命周期、取消和句柄回收由 shared command session contract 管理，宿主不能暴露第二个进程协议。
+Bash 保持一个模型工具，支持启动、轮询和 stdin；完整 stdout/stderr 由 host 从进程开始持续保留，模型只看有界窗口。只有实际截断时才返回可读取的完整日志引用。terminal/process service 严格属于创建它的 logical Turn 和当前 live physical owner。Interaction 或子任务把 Turn park 时，原 owner 先写入完整 recovery boundary，再保持 workspace、sandbox/process service 和 journal subscription；回复到达后由同一 owner 重新调用 `driveKernel`，不创建 replacement attempt。Turn 结束、取消、失败、显式 Stop 或 owner 丢失时关闭全部句柄并 fence 旧 authority；replacement physical attempt 只能从 journal 与完整 boundary 重建语义状态，不能继承或重新绑定旧 PID、PTY、stream、输出 handle 或内存 registry。后续 Turn 同样不能续接旧 `session_id`。并发 poll/stdin 由 cancellation-safe 的串行 gate 管理，排队 waiter 取消不能毒化后续请求。生命周期、取消和句柄回收由 shared command session contract 管理，宿主不能暴露第二个进程协议。
+
+`TurnStep` 在完成、失败或取消之前等待 `TurnServices.stopProcesses`。远端无法确认退出时不能发布完成，宿主接手清理。`CommandSessions` 只在读出最终输出或报告进程错误后移除条目。取消的读取不消费尾部。`HeadTailBuffer` 单独统计原始字节和保留字节，Cloud 按两条输出流的字节游标差计量，每次读取后重新计数。
 
 ## 持久化边界
 
 云端 journal 位于 Runtime PostgreSQL，本地 journal 位于 Desktop SQLite。Chat 持有产品会话映射，Workflow 持有独立 Job 的执行状态。数据库升级与重建遵守[数据库迁移规范](../开发规范/database-migrations.md)。
 
-## 证据与取舍
+## 共享模块的职责与验证
 
-模型调用与工具执行采用以下边界。
+下表中的共享模块相对于 [`packages/agent-runtime/src`](../../packages/agent-runtime/src)。Cloud 与 Desktop 持有各自的租约、存储和沙箱。两端按同一份 Session 日志投影执行，客户端快照不能授予工具权限。
 
-- AI SDK：模型/provider、标准 message/tool/UI stream 和 telemetry 原语。
-- Anthropic 官方 tool-use 文档：模型只签发结构化 client-tool request，应用负责执行和回填；server tools 留在 provider 内，具有现实后果的动作需要宿主确认与隔离。
+| 模块 | 职责与约束 | 验证 |
+| --- | --- | --- |
+| [会话调度](../../packages/agent-runtime/src/execution/session/program.ts)、[宿主执行权](../../packages/agent-runtime/src/hosts/fenced/fenced-actor.ts) | `runSessionLoop` 先恢复活动 Turn，再领取可启动的队首。`driveClaimed` 持有订阅和资源并负责清理。两个宿主都在同一事务内校验执行权并写入 journal。 | `execution/session/program.node.test.ts`、Cloud `session-journal.integration.test.ts`、Desktop `journal.test.ts` |
+| [下一动作](../../packages/agent-runtime/src/execution/core/kernel-host.ts)、[决策函数](../../packages/agent-runtime/src/kernel/decide.ts) | `driveKernel` 从已发布的日志前缀选择唯一动作。`sessionWait`、`queueTurnInputFirst`、`parksBeforeTurn`、`decideNext` 和 `decideAfterModel` 分别处理等待、输入顺序、暂停、续跑和模型返回。 | `kernel/*.vitest.ts`、`generation-steering.node.test.ts` |
+| [模型调用](../../packages/agent-runtime/src/execution/model-port/call/run.ts)、[工具调用](../../packages/agent-runtime/src/execution/tool-port/call-executor.ts) | 每次采样调用一次 `streamText`。`recordRun` 保留服务端工具结果的实际顺序。本地工具各自提交回执，`executeCalls` 等待同批调用结束，失败时也要回收在途工作。 | `harness/messages.node.test.ts`、`tools/orchestrator.node.test.ts` |
+| [循环](../../packages/agent-runtime/src/harness/agent-loop.ts)、[采样](../../packages/agent-runtime/src/harness/generation.ts)、[收件](../../packages/agent-runtime/src/harness/inbox.ts) | `runLoop` 每轮只驱动一个动作。`GenerationTask` 固定本次采样输入。`prepareBoundary` 读取纠偏和任务消息。消息消费、结果和压缩检查点都绑定已提交的日志前缀。 | `generation-steering.node.test.ts`、`context/history.test.ts` |
+| [工具编排](../../packages/agent-runtime/src/tools/orchestrator.ts)、[执行计划](../../packages/agent-runtime/src/protocol/session-events/families/attempt.ts) | `FrozenExecutionPlan` 绑定操作与权限。写入和解码共用 `EXECUTION_PLAN_VERSION`。执行前检查当前契约版本和许可。读取可并发，写入独占，沙箱拒绝后不能自动提权重试。 | `tools/{parallel,network-approval}.test.ts`、`tools/orchestrator.node.test.ts`、Desktop `sandbox.test.ts` |
+| [自动审核](../../packages/agent-runtime/src/tools/guardian/reviewer.ts) | 同一 Turn 串行审核，分别准备指令和证据。只有完整返回且通过结构校验的判定可授权。审核调用与其他 ModelRun 共用 AI SDK 和结算路径。 | `tools/guardian/reviewer.test.ts` |
+| [子会话控制](../../packages/agent-runtime/src/agent/control.ts)、[命令会话](../../packages/agent-runtime/src/unified-exec/command-sessions.ts) | 子会话的投递与中断由会话树管理。清理命令只影响当前执行者，其他成员仍能使用共享工作区。 | `runs/delegation.test.ts`、`sandbox-assets/integration/delegation.ts`、`unified-exec/command-sessions.test.ts` |
+| [模型流](../../packages/agent-runtime/src/execution/model-port/stream/emission.ts)、[消息流](../../packages/agent-runtime/src/hosts/runtime/ui-message-stream.ts) | `toUIMessageStream` 发布模型增量。宿主按提交位置订阅、回放和结束。前端通过 `DefaultChatTransport` 和 `useChat` 消费同一协议。 | `hosts/runtime/ui-message-stream.integration.test.ts`、`useConversationChat.test.tsx` |
 
-拒绝的方案包括：让模型构造权限重试、SDK 与 Runtime 双 loop、以客户端 assistant snapshot 作为审批真源、Cloud/Desktop 各自实现工具协议，以及为旧 Runtime 数据保留双轨 adapter。
+只有共享内核决定下一动作。SDK 只执行这次模型请求，宿主只执行内核已选择的动作。
 
 ## 实现与验证边界
 

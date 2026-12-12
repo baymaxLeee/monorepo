@@ -1106,9 +1106,15 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       [{ pluginId: platform.plugins[0].manifest.id }, { origin: "local", pluginId: "writing@local" }],
     );
     const root = join(f.sessionSnapshot.workspace, "writing-source");
-    await mkdir(join(root, ".codex-plugin"), { recursive: true });
     await mkdir(join(root, "skills", "proofread"), { recursive: true });
-    await writeFile(join(root, ".codex-plugin/plugin.json"), JSON.stringify({ name: "writing", version: "1.0.0" }));
+    await writeFile(
+      join(root, "plugin.json"),
+      JSON.stringify({
+        $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+        name: "writing",
+        version: "1.0.0",
+      }),
+    );
     await writeFile(
       join(root, "skills/proofread/SKILL.md"),
       "---\nname: proofread\ndescription: Review spelling\n---\nUse the local spelling guide.",
@@ -2291,7 +2297,9 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
         });
         expect(hits).toBe(0);
         const binding = interactionFor(runtime.get(id), (b) => b.status === "open");
-        expect(runtime.openStream(id).segment?.chunks).toContainEqual(
+        const replay = runtime.openStream(id).segment!.chunks;
+        expect(replay).toContainEqual({ type: "data-interaction-binding", transient: true, data: binding });
+        expect(replay).not.toContainEqual(
           expect.objectContaining({ type: "tool-approval-request", approvalId: binding.interactionId }),
         );
         if (decision === "stop") {
@@ -2461,19 +2469,18 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
         expect(attempts).toEqual(
           restart
             ? [
-                { epoch: 0, operation: "delivery" },
-                { epoch: 1, operation: "recovery" },
+                { epoch: 1, operation: "delivery" },
+                { epoch: 2, operation: "recovery" },
               ]
-            : [{ epoch: 0, operation: "delivery" }],
+            : [{ epoch: 1, operation: "delivery" }],
         );
         const rows = db
-          .prepare(`SELECT b.boundary_ordinal AS ordinal,b.settings_revision AS revision,
+          .prepare(`SELECT b.settings_revision AS revision,
         json_extract(b.snapshot_json,'$.execution.providerBinding.id') AS provider,
         json_extract(b.snapshot_json,'$.execution.operation') AS operation
-        FROM session_turn_recovery_boundaries b WHERE b.session_id=? AND b.attempt_epoch=?
-        ORDER BY b.boundary_ordinal`)
-          .all(id, restart ? 1 : 0);
-        expect(rows[0]).toMatchObject({ ordinal: -1, revision: 1, operation: "delivery" });
+        FROM session_turn_recovery_boundaries b WHERE b.session_id=? AND b.attempt_epoch=?`)
+          .all(id, restart ? 2 : 1);
+        expect(rows).toHaveLength(1);
         expect(rows.at(-1)).toMatchObject({
           revision: changePolicy ? 3 : 2,
           provider: "provider-2",
@@ -2822,7 +2829,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     }
   });
 
-  it("keeps a later sample once an earlier step of the Turn has published text", async () => {
+  it("steers the current sample before output even if an earlier step already published text", async () => {
     const entered = gate();
     const release = gate();
     const requests: InferenceRequest[] = [];
@@ -2843,7 +2850,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     await entered.promise;
     try {
       await f.runtime.submitRunInput(id, f.runtime.get(id).turnId!, user("also check this"), randomUUID(), "follow-up");
-      expect(secondSignal?.aborted).toBe(false);
+      await vi.waitFor(() => expect(secondSignal?.aborted).toBe(true));
     } finally {
       release.resolve();
     }
@@ -2933,6 +2940,29 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     expect(completed.messages.filter((message) => message.role === "user")).toHaveLength(2);
     expect(JSON.stringify(requests[1]?.options.prompt)).not.toContain("start the queued task");
     expect(JSON.stringify(requests[2]?.options.prompt)).toContain("start the queued task only after the first answer");
+  });
+
+  it("publishes a parked cancellation through the reconnected segment before EOF", async () => {
+    const streams: Extract<DesktopEvent, { type: "stream" }>[] = [];
+    const f = await fixture(reviewedBashCall(), {
+      emit(event) {
+        if (event.type === "stream") streams.push(event);
+      },
+    });
+    const id = f.sessionSnapshot.id;
+    await f.runtime.send(id, user("clean up"), randomUUID());
+    expect((await done(f.runtime, id)).status).toBe("waiting");
+    await f.runtime.close();
+    runtimes.splice(runtimes.indexOf(f.runtime), 1);
+    const runtime = new DesktopSessionManager(f.options);
+    runtimes.push(runtime);
+    const stream = runtime.openStream(id);
+    expect(stream.segment).toBeDefined();
+    streams.length = 0;
+    await runtime.stop(id);
+    const types = streams.map((frame) => frame.chunk?.type ?? "eof");
+    expect(types.slice(-3)).toEqual(["abort", "finish", "eof"]);
+    expect(types.filter((type) => type === "finish")).toHaveLength(1);
   });
 
   it.each(["live", "restart"])("steering supersedes a parked approval on the same Turn (%s)", async (mode) => {

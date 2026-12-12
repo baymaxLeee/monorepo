@@ -89,6 +89,7 @@ export const usage = conforming<Usage>()(
   z.object({
     cacheReadTokens: count,
     cacheWriteTokens: count,
+    reasoningTokens: count.optional(),
     costUsd: z.number().finite().nonnegative().optional(),
     inputTokens: count,
     outputTokens: count,

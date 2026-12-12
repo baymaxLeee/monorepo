@@ -1,15 +1,12 @@
 import { createHash } from "node:crypto";
 
-import { and, eq, inArray } from "drizzle-orm";
-
 import { TransportError } from "#runtime/transport";
 
 import { sandboxClient } from "../infrastructure/clients/sandbox.js";
 import { getDb } from "../infrastructure/persistence/index.js";
-import { sessionTurnLeases, sessionTurnSandboxExecutions } from "../infrastructure/persistence/schema.js";
 import { ConflictError, RequestError } from "./errors.js";
 import { editableFileByteLimit } from "./file-edit-limits.js";
-import { getSessionFile, type SessionFile } from "./session-files.js";
+import { getSessionFile, lockWorkspaceForEdit, type SessionFile } from "./session-files.js";
 
 type UserFileScope = {
   sessionId: string;
@@ -32,7 +29,12 @@ export interface CloudWorkspaceEditDependencies {
   file(input: UserFileScope): Promise<SessionFile>;
   acquire(workspace: ActiveWorkspace, token: string): Promise<void>;
   release(workspace: ActiveWorkspace, token: string): Promise<void>;
-  download(workspace: ActiveWorkspace, path: string, signal?: AbortSignal): Promise<ReadableStream<Uint8Array>>;
+  download(
+    workspace: ActiveWorkspace,
+    path: string,
+    token: string,
+    signal?: AbortSignal,
+  ): Promise<ReadableStream<Uint8Array>>;
   upload(
     workspace: ActiveWorkspace,
     path: string,
@@ -44,34 +46,17 @@ export interface CloudWorkspaceEditDependencies {
 
 const defaults: CloudWorkspaceEditDependencies = {
   async active(input) {
-    const [row] = await getDb()
-      .select({ execution: sessionTurnSandboxExecutions })
-      .from(sessionTurnSandboxExecutions)
-      .innerJoin(
-        sessionTurnLeases,
-        and(
-          eq(sessionTurnLeases.sessionId, sessionTurnSandboxExecutions.sessionId),
-          eq(sessionTurnLeases.turnId, sessionTurnSandboxExecutions.turnId),
-          eq(sessionTurnLeases.attemptEpoch, sessionTurnSandboxExecutions.attemptEpoch),
-        ),
-      )
-      .where(
-        and(
-          eq(sessionTurnSandboxExecutions.sessionId, input.sessionId),
-          inArray(sessionTurnSandboxExecutions.state, ["restoring", "active", "finalizing"]),
-        ),
-      )
-      .limit(1);
-    if (!row) return null;
+    const execution = await getDb().transaction((tx) => lockWorkspaceForEdit(tx, input.sessionId));
+    if (!execution) return null;
     return {
-      sandboxId: row.execution.sandboxId,
-      state: row.execution.state,
+      sandboxId: execution.sandboxId,
+      state: execution.state,
       scope: {
-        session_id: row.execution.sessionId,
-        run_id: row.execution.turnId,
-        attempt_epoch: row.execution.attemptEpoch.toString(),
-        workspace_generation: row.execution.workspaceGeneration.toString(),
-        ...(row.execution.environment && { environment: row.execution.environment }),
+        session_id: execution.sessionId,
+        run_id: execution.turnId,
+        attempt_epoch: execution.attemptEpoch.toString(),
+        workspace_generation: execution.workspaceGeneration.toString(),
+        ...(execution.environment && { environment: execution.environment }),
       },
     };
   },
@@ -106,9 +91,15 @@ const defaults: CloudWorkspaceEditDependencies = {
     if (!workspace.sandboxId) return;
     await sandboxClient().releaseWorkspaceEdit(workspace.sandboxId, workspace.scope, token);
   },
-  async download(workspace, path, signal) {
+  async download(workspace, path, token, signal) {
     if (!workspace.sandboxId) throw new Error("active cloud workspace has no sandbox resource");
-    return sandboxClient().download(workspace.sandboxId, workspace.scope, path.slice("/workspace/".length), signal);
+    return sandboxClient().download(
+      workspace.sandboxId,
+      workspace.scope,
+      path.slice("/workspace/".length),
+      signal,
+      token,
+    );
   },
   async upload(workspace, path, content, token, signal) {
     if (!workspace.sandboxId) throw new Error("active cloud workspace has no sandbox resource");
@@ -182,7 +173,7 @@ export async function coordinateCloudWorkspaceUserEdit<T>(
     input.signal?.throwIfAborted();
     const file = await deps.file(input);
     if (!file.editable) throw new RequestError("file is not editable");
-    const previous = await readBounded(await deps.download(workspace, file.workspace_path, input.signal));
+    const previous = await readBounded(await deps.download(workspace, file.workspace_path, token, input.signal));
     const previousSha = sha256(previous);
     const nextSha = sha256(input.content);
     if (file.etag !== input.expectedEtag) {

@@ -7,7 +7,8 @@ import {
 import type { ToolSet } from "ai";
 import { z } from "zod";
 
-import { retryTransientNetwork } from "../../model/retry.js";
+import { retryTransientNetwork } from "../../execution/model-port/call/retry.js";
+import { isAsyncIterable } from "../../shared/async-iterable.js";
 import {
   isToolEmission,
   normalizeToolIssue,
@@ -19,12 +20,7 @@ import {
   ToolBlockedError,
   type ToolOutcome,
 } from "./outcome.js";
-import { ToolExecutionScheduler } from "./scheduler.js";
 import type { AgentToolManifest, AgentToolPlanning, AgentToolPolicy, ToolAvailability, ToolExposure } from "./types.js";
-
-function isAsyncIterable(value: unknown): value is AsyncIterable<unknown> {
-  return Boolean(value && (typeof value === "object" || typeof value === "function") && Symbol.asyncIterator in value);
-}
 
 export function attachPlanningGuidance(
   definition: ToolSet[string],
@@ -205,6 +201,7 @@ export function defineAgentTool(
     source: resolvedPolicy.source,
     trust: resolvedPolicy.trust,
     ...(resolvedPolicy.pluginId ? { pluginId: resolvedPolicy.pluginId } : {}),
+    ...(resolvedPolicy.mcpApprovalKey ? { mcpApprovalKey: resolvedPolicy.mcpApprovalKey } : {}),
     ...(resolvedPolicy.sourceProjection ? { sourceProjection: resolvedPolicy.sourceProjection } : {}),
     ...(resolvedPolicy.streaming ? { streaming: true } : {}),
     ...(resolvedPolicy.uiKind ? { uiKind: resolvedPolicy.uiKind } : {}),
@@ -256,32 +253,12 @@ export function withToolExposure(manifest: AgentToolManifest, exposure: ToolExpo
 export function manifestsToTools(manifests: AgentToolManifest[]): ToolSet {
   const names = new Set<string>();
   const tools: ToolSet = {};
-  const scheduler = new ToolExecutionScheduler();
   for (const manifest of manifests) {
     if (names.has(manifest.name)) {
       throw new Error(`duplicate agent tool ${manifest.name}`);
     }
     names.add(manifest.name);
-    if (manifest.tool) {
-      const isLocalToolCaller = getToolCaller(manifest.tool)?.type === "local";
-      tools[manifest.name] = transformToolPreservingCaller(manifest.tool, (definition) => {
-        if (isLocalToolCaller) return definition;
-        if (!("execute" in definition) || typeof definition.execute !== "function") return definition;
-        const executable = definition as ToolSet[string] & {
-          execute(input: unknown, options: { abortSignal?: AbortSignal; toolCallId?: string }): unknown;
-        };
-        const execute = executable.execute.bind(executable);
-        const parallel = manifest.planning.parallelizable === true;
-        return {
-          ...definition,
-          execute: manifest.policy.streaming
-            ? (input: unknown, options: { abortSignal?: AbortSignal; toolCallId?: string }) =>
-                scheduler.stream(parallel, () => execute(input, options) as AsyncIterable<unknown>, options.abortSignal)
-            : (input: unknown, options: { abortSignal?: AbortSignal; toolCallId?: string }) =>
-                scheduler.run(parallel, () => execute(input, options), options.abortSignal),
-        } as ToolSet[string];
-      });
-    }
+    if (manifest.tool) tools[manifest.name] = manifest.tool;
   }
   return tools;
 }

@@ -69,7 +69,14 @@ function buildArgs({ fileSystem, restrictedNetwork, uid, gid, cwd, command }: La
   if (root === "write") writable.push("/");
   const underWrite = (path: string) => writable.some((base) => within(path, base));
   for (const { path, access } of entries) {
-    if (access !== "write" && underWrite(path)) {
+    // Keep grants and carveouts bound to the logical mount. Reject mutable
+    // links even for missing leaves.
+    if (access === "write") {
+      for (let component = path; component !== "/"; component = dirname(component)) {
+        if (lstatSync(component, { throwIfNoEntry: false })?.isSymbolicLink())
+          throw new Error("cannot grant a writable mount through a symlink: " + component);
+      }
+    } else if (underWrite(path)) {
       let first = path;
       while (!lstatSync(first, { throwIfNoEntry: false })) first = dirname(first);
       if (realpathSync(first) !== first)
@@ -77,7 +84,7 @@ function buildArgs({ fileSystem, restrictedNetwork, uid, gid, cwd, command }: La
       if (access === "read") {
         let target = path;
         while (target !== first && dirname(target) !== first) target = dirname(target);
-        targets.set(target, [".git", ".agents", ".codex", ".aws"].includes(basename(target)));
+        targets.set(target, [".git", ".agents", ".aws"].includes(basename(target)));
         if (!mounts.has(target)) mounts.set(target, "read");
       } else if (first !== path) {
         throw new Error("denied sandbox path does not exist: " + path);

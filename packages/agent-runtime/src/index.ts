@@ -1,11 +1,10 @@
 export { callPolicySettingsRevision, executionPolicyRevision } from "./execution/contract.js";
-export { importedSessionHistory, importSessionFork } from "./session/history.js";
-export { ActiveStreamProjection } from "./projection/active-stream.js";
+export { importedSessionHistory, importSessionFork } from "./execution/session/pending-history.js";
+export { SessionUIStream } from "./hosts/runtime/ui-message-stream.js";
+export { ActiveStreamProjection } from "./hosts/runtime/active-stream.js";
 export { projectToolSources } from "./tools/research/source-stream.js";
-export { executeSessionModelRun } from "./execution/session/model-transport.js";
-export { runTrackedPolicyReview } from "./session/context-execution.js";
-export type { ModelRunSettings } from "./execution/session/model-call-settings.js";
-export { openSessionCommitPublisher, type SessionCommitPublisher } from "./session/commit-publisher.js";
+
+export { TurnAbortError, turnAbortKind } from "./execution/session/turn-control.js";
 export {
   StoredResponseChain,
   type ModelStepResult,
@@ -14,18 +13,19 @@ export {
   type StoredResponseContinuationMode,
   type StoredResponseContinuationObservation,
   type StoredResponseContinuationResetReason,
-} from "./model/continuation.js";
+} from "./execution/model-port/call/recovery.js";
 export type { RemoteCheckpoint, RemoteCompactionAdapter, RemoteCompactionInput } from "./context/compaction/remote.js";
 export { remoteCheckpointSchema } from "./context/compaction/remote.js";
 export {
   RUNTIME_CONTEXT_PROJECTION_VERSION,
   type PersistedTurnRecoverySnapshot,
-} from "./session/recovery/checkpoint.js";
+  type TurnRecovery,
+} from "./execution/session/checkpoint.js";
 export {
   finalizeInterruptedMessages,
   finalizeInterruptedParts,
   hasNonTerminalOutput,
-} from "./execution/session/cancellation.js";
+} from "./harness/turn-cancellation.js";
 export {
   MODEL_STREAM_RETRIES,
   createModelStreamRetryPolicy,
@@ -36,7 +36,7 @@ export {
   type ModelRetryEvent,
   type ModelNetworkFailureReason,
   type ModelStreamRetryPolicy,
-} from "./model/retry.js";
+} from "./execution/model-port/call/retry.js";
 export {
   contextWindowTokenStatus,
   resolveContextWindow,
@@ -96,8 +96,8 @@ export {
   transformToolPreservingCaller,
   withToolExposure,
 } from "./tools/core/manifest.js";
-export { AgentToolRegistry, AgentToolRouter, type ToolRoutingMode } from "./tools/core/registry.js";
-export { projectModelCatalog, restoreTurnToolCatalog } from "./tools/core/loadout.js";
+export { AgentToolRegistry, AgentToolRouter, type ToolRoutingMode } from "./tools/router.js";
+
 export type * from "./tools/core/types.js";
 export * from "./tools/core/outcome.js";
 export {
@@ -157,13 +157,15 @@ export {
   type ApprovalReviewModelRunner,
   type ApprovalReviewRequest,
   type ApprovalReviewer,
-} from "./execution/approval/reviewer.js";
+} from "./tools/guardian/reviewer.js";
 export { canonicalDigest } from "./protocol/canonical.js";
 export type {
   AppendCommitResult,
   RuntimeSessionJournal,
   RuntimeSessionStore,
   RuntimeSessionCommit,
+  RuntimeCommitGuard,
+  RuntimeMailboxDelivery,
   RuntimeSessionProjection,
   RuntimeSessionSettings,
   CreateRuntimeSessionInput,
@@ -176,12 +178,12 @@ export type {
   RuntimeContextCheckpointRecord,
   RuntimeHostOperationRecord,
   RuntimeHostOperationStore,
-} from "./execution/journal.js";
+} from "./hosts/fenced/storage.js";
 export {
   RUNTIME_SESSION_COMMIT_RESCAN_MS,
   RuntimeSessionPositionConflictError,
   RuntimeTurnAttemptOwnershipConflictError,
-} from "./execution/journal.js";
+} from "./hosts/fenced/storage.js";
 export {
   interactionResponseIdentity,
   RuntimeInteractionResponseStaleError,
@@ -190,31 +192,21 @@ export {
   StoredRuntimeSession,
   type RuntimeSessionTransition,
   type RuntimeSessionTransitionInput,
-} from "./session/journal-session.js";
-export { resolveInteractionResponse, type ResolvedInteractionResponse } from "./session/interaction-response.js";
+} from "./execution/session/session.js";
+export { resolveInteractionResponse, type ResolvedInteractionResponse } from "./harness/hitl/delivery.js";
 export {
-  SessionExecution,
-  type RuntimeInteractionRequest,
-  type RuntimeProviderCallSettlement,
+  HostTransitions,
   type RuntimeCallExecutionInput,
   type RuntimeCallExecutionSettlement,
-  type RuntimeModelRunResult,
-  type RuntimeRecordedCall,
-  type RuntimeRecordedContent,
-} from "./session/execution.js";
-export { SessionCommands } from "./session/commands.js";
-export {
-  LENGTH_CONTINUATION_PROMPT,
-  MAX_LENGTH_CONTINUATIONS,
-  type SessionAction,
-} from "./session/program/decision.js";
-export { sandboxDeniedSettlement, type SandboxViolation } from "./execution/sandbox/escalation.js";
+} from "./harness/session-machine/host-transitions.js";
+export { SessionCommands } from "./execution/session-commands.js";
+export { sandboxDeniedSettlement, type SandboxViolation } from "./tools/runtimes/escalation.js";
 export {
   SessionRecovery,
   sessionCanProgress,
   type RecoveryClaim,
   type RecoverySettlement,
-} from "./session/recovery/interrupted-step.js";
+} from "./harness/interrupted-attempt.js";
 export {
   AgentTreeController,
   publishAgentCompletion,
@@ -222,36 +214,29 @@ export {
   type AgentDeliveryMode,
   type AgentTaskWork,
   type AgentTreeHost,
-} from "./session/agents/agent-tree-controller.js";
-export { turnIdForDelivery } from "./session/machine/transitions.js";
-export { bootQueuedOwner } from "./session/program/owner-boot.js";
+} from "./agent/control.js";
+export { turnIdForDelivery } from "./harness/session-machine/transitions.js";
+export { runSessionLoop } from "./execution/session/program.js";
+export { admitTurnOwner, TurnAdmissionError, type TurnSubmission } from "./execution/session/owner-boot.js";
 export {
   createSessionRuntime,
   type CreateSessionRuntimeInput,
-  type SessionRuntimeExecutionHost,
-  type SessionRuntimeFrozenCatalog,
-  type SessionRuntimeFrozenSettings,
   type SessionRuntimeHandle,
-  type SessionRuntimeLifecycleHost,
-  type SessionRuntimeModelHost,
-} from "./session/runtime.js";
-export { ContextEngine, type SessionModelContext } from "./context/engine/context-engine.js";
-export type { SessionExecutionBinding, SessionProgramScope } from "./session/program/ports.js";
+} from "./hosts/fenced/fenced-actor.js";
+export type { SessionModelContext } from "./context/engine/context-engine.js";
+export type { SessionRuntimeHost, SessionRuntimeFrozenSettings } from "./execution/session/active-turn.js";
+export type { ContextProjectionBinding } from "./execution/session/checkpoint.js";
 export {
   assertSessionCallOwnership,
   assertSessionReadyForModel,
-  projectSessionModelMessages,
   sessionModelHistoryDigest,
   modelAttachmentProjection,
   type RuntimeApprovalSignatureRequest,
   type RuntimeModelFile,
   type RuntimeModelFileRequest,
   type SessionModelMessageProjectionOptions,
-} from "./execution/session-model-messages.js";
+} from "./harness/messages.js";
 export {
-  committedSessionChunks,
-  sessionTitleChunk,
-  replaySessionAssistant,
   projectCallInteractionBinding,
   projectSessionInteractionBindings,
   projectSessionUIMessages,
@@ -259,13 +244,13 @@ export {
   type RuntimeInteractionPresentationBinding,
   type RuntimeUIMessage,
   type SessionUIMessageProjectionOptions,
-} from "./execution/session-ui-messages.js";
+} from "./hosts/runtime/ui-message.js";
 export {
   delegatedTaskChildSessionId,
   projectDelegatedTaskStreamFrame,
   type DelegatedTaskStreamFrame,
-} from "./session/tasks/stream.js";
-export { freezeProviderOptions, freezeToolResultOutput, providerToolSettlements } from "./execution/ai-sdk-values.js";
+} from "./agent/stream.js";
+export { freezeProviderOptions, freezeToolResultOutput } from "./execution/ai-sdk-values.js";
 export {
   isRuntimePersistenceJsonColumn,
   prepareJournalCommit,
@@ -275,7 +260,7 @@ export {
   type RuntimeSessionPersistenceTableName,
   type RuntimeSessionPersistenceTableProjection,
   type RuntimePersistenceValue,
-} from "./execution/persistence-projection.js";
+} from "./hosts/fenced/session-record.js";
 export type * from "./protocol/session-events/index.js";
 export { emptySessionView, foldLine, foldLines } from "./protocol/session-projection/index.js";
 export type * from "./protocol/session-projection/index.js";
@@ -286,10 +271,9 @@ export {
   toRuntimeSessionCommit,
   transition,
   type Transition,
-} from "./session/machine/commit.js";
+} from "./harness/session-machine/commit.js";
+export { APPROVAL_ACCEPT_OPTION_ID, APPROVAL_DECLINE_OPTION_ID } from "./protocol/session-events/families/approval.js";
 export {
-  APPROVAL_ACCEPT_OPTION_ID,
-  APPROVAL_DECLINE_OPTION_ID,
   canonicalApprovalRequest,
   canonicalPermissionGrantRequest,
   interactionResponseBinding,
@@ -298,7 +282,7 @@ export {
   type InteractionResponseCommand,
   type InteractionResponseBinding,
   type InteractionResponseIdentity,
-} from "./session/machine/responses.js";
+} from "./harness/hitl/responses.js";
 export {
   admitAndReceive,
   admitTurnInput,
@@ -309,14 +293,14 @@ export {
   selectSessionHistory,
   type ConsumedDelivery,
   type NewTurnDelivery,
-} from "./session/machine/transitions.js";
+} from "./harness/session-machine/transitions.js";
 export {
   completeTaskAssignment,
   startTask,
   startTaskCall,
   type StartTaskInput,
   type TaskResult,
-} from "./session/machine/tasks.js";
+} from "./harness/session-machine/tasks.js";
 export {
   permissionProfileIdForAuthorizationMode,
   permissionProfileForAuthorizationMode,
@@ -333,25 +317,25 @@ export {
   type NetworkSandboxPolicy,
   type PermissionProfile,
 } from "./execution/policy/permissions.js";
-export { prepareLinuxFileSystem } from "./execution/sandbox/linux.js";
-export { SandboxManager, type SandboxOperation, type SandboxFileSystem } from "./execution/sandbox/manager.js";
+export { prepareLinuxFileSystem } from "./sandboxing/linux.js";
+export { SandboxManager, type SandboxOperation, type SandboxFileSystem } from "./sandboxing/manager.js";
 export { permissionProfileFileAccess } from "./execution/policy/file-access.js";
-export type { ToolPlan, ToolRuntime, EffectInspection } from "./execution/orchestrator.js";
+export type { ToolPlan, ToolRuntime, EffectInspection } from "./tools/orchestrator.js";
 export {
   OperationRegistry,
   type HostDispatchEvidence,
   type HostOperationAdmission,
   type HostOperationResult,
-} from "./execution/operation-registry.js";
+} from "./tools/executed-tool-calls.js";
 export {
   type CommandOutputMetadata,
   type SandboxAttempt,
   type SandboxAttemptResult,
-} from "./execution/unified-exec/sandbox-attempt.js";
-export { createToolManifests, type HostFileSystem, type HostTools } from "./execution/tools/registry.js";
-export { TurnServices } from "./execution/unified-exec/turn-services.js";
-export { ProcessManager } from "./execution/unified-exec/process-manager.js";
-export { type ProcessIO } from "./execution/unified-exec/command-sessions.js";
+} from "./unified-exec/sandbox-attempt.js";
+export { createToolManifests, type HostFileSystem, type HostTools } from "./tools/handlers/shell.js";
+export { TurnServices } from "./unified-exec/turn-services.js";
+export { ProcessManager } from "./unified-exec/process-manager.js";
+export { ProcessTerminationError, type ProcessIO } from "./unified-exec/command-sessions.js";
 
 export { findAppCallback, callMcpAppTool } from "./plugins/app-call.js";
 export { PluginManager } from "./plugins/manager.js";
@@ -377,13 +361,11 @@ export { startTurnTimer } from "./execution/timing.js";
 
 export { turnRequester, subjectTurn } from "./protocol/session-projection/selectors.js";
 
-export { finalizeSessionTree, type SessionCleanupHost, settleOwnedTurn } from "./session/program/finalization.js";
-export { errorInfo as runtimeErrorInfo } from "./session/machine/facts.js";
-
-export { modelRunOutcome } from "./session/execution.js";
+export { finalizeSessionTree, type SessionCleanupHost, settleOwnedTurn } from "./execution/session/finalization.js";
+export { errorInfo as runtimeErrorInfo } from "./harness/facts.js";
 
 export { turnInputs } from "./protocol/session-projection/selectors.js";
 
 export { callModelRun } from "./protocol/session-projection/selectors.js";
 
-export { SessionProjectionContext, replaySessionCommits } from "./session/live-projection.js";
+export { SessionProjectionContext, replaySessionCommits, subscribeSessionLines } from "./hosts/fenced/session-lines.js";

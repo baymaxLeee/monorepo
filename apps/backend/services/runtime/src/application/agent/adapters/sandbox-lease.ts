@@ -105,7 +105,7 @@ export class SandboxLease {
     const scope = this.scope;
     if (this.active && !scope.environment) {
       try {
-        await journal.finalizing(scope);
+        if ((await journal.finalizing(scope)) === "detached") return;
         const finalization = await persist(this.active.id, scope);
         await client().retain(this.active.id, scope);
         await journal.released(scope, { outcome: "retained", finalization });

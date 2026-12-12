@@ -11,10 +11,10 @@ import {
   acceptAgentRunInput,
   getAgentRunInput,
   listAgentRunInputs,
+  wakeCloudSession,
 } from "../../../application/agent/index.js";
 import type { TurnCapabilities } from "../../../application/agent/runs/capabilities.js";
 import { delegatedTreeStream } from "../../../application/agent/runs/delegation.js";
-import { wakeSessionTurn } from "../../../application/agent/runs/run.js";
 import type { ToolCatalog } from "../../../application/agent/tools/catalog.js";
 import { RequestError } from "../../../application/errors.js";
 import { callSessionAppTool } from "../../../application/mcp-app-call.js";
@@ -230,7 +230,7 @@ export function createAgentsRoutes(dependencies: { toolCatalog: ToolCatalog }) {
         },
         c.req.raw.signal,
       );
-      if (payload.mode === "follow-up") await wakeSessionTurn(runId, dependencies.toolCatalog);
+      if (payload.mode === "follow-up") await wakeCloudSession(sessionId, dependencies.toolCatalog);
       return c.json(input, 202);
     }),
   );

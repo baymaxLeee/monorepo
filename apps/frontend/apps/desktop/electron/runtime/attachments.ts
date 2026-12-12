@@ -6,7 +6,7 @@ import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
 
 import { MAX_FILE_BYTES } from "../local-user-message";
-import { within } from "../sandbox";
+import { within } from "../sandboxing/path";
 
 export const workspaceFileRequest = z.strictObject({ id: z.uuid(), path: z.string().min(1).max(4096) });
 export const importAttachmentRequest = z.strictObject({

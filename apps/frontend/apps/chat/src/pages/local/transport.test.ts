@@ -260,3 +260,18 @@ describe("native UIMessage IPC transport", () => {
     expect(f.listeners.size).toBe(0);
   });
 });
+
+test("native fork history uses the shared chat schema and fails closed before subscription on invalid metadata", async () => {
+  const value = snapshot();
+  const fork = { messageId: "answer", conversationId: "cd4b4034-a71f-412b-83a9-5487fee305a3" };
+  value.sessionSnapshot = {
+    ...value.sessionSnapshot,
+    messages: [{ role: "assistant", id: "answer", metadata: { fork }, parts: [{ type: "text", text: "reply" }] }],
+  };
+  const f = fixture(value);
+  const transport = new LocalChatTransport(f.bridge, "local");
+  expect((await transport.load()).messages[0]?.metadata).toEqual({ fork });
+  fork.conversationId = "x".repeat(36);
+  await expect(transport.load()).rejects.toThrow("格式校验失败");
+  expect(f.listeners.size).toBe(0);
+});

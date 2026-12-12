@@ -1,0 +1,111 @@
+/** One SDK request per sampling step. The harness owns the next decision. */
+import type { UIMessageChunk } from "ai";
+
+import type { SessionModelContext } from "../../../context/engine/context-engine.js";
+import { appendWorkspaceChangeEvent } from "../../../context/environment.js";
+import type { projectModelCatalog } from "../../../tools/core/loadout.js";
+import type { AuthorizationMode } from "../../policy/authorization-mode.js";
+import { assertContextGeneration, type ContextProjectionBinding } from "../../session/checkpoint.js";
+import type { SessionModelHostPorts, SessionProgramScope } from "../../session/turn-step-types.js";
+import type { ModelFileChunk } from "../stream/emission.js";
+import { createModelStreamRetryPolicy, type ModelRetryEvent } from "./retry.js";
+import { executeSessionModelRun } from "./run.js";
+type Catalog = Awaited<ReturnType<typeof projectModelCatalog>>;
+export interface PreparedModel extends Pick<
+  SessionModelContext,
+  "model" | "limits" | "instructions" | "remoteCompaction"
+> {
+  readonly modelId: string;
+  readonly settingsRevision: number;
+  readonly authorizationMode: AuthorizationMode;
+}
+
+export interface ModelProvider {
+  readonly currentModel: PreparedModel;
+  prepareModel(view: SessionProgramScope["view"], revision: number | undefined, signal: AbortSignal): Promise<void>;
+  loadCheckpoint: SessionModelContext["loadCheckpoint"];
+  fileOptions(signal: AbortSignal): SessionModelContext["fileOptions"];
+  onUsage?: SessionModelContext["onUsage"];
+  onCompaction?: SessionModelContext["onCompaction"];
+  onRetry(event: ModelRetryEvent): void;
+  waitForRetry?(attempt: number, signal: AbortSignal): Promise<void>;
+  observeWorkspace?(): Promise<readonly string[]>;
+  publishFile?(
+    file: ModelFileChunk,
+    context: { stepNumber: number; index: number; signal: AbortSignal },
+  ): Promise<ModelFileChunk>;
+}
+
+export function prepareModelCall(input: {
+  readonly sessionId: string;
+  readonly turnId: string;
+  readonly stepNumber: number;
+  publishChunk(chunk: UIMessageChunk): void;
+  readonly takenCallIds: readonly string[];
+  readonly signal: AbortSignal;
+  readonly provider: ModelProvider;
+  readonly catalog: Catalog;
+  readonly generation: ContextProjectionBinding;
+  currentGeneration(): Promise<ContextProjectionBinding>;
+  claim(modelRunId: string): Promise<void>;
+}): Awaited<ReturnType<SessionModelHostPorts["modelTransport"]>> {
+  const { sessionId, turnId, stepNumber, provider, catalog, generation } = input;
+  const { modelId, settingsRevision, model, limits, instructions, remoteCompaction } = provider.currentModel;
+  const retry = (signal: AbortSignal) =>
+    createModelStreamRetryPolicy({
+      signal,
+      emit: (event) => provider.onRetry(event),
+      wait: provider.waitForRetry
+        ? (attempt, retrySignal) => provider.waitForRetry!(attempt, retrySignal ?? signal)
+        : undefined,
+    });
+  return {
+    modelId,
+    settingsRevision,
+    claim: input.claim,
+    context: {
+      generation,
+      loadCheckpoint: () => provider.loadCheckpoint(),
+      validateGeneration: async () => assertContextGeneration(await input.currentGeneration(), generation),
+      model,
+      limits,
+      instructions,
+      tools: catalog.tools,
+      compactionRetry: retry(input.signal),
+      remoteCompaction,
+      fileOptions: provider.fileOptions(input.signal),
+      onCompaction: (event) => provider.onCompaction?.(event),
+      onUsage: (tokens, compacted) => provider.onUsage?.(tokens, compacted),
+    },
+    async invoke(messages, signal, onOutput, inputTokens, trailingUserNote) {
+      signal.throwIfAborted();
+      const paths = await provider.observeWorkspace?.();
+      signal.throwIfAborted();
+      return executeSessionModelRun({
+        sessionId,
+        turnId,
+        stepNumber,
+        trailingUserNote,
+        messages: paths?.length ? appendWorkspaceChangeEvent(messages, [...paths]) : messages,
+        signal,
+        publishChunk: input.publishChunk,
+        onOutput,
+        contextLimits: limits,
+        inputTokens,
+        retry: retry(signal),
+        rootOnlyToolNames: catalog.rootOnlyToolNames,
+        takenCallIds: input.takenCallIds,
+        modelRun: {
+          model,
+          instructions,
+          tools: catalog.tools,
+          activeTools: catalog.activeTools,
+          toolOrder: catalog.toolOrder,
+        },
+        publishFile: provider.publishFile
+          ? (file, index, active) => provider.publishFile!(file, { stepNumber, index, signal: active })
+          : undefined,
+      });
+    },
+  };
+}

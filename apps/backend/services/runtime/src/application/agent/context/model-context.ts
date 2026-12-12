@@ -1,47 +1,11 @@
 import { createHash } from "node:crypto";
 
-import { RUNTIME_CONTEXT_PROJECTION_VERSION, parseCheckpointState } from "@repo/agent-runtime";
+import { parseCheckpointState } from "@repo/agent-runtime";
 import { and, asc, desc, eq } from "drizzle-orm";
 
 import { getDb } from "../../../infrastructure/persistence/index.js";
 import { sessionContextCheckpoints, sessionFiles } from "../../../infrastructure/persistence/schema.js";
-import { ConflictError } from "../../errors.js";
 import { delegationRootSessionId } from "../runs/delegation.js";
-export const CONTEXT_COMPACTOR_VERSION = RUNTIME_CONTEXT_PROJECTION_VERSION;
-
-export interface ContextProjectionBinding {
-  historyRevision: number;
-  historyDigest: string;
-  instructionDigest: string;
-  toolCatalogDigest: string;
-  workspaceDigest: string;
-  compactorVersion: string;
-  remoteBinding: string | null;
-}
-
-export type ExpectedContextGeneration = Pick<
-  ContextProjectionBinding,
-  "instructionDigest" | "toolCatalogDigest" | "workspaceDigest" | "compactorVersion" | "remoteBinding"
->;
-
-export function assertContextGeneration(
-  binding: ContextProjectionBinding,
-  expected: ExpectedContextGeneration | undefined,
-): void {
-  if (
-    expected &&
-    (binding.instructionDigest !== expected.instructionDigest ||
-      binding.toolCatalogDigest !== expected.toolCatalogDigest ||
-      binding.workspaceDigest !== expected.workspaceDigest ||
-      binding.compactorVersion !== expected.compactorVersion ||
-      binding.remoteBinding !== expected.remoteBinding)
-  ) {
-    throw new ConflictError(
-      "turn recovery generation no longer matches its recovery boundary",
-      "resume_generation_conflict",
-    );
-  }
-}
 
 export async function workspaceContentDigest(sessionId: string) {
   const rootSessionId = await delegationRootSessionId(sessionId);
@@ -67,25 +31,6 @@ export async function workspaceContentDigest(sessionId: string) {
       ),
     )
     .digest("hex");
-}
-
-export async function resolveContextProjectionBinding(input: {
-  sessionId: string;
-  historyRevision: number;
-  historyDigest: string;
-  instructionDigest: string;
-  toolCatalogDigest: string;
-  remoteBinding?: string | null;
-}): Promise<ContextProjectionBinding> {
-  return {
-    historyRevision: input.historyRevision,
-    historyDigest: input.historyDigest,
-    instructionDigest: input.instructionDigest,
-    toolCatalogDigest: input.toolCatalogDigest,
-    workspaceDigest: await workspaceContentDigest(input.sessionId),
-    compactorVersion: CONTEXT_COMPACTOR_VERSION,
-    remoteBinding: input.remoteBinding ?? null,
-  };
 }
 
 function storedCheckpointState(value: unknown) {

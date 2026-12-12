@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
 
-import { type SandboxAttempt, compilePermissionProfile } from "@repo/agent-runtime";
+import { TurnServices, type SandboxAttempt, compilePermissionProfile } from "@repo/agent-runtime";
 
 import type { SandboxProcess } from "#runtime/transport";
 
@@ -228,6 +228,7 @@ function fixture() {
       },
       finalizing: async () => {
         executionStates.push("finalizing");
+        return "finalizing";
       },
       finalizationFailed: async () => {
         executionStates.push("finalization-failed");
@@ -648,6 +649,122 @@ test("streamed commands register the guest supervisor's host-owned full-output r
   assert.equal(output, "complete output");
   assert.equal(retainedPath, "/run/output/0123456789abcdef0123456789abcdef.log");
   await run.dispose();
+});
+
+test("remote shutdown failure cannot pass the Turn completion barrier", async () => {
+  const f = fixture();
+  const run = new RunSandbox(context, f.deps);
+  const services = new TurnServices();
+  f.client.write = async (_id, _process, _input, signal) =>
+    new Promise((_, reject) => {
+      signal?.throwIfAborted();
+      signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+    });
+  f.client.cancel = async () => {
+    throw new Error("transport lost");
+  };
+  try {
+    const first = await services.commands.start(
+      {
+        tty: false,
+        yieldMs: 1,
+        tokens: 100,
+        launch: {
+          callId: "call",
+          attemptId: "attempt",
+          workspaceGeneration: "1",
+          permissionProfile,
+          escalated: false,
+          command: { command: "command" },
+        },
+      },
+      async (io) => {
+        const { stdout, stderr, ...termination } = await run.runAttempt(
+          { ...attempt(), abortSignal: io.signal },
+          { command: "command", io },
+        );
+        return { stdout, stderr, termination };
+      },
+    );
+    assert.ok(first.output.session_id);
+    await assert.rejects(services.stopProcesses(), /process termination/);
+  } finally {
+    await services.close();
+    await run.dispose();
+  }
+});
+
+test("a streamed command reports only the guest bytes lost in this drain", async () => {
+  const f = fixture();
+  const chunk = {
+    session_id: "large",
+    stdout: "prefix-retained-tail",
+    stderr: "",
+    termination: null,
+    stdout_offset: 131072,
+    stderr_offset: 0,
+    truncated: true,
+    stdout_truncated: true,
+    stderr_truncated: false,
+    retained_output_path: "/log",
+  };
+  let finish!: () => void;
+  let next: Promise<void>;
+  f.client.start = async () => chunk;
+  f.client.write = async () => {
+    await next;
+    return {
+      ...chunk,
+      termination: { type: "exit", exit_code: 0 },
+      stdout: "done",
+      stdout_offset: 131076,
+      truncated: false,
+      stdout_truncated: false,
+    };
+  };
+  const run = new RunSandbox(context, f.deps);
+  const services = new TurnServices();
+  try {
+    for (const tokens of [100000, 2]) {
+      next = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      const result = await services.commands.start(
+        {
+          tty: false,
+          yieldMs: 1,
+          tokens,
+          launch: {
+            callId: "cmd",
+            attemptId: "attempt",
+            command: { command: "large-output" },
+            workspaceGeneration: "1",
+            permissionProfile,
+            escalated: false,
+          },
+        },
+        async (io) => {
+          const { stdout, stderr, ...termination } = await run.runAttempt(attempt(), { command: "large-output", io });
+          return { stdout, stderr, termination };
+        },
+      );
+      const id = result.output.session_id!;
+      assert.equal(result.output.original_token_count, 32768);
+      assert.deepEqual(result.output.full_output, { path: "/log" });
+      assert.match(result.output.output, /truncated output/);
+      assert.doesNotMatch(result.output.output, /Total output lines/);
+      assert.match(result.output.output, tokens === 2 ? /pref.*tail/s : /prefix-retained-tail/);
+      finish();
+      const end = await services.commands.write(id, "", "poll", 1, 100);
+      assert.equal(end.output.original_token_count, 1);
+      assert.equal(end.output.output, "done");
+      assert.equal(end.output.full_output, undefined);
+    }
+  } finally {
+    finish();
+    await services.close();
+    await run.dispose();
+  }
 });
 
 test("command results preserve absolute output cursors and per-stream retention loss", async () => {

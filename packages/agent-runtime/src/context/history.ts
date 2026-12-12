@@ -1,7 +1,7 @@
 import type { LanguageModelV4 } from "@ai-sdk/provider";
 import { asSchema, pruneMessages, type ModelMessage, type ToolSet } from "ai";
 
-import type { ModelStreamRetryPolicy } from "../model/retry.js";
+import type { ModelStreamRetryPolicy } from "../execution/model-port/call/retry.js";
 import {
   estimateModelContextTokens,
   resolveActiveContextTokens,
@@ -101,8 +101,7 @@ async function selectRetainedUserItems(items: readonly ContextHistoryItem[], bud
   return selected.reverse();
 }
 
-/** All cuts use whole journal inputs and complete model steps, including their tool results. */
-export async function projectRuntimeContext(input: {
+interface ProjectionInput {
   history: readonly ContextHistoryItem[];
   tools?: ToolSet;
   model: LanguageModelV4;
@@ -120,7 +119,16 @@ export async function projectRuntimeContext(input: {
   onContextUsage?: (tokens: number) => void | Promise<void>;
   onCompaction?: (event: ContextCompactionEvent) => void;
   forceCompaction?: boolean;
-}) {
+}
+
+/** The same read-only selection for sampling and a cold tool continuation.
+ * No context writes, estimation-driven transitions, or model requests here. */
+export async function openContextWindow(
+  input: Pick<
+    ProjectionInput,
+    "history" | "limits" | "tools" | "instructions" | "checkpoint" | "remoteCompaction" | "signal"
+  >,
+) {
   const { history, remoteCompaction, signal } = input;
   const window = resolveContextWindow(input.limits);
   const tools = await Promise.all(
@@ -135,11 +143,11 @@ export async function projectRuntimeContext(input: {
     (tools.length ? estimateTextTokens(JSON.stringify(tools)) : 0);
   const cursor = (id: string | undefined) => history.findIndex((item) => item.id === id);
   const candidate = input.checkpoint?.state;
-  let end =
+  const end =
     candidate && (candidate.version !== "responses-compaction-v2" || candidate.binding === remoteCompaction?.binding)
       ? cursor(input.checkpoint!.coveredThroughMessageId) + 1
       : 0;
-  let state = end ? candidate : undefined;
+  const state = end ? candidate : undefined;
   const marker = (state: Compacted, end: number) =>
     state.version === "responses-compaction-v2"
       ? remoteCompaction!.message(state)
@@ -174,6 +182,15 @@ export async function projectRuntimeContext(input: {
       retainUsers: users.length > 0,
     });
   }
+  return { fixed, window, cursor, candidate, marker, end, state, render };
+}
+
+/** All cuts use whole journal inputs and complete model steps, including their tool results. */
+export async function projectRuntimeContext(input: ProjectionInput) {
+  const { history, remoteCompaction, signal } = input;
+  const selection = await openContextWindow(input);
+  const { fixed, window, cursor, candidate, marker, render } = selection;
+  let { end, state } = selection;
   const before = await render(state, end, false);
   const boundary = cursor(input.previousUsage?.throughMessageId);
   const active = resolveActiveContextTokens({

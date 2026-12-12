@@ -1,6 +1,9 @@
 import { Chat, useChat } from "@ai-sdk/react";
 import {
   chatDataPartSchemas,
+  chatMessageMetadataSchema,
+  updateInteractionBindings,
+  validateChatMessages,
   ChatRuntimeStatus,
   createMCPAppContext,
   ChatPrompt,
@@ -31,7 +34,7 @@ import { selectLocalArtifact, useLocalArtifact } from "../../stores/useLocalArti
 import { localSessionState } from "./local-session-state";
 import { localPromptMessageParts, localUIMessageParts } from "./local-user-message";
 import { LocalComposerEndControls, LocalComposerStartControls } from "./LocalComposerControls";
-import type { LocalChatTransport } from "./transport";
+import type { LocalChatSnapshot, LocalChatTransport } from "./transport";
 
 type LocalSettings = Pick<LocalSessionSnapshot, "providerId" | "reasoningEffort" | "authorizationMode">;
 
@@ -69,18 +72,14 @@ export function LocalSession({
   transport,
   clientToolExecutor,
   preparePageContext,
-  interactionBindings,
-  submitInteractionResponse,
   onOpenFork,
 }: {
   bridge: DesktopBridge;
-  initial: LocalSessionSnapshot;
+  initial: LocalChatSnapshot;
   headerAction?: ReactNode;
   transport: LocalChatTransport;
   clientToolExecutor?: ClientToolExecutor;
   preparePageContext?: PreparePageContext;
-  interactionBindings?: readonly InteractionPresentationBinding[];
-  submitInteractionResponse?: SubmitInteractionResponse;
   onOpenFork?: (id: string) => void;
 }) {
   const [error, setError] = useState<string | null>(null);
@@ -130,20 +129,26 @@ export function LocalSession({
     },
     [bridge, initial.id],
   );
+  const [bindings, setBindings] = useState<readonly InteractionPresentationBinding[]>(initial.interactionBindings);
   const interactionController = useInteractionResponseController({
     conversationId: initial.id,
-    bindings: interactionBindings ?? state.interactionBindings,
-    submitInteractionResponse: submitInteractionResponse ?? submitNativeInteraction,
+    bindings,
+    submitInteractionResponse: submitNativeInteraction,
   });
   const [chat] = useState<Chat<ChatUIMessage>>(
     () =>
       new Chat<ChatUIMessage>({
         id: initial.id,
-        messages: initial.messages as ChatUIMessage[],
+        messages: initial.messages,
+        messageMetadataSchema: chatMessageMetadataSchema,
         transport: page?.transport(transport) ?? transport,
         generateId: randomId,
         dataPartSchemas: chatDataPartSchemas,
         onData: (part) => {
+          if (part.type === "data-interaction-binding") {
+            setBindings((current) => updateInteractionBindings(current, part.data));
+            return;
+          }
           if (part.type === "data-model-retry") {
             setModelRetry(part.data.state === "recovered" ? null : part.data);
             return;
@@ -240,7 +245,8 @@ export function LocalSession({
         void transport
           .load()
           .then(async (sessionSnapshot) => {
-            chat.messages = sessionSnapshot.messages as ChatUIMessage[];
+            chat.messages = sessionSnapshot.messages;
+            setBindings(sessionSnapshot.interactionBindings);
             setHistory({ branches: sessionSnapshot.branches, historyCursor: sessionSnapshot.historyCursor });
             applySession(sessionSnapshot);
             await chat.resumeStream();
@@ -376,7 +382,8 @@ export function LocalSession({
     if (!leaf || busy || state.status === "waiting") throw new Error("当前无法修改会话历史");
     await bridge.changeHistory(initial.id, leaf, action, page ? { uiAgent: "ui-sdk" } : {});
     const snapshot = await transport.load();
-    chat.messages = snapshot.messages as ChatUIMessage[];
+    chat.messages = snapshot.messages;
+    setBindings(snapshot.interactionBindings);
     setHistory({ branches: snapshot.branches, historyCursor: snapshot.historyCursor });
     setState(localSessionState(snapshot));
     if (action.type !== "select") await chat.resumeStream();
@@ -391,14 +398,13 @@ export function LocalSession({
       const page = await bridge.getSession(initial.id, cursor);
       signal.throwIfAborted();
       return {
-        messages: page.messages as ChatUIMessage[],
+        messages: await validateChatMessages(page.messages),
         branches: page.branches,
         historyCursor: page.historyCursor,
       };
     },
     [bridge, initial.id],
   );
-  const bindings = interactionBindings ?? state.interactionBindings;
   return (
     <>
       {page && bindings.some((binding) => binding.status === "open") && (
@@ -414,7 +420,7 @@ export function LocalSession({
         host={{
           kind: "local",
           bridge,
-          submitInteractionResponse: submitInteractionResponse ?? submitNativeInteraction,
+          submitInteractionResponse: submitNativeInteraction,
         }}
         verifyFeedbackReply={verifyFeedbackReply}
         promptRef={promptRef}

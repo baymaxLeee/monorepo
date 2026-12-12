@@ -319,7 +319,14 @@ describe("createStreamChecker", () => {
             },
             interactionId,
             audience: { principals: [{ id: "user", type: "user" }] },
-            request: { kind: "approval", prompt: "Deploy?" },
+            request: {
+              kind: "approval",
+              prompt: "Deploy?",
+              options: [
+                { id: "accept", label: "Allow" },
+                { id: "decline", label: "Deny" },
+              ],
+            },
             subject: { callId },
             subjectRevision: 0,
           },
@@ -340,8 +347,8 @@ describe("createStreamChecker", () => {
               interactionId: "i_0",
               responseId: "r_i_0",
               subjectRevision: 0,
-              value: { optionId: "allow" },
-              valueDigest: canonicalDigest({ optionId: "allow" }),
+              value: { optionId: "accept" },
+              valueDigest: canonicalDigest({ optionId: "accept" }),
             },
             type: "response.submitted",
           },
@@ -393,7 +400,14 @@ describe("createStreamChecker", () => {
           },
           interactionId,
           audience: { principals: [{ id: "user", type: "user" }] },
-          request: { kind: "approval", prompt: "Deploy?" },
+          request: {
+            kind: "approval",
+            prompt: "Deploy?",
+            options: [
+              { id: "accept", label: "Allow" },
+              { id: "decline", label: "Deny" },
+            ],
+          },
           subject: { callId },
           subjectRevision: 0,
         },
@@ -406,7 +420,7 @@ describe("createStreamChecker", () => {
       }
       const deliveryId = `d_${interactionId}`;
       const responseId = `r_${interactionId}`;
-      const value = { optionId: outcome === "accepted" ? "allow" : "deny" };
+      const value = { optionId: outcome === "accepted" ? "accept" : "decline" };
       return [
         { data: { deliveryId, principal: { id: "user", type: "user" } }, type: "delivery.admitted" },
         {
@@ -542,7 +556,14 @@ describe("createStreamChecker", () => {
           data: {
             interactionId: "permission_0",
             audience: { principals: [{ id: "user", type: "user" }] },
-            request: { kind: "permission-grant", prompt: "Allow network?" },
+            request: {
+              kind: "permission-grant",
+              prompt: "Allow network?",
+              options: [
+                { id: "accept", label: "Allow" },
+                { id: "decline", label: "Deny" },
+              ],
+            },
             subject: { turnId: "turn_0" },
             subjectRevision: 0,
           },
@@ -557,7 +578,7 @@ describe("createStreamChecker", () => {
   it("rejects a Permission Grant that differs from its accepted binding", () => {
     const approvedAuthority = { network: { enabled: true } };
     const grantedAuthority = { filesystem: { write: ["/tmp"] } };
-    const value = { optionId: "allow" };
+    const value = { optionId: "accept" };
     const lines = repliedTurn().slice(0, 4);
     lines.push(
       ...commits(
@@ -575,7 +596,14 @@ describe("createStreamChecker", () => {
                 policyRevision: "policy-1",
               },
               audience: { principals: [{ id: "user", type: "user" }] },
-              request: { kind: "permission-grant", prompt: "Allow network?" },
+              request: {
+                kind: "permission-grant",
+                prompt: "Allow network?",
+                options: [
+                  { id: "accept", label: "Allow" },
+                  { id: "decline", label: "Deny" },
+                ],
+              },
               subject: { callId: "call_0" },
               subjectRevision: 0,
             },
@@ -656,4 +684,25 @@ describe("createStreamChecker", () => {
     ]);
     expect(rulesOf(again, lines.slice(0, 3))).toEqual(["introduced-twice"]);
   });
+});
+
+it("enforces the interaction and context uniqueness constraints on both incremental and cold projections", () => {
+  const start = repliedTurn().slice(0, 2);
+  const ask = (interactionId: string) => ({
+    type: "interaction.opened",
+    data: { interactionId, subject: turn, subjectRevision: 1, request: { kind: "question", prompt: "Name?" } },
+  });
+  const change = (changeId: string) => ({
+    type: "context.started",
+    data: { changeId, kind: "compaction", turnId: "turn_0" },
+  });
+  for (const [event, rule] of [
+    [ask, "one-open-subject"],
+    [change, "one-open-change"],
+  ] as const) {
+    const first = [...start, ...commits([event("first")])];
+    const next = commits([event("second")]);
+    expect(rulesOf([...first, ...next])).toContain(rule);
+    expect(rulesOf(next, first)).toContain(rule);
+  }
 });

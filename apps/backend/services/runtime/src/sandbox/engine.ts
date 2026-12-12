@@ -387,6 +387,11 @@ export class Engine {
   async process(id: string, scope: Scope, input: object) {
     return processSchema.parse(await this.scopedControl(id, scope, input));
   }
+  async terminateAllProcesses(id: string, scope: Scope) {
+    return this.scopedControl(id, scope, { op: "terminate_all_processes" }, "resource") as Promise<{
+      terminated: boolean;
+    }>;
+  }
   async snapshot(id: string, scope: Scope) {
     return workspaceSnapshotSchema.parse(await this.scopedControl(id, scope, { op: "snapshot" }, "resource"));
   }
@@ -404,8 +409,13 @@ export class Engine {
       released: boolean;
     }>;
   }
-  private async acquireFileRead(id: string, scope: Scope, token: string = randomUUID()) {
-    return this.scopedControl(id, scope, { op: "begin_file_read", token }, "resource") as Promise<{ token: string }>;
+  private async acquireFileRead(id: string, scope: Scope, workspaceEditToken?: string) {
+    return this.scopedControl(
+      id,
+      scope,
+      { op: "begin_file_read", token: randomUUID(), ...(workspaceEditToken && { workspace_edit: workspaceEditToken }) },
+      "resource",
+    ) as Promise<{ token: string }>;
   }
   private async releaseFileRead(id: string, scope: Scope, token: string) {
     return this.scopedControl(id, scope, { op: "end_file_read", token }, "resource") as Promise<{
@@ -564,9 +574,9 @@ export class Engine {
       await this.releaseWorkspaceEdit(id, scope, edit.token);
     }
   }
-  async download(id: string, scope: Scope, path: string, signal: AbortSignal) {
+  async download(id: string, scope: Scope, path: string, signal: AbortSignal, workspaceEditToken?: string) {
     filePath(path);
-    const lease = await this.acquireFileRead(id, scope);
+    const lease = await this.acquireFileRead(id, scope, workspaceEditToken);
     let info: { size: number };
     let child: FileReadProcess;
     try {

@@ -1,16 +1,12 @@
-import { and, desc, eq, gt, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lte, ne, not, or, sql } from "drizzle-orm";
 
 import type { SandboxSession } from "#runtime/transport";
 
 import { sandboxClient } from "../../../infrastructure/clients/sandbox.js";
 import type { SandboxAttemptScope, SandboxScope } from "../../../infrastructure/clients/sandbox.js";
 import { logger } from "../../../infrastructure/observability/logger.js";
-import { getDb } from "../../../infrastructure/persistence/index.js";
-import {
-  sessionTurnAttempts,
-  sessionTurnLeases,
-  sessionTurnSandboxExecutions,
-} from "../../../infrastructure/persistence/schema.js";
+import { getDb, getSql } from "../../../infrastructure/persistence/index.js";
+import { sessionTurnLeases, sessionTurnSandboxExecutions } from "../../../infrastructure/persistence/schema.js";
 import {
   isMissingSandboxResourceError,
   persistCloudWorkspace,
@@ -18,6 +14,7 @@ import {
   workspaceFinalizationIsObsolete,
 } from "../../cloud-workspace.js";
 import { delegationRootSessionId } from "./delegation.js";
+import { requireOwnedAttempt, withRunLease } from "./ownership.js";
 
 export interface SandboxTerminalRecord {
   outcome: "retained" | "destroyed" | "resource_missing" | "superseded";
@@ -27,7 +24,7 @@ export interface SandboxTerminalRecord {
 export interface SandboxExecutionLifecycle {
   restoring(scope: SandboxAttemptScope): Promise<SandboxScope>;
   active(scope: SandboxScope, session: SandboxSession): Promise<void>;
-  finalizing(scope: SandboxScope): Promise<void>;
+  finalizing(scope: SandboxScope): Promise<"detached" | "finalizing">;
   finalizationFailed(scope: SandboxScope, error: unknown): Promise<void>;
   releasing(scope: SandboxScope, error?: unknown): Promise<void>;
   released(scope: SandboxScope, terminal: SandboxTerminalRecord): Promise<void>;
@@ -42,25 +39,16 @@ export const sandboxExecutionLifecycle: SandboxExecutionLifecycle = {
   async restoring(scope) {
     const rootSessionId = await delegationRootSessionId(scope.session_id);
     return getDb().transaction(async (tx) => {
-      const [attempt] = await tx
-        .select({
-          status: sessionTurnAttempts.status,
-          workspaceGeneration: sessionTurnAttempts.workspaceGeneration,
-        })
-        .from(sessionTurnAttempts)
-        .where(
-          and(
-            eq(sessionTurnAttempts.sessionId, scope.session_id),
-            eq(sessionTurnAttempts.turnId, scope.run_id),
-            eq(sessionTurnAttempts.attemptEpoch, BigInt(scope.attempt_epoch)),
-          ),
-        )
-        .for("update");
-      if (!attempt || attempt.status !== "running") {
-        throw new Error("sandbox Turn attempt is not running");
-      }
-      const workspaceGeneration = BigInt(attempt.workspaceGeneration);
-      if (workspaceGeneration <= 0n) throw new Error("sandbox Turn attempt has no workspace generation");
+      await requireOwnedAttempt(tx, {
+        sessionId: scope.session_id,
+        runId: scope.run_id,
+        attemptEpoch: BigInt(scope.attempt_epoch),
+      });
+      const [row] = await tx
+        .select({ generation: sql<string>`coalesce(max(${sessionTurnSandboxExecutions.workspaceGeneration}),0)+1` })
+        .from(sessionTurnSandboxExecutions)
+        .where(eq(sessionTurnSandboxExecutions.sessionId, scope.session_id));
+      const workspaceGeneration = BigInt(row!.generation);
       let environment: SandboxScope["environment"];
       if (rootSessionId !== scope.session_id) {
         const [execution] = await tx
@@ -70,19 +58,13 @@ export const sandboxExecutionLifecycle: SandboxExecutionLifecycle = {
             workspaceGeneration: sessionTurnSandboxExecutions.workspaceGeneration,
           })
           .from(sessionTurnSandboxExecutions)
-          .innerJoin(
-            sessionTurnLeases,
-            and(
-              eq(sessionTurnLeases.sessionId, sessionTurnSandboxExecutions.sessionId),
-              eq(sessionTurnLeases.turnId, sessionTurnSandboxExecutions.turnId),
-              eq(sessionTurnLeases.attemptEpoch, sessionTurnSandboxExecutions.attemptEpoch),
-            ),
-          )
           .where(
             and(
               eq(sessionTurnSandboxExecutions.sessionId, rootSessionId),
-              eq(sessionTurnSandboxExecutions.state, "active"),
-              gt(sessionTurnLeases.expiresAt, new Date()),
+              inArray(sessionTurnSandboxExecutions.state, ["active", "detaching", "detached"]),
+              sql`EXISTS(SELECT 1 FROM session_child_sessions edge
+                JOIN session_tasks task ON task.session_id=edge.session_id AND task.id=edge.owner_id
+                WHERE edge.id=${scope.session_id} AND edge.owner_type='task' AND task.status='running')`,
             ),
           )
           .orderBy(desc(sessionTurnSandboxExecutions.workspaceGeneration))
@@ -116,40 +98,50 @@ export const sandboxExecutionLifecycle: SandboxExecutionLifecycle = {
     });
   },
   async active(scope, session) {
-    const [row] = await getDb()
-      .update(sessionTurnSandboxExecutions)
-      .set({
-        state: "active",
-        sandboxId: session.id,
-        expiresAt: new Date(session.expires_at),
-        lastError: null,
-        updatedAt: new Date(),
-      })
-      .where(
-        and(
-          eq(sessionTurnSandboxExecutions.sessionId, scope.session_id),
-          eq(sessionTurnSandboxExecutions.turnId, scope.run_id),
-          eq(sessionTurnSandboxExecutions.attemptEpoch, BigInt(scope.attempt_epoch)),
-          eq(sessionTurnSandboxExecutions.state, "restoring"),
-        ),
-      )
-      .returning({ runId: sessionTurnSandboxExecutions.turnId });
-    if (!row) throw new Error("sandbox execution did not transition from restoring to active");
+    await withRunLease(
+      { sessionId: scope.session_id, runId: scope.run_id, attemptEpoch: BigInt(scope.attempt_epoch) },
+      async (tx) => {
+        const [row] = await tx
+          .update(sessionTurnSandboxExecutions)
+          .set({
+            state: "active",
+            sandboxId: session.id,
+            expiresAt: new Date(session.expires_at),
+            lastError: null,
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(sessionTurnSandboxExecutions.sessionId, scope.session_id),
+              eq(sessionTurnSandboxExecutions.turnId, scope.run_id),
+              eq(sessionTurnSandboxExecutions.attemptEpoch, BigInt(scope.attempt_epoch)),
+              eq(sessionTurnSandboxExecutions.state, "restoring"),
+            ),
+          )
+          .returning({ runId: sessionTurnSandboxExecutions.turnId });
+        if (!row) throw new Error("sandbox execution did not transition from restoring to active");
+      },
+    );
   },
   async finalizing(scope) {
     const [row] = await getDb()
       .update(sessionTurnSandboxExecutions)
-      .set({ state: "finalizing", lastError: null, updatedAt: new Date() })
+      .set({ state: sandboxExecutionReconciliationState, lastError: null, updatedAt: new Date() })
       .where(
         and(
-          eq(sessionTurnSandboxExecutions.sessionId, scope.session_id),
-          eq(sessionTurnSandboxExecutions.turnId, scope.run_id),
-          eq(sessionTurnSandboxExecutions.attemptEpoch, BigInt(scope.attempt_epoch)),
+          executionIdentity(scope),
           eq(sessionTurnSandboxExecutions.state, "active"),
+          sql`EXISTS(SELECT 1 FROM session_turn_leases WHERE session_id=${scope.session_id}
+          AND turn_id=${scope.run_id} AND attempt_epoch=${scope.attempt_epoch} AND expires_at>clock_timestamp())`,
         ),
       )
-      .returning({ runId: sessionTurnSandboxExecutions.turnId });
-    if (!row) throw new Error("sandbox execution did not transition from active to finalizing");
+      .returning({ state: sessionTurnSandboxExecutions.state, sandboxId: sessionTurnSandboxExecutions.sandboxId });
+    if (!row || !row.sandboxId) throw new Error("sandbox execution no longer owns the workspace");
+    if (row.state === "detaching") {
+      await detachWorkspaceOwner(scope, row.sandboxId);
+      return "detached";
+    }
+    return "finalizing";
   },
   async finalizationFailed(scope, error) {
     await getDb()
@@ -160,7 +152,7 @@ export const sandboxExecutionLifecycle: SandboxExecutionLifecycle = {
           eq(sessionTurnSandboxExecutions.sessionId, scope.session_id),
           eq(sessionTurnSandboxExecutions.turnId, scope.run_id),
           eq(sessionTurnSandboxExecutions.attemptEpoch, BigInt(scope.attempt_epoch)),
-          eq(sessionTurnSandboxExecutions.state, "finalizing"),
+          inArray(sessionTurnSandboxExecutions.state, ["detaching", "finalizing"]),
         ),
       );
   },
@@ -173,6 +165,7 @@ export const sandboxExecutionLifecycle: SandboxExecutionLifecycle = {
           eq(sessionTurnSandboxExecutions.sessionId, scope.session_id),
           eq(sessionTurnSandboxExecutions.turnId, scope.run_id),
           eq(sessionTurnSandboxExecutions.attemptEpoch, BigInt(scope.attempt_epoch)),
+          inArray(sessionTurnSandboxExecutions.state, ["restoring", "active", "releasing"]),
         ),
       )
       .returning({ runId: sessionTurnSandboxExecutions.turnId });
@@ -195,7 +188,7 @@ export const sandboxExecutionLifecycle: SandboxExecutionLifecycle = {
           eq(sessionTurnSandboxExecutions.sessionId, scope.session_id),
           eq(sessionTurnSandboxExecutions.turnId, scope.run_id),
           eq(sessionTurnSandboxExecutions.attemptEpoch, BigInt(scope.attempt_epoch)),
-          inArray(sessionTurnSandboxExecutions.state, ["finalizing", "releasing"]),
+          inArray(sessionTurnSandboxExecutions.state, ["detaching", "finalizing", "releasing"]),
         ),
       )
       .returning({ runId: sessionTurnSandboxExecutions.turnId });
@@ -211,6 +204,7 @@ export interface ReleasingSandboxExecution {
 
 export interface SandboxExecutionReconcilerDependencies {
   list(): Promise<ReleasingSandboxExecution[]>;
+  detach(scope: SandboxScope, sandboxId: string): Promise<void>;
   finalize(scope: SandboxScope, sandboxId: string): Promise<WorkspaceFinalizationSummary>;
   retain(scope: SandboxScope, sandboxId: string): Promise<void>;
   releasing(scope: SandboxScope, error?: unknown): Promise<void>;
@@ -219,11 +213,51 @@ export interface SandboxExecutionReconcilerDependencies {
   failed(scope: SandboxScope, error: unknown): Promise<void>;
 }
 
-export const sandboxExecutionReconciliationState = sql`CASE WHEN ${sessionTurnSandboxExecutions.state} IN ('active', 'finalizing') AND ${sessionTurnSandboxExecutions.environment} IS NULL AND ${sessionTurnSandboxExecutions.sandboxId} IS NOT NULL THEN 'finalizing' ELSE 'releasing' END`;
+function executionIdentity(scope: SandboxScope) {
+  return and(
+    eq(sessionTurnSandboxExecutions.sessionId, scope.session_id),
+    eq(sessionTurnSandboxExecutions.turnId, scope.run_id),
+    eq(sessionTurnSandboxExecutions.attemptEpoch, BigInt(scope.attempt_epoch)),
+    eq(sessionTurnSandboxExecutions.workspaceGeneration, BigInt(scope.workspace_generation)),
+  );
+}
+
+// A task owns membership from admission, before its first guest operation.
+// After settlement the member still owns its processes until release. Both
+// facts come from the existing journals, including across a host restart.
+const hasWorkspaceMembers = sql`EXISTS (
+  WITH RECURSIVE tree(id) AS (
+    SELECT session_turn_sandbox_executions.session_id
+    UNION
+    SELECT edge.id FROM session_child_sessions edge JOIN tree ON tree.id=edge.session_id WHERE edge.owner_type='task'
+  )
+  SELECT 1 FROM session_tasks t JOIN tree ON tree.id=t.session_id WHERE t.kind='agent' AND t.status='running'
+  UNION ALL
+  SELECT 1 FROM session_turn_sandbox_executions AS member
+    WHERE member.state<>'released' AND member.environment->>'session_id'=session_turn_sandbox_executions.session_id
+      AND member.environment->>'workspace_generation'=session_turn_sandbox_executions.workspace_generation::text
+)`;
+
+export const sandboxExecutionReconciliationState = sql`CASE
+ WHEN ${sessionTurnSandboxExecutions.environment} IS NOT NULL OR ${sessionTurnSandboxExecutions.sandboxId} IS NULL THEN 'releasing'
+ WHEN ${sessionTurnSandboxExecutions.state} IN ('active','detaching') AND ${hasWorkspaceMembers} THEN 'detaching'
+ WHEN ${sessionTurnSandboxExecutions.state} IN ('active','detaching','detached','finalizing') THEN 'finalizing'
+ ELSE 'releasing' END`;
+
+async function detachWorkspaceOwner(scope: SandboxScope, sandboxId: string) {
+  const receipt = await sandboxClient().terminateAllProcesses(sandboxId, scope);
+  if (!receipt.terminated) throw new Error("guest did not confirm process shutdown");
+  const [row] = await getDb()
+    .update(sessionTurnSandboxExecutions)
+    .set({ state: "detached", lastError: null, updatedAt: new Date() })
+    .where(and(executionIdentity(scope), eq(sessionTurnSandboxExecutions.state, "detaching")))
+    .returning({ id: sessionTurnSandboxExecutions.turnId });
+  if (!row) throw new Error("workspace owner was replaced during shutdown");
+}
 
 const reconcilerDefaults: SandboxExecutionReconcilerDependencies = {
+  detach: detachWorkspaceOwner,
   async list() {
-    const now = new Date();
     const rows = await getDb().transaction(async (tx) => {
       const candidates = await tx
         .select({ execution: sessionTurnSandboxExecutions })
@@ -238,19 +272,17 @@ const reconcilerDefaults: SandboxExecutionReconcilerDependencies = {
         )
         .where(
           and(
-            inArray(sessionTurnSandboxExecutions.state, ["restoring", "active", "finalizing", "releasing"]),
-            or(
-              eq(sessionTurnSandboxExecutions.state, "releasing"),
-              isNull(sessionTurnLeases.turnId),
-              lte(sessionTurnLeases.expiresAt, now),
-            ),
+            ne(sessionTurnSandboxExecutions.state, "released"),
+            or(ne(sessionTurnSandboxExecutions.state, "detached"), not(hasWorkspaceMembers)),
+            or(isNull(sessionTurnLeases.turnId), lte(sessionTurnLeases.expiresAt, sql`clock_timestamp()`)),
           ),
         )
         .orderBy(sessionTurnSandboxExecutions.updatedAt)
         .limit(100)
         .for("update", { of: sessionTurnSandboxExecutions });
+      const claimed = [];
       for (const { execution } of candidates) {
-        await tx
+        const [row] = await tx
           .update(sessionTurnSandboxExecutions)
           .set({
             state: sandboxExecutionReconciliationState,
@@ -262,9 +294,11 @@ const reconcilerDefaults: SandboxExecutionReconcilerDependencies = {
               eq(sessionTurnSandboxExecutions.turnId, execution.turnId),
               eq(sessionTurnSandboxExecutions.attemptEpoch, execution.attemptEpoch),
             ),
-          );
+          )
+          .returning();
+        if (row) claimed.push(row);
       }
-      return candidates.map(({ execution }) => execution);
+      return claimed;
     });
     return rows.map((row) => ({
       scope: {
@@ -275,10 +309,7 @@ const reconcilerDefaults: SandboxExecutionReconcilerDependencies = {
         ...(row.environment && { environment: row.environment }),
       },
       sandboxId: row.sandboxId,
-      state:
-        !row.environment && (row.state === "active" || row.state === "finalizing") && row.sandboxId
-          ? "finalizing"
-          : "releasing",
+      state: row.state,
     }));
   },
   async finalize(scope, sandboxId) {
@@ -309,7 +340,7 @@ const reconcilerDefaults: SandboxExecutionReconcilerDependencies = {
           eq(sessionTurnSandboxExecutions.sessionId, scope.session_id),
           eq(sessionTurnSandboxExecutions.turnId, scope.run_id),
           eq(sessionTurnSandboxExecutions.attemptEpoch, BigInt(scope.attempt_epoch)),
-          inArray(sessionTurnSandboxExecutions.state, ["releasing", "finalizing"]),
+          inArray(sessionTurnSandboxExecutions.state, ["releasing", "detaching", "finalizing"]),
         ),
       );
   },
@@ -318,13 +349,32 @@ const reconcilerDefaults: SandboxExecutionReconcilerDependencies = {
 export async function reconcileSandboxExecutions(
   deps: SandboxExecutionReconcilerDependencies = reconcilerDefaults,
 ): Promise<void> {
+  // Use the same session advisory lock convention as cancelled task cleanup.
+  // Row locks end before remote I/O. Hold no database transaction while waiting.
+  const connection = await getSql().reserve();
+  try {
+    const [lease] =
+      await connection`SELECT pg_try_advisory_lock(hashtextextended('runtime.sandbox.cleanup', 0)) AS acquired`;
+    if (!lease?.acquired) return;
+    try {
+      await reconcileUnownedSandboxes(deps);
+    } finally {
+      await connection`SELECT pg_advisory_unlock(hashtextextended('runtime.sandbox.cleanup', 0))`;
+    }
+  } finally {
+    connection.release();
+  }
+}
+
+export async function reconcileUnownedSandboxes(deps: SandboxExecutionReconcilerDependencies) {
   const executions = await deps.list();
-  await Promise.all(
+  const results = await Promise.allSettled(
     executions.map(async ({ scope, sandboxId, state }) => {
       try {
-        if (state === "finalizing") {
+        if (state === "finalizing" || state === "detaching") {
           if (!sandboxId) throw new Error("finalizing sandbox execution has no resource id");
           try {
+            if (state === "detaching") return await deps.detach(scope, sandboxId);
             const finalization = await deps.finalize(scope, sandboxId);
             await deps.retain(scope, sandboxId);
             await deps.released(scope, { outcome: "retained", finalization });
@@ -352,31 +402,7 @@ export async function reconcileSandboxExecutions(
       }
     }),
   );
-}
-
-export async function markSandboxExecutionsReleasing(
-  turns: ReadonlyArray<{ sessionId: string; turnId: string }>,
-): Promise<void> {
-  if (turns.length === 0) return;
-  await getDb()
-    .update(sessionTurnSandboxExecutions)
-    .set({
-      state: sandboxExecutionReconciliationState,
-      updatedAt: new Date(),
-    })
-    .where(
-      and(
-        or(
-          ...turns.map((turn) =>
-            and(
-              eq(sessionTurnSandboxExecutions.sessionId, turn.sessionId),
-              eq(sessionTurnSandboxExecutions.turnId, turn.turnId),
-            ),
-          ),
-        ),
-        inArray(sessionTurnSandboxExecutions.state, ["restoring", "active", "finalizing", "releasing"]),
-      ),
-    );
+  for (const result of results) if (result.status === "rejected") throw result.reason;
 }
 
 const RECONCILE_INTERVAL_MS = 30_000;

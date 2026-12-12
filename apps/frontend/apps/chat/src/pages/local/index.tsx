@@ -1,16 +1,16 @@
 import { Skeleton } from "@repo/design-system";
-import { getDesktopBridge, type LocalSessionSnapshot } from "@repo/runtime/desktop";
+import { getDesktopBridge } from "@repo/runtime/desktop";
 import { getErrorMessage } from "@repo/shared";
 import { type ReactNode, useEffect, useState } from "react";
 import { Navigate, useNavigate, useParams } from "react-router-dom";
 
 import { AgentUILink } from "../../components/AgentUILink";
 import { LocalSession } from "./LocalSession";
-import { LocalChatTransport } from "./transport";
+import { LocalChatTransport, type LocalChatSnapshot } from "./transport";
 
 interface LocalSessionRenderProps {
   bridge: NonNullable<ReturnType<typeof getDesktopBridge>>;
-  sessionSnapshot: LocalSessionSnapshot;
+  sessionSnapshot: LocalChatSnapshot;
   transport: LocalChatTransport;
   onOpenFork: (id: string) => void;
 }
@@ -36,7 +36,7 @@ export function LocalSessionRoute({
   const bridge = getDesktopBridge();
   const { id } = useParams();
   const navigate = useNavigate();
-  const [loaded, setLoaded] = useState<{ sessionSnapshot: LocalSessionSnapshot; transport: LocalChatTransport } | null>(
+  const [loaded, setLoaded] = useState<{ sessionSnapshot: LocalChatSnapshot; transport: LocalChatTransport } | null>(
     null,
   );
   const [error, setError] = useState<string | null>(null);

@@ -4,6 +4,8 @@
   "private": true,
   "type": "module",
   "imports": {
+    "#kernel/*": "./src/kernel/*",
+    "#shared/*": "./src/shared/*",
     "#protocol/*": "./src/protocol/*"
   },
   "exports": {

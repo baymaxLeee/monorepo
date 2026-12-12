@@ -27,9 +27,11 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
 });`,
   );
   const plugin = join(directory, "plugin");
-  await mkdir(join(plugin, ".codex-plugin"), { recursive: true });
   await mkdir(join(plugin, "skills", "style"), { recursive: true });
-  await writeFile(join(plugin, ".codex-plugin/plugin.json"), JSON.stringify({ name: "style" }));
+  await writeFile(
+    join(plugin, "plugin.json"),
+    JSON.stringify({ $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json", name: "style" }),
+  );
   await writeFile(
     join(plugin, "skills/style/SKILL.md"),
     "---\nname: style\ndescription: Style guide\n---\nUse short sentences.",

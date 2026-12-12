@@ -5,23 +5,11 @@ import test from "node:test";
 import { getTableColumns } from "drizzle-orm";
 
 import {
-  sessionCallResults,
-  sessionCalls,
-  sessionChildDeliveries,
   sessionChildSessions,
   sessionCommits,
-  sessionContentParts,
-  sessionContextChanges,
   sessionContextCheckpoints,
-  sessionDeliveries,
-  sessionEffects,
   sessionHostOperations,
-  sessionExecutionAttempts,
-  sessionInteractions,
   sessionModelRuns,
-  sessionPermissionGrants,
-  sessionApprovalGrants,
-  sessionResponses,
   sessionSettings,
   sessionTasks,
   sessionTurnAttempts,
@@ -70,22 +58,10 @@ const runtimeCoreTables = {
   sessions,
   session_commits: sessionCommits,
   session_settings: sessionSettings,
-  session_deliveries: sessionDeliveries,
   session_turns: sessionTurns,
   session_model_runs: sessionModelRuns,
-  session_content_parts: sessionContentParts,
-  session_calls: sessionCalls,
-  session_call_results: sessionCallResults,
-  session_execution_attempts: sessionExecutionAttempts,
-  session_effects: sessionEffects,
-  session_interactions: sessionInteractions,
-  session_responses: sessionResponses,
-  session_permission_grants: sessionPermissionGrants,
-  session_approval_grants: sessionApprovalGrants,
   session_tasks: sessionTasks,
   session_child_sessions: sessionChildSessions,
-  session_child_deliveries: sessionChildDeliveries,
-  session_context_changes: sessionContextChanges,
   session_host_operations: sessionHostOperations,
   session_turn_attempts: sessionTurnAttempts,
   session_turn_recovery_boundaries: sessionTurnRecoveryBoundaries,
@@ -274,10 +250,6 @@ test("Runtime migration head implements the session persistence contract", async
     sql,
     /FOREIGN KEY \(id, selected_turn_id\)\s+REFERENCES public\.session_turns \(session_id, id\)\s+DEFERRABLE INITIALLY DEFERRED/,
   );
-  assert.match(
-    sql,
-    /FOREIGN KEY \(session_id, terminal_attempt_id\)\s+REFERENCES public\.session_execution_attempts \(session_id, id\)\s+DEFERRABLE INITIALLY DEFERRED/,
-  );
 
   for (const table of contract.semanticTables) {
     const columns = contract.tables[table]?.columns ?? {};
@@ -301,16 +273,6 @@ test("Runtime migration head implements the session persistence contract", async
     sql,
     /CREATE UNIQUE INDEX ux_session_turns_one_active ON public\.session_turns \(session_id\) WHERE status = 'running'/,
   );
-  assert.match(
-    sql,
-    /CREATE UNIQUE INDEX ux_session_execution_attempts_one_active ON public\.session_execution_attempts \(session_id, call_id\) WHERE status IN \('prepared', 'running'\)/,
-  );
-  assert.match(
-    sql,
-    /CREATE UNIQUE INDEX ux_session_interactions_one_open_subject ON public\.session_interactions \(session_id, subject_type, subject_id\) WHERE status = 'open'/,
-  );
-  assert.match(sql, /execution_owner IN \('runtime', 'client', 'provider'\)/);
-  assert.doesNotMatch(sql, /execution_owner IN \([^)]*'desktop'/);
   assert.doesNotMatch(sql, /append_thread_item_version|trg_thread_items_append_version/);
 });
 

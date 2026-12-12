@@ -5,7 +5,7 @@ import test from "node:test";
 import { mcpAppClientCapabilities, type createMCPClient, type MCPClient } from "@ai-sdk/mcp";
 import type { JSONSchema7 } from "@ai-sdk/provider";
 
-import { manifestsToTools } from "../tools/core/manifest.js";
+import { toolPolicyFromMetadata, manifestsToTools } from "../tools/core/manifest.js";
 import { findAppCallback } from "./app-call.js";
 import { loadMcpServer } from "./mcp.js";
 import type { AgentPluginContext, AgentPluginManifest, PluginRuntimeEvent } from "./types.js";
@@ -91,6 +91,63 @@ function resolved() {
     },
   };
 }
+
+test("MCP registration binds release and selection without storing grants", async (t) => {
+  const registration = (project: string, digest = manifest.digest, token = "opaque") => {
+    const setup = resolved();
+    const loaded = loadMcpServer(
+      {
+        ...setup,
+        activation: { ...setup.activation, bindings: { project } },
+        plugin: { ...manifest, digest },
+        grant: { ...setup.grant, headers: { Authorization: token } },
+      },
+      context,
+    );
+    t.after(() => loaded.dispose?.());
+    const tool = loaded.manifests[0]!;
+    assert.ok(tool.tool);
+    const key = tool.policy.mcpApprovalKey;
+    assert.ok(key);
+    assert.equal(JSON.stringify(tool.tool.metadata).includes(token), false);
+    assert.deepEqual(toolPolicyFromMetadata(tool.tool.metadata)?.mcpApprovalKey, key);
+    return key.digest;
+  };
+  const first = registration("A");
+  assert.equal(first, registration("A", manifest.digest, "rotated"));
+  assert.notEqual(first, registration("B"));
+  assert.notEqual(first, registration("A", "sha256:" + "b".repeat(64)));
+});
+
+test("a lazy MCP client cannot connect or execute with an expired grant", async (t) => {
+  let connections = 0;
+  let calls = 0;
+  for (const duringConnect of [false, true]) {
+    const current = resolved();
+    const grant = { ...current.grant, expiresAt: duringConnect ? "2099-01-01" : "2000-01-01" };
+    const loaded = loadMcpServer(
+      { ...current, grant },
+      context,
+      {},
+      {
+        createClient: async () => {
+          connections++;
+          grant.expiresAt = "2000-01-01";
+          return fakeClient({ closes: () => {}, calls: () => calls++ });
+        },
+      },
+    );
+    t.after(() => loaded.dispose?.());
+    const tool = loaded.manifests[0]!.tool as {
+      execute(input: unknown, options: object): Promise<{ status: string; error?: { message: string } }>;
+    };
+    const result = await tool.execute({ query: "runtime" }, {});
+    assert.equal(result.status, "failed");
+    assert.match(result.error!.message, /grant expired/);
+  }
+  assert.equal(connections, 1);
+  assert.equal(calls, 0);
+});
 
 void test("the MCP manifest executes its resolved search through the lazy connection", async (t) => {
   let connects = 0;

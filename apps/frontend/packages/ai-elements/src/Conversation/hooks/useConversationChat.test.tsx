@@ -111,6 +111,7 @@ async function chunk(value: UIMessageChunk) {
 test.each([false, true])("AI SDK title notification updates an automatic title only (custom=%s)", async (custom) => {
   mocks.fetch.mockResolvedValue({
     id: "one",
+    interaction_bindings: [],
     title: custom ? "手动命名" : "新对话",
     has_custom_title: custom,
     messages: [],
@@ -234,6 +235,7 @@ test.each(["ask_user", "bash"] as const)(
     await chunk({ type: "finish", finishReason: "tool-calls" });
     mocks.fetch.mockResolvedValueOnce({
       id: "one",
+      interaction_bindings: [],
       revision: 4,
       active_run_id: "turn",
       active_attempt_epoch: "2",
@@ -280,6 +282,7 @@ test("a completed Turn preserves prior messages and reconnects to the Kernel-cla
   const finished = chat.messages;
   mocks.fetch.mockResolvedValueOnce({
     id: "one",
+    interaction_bindings: [],
     title: "Conversation",
     revision: 4,
     attachments: [],
@@ -459,6 +462,7 @@ test("a finished segment preserves the live tool call without replacing it from 
   await chunk({ type: "finish" });
   mocks.fetch.mockResolvedValueOnce({
     id: "one",
+    interaction_bindings: [],
     revision: 1,
     active_run_id: null,
     messages: view.result.current.chat.messages.map(({ id, role, parts }) => ({
@@ -482,7 +486,14 @@ test("a finished segment preserves the live tool call without replacing it from 
 });
 
 test("loading resumes a persisted run once; unmount disconnects without server cancellation", async () => {
-  mocks.fetch.mockResolvedValue({ id: "one", revision: 1, messages: [], attachments: [], active_run_id: "run" });
+  mocks.fetch.mockResolvedValue({
+    id: "one",
+    interaction_bindings: [],
+    revision: 1,
+    messages: [],
+    attachments: [],
+    active_run_id: "run",
+  });
   const view = renderHook(() => {
     const owner = useConversationChat("one");
     useChat({
@@ -613,7 +624,14 @@ test("history mutations stay gated until the authoritative history validates", a
   expect(view.result.current.historyReady).toBe(false);
   expect(view.result.current.canStartHistoryMutation()).toBe(false);
   await act(async () => {
-    resolveHistory({ id: "one", revision: 0, messages: [], attachments: [], active_run_id: null });
+    resolveHistory({
+      id: "one",
+      interaction_bindings: [],
+      revision: 0,
+      messages: [],
+      attachments: [],
+      active_run_id: null,
+    });
   });
   await waitFor(() => expect(view.result.current.historyReady).toBe(true));
   expect(view.result.current.canStartHistoryMutation()).toBe(true);
@@ -622,6 +640,7 @@ test("history mutations stay gated until the authoritative history validates", a
 test("invalid initial history keeps all history mutations gated", async () => {
   mocks.fetch.mockResolvedValue({
     id: "one",
+    interaction_bindings: [],
     revision: 0,
     messages: [{ id: "bad", role: "user", content: { parts: [{ type: "text", text: 42 }] } }],
     attachments: [],
@@ -637,6 +656,7 @@ test("invalid initial history keeps all history mutations gated", async () => {
 test("history hydration preserves message metadata", async () => {
   mocks.fetch.mockResolvedValue({
     id: "one",
+    interaction_bindings: [],
     messages: [
       {
         id: "assistant",
@@ -683,8 +703,22 @@ test("stop discovers and cancels a run claimed before response headers arrived",
   mocks.traceRunId = null;
   const view = await mount();
   mocks.fetch
-    .mockResolvedValueOnce({ id: "one", revision: 1, messages: [], attachments: [], active_run_id: "server-run" })
-    .mockResolvedValueOnce({ id: "one", revision: 1, messages: [], attachments: [], active_run_id: null });
+    .mockResolvedValueOnce({
+      id: "one",
+      interaction_bindings: [],
+      revision: 1,
+      messages: [],
+      attachments: [],
+      active_run_id: "server-run",
+    })
+    .mockResolvedValueOnce({
+      id: "one",
+      interaction_bindings: [],
+      revision: 1,
+      messages: [],
+      attachments: [],
+      active_run_id: null,
+    });
   await act(async () => {
     await view.result.current.stopRun();
   });
@@ -712,7 +746,14 @@ test("network disconnect preserves the partial reply and authoritative active ru
   await chunk({ type: "start", messageId: "assistant" });
   await chunk({ type: "text-start", id: "text" });
   await chunk({ type: "text-delta", id: "text", delta: "partial answer" });
-  mocks.fetch.mockResolvedValue({ id: "one", revision: 1, messages: [], attachments: [], active_run_id: "run" });
+  mocks.fetch.mockResolvedValue({
+    id: "one",
+    interaction_bindings: [],
+    revision: 1,
+    messages: [],
+    attachments: [],
+    active_run_id: "run",
+  });
   await act(async () => {
     mocks.controller!.error(new TypeError("fetch failed"));
     await sent!;
@@ -732,6 +773,7 @@ test("an SSE error for a failed Turn restores committed history and discards unc
   await chunk({ type: "tool-input-start", toolCallId: "preview", toolName: "bash" });
   mocks.fetch.mockResolvedValueOnce({
     id: "one",
+    interaction_bindings: [],
     revision: 3,
     active_run_id: null,
     messages: [
@@ -771,6 +813,7 @@ test("a quota SSE error survives failed Turn hydration as a terminal product iss
   await chunk({ type: "start", messageId: "assistant" });
   mocks.fetch.mockResolvedValueOnce({
     id: "one",
+    interaction_bindings: [],
     revision: 3,
     active_run_id: null,
     messages: [
@@ -817,6 +860,7 @@ test("disconnect after server completion preserves streamed content until explic
   await chunk({ type: "text-delta", id: "t", delta: "part" });
   mocks.fetch.mockResolvedValueOnce({
     id: "one",
+    interaction_bindings: [],
     revision: 1,
     active_run_id: null,
     messages: [{ id: "assistant", role: "assistant", content: { parts: [{ type: "text", text: "complete" }] } }],
@@ -1031,7 +1075,7 @@ test("a delayed persistence refresh cannot replace a disconnected Chat's message
   });
   view.unmount();
   await act(async () => {
-    resolve({ id: "one", messages: [], attachments: [] });
+    resolve({ id: "one", interaction_bindings: [], messages: [], attachments: [] });
   });
   expect(chat.messages.at(-1)?.parts).toContainEqual(expect.objectContaining({ text: "live" }));
 });
@@ -1068,6 +1112,7 @@ test("a delayed finish refresh cannot overwrite a newer local operation", async 
   await act(async () => {
     resolveRefresh({
       id: "one",
+      interaction_bindings: [],
       revision: 1,
       attachments: [],
       active_run_id: null,
@@ -1090,6 +1135,7 @@ test("a delayed finish refresh cannot overwrite a newer local operation", async 
 test("history selection replaces the SDK snapshot without executing a run", async () => {
   mocks.fetch.mockResolvedValue({
     id: "one",
+    interaction_bindings: [],
     title: "Conversation",
     revision: 3,
     messages: [],
@@ -1099,6 +1145,7 @@ test("history selection replaces the SDK snapshot without executing a run", asyn
   });
   mocks.select.mockResolvedValue({
     id: "one",
+    interaction_bindings: [],
     title: "Conversation",
     revision: 4,
     messages: [
@@ -1126,6 +1173,7 @@ test("history selection replaces the SDK snapshot without executing a run", asyn
 test("a delayed history selection cannot overwrite a newer local run", async () => {
   mocks.fetch.mockResolvedValue({
     id: "one",
+    interaction_bindings: [],
     title: "Conversation",
     revision: 3,
     messages: [],
@@ -1148,6 +1196,7 @@ test("a delayed history selection cannot overwrite a newer local run", async () 
   await act(async () => {
     resolveSelection({
       id: "one",
+      interaction_bindings: [],
       revision: 4,
       messages: [],
       branches: [],
@@ -1167,6 +1216,7 @@ test("a delayed history selection cannot overwrite a newer local run", async () 
 test("a pending history selection gates mutations and cannot replace a changed local snapshot", async () => {
   mocks.fetch.mockResolvedValue({
     id: "one",
+    interaction_bindings: [],
     title: "Conversation",
     revision: 3,
     messages: [],
@@ -1191,6 +1241,7 @@ test("a pending history selection gates mutations and cannot replace a changed l
   await act(async () => {
     resolveSelection({
       id: "one",
+      interaction_bindings: [],
       revision: 4,
       messages: [],
       branches: [],
@@ -1219,6 +1270,7 @@ test("a malformed history refresh preserves the valid SDK message snapshot", asy
   view.result.current.chat.messages = [{ id: "user", role: "user", parts: [{ type: "text", text: "keep me" }] }];
   mocks.fetch.mockResolvedValue({
     id: "one",
+    interaction_bindings: [],
     revision: 0,
     messages: [{ id: "user", role: "user", content: { parts: [{ type: "text", text: 42 }] } }],
     attachments: [],
@@ -1234,6 +1286,7 @@ test("retry recovers an already claimed operation without sending another POST",
   mocks.pending = { body: { expected_revision: 0, request_id: "original" }, messages: [] };
   mocks.fetch.mockResolvedValue({
     id: "one",
+    interaction_bindings: [],
     revision: 1,
     active_run_id: null,
     messages: [{ id: "saved", role: "assistant", content: { parts: [{ type: "text", text: "saved answer" }] } }],
@@ -1262,7 +1315,14 @@ test("concurrent retry clicks consume one authoritative replay path", async () =
   });
   expect(view.result.current.canRetry).toBe(false);
   await act(async () => {
-    resolveProbe({ id: "one", revision: 1, active_run_id: "run", messages: [], attachments: [] });
+    resolveProbe({
+      id: "one",
+      interaction_bindings: [],
+      revision: 1,
+      active_run_id: "run",
+      messages: [],
+      attachments: [],
+    });
     await Promise.all([first, second]);
   });
   expect(mocks.reconnect).toHaveBeenCalledOnce();

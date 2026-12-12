@@ -121,18 +121,12 @@ test(
     assert.equal(switches, 1);
     assert.match(stream, /"settingsRevision":"2","effectiveAt":"current-step"/);
     const boundaries = await getSql()`SELECT snapshot_json AS snapshot FROM session_turn_recovery_boundaries
-    WHERE session_id=${session.id} AND model_run_id IS NOT NULL ORDER BY boundary_ordinal`;
-    assert.deepEqual(
-      boundaries.map((row) => row.snapshot.execution.providerBinding.id),
-      [original.id, next.id],
-    );
-    const allBoundaries = await getSql()`SELECT snapshot_json->'execution'->'instructions' AS frozen
-      FROM session_turn_recovery_boundaries WHERE session_id=${session.id} ORDER BY boundary_ordinal`;
-    assert.ok(allBoundaries.length >= 3);
-    const first = allBoundaries[0]!.frozen;
-    assert.match(first.policy, /<communication_policy>/);
-    assert.match(first.temporalEnvironment, /Today's date/);
-    for (const row of allBoundaries) assert.deepEqual(row.frozen, first);
+    WHERE session_id=${session.id}`;
+    assert.equal(boundaries.length, 1);
+    const last = boundaries[0]!.snapshot.execution;
+    assert.equal(last.providerBinding.id, next.id);
+    assert.match(last.instructions.policy, /<communication_policy>/);
+    assert.match(last.instructions.temporalEnvironment, /Today's date/);
     const rows =
       await getSql()`SELECT settings_revision FROM session_model_runs WHERE session_id=${session.id} ORDER BY ordinal`;
     assert.deepEqual(

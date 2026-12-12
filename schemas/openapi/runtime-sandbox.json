@@ -394,6 +394,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "X-Sandbox-Workspace-Edit",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -482,6 +490,69 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SandboxNotFound"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sessions/{id}/processes": {
+      "delete": {
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Sandbox-Scope",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "JSON-encoded SandboxScope"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "terminated": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "terminated"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The scoped sandbox no longer exists",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SandboxNotFound"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The reusable workspace is attached to a newer attempt",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SandboxScopeSuperseded"
                 }
               }
             }

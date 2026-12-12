@@ -17,6 +17,7 @@ import { dynamicTool, type ToolSet } from "ai";
 import { createGuardedFetch, type GuardedFetch } from "guarded-fetch";
 import { z } from "zod";
 
+import { canonicalDigest } from "../protocol/canonical.js";
 import { defineAgentTool } from "../tools/core/manifest.js";
 import { normalizeToolIssue, toolFailed } from "../tools/core/outcome.js";
 import type {
@@ -233,8 +234,13 @@ export function loadMcpServer(
     });
   };
 
-  const connect = (): Promise<MCPClient> => {
+  const checkGrant = () => {
     signal.throwIfAborted();
+    if (grant.expiresAt !== undefined && !(Date.parse(grant.expiresAt) > Date.now()))
+      throw new Error("MCP grant expired");
+  };
+  const connect = (): Promise<MCPClient> => {
+    checkGrant();
     if (clientPromise) return clientPromise;
     clientPromise = (async () => {
       await observe(options, {
@@ -244,7 +250,7 @@ export function loadMcpServer(
         status: "connecting",
       });
       try {
-        signal.throwIfAborted();
+        checkGrant();
         if (plugin.source === "external-mcp") guardedFetch ??= createGuardedFetch();
         const client = await connectHttpMcp(
           server.url,
@@ -330,6 +336,7 @@ export function loadMcpServer(
         callSignal.throwIfAborted();
         const client = await connect();
         callSignal.throwIfAborted();
+        checkGrant();
         const result = await client.callTool({
           name: contribution.name,
           arguments: input as Record<string, unknown>,
@@ -389,6 +396,18 @@ export function loadMcpServer(
         ...contribution.policy,
         source: "mcp",
         pluginId: plugin.id,
+        // A product system registration is scoped to the session principal.
+        // Other grants expose no stable account identity across refreshes.
+        mcpApprovalKey: {
+          digest: canonicalDigest({
+            pluginId: plugin.id,
+            release: plugin.digest,
+            server: server.name,
+            tool: contribution.name,
+            bindings: resolved.activation.bindings ?? {},
+          }),
+          session: plugin.source === "system",
+        },
       },
       contribution.planning,
     );
@@ -410,11 +429,6 @@ export function loadMcpServer(
       ) {
         throw new Error("MCP App release or tool binding changed");
       }
-      const checkGrant = () => {
-        if (grant.expiresAt && !(Date.parse(grant.expiresAt) > Date.now())) throw new Error("MCP App grant expired");
-        signal.throwIfAborted();
-      };
-      checkGrant();
       const client = await connect();
       if (!appTools.has(tool.name) || appUris.get(tool.name) !== receipt.uri)
         throw new Error("MCP App tool is unavailable");

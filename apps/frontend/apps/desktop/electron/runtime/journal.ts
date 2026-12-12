@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { chmodSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -9,7 +8,6 @@ import {
   type RecoveryClaim,
   SessionProjectionContext,
   replaySessionCommits,
-  emptySessionView,
   isRuntimePersistenceJsonColumn,
   parseCheckpointState,
   normalizePersistedTurnPluginSnapshot,
@@ -20,15 +18,18 @@ import {
   type RuntimePersistenceRecord,
   type RuntimePersistenceValue,
   type RuntimeSessionCommit,
+  type RuntimeCommitGuard,
+  type RuntimeMailboxDelivery,
   type RuntimeSessionStore,
   type RuntimeSessionProjection,
   RuntimeSessionPositionConflictError,
   RuntimeTurnAttemptOwnershipConflictError,
-  RUNTIME_SESSION_COMMIT_RESCAN_MS,
+  subscribeSessionLines,
   type CreateRuntimeSessionInput,
   type RuntimeSessionSettings,
   type RuntimeContextCheckpoint,
   type RuntimeContextCheckpointBinding,
+  type ContextProjectionBinding,
   type RuntimeContextCheckpointRecord,
   type RuntimeHostOperationRecord,
   type RuntimeTurnAttemptRecord,
@@ -38,11 +39,10 @@ import {
   type PersistedTurnRecoverySnapshot,
   type ResolvedTurnPluginSnapshot,
   type SessionView,
-  RUNTIME_CONTEXT_PROJECTION_VERSION,
-  sessionModelHistoryDigest,
+  type TurnRecovery,
 } from "@repo/agent-runtime";
 
-const SCHEMA_VERSION = 8;
+const SCHEMA_VERSION = 11;
 const APPLICATION_ID = 0x52545632;
 const DATABASE_NAME = "runtime-v3.sqlite";
 
@@ -50,16 +50,13 @@ type SqlValue = string | number | bigint | Uint8Array | null;
 
 export interface StoredLocalContextCheckpoint extends RuntimeContextCheckpoint, RuntimeContextCheckpointBinding {}
 
-export interface LocalTurnRecoveryBoundary extends RuntimeContextCheckpointBinding {
+export interface LocalTurnRecoveryBoundary extends ContextProjectionBinding {
   readonly sessionId: string;
   readonly turnId: string;
   readonly attemptEpoch: number;
-  readonly stepIndex: number;
   readonly settingsRevision: number;
   readonly modelRunId: string | null;
-  readonly historyRevision: number;
   readonly snapshot: PersistedTurnRecoverySnapshot;
-  readonly provisional?: true;
 }
 
 /** Greenfield SQLite implementation of the shared Runtime Session journal. */
@@ -68,39 +65,33 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
   private readonly db: DatabaseSync;
   private readonly committed = new EventTarget();
 
-  async *subscribe(sessionId: string, fromPosition: number, signal?: AbortSignal) {
-    const read = this.db.prepare(
-      "SELECT position,line_json FROM session_commits WHERE session_id=? AND position>=? ORDER BY position LIMIT 64",
-    );
-    let position = fromPosition;
-    let notify: (() => void) | undefined;
-    const wake = () => notify?.();
-    this.committed.addEventListener(sessionId, wake);
-    signal?.addEventListener("abort", wake);
-    try {
-      while (!signal?.aborted) {
-        const changed = new Promise<void>((resolve) => {
-          notify = resolve;
-        });
-        const rows = read.all(sessionId, position);
-        for (const row of rows) {
-          if (signal?.aborted) return;
-          position = Number(row.position) + 1;
-          yield JSON.parse(String(row.line_json)) as RuntimeSessionCommit["line"];
-        }
-        if (rows.length < 64 && !signal?.aborted) {
-          let timer: ReturnType<typeof setTimeout> | undefined;
-          const rescan = new Promise<void>((resolve) => {
-            timer = setTimeout(resolve, RUNTIME_SESSION_COMMIT_RESCAN_MS);
-          });
-          await Promise.race([changed, rescan]);
-          if (timer) clearTimeout(timer);
-        }
-      }
-    } finally {
-      this.committed.removeEventListener(sessionId, wake);
-      signal?.removeEventListener("abort", wake);
-    }
+  subscribe(sessionId: string, fromPosition: number, signal?: AbortSignal) {
+    const read = this.db.prepare(`SELECT s.next_commit_position AS head, c.position, c.digest, c.line_json
+      FROM sessions s LEFT JOIN session_commits c ON c.session_id=s.id AND c.position>=?
+      WHERE s.id=? ORDER BY c.position LIMIT ?`);
+    return subscribeSessionLines(sessionId, fromPosition, signal, {
+      watch: (wake) => {
+        this.committed.addEventListener(sessionId, wake);
+        return () => this.committed.removeEventListener(sessionId, wake);
+      },
+      read: (position, limit) => {
+        const rows = read.all(position, sessionId, limit);
+        return {
+          head: Number(rows[0]?.head ?? 0),
+          rows: rows.flatMap((row) =>
+            row.position === null
+              ? []
+              : [
+                  {
+                    position: Number(row.position),
+                    digest: String(row.digest),
+                    line_json: JSON.parse(String(row.line_json)) as RuntimeSessionCommit["line"],
+                  },
+                ],
+          ),
+        };
+      },
+    });
   }
 
   constructor(directory: string) {
@@ -126,7 +117,7 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
         next_commit_position INTEGER NOT NULL CHECK(next_commit_position>=0),
         current_settings_revision INTEGER NOT NULL CHECK(current_settings_revision>0),
         selected_turn_id TEXT,
-        session_json TEXT NOT NULL CHECK(json_valid(session_json)),
+        title TEXT, has_queued_turn INTEGER NOT NULL DEFAULT 0 CHECK(has_queued_turn IN (0,1)),
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         ended_at TEXT,
@@ -152,20 +143,6 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
         authorization_mode TEXT NOT NULL CHECK(authorization_mode IN ('ask-for-approval','risk-based-approval','full-access')),
         created_at TEXT NOT NULL,
         PRIMARY KEY(session_id,revision)
-      );
-      CREATE TABLE session_deliveries (
-        id TEXT NOT NULL, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-        introduced_position INTEGER NOT NULL CHECK(introduced_position>=0), introduced_index INTEGER NOT NULL CHECK(introduced_index>=0),
-        consumed_position INTEGER, consumed_index INTEGER, closed_position INTEGER, closed_index INTEGER,
-        principal_json TEXT CHECK(principal_json IS NULL OR json_valid(principal_json)), request_digest TEXT,
-        source_json TEXT CHECK(source_json IS NULL OR json_valid(source_json)),
-        status TEXT NOT NULL CHECK(status IN ('admitted','consumed','settled')), turn_id TEXT,
-        parts_json TEXT CHECK(parts_json IS NULL OR json_valid(parts_json)), history_json TEXT CHECK(history_json IS NULL OR json_valid(history_json)),
-        outcome TEXT, reason TEXT, started_at TEXT NOT NULL, ended_at TEXT,
-        PRIMARY KEY(session_id,id), FOREIGN KEY(session_id,turn_id) REFERENCES session_turns(session_id,id) DEFERRABLE INITIALLY DEFERRED,
-        CHECK((consumed_position IS NULL)=(consumed_index IS NULL)), CHECK((closed_position IS NULL)=(closed_index IS NULL)),
-        CHECK(consumed_position IS NULL OR consumed_position>=introduced_position), CHECK(closed_position IS NULL OR closed_position>=introduced_position),
-        CHECK(status!='settled' OR (closed_position IS NOT NULL AND outcome IS NOT NULL))
       );
       CREATE TABLE session_turns (
         id TEXT NOT NULL, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
@@ -194,88 +171,6 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
         UNIQUE(session_id,owner_type,owner_id,ordinal), CHECK((closed_position IS NULL)=(closed_index IS NULL)),
         CHECK(closed_position IS NULL OR closed_position>=introduced_position), CHECK(status!='settled' OR (closed_position IS NOT NULL AND outcome IS NOT NULL))
       );
-      CREATE TABLE session_content_parts (
-        id TEXT NOT NULL, session_id TEXT NOT NULL, model_run_id TEXT, turn_id TEXT, ordinal INTEGER,
-        introduced_position INTEGER NOT NULL CHECK(introduced_position>=0), introduced_index INTEGER NOT NULL CHECK(introduced_index>=0),
-        kind TEXT NOT NULL, phase TEXT NOT NULL, value_json TEXT CHECK(value_json IS NULL OR json_valid(value_json)),
-        value_ref_json TEXT CHECK(value_ref_json IS NULL OR json_valid(value_ref_json)),
-        provider_options_json TEXT CHECK(provider_options_json IS NULL OR json_valid(provider_options_json)),
-        interrupted INTEGER NOT NULL CHECK(interrupted IN (0,1)),
-        media_type TEXT, fallback_text TEXT, created_at TEXT NOT NULL, PRIMARY KEY(session_id,id),
-        FOREIGN KEY(session_id,model_run_id) REFERENCES session_model_runs(session_id,id) ON DELETE CASCADE,
-        FOREIGN KEY(session_id,turn_id) REFERENCES session_turns(session_id,id) ON DELETE CASCADE,
-        UNIQUE(session_id,model_run_id,ordinal), CHECK((model_run_id IS NULL)!=(turn_id IS NULL)),
-        CHECK((model_run_id IS NULL)=(ordinal IS NULL))
-      );
-      CREATE TABLE session_calls (
-        id TEXT NOT NULL, session_id TEXT NOT NULL, turn_id TEXT NOT NULL,
-        owner_type TEXT NOT NULL CHECK(owner_type IN ('model_run','call','turn')), owner_id TEXT NOT NULL,
-        introduced_position INTEGER NOT NULL CHECK(introduced_position>=0), introduced_index INTEGER NOT NULL CHECK(introduced_index>=0),
-        closed_position INTEGER, closed_index INTEGER, ordinal INTEGER NOT NULL CHECK(ordinal>=0),
-        capability_json TEXT NOT NULL CHECK(json_valid(capability_json)), input_json TEXT CHECK(input_json IS NULL OR json_valid(input_json)),
-        input_ref_json TEXT CHECK(input_ref_json IS NULL OR json_valid(input_ref_json)),
-        input_schema_json TEXT CHECK(input_schema_json IS NULL OR json_valid(input_schema_json)),
-        input_digest TEXT NOT NULL, catalog_revision TEXT NOT NULL,
-        execution_owner TEXT NOT NULL CHECK(execution_owner IN ('runtime','client','provider')),
-        provider_options_json TEXT CHECK(provider_options_json IS NULL OR json_valid(provider_options_json)),
-        input_error_json TEXT CHECK(input_error_json IS NULL OR json_valid(input_error_json)), status TEXT NOT NULL CHECK(status IN ('requested','running','settled')),
-        cleared_by_json TEXT CHECK(cleared_by_json IS NULL OR json_valid(cleared_by_json)), task_id TEXT, outcome TEXT, terminal_attempt_id TEXT,
-        error_json TEXT CHECK(error_json IS NULL OR json_valid(error_json)), reason TEXT,
-        cause_json TEXT CHECK(cause_json IS NULL OR json_valid(cause_json)), label TEXT, usage_json TEXT CHECK(usage_json IS NULL OR json_valid(usage_json)),
-        started_at TEXT NOT NULL, ended_at TEXT, PRIMARY KEY(session_id,id),
-        FOREIGN KEY(session_id,turn_id) REFERENCES session_turns(session_id,id) ON DELETE CASCADE,
-        FOREIGN KEY(session_id,terminal_attempt_id) REFERENCES session_execution_attempts(session_id,id) DEFERRABLE INITIALLY DEFERRED,
-        UNIQUE(session_id,owner_type,owner_id,ordinal),
-        CHECK((closed_position IS NULL)=(closed_index IS NULL)), CHECK(closed_position IS NULL OR closed_position>=introduced_position),
-        CHECK(status!='settled' OR (closed_position IS NOT NULL AND outcome IS NOT NULL))
-      );
-      CREATE TABLE session_call_results (
-        session_id TEXT NOT NULL, call_id TEXT NOT NULL, terminal_attempt_id TEXT,
-        outcome TEXT NOT NULL CHECK(outcome IN ('completed','failed','rejected','interrupted','abandoned')),
-        output_json TEXT CHECK(output_json IS NULL OR json_valid(output_json)), output_ref_json TEXT CHECK(output_ref_json IS NULL OR json_valid(output_ref_json)),
-        model_output_json TEXT CHECK(model_output_json IS NULL OR json_valid(model_output_json)),
-        model_output_ref_json TEXT CHECK(model_output_ref_json IS NULL OR json_valid(model_output_ref_json)),
-        provider_options_json TEXT CHECK(provider_options_json IS NULL OR json_valid(provider_options_json)),
-        error_json TEXT CHECK(error_json IS NULL OR json_valid(error_json)), settled_position INTEGER NOT NULL CHECK(settled_position>=0),
-        settled_index INTEGER NOT NULL CHECK(settled_index>=0), settled_at TEXT NOT NULL, PRIMARY KEY(session_id,call_id),
-        FOREIGN KEY(session_id,call_id) REFERENCES session_calls(session_id,id) ON DELETE CASCADE,
-        FOREIGN KEY(session_id,terminal_attempt_id) REFERENCES session_execution_attempts(session_id,id)
-      );
-      CREATE TABLE session_execution_attempts (
-        id TEXT NOT NULL, session_id TEXT NOT NULL, turn_id TEXT NOT NULL, call_id TEXT NOT NULL,
-        introduced_position INTEGER NOT NULL CHECK(introduced_position>=0), introduced_index INTEGER NOT NULL CHECK(introduced_index>=0),
-        closed_position INTEGER, closed_index INTEGER, ordinal INTEGER NOT NULL CHECK(ordinal>0), turn_attempt_epoch INTEGER NOT NULL CHECK(turn_attempt_epoch>=0),
-        action_digest TEXT NOT NULL, authority_digest TEXT NOT NULL, policy_revision TEXT NOT NULL,
-        clearance_interaction_id TEXT, sandbox_profile TEXT NOT NULL,
-        workspace_generation TEXT NOT NULL, plan_json TEXT NOT NULL CHECK(json_valid(plan_json)),
-        host_capability_digest TEXT NOT NULL,
-        status TEXT NOT NULL CHECK(status IN ('prepared','running','settled')), outcome TEXT,
-        output_json TEXT CHECK(output_json IS NULL OR json_valid(output_json)), output_ref_json TEXT CHECK(output_ref_json IS NULL OR json_valid(output_ref_json)),
-        error_json TEXT CHECK(error_json IS NULL OR json_valid(error_json)), violation_json TEXT CHECK(violation_json IS NULL OR json_valid(violation_json)),
-        required_authority_digest TEXT, started_at TEXT NOT NULL, ended_at TEXT, PRIMARY KEY(session_id,id),
-        FOREIGN KEY(session_id,call_id) REFERENCES session_calls(session_id,id) ON DELETE CASCADE,
-        FOREIGN KEY(session_id,clearance_interaction_id) REFERENCES session_interactions(session_id,id), UNIQUE(session_id,call_id,ordinal),
-        CHECK((closed_position IS NULL)=(closed_index IS NULL)), CHECK(closed_position IS NULL OR closed_position>=introduced_position),
-        CHECK(status!='settled' OR (closed_position IS NOT NULL AND outcome IS NOT NULL))
-      );
-      CREATE TABLE session_effects (
-        id TEXT NOT NULL, session_id TEXT NOT NULL, turn_id TEXT NOT NULL, call_id TEXT NOT NULL, execution_attempt_id TEXT NOT NULL,
-        introduced_position INTEGER NOT NULL CHECK(introduced_position>=0), introduced_index INTEGER NOT NULL CHECK(introduced_index>=0),
-        closed_position INTEGER, closed_index INTEGER, operation_id TEXT NOT NULL,
-        effect_class TEXT NOT NULL CHECK(effect_class IN ('read','write','destructive','unknown')), input_digest TEXT NOT NULL,
-        status TEXT NOT NULL CHECK(status IN ('claimed','dispatched','settled')),
-        host_execution_id TEXT, host_incarnation TEXT, host_capability_digest TEXT,
-        dispatched_position INTEGER, dispatched_index INTEGER, dispatched_at TEXT,
-        outcome TEXT, external_ref TEXT,
-        result_json TEXT CHECK(result_json IS NULL OR json_valid(result_json)), error_json TEXT CHECK(error_json IS NULL OR json_valid(error_json)),
-        started_at TEXT NOT NULL, ended_at TEXT, PRIMARY KEY(session_id,id),
-        FOREIGN KEY(session_id,call_id) REFERENCES session_calls(session_id,id) ON DELETE CASCADE,
-        FOREIGN KEY(session_id,execution_attempt_id) REFERENCES session_execution_attempts(session_id,id), UNIQUE(session_id,operation_id),
-        CHECK((closed_position IS NULL)=(closed_index IS NULL)), CHECK(closed_position IS NULL OR closed_position>=introduced_position),
-        CHECK((dispatched_position IS NULL)=(dispatched_index IS NULL)),
-        CHECK(((status='claimed' OR (status = 'settled' AND outcome <> 'completed')) AND host_execution_id IS NULL AND host_incarnation IS NULL AND host_capability_digest IS NULL AND dispatched_position IS NULL AND dispatched_at IS NULL) OR (status <> 'claimed' AND host_execution_id IS NOT NULL AND host_incarnation IS NOT NULL AND host_capability_digest IS NOT NULL AND dispatched_position IS NOT NULL AND dispatched_at IS NOT NULL)),
-        CHECK(status!='settled' OR (closed_position IS NOT NULL AND outcome IS NOT NULL))
-      );
       CREATE TABLE session_host_operations (
         session_id TEXT NOT NULL, operation_id TEXT NOT NULL, input_digest TEXT NOT NULL,
         host_execution_id TEXT NOT NULL, host_incarnation TEXT NOT NULL, host_capability_digest TEXT NOT NULL,
@@ -287,62 +182,13 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
         PRIMARY KEY(session_id,operation_id), FOREIGN KEY(session_id) REFERENCES sessions(id) ON DELETE CASCADE,
         CHECK(state='running' OR ended_at IS NOT NULL)
       );
-      CREATE TABLE session_interactions (
-        id TEXT NOT NULL, session_id TEXT NOT NULL, turn_id TEXT NOT NULL,
-        introduced_position INTEGER NOT NULL CHECK(introduced_position>=0), introduced_index INTEGER NOT NULL CHECK(introduced_index>=0),
-        closed_position INTEGER, closed_index INTEGER, subject_type TEXT NOT NULL CHECK(subject_type IN ('call','turn','task','response')), subject_id TEXT NOT NULL,
-        subject_revision INTEGER NOT NULL CHECK(subject_revision>=0), request_json TEXT NOT NULL CHECK(json_valid(request_json)),
-        approval_binding_json TEXT CHECK(approval_binding_json IS NULL OR json_valid(approval_binding_json)),
-        approval_plan_json TEXT CHECK(approval_plan_json IS NULL OR json_valid(approval_plan_json)),
-        permission_binding_json TEXT CHECK(permission_binding_json IS NULL OR json_valid(permission_binding_json)), expires_at TEXT,
-        audience_json TEXT CHECK(audience_json IS NULL OR json_valid(audience_json)),
-        status TEXT NOT NULL CHECK(status IN ('open','settled')), outcome TEXT, reason TEXT,
-        cause_json TEXT CHECK(cause_json IS NULL OR json_valid(cause_json)), response_json TEXT CHECK(response_json IS NULL OR json_valid(response_json)),
-        started_at TEXT NOT NULL, ended_at TEXT, PRIMARY KEY(session_id,id),
-        FOREIGN KEY(session_id,turn_id) REFERENCES session_turns(session_id,id) ON DELETE CASCADE,
-        CHECK((closed_position IS NULL)=(closed_index IS NULL)), CHECK(closed_position IS NULL OR closed_position>=introduced_position),
-        CHECK(status!='settled' OR (closed_position IS NOT NULL AND outcome IS NOT NULL))
-      );
-      CREATE TABLE session_responses (
-        id TEXT NOT NULL, session_id TEXT NOT NULL, turn_id TEXT NOT NULL, interaction_id TEXT NOT NULL, delivery_id TEXT NOT NULL,
-        introduced_position INTEGER NOT NULL CHECK(introduced_position>=0), introduced_index INTEGER NOT NULL CHECK(introduced_index>=0),
-        closed_position INTEGER, closed_index INTEGER, subject_revision INTEGER NOT NULL CHECK(subject_revision>=0), idempotency_key TEXT NOT NULL,
-        value_digest TEXT NOT NULL, value_json TEXT CHECK(value_json IS NULL OR json_valid(value_json)),
-        review_decision_json TEXT CHECK(review_decision_json IS NULL OR json_valid(review_decision_json)),
-        status TEXT NOT NULL CHECK(status IN ('submitted','admitted','settled')), outcome TEXT, reason TEXT, started_at TEXT NOT NULL, ended_at TEXT,
-        PRIMARY KEY(session_id,id), FOREIGN KEY(session_id,interaction_id) REFERENCES session_interactions(session_id,id) ON DELETE CASCADE,
-        FOREIGN KEY(session_id,delivery_id) REFERENCES session_deliveries(session_id,id), UNIQUE(session_id,interaction_id,idempotency_key),
-        CHECK((closed_position IS NULL)=(closed_index IS NULL)), CHECK(closed_position IS NULL OR closed_position>=introduced_position),
-        CHECK(status!='settled' OR (closed_position IS NOT NULL AND outcome IS NOT NULL))
-      );
-      CREATE TABLE session_permission_grants (
-        id TEXT NOT NULL, session_id TEXT NOT NULL, turn_id TEXT NOT NULL, source_call_id TEXT NOT NULL,
-        introduced_position INTEGER NOT NULL CHECK(introduced_position>=0), introduced_index INTEGER NOT NULL CHECK(introduced_index>=0),
-        closed_position INTEGER, closed_index INTEGER, scope TEXT NOT NULL CHECK(scope IN ('turn','session')),
-        authority_json TEXT NOT NULL CHECK(json_valid(authority_json)), authority_digest TEXT NOT NULL, policy_revision TEXT NOT NULL,
-        status TEXT NOT NULL CHECK(status IN ('active','revoked')), expires_at TEXT, reason TEXT, started_at TEXT NOT NULL, ended_at TEXT,
-        PRIMARY KEY(session_id,id), FOREIGN KEY(session_id,source_call_id) REFERENCES session_calls(session_id,id) ON DELETE CASCADE,
-        UNIQUE(session_id,source_call_id), CHECK((closed_position IS NULL)=(closed_index IS NULL)),
-        CHECK(closed_position IS NULL OR closed_position>=introduced_position), CHECK(status!='revoked' OR closed_position IS NOT NULL)
-      );
-      CREATE TABLE session_approval_grants (
-        id TEXT NOT NULL, session_id TEXT NOT NULL, source_interaction_id TEXT NOT NULL, source_response_id TEXT NOT NULL,
-        introduced_position INTEGER NOT NULL CHECK(introduced_position>=0), introduced_index INTEGER NOT NULL CHECK(introduced_index>=0),
-        closed_position INTEGER, closed_index INTEGER,
-        cache_key_json TEXT NOT NULL CHECK(json_valid(cache_key_json)), cache_key_digest TEXT NOT NULL, policy_revision TEXT NOT NULL,
-        status TEXT NOT NULL CHECK(status IN ('active','revoked')), expires_at TEXT, reason TEXT, started_at TEXT NOT NULL, ended_at TEXT,
-        PRIMARY KEY(session_id,id), FOREIGN KEY(session_id,source_interaction_id) REFERENCES session_interactions(session_id,id),
-        FOREIGN KEY(session_id,source_response_id) REFERENCES session_responses(session_id,id),
-        CHECK((closed_position IS NULL)=(closed_index IS NULL)), CHECK(closed_position IS NULL OR closed_position>=introduced_position),
-        CHECK(status!='revoked' OR closed_position IS NOT NULL)
-      );
       CREATE TABLE session_tasks (
         id TEXT NOT NULL, session_id TEXT NOT NULL, turn_id TEXT NOT NULL, started_by_call_id TEXT NOT NULL,
         introduced_position INTEGER NOT NULL CHECK(introduced_position>=0), introduced_index INTEGER NOT NULL CHECK(introduced_index>=0),
         closed_position INTEGER, closed_index INTEGER, kind TEXT NOT NULL, name TEXT NOT NULL,
         status TEXT NOT NULL CHECK(status IN ('running','idle','ended')), outcome TEXT, reason TEXT,
         error_json TEXT CHECK(error_json IS NULL OR json_valid(error_json)), started_at TEXT NOT NULL, ended_at TEXT,
-        PRIMARY KEY(session_id,id), FOREIGN KEY(session_id,started_by_call_id) REFERENCES session_calls(session_id,id) ON DELETE CASCADE,
+        PRIMARY KEY(session_id,id), FOREIGN KEY(session_id) REFERENCES sessions(id) ON DELETE CASCADE,
         UNIQUE(session_id,started_by_call_id), CHECK((closed_position IS NULL)=(closed_index IS NULL)),
         CHECK(closed_position IS NULL OR closed_position>=introduced_position), CHECK(status!='ended' OR (closed_position IS NOT NULL AND outcome IS NOT NULL))
       );
@@ -352,44 +198,24 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
         introduced_position INTEGER NOT NULL CHECK(introduced_position>=0), introduced_index INTEGER NOT NULL CHECK(introduced_index>=0),
         name TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(session_id,id), UNIQUE(session_id,owner_type,owner_id)
       );
-      CREATE TABLE session_child_deliveries (
-        session_id TEXT NOT NULL, child_session_id TEXT NOT NULL, child_delivery_id TEXT NOT NULL, call_id TEXT NOT NULL,
-        introduced_position INTEGER NOT NULL CHECK(introduced_position>=0), introduced_index INTEGER NOT NULL CHECK(introduced_index>=0),
-        created_at TEXT NOT NULL, PRIMARY KEY(session_id,child_session_id,child_delivery_id),
-        FOREIGN KEY(session_id,child_session_id) REFERENCES session_child_sessions(session_id,id) ON DELETE CASCADE,
-        FOREIGN KEY(session_id,call_id) REFERENCES session_calls(session_id,id)
-      );
-      CREATE TABLE session_context_changes (
-        id TEXT NOT NULL, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, turn_id TEXT,
-        introduced_position INTEGER NOT NULL CHECK(introduced_position>=0), introduced_index INTEGER NOT NULL CHECK(introduced_index>=0),
-        closed_position INTEGER, closed_index INTEGER, kind TEXT NOT NULL,
-        cause_json TEXT CHECK(cause_json IS NULL OR json_valid(cause_json)), trigger_json TEXT CHECK(trigger_json IS NULL OR json_valid(trigger_json)),
-        status TEXT NOT NULL CHECK(status IN ('running','settled')), outcome TEXT, selects_turn_id TEXT,
-        selects_none INTEGER NOT NULL CHECK(selects_none IN (0,1)), error_json TEXT CHECK(error_json IS NULL OR json_valid(error_json)),
-        started_at TEXT NOT NULL, ended_at TEXT, PRIMARY KEY(session_id,id),
-        FOREIGN KEY(session_id,turn_id) REFERENCES session_turns(session_id,id), FOREIGN KEY(session_id,selects_turn_id) REFERENCES session_turns(session_id,id),
-        CHECK(NOT(selects_none=1 AND selects_turn_id IS NOT NULL)), CHECK((closed_position IS NULL)=(closed_index IS NULL)),
-        CHECK(closed_position IS NULL OR closed_position>=introduced_position), CHECK(status!='settled' OR (closed_position IS NOT NULL AND outcome IS NOT NULL))
-      );
       CREATE TABLE session_turn_attempts (
         session_id TEXT NOT NULL, turn_id TEXT NOT NULL, attempt_epoch INTEGER NOT NULL CHECK(attempt_epoch>=0), operation TEXT NOT NULL,
-        owner_token TEXT NOT NULL, history_revision INTEGER NOT NULL CHECK(history_revision>=0),
-        settings_revision INTEGER NOT NULL CHECK(settings_revision>0), next_settings_revision INTEGER NOT NULL CHECK(next_settings_revision>0),
-        workspace_generation TEXT NOT NULL, recovery_snapshot_json TEXT CHECK(recovery_snapshot_json IS NULL OR json_valid(recovery_snapshot_json)),
-        status TEXT NOT NULL CHECK(status IN ('preparing','running','waiting','cancelling','completed','failed','cancelled','interrupted')),
+        history_revision INTEGER NOT NULL CHECK(history_revision>=0),
+        settings_revision INTEGER NOT NULL CHECK(settings_revision>0),
+        recovery_snapshot_json TEXT CHECK(recovery_snapshot_json IS NULL OR json_valid(recovery_snapshot_json)),
+        status TEXT NOT NULL CHECK(status IN ('running','waiting','cancelling','completed','failed','cancelled','interrupted')),
         error_json TEXT CHECK(error_json IS NULL OR json_valid(error_json)), started_at TEXT NOT NULL, ended_at TEXT,
         PRIMARY KEY(session_id,turn_id,attempt_epoch), FOREIGN KEY(session_id,turn_id) REFERENCES session_turns(session_id,id) ON DELETE CASCADE,
-        FOREIGN KEY(session_id,settings_revision) REFERENCES session_settings(session_id,revision) DEFERRABLE INITIALLY DEFERRED,
-        FOREIGN KEY(session_id,next_settings_revision) REFERENCES session_settings(session_id,revision) DEFERRABLE INITIALLY DEFERRED, UNIQUE(session_id,owner_token)
+        FOREIGN KEY(session_id,settings_revision) REFERENCES session_settings(session_id,revision) DEFERRABLE INITIALLY DEFERRED
       );
       CREATE TABLE session_turn_recovery_boundaries (
         session_id TEXT NOT NULL, turn_id TEXT NOT NULL, attempt_epoch INTEGER NOT NULL CHECK(attempt_epoch>=0),
-        boundary_ordinal INTEGER NOT NULL CHECK(boundary_ordinal>=-1), model_run_id TEXT, commit_position INTEGER NOT NULL CHECK(commit_position>=0),
+        model_run_id TEXT, commit_position INTEGER NOT NULL CHECK(commit_position>=0),
         settings_revision INTEGER NOT NULL CHECK(settings_revision>0), history_revision INTEGER NOT NULL CHECK(history_revision>=0),
         history_digest TEXT NOT NULL, instruction_digest TEXT NOT NULL, tool_catalog_digest TEXT NOT NULL, workspace_digest TEXT NOT NULL,
         compactor_version TEXT NOT NULL, remote_binding_json TEXT CHECK(remote_binding_json IS NULL OR json_valid(remote_binding_json)),
         snapshot_json TEXT NOT NULL CHECK(json_valid(snapshot_json)), created_at TEXT NOT NULL,
-        PRIMARY KEY(session_id,turn_id,attempt_epoch,boundary_ordinal),
+        PRIMARY KEY(session_id,turn_id),
         FOREIGN KEY(session_id,turn_id,attempt_epoch) REFERENCES session_turn_attempts(session_id,turn_id,attempt_epoch) ON DELETE CASCADE,
         FOREIGN KEY(session_id,model_run_id) REFERENCES session_model_runs(session_id,id) ON DELETE CASCADE,
         FOREIGN KEY(session_id,commit_position) REFERENCES session_commits(session_id,position) ON DELETE CASCADE
@@ -400,19 +226,16 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
         instruction_digest TEXT NOT NULL, tool_catalog_digest TEXT NOT NULL, workspace_digest TEXT NOT NULL, compactor_version TEXT NOT NULL,
         remote_binding_json TEXT CHECK(remote_binding_json IS NULL OR json_valid(remote_binding_json)),
         state_json TEXT NOT NULL CHECK(json_valid(state_json)), estimated_tokens INTEGER NOT NULL CHECK(estimated_tokens>=0), created_at TEXT NOT NULL,
-        PRIMARY KEY(session_id,revision), FOREIGN KEY(session_id,context_change_id) REFERENCES session_context_changes(session_id,id) ON DELETE CASCADE,
+        PRIMARY KEY(session_id), FOREIGN KEY(session_id) REFERENCES sessions(id) ON DELETE CASCADE,
         FOREIGN KEY(session_id,covered_turn_id) REFERENCES session_turns(session_id,id)
       );
       CREATE TABLE session_turn_plugin_snapshots (
         session_id TEXT NOT NULL, turn_id TEXT NOT NULL, attempt_epoch INTEGER NOT NULL CHECK(attempt_epoch>=0),
-        catalog_revision TEXT NOT NULL CHECK(length(catalog_revision)>0), snapshot_json TEXT NOT NULL CHECK(json_valid(snapshot_json)), created_at TEXT NOT NULL,
-        PRIMARY KEY(session_id,turn_id,attempt_epoch),
+        snapshot_json TEXT NOT NULL CHECK(json_valid(snapshot_json)), created_at TEXT NOT NULL,
+        PRIMARY KEY(session_id,turn_id),
         FOREIGN KEY(session_id,turn_id,attempt_epoch) REFERENCES session_turn_attempts(session_id,turn_id,attempt_epoch) ON DELETE CASCADE
       );
       CREATE INDEX session_commits_by_id ON session_commits(session_id,commit_id);
-      CREATE INDEX session_deliveries_by_turn ON session_deliveries(session_id,turn_id,introduced_position,introduced_index);
-      CREATE INDEX session_calls_by_turn ON session_calls(session_id,turn_id,introduced_position,introduced_index);
-      CREATE INDEX session_interactions_by_turn ON session_interactions(session_id,turn_id,status);
       PRAGMA application_id=${APPLICATION_ID};
       PRAGMA user_version=${SCHEMA_VERSION};
       COMMIT;`);
@@ -448,9 +271,9 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
       // when an importer supplies the same product id and creation timestamp.
       this.db
         .prepare(`INSERT INTO sessions
-          (rowid,id,status,next_commit_position,current_settings_revision,selected_turn_id,session_json,created_at,updated_at,ended_at)
-          VALUES(random(),?,'new',0,1,NULL,?,?,?,NULL)`)
-        .run(input.sessionId, JSON.stringify(emptySessionView().session), at, at);
+          (rowid,id,status,next_commit_position,current_settings_revision,selected_turn_id,created_at,updated_at,ended_at)
+          VALUES(random(),?,'new',0,1,NULL,?,?,NULL)`)
+        .run(input.sessionId, at, at);
       this.db
         .prepare(`INSERT INTO session_settings
           (session_id,revision,provider_id,model,reasoning_effort,authorization_mode,created_at) VALUES(?,1,?,?,?,?,?)`)
@@ -498,13 +321,6 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
         .map((row) => String(row.id));
       if (ids.length > 0) {
         const members = JSON.stringify(ids);
-        // Approval grants are the one Session-owned projection without a direct
-        // sessions FK. Both of their parent FKs intentionally retain grants when
-        // an individual response or interaction is removed, so delete them at the
-        // Session-tree boundary before the remaining projections cascade.
-        this.db
-          .prepare("DELETE FROM session_approval_grants WHERE session_id IN (SELECT value FROM json_each(?))")
-          .run(members);
         this.db.prepare("DELETE FROM sessions WHERE id IN (SELECT value FROM json_each(?))").run(members);
       }
       this.db.exec("COMMIT");
@@ -551,8 +367,8 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
     }
   }
 
-  async load(sessionId: string): Promise<RuntimeSessionProjection<SessionView>> {
-    return this.loadProjection(sessionId);
+  async load(sessionId: string, beforePosition?: number): Promise<RuntimeSessionProjection<SessionView>> {
+    return this.loadProjection(sessionId, beforePosition);
   }
 
   async append(
@@ -586,8 +402,9 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
     expectedPosition: number,
     commit: RuntimeSessionCommit,
     ownership: RuntimeTurnAttemptOwnership,
+    delivery?: RuntimeMailboxDelivery,
   ): Promise<AppendCommitResult<SessionView>> {
-    return this.appendTransaction(sessionId, expectedPosition, commit, { type: "write", ownership });
+    return this.appendTransaction(sessionId, expectedPosition, commit, { type: "write", ownership, delivery });
   }
 
   async appendAfterTurnAttemptInterruption(
@@ -625,7 +442,7 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
   turnPluginSnapshot(sessionId: string, turnId: string): PersistedTurnPluginSnapshot | null {
     const row = this.db
       .prepare(`SELECT snapshot_json FROM session_turn_plugin_snapshots
-        WHERE session_id=? AND turn_id=? ORDER BY attempt_epoch LIMIT 1`)
+        WHERE session_id=? AND turn_id=?`)
       .get(sessionId, turnId);
     return row
       ? normalizePersistedTurnPluginSnapshot(JSON.parse(String(row.snapshot_json)) as PersistedTurnPluginSnapshot)
@@ -636,25 +453,15 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
     readonly sessionId: string;
     readonly turnId: string;
     readonly attemptEpoch: number;
-    readonly catalogRevision: string;
     readonly snapshot: ResolvedTurnPluginSnapshot;
   }): void {
-    const persisted = toPersistedTurnPluginSnapshot(input.snapshot);
-    const value = JSON.stringify(persisted);
-    const existing = this.db
-      .prepare(`SELECT catalog_revision,snapshot_json FROM session_turn_plugin_snapshots
-        WHERE session_id=? AND turn_id=? AND attempt_epoch=?`)
-      .get(input.sessionId, input.turnId, input.attemptEpoch);
-    if (existing) {
-      if (String(existing.catalog_revision) !== input.catalogRevision || String(existing.snapshot_json) !== value) {
-        throw new Error("local Turn plugin snapshot is immutable");
-      }
-      return;
-    }
-    this.db
-      .prepare(`INSERT INTO session_turn_plugin_snapshots
-        (session_id,turn_id,attempt_epoch,catalog_revision,snapshot_json,created_at) VALUES(?,?,?,?,?,?)`)
-      .run(input.sessionId, input.turnId, input.attemptEpoch, input.catalogRevision, value, new Date().toISOString());
+    const snapshot = toPersistedTurnPluginSnapshot(input.snapshot);
+    const saved = this.db
+      .prepare(`INSERT INTO session_turn_plugin_snapshots(session_id,turn_id,attempt_epoch,snapshot_json,created_at)
+      SELECT session_id,turn_id,attempt_epoch,?,? FROM session_turn_attempts
+      WHERE session_id=? AND turn_id=? AND attempt_epoch=? AND status='running'`)
+      .run(JSON.stringify(snapshot), new Date().toISOString(), input.sessionId, input.turnId, input.attemptEpoch);
+    if (saved.changes !== 1) throw new Error("Runtime plugin snapshot lost physical Turn ownership");
   }
 
   async appendWithContextCheckpoint(
@@ -663,7 +470,7 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
     commit: RuntimeSessionCommit,
     input: RuntimeContextCheckpointRecord,
   ): Promise<AppendCommitResult<SessionView>> {
-    return this.appendTransaction(sessionId, expectedPosition, commit, { type: "checkpoint", input });
+    return this.appendTransaction(sessionId, expectedPosition, commit, { type: "checkpoint", checkpoint: input });
   }
 
   async dispatchHostOperation(sessionId: string, operation: RuntimeHostOperationRecord) {
@@ -738,8 +545,19 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
     };
   }
 
-  /** Host-only physical settlement after SessionCommands has committed the
-   * logical Turn outcome. This does not append semantic facts. */
+  /** Only a caller holding DesktopSessionManager's admission slot can cancel
+   * without a live actor. Capture the latest epoch even before its first boundary. */
+  requestTurnCancellation(sessionId: string, turnId: string): number {
+    const owner = this.db
+      .prepare(`UPDATE session_turn_attempts SET status='cancelling'
+      WHERE session_id=? AND turn_id=? AND status IN ('waiting','running','interrupted','cancelling')
+      AND attempt_epoch=(SELECT MAX(attempt_epoch) FROM session_turn_attempts WHERE session_id=? AND turn_id=?)
+      RETURNING attempt_epoch`)
+      .get(sessionId, turnId, sessionId, turnId);
+    if (!owner) throw new Error("No current Turn attempt to cancel");
+    return Number(owner.attempt_epoch);
+  }
+
   settlePhysicalTurnAttempt(
     sessionId: string,
     turnId: string,
@@ -761,7 +579,7 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
       .prepare(`UPDATE session_turn_attempts
         SET status=?,error_json=?,ended_at=?
         WHERE session_id=? AND turn_id=? AND attempt_epoch=?
-          AND status IN ('preparing','running','waiting','cancelling')`)
+          AND status='running'`)
       .run(input.status, error, new Date().toISOString(), sessionId, turnId, attemptEpoch);
     if (updated.changes !== 1) throw new Error("Runtime Turn attempt settlement lost ownership");
   }
@@ -773,36 +591,30 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
         .prepare(`SELECT attempt_epoch,status,settings_revision FROM session_turn_attempts
           WHERE session_id=? AND turn_id=? ORDER BY attempt_epoch DESC LIMIT 1`)
         .get(input.sessionId, input.turnId);
-      if (
-        !owner ||
-        Number(owner.attempt_epoch) !== input.attemptEpoch ||
-        !["preparing", "running"].includes(String(owner.status))
-      ) {
+      if (!owner || Number(owner.attempt_epoch) !== input.attemptEpoch || owner.status !== "running") {
         throw new Error("Runtime recovery boundary lost physical Turn ownership");
       }
-      const session = this.db.prepare("SELECT next_commit_position FROM sessions WHERE id=?").get(input.sessionId);
-      const commitPosition = Number(session?.next_commit_position ?? 0) - 1;
+      const commitPosition = input.historyRevision - 1;
       if (commitPosition < 0) throw new Error("Runtime recovery boundary requires a committed Session state");
-      const value = {
-        ...input,
-        commitPosition,
-      };
       this.db
         .prepare(`INSERT INTO session_turn_recovery_boundaries(
-          session_id,turn_id,attempt_epoch,boundary_ordinal,model_run_id,commit_position,settings_revision,
+          session_id,turn_id,attempt_epoch,model_run_id,commit_position,settings_revision,
           history_revision,history_digest,instruction_digest,tool_catalog_digest,workspace_digest,
           compactor_version,remote_binding_json,snapshot_json,created_at
-        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(session_id,turn_id) DO UPDATE SET
+          attempt_epoch=excluded.attempt_epoch,model_run_id=excluded.model_run_id,commit_position=excluded.commit_position,settings_revision=excluded.settings_revision,
+          history_revision=excluded.history_revision,history_digest=excluded.history_digest,instruction_digest=excluded.instruction_digest,tool_catalog_digest=excluded.tool_catalog_digest,workspace_digest=excluded.workspace_digest,
+          compactor_version=excluded.compactor_version,remote_binding_json=excluded.remote_binding_json,snapshot_json=excluded.snapshot_json,created_at=excluded.created_at`)
         .run(
           input.sessionId,
           input.turnId,
           input.attemptEpoch,
-          input.stepIndex,
           input.modelRunId,
           commitPosition,
-          value.settingsRevision,
+          input.settingsRevision,
           input.historyRevision,
-          input.sourceHistoryDigest,
+          input.historyDigest,
           input.instructionDigest,
           input.toolCatalogDigest,
           input.workspaceDigest,
@@ -821,7 +633,7 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
   latestTurnRecoveryBoundary(sessionId: string, turnId: string): LocalTurnRecoveryBoundary | null {
     const row = this.db
       .prepare(`SELECT * FROM session_turn_recovery_boundaries
-        WHERE session_id=? AND turn_id=? ORDER BY attempt_epoch DESC,boundary_ordinal DESC LIMIT 1`)
+        WHERE session_id=? AND turn_id=?`)
       .get(sessionId, turnId);
     return row ? this.recoveryBoundary(row) : null;
   }
@@ -831,12 +643,10 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
       sessionId: String(row.session_id),
       turnId: String(row.turn_id),
       attemptEpoch: Number(row.attempt_epoch),
-      stepIndex: Number(row.boundary_ordinal),
       settingsRevision: Number(row.settings_revision),
       modelRunId: row.model_run_id == null ? null : String(row.model_run_id),
       historyRevision: Number(row.history_revision),
-      sourceHistoryRevision: Number(row.history_revision),
-      sourceHistoryDigest: String(row.history_digest),
+      historyDigest: String(row.history_digest),
       instructionDigest: String(row.instruction_digest),
       toolCatalogDigest: String(row.tool_catalog_digest),
       workspaceDigest: String(row.workspace_digest),
@@ -847,60 +657,54 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
   }
 
   /** Fence the crashed Desktop writer and install one replacement physical
-   * owner. Logical recovery still re-enters SessionProgram. */
+   * owner. Logical recovery re-enters the shared SessionExecution. */
   claimRecoveryAttempt(input: {
     readonly sessionId: string;
     readonly turnId: string;
-    readonly settingsRevision: number;
-    readonly workspaceGeneration: string;
     readonly startedAt: string;
-  }): RecoveryClaim<number, { readonly boundary: LocalTurnRecoveryBoundary }> {
+  }): RecoveryClaim<number, { readonly boundary: TurnRecovery<LocalTurnRecoveryBoundary> }> {
     this.db.exec("BEGIN IMMEDIATE");
     try {
       const row = this.db
-        .prepare(`SELECT attempt_epoch AS epoch,status,error_json,settings_revision,recovery_snapshot_json FROM session_turn_attempts
-          WHERE session_id=? AND turn_id=? ORDER BY attempt_epoch DESC LIMIT 1`)
+        .prepare(`SELECT a.attempt_epoch AS epoch,a.status,a.error_json,a.settings_revision,t.status AS turn_status,s.next_commit_position
+        FROM session_turn_attempts a JOIN session_turns t ON t.session_id=a.session_id AND t.id=a.turn_id JOIN sessions s ON s.id=a.session_id
+        WHERE a.session_id=? AND a.turn_id=? ORDER BY a.attempt_epoch DESC LIMIT 1`)
         .get(input.sessionId, input.turnId);
       if (!row) throw new Error("Turn has no physical owner");
+      if (row.turn_status !== "running") {
+        this.db.exec("COMMIT");
+        return { state: "stable" };
+      }
       const previous = Number(row.epoch);
-      const boundaryRow = this.db
-        .prepare(`SELECT * FROM session_turn_recovery_boundaries
-          WHERE session_id=? AND turn_id=? AND attempt_epoch=?
-          ORDER BY boundary_ordinal DESC LIMIT 1`)
-        .get(input.sessionId, input.turnId, previous);
+      const boundary = this.latestTurnRecoveryBoundary(input.sessionId, input.turnId);
+      const admitted = boundary
+        ? undefined
+        : this.db
+            .prepare(
+              "SELECT recovery_snapshot_json FROM session_turn_attempts WHERE session_id=? AND turn_id=? ORDER BY attempt_epoch LIMIT 1",
+            )
+            .get(input.sessionId, input.turnId);
       const interruptionCount = this.db
         .prepare(`SELECT COUNT(*) AS value FROM session_turn_attempts
           WHERE session_id=? AND turn_id=? AND status='interrupted'`)
         .get(input.sessionId, input.turnId);
-      const provisional =
-        !boundaryRow && row.recovery_snapshot_json
-          ? (() => {
-              const projection = this.loadProjection(input.sessionId);
-              return {
-                sessionId: input.sessionId,
-                turnId: input.turnId,
-                attemptEpoch: previous,
-                stepIndex: -1,
-                settingsRevision: Number(row.settings_revision),
-                modelRunId: null,
-                historyRevision: projection.position,
-                sourceHistoryRevision: projection.position,
-                sourceHistoryDigest: sessionModelHistoryDigest(projection.view),
-                instructionDigest: "",
-                toolCatalogDigest: "",
-                workspaceDigest: input.workspaceGeneration,
-                compactorVersion: RUNTIME_CONTEXT_PROJECTION_VERSION,
-                remoteBinding: null,
-                snapshot: JSON.parse(String(row.recovery_snapshot_json)) as PersistedTurnRecoverySnapshot,
-                provisional: true as const,
-              };
-            })()
-          : null;
+      const provisional = admitted?.recovery_snapshot_json
+        ? {
+            sessionId: input.sessionId,
+            turnId: input.turnId,
+            attemptEpoch: previous,
+            settingsRevision: Number(row.settings_revision),
+            modelRunId: null,
+            historyRevision: Number(row.next_commit_position),
+            snapshot: JSON.parse(String(admitted.recovery_snapshot_json)) as PersistedTurnRecoverySnapshot,
+            provisional: true as const,
+          }
+        : null;
       const classification = SessionRecovery.classify({
         status: String(row.status),
         interruptedAttempts: Number(interruptionCount?.value ?? 0),
         previousError: row.error_json ? JSON.parse(String(row.error_json)) : null,
-        boundary: boundaryRow ? this.recoveryBoundary(boundaryRow) : provisional,
+        boundary: boundary ?? provisional,
         turnId: input.turnId,
         view: row.status === "waiting" ? this.loadProjection(input.sessionId).view : undefined,
       });
@@ -921,11 +725,11 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
         this.db.exec("COMMIT");
         return { ...classification, token: previous };
       }
-      const boundary = classification.boundary;
+      const recovered = classification.boundary;
       this.db
         .prepare(`UPDATE session_turn_attempts SET status='interrupted',ended_at=?,
           error_json=? WHERE session_id=? AND turn_id=? AND attempt_epoch=?
-          AND status IN ('preparing','running','waiting','cancelling')`)
+          AND status='running'`)
         .run(
           input.startedAt,
           JSON.stringify({ code: "ATTEMPT_INTERRUPTED", message: "Desktop process restarted" }),
@@ -936,37 +740,18 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
       const attemptEpoch = previous + 1;
       this.db
         .prepare(`INSERT INTO session_turn_attempts
-          (session_id,turn_id,attempt_epoch,operation,owner_token,history_revision,
-           settings_revision,next_settings_revision,workspace_generation,recovery_snapshot_json,status,error_json,started_at,ended_at)
-          VALUES(?,?,?,?,?,?,?,?,?,?,? ,NULL,?,NULL)`)
+          (session_id,turn_id,attempt_epoch,operation,history_revision,settings_revision,status,started_at)
+          VALUES(?,?,?,'recovery',?,?,'running',?)`)
         .run(
           input.sessionId,
           input.turnId,
           attemptEpoch,
-          "recovery",
-          randomUUID(),
-          boundary.historyRevision,
-          boundary.settingsRevision,
-          input.settingsRevision,
-          input.workspaceGeneration,
-          JSON.stringify(boundary.snapshot),
-          "running",
+          recovered.historyRevision,
+          recovered.settingsRevision,
           input.startedAt,
         );
-      if (boundaryRow)
-        this.db
-          .prepare(`INSERT INTO session_turn_recovery_boundaries(
-          session_id,turn_id,attempt_epoch,boundary_ordinal,model_run_id,commit_position,settings_revision,
-          history_revision,history_digest,instruction_digest,tool_catalog_digest,workspace_digest,
-          compactor_version,remote_binding_json,snapshot_json,created_at
-        ) SELECT session_id,turn_id,?,-1,model_run_id,commit_position,settings_revision,
-          history_revision,history_digest,instruction_digest,tool_catalog_digest,workspace_digest,
-          compactor_version,remote_binding_json,snapshot_json,?
-          FROM session_turn_recovery_boundaries
-          WHERE session_id=? AND turn_id=? AND attempt_epoch=? AND boundary_ordinal=?`)
-          .run(attemptEpoch, input.startedAt, input.sessionId, input.turnId, previous, boundary.stepIndex);
       this.db.exec("COMMIT");
-      return { state: "claimed", token: attemptEpoch, boundary: { ...boundary, attemptEpoch, stepIndex: -1 } };
+      return { state: "claimed", token: attemptEpoch, boundary: recovered };
     } catch (error) {
       this.db.exec("ROLLBACK");
       throw error;
@@ -977,180 +762,203 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
     sessionId: string,
     expectedPosition: number,
     submitted: RuntimeSessionCommit,
-    turnAttempt?:
-      | { readonly type: "start"; readonly attempt: RuntimeTurnAttemptRecord }
-      | { readonly type: "settle"; readonly settlement: RuntimeTurnAttemptSettlement }
-      | { readonly type: "write"; readonly ownership: RuntimeTurnAttemptOwnership }
-      | { readonly type: "interrupted"; readonly ownership: RuntimeTurnAttemptOwnership }
-      | {
-          readonly type: "checkpoint";
-          readonly input: RuntimeContextCheckpointRecord;
-        },
+    turnAttempt?: RuntimeCommitGuard,
   ): Promise<AppendCommitResult<SessionView>> {
-    const commit = prepareJournalCommit(submitted);
+    const delivery = turnAttempt?.type === "write" ? turnAttempt.delivery : undefined;
     this.db.exec("BEGIN IMMEDIATE");
+    let source, mailbox;
     try {
-      const duplicate = this.db
-        .prepare("SELECT digest FROM session_commits WHERE session_id=? AND commit_id=?")
-        .get(sessionId, commit.commitId);
-      if (duplicate?.digest === commit.digest) {
-        const projection = this.loadProjection(sessionId);
-        this.db.exec("COMMIT");
-        return { type: "already-committed", projection };
-      }
-      const session = this.db
-        .prepare("SELECT next_commit_position, CAST(rowid AS TEXT) AS incarnation FROM sessions WHERE id=?")
-        .get(sessionId);
-      if (!session) throw new Error(`Runtime Session ${sessionId} does not exist`);
-      const position = Number(session.next_commit_position);
-      if (position !== expectedPosition)
-        throw new RuntimeSessionPositionConflictError(sessionId, expectedPosition, position);
-      if (duplicate) throw new Error("Runtime Session commit identity conflict");
-      if (turnAttempt?.type === "write") {
-        const owner = this.db
-          .prepare(`SELECT attempt_epoch,status FROM session_turn_attempts
-            WHERE session_id=? AND turn_id=? ORDER BY attempt_epoch DESC LIMIT 1`)
-          .get(sessionId, turnAttempt.ownership.turnId);
-        if (
-          !owner ||
-          Number(owner.attempt_epoch) !== turnAttempt.ownership.attemptEpoch ||
-          !["preparing", "running"].includes(String(owner.status))
-        ) {
-          throw new Error("Runtime semantic write lost physical Turn ownership");
-        }
-      }
-      if (turnAttempt?.type === "interrupted") {
-        const owner = this.db
-          .prepare(`SELECT attempt_epoch,status FROM session_turn_attempts
-            WHERE session_id=? AND turn_id=? ORDER BY attempt_epoch DESC LIMIT 1`)
-          .get(sessionId, turnAttempt.ownership.turnId);
-        if (
-          !owner ||
-          Number(owner.attempt_epoch) !== turnAttempt.ownership.attemptEpoch ||
-          String(owner.status) !== "interrupted"
-        ) {
-          throw new RuntimeTurnAttemptOwnershipConflictError(
-            sessionId,
-            turnAttempt.ownership,
-            "interrupted-terminalization",
-          );
-        }
-      }
-      const context = SessionProjectionContext.open(this, sessionId);
-      const incarnation = String(session.incarnation);
-      const previous = this.readView(context, incarnation, position);
-      const { view, tables } = projectSessionCommit(sessionId, previous, commit.line);
-      this.db
-        .prepare(
-          `INSERT INTO session_commits(session_id,position,commit_id,digest,line_json,committed_at) VALUES(?,?,?,?,?,?)`,
-        )
-        .run(sessionId, position, commit.commitId, commit.digest, JSON.stringify(commit.line), commit.line.at);
-      this.writeProjection(sessionId, tables, commit.line.at);
-      if (turnAttempt?.type === "start") {
-        const attempt = turnAttempt.attempt;
-        if (attempt.operation === "interaction-response") {
-          throw new Error("Desktop Interaction responses require a live or recovered physical owner");
-        }
-        this.db
-          .prepare(`INSERT INTO session_turn_attempts
-            (session_id,turn_id,attempt_epoch,operation,owner_token,history_revision,
-             settings_revision,next_settings_revision,workspace_generation,recovery_snapshot_json,status,error_json,started_at,ended_at)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?,NULL,?,NULL)`)
-          .run(
-            sessionId,
-            attempt.turnId,
-            attempt.attemptEpoch,
-            attempt.operation,
-            attempt.ownerToken,
-            attempt.historyRevision,
-            attempt.settingsRevision,
-            attempt.nextSettingsRevision,
-            attempt.workspaceGeneration,
-            attempt.recoverySnapshot ? JSON.stringify(attempt.recoverySnapshot) : null,
-            attempt.status,
-            attempt.startedAt,
-          );
-      } else if (turnAttempt?.type === "settle") {
-        const settlement = turnAttempt.settlement;
-        const updated = this.db
-          .prepare(`UPDATE session_turn_attempts
-            SET status=?,error_json=?,ended_at=?
-            WHERE session_id=? AND turn_id=? AND attempt_epoch=?
-              AND status IN ('preparing','running','waiting','cancelling')
-              AND attempt_epoch = (SELECT MAX(attempt_epoch) FROM session_turn_attempts WHERE session_id=? AND turn_id=?)`)
-          .run(
-            settlement.status,
-            settlement.error === undefined ? null : JSON.stringify(settlement.error),
-            settlement.endedAt,
-            sessionId,
-            settlement.turnId,
-            settlement.attemptEpoch,
-            sessionId,
-            settlement.turnId,
-          );
-        if (updated.changes !== 1)
-          throw new RuntimeTurnAttemptOwnershipConflictError(sessionId, settlement, "active-write");
-      } else if (turnAttempt?.type === "checkpoint") {
-        const { binding, changeId, checkpoint, coveredTurnId } = turnAttempt.input;
-        const owner = this.db
-          .prepare(`SELECT attempt_epoch,status FROM session_turn_attempts
-            WHERE session_id=? AND turn_id=? ORDER BY attempt_epoch DESC LIMIT 1`)
-          .get(sessionId, turnAttempt.input.turnId);
-        if (
-          !owner ||
-          Number(owner.attempt_epoch) !== turnAttempt.input.turnAttemptEpoch ||
-          !["preparing", "running"].includes(String(owner.status))
-        ) {
-          throw new Error("Runtime context checkpoint lost physical Turn ownership");
-        }
-        const nextRevision = (checkpoint.expectedRevision ?? 0) + 1;
-        const values = [
-          nextRevision,
-          changeId,
-          coveredTurnId,
-          binding.sourceHistoryRevision,
-          binding.sourceHistoryDigest,
-          binding.instructionDigest,
-          binding.toolCatalogDigest,
-          binding.workspaceDigest,
-          binding.compactorVersion,
-          JSON.stringify({
-            coveredThroughMessageId: checkpoint.coveredThroughMessageId,
-            state: checkpoint.state,
-          }),
-          checkpoint.estimatedTokens,
-          commit.line.at,
-          sessionId,
-        ] as const;
-        if (checkpoint.expectedRevision == null) {
-          this.db
-            .prepare(`INSERT INTO session_context_checkpoints
-              (revision,context_change_id,covered_turn_id,source_history_revision,source_history_digest,
-               instruction_digest,tool_catalog_digest,workspace_digest,compactor_version,remote_binding_json,
-               state_json,estimated_tokens,created_at,session_id)
-              VALUES(?,?,?,?,?,?,?,?,?,NULL,?,?,?,?)`)
-            .run(...values);
-        } else {
-          const updated = this.db
-            .prepare(`UPDATE session_context_checkpoints SET
-              revision=?,context_change_id=?,covered_turn_id=?,source_history_revision=?,source_history_digest=?,
-              instruction_digest=?,tool_catalog_digest=?,workspace_digest=?,compactor_version=?,remote_binding_json=NULL,
-              state_json=?,estimated_tokens=?,created_at=? WHERE session_id=? AND revision=?`)
-            .run(...values, checkpoint.expectedRevision);
-          if (updated.changes !== 1) throw new Error("local context checkpoint revision conflict");
-        }
+      source = this.appendLine(sessionId, expectedPosition, submitted, turnAttempt);
+      if (delivery) {
+        mailbox = this.appendLine(delivery.sessionId, delivery.expectedPosition, delivery.commit);
+        if (mailbox.type !== "committed" || source.type !== "committed")
+          throw new Error("Mailbox receipt conflicts with committed delivery");
       }
       this.db.exec("COMMIT");
-      const projection = context.publish(incarnation, view);
-      this.committed.dispatchEvent(new Event(sessionId));
-      return {
-        type: "committed",
-        projection,
-      };
     } catch (error) {
       this.db.exec("ROLLBACK");
       throw error;
     }
+    if (source.type === "already-committed") return { type: source.type, projection: this.loadProjection(sessionId) };
+    const projection = source.publish();
+    if (mailbox && delivery) {
+      mailbox.publish();
+      this.committed.dispatchEvent(new Event(delivery.sessionId));
+    }
+    this.committed.dispatchEvent(new Event(sessionId));
+    return { type: "committed", projection };
+  }
+
+  private appendLine(
+    sessionId: string,
+    expectedPosition: number,
+    submitted: RuntimeSessionCommit,
+    turnAttempt?: RuntimeCommitGuard,
+  ) {
+    const commit = prepareJournalCommit(submitted);
+    const duplicate = this.db
+      .prepare("SELECT digest FROM session_commits WHERE session_id=? AND commit_id=?")
+      .get(sessionId, commit.commitId);
+    if (duplicate?.digest === commit.digest) {
+      return { type: "already-committed" as const };
+    }
+    const session = this.db
+      .prepare("SELECT next_commit_position, CAST(rowid AS TEXT) AS incarnation FROM sessions WHERE id=?")
+      .get(sessionId);
+    if (!session) throw new Error(`Runtime Session ${sessionId} does not exist`);
+    const position = Number(session.next_commit_position);
+    if (position !== expectedPosition)
+      throw new RuntimeSessionPositionConflictError(sessionId, expectedPosition, position);
+    if (duplicate) throw new Error("Runtime Session commit identity conflict");
+    if (turnAttempt?.type === "write") {
+      const owner = this.db
+        .prepare(`SELECT attempt_epoch,status FROM session_turn_attempts
+            WHERE session_id=? AND turn_id=? ORDER BY attempt_epoch DESC LIMIT 1`)
+        .get(sessionId, turnAttempt.ownership.turnId);
+      if (!owner || Number(owner.attempt_epoch) !== turnAttempt.ownership.attemptEpoch || owner.status !== "running") {
+        throw new Error("Runtime semantic write lost physical Turn ownership");
+      }
+    }
+    if (turnAttempt?.type === "interrupted") {
+      const owner = this.db
+        .prepare(`SELECT attempt_epoch,status FROM session_turn_attempts
+            WHERE session_id=? AND turn_id=? ORDER BY attempt_epoch DESC LIMIT 1`)
+        .get(sessionId, turnAttempt.ownership.turnId);
+      if (
+        !owner ||
+        Number(owner.attempt_epoch) !== turnAttempt.ownership.attemptEpoch ||
+        String(owner.status) !== "interrupted"
+      ) {
+        throw new RuntimeTurnAttemptOwnershipConflictError(
+          sessionId,
+          turnAttempt.ownership,
+          "interrupted-terminalization",
+        );
+      }
+    }
+    const context = SessionProjectionContext.open(this, sessionId);
+    const incarnation = String(session.incarnation);
+    const previous = this.readView(context, incarnation, position);
+    const { view, tables, responseOwner } = projectSessionCommit(
+      sessionId,
+      previous,
+      commit.line,
+      turnAttempt?.type === "checkpoint" ? turnAttempt.checkpoint : undefined,
+    );
+    if (responseOwner) {
+      const { turnId, liveEpoch } = responseOwner;
+      const owner = this.db
+        .prepare(
+          "SELECT attempt_epoch,status FROM session_turn_attempts WHERE session_id=? AND turn_id=? ORDER BY attempt_epoch DESC LIMIT 1",
+        )
+        .get(sessionId, turnId);
+      if (
+        !owner ||
+        !["running", "waiting"].includes(String(owner.status)) ||
+        (liveEpoch !== undefined && (owner.status !== "running" || Number(owner.attempt_epoch) !== liveEpoch))
+      ) {
+        throw new RuntimeTurnAttemptOwnershipConflictError(
+          sessionId,
+          { turnId, attemptEpoch: liveEpoch ?? Number(owner?.attempt_epoch) },
+          "active-write",
+        );
+      }
+    }
+    this.db
+      .prepare(
+        `INSERT INTO session_commits(session_id,position,commit_id,digest,line_json,committed_at) VALUES(?,?,?,?,?,?)`,
+      )
+      .run(sessionId, position, commit.commitId, commit.digest, JSON.stringify(commit.line), commit.line.at);
+    this.writeProjection(sessionId, tables, commit.line.at);
+    if (turnAttempt?.type === "start") {
+      const attempt = turnAttempt.attempt;
+      this.db
+        .prepare(`INSERT INTO session_turn_attempts
+            (session_id,turn_id,attempt_epoch,operation,history_revision,settings_revision,recovery_snapshot_json,status,started_at)
+            VALUES(?,?,?,?,?,?,?,?,?)`)
+        .run(
+          sessionId,
+          attempt.turnId,
+          attempt.attemptEpoch,
+          attempt.operation,
+          attempt.historyRevision,
+          attempt.settingsRevision,
+          attempt.recoverySnapshot ? JSON.stringify(attempt.recoverySnapshot) : null,
+          attempt.status,
+          attempt.startedAt,
+        );
+    } else if (turnAttempt?.type === "settle") {
+      const settlement = turnAttempt.settlement;
+      const updated = this.db
+        .prepare(`UPDATE session_turn_attempts
+            SET status=?,error_json=?,ended_at=?
+            WHERE session_id=? AND turn_id=? AND attempt_epoch=?
+              AND (status='running' OR (status='cancelling' AND ?='cancelled'))
+              AND attempt_epoch = (SELECT MAX(attempt_epoch) FROM session_turn_attempts WHERE session_id=? AND turn_id=?)`)
+        .run(
+          settlement.status,
+          settlement.error === undefined ? null : JSON.stringify(settlement.error),
+          settlement.endedAt,
+          sessionId,
+          settlement.turnId,
+          settlement.attemptEpoch,
+          settlement.status,
+          sessionId,
+          settlement.turnId,
+        );
+      if (updated.changes !== 1)
+        throw new RuntimeTurnAttemptOwnershipConflictError(sessionId, settlement, "active-write");
+    } else if (turnAttempt?.type === "checkpoint") {
+      const { binding, changeId, checkpoint, coveredTurnId } = turnAttempt.checkpoint;
+      const owner = this.db
+        .prepare(`SELECT attempt_epoch,status FROM session_turn_attempts
+            WHERE session_id=? AND turn_id=? ORDER BY attempt_epoch DESC LIMIT 1`)
+        .get(sessionId, turnAttempt.checkpoint.turnId);
+      if (
+        !owner ||
+        Number(owner.attempt_epoch) !== turnAttempt.checkpoint.turnAttemptEpoch ||
+        owner.status !== "running"
+      ) {
+        throw new Error("Runtime context checkpoint lost physical Turn ownership");
+      }
+      const nextRevision = (checkpoint.expectedRevision ?? 0) + 1;
+      const values = [
+        nextRevision,
+        changeId,
+        coveredTurnId,
+        binding.sourceHistoryRevision,
+        binding.sourceHistoryDigest,
+        binding.instructionDigest,
+        binding.toolCatalogDigest,
+        binding.workspaceDigest,
+        binding.compactorVersion,
+        JSON.stringify({
+          coveredThroughMessageId: checkpoint.coveredThroughMessageId,
+          state: checkpoint.state,
+        }),
+        checkpoint.estimatedTokens,
+        commit.line.at,
+        sessionId,
+      ] as const;
+      if (checkpoint.expectedRevision == null) {
+        this.db
+          .prepare(`INSERT INTO session_context_checkpoints
+              (revision,context_change_id,covered_turn_id,source_history_revision,source_history_digest,
+               instruction_digest,tool_catalog_digest,workspace_digest,compactor_version,remote_binding_json,
+               state_json,estimated_tokens,created_at,session_id)
+              VALUES(?,?,?,?,?,?,?,?,?,NULL,?,?,?,?)`)
+          .run(...values);
+      } else {
+        const updated = this.db
+          .prepare(`UPDATE session_context_checkpoints SET
+              revision=?,context_change_id=?,covered_turn_id=?,source_history_revision=?,source_history_digest=?,
+              instruction_digest=?,tool_catalog_digest=?,workspace_digest=?,compactor_version=?,remote_binding_json=NULL,
+              state_json=?,estimated_tokens=?,created_at=? WHERE session_id=? AND revision=?`)
+          .run(...values, checkpoint.expectedRevision);
+        if (updated.changes !== 1) throw new Error("local context checkpoint revision conflict");
+      }
+    }
+    return { type: "committed" as const, publish: () => context.publish(incarnation, view) };
   }
 
   settings(id: string, revision?: number): RuntimeSessionSettings & { revision: number } {
@@ -1173,13 +981,6 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
       reasoningEffort: row.reasoning_effort == null ? null : String(row.reasoning_effort),
       authorizationMode: row.authorization_mode as RuntimeSessionSettings["authorizationMode"],
     };
-  }
-
-  nextAttemptEpoch(id: string, turnId: string): number {
-    const row = this.db
-      .prepare("SELECT max(attempt_epoch) AS epoch FROM session_turn_attempts WHERE session_id=? AND turn_id=?")
-      .get(id, turnId);
-    return row?.epoch == null ? 0 : Number(row.epoch) + 1;
   }
 
   loadProjection(sessionId: string, beforePosition?: number): RuntimeSessionProjection<SessionView> {

@@ -1,5 +1,5 @@
 // Resolve the language ID without loading its grammar.
-export const CODEX_EXTENSIONS_BY_LANGUAGE = {
+export const EXTENSIONS_BY_LANGUAGE = {
   bash: ["sh", "zsh", "bash"],
   c: ["c"],
   cmd: ["bat", "cmd"],
@@ -36,11 +36,11 @@ export const CODEX_EXTENSIONS_BY_LANGUAGE = {
   yaml: ["yml", "yaml"],
 } as const;
 
-export type CodexLanguageId = keyof typeof CODEX_EXTENSIONS_BY_LANGUAGE | "makefile";
+export type LanguageId = keyof typeof EXTENSIONS_BY_LANGUAGE | "makefile";
 
-const LANGUAGE_BY_EXTENSION = new Map<string, CodexLanguageId>(
-  Object.entries(CODEX_EXTENSIONS_BY_LANGUAGE).flatMap(([languageId, extensions]) =>
-    extensions.map((extension) => [extension, languageId as CodexLanguageId]),
+const LANGUAGE_BY_EXTENSION = new Map<string, LanguageId>(
+  Object.entries(EXTENSIONS_BY_LANGUAGE).flatMap(([languageId, extensions]) =>
+    extensions.map((extension) => [extension, languageId as LanguageId]),
   ),
 );
 
@@ -50,7 +50,7 @@ export function getFileExtension(filePath: string): string | null {
   return dot > 0 ? (fileName?.slice(dot + 1).toLowerCase() ?? null) : null;
 }
 
-export function getCodexLanguageId(filePath: string): CodexLanguageId | null {
+export function getLanguageId(filePath: string): LanguageId | null {
   const normalizedPath = filePath.toLowerCase();
   if (/(^|[/\\])makefile$/.test(normalizedPath)) return "makefile";
   if (/(^|[/\\])(containerfile|dockerfile)$/.test(normalizedPath)) return "dockerfile";

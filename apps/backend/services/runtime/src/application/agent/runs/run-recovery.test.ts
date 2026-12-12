@@ -43,7 +43,6 @@ const capabilities: TurnCapabilities = {
 const boundary: TurnRecoveryBoundary = {
   runId: "run",
   attemptEpoch: 2n,
-  stepIndex: -1,
   sessionId: "session",
   historyRevision: 7,
   settingsRevision: 3n,
@@ -262,16 +261,13 @@ test("recovery fails closed when non-secret context capabilities drift", async (
   assert.equal(state().executed, 0);
 });
 
-test("direct Turn wake reconciles the old workspace before resuming the replacement owner", async () => {
+test("direct Turn wake resumes only the admitted replacement owner", async () => {
   const order: string[] = [];
   const claimed = recovery();
   await wakeSessionTurn("run", {} as ToolCatalog, {
     claim: async () => {
       order.push("claim");
       return claimed;
-    },
-    reconcileSandboxes: async () => {
-      order.push("reconcile");
     },
     prepare: async (value) => {
       order.push("prepare");
@@ -282,7 +278,7 @@ test("direct Turn wake reconciles the old workspace before resuming the replacem
     },
     settleInterrupted: async () => assert.fail("claimed recovery must not settle"),
   });
-  assert.deepEqual(order, ["claim", "reconcile", "prepare", "resume"]);
+  assert.deepEqual(order, ["claim", "prepare", "resume"]);
 });
 
 test("production recovery fails closed without a renewed upper-host capability", async () => {
@@ -311,97 +307,24 @@ test("response drain failure terminalizes and releases the recovered attempt", a
   assert.equal(state().released, 1);
 });
 
-test("Interaction response dispatches the atomically admitted physical attempt", async () => {
-  let dispatched: CloudRecoveryClaim | undefined;
-  const deps: InteractionResponseRunDependencies = {
-    submit: async () => ({
-      admitted: true,
-      outcome: "applied",
-      response_id: "response",
-      revision: 8,
-      token: recovery().token,
-    }),
-    loadRecovery: async () => recovery(),
-    dispatch: (claimed) => {
-      dispatched = claimed;
-    },
-    fail: async () => assert.fail("admitted response must not fail"),
-    release: async () => assert.fail("admitted response must retain its lease for execution"),
-  };
-  const result = await createInteractionResponse(
-    "session",
-    { interactionId: "interaction", subjectRevision: 1, idempotencyKey: "response" },
-    { principal: { type: "user", id: "user" }, channel: "chat" },
-    {} as ToolCatalog,
-    deps,
-  );
-  assert.deepEqual(result, { outcome: "applied", response_id: "response", revision: 8 });
-  assert.equal(dispatched?.state, "claimed");
-});
-
-test("duplicate Interaction response returns the same result without scheduling a terminal attempt", async () => {
-  let loads = 0;
-  const deps: InteractionResponseRunDependencies = {
-    submit: async () => ({
-      admitted: false,
-      outcome: "applied",
-      response_id: "response",
-      revision: 8,
-      token: recovery().token,
-    }),
-    loadRecovery: async () => {
-      loads++;
-      return recovery();
-    },
-    dispatch: () => assert.fail("terminal duplicate must not dispatch"),
-    fail: async () => assert.fail("terminal duplicate must not fail"),
-    release: async () => assert.fail("terminal duplicate must not release"),
-  };
-  assert.deepEqual(
-    await createInteractionResponse(
+test("only a newly resolved Interaction wakes the Session, even when scheduling fails", async () => {
+  for (const wake of [true, false]) {
+    const scheduled: string[] = [];
+    const deps: InteractionResponseRunDependencies = {
+      submit: async () => ({ wake, outcome: "applied", response_id: "response", revision: 8 }),
+      async wake(sessionId) {
+        scheduled.push(sessionId);
+        throw new Error("scheduler unavailable");
+      },
+    };
+    const response = await createInteractionResponse(
       "session",
       { interactionId: "interaction", subjectRevision: 1, idempotencyKey: "response" },
       { principal: { type: "user", id: "user" }, channel: "chat" },
       {} as ToolCatalog,
       deps,
-    ),
-    { outcome: "applied", response_id: "response", revision: 8 },
-  );
-  assert.equal(loads, 0);
-});
-
-test("Interaction scheduling failure terminalizes and releases the admitted attempt", async () => {
-  let failed = 0;
-  let released = 0;
-  const deps: InteractionResponseRunDependencies = {
-    submit: async () => ({
-      admitted: true,
-      outcome: "applied",
-      response_id: "response",
-      revision: 8,
-      token: recovery().token,
-    }),
-    loadRecovery: async () => {
-      throw new Error("scheduler unavailable");
-    },
-    dispatch: () => assert.fail("failed recovery load must not dispatch"),
-    fail: async () => {
-      failed++;
-    },
-    release: async () => {
-      released++;
-    },
-  };
-  await assert.rejects(
-    createInteractionResponse(
-      "session",
-      { interactionId: "interaction", subjectRevision: 1, idempotencyKey: "response" },
-      { principal: { type: "user", id: "user" }, channel: "chat" },
-      {} as ToolCatalog,
-      deps,
-    ),
-    /scheduler unavailable/,
-  );
-  assert.equal(failed, 1);
-  assert.equal(released, 1);
+    );
+    assert.deepEqual(response, { outcome: "applied", response_id: "response", revision: 8 });
+    assert.deepEqual(scheduled, wake ? ["session"] : []);
+  }
 });

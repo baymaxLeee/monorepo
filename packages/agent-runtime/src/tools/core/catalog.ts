@@ -10,10 +10,10 @@ import {
   type WebSearchInput,
   type WebSearchOutput,
 } from "../research/web.js";
+import { AgentToolRegistry } from "../router.js";
+import type { ToolRoutingMode } from "../router.js";
 import { resolveSkills, type SkillSource } from "../skills/loader.js";
-import { manifestsToTools, withToolExposure } from "./manifest.js";
-import { AgentToolRegistry } from "./registry.js";
-import type { ToolRoutingMode } from "./registry.js";
+import { withToolExposure } from "./manifest.js";
 import type { AgentToolManifest } from "./types.js";
 
 export interface PortableToolBindings<CONTEXT extends Record<string, unknown>> {
@@ -39,12 +39,7 @@ export function createPortableToolRegistry<CONTEXT extends Record<string, unknow
 }: PortableToolBindings<CONTEXT>) {
   const webSearchManifest = createWebSearchManifest(webSearch);
   const webFetchManifest = createWebFetchManifest(resources);
-  const researchTools = manifestsToTools([webSearchManifest, webFetchManifest]);
   const skills = resolveSkills(skillSource);
-
-  if (!researchTools.web_search || !researchTools.web_fetch) {
-    throw new Error("portable research tools are unavailable");
-  }
   return {
     manifests: [
       webSearchManifest,

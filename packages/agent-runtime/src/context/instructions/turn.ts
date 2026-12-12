@@ -4,7 +4,6 @@ import { buildInstructionPlan, type InstructionPlanInput, type TurnInstructionSn
 export interface InstructionRecoveryBoundary {
   readonly snapshot: { readonly execution: { readonly instructions: TurnInstructionSnapshot | null } };
   readonly instructionDigest: string;
-  readonly provisional?: true;
 }
 
 /** The first complete boundary freezes product policy. Provider, skill, memory and
@@ -16,7 +15,7 @@ export function prepareTurnInstructions(
 ) {
   const start = new Date(startedAt);
   const plan = buildInstructionPlan({ ...input, input: { ...input.input, now: start } });
-  if (!boundary || boundary.provisional) {
+  if (!boundary) {
     return { text: plan.render(), snapshot: plan.snapshot() };
   }
   const stored = boundary.snapshot.execution.instructions;

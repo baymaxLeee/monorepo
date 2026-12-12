@@ -15,7 +15,7 @@ Web 请求从 Platform 经过 Gateway 进入产品服务。以对话为例，Cha
 ## 架构决策入口
 
 - [服务与代码边界](../ADR/architecture.md)：分层、共享、事务和显式 binding。
-- [Agent 与上下文](../ADR/agent-runtime.md)：共享 `SessionProgram` 从 journal 决定下一步，AI SDK 执行一次 ModelRun。云端和本地宿主提供模型、存储与执行能力。
+- [Agent 与上下文](../ADR/agent-runtime.md)：共享 `driveKernel` 从 journal 决定下一步，AI SDK 执行一次 ModelRun。云端和本地宿主提供模型、存储与执行能力。
 - [工具执行与交互](../ADR/tool-execution-and-interactions.md)：Call、Attempt、Interaction、
   授权、暂停恢复与 Cloud/Desktop parity。
 - [耐久执行](../ADR/durable-execution.md)：Workflow、内部 task SSE 与取消补偿。

@@ -8,14 +8,9 @@ import {
   createPortableToolRegistry,
   buildAgentToolRouter,
   type AgentToolManifest,
-  type ApprovalReviewModelRunner,
   type AuthorizationMode,
   type AgentToolPort,
-  createModelApprovalReviewer,
 } from "@repo/agent-runtime";
-
-import type { LanguageProviderSnapshot } from "#runtime/provider-model";
-import { createProviderModelBinding, type ReasoningEffort } from "#runtime/provider-model";
 
 import type { MediaCapabilities } from "../../../infrastructure/provider/capability.js";
 import { RequestError } from "../../errors.js";
@@ -26,7 +21,6 @@ import { createMediaToolManifests } from "./builtins/media.js";
 import { delegationToolContextSchema, type DelegationToolContext } from "./context.js";
 
 export interface AgentToolProviders {
-  textProvider: LanguageProviderSnapshot;
   media: MediaCapabilities;
   delegation: AgentToolPort<DelegationToolContext>;
 }
@@ -69,23 +63,9 @@ export class ToolCatalog {
     skillSource?: SkillSource | null,
     authorizationMode: AuthorizationMode = "ask-for-approval",
     clientCapabilities: { uiAgent?: boolean } = {},
-    routing: {
-      approvalReviewModel?: ApprovalReviewModelRunner;
-    } = {},
   ) {
     await using acquired = new AsyncDisposableStack();
-    let reviewerModel = createProviderModelBinding(providers.textProvider, {
-      parallelToolCalls: true,
-    }).model;
-    const approvalReviewer = routing.approvalReviewModel
-      ? createModelApprovalReviewer(
-          () => reviewerModel,
-          routing.approvalReviewModel,
-          () => context.signal,
-        )
-      : undefined;
-    const cloudAdapters = await createCloudToolAdapters(authorizationMode, approvalReviewer);
-    acquired.defer(cloudAdapters.dispose);
+    const cloudAdapters = await createCloudToolAdapters(authorizationMode);
     const pluginSet = await this.#plugins.load(pluginSnapshot, context);
     acquired.defer(pluginSet.dispose);
     const skills = [
@@ -125,16 +105,10 @@ export class ToolCatalog {
       activatedSkill,
       contributions: { skills: [...portableTools.skills] },
       environment: cloudAdapters.environment,
+      executionEnvironment: cloudAdapters.executionEnvironment,
       runtimeSettings: cloudAdapters.runtimeSettings,
       activateAuthorizationMode: cloudAdapters.activateAuthorizationMode,
-      setTextProvider: (provider: LanguageProviderSnapshot, reasoningEffort?: ReasoningEffort) => {
-        reviewerModel = createProviderModelBinding(provider, {
-          parallelToolCalls: true,
-          reasoningEffort,
-        }).model;
-      },
       permissionProfile: cloudAdapters.permissionProfile,
-      processManager: cloudAdapters.processManager,
       dispose: () => resources.disposeAsync(),
     };
   }

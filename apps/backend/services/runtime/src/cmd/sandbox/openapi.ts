@@ -106,7 +106,10 @@ process.stdout.write(
             },
           },
           get: {
-            parameters: fileParams,
+            parameters: [
+              ...fileParams,
+              { name: "X-Sandbox-Workspace-Edit", in: "header", required: false, schema: { type: "string" } },
+            ],
             responses: {
               "404": missingGuest,
               "200": {
@@ -128,6 +131,20 @@ process.stdout.write(
             responses: {
               "404": missingGuest,
               "200": json({ type: "object", properties: { deleted: { type: "boolean" } }, required: ["deleted"] }),
+            },
+          },
+        },
+        "/sessions/{id}/processes": {
+          delete: {
+            parameters: [id, scope],
+            responses: {
+              "404": missingGuest,
+              "409": supersededScope,
+              "200": json({
+                type: "object",
+                properties: { terminated: { type: "boolean" } },
+                required: ["terminated"],
+              }),
             },
           },
         },

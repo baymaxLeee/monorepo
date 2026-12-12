@@ -5,7 +5,6 @@ import type { LanguageModelV4, LanguageModelV4StreamPart } from "@ai-sdk/provide
 import { convertToModelMessages, type UIMessage, type ModelMessage } from "ai";
 import { z } from "zod";
 
-import { resolveContextWindow } from "./budget.js";
 import { COMPACTION_STATE_VERSION } from "./compaction/compactor.js";
 import { retainUserText } from "./compaction/replacement.js";
 import { appendWorkspaceChangeEvent } from "./environment.js";
@@ -895,7 +894,7 @@ test("oversized tool output is summarized together with its call before the next
   assert.equal(messages.length, 3);
 });
 
-test("bounds an oversized summary before installing the compacted history", async () => {
+test("refuses an oversized summary before replacing the transcript", async () => {
   const limits = { contextWindow: 15_000, maxOutputTokens: 12_000, autoCompactTokenLimit: 3_000 };
   const events: unknown[] = [];
   const messages: ModelMessage[] = Array.from({ length: 8 }, (_, index) => ({
@@ -903,21 +902,17 @@ test("bounds an oversized summary before installing the compacted history", asyn
     content: `evidence-${index}-${"x".repeat(2_000)}`,
   }));
 
-  const replacement = await projectStep({
-    messages,
-    userInputs: new WeakSet(messages.filter((message) => message.role === "user")),
-    limits,
-    summarize: async () => "摘要".repeat(8_000),
-    onCompaction: (event) => events.push(event),
-  });
-
-  const estimated = replacement.reduce((total, message) => total + estimateTextTokens(JSON.stringify(message)) + 64, 0);
-  assert.ok(estimated <= resolveContextWindow(limits).inputCapacity);
-  assert.match(JSON.stringify(replacement), /compacted_history/);
-  assert.deepEqual(events, [
-    { state: "started", phase: "history" },
-    { state: "completed", phase: "history" },
-  ]);
+  await assert.rejects(
+    projectStep({
+      messages,
+      userInputs: new WeakSet(messages.filter((message) => message.role === "user")),
+      limits,
+      summarize: async () => "摘要".repeat(8_000),
+      onCompaction: (event) => events.push(event),
+    }),
+    /exceeded the available context budget/,
+  );
+  assert.ok(!events.some((event) => (event as { state: string }).state === "completed"));
 });
 
 test("repeated tool steps retain user corrections and never promote runtime events or old summaries", async () => {

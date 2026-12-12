@@ -21,14 +21,10 @@ import type { ContentKind, ContentPhase } from "#protocol/session-events/familie
 import type { ContextKind, ContextOutcome } from "#protocol/session-events/families/context.js";
 import type { DeliveryOutcome, DeliverySource, ImportedMessage } from "#protocol/session-events/families/delivery.js";
 import type { EffectClass, EffectOutcome } from "#protocol/session-events/families/effect.js";
-import type {
-  InteractionOpenedData,
-  InteractionOutcome,
-  ReviewDecision,
-} from "#protocol/session-events/families/interaction.js";
+import type { InteractionOpenedData, InteractionOutcome } from "#protocol/session-events/families/interaction.js";
 import type { ModelOutcome, ModelOwner } from "#protocol/session-events/families/model.js";
 import type { ResponseOutcome, ResponseValue } from "#protocol/session-events/families/response.js";
-import type { RuntimeIdentity, SessionOutcome } from "#protocol/session-events/families/session.js";
+import type { SessionOutcome } from "#protocol/session-events/families/session.js";
 import type { TaskOutcome } from "#protocol/session-events/families/task.js";
 import type { TurnOutcome } from "#protocol/session-events/families/turn.js";
 
@@ -59,7 +55,6 @@ export interface SessionRow extends Ended {
   readonly status: "new" | "open" | "ended";
   readonly startedAt?: string;
   readonly parent?: { readonly sessionId: string; readonly callId: string };
-  readonly runtime?: RuntimeIdentity;
   readonly outcome?: SessionOutcome;
   readonly cause?: Cause;
   readonly error?: ErrorInfo;
@@ -152,6 +147,8 @@ export interface CallRow extends Introduced, Ended {
   readonly modelOutput?: ModelToolOutput;
   readonly modelOutputRef?: ValueReference;
   readonly resultProviderOptions?: JsonObject;
+  /** Position of the SDK tool-result, which can arrive in a later response. */
+  readonly providerResult?: { readonly modelRunId: string; readonly ordinal: number };
   readonly error?: ErrorInfo;
   readonly reason?: string;
   readonly cause?: Cause;
@@ -250,7 +247,6 @@ export interface InteractionRow extends Introduced, Ended {
   readonly outcome?: InteractionOutcome;
   readonly reason?: string;
   readonly cause?: Cause;
-  readonly response?: { readonly [key: string]: JsonValue };
 }
 
 export interface ResponseRow extends Introduced, Ended {
@@ -261,7 +257,6 @@ export interface ResponseRow extends Introduced, Ended {
   readonly idempotencyKey: string;
   readonly valueDigest: string;
   readonly value?: ResponseValue;
-  readonly reviewDecision?: ReviewDecision;
   readonly status: "submitted" | "admitted" | "settled";
   readonly outcome?: ResponseOutcome;
   readonly reason?: string;

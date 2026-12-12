@@ -1,6 +1,7 @@
 import { tool, type FlexibleSchema, type ToolExecutionOptions } from "ai";
 import { z } from "zod";
 
+import { queuedMessageOutput } from "../../agent/prompt.js";
 import { TASK_INTERRUPT_TOOL_NAME, TASK_WAIT_TOOL_NAME } from "../../protocol/task-tools.js";
 import { defineAgentTool } from "../core/manifest.js";
 
@@ -139,10 +140,7 @@ export function createAgentToolManifests<CONTEXT extends Record<string, unknown>
             },
             options.abortSignal,
           ),
-        toModelOutput: ({ output }) => ({
-          type: "text",
-          value: `Queued message for task ${output.taskId}.`,
-        }),
+        toModelOutput: ({ output }) => queuedMessageOutput(output.taskId),
       }),
       {
         capability: "delegation",

@@ -26,6 +26,8 @@ tenant/workspace 只存在于 Admin 与宿主 resolver 的授权输入和返回�
 
 Release digest 覆盖 endpoint、贡献与策略。配置和 secret 属于 installation，不进入 release digest；resolved snapshot digest 刻意排除 connection grants。持久化 projection 使用逐字段白名单，因此未来给 resolve 结果增加敏感字段也不会默认落库。
 
+[`loadMcpServer`](../../packages/agent-runtime/src/plugins/mcp.ts) 按工具注册范围生成审批键。它计算插件 ID、release digest、server、tool 和资源绑定的摘要，`planToolCall` 将其纳入 authority。系统插件的会话授权随身份作用域隔离。外部及本地 grant 没有可核验的稳定账号标识，需要人工批准的调用只能单次授权。建立连接与执行前核对凭据有效期。`plugins/mcp.test.ts` 和 `tools/orchestrator.node.test.ts` 覆盖凭据续期、过期及绑定变化。
+
 ## 发布、安装与产品选择
 
 Super admin 通过 Admin 管理面发布规范化 immutable release；workspace admin 安装、启停或卸载并提供 manifest 声明的精确 config/secret 集合。Admin API 从不回显安装 secret。外部 MCP 不能声明 `system` trust，插件也不能把自己的 tool 提升为 closed trust；系统 release 必须同时是 `system` source 与 `system` trust。
@@ -42,7 +44,9 @@ Admin 随发行包提供 `knowledge@platform` 与 `canvas@platform` 两个系统
 - `canvas@platform` 的 MCP inventory 只有只读 `get_canvas_context`；
 - 旧 Canvas 更新、节点生成、故事板提交和 Runtime 内建 Knowledge search 不保留 alias 或 fallback。
 
-桌面端“此计算机 → 插件”允许通过原生目录选择器导入单个插件包。安装只发布在当前身份的本机目录中，新会话可以独立勾选个人插件和可在本机运行的平台插件。云端请求只携带平台选择。本机支持 根清单与插件子目录中的清单、Skill 正文和 `references/` 文本、HTTP MCP。导入时做静态校验。勾选后才向服务获取工具清单，权限以外部未知副作用处理。插件目录和 MCP headers 只供本机宿主读取。命令 Hooks、Apps 和 stdio MCP 尚无本机执行适配。
+桌面端通过原生目录选择器导入单个插件包。[本机导入器](../../apps/frontend/apps/desktop/electron/runtime/local-plugins.ts) 只读取包根的 Agent Plugins 1.0.0 `plugin.json`。Skill 正文位于 `skills/<name>/SKILL.md`，可附带 `references/` 文本。可选的 `mcp.json` 通过同版本的 `mcpServers` 声明 `streamable-http` 服务。两个清单均需指定相应的 `$schema`。导入时只校验本地文件，全部通过后才把副本发布到当前身份的安装目录。命令 Hooks、Apps 和 stdio MCP 不受支持。
+
+新会话可以独立勾选个人插件和可在本机运行的平台插件。云端请求只携带平台选择。用户选中插件后，本机宿主才获取工具清单。外部工具按未知副作用处理，插件目录和 MCP headers 只供本机宿主读取。
 
 ## Turn resolve 与执行生命周期
 
@@ -71,13 +75,13 @@ Desktop bridge 暴露原生安装与列表能力，返回 ID 和显示名。创�
 
 Admin 管理安装和启用，Chat 按 workspace revision 刷新缓存。Runtime 按 Turn 持有并清理 MCP client。
 
-Vercel AI SDK 的官方 `ToolLoopAgent`/`generateText` 接口把 `tools`、`activeTools`、`prepareStep` 和 `toolSearch` 作为模型调用与工具装配原语，不提供 Admin installation、workspace configuration、跨进程 Interaction 或 durable execution 的产品状态管理。本仓库因此在每个模型 Step 前完成配置解析与 Turn snapshot 冻结，用 AI SDK 生成原生 tool parts，再把本地 Call 的 admission、审批、执行、暂停和恢复交给共享 Runtime。deferred tool search 与 `@ai-sdk/mcp` Streamable HTTP client 仍使用官方实现。外部配置 URL 按官方 MCP 安全指南通过 `transport.fetch` 使用 guarded transport，而不把 `redirect: "error"` 误当成 DNS/私网防护。参考 [AI SDK ToolLoopAgent](https://ai-sdk.dev/docs/reference/ai-sdk-core/tool-loop-agent) 与 [AI SDK MCP tools](https://ai-sdk.dev/docs/ai-sdk-core/mcp-tools#securing-remote-server-urls)。
+首次准备 Turn 时冻结可用插件。每个 ModelRun 通过 [AI SDK `streamText`](https://ai-sdk.dev/docs/reference/ai-sdk-core/stream-text) 发送当时可见的工具 schema 并收集原生 tool parts。共享 Runtime 接管本地 Call 的审批、执行、暂停和恢复。deferred tool search 与 `@ai-sdk/mcp` Streamable HTTP client 使用官方实现。外部 URL 通过 `transport.fetch` 进行连接校验，参见 [AI SDK MCP 安全指南](https://ai-sdk.dev/docs/ai-sdk-core/mcp-tools#securing-remote-server-urls)。
 
 本仓库用完整市场 ID 作命名空间，Admin 发布不可变版本，执行宿主按 Turn 获取连接。
 
-云端插件由管理员在工作区管理；个人插件可在本机导入。[官方插件打包与 marketplace 指南](https://developers.openai.com/plugins/build/plugins)
+云端插件由管理员在工作区管理。桌面端个人插件的[安装和选择方式](../../apps/frontend/apps/desktop/README.md)与平台安装相互独立。[导入测试](../../apps/frontend/apps/desktop/test/local-plugins.test.ts)覆盖清单校验、安装失败清理、身份隔离和恢复时的内容校验。
 
-Anthropic 的 [plugin model](https://code.claude.com/docs/en/plugins/overview) 用于交叉检查“一个可安装包贡献 Skills与 MCP”的产品边界；实际协议与执行使用官方 [MCP SDK](https://modelcontextprotocol.io/docs/sdk) 和 AI SDK，不复制供应商私有 prompt、wire format、marketplace 实现或许可证受限代码。
+一个安装包可以同时贡献 Skills 和 MCP 服务。连接与工具发现使用 [MCP SDK](https://modelcontextprotocol.io/docs/sdk) 和 AI SDK，工具授权以当前会话的插件快照和连接身份为准。
 
 被否决：Runtime 内硬编码 Knowledge/Canvas clients、Chat/renderer 保存 URL/token、Admin 执行 MCP、服务启动时隐式 seed、每插件一个 Agent、运行中热替换 release、自动重试非幂等 MCP 调用、把远端 annotations 当权限，以及为旧数据库或旧 tool name 保留双写/alias。
 

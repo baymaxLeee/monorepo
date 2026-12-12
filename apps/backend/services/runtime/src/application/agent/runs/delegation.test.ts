@@ -8,14 +8,13 @@ import {
   SessionCommands,
   canonicalDigest,
   readAgentWork,
-  bootQueuedOwner,
+  runSessionLoop,
   type AgentTreeHost,
   settleOwnedTurn,
   publishAgentCompletion,
   emptySessionView,
   foldLine,
   RuntimeSessionPositionConflictError,
-  SessionExecution,
   StoredRuntimeSession,
   transition,
   turnRequester,
@@ -113,6 +112,7 @@ function testAgentTools(
   scheduler: { kick(input: { parentSessionId: string; taskId: string }): void },
   session: StoredRuntimeSession,
   wake: (id: string) => Promise<void>,
+  parent?: { sessionId: string; taskId: string },
 ) {
   class TestController extends AgentTreeController<Record<string, unknown>> {
     override schedule(parentSessionId: string, taskId: string) {
@@ -121,7 +121,7 @@ function testAgentTools(
   }
   return new TestController({
     open: () => session,
-    parentOf: async () => null,
+    parentOf: async () => parent,
     openChild: async () => {
       throw new Error("test controller did not reconcile a child");
     },
@@ -284,64 +284,8 @@ test("spawn commits Task and ChildSession, returns immediately, and settles the 
   assert.deepEqual(kicks, [receipt.taskId]);
 });
 
-test("journal replay admits one Task after generic execution already started the Call", async () => {
+test("delegation replay has one Task and child Delivery without a physical dispatch", async () => {
   const session = await fixture();
-  await session.transition({ at: "2026-12-02T00:00:01.000Z", commitId: "generic-call-start" }, () =>
-    transition([
-      {
-        type: "call.started",
-        data: { callId: "spawn-call", clearedBy: { policy: "cloud:ask-for-approval" } },
-      },
-      {
-        type: "attempt.prepared",
-        data: {
-          actionDigest: "action",
-          attemptId: "spawn-call:attempt:1",
-          authorityDigest: "authority",
-          callId: "spawn-call",
-          ordinal: 1,
-          policyRevision: "policy",
-          sandboxProfile: ":workspace",
-          turnAttemptEpoch: 1,
-          workspaceGeneration: "1",
-          plan: {
-            version: "codex-execution-plan-v3",
-            executionContractRevision: "codex-execution-contract-v1",
-            sessionId: "parent",
-            turnId: "turn",
-            modelRunId: null,
-            authorizationMode: "ask-for-approval",
-            environment: { location: "cloud" },
-            callId: "spawn-call",
-            tool: { name: "spawn_agent", catalogRevision: "catalog" },
-            inputDigest: "input",
-            action: { task: "child" },
-            actionDigest: "action",
-            requestedAuthority: { task: "child" },
-            authorityDigest: "authority",
-            policyRevision: "policy",
-            sandboxProfile: ":workspace",
-            workspaceGeneration: "1",
-            hostCapabilityDigest: "capability",
-            effectClass: "write",
-            operationId: "spawn-call",
-          },
-        },
-      },
-      { type: "attempt.started", data: { attemptId: "spawn-call:attempt:1" } },
-      {
-        type: "effect.claimed",
-        data: {
-          attemptId: "spawn-call:attempt:1",
-          callId: "spawn-call",
-          effectClass: "write",
-          effectId: "spawn-call:effect:1",
-          inputDigest: "effect-input",
-          operationId: "spawn-call",
-        },
-      },
-    ]),
-  );
   const kicked: string[] = [];
   const port = testAgentTools(
     { sessionId: "parent", turnId: "turn", attemptEpoch: 1 },
@@ -360,40 +304,13 @@ test("journal replay admits one Task after generic execution already started the
   const first = await port.spawn(command);
   const replay = await port.spawn(command);
 
-  const execution = new SessionExecution(
-    session.forTurnAttempt("turn", 1),
-    "turn",
-    1,
-    "catalog",
-    "policy",
-    ":workspace",
-    "1",
-    "ask-for-approval",
-    {
-      id: "cloud",
-      location: "cloud",
-      workspace: {
-        root: "/workspace",
-        access: "read-write",
-        isolation: "ephemeral",
-        persistence: "session",
-        externalSources: "read-only",
-      },
-      network: { access: "restricted", protocols: ["http", "https"] },
-      process: { shell: true, lifetime: "turn", backgroundServices: "turn-scoped" },
-      deliverables: "session-file",
-      permissions: { profileId: ":workspace", enforcement: "managed", authorizationMode: "ask-for-approval" },
-    },
-  );
-  await execution.settleCallExecution({ callId: command.callId, outcome: "completed", output: first });
-
   assert.deepEqual(replay, first);
   assert.deepEqual(kicked, [first.taskId]);
   const view = (await session.load()).view;
   assert.equal(view.calls[command.callId]?.status, "settled");
   assert.equal(view.calls[command.callId]?.taskId, first.taskId);
-  assert.equal(view.attempts["spawn-call:attempt:1"]?.outcome, "completed");
-  assert.equal(view.effects["spawn-call:effect:1"]?.outcome, "completed");
+  assert.deepEqual(view.attempts, {});
+  assert.deepEqual(view.effects, {});
   assert.equal(view.tasks[first.taskId]?.status, "running");
   assert.equal(view.childSessions[first.childSessionId]?.deliveries?.length, 1);
 });
@@ -498,6 +415,29 @@ test("successive Cloud scans share the in-flight task reconciliation", async (t)
   assert.equal(reconcile.mock.callCount(), 2);
 });
 
+test("a deleted parent ends scheduled reconciliation without retrying", async () => {
+  let retries = 0;
+  const controller = new AgentTreeController({
+    open: () => {
+      throw new Error("parent deleted");
+    },
+    findChild: async () => null,
+    waitBeforeRetry: async () => {
+      retries++;
+      throw new Error("retry after deletion");
+    },
+    parentOf: async () => null,
+    openChild: async () => assert.fail(),
+    readForkHistory: async () => [],
+    wake: async () => assert.fail(),
+    cancelTurn: async () => assert.fail(),
+  });
+  controller.schedule("deleted", "task");
+  await nextTick();
+  await controller.close();
+  assert.equal(retries, 0);
+});
+
 test("closing the controller drains backoff and prevents queued and future retries", async () => {
   let attempts = 0;
   class FailingController extends AgentTreeController {
@@ -506,7 +446,16 @@ test("closing the controller drains backoff and prevents queued and future retri
       throw new Error("temporary failure");
     }
   }
-  const controller = new FailingController({} as AgentTreeHost);
+  const parent = await fixture();
+  const controller = new FailingController({
+    open: () => parent,
+    findChild: async () => parent,
+    parentOf: async () => null,
+    openChild: async () => assert.fail(),
+    readForkHistory: async () => [],
+    wake: async () => assert.fail(),
+    cancelTurn: async () => assert.fail(),
+  });
   controller.schedule("parent", "task");
   await nextTick();
   controller.schedule("parent", "task");
@@ -587,11 +536,12 @@ test("running child input uses mailbox delivery without steering its active Turn
     wake: async (id: string) => {
       wakes.push(id);
       if (id === child.sessionId && !(await child.load()).view.session.latestTurnId)
-        await bootQueuedOwner(child, () => ({
-          ownerToken: "child-owner",
-          settingsRevision: 1,
-          workspaceGeneration: "workspace",
-        }));
+        await runSessionLoop(child, {
+          resume() {},
+          async prepare() {
+            return { physical: { settingsRevision: 1 }, prepared: undefined };
+          },
+        });
     },
     cancelTurn: async () => {},
   };
@@ -647,11 +597,12 @@ test("an accepted running-child send survives the child settling before physical
     readForkHistory: async () => [],
     cancelTurn: async () => {},
     wake: async () => {
-      await bootQueuedOwner(child, () => ({
-        ownerToken: "owner",
-        settingsRevision: 1,
-        workspaceGeneration: "workspace",
-      }));
+      await runSessionLoop(child, {
+        resume() {},
+        async prepare() {
+          return { physical: { settingsRevision: 1 }, prepared: undefined };
+        },
+      });
     },
   });
   try {
@@ -699,11 +650,12 @@ test("successful completion only updates activity and never forwards final text 
     findChild: async () => child,
     wake: async (id: string) => {
       wakes.push(id);
-      await bootQueuedOwner(child, () => ({
-        ownerToken: "child-owner",
-        settingsRevision: 1,
-        workspaceGeneration: "workspace",
-      }));
+      await runSessionLoop(child, {
+        resume() {},
+        async prepare() {
+          return { physical: { settingsRevision: 1 }, prepared: undefined };
+        },
+      });
     },
     cancelTurn: async () => {},
   };
@@ -804,11 +756,12 @@ test("reconciliation retains the canonical child and retries transient delivery 
     },
     wake: async (id) => {
       if (id === child.sessionId) {
-        await bootQueuedOwner(child, () => ({
-          ownerToken: "child-owner",
-          settingsRevision: 1,
-          workspaceGeneration: "workspace",
-        }));
+        await runSessionLoop(child, {
+          resume() {},
+          async prepare() {
+            return { physical: { settingsRevision: 1 }, prepared: undefined };
+          },
+        });
         resolveWake();
       }
     },
@@ -857,11 +810,12 @@ test("late child interactions remain owned only by the ChildSession", async () =
   });
 
   await controller.reconcile(parent.sessionId, receipt.taskId);
-  const owner = await bootQueuedOwner(child, () => ({
-    ownerToken: "child-owner",
-    settingsRevision: 1,
-    workspaceGeneration: "workspace",
-  }));
+  const owner = await runSessionLoop(child, {
+    resume() {},
+    async prepare() {
+      return { physical: { settingsRevision: 1 }, prepared: undefined };
+    },
+  });
   assert.ok(owner);
   const action = { path: "note.md" };
   const authority = { workspace: "write" };
@@ -913,7 +867,7 @@ test("late child interactions remain owned only by the ChildSession", async () =
             policyRevision: "policy",
           },
           approvalPlan: {
-            version: "codex-execution-plan-v3",
+            version: "execution-plan-v4",
             sessionId: child.sessionId,
             turnId: owner.attempt.turnId,
             modelRunId: "child-model",
@@ -928,7 +882,7 @@ test("late child interactions remain owned only by the ChildSession", async () =
             sandboxProfile: "workspace-write",
             workspaceGeneration: "workspace",
             hostCapabilityDigest: "capability",
-            executionContractRevision: "codex-execution-contract-v1",
+            executionContractRevision: "execution-contract-v1",
             effectClass: "write",
             operationId: "child-write",
             authorizationMode: "ask-for-approval",
@@ -1065,11 +1019,12 @@ test("an immediate idle-to-follow-up transition installs a fresh child watcher",
     readForkHistory: async () => [],
     findChild: async () => child,
     wake: async () => {
-      await bootQueuedOwner(child, () => ({
-        ownerToken: "child-owner",
-        settingsRevision: 1,
-        workspaceGeneration: "workspace",
-      }));
+      await runSessionLoop(child, {
+        resume() {},
+        async prepare() {
+          return { physical: { settingsRevision: 1 }, prepared: undefined };
+        },
+      });
     },
     cancelTurn: async () => {},
   };
@@ -1134,6 +1089,7 @@ test("followup cannot target the parent and upstream mail requires an admitted s
     { kick() {} },
     session,
     async () => {},
+    { sessionId: "root", taskId: "worker" },
   );
   const context = { runId: "turn", sessionId: "parent" };
   await assert.rejects(
@@ -1142,7 +1098,7 @@ test("followup cannot target the parent and upstream mail requires an admitted s
   );
   await assert.rejects(
     port.send({ callId: "followup-call", mode: "queue", target: "parent", message: "continue", context }),
-    /send_message requires its admitted Call/,
+    /does not match the admitted send_message Call/,
   );
 });
 
@@ -1390,11 +1346,12 @@ test("recovery dispatches from the parent journal and parent Turn cancellation p
     findChild: async () => child,
     wake: async (id: string) => {
       if (id === child.sessionId)
-        await bootQueuedOwner(child, () => ({
-          ownerToken: "child-owner",
-          settingsRevision: 1,
-          workspaceGeneration: "workspace",
-        }));
+        await runSessionLoop(child, {
+          resume() {},
+          async prepare() {
+            return { physical: { settingsRevision: 1 }, prepared: undefined };
+          },
+        });
     },
     cancelTurn: async (_id: string, turnId: string) => {
       cancelled.push(turnId);
@@ -1475,11 +1432,12 @@ test("execution rules are shared by existing and future tree members while permi
     };
     const first = await spawn("spawn-call", "worker");
     const sibling = await spawn("spawn-call-2", "worker-2");
-    const claim = await bootQueuedOwner(first, () => ({
-      ownerToken: "grant-owner",
-      settingsRevision: 1,
-      workspaceGeneration: "workspace",
-    }));
+    const claim = await runSessionLoop(first, {
+      resume() {},
+      async prepare() {
+        return { physical: { settingsRevision: 1 }, prepared: undefined };
+      },
+    });
     assert.ok(claim);
     const authority = { network: { enabled: true } };
     await first.transition({ at: new Date().toISOString(), commitId: "permission-call" }, () =>
@@ -1589,7 +1547,7 @@ test("execution rules are shared by existing and future tree members while permi
               policyRevision: "policy",
             },
             approvalPlan: {
-              version: "codex-execution-plan-v3",
+              version: "execution-plan-v4",
               sessionId: first.sessionId,
               turnId: claim.attempt.turnId,
               modelRunId: "rule-model",

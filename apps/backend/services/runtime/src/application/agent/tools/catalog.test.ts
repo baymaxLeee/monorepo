@@ -3,19 +3,8 @@ import test from "node:test";
 
 import type { AgentToolPort, ResolvedPluginSet, ResolvedTurnPluginSnapshot } from "@repo/agent-runtime";
 
-import type { LanguageProviderSnapshot } from "#runtime/provider-model";
-
 import { ToolCatalog, type HostPluginContext, type PluginSkillAssetLoader, type TurnPluginLoader } from "./catalog.js";
 import type { DelegationToolContext } from "./context.js";
-
-const textProvider: LanguageProviderSnapshot = {
-  id: "provider",
-  model: "model",
-  baseUrl: "https://example.com/v1",
-  accessToken: "test",
-  contextWindow: 128_000,
-  maxOutputTokens: 4_096,
-};
 
 const context: HostPluginContext = {
   turnId: "turn",
@@ -30,7 +19,7 @@ const delegation = {
   list: async () => ({ tasks: [] }),
 } satisfies AgentToolPort<DelegationToolContext>;
 
-const providers = { textProvider, media: { providers: [] }, delegation };
+const providers = { media: { providers: [] }, delegation };
 
 const snapshot: ResolvedTurnPluginSnapshot = {
   schemaVersion: 1,

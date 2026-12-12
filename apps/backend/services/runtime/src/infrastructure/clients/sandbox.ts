@@ -42,6 +42,9 @@ export class RuntimeSandboxAdapter {
     return this.client.cancel(id, processId, scope);
   }
 
+  terminateAllProcesses(id: string, scope: SandboxScope) {
+    return this.client.terminateAllProcesses(id, scope);
+  }
   destroy(scope: SandboxScope): Promise<{ destroyed: boolean }> {
     return this.client.destroy(scope);
   }
@@ -78,8 +81,14 @@ export class RuntimeSandboxAdapter {
     return this.client.upload(id, scope, path, body, signal, workspaceEditToken, conditions);
   }
 
-  download(id: string, scope: SandboxScope, path: string, signal?: AbortSignal): Promise<ReadableStream<Uint8Array>> {
-    return this.client.download(id, scope, path, signal);
+  download(
+    id: string,
+    scope: SandboxScope,
+    path: string,
+    signal?: AbortSignal,
+    workspaceEditToken?: string,
+  ): Promise<ReadableStream<Uint8Array>> {
+    return this.client.download(id, scope, path, signal, workspaceEditToken);
   }
 
   deleteFile(

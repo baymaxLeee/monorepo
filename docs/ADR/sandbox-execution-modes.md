@@ -4,11 +4,11 @@
 
 决策键：如何零兼容重构本地与云端会话、执行、工作区和权限，并在用户与 Agent 编辑同一文件的前提下管理持久化、恢复和云端资源成本。
 
-## 首要原则：吸收不变量，不复刻实现
+## 共享执行策略与宿主边界
 
-设计从这些模型及本项目的产品约束出发，现有数据库形状、HTTP 路由、工具接口、状态机、目录结构和类名都不是必须保留的约束。不要求旧客户端、旧 API、旧工具调用或旧运行状态兼容；不建立长期双轨或兼容适配层。保留已有实现必须因为其符合目标模型，而非为了减小改动。
+Cloud 与 Desktop 使用同一套权限、审批和执行协议。权限决策随 Call 写入 Session 日志，宿主只能在当前执行权和获准的范围内启动进程。平台无法实施所需隔离时，启动失败。
 
-本项目保留 `AuthorizationMode → PermissionProfile → ExecPolicy → ApprovalRequirement → ToolCall/ExecutionAttempt → ProcessManager` 这条安全责任链，但类型、工具 schema、进程 adapter 和持久化协议由本仓库边界决定。AI SDK 的模型、ToolCall/ToolResult 和 UIMessage 是模型协议；本地 approval 与执行由 shared Runtime 的 Call/Interaction 状态机拥有，Cloud/Desktop 通过窄 host port 实施各自隔离。Anthropic 的当前官方 sandbox 文档与开源 `sandbox-runtime` 只用于补齐网络代理、凭据隔离、配置来源信任和 violation 归因，不替换上述 owner。
+共享 Runtime 按 `AuthorizationMode → PermissionProfile → ExecPolicy → ApprovalRequirement → ToolCall/ExecutionAttempt → ProcessManager` 执行。AI SDK 提供模型、ToolCall/ToolResult 和 UIMessage 协议。共享 Call/Interaction 状态机负责审批与执行，两个宿主各自实施进程隔离、网络代理、凭据隔离与违规归因。
 
 | 执行概念 | 本项目的目标语义 | 必须区分的边界 |
 | --- | --- | --- |
@@ -54,7 +54,7 @@
 | 对象 | 本地模式 | 云端模式 |
 | --- | --- | --- |
 | 会话与执行记录 | 本地运行时管理本地持久记录 | Runtime 管理 Session、run、执行结果 |
-| Agent 循环与工具调度 | 本地宿主驱动 shared `SessionProgram` action | Runtime host 驱动同一个 shared `SessionProgram` action |
+| Agent 循环与工具调度 | Desktop 运行共享 `createSessionRuntime` | Cloud 运行同一个 `createSessionRuntime` |
 | 模型调用与 provider credential | 本地 Runtime 使用 AI Gateway opaque grant；credential 留在 AI Gateway | Runtime 使用 AI Gateway opaque grant，外部调用与 quota 结算由 AI Gateway 执行 |
 | 执行工作区 | 用户明确选择的目录 | Runtime 管理文件身份、路径和持久引用 |
 | 文件字节 | 本地磁盘是权威内容 | Storage 管理不可变字节；Runtime 决定当前业务引用 |
@@ -70,7 +70,7 @@
 
 ## 唯一 runtime kernel 与工具协议
 
-`packages/agent-runtime` 是两个执行位置唯一的 Turn/Step/Call/Interaction kernel。Bash 定义、网页读取、网页检索契约、Code Mode、tool search、Ask User、Todo、Skill loader 与 subagent 核心等非业务原子能力均归该包；`createPortableToolRegistry` 是所有宿主复用的唯一公共定义注册表。Runtime 与 Desktop 只追加宿主 implementation 和 Turn-frozen plugin manifests。两端的 `web_fetch` 按工具目录复用同一个受保护的 HTTP 连接池，在建立连接时校验 DNS 解析地址，每次重定向都重新校验目标。目录初始化失败或关闭时释放连接池。本地和云端 Bash 由各自 execution host 实施，但共享同一 manifest、policy、Call lifecycle 和结果协议。两端都创建 shared `SessionProgram`，不能直接创建私有 AI SDK loop、recovery loop 或 approval state machine。
+`packages/agent-runtime` 是两个执行位置唯一的 Turn/Step/Call/Interaction kernel。Bash 定义、网页读取、网页检索契约、Code Mode、tool search、Ask User、Todo、Skill loader 与 subagent 核心等非业务原子能力均归该包；`createPortableToolRegistry` 是所有宿主复用的唯一公共定义注册表。Runtime 与 Desktop 只追加宿主 implementation 和 Turn-frozen plugin manifests。两端的 `web_fetch` 按工具目录复用同一个受保护的 HTTP 连接池，在建立连接时校验 DNS 解析地址，每次重定向都重新校验目标。目录初始化失败或关闭时释放连接池。本地和云端 Bash 由各自 execution host 实施，但共享同一 manifest、policy、Call lifecycle 和结果协议。两端都调用 `createSessionRuntime`，不能直接创建私有 AI SDK loop、recovery loop 或 approval state machine。
 
 两端通过同一个 `ExecutionHost` 公开 `bash`、`read_file`、`apply_patch` 与 `write_file`；Cloud adapter 在存在只读外部 source 时追加 `refresh_session_sources`，并单独追加 `upload_artifacts`。Bash 以 `toolMetadata.agent.uiKind=terminal` 交给同一个 ChatStream 渲染；原生文件工具在 preflight 时冻结精确路径集合，并与 Bash 一样进入下述 `execution plane → ExecutionPermit → ProcessManager`。manifest metadata 不能自行决定审批或绕过 sandbox，文件 helper 也不能从 Node `fs` 旁路这一边界。`read_file` 返回 SHA-256 和有界完整行；`write_file` 的 overwrite 强制携带该内容身份；`apply_patch` 在执行前解析全部 source/destination，用 `@@ change_context` 和单调原文件游标定位有序 hunk，只替换 add/remove 区间以保留未触碰缩进与逐行 terminator；重复上下文使用从游标起的首次匹配，EOF 标记要求尾部匹配。多文件失败或写入后取消都返回已提交变更而不虚构回滚。运行中的命令以 `session_id` 标识；同一个 `bash` 用 `session_id` 和可选 `stdin` 续接或轮询，不再公开第二个终端工具。模型用 `max_output_tokens` 指定当前读取窗口；实际截断时同一 Bash 结果附带 host-owned 完整日志路径，可按 byte offset/limit 读取。日志不进入业务 workspace，也不自动成为 artifact。Cloud 用 `upload_artifacts({ paths })` 把工作区文件提交为 Session file 并投影 `data-file`。Desktop 文件直接保留在用户选择的持久 workspace，Runtime 从已提交的 write_file 和 apply_patch 结果投影文件标签；shell 生成的成果使用 `./` 工作区相对 Markdown 链接，本地 Chat 通过既有 workspace opener 打开预览。其他服务能力由已授权 catalog 提供；能力缺失不意味着另一套工具协议。
 
@@ -141,7 +141,9 @@ review kind 只用于 admission 分类和 reviewer 证据，不是可独立开�
 
 一次人工或自动批准只覆盖冻结的 ToolCall 输入、canonical argv、cwd、追加文件权限、网络 endpoint 及目标 attempt authority。reviewer 是 shared Runtime 注入的只读模型调用：它接收用户意图、分类、admission reason 与动作快照，不获得工具，也不能修改 profile、输入或 authority。人工决定通过 approval Interaction 绑定到调用；自动裁决由跟踪的 policy-review ModelRun 执行。同一 Action identity 输入变化时必须重新评审，审查失败时拒绝。Turn/Session permission grant 由独立 `request_permissions` Interaction 产生，不把一次 Call 批准隐式升级为持久规则。
 
-共享 `createModelApprovalReviewer` 分别记录消息作者和待审查的操作。父会话按顺序投影为带 index、author 和内容的审查记录，保留待结算的并行 Call、已有结果和用户意图，最后附上本次冻结的 action/authority。审批模型只收到审查指令和证据，工具历史不会触发模型协议的调用续接。Desktop 和 Cloud 均在已有 policy-review ContextChange/ModelRun 内使用流式结构化输出，完整决定通过 schema 校验后才结算。
+共享 `createModelApprovalReviewer` 分别记录消息作者和待审查的操作。仅把当前会话未被检查点覆盖的原始证据按顺序投影为带 index、author 和内容的审查记录，保留待结算的并行 Call、已有结果和用户意图，最后附上本次冻结的 action/authority。审批模型只收到审查指令和证据，工具历史不会触发模型协议的调用续接。Desktop 和 Cloud 均在已有 policy-review ContextChange/ModelRun 内使用流式结构化输出，完整决定通过 schema 校验后才结算。
+
+[自动审核](../../packages/agent-runtime/src/tools/guardian/reviewer.ts) 通过 `transcript.ts` 和 `prompt.ts` 组织证据，`assessment.ts` 校验结构。只有 `finishReason=stop` 且没有工具调用的完整评估才进入 `completeReview`。模型返回允许时，`completion.ts` 仍核对风险和授权等级。`critical` 一律拒绝，`high` 至少需要 `medium` 授权。
 
 reviewer 先判断证据来源，再分别给出四级 `userAuthorization` 与四级 `riskLevel`，最后应用数据外泄、凭证探测、持久安全弱化和破坏性操作规则得出结果；只有真实 user message 能建立用户授权，assistant、tool output、admission reason 与 planned action 都只是证据，最新适用指令和原授权作用域优先。低/中风险默认放行，高风险要求至少实质授权且范围收敛，critical 固定拒绝。自动 reviewer 只返回允许或拒绝；缺少必要授权、服务出错或 90 秒审查超时均不执行。
 
@@ -151,16 +153,16 @@ reviewer 先判断证据来源，再分别给出四级 `userAuthorization` 与�
 
 共享 Runtime 在产品模式入口派生 `on-request | never` 与 reviewer 路由，只有命令审批策略进入 `ExecPolicy.requirement`。规则的裁决和首次执行的权限分别由 `ExecPolicy` 与 `firstAttemptPermissionProfile` 拥有。冻结的 action、authority、环境及策略 revision 写入原 Call 的 journal，获准的 Attempt 据此签发 permit。`ExecutionPermit` 的 profile 是授权输入。共享 `SandboxManager` 选择实际后端并生成本次启动方案。发起调用的 Session 负责等待、结算和恢复。
 
-[共享 SandboxManager](../../packages/agent-runtime/src/execution/sandbox/manager.ts) 负责判定是否需要隔离、选择后端并构建启动参数。输入包含操作类型、执行器路径空间中的 cwd、argv、权限和受管网络要求。显式工作区列表在权限编译时展开，空列表不推断当前目录。启动方案携带选定后端、argv、执行目录和环境快照。工作区 profile 的 `:tmpdir` 在执行器绑定为 Desktop 的专用 scratch 或 Linux guest 的 `/tmp`，只读 profile 不附加临时写权限。普通命令可以走原生启动，文件 helper 总在平台沙箱运行，保留获准的文件权限并关闭出网。两个宿主没有 external executor，收到 external profile 或无法实施必要隔离时终止启动。完整访问的 Cloud 命令仍受租户 guest 外层边界约束。
+[共享 SandboxManager](../../packages/agent-runtime/src/sandboxing/manager.ts) 负责判定是否需要隔离、选择后端并构建启动参数。输入包含操作类型、执行器路径空间中的 cwd、argv、权限和受管网络要求。显式工作区列表在权限编译时展开，空列表不推断当前目录。启动方案携带选定后端、argv、执行目录和环境快照。工作区 profile 的 `:tmpdir` 在执行器绑定为 Desktop 的专用 scratch 或 Linux guest 的 `/tmp`，只读 profile 不附加临时写权限。普通命令可以走原生启动，文件 helper 总在平台沙箱运行，保留获准的文件权限并关闭出网。两个宿主没有 external executor，收到 external profile 或无法实施必要隔离时终止启动。完整访问的 Cloud 命令仍受租户 guest 外层边界约束。
 
-默认工作区保护项目根目录的元数据。受保护目录由[共享权限策略](../../packages/agent-runtime/src/execution/policy/permissions.ts)统一列出。宿主在启动时解析工作树的 gitdir 指针。Linux guest 对缺失的元数据建立命令期间的只读挂载点，以引用计数覆盖并发命令，在最后一次关闭时核对目录身份后清理。macOS 绑定逻辑及解析路径，并限制保护目录的写入和移动。Cloud 通过 argv 传递命令，runner 在安装隔离后直接执行相同参数。宿主管理进程取消与回收。
+默认工作区将项目根的 `.git`、`.agents` 和 `.aws` 设为只读。目录清单由[共享权限策略](../../packages/agent-runtime/src/execution/policy/permissions.ts)定义。宿主在启动时解析工作树的 gitdir 指针。Linux guest 对缺失的元数据建立命令期间的只读挂载点，以引用计数覆盖并发命令，在最后一次关闭时核对目录身份后清理。读限制覆盖逻辑路径和解析路径。macOS 与 Linux 均拒绝经过可变符号链接的写根。macOS 仅展开系统顶层别名，文件按精确路径授权，目录与尚未创建的根按子树授权。Cloud 通过 argv 传递命令，runner 在安装隔离后直接执行相同参数。宿主管理进程取消与回收。
 
 | 执行阶段 | 代码入口 | 可观察行为 |
 | --- | --- | --- |
-| 首次启动 | [firstAttemptPermissionProfile](../../packages/agent-runtime/src/execution/sandbox/first-attempt.ts) 与 [SandboxManager](../../packages/agent-runtime/src/execution/sandbox/manager.ts) | 审批针对已冻结的操作。启动时只选择一个后端，平台无法实施必要隔离时返回启动错误。 |
-| macOS 策略安装 | [seatbeltProfile](../../apps/frontend/apps/desktop/electron/sandbox.ts) 与 [supervisor](../../apps/frontend/apps/desktop/native/supervisor.c) | 每次受管启动都装入基础策略。按条件附加网络、偏好或只读系统规则，再加入本次文件权限与代理端口。原生直接启动跳过这一步。 |
-| Linux 挂载与进程隔离 | [权限投影](../../packages/agent-runtime/src/execution/sandbox/linux.ts)、[挂载参数编译](../../apps/backend/services/runtime/sandbox-assets/runtime/bwrap.mts) 与 [guest supervisor](../../apps/backend/services/runtime/sandbox-assets/runtime/runner.py) | guest 内的 TS 编译器在命令用户身份下解析实际路径，先安装根挂载，再覆盖具体路径。supervisor 持有临时挂载点，进程进入 namespace 后安装 seccomp，再执行原始 argv。文件 helper 使用独立网络 namespace。 |
-| 代理与连接审批 | [会话网络审批](../../packages/agent-runtime/src/session/network-approval.ts) | 受管代理遇到需要裁决的端点时挂起当前连接。已获授权的端点直接通过，明确拒绝的端点直接阻断。审批按具体环境、协议、主机和端口生效，取消或超时释放等待。 |
+| 首次启动 | [firstAttemptPermissionProfile](../../packages/agent-runtime/src/tools/sandboxing.ts) 与 [SandboxManager](../../packages/agent-runtime/src/sandboxing/manager.ts) | 审批针对已冻结的操作。启动时只选择一个后端，平台无法实施必要隔离时返回启动错误。 |
+| macOS 策略安装 | [seatbeltProfile](../../apps/frontend/apps/desktop/electron/sandboxing/seatbelt.ts) 与 [supervisor](../../apps/frontend/apps/desktop/native/supervisor.c) | 每次受管启动都装入基础策略。按条件附加网络、偏好或只读系统规则，再加入本次文件权限与代理端口。原生直接启动跳过这一步。 |
+| Linux 挂载与进程隔离 | [权限投影](../../packages/agent-runtime/src/sandboxing/linux.ts)、[挂载参数编译](../../apps/backend/services/runtime/sandbox-assets/runtime/bwrap.mts) 与 [guest supervisor](../../apps/backend/services/runtime/sandbox-assets/runtime/runner.py) | guest 内的 TS 编译器在命令用户身份下解析实际路径，先安装根挂载，再覆盖具体路径。supervisor 持有临时挂载点，进程进入 namespace 后安装 seccomp，再执行原始 argv。文件 helper 使用独立网络 namespace。 |
+| 代理与连接审批 | [会话网络审批](../../packages/agent-runtime/src/tools/network-approval.ts) | 受管代理遇到需要裁决的端点时挂起当前连接。已获授权的端点直接通过，明确拒绝的端点直接阻断。审批按具体环境、协议、主机和端口生效，取消或超时释放等待。 |
 
 Desktop 的本地隔离后端是 macOS Seatbelt。Cloud 在租户 guest 中使用 Linux namespaces、bubblewrap 与 seccomp。当前产品只承载 HTTP 和 CONNECT 代理。Windows 沙箱、旧版 Landlock 后端、SOCKS/UDP 代理、透明转发和 TLS 拦截均未接入；本地 Docker/runc 的验证范围也不包含生产 gVisor 和 Kubernetes。
 
@@ -169,13 +171,13 @@ Desktop 的本地隔离后端是 macOS Seatbelt。Cloud 在租户 guest 中使�
 `execution plane` 是所有可执行工具的唯一入口，严格执行以下顺序：
 
 1. 对模型 ToolCall 完成 schema validation，并用 frozen `PermissionProfile`、`ExecPolicy`、workspace generation 与 policy revision 规范化 exact Action/authority。此时尚未创建 Attempt，更不得调用 host。
-2. 计算 `Skip | NeedsApproval | NeedsHumanApproval | Forbidden`。需要人工决定时先原子持久化带完整 `ApprovalPlan` 的 Interaction；接受后按同一 action、authority、policy binding 恢复 call-bound Clearance，拒绝时直接结算 Call。审批 pending 或 declined 时 host 执行次数必须为零。
+2. 计算 `Skip | NeedsApproval | NeedsHumanApproval | Forbidden`。需要人工决定时先原子持久化带完整 `FrozenExecutionPlan` 的 Interaction；接受后按同一 action、authority、policy binding 恢复 call-bound Clearance，拒绝时直接结算 Call。审批 pending 或 declined 时 host 执行次数必须为零。
 3. 根据 frozen profile、平台能力、managed network 与工具偏好选择 sandbox，创建唯一 durable Attempt，再签发不可伪造且只供本 Attempt 消费的 `ExecutionPermit`。sandbox 选择失败即拒绝；不能把 unavailable 当作普通命令失败，也不能自动无隔离执行。
 4. 共享 `firstAttemptPermissionProfile` 冻结首次执行权限。命令前缀授权在存在 mandatory deny-read 时保留整个原 profile。显式升级且获本次批准才可扩大写范围，并继续实施读拒绝、只读根和网络约束。Desktop 与 Cloud 只消费冻结的 profile，分别在本机和 guest 内执行；只有 `disabled` 选择原生执行，不能实施的 profile 直接返回失败。
 5. executor 用 typed result 区分普通非零退出、启动错误、timeout、filesystem denial、network denial 与 sandbox unavailable。平台 adapter 可以用 OS violation 事件或有界 exit/output signature 归类，但必须集中实现并测试后返回统一类型；executor、工具和业务层不得各自用任意 stderr regex 猜测升级。
 6. 已经返回的 sandbox 拒绝按失败结算。命令可能在拒绝前写过文件；新授权不能证明重跑安全。
-7. HTTP 或 CONNECT 连接绑定到运行中的 Attempt、执行环境、协议、主机和端口。相同 Attempt 与目标的并发连接共享一次裁决，取消最后一个等待者会撤销裁决。人工档在 journal 打开 Interaction，自动档把原命令、用户上下文与目标交给同一 reviewer。一次裁决只唤醒原连接，人工选择会话允许后才可跨调用复用。Cloud broker 与 Desktop 代理各自实施目标限制和断连清理。
-8. 保留终端以实际启动权限和当前权限判定每次输入，轮询直接读取输出。需要审查的输入只允许单次决定，包含 NUL 或转义后输入、权限详情与原因超过 8,000 字节时直接拒绝。这对应 `unified_exec/stdin_approval.rs::stdin_approval` 和 `process_manager.rs::write_stdin_inner`。
+7. HTTP 或 CONNECT 绑定执行环境、协议、主机、端口和仍然有效的 Attempt。同一 Attempt 与目标的并发连接共享一次裁决，最后一个等待者取消后撤回请求。保留进程在两次调用之间的连接由 `DeferredNetworkApproval` 等待有效的 poll 或 stdin，再用启动命令和当前许可审查。进程退出时取消等待。人工决定和自动审查使用同一目标，只有明确的会话授权才可跨调用复用。
+8. [`stdinRequirement`](../../packages/agent-runtime/src/unified-exec/stdin-approval.ts) 对照进程启动权限与当前权限逐次判定终端输入。空输入只轮询输出。需要审查的输入只允许单次决定，含 NUL 或转义后的输入、权限详情与理由合计超过 8,000 字节时直接拒绝。
 
 ### 统一 ProcessManager 与执行协议
 
@@ -215,7 +217,7 @@ Electron 仍是现有 Platform 的宿主。Web 与 Electron 共享云端 Chat �
 - 本地 journal 的 authority 是稳定 runtime home，而不是 Electron `userData` 或应用名。默认 `~/.monorepo-agent`，绝对路径环境变量 `MONOREPO_AGENT_HOME` 可覆盖；身份分区数据库位于 `sessions/<scope>/runtime-v3.sqlite`。Desktop 与未来 CLI 只有指向同一个 runtime home 才共享本地会话；不同机器、容器或 home 自然隔离，项目文件仍以会话绑定的原目录为准。
 - 本地 SQLite 和 PostgreSQL 共享 Session journal 与语义投影。Desktop 通过 `LocalJournal` 管理提交、attempt、恢复边界与 checkpoint，在独立的 `desktop-host.sqlite` 中保存 workspace、标题与展示元数据。
 - Bridge v8 把用户勾选的插件 ID、来源和非秘密 bindings 放入本地 Thread，并只接收 main 与 utility process 双重校验的 有大小限制的文本和内联图片消息；远程文件 URL 与不匹配的 data URL fail closed。utility process 经受信 main/Chat/Runtime 通道解析平台插件，再合并本机安装的所选 Skills 与 HTTP MCP；去密 projection 在模型调用前落 SQLite，connection grant 只留内存并随 Turn cleanup。renderer 不接触 MCP endpoint、header 或 token。
-- 原生目录授权由 main 显示确认；账户/租户/工作区和 origin 分区保存 journal，切换身份关闭旧 runtime。没有本地记录到云端会话或 Storage 的写入路径。Bridge 传递 `authorizationMode`。Desktop journal 持久化 ApprovalPlan、Attempt action digest 与 permission binding，启动时按 `LocalJournal` 的 schema 版本校验数据库。旧库需显式重建。
+- 原生目录授权由 main 显示确认；账户/租户/工作区和 origin 分区保存 journal，切换身份关闭旧 runtime。没有本地记录到云端会话或 Storage 的写入路径。Bridge 传递 `authorizationMode`。Desktop journal 持久化 FrozenExecutionPlan、Attempt action digest 与 permission binding，启动时按 `LocalJournal` 的 schema 版本校验数据库。旧库需显式重建。
 - macOS host 继续用现有强制隔离约束 managed Bash 和文件 helper，目录身份在每次调用前复核。ToolCall authority 或 Turn-scoped permission grant 只能扩大明确批准的能力，并保留其他文件与网络限制；Bash 采用 OnRequest：模型为单次启动传入 `sandbox_permissions: require_escalated` 和可选 `justification`，已有 Interaction 或 reviewer 审批同一份冻结的命令与 native authority。native supervisor 的后代识别、父进程死亡清理与目标 OS 验证要求不变。
 - 文件工具与用户保存按同一本地目录串行；同目录至多一个活跃 Agent。普通 UTF-8 文件编辑上限 2 MiB，hash 比较拒绝旧内容覆盖，保留文件执行权限。目录观察提供变更提示，文件真实内容仍是权威来源；外部编辑器与 shell 不参与全局事务。
 - Desktop adapter 将 `Managed` profile 编译为 Seatbelt 权限，将 `Disabled` profile 原样落成 current-user native launch；不能为 `Disabled` 生成 allow-all Seatbelt profile。`execution plane` 按 Call 冻结 Action/authority/policy，只有 durable Attempt 签发的 `ExecutionPermit` 能进入本地 I/O；进程表由当前 Turn 的 physical owner 持有。模型终端使用前台进程和真实 PTY；文件工具使用无网络的 Seatbelt file worker，完整访问时保留当前用户的文件权限。条件写入继续校验 SHA-256。模型调用的等待时间独立于命令退出时间。文件 helper 的 deadline 为 30 秒。Desktop 和 Cloud 共用 UIMessage 回放投影，合并文本增量和工具进度。重连取快照并从该快照对应的事件序号继续订阅；历史记录由 SQLite 保存。
@@ -238,11 +240,11 @@ Electron renderer 只在新会话 editor 暴露本地/云端与项目选择，�
 
 ### 本地推理与 provider 凭据
 
-共享 `@repo/agent-runtime` 拥有唯一 `SessionProgram`、Turn/ModelRun/Call/Interaction state machine、AI SDK 单 ModelRun adapter、Delivery inbox、context manager、工具封装和授权模式编译。Desktop session manager 只提供本地 execution、文件变更、模型连接和 journal adapter；云端 host 提供对应服务 adapter。服务端 inference 仍只执行一次受授权模型调用；Gateway 只承担身份验证和流式路由。
+共享 `@repo/agent-runtime` 拥有唯一 `driveKernel`、Turn/ModelRun/Call/Interaction state machine、AI SDK 单 ModelRun adapter、Delivery inbox、context manager、工具封装和授权模式编译。Desktop session manager 只提供本地 execution、文件变更、模型连接和 journal adapter；云端 host 提供对应服务 adapter。服务端 inference 仍只执行一次受授权模型调用；Gateway 只承担身份验证和流式路由。
 
 ```mermaid
 sequenceDiagram
-    participant L as 本地宿主 / SessionProgram
+    participant L as 本地宿主 / Session runtime
     participant G as Gateway
     participant C as Chat inference relay
     participant A as Admin
@@ -331,19 +333,19 @@ stateDiagram-v2
 
 ### “结束”与“空闲”
 
-回收由本轮工作结束、取消或进入可持久化的用户等待状态触发，先进入 finalizer；实际删除前必须确定文件持久化结果并收口受管理执行。正常模型推理、工具仍在运行、文件传输进行中、浏览器暂时断线都不能单独作为回收依据。
+回收按工作区代际进行。Turn 结束或退出时收回该执行者的权限。只有全部成员退出后才冻结文件视图。正常推理、工具运行、文件传输和浏览器断线均不会触发全局冻结。
 
-等待用户或运行中子任务若仍属于当前 Turn，Runtime 先写入完整 recovery boundary，再让原 live owner 观察 journal；此 attached wait 不触发 finalizer，也不创建新的执行尝试，原有 PTY/进程可以在同一 Turn 内继续。只有显式 Stop、Turn 终态、硬期限、宿主丢失或 fenced handoff 才关闭 process service 并进入 finalizer。owner loss 后的新 attempt 只能恢复已提交文件与语义状态，不能续接旧 PID、PTY、stream 或未确认命令。一次 run 的终态不能与仍活动的写进程并存。
+等待用户或运行中子任务若仍属于当前 Turn，Runtime 先写入完整 recovery boundary，再让原 live owner 观察 journal；此 attached wait 不触发 finalizer，也不创建新的执行尝试，原有 PTY/进程可以在同一 Turn 内继续。只有显式 Stop、Turn 终态、硬期限、宿主丢失或 fenced handoff 才关闭该执行者的 process service。owner loss 后的新 attempt 只能恢复已提交文件与语义状态，不能续接旧 PID、PTY、stream 或未确认命令。一次 run 报告完成前必须确认其写进程已退出。
 
 后台进程默认属于当前 run。结束时停止并确认其子孙退出；不允许用 daemonize 绕过回收。不提供通过普通会话 sandbox 永久托管服务的承诺。
 
 ### 结束顺序
 
 1. 关闭旧 run 的新命令和文件变更准入，确定正在处理的用户保存操作的归属。
-2. 收口已准入的命令；正常结束停止仍存活的 run-owned 后台进程，取消时终止相关进程树，确认不会继续写工作区。
-3. 从稳定文件视图获取变更，持久化内容及恢复引用，记录每个保存操作的确定结果。
-4. 提交 run 的执行结果及文件持久化结果。正常完成不能宣称未提交内容已经保存；取消本身不撤销此前成功保存的文件。
-5. 原子执行 `retain_scope`，再把 attempt 记为 `retained`；retain 失败时保持 `finalizing`，由 reconciler 重试。仅初始化失败、显式清理、到期或容量驱逐进入 fenced destroy，删除失败继续保留持久清理责任。
+2. `TurnServices.stopProcesses` 撤销本次执行的进程句柄并等待命令退出。`settleOwnedTurn` 校验执行权并提交逻辑结果。正常完成遇到新的输入时重新读取 journal。远端进程退出无法确认时不得报告完成。
+3. 退出者只释放自己的成员权限。根执行者退出而子任务仍有工作时，`detaching → detached` 保留共享文件树。失租接管使用同一成员判定。
+4. 所有成员退出后进入 `finalizing`，冻结并持久化文件及恢复引用，记录保存结果。Turn 的结束不证明某个文件已保存，取消也不会撤销此前成功保存的文件。
+5. `retain_scope` 成功后，执行记录以 `state=released`、`terminal_outcome=retained` 结束。失败时保留 `finalizing`，由 reconciler 重试。初始化失败和子成员退出经 `releasing` 释放各自作用域，清理失败继续保留责任。
 
 下一 run 与前一 run 的文件收尾按会话协调。不能前一 run 尚在导出，后一 run 就用旧清单恢复，再接受前一 run 的迟到覆盖。需要用户干预的冲突不能无限占用实例：候选内容先持久化为受限草稿，当前文件保持不变，释放计算后再解决。
 
@@ -461,12 +463,12 @@ Runtime server 数据库按 [Session Runtime 的绿地模型](session-runtime.md
 
 ## 公开实践与证据边界
 
-- Anthropic 的当前[官方 sandbox 文档](https://code.claude.com/docs/en/sandboxing.md)明确文件与网络双重隔离、严格 sandbox、配置来源优先级和 `failIfUnavailable`；开源 [`sandbox-runtime`](https://github.com/anthropics/sandbox-runtime)展示 Seatbelt/bubblewrap、无 guest 直连路由的 HTTP/SOCKS proxy、Unix socket 限制、credential `deny | mask` 与 opaque command ID violation 归因。本项目采用这些加固点，但不采用普通失败后的默认 unsandboxed retry，也不让项目配置放宽 managed/user 安全 floor。
-- [Anthropic sessions](https://code.claude.com/docs/en/agent-sdk/sessions)区分会话与文件系统； [文件 checkpoint](https://code.claude.com/docs/en/agent-sdk/file-checkpointing)覆盖 Bash 修改，因此不能只追踪编辑工具来保证工作区恢复。
+- [Desktop 启动规则](../../apps/frontend/apps/desktop/electron/sandboxing/seatbelt.ts)和 [Linux 挂载规则](../../apps/backend/services/runtime/sandbox-assets/runtime/bwrap.mts)同时限制文件与网络。隔离失败时禁止自动放宽权限。项目配置不得降低受管策略和用户设定的安全要求。
+- 会话和文件系统分别恢复。命令也可修改工作区，只记录编辑工具的调用无法恢复完整文件状态。
 - [Electron sandbox](https://www.electronjs.org/docs/latest/tutorial/sandbox)说明 renderer 的权限边界；[utilityProcess](https://www.electronjs.org/docs/latest/api/utility-process)是进程承载能力，不是任意 Agent shell 的文件隔离证明。
 - [AI SDK loop control](https://ai-sdk.dev/docs/agents/loop-control)提供步骤边界与 steering 机制；文件提交、外部变更校验和资源租约仍是应用责任。
 
-另参考本地 `hibot_engine` 仓库的 `hibot-pkg/sandbox/shared_snapshot.go`、`hibot-pkg/sandbox/rdb/workspace_snapshot_attempt.go` 与 `hibot-agent/cmd/hictld/internal/daemon/workspace_snapshot_restic.go`：可借鉴 writer/generation fencing、候选提交和 staging 恢复校验；不复制其多 provider、Restic 仓库及原生 runtime 会话适配体系。对这些源码的阅读不等于其集群故障测试已通过。
+工作区恢复必须校验写入者和代际，提交候选快照并在隔离目录校验恢复结果。实际部署中的存储和故障验收见 [Runtime sandbox role](../微服务/sandbox.md)。
 
 ## 备选方案与取舍
 
@@ -490,9 +492,9 @@ Runtime server 数据库按 [Session Runtime 的绿地模型](session-runtime.md
 
 ## 当前差距、实施边界与验收
 
-云端 [Cloud Kernel host](../../apps/backend/services/runtime/src/application/agent/runs/cloud-kernel-host.ts) 通过 [RunSandbox adapter](../../apps/backend/services/runtime/src/application/agent/adapters/cloud-sandbox.ts) 使用 [Runtime Sandbox Engine](../../apps/backend/services/runtime/src/sandbox/engine.ts)。shared [Session Program](../../packages/agent-runtime/src/session/program/program.ts) 独占 ModelRun、Call、Interaction 与 next-action 语义；Cloud 只执行已 claim 的 effect。controller 按 Session 命名物理 guest，按 attempt/generation 管理执行权、期限、finalization 和回收。
+云端 [Cloud Kernel host](../../apps/backend/services/runtime/src/application/agent/runs/cloud-kernel-host.ts) 通过 [RunSandbox adapter](../../apps/backend/services/runtime/src/application/agent/adapters/cloud-sandbox.ts) 使用 [Runtime Sandbox Engine](../../apps/backend/services/runtime/src/sandbox/engine.ts)。shared [`driveKernel`](../../packages/agent-runtime/src/execution/core/kernel-host.ts) 独占 ModelRun、Call、Interaction 与 next-action 语义；Cloud 只执行已 claim 的 effect。controller 按 Session 命名物理 guest，按 attempt/generation 管理执行权、期限、finalization 和回收。
 
-云端代码使用稳定路径恢复、warm inventory/Storage 对账、静止文件清单、新增/修改/删除自动提交、内容与路径 generation fencing，以及 `restoring → active → finalizing → retained/releasing` 的崩溃重试与实例回收。`upload_artifacts` 只承担显式 publication 和正文引用；workspace persistence 不依赖 publication，内部 occurrence 也不进入 shared/public file contract。
+云端代码使用稳定路径恢复、warm inventory/Storage 对账、静止文件清单、新增/修改/删除自动提交、内容与路径 generation fencing，以及 `restoring → active → finalizing → released` 的崩溃重试与实例回收。`upload_artifacts` 只承担显式 publication 和正文引用；workspace persistence 不依赖 publication，内部 occurrence 也不进入 shared/public file contract。
 
 活跃 run 的在线编辑中，Sandbox guest 先阻止新命令并短暂等待已准入命令结束，再授予带操作 token 的工作区写屏障；Runtime 在屏障内核对磁盘摘要与编辑器 etag，将新字节原子替换到同一路径，再提交 Storage revision 和 Runtime 当前引用。业务提交失败时恢复原字节；无法恢复时保留屏障，使用同一幂等操作重试，不能开放分叉工作区。等待预算耗尽、恢复/收尾状态或其他编辑仍返回 `workspace_busy`，前端保留草稿后重试。每个受控模型 step 对账文件 etag；通知不是事实源。
 
@@ -502,10 +504,10 @@ Runtime server 数据库按 [Session Runtime 的绿地模型](session-runtime.md
 
 当前源码可确认的执行策略边界如下；这些实现事实用于校准本文，不以本文存在本身证明完成：
 
-- [permission compiler](../../packages/agent-runtime/src/execution/policy/permissions.ts) 实现 `Managed | Disabled | External`、三个内部 profile、绝对路径与精确 `host + port + HTTP(S) protocol` 规范化、同路径 `deny > write > read` 和不削弱 deny-read 的 additional permissions；`:danger-full-access` 唯一编译为 `Disabled`。[authorization compiler](../../packages/agent-runtime/src/execution/policy/authorization-mode.ts) 唯一编译三种产品 mode 的 review disposition 与基础 profile，`full-access` 同样只产生 `Disabled`；[exec policy](../../packages/agent-runtime/src/execution/policy/exec-policy.ts) 将 shell 输入降为 canonical argv/segments，使用 token prefix rule 和保守危险命令 classifier，覆盖 compound/function 中的危险命令并对不完整分类 fail closed。普通 allow rule 不隐式 bypass，只有显式 `bypassSandbox` 且 profile 不含 deny-read 才能解除隔离。
-- shared executor 按完整 Action identity 冻结 Call；`risk-based-approval` reviewer 返回结构化裁决，人工专属规则不进入 reviewer。typed sandbox violation 结算原 Call，后续显式升级由新 Call 审批，不向模型发放 `retryId`； `request_permissions` 只扩展当前 Turn/Session 的有效 grant。现有 [Session execution](../../packages/agent-runtime/src/session/execution.ts) 在 host 副作用前提交 Attempt 与 Effect claim；Host 不生成 Call/Interaction lifecycle facts。
-- [Bash tool](../../packages/agent-runtime/src/tools/execution/shell-tools.ts) 以一个 `bash` manifest 统一启动命令与 `session_id` 续接。[命令会话](../../packages/agent-runtime/src/execution/unified-exec/command-sessions.ts) 只保留有界模型窗口并接收窄 `retainOutput` host port；实际截断时才返回完整日志引用。Cloud supervisor 的启动线程持有该执行范围内所有命令的 Linux 父线程身份，首次请求返回后仍可轮询、写入 stdin 和读取真实退出码。Interaction/任务等待期间同一 live owner 保持 supervisor、sandbox lease 与 process service；关闭执行范围时先终止并回收命令，再释放启动线程。Cloud trusted supervisor 从进程启动起把原始 stdout/stderr 串行写入独立 root-owned `/run/output` mount，受限 guest 只读，写失败终止命令且不发布引用；日志只属于当前 attempt，owner loss/rebind 时清理且不进入 workspace snapshot。Desktop process/output handle 只属于当前 Turn 的 live owner；截断后的日志字节写入 Session attachment root 下的 `.runtime-output`，Seatbelt 只读并在删除 Session 时递归清理，但 replacement attempt 和后续 Turn 都不恢复旧 handle。两个宿主从 [执行工具注册表](../../packages/agent-runtime/src/execution/tools/registry.ts) 注册同一套执行与文件工具。云端 finalizer 按数据库 checkout 中记录的文件身份、ETag 和路径代际写回；`workspace_effects` 固定每次 create/update/delete 的 base/result revision 与 generation。显式 publication 使用 `toolCallId + artifactIndex` 在同一文件事务中记录精确 Storage revision，不复制业务文件。新 generation 取得写权限后，旧 scope 的 process、file、snapshot、retain 和 destroy control 都会被 guest 原子拒绝；下载在 guest 内取得 scope-bound read lease，并持有到完整流结束或取消清理，因此 writer、retain 和 rebind 都不能跨越仍在读取的旧 generation。Storage 回执与冻结清单的大小或摘要不符时，Runtime 保留 finalizing ledger 和待完成的写回责任；控制器明确返回 `sandbox_not_found` 后才能按实例已消失结案。
-- Cloud [Session journal](../../apps/backend/services/runtime/src/infrastructure/persistence/session-journal.ts) 与 Desktop [journal](../../apps/frontend/apps/desktop/electron/runtime/journal.ts) 都在进入 host code 前原子 claim Effect，并从同一 semantic commit journal 重放 completed 结果；完整 canonical input digest/tool identity 改变会拒绝，redacted input 只供观察，结果未知的 claimed Effect 必须 reconciliation，不能再次执行。shared [recovery classifier](../../packages/agent-runtime/src/session/recovery/interrupted-step.ts) 只从 Session projection 输出恢复 action；两端按 action 原子 claim 新 physical attempt 并重新进入同一 Kernel，Cloud 额外先清理旧 Sandbox 并校验 generation。
+- [permission compiler](../../packages/agent-runtime/src/execution/policy/permissions.ts) 实现 `Managed | Disabled | External`、三个内部 profile、绝对路径与精确 `host + port + HTTP(S) protocol` 规范化、同路径 `deny > write > read` 和不削弱 deny-read 的 additional permissions；`:danger-full-access` 唯一编译为 `Disabled`。[authorization compiler](../../packages/agent-runtime/src/execution/policy/authorization-mode.ts) 唯一编译三种产品 mode 的 review disposition 与基础 profile，`full-access` 同样只产生 `Disabled`；[exec policy](../../packages/agent-runtime/src/exec-policy.ts) 将 shell 输入降为 canonical argv/segments，使用 token prefix rule 和保守危险命令 classifier，覆盖 compound/function 中的危险命令并对不完整分类 fail closed。普通 allow rule 不隐式 bypass，只有显式 `bypassSandbox` 且 profile 不含 deny-read 才能解除隔离。
+- shared executor 按完整 Action identity 冻结 Call；`risk-based-approval` reviewer 返回结构化裁决，人工专属规则不进入 reviewer。typed sandbox violation 结算原 Call，后续显式升级由新 Call 审批，不向模型发放 `retryId`； `request_permissions` 只扩展当前 Turn/Session 的有效 grant。现有 [Session execution](../../packages/agent-runtime/src/harness/session-machine/host-transitions.ts) 在 host 副作用前提交 Attempt 与 Effect claim；Host 不生成 Call/Interaction lifecycle facts。
+- [Bash tool](../../packages/agent-runtime/src/tools/execution/shell-tools.ts) 以一个 `bash` manifest 统一启动命令与 `session_id` 续接。[命令会话](../../packages/agent-runtime/src/unified-exec/command-sessions.ts) 只保留有界模型窗口并接收窄 `retainOutput` host port；实际截断时才返回完整日志引用。Cloud supervisor 的启动线程持有该执行范围内所有命令的 Linux 父线程身份，首次请求返回后仍可轮询、写入 stdin 和读取真实退出码。Interaction/任务等待期间同一 live owner 保持 supervisor、sandbox lease 与 process service；关闭执行范围时先终止并回收命令，再释放启动线程。Cloud trusted supervisor 从进程启动起把原始 stdout/stderr 串行写入独立 root-owned `/run/output` mount，受限 guest 只读，写失败终止命令且不发布引用；日志只属于当前 attempt，owner loss/rebind 时清理且不进入 workspace snapshot。Desktop process/output handle 只属于当前 Turn 的 live owner；截断后的日志字节写入 Session attachment root 下的 `.runtime-output`，Seatbelt 只读并在删除 Session 时递归清理，但 replacement attempt 和后续 Turn 都不恢复旧 handle。两个宿主从 [执行工具注册表](../../packages/agent-runtime/src/tools/handlers/shell.ts) 注册同一套执行与文件工具。云端 finalizer 按数据库 checkout 中记录的文件身份、ETag 和路径代际写回；`workspace_effects` 固定每次 create/update/delete 的 base/result revision 与 generation。显式 publication 使用 `toolCallId + artifactIndex` 在同一文件事务中记录精确 Storage revision，不复制业务文件。新 generation 取得写权限后，旧 scope 的 process、file、snapshot、retain 和 destroy control 都会被 guest 原子拒绝；下载在 guest 内取得 scope-bound read lease，并持有到完整流结束或取消清理，因此 writer、retain 和 rebind 都不能跨越仍在读取的旧 generation。Storage 回执与冻结清单的大小或摘要不符时，Runtime 保留 finalizing ledger 和待完成的写回责任；控制器明确返回 `sandbox_not_found` 后才能按实例已消失结案。
+- Cloud [Session journal](../../apps/backend/services/runtime/src/infrastructure/persistence/session-journal.ts) 与 Desktop [journal](../../apps/frontend/apps/desktop/electron/runtime/journal.ts) 都在进入 host code 前原子 claim Effect，并从同一 semantic commit journal 重放 completed 结果；完整 canonical input digest/tool identity 改变会拒绝，redacted input 只供观察，结果未知的 claimed Effect 必须 reconciliation，不能再次执行。shared [recovery classifier](../../packages/agent-runtime/src/harness/interrupted-attempt.ts) 只从 Session projection 输出恢复 action；两端按 action 原子 claim 新 physical attempt 并重新进入同一 Kernel，Cloud 额外先清理旧 Sandbox 并校验 generation。
 - [Desktop sandbox](../../apps/frontend/apps/desktop/electron/sandbox.ts) 对 managed attempt 编译 Seatbelt 并只允许随机 localhost proxy port，对 disabled attempt 选择 native supervisor 且不加载 `libsandbox`；[Desktop network proxy](../../apps/frontend/apps/desktop/electron/runtime/network-proxy.ts) 只对 managed HTTP/CONNECT 请求实施 endpoint policy。[Cloud sandbox contract](../../apps/backend/services/runtime/src/sandbox/contracts.ts) 强制携带 argv、attempt、process identity 和已选 launch。Linux 隔离 launch 指明根挂载、路径例外与网络路由，原生 launch 只携带 `none` 判别值。Linux [runner](../../apps/backend/services/runtime/sandbox-assets/runtime/runner.py) 对 managed attempt 从只读根构造 bubblewrap 文件视图并启动逐命令 broker；对 disabled attempt 直接 native launch 于既有 guest namespace，不启动 bubblewrap/broker。Docker/gVisor/Pod 仍是 guest 外层边界。Managed broker 校验 endpoint 后签发短期 HMAC capability，[gateway ACL helper](../../apps/backend/services/runtime/sandbox-assets/proxy/endpoint_auth.py) 再核对 protocol、host、port 与 expiry；拒绝立即记录带 environment 的 typed violation并终止原进程。不存在的 deny path 若位于可写父目录下会在启动前 fail closed。Docker 的 `seccomp=unconfined + systempaths=unconfined` 与 Kubernetes 的 `seccompProfile: Unconfined + procMount: Unmasked` 只服务于不含 `SYS_ADMIN` 的 trusted runner 启动 user/mount/PID namespace 和 fresh procfs；managed bubblewrap 随后清空 capabilities，guest helper 在执行目标 argv 前设置 `PR_SET_NO_NEW_PRIVS` 并加载命令级 libseccomp。任一 required enforcement 步骤失败都返回 `sandbox-unavailable`，不执行命令。
 
 云端授权设置随 Runtime 版本迁移建立；Desktop 按[共享持久化契约](../../schemas/runtime/persistence-core.json)安装本地 journal。打开已有库时检查应用标识和版本，不兼容的库会报错并保留文件。
@@ -556,7 +558,9 @@ Cloud 的工作区、沙箱终态与产物发布记录由 Runtime 持久化，De
 | 旧 worker 迟到、删除会话、并发新 run | 旧写入和错误实例删除被拒绝 |
 | 配额、缓存和垃圾回收 | 不截断文件，不删有效引用，不保留无界实例或历史对象 |
 
-云端 [SandboxLease](../../apps/backend/services/runtime/src/application/agent/adapters/sandbox-lease.ts) 在首次使用时先登记 attempt 所有权并分配 workspace generation，再重绑或创建 guest、对账 workspace。关闭期间等待创建结果，撤销进程句柄，冻结并发布 workspace，成功后 `retain_scope`；只有初始化失败才走 fenced destroy。登记失败不会删除可能已属于新 generation 的 Session guest；可恢复的保存或 retain 失败由 finalizing journal 留给 reconciler。共享 [ProcessManager](../../packages/agent-runtime/src/execution/unified-exec/process-manager.ts) 先移除全部进程 ID，再逐个调用终止回调，确保回调重入与个别终止失败都不能留下可寻址的旧句柄。
+云端 [SandboxLease](../../apps/backend/services/runtime/src/application/agent/adapters/sandbox-lease.ts) 在首次使用时先登记 attempt 所有权并分配 workspace generation，再重绑或创建 guest、对账 workspace。关闭期间等待创建结果，撤销进程句柄，冻结并发布 workspace，成功后 `retain_scope`；只有初始化失败才走 fenced destroy。登记失败不会删除可能已属于新 generation 的 Session guest；可恢复的保存或 retain 失败由 finalizing journal 留给 reconciler。共享 [ProcessManager](../../packages/agent-runtime/src/unified-exec/process-manager.ts) 先移除全部进程 ID，再逐个调用终止回调，确保回调重入与个别终止失败都不能留下可寻址的旧句柄。
+
+工作区有其他成员时，[执行记录](../../apps/backend/services/runtime/src/application/agent/runs/sandbox-executions.ts) 先分离退出的执行者。宿主正常退出和失租接管使用相同的成员判定。子任务仍在运行时保留根 guest，延迟首次访问也使用原文件树。`sandbox-assets/integration/delegation.ts` 验证父 Turn 挂起、取消、失败和失租下的共享写入与唯一最终快照。
 
 现有测试入口包括 [cloud sandbox tests](../../apps/backend/services/runtime/src/application/agent/adapters/cloud-sandbox.test.ts)、[Engine tests](../../apps/backend/services/runtime/src/sandbox/engine.test.ts)、[runtime tests](../../apps/backend/services/runtime/src/sandbox/runtime.test.ts) 和 [Docker integration](../../apps/backend/services/runtime/sandbox-assets/integration/docker.ts)。新增行为需增加能复现失败的测试，不能把已有 suite 当作目标能力已验证。
 

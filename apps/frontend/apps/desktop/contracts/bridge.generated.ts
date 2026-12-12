@@ -147,7 +147,10 @@ export interface LocalDelegatedTaskStream {
   subscriptionId: string;
   frame: DelegatedTaskStreamFrame;
 }
-export type LocalSessionState = Omit<LocalSessionSnapshot, "messages" | "branches" | "historyCursor">;
+export type LocalSessionState = Omit<
+  LocalSessionSnapshot,
+  "messages" | "branches" | "historyCursor" | "interactionBindings"
+>;
 
 export type DesktopEvent =
   | { type: "stream"; sessionId: string; segmentId: string; index: number; chunk: UIMessageChunk | null }

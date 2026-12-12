@@ -1,16 +1,17 @@
+import { ExecPolicy, type ExecApprovalRequirement } from "../../exec-policy.js";
 import { canonicalDigest } from "../../protocol/canonical.js";
 import type { PermissionGrantRow } from "../../protocol/session-projection/tables.js";
 import { toolPolicyFromMetadata } from "../../tools/core/manifest.js";
+import type { AgentToolPolicy } from "../../tools/core/types.js";
 import { permissionAuthoritySchema, type RequestPermissionsInput } from "../../tools/execution/request-permissions.js";
 import type { BashCommandArgs } from "../../tools/execution/shell-tools.js";
-import { firstAttemptPermissionProfile } from "../sandbox/first-attempt.js";
+import { firstAttemptPermissionProfile } from "../../tools/sandboxing.js";
 import {
   compileAuthorizationMode,
   permissionProfileForAuthorizationMode,
   type AuthorizationMode,
   type AuthorizationReviewKind,
 } from "./authorization-mode.js";
-import { ExecPolicy, type ExecApprovalRequirement } from "./exec-policy.js";
 import {
   fileToolAccesses,
   FilePolicyError,
@@ -130,14 +131,20 @@ export class ToolPolicy {
     }
   }
 
-  manifest(metadata: unknown): { category: AuthorizationReviewKind; requirement: ExecApprovalRequirement } {
+  manifest(metadata: unknown): {
+    category: AuthorizationReviewKind;
+    requirement: ExecApprovalRequirement;
+    mcpApprovalKey?: AgentToolPolicy["mcpApprovalKey"];
+  } {
     const policy = toolPolicyFromMetadata(metadata);
     if (policy?.source === "mcp") {
+      if (!policy.mcpApprovalKey?.digest) throw new Error("Missing MCP tool registration");
       // The release manifest supplies the trusted equivalent of MCP annotations.
       const readOnly = policy.trust !== "unknown" && (policy.effect === "read" || policy.effect === "none");
       const closedWrite = policy.trust === "closed" && ["write", "add", "update"].includes(policy.effect);
       return {
         category: "mcp-tool",
+        mcpApprovalKey: policy.mcpApprovalKey,
         requirement: readOnly || closedWrite ? allowed : this.prompt("tool may cause an external side effect"),
       };
     }

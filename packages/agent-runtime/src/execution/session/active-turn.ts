@@ -1,0 +1,225 @@
+/**
+ * Only the active physical owner can admit a step across a boundary.
+ * The kernel drains deliveries and answers from the Session journal.
+ */
+import type { ModelMessage, UIMessageChunk } from "ai";
+
+import type { ReadExecPolicyRules } from "../../agent/exec-policy-rules.js";
+import { ContextEngine } from "../../context/engine/context-engine.js";
+import type { ExecutionEnvironment } from "../../context/environment.js";
+import { sessionModelHistoryDigest } from "../../harness/messages.js";
+import { runTrackedPolicyReview } from "../../harness/session-machine/context-execution.js";
+import type { RuntimeTurnAttemptOwnership } from "../../hosts/fenced/storage.js";
+import { canonicalDigest } from "../../protocol/canonical.js";
+import type { SessionView } from "../../protocol/session-projection/tables.js";
+import { projectModelCatalog } from "../../tools/core/loadout.js";
+import { OperationRegistry } from "../../tools/executed-tool-calls.js";
+import { createModelApprovalReviewer } from "../../tools/guardian/reviewer.js";
+import { collectTranscript } from "../../tools/guardian/transcript.js";
+import { reviewNetworkConnection } from "../../tools/network-approval.js";
+import { createExecutionPlane, type ExecutionPlaneSettings } from "../../tools/orchestrator.js";
+import { ToolRegistryHost } from "../../tools/registry.js";
+import type { AgentToolRouter } from "../../tools/router.js";
+import type { TurnServices } from "../../unified-exec/turn-services.js";
+import { callPolicySettingsRevision, executionPolicyRevision } from "../contract.js";
+import { prepareModelCall, type ModelProvider } from "../model-port/call/call.js";
+import { permissionProfileIdForAuthorizationMode } from "../policy/authorization-mode.js";
+import type { SessionCommitPublisher } from "../session-events/session-publisher.js";
+import {
+  RUNTIME_CONTEXT_PROJECTION_VERSION,
+  assertRecoveryBoundary,
+  type ContextProjectionBinding,
+} from "./checkpoint.js";
+import type { StoredRuntimeSession } from "./session.js";
+import type { SessionExecutionBinding, SessionHostPorts, SessionProgramScope } from "./turn-step-types.js";
+
+export type SessionRuntimeFrozenSettings = Omit<
+  ExecutionPlaneSettings,
+  "turnServices" | "readExecPolicyRules" | "approvalReviewer"
+>;
+export type SessionRuntimeFrozenCatalog = Pick<AgentToolRouter, "tools" | "manifests" | "toolOrder">;
+
+/** Physical capabilities only. The actor owns their lifetime. */
+export interface SessionRuntimeHost extends AsyncDisposable, ModelProvider {
+  readonly frozenSettings: SessionRuntimeFrozenSettings;
+  readonly frozenCatalog: SessionRuntimeFrozenCatalog;
+  readonly expectedBoundary?: ContextProjectionBinding;
+  readonly workspaceAttached: boolean;
+  workspaceDigest(): Promise<string> | string;
+  environment(revision: number | undefined): Promise<ExecutionEnvironment> | ExecutionEnvironment;
+  executionOptions(input: {
+    readonly callId: string;
+    readonly messages: readonly ModelMessage[];
+    readonly signal?: AbortSignal;
+  }): Record<string, unknown>;
+  saveBoundary(input: { modelRunId?: string; binding: ContextProjectionBinding }): Promise<void> | void;
+  park(binding: ContextProjectionBinding): Promise<boolean>;
+  attachedWaitStarted?(): void;
+}
+
+export class ActiveTurn implements SessionHostPorts {
+  readonly contextEngine = new ContextEngine();
+  readonly executionPlane;
+  readonly executionHost;
+  readonly waitAfter;
+  readonly publishedThrough;
+
+  constructor(
+    private readonly session: StoredRuntimeSession,
+    private readonly owner: RuntimeTurnAttemptOwnership,
+    private readonly host: SessionRuntimeHost,
+    private readonly signal: AbortSignal,
+    services: TurnServices,
+    private readonly commits: SessionCommitPublisher,
+    private readonly publishChunk: (chunk: UIMessageChunk) => void,
+    readExecPolicyRules?: ReadExecPolicyRules,
+  ) {
+    this.waitAfter = commits.waitAfter;
+    this.publishedThrough = commits.publishedThrough;
+    const approvalReviewer = createModelApprovalReviewer(
+      () => host.currentModel.model,
+      (request, invoke) => {
+        const { modelId, settingsRevision } = host.currentModel;
+        return runTrackedPolicyReview(session, owner, {
+          request,
+          modelId,
+          settingsRevision,
+          invoke,
+          claim: (modelRunId) => this.#claim(modelRunId),
+        });
+      },
+      async () => collectTranscript((await session.load()).view, host.fileOptions(signal), await host.loadCheckpoint()),
+      () => signal,
+    );
+    this.executionPlane = createExecutionPlane(
+      { ...host.frozenSettings, approvalReviewer, turnServices: services, readExecPolicyRules },
+      (permit, endpoint, signal) =>
+        reviewNetworkConnection(session, owner, permit, endpoint, signal, { reviewer: approvalReviewer }),
+    );
+    this.executionHost = new ToolRegistryHost({
+      ...host.frozenCatalog,
+      invocation: this.executionPlane.tools,
+      operations: new OperationRegistry(session.sessionId, session.operationStore),
+      messages: (scope, issuer, tools) =>
+        this.contextEngine.messagesForTools(issuer, async () => {
+          const before = scope.view.modelRuns[issuer]!.introducedAt;
+          const { view } = await session.load(before);
+          const signal = scope.signal ?? this.signal;
+          return {
+            view,
+            position: scope.view.position,
+            signal,
+            context: {
+              ...host.currentModel,
+              tools,
+              generation: await this.#boundary(before, view),
+              loadCheckpoint: () => host.loadCheckpoint(),
+              fileOptions: host.fileOptions(signal),
+            },
+          };
+        }),
+      executionOptions: (options) => host.executionOptions(options),
+    });
+  }
+
+  async open() {
+    const expected = this.host.expectedBoundary;
+    const prefix = expected ? (await this.session.load(expected.historyRevision)).view : undefined;
+    const binding = await this.#boundary(expected?.historyRevision, prefix);
+    this.signal.throwIfAborted();
+    if (expected) assertRecoveryBoundary(binding, expected);
+    else await this.host.saveBoundary({ binding });
+  }
+
+  async #boundary(before?: number, view?: Readonly<SessionView>): Promise<ContextProjectionBinding> {
+    const source = view ?? (await this.session.load()).view;
+    const { instructions, remoteCompaction } = this.host.currentModel;
+    return {
+      historyRevision: source.position,
+      historyDigest: sessionModelHistoryDigest(source),
+      toolCatalogDigest: (await projectModelCatalog(this.host.frozenCatalog, source, before)).digest,
+      workspaceDigest: await this.host.workspaceDigest(),
+      instructionDigest: canonicalDigest(instructions),
+      compactorVersion: RUNTIME_CONTEXT_PROJECTION_VERSION,
+      remoteBinding: remoteCompaction?.binding ?? null,
+    };
+  }
+
+  async #claim(modelRunId?: string, before?: number) {
+    const binding = await this.#boundary(before);
+    this.signal.throwIfAborted();
+    await this.host.saveBoundary({ modelRunId, binding });
+  }
+
+  get workspaceAttached() {
+    return this.host.workspaceAttached;
+  }
+
+  async persistAttachedBoundary({ view }: SessionProgramScope) {
+    const latest = Object.values(view.modelRuns)
+      .filter((run) => "turnId" in run.owner && run.owner.turnId === this.owner.turnId)
+      .sort((left, right) => right.introducedAt - left.introducedAt)[0];
+    await this.#claim(latest?.modelRunId);
+  }
+
+  async park(position: number) {
+    const binding = await this.#boundary();
+    this.signal.throwIfAborted();
+    return position === binding.historyRevision && this.commits.park(position, () => this.host.park(binding));
+  }
+
+  attachedWaitStarted() {
+    this.host.attachedWaitStarted?.();
+  }
+
+  async bindExecution(turnId: string, view: Readonly<SessionView>, callId?: string): Promise<SessionExecutionBinding> {
+    if (turnId !== this.owner.turnId) throw new Error("Physical attempt changed Turn identity");
+    const revision = callId ? callPolicySettingsRevision(view, callId) : this.host.currentModel.settingsRevision;
+    const environment = await this.host.environment(revision);
+    const { authorizationMode } = environment.permissions;
+    return {
+      catalogRevision: callId
+        ? view.calls[callId]!.catalogRevision
+        : (await projectModelCatalog(this.host.frozenCatalog, view)).digest,
+      policyRevision: executionPolicyRevision(this.host.frozenSettings, authorizationMode),
+      sandboxProfile: permissionProfileIdForAuthorizationMode(authorizationMode),
+      workspaceGeneration: await this.host.workspaceDigest(),
+      authorizationMode,
+      environment,
+    };
+  }
+
+  async modelTransport(action: Parameters<SessionHostPorts["modelTransport"]>[0], scope: SessionProgramScope) {
+    const signal = scope.signal ?? this.signal;
+    const { view } = scope;
+    const previous = action.type === "resume-model" ? view.modelRuns[action.modelRunId] : undefined;
+    const stepNumber = action.type === "resume-model" ? previous?.ordinal : action.stepNumber;
+    if (stepNumber === undefined) throw new Error("Cannot resume a missing ModelRun");
+    await this.host.prepareModel(view, previous?.settingsRevision, signal);
+    const current = this.host.currentModel;
+    if (
+      previous &&
+      (previous.settingsRevision !== current.settingsRevision ||
+        (previous.modelId && previous.modelId !== current.modelId))
+    )
+      throw new Error("Provider changed while resuming a ModelRun");
+    await this.executionPlane.activateAuthorizationMode(current.authorizationMode);
+    const before = previous?.introducedAt ?? view.position;
+    const catalog = await projectModelCatalog(this.host.frozenCatalog, view, before);
+    const generation = await this.#boundary(before, view);
+    signal.throwIfAborted();
+    return prepareModelCall({
+      sessionId: this.session.sessionId,
+      turnId: this.owner.turnId,
+      stepNumber,
+      signal,
+      publishChunk: this.publishChunk,
+      provider: this.host,
+      catalog,
+      generation,
+      takenCallIds: Object.keys(view.calls),
+      currentGeneration: () => this.#boundary(before),
+      claim: (modelRunId) => this.#claim(modelRunId, before),
+    });
+  }
+}

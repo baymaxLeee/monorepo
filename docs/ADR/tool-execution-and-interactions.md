@@ -9,10 +9,10 @@
 | Owner | 拥有 | 不拥有 |
 | --- | --- | --- |
 | AI SDK/provider | 单次模型采样、provider tool、消息与流原语 | 本地工具审批、执行、恢复 |
-| `@repo/agent-runtime` | `SessionProgram`、执行策略与工具调度、Interaction、Attempt、Effect、CallResult、context projection | PostgreSQL、SQLite、容器、Seatbelt、产品配置 |
+| `@repo/agent-runtime` | `driveKernel`、执行策略与工具调度、Interaction、Attempt、Effect、CallResult、context projection | PostgreSQL、SQLite、容器、Seatbelt、产品配置 |
 | Cloud/Desktop Host | model transport、journal、物理 workspace/process/file 能力、durable operation evidence | Turn 推进、policy、permit、结果解释 |
 
-唯一公开组装入口是 [`createSessionRuntime`](../../packages/agent-runtime/src/session/runtime.ts)。它内部构造 `SessionProgram`、execution plane、registry adapter 和 `SessionExecution`，只向宿主公开完整 `run()`，不公开逐步 `next()`。Cloud/Desktop 只能传入 `frozenSettings`、`frozenCatalog`、`modelHost`、 `executionHost` 与 `lifecycleHost`；两端还复用同一个 [`executeSessionModelRun`](../../packages/agent-runtime/src/execution/session/model-transport.ts) 适配单次采样、preview、stream 与结果结算。分级的 Program/execution-plane factory、model-result primitives 和 registry executor 都不是公共宿主 API。
+唯一公开组装入口是 [`createSessionRuntime`](../../packages/agent-runtime/src/hosts/fenced/fenced-actor.ts)。宿主提供 session、owner、stream 和 `open` 等生命周期端口。`driveClaimed` 准备资源，构造 `ActiveTurn`、execution plane 和 `SessionExecution`，在退出时统一释放。宿主仅运行完整 `run()`。共享的 [`executeSessionModelRun`](../../packages/agent-runtime/src/execution/model-port/call/run.ts) 负责单次采样和流式结果。工具 schema 交给模型，执行、审批与恢复留在共享运行时。
 
 ## 规范生命周期
 
@@ -50,7 +50,7 @@ Call 固定 `callId`、owner、tool 名称、canonical input/digest、catalog re
 
 ### Approval、Attempt 与 permit
 
-需要人工决定时，先持久化完整 ApprovalPlan 与 Interaction，Attempt 和物理执行数保持为零。接受后只能恢复该 ApprovalPlan，不能用当前更宽的配置重算。
+需要人工决定时，先持久化完整 FrozenExecutionPlan 与 Interaction，Attempt 和物理执行数保持为零。接受后只能恢复该 FrozenExecutionPlan，不能用当前更宽的配置重算。
 
 Clearance 从 accepted Interaction 和 frozen plan 派生；running Attempt 且 Effect 已 claim 后，Runtime 才从 journal 中的 plan 签发不可序列化复用的 `ExecutionPermit`。Host 无权制造或改写 permit。
 
@@ -103,7 +103,9 @@ root 与 child 在 spawn 时继承有效 authorization policy、sandbox profile 
 
 审批卡展示发起 Agent、请求原因、操作内容、可选规则与准确授权范围。所有提交复用现有 `InteractionResponse`，以 `{sourceSessionId, interactionId, subjectRevision}` 定位。Cloud 与 Desktop 共用一张卡，每次呈现一个请求。新到请求进入等待队列。当前项成功提交或由其他客户端结算后，接续最近到达且仍待批的请求。提交失败保留当前项供重试，刷新依据持久投影恢复。订阅生命周期不依赖虚拟列表中的子卡片。
 
-只有用户明确选择 `approved-execpolicy-amendment` 才产生共享命令规则。有服务端提案时，默认按钮只批准当前 Call。用户从下拉菜单预览完整 argv 前缀后，可选择“允许类似命令”，供当前及后续创建的同一会话树成员使用。Bash 的 `prefix_rule` 是建议，Runtime 核验其能允许全部已解析命令、不含动态展开且不与现有显式策略冲突后采用；没有有效建议时，根据 prompt/allow 裁决选择当前命令的完整 argv，冻结为 `proposedExecPolicyAmendment`。显式 prompt/deny 规则不会被自动提案绕过。响应只能批准该服务端提案，不能提交更宽的前缀。后续 Call 仍经过 exec policy、mandatory deny、当前执行环境和冻结计划校验；所有命令片段匹配规则时才可按前缀授权执行；存在强制读拒绝时，前缀授权完整保留原权限，只有经本次审查的显式升级才可扩大写范围。规则生效前已经打开的审批继续按原 interaction ID 等待用户决定。
+只有用户明确选择 `approve-execpolicy-amendment` 才产生共享命令规则。有服务端提案时，默认按钮只批准当前 Call。用户从下拉菜单预览完整 argv 前缀后，可选择“允许类似命令”，供当前及后续创建的同一会话树成员使用。Bash 的 `prefix_rule` 是建议，Runtime 核验其能允许全部已解析命令、不含动态展开且不与现有显式策略冲突后采用；没有有效建议时，根据 prompt/allow 裁决选择当前命令的完整 argv，冻结为 `proposedExecPolicyAmendment`。显式 prompt/deny 规则不会被自动提案绕过。响应只能批准该服务端提案，不能提交更宽的前缀。后续 Call 仍经过 exec policy、mandatory deny、当前执行环境和冻结计划校验；所有命令片段匹配规则时才可按前缀授权执行；存在强制读拒绝时，前缀授权完整保留原权限，只有经本次审查的显式升级才可扩大写范围。规则生效前已经打开的审批继续按原 interaction ID 等待用户决定。
+
+[`canonicalizeShellCommand`](../../packages/agent-runtime/src/shell-command/bash.ts) 区分可核实的字面参数和仅用于收紧限制的片段。[`exec-policy.ts`](../../packages/agent-runtime/src/exec-policy.ts) 检查可执行文件名，并用 `BANNED_PREFIX_SUGGESTIONS` 排除权限过宽的解释器和包装命令前缀。写入根路径由 [Desktop](../../apps/frontend/apps/desktop/electron/sandboxing/seatbelt.ts) 和 [Linux guest](../../apps/backend/services/runtime/sandbox-assets/runtime/bwrap.mts) 在启动时校验，均拒绝可变符号链接。见 `exec-policy.test.ts`、Desktop `sandbox.test.ts` 和 Linux `test_runner.py`。
 
 源 Session journal 中已应用的人工 rule response 是唯一持久事实。共享 `AgentTreeController.readExecPolicyRules` 校验双向树关系后提供规则投影，Cloud/Desktop 都在新 Call planning 时消费。规则不复制到其他 Session 的 approval cache 或 permission grants；只有匹配当前基础执行 policy revision 的规则生效。宿主重启后从 journal 恢复，不依赖内存授权或定时扫描。
 
@@ -113,7 +115,7 @@ root 与 child 在 spawn 时继承有效 authorization policy、sandbox profile 
 
 ## Context、steering 与恢复
 
-`SessionProgram` 每轮只从最新 journal projection 决策。requested/running ModelRun 优先按其已冻结输入恢复，之后才消费新到达的 task mail，因而同一逻辑采样不会在重试时换 prompt。模型输出开始前收到的 steering 可替换本次生成；一旦可见输出或工具输入开始，当前 Attempt 先持久化结算，pending steering 再由下一次决策读取。journal/observer error 保持基础设施错误，不转换为 steering。已经 settlement 的 answer 不会再次询问。恢复只能使用完整的持久指令快照；完整边界缺少快照或 digest 不匹配时拒绝恢复，禁止从历史提示词模板重建旧主子协议。
+`driveKernel` 每轮只从最新 journal projection 决策。requested/running ModelRun 优先按其已冻结输入恢复，之后才消费新到达的 task mail，因而同一逻辑采样不会在重试时换 prompt。模型输出开始前收到的 steering 可替换本次生成；一旦可见输出或工具输入开始，当前 Attempt 先持久化结算，pending steering 再由下一次决策读取。journal/observer error 保持基础设施错误，不转换为 steering。已经 settlement 的 answer 不会再次询问。恢复只能使用完整的持久指令快照；完整边界缺少快照或 digest 不匹配时拒绝恢复，禁止从历史提示词模板重建旧主子协议。
 
 Context Engine 在采样前验证 checkpoint 的 history/instruction/catalog/workspace/compactor/remote binding。普通阈值检查允许“不需要压缩”；provider 明确返回 typed context overflow 时只强制压缩一次，仍无效则失败。compactor 自身 overflow 只移除最旧的 eligible input；已有摘要不能被截断后继续覆盖原前缀，replacement 安装保留期间新增 journal 内容。checkpoint replay 先从轻量投影选择 token-bounded user suffix，再只 hydration 入选文件；本地 replacement 以 AI SDK 原生 file part 重新进入模型上下文，并保持 Unicode 与多模态 part 顺序。provider-native checkpoint 不并排保留旧明文或文件。premature EOF 仅在任何语义输出之前按 transport failure 重试。
 

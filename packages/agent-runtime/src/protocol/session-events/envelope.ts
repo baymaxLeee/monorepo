@@ -101,6 +101,7 @@ export interface Usage {
   readonly outputTokens: number;
   readonly cacheReadTokens: number;
   readonly cacheWriteTokens: number;
+  readonly reasoningTokens?: number;
   /** Absent when the provider reported no cost. */
   readonly costUsd?: number;
 }

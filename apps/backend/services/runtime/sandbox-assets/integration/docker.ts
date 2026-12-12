@@ -93,7 +93,7 @@ test(
       assert.equal((await client.create(scope)).id, id);
       await t.test("argv boundaries, offline helper and workspace metadata reach the real Linux executor", async () => {
         const policy = sandbox();
-        policy.launch.file_system.entries.push({ path: "/workspace/work/.codex", access: "read" });
+        policy.launch.file_system.entries.push({ path: "/workspace/work/.agents", access: "read" });
         const args = ["printf", "%s", 'argument with spaces and "$HOME"'];
         const request = {
           scope,
@@ -113,13 +113,13 @@ test(
           command: [
             "/bin/bash",
             "-c",
-            'test -z "$HTTP_PROXY" && test -d .codex && ! touch .codex/probe && python3 -c "import socket; socket.socket()"',
+            'test -z "$HTTP_PROXY" && test -d .agents && ! touch .agents/probe && python3 -c "import socket; socket.socket()"',
           ],
         });
         assert.notEqual(exitCode(helper), 0);
         assert.match(helper.stderr, /Read-only file system|Permission denied/iu);
         assert.match(helper.stderr, /Operation not permitted/iu);
-        const cleanup = await start("test ! -e .codex");
+        const cleanup = await start("test ! -e .agents");
         assert.equal(exitCode(cleanup), 0, cleanup.stderr);
       });
       const streamed = await start("sleep 0.3; printf finished; exit 7", { yield_time_ms: 0 });
@@ -141,6 +141,16 @@ test(
       assert.equal(workspace.stdout.trim(), "1000:1000:755");
       const markdown = await client.download(id, scope, "test.md");
       assert.equal(await new Response(markdown).text(), "# Test document\n");
+      const edit = await client.acquireWorkspaceEdit(id, scope, randomUUID());
+      try {
+        await assert.rejects(client.download(id, scope, "test.md"));
+        const previous = await client.download(id, scope, "test.md", undefined, edit.token);
+        assert.equal(await new Response(previous).text(), "# Test document\n");
+        await client.upload(id, scope, "test.md", new Blob(["edited"]).stream(), undefined, edit.token);
+      } finally {
+        await client.releaseWorkspaceEdit(id, scope, edit.token);
+      }
+      assert.equal(await new Response(await client.download(id, scope, "test.md")).text(), "edited");
       const html = await client.download(id, scope, "test.html");
       assert.equal(await new Response(html).text(), "<!doctype html><title>Test</title>");
       const capabilities = await start("grep -E '^Cap(Eff|Prm|Amb):' /proc/self/status");

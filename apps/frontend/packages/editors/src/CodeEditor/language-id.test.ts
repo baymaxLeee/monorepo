@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { getCodexLanguageId } from "./language-id";
+import { getLanguageId } from "./language-id";
 
 test.each([
   ["src/index.js", "javascript"],
@@ -16,9 +16,9 @@ test.each([
   ["nested/Containerfile", "dockerfile"],
   ["nested/Makefile", "makefile"],
 ] as const)("maps %s to the language ID %s", (filePath, languageId) => {
-  expect(getCodexLanguageId(filePath)).toBe(languageId);
+  expect(getLanguageId(filePath)).toBe(languageId);
 });
 
 test("returns null for file types outside the file editor registry", () => {
-  expect(getCodexLanguageId("archive.unknown")).toBeNull();
+  expect(getLanguageId("archive.unknown")).toBeNull();
 });

@@ -5,7 +5,7 @@ import { PgDialect } from "drizzle-orm/pg-core";
 
 import type { SandboxScope } from "../../../infrastructure/clients/sandbox.js";
 import { ConflictError } from "../../errors.js";
-import { reconcileSandboxExecutions, sandboxExecutionReconciliationState } from "./sandbox-executions.js";
+import { reconcileUnownedSandboxes, sandboxExecutionReconciliationState } from "./sandbox-executions.js";
 
 const first: SandboxScope = {
   session_id: "session",
@@ -26,7 +26,8 @@ const emptySummary = {
 test("sandbox reconciliation always attempts finalization while a resource identity remains", () => {
   const query = new PgDialect().sqlToQuery(sandboxExecutionReconciliationState);
 
-  assert.match(query.sql, /state.*active.*finalizing.*sandbox_id.*IS NOT NULL.*finalizing.*releasing/);
+  assert.match(query.sql, /sandbox_id.*IS NULL THEN 'releasing'/);
+  assert.match(query.sql, /session_tasks.*status='running'.*THEN 'detaching'.*THEN 'finalizing'/s);
   assert.doesNotMatch(query.sql, /expires_at/);
   assert.deepEqual(query.params, []);
 });
@@ -36,7 +37,8 @@ test("sandbox release reconciliation records successful terminal outcomes and re
   const released: Array<{ runId: string; outcome: string }> = [];
   const failed: string[] = [];
 
-  await reconcileSandboxExecutions({
+  await reconcileUnownedSandboxes({
+    detach: async () => assert.fail("unexpected detachment"),
     list: async () => [
       { scope: first, sandboxId: "first-sandbox", state: "releasing" },
       { scope: second, sandboxId: "second-sandbox", state: "releasing" },
@@ -72,7 +74,8 @@ test("orphaned active executions persist the workspace and retain the reusable g
     updated: 0,
     deleted: 0,
   };
-  await reconcileSandboxExecutions({
+  await reconcileUnownedSandboxes({
+    detach: async () => assert.fail("unexpected detachment"),
     list: async () => [{ scope: first, sandboxId: "sandbox", state: "finalizing" }],
     finalize: async (_scope, sandboxId) => {
       assert.equal(sandboxId, "sandbox");
@@ -97,7 +100,8 @@ test("orphaned active executions persist the workspace and retain the reusable g
 
 test("failed orphan finalization retains compute and durable responsibility", async () => {
   const calls: string[] = [];
-  await reconcileSandboxExecutions({
+  await reconcileUnownedSandboxes({
+    detach: async () => assert.fail("unexpected detachment"),
     list: async () => [{ scope: first, sandboxId: "sandbox", state: "finalizing" }],
     finalize: async () => {
       calls.push("finalize");
@@ -121,7 +125,8 @@ test("failed orphan finalization retains compute and durable responsibility", as
 
 test("failed warm detach remains retryable after workspace persistence", async () => {
   const calls: string[] = [];
-  await reconcileSandboxExecutions({
+  await reconcileUnownedSandboxes({
+    detach: async () => assert.fail("unexpected detachment"),
     list: async () => [{ scope: first, sandboxId: "sandbox", state: "finalizing" }],
     finalize: async () => {
       calls.push("finalize");
@@ -144,7 +149,8 @@ test("failed warm detach remains retryable after workspace persistence", async (
 
 test("orphan cleanup releases a sandbox resource that is already gone", async () => {
   const calls: string[] = [];
-  await reconcileSandboxExecutions({
+  await reconcileUnownedSandboxes({
+    detach: async () => assert.fail("unexpected detachment"),
     list: async () => [{ scope: first, sandboxId: "sandbox", state: "finalizing" }],
     finalize: async () => {
       calls.push("finalize");
@@ -171,7 +177,8 @@ test("orphan cleanup releases a sandbox resource that is already gone", async ()
 test("orphan cleanup releases an obsolete writer without retrying its snapshot", async () => {
   const conflict = new ConflictError("superseded", "workspace_writer_superseded");
   const calls: string[] = [];
-  await reconcileSandboxExecutions({
+  await reconcileUnownedSandboxes({
+    detach: async () => assert.fail("unexpected detachment"),
     list: async () => [{ scope: first, sandboxId: "sandbox", state: "finalizing" }],
     finalize: async () => {
       throw conflict;
@@ -192,7 +199,8 @@ test("orphan cleanup releases an obsolete writer without retrying its snapshot",
 
 test("orphan cleanup settles a stale release fence instead of retrying it forever", async () => {
   const calls: string[] = [];
-  await reconcileSandboxExecutions({
+  await reconcileUnownedSandboxes({
+    detach: async () => assert.fail("unexpected detachment"),
     list: async () => [{ scope: first, sandboxId: null, state: "releasing" }],
     finalize: async () => assert.fail("releasing execution does not finalize"),
     retain: async () => assert.fail("releasing execution does not retain"),

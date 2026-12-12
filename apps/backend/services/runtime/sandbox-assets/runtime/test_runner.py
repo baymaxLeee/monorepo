@@ -98,16 +98,54 @@ class RuntimeTests(unittest.TestCase):
         self.request({"op": "destroy_scope", "scope": member})
         self.assertIsNotNone(self.runtime.processes[child_process["session_id"]].termination)
         self.assertIsNone(self.request({"op": "poll", "session_id": parent_process["session_id"]})["termination"])
-        self.request({"op": "cancel", "session_id": parent_process["session_id"]})
+        cancelled = self.request({"op": "cancel", "session_id": parent_process["session_id"]})
+        self.assertIsNotNone(cancelled["termination"])
         with self.assertRaisesRegex(ValueError, "superseded"):
             self.start("true", scope=member)
         self.assertEqual(self.start("cat notes")["stdout"], "parentchild")
+
+    def test_workspace_editor_reads_only_its_own_snapshot(self):
+        member = {**self.scope, "session_id": "child", "run_id": "child-turn", "environment": self.scope}
+        self.request({"op": "bind_scope", "scope": member, "expires_at": int(time.time() * 1000) + 60000})
+        self.request({"op": "begin_workspace_edit", "token": "owner"})
+        read = {"op": "begin_file_read", "token": "read", "workspace_edit": "owner"}
+        with self.assertRaisesRegex(ValueError, "workspace edit"):
+            self.request({**read, "scope": member})
+        with self.assertRaisesRegex(ValueError, "workspace edit"):
+            self.request({**read, "workspace_edit": "stale"})
+        self.request(read)
+        self.request({"op": "end_file_read", "token": "read"})
+        self.request({"op": "end_workspace_edit", "token": "owner"})
+        with self.assertRaisesRegex(ValueError, "workspace edit"):
+            self.request(read)
+
+    def test_owner_process_shutdown_allows_existing_and_late_delegates(self):
+        member = {**self.scope, "session_id": "child", "run_id": "child-turn", "environment": self.scope}
+        late = {**member, "session_id": "late"}
+        expires = int(time.time() * 1000) + 60000
+        self.request({"op": "bind_scope", "scope": member, "expires_at": expires})
+        parent = self.start("sleep 30", yield_time_ms=0)
+        child = self.start("sleep 30", scope=member, yield_time_ms=0)
+        self.request({"op": "terminate_all_processes"})
+        self.assertIsNotNone(self.runtime.processes[parent["session_id"]].termination)
+        self.assertIsNone(self.runtime.processes[child["session_id"]].termination)
+        with self.assertRaisesRegex(ValueError, "superseded"):
+            self.start("true")
+        with self.assertRaisesRegex(ValueError, "superseded"):
+            self.request({"op": "begin_workspace_edit", "token": "stale"})
+        self.request({"op": "bind_scope", "scope": late, "expires_at": expires})
+        self.assertEqual(self.start("printf worker", scope=late)["stdout"], "worker")
+        self.request({"op": "destroy_scope", "scope": member})
+        self.request({"op": "destroy_scope", "scope": late})
+        self.request({"op": "snapshot"})
+        self.request({"op": "retain_scope"})
 
     def test_rejects_commands_without_an_explicit_sandbox_attempt(self):
         with self.assertRaisesRegex(ValueError, "sandbox attempt is required"):
             self.request({"op": "start", "request_id": "missing", "command": ["/bin/bash", "-c", "true"]})
 
     def test_bubblewrap_profile_uses_read_only_root_and_specific_mounts(self):
+        temporary = str(pathlib.Path("/tmp").resolve())
         sources = self.root / "sources"
         sources.mkdir(exist_ok=True)
         request = {
@@ -120,7 +158,7 @@ class RuntimeTests(unittest.TestCase):
                     "file_system": {
                         "root": "read",
                         "entries": [
-                            {"path": "/tmp", "access": "write"},
+                            {"path": temporary, "access": "write"},
                             {"path": str(self.root), "access": "write"},
                             {"path": str(sources), "access": "read"},
                         ],
@@ -135,7 +173,7 @@ class RuntimeTests(unittest.TestCase):
             )
         mounts = [argv[index : index + 3] for index in range(len(argv) - 2)]
         self.assertEqual(mounts.count(["--ro-bind", "/", "/"]), 1)
-        self.assertIn(["--bind", "/tmp", "/tmp"], mounts)
+        self.assertIn(["--bind", temporary, temporary], mounts)
         self.assertIn(
             ["--bind", str(self.root), str(self.root)],
             mounts,
@@ -178,6 +216,35 @@ class RuntimeTests(unittest.TestCase):
         self.assertLess(tmp_index, deny_index)
         self.assertNotIn(["--ro-bind", "/", "/"], mounts)
 
+    def test_bubblewrap_rejects_writable_mounts_through_mutable_links(self):
+        alias = self.root / "alias"
+        alias.symlink_to(self.temp_root, target_is_directory=True)
+        for path in [alias, alias / "new"]:
+            request = {
+                "command": ["true"],
+                "sandbox": {
+                    "launch": {
+                        "type": "linux-seccomp",
+                        "file_system": {"root": "read", "entries": [{"path": str(path), "access": "write"}]},
+                        "network": None,
+                    },
+                },
+            }
+            with (
+                self.subTest(path=path),
+                mock.patch("pathlib.Path.is_file", return_value=True),
+                self.assertRaisesRegex(RuntimeError, "symlink"),
+            ):
+                bwrap_argv(
+                    request,
+                    self.root,
+                    os.getuid(),
+                    os.getgid(),
+                    32,
+                    self.runtime.targets,
+                    self.enterContext(ExitStack()),
+                )
+
     def test_bubblewrap_rejects_a_missing_denied_path(self):
         request = {
             "command": ["/bin/bash", "-c", "true"],
@@ -206,7 +273,7 @@ class RuntimeTests(unittest.TestCase):
             )
 
     def test_synthetic_metadata_mounts_outlive_concurrent_launches_and_preserve_existing_directories(self):
-        missing = self.root / ".codex"
+        missing = self.root / ".agents"
         existing = self.root / ".git"
         existing.mkdir()
         with ExitStack() as last:

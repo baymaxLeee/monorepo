@@ -22,7 +22,7 @@ test("built-in permission profiles compile to runtime enforcement variants", () 
   assert.deepEqual(workspace.profile.fileSystem.entries, [
     { path: "/", access: "read" },
     { path: "/workspace", access: "write" },
-    ...[".git", ".agents", ".codex", ".aws"].map((name) => ({ path: `/workspace/${name}`, access: "read" })),
+    ...[".git", ".agents", ".aws"].map((name) => ({ path: `/workspace/${name}`, access: "read" })),
     { path: ":tmpdir", access: "write" },
   ]);
   assert.deepEqual(workspace.profile.network, { type: "managed", endpoints: [] });

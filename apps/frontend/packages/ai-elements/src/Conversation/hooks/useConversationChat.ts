@@ -23,7 +23,31 @@ import { PageToolSession, type ClientToolExecutor } from "../lib/page-tools";
 import { nextSessionSettingsNotice } from "../lib/runtime-status";
 import { createConversationTransport } from "../lib/transport";
 import { useChatStore } from "../store/useChatStore";
-import { type SubmitInteractionResponse, useInteractionResponseController } from "./useInteractionResponseController";
+import {
+  type InteractionPresentationBinding,
+  type SubmitInteractionResponse,
+  useInteractionResponseController,
+  updateInteractionBindings,
+} from "./useInteractionResponseController";
+
+function chatDetail({ interaction_bindings, ...detail }: ConversationDetail) {
+  const bindings: InteractionPresentationBinding[] = interaction_bindings.map((binding) => ({
+    sourceSessionId: binding.source_session_id,
+    assistantMessageId: binding.assistant_message_id,
+    toolCallId: binding.tool_call_id,
+    interactionId: binding.interaction_id,
+    subjectRevision: binding.subject_revision,
+    idempotencyKey: binding.idempotency_key,
+    status: binding.status,
+    request: binding.request,
+    approvalOptions: binding.approval_options && {
+      acceptOptionId: binding.approval_options.accept_option_id,
+      declineOptionId: binding.approval_options.decline_option_id,
+      sessionOptionId: binding.approval_options.session_option_id,
+    },
+  }));
+  return { ...detail, bindings };
+}
 
 function isRunning(status: Chat<ChatUIMessage>["status"]) {
   return status === "streaming" || status === "submitted";
@@ -59,7 +83,7 @@ function issueFromStreamError(error: Error): ChatSessionIssue {
 
 export function useConversationChat(id: string, executor?: ClientToolExecutor) {
   const page = useMemo(() => executor && new PageToolSession(executor), [id, executor]);
-  const [detail, setDetail] = useState<ConversationDetail | null>(null);
+  const [detail, setDetail] = useState<ReturnType<typeof chatDetail> | null>(null);
   const [resumeOnLoad, setResumeOnLoad] = useState(false);
   const [loading, setLoading] = useState(true);
   const [historyReady, setHistoryReady] = useState(false);
@@ -177,45 +201,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
             const binding = dataPart.data;
             setDetail((current) => {
               if (current?.id !== id) return current;
-              const remaining = current.interaction_bindings.filter(
-                (candidate) =>
-                  candidate.source_session_id !== binding.sourceSessionId ||
-                  candidate.interaction_id !== binding.interactionId ||
-                  candidate.subject_revision !== binding.subjectRevision ||
-                  candidate.idempotency_key !== binding.idempotencyKey,
-              );
-              if (binding.status === "settled") {
-                return remaining.length === current.interaction_bindings.length
-                  ? current
-                  : { ...current, interaction_bindings: remaining };
-              }
-              return {
-                ...current,
-                interaction_bindings: [
-                  ...remaining,
-                  {
-                    source_session_id: binding.sourceSessionId,
-                    assistant_message_id: binding.assistantMessageId,
-                    tool_call_id: binding.toolCallId,
-                    interaction_id: binding.interactionId,
-                    subject_revision: binding.subjectRevision,
-                    idempotency_key: binding.idempotencyKey,
-                    status: binding.status,
-                    request: binding.request,
-                    ...(binding.approvalOptions === undefined
-                      ? {}
-                      : {
-                          approval_options: {
-                            accept_option_id: binding.approvalOptions.acceptOptionId,
-                            decline_option_id: binding.approvalOptions.declineOptionId,
-                            ...(binding.approvalOptions.sessionOptionId === undefined
-                              ? {}
-                              : { session_option_id: binding.approvalOptions.sessionOptionId }),
-                          },
-                        }),
-                  },
-                ],
-              };
+              return { ...current, bindings: updateInteractionBindings(current.bindings, binding) };
             });
             return;
           }
@@ -290,7 +276,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
                 if (next.revision < (historyRevisionRef.current ?? 0)) return;
                 historyRevisionRef.current = next.revision;
                 setActiveRunId(next.active_run_id);
-                setDetail(next);
+                setDetail(chatDetail(next));
                 if (terminal && isDisconnect) {
                   transport.clearPendingRequest?.();
                   chat.clearError();
@@ -329,7 +315,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
               historyRevisionRef.current = next.revision;
               setHistoryReady(true);
               setActiveRunId(next.active_run_id);
-              setDetail(next);
+              setDetail(chatDetail(next));
               // Successful streams already own the rendered messages. Refresh
               // admission/binding state without replaying their durable history.
               if (next.active_run_id && next.active_run_id !== finished.at(-1)?.id) {
@@ -355,27 +341,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
     [id, transport, page, applyRuntimeTitle, bumpTraceRefresh, attachedStream],
   );
 
-  const bindings = useMemo(
-    () =>
-      (detail?.id === id && detail.interaction_bindings?.length ? detail.interaction_bindings : undefined)?.map(
-        (binding) => ({
-          sourceSessionId: binding.source_session_id,
-          assistantMessageId: binding.assistant_message_id,
-          toolCallId: binding.tool_call_id,
-          interactionId: binding.interaction_id,
-          subjectRevision: binding.subject_revision,
-          idempotencyKey: binding.idempotency_key,
-          status: binding.status,
-          request: binding.request,
-          approvalOptions: binding.approval_options && {
-            acceptOptionId: binding.approval_options.accept_option_id,
-            declineOptionId: binding.approval_options.decline_option_id,
-            sessionOptionId: binding.approval_options.session_option_id,
-          },
-        }),
-      ),
-    [detail?.id, detail?.interaction_bindings, id],
-  );
+  const bindings = detail?.id === id ? detail.bindings : undefined;
 
   const submitResponse = useCallback<SubmitInteractionResponse>(
     async (command) => {
@@ -386,13 +352,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
             ? current
             : {
                 ...current,
-                interaction_bindings: current.interaction_bindings.filter(
-                  (binding) =>
-                    binding.source_session_id !== command.sourceSessionId ||
-                    binding.interaction_id !== command.interactionId ||
-                    binding.subject_revision !== command.subjectRevision ||
-                    binding.idempotency_key !== command.idempotencyKey,
-                ),
+                bindings: updateInteractionBindings(current.bindings, { ...command, status: "settled" }),
               },
         );
       try {
@@ -481,7 +441,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
           return;
         }
         setResumeOnLoad(Boolean(next.active_run_id));
-        setDetail(next);
+        setDetail(chatDetail(next));
         setActiveRunId(next.active_run_id);
         historyRevisionRef.current = next.revision;
         setHistoryReady(true);
@@ -513,7 +473,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
     historyRevisionRef.current = next.revision;
     setHistoryReady(true);
     setActiveRunId(next.active_run_id);
-    setDetail(next);
+    setDetail(chatDetail(next));
     const pending = transport.getPendingRequest?.();
     // An unchanged revision proves the POST was never claimed. Keep its exact
     // local input for the explicit retry action, including edit/regenerate IDs.
@@ -656,7 +616,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
         }
         historyRevisionRef.current = next.revision;
         setHistoryReady(true);
-        setDetail(next);
+        setDetail(chatDetail(next));
         chat.messages = messages;
       } finally {
         if (connectedChatRef.current === chat && historySelectionRef.current === selection) {

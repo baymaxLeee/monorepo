@@ -79,9 +79,6 @@ export function restoreDesktopRecoverySnapshot(
   session: LocalSessionSnapshot,
   snapshot: PersistedTurnRecoverySnapshot,
 ): DesktopRecoveryOperation {
-  if (snapshot.execution.operation === "interaction-response") {
-    throw new Error("Desktop recovery cannot resume an Interaction response attempt");
-  }
   const pluginActivations: LocalPluginActivation[] = snapshot.execution.pluginActivations.map((activation) => {
     if (activation.origin !== undefined && activation.origin !== "local") {
       throw new Error("Desktop recovery contains an invalid plugin origin");

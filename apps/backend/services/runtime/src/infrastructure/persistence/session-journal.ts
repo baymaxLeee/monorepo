@@ -10,11 +10,14 @@ import {
   type RuntimePersistenceRecord,
   type RuntimePersistenceValue,
   type RuntimeSessionCommit,
+  type RuntimeCommitGuard,
+  type RuntimeMailboxDelivery,
   type RuntimeSessionStore,
   type RuntimeSessionProjection,
   RuntimeSessionPositionConflictError,
+  TurnAbortError,
   RuntimeTurnAttemptOwnershipConflictError,
-  RUNTIME_SESSION_COMMIT_RESCAN_MS,
+  subscribeSessionLines,
   type CreateRuntimeSessionInput,
   type RuntimeSessionSettings,
   type RuntimeTurnAttemptRecord,
@@ -77,8 +80,8 @@ function errorJson(error: RuntimeTurnAttemptSettlement["error"]): postgres.JSONV
   };
 }
 
-export function foldStoredCommits(sessionId: string, rows: readonly StoredCommitRow[]): SessionView {
-  return replaySessionCommits(sessionId, emptySessionView(), rows, rows.length);
+export function foldStoredCommits(sessionId: string, rows: readonly StoredCommitRow[], head: number): SessionView {
+  return replaySessionCommits(sessionId, emptySessionView(), rows, head);
 }
 
 async function readView(
@@ -180,59 +183,52 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
     };
   }
 
-  async *subscribe(sessionId: string, fromPosition: number, signal?: AbortSignal) {
+  subscribe(sessionId: string, fromPosition: number, signal?: AbortSignal) {
     const sql = getSql();
-    let onChange: (() => void) | undefined;
-    const wake = () => onChange?.();
-    const listener = await sql.listen(
-      "runtime_session_commit",
-      (id) => {
-        if (id === sessionId) wake();
+    return subscribeSessionLines(sessionId, fromPosition, signal, {
+      watch: async (wake) => {
+        const listener = await sql.listen(
+          "runtime_session_commit",
+          (id) => {
+            if (id === sessionId) wake();
+          },
+          wake,
+        );
+        return () => listener.unlisten();
       },
-      wake,
-    );
-    signal?.addEventListener("abort", wake);
-    try {
-      let position = fromPosition;
-      while (!signal?.aborted) {
-        const notified = new Promise<void>((resolve) => {
-          onChange = resolve;
-        });
-        const rows = await sql<Pick<StoredCommitRow, "position" | "line_json">[]>`
-          SELECT position, line_json FROM session_commits
-          WHERE session_id = ${sessionId} AND position >= ${position}
-          ORDER BY position LIMIT 64
+      read: async (position, limit) => {
+        const rows = await sql<(StoredCommitRow & { head: number })[]>`
+          SELECT s.next_commit_position AS head, c.position, c.digest, c.line_json
+          FROM sessions s LEFT JOIN session_commits c ON c.session_id=s.id AND c.position >= ${position}
+          WHERE s.id=${sessionId} ORDER BY c.position LIMIT ${limit}
         `;
-        for (const row of rows) {
-          if (signal?.aborted) return;
-          position = Number(row.position) + 1;
-          yield row.line_json;
-        }
-        if (rows.length < 64 && !signal?.aborted) {
-          let timer: ReturnType<typeof setTimeout> | undefined;
-          const rescan = new Promise<void>((resolve) => {
-            timer = setTimeout(resolve, RUNTIME_SESSION_COMMIT_RESCAN_MS);
-          });
-          await Promise.race([notified, rescan]);
-          if (timer) clearTimeout(timer);
-        }
-      }
-    } finally {
-      signal?.removeEventListener("abort", wake);
-      await listener.unlisten();
-    }
+        return { head: Number(rows[0]?.head ?? 0), rows: rows.filter((row) => row.position !== null) };
+      },
+    });
   }
 
-  async createSession(input: CreateRuntimeSessionInput): Promise<void> {
+  async createSession(input: CreateRuntimeSessionInput, parent?: { sessionId: string; taskId: string }): Promise<void> {
     const at = input.createdAt ?? new Date().toISOString();
     await getSql().begin(async (sql) => {
       await sql`SET CONSTRAINTS ALL DEFERRED`;
+      // Serialize late child materialization with parent finalization. An
+      // independent history fork has no edge and uses ordinary creation.
+      if (parent) {
+        await sql`SELECT id FROM sessions WHERE id IN (${parent.sessionId},${input.sessionId}) ORDER BY id FOR UPDATE`;
+        const [link] = await sql`SELECT edge.id FROM session_child_sessions edge
+          JOIN sessions p ON p.id=edge.session_id
+          JOIN session_tasks task ON task.session_id=p.id AND task.id=edge.owner_id
+          WHERE p.id=${parent.sessionId} AND p.status='open' AND edge.id=${input.sessionId}
+            AND edge.owner_type='task' AND task.id=${parent.taskId} AND task.status='running'`;
+        if (!link) throw new Error("Delegated session no longer has a running parent task");
+      }
       const [existing] = await sql<{ current_settings_revision: number }[]>`
         SELECT current_settings_revision
         FROM sessions
         WHERE id = ${input.sessionId}
         FOR UPDATE
       `;
+      if (existing && parent) return;
       if (existing) {
         const [settings] = await sql<
           {
@@ -267,10 +263,10 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
       await sql`
         INSERT INTO sessions
           (id, status, next_commit_position, current_settings_revision, selected_turn_id,
-           session_json, created_at, updated_at, ended_at)
+           created_at, updated_at, ended_at)
         VALUES
           (${input.sessionId}, 'new', 0, 1, NULL,
-           ${jsonParameter(sql, emptySessionView().session as unknown as postgres.JSONValue)}::jsonb, ${at}, ${at}, NULL)
+           ${at}, ${at}, NULL)
       `;
       await sql`
         INSERT INTO session_settings
@@ -289,12 +285,13 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
       `;
       if (!session) return false;
 
+      await sql`SELECT turn_id FROM session_turn_leases WHERE session_id=${sessionId} FOR UPDATE`;
       const [owner] = await sql<{ turn_id: string; attempt_epoch: string }[]>`
         SELECT attempt.turn_id, attempt.attempt_epoch
         FROM session_turn_attempts AS attempt
         JOIN session_turn_leases AS lease USING (session_id, turn_id, attempt_epoch)
         WHERE attempt.session_id = ${sessionId}
-          AND attempt.status IN ('preparing', 'running')
+          AND attempt.status = 'running'
           AND lease.expires_at > clock_timestamp()
         FOR UPDATE OF attempt, lease
       `;
@@ -331,10 +328,6 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
         WHERE id = ${sessionId}
       `;
       if (owner) {
-        await sql`
-          UPDATE session_turn_attempts SET next_settings_revision = ${revision}
-          WHERE session_id = ${sessionId} AND turn_id = ${owner.turn_id} AND attempt_epoch = ${owner.attempt_epoch}
-        `;
         const notification = serializeModelRunSettings({
           sessionId,
           turnId: owner.turn_id,
@@ -401,8 +394,9 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
     expectedPosition: number,
     commit: RuntimeSessionCommit,
     ownership: RuntimeTurnAttemptOwnership,
+    delivery?: RuntimeMailboxDelivery,
   ): Promise<AppendCommitResult<SessionView>> {
-    return this.appendTransaction(sessionId, expectedPosition, commit, { type: "write", ownership });
+    return this.appendTransaction(sessionId, expectedPosition, commit, { type: "write", ownership, delivery });
   }
 
   async appendAfterTurnAttemptInterruption(
@@ -427,68 +421,111 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
     sessionId: string,
     expectedPosition: number,
     submitted: RuntimeSessionCommit,
-    turnAttempt?:
-      | { readonly type: "start"; readonly attempt: RuntimeTurnAttemptRecord }
-      | { readonly type: "settle"; readonly settlement: RuntimeTurnAttemptSettlement }
-      | { readonly type: "write"; readonly ownership: RuntimeTurnAttemptOwnership }
-      | { readonly type: "interrupted"; readonly ownership: RuntimeTurnAttemptOwnership }
-      | { readonly type: "checkpoint"; readonly checkpoint: RuntimeContextCheckpointRecord },
+    turnAttempt?: RuntimeCommitGuard,
   ): Promise<AppendCommitResult<SessionView>> {
+    const delivery = turnAttempt?.type === "write" ? turnAttempt.delivery : undefined;
+    const { source, mailbox } = await getSql().begin(async (sql) => {
+      await sql`SET CONSTRAINTS ALL DEFERRED`;
+      if (delivery)
+        await sql`SELECT id FROM sessions WHERE id IN (${sessionId},${delivery.sessionId}) ORDER BY id FOR UPDATE`;
+      const source = await this.appendLine(sql, sessionId, expectedPosition, submitted, turnAttempt);
+      if (!delivery) return { source, mailbox: undefined };
+      const mailbox = await this.appendLine(sql, delivery.sessionId, delivery.expectedPosition, delivery.commit);
+      if (mailbox.type !== "committed" || source.type !== "committed")
+        throw new Error("Mailbox receipt conflicts with committed delivery");
+      return { source, mailbox };
+    });
+    if (mailbox && delivery)
+      SessionProjectionContext.open(this, delivery.sessionId).publish(mailbox.incarnation, mailbox.view);
+    return {
+      type: source.type,
+      projection: SessionProjectionContext.open(this, sessionId).publish(source.incarnation, source.view),
+    };
+  }
+
+  private async appendLine(
+    sql: postgres.TransactionSql,
+    sessionId: string,
+    expectedPosition: number,
+    submitted: RuntimeSessionCommit,
+    turnAttempt?: RuntimeCommitGuard,
+  ) {
     const commit = prepareJournalCommit(submitted);
     const context = SessionProjectionContext.open(this, sessionId);
-    const result = await getSql().begin(async (sql) => {
-      await sql`SET CONSTRAINTS ALL DEFERRED`;
-      const [session] = await sql<
-        { next_commit_position: number; current_settings_revision: number; created_at: string; incarnation: string }[]
-      >`
+    const [session] = await sql<
+      { next_commit_position: number; current_settings_revision: number; created_at: string; incarnation: string }[]
+    >`
         SELECT s.next_commit_position, s.current_settings_revision, s.created_at::text AS created_at,
                initial.xmin::text AS incarnation
         FROM sessions s JOIN session_settings initial ON initial.session_id=s.id AND initial.revision=1
         WHERE s.id = ${sessionId}
         FOR UPDATE OF s
       `;
-      if (!session) throw new Error(`Runtime Session ${sessionId} does not exist`);
-      const [duplicate] = await sql<{ digest: string }[]>`
+    if (!session) throw new Error(`Runtime Session ${sessionId} does not exist`);
+    const [duplicate] = await sql<{ digest: string }[]>`
         SELECT digest
         FROM session_commits
         WHERE session_id = ${sessionId} AND commit_id = ${commit.commitId}
       `;
-      if (duplicate?.digest === commit.digest) {
-        return {
-          type: "already-committed" as const,
-          incarnation: session.incarnation,
-          view: await readView(sql, context, session.incarnation, Number(session.next_commit_position)),
-        };
-      }
-      const position = Number(session.next_commit_position);
-      if (position !== expectedPosition) {
-        throw new RuntimeSessionPositionConflictError(sessionId, expectedPosition, position);
-      }
+    if (duplicate?.digest === commit.digest) {
+      return {
+        type: "already-committed" as const,
+        incarnation: session.incarnation,
+        view: await readView(sql, context, session.incarnation, Number(session.next_commit_position)),
+      };
+    }
+    const position = Number(session.next_commit_position);
+    if (position !== expectedPosition) {
+      throw new RuntimeSessionPositionConflictError(sessionId, expectedPosition, position);
+    }
 
-      if (duplicate) throw new Error("Runtime Session commit identity conflict");
+    if (duplicate) throw new Error("Runtime Session commit identity conflict");
 
-      if (turnAttempt?.type === "write") {
-        const ownership = turnAttempt.ownership;
-        const [owner] = await sql<{ turn_id: string }[]>`
-          SELECT attempt.turn_id
-          FROM session_turn_attempts AS attempt
-          INNER JOIN session_turn_leases AS lease
-            ON lease.session_id = attempt.session_id
-           AND lease.turn_id = attempt.turn_id
-           AND lease.attempt_epoch = attempt.attempt_epoch
-          WHERE attempt.session_id = ${sessionId}
-            AND attempt.turn_id = ${ownership.turnId}
-            AND attempt.attempt_epoch = ${ownership.attemptEpoch}
-            AND attempt.status IN ('preparing', 'running')
-            AND lease.expires_at > NOW()
-          FOR UPDATE OF attempt, lease
-        `;
-        if (!owner) throw new RuntimeTurnAttemptOwnershipConflictError(sessionId, ownership, "active-write");
+    // All physical writes use session -> lease -> latest attempt lock order.
+    if (turnAttempt) await sql`SELECT turn_id FROM session_turn_leases WHERE session_id=${sessionId} FOR UPDATE`;
+    if (turnAttempt?.type === "start") {
+      await sql`DELETE FROM session_turn_leases l
+          WHERE l.session_id=${sessionId} AND l.expires_at<=clock_timestamp()
+          AND EXISTS(SELECT 1 FROM session_turns t WHERE t.session_id=l.session_id AND t.id=l.turn_id AND t.status<>'running')
+          AND NOT EXISTS(SELECT 1 FROM session_turn_sandbox_executions s WHERE s.session_id=l.session_id AND s.state<>'released')`;
+      const [busy] =
+        await sql`SELECT turn_id FROM session_turn_sandbox_executions WHERE session_id=${sessionId} AND state<>'released' LIMIT 1`;
+      if (busy) throw new RuntimeTurnAttemptOwnershipConflictError(sessionId, turnAttempt.attempt, "active-write");
+    }
+    if (turnAttempt?.type === "write" || turnAttempt?.type === "settle" || turnAttempt?.type === "checkpoint") {
+      const ownership =
+        turnAttempt.type === "write"
+          ? turnAttempt.ownership
+          : turnAttempt.type === "settle"
+            ? turnAttempt.settlement
+            : { turnId: turnAttempt.checkpoint.turnId, attemptEpoch: turnAttempt.checkpoint.turnAttemptEpoch };
+      const [owner] = await sql<{ attempt_epoch: string; status: string; live: boolean }[]>`
+           SELECT a.attempt_epoch,a.status,coalesce(l.expires_at>clock_timestamp(),false) AS live
+           FROM session_turn_attempts a LEFT JOIN session_turn_leases l USING(session_id,turn_id,attempt_epoch)
+           WHERE a.session_id=${sessionId} AND a.turn_id=${ownership.turnId} ORDER BY a.attempt_epoch DESC LIMIT 1 FOR UPDATE OF a`;
+      const cancelling = turnAttempt.type === "settle" && turnAttempt.settlement.status === "cancelled";
+      if (
+        owner &&
+        Number(owner.attempt_epoch) === ownership.attemptEpoch &&
+        owner.status === "cancelling" &&
+        !cancelling
+      )
+        throw new TurnAbortError("user-cancelled");
+      if (
+        !owner ||
+        Number(owner.attempt_epoch) !== ownership.attemptEpoch ||
+        !(
+          (owner.status === "running" && owner.live) ||
+          (cancelling && (owner.status === "cancelling" || owner.status === "waiting"))
+        )
+      ) {
+        throw new RuntimeTurnAttemptOwnershipConflictError(sessionId, ownership, "active-write");
       }
+    }
 
-      if (turnAttempt?.type === "interrupted") {
-        const ownership = turnAttempt.ownership;
-        const [owner] = await sql<{ attempt_epoch: number; status: string }[]>`
+    if (turnAttempt?.type === "interrupted") {
+      const ownership = turnAttempt.ownership;
+      const [owner] = await sql<{ attempt_epoch: number; status: string }[]>`
           SELECT attempt_epoch, status
           FROM session_turn_attempts
           WHERE session_id = ${sessionId}
@@ -497,82 +534,85 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
           LIMIT 1
           FOR UPDATE
         `;
-        if (!owner || Number(owner.attempt_epoch) !== ownership.attemptEpoch || owner.status !== "interrupted") {
-          throw new RuntimeTurnAttemptOwnershipConflictError(sessionId, ownership, "interrupted-terminalization");
-        }
+      if (!owner || Number(owner.attempt_epoch) !== ownership.attemptEpoch || owner.status !== "interrupted") {
+        throw new RuntimeTurnAttemptOwnershipConflictError(sessionId, ownership, "interrupted-terminalization");
       }
+    }
 
-      const previous = await readView(sql, context, session.incarnation, position);
-      const { view, tables } = projectSessionCommit(sessionId, previous, commit.line);
-      await sql`
+    const previous = await readView(sql, context, session.incarnation, position);
+    const { view, tables, responseOwner } = projectSessionCommit(
+      sessionId,
+      previous,
+      commit.line,
+      turnAttempt?.type === "checkpoint" ? turnAttempt.checkpoint : undefined,
+    );
+    if (responseOwner) {
+      const { turnId, liveEpoch } = responseOwner;
+      const [lease] = await sql<
+        { attempt_epoch: string }[]
+      >`SELECT attempt_epoch FROM session_turn_leases WHERE session_id=${sessionId} AND turn_id=${turnId} AND expires_at>clock_timestamp() FOR UPDATE`;
+      const [owner] = await sql<
+        { attempt_epoch: string; status: string }[]
+      >`SELECT attempt_epoch,status FROM session_turn_attempts WHERE session_id=${sessionId} AND turn_id=${turnId} ORDER BY attempt_epoch DESC LIMIT 1 FOR UPDATE`;
+      if (
+        !owner ||
+        !["running", "waiting"].includes(owner.status) ||
+        (liveEpoch !== undefined &&
+          (owner.status !== "running" ||
+            Number(owner.attempt_epoch) !== liveEpoch ||
+            Number(lease?.attempt_epoch) !== liveEpoch))
+      ) {
+        throw new RuntimeTurnAttemptOwnershipConflictError(
+          sessionId,
+          { turnId, attemptEpoch: liveEpoch ?? Number(owner?.attempt_epoch) },
+          "active-write",
+        );
+      }
+    }
+    await sql`
         INSERT INTO session_commits (session_id, position, commit_id, digest, line_json, committed_at)
         VALUES (${sessionId}, ${position}, ${commit.commitId}, ${commit.digest},
           ${jsonParameter(sql, commit.line as unknown as postgres.JSONValue)}::jsonb, ${commit.line.at})
       `;
-      for (const projection of tables) {
-        for (const source of projection.records) {
-          const record: Record<string, RuntimePersistenceValue> = { ...source };
-          if (projection.table === "sessions") {
-            record.current_settings_revision = Number(session.current_settings_revision);
-            record.created_at = session.created_at;
-            record.updated_at = commit.line.at;
-          }
-          await upsert(sql, projection.table, projection.primaryKey, record);
+    for (const projection of tables) {
+      for (const source of projection.records) {
+        const record: Record<string, RuntimePersistenceValue> = { ...source };
+        if (projection.table === "sessions") {
+          record.current_settings_revision = Number(session.current_settings_revision);
+          record.created_at = session.created_at;
+          record.updated_at = commit.line.at;
         }
+        await upsert(sql, projection.table, projection.primaryKey, record);
       }
-      if (turnAttempt?.type === "start") {
-        const attempt = turnAttempt.attempt;
-        await sql`
+    }
+    if (turnAttempt?.type === "start") {
+      const attempt = turnAttempt.attempt;
+      if (attempt.settingsRevision !== Number(session.current_settings_revision))
+        throw new RuntimeTurnAttemptOwnershipConflictError(sessionId, attempt, "active-write");
+      await sql`
           INSERT INTO session_turn_attempts
-            (session_id, turn_id, attempt_epoch, operation, owner_token, history_revision,
-             settings_revision, next_settings_revision, workspace_generation, recovery_snapshot_json, status,
+            (session_id, turn_id, attempt_epoch, operation, history_revision,
+             settings_revision, recovery_snapshot_json, status,
              error_json, started_at, ended_at)
           VALUES
             (${sessionId}, ${attempt.turnId}, ${attempt.attemptEpoch}, ${attempt.operation},
-             ${attempt.ownerToken}, ${attempt.historyRevision}, ${attempt.settingsRevision},
-             ${session.current_settings_revision}, ${attempt.workspaceGeneration}, ${attempt.recoverySnapshot ? JSON.stringify(attempt.recoverySnapshot) : null}, ${attempt.status},
+             ${attempt.historyRevision}, ${attempt.settingsRevision},
+             ${attempt.recoverySnapshot ? JSON.stringify(attempt.recoverySnapshot) : null}, ${attempt.status},
              NULL, ${attempt.startedAt}, NULL)
         `;
-        if (attempt.operation === "interaction-response") {
-          const inherited = await sql`
-            INSERT INTO session_turn_recovery_boundaries
-              (session_id, turn_id, attempt_epoch, boundary_ordinal, model_run_id, commit_position,
-               history_revision, settings_revision, history_digest, instruction_digest, tool_catalog_digest,
-               workspace_digest, compactor_version, remote_binding_json, snapshot_json, created_at)
-            SELECT b.session_id, b.turn_id, ${attempt.attemptEpoch}, -1, b.model_run_id, ${position},
-                   b.history_revision, b.settings_revision, b.history_digest, b.instruction_digest, b.tool_catalog_digest,
-                   b.workspace_digest, b.compactor_version, b.remote_binding_json,
-                   jsonb_set(b.snapshot_json, '{execution,operation}', '"interaction-response"'), ${attempt.startedAt}
-            FROM session_turn_recovery_boundaries b
-            JOIN session_turn_attempts a USING (session_id, turn_id, attempt_epoch)
-            WHERE b.session_id = ${sessionId} AND b.turn_id = ${attempt.turnId}
-              AND b.attempt_epoch = ${attempt.attemptEpoch - 1} AND a.status = 'waiting'
-            ORDER BY b.boundary_ordinal DESC LIMIT 1
-            RETURNING attempt_epoch
-          `;
-          if (!inherited.length) throw new RuntimeTurnAttemptOwnershipConflictError(sessionId, attempt, "active-write");
-        }
-        const leaseStartedAt = new Date(attempt.startedAt);
-        // While the parked owner is draining its transport, the response can
-        // transfer exactly its lease. A later release fences by epoch.
-        const lease = await sql`
+      const lease = await sql`
           INSERT INTO session_turn_leases
-            (session_id, turn_id, attempt_epoch, input_boundary_closed, heartbeat_at, expires_at)
+            (session_id, turn_id, attempt_epoch, heartbeat_at, expires_at)
           VALUES
-            (${sessionId}, ${attempt.turnId}, ${attempt.attemptEpoch}, FALSE, ${attempt.startedAt},
-             ${new Date(leaseStartedAt.getTime() + RUN_LEASE_MS).toISOString()})
-          ON CONFLICT (session_id) DO UPDATE SET
-            turn_id = EXCLUDED.turn_id, attempt_epoch = EXCLUDED.attempt_epoch,
-            input_boundary_closed = FALSE, heartbeat_at = EXCLUDED.heartbeat_at, expires_at = EXCLUDED.expires_at
-          WHERE ${attempt.operation === "interaction-response"}
-            AND session_turn_leases.turn_id = EXCLUDED.turn_id
-            AND session_turn_leases.attempt_epoch = EXCLUDED.attempt_epoch - 1
+            (${sessionId}, ${attempt.turnId}, ${attempt.attemptEpoch}, clock_timestamp(),
+             clock_timestamp() + ${RUN_LEASE_MS} * interval '1 millisecond')
+          ON CONFLICT (session_id) DO NOTHING
           RETURNING attempt_epoch
         `;
-        if (!lease.length) throw new RuntimeTurnAttemptOwnershipConflictError(sessionId, attempt, "active-write");
-      } else if (turnAttempt?.type === "settle") {
-        const settlement = turnAttempt.settlement;
-        const updated = await sql<{ turn_id: string }[]>`
+      if (!lease.length) throw new RuntimeTurnAttemptOwnershipConflictError(sessionId, attempt, "active-write");
+    } else if (turnAttempt?.type === "settle") {
+      const settlement = turnAttempt.settlement;
+      const updated = await sql<{ turn_id: string }[]>`
           UPDATE session_turn_attempts
           SET status = ${settlement.status},
               error_json = ${settlement.error === undefined ? null : jsonParameter(sql, errorJson(settlement.error)!)}::jsonb,
@@ -580,45 +620,19 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
           WHERE session_id = ${sessionId}
             AND turn_id = ${settlement.turnId}
             AND attempt_epoch = ${settlement.attemptEpoch}
-            AND status IN ('preparing', 'running', 'waiting', 'cancelling')
-            AND attempt_epoch = (SELECT MAX(attempt_epoch) FROM session_turn_attempts
-              WHERE session_id = ${sessionId} AND turn_id = ${settlement.turnId})
-            AND (status = 'waiting' OR EXISTS (SELECT 1 FROM session_turn_leases AS lease
-              WHERE lease.session_id = ${sessionId} AND lease.turn_id = ${settlement.turnId}
-                AND lease.attempt_epoch = ${settlement.attemptEpoch} AND lease.expires_at > NOW()))
           RETURNING turn_id
         `;
-        if (updated.length !== 1)
-          throw new RuntimeTurnAttemptOwnershipConflictError(sessionId, settlement, "active-write");
-      } else if (turnAttempt?.type === "checkpoint") {
-        const record = turnAttempt.checkpoint;
-        const [owner] = await sql<{ attempt_epoch: number; status: string }[]>`
-          SELECT attempt.attempt_epoch, attempt.status
-          FROM session_turn_attempts AS attempt
-          INNER JOIN session_turn_leases AS lease
-            ON lease.session_id = attempt.session_id
-           AND lease.turn_id = attempt.turn_id
-           AND lease.attempt_epoch = attempt.attempt_epoch
-          WHERE attempt.session_id = ${sessionId} AND attempt.turn_id = ${record.turnId}
-            AND lease.expires_at > NOW()
-          ORDER BY attempt.attempt_epoch DESC
-          LIMIT 1
-          FOR UPDATE OF attempt, lease
-        `;
-        if (
-          !owner ||
-          Number(owner.attempt_epoch) !== record.turnAttemptEpoch ||
-          !["preparing", "running"].includes(owner.status)
-        ) {
-          throw new Error("Runtime context checkpoint lost physical Turn ownership");
-        }
-        const nextRevision = (record.checkpoint.expectedRevision ?? 0) + 1;
-        const state = jsonParameter(sql, {
-          coveredThroughMessageId: record.checkpoint.coveredThroughMessageId,
-          state: record.checkpoint.state,
-        } as postgres.JSONValue);
-        if (record.checkpoint.expectedRevision == null) {
-          await sql`
+      if (updated.length !== 1)
+        throw new RuntimeTurnAttemptOwnershipConflictError(sessionId, settlement, "active-write");
+    } else if (turnAttempt?.type === "checkpoint") {
+      const record = turnAttempt.checkpoint;
+      const nextRevision = (record.checkpoint.expectedRevision ?? 0) + 1;
+      const state = jsonParameter(sql, {
+        coveredThroughMessageId: record.checkpoint.coveredThroughMessageId,
+        state: record.checkpoint.state,
+      } as postgres.JSONValue);
+      if (record.checkpoint.expectedRevision == null) {
+        await sql`
             INSERT INTO session_context_checkpoints
               (session_id, revision, context_change_id, covered_turn_id, source_history_revision,
                source_history_digest, instruction_digest, tool_catalog_digest, workspace_digest,
@@ -631,8 +645,8 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
                ${record.binding.remoteBinding == null ? null : jsonParameter(sql, record.binding.remoteBinding)}::jsonb,
                ${state}::jsonb, ${record.checkpoint.estimatedTokens}, ${commit.line.at})
           `;
-        } else {
-          const updated = await sql<{ revision: bigint }[]>`
+      } else {
+        const updated = await sql<{ revision: bigint }[]>`
             UPDATE session_context_checkpoints
             SET revision = ${nextRevision}, context_change_id = ${record.changeId},
                 covered_turn_id = ${record.coveredTurnId},
@@ -648,12 +662,10 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
             WHERE session_id = ${sessionId} AND revision = ${record.checkpoint.expectedRevision}
             RETURNING revision
           `;
-          if (updated.length !== 1) throw new Error("session context checkpoint revision conflict");
-        }
+        if (updated.length !== 1) throw new Error("session context checkpoint revision conflict");
       }
-      await sql`SELECT pg_notify(\'runtime_session_commit\', ${sessionId})`;
-      return { type: "committed" as const, view, incarnation: session.incarnation };
-    });
-    return { type: result.type, projection: context.publish(result.incarnation, result.view) };
+    }
+    await sql`SELECT pg_notify(\'runtime_session_commit\', ${sessionId})`;
+    return { type: "committed" as const, view, incarnation: session.incarnation };
   }
 }

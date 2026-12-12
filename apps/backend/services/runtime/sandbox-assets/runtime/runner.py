@@ -1016,6 +1016,7 @@ class Runtime:
         self.scope = None
         self.members = {}
         self.scope_expires_at = 0
+        self.owner_detached = False
         self.scope_requests = 0
         self.binding = False
         self.file_reads = {}
@@ -1069,7 +1070,7 @@ class Runtime:
                 return {"bound": True}
             current_generation = int(self.scope["workspace_generation"]) if self.scope is not None else 0
             if self.scope == scope:
-                if self.closed:
+                if self.closed or self.owner_detached:
                     raise ValueError("workspace generation was already finalized")
                 self.scope_expires_at = expires_at
                 return {"bound": True}
@@ -1097,6 +1098,7 @@ class Runtime:
                 self.processes.clear()
                 self.requests.clear()
                 self.scope = scope
+                self.owner_detached = False
                 self.scope_expires_at = expires_at
                 self.closed = False
                 self.retained = False
@@ -1119,6 +1121,14 @@ class Runtime:
                 deadline = min(deadline, member.expires_at)
             elif scope != self.scope:
                 raise ValueError("sandbox scope is superseded by a newer workspace generation")
+            elif self.owner_detached:
+                # The root identity can still bind members and perform its final
+                # snapshot. Only the frozen finalizer can read the files.
+                allowed = {"assert_scope", "terminate_all_processes", "snapshot", "retain_scope", "destroy_scope"}
+                if self.closed:
+                    allowed.update({"begin_file_read", "end_file_read"})
+                if request["op"] not in allowed:
+                    raise ValueError("sandbox scope is superseded")
             if self.binding:
                 raise ValueError("sandbox scope is superseded by a newer workspace generation")
             if not request.get("allow_expired", False) and int(time.time() * 1000) >= deadline:
@@ -1135,19 +1145,25 @@ class Runtime:
         scope = request["scope"]
         if "environment" in scope and op in {"snapshot", "retain_scope"}:
             raise ValueError("only the environment owner can finalize the workspace")
-        if op == "destroy_scope":
-            if "environment" in scope:
-                with self.lock:
-                    member = self.members[scope["session_id"]]
-                    if member.requests > 1 or self.edit_owner == scope or scope in self.file_reads.values():
-                        raise ValueError("workspace operation in progress")
+        if op == "terminate_all_processes" or (op == "destroy_scope" and "environment" in scope):
+            with self.lock:
+                member = self.members[scope["session_id"]] if "environment" in scope else None
+                requests = (
+                    member.requests if member else self.scope_requests - sum(m.requests for m in self.members.values())
+                )
+                if requests > 1 or self.edit_owner == scope or scope in self.file_reads.values():
+                    raise ValueError("workspace operation in progress")
+                if member:
                     member.closed = True
-                    processes = [p for p in self.processes.values() if p.scope == scope]
-                for process in processes:
-                    process.kill()
-                for process in processes:
-                    process.waiter.join(timeout=5)
-                return {"destroying": True}
+                else:
+                    self.owner_detached = True
+                processes = [p for p in self.processes.values() if p.scope == scope]
+            for process in processes:
+                process.kill()
+            for process in processes:
+                process.waiter.join()
+            return {"terminated": True} if op == "terminate_all_processes" else {"destroying": True}
+        if op == "destroy_scope":
             self.close()
             return {"destroying": True}
         if op == "retain_scope":
@@ -1180,7 +1196,8 @@ class Runtime:
                 token = request["token"]
                 if self.retained:
                     raise ValueError("sandbox was already retained")
-                if self.workspace_edit is not None:
+                edit = request.get("workspace_edit")
+                if edit != self.workspace_edit or (edit is not None and self.edit_owner != scope):
                     raise ValueError("workspace edit in progress")
                 if any(process.termination is None for process in self.processes.values()):
                     raise ValueError("workspace has an active process")
@@ -1277,6 +1294,7 @@ class Runtime:
                 process.write(request)
             elif op == "cancel":
                 process.kill()
+                process.waiter.join()
             elif op != "poll":
                 raise ValueError("unsupported operation")
         return process.snapshot(request)

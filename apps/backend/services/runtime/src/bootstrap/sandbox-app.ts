@@ -179,6 +179,12 @@ export function createApp(config: SandboxSettings, engine = new Engine(config)) 
     }),
   );
   app.delete(
+    "/sessions/:id/processes",
+    defineHandler({ param: sessionParamSchema, header: sandboxScopeHeaderSchema })(
+      async (c, { param, header: scope }) => c.json(await engine.terminateAllProcesses(param.id, scope)),
+    ),
+  );
+  app.delete(
     "/sessions/:id/processes/:processId",
     defineHandler({
       param: processParamSchema,
@@ -232,6 +238,7 @@ export function createApp(config: SandboxSettings, engine = new Engine(config)) 
         scope,
         query.path,
         AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(config.ttlSeconds * 1000)]),
+        c.req.header("X-Sandbox-Workspace-Edit") || undefined,
       );
       return new Response(result.body, { headers: { "Content-Type": "application/octet-stream" } });
     }),

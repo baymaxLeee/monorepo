@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 
 import {
   finalizeSessionTree,
@@ -7,7 +7,6 @@ import {
   RuntimeInteractionResponseStaleError,
   RuntimeTurnAttemptOwnershipConflictError,
   SessionCommands,
-  subjectTurn,
   StoredRuntimeSession,
   type AuthorizationMode,
   type Principal,
@@ -15,12 +14,10 @@ import {
   importedSessionHistory,
   type ResponseValue,
   type RuntimeInteractionPresentationBinding,
-  type RuntimeTurnAttemptRecord,
-  type RuntimeTurnAttemptOwnership,
   type SessionView,
 } from "@repo/agent-runtime";
 import type { UIMessage } from "ai";
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
 
 import type { ReasoningEffort } from "#runtime/provider-model";
 
@@ -31,7 +28,7 @@ import {
   sessionSettings,
   sessionTurnAttempts,
   sessionTurnLeases,
-  sessionTurns,
+  sessionTurnSandboxExecutions,
   sessions,
 } from "../infrastructure/persistence/schema.js";
 import { PostgresRuntimeSessionJournal } from "../infrastructure/persistence/session-journal.js";
@@ -148,7 +145,7 @@ export function runtimeSession(sessionId: string): StoredRuntimeSession {
 
 export async function getSessionTitles(ids: string[]): Promise<Record<string, string | null>> {
   const rows = await getDb()
-    .select({ id: sessions.id, title: sql<string | null>`${sessions.sessionJson} #>> '{title,text}'` })
+    .select({ id: sessions.id, title: sessions.title })
     .from(sessions)
     .where(inArray(sessions.id, ids));
   return Object.fromEntries(rows.map(({ id, title }) => [id, title]));
@@ -224,54 +221,6 @@ export function projectInteractionBindings(sessionId: string, view: SessionView)
   }));
 }
 
-type InteractionOwner = RuntimeTurnAttemptRecord | RuntimeTurnAttemptOwnership;
-
-export async function admitSessionInteractionResponse(input: {
-  session: StoredRuntimeSession;
-  command: {
-    interactionId: string;
-    subjectRevision: number;
-    idempotencyKey: string;
-    value?: ResponseValue;
-  };
-  delivery: {
-    principal: Principal;
-    source: { channel: string };
-  };
-  selectOwner(input: { turnId: string; position: number }): Promise<InteractionOwner> | InteractionOwner;
-}) {
-  const before = await input.session.load();
-  const interaction = before.view.interactions[input.command.interactionId];
-  const turnId = interaction && subjectTurn(before.view, interaction);
-  if (turnId === undefined) {
-    throw new RuntimeInteractionResponseStaleError(input.command.interactionId, input.command.subjectRevision);
-  }
-  const networkTarget = interaction?.request.networkTarget;
-  const running = networkTarget && before.view.attempts[networkTarget.attemptId];
-  if (networkTarget && !running)
-    throw new RuntimeInteractionResponseStaleError(input.command.interactionId, input.command.subjectRevision);
-  const attempt = running
-    ? { turnId, attemptEpoch: running.turnAttemptEpoch }
-    : await input.selectOwner({ turnId, position: before.position });
-  const result = await input.session.respondToInteractionWithTurnAttempt(input.command, input.delivery, attempt);
-  const { projection, response } = result;
-  return {
-    admitted: result.type === "committed",
-    outcome: response.outcome ?? response.status,
-    response_id: response.responseId,
-    revision: projection.position,
-    responsePosition: response.introducedAt,
-    token:
-      networkTarget || !result.settledInteraction || (result.type === "committed" && !("operation" in attempt))
-        ? null
-        : {
-            sessionId: projection.sessionId,
-            runId: attempt.turnId,
-            attemptEpoch: BigInt(attempt.attemptEpoch),
-          },
-  };
-}
-
 export async function submitSessionInteractionResponse(
   sessionId: string,
   command: {
@@ -283,40 +232,17 @@ export async function submitSessionInteractionResponse(
   responder: { principal: Principal; channel: string },
 ) {
   await getSessionRecord(sessionId);
-  const session = runtimeSession(sessionId);
-  let result: Awaited<ReturnType<typeof admitSessionInteractionResponse>>;
   try {
-    result = await admitSessionInteractionResponse({
-      session,
-      command,
-      delivery: {
-        principal: responder.principal,
-        source: { channel: responder.channel },
-      },
-      selectOwner: async ({ turnId, position }) => {
-        const [latest] = await getDb()
-          .select()
-          .from(sessionTurnAttempts)
-          .where(and(eq(sessionTurnAttempts.sessionId, sessionId), eq(sessionTurnAttempts.turnId, turnId)))
-          .orderBy(desc(sessionTurnAttempts.attemptEpoch))
-          .limit(1);
-        if (latest === undefined) throw new Error(`Session Turn ${turnId} has no physical attempt`);
-        if (latest.status === "running") return { turnId, attemptEpoch: Number(latest.attemptEpoch) };
-        const attemptEpoch = latest.attemptEpoch + 1n;
-        return {
-          turnId,
-          attemptEpoch: Number(attemptEpoch),
-          operation: "interaction-response",
-          ownerToken: randomUUID(),
-          historyRevision: position,
-          settingsRevision: Number(latest.nextSettingsRevision),
-          nextSettingsRevision: Number(latest.nextSettingsRevision),
-          workspaceGeneration: (BigInt(latest.workspaceGeneration) + 1n).toString(),
-          status: "running",
-          startedAt: new Date().toISOString(),
-        };
-      },
+    const { response, projection, wake } = await runtimeSession(sessionId).respondToInteraction(command, {
+      principal: responder.principal,
+      source: { channel: responder.channel },
     });
+    return {
+      wake,
+      outcome: response.outcome ?? response.status,
+      response_id: response.responseId,
+      revision: projection.position,
+    };
   } catch (error) {
     if (error instanceof RuntimeTurnAttemptOwnershipConflictError) {
       throw new ConflictError("Turn still has an active execution owner", "active_run_exists");
@@ -329,21 +255,6 @@ export async function submitSessionInteractionResponse(
     }
     throw error;
   }
-  const { responsePosition, ...admission } = result;
-  if (admission.admitted || !admission.token) return admission;
-  const [existing] = await getDb()
-    .select({
-      attemptEpoch: sessionTurnAttempts.attemptEpoch,
-      historyRevision: sessionTurnAttempts.historyRevision,
-      operation: sessionTurnAttempts.operation,
-    })
-    .from(sessionTurnAttempts)
-    .where(and(eq(sessionTurnAttempts.sessionId, sessionId), eq(sessionTurnAttempts.turnId, admission.token.runId)))
-    .orderBy(desc(sessionTurnAttempts.attemptEpoch))
-    .limit(1);
-  if (existing?.operation !== "interaction-response" || existing.historyRevision !== BigInt(responsePosition))
-    return { ...admission, token: null };
-  return { ...admission, token: { ...admission.token, attemptEpoch: existing.attemptEpoch } };
 }
 
 export async function listMessages(sessionId: string, snapshot?: SessionView): Promise<Message[]> {
@@ -397,17 +308,10 @@ export async function listMessages(sessionId: string, snapshot?: SessionView): P
 }
 
 export async function getSession(sessionId: string): Promise<SessionDetail> {
-  const [row, projection, attachments, activeLease, latestTurn, latestAttempt] = await Promise.all([
+  const [row, projection, attachments, latestAttempt] = await Promise.all([
     getSessionRecord(sessionId),
     runtimeSession(sessionId).load(),
     listSessionFiles({ sessionId }, getDb(), ATTACHMENT_ROOT),
-    getDb().select().from(sessionTurnLeases).where(eq(sessionTurnLeases.sessionId, sessionId)).limit(1),
-    getDb()
-      .select({ id: sessionTurns.id })
-      .from(sessionTurns)
-      .where(eq(sessionTurns.sessionId, sessionId))
-      .orderBy(desc(sessionTurns.introducedPosition))
-      .limit(1),
     getDb()
       .select({ turnId: sessionTurnAttempts.turnId, attemptEpoch: sessionTurnAttempts.attemptEpoch })
       .from(sessionTurnAttempts)
@@ -429,9 +333,9 @@ export async function getSession(sessionId: string): Promise<SessionDetail> {
     branches: [],
     history_cursor: null,
     attachments,
-    active_run_id: activeLease[0]?.turnId ?? active,
-    active_attempt_epoch: activeLease[0]?.attemptEpoch.toString() ?? attempt?.attemptEpoch.toString() ?? null,
-    latest_run_id: latestTurn[0]?.id ?? null,
+    active_run_id: active,
+    active_attempt_epoch: attempt?.attemptEpoch.toString() ?? null,
+    latest_run_id: projection.view.session.latestTurnId ?? null,
     interaction_bindings: projectInteractionBindings(sessionId, projection.view),
   };
 }
@@ -468,16 +372,25 @@ export async function readForkHistory(sessionId: string, beforePosition: number)
   return importSessionHistory(await listMessages(sessionId, view), sessionId);
 }
 
-export async function createChildStore(source: SessionRecord, targetSessionId: string) {
-  await journal.createSession({
-    sessionId: targetSessionId,
-    settings: {
-      providerId: source.providerId,
-      model: source.model,
-      reasoningEffort: source.reasoningEffort,
-      authorizationMode: source.authorizationMode as AuthorizationMode,
+async function createDerivedSession(source: SessionRecord, targetSessionId: string, taskId?: string) {
+  await journal.createSession(
+    {
+      sessionId: targetSessionId,
+      settings: {
+        providerId: source.providerId,
+        model: source.model,
+        reasoningEffort: source.reasoningEffort,
+        authorizationMode: source.authorizationMode as AuthorizationMode,
+      },
     },
-  });
+    taskId === undefined ? undefined : { sessionId: source.id, taskId },
+  );
+}
+
+export async function openDelegatedSession(work: { parentSessionId: string; childSessionId: string; taskId: string }) {
+  const source = await getSessionRecord(work.parentSessionId);
+  await createDerivedSession(source, work.childSessionId, work.taskId);
+  return runtimeSession(work.childSessionId);
 }
 
 export async function forkSessionFromHistory(
@@ -485,7 +398,7 @@ export async function forkSessionFromHistory(
   targetSessionId: string,
   history: Message[],
 ): Promise<void> {
-  await createChildStore(source, targetSessionId);
+  await createDerivedSession(source, targetSessionId);
   await importSessionFork(runtimeSession(targetSessionId), importSessionHistory(history, source.id), {
     id: "conversation-user",
     type: "user",
@@ -560,23 +473,46 @@ export async function deleteSession(
 ): Promise<void> {
   const stored = await findStoredChild(sessionId);
   if (!stored) throw new NotFoundError(`session ${sessionId} not found`);
-  const [live] = await getDb().select().from(sessionTurnLeases).where(eq(sessionTurnLeases.sessionId, sessionId));
-  if (live && live.expiresAt > new Date())
+  const [live] = await getDb()
+    .select()
+    .from(sessionTurnLeases)
+    .where(and(eq(sessionTurnLeases.sessionId, sessionId), sql`${sessionTurnLeases.expiresAt}>clock_timestamp()`));
+  if (live)
     throw new ConflictError("session has an active agent run; cancel it before deleting", "active_run_exists", {
       run_id: live.turnId,
     });
-  await finalizeSessionTree(stored, { findChild: findStoredChild, cancelTurn }, "session-deleted");
+  const closed = await finalizeSessionTree(stored, { findChild: findStoredChild, cancelTurn }, "session-deleted");
   await getDb().transaction(async (tx) => {
-    const [row] = await tx.select({ id: sessions.id }).from(sessions).where(eq(sessions.id, sessionId)).for("update");
-    if (!row) throw new NotFoundError(`session ${sessionId} not found`);
-    const [lease] = await tx.select().from(sessionTurnLeases).where(eq(sessionTurnLeases.sessionId, sessionId));
-    if (lease && lease.expiresAt > new Date()) {
-      throw new ConflictError("session has an active agent run; cancel it before deleting", "active_run_exists", {
-        run_id: lease.turnId,
-      });
-    }
-    await releaseSessionFileClaims(tx, { sessionId });
-    await tx.delete(sessions).where(eq(sessions.id, sessionId));
+    const members = await tx
+      .select({ id: sessions.id, status: sessions.status })
+      .from(sessions)
+      .where(inArray(sessions.id, closed))
+      .orderBy(asc(sessions.id))
+      .for("update");
+    if (members.length !== closed.length) throw new NotFoundError(`session tree ${sessionId} changed during deletion`);
+    if (members.some((row) => row.status !== "ended"))
+      throw new ConflictError("session tree is still active", "active_run_exists");
+    const [lease] = await tx
+      .select()
+      .from(sessionTurnLeases)
+      .where(and(inArray(sessionTurnLeases.sessionId, closed), sql`${sessionTurnLeases.expiresAt}>clock_timestamp()`))
+      .limit(1)
+      .for("update");
+    if (lease)
+      throw new ConflictError("session tree still has an active owner", "active_run_exists", { run_id: lease.turnId });
+    const [busy] = await tx
+      .select({ id: sessionTurnSandboxExecutions.sessionId })
+      .from(sessionTurnSandboxExecutions)
+      .where(
+        and(
+          inArray(sessionTurnSandboxExecutions.sessionId, closed),
+          ne(sessionTurnSandboxExecutions.state, "released"),
+        ),
+      )
+      .limit(1);
+    if (busy) throw new ConflictError("session workspace cleanup is pending", "workspace_busy");
+    await releaseSessionFileClaims(tx, closed);
+    await tx.delete(sessions).where(inArray(sessions.id, closed));
   });
 }
 

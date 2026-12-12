@@ -1,7 +1,7 @@
 import { tool, type ToolExecutionOptions } from "ai";
 import { z } from "zod";
 
-import type { CommandSessions, ExecCommandOutput } from "../../execution/unified-exec/command-sessions.js";
+import type { CommandSessions, ExecCommandOutput } from "../../unified-exec/command-sessions.js";
 import { defineAgentTool } from "../core/manifest.js";
 import { toolBlocked, toolFailed, toolPartial } from "../core/outcome.js";
 

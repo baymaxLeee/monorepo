@@ -6,6 +6,7 @@ import {
   type SandboxAttemptResult,
   type ProcessIO,
   ProcessManager,
+  ProcessTerminationError,
   SandboxManager,
   prepareLinuxFileSystem,
   type SandboxOperation,
@@ -77,17 +78,30 @@ const defaults: SandboxDependencies = {
   execution: sandboxExecutionLifecycle,
 };
 
+async function terminateProcess(
+  client: Pick<RuntimeSandboxAdapter, "cancel">,
+  sandboxId: string,
+  processId: string,
+  scope: SandboxScope,
+) {
+  try {
+    const receipt = await client.cancel(sandboxId, processId, scope);
+    if (!receipt.termination) throw new Error("Guest returned a running process");
+  } catch (cause) {
+    throw new ProcessTerminationError("Could not confirm remote process termination", { cause });
+  }
+}
+
 function appendProcessOutput(
   target: { stdout: string; stderr: string; outputMetadata: CommandOutputMetadata },
   process: SandboxProcess,
 ) {
-  const retention = process as SandboxProcess & { stdout_truncated?: boolean; stderr_truncated?: boolean };
   target.stdout += process.stdout;
   target.stderr += process.stderr;
   target.outputMetadata.stdout.totalBytes = process.stdout_offset;
   target.outputMetadata.stderr.totalBytes = process.stderr_offset;
-  target.outputMetadata.stdout.truncated ||= retention.stdout_truncated ?? process.truncated;
-  target.outputMetadata.stderr.truncated ||= retention.stderr_truncated ?? process.truncated;
+  target.outputMetadata.stdout.truncated ||= process.stdout_truncated ?? process.truncated;
+  target.outputMetadata.stderr.truncated ||= process.stderr_truncated ?? process.truncated;
 }
 
 const sandboxManager = new SandboxManager("linux-seccomp", "/tmp");
@@ -432,8 +446,8 @@ export class RunSandbox implements Experimental_SandboxSession {
       return { session, process };
     })();
     // A cold guest can take longer to start than the model's output yield.
-    const started = await (attempt.reviewNetwork && options.io?.holdForReview
-      ? options.io.holdForReview(launch)
+    const started = await (attempt.reviewNetwork && options.io?.holdForLaunch
+      ? options.io.holdForLaunch(launch)
       : launch);
     const { session } = started;
     let { process } = started;
@@ -445,10 +459,14 @@ export class RunSandbox implements Experimental_SandboxSession {
         stderr: { totalBytes: 0, truncated: false },
       },
     };
+    let cursor = 0;
     const capture = (chunk: SandboxProcess) => {
       if (options.io) {
         if (chunk.retained_output_path) options.io.retainOutput({ path: chunk.retained_output_path });
-        options.io.output(chunk.stdout + chunk.stderr);
+        // The two absolute byte offsets advance only on reads, never on stdin acknowledgements.
+        const end = chunk.stdout_offset + chunk.stderr_offset;
+        options.io.output(chunk.stdout + chunk.stderr, { totalBytes: end - cursor, truncated: chunk.truncated });
+        cursor = end;
       } else appendProcessOutput(output, chunk);
     };
     capture(process);
@@ -526,7 +544,7 @@ export class RunSandbox implements Experimental_SandboxSession {
     } finally {
       pending?.stop.abort();
       try {
-        if (process.termination === null) await client.cancel(session.id, processId, this.scope);
+        if (process.termination === null) await terminateProcess(client, session.id, processId, this.scope);
       } finally {
         await pending?.done;
       }
@@ -924,7 +942,7 @@ rm -- ${shellQuote(absolute)}`,
     }
     const processId = process.session_id;
     let cancelling: Promise<unknown> | undefined;
-    const terminate = () => (cancelling ??= client.cancel(session.id, processId, this.scope));
+    const terminate = () => (cancelling ??= terminateProcess(client, session.id, processId, this.scope));
     const writeInput = async (data: { stdin_base64: string } | { close_stdin: true }) => {
       signal.throwIfAborted();
       if (process.termination) throw new Error("Process stdin is closed");

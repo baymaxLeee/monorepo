@@ -8,7 +8,7 @@
 
 首次执行需要隔离环境的本地 ToolCall 时懒创建一个 run 沙箱。Runtime 从精确 Storage revision 恢复可编辑的会话产物与 Plan，并将用户附件写入只读 `/workspace/sources/attachments/<upload-id>/<filename>`。显式刷新来源时，Knowledge 原件导入 `sources/documents/`。`sources/workspace-manifest.json` 记录 file id、路径、revision、可编辑状态和 ETag。除 `.home` 和 `sources` 外的业务树可写。进程的 cwd 和环境变量不跨命令继承，文件在同一 run 内保留。
 
-- `bash`：唯一模型可见的 shell 工具。`{command,workdir?}` 通过当前 run 的官方 AI SDK `SandboxSession.run` 启动；未终止时返回 `session_id`，后续仍用 `bash({session_id,stdin?})` 写入或轮询。Stop 传播 AbortSignal，输出按模型提供的 token budget 保留首尾和遗漏元数据；截断且宿主已保留完整输出时，结果携带日志路径，可用 Bash 按字节分段读取。见[命令会话 命令会话测试](../../packages/agent-runtime/src/execution/unified-exec/command-sessions.test.ts)。
+- `bash`：唯一模型可见的 shell 工具。`{command,workdir?}` 通过当前 run 的官方 AI SDK `SandboxSession.run` 启动；未终止时返回 `session_id`，后续仍用 `bash({session_id,stdin?})` 写入或轮询。Stop 传播 AbortSignal，输出按模型提供的 token budget 保留首尾和遗漏元数据；截断且宿主已保留完整输出时，结果携带日志路径，可用 Bash 按字节分段读取。见[命令会话 命令会话测试](../../packages/agent-runtime/src/unified-exec/command-sessions.test.ts)。
 - `read_file`、`apply_patch`、`write_file`：模型可见的原生 UTF-8 文件工具。shared execution host 在执行前解析并冻结精确路径集合，拒绝 workspace escape、受保护路径和 profile 未授权访问；Cloud adapter 通过条件 upload/delete contract 执行，SHA-256 不匹配时拒绝过期覆盖。它们与 Bash 共用 Turn 级 `execution plane + ProcessManager`、不可伪造的 `ExecutionPermit`、process identity 和 AbortSignal，不从 Runtime Node `fs` 旁路。
 - SDK sandbox adapter 同时实现 binary/text read/write 和 `spawn`。SDK 可写业务树但不能写 `.home/sources`；当前 transport 不支持 writable spawn stdin，必须在启动前明确拒绝 `stdin: true`。
 - 首次需要工作区的 Bash 或文件工具自动导入当前会话 source；`refresh_session_sources` 只导入并返回本轮其他工具随后新增或更新的路径，并通过 `tool_search` 按需加载。
@@ -18,7 +18,9 @@
 
 `bash`、`read_file`、`apply_patch`、`write_file` 与 artifact publication 保持初始可见；Code Mode 与 subagents 首步可见，支持批量资料处理及独立只读调研。Media/Memory、source refresh 和 plugin/MCP 等低频或大 schema 能力由 AI SDK 原生 `tool_search` 渐进加载；当前 Turn 没有延迟能力时不暴露空的 `tool_search`。它们仍属于同一个 Turn catalog 和权限边界，不是可配置 Agent profile。
 
-正常结束、异常、Stop 都调用幂等销毁。Runtime 在创建前把执行责任登记为 `restoring`，恢复完成转为 `active`，收尾进入 `finalizing`，持久化成功才转为 `releasing`；只有销毁成功才删除责任记录。创建响应丢失、Runtime 崩溃、Storage 暂时失败或删除失败时，run orphan 收敛与独立 reconciler 按原 scope 重试持久化或释放；到实例硬期限仍无法读取时保留最后已提交文件并释放资源。Sandbox finalizer 完成或留下 durable finalizing/release 责任后，Runtime 才提交 terminal journal 并释放会话 run lease。浏览器 SSE 断线只断订阅，不销毁仍执行的 run。下一 run 从持久资源按相同路径恢复；未确认提交的节点丢失写入不冒充成功。历史 Runtime files、文档、UIMessage 保持可读，未重写既有数据。Code Mode 不进入 Linux guest；它在隔离 QuickJS 中通过 AI SDK caller 仅编排 Runtime 显式授权的公开 `web_search` / `web_fetch`，不获得 Bash、附件、私有 Knowledge、审批或业务写入能力。QuickJS 只提供普通 ECMAScript、Promise、JSON 与正则等本地计算能力； `URL`、`fetch`、`process`、`require`、`Buffer`、宿主文件系统和动态代码生成都不可用，网络访问必须通过已授权工具。每个嵌套工具调用必须直接 `await` 或被已等待的 `Promise.all` 观察，否则整个调用失败并给出恢复提示。外层墙钟预算为 90 秒；它不是 Linux sandbox 的命令 deadline。
+Runtime 在创建前将执行责任登记为 `restoring`，完成恢复后转为 `active`。每个执行者仅拥有自己的进程。`DELETE /sessions/{id}/processes` 撤销退出者的命令权限并等待其进程回收。还有子任务或成员时，根环境经过 `detaching` 进入 `detached`，继续接受已准入的子任务。最后一个成员释放后，根环境进入 `finalizing`，冻结文件树、提交 Storage、保留可复用的 guest 并记录 `released`。未完成初始化的 guest 和退出的子成员经 `releasing` 释放。单个成员退出不会销毁根环境。控制器重启后按原代际恢复清理，过期实例只保留已经提交的文件。浏览器断流只释放订阅。下一代要等待上一代清理结束。
+
+Code Mode 不进入 Linux guest；它在隔离 QuickJS 中通过 AI SDK caller 仅编排 Runtime 显式授权的公开 `web_search` / `web_fetch`，不获得 Bash、附件、私有 Knowledge、审批或业务写入能力。QuickJS 只提供普通 ECMAScript、Promise、JSON 与正则等本地计算能力； `URL`、`fetch`、`process`、`require`、`Buffer`、宿主文件系统和动态代码生成都不可用，网络访问必须通过已授权工具。每个嵌套工具调用必须直接 `await` 或被已等待的 `Promise.all` 观察，否则整个调用失败并给出恢复提示。外层墙钟预算为 90 秒；它不是 Linux sandbox 的命令 deadline。
 
 ## 执行与隔离
 
@@ -28,7 +30,7 @@
 
 命令 ID 在 guest 内去重；同 ID 同参数的重试先返回原进程结果，不受后来取得的编辑锁或 guest closing 状态影响；新命令仍被锁/关闭状态拒绝，同 ID 异参始终拒绝。这只在原 guest 尚存时成立，销毁后不能通过重建 guest 重放未知命令。stdin 请求 ID 防止重复写入。有界 stdout/stderr 环形缓存返回逐流 truncated 与单调绝对 offset，避免无限日志占用内存；Runtime 将这些事实继续传到 Bash 结果，不能按保留 tail 低报原始规模。工具不自动重试命令。超时封闭该 workspace，由 supervisor 清理所有 guest UID 的进程，包含脱离原进程组的子孙；随后收取已保留输出并删除资源。supervisor 的独立 TTL、Docker auto-remove、Pod activeDeadlineSeconds 与控制服务回收扫描共同处理 Runtime/控制器进程丢失。
 
-实例级隔离与 guest 进程监督之外，命令级执行内核也已接入。共享 runtime 以冻结的三态 `AuthorizationMode`、由其派生的 `PermissionProfile` 和 canonical `ExecPolicy` 计算 requirement；`execution plane` 是唯一原子执行 owner。它先冻结 action、authority、policy revision、sandbox disposition 与 workspace binding，需要审批时把完整 `ApprovalPlan` 写入 journal；只有 reviewer 直接批准，或对应 durable Interaction 被接受后，Session Kernel 才能为 exact plan 重建一次 `ExecutionPermit` 并调用 Host。pending、decline、stale response 和 binding 漂移都不能进入执行。`request_permissions` 在 risk-based 模式先经过同一个自动 reviewer：允许时结算原 Call 并签发本轮 grant；拒绝或审查失败时不授予权限。
+实例级隔离与 guest 进程监督之外，命令级执行内核也已接入。共享 runtime 以冻结的三态 `AuthorizationMode`、由其派生的 `PermissionProfile` 和 canonical `ExecPolicy` 计算 requirement；`execution plane` 是唯一原子执行 owner。它先冻结 action、authority、policy revision、sandbox disposition 与 workspace binding，需要审批时把完整 `FrozenExecutionPlan` 写入 journal；只有 reviewer 直接批准，或对应 durable Interaction 被接受后，Session Kernel 才能为 exact plan 重建一次 `ExecutionPermit` 并调用 Host。pending、decline、stale response 和 binding 漂移都不能进入执行。`request_permissions` 在 risk-based 模式先经过同一个自动 reviewer：允许时结算原 Call 并签发本轮 grant；拒绝或审查失败时不授予权限。
 
 Cloud Bash、模型文件工具与 SDK file/process helper 共用一个 Turn 级 `ProcessManager`。`process_id + entry_id` 防止 ID 复用后的 stale handle，Turn close 会停止 admission、终止已登记执行并拒绝迟到成功。产品只持久化 `ask-for-approval | risk-based-approval | full-access`；旧双字段、进程内 admission/retry Map、模型可见 retry lineage、原始命令 regex 和旧执行入口已删除。
 
@@ -38,7 +40,7 @@ Runtime Sandbox wire contract 强制传递 command argv、execution attempt、pr
 
 文件桥拒绝穿越、symlink、hardlink 和特殊文件。导入以临时文件接收，只有完整提交帧到达才原子替换；中断不覆盖旧源文件。导出流完成前等待 helper 成功退出，变更中的文件拒绝发布。字节上限来自配置，不把二进制正文放进 LLM 上下文。
 
-用户在没有实例时通过 Runtime CAS 保存并更新 Storage，不创建 Sandbox。活跃实例中的保存先向 guest 申请带幂等 token 的工作区写屏障；先阻止新命令并短暂等待已准入命令结束，再在屏障内核对磁盘摘要与编辑器 etag、原子替换同一路径、提交 Storage/Runtime。提交失败恢复原字节；无法恢复时保留屏障等待同操作重试。等待预算耗尽、恢复/收尾或另一个编辑占用边界时返回 `workspace_busy`，前端保留草稿后重试。Runtime 在每个后续受控模型 step 对账文件 etag，并通知 Agent 重读用户已提交的变更路径。
+用户编辑前，Runtime 按 Session 检查所有未释放的执行记录。确无环境时直接通过文件版本校验保存。存在环境时，`lockWorkspaceForEdit` 用 `requireOwnedAttempt` 核对 Turn、最新 attempt、租约和数据库时钟，写入准备与提交时重新核对。过期、撤销、缺失租约或环境正在切换时，返回 `workspace_busy`。取得 guest 写屏障后，读取旧字节和上传新内容都携带 `X-Sandbox-Workspace-Edit`。guest 只允许相同 scope 和令牌的编辑者读取，流结束才释放读权限。提交失败时恢复旧字节，恢复失败时保留写屏障。
 
 Docker guest 使用 `--network none`，只挂只读 Unix socket 目录连接独立 egress gateway。 **这不是业务卷，也不能换成 Docker socket。** gateway 是唯一拥有公网拨号能力的云端 workload；controller 只管理实例与控制协议，不代理不可信字节。支持 HTTP(S) 代理的命令自动使用逐命令 loopback broker。gateway 部署只保留 `public | disabled` hard boundary；逐命令 endpoint authority 由 broker 决定。Runtime parent 与 gateway 必须配置相同且至少 32 字符的 `SANDBOX_EGRESS_AUTH_SECRET`，guest 只取得随机 command token，不能取得共享 secret。gateway 拒绝无效、过期或篡改 capability，并继续拒绝私网、回环和 metadata 目标。访问日志记录目标主机和代理结果，不记录 URL 路径、查询参数或 capability。自定义 CLI 需要支持 HTTP(S) proxy；任意 TCP/SOCKS 不受支持。
 

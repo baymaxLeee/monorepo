@@ -62,7 +62,6 @@ test("session file save CAS, idempotency, no-op, and Claim switch", { timeout: 2
         id: sessionId,
         status: "open",
         nextCommitPosition: 1,
-        sessionJson: {},
         createdAt: now,
         updatedAt: now,
       });
@@ -280,11 +279,9 @@ test("session file save CAS, idempotency, no-op, and Claim switch", { timeout: 2
       attemptEpoch: 1n,
       sessionId: seeded.sessionId,
       operation: "internal",
-      ownerToken: id(),
+
       historyRevision: 0n,
       settingsRevision: 1n,
-      nextSettingsRevision: 1n,
-      workspaceGeneration: "1",
       status: "running",
       startedAt: new Date(),
     });

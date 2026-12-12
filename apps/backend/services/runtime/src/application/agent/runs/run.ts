@@ -1,11 +1,9 @@
 import {
   canonicalDigest,
-  committedSessionChunks,
-  sessionTitleChunk,
+  RuntimeTurnAttemptOwnershipConflictError,
+  SessionUIStream,
   AgentTreeController,
   normalizePersistedTurnPluginSnapshot,
-  openSessionCommitPublisher,
-  replaySessionAssistant,
   createSessionRuntime,
   resolveContextWindow,
   resolveTurnPluginSnapshot,
@@ -14,6 +12,7 @@ import {
   type ResponseValue,
   type SessionContextSnapshot,
   type PersistedTurnRecoverySnapshot,
+  RUNTIME_CONTEXT_PROJECTION_VERSION,
 } from "@repo/agent-runtime";
 import { createUIMessageStream, type UIMessage, validateUIMessages } from "ai";
 
@@ -31,14 +30,12 @@ import { publishModelRunSettings, trackModelRunSettings, type ModelRunSettings }
 import { quotaFailureMessage } from "../../quota-errors.js";
 import {
   getSessionRecord,
-  createChildStore,
+  openDelegatedSession,
   deleteSession,
   findStoredChild,
   readForkHistory,
-  listMessages,
   runtimeSession,
   submitSessionInteractionResponse,
-  type Message,
 } from "../../session-runtime.js";
 import { chatDataSchemas, chatMessageMetadataSchema } from "../chat-ui-schema.js";
 import type { ContextCategoryId } from "../context/context-snapshot.js";
@@ -49,7 +46,6 @@ import {
   sessionFileUrl,
 } from "../context/file-parts.js";
 import { loadInstructionContext } from "../context/instruction-loader.js";
-import { CONTEXT_COMPACTOR_VERSION } from "../context/model-context.js";
 import {
   activeRunStreamResponse,
   detachedActiveRunResponse,
@@ -63,9 +59,10 @@ import type { DelegationToolContext } from "../tools/context.js";
 import type { RuntimeProviderCapability, TurnCapabilities } from "./capabilities.js";
 import { CloudKernelHost } from "./cloud-kernel-host.js";
 import { delegationRootSessionId, listDelegatedTaskWork, delegatedParent } from "./delegation.js";
-import { cancelRun, registerRunController, releaseRun, runAbortKind } from "./lease.js";
+import { abortRun, cancelRun, registerRunController, releaseRun } from "./lease.js";
+import type { RunLeaseToken } from "./ownership.js";
 import {
-  listQueuedSessions,
+  listPendingSessions,
   currentModelRunSettings,
   bootCloudTurn,
   claimCloudTurnRecovery,
@@ -73,7 +70,6 @@ import {
   settleInterruptedTurnRecovery,
   claimSessionTurn,
   getAgentRunById,
-  loadClaimedTurnRecovery,
   latestTurnRecoveryBoundary,
   persistAgentRunPluginSnapshot,
   persistTurnRecoveryBoundary,
@@ -81,12 +77,9 @@ import {
   type AgentRunOperation,
   type ClaimedSessionTurn,
   type CloudRecoveryClaim,
-  type RunLeaseToken,
   type TurnRecoveryBoundary,
-  parkTurnAttempt,
   settleSessionTurnAttempt,
 } from "./physical.js";
-import { reconcileSandboxExecutions } from "./sandbox-executions.js";
 
 export interface RunAgentInput {
   reasoningEffort: ReasoningEffort;
@@ -108,12 +101,7 @@ function cloudRecoverySnapshot(input: {
   return {
     schemaVersion: 1,
     execution: {
-      operation:
-        input.operation === "regenerate-message"
-          ? "regenerate"
-          : input.operation === "interaction-response"
-            ? "interaction-response"
-            : "delivery",
+      operation: input.operation === "regenerate-message" ? "regenerate" : "delivery",
       reasoningEffort: input.reasoningEffort,
       authorizationMode: input.authorizationMode,
       pluginActivations: input.capabilities.plugins.plugins.map(({ activation }) => activation),
@@ -151,26 +139,14 @@ type AnyUIMessage = UIMessage<unknown, any, any>;
 
 export interface InteractionResponseRunDependencies {
   submit: typeof submitSessionInteractionResponse;
-  loadRecovery: typeof loadClaimedTurnRecovery;
-  dispatch(recovery: Extract<CloudRecoveryClaim, { state: "claimed" }>, toolCatalog: ToolCatalog): void;
-  fail(token: RunLeaseToken, error: unknown): Promise<void>;
-  release(token: RunLeaseToken): Promise<void>;
+  wake(sessionId: string, tools: ToolCatalog): Promise<void>;
 }
 
 const interactionResponseRunDefaults: InteractionResponseRunDependencies = {
   submit: submitSessionInteractionResponse,
-  loadRecovery: loadClaimedTurnRecovery,
-  dispatch(recovery, toolCatalog) {
-    void resumeClaimedAgentRun(recovery, toolCatalog).catch((error) =>
-      logger.error({ err: error, runId: recovery.token.runId }, "Interaction response run failed"),
-    );
-  },
-  fail: async (token, error) => settleSessionTurnAttempt(token, { status: "failed", error }),
-  release: releaseRun,
+  wake: wakeCloudSession,
 };
 
-/** Admit a durable Interaction response, then dispatch the exact physical
- * attempt installed by that transaction. Only the winning commit dispatches. */
 export async function createInteractionResponse(
   sessionId: string,
   command: {
@@ -183,48 +159,49 @@ export async function createInteractionResponse(
   toolCatalog: ToolCatalog,
   deps: InteractionResponseRunDependencies = interactionResponseRunDefaults,
 ) {
-  const admitted = await deps.submit(sessionId, command, responder);
-  const token = admitted.token;
-  if (!admitted.admitted || !token) {
-    const { token: _token, admitted: _admitted, ...result } = admitted;
-    return result;
-  }
-  try {
-    const recovery = await deps.loadRecovery(token);
-    deps.dispatch(recovery, toolCatalog);
-  } catch (error) {
+  const { wake, ...result } = await deps.submit(sessionId, command, responder);
+  // Once committed, the journal is authoritative even if this process exits.
+  // The same fenced path also handles the orphan scan and regular wakes.
+  if (wake)
     await deps
-      .fail(token, error)
-      .catch((finishError) =>
-        logger.error({ err: finishError, runId: token.runId }, "failed to terminalize Interaction response attempt"),
-      );
-    await deps.release(token).catch(() => undefined);
-    throw error;
-  }
-  const { admitted: _admitted, token: _token, ...result } = admitted;
+      .wake(sessionId, toolCatalog)
+      .catch((error) => logger.error({ err: error, sessionId }, "Session wake after response failed"));
   return result;
 }
 
-async function wakeCloudSession(sessionId: string, toolCatalog: ToolCatalog, inherited?: TurnCapabilities) {
-  const { view } = await runtimeSession(sessionId).load();
-  const active = view.session.latestTurnId;
-  if (active && view.turns[active]?.status === "running") {
-    await wakeSessionTurn(active, toolCatalog);
-    return;
-  }
-  await dispatchQueuedSession(sessionId, toolCatalog, async (providerId) => {
+export async function wakeCloudSession(sessionId: string, toolCatalog: ToolCatalog, inherited?: TurnCapabilities) {
+  const boot = await bootCloudTurn(
+    sessionId,
+    async (session) => {
+      const providerId = session.providerId;
+      const capabilities = await authorize(providerId);
+      const snapshot = cloudRecoverySnapshot({
+        operation: "submit-message",
+        reasoningEffort: session.reasoningEffort,
+        authorizationMode: session.authorizationMode as AuthorizationMode,
+        capabilities,
+        activeSkillName: null,
+      });
+      return { capabilities, snapshot };
+    },
+    (turnId) => wakeSessionTurn(turnId, toolCatalog),
+  );
+  if (boot) await launchQueuedTurn(boot.claim, boot.prepared.capabilities, toolCatalog);
+
+  async function authorize(providerId: string) {
     if (inherited?.provider.id === providerId) return inherited;
     const parent = await delegatedParent(sessionId);
-    const owner = parent ? await runtimeSession(parent.sessionId).load() : { view };
-    const turnId = parent ? owner.view.session.latestTurnId : active;
+    const source = parent?.sessionId ?? sessionId;
+    const turnId = (await runtimeSession(source).load()).view.session.latestTurnId;
     if (!turnId) throw new Error("Queued Turn has no capability source");
-    const boundary = await latestTurnRecoveryBoundary(parent?.sessionId ?? sessionId, turnId);
-    return renewTurnCapabilities(
+    const boundary = await latestTurnRecoveryBoundary(source, turnId);
+    const renewed = await renewTurnCapabilities(
       await delegationRootSessionId(sessionId),
       providerId,
       boundary.snapshot.execution.pluginActivations,
     );
-  });
+    return inherited ? { ...renewed, client: inherited.client } : renewed;
+  }
 }
 
 const agentTrees = new WeakMap<ToolCatalog, AgentTreeController<DelegationToolContext>>();
@@ -235,15 +212,7 @@ function cloudAgentTree(toolCatalog: ToolCatalog) {
   const controller = new AgentTreeController<DelegationToolContext>({
     open: runtimeSession,
     parentOf: delegatedParent,
-    async openChild(work) {
-      const source = await getSessionRecord(work.parentSessionId);
-      const existing = await getSessionRecord(work.childSessionId).catch((error) => {
-        if (error instanceof NotFoundError) return null;
-        throw error;
-      });
-      if (!existing) await createChildStore(source, work.childSessionId);
-      return runtimeSession(work.childSessionId);
-    },
+    openChild: openDelegatedSession,
     readForkHistory,
     wake: (id) => wakeCloudSession(id, toolCatalog),
     findChild: findStoredChild,
@@ -273,10 +242,11 @@ export async function reconcileDelegatedTasks(
 }
 
 export async function wakePendingSessions(toolCatalog: ToolCatalog) {
+  const sessions = await listPendingSessions();
   await Promise.all(
-    (await listQueuedSessions()).map(({ id }) =>
+    sessions.map(({ id }) =>
       wakeCloudSession(id, toolCatalog).catch((error) =>
-        logger.error({ err: error, sessionId: id }, "Queued Session wake failed"),
+        logger.error({ err: error, sessionId: id }, "Session wake failed"),
       ),
     ),
   );
@@ -333,7 +303,7 @@ function textFromUiMessage(message: AnyUIMessage): string {
 function requestedOperation(
   input: Pick<RunAgentInput, "trigger" | "messageId">,
   latestMessage: AnyUIMessage,
-): Exclude<AgentRunOperation, "interaction-response" | "recovery"> {
+): Exclude<AgentRunOperation, "recovery"> {
   if (input.trigger === "regenerate-message") {
     if (!input.messageId) throw new RequestError("regeneration requires a target message id");
     return "regenerate-message";
@@ -352,30 +322,6 @@ function assertUserSubmissionParts(message: AnyUIMessage): void {
       throw new RequestError(`user messages cannot submit ${part.type} parts`);
     }
   }
-}
-
-function partsFromPersistedContent(content: Message["content"]): AnyUIMessage["parts"] | null {
-  if (content && typeof content === "object" && Array.isArray(content.parts)) {
-    return content.parts as AnyUIMessage["parts"];
-  }
-  return null;
-}
-
-function persistedMessageToUiMessage(message: Message): AnyUIMessage {
-  // Turn duration is display data and must not change the frozen model-history digest on backfill.
-  const { durationMs: _durationMs, ...metadata } = message.content.metadata ?? {};
-  return {
-    id: message.id,
-    role: message.role,
-    parts: partsFromPersistedContent(message.content) ?? [],
-    ...(message.content.metadata && { metadata }),
-  } as AnyUIMessage;
-}
-
-export function persistedMessagesToModelUiMessages(messages: Message[]): AnyUIMessage[] {
-  return messages
-    .filter((message) => message.role !== "assistant" || message.status === "ok")
-    .map(persistedMessageToUiMessage);
 }
 
 export async function createAgentRunResponse(
@@ -435,7 +381,7 @@ export async function createAgentRunResponse(
     activeSkillName,
   });
   const claim = await claimSessionTurn({
-    sessionId: session.id,
+    session,
     requestId: input.requestId,
     principal: input.principal,
     source: input.source,
@@ -445,320 +391,187 @@ export async function createAgentRunResponse(
     ...(deliveryParts ? { parts: deliveryParts } : {}),
     recoverySnapshot,
   });
-  if (claim.duplicate) {
+  if (!claim.acquired) {
     if (!claim.streaming) {
       return Response.json(
         { code: "run_settled", message: "Read the journal for this previously accepted request." },
-        { status: 409, headers: { "x-agent-run-id": claim.token.runId, "x-agent-run-state": "settled" } },
+        { status: 409, headers: { "x-agent-run-id": claim.runId, "x-agent-run-state": "settled" } },
       );
     }
     return duplicateActiveRunResponse(
       sessionId,
-      claim.token.runId,
-      claim.token.attemptEpoch,
+      claim.runId,
+      claim.attemptEpoch,
       input.capabilities.client?.uiAgent === "ui-sdk",
     );
   }
   const response = await executeClaimedAgentRunResponse({
-    session,
     provider,
     claim,
-    operation,
-    input: { ...input, reasoningEffort: claim.settings.reasoningEffort as ReasoningEffort },
+    input: { ...input, reasoningEffort: claim.modelRunSettings.reasoningEffort },
     toolCatalog,
-    authorizationMode: claim.settings.authorizationMode as AuthorizationMode,
   });
   response.headers.set("x-agent-run-started-at", claim.startedAt);
   return response;
 }
 
 interface ClaimedAgentRunExecution {
-  session: Awaited<ReturnType<typeof getSessionRecord>>;
   provider: RuntimeProviderCapability;
   claim: ClaimedSessionTurn;
-  operation: Exclude<AgentRunOperation, "recovery">;
   input: RunAgentInput;
   toolCatalog: ToolCatalog;
-  authorizationMode: AuthorizationMode;
   resume?: {
-    boundary: TurnRecoveryBoundary;
+    boundary: Extract<CloudRecoveryClaim, { state: "claimed" }>["boundary"];
   };
 }
 
 async function executeClaimedAgentRunResponse(execution: ClaimedAgentRunExecution): Promise<Response> {
-  const { session, provider, claim, operation, input, toolCatalog, authorizationMode } = execution;
+  const { provider, claim, input, toolCatalog } = execution;
+  const { session } = claim;
+  const { authorizationMode } = claim.recoverySnapshot.execution;
   const runId = claim.token.runId;
   const leaseToken = claim.token;
+  const recoveryBoundary = execution.resume?.boundary;
   const liveStream = registerActiveRunStream(session.id, runId, leaseToken.attemptEpoch);
   const runSignal = registerRunController(leaseToken);
   const kernelSession = runtimeSession(session.id);
-  const initialProjection = await kernelSession.load();
-  const { view: initialView } = initialProjection;
-  const saved = await listMessages(session.id, initialView);
-  const modelUiMessages = persistedMessagesToModelUiMessages(saved);
-  const latestUser = [...modelUiMessages].reverse().find((message) => message.role === "user");
-  const resolvedPlugins = await resolveTurnPluginSnapshot(
-    await readAgentRunPluginSnapshot(leaseToken),
-    input.capabilities.plugins.plugins.map(({ activation }) => activation),
-    async () => input.capabilities.plugins,
-  );
-  const pluginSnapshot = bindTurnPluginGrants(
-    attachPlatformMcpCredential(resolvedPlugins, getServerSettings()),
-    leaseToken,
-  );
-  await persistAgentRunPluginSnapshot(leaseToken, pluginSnapshot);
-  const recoverySnapshot =
-    execution.resume?.boundary.snapshot ??
-    claim.recoverySnapshot ??
-    cloudRecoverySnapshot({
-      operation,
-      reasoningEffort: input.reasoningEffort,
-      authorizationMode,
-      capabilities: input.capabilities,
-      activeSkillName: latestUser ? activatedSkillNameFromParts(latestUser.parts) : null,
-    });
-  const modelRunSettings = trackModelRunSettings(claim.modelRunSettings);
-  const activeSkillName = recoverySnapshot.execution.activeSkillName;
-  const delegation = cloudAgentTree(toolCatalog).tools(
-    { sessionId: session.id, turnId: runId, attemptEpoch: Number(leaseToken.attemptEpoch) },
-    kernelSession,
-    (id) => wakeCloudSession(id, toolCatalog, input.capabilities),
-  );
-  let host: CloudKernelHost | undefined;
-  let commitPublisher: ReturnType<typeof openSessionCommitPublisher> | undefined;
-  const commitPublication = new AbortController();
-  runSignal.addEventListener(
-    "abort",
-    () => {
-      if (runAbortKind(runSignal) === "ownership-lost") commitPublication.abort(runSignal.reason);
-    },
-    { once: true },
-  );
-
-  let terminalized = false;
-
+  const owner = { turnId: runId, attemptEpoch: Number(leaseToken.attemptEpoch) };
+  const { recoverySnapshot } = claim;
+  const { activeSkillName } = recoverySnapshot.execution;
   const uiStream = createUIMessageStream<AnyUIMessage>({
-    originalMessages: modelUiMessages,
     generateId: () => runId,
     execute: async ({ writer }) => {
-      const stored = saved.find((message) => message.id === runId);
-      const prefix = stored && persistedMessageToUiMessage(stored);
-      for (const chunk of replaySessionAssistant({
-        id: runId,
-        role: "assistant",
-        parts: prefix?.parts ?? [],
-        metadata: prefix?.metadata ?? {
-          runId,
-          providerId: provider.id,
-          model: provider.model,
-          responseId: null,
-          parentResponseId: null,
-          status: "streaming",
-          historyRevision: claim.historyRevision,
-        },
-      }))
-        writer.write(chunk);
-      const title = sessionTitleChunk(initialView, runId);
-      if (title) writer.write(title);
-      commitPublisher = openSessionCommitPublisher({
-        session: kernelSession,
-        initial: initialProjection,
-        signal: commitPublication.signal,
-        deliver: (line, view) => {
-          for (const chunk of committedSessionChunks(line, view, session.id, runId, {
-            resolveUserFileUrl: (part) => (part.ref ? sessionFileUrl(session.id, part.ref) : undefined),
-          }))
-            writer.write(chunk);
-        },
+      const providers = new Map([[Number(claim.modelRunSettings.revision), provider.id]]);
+      const stream = new SessionUIStream({
+        sessionId: session.id,
+        turnId: runId,
+        initialModel: { providerId: provider.id, model: provider.model },
+        providerForRevision: (revision) => providers.get(revision),
+        resolveUserFileUrl: (part) => (part.ref ? sessionFileUrl(session.id, part.ref) : undefined),
+        write: (chunk) => writer.write(chunk),
+        publicError: describeStreamError,
       });
-      try {
-        const emitSettings = (settings: ModelRunSettings, effectiveAt: "next-step" | "current-step") =>
-          writer.write({
-            type: "data-session-settings",
-            transient: true,
-            data: {
-              providerId: settings.providerId,
-              reasoningEffort: settings.reasoningEffort,
-              authorizationMode: settings.authorizationMode,
-              settingsRevision: settings.revision.toString(),
-              effectiveAt,
-            },
-          });
-        modelRunSettings.subscribe((settings) => emitSettings(settings, "next-step"));
-        publishModelRunSettings(await currentModelRunSettings(leaseToken));
-        host = await CloudKernelHost.create({
-          session: kernelSession,
-          commits: commitPublisher,
-          lease: leaseToken,
-          provider,
-          capabilities: input.capabilities,
-          authorizationMode,
-          modelRunSettings,
-          capturedSettings: (settings) => emitSettings(settings, "current-step"),
-          pluginSnapshot,
-          instructionInput: loadInstructionContext(input.capabilities.memories),
-          activeSkillName,
-          delegation,
-          toolCatalog,
-          signal: runSignal,
-          originalMessages: modelUiMessages,
-          assistantMessageId: runId,
-          publishModelChunk: (chunk) => writer.write(chunk),
-          emitModelRetry: (event) => writer.write({ type: "data-model-retry", data: event, transient: true }),
-          emitContextUsage: (usedTokens, contextProvider, compacted) => {
-            const window = resolveContextWindow(contextProvider);
-            writer.write({
-              type: "data-context-usage",
-              data: {
-                contextWindow: contextProvider.contextWindow ?? null,
-                autoCompactAt: window.compactAt,
-                usedTokens,
-                estimated: true,
-                compacted,
-                categories: [{ id: "conversation", tokens: usedTokens }],
-              },
-              transient: true,
-            });
-          },
-          emitContextCompaction: (event) =>
-            writer.write({ type: "data-context-compaction", data: event, transient: true }),
-          expectedContextGeneration: execution.resume?.boundary.provisional ? undefined : execution.resume?.boundary,
-          persistModelRunBoundary: ({ stepIndex, modelRunId, binding, provider, settings, instructions }) =>
-            persistTurnRecoveryBoundary(leaseToken, {
-              sessionId: session.id,
-              ...binding,
-              stepIndex,
-              modelRunId,
-              snapshot: {
-                ...recoverySnapshot,
-                execution: {
-                  ...recoverySnapshot.execution,
-                  instructions,
-                  authorizationMode: settings.authorizationMode,
-                  providerBinding: providerResumeBinding(provider),
-                },
-              },
-            }).then(() => undefined),
-        });
-        if (!execution.resume || execution.resume.boundary.provisional)
-          await persistTurnRecoveryBoundary(leaseToken, {
-            sessionId: session.id,
-            ...(await host.recoveryBinding()),
-            snapshot: {
-              ...recoverySnapshot,
-              execution: { ...recoverySnapshot.execution, instructions: host.instructionSnapshot },
-            },
-          });
-        const runtime = createSessionRuntime({
-          readExecPolicyRules: () => cloudAgentTree(toolCatalog).readExecPolicyRules(session.id),
-          session: kernelSession,
-          owner: { turnId: runId, attemptEpoch: Number(leaseToken.attemptEpoch) },
-          frozenSettings: host.frozenSettings,
-          frozenCatalog: host.frozenCatalog,
-          modelHost: host,
-          executionHost: host,
-          lifecycleHost: host,
-        });
-        const result = await runtime.run(runSignal).finally(() => runtime[Symbol.asyncDispose]());
-        if (result.status === "waiting") {
-          await host[Symbol.asyncDispose]();
-          await parkTurnAttempt(leaseToken, await host.recoveryBinding());
-        }
-        terminalized = true;
-        const projection = await runtimeSession(session.id).load();
-        await commitPublisher.publishedThrough(projection.position);
-        const latestRun = Object.values(projection.view.modelRuns)
-          .filter((candidate) => "turnId" in candidate.owner && candidate.owner.turnId === runId)
-          .sort((left, right) => right.introducedAt - left.introducedAt)[0];
-        writer.setOutcome(
-          result.status === "cancelled"
-            ? { status: "aborted" }
-            : result.status === "failed"
-              ? { status: "failed", error: result.error.message }
-              : { status: "completed" },
-        );
-        writer.write({
-          type: "finish",
-          finishReason:
-            result.status === "failed"
-              ? "error"
-              : latestRun?.finishReason === "stop" ||
-                  latestRun?.finishReason === "length" ||
-                  latestRun?.finishReason === "content-filter" ||
-                  latestRun?.finishReason === "tool-calls" ||
-                  latestRun?.finishReason === "error" ||
-                  latestRun?.finishReason === "other"
-                ? latestRun.finishReason
-                : result.status === "waiting"
-                  ? "tool-calls"
-                  : "stop",
-          messageMetadata: (await listMessages(session.id, projection.view)).find((message) => message.id === runId)
-            ?.content.metadata,
-        });
-      } catch (error) {
-        const failure = error instanceof Error ? error : new Error(String(error));
-        const abortKind = runAbortKind(runSignal);
-        if (abortKind !== "ownership-lost") {
-          await settleSessionTurnAttempt(
-            leaseToken,
-            abortKind === "user-cancelled"
-              ? { status: "cancelled", reason: "user-cancelled" }
-              : { status: "failed", error: failure },
-          ).catch(() => undefined);
-        }
-        terminalized = true;
-        writer.setOutcome(
-          abortKind === "user-cancelled" ? { status: "aborted" } : { status: "failed", error: failure },
-        );
-        throw failure;
-      } finally {
-        commitPublication.abort();
-        await commitPublisher?.[Symbol.asyncDispose]();
-        await host?.[Symbol.asyncDispose]().catch((error) =>
-          logger.error({ err: error, runId }, "Turn host cleanup failed"),
-        );
-        modelRunSettings.close();
-        await releaseRun(leaseToken).catch((error) => logger.error({ err: error, runId }, "lease release failed"));
-        if (terminalized) {
-          await wakeSessionTurn(runId, toolCatalog);
-          await dispatchQueuedAgentRun(execution).catch((error) =>
-            logger.error({ err: error, sessionId: session.id, runId }, "queued Session Turn dispatch failed"),
+      const runtime = createSessionRuntime({
+        session: kernelSession,
+        owner,
+        readExecPolicyRules: () => cloudAgentTree(toolCatalog).readExecPolicyRules(session.id),
+        stream,
+        open: async ({ processes, resources, initial }) => {
+          const modelRunSettings = trackModelRunSettings(claim.modelRunSettings);
+          resources.defer(() => modelRunSettings.close());
+          const frozenPlugins = await readAgentRunPluginSnapshot(leaseToken);
+          const resolvedPlugins = await resolveTurnPluginSnapshot(
+            frozenPlugins,
+            input.capabilities.plugins.plugins.map(({ activation }) => activation),
+            async () => input.capabilities.plugins,
           );
-        }
-      }
+          const pluginSnapshot = bindTurnPluginGrants(
+            attachPlatformMcpCredential(resolvedPlugins, getServerSettings()),
+            leaseToken,
+          );
+          if (!frozenPlugins) await persistAgentRunPluginSnapshot(leaseToken, pluginSnapshot);
+          const delegation = cloudAgentTree(toolCatalog).tools(
+            { sessionId: session.id, turnId: runId, attemptEpoch: Number(leaseToken.attemptEpoch) },
+            kernelSession,
+            (id) => wakeCloudSession(id, toolCatalog, input.capabilities),
+          );
+          const emitSettings = (settings: ModelRunSettings, effectiveAt: "next-step" | "current-step") =>
+            writer.write({
+              type: "data-session-settings",
+              transient: true,
+              data: {
+                providerId: settings.providerId,
+                reasoningEffort: settings.reasoningEffort,
+                authorizationMode: settings.authorizationMode,
+                settingsRevision: settings.revision.toString(),
+                effectiveAt,
+              },
+            });
+          modelRunSettings.subscribe((settings) => emitSettings(settings, "next-step"));
+          publishModelRunSettings(await currentModelRunSettings(leaseToken));
+          return CloudKernelHost.create({
+            initial,
+            processes,
+            lease: leaseToken,
+            provider,
+            capabilities: input.capabilities,
+            authorizationMode,
+            modelRunSettings: claim.modelRunSettings,
+            capturedSettings: (settings) => {
+              providers.set(Number(settings.revision), settings.providerId);
+              emitSettings(settings, "current-step");
+            },
+            pluginSnapshot,
+            instructionInput: loadInstructionContext(input.capabilities.memories),
+            activeSkillName,
+            delegation,
+            toolCatalog,
+            signal: runSignal,
+            emitModelRetry: (event) => writer.write({ type: "data-model-retry", data: event, transient: true }),
+            emitContextUsage: (usedTokens, contextProvider, compacted) => {
+              const window = resolveContextWindow(contextProvider);
+              writer.write({
+                type: "data-context-usage",
+                data: {
+                  contextWindow: contextProvider.contextWindow ?? null,
+                  autoCompactAt: window.compactAt,
+                  usedTokens,
+                  estimated: true,
+                  compacted,
+                  categories: [{ id: "conversation", tokens: usedTokens }],
+                },
+                transient: true,
+              });
+            },
+            emitContextCompaction: (event) =>
+              writer.write({ type: "data-context-compaction", data: event, transient: true }),
+            expectedContextGeneration: recoveryBoundary?.provisional ? undefined : recoveryBoundary,
+            persistModelRunBoundary: ({ modelRunId, binding, provider, settings, instructions }) =>
+              persistTurnRecoveryBoundary(leaseToken, {
+                sessionId: session.id,
+                ...binding,
+                modelRunId,
+                snapshot: {
+                  ...recoverySnapshot,
+                  execution: {
+                    ...recoverySnapshot.execution,
+                    instructions,
+                    authorizationMode: settings.authorizationMode,
+                    providerBinding: providerResumeBinding(provider),
+                  },
+                },
+              }).then(() => undefined),
+          });
+        },
+        reportError: (error) => logger.error({ err: error, runId }, "Turn host cleanup failed"),
+        release: () => releaseRun(leaseToken),
+      });
+      const result = await runtime.run(runSignal);
+      writer.setOutcome(
+        result.status === "cancelled"
+          ? { status: "aborted" }
+          : result.status === "failed"
+            ? { status: "failed", error: result.error.message }
+            : { status: "completed" },
+      );
+      await wakeCloudSession(session.id, toolCatalog, input.capabilities).catch((error) =>
+        logger.error({ err: error, sessionId: session.id, runId }, "queued Session Turn dispatch failed"),
+      );
     },
     onError: describeStreamError,
   });
-
   const response = activeRunStreamResponse(liveStream);
   void liveStream
-    .consume(uiStream, async (error) => {
-      if (!terminalized) {
-        await settleSessionTurnAttempt(leaseToken, { status: "failed", error }).catch(() => undefined);
-        await releaseRun(leaseToken).catch(() => undefined);
-      }
+    .consume(uiStream, (error) => {
+      abortRun(leaseToken, error);
     })
     .catch((error) => logger.error({ err: error }, "Kernel UI stream consumption failed"))
     .finally(() => releaseActiveRunStream(liveStream));
   return response;
 }
 
-async function dispatchQueuedAgentRun(previous: ClaimedAgentRunExecution): Promise<void> {
-  return dispatchQueuedSession(previous.session.id, previous.toolCatalog, async (providerId) => {
-    if (previous.provider.id === providerId) return previous.input.capabilities;
-    const activations = previous.input.capabilities.plugins.plugins.map(({ activation }) => activation);
-    const renewed = await renewTurnCapabilities(
-      await delegationRootSessionId(previous.session.id),
-      providerId,
-      activations,
-    );
-    return { ...renewed, client: previous.input.capabilities.client };
-  });
-}
-
 export interface WakeSessionTurnDependencies {
   claim: typeof claimCloudTurnRecovery;
-  reconcileSandboxes: typeof reconcileSandboxExecutions;
   prepare: typeof prepareClaimedTurnRecovery;
   resume: typeof resumeClaimedAgentRun;
   settleInterrupted: typeof settleInterruptedTurnRecovery;
@@ -766,7 +579,6 @@ export interface WakeSessionTurnDependencies {
 
 const wakeSessionTurnDefaults: WakeSessionTurnDependencies = {
   claim: claimCloudTurnRecovery,
-  reconcileSandboxes: reconcileSandboxExecutions,
   prepare: prepareClaimedTurnRecovery,
   resume: resumeClaimedAgentRun,
   settleInterrupted: settleInterruptedTurnRecovery,
@@ -779,43 +591,30 @@ export async function wakeSessionTurn(
 ) {
   const claim = await deps.claim(runId);
   if (claim?.state === "claimed") {
-    await deps.reconcileSandboxes();
     const prepared = await deps.prepare(claim);
     void deps.resume(prepared, toolCatalog).catch((error) => logger.error({ err: error, runId }, "Turn wake failed"));
-  } else if (claim?.state === "interrupted") await deps.settleInterrupted(claim);
+  } else if (claim?.state === "interrupted") {
+    try {
+      await deps.settleInterrupted(claim);
+    } catch (error) {
+      if (!(error instanceof RuntimeTurnAttemptOwnershipConflictError)) throw error;
+    }
+  }
 }
 
-async function dispatchQueuedSession(
-  sessionId: string,
-  toolCatalog: ToolCatalog,
-  authorize: (providerId: string) => Promise<TurnCapabilities>,
-): Promise<void> {
-  const session = await getSessionRecord(sessionId);
-  const capabilities = await authorize(session.providerId);
-  const snapshot = cloudRecoverySnapshot({
-    operation: "submit-message",
-    reasoningEffort: session.reasoningEffort,
-    authorizationMode: session.authorizationMode as AuthorizationMode,
-    capabilities,
-    activeSkillName: null,
-  });
-  const claim = await bootCloudTurn(sessionId, snapshot);
-  if (!claim) return;
+async function launchQueuedTurn(claim: ClaimedSessionTurn, capabilities: TurnCapabilities, toolCatalog: ToolCatalog) {
   try {
     const response = await executeClaimedAgentRunResponse({
-      session: claim.session,
       provider: capabilities.provider,
       claim,
-      operation: "submit-message",
       input: {
-        reasoningEffort: claim.settings.reasoningEffort as ReasoningEffort,
+        reasoningEffort: claim.modelRunSettings.reasoningEffort,
         capabilities,
         trigger: "submit-message",
         expectedRevision: claim.historyRevision,
         requestId: `queued-${claim.token.runId}`,
       },
       toolCatalog,
-      authorizationMode: claim.settings.authorizationMode as AuthorizationMode,
     });
     void response
       .arrayBuffer()
@@ -868,7 +667,10 @@ function providerResumeBinding(provider: RuntimeProviderCapability) {
 export interface ClaimedRecoveryDependencies {
   getSession: typeof getSessionRecord;
   getRun: typeof getAgentRunById;
-  renewCapabilities(boundary: TurnRecoveryBoundary, token: RunLeaseToken): Promise<TurnCapabilities>;
+  renewCapabilities(
+    boundary: Pick<TurnRecoveryBoundary, "snapshot" | "sessionId">,
+    token: RunLeaseToken,
+  ): Promise<TurnCapabilities>;
   execute(execution: ClaimedAgentRunExecution): Promise<Pick<Response, "arrayBuffer">>;
   fail(token: RunLeaseToken, error: unknown): Promise<void>;
   release(token: RunLeaseToken): Promise<void>;
@@ -902,13 +704,13 @@ export async function resumeClaimedAgentRun(
   const { boundary, token } = recovery;
   try {
     const execution = boundary.snapshot.execution;
-    if (boundary.compactorVersion !== CONTEXT_COMPACTOR_VERSION) {
+    if (!boundary.provisional && boundary.compactorVersion !== RUNTIME_CONTEXT_PROJECTION_VERSION) {
       throw new Error("turn recovery compactor version no longer matches its recovery boundary");
     }
     if (!REASONING_EFFORTS.has(execution.reasoningEffort as ReasoningEffort)) {
       throw new Error("turn recovery contains an invalid reasoning effort");
     }
-    if (!AUTHORIZATION_MODES.has(execution.authorizationMode as AuthorizationMode)) {
+    if (!AUTHORIZATION_MODES.has(execution.authorizationMode)) {
       throw new Error("turn recovery contains an invalid authorization mode");
     }
     const [session, renewedCapabilities, run] = await Promise.all([
@@ -930,30 +732,17 @@ export async function resumeClaimedAgentRun(
     if (canonicalDigest(providerResumeBinding(provider)) !== canonicalDigest(execution.providerBinding)) {
       throw new Error("turn recovery provider binding changed after the attempt was admitted");
     }
-    const resumedOperation: Exclude<AgentRunOperation, "recovery"> =
-      execution.operation === "regenerate"
-        ? "regenerate-message"
-        : execution.operation === "interaction-response"
-          ? "interaction-response"
-          : "submit-message";
     const response = await deps.execute({
-      session,
       provider,
       claim: {
+        acquired: true,
         session,
         token,
         startedAt: run.startedAt,
-        duplicate: false,
-        settings: {
-          reasoningEffort: execution.reasoningEffort,
-          authorizationMode: execution.authorizationMode,
-        },
-        workspaceGeneration: run.workspaceGeneration,
         modelRunSettings: recovery.modelRunSettings,
         historyRevision: boundary.historyRevision,
-        streaming: true,
+        recoverySnapshot: boundary.snapshot,
       },
-      operation: resumedOperation,
       input: {
         reasoningEffort: execution.reasoningEffort as ReasoningEffort,
         capabilities,
@@ -962,7 +751,6 @@ export async function resumeClaimedAgentRun(
         requestId: `recovery-${token.runId}-${token.attemptEpoch.toString()}`,
       },
       toolCatalog,
-      authorizationMode: execution.authorizationMode as AuthorizationMode,
       resume: { boundary },
     });
     await response.arrayBuffer();

@@ -3,8 +3,10 @@ import { z } from "zod";
 import { conforming, envelopeOf, errorInfo, id, jsonValue, known, valueReference } from "../common.js";
 import type { Envelope, ErrorInfo, JsonValue, ValueReference } from "../envelope.js";
 
+export const EXECUTION_PLAN_VERSION = "execution-plan-v4";
+
 export interface FrozenExecutionPlan {
-  readonly version: "codex-execution-plan-v3";
+  readonly version: typeof EXECUTION_PLAN_VERSION;
   readonly sessionId: string;
   readonly turnId: string;
   readonly modelRunId: string | null;
@@ -13,7 +15,7 @@ export interface FrozenExecutionPlan {
   readonly inputDigest: string;
   readonly action: JsonValue;
   readonly actionDigest: string;
-  readonly requestedAuthority: JsonValue;
+  readonly authority: JsonValue;
   readonly authorityDigest: string;
   readonly policyRevision: string;
   readonly sandboxProfile: string;
@@ -25,6 +27,31 @@ export interface FrozenExecutionPlan {
   readonly authorizationMode: "ask-for-approval" | "risk-based-approval" | "full-access";
   readonly environment: JsonValue;
 }
+
+export const frozenExecutionPlan = conforming<FrozenExecutionPlan>()(
+  z.object({
+    authorizationMode: z.enum(["ask-for-approval", "risk-based-approval", "full-access"]),
+    action: jsonValue,
+    actionDigest: z.string().min(1),
+    authorityDigest: z.string().min(1),
+    callId: id,
+    effectClass: z.enum(["read", "write", "destructive", "unknown"]),
+    environment: jsonValue,
+    executionContractRevision: z.string().min(1),
+    hostCapabilityDigest: z.string().min(1),
+    inputDigest: z.string().min(1),
+    operationId: z.string().min(1),
+    modelRunId: id.nullable(),
+    policyRevision: z.string().min(1),
+    authority: jsonValue,
+    sandboxProfile: z.string().min(1),
+    tool: z.object({ catalogRevision: z.string().min(1), name: z.string().min(1) }),
+    sessionId: id,
+    turnId: id,
+    version: z.literal(EXECUTION_PLAN_VERSION),
+    workspaceGeneration: z.string().min(1),
+  }),
+);
 
 export interface AttemptPreparedData {
   readonly attemptId: string;
@@ -76,28 +103,7 @@ export const attemptSchemas = {
         sandboxProfile: z.string().min(1),
         turnAttemptEpoch: z.number().int().nonnegative(),
         workspaceGeneration: z.string().min(1),
-        plan: z.object({
-          authorizationMode: z.enum(["ask-for-approval", "risk-based-approval", "full-access"]),
-          action: jsonValue,
-          actionDigest: z.string().min(1),
-          authorityDigest: z.string().min(1),
-          callId: id,
-          effectClass: z.enum(["read", "write", "destructive", "unknown"]),
-          environment: jsonValue,
-          executionContractRevision: z.string().min(1),
-          hostCapabilityDigest: z.string().min(1),
-          inputDigest: z.string().min(1),
-          operationId: z.string().min(1),
-          modelRunId: id.nullable(),
-          policyRevision: z.string().min(1),
-          requestedAuthority: jsonValue,
-          sandboxProfile: z.string().min(1),
-          tool: z.object({ catalogRevision: z.string().min(1), name: z.string().min(1) }),
-          sessionId: id,
-          turnId: id,
-          version: z.literal("codex-execution-plan-v3"),
-          workspaceGeneration: z.string().min(1),
-        }),
+        plan: frozenExecutionPlan,
       }),
     ),
   ),

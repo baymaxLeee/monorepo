@@ -6,6 +6,7 @@ import { type Family as TreeFamily, isOpen, openUnder, type Ref, refOf, rowOf } 
 import { FACT_CATALOG, isFactType, isKnownOutcome, isTerminalType, type Family } from "./catalog.js";
 import type { StoredLine } from "./envelope.js";
 import type { Fact } from "./facts.js";
+import { APPROVAL_SESSION_OPTION_ID, approvalCacheKeyDigest, responseOutcome } from "./families/approval.js";
 import type { CallStartedData } from "./families/call.js";
 import { approvedGrantScope } from "./families/permission.js";
 
@@ -31,6 +32,8 @@ export type ViolationRule =
   | "closure"
   | "after-session-end"
   | "one-open-turn"
+  | "one-open-subject"
+  | "one-open-change"
   | "attempts"
   | "paused-on-person"
   | "serves-running-task"
@@ -47,11 +50,14 @@ export type ViolationRule =
 
 /** Checks a session stream line by line against the event contract, reporting each {@link Violation}. */
 export interface StreamChecker {
+  readonly view: SessionView;
   /** Checks the next line. Positions must increase; a repeated position is a duplicate, skipped. */
   check(line: StoredLine, position: number): readonly Violation[];
 }
 
 const TREE_FAMILY: Partial<Record<Family, TreeFamily>> = {
+  approval: "approval",
+  child: "childSession",
   attempt: "attempt",
   call: "call",
   content: "contentPart",
@@ -80,6 +86,8 @@ const ID_FIELDS: Readonly<Record<string, TreeFamily>> = {
   turnId: "turn",
   clearanceInteractionId: "interaction",
   sourceCallId: "call",
+  sourceResponseId: "response",
+  sourceInteractionId: "interaction",
 };
 
 function referencesOf(data: Readonly<Record<string, unknown>>, ownId: string): Ref[] {
@@ -88,7 +96,7 @@ function referencesOf(data: Readonly<Record<string, unknown>>, ownId: string): R
     if (field === ownId) continue;
     const family = ID_FIELDS[field];
     if (family !== undefined && typeof value === "string") refs.push({ family, id: value });
-    if (field === "owner" || field === "subject" || field === "startedBy") {
+    if (field === "owner" || field === "subject" || field === "startedBy" || field === "selects") {
       const ref = refOf(value as Readonly<Record<string, string>> | undefined);
       if (ref !== undefined) refs.push(ref);
     }
@@ -106,6 +114,7 @@ export function createStreamChecker(
   let lastPosition = view.position - 1;
 
   return {
+    view,
     check(line, position) {
       const violations: Violation[] = [];
       if (position <= lastPosition) return violations;
@@ -259,18 +268,87 @@ export function createStreamChecker(
     }
   }
 
+  function occupied(modelRunId: string, ordinal: number) {
+    return (
+      Object.values(view.contentParts).some((part) => part.modelRunId === modelRunId && part.ordinal === ordinal) ||
+      Object.values(view.calls).some(
+        (call) =>
+          ("modelRunId" in call.owner && call.owner.modelRunId === modelRunId && call.ordinal === ordinal) ||
+          (call.providerResult?.modelRunId === modelRunId && call.providerResult.ordinal === ordinal),
+      )
+    );
+  }
+
   function checkRuntimeInvariant(fact: Fact, fail: (rule: ViolationRule, message: string) => void): void {
     switch (fact.type) {
+      case "child.sent": {
+        const child = view.childSessions[fact.data.sessionId];
+        if (!child) fail("introduce-before-reference", "Child delivery requires an open child Session.");
+        else if (child.deliveries?.some((item) => item.deliveryId === fact.data.childDeliveryId))
+          fail("introduced-twice", "Child delivery has already been sent.");
+        return;
+      }
+      case "approval.revoked": {
+        if (view.approvalGrants[fact.data.grantId]?.status !== "active")
+          fail("approval-binding", "Only an active approval grant can be revoked.");
+        return;
+      }
+      case "approval.granted": {
+        const grant = fact.data;
+        const response = view.responses[grant.sourceResponseId];
+        const interaction = view.interactions[grant.sourceInteractionId];
+        const binding = interaction?.approvalBinding;
+        const tool = binding && view.calls[binding.callId]?.capability.name;
+        if (
+          !binding ||
+          !tool ||
+          interaction?.request.kind !== "approval" ||
+          interaction.outcome !== "accepted" ||
+          !interaction.cause ||
+          !("responseId" in interaction.cause) ||
+          interaction.cause.responseId !== grant.sourceResponseId ||
+          response?.interactionId !== interaction.interactionId ||
+          response.outcome !== "applied" ||
+          response.value?.optionId !== APPROVAL_SESSION_OPTION_ID ||
+          grant.expiresAt !== interaction.expiresAt ||
+          binding.policyRevision !== grant.policyRevision ||
+          canonicalDigest(grant.cacheKey) !== grant.cacheKeyDigest ||
+          approvalCacheKeyDigest({ ...binding, toolName: tool }) !== grant.cacheKeyDigest ||
+          Object.values(view.approvalGrants).some((existing) => existing.sourceResponseId === grant.sourceResponseId)
+        ) {
+          fail(
+            "approval-binding",
+            "An approval grant must match its accepted session decision, action, authority and policy.",
+          );
+        }
+        return;
+      }
+      case "context.started": {
+        if (Object.values(view.contextChanges).some((change) => change.status === "running"))
+          fail("one-open-change", "A context change is already running.");
+        return;
+      }
+      case "task.started": {
+        const { callId } = fact.data.startedBy;
+        if (!view.calls[callId] || Object.values(view.tasks).some((task) => task.startedBy.callId === callId))
+          fail("serves-running-task", "A task must have its own issuing call.");
+        return;
+      }
       case "call.requested": {
+        if (
+          !("modelRunId" in fact.data.owner) &&
+          Object.values(view.calls).some(
+            (call) =>
+              call.ordinal === fact.data.ordinal && canonicalDigest(call.owner) === canonicalDigest(fact.data.owner),
+          )
+        )
+          fail("model-output-order", "A call reuses its issuer's ordinal.");
         if (fact.data.input !== undefined && fact.data.inputDigest !== canonicalDigest(fact.data.input)) {
           fail("call-intent", `call "${fact.data.callId}" input digest does not match its input.`);
         }
         if ("modelRunId" in fact.data.owner) {
           const modelRunId = fact.data.owner.modelRunId;
-          const collision = Object.values(view.contentParts).some(
-            (part) => part.modelRunId === modelRunId && part.ordinal === fact.data.ordinal,
-          );
-          if (collision) {
+          if (occupied(modelRunId, fact.data.ordinal)) {
             fail("model-output-order", `call "${fact.data.callId}" reuses ModelRun part ordinal ${fact.data.ordinal}.`);
           }
         }
@@ -287,16 +365,7 @@ export function createStreamChecker(
           fail("model-output-order", `ModelRun content "${fact.data.partId}" has no part ordinal.`);
           return;
         }
-        const callCollision = Object.values(view.calls).some(
-          (call) =>
-            "modelRunId" in call.owner &&
-            call.owner.modelRunId === fact.data.modelRunId &&
-            call.ordinal === fact.data.ordinal,
-        );
-        const contentCollision = Object.values(view.contentParts).some(
-          (part) => part.modelRunId === fact.data.modelRunId && part.ordinal === fact.data.ordinal,
-        );
-        if (callCollision || contentCollision) {
+        if (occupied(fact.data.modelRunId, fact.data.ordinal)) {
           fail(
             "model-output-order",
             `content "${fact.data.partId}" reuses ModelRun part ordinal ${fact.data.ordinal}.`,
@@ -306,6 +375,17 @@ export function createStreamChecker(
       }
       case "interaction.opened": {
         const target = fact.data.request.networkTarget;
+        if (
+          Object.values(view.interactions).some(
+            (row) =>
+              row.status === "open" &&
+              canonicalDigest(row.subject) === canonicalDigest(fact.data.subject) &&
+              (!target ||
+                !row.request.networkTarget ||
+                canonicalDigest(row.request.networkTarget) === canonicalDigest(target)),
+          )
+        )
+          fail("one-open-subject", "An interaction is already open for this subject.");
         if (fact.data.request.kind === "network-approval" || target) {
           const attempt = target && view.attempts[target.attemptId];
           if (
@@ -399,7 +479,9 @@ export function createStreamChecker(
         );
         if (
           existing !== undefined &&
-          (existing.valueDigest !== fact.data.valueDigest || existing.subjectRevision !== fact.data.subjectRevision)
+          (existing.responseId !== fact.data.responseId ||
+            existing.valueDigest !== fact.data.valueDigest ||
+            existing.subjectRevision !== fact.data.subjectRevision)
         ) {
           fail(
             "response-fence",
@@ -431,7 +513,8 @@ export function createStreamChecker(
           interaction === undefined ||
           response?.status !== "admitted" ||
           response.interactionId !== interaction.interactionId ||
-          response.subjectRevision !== interaction.subjectRevision
+          response.subjectRevision !== interaction.subjectRevision ||
+          responseOutcome(interaction, response.value?.optionId) !== fact.data.outcome
         ) {
           fail(
             "response-fence",
@@ -447,6 +530,16 @@ export function createStreamChecker(
           .sort((left, right) => left.ordinal - right.ordinal);
         if (
           call === undefined ||
+          fact.data.plan.callId !== call.callId ||
+          fact.data.plan.inputDigest !== call.inputDigest ||
+          fact.data.plan.tool.name !== call.capability.name ||
+          fact.data.plan.tool.catalogRevision !== call.catalogRevision ||
+          fact.data.plan.modelRunId !== ("modelRunId" in call.owner ? call.owner.modelRunId : null) ||
+          fact.data.plan.policyRevision !== fact.data.policyRevision ||
+          fact.data.plan.actionDigest !== fact.data.actionDigest ||
+          fact.data.plan.authorityDigest !== fact.data.authorityDigest ||
+          fact.data.plan.sandboxProfile !== fact.data.sandboxProfile ||
+          fact.data.plan.workspaceGeneration !== fact.data.workspaceGeneration ||
           attempts.some((attempt) => attempt.status !== "settled") ||
           fact.data.ordinal !== attempts.length + 1
         ) {
@@ -459,6 +552,7 @@ export function createStreamChecker(
             approval.outcome !== "accepted" ||
             attempts.some((attempt) => attempt.clearanceInteractionId === fact.data.clearanceInteractionId) ||
             approval.approvalPlan?.workspaceGeneration !== fact.data.workspaceGeneration ||
+            canonicalDigest(approval.approvalPlan) !== canonicalDigest(fact.data.plan) ||
             approval.approvalPlan.sandboxProfile !== fact.data.sandboxProfile ||
             approval.approvalBinding?.callId !== fact.data.callId ||
             approval.approvalBinding.actionDigest !== fact.data.actionDigest ||
@@ -471,6 +565,31 @@ export function createStreamChecker(
         return;
       }
       case "call.settled": {
+        const call = view.calls[fact.data.callId];
+        const result = fact.data.providerResult;
+        if (result) {
+          const issuer = call && "modelRunId" in call.owner && view.modelRuns[call.owner.modelRunId];
+          const receiver = view.modelRuns[result.modelRunId];
+          if (
+            call?.executionOwner !== "provider" ||
+            !issuer ||
+            !("turnId" in issuer.owner) ||
+            receiver?.status !== "running" ||
+            !("turnId" in receiver.owner) ||
+            receiver.owner.turnId !== issuer.owner.turnId ||
+            issuer.introducedAt > receiver.introducedAt ||
+            (issuer.modelRunId === result.modelRunId && call.ordinal >= result.ordinal) ||
+            occupied(result.modelRunId, result.ordinal) ||
+            fact.data.terminalAttemptId !== undefined
+          ) {
+            fail("model-output-order", "Provider result must follow its call at a unique ordinal in the same Turn.");
+          }
+        } else if (
+          call?.executionOwner === "provider" &&
+          (fact.data.outcome === "completed" || fact.data.outcome === "failed")
+        ) {
+          fail("model-output-order", "A completed provider result has no SDK response position.");
+        }
         if (fact.data.terminalAttemptId === undefined) return;
         const attempt = view.attempts[fact.data.terminalAttemptId];
         if (
@@ -484,10 +603,14 @@ export function createStreamChecker(
       }
       case "effect.claimed": {
         const attempt = view.attempts[fact.data.attemptId];
-        const duplicate = Object.values(view.effects).find(
-          (effect) => effect.callId === fact.data.callId && effect.operationId === fact.data.operationId,
-        );
-        if (attempt?.status !== "running" || attempt.callId !== fact.data.callId || duplicate !== undefined) {
+        const duplicate = Object.values(view.effects).find((effect) => effect.operationId === fact.data.operationId);
+        if (
+          attempt?.status !== "running" ||
+          attempt.callId !== fact.data.callId ||
+          attempt.plan.operationId !== fact.data.operationId ||
+          attempt.plan.effectClass !== fact.data.effectClass ||
+          duplicate !== undefined
+        ) {
           fail("effect-identity", `effect "${fact.data.effectId}" is not a unique operation of a running Attempt.`);
         }
         return;
@@ -495,6 +618,7 @@ export function createStreamChecker(
       case "permission.granted": {
         const call = view.calls[fact.data.sourceCallId];
         if (
+          Object.values(view.permissionGrants).some((grant) => grant.sourceCallId === fact.data.sourceCallId) ||
           call?.capability.name !== "request_permissions" ||
           call.outcome !== "completed" ||
           !call.cause ||

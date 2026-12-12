@@ -76,32 +76,24 @@ test("cloud execution environment describes behavior without exposing transport 
 
 test("cloud adapters derive sandbox enforcement from the authorization mode", async () => {
   const reviewed = await createCloudToolAdapters("risk-based-approval");
-  try {
-    assert.deepEqual(reviewed.environment.permissions, {
-      profileId: ":workspace",
-      enforcement: "managed",
-      authorizationMode: "risk-based-approval",
-    });
-    assert.equal(reviewed.permissionProfile.type, "managed");
-    assert.equal(
-      reviewed.permissionProfile.type === "managed" &&
-        reviewed.permissionProfile.fileSystem.type === "restricted" &&
-        reviewed.permissionProfile.fileSystem.entries.some((entry) => entry.access === "write"),
-      true,
-    );
-  } finally {
-    await reviewed.dispose();
-  }
+  assert.deepEqual(reviewed.environment.permissions, {
+    profileId: ":workspace",
+    enforcement: "managed",
+    authorizationMode: "risk-based-approval",
+  });
+  assert.equal(reviewed.permissionProfile.type, "managed");
+  assert.equal(
+    reviewed.permissionProfile.type === "managed" &&
+      reviewed.permissionProfile.fileSystem.type === "restricted" &&
+      reviewed.permissionProfile.fileSystem.entries.some((entry) => entry.access === "write"),
+    true,
+  );
 
   const unrestricted = await createCloudToolAdapters("full-access");
-  try {
-    assert.deepEqual(unrestricted.environment.permissions, {
-      profileId: ":danger-full-access",
-      enforcement: "disabled",
-      authorizationMode: "full-access",
-    });
-    assert.deepEqual(unrestricted.permissionProfile, { type: "disabled" });
-  } finally {
-    await unrestricted.dispose();
-  }
+  assert.deepEqual(unrestricted.environment.permissions, {
+    profileId: ":danger-full-access",
+    enforcement: "disabled",
+    authorizationMode: "full-access",
+  });
+  assert.deepEqual(unrestricted.permissionProfile, { type: "disabled" });
 });

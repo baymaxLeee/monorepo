@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { tool, type Tool } from "ai";
+import { generateText, tool, type Tool } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { z } from "zod";
 
-import { createModelRun } from "../../execution/session/model-call.js";
+import { modelRequest } from "../../execution/model-port/call/model.js";
 import { emptySessionView, foldLine } from "../../protocol/session-projection/fold.js";
 import { buildAgentToolRouter } from "../core/catalog.js";
 import { projectModelCatalog } from "../core/loadout.js";
@@ -35,7 +35,7 @@ test("only a committed discovery exposes a deferred schema in a fresh ModelRun",
       warnings: [],
     }),
   });
-  const result = await createModelRun({ model, ...initial }).generate({ prompt: "Find image" });
+  const result = await generateText({ ...modelRequest({ model, ...initial }), prompt: "Find image" });
   assert.equal(result.toolResults.length, 0);
   assert.ok(!model.doGenerateCalls[0].tools?.some((t) => t.name === "image"));
   const output = await (router.tools.tool_search as Tool<{ query: string }, unknown>).execute!(
@@ -61,7 +61,7 @@ test("only a committed discovery exposes a deferred schema in a fresh ModelRun",
     0,
   );
   const next = await projectModelCatalog(router, view);
-  await createModelRun({ model, ...next }).generate({ prompt: "Next request" });
+  await generateText({ ...modelRequest({ model, ...next }), prompt: "Next request" });
   assert.ok(model.doGenerateCalls[1].tools?.some((t) => t.name === "image"));
   assert.notEqual(initial.digest, next.digest);
 });

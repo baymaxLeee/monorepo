@@ -150,7 +150,7 @@ type InteractionResponseValue struct {
 }
 
 type InteractionResponseInput struct {
-	SourceSessionID  string                    `json:"source_session_id"`
+	SourceSessionID string                    `json:"source_session_id"`
 	SubjectRevision int64                     `json:"subject_revision"`
 	IdempotencyKey  string                    `json:"idempotency_key"`
 	Value           *InteractionResponseValue `json:"value,omitempty"`
