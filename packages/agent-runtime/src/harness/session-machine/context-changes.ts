@@ -23,32 +23,6 @@ export function startContextModelRun(input: {
   ]);
 }
 
-export function completeCompaction(input: {
-  readonly changeId: string;
-  readonly modelRunId: string;
-  readonly modelRunOpen: boolean;
-  readonly summarized: boolean;
-  readonly usage: Usage | undefined;
-}): Commit {
-  const { modelRunId } = input;
-  return commitOf([
-    ...(input.summarized
-      ? modelRunSettledFacts({
-          finishReason: "stop",
-          outcome: "completed",
-          modelRunId,
-          usage: input.usage,
-        })
-      : input.modelRunOpen
-        ? modelRunSettledFacts({ outcome: "abandoned", modelRunId })
-        : []),
-    {
-      data: { changeId: input.changeId, kind: "compaction", outcome: "completed" },
-      type: "context.settled",
-    },
-  ]);
-}
-
 export function settleContextModelRun(input: { readonly modelRunId: string; readonly usage?: Usage }): Commit {
   return commitOf(
     modelRunSettledFacts({
@@ -65,20 +39,17 @@ export function failChange(
   input: {
     readonly changeId: string;
     readonly error: unknown;
-    readonly spent?: { readonly modelRunId: string; readonly usage: Usage };
   },
 ): Commit {
   if (view.contextChanges[input.changeId]?.status !== "running") return commitOf([]);
   const error = errorInfo(input.error, "CONTEXT_CHANGE_FAILED");
   const modelRuns = openWork(view, { changeId: input.changeId }).modelRuns;
-  const { spent } = input;
   return commitOf([
     ...modelRuns.flatMap(({ modelRunId }) =>
       modelRunSettledFacts({
         error,
         outcome: "failed",
         modelRunId,
-        ...(spent?.modelRunId === modelRunId && { usage: spent.usage }),
       }),
     ),
     {

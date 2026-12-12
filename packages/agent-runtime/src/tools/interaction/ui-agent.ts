@@ -43,6 +43,7 @@ export const uiAgentActOutputSchema = z.strictObject({
       step: z.number().int().nonnegative(),
       ref: z.string(),
       result: z.unknown().optional(),
+      warning: z.string().optional(),
       changes: z
         .array(
           z.strictObject({

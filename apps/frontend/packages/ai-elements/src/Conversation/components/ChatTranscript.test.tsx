@@ -172,6 +172,49 @@ test("submission keeps the same pending indicator until assistant content arrive
   expect(replyRow?.contains(screen.getByText("first delta"))).toBe(true);
 });
 
+test("an initially published SDK part can advance while another tool streams in the same reply", async () => {
+  const call = (id: string, progress: number) => ({
+    type: "dynamic-tool" as const,
+    toolName: "mcp__library__read",
+    toolCallId: id,
+    title: id,
+    state: "output-available" as const,
+    preliminary: true,
+    input: {},
+    toolMetadata: { agent: { source: "mcp" } },
+    output: { ok: true, status: "running", progress: { progress, total: 3, message: id + "处理中" } },
+  });
+  const transcript = (...parts: ChatUIMessage["parts"]) => (
+    <ChatTranscript
+      conversationId="chat"
+      loading={false}
+      branches={[]}
+      status="streaming"
+      messages={[{ id: "reply", role: "assistant", parts }]}
+    />
+  );
+  // The SDK initially pushes its working message and snapshots subsequent replacements.
+  const first = call("甲", 0);
+  const view = renderTranscript(transcript(first));
+  const trigger = await screen.findByRole("button", { name: /甲.*执行中/ });
+  expect(screen.getByText("0 / 3")).toBeTruthy();
+  first.output = call("甲", 1).output;
+  const second = call("乙", 2);
+  view.rerender(transcript({ ...first }, second));
+  expect(screen.getByText("1 / 3")).toBeTruthy();
+  expect(screen.getByText("2 / 3")).toBeTruthy();
+  first.output = call("甲", 3).output;
+  view.rerender(transcript({ ...first }, { ...second }));
+  expect(screen.getByText("3 / 3")).toBeTruthy();
+  expect(screen.getByRole("button", { name: /甲.*执行中/ })).toBe(trigger);
+  view.rerender(
+    transcript({ ...first, preliminary: false, output: { ok: true, status: "completed", data: {} } }, { ...second }),
+  );
+  expect(screen.getByRole("button", { name: /甲.*已完成/ })).toBe(trigger);
+  expect(screen.getByRole("button", { name: /乙.*执行中/ })).toBeTruthy();
+  expect(screen.getByText("2 / 3")).toBeTruthy();
+});
+
 test("loads every older page on upward scroll while keeping the live page in the shared virtual transcript", async () => {
   const msg = (id: string): ChatUIMessage => ({ id, role: "user", parts: [{ type: "text", text: id }] });
   const read = vi.fn(async (cursor: string) => ({

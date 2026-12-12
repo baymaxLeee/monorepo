@@ -25,7 +25,9 @@ export function validateChatMessages(messages: unknown[]): Promise<ChatUIMessage
   });
 }
 
-export function isClientTool(part: Extract<ChatUIMessage["parts"][number], { toolCallId: string }>): boolean {
+type ToolPart = Extract<ChatUIMessage["parts"][number], { toolCallId: string }>;
+
+export function isClientTool(part: ToolPart): boolean {
   const agent = part.toolMetadata?.agent;
   return (
     !!agent &&
@@ -36,7 +38,20 @@ export function isClientTool(part: Extract<ChatUIMessage["parts"][number], { too
   );
 }
 
-export function toolUiKind(part: Extract<ChatUIMessage["parts"][number], { toolCallId: string }>): string | null {
+export function isMCPTool(part: ToolPart): boolean {
+  const agent = part.toolMetadata?.agent;
+  return !!agent && typeof agent === "object" && "source" in agent && agent.source === "mcp";
+}
+
+export function toolSettled(part: ToolPart) {
+  return (
+    part.state === "output-error" ||
+    part.state === "output-denied" ||
+    (part.state === "output-available" && !part.preliminary)
+  );
+}
+
+export function toolUiKind(part: ToolPart): string | null {
   const agent = part.toolMetadata?.agent;
   return agent && typeof agent === "object" && "uiKind" in agent && typeof agent.uiKind === "string"
     ? agent.uiKind

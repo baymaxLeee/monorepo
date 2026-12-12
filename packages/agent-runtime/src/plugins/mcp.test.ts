@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import test from "node:test";
 
-import { mcpAppClientCapabilities, type createMCPClient, type MCPClient } from "@ai-sdk/mcp";
+import { createMCPClient, mcpAppClientCapabilities, type MCPClient } from "@ai-sdk/mcp";
 import type { JSONSchema7 } from "@ai-sdk/provider";
 
 import { toolPolicyFromMetadata, manifestsToTools } from "../tools/core/manifest.js";
@@ -211,6 +211,121 @@ void test("the MCP manifest executes its resolved search through the lazy connec
   assert.equal(lastEvent?.type, "mcp-connection");
   assert.equal(lastEvent?.type === "mcp-connection" && lastEvent.status, "closed");
 });
+
+test(
+  "MCP progress stays with its own call, closes on cancellation and leaves the connection reusable",
+  { timeout: 5000 },
+  async (t) => {
+    const started = Promise.withResolvers<void>();
+    const progress: unknown[] = [];
+    let previousToken: number | undefined;
+    const cancelled = Promise.withResolvers<void>();
+    const methods: string[] = [];
+    const loaded = loadMcpServer(
+      resolved(),
+      context,
+      {},
+      {
+        async createClient(config) {
+          const { transport } = config;
+          assert.ok("type" in transport && transport.type === "http");
+          return createMCPClient({
+            ...config,
+            experimental_events: undefined,
+            transport: {
+              ...transport,
+              async fetch(_url, init) {
+                if (init?.method === "GET") return new Response(null, { status: 405 });
+                const { id, method, params } = JSON.parse(String(init?.body));
+                methods.push(method);
+                const reply = (result: object) =>
+                  Response.json({ jsonrpc: "2.0", id, result: { resultType: "complete", ...result } });
+                if (method === "server/discover")
+                  return reply({ supportedVersions: ["2026-07-28"], capabilities: { tools: {} } });
+                if (method === "tools/list") return reply({ tools: [{ name: "search", inputSchema }] });
+                assert.equal(method, "tools/call");
+                const token = params._meta.progressToken;
+                assert.equal(token, id);
+                const event = (data: object) =>
+                  new TextEncoder().encode(
+                    "event: message\ndata: " + JSON.stringify({ jsonrpc: "2.0", ...data }) + "\n\n",
+                  );
+                const update = (progressToken: number) =>
+                  event({
+                    method: "notifications/progress",
+                    params: {
+                      progressToken,
+                      progress: 1,
+                      total: 2,
+                      message: "reading",
+                      _meta: { private: "hidden" },
+                      extra: "hidden",
+                    },
+                  });
+                const next = params.arguments.query === "next";
+                const stream = new ReadableStream<Uint8Array>(
+                  {
+                    start(controller) {
+                      if (previousToken !== undefined) controller.enqueue(update(previousToken));
+                      previousToken = token;
+                      controller.enqueue(update(token));
+                      if (next) {
+                        controller.enqueue(
+                          event({ id, result: { resultType: "complete", content: [{ type: "text", text: "found" }] } }),
+                        );
+                        controller.close();
+                      }
+                    },
+                    cancel() {
+                      cancelled.resolve();
+                    },
+                  },
+                  { highWaterMark: 0 },
+                );
+                return new Response(stream, { headers: { "Content-Type": "text/event-stream" } });
+              },
+            },
+          });
+        },
+      },
+    );
+    t.after(() => loaded.dispose?.());
+    const tool = manifestsToTools(loaded.manifests)[loaded.manifests[0]!.name]!;
+    assert.ok(tool.execute);
+    const abort = new AbortController();
+    const options = (toolCallId: string) => ({
+      toolCallId,
+      messages: [],
+      context: undefined,
+      reportProgress(value: unknown) {
+        progress.push([toolCallId, value]);
+        started.resolve();
+      },
+    });
+    const first = tool.execute({ query: "pending" }, { ...options("first"), abortSignal: abort.signal });
+    await Promise.race([
+      started.promise,
+      Promise.resolve(first).then(() => assert.fail("MCP read ended before opening SSE")),
+    ]);
+    abort.abort();
+    await assert.rejects(
+      Promise.resolve(first),
+      (error) => error instanceof Error && error.cause === abort.signal.reason,
+    );
+    await cancelled.promise;
+    const next = await tool.execute({ query: "next" }, options("next"));
+    assert.deepEqual(
+      progress,
+      ["first", "next"].map((id) => [id, { progress: 1, total: 2, message: "reading" }]),
+    );
+    assert.partialDeepStrictEqual(next, {
+      ok: true,
+      status: "completed",
+      data: { content: [{ type: "text", text: "found" }] },
+    });
+    assert.deepEqual(methods, ["server/discover", "tools/list", "tools/call", "tools/call"]);
+  },
+);
 
 test("external MCP connections use an SSRF-guarded HTTP transport", async () => {
   const externalManifest: AgentPluginManifest = {

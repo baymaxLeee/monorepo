@@ -24,7 +24,7 @@ export {
 export { resolveContextWindow } from "./context/budget.js";
 export type { ContextCompactionEvent } from "./context/compaction/compactor.js";
 export { parseCheckpointState, type RuntimeContextCheckpoint } from "./context/history.js";
-export { runtimeTokenUsage, type SessionContextSnapshot } from "./context/usage.js";
+export type { SessionContextSnapshot } from "./context/usage.js";
 export { isContextWindowExceeded } from "./context/overflow.js";
 export { estimateTextTokens } from "./context/token-estimate.js";
 export type { ExecutionEnvironment } from "./context/environment.js";

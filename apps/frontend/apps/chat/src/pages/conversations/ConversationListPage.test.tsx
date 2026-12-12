@@ -115,6 +115,7 @@ vi.mock("./DesktopNewConversationPrompt", () => ({
       </button>
       <button aria-label="选择项目">{project?.split("/").at(-1) ?? "选择项目"}</button>
       <button onClick={() => onLocationChange("local")}>切换到此计算机</button>
+      <button onClick={() => onLocationChange("cloud")}>切换到云端</button>
       {footerStartRender?.()}
       {footerEndRender?.()}
       <button
@@ -180,6 +181,70 @@ test("new conversation renders the shared cloud composer and submits its request
     authorization_mode: "ask-for-approval",
   });
 });
+
+test("the full access warning follows the chosen execution location before a session exists", async () => {
+  mocks.desktop = true;
+  render(
+    <MemoryRouter>
+      <ConversationListPage />
+    </MemoryRouter>,
+  );
+  fireEvent.click(screen.getByText("切换到此计算机"));
+  fireEvent.click(screen.getByRole("combobox", { name: "授权策略" }));
+  const full = await screen.findByRole("option", { name: /^完全访问权限/ });
+  fireEvent.pointerDown(full);
+  fireEvent.click(full);
+  const dialog = await screen.findByRole("alertdialog", { name: "允许助手完全访问这台电脑？" });
+  expect(dialog.textContent).toContain("项目之外");
+  fireEvent.click(screen.getByRole("button", { name: "取消" }));
+  expect(mocks.local).not.toHaveBeenCalled();
+  expect(mocks.create).not.toHaveBeenCalled();
+});
+
+test.each([
+  ["云端", "此计算机", "允许助手完全访问云端环境？", "允许助手完全访问这台电脑？"],
+  ["此计算机", "云端", "允许助手完全访问这台电脑？", "允许助手完全访问云端环境？"],
+])(
+  "a new conversation cannot carry a full-access confirmation from %s to %s",
+  async (from, to, firstWarning, secondWarning) => {
+    mocks.desktop = true;
+    render(
+      <MemoryRouter>
+        <ConversationListPage />
+      </MemoryRouter>,
+    );
+    await screen.findByText("ark-model");
+    const policy = () => screen.getByRole("combobox", { name: "授权策略" });
+    const selectFullAccess = async (warning: string) => {
+      fireEvent.click(policy());
+      const full = await screen.findByRole("option", { name: /^完全访问权限/ });
+      fireEvent.pointerDown(full);
+      fireEvent.click(full);
+      await screen.findByRole("alertdialog", { name: warning });
+    };
+    fireEvent.click(screen.getByText(`切换到${from}`));
+    await selectFullAccess(firstWarning);
+    fireEvent.click(await screen.findByRole("button", { name: "开启完全访问" }));
+    await waitFor(() => expect(policy().textContent).toContain("完全访问"));
+    fireEvent.click(screen.getByText(`切换到${to}`));
+    expect(policy().textContent).toContain("请求批准");
+    await selectFullAccess(secondWarning);
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    fireEvent.click(screen.getByText(`切换到${from}`));
+    expect(policy().textContent).toContain("完全访问");
+    fireEvent.click(screen.getByText(`切换到${to}`));
+    expect(policy().textContent).toContain("请求批准");
+    fireEvent.click(screen.getByText("发送测试"));
+    await waitFor(() => expect(mocks.navigate).toHaveBeenCalledOnce());
+    if (to === "此计算机") {
+      expect(mocks.local).toHaveBeenCalledWith("/projects/monorepo", "cloud-model", "medium", "ask-for-approval", []);
+      expect(mocks.create).not.toHaveBeenCalled();
+    } else {
+      expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ authorization_mode: "ask-for-approval" }));
+      expect(mocks.local).not.toHaveBeenCalled();
+    }
+  },
+);
 
 test("Desktop starts in the selected project after switching to this computer", async () => {
   mocks.desktop = true;

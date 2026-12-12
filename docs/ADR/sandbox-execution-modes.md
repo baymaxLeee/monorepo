@@ -141,7 +141,7 @@ review kind 只用于 admission 分类和 reviewer 证据，不是可独立开�
 
 一次人工或自动批准只覆盖冻结的 ToolCall 输入、canonical argv、cwd、追加文件权限、网络 endpoint 及目标 attempt authority。reviewer 是 shared Runtime 注入的只读模型调用：它接收用户意图、分类、admission reason 与动作快照，不获得工具，也不能修改 profile、输入或 authority。人工决定通过 approval Interaction 绑定到调用；自动裁决由跟踪的 policy-review ModelRun 执行。同一 Action identity 输入变化时必须重新评审，审查失败时拒绝。Turn/Session permission grant 由独立 `request_permissions` Interaction 产生，不把一次 Call 批准隐式升级为持久规则。
 
-共享 `createModelApprovalReviewer` 分别记录消息作者和待审查的操作。仅把当前会话未被检查点覆盖的原始证据按顺序投影为带 index、author 和内容的审查记录，保留待结算的并行 Call、已有结果和用户意图，最后附上本次冻结的 action/authority。审批模型只收到审查指令和证据，工具历史不会触发模型协议的调用续接。Desktop 和 Cloud 均在已有 policy-review ContextChange/ModelRun 内使用流式结构化输出，完整决定通过 schema 校验后才结算。
+共享 `createModelApprovalReviewer` 分别记录消息作者和待审查的操作。未被检查点覆盖的原始证据按顺序投影为带 index、author 和内容的审查记录，保留待结算的并行 Call 及同批已有结果。当前 Turn 的 Delivery 和人工审批回执即使已被检查点覆盖也按原始来源保留一次。人工审批回执归属 host，压缩摘要与加密替换项不充当授权证据。最后附上本次冻结的 action/authority，按[完整请求预算](agent-runtime.md#contextinstructions-与-compaction)核验可用容量。审批模型只收到审查指令和证据，工具历史不会触发模型协议的调用续接。Desktop 和 Cloud 均在已有 policy-review ContextChange/ModelRun 内使用流式结构化输出，完整决定通过 schema 校验后才结算。
 
 [自动审核](../../packages/agent-runtime/src/tools/guardian/reviewer.ts) 通过 `transcript.ts` 和 `prompt.ts` 组织证据，`assessment.ts` 校验结构。只有 `finishReason=stop` 且没有工具调用的完整评估才进入 `completeReview`。模型返回允许时，`completion.ts` 仍核对风险和授权等级。`critical` 一律拒绝，`high` 至少需要 `medium` 授权。
 

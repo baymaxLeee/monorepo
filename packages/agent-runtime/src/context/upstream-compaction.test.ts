@@ -1,17 +1,31 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import type { ModelMessage, UIMessage } from "ai";
+import { createSummaryMessage, type ModelMessage, type UIMessage } from "ai";
 
 import { resolveActiveContextTokens } from "./active-context.js";
-import { runtimeContextMessage, buildCompactionReplacement } from "./compaction/replacement.js";
+import { buildCompactionReplacement } from "./compaction/replacement.js";
+
+test("copied summaries stay out of retained input without matching user text by value", () => {
+  const summary = createSummaryMessage("<compacted_history>quoted text</compacted_history>");
+  const user = { role: "user" as const, content: summary.content };
+  const { retained } = buildCompactionReplacement({
+    history: [user, structuredClone(summary)],
+    coveredThrough: 2,
+    compacted: createSummaryMessage("next summary"),
+    recent: [],
+    inputCapacity: 20_000,
+    retainUsers: true,
+  });
+  assert.deepEqual(retained.selected, [user]);
+});
 
 test("local replacement bounds user history and keeps the summary after retained users", () => {
   const history: ModelMessage[] = [
     { role: "user", content: `HEAD-${"x".repeat(120_000)}-TAIL` },
     { role: "user", content: "newest historical constraint" },
   ];
-  const summary = runtimeContextMessage("<compacted_history>durable summary</compacted_history>");
+  const summary = createSummaryMessage("<compacted_history>durable summary</compacted_history>");
   const current: ModelMessage = { role: "user", content: "current request" };
 
   const replacement = buildCompactionReplacement({
@@ -63,7 +77,7 @@ test("local replacement retains durable file identity and MIME evidence", () => 
   const replacement = buildCompactionReplacement({
     history,
     coveredThrough: 1,
-    compacted: runtimeContextMessage("summary"),
+    compacted: createSummaryMessage("summary"),
     recent: [],
     inputCapacity: 20_000,
     retainUsers: true,

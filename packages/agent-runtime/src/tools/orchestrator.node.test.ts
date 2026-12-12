@@ -1362,10 +1362,12 @@ import { driveKernel } from "../execution/core/kernel-host.js";
 import { buildAgentToolRouter } from "./core/catalog.js";
 import { ModelCatalog } from "./core/loadout.js";
 import { defineAgentTool } from "./core/manifest.js";
+import { toolCompleted, toolRunning } from "./core/outcome.js";
 import { ToolRegistryHost } from "./registry.js";
 
 async function probe(names: string[], freeze?: string, cancel = false) {
   const trace: string[] = [];
+  const previews: unknown[] = [];
   const journal = new MemoryJournal();
   const session = new StoredRuntimeSession("test", journal);
   await session.transition({ at: new Date().toISOString(), commitId: "open" }, () =>
@@ -1393,18 +1395,25 @@ async function probe(names: string[], freeze?: string, cancel = false) {
       {
         description: name,
         inputSchema: z.object({}),
-        async execute(_args, options) {
-          trace.push("start:" + options.toolCallId);
-          if (freeze === options.toolCallId) {
-            started.resolve();
-            await gate.promise;
-            options.abortSignal?.throwIfAborted();
-          }
-          trace.push("done:" + options.toolCallId);
-          if (name === "invalid_number") return { rating: NaN };
-          if (name === "bigint") return { rating: 7n };
-          return "ok";
-        },
+        execute:
+          name === "test_stream"
+            ? async function* () {
+                yield toolRunning({ progress: 1 });
+                yield toolRunning({ progress: 2 });
+                yield toolCompleted("final output");
+              }
+            : async (_args, options) => {
+                trace.push("start:" + options.toolCallId);
+                if (freeze === options.toolCallId) {
+                  started.resolve();
+                  await gate.promise;
+                  options.abortSignal?.throwIfAborted();
+                }
+                trace.push("done:" + options.toolCallId);
+                if (name === "invalid_number") return { rating: NaN };
+                if (name === "bigint") return { rating: 7n };
+                return "ok";
+              },
         ...(name === "invalid_model"
           ? { toModelOutput: () => ({ type: "json", value: { result: 7n } }) as never }
           : {}),
@@ -1446,13 +1455,21 @@ async function probe(names: string[], freeze?: string, cancel = false) {
   const store = new MemoryOperationStore();
   const registry = new ToolRegistryHost({
     catalog: loadout,
+    publishChunk(chunk) {
+      previews.push(chunk);
+    },
     operations: new OperationRegistry("test", store),
     invocation: plane.tools,
     async messages() {
       return [];
     },
     executionOptions({ callId, signal }) {
-      return { toolCallId: callId, abortSignal: signal, messages: [], context: {} };
+      return {
+        toolCallId: callId,
+        abortSignal: signal,
+        messages: [],
+        context: { sessionId: "test", attemptEpoch: "1" },
+      };
     },
   });
   const loadView = async () => (await session.load()).view;
@@ -1484,8 +1501,25 @@ async function probe(names: string[], freeze?: string, cancel = false) {
   const result = await outcome;
   const end = await loadView();
   await plane.close();
-  return { result, middle, end, trace, store };
+  return { result, middle, end, trace, store, previews };
 }
+test("running tool outputs are previews and only the final SDK result enters the journal and host store", async () => {
+  const { previews, store, end } = await probe(["test_stream"]);
+  assert.deepEqual(
+    previews,
+    [1, 2].map((progress) => ({
+      type: "tool-output-available",
+      toolCallId: "test_stream0",
+      preliminary: true,
+      output: { ok: true, status: "running", progress: { progress } },
+    })),
+  );
+  assert.equal(store.records.size, 1);
+  assert.deepEqual(end.calls.test_stream0?.output, { ok: true, status: "completed", data: "final output" });
+  const messages = JSON.stringify(await projectSessionModelMessages(end));
+  assert.doesNotMatch(messages, /progress/);
+  assert.equal(messages.split("final output").length, 2);
+});
 test("journal-native controls queue behind physical writes and leave no host evidence", async () => {
   const { trace, store, end } = await probe(["test_write", "send_message"]);
   assert.deepEqual(

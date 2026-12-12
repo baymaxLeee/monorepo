@@ -31,6 +31,8 @@ import type { RunLeaseToken } from "./ownership.js";
 import { currentModelRunSettings, parkTurnAttempt } from "./physical.js";
 
 type ResolvedCatalog = Awaited<ReturnType<ToolCatalog["resolve"]>>;
+type CloudToolOptions = ReturnType<SessionRuntimeHost["executionOptions"]>;
+type CloudToolContext = CloudToolOptions["context"] & Pick<TurnCapabilities, "media"> & { runId: string };
 
 export interface CloudKernelHostInput {
   readonly initial: SessionView;
@@ -70,7 +72,7 @@ export class CloudKernelHost implements SessionRuntimeHost {
   readonly #sandbox: RunSandbox;
   readonly #instructionPlanInput: InstructionPlanInput;
   readonly instructionSnapshot: TurnInstructionSnapshot;
-  readonly #toolContext: Record<string, unknown>;
+  readonly #toolContext: CloudToolContext;
   #provider: RuntimeProviderCapability;
   #binding: ReturnType<typeof createInferenceModel>;
   #preparedSettings: ModelRunSettings;
@@ -83,7 +85,7 @@ export class CloudKernelHost implements SessionRuntimeHost {
     sandbox: RunSandbox,
     instructionPlanInput: InstructionPlanInput,
     instructions: ReturnType<typeof prepareTurnInstructions>,
-    toolContext: Record<string, unknown>,
+    toolContext: CloudToolContext,
   ) {
     this.#input = input;
     this.#catalog = catalog;
@@ -201,7 +203,11 @@ export class CloudKernelHost implements SessionRuntimeHost {
     return this.#catalog;
   }
 
-  executionOptions({ callId, messages, signal }: Parameters<SessionRuntimeHost["executionOptions"]>[0]) {
+  executionOptions({
+    callId,
+    messages,
+    signal,
+  }: Parameters<SessionRuntimeHost["executionOptions"]>[0]): CloudToolOptions {
     return {
       abortSignal: signal,
       context: this.#toolContext,

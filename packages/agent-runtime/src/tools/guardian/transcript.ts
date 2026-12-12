@@ -1,33 +1,38 @@
 // Preserve the principal before AI SDK roles turn deliveries into user text.
 import type { ModelMessage } from "ai";
 
-import type { SessionView } from "#protocol/session-projection/tables.js";
-
-import { coveredHistoryLength, type SessionModelContext } from "../../context/engine/context-engine.js";
-import { sessionModelHistory, type SessionModelMessageProjectionOptions } from "../../harness/messages.js";
+import type { SessionHistoryItem } from "../../harness/messages.js";
 
 export interface TranscriptEntry {
   readonly author: "user" | "agent" | "history" | "assistant" | "tool" | "host";
   readonly content: ModelMessage["content"];
 }
 
+function attributeMessages(source: SessionHistoryItem["source"], messages: readonly ModelMessage[]): TranscriptEntry[] {
+  return messages.map(({ role, content }) => ({
+    author: source !== "model" ? source : role === "assistant" || role === "tool" ? role : "host",
+    content,
+  }));
+}
+
+/** Keep live instructions and human decisions in their original roles across a cut.
+ * A summary or opaque provider item can never establish authorization. */
 export async function collectTranscript(
-  view: SessionView,
-  options: SessionModelMessageProjectionOptions = {},
-  checkpoint: Awaited<ReturnType<SessionModelContext["loadCheckpoint"]>> = null,
+  history: readonly SessionHistoryItem[],
+  start = 0,
+  turnId?: string,
+  project: (index: number) => Promise<ModelMessage[]> = (index) => history[index]!.project({}),
+  signal?: AbortSignal,
 ): Promise<TranscriptEntry[]> {
   const entries: TranscriptEntry[] = [];
-  const history = sessionModelHistory(view);
-  for (const item of history.slice(coveredHistoryLength(history, view.position, checkpoint))) {
-    for (const message of await item.project(options)) {
-      const author =
-        item.source === "model"
-          ? message.role === "assistant" || message.role === "tool"
-            ? message.role
-            : "host"
-          : item.source;
-      entries.push({ author, content: message.content });
+  for (const [index, item] of history.entries()) {
+    signal?.throwIfAborted();
+    if (index < start) {
+      if (item.turnId !== turnId) continue;
+      if (item.approvalReceipt) entries.push({ author: "host", content: item.approvalReceipt.content });
+      if (!item.id.startsWith("delivery:")) continue;
     }
+    entries.push(...attributeMessages(item.source, await project(index)));
   }
   return entries;
 }

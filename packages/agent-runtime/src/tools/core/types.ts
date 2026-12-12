@@ -1,4 +1,11 @@
-import type { ToolSet } from "ai";
+import type { ToolExecutionOptions, ToolSet } from "ai";
+
+/** The registry binds this callback to the admitted Call, never to model input. */
+export type RuntimeToolExecutionOptions<Context = unknown> = ToolExecutionOptions<Context> & {
+  reportProgress?(value: unknown): void;
+};
+
+export type RuntimeToolContext = { sessionId: string; attemptEpoch: string };
 
 export type ToolCapability =
   | "search"

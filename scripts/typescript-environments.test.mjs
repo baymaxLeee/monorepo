@@ -37,35 +37,54 @@ function project(t, profile) {
 
 const nodeProfiles = [
   ...globSync("apps/backend/{services,libs}/*/tsconfig.json", { cwd: root }),
+  "packages/agent-runtime/tsconfig.json",
+  "apps/frontend/apps/desktop/tsconfig.json",
   "apps/frontend/packages/shared/tsconfig.build.json",
 ];
 
+const esProbe = `
+  export const last = [1, 2, 3].findLastIndex((value) => value > 1);
+  export const groups = Object.groupBy([1, 2, 3], (value) => value % 2);
+  export const deferred = Promise.withResolvers<number>();
+`;
+
 for (const profile of nodeProfiles) {
-  test(`${profile} rejects DOM but keeps native Node web APIs`, (t) => {
+  test(`${profile} exposes ES2024 and Node web APIs without DOM globals`, (t) => {
     const compile = project(t, profile);
     const invalid = compile("export const title = document.title; export const location = window.location;");
     assert.notEqual(invalid.status, 0);
     assert.match(invalid.output, /Cannot find name 'document'/);
     assert.match(invalid.output, /Cannot find name 'window'/);
-    const valid = compile(
-      'export const pid = process.pid; export const response: Response = new Response(new Blob(["hello"])); export const stream = new ReadableStream<Uint8Array>();',
-    );
+    const valid = compile(`
+      ${esProbe}
+      export const pid = process.pid;
+      export const response: Response = new Response(new Blob(["hello"]));
+      export const stream = new ReadableStream<Uint8Array>();
+    `);
     assert.equal(valid.status, 0, valid.output);
   });
 }
 
-test("browser types expose DOM without ambient Node globals", (t) => {
+test("browser types expose ES2024 and DOM without ambient Node globals", (t) => {
   const compile = project(t, "apps/frontend/packages/shared/typescript-config.json");
   const invalid = compile("export const pid = process.pid; export const bytes = Buffer.alloc(1);");
   assert.notEqual(invalid.status, 0);
   assert.match(invalid.output, /Cannot find name 'process'/);
   assert.match(invalid.output, /Cannot find name 'Buffer'/);
-  const valid = compile("export const title = document.title; export const location = window.location;");
+  const valid = compile(`
+    ${esProbe}
+    export const title = document.title;
+    export const location = window.location;
+  `);
   assert.equal(valid.status, 0, valid.output);
 });
 
 test("jsdom test profile exposes both Node and DOM APIs", (t) => {
   const compile = project(t, "apps/frontend/tsconfig.test.json");
-  const result = compile("export const title = document.title; export const pid = process.pid;");
+  const result = compile(`
+    ${esProbe}
+    export const title = document.title;
+    export const pid = process.pid;
+  `);
   assert.equal(result.status, 0, result.output);
 });

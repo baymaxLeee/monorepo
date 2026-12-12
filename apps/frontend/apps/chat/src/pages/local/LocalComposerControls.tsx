@@ -18,7 +18,7 @@ export function LocalComposerStartControls({
 }) {
   return (
     <>
-      <ExecutionPolicy value={state.authorizationMode} onChange={onAuthorizationModeChange} />
+      <ExecutionPolicy location="local" value={state.authorizationMode} onChange={onAuthorizationModeChange} />
       <ContextUsage value={state.contextUsage} loading={busy} />
     </>
   );

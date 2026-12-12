@@ -171,6 +171,7 @@ export const ChatComposer = memo(function ChatComposer({
       footerStartRender={() => (
         <>
           <ExecutionPolicy
+            location="cloud"
             value={authorizationMode}
             onChange={(value) => {
               setSavingPolicy(true);

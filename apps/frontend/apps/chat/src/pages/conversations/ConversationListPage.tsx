@@ -1,4 +1,4 @@
-import { ChatPrompt, type AuthorizationMode } from "@repo/ai-elements/conversation";
+import { ChatPrompt, ExecutionPolicy, type AuthorizationMode } from "@repo/ai-elements/conversation";
 import type { PromptInputValue } from "@repo/ai-elements/prompt-input";
 import { listProviders, type ModelProvider } from "@repo/api/ai-gateway";
 import { createConversation, type ReasoningEffort } from "@repo/api/chat";
@@ -9,7 +9,7 @@ import { useNavigate } from "react-router-dom";
 
 import { localPromptMessageParts, localUIMessageParts } from "../local/local-user-message";
 import { DesktopNewConversationPrompt } from "./DesktopNewConversationPrompt";
-import { NewConversationEndControls, NewConversationStartControls } from "./NewConversationControls";
+import { NewConversationEndControls } from "./NewConversationControls";
 import { localProjectLabel, NewConversationHero } from "./NewConversationHero";
 import { prepareCloudConversationRequest } from "./prepare-cloud-request";
 import { useDesktopProjects } from "./useDesktopProjects";
@@ -18,7 +18,11 @@ export function ConversationListPage() {
   const bridge = getDesktopBridge();
   const navigate = useNavigate();
   const [location, setLocation] = useState<"cloud" | "local">("cloud");
-  const [authorizationMode, setAuthorizationMode] = useState<AuthorizationMode>("ask-for-approval");
+  const [authorizationByLocation, setAuthorizationByLocation] = useState<Record<typeof location, AuthorizationMode>>({
+    cloud: "ask-for-approval",
+    local: "ask-for-approval",
+  });
+  const authorizationMode = authorizationByLocation[location];
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const cloudDraft = useRef<{ settings: string; requestId: string } | null>(null);
@@ -123,9 +127,11 @@ export function ConversationListPage() {
 
   const footerControls = {
     footerStartRender: () => (
-      <NewConversationStartControls
-        authorizationMode={authorizationMode}
-        onChange={setAuthorizationMode}
+      <ExecutionPolicy
+        key={location}
+        location={location}
+        value={authorizationMode}
+        onChange={(mode) => setAuthorizationByLocation((current) => ({ ...current, [location]: mode }))}
         disabled={busy}
       />
     ),

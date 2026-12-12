@@ -10,16 +10,16 @@ packages:
 catalogMode: strict
 
 catalog:
-  "@ai-sdk/code-mode": 2.0.1
-  "@ai-sdk/mcp": 2.0.110
-  "@ai-sdk/otel": 1.0.191
-  "@ai-sdk/openai": ^4.0.130
+  "@ai-sdk/code-mode": 2.0.4
+  "@ai-sdk/mcp": 2.0.114
+  "@ai-sdk/otel": 1.0.195
+  "@ai-sdk/openai": ^4.0.133
   "@ai-sdk/provider": ^4.0.40
-  "@ai-sdk/provider-utils": ^5.0.88
-  "@ai-sdk/react": ^4.0.196
-  "@ui-sdk/core": 0.1.0-beta.18
-  "@ui-sdk/react": 0.1.0-beta.18
-  "@ai-sdk/tool-web-fetch": 2.0.1
+  "@ai-sdk/provider-utils": ^5.0.91
+  "@ai-sdk/react": ^4.0.200
+  "@ai-sdk/tool-web-fetch": 2.0.4
+  "@ui-sdk/core": 0.1.0-beta.25
+  "@ui-sdk/react": 0.1.0-beta.25
   "@base-ui/react": ^1.9.0
   "@dagrejs/dagre": 3.1.1
   "@hono/node-server": ^2.1.11
@@ -65,7 +65,7 @@ catalog:
   "@workflow/world-postgres": 5.5.0
   "@xyflow/react": 12.11.3
   ahooks: 3.8.5
-  ai: ^7.1.1
+  ai: ^7.1.4
   cn: ^0.3.2
   copy-to-clipboard: 3.3.3
   embla-carousel-react: ^8.6.0
@@ -107,9 +107,6 @@ allowBuilds:
   unrs-resolver: true
 
 minimumReleaseAgeExclude:
-  - "@ui-sdk/core@0.1.0-beta.18"
-  - "@ui-sdk/react@0.1.0-beta.18"
-  - "@ai-sdk/harness@1.0.183"
   - "@rspack/binding-darwin-arm64@2.2.7"
   - "@rspack/binding-darwin-x64@2.2.7"
   - "@rspack/binding-linux-arm64-gnu@2.2.7"

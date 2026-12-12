@@ -18,6 +18,7 @@ vi.mock("./ChatTranscript", () => ({
   },
 }));
 
+import { visibleMessageParts } from "./ChatPlanState";
 import { ChatStreamContent } from "./ChatStream";
 
 function messages(text: string, includeSecond = false): ChatUIMessage[] {
@@ -63,6 +64,128 @@ test("text deltas do not publish another pending-input delivery event", async ()
   await waitFor(() => expect(onPendingInputsDelivered).toHaveBeenCalledTimes(2));
   expect(onPendingInputsDelivered.mock.calls[1]?.[0]).toEqual(new Set(["first", "second"]));
 });
+test("twenty text updates reuse the settled plan and files until their outputs change", () => {
+  const readPlan = vi.fn(() => [{ step: "整理清单", status: "in_progress", deliverable: "artifact" }]);
+  const readFiles = vi.fn(() => [{ file_id: "list", filename: "list.md" }]);
+  const plan = {
+    ok: true,
+    status: "completed",
+    data: {
+      get plan() {
+        return readPlan();
+      },
+    },
+  };
+  const files = {
+    ok: true,
+    status: "completed",
+    data: {
+      get files() {
+        return readFiles();
+      },
+    },
+  };
+  const onActivePlanChange = vi.fn();
+  const chat = {} as Chat<ChatUIMessage>;
+  const content = (text: string, planOutput: unknown = plan, fileOutput: unknown = files) => {
+    const parts: ChatUIMessage["parts"] = [
+      {
+        type: "tool-update_plan",
+        toolCallId: "plan",
+        toolMetadata: { agent: { uiKind: "todo-list" } },
+        state: "output-available",
+        input: {},
+        output: planOutput,
+      },
+      {
+        type: "tool-upload_artifacts",
+        toolCallId: "save",
+        toolMetadata: { agent: { uiKind: "artifact" } },
+        state: "output-available",
+        input: {},
+        output: fileOutput,
+      },
+      { type: "text", text, state: "streaming" },
+    ];
+    sdk.messages = [{ id: "reply", role: "assistant", parts }];
+    expect(visibleMessageParts(parts)[0]).toBeNull();
+    return (
+      <ChatStreamContent
+        chat={chat}
+        conversationId="chat"
+        loading={false}
+        branches={[]}
+        onActivePlanChange={onActivePlanChange}
+        onStatusChange={vi.fn()}
+      />
+    );
+  };
+  const view = render(content("开始"));
+  expect(onActivePlanChange).toHaveBeenCalledOnce();
+  expect(readPlan).toHaveBeenCalled();
+  expect(readFiles).toHaveBeenCalled();
+  readPlan.mockClear();
+  readFiles.mockClear();
+  for (let i = 0; i < 20; i++) view.rerender(content("正文 " + i));
+  expect([readPlan.mock.calls.length, readFiles.mock.calls.length]).toEqual([0, 0]);
+  expect(onActivePlanChange).toHaveBeenCalledOnce();
+  view.rerender(content("恢复", structuredClone(plan), structuredClone(files)));
+  expect(onActivePlanChange).toHaveBeenCalledOnce();
+  view.rerender(
+    content("更新", plan, {
+      ok: false,
+      status: "failed",
+      error: { code: "error", message: "写入失败", retryable: true },
+    }),
+  );
+  expect(onActivePlanChange).toHaveBeenCalledTimes(2);
+  expect(onActivePlanChange.mock.lastCall?.[0].deliverableCompletion.artifact).toEqual(["error"]);
+  view.rerender(content("清空", { ok: true, status: "completed", data: { plan: [] } }));
+  expect(onActivePlanChange).toHaveBeenLastCalledWith(null);
+});
+
+test("preliminary outputs do not refresh the canvas, even when the progress count reaches its total", () => {
+  const onCanvasChange = vi.fn();
+  const onStatusChange = vi.fn();
+  const chat = {} as Chat<ChatUIMessage>;
+  const content = (preliminary: boolean, count: number) => {
+    sdk.messages = [
+      {
+        id: "reply",
+        role: "assistant",
+        parts: [
+          {
+            type: "tool-update_canvas_node",
+            toolCallId: "canvas",
+            state: "output-available",
+            input: {},
+            preliminary,
+            output: preliminary
+              ? { ok: true, status: "running", progress: { progress: count, total: 2 } }
+              : { ok: true, status: "completed", data: {} },
+          },
+        ],
+      },
+    ] satisfies ChatUIMessage[];
+    return (
+      <ChatStreamContent
+        chat={chat}
+        conversationId="chat"
+        loading={false}
+        branches={[]}
+        onCanvasChange={onCanvasChange}
+        onStatusChange={onStatusChange}
+      />
+    );
+  };
+  const view = render(content(true, 1));
+  view.rerender(content(true, 2));
+  expect(onCanvasChange).not.toHaveBeenCalled();
+  view.rerender(content(false, 2));
+  view.rerender(content(false, 2));
+  expect(onCanvasChange).toHaveBeenCalledOnce();
+});
+
 test("tool input snapshots reach the transcript without a stale deferred commit", () => {
   const onStatusChange = vi.fn();
   const content = (loading: boolean) => (

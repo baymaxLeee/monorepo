@@ -71,7 +71,7 @@ export function ConversationSessionView({
     (plan: ActiveTodoList | null) => {
       setActivePlan((current) => {
         if (!plan) return current?.conversationId === conversationId ? null : current;
-        if (current?.conversationId === conversationId && current.plan.revision === plan.revision) return current;
+        if (current?.conversationId === conversationId && current.plan === plan) return current;
         return { conversationId, plan };
       });
     },

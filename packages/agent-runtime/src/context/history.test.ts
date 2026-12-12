@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import type { LanguageModelV4, LanguageModelV4StreamPart } from "@ai-sdk/provider";
-import { convertToModelMessages, type UIMessage, type ModelMessage } from "ai";
+import { convertToModelMessages, isSummaryMessage, type UIMessage, type ModelMessage } from "ai";
 import { z } from "zod";
 
+import { estimateModelContextTokens } from "./active-context.js";
 import { COMPACTION_STATE_VERSION } from "./compaction/compactor.js";
 import { retainUserText } from "./compaction/replacement.js";
 import { appendWorkspaceChangeEvent } from "./environment.js";
@@ -72,6 +73,311 @@ function compactionModel(summary: string): LanguageModelV4 {
 function message(id: string, text: string): UIMessage {
   return { id, role: "user", parts: [{ type: "text", text }] };
 }
+
+function fetchStep(id: string, value: string, toolName = "web_fetch"): ContextProjectionInput["history"][number] {
+  const call = { toolCallId: id, toolName };
+  const messages: ModelMessage[] = [
+    { role: "assistant", content: [{ type: "tool-call", ...call, input: { url: "https://example.org/" } }] },
+    { role: "tool", content: [{ type: "tool-result", ...call, output: { type: "text", value } }] },
+  ];
+  return { id: "model:" + id, role: "assistant", project: async () => messages };
+}
+
+test("identical page reads share one full result in the active window and its measured tail", async () => {
+  const page = "URL: https://example.org/\nContent-Type: text/plain\n\n" + "evidence ".repeat(500);
+  const first = fetchStep("first", page);
+  const repeated = fetchStep("repeat", page);
+  const original = structuredClone(await repeated.project(true));
+  const input = {
+    history: [first, repeated],
+    model: compactionModel("unused"),
+    runCompactionModel: directCompactionModel,
+    limits: { ...compactLimits, autoCompactTokenLimit: 4_000 },
+    checkpoint: null,
+    previousUsage: { throughMessageId: first.id, activeContextTokens: 2_700 },
+    saveCheckpoint: async () => assert.fail("duplicate page text should not trigger compaction"),
+  };
+  const projected = await projectRuntimeContextImpl(input);
+  assert.equal(projected.messages.length, 4);
+  assert.deepEqual(projected.messages.slice(0, 2), await first.project(true));
+  const repeatedResult = projected.messages[3];
+  assert.ok(repeatedResult.role === "tool");
+  const [part] = repeatedResult.content;
+  assert.ok(part.type === "tool-result" && part.output.type === "text");
+  assert.equal(part.toolCallId, "repeat");
+  assert.match(part.output.value, /first/);
+  assert.doesNotMatch(part.output.value, /evidence/);
+  assert.deepEqual(await repeated.project(true), original);
+  assert.ok(projected.inputTokens > 2_700 && projected.inputTokens < 4_000);
+  const replay = await projectRuntimeContextImpl({
+    ...input,
+    checkpoint: {
+      revision: 1,
+      coveredThroughMessageId: first.id,
+      state: { version: COMPACTION_STATE_VERSION, summary: "earlier page" },
+    },
+    previousUsage: undefined,
+  });
+  assert.deepEqual(replay.messages.slice(-2), original);
+  assert.ok(isSummaryMessage(replay.messages[0]));
+});
+
+function repeatedPages() {
+  const page = "original evidence " + "q7FdT2Mz".repeat(685);
+  const history = Array.from({ length: 12 }, (_, i) => fetchStep(String(i), page));
+  const requests: ModelMessage[][] = [];
+  const writes: RuntimeContextCheckpointWrite[] = [];
+  const input: ContextProjectionInput = {
+    history,
+    model: compactionModel("unused"),
+    limits: { contextWindow: 20_000, maxOutputTokens: 2_000 },
+    instructions: "fixed instructions ".repeat(75),
+    checkpoint: null,
+    runCompactionModel: directCompactionModel,
+    remoteCompaction: {
+      binding: "provider",
+      message: (checkpoint) => ({ role: "assistant", content: "opaque-" + checkpoint.itemId }),
+      async compact({ messages }) {
+        requests.push(messages);
+        return {
+          state: {
+            version: "responses-compaction-v2",
+            binding: "provider",
+            itemId: String(requests.length),
+            encryptedContent: "sealed",
+          },
+          usage: {
+            inputTokens: 10,
+            outputTokens: 3,
+            totalTokens: 13,
+            inputTokenDetails: { cacheReadTokens: 0, cacheWriteTokens: 2, noCacheTokens: 8 },
+            outputTokenDetails: { textTokens: 3, reasoningTokens: 0 },
+          },
+        };
+      },
+    },
+    async saveCheckpoint(next) {
+      writes.push(next);
+    },
+  };
+  return { input, requests, writes, history };
+}
+
+test("remote compaction budgets original pages, carries each opaque result and commits only the complete prefix", async () => {
+  const { input, requests, writes, history } = repeatedPages();
+  history[5]!.joinsPrevious = true;
+  history[6]!.joinsPrevious = true;
+  const charges: number[] = [];
+  input.runCompactionModel = async (invoke) => {
+    const sample = await invoke();
+    charges.push(sample.usage.totalTokens!);
+    return sample;
+  };
+  const result = await projectRuntimeContextImpl(input);
+  assert.ok(requests.length > 1);
+  const calls: string[] = [];
+  for (const [i, messages] of requests.entries()) {
+    assert.ok(estimateModelContextTokens(messages) + estimateTextTokens(input.instructions!) <= 19_000);
+    if (i) assert.equal(messages[0]?.content, "opaque-" + i);
+    const ids = messages.flatMap((m) =>
+      m.role === "tool" ? m.content.flatMap((p) => (p.type === "tool-result" ? [p.toolCallId] : [])) : [],
+    );
+    if (ids.includes("5")) assert.ok(ids.includes("4") && ids.includes("6"));
+    assert.equal(JSON.stringify(messages).split("original evidence").length - 1, ids.length);
+    calls.push(...ids);
+  }
+  assert.deepEqual(
+    calls,
+    history.map((_, i) => String(i)),
+  );
+  assert.deepEqual(
+    charges,
+    requests.map(() => 13),
+  );
+  assert.deepEqual(
+    writes.map((w) => w.coveredThroughMessageId),
+    ["model:11"],
+  );
+  assert.equal(result.messages[0]?.content, "opaque-" + requests.length);
+});
+
+test("remote compaction cannot split an oversized exchange or checkpoint a partial or cancelled batch", async () => {
+  for (const failure of ["oversized", "oversized after a valid step", "cancelled", "rejected"]) {
+    const { input, requests, writes, history } = repeatedPages();
+    const abort = new AbortController();
+    const oversized = failure.startsWith("oversized");
+    if (oversized) {
+      const start = failure === "oversized" ? 0 : 1;
+      for (const step of history.slice(start + 1)) step.joinsPrevious = true;
+    }
+    input.signal = abort.signal;
+    input.runCompactionModel = async (invoke) => {
+      if (requests.length) throw new Error("second batch rejected");
+      const result = await invoke();
+      if (failure === "cancelled") abort.abort(new Error("cancelled"));
+      return result;
+    };
+    await assert.rejects(
+      projectRuntimeContextImpl(input),
+      oversized ? /exchange/ : failure === "cancelled" ? /cancelled/ : /second batch rejected/,
+    );
+    assert.equal(requests.length, oversized ? 0 : 1, failure);
+    assert.deepEqual(writes, []);
+  }
+});
+
+test("only plain local page results that get smaller can be replaced", async () => {
+  const text = "same content ".repeat(16);
+  const tagged = fetchStep("tagged", text);
+  const failed = fetchStep("error", text);
+  const [, annotated] = await tagged.project(true);
+  const [, error] = await failed.project(true);
+  assert.ok(annotated.role === "tool" && annotated.content[0]?.type === "tool-result");
+  assert.ok(error.role === "tool" && error.content[0]?.type === "tool-result");
+  annotated.content[0].providerOptions = { example: { id: "preserve" } };
+  error.content[0].output = { type: "error-text", value: text };
+  const history = [
+    fetchStep("original", text),
+    { ...fetchStep("imported", text), id: "import:entry:0" },
+    fetchStep("unrelated", text, "another_tool"),
+    tagged,
+    failed,
+    fetchStep("short", "ok"),
+    fetchStep("short-copy", "ok"),
+  ];
+  const original = structuredClone((await Promise.all(history.map((item) => item.project(true)))).flat());
+  const result = await projectRuntimeContextImpl({
+    history,
+    model: compactionModel("unused"),
+    limits: { contextWindow: 12_000, maxOutputTokens: 1_000 },
+    checkpoint: null,
+    runCompactionModel: directCompactionModel,
+    saveCheckpoint: async () => assert.fail("unexpected compaction"),
+  });
+  assert.deepEqual(result.messages, original);
+});
+
+test("the compactor sees the original page on every read, even when normal sampling can share it", async () => {
+  const page = "URL: https://example.org/\n\n" + "sample ".repeat(40) + "final evidence";
+  const model = compactionModel("combined");
+  const stream = model.doStream;
+  const prompts: string[] = [];
+  model.doStream = (options) => {
+    prompts.push(JSON.stringify(options.prompt));
+    return stream(options);
+  };
+  const projected = await projectRuntimeContextImpl({
+    history: [fetchStep("original", page), fetchStep("copy", page)],
+    model,
+    limits: compactLimits,
+    checkpoint: null,
+    forceCompaction: true,
+    runCompactionModel: directCompactionModel,
+    saveCheckpoint: async (next) => assert.equal(next.coveredThroughMessageId, "model:copy"),
+  });
+  assert.equal(prompts.join("").match(/final evidence/g)?.length, 2);
+  assert.equal(projected.checkpointAdvanced, true);
+  assert.ok(isSummaryMessage(projected.messages[0]));
+});
+
+test("compactor overflow evicts a delayed provider exchange as a unit", async () => {
+  const provider = { toolName: "search", toolCallId: "provider-id" };
+  const model = compactionModel("new summary");
+  const stream = model.doStream;
+  const prompts: string[] = [];
+  model.doStream = (options) => {
+    prompts.push(JSON.stringify(options.prompt));
+    return stream(options);
+  };
+  let attempts = 0;
+  const result = await projectRuntimeContextImpl({
+    history: [
+      {
+        id: "model:issuer",
+        role: "assistant",
+        project: async () => [
+          { role: "assistant", content: [{ ...provider, type: "tool-call", providerExecuted: true, input: {} }] },
+        ],
+      },
+      {
+        id: "model:receipt",
+        role: "assistant",
+        joinsPrevious: true,
+        project: async () => [
+          {
+            role: "assistant",
+            content: [{ ...provider, type: "tool-result", output: { type: "text", value: "answer" } }],
+          },
+        ],
+      },
+      fetchStep("latest", "latest evidence ".repeat(200)),
+    ],
+    checkpoint: null,
+    model,
+    limits: compactLimits,
+    runCompactionModel: (invoke) => {
+      if (++attempts === 1) throw { code: "context_length_exceeded" };
+      return invoke();
+    },
+    saveCheckpoint: async (next) => assert.equal(next.coveredThroughMessageId, "model:latest"),
+  });
+  assert.equal(result.checkpointAdvanced, true);
+  assert.equal(attempts, 2);
+  assert.doesNotMatch(prompts.join(""), /provider-id/);
+  assert.match(prompts.join(""), /latest evidence/);
+});
+
+test("invalid hydrated results cannot replace an existing checkpoint", async () => {
+  const current = fetchStep("live", "new page");
+  const messages = await current.project(true);
+  const writes: RuntimeContextCheckpointWrite[] = [];
+  await assert.rejects(
+    projectRuntimeContextImpl({
+      history: [
+        fetchStep("covered", "old"),
+        fetchStep("large", "new evidence ".repeat(300)),
+        { ...current, protected: true, project: async (hydrate) => (hydrate ? messages.slice(0, 1) : messages) },
+      ],
+      checkpoint: {
+        revision: 1,
+        coveredThroughMessageId: "model:covered",
+        state: { version: COMPACTION_STATE_VERSION, summary: "existing facts" },
+      },
+      model: compactionModel("summary"),
+      limits: compactLimits,
+      runCompactionModel: directCompactionModel,
+      saveCheckpoint: async (next) => {
+        writes.push(next);
+      },
+    }),
+    /missing-tool-result/,
+  );
+  assert.deepEqual(writes, []);
+});
+
+test("rejects invalid tool history before it can be summarized or committed", async () => {
+  const step = fetchStep("private-id", "secret page");
+  const messages = await step.project(false);
+  const orphan = { ...step, project: async () => messages.slice(1) };
+  for (const forceCompaction of [false, true]) {
+    await assert.rejects(
+      projectRuntimeContextImpl({
+        history: [orphan],
+        forceCompaction,
+        checkpoint: null,
+        model: compactionModel("unused"),
+        limits: compactLimits,
+        runCompactionModel: async () => assert.fail("must reject before sampling"),
+        saveCheckpoint: async () => assert.fail("must not commit"),
+      }),
+      (error: Error) => {
+        assert.match(error.message, /orphaned-tool-result/);
+        assert.doesNotMatch(error.message, /private-id|secret page/);
+        return true;
+      },
+    );
+  }
+});
 
 test("estimates nested steering attachments before recent files are prepared", async () => {
   const history = {
@@ -219,6 +525,11 @@ test("compacts completed history, installs its checkpoint, and preserves the cur
   const events: unknown[] = [];
   const result = await projectRuntimeContext({
     messages: [message("old", "a".repeat(2_000)), message("recent", "continue here")],
+    runCompactionModel: async (invoke) => {
+      const sample = await invoke();
+      assert.equal(sample.usage.totalTokens, 12);
+      return sample;
+    },
     model: compactionModel("goal and completed work"),
     limits: compactLimits,
     checkpoint: null,
@@ -233,7 +544,6 @@ test("compacts completed history, installs its checkpoint, and preserves the cur
 
   assert.equal(saved?.coveredThroughMessageId, "old");
   assert.deepEqual(saved?.state, { version: COMPACTION_STATE_VERSION, summary: "goal and completed work" });
-  assert.equal(result.compactionUsage.totalTokens, 12);
   assert.equal(result.messages.length, 3);
   assert.equal(result.messages[0]?.role, "user");
   assert.match(JSON.stringify(result.messages[1]), /goal and completed work/);
@@ -761,7 +1071,6 @@ test("remote checkpoint replay uses the provider replacement without parallel pl
     remoteCompaction: {
       binding: "provider",
       compact: async () => assert.fail("unexpected compaction"),
-      isMessage: () => false,
       message: () => ({
         role: "assistant",
         content: [{ type: "text", text: "opaque provider checkpoint" }],

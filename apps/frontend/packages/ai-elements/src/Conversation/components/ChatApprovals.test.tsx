@@ -124,7 +124,7 @@ function Conversation({
         <main aria-label="消息记录" />
         <ChatPrompt
           activePlan={{
-            revision: "plan",
+            toolCallId: "plan",
             todos: [{ id: "check", content: "核对结果", status: "in_progress" }],
             deliverableCompletion: { artifact: [], image: [], video: [] },
           }}

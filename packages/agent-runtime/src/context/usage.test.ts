@@ -11,6 +11,11 @@ import {
   rebaseSessionContextSnapshot,
 } from "./usage.js";
 
+test("missing provider input remains unknown while a measured zero is valid", () => {
+  assert.equal(activeContextTokensFromUsage({}), null);
+  assert.equal(activeContextTokensFromUsage({ inputTokens: 0 }), 0);
+});
+
 const prompt = [
   {
     role: "system",
@@ -25,9 +30,7 @@ test("uses provider usage for the active-context total while keeping an estimate
   const snapshot = finalizeSessionContext(estimate, {
     inputTokens: 100,
     outputTokens: 20,
-    cachedInputTokens: 10,
     reasoningTokens: 8,
-    totalTokens: 120,
   });
 
   assert.ok(snapshot);
@@ -45,13 +48,7 @@ test("uses provider usage for the active-context total while keeping an estimate
 
 test("falls back to the portable estimate before a provider reports usage", () => {
   const estimate = estimateSessionContext({ prompt, toolSources: new Map() });
-  const snapshot = finalizeSessionContext(estimate, {
-    inputTokens: null,
-    outputTokens: null,
-    cachedInputTokens: null,
-    reasoningTokens: null,
-    totalTokens: null,
-  });
+  const snapshot = finalizeSessionContext(estimate, {});
 
   assert.ok(snapshot);
   assert.equal(
@@ -65,9 +62,7 @@ test("excludes hidden reasoning from the context retained for the next sample", 
     activeContextTokensFromUsage({
       inputTokens: 146_400,
       outputTokens: 131_000,
-      cachedInputTokens: 0,
       reasoningTokens: 130_000,
-      totalTokens: 277_400,
     }),
     147_400,
   );
@@ -77,9 +72,7 @@ test("rebases the visible usage before compaction and attributes new tool output
   const previous = finalizeSessionContext(estimateSessionContext({ prompt, toolSources: new Map() }), {
     inputTokens: 100,
     outputTokens: 20,
-    cachedInputTokens: 0,
     reasoningTokens: 8,
-    totalTokens: 120,
   });
   assert.ok(previous);
 

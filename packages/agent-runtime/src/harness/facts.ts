@@ -1,3 +1,5 @@
+import { tokenUsage, type LanguageModelUsage } from "ai";
+
 import type { ErrorInfo, Usage } from "#protocol/session-events/envelope.js";
 import type { Fact, FactOf } from "#protocol/session-events/facts.js";
 import type { ModelOwner } from "#protocol/session-events/families/model.js";
@@ -11,14 +13,15 @@ export function fact<T extends Fact["type"]>(type: T, data: FactOf<T>["data"], s
   return scope === undefined ? envelope : ({ ...envelope, scope } as FactOf<T>);
 }
 
-export function usageOf(counts: Partial<Usage>): Usage {
+/** Record one SDK response. Only usage.recorded contributes to session totals. */
+export function usageOf(usage: LanguageModelUsage): Usage {
+  const counts = tokenUsage().record(usage);
   return defined({
-    cacheReadTokens: counts.cacheReadTokens ?? 0,
+    cacheReadTokens: counts.cachedInputTokens ?? 0,
     cacheWriteTokens: counts.cacheWriteTokens ?? 0,
     reasoningTokens: counts.reasoningTokens,
-    costUsd: counts.costUsd,
-    inputTokens: counts.inputTokens ?? 0,
-    outputTokens: counts.outputTokens ?? 0,
+    inputTokens: counts.inputTokens,
+    outputTokens: counts.outputTokens,
   });
 }
 

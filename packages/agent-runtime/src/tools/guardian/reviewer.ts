@@ -1,12 +1,12 @@
-import type { LanguageModel } from "ai";
-import { Output, streamText } from "ai";
+import type { LanguageModel, LanguageModelUsage } from "ai";
+import { streamText } from "ai";
 
 import type { AuthorizationReviewKind } from "../../execution/policy/authorization-mode.js";
 import { ToolExecutionScheduler } from "../parallel.js";
-import { reviewAssessmentSchema, type ApprovalReviewDecision } from "./assessment.js";
+import type { ApprovalReviewDecision } from "./assessment.js";
 import { completeReview } from "./completion.js";
 import { REVIEW_INSTRUCTIONS } from "./instructions.js";
-import { reviewEvidence } from "./prompt.js";
+import { reviewEvidence, reviewOutput } from "./prompt.js";
 import type { TranscriptEntry } from "./transcript.js";
 
 export interface ApprovalReviewRequest {
@@ -30,7 +30,7 @@ export interface ApprovalReviewer {
  * execution. A Host must route the sample through a durable ContextChange and
  * ModelRun before invoking the supplied function.
  */
-export type ApprovalReviewModelRunner = <T extends { readonly usage: unknown }>(
+export type ApprovalReviewModelRunner = <T extends { readonly usage: LanguageModelUsage }>(
   request: ApprovalReviewRequest,
   invoke: () => Promise<T>,
 ) => Promise<T>;
@@ -38,7 +38,7 @@ export type ApprovalReviewModelRunner = <T extends { readonly usage: unknown }>(
 export function createModelApprovalReviewer(
   model: () => LanguageModel,
   runModel: ApprovalReviewModelRunner,
-  transcript: () => Promise<readonly TranscriptEntry[]>,
+  transcript: (request: ApprovalReviewRequest, signal: AbortSignal) => Promise<readonly TranscriptEntry[]>,
   signal?: () => AbortSignal | undefined,
 ): ApprovalReviewer {
   // Serialize reviews that share the Turn's persisted review context.
@@ -53,16 +53,17 @@ export function createModelApprovalReviewer(
       ]);
       const result = await reviewer.run(
         false,
-        () =>
-          runModel(request, async () => {
+        async () => {
+          deadline.throwIfAborted();
+          const content = reviewEvidence(request, await transcript(request, deadline));
+          deadline.throwIfAborted();
+          return runModel(request, async () => {
+            deadline.throwIfAborted();
             const stream = streamText({
               model: model(),
               instructions: REVIEW_INSTRUCTIONS,
-              messages: [{ role: "user", content: reviewEvidence(request, await transcript()) }],
-              output: Output.object({
-                name: "approval_review",
-                schema: reviewAssessmentSchema,
-              }),
+              messages: [{ role: "user", content }],
+              output: reviewOutput,
               maxRetries: 0,
               abortSignal: deadline,
             });
@@ -74,7 +75,8 @@ export function createModelApprovalReviewer(
             ]);
             deadline.throwIfAborted();
             return { decision: completeReview(output, finishReason, calls.length > 0), usage };
-          }),
+          });
+        },
         deadline,
       );
       return result.decision;

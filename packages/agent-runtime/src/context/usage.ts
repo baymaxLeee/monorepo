@@ -1,60 +1,17 @@
 import type { LanguageModelV4FunctionTool, LanguageModelV4Prompt, LanguageModelV4ProviderTool } from "@ai-sdk/provider";
+import type { TokenUsageRecord } from "ai";
 
 import type { ToolSource } from "../tools/core/types.js";
 import { INSTRUCTION_SECTION_TAGS } from "./instructions/section-tags.js";
 
-export interface RuntimeTokenUsage {
-  inputTokens: number | null;
-  outputTokens: number | null;
-  cachedInputTokens: number | null;
-  reasoningTokens: number | null;
-  totalTokens: number | null;
-}
-
-export const EMPTY_RUNTIME_TOKEN_USAGE: RuntimeTokenUsage = {
-  inputTokens: null,
-  outputTokens: null,
-  cachedInputTokens: null,
-  reasoningTokens: null,
-  totalTokens: null,
-};
-
-function token(value: unknown): number | null {
-  return typeof value === "number" ? value : null;
-}
-
-function addToken(left: number | null, right: number | null): number | null {
-  return left == null && right == null ? null : (left ?? 0) + (right ?? 0);
-}
-
-export function runtimeTokenUsage(value: unknown): RuntimeTokenUsage {
-  const source = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
-  const inputDetails = source.inputTokenDetails as { cacheReadTokens?: unknown } | undefined;
-  const outputDetails = source.outputTokenDetails as { reasoningTokens?: unknown } | undefined;
-  return {
-    inputTokens: token(source.inputTokens),
-    outputTokens: token(source.outputTokens),
-    cachedInputTokens: token(inputDetails?.cacheReadTokens),
-    reasoningTokens: token(outputDetails?.reasoningTokens),
-    totalTokens: token(source.totalTokens),
-  };
-}
+// Context occupancy only depends on the latest sample, never on session spend.
+type ContextUsage = Partial<Pick<TokenUsageRecord, "inputTokens" | "outputTokens" | "reasoningTokens">>;
 
 /** Tokens retained in the next model context after a completed sample.
  * Provider totals can include hidden reasoning that is not replayed. */
-export function activeContextTokensFromUsage(usage: RuntimeTokenUsage): number | null {
+export function activeContextTokensFromUsage(usage: ContextUsage): number | null {
   if (usage.inputTokens == null) return null;
   return usage.inputTokens + Math.max(0, (usage.outputTokens ?? 0) - (usage.reasoningTokens ?? 0));
-}
-
-export function addRuntimeTokenUsage(left: RuntimeTokenUsage, right: RuntimeTokenUsage): RuntimeTokenUsage {
-  return {
-    inputTokens: addToken(left.inputTokens, right.inputTokens),
-    outputTokens: addToken(left.outputTokens, right.outputTokens),
-    cachedInputTokens: addToken(left.cachedInputTokens, right.cachedInputTokens),
-    reasoningTokens: addToken(left.reasoningTokens, right.reasoningTokens),
-    totalTokens: addToken(left.totalTokens, right.totalTokens),
-  };
 }
 
 export const CONTEXT_CATEGORY_IDS = ["system", "tools", "rules", "skills", "mcp", "memory", "session"] as const;
@@ -206,7 +163,7 @@ export function estimateSessionContext(input: {
  * category split. Output reasoning is excluded because it is not replayed. */
 export function finalizeSessionContext(
   estimate: ContextEstimate | undefined,
-  usage: RuntimeTokenUsage,
+  usage: ContextUsage,
 ): SessionContextSnapshot | null {
   if (!estimate) return null;
   const estimatedInput = estimate.categories.reduce((sum, item) => sum + item.tokens, 0);
@@ -240,7 +197,7 @@ export function rebaseSessionContextSnapshot(
 ): SessionContextSnapshot {
   return finalizeSessionContext(
     { categories: previous?.categories ?? [{ id: "session", tokens: 0 }] },
-    { ...EMPTY_RUNTIME_TOKEN_USAGE, inputTokens: Math.max(0, activeContextTokens) },
+    { inputTokens: Math.max(0, activeContextTokens) },
   )!;
 }
 

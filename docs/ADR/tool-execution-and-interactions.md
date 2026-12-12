@@ -30,7 +30,7 @@ Call
 
 `session_commits` 是语义事实源。关系表只是同事务投影。Host operation store 是物理证据，不是第二套 Call 状态机。
 
-client tool 没有可查询的 Host operation store。共享 Runtime 因此在一个 commit 内写入 frozen plan、running Attempt、claimed/dispatched Effect 与 `client-result` Interaction；不能先暴露 Interaction 再补 dispatch，也不能留下只有 Attempt 的永久 parked 状态。结构化 client response 仍按 subject revision 与当前 Turn owner 原子结算。
+client tool 没有可查询的 Host operation store。共享 Runtime 因此在一个 commit 内写入 frozen plan、running Attempt、claimed/dispatched Effect 与 `client-result` Interaction；不能先暴露 Interaction 再补 dispatch，也不能留下只有 Attempt 的永久 parked 状态。结构化 client response 仍按 subject revision 与当前 Turn owner 原子结算。[页面工具](../../packages/agent-runtime/src/tools/interaction/ui-agent.ts)接受 UI SDK 在动作步骤中返回的可选字符串 `warning`。该提示随步骤结果保留，不授予权限。类型错误时拒绝该响应，原 Interaction 仍可等待有效结果。
 
 ### Call 与冻结计划
 
@@ -117,7 +117,7 @@ root 与 child 在 spawn 时继承有效 authorization policy、sandbox profile 
 
 `driveKernel` 每轮只从最新 journal projection 决策。requested/running ModelRun 优先按其已冻结输入恢复，之后才消费新到达的 task mail，因而同一逻辑采样不会在重试时换 prompt。模型输出开始前收到的 steering 可替换本次生成；一旦可见输出或工具输入开始，当前 Attempt 先持久化结算，pending steering 再由下一次决策读取。journal/observer error 保持基础设施错误，不转换为 steering。已经 settlement 的 answer 不会再次询问。恢复只能使用完整的持久指令快照；完整边界缺少快照或 digest 不匹配时拒绝恢复，禁止从历史提示词模板重建旧主子协议。
 
-Context Engine 在采样前验证 checkpoint 的 history/instruction/catalog/workspace/compactor/remote binding。普通阈值检查允许“不需要压缩”；provider 明确返回 typed context overflow 时只强制压缩一次，仍无效则失败。compactor 自身 overflow 只移除最旧的 eligible input；已有摘要不能被截断后继续覆盖原前缀，replacement 安装保留期间新增 journal 内容。checkpoint replay 先从轻量投影选择 token-bounded user suffix，再只 hydration 入选文件；本地 replacement 以 AI SDK 原生 file part 重新进入模型上下文，并保持 Unicode 与多模态 part 顺序。provider-native checkpoint 不并排保留旧明文或文件。premature EOF 仅在任何语义输出之前按 transport failure 重试。
+Context Engine 在采样前验证 checkpoint 的 history/instruction/catalog/workspace/compactor/remote binding。普通阈值检查允许“不需要压缩”；provider 明确返回 typed context overflow 时只强制压缩一次，仍无效则失败。[上下文投影](agent-runtime.md#contextinstructions-与-compaction)分别预算主采样、自动审批证据与远端压缩输入。实际审批还会根据冻结动作复算完整请求。需要压缩时保护尚未结算的调用及其签发步骤。压缩与审核共享本次审批的取消信号及截止时间，准备失败不会启动审核或授予权限。本地 compactor 自身 overflow 只移除最旧的完整步骤或相互关联的步骤组。远端压缩按完整区间分批传递加密替换项，任一批失败均不推进检查点。已有摘要不能被截断后继续覆盖原前缀，replacement 安装保留期间新增 journal 内容。checkpoint replay 先从轻量投影选择 token-bounded user suffix，再只 hydration 入选文件；本地 replacement 以 AI SDK 原生 file part 重新进入模型上下文，并保持 Unicode 与多模态 part 顺序。provider-native checkpoint 不并排保留旧明文或文件。premature EOF 仅在任何语义输出之前按 transport failure 重试。
 
 ## 验证边界
 

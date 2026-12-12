@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 export const frontendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 
 const require = createRequire(import.meta.url);
+export const swcTarget = require("../typescript-config.json").compilerOptions.target.toLowerCase();
 const cssLoader = require.resolve("css-loader");
 const styleLoader = require.resolve("style-loader");
 const tailwindLoader = require.resolve("@tailwindcss/webpack");
@@ -26,6 +27,7 @@ export function createSwcRule({ reactCompiler = false } = {}) {
     loader: "builtin:swc-loader",
     options: {
       jsc: {
+        target: swcTarget,
         parser: { syntax: "typescript", tsx: true },
         transform: {
           react: { runtime: "automatic" },

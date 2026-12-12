@@ -5,6 +5,7 @@ import { useResolvedTheme } from "@repo/design-system/hooks/use-resolved-theme";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { z } from "zod";
 
+import { isMCPTool } from "../lib/conversation-messages";
 import { MCPAppContext } from "../lib/mcp-app-context";
 
 const viewResult = z.object({
@@ -45,16 +46,7 @@ const contextSchema = z.object({
 type Suggestion = { kind: "message" | "context" | "tool"; text: string; finish: (isError: boolean) => void };
 
 export function readMCPAppView(part: MCPAppRendererProps["part"]) {
-  const policy = part.toolMetadata?.agent;
-  if (
-    part.state !== "output-available" ||
-    part.preliminary ||
-    !policy ||
-    typeof policy !== "object" ||
-    !("source" in policy) ||
-    policy.source !== "mcp"
-  )
-    return null;
+  if (part.state !== "output-available" || part.preliminary || !isMCPTool(part)) return null;
   const result = viewResult.safeParse(part.output);
   if (!result.success) return null;
   const { _meta, ...resultFields } = result.data.data;

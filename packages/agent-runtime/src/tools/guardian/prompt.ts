@@ -1,14 +1,14 @@
 // Each review receives one complete AI SDK request.
-import type { UserContent } from "ai";
+import { Output, type UserContent } from "ai";
 
+import { estimateModelContextTokens } from "../../context/active-context.js";
+import { estimateTextTokens } from "../../context/token-estimate.js";
+import { reviewAssessmentSchema } from "./assessment.js";
+import { REVIEW_INSTRUCTIONS } from "./instructions.js";
 import type { ApprovalReviewRequest } from "./reviewer.js";
 import type { TranscriptEntry } from "./transcript.js";
 
-/** Guardian consumes attributed evidence in a fresh model request, including calls still awaiting approval. */
-export function reviewEvidence(
-  request: ApprovalReviewRequest,
-  transcript: readonly TranscriptEntry[],
-): Exclude<UserContent, string> {
+function transcriptEvidence(transcript: readonly TranscriptEntry[]): Exclude<UserContent, string> {
   const evidence: Exclude<UserContent, string> = [];
   for (const [index, message] of transcript.entries()) {
     const record = (content: unknown) => {
@@ -49,6 +49,29 @@ export function reviewEvidence(
       }
     }
   }
+  return evidence;
+}
+
+export const reviewOutput = Output.object({ name: "approval_review", schema: reviewAssessmentSchema });
+const formatTokens = reviewOutput.responseFormat.then((format) => estimateTextTokens(JSON.stringify(format)));
+
+/** The action is only known after sampling. Budget the same structured output in both phases. */
+export async function estimateReviewTokens(transcript: readonly TranscriptEntry[], request?: ApprovalReviewRequest) {
+  return (
+    (await formatTokens) +
+    estimateModelContextTokens([
+      { role: "system", content: REVIEW_INSTRUCTIONS },
+      { role: "user", content: request ? reviewEvidence(request, transcript) : transcriptEvidence(transcript) },
+    ])
+  );
+}
+
+/** Guardian consumes attributed evidence in a fresh model request, including calls still awaiting approval. */
+export function reviewEvidence(
+  request: ApprovalReviewRequest,
+  transcript: readonly TranscriptEntry[],
+): Exclude<UserContent, string> {
+  const evidence = transcriptEvidence(transcript);
   evidence.push({
     type: "text",
     text: [

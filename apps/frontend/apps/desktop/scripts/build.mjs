@@ -3,6 +3,7 @@ import { copyFile, mkdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { swcTarget } from "@repo/shared/rspack";
 import { rspack } from "@rspack/core";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -23,7 +24,7 @@ const compiler = rspack({
       {
         test: /\.ts$/,
         loader: "builtin:swc-loader",
-        options: { jsc: { parser: { syntax: "typescript" }, target: "es2023" } },
+        options: { jsc: { parser: { syntax: "typescript" }, target: swcTarget } },
       },
     ],
   },

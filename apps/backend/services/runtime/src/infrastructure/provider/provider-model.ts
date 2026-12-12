@@ -10,7 +10,6 @@ import type {
 import { APICallError } from "@ai-sdk/provider";
 import {
   remoteCheckpointSchema,
-  runtimeTokenUsage,
   type RemoteCompactionAdapter,
   type StoredModelContinuation,
 } from "@repo/agent-runtime";
@@ -359,13 +358,6 @@ export function isArkStoredResponseReference(part: unknown): boolean {
 function createOpenAICompaction(model: LanguageModelV4, binding: string): RemoteCompactionAdapter {
   return {
     binding,
-    isMessage(message) {
-      return (
-        message.role === "assistant" &&
-        Array.isArray(message.content) &&
-        message.content.some((part) => part.type === "custom" && part.kind === "openai.compaction")
-      );
-    },
     message(checkpoint) {
       const { itemId, encryptedContent } = checkpoint;
       return {
@@ -405,8 +397,6 @@ function createOpenAICompaction(model: LanguageModelV4, binding: string): Remote
         abortSignal: input.signal,
       });
       const [content, usage] = await Promise.all([result.content, result.usage]);
-      const consumed = runtimeTokenUsage(usage);
-      input.onUsage?.(consumed);
       const items = content.filter((part) => part.type === "custom" && part.kind === "openai.compaction");
       if (items.length !== 1 || items[0]?.type !== "custom" || content.some((part) => part.type === "tool-call")) {
         throw new Error("Responses compaction did not return a single compaction item");
@@ -418,7 +408,7 @@ function createOpenAICompaction(model: LanguageModelV4, binding: string): Remote
         itemId: metadata?.itemId,
         encryptedContent: metadata?.encryptedContent,
       });
-      return { state, usage: consumed };
+      return { state, usage };
     },
   };
 }

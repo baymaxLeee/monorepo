@@ -1,5 +1,5 @@
 {
   "extends": "@repo/shared/typescript-config",
-  "compilerOptions": { "noEmit": true, "lib": ["ES2023"], "types": ["node"] },
+  "compilerOptions": { "noEmit": true, "lib": ["ES2024"], "types": ["node"] },
   "include": ["electron", "contracts", "test"]
 }

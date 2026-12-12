@@ -32,7 +32,7 @@ vi.mock("./ChatStream", () => ({
           type="button"
           onClick={() =>
             onActivePlanChange({
-              revision: "1",
+              toolCallId: "1",
               todos: [{ id: "1", content: "核对结果", status: "in_progress" }],
               deliverableCompletion: { artifact: [], image: [], video: [] },
             })

@@ -142,7 +142,7 @@ test("accepts a valid compaction summary emitted across multiple text segments",
     previous: null,
   });
 
-  assert.equal(result.state.summary, "durable goals\nremaining work");
+  assert.equal(result.summary, "durable goals\nremaining work");
 });
 
 test("feeds every chunk of an oversized single message to the compactor", async () => {
@@ -189,7 +189,7 @@ test("feeds every chunk of an oversized single message to the compactor", async 
   assert.match(prompts.at(-1)!, /END/);
   assert.match(prompts[0]!, /final=\\\"false\\\"/);
   assert.match(prompts.at(-1)!, /final=\\\"true\\\"/);
-  assert.equal(result.state.summary, `summary pass ${prompts.length}`);
+  assert.equal(result.summary, `summary pass ${prompts.length}`);
 });
 
 test("compaction chunks never split a Unicode code point", async () => {
@@ -253,7 +253,7 @@ test("accepts the compactor's plain-text summary without requiring structured ou
     previous: null,
   });
 
-  assert.equal(result.state.summary, "durable plain-text summary");
+  assert.equal(result.summary, "durable plain-text summary");
 });
 
 test("gives reasoning and summary text the provider output budget while bounding the installed summary separately", async () => {
@@ -292,7 +292,7 @@ test("gives reasoning and summary text the provider output budget while bounding
   });
 
   assert.equal(requestedMaxOutputTokens, 32_000);
-  assert.equal(result.state.summary, "bounded summary");
+  assert.equal(result.summary, "bounded summary");
 });
 
 test("retries only the interrupted compaction model call", async () => {
@@ -337,7 +337,7 @@ test("retries only the interrupted compaction model call", async () => {
   });
 
   assert.equal(calls, 2);
-  assert.equal(result.state.summary, "summary after reconnect");
+  assert.equal(result.summary, "summary after reconnect");
 });
 
 test("typed compactor overflow drops the oldest eligible input and retries once", async () => {
@@ -383,7 +383,7 @@ test("typed compactor overflow drops the oldest eligible input and retries once"
   assert.equal(attempts, 2);
   assert.doesNotMatch(prompt, /discard on overflow/);
   assert.match(prompt, /must survive overflow/);
-  assert.equal(result.state.summary, "newer input retained");
+  assert.equal(result.summary, "newer input retained");
 });
 
 function compactionModelForPrompts(prompts: string[], called?: () => void): LanguageModelV4 {

@@ -185,6 +185,13 @@ test("local approval acceptance blocks the next model until Runtime settles the 
 
   assert.throws(() => assertSessionReadyForModel(view, "turn"), /must settle before the next ModelRun/);
 
+  const crossed = structuredClone(view);
+  apply(crossed, [
+    fact("delivery.admitted", { deliveryId: "next" }),
+    fact("delivery.consumed", { deliveryId: "next", turnId: "turn", parts: [{ kind: "text", text: "real user" }] }),
+  ]);
+  await assert.rejects(projectSessionModelMessages(crossed), /missing-tool-result/);
+
   apply(view, [
     fact("call.settled", {
       callId: "call",

@@ -811,6 +811,80 @@ test("native tool title and preliminary output remain visibly in progress", asyn
   expect(screen.getByRole("button", { name: /读取证据\s*已完成/ })).toBeTruthy();
 });
 
+test.each([false, true])(
+  "MCP progress replaces only its snapshot and waits for a final output (search=%s)",
+  async (search) => {
+    const part: DynamicToolUIPart = {
+      ...running,
+      toolName: "mcp__library__read",
+      title: "读取资料",
+      toolMetadata: { agent: { source: "mcp", ...(search && { sourceProjection: { kind: "document-results" } }) } },
+    };
+    const snapshot = (progress: number, text: string, total?: number) =>
+      message({
+        ...part,
+        state: "output-available",
+        preliminary: true,
+        output: { ok: true, status: "running", progress: { progress, total, message: text, extra: "private" } },
+      });
+    const view = render(message(part));
+    const trigger = await screen.findByRole("button", { name: /执行中/ });
+    view.rerender(snapshot(0, "正在连接"));
+    expect(screen.getByText("正在连接")).toBeTruthy();
+    expect(screen.getByText("0")).toBeTruthy();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    view.rerender(snapshot(1.5, "正在读取资料", 3));
+    expect(screen.queryByText("正在连接")).toBeNull();
+    expect(screen.getByText("1.5 / 3")).toBeTruthy();
+    const bar = screen.getByRole("progressbar", { name: "工具进度" });
+    expect(bar.getAttribute("aria-valuenow")).toBe("1.5");
+    expect(bar.getAttribute("aria-valuemax")).toBe("3");
+    expect(view.container.textContent).not.toContain("private");
+    expect(view.container.querySelector("pre")).toBeNull();
+    view.rerender(snapshot(3, "正在整理结果", 3));
+    expect(screen.getByRole("button", { name: /执行中/ })).toBe(trigger);
+    expect(screen.getByRole("progressbar")).toBe(bar);
+    expect(screen.getByText("正在整理结果")).toBeTruthy();
+    expect(screen.queryByText("已完成")).toBeNull();
+    fireEvent.click(trigger);
+    view.rerender(snapshot(3, "正在返回资料", 3));
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    view.rerender(
+      message({
+        ...part,
+        state: "output-available",
+        output: { ok: true, status: "completed", data: { structuredContent: { results: [{ title: "资料一" }] } } },
+      }),
+    );
+    expect(screen.getByRole("button", { name: /已完成/ })).toBe(trigger);
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    fireEvent.click(trigger);
+    expect(await screen.findByText(/资料一/)).toBeTruthy();
+    expect(screen.queryByText("正在返回资料")).toBeNull();
+  },
+);
+
+test("an aborted MCP call clears progress, including a message-only update at the same count", async () => {
+  const part: DynamicToolUIPart = { ...running, toolMetadata: { agent: { source: "mcp" } } };
+  const progress = (text: string) =>
+    message({
+      ...part,
+      state: "output-available",
+      preliminary: true,
+      output: { ok: true, status: "running", progress: { progress: 2, message: text } },
+    });
+  const view = render(progress("读取中"));
+  await screen.findByText("读取中");
+  view.rerender(progress("正在校验"));
+  expect(screen.getByText("正在校验")).toBeTruthy();
+  expect(screen.queryByText("读取中")).toBeNull();
+  view.rerender(message({ ...part, state: "output-error", errorText: "请求已取消" }));
+  fireEvent.click(screen.getByRole("button", { name: /失败/ }));
+  expect(await screen.findByText("请求已取消")).toBeTruthy();
+  expect(screen.queryByText("正在校验")).toBeNull();
+  expect(screen.queryByText("已完成")).toBeNull();
+});
+
 test("an automatic rejection explains why the tool could not execute", async () => {
   render(
     message({

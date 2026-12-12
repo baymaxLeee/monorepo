@@ -1,5 +1,6 @@
 import type { StepResult, ToolSet, ToolResultPart } from "ai";
 
+import { usageOf } from "../../../harness/facts.js";
 import { normalizeAssistantStepFinishReason } from "../../../harness/finish-reason.js";
 import type { RuntimeRecordedCall } from "../../../harness/session-machine/calls.js";
 import type { RuntimeRecordedContent } from "../../../harness/session-machine/content.js";
@@ -9,7 +10,6 @@ import { taskToolKind } from "../../../protocol/task-tools.js";
 import { toolPolicyFromMetadata } from "../../../tools/core/manifest.js";
 import { freezeProviderOptions } from "../../ai-sdk-values.js";
 import type { ModelRunPreview } from "../stream/emission.js";
-import { runUsageOf } from "./usage.js";
 
 export type ModelStepEvent = Pick<StepResult<ToolSet>, "content" | "finishReason" | "response" | "usage">;
 
@@ -174,6 +174,6 @@ export function recordModelResult(
     generationId: event.response.id,
     outcome: modelRunOutcome(finishReason),
     parts,
-    usage: runUsageOf(event.usage),
+    usage: event.usage && usageOf(event.usage),
   };
 }

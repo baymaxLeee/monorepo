@@ -73,7 +73,7 @@ test("runtime status stacks pending settings and compaction outside the model me
 });
 
 test("composer authorization control has visible hover and expanded feedback", () => {
-  render(<ExecutionPolicy value="ask-for-approval" onChange={vi.fn()} />);
+  render(<ExecutionPolicy location="cloud" value="ask-for-approval" onChange={vi.fn()} />);
   const trigger = screen.getByRole("combobox", { name: "授权策略" });
   expect(trigger.classList.contains("bg-transparent")).toBe(true);
   expect(trigger.classList.contains("hover:bg-sidebar-accent/50")).toBe(true);
@@ -82,14 +82,16 @@ test("composer authorization control has visible hover and expanded feedback", (
   expect(trigger.classList.contains("data-[size=sm]:rounded-full")).toBe(true);
 });
 
-test("composer authorization menu presents the three approval experiences without a header", async () => {
-  render(<ExecutionPolicy value="risk-based-approval" onChange={vi.fn()} />);
+test.each(["cloud", "local"] as const)("authorization descriptions match the %s environment", async (location) => {
+  render(<ExecutionPolicy location={location} value="risk-based-approval" onChange={vi.fn()} />);
   fireEvent.click(screen.getByRole("combobox", { name: "授权策略" }));
 
   expect(await screen.findByRole("option", { name: /^请求批准/ })).toBeTruthy();
   expect(screen.getByRole("option", { name: /^帮我批准/ })).toBeTruthy();
-  expect(screen.getByRole("option", { name: /^完全访问权限/ })).toBeTruthy();
-  expect(screen.getByText("仅对检测到的风险操作请求批准")).toBeTruthy();
+  const full = screen.getByRole("option", { name: /^完全访问权限/ });
+  expect(full.textContent).toContain(location === "cloud" ? "云端" : "这台电脑");
+  expect(full.textContent).not.toContain(location === "cloud" ? "电脑" : "云端");
+  expect(screen.getByRole("option", { name: /^帮我批准/ }).textContent).toContain("自动审核");
   expect(screen.queryByText(/应如何批准/)).toBeNull();
   expect(screen.queryByText("了解更多")).toBeNull();
 });
@@ -101,19 +103,19 @@ async function chooseAuthorizationOption(name: RegExp) {
   fireEvent.click(option);
 }
 
-test.each(["取消", "Escape", "确认"])("full access requires confirmation (%s)", async (action) => {
+test.each(["取消", "Escape", "开启完全访问"])("full access requires confirmation (%s)", async (action) => {
   const onChange = vi.fn();
-  render(<ExecutionPolicy value="risk-based-approval" onChange={onChange} />);
+  render(<ExecutionPolicy location="cloud" value="risk-based-approval" onChange={onChange} />);
   await chooseAuthorizationOption(/^完全访问权限/);
   expect(onChange).not.toHaveBeenCalled();
-  const dialog = await screen.findByRole("alertdialog", { name: "要开启完整访问权限吗？" });
+  const dialog = await screen.findByRole("alertdialog", { name: "允许助手完全访问云端环境？" });
   if (action === "Escape") {
     fireEvent.keyDown(dialog, { key: "Escape" });
   } else {
     fireEvent.click(screen.getByRole("button", { name: action }));
   }
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-  if (action === "确认") {
+  if (action === "开启完全访问") {
     expect(onChange).toHaveBeenCalledExactlyOnceWith("full-access");
   } else {
     expect(onChange).not.toHaveBeenCalled();
@@ -123,7 +125,7 @@ test.each(["取消", "Escape", "确认"])("full access requires confirmation (%s
 
 test("leaving full access applies the restricted policy immediately", async () => {
   const onChange = vi.fn();
-  render(<ExecutionPolicy value="full-access" onChange={onChange} />);
+  render(<ExecutionPolicy location="local" value="full-access" onChange={onChange} />);
   await chooseAuthorizationOption(/^请求批准/);
   expect(onChange).toHaveBeenCalledExactlyOnceWith("ask-for-approval");
   expect(screen.queryByRole("alertdialog")).toBeNull();
@@ -470,6 +472,37 @@ test.each(["completed", "running", "failed"] as const)(
     ).toEqual([]);
   },
 );
+test("a preliminary tool output cannot replace the plan or complete a deliverable", () => {
+  const plan = {
+    type: "tool-update_plan",
+    toolCallId: "plan",
+    toolMetadata: { agent: { uiKind: "todo-list" } },
+    state: "output-available",
+    input: {},
+    output: {
+      ok: true,
+      status: "completed",
+      data: { plan: [{ step: "保存报告", status: "in_progress", deliverable: "artifact" }] },
+    },
+  } as const;
+  const parts: ChatUIMessage["parts"] = [
+    plan,
+    {
+      type: "tool-upload_artifacts",
+      toolCallId: "save",
+      state: "output-available",
+      preliminary: true,
+      toolMetadata: { agent: { uiKind: "artifact" } },
+      input: {},
+      output: { ok: true, status: "completed", data: { files: [{ file_id: "file", filename: "report.md" }] } },
+    },
+    { ...plan, toolCallId: "next", preliminary: true, output: { ok: true, status: "completed", data: { plan: [] } } },
+  ];
+  const active = projectActiveTodoList([{ id: "reply", role: "assistant", parts }]);
+  expect(active?.todos.map((item) => item.content)).toEqual(["保存报告"]);
+  expect(active?.deliverableCompletion.artifact).toEqual(["running"]);
+});
+
 test("a failed plan update keeps the latest successful snapshot", () => {
   const successful: ChatUIMessage["parts"][number] = {
     type: "tool-update_plan",

@@ -5,7 +5,7 @@ import { MockLanguageModelV4, convertArrayToReadableStream } from "ai/test";
 
 import { emptySessionView, foldLine } from "#protocol/session-projection/fold.js";
 
-import { projectSessionModelMessages } from "../../harness/messages.js";
+import { projectSessionModelMessages, sessionModelHistory } from "../../harness/messages.js";
 import { admitAndReceive } from "../../harness/session-machine/transitions.js";
 import { reviewAction } from "../approvals.js";
 import { createModelApprovalReviewer } from "./reviewer.js";
@@ -234,7 +234,7 @@ test("guardian derives authors from delivery identity before SDK role projection
     assert.ok("events" in admitted);
     foldLine(view, { at: new Date().toISOString(), facts: admitted.events }, 0);
     assert.equal((await projectSessionModelMessages(view))[0]?.role, "user");
-    assert.equal((await collectTranscript(view))[0]?.author, author);
+    assert.equal((await collectTranscript(sessionModelHistory(view)))[0]?.author, author);
   }
 });
 

@@ -1,23 +1,9 @@
-import type { FilePart, ModelMessage, UIMessage, UserModelMessage } from "ai";
+import { isSummaryMessage, type FilePart, type ModelMessage, type UIMessage, type UserModelMessage } from "ai";
 
 import { estimateModelContextTokens } from "../active-context.js";
 import { estimateTextTokens } from "../token-estimate.js";
 
 const COMPACTION_USER_MESSAGE_MAX_TOKENS = 20_000;
-
-// These items use the SDK user role for transport. A copied user prompt may
-// contain identical text, so provenance must never be inferred from its body.
-const runtimeMessages = new WeakSet<UserModelMessage>();
-
-export function runtimeContextMessage(content: string): UserModelMessage {
-  const message: UserModelMessage = { role: "user", content };
-  runtimeMessages.add(message);
-  return message;
-}
-
-export function isUserInput(message: ModelMessage): message is UserModelMessage {
-  return message.role === "user" && !runtimeMessages.has(message);
-}
 
 export function userTextBudget(): number {
   return COMPACTION_USER_MESSAGE_MAX_TOKENS;
@@ -27,7 +13,7 @@ type TranscriptMessage = ModelMessage | UIMessage;
 
 function userContent(message: TranscriptMessage): UserModelMessage["content"] | undefined {
   if (message.role !== "user") return;
-  if ("content" in message && runtimeMessages.has(message)) return;
+  if ("content" in message && isSummaryMessage(message)) return;
   const parts = "parts" in message ? message.parts : message.content;
   if (typeof parts === "string") return parts;
   const content = parts.flatMap((part): Exclude<UserModelMessage["content"], string> => {

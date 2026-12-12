@@ -31,7 +31,7 @@ import type {
   ModelRunRow,
   SessionView,
 } from "../protocol/session-projection/tables.js";
-import { assertAnswersFollowCalls } from "./session-machine/history.js";
+import { assertValidModelHistory } from "./session-machine/history.js";
 
 type AssistantPart = Exclude<AssistantContent, string>[number];
 
@@ -352,6 +352,7 @@ async function projectModelRun(
   view: SessionView,
   run: ModelRunRow,
   options: SessionModelMessageProjectionOptions,
+  approvalReceipt?: ModelMessage,
 ): Promise<ModelMessage[]> {
   const content = Object.values(view.contentParts).filter((part) => part.modelRunId === run.modelRunId);
   const calls = Object.values(view.calls).filter(
@@ -422,12 +423,7 @@ async function projectModelRun(
   const messages: ModelMessage[] = [];
   if (assistant.length > 0) messages.push({ role: "assistant", content: assistant });
   if (tool.length > 0) messages.push({ role: "tool", content: tool });
-  const approvals = humanApprovalReceipts(view, calls);
-  if (approvals.length > 0)
-    messages.push({
-      role: "user",
-      content: `Execution approval records from this Session: ${JSON.stringify(approvals)}. Tool execution duration excludes the time spent waiting for these decisions.`,
-    });
+  if (approvalReceipt) messages.push(approvalReceipt);
   return messages;
 }
 
@@ -466,6 +462,7 @@ export interface SessionHistoryItem {
   readonly digest: string;
   readonly role: "assistant" | "user";
   readonly source: "user" | "agent" | "history" | "model" | "host";
+  readonly approvalReceipt?: ModelMessage;
   project(options: SessionModelMessageProjectionOptions): Promise<ModelMessage[]>;
 }
 
@@ -558,13 +555,21 @@ export function sessionModelHistory(view: SessionView): SessionHistoryItem[] {
             : {}),
           approval: call.executionOwner === "provider" ? approvalForCall(view, call) : undefined,
         }));
+        const humanApprovals = humanApprovalReceipts(view, calls);
+        const approvalReceipt: ModelMessage | undefined = humanApprovals.length
+          ? {
+              role: "user",
+              content: `Execution approval records from this Session: ${JSON.stringify(humanApprovals)}. Tool execution duration excludes the time spent waiting for these decisions.`,
+            }
+          : undefined;
         history.push({
           id: `model:${run.modelRunId}`,
           turnId,
           role: "assistant",
           source: "model",
-          digest: canonicalDigest({ parts, calls: facts, results, humanApprovals: humanApprovalReceipts(view, calls) }),
-          project: (options) => projectModelRun(view, run, options),
+          digest: canonicalDigest({ parts, calls: facts, results, humanApprovals }),
+          approvalReceipt,
+          project: (options) => projectModelRun(view, run, options, approvalReceipt),
         });
       }
     }
@@ -599,12 +604,34 @@ export function historyPrefixDigest(history: readonly SessionHistoryItem[], thro
   return canonicalDigest(history.slice(0, end + 1).map(({ id, digest }) => [id, digest]));
 }
 
+/** Appending new facts is safe. A changed prefix invalidates the entire cut. */
+export function coveredHistoryLength(
+  facts: readonly SessionHistoryItem[],
+  position: number,
+  stored: { sourceHistoryRevision: number; sourceHistoryDigest: string; coveredThroughMessageId: string } | null,
+) {
+  if (
+    !stored ||
+    stored.sourceHistoryRevision > position ||
+    stored.sourceHistoryDigest !== historyPrefixDigest(facts, stored.coveredThroughMessageId)
+  )
+    return 0;
+  return facts.findIndex((item) => item.id === stored.coveredThroughMessageId) + 1;
+}
+
 export async function projectSessionModelMessages(
   view: SessionView,
   options: SessionModelMessageProjectionOptions = {},
 ): Promise<readonly ModelMessage[]> {
-  const messages = (await Promise.all(sessionModelHistory(view).map((item) => item.project(options)))).flat();
-  assertAnswersFollowCalls(messages);
+  const history = sessionModelHistory(view);
+  const steps = await Promise.all(history.map((item) => item.project(options)));
+  // A host receipt can follow the first settled call while a sibling is still
+  // pending. Only real deliveries start a new exchange during inspection.
+  const protocol = steps.flatMap((step, index) =>
+    history[index]!.source === "model" ? step.filter((message) => message.role !== "user") : step,
+  );
+  const messages = steps.flat();
+  assertValidModelHistory(protocol, "inspection", messages);
   return Object.freeze(messages);
 }
 

@@ -1,12 +1,19 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { MockLanguageModelV4 } from "ai/test";
+import { MockLanguageModelV4, convertArrayToReadableStream } from "ai/test";
 
+import { estimateModelContextTokens } from "../../context/active-context.js";
 import { ContextEngine, type SessionModelContext } from "../../context/engine/context-engine.js";
+import { estimateTextTokens } from "../../context/token-estimate.js";
 import { canonicalPermissionGrantRequest, canonicalApprovalRequest } from "../../harness/hitl/responses.js";
 import { sessionCanProgress } from "../../harness/interrupted-attempt.js";
-import { sessionModelHistory, historyPrefixDigest, projectSessionModelMessages } from "../../harness/messages.js";
+import {
+  sessionModelHistory,
+  coveredHistoryLength,
+  historyPrefixDigest,
+  projectSessionModelMessages,
+} from "../../harness/messages.js";
 import { fact, transition } from "../../harness/session-machine/commit.js";
 import {
   runTrackedPolicyReview,
@@ -32,14 +39,21 @@ import { canonicalDigest } from "../../protocol/canonical.js";
 import { emptySessionView, foldLine } from "../../protocol/session-projection/index.js";
 import type { SessionView } from "../../protocol/session-projection/tables.js";
 import { manifestsToTools } from "../../tools/core/manifest.js";
+import { estimateReviewTokens } from "../../tools/guardian/prompt.js";
 import { collectTranscript } from "../../tools/guardian/transcript.js";
 import { createInteractionToolManifests } from "../../tools/interaction/ask-user.js";
 import { createUIAgentToolManifests } from "../../tools/interaction/ui-agent.js";
 import type { ExecutionPlane, ToolPlan } from "../../tools/orchestrator.js";
+import { createWebFetchManifest } from "../../tools/research/web.js";
+import { TurnServices } from "../../unified-exec/turn-services.js";
+import { freezeToolResultOutput } from "../ai-sdk-values.js";
 import { driveKernel } from "../core/kernel-host.js";
 import { recordModelResult, type ModelStepEvent } from "../model-port/call/response.js";
 import { ModelRunPreview } from "../model-port/stream/emission.js";
+import { compilePermissionProfile } from "../policy/permissions.js";
+import { openSessionCommitPublisher } from "../session-events/session-publisher.js";
 import { executeCalls } from "../tool-port/call-executor.js";
+import { ActiveTurn } from "./active-turn.js";
 import { admitTurnOwner, type PhysicalOwner } from "./owner-boot.js";
 import { runSessionLoop } from "./program.js";
 import { StoredRuntimeSession } from "./session.js";
@@ -294,7 +308,12 @@ test("tool peers and cold recovery use the issuing projection while the guardian
     async claim() {},
   });
   assert.deepEqual(reads, ["recent.png"]);
-  const evidence = await collectTranscript(view, context.fileOptions, checkpoint);
+  const evidence = await collectTranscript(
+    history,
+    coveredHistoryLength(history, view.position, checkpoint),
+    "turn",
+    (i) => history[i]!.project(context.fileOptions ?? {}),
+  );
   assert.deepEqual(
     evidence.map((item) => item.author),
     ["user"],
@@ -858,6 +877,14 @@ test("driver stops after completing its Turn and leaves an ordinary queued deliv
   assert.equal(next?.projection.view.deliveries.other?.turnId, next?.attempt.turnId);
 });
 
+const compactionSampleUsage = {
+  inputTokens: 100,
+  outputTokens: 20,
+  inputTokenDetails: { noCacheTokens: 88, cacheReadTokens: 5, cacheWriteTokens: 7 },
+  outputTokenDetails: { textTokens: 17, reasoningTokens: 3 },
+  totalTokens: 120,
+};
+
 test("context compaction claims a durable boundary after its ModelRun starts and before provider invocation", async () => {
   const session = new StoredRuntimeSession("session", new MemoryJournal());
   await session.transition({ at: "2026-12-02T00:00:00.000Z", commitId: "turn-1" }, () =>
@@ -883,15 +910,7 @@ test("context compaction claims a durable boundary after its ModelRun starts and
     },
     invoke: async () => {
       assert.equal(claimed, true);
-      return {
-        usage: {
-          inputTokens: 100,
-          outputTokens: 20,
-          cachedInputTokens: 5,
-          reasoningTokens: 0,
-          totalTokens: 120,
-        },
-      };
+      return { usage: compactionSampleUsage };
     },
   });
   const view = (await session.load()).view;
@@ -900,6 +919,8 @@ test("context compaction claims a durable boundary after its ModelRun starts and
   assert.equal(view.modelRuns["context-1:model:0"]?.status, "settled");
   assert.deepEqual(view.modelRuns["context-1:model:0"]?.owner, { changeId: "context-1" });
   assert.equal(view.modelRuns["context-1:model:0"]?.usage?.inputTokens, 100);
+  assert.equal(view.modelRuns["context-1:model:0"]?.usage?.cacheWriteTokens, 7);
+  assert.equal(view.modelRuns["context-1:model:0"]?.usage?.reasoningTokens, 3);
 });
 
 test("policy review settles its ContextChange with its completed ModelRun", async () => {
@@ -927,7 +948,13 @@ test("policy review settles its ContextChange with its completed ModelRun", asyn
         claimedId = modelRunId;
       },
       invoke: async () => ({
-        usage: { inputTokens: 20, outputTokens: 4, cachedInputTokens: 0, reasoningTokens: 0, totalTokens: 24 },
+        usage: {
+          inputTokens: 20,
+          outputTokens: 4,
+          inputTokenDetails: { noCacheTokens: 12, cacheReadTokens: 3, cacheWriteTokens: 5 },
+          outputTokenDetails: { textTokens: 3, reasoningTokens: 1 },
+          totalTokens: 24,
+        },
       }),
     },
   );
@@ -935,7 +962,13 @@ test("policy review settles its ContextChange with its completed ModelRun", asyn
   const view = (await session.load()).view;
   assert.match(claimedId, /^policy-review_[0-9a-f]{64}:model:0$/);
   assert.equal(view.modelRuns[claimedId]?.outcome, "completed");
-  assert.equal(view.modelRuns[claimedId]?.usage?.inputTokens, 20);
+  assert.deepEqual(view.modelRuns[claimedId]?.usage, {
+    inputTokens: 20,
+    outputTokens: 4,
+    cacheReadTokens: 3,
+    cacheWriteTokens: 5,
+    reasoningTokens: 1,
+  });
   assert.equal(view.contextChanges[claimedId.slice(0, -":model:0".length)]?.outcome, "completed");
   assert.doesNotThrow(() => completeTurn(view, "turn-1"));
 });
@@ -975,7 +1008,7 @@ test("context compaction restores its ModelRun ordinal and interrupts an orphan 
       assert.equal(view.modelRuns[modelRunId]?.status, "running");
     },
     invoke: async () => ({
-      usage: { inputTokens: 10, outputTokens: 2, cachedInputTokens: 0, reasoningTokens: 0, totalTokens: 12 },
+      usage: compactionSampleUsage,
     }),
   });
 
@@ -1707,8 +1740,8 @@ test("steering admitted while binding child mail wins at the same published pref
   assert.ok(view.deliveries.steer!.consumedAt! < view.deliveries.mail!.consumedAt!);
 });
 
-async function providerRound() {
-  const session = new StoredRuntimeSession("s", new MemoryJournal());
+async function providerRound(journal = new MemoryJournal()) {
+  const session = new StoredRuntimeSession("s", journal);
   const writer = execution(session);
   await session.transition({ at: new Date().toISOString(), commitId: "start" }, (view) =>
     admitAndReceive(view, {
@@ -1780,6 +1813,504 @@ test("a provider outcome followed by final text settles without an extra sample"
   assert.deepEqual(Object.keys(view.attempts), []);
 });
 
+async function recordedPageReads(contents: string[], journal?: MemoryJournal) {
+  const { session, run, writer } = await providerRound(journal);
+  await using resources = new AsyncDisposableStack();
+  const tool = createWebFetchManifest(resources).tool;
+  assert.ok(tool?.toModelOutput);
+  const url = "https://example.org/report";
+  for (const [step, content] of contents.entries()) {
+    const callId = "fetch-" + step;
+    const input = { url };
+    const data = {
+      type: "document",
+      url,
+      finalUrl: url,
+      contentType: "text/plain",
+      content,
+      offset: 0,
+      totalLength: content.length,
+    };
+    const output = { ok: true, status: "completed", data };
+    await run(step, [{ type: "tool-call", toolCallId: callId, toolName: "web_fetch", input }]);
+    const modelOutput = freezeToolResultOutput(await tool.toModelOutput({ toolCallId: callId, input, output }));
+    await writer.settleCallWithoutExecution({
+      callId,
+      source: "journal-native",
+      outcome: "completed",
+      output,
+      modelOutput,
+    });
+  }
+  return { session, run, view: (await session.load()).view };
+}
+
+async function pendingApproval(scenario: "normal" | "small" | "oversized" | "cancel" | "failure" | "stale" | "local") {
+  const writes: string[] = [];
+  let stored: Awaited<ReturnType<SessionModelContext["loadCheckpoint"]>> = null;
+  class ApprovalJournal extends MemoryJournal {
+    async dispatchHostOperation(): Promise<never> {
+      assert.fail("Approval cannot dispatch a tool");
+    }
+    async settleHostOperation(): Promise<never> {
+      assert.fail("Approval cannot settle a tool");
+    }
+    async loadHostOperation() {
+      return null;
+    }
+    override async appendWithContextCheckpoint(
+      id: string,
+      position: number,
+      commit: RuntimeSessionCommit,
+      record: RuntimeContextCheckpointRecord,
+    ) {
+      const result = await super.appendWithContextCheckpoint(id, position, commit, record);
+      writes.push(record.checkpoint.coveredThroughMessageId);
+      stored = { ...record.binding, ...record.checkpoint, revision: writes.length };
+      return result;
+    }
+  }
+  const {
+    session,
+    run,
+    view: previous,
+  } = await recordedPageReads(["original evidence " + "q7FdT2Mz".repeat(2960)], new ApprovalJournal());
+  const owner = { turnId: "turn-1", attemptEpoch: 1 };
+  const input = {
+    path: "/workspace/.git/description",
+    content: "A1b2".repeat(scenario === "oversized" ? 5200 : scenario === "small" ? 2 : 900),
+  };
+  const before = await estimateReviewTokens(await collectTranscript(sessionModelHistory(previous)));
+  await run(1, [{ type: "tool-call", toolCallId: "write", toolName: "write_file", input }]);
+  const abort = new AbortController();
+  const claims: string[] = [];
+  const requests: string[] = [];
+  const model = new MockLanguageModelV4({
+    async doStream({ prompt, responseFormat }) {
+      const tokens = estimateModelContextTokens(prompt);
+      const reviewing = responseFormat?.type === "json" && responseFormat.name === "approval_review";
+      return {
+        stream: convertArrayToReadableStream([
+          { type: "stream-start", warnings: [] },
+          { type: "text-start", id: "review" },
+          {
+            type: "text-delta",
+            id: "review",
+            delta: reviewing
+              ? JSON.stringify({
+                  outcome: "allow",
+                  risk_level: "low",
+                  user_authorization: "high",
+                  rationale: "ok",
+                })
+              : "Summary of the page",
+          },
+          { type: "text-end", id: "review" },
+          {
+            type: "finish",
+            finishReason: { unified: "stop", raw: undefined },
+            usage: {
+              inputTokens: { total: tokens, noCache: tokens, cacheRead: 0, cacheWrite: 0 },
+              outputTokens: { total: 1, text: 1, reasoning: 0 },
+            },
+          },
+        ]),
+      };
+    },
+  });
+  const decide = async () => {
+    const initial = await session.load();
+    await using commits = openSessionCommitPublisher({ session, initial, deliver() {} });
+    const services = new TurnServices();
+    const active = new ActiveTurn(
+      session,
+      owner,
+      {
+        frozenSettings: {
+          authorizationMode: "risk-based-approval",
+          workspacePermissionProfile: compilePermissionProfile(":workspace", { workspaceRoots: ["/workspace"] })
+            .profile,
+          fileSystemPolicy: { workspaceRoot: "/workspace", workingDirectory: "/workspace" },
+        },
+        frozenCatalog: { manifests: [], tools: {}, toolOrder: [] },
+        workspaceAttached: true,
+        workspaceDigest: () => "workspace",
+        environment: () => assert.fail(),
+        executionOptions: () => assert.fail("Approval must not execute the pending file write"),
+        loadCheckpoint: () => stored,
+        saveBoundary({ modelRunId }) {
+          if (modelRunId) claims.push(modelRunId);
+        },
+        async park() {
+          return false;
+        },
+        async prepareModel() {
+          assert.fail();
+        },
+        fileOptions: () => ({}),
+        onRetry() {
+          assert.fail();
+        },
+        async [Symbol.asyncDispose]() {},
+        currentModel: {
+          model,
+          modelId: "provider",
+          providerId: "test",
+          settingsRevision: 1,
+          instructions: "Review test",
+          reasoningEffort: "none",
+          authorizationMode: "risk-based-approval",
+          limits: { contextWindow: 20_000, maxOutputTokens: 2_000 },
+          remoteCompaction:
+            scenario === "local"
+              ? undefined
+              : {
+                  binding: "p",
+                  message: () => ({ role: "assistant", content: "opaque checkpoint" }),
+                  async compact({ messages }) {
+                    requests.push(JSON.stringify(messages));
+                    if (scenario === "failure") throw new Error("unable to summarize");
+                    if (scenario === "cancel") abort.abort();
+                    if (scenario === "stale") {
+                      await execution(session).settleCallWithoutExecution({
+                        callId: "write",
+                        source: "journal-native",
+                        outcome: "completed",
+                        output: "already done",
+                        modelOutput: { type: "text", value: "already done" },
+                      });
+                    }
+                    return {
+                      state: {
+                        version: "responses-compaction-v2",
+                        binding: "p",
+                        itemId: "c",
+                        encryptedContent: "sealed",
+                      },
+                      usage: compactionSampleUsage,
+                    };
+                  },
+                },
+        },
+      },
+      abort.signal,
+      services,
+      commits,
+      () => {},
+    );
+    try {
+      await active.open();
+      const plan = await active.executionPlane.freezePlan(initial.view, "write", "p");
+      return plan.decision;
+    } finally {
+      await services.close();
+    }
+  };
+  return { session, decide, input, before, requests, writes, claims, model, previous };
+}
+
+test("final approval budgets the frozen action, compacts once and preserves unresolved work and user intent", async () => {
+  const { session, decide, input, before, requests, writes, claims, model, previous } = await pendingApproval("normal");
+  assert.ok(before < 18_000, String(before));
+  assert.equal((await decide()).type, "allow");
+  assert.equal(model.doStreamCalls.length, 1);
+  const { prompt, responseFormat } = model.doStreamCalls[0]!;
+  assert.equal(responseFormat?.type, "json");
+  const size = estimateModelContextTokens(prompt) + estimateTextTokens(JSON.stringify(responseFormat));
+  assert.ok(size <= 19_000, String(size));
+  const evidence = prompt.at(-1);
+  assert.ok(evidence?.role === "user" && evidence.content[0]?.type === "text");
+  const first = JSON.parse(evidence.content[0].text);
+  assert.equal(first.author, "user");
+  assert.match(JSON.stringify(first.content), /ask/);
+  const last = evidence.content.at(-1);
+  assert.ok(last?.type === "text");
+  const approval = JSON.parse(last.text.split("\n")[1]!);
+  assert.equal(approval.toolCallId, "write");
+  assert.deepEqual(approval.action.action, input);
+  assert.equal(approval.action.authority.accesses[0].path, input.path);
+  assert.doesNotMatch(JSON.stringify(prompt), /original evidence|opaque checkpoint/);
+  assert.equal(requests.length, 1);
+  assert.match(requests[0]!, /original evidence/);
+  assert.ok(!requests[0]!.includes(input.content));
+  assert.deepEqual(writes, [sessionModelHistory(previous).at(-1)!.id]);
+  assert.equal(claims.length, 2);
+  const { view } = await session.load();
+  assert.equal(view.calls.write?.status, "requested");
+  assert.ok(Object.values(view.contextChanges)[0]!.trigger!.inputTokens > 20_000);
+  assert.equal(Object.keys(view.attempts).length, 0);
+  assert.deepEqual(
+    Object.values(view.contextChanges).map((change) => [change.kind, change.outcome]),
+    [
+      ["compaction", "completed"],
+      ["policy-review", "completed"],
+    ],
+  );
+  // Re-entering the same frozen action cannot claim another reviewer or compact again.
+  assert.equal((await decide()).type, "deny");
+  assert.equal(model.doStreamCalls.length, 1);
+  assert.equal(requests.length, 1);
+  assert.equal(claims.length, 2);
+});
+
+test("final approval uses local compaction when available and skips it when the complete request fits", async () => {
+  for (const scenario of ["small", "local"] as const) {
+    const { decide, model, writes, previous } = await pendingApproval(scenario);
+    assert.equal((await decide()).type, "allow");
+    assert.equal(model.doStreamCalls.length, scenario === "local" ? 2 : 1);
+    assert.deepEqual(writes, scenario === "local" ? [sessionModelHistory(previous).at(-1)!.id] : []);
+    const prompt = model.doStreamCalls.at(-1)!.prompt;
+    assert.ok(estimateModelContextTokens(prompt) <= 19_000);
+    assert.doesNotMatch(JSON.stringify(prompt), /Summary of the page/);
+  }
+});
+
+test("an unfit approval or aborted or failed compaction admits no reviewer and installs no checkpoint", async () => {
+  for (const scenario of ["oversized", "cancel", "failure", "stale"] as const) {
+    const { session, decide, model, requests, claims, writes } = await pendingApproval(scenario);
+    assert.equal((await decide()).type, "deny", scenario);
+    assert.equal(model.doStreamCalls.length, 0);
+    assert.deepEqual(writes, []);
+    assert.equal(requests.length, scenario === "oversized" ? 0 : 1);
+    assert.equal(claims.length, requests.length);
+    const { view } = await session.load();
+    assert.ok(
+      Object.values(view.contextChanges).every((change) => change.kind === "compaction" && change.outcome === "failed"),
+    );
+    assert.equal(Object.keys(view.attempts).length, 0);
+    if (scenario === "stale") assert.equal(view.calls.write?.status, "settled");
+  }
+});
+
+test("a frozen result reference is resolved once per preparation, including review estimation and compaction", async () => {
+  const { session, run, writer } = await providerRound();
+  await run(0, [
+    { type: "tool-call", toolCallId: "read", toolName: "web_fetch", input: { url: "https://example.org/" } },
+  ]);
+  await writer.settleCallWithoutExecution({
+    callId: "read",
+    source: "journal-native",
+    outcome: "completed",
+    output: "stored",
+    modelOutputRef: { ref: "stored" },
+  });
+  let reads = 0;
+  const { view } = await session.load();
+  const context: SessionModelContext = {
+    generation: {
+      instructionDigest: "i",
+      workspaceDigest: "w",
+      toolCatalogDigest: "t",
+      compactorVersion: "current",
+      remoteBinding: "p",
+    },
+    model: new MockLanguageModelV4(),
+    limits: { contextWindow: 20_000, maxOutputTokens: 2_000 },
+    automaticReview: true,
+    loadCheckpoint: () => null,
+    fileOptions: {
+      resolveModelOutput() {
+        reads++;
+        return { type: "text", value: "frozen page" };
+      },
+    },
+    remoteCompaction: {
+      binding: "p",
+      message: () => ({ role: "assistant", content: "short" }),
+      async compact({ messages }) {
+        assert.match(JSON.stringify(messages), /frozen page/);
+        return {
+          state: { version: "responses-compaction-v2", binding: "p", itemId: "c", encryptedContent: "sealed" },
+          usage: compactionSampleUsage,
+        };
+      },
+    },
+  };
+  for (const force of [false, true]) {
+    const projection = await new ContextEngine().prepare(
+      session.forTurnAttempt("turn-1", 1),
+      view,
+      "next",
+      {
+        modelId: "provider",
+        settingsRevision: 1,
+        context,
+        async claim() {},
+      },
+      undefined,
+      force,
+    );
+    assert.match(JSON.stringify(projection.messages), force ? /short/ : /frozen page/);
+    assert.equal(reads, force ? 2 : 1);
+  }
+});
+
+test("automatic review budgets attributed evidence and instructions independently of shared page text", async () => {
+  const { session, view } = await recordedPageReads(Array(5).fill("q7FdT2Mz".repeat(685)));
+  const attempt = session.forTurnAttempt("turn-1", 1);
+  const claims: string[] = [];
+  const visible: number[] = [];
+  const context: SessionModelContext = {
+    generation: {
+      instructionDigest: "i",
+      workspaceDigest: "w",
+      toolCatalogDigest: "t",
+      compactorVersion: "current",
+      remoteBinding: "provider",
+    },
+    loadCheckpoint: () => null,
+    model: new MockLanguageModelV4(),
+    limits: { contextWindow: 20_000, maxOutputTokens: 2_000 },
+    onUsage: (tokens) => {
+      visible.push(tokens);
+    },
+    remoteCompaction: {
+      binding: "provider",
+      message: () => ({ role: "assistant", content: "opaque checkpoint" }),
+      async compact({ messages }) {
+        assert.equal(JSON.stringify(messages).split("q7FdT2Mz".repeat(685)).length, 6);
+        return {
+          state: { version: "responses-compaction-v2", binding: "provider", itemId: "id", encryptedContent: "opaque" },
+          usage: compactionSampleUsage,
+        };
+      },
+    },
+  };
+  const prepare = (automaticReview: boolean) =>
+    new ContextEngine().prepare(attempt, view, "next", {
+      context: { ...context, automaticReview },
+      modelId: "provider",
+      settingsRevision: 1,
+      async claim(id) {
+        claims.push(id);
+      },
+    });
+  const manual = await prepare(false);
+  assert.ok(manual.inputTokens < 6_000);
+  assert.equal(claims.length, 0);
+  const automatic = await prepare(true);
+  assert.equal(automatic.messages[0]?.content, "opaque checkpoint");
+  assert.equal(claims.length, 1);
+  assert.equal(visible[0], visible[1]);
+  const change = Object.values((await session.load()).view.contextChanges)[0]!;
+  assert.ok(change.trigger!.inputTokens >= 18_000);
+  assert.equal(change.outcome, "completed");
+});
+
+test("each paid compaction batch settles once even when the last request fails before checkpoint installation", async () => {
+  const { session, view } = await recordedPageReads(Array(15).fill("q7FdT2Mz".repeat(685)));
+  const attempt = session.forTurnAttempt("turn-1", 1);
+  const claims: string[] = [];
+  let writes = 0;
+  attempt.commitContextCheckpoint = async () => {
+    writes++;
+    throw new Error("partial checkpoint");
+  };
+  await assert.rejects(
+    new ContextEngine().prepare(attempt, view, "next", {
+      modelId: "provider",
+      settingsRevision: 1,
+      async claim(id) {
+        claims.push(id);
+      },
+      context: {
+        generation: {
+          instructionDigest: "i",
+          workspaceDigest: "w",
+          toolCatalogDigest: "t",
+          compactorVersion: "current",
+          remoteBinding: "provider",
+        },
+        loadCheckpoint: () => null,
+        model: new MockLanguageModelV4(),
+        limits: { contextWindow: 20_000, maxOutputTokens: 2000 },
+        remoteCompaction: {
+          binding: "provider",
+          message: (state) => ({ role: "assistant", content: state.itemId }),
+          async compact() {
+            if (claims.length === 3) throw new Error("third batch failed");
+            return {
+              state: {
+                version: "responses-compaction-v2",
+                binding: "provider",
+                itemId: "cmp" + claims.length,
+                encryptedContent: "opaque" + claims.length,
+              },
+              usage: compactionSampleUsage,
+            };
+          },
+        },
+      },
+    }),
+    /third batch failed/,
+  );
+  const latest = (await session.load()).view;
+  assert.equal(writes, 0);
+  assert.equal(new Set(claims).size, 3);
+  assert.deepEqual(
+    claims.map((id) => latest.modelRuns[id]?.outcome),
+    ["completed", "completed", "failed"],
+  );
+  assert.deepEqual(
+    Object.values(latest.contextChanges).map((change) => change.outcome),
+    ["failed"],
+  );
+  assert.deepEqual(latest.usage.total, {
+    inputTokens: 200,
+    outputTokens: 40,
+    cacheReadTokens: 10,
+    cacheWriteTokens: 14,
+    reasoningTokens: 6,
+  });
+  assert.deepEqual(
+    sessionModelHistory(latest).map((item) => item.digest),
+    sessionModelHistory(view).map((item) => item.digest),
+  );
+});
+
+test("repeated web reads keep the journal and review evidence intact across cold tool recovery", async () => {
+  const { session, view } = await recordedPageReads(["original evidence", "original evidence", "corrected evidence"]);
+  const history = sessionModelHistory(view);
+  const firstRead = history.find((item) => item.source === "model")!;
+  const generation = {
+    instructionDigest: "i",
+    workspaceDigest: "w",
+    toolCatalogDigest: "t",
+    compactorVersion: "current",
+  };
+  const context: SessionModelContext = {
+    generation,
+    model: new MockLanguageModelV4(),
+    limits: { contextWindow: 12_000, maxOutputTokens: 1_000 },
+    // An otherwise valid checkpoint from a different projection must not hide the first full result.
+    loadCheckpoint: () => ({
+      ...generation,
+      compactorVersion: "previous",
+      revision: 1,
+      sourceHistoryRevision: view.position,
+      sourceHistoryDigest: historyPrefixDigest(history, firstRead.id)!,
+      coveredThroughMessageId: firstRead.id,
+      state: { version: "runtime-context-v1", summary: "stale" },
+    }),
+  };
+  const engine = new ContextEngine();
+  const { messages } = await engine.prepare(session.forTurnAttempt("turn-1", 1), view, "next", {
+    context,
+    modelId: "provider",
+    settingsRevision: 1,
+    async claim() {
+      assert.fail("unexpected sample");
+    },
+  });
+  const cold = await new ContextEngine().messagesForTools("next", async () => ({ view, context }));
+  assert.deepEqual(cold, messages);
+  assert.equal(messages.filter((m) => m.role === "tool").length, 3);
+  assert.equal(JSON.stringify(messages).split("original evidence").length, 2);
+  assert.match(JSON.stringify(messages), /corrected evidence/);
+  assert.equal(JSON.stringify(await collectTranscript(sessionModelHistory(view))).split("original evidence").length, 3);
+  assert.equal((await session.load()).position, view.position);
+});
+
 test("a provider outcome ending a step continues and preserves its native position after text", async () => {
   const { run, call, result, text } = await providerRound();
   const view = await run(0, [call, text, result]);
@@ -1813,6 +2344,53 @@ test("a deferred provider call receives a single result in the later SDK respons
   assert.match(JSON.stringify(messages[2]), /tool-result/);
   assert.equal(JSON.stringify(messages).split("sdk output").length, 2);
   assert.deepEqual(Object.keys(settled.effects), []);
+});
+
+test("a checkpoint cannot split a deferred receipt from its issuer when a second call stays open", async () => {
+  const { session, run, call, result } = await providerRound();
+  await run(0, [call], true);
+  const view = await run(1, [result, { ...call, toolCallId: "pending" }], true);
+  assert.deepEqual([...pendingProviderCallIds(view, "turn-1")], ["pending"]);
+  const engine = new ContextEngine();
+  const { messages } = await engine.prepare(session.forTurnAttempt("turn-1", 1), view, "next", {
+    modelId: "provider",
+    settingsRevision: 1,
+    async claim() {},
+    context: {
+      loadCheckpoint: () => null,
+      model: new MockLanguageModelV4(),
+      limits: { contextWindow: 12_000, maxOutputTokens: 1_000, autoCompactTokenLimit: 100 },
+      generation: {
+        instructionDigest: "i",
+        toolCatalogDigest: "t",
+        workspaceDigest: "w",
+        compactorVersion: "v",
+        remoteBinding: "provider",
+      },
+      remoteCompaction: {
+        binding: "provider",
+        async compact({ messages }) {
+          assert.deepEqual(
+            messages.map((m) => m.role),
+            ["user"],
+          );
+          return {
+            state: {
+              version: "responses-compaction-v2",
+              binding: "provider",
+              itemId: "cmp",
+              encryptedContent: "sealed",
+            },
+            usage: compactionSampleUsage,
+          };
+        },
+        message: () => ({ role: "assistant", content: [{ type: "custom", kind: "openai.compaction" }] }),
+      },
+    },
+  });
+  const original = await projectSessionModelMessages(view);
+  assert.deepEqual(messages.slice(1), original.slice(1));
+  assert.equal((await session.load()).view.calls.pending?.status, "requested");
 });
 
 test("a provider result cannot settle an unknown, duplicate or unrelated call", async () => {
@@ -1946,86 +2524,129 @@ for (const arrival of ["queued", "preparation", "sampling", "unanswered approval
     assert.equal((await session.load()).view.deliveries.steer?.status, "consumed");
   });
 
+async function pendingApprovalBatch(sibling: "none" | "approval" | "permission-grant") {
+  const batch = sibling !== "none";
+  const session = new StoredRuntimeSession("s", new MemoryJournal());
+  const at = new Date().toISOString(),
+    principal = { type: "user" as const, id: "u" };
+  await session.transition({ at, commitId: "start" }, (view) =>
+    admitAndReceive(view, { turnId: "turn-1", delivery: { deliveryId: "opening", principal, parts: [] } }),
+  );
+  const writer = execution(session);
+  await writer.beginModelRun({ stepNumber: 0, settingsRevision: 1, modelId: "model" });
+  await writer.recordModelRun({
+    finishReason: "tool-calls",
+    outcome: "completed",
+    stepNumber: 0,
+    parts: (batch ? ["a", "b"] : ["a"]).map((callId, ordinal) => ({
+      type: "call",
+      call: {
+        name: callId === "b" && sibling === "permission-grant" ? "request_permissions" : "bash",
+        callId,
+        input:
+          callId === "b" && sibling === "permission-grant"
+            ? { permissions: { file_system: { write: ["/workspace/output.txt"] } }, reason: "Write" }
+            : {},
+        ordinal,
+      },
+    })),
+  });
+  const accept = () =>
+    session.respondToInteraction(
+      { interactionId: "approval-a", idempotencyKey: "accept", subjectRevision: 1, value: { optionId: "accept" } },
+      { principal },
+    );
+  const invoked: string[] = [];
+  let inject = false;
+  const host = programTestHost({
+    async bindExecution() {
+      if (inject) {
+        inject = false;
+        await accept();
+      }
+      return { execution: writer };
+    },
+    async modelTransport() {
+      throw new Error("unexpected model");
+    },
+    async reconcileSyntheticEffect() {
+      throw new Error("unexpected reconcile");
+    },
+    async planSyntheticCall(callId) {
+      return {
+        execution: { callId, action: {}, authority: {}, effectClass: "write", operationId: callId, policy: "policy" },
+        decision:
+          callId === "b" && sibling === "permission-grant"
+            ? {
+                type: "permission-grant",
+                interactionId: "approval-b",
+                subjectRevision: 1,
+                request: canonicalPermissionGrantRequest("Write?"),
+              }
+            : {
+                type: "approval",
+                interactionId: "approval-" + callId,
+                subjectRevision: 1,
+                request: canonicalApprovalRequest("Run Bash?"),
+              },
+        effectInput: {},
+        async execute() {
+          invoked.push(callId);
+          return { callId, outcome: "completed", output: "ok", modelOutput: { type: "text", value: "ok" } };
+        },
+      };
+    },
+  });
+  const program = new TurnExecution(session, { turnId: "turn-1", attemptEpoch: 1 }, host);
+  await program.next();
+  return {
+    session,
+    program,
+    at,
+    principal,
+    invoked,
+    accept,
+    injectApproval: () => {
+      inject = true;
+    },
+  };
+}
+
+test("inspection retains a settled permission receipt while its sibling awaits approval", async () => {
+  const { session, principal } = await pendingApprovalBatch("permission-grant");
+  await session.respondToInteraction(
+    {
+      interactionId: "approval-b",
+      idempotencyKey: "ok",
+      subjectRevision: 1,
+      value: { optionId: "accept", data: { scope: "session" } },
+    },
+    { principal },
+  );
+  const { view } = await session.load();
+  assert.equal(driveKernel(view).type, "wait-interaction");
+  assert.equal(view.calls.b?.status, "settled");
+  assert.equal(view.calls.a?.status, "requested");
+  const messages = await projectSessionModelMessages(view);
+  assert.deepEqual(
+    messages.map((m) => m.role),
+    ["assistant", "tool", "user"],
+  );
+  assert.match(JSON.stringify(messages.at(-1)), /Execution approval records/);
+  const history = sessionModelHistory(view);
+  const receipt = (await collectTranscript(history)).at(-1);
+  assert.equal(receipt?.author, "host");
+  assert.deepEqual(await collectTranscript(history, history.length, history.at(-1)!.turnId), [receipt]);
+});
+
 for (const sibling of ["none", "approval", "permission-grant"] as const)
   test("steering yields to accepted approval at the journal boundary, sibling=" + sibling, async () => {
+    const { session, program, at, principal, invoked, accept, injectApproval } = await pendingApprovalBatch(sibling);
     const batch = sibling !== "none";
-    const session = new StoredRuntimeSession("s", new MemoryJournal());
-    const at = new Date().toISOString(),
-      principal = { type: "user" as const, id: "u" };
-    await session.transition({ at, commitId: "start" }, (view) =>
-      admitAndReceive(view, { turnId: "turn-1", delivery: { deliveryId: "opening", principal, parts: [] } }),
-    );
-    const writer = execution(session);
-    await writer.beginModelRun({ stepNumber: 0, settingsRevision: 1, modelId: "model" });
-    await writer.recordModelRun({
-      finishReason: "tool-calls",
-      outcome: "completed",
-      stepNumber: 0,
-      parts: (batch ? ["a", "b"] : ["a"]).map((callId, ordinal) => ({
-        type: "call",
-        call: {
-          name: callId === "b" && sibling === "permission-grant" ? "request_permissions" : "bash",
-          callId,
-          input:
-            callId === "b" && sibling === "permission-grant"
-              ? { permissions: { file_system: { write: ["/workspace/output.txt"] } }, reason: "Write" }
-              : {},
-          ordinal,
-        },
-      })),
-    });
-    const accept = () =>
-      session.respondToInteraction(
-        { interactionId: "approval-a", idempotencyKey: "accept", subjectRevision: 1, value: { optionId: "accept" } },
-        { principal },
-      );
-    const invoked: string[] = [];
-    let inject = false;
-    const host = programTestHost({
-      async bindExecution() {
-        if (inject) {
-          inject = false;
-          await accept();
-        }
-        return { execution: writer };
-      },
-      async modelTransport() {
-        throw new Error("unexpected model");
-      },
-      async reconcileSyntheticEffect() {
-        throw new Error("unexpected reconcile");
-      },
-      async planSyntheticCall(callId) {
-        return {
-          execution: { callId, action: {}, authority: {}, effectClass: "write", operationId: callId, policy: "policy" },
-          decision:
-            callId === "b" && sibling === "permission-grant"
-              ? {
-                  type: "permission-grant",
-                  interactionId: "approval-b",
-                  subjectRevision: 1,
-                  request: canonicalPermissionGrantRequest("Write?"),
-                }
-              : {
-                  type: "approval",
-                  interactionId: "approval-" + callId,
-                  subjectRevision: 1,
-                  request: canonicalApprovalRequest("Run Bash?"),
-                },
-          effectInput: {},
-          async execute() {
-            invoked.push(callId);
-            return { callId, outcome: "completed", output: "ok", modelOutput: { type: "text", value: "ok" } };
-          },
-        };
-      },
-    });
-    const program = new TurnExecution(session, { turnId: "turn-1", attemptEpoch: 1 }, host);
-    await program.next();
     if (batch) {
       await accept();
       assert.equal(driveKernel((await session.load()).view).type, "wait-interaction");
-    } else inject = true;
+    } else injectApproval();
     await session.transition({ at, commitId: "steering" }, (view) =>
       admitTurnInput(view, {
         turnId: "turn-1",

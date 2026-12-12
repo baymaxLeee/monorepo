@@ -2,7 +2,7 @@
  * Only the active physical owner can admit a step across a boundary.
  * The kernel drains deliveries and answers from the Session journal.
  */
-import type { ModelMessage, UIMessageChunk } from "ai";
+import type { UIMessageChunk } from "ai";
 
 import type { ReadExecPolicyRules } from "../../agent/exec-policy-rules.js";
 import { ContextEngine } from "../../context/engine/context-engine.js";
@@ -16,14 +16,13 @@ import type { SessionView } from "../../protocol/session-projection/tables.js";
 import { ModelCatalog } from "../../tools/core/loadout.js";
 import { OperationRegistry } from "../../tools/executed-tool-calls.js";
 import { createModelApprovalReviewer } from "../../tools/guardian/reviewer.js";
-import { collectTranscript } from "../../tools/guardian/transcript.js";
 import { reviewNetworkConnection } from "../../tools/network-approval.js";
 import { createExecutionPlane, type ExecutionPlaneSettings } from "../../tools/orchestrator.js";
-import { ToolRegistryHost } from "../../tools/registry.js";
+import { ToolRegistryHost, type ToolRegistryHostInput } from "../../tools/registry.js";
 import type { AgentToolRouter } from "../../tools/router.js";
 import type { TurnServices } from "../../unified-exec/turn-services.js";
 import { callPolicySettingsRevision, executionPolicyRevision } from "../contract.js";
-import { prepareModelCall, type ModelProvider } from "../model-port/call/call.js";
+import { prepareModelCall, prepareModelContext, type ModelProvider } from "../model-port/call/call.js";
 import { permissionProfileIdForAuthorizationMode } from "../policy/authorization-mode.js";
 import type { SessionCommitPublisher } from "../session-events/session-publisher.js";
 import {
@@ -48,11 +47,7 @@ export interface SessionRuntimeHost extends AsyncDisposable, ModelProvider {
   readonly workspaceAttached: boolean;
   workspaceDigest(): Promise<string> | string;
   environment(revision: number | undefined): Promise<ExecutionEnvironment> | ExecutionEnvironment;
-  executionOptions(input: {
-    readonly callId: string;
-    readonly messages: readonly ModelMessage[];
-    readonly signal?: AbortSignal;
-  }): Record<string, unknown>;
+  executionOptions: ToolRegistryHostInput["executionOptions"];
   saveBoundary(input: { modelRunId?: string; binding: ContextProjectionBinding }): Promise<void> | void;
   park(binding: ContextProjectionBinding): Promise<boolean>;
   attachedWaitStarted?(): void;
@@ -90,7 +85,26 @@ export class ActiveTurn implements SessionHostPorts {
           claim: (modelRunId) => this.#claim(modelRunId),
         });
       },
-      async () => collectTranscript((await session.load()).view, host.fileOptions(signal), await host.loadCheckpoint()),
+      async (request, deadline) => {
+        const { view } = await session.load();
+        const { modelId, settingsRevision } = host.currentModel;
+        const catalog = await this.#catalog.project(view);
+        const generation = await this.#boundary(view.position, view, catalog.digest);
+        const context = prepareModelContext({
+          provider: host,
+          catalog,
+          generation,
+          signal: deadline,
+          currentGeneration: () => this.#boundary(view.position),
+        });
+        return this.contextEngine.prepareReview(
+          session.forTurnAttempt(owner.turnId, owner.attemptEpoch),
+          view,
+          request,
+          { modelId, settingsRevision, context, claim: (id) => this.#claim(id, view.position) },
+          deadline,
+        );
+      },
       () => signal,
     );
     this.executionPlane = createExecutionPlane(
@@ -100,6 +114,7 @@ export class ActiveTurn implements SessionHostPorts {
     );
     this.#catalog = new ModelCatalog(host.frozenCatalog);
     this.executionHost = new ToolRegistryHost({
+      publishChunk,
       catalog: this.#catalog,
       invocation: this.executionPlane.tools,
       operations: new OperationRegistry(session.sessionId, session.operationStore),

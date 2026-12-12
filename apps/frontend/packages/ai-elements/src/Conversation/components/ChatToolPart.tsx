@@ -9,7 +9,7 @@ import type {
   InteractionResponsePresentationState,
 } from "../hooks/useInteractionResponseController";
 import { parseAskUserInput } from "../lib/ask-user";
-import { isClientTool, toolUiKind } from "../lib/conversation-messages";
+import { isClientTool, toolSettled, toolUiKind } from "../lib/conversation-messages";
 import { parseToolOutcome } from "../lib/tool-outcome";
 import { AskUserAnsweredCard } from "./AskUserAnsweredCard";
 import { AskUserToolCard } from "./AskUserToolCard";
@@ -17,6 +17,7 @@ import { ChatSearchResults, searchResultKind } from "./ChatSearchResults";
 import { ChatSubagents } from "./ChatSubagents";
 import { ChatTerminalTool } from "./ChatTerminalTool";
 import { MCPAppView, readMCPAppView } from "./MCPAppView";
+import { MCPToolProgress, readMCPProgress } from "./MCPToolProgress";
 import { useToolDisclosure } from "./useToolDisclosure";
 
 export function ChatToolPart({
@@ -126,12 +127,14 @@ export function ChatToolPart({
   }
 
   const app = readMCPAppView(part);
-  const outputErrorReason = parseToolOutputError(output);
+  const outcome = parseToolOutcome(output);
+  const progress = readMCPProgress(part, outcome);
+  const outputErrorReason = outcome?.ok === false ? outcome.error.message : null;
   const askUserInput =
     kind === "ask-user" && toolName === "ask_user" && !part.providerExecuted && isClientTool(part)
       ? parseAskUserInput(input)
       : null;
-  const hasError = part.state === "output-error" || outputErrorReason != null;
+  const hasError = part.state === "output-error" || outputErrorReason !== null;
   return (
     <>
       {app && <MCPAppView key={part.toolCallId} view={app} />}
@@ -181,15 +184,13 @@ export function ChatToolPart({
               {errorText?.trim() || outputErrorReason || "工具调用失败，未返回错误详情。"}
             </div>
           ) : null}
-          {kind === "ask-user" ? null : (
+          {progress ? (
+            <MCPToolProgress {...progress} />
+          ) : kind === "ask-user" ? null : (
             <>
-              {askUserInput == null && input !== undefined ? <ToolJsonBlock value={input} /> : null}
-              {askUserInput == null && input === undefined && rawInput !== undefined ? (
-                <ToolJsonBlock value={{ rawInput }} />
-              ) : null}
-              {askUserInput == null && output !== undefined ? (
-                <ToolJsonBlock value={app ? app.resultFields : output} />
-              ) : null}
+              {input !== undefined ? <ToolJsonBlock value={input} /> : null}
+              {input === undefined && rawInput !== undefined ? <ToolJsonBlock value={{ rawInput }} /> : null}
+              {output !== undefined ? <ToolJsonBlock value={app ? app.resultFields : output} /> : null}
             </>
           )}
         </ToolContent>
@@ -238,19 +239,6 @@ function ChatToolDisclosure({
 }) {
   const disclosure = useToolDisclosure(settled || toolSettled(part));
   return <Tool {...disclosure}>{children}</Tool>;
-}
-
-function toolSettled(part: ChatToolPartValue) {
-  return (
-    part.state === "output-error" ||
-    part.state === "output-denied" ||
-    (part.state === "output-available" && !part.preliminary)
-  );
-}
-
-function parseToolOutputError(output: unknown): string | null {
-  const outcome = parseToolOutcome(output);
-  return outcome && outcome.ok === false ? outcome.error.message : null;
 }
 
 function compactRawInput(rawInput: unknown) {

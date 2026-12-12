@@ -1,18 +1,6 @@
-import { ChatComposerControls, ExecutionPolicy, type AuthorizationMode } from "@repo/ai-elements/conversation";
+import { ChatComposerControls } from "@repo/ai-elements/conversation";
 import type { ModelProvider } from "@repo/api/ai-gateway";
 import type { ReasoningEffort } from "@repo/api/chat";
-
-export function NewConversationStartControls({
-  authorizationMode,
-  onChange,
-  disabled,
-}: {
-  authorizationMode: AuthorizationMode;
-  onChange: (value: AuthorizationMode) => void;
-  disabled?: boolean;
-}) {
-  return <ExecutionPolicy value={authorizationMode} onChange={onChange} disabled={disabled} />;
-}
 
 export function NewConversationEndControls({
   models,

@@ -3,6 +3,35 @@
 Follow the current [Agent Runtime decision](../../docs/ADR/agent-runtime.md). This
 portable package is consumed by Runtime server and the Electron utility process.
 
+## AI SDK evolution and technology choices
+
+Evaluate Vercel AI SDK and related packages in this order. Each choice must
+preserve the higher priorities.
+
+1. **Correct end state.** Define the expected outcome first. Verify that
+   user-visible results, durable facts and side effects agree after success,
+   failure, cancellation and recovery.
+2. **Sound architecture.** Identify who decides, who commits state and who
+   executes each effect. Keep one authoritative path across Cloud and Desktop.
+3. **Improve the existing design.** Show a concrete gain in capability,
+   maintainability, reliability or efficiency on a real workload.
+
+Decide dependency upgrades and architectural changes separately. Never
+refactor just to upgrade, try a new API or follow an official example. Prefer
+official primitives when they solve the problem within existing boundaries.
+For example, the SDK can validate messages while the Runtime decides when to
+compact history and which checkpoint to commit.
+
+When an official capability or design could reshape the architecture, compare
+the current design, incremental adoption and a redesign against the same
+scenarios, including failure and recovery. If the evidence confirms a
+fundamental architectural improvement, **you must refactor the affected path
+in place**. Apply the design even when only part of the SDK implementation
+fits. Migrate consumers, contracts, tests and documentation together and
+remove the superseded path.
+
+## Runtime boundaries
+
 - Apply the [source trace](../../.agents/skills/refactor/SKILL.md#core-runtime-源码核验)
   before lifecycle changes or review. `runSessionLoop` admits queued Turns or requests recovery. `SessionExecution.next` waits for committed observations.
   `driveKernel` selects the next step from the Session projection. Check the

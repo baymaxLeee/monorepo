@@ -1,22 +1,12 @@
-import type { RuntimeTokenUsage } from "../../context/usage.js";
-import { runtimeTokenUsage } from "../../context/usage.js";
+import type { LanguageModelUsage } from "ai";
+
 import type { RuntimeTurnAttemptSession, StoredRuntimeSession } from "../../execution/session/session.js";
 import type { RuntimeTurnAttemptOwnership } from "../../hosts/fenced/storage.js";
 import { canonicalDigest } from "../../protocol/canonical.js";
-import type { Usage } from "../../protocol/session-events/envelope.js";
 import type { ApprovalReviewRequest } from "../../tools/guardian/reviewer.js";
-import { errorInfo, modelRunSettledFacts } from "../facts.js";
+import { errorInfo, modelRunSettledFacts, usageOf } from "../facts.js";
 import { fact, transition } from "./commit.js";
 import { failChange, settleContextModelRun, startChange, startContextModelRun } from "./context-changes.js";
-
-function usage(value: RuntimeTokenUsage): Usage {
-  return {
-    inputTokens: value.inputTokens ?? 0,
-    outputTokens: value.outputTokens ?? 0,
-    cacheReadTokens: value.cachedInputTokens ?? 0,
-    cacheWriteTokens: 0,
-  };
-}
 
 /** Shared owner for every provider call used to build a context checkpoint. */
 export class RuntimeContextChangeExecution {
@@ -30,7 +20,7 @@ export class RuntimeContextChangeExecution {
     },
   ) {}
 
-  async runModel<T extends { readonly usage: RuntimeTokenUsage }>(input: {
+  async runModel<T extends { readonly usage: LanguageModelUsage }>(input: {
     readonly modelId: string;
     readonly settingsRevision: number;
     claim(modelRunId: string): Promise<void>;
@@ -82,7 +72,7 @@ export class RuntimeContextChangeExecution {
         view.modelRuns[modelRunId]?.status === "settled"
           ? { replayOf: modelRunId }
           : transition([
-              ...settleContextModelRun({ modelRunId, usage: usage(result.usage) }),
+              ...settleContextModelRun({ modelRunId, usage: usageOf(result.usage) }),
               ...(this.options.kind === "policy-review"
                 ? [
                     fact("context.settled", {
@@ -125,8 +115,19 @@ export class RuntimeContextChangeExecution {
   }
 }
 
+export function policyReviewId(turnId: string, request: ApprovalReviewRequest) {
+  return `policy-review_${canonicalDigest({
+    action: request.action,
+    callId: request.toolCallId,
+    category: request.category,
+    policyRevision: request.action.policyRevision,
+    reason: request.reason,
+    turnId,
+  })}`;
+}
+
 /** The single durable admission path for an approval-review provider call. */
-export async function runTrackedPolicyReview<T extends { readonly usage: unknown }>(
+export async function runTrackedPolicyReview<T extends { readonly usage: LanguageModelUsage }>(
   session: StoredRuntimeSession,
   owner: RuntimeTurnAttemptOwnership,
   input: {
@@ -137,28 +138,12 @@ export async function runTrackedPolicyReview<T extends { readonly usage: unknown
     invoke(): Promise<T>;
   },
 ): Promise<T> {
-  const changeId = `policy-review_${canonicalDigest({
-    action: input.request.action,
-    callId: input.request.toolCallId,
-    category: input.request.category,
-    policyRevision: input.request.action.policyRevision,
-    reason: input.request.reason,
-    turnId: owner.turnId,
-  })}`;
+  const changeId = policyReviewId(owner.turnId, input.request);
   const context = new RuntimeContextChangeExecution(
     session.forTurnAttempt(owner.turnId, owner.attemptEpoch),
     changeId,
     owner.turnId,
     { kind: "policy-review" },
   );
-  const tracked = await context.runModel({
-    modelId: input.modelId,
-    settingsRevision: input.settingsRevision,
-    claim: (modelRunId) => input.claim(modelRunId),
-    invoke: async () => {
-      const value = await input.invoke();
-      return { usage: runtimeTokenUsage(value.usage), value };
-    },
-  });
-  return tracked.value;
+  return context.runModel(input);
 }

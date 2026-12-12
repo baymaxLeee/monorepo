@@ -1,5 +1,5 @@
 import type { LanguageModelV4 } from "@ai-sdk/provider";
-import { streamText, wrapLanguageModel } from "ai";
+import { streamText, wrapLanguageModel, type LanguageModelUsage } from "ai";
 import { z } from "zod";
 
 import type { ModelStreamRetryPolicy } from "../../execution/model-port/call/retry.js";
@@ -7,12 +7,10 @@ import { summaryText } from "../../harness/compaction.js";
 import { resolveContextWindow, type ModelContextLimits } from "../budget.js";
 import { isContextWindowExceeded } from "../overflow.js";
 import { estimateTextTokens } from "../token-estimate.js";
-import {
-  addRuntimeTokenUsage,
-  EMPTY_RUNTIME_TOKEN_USAGE,
-  runtimeTokenUsage,
-  type RuntimeTokenUsage,
-} from "../usage.js";
+
+export type RunCompactionModel = <T extends { readonly usage: LanguageModelUsage }>(
+  invoke: () => Promise<T>,
+) => Promise<T>;
 
 export interface ContextCompactionEvent {
   state: "started" | "completed";
@@ -118,10 +116,9 @@ export async function compactTranscript(input: {
   transcript: string[];
   previous?: RuntimeCompactionState | null;
   signal?: AbortSignal;
-  onUsage?: (usage: RuntimeTokenUsage) => void;
   retry?: ModelStreamRetryPolicy;
-  runModel: <T extends { readonly usage: RuntimeTokenUsage }>(invoke: () => Promise<T>) => Promise<T>;
-}): Promise<{ state: RuntimeCompactionState; usage: RuntimeTokenUsage }> {
+  runModel: RunCompactionModel;
+}): Promise<RuntimeCompactionState> {
   const window = resolveContextWindow(input.limits);
   const model = input.retry
     ? wrapLanguageModel({ model: input.model, middleware: input.retry.middleware })
@@ -132,7 +129,6 @@ export async function compactTranscript(input: {
   );
   const inputBudget = Math.max(512, input.limits.contextWindow - maxOutputTokens - COMPACTION_PROMPT_OVERHEAD_TOKENS);
   let state = input.previous;
-  let usage = EMPTY_RUNTIME_TOKEN_USAGE;
   const messages = input.transcript.map(escapePromptData);
   let cursor: CompactionCursor = { messageIndex: 0, offset: 0 };
   while (cursor.messageIndex < messages.length) {
@@ -156,7 +152,7 @@ export async function compactTranscript(input: {
         result.usage,
         result.finishReason,
       ]);
-      return { text: summaryText(messages, finish), usage: runtimeTokenUsage(modelUsage) };
+      return { text: summaryText(messages, finish), usage: modelUsage };
     };
     let sampled: Awaited<ReturnType<typeof sample>>;
     try {
@@ -173,12 +169,9 @@ export async function compactTranscript(input: {
     const summary = sampled.text;
     if (estimateTextTokens(summary) > window.summaryMaxTokens)
       throw new Error("Summarization exceeded the available context budget");
-    const batchUsage = sampled.usage;
-    usage = addRuntimeTokenUsage(usage, batchUsage);
-    input.onUsage?.(batchUsage);
     state = { version: COMPACTION_STATE_VERSION, summary };
     cursor = batch.next;
   }
   if (!state) throw new Error("context compaction received no messages");
-  return { state, usage };
+  return state;
 }

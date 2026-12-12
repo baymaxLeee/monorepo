@@ -136,6 +136,57 @@ test.each([false, true])("AI SDK title notification updates an automatic title o
   });
 });
 
+test.each([false, true])(
+  "MCP snapshots update one SDK tool part without resuming or rendering the owner (dynamic=%s)",
+  async (dynamic) => {
+    const view = await mount();
+    const chat = view.result.current.chat;
+    let sent: Promise<void>;
+    await act(async () => {
+      sent = chat.sendMessage({ text: "查询资料" });
+    });
+    const toolCallId = "lookup";
+    const toolMetadata = { agent: { execution: "inline", source: "mcp" } };
+    await chunk({ type: "start", messageId: "assistant" });
+    await chunk({
+      type: "tool-input-available",
+      toolName: "mcp__library__read",
+      toolCallId,
+      input: {},
+      toolMetadata,
+      dynamic,
+    });
+    view.renders.mockClear();
+    for (const progress of [0, 1, 2]) {
+      const output = { ok: true, status: "running", progress: { progress, total: 2, message: `读取 ${progress}` } };
+      await chunk({ type: "tool-output-available", toolCallId, preliminary: true, output });
+      expect(chat.messages.at(-1)?.parts).toEqual([
+        expect.objectContaining({ toolCallId, toolMetadata, state: "output-available", preliminary: true, output }),
+      ]);
+      expect(chat.status).toBe("streaming");
+      expect(mocks.send).toHaveBeenCalledOnce();
+      expect(mocks.fetch).toHaveBeenCalledOnce();
+      expect(mocks.reconnect).not.toHaveBeenCalled();
+      expect(mocks.respond).not.toHaveBeenCalled();
+    }
+    expect(view.renders).not.toHaveBeenCalled();
+    const result = { ok: true, status: "completed", data: { content: [] } };
+    await chunk({ type: "tool-output-available", toolCallId, output: result });
+    const parts = chat.messages.at(-1)?.parts;
+    expect(parts).toEqual([expect.objectContaining({ toolCallId, state: "output-available", output: result })]);
+    expect(parts?.[0]).not.toMatchObject({ preliminary: true });
+    await chunk({ type: "finish", finishReason: "stop" });
+    await act(async () => {
+      mocks.controller!.close();
+      await sent!;
+    });
+    expect(chat.status).toBe("ready");
+    expect(mocks.send).toHaveBeenCalledOnce();
+    expect(mocks.reconnect).not.toHaveBeenCalled();
+    expect(mocks.respond).not.toHaveBeenCalled();
+  },
+);
+
 test("real SDK text deltas update the Chat instance without rendering its owner", async () => {
   const view = await mount();
   const chat = view.result.current.chat;

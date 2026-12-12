@@ -1,4 +1,5 @@
 import { type Chat, useChat } from "@ai-sdk/react";
+import { replaceEqualDeep } from "@tanstack/react-query";
 import { isToolUIPart } from "ai";
 import { type ComponentProps, type Ref, memo, useDeferredValue, useEffect, useMemo, useRef } from "react";
 
@@ -38,7 +39,7 @@ function steeringIds(message: ChatUIMessage) {
 
 function addSteeringIds(previous: ReadonlySet<string>, message: ChatUIMessage): ReadonlySet<string> {
   const ids = steeringIds(message);
-  if (ids.length === 0 || ids.every((id) => previous.has(id))) return previous;
+  if (ids.every((id) => previous.has(id))) return previous;
   const next = new Set(previous);
   ids.forEach((id) => next.add(id));
   return next;
@@ -57,7 +58,8 @@ function countMessageCanvasCompletions(message: ChatUIMessage) {
           part.type === "tool-generate_canvas_nodes" ||
           part.type === "tool-update_canvas_node") &&
         "state" in part &&
-        part.state === "output-available",
+        part.state === "output-available" &&
+        !part.preliminary,
     ).length;
     canvasCompletionCountByMessage.set(message, count);
   }
@@ -99,7 +101,12 @@ export const ChatStreamContent = memo(function ChatStreamContent({
   // render on every delta, leaving the visible tool card stale until input ends.
   const transcript = hasStreamingToolInput(messages) ? liveTranscript : deferredTranscript;
   const projectActivePlan = useMemo(
-    () => createSnapshotTailProjection<ChatUIMessage, ActiveTodoList | null>(null, extendActivePlan),
+    () =>
+      createSnapshotTailProjection<ChatUIMessage, ActiveTodoList | null>(
+        null,
+        extendActivePlan,
+        (previous, next) => replaceEqualDeep(previous, next) === previous,
+      ),
     [],
   );
   const activePlan = projectActivePlan(transcript.messages);
@@ -147,7 +154,7 @@ export const ChatStreamContent = memo(function ChatStreamContent({
   }, [status, onStatusChange]);
   useEffect(() => {
     onActivePlanChange?.(activePlan);
-  }, [activePlan?.revision, onActivePlanChange]);
+  }, [activePlan, onActivePlanChange]);
   useEffect(() => {
     pendingInputsDeliveredCallback.current?.(deliveredSteeringIds);
   }, [deliveredSteeringIds]);

@@ -195,7 +195,9 @@ flowchart LR
 | `output-error`                           | SDK 执行/输入/协议错误或取消收口；展示可理解原因                       |
 | `output-denied`                          | 工具被拒绝；保留拒绝事实，不伪造成功 output                            |
 
-`preliminary` 描述工具输出是否终态，业务 ToolOutcome 描述业务结果和进度。两者不能互相取代。异步工具每次 yield 是当前快照；需要累计的 stdout、文件列表或子任务结果由工具在该快照中表达，不在前端猜测拼接。
+`preliminary` 描述工具输出是否终态，业务 ToolOutcome 描述业务结果和进度。两者不能互相取代。[共享执行器](../../packages/agent-runtime/src/tools/registry.ts)把流式工具的 running 快照和 MCP 请求进度发布为同一 toolCallId 的 `tool-output-available`，标记 `preliminary: true`。SDK 遍历流式工具时也会先交出最后一个值，只有 journal 结算才发布终态。进度不写入模型历史，不触发续跑。需要累计的 stdout、文件列表或子任务结果由工具在当前快照中表达。
+
+Chat 按 `toolMetadata.agent.source` 识别 MCP，在同一工具行展示 running 快照内的 `progress`、可选的 `total` 和 `message`。进度达到总量时仍由 `preliminary` 决定是否等待。中间快照不会替换已确认计划、标记交付完成、刷新 Canvas 或挂载 MCP App。AI SDK 首次发布的工作消息仍可能原地变化，渲染投影为未结束的工具、流式文本和推理保留浅快照，已完成的内容继续复用。
 
 应用 ToolOutcome 继续承载 domain data、partial/blocked/failed 等业务事实； `toModelOutput` 控制给模型的表示。不能用 ToolOutcome 吞掉 Abort、审批拒绝或原生输入错误，也不能把 SDK `toolSearch` 的原生协议结果套入业务 envelope。
 
@@ -379,7 +381,7 @@ Runtime 不保存 active run 的累计原生 SSE。`GET /conversations/{id}/stre
 | 合成流 | 模型正文、额外 source、file、持久 data 和 metadata 全部在最终 journal 中；瞬时通知不进入 parts | [run](../../apps/backend/services/runtime/src/application/agent/runs/run.ts)、[SDK 回放测试](../../packages/agent-runtime/src/hosts/runtime/ui-message-stream.integration.test.ts)、[message schemas](../../apps/backend/services/runtime/src/application/agent/chat-ui-schema.ts) |
 | 历史一致性 | 流完成、刷新与恢复所得 parts/metadata 语义一致；custom/provider metadata 不被泛化删除 | [useConversationChat tests](../../apps/frontend/packages/ai-elements/src/Conversation/hooks/useConversationChat.test.tsx)、[UIMessage 投影测试](../../packages/agent-runtime/src/hosts/runtime/ui-message.node.test.ts) |
 | 动态工具 | static/dynamic 的输入流、providerExecuted、所有审批与输出状态；文字编码工具输入由 SDK 正确处理 | [Session execution tests](../../packages/agent-runtime/src/harness/session-machine/host-transitions.node.test.ts)；[ChatMessageView tests](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatMessageView.test.tsx) |
-| preliminary | 多次中间快照可更新；中间结果不显示完成、不触发续跑；最终结果后才结束；delegation acceptance/completion 不复用这条生命周期 | [ChatMessageView tests](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatMessageView.test.tsx) |
+| preliminary | 并发 MCP 快照独立更新，进度达到总量仍等待终态。中间结果不触发续跑。委派受理与完成按任务状态展示 | [消息](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatMessageView.test.tsx)、[虚拟列表](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatTranscript.test.tsx)、[SDK 订阅](../../apps/frontend/packages/ai-elements/src/Conversation/hooks/useConversationChat.test.tsx) |
 | delegation actor | spawn Call 立即终态回执；assignment/message/result framework 投影、mailbox/follow-up/QueueOnly、retry 与恢复保持一个 canonical child | [agent tool tests](../../packages/agent-runtime/src/tools/delegation/agent-tools.test.ts)、[framework message tests](../../packages/agent-runtime/src/agent/prompt.test.ts)、[子任务投递测试](../../apps/backend/services/runtime/src/application/agent/runs/delegation.test.ts) |
 | Interaction 恢复 | 人工回答与浏览器结果成功/失败；篡改名称、input、metadata、subject revision、重复 ID、伪造 server output 全部拒绝 | [Session runtime tests](../../apps/backend/services/runtime/src/application/session-runtime.test.ts)；[useConversationChat tests](../../apps/frontend/packages/ai-elements/src/Conversation/hooks/useConversationChat.test.tsx) |
 | 审批 | 允许、拒绝、重复点击、并发提交、reviewer 检查；拒绝不会执行工具 | [AI Elements transport test](../../apps/frontend/packages/ai-elements/src/AiChat/transport.test.tsx)、[执行与审批测试](../../packages/agent-runtime/src/tools/orchestrator.node.test.ts)、[Chat page tests](../../apps/frontend/packages/ai-elements/src/Conversation/pages/chat/Chat.test.tsx) |

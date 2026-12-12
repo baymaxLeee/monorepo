@@ -427,7 +427,18 @@ test("accepted request_permissions executes its grant after approval in the resp
 });
 
 test("client result admission settles its claimed Effect, Attempt and Call in one commit", async () => {
-  for (const failed of [false, true]) {
+  const action = { steps: [{ ref: "picker", action: "setValue", args: ["A"] }] };
+  const receipt = {
+    ok: true,
+    steps: [{ step: 0, ref: "picker", warning: "Ambiguous label" }],
+    appeared: [],
+    values: {},
+  };
+  for (const { name, input, data, failed } of [
+    { name: "snapshot", input: {}, data: [], failed: false },
+    { name: "snapshot", input: {}, data: [], failed: true },
+    { name: "act", input: action, data: receipt, failed: false },
+  ]) {
     const store = new MemoryStore();
     const session = new StoredRuntimeSession("session", store);
     await session.transition({ commitId: "open", at: "2026-12-02T00:00:00.000Z" }, () =>
@@ -439,8 +450,8 @@ test("client result admission settles its claimed Effect, Attempt and Call in on
         callRequested({
           callId: "client",
           owner: { turnId: "turn" },
-          capability: { kind: "tool", name: "snapshot" },
-          input: {},
+          capability: { kind: "tool", name },
+          input,
           catalogRevision: "catalog",
           executionOwner: "client",
           ordinal: 0,
@@ -478,10 +489,10 @@ test("client result admission settles its claimed Effect, Attempt and Call in on
       action: {},
       operationId: "client",
       policy: "policy",
-      effectClass: "read" as const,
+      effectClass: name === "act" ? ("write" as const) : ("read" as const),
     };
     const beforeAdmission = store.commits.length;
-    await execution.admitClientExecution({ ...plan, effectInput: {} });
+    await execution.admitClientExecution({ ...plan, effectInput: input });
     assert.equal(store.commits.length, beforeAdmission + 1);
     const before = (await session.load()).view;
     const interaction = Object.values(before.interactions)[0];
@@ -494,14 +505,23 @@ test("client result admission settles its claimed Effect, Attempt and Call in on
       value: {
         data: failed
           ? { ok: false, status: "failed", error: { message: "page closed" } }
-          : { ok: true, status: "completed", data: [] },
+          : { ok: true, status: "completed", data },
       },
     };
     const delivery = { principal: { type: "user" as const, id: "user" }, source: { channel: "test" } };
     const count = store.commits.length;
     await assert.rejects(
       session.respondToInteraction(
-        { ...response, value: { data: { ok: true, status: "completed", data: "invalid snapshot" } } },
+        {
+          ...response,
+          value: {
+            data: {
+              ok: true,
+              status: "completed",
+              data: name === "act" ? { ...receipt, steps: [{ ...receipt.steps[0], warning: 42 }] } : "invalid snapshot",
+            },
+          },
+        },
         delivery,
       ),
       /客户端工具响应无效/,
@@ -537,7 +557,7 @@ test("client result admission settles its claimed Effect, Attempt and Call in on
     assert.equal(after.calls.client?.outcome, failed ? "failed" : "completed");
     assert.deepEqual(
       after.calls.client?.modelOutput,
-      failed ? { type: "error-text", value: "page closed" } : { type: "json", value: [] },
+      failed ? { type: "error-text", value: "page closed" } : { type: "json", value: data },
     );
     assert.equal((await session.respondToInteraction(response, delivery)).type, "replayed");
     assert.equal(store.commits.length, count + 1);

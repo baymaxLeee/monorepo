@@ -9,6 +9,7 @@ import {
   type MCPAppResource,
   type ListToolsResult,
   type MCPClient,
+  type ProgressNotificationParams,
 } from "@ai-sdk/mcp";
 import type { JSONSchema7, JSONValue } from "@ai-sdk/provider";
 import { jsonSchema, type ToolResultOutput } from "@ai-sdk/provider-utils";
@@ -20,6 +21,7 @@ import { canonicalDigest } from "../protocol/canonical.js";
 import { isObject } from "../protocol/session-events/json.js";
 import { defineAgentTool } from "../tools/core/manifest.js";
 import { normalizeToolIssue, toolFailed } from "../tools/core/outcome.js";
+import type { RuntimeToolExecutionOptions } from "../tools/core/types.js";
 import type {
   AgentPluginContext,
   AgentPluginManifest,
@@ -326,7 +328,7 @@ export function loadMcpServer(
     const definition = dynamicTool({
       description: contribution.description,
       inputSchema: jsonSchema(normalizedInputSchema(contribution.inputSchema)),
-      execute: async (input, execution) => {
+      execute: async (input, execution: RuntimeToolExecutionOptions) => {
         const callSignal = execution.abortSignal ? AbortSignal.any([signal, execution.abortSignal]) : signal;
         callSignal.throwIfAborted();
         const client = await connect();
@@ -335,7 +337,20 @@ export function loadMcpServer(
         const result = await client.callTool({
           name: contribution.name,
           arguments: input as Record<string, unknown>,
-          options: { signal: callSignal },
+          options: {
+            signal: callSignal,
+            // SDK owns progress tokens, request cleanup and late-response filtering.
+            ...(execution.reportProgress && {
+              onProgress: ({ progress, total, message }: ProgressNotificationParams) => {
+                if (!callSignal.aborted)
+                  execution.reportProgress?.({
+                    progress,
+                    ...(total !== undefined && { total }),
+                    ...(message !== undefined && { message }),
+                  });
+              },
+            }),
+          },
         });
         if (result.isError) {
           const message = (Array.isArray(result.content) ? result.content : [])

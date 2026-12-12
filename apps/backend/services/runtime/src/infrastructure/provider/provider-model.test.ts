@@ -18,7 +18,7 @@ const provider = {
   contextWindow: 128_000,
   maxOutputTokens: 8_192,
 };
-const runCompactionModel: Parameters<typeof projectRuntimeContext>[0]["runCompactionModel"] = (invoke) => invoke();
+type RunCompactionModel = Parameters<typeof projectRuntimeContext>[0]["runCompactionModel"];
 
 test("rejects local and reserved provider addresses before fetch", async () => {
   await assert.rejects(assertPublicProviderUrl("http://localhost/v1"), /public host/);
@@ -461,17 +461,28 @@ test("normalizes Ark function_call added events that omit arguments", async () =
   }
 });
 
-test("Responses compaction checkpoints round-trip through the installed SDK and expire on model change", async (t) => {
+test("Responses compaction chains opaque batches through the installed SDK and expires on model change", async (t) => {
   const requests: Record<string, unknown>[] = [];
-  const compactItem = { type: "compaction", id: "cmp_1", encrypted_content: "sealed" };
+  const compactItem = (n: number) => ({ type: "compaction", id: "cmp_" + n, encrypted_content: "sealed_" + n });
   t.mock.method(globalThis, "fetch", async (_url: unknown, init?: RequestInit) => {
     requests.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
     const events = [
       { type: "response.created", response: { id: "resp_1", created_at: 1700000000, model: "gpt-test" } },
-      { type: "response.output_item.done", output_index: 0, item: compactItem },
+      { type: "response.output_item.done", output_index: 0, item: compactItem(requests.length) },
       {
         type: "response.completed",
-        response: { incomplete_details: null, usage: null, reasoning: null, service_tier: null },
+        response: {
+          incomplete_details: null,
+          usage: {
+            input_tokens: 50,
+            output_tokens: 6,
+            total_tokens: 56,
+            input_tokens_details: { cached_tokens: 8 },
+            output_tokens_details: { reasoning_tokens: 2 },
+          },
+          reasoning: null,
+          service_tier: null,
+        },
       },
     ];
     return new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""), {
@@ -481,7 +492,7 @@ test("Responses compaction checkpoints round-trip through the installed SDK and 
   const binding = createProviderModelBinding({ ...provider, baseUrl: "https://api.openai.com/v1" });
   const model = binding.model;
   assert.ok(binding.remoteCompaction);
-  const history = ["a".repeat(2000), "continue here"].map((text, i) => ({
+  const history = ["a".repeat(12_000), "b".repeat(12_000), "continue here"].map((text, i) => ({
     id: String(i),
     role: "user" as const,
     project: async () => [{ role: "user" as const, content: text }],
@@ -490,10 +501,16 @@ test("Responses compaction checkpoints round-trip through the installed SDK and 
   const projection = {
     history,
     model,
-    runCompactionModel,
+    runCompactionModel: (async (invoke) => {
+      const response = await invoke();
+      assert.equal(response.usage.inputTokenDetails.cacheReadTokens, 8);
+      assert.equal(response.usage.outputTokenDetails.reasoningTokens, 2);
+      return response;
+    }) satisfies RunCompactionModel,
     limits: { contextWindow: 10000, maxOutputTokens: 1000, autoCompactTokenLimit: 512 },
     remoteCompaction: binding.remoteCompaction,
     saveCheckpoint: async (next: RuntimeContextCheckpointWrite) => {
+      assert.equal(saved, undefined);
       saved = next;
     },
   };
@@ -503,18 +520,23 @@ test("Responses compaction checkpoints round-trip through the installed SDK and 
   assert.deepEqual(saved.state, {
     version: "responses-compaction-v2",
     binding: binding.remoteCompaction!.binding,
-    itemId: "cmp_1",
-    encryptedContent: "sealed",
+    itemId: "cmp_2",
+    encryptedContent: "sealed_2",
   });
   assert.equal(requests[0]?.store, false);
   assert.deepEqual((requests[0].input as unknown[]).at(-1), { type: "compaction_trigger" });
+  assert.deepEqual((requests[1].input as unknown[])[0], compactItem(1));
+  assert.deepEqual((requests[1].input as unknown[]).at(-1), { type: "compaction_trigger" });
+  assert.doesNotMatch(JSON.stringify(requests[1]), /a{2000}|previous_response_id/);
+  assert.match(JSON.stringify(requests[1]), /b{2000}/);
+  assert.equal(saved.coveredThroughMessageId, "1");
   const checkpoint = { ...saved, revision: 1 };
   const next = await projectRuntimeContext({ ...projection, checkpoint });
   assert.deepEqual(next.messages, first.messages);
-  assert.equal(requests.length, 1);
+  assert.equal(requests.length, 2);
   await streamText({ model, messages: next.messages, providerOptions: { openai: { store: false } } }).consumeStream();
-  assert.deepEqual((requests[1].input as unknown[])[0], compactItem);
-  assert.doesNotMatch(JSON.stringify(requests[1]), /compaction_trigger|previous_response_id/);
+  assert.deepEqual((requests[2].input as unknown[])[0], compactItem(2));
+  assert.doesNotMatch(JSON.stringify(requests[2]), /compaction_trigger|previous_response_id|sealed_1|a{2000}|b{2000}/);
   const switched = await projectRuntimeContext({
     ...projection,
     remoteCompaction: { ...binding.remoteCompaction!, binding: "another/model" },

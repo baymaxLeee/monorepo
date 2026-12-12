@@ -90,7 +90,7 @@ export function createWorkspaceBridge() {
       if (toolName === "query") {
         const query = (input ?? {}) as Parameters<typeof agent.query>[0];
         if (!query.closed) return agent.query(query);
-        // beta.18 can navigate for a closed-panel query but only act() accepts
+        // A closed-panel query can navigate, but only act() accepts
         // a signal. Bind this read's navigation permissions to its caller.
         const reader = createAgent({
           allow: (action, context) => allow(action, { signal: AbortSignal.any([signal, context.signal]) }),

@@ -2,7 +2,7 @@ import { getToolName, isToolUIPart, type UIMessage } from "ai";
 
 import { parseArtifactOutputs } from "../lib/artifact-output";
 import type { ChatUIMessage } from "../lib/chat-message";
-import { toolUiKind } from "../lib/conversation-messages";
+import { toolSettled, toolUiKind } from "../lib/conversation-messages";
 import { parseToolOutcome } from "../lib/tool-outcome";
 import type { DeliverableCompletion, DeliverableKind, TodoItem } from "./ChatTodoListCard";
 import { parseTodoListOutput } from "./ChatTodoListCard";
@@ -11,10 +11,24 @@ type ToolPart = Extract<UIMessage["parts"][number], { toolCallId: string }>;
 type DeliverablePartStatus = DeliverableCompletion[DeliverableKind][number];
 
 export type ActiveTodoList = {
-  revision: string;
+  toolCallId: string;
   todos: TodoItem[];
   deliverableCompletion: DeliverableCompletion;
 };
+
+// Each SDK snapshot clones the part wrapper, but a settled output keeps its
+// identity. The transcript and composer share these projections until GC.
+const plans = new WeakMap<object, ReturnType<typeof parseTodoListOutput>>();
+const deliveries = new WeakMap<object, DeliverablePartStatus>();
+
+function settledPlan(output: unknown) {
+  if (!output || typeof output !== "object") return null;
+  const cached = plans.get(output);
+  if (cached !== undefined) return cached;
+  const plan = parseTodoListOutput(output);
+  plans.set(output, plan);
+  return plan;
+}
 
 function emptyDeliverableCompletion(): DeliverableCompletion {
   return { artifact: [], image: [], video: [] };
@@ -29,13 +43,21 @@ function deliverableKind(part: ToolPart): DeliverableKind | null {
 
 function deliverablePartStatus(part: ToolPart): DeliverablePartStatus {
   if (part.state === "output-error") {
-    return "errorText" in part && /取消|cancel/i.test(part.errorText) ? "cancelled" : "error";
+    return /取消|cancel/i.test(part.errorText) ? "cancelled" : "error";
   }
-  const output = "output" in part ? part.output : undefined;
-  const outcome = parseToolOutcome(output);
-  if (outcome?.ok === false) return "error";
-  if (parseArtifactOutputs(output).length > 0) return "completed";
-  return "running";
+  if (part.state !== "output-available" || part.preliminary) return "running";
+  const { output } = part;
+  if (!output || typeof output !== "object") return "running";
+  const cached = deliveries.get(output);
+  if (cached) return cached;
+  const status =
+    parseToolOutcome(output)?.ok === false
+      ? "error"
+      : parseArtifactOutputs(output).length > 0
+        ? "completed"
+        : "running";
+  deliveries.set(output, status);
+  return status;
 }
 
 // The persisted UIMessage tool parts remain authoritative. This projection gives
@@ -43,18 +65,25 @@ function deliverablePartStatus(part: ToolPart): DeliverablePartStatus {
 export function projectMessageActiveTodoList(message: ChatUIMessage): ActiveTodoList | null | undefined {
   for (let partIndex = message.parts.length - 1; partIndex >= 0; partIndex--) {
     const part = message.parts[partIndex];
-    if (!isToolUIPart(part) || toolUiKind(part) !== "todo-list" || part.state !== "output-available") continue;
-    const snapshot = parseTodoListOutput(part.output);
+    if (
+      !isToolUIPart(part) ||
+      toolUiKind(part) !== "todo-list" ||
+      part.state !== "output-available" ||
+      part.preliminary
+    )
+      continue;
+    const snapshot = settledPlan(part.output);
     if (!snapshot) continue;
     if (snapshot.todos.length === 0) return null;
     const deliverableCompletion = emptyDeliverableCompletion();
-    for (const candidate of message.parts.slice(partIndex + 1)) {
-      if (!isToolUIPart(candidate)) continue;
+    for (let index = partIndex + 1; index < message.parts.length; index++) {
+      const candidate = message.parts[index];
+      if (!candidate || !isToolUIPart(candidate)) continue;
       const deliverable = deliverableKind(candidate);
       if (deliverable) deliverableCompletion[deliverable].push(deliverablePartStatus(candidate));
     }
     return {
-      revision: JSON.stringify([part.toolCallId, snapshot.todos, deliverableCompletion]),
+      toolCallId: part.toolCallId,
       todos: snapshot.todos,
       deliverableCompletion,
     };
@@ -72,21 +101,30 @@ export function projectActiveTodoList(messages: ChatUIMessage[]): ActiveTodoList
   return null;
 }
 
+// The row index and the rendered body share one projection per SDK parts array.
+type VisibleParts = (ChatUIMessage["parts"][number] | null)[];
+const visiblePartsCache = new WeakMap<ChatUIMessage["parts"], VisibleParts>();
+
 // Plan progress lives in the active composer surface. Approval and failure
 // states remain in the transcript because they require user action or diagnosis.
-export function visibleMessageParts(parts: ChatUIMessage["parts"]): (ChatUIMessage["parts"][number] | null)[] {
-  return parts.map((part) => {
+export function visibleMessageParts(parts: ChatUIMessage["parts"]): VisibleParts {
+  const cached = visiblePartsCache.get(parts);
+  if (cached) return cached;
+  const visible = parts.map((part) => {
     if (part.type === "source-url" || part.type === "source-document" || part.type === "step-start") return null;
-    if (!isToolUIPart(part) || toolUiKind(part) !== "todo-list") return part;
+    // ReactChatState pushes its working message before it starts publishing
+    // shallow snapshots. Keep memo comparisons independent of live mutations.
+    if (!isToolUIPart(part))
+      return (part.type === "text" || part.type === "reasoning") && part.state === "streaming" ? { ...part } : part;
     if (
-      part.state === "approval-requested" ||
-      part.state === "approval-responded" ||
-      part.state === "output-denied" ||
-      part.state === "output-error"
-    ) {
-      return part;
-    }
-    if (part.state === "output-available" && !parseTodoListOutput(part.output)) return part;
-    return null;
+      toolUiKind(part) === "todo-list" &&
+      (part.state === "input-streaming" ||
+        part.state === "input-available" ||
+        (part.state === "output-available" && (part.preliminary || settledPlan(part.output))))
+    )
+      return null;
+    return toolSettled(part) ? part : { ...part };
   });
+  visiblePartsCache.set(parts, visible);
+  return visible;
 }

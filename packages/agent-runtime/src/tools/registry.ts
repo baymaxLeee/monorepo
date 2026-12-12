@@ -1,5 +1,5 @@
-import type { ToolResultOutput } from "@ai-sdk/provider-utils";
-import type { ModelMessage, ToolSet } from "ai";
+import { executeTool, isExecutableTool, type ToolResultOutput } from "@ai-sdk/provider-utils";
+import type { ModelMessage, Tool, ToolExecutionOptions, ToolSet, UIMessageChunk } from "ai";
 
 import type { SessionView } from "#protocol/session-projection/tables.js";
 import { normalizeToolJsonOutput } from "#shared/tool-output-serialization.js";
@@ -8,9 +8,9 @@ import { freezeToolResultOutput } from "../execution/ai-sdk-values.js";
 import type { SessionProgramScope } from "../execution/session/turn-step-types.js";
 import type { HostTransitions } from "../harness/session-machine/host-transitions.js";
 import { callModelRun } from "../protocol/session-projection/selectors.js";
-import { isAsyncIterable } from "../shared/async-iterable.js";
 import type { ModelCatalog } from "./core/loadout.js";
-import type { AgentToolManifest } from "./core/types.js";
+import { isToolOutcome, outcomeFromEmission, toolRunning } from "./core/outcome.js";
+import type { AgentToolManifest, RuntimeToolContext, RuntimeToolExecutionOptions } from "./core/types.js";
 import type { OperationRegistry } from "./executed-tool-calls.js";
 import type { ToolRuntime, ExecutionHost } from "./orchestrator.js";
 import type { ToolInvocation } from "./runtimes/invocation.js";
@@ -19,12 +19,13 @@ export interface ToolRegistryHostInput {
   readonly catalog: ModelCatalog;
   readonly operations: OperationRegistry;
   readonly invocation: ToolInvocation;
+  publishChunk(chunk: UIMessageChunk): void;
   messages(scope: SessionProgramScope, issuer: string, tools: ToolSet): Promise<readonly ModelMessage[]>;
   executionOptions(input: {
     readonly callId: string;
-    readonly messages: readonly ModelMessage[];
+    readonly messages: ModelMessage[];
     readonly signal?: AbortSignal;
-  }): Record<string, unknown>;
+  }): ToolExecutionOptions<RuntimeToolContext>;
 }
 
 function effectClass(manifest: AgentToolManifest): "read" | "write" | "destructive" | "unknown" {
@@ -70,9 +71,7 @@ export class ToolRegistryHost implements ExecutionHost {
       throw new Error("Call is outside its issuing tool catalog");
     }
     const manifest = this.input.catalog.manifest(call.capability.name);
-    const definition = issued.tools[call.capability.name] as
-      | (ToolSet[string] & { execute?: (input: unknown, options: Record<string, unknown>) => unknown })
-      | undefined;
+    const definition = issued.tools[call.capability.name] as Tool<unknown, unknown, RuntimeToolContext> | undefined;
     if (!manifest?.tool || !definition) {
       throw new Error(`Call ${callId} targets unavailable tool ${call.capability.name}`);
     }
@@ -86,18 +85,32 @@ export class ToolRegistryHost implements ExecutionHost {
       signal?: AbortSignal,
       permit?: Parameters<NonNullable<ToolRuntime["invoke"]>>[1],
     ) => {
-      if (!definition.execute) throw new Error("Client Call requires an Interaction result");
-      const result = await definition.execute(structuredClone(value), {
+      if (!isExecutableTool(definition)) throw new Error("Client Call requires an Interaction result");
+      const reportProgress = (progress: unknown) => {
+        if (signal?.aborted || scope.signal?.aborted) return;
+        this.input.publishChunk({
+          type: "tool-output-available",
+          toolCallId: callId,
+          preliminary: true,
+          output: outcomeFromEmission(toolRunning(progress)),
+        });
+      };
+      const options: RuntimeToolExecutionOptions<RuntimeToolContext> = {
         ...this.input.executionOptions({ callId, messages: [...messages], signal }),
+        ...(manifest.policy.source === "mcp" && { reportProgress }),
         ...(permit && { executionPermit: permit, toolInvocation: this.input.invocation }),
-      });
+      };
       let terminal: unknown;
-      if (!isAsyncIterable(result)) terminal = result;
-      else
-        for await (const output of result) {
+      for await (const { type, output } of executeTool({ tool: definition, input: structuredClone(value), options })) {
+        // The SDK also yields the last streamed value as preliminary. Only
+        // explicit running snapshots may appear before the durable receipt.
+        if (type === "final") terminal = output;
+        else {
           signal?.throwIfAborted();
-          terminal = output;
+          if (isToolOutcome(output) && output.status === "running") reportProgress(output.progress);
         }
+      }
+      if (isToolOutcome(terminal) && terminal.status === "running") throw new Error("Missing terminal tool outcome");
       terminal = normalizeToolJsonOutput({
         boundary: "execute",
         output: terminal,

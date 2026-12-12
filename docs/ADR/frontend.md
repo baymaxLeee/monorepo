@@ -10,7 +10,7 @@ Platform 是 Web 与 Electron 共用的渲染入口、RouterProvider 和身份/�
 
 `app`、`feature`、`ui`、`data`、`runtime`、`util` 的允许依赖由 [turbo.json](../../turbo.json) 管理，每包声明标签；应用无源码消费者。共享包使用 package exports，不从另包的 src 深入导入。
 
-前端通用资源统一由 `@repo/shared` 发布：根入口只包含浏览器安全的运行时工具； `/typescript-config` 发布 TS7 基线；`/rspack` 与 `/mf-shared` 仅供 Node 构建配置使用。物理合包不改变这些入口的运行环境，浏览器源码不得导入构建期子路径。
+前端通用资源由 `@repo/shared` 发布。根入口只包含浏览器安全的运行时工具。[`/typescript-config`](../../apps/frontend/packages/shared/typescript-config.json) 定义 ES2024 基线，浏览器和 Desktop 的 [SWC 规则](../../apps/frontend/packages/shared/config/rspack.mjs) 读取同一目标。`/rspack` 与 `/mf-shared` 仅供 Node 构建配置使用。Desktop 和构建脚本仅启用 Node 类型，浏览器启用 DOM 类型。[编译探针](../../scripts/typescript-environments.test.mjs)同时验证原生数组方法、分组、Promise 以及环境隔离。
 
 Host 提供 React、Router 与需要跨 MFE 身份一致的运行时单例；remote 不打包这些依赖的 fallback。编辑器运行时由 remote 按需提供，具体共享方式由同一份构建配置决定。UI/API 能力包保持普通 workspace 依赖，按需 tree-shake。重型编辑器/预览/终端通过子路径懒加载。共享清单以 [mf-shared](../../apps/frontend/packages/shared/config/mf-shared.mjs) 为准。
 
@@ -34,7 +34,7 @@ Chat 的 Agent-native UI 实验使用同一 MFE 内的懒加载会话子路由�
 
 Cloud、Canvas 和 Desktop 共用会话中的 MCP App renderer。宿主从已完成的 MCP 调用取出验证过的 HTML，将结果通过官方 JSON-RPC bridge 传入两层 opaque sandbox。内嵌应用可以读取本次调用的资源，也可提出文字追问。用户在宿主确认后文字追加至原草稿，随后由现有输入框提交。应用还可请求共享选中片段作为下一条用户消息的上下文；宿主展示内容，用户同意后按调用保存最新取值，发送成功后消费。宿主不向 iframe 提供连接凭据。参见 [AI SDK MCP Apps](https://ai-sdk.dev/docs/ai-sdk-core/mcp-apps)。
 
-字段历史仅覆盖工作台，可按来源撤销、重做和预览可还原的值。工作台用户可以选择将此后修改的字段附入下一条新消息。私密字段由 SDK 遮盖。页面工具返回的标签和字段值按 `private-untrusted` 数据处理。自定义控件通过 `definePrimitive` 的 `agent` 声明动作，保存回执只读，暴露版本与保存时间。前端 `allow` 负责用户确认，业务服务负责授权与保存。模型生成的 HTML 在 sandboxed Artifact iframe 中运行。参见 [UI SDK Agent 指南](https://ui-sdk.dev/docs/agents/connect-an-agent/guide)、 [WebMCP 注册与工具标注](https://ui-sdk.dev/docs/agents/connect-an-agent/webmcp) 及[历史与撤销](https://ui-sdk.dev/docs/agents/connect-an-agent/history-and-undo)。
+字段历史仅覆盖工作台，可按来源撤销、重做和预览可还原的值。工作台用户可以选择将此后修改的字段附入下一条新消息。私密字段由 SDK 遮盖。页面工具返回的标签、字段值和动作步骤警告按 `private-untrusted` 数据处理。自定义控件通过 `definePrimitive` 的 `agent` 声明动作，保存回执只读，暴露版本与保存时间。前端 `allow` 负责用户确认，业务服务负责授权与保存。模型生成的 HTML 在 sandboxed Artifact iframe 中运行。参见 [UI SDK Agent 指南](https://ui-sdk.dev/docs/agents/connect-an-agent/guide)、 [WebMCP 注册与工具标注](https://ui-sdk.dev/docs/agents/connect-an-agent/webmcp) 及[历史与撤销](https://ui-sdk.dev/docs/agents/connect-an-agent/history-and-undo)。
 
 原生 part 全量处理、消息操作与恢复遵守当前 [Chat UI 协议](chat-ui-protocol.md)。
 

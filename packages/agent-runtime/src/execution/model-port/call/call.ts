@@ -4,7 +4,7 @@ import type { UIMessageChunk } from "ai";
 import type { SessionModelContext } from "../../../context/engine/context-engine.js";
 import { appendWorkspaceChangeEvent } from "../../../context/environment.js";
 import type { ModelCatalog } from "../../../tools/core/loadout.js";
-import type { AuthorizationMode } from "../../policy/authorization-mode.js";
+import { compileAuthorizationMode, type AuthorizationMode } from "../../policy/authorization-mode.js";
 import { assertContextGeneration, type ContextProjectionBinding } from "../../session/checkpoint.js";
 import type { SessionModelHostPorts, SessionProgramScope } from "../../session/turn-step-types.js";
 import type { ModelFileChunk } from "../stream/emission.js";
@@ -38,48 +38,62 @@ export interface ModelProvider {
   ): Promise<ModelFileChunk>;
 }
 
-export function prepareModelCall(input: {
-  readonly sessionId: string;
-  readonly turnId: string;
-  readonly stepNumber: number;
-  publishChunk(chunk: UIMessageChunk): void;
-  readonly pendingProviderCallIds: ReadonlySet<string>;
-  readonly takenCallIds: readonly string[];
+function retryPolicy(provider: ModelProvider, signal: AbortSignal) {
+  return createModelStreamRetryPolicy({
+    signal,
+    emit: (event) => provider.onRetry(event),
+    wait: provider.waitForRetry
+      ? (attempt, retrySignal) => provider.waitForRetry!(attempt, retrySignal ?? signal)
+      : undefined,
+  });
+}
+
+interface ModelContextInput {
   readonly signal: AbortSignal;
   readonly provider: ModelProvider;
   readonly catalog: Catalog;
   readonly generation: ContextProjectionBinding;
   currentGeneration(): Promise<ContextProjectionBinding>;
-  claim(modelRunId: string, phase: "start" | "reproject" | "compaction"): Promise<void>;
-}): Awaited<ReturnType<SessionModelHostPorts["modelTransport"]>> {
-  const { sessionId, turnId, stepNumber, provider, catalog, generation } = input;
-  const { modelId, settingsRevision, model, limits, instructions, remoteCompaction } = provider.currentModel;
-  const retry = (signal: AbortSignal) =>
-    createModelStreamRetryPolicy({
-      signal,
-      emit: (event) => provider.onRetry(event),
-      wait: provider.waitForRetry
-        ? (attempt, retrySignal) => provider.waitForRetry!(attempt, retrySignal ?? signal)
-        : undefined,
-    });
+}
+
+export function prepareModelContext(input: ModelContextInput): SessionModelContext {
+  const { provider, catalog, generation } = input;
+  const { model, limits, instructions, remoteCompaction, authorizationMode } = provider.currentModel;
+  return {
+    automaticReview: compileAuthorizationMode(authorizationMode).approvalsReviewer === "auto_review",
+    generation,
+    loadCheckpoint: () => provider.loadCheckpoint(),
+    validateGeneration: async () => assertContextGeneration(await input.currentGeneration(), generation),
+    model,
+    limits,
+    instructions,
+    tools: catalog.tools,
+    compactionRetry: retryPolicy(provider, input.signal),
+    remoteCompaction,
+    fileOptions: provider.fileOptions(input.signal),
+    onCompaction: (event) => provider.onCompaction?.(event),
+    onUsage: (tokens, compacted) => provider.onUsage?.(tokens, compacted),
+  };
+}
+
+export function prepareModelCall(
+  input: ModelContextInput & {
+    readonly sessionId: string;
+    readonly turnId: string;
+    readonly stepNumber: number;
+    publishChunk(chunk: UIMessageChunk): void;
+    readonly pendingProviderCallIds: ReadonlySet<string>;
+    readonly takenCallIds: readonly string[];
+    claim(modelRunId: string, phase: "start" | "reproject" | "compaction"): Promise<void>;
+  },
+): Awaited<ReturnType<SessionModelHostPorts["modelTransport"]>> {
+  const { sessionId, turnId, stepNumber, provider, catalog } = input;
+  const { modelId, settingsRevision, model, limits, instructions } = provider.currentModel;
   return {
     modelId,
     settingsRevision,
     claim: input.claim,
-    context: {
-      generation,
-      loadCheckpoint: () => provider.loadCheckpoint(),
-      validateGeneration: async () => assertContextGeneration(await input.currentGeneration(), generation),
-      model,
-      limits,
-      instructions,
-      tools: catalog.tools,
-      compactionRetry: retry(input.signal),
-      remoteCompaction,
-      fileOptions: provider.fileOptions(input.signal),
-      onCompaction: (event) => provider.onCompaction?.(event),
-      onUsage: (tokens, compacted) => provider.onUsage?.(tokens, compacted),
-    },
+    context: prepareModelContext(input),
     async invoke(messages, signal, onOutput, inputTokens, trailingUserNote) {
       signal.throwIfAborted();
       const paths = await provider.observeWorkspace?.();
@@ -96,7 +110,7 @@ export function prepareModelCall(input: {
         onOutput,
         contextLimits: limits,
         inputTokens,
-        retry: retry(signal),
+        retry: retryPolicy(provider, signal),
         rootOnlyToolNames: catalog.rootOnlyToolNames,
         takenCallIds: input.takenCallIds,
         modelRun: {

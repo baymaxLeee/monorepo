@@ -4,6 +4,7 @@ import { BookOpenIcon, GlobeIcon } from "lucide-react";
 import { z } from "zod";
 
 import { parseToolOutcome, toolOutcomePayload } from "../lib/tool-outcome";
+import { MCPToolProgress, readMCPProgress } from "./MCPToolProgress";
 
 const searchPolicy = z.object({ sourceProjection: z.object({ kind: z.enum(["url-results", "document-results"]) }) });
 export function searchResultKind(agent: unknown) {
@@ -23,6 +24,7 @@ const searchOutput = z.object({
     }),
   ),
 });
+const documentSearchOutput = z.object({ structuredContent: searchOutput });
 
 export function ChatSearchResults({
   part,
@@ -34,16 +36,19 @@ export function ChatSearchResults({
   const documents = kind === "document-results";
   const query = searchInput.safeParse(part.input).data?.query;
   const outcome = parseToolOutcome(part.output);
+  const progress = readMCPProgress(part, outcome);
   const data = outcome && toolOutcomePayload(outcome);
-  const result = documents
-    ? z.object({ structuredContent: searchOutput }).safeParse(data).data?.structuredContent
-    : searchOutput.safeParse(data).data;
+  const result = progress
+    ? undefined
+    : documents
+      ? documentSearchOutput.safeParse(data).data?.structuredContent
+      : searchOutput.safeParse(data).data;
   const error = part.errorText || (outcome?.ok === false && outcome.error.message);
   const title = documents ? "知识库检索" : "网页检索";
   const settled = part.state === "output-available" && !part.preliminary;
   const emptyText = result ? result.note || "没有找到相关结果。" : "没有可展示的结果。";
   return (
-    <Tool>
+    <Tool defaultOpen={!!progress}>
       <ToolHeader
         type={part.type}
         title={query ? title + " · " + query : title}
@@ -58,7 +63,9 @@ export function ChatSearchResults({
             {error}
           </p>
         )}
-        {result?.results.length ? (
+        {progress ? (
+          <MCPToolProgress {...progress} />
+        ) : result?.results.length ? (
           <ol className="divide-y divide-border">
             {result.results.map((hit, index) => (
               <li key={index} className="space-y-1 py-2">
