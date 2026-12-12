@@ -9,7 +9,7 @@ const arkAPIRoot = "https://ark.cn-beijing.volces.com/api/v3"
 // encrypted by AI Gateway before any row is persisted.
 func Providers(apiKey string) []application.SeedProvider {
 	dialect := "ark_responses"
-	contextWindow, maxOutputTokens := 300*1024, 128*1024
+	contextWindow, maxOutputTokens := 500*1024, 128*1024
 	chat := func(id, model string, isDefault bool) application.SeedProvider {
 		return application.SeedProvider{ID: id, CreateProvider: application.CreateProvider{
 			Model: model, Kind: "chat", ResponsesDialect: &dialect, BaseURL: arkAPIRoot, APIKey: apiKey,

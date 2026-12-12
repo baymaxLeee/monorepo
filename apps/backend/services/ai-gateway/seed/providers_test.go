@@ -20,7 +20,7 @@ func TestProvidersAreOneScopedArkBaseline(t *testing.T) {
 			t.Fatalf("invalid shared Ark configuration for %s", provider.ID)
 		}
 		if value.Kind == "chat" {
-			if value.ContextWindow == nil || *value.ContextWindow != 300*1024 || value.MaxOutputTokens == nil || *value.MaxOutputTokens != 128*1024 {
+			if value.ContextWindow == nil || *value.ContextWindow != 500*1024 || value.MaxOutputTokens == nil || *value.MaxOutputTokens != 128*1024 {
 				t.Fatalf("invalid chat token budget for %s", provider.ID)
 			}
 			if value.ResponsesDialect == nil || *value.ResponsesDialect != "ark_responses" || !value.SupportsImageInput {

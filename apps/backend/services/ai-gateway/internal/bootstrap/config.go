@@ -31,7 +31,7 @@ func Load() (Config, error) {
 		Database              string `env:"POSTGRES_DATABASE" envDefault:"ai_gateway"`
 		SSLMode               string `env:"POSTGRES_SSLMODE" envDefault:"disable"`
 		SecretKey             string `env:"AI_GATEWAY_SECRET_KEY" envDefault:"MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="`
-		DefaultUserTokenLimit int64  `env:"AI_GATEWAY_DEFAULT_USER_TOKEN_LIMIT" envDefault:"1000000"`
+		DefaultUserTokenLimit int64  `env:"AI_GATEWAY_DEFAULT_USER_TOKEN_LIMIT" envDefault:"100000000"`
 		InternalServiceTokens string `env:"INTERNAL_SERVICE_TOKENS" envDefault:"{\"admin\":\"dev-admin-internal-token\",\"canvas\":\"dev-canvas-internal-token\",\"chat\":\"dev-chat-internal-token\",\"gateway\":\"dev-gateway-internal-token\",\"knowledge\":\"dev-knowledge-internal-token\"}"`
 	}]()
 	if err != nil {
