@@ -43,12 +43,14 @@ export class AgentTreeStream {
   };
 
   getSnapshot = () => this.snapshot;
+  getCloudError = () => this.cloudError;
 
   observe(messages: readonly ChatUIMessage[], parentSessionId?: string): void {
+    const previous = parentSessionId === undefined ? this.rootMessages : undefined;
     if (parentSessionId === undefined) this.rootMessages = messages;
     if (!this.active) return;
-    for (const message of messages) {
-      if (message.metadata?.fork) continue;
+    for (const [index, message] of messages.entries()) {
+      if (message === previous?.[index] || message.metadata?.fork) continue;
       for (const part of message.parts) {
         if (
           !isToolUIPart(part) ||
@@ -65,43 +67,44 @@ export class AgentTreeStream {
         const child = { taskId, parentSessionId, name: input?.task_name ?? taskId };
         if (this.host.kind === "local") this.followLocal(this.host, key, child);
         else {
-          this.publish(key, this.cloudError ? { ...child, error: this.cloudError, retry: this.retryCloud } : child);
+          this.publish(key, child);
           if (!this.cloudError) this.followCloud();
         }
       }
     }
   }
 
-  private retryCloud = () => {
+  retryCloud = () => {
+    if (!this.active || !this.cloudError) return;
     this.cloudError = undefined;
     this.followCloud();
+    this.notify();
   };
+
+  private publishFrame(key: string, child: ChildStreamSnapshot, frame: DelegatedTaskStreamFrame) {
+    const previous = this.snapshot.get(key)?.frame;
+    if (previous && (previous.childSessionId !== frame.childSessionId || previous.cursor >= frame.cursor)) return false;
+    this.publish(key, { ...child, frame });
+    return true;
+  }
 
   private followCloud() {
     if (!this.active || this.cloudSubscription) return;
     const stop = new AbortController();
     this.cloudSubscription = stop;
-    for (const [key, child] of this.snapshot) {
-      if (child.error) this.publish(key, { ...child, error: undefined, retry: undefined });
-    }
     void followCloudAgentTree(
       this.conversationId,
       ({ taskId, parentSessionId, name, frame }) => {
         if (stop.signal.aborted) return;
         const key = childStreamKey(taskId, parentSessionId);
-        const previous = this.snapshot.get(key)?.frame;
-        if (previous && (previous.childSessionId !== frame.childSessionId || previous.cursor >= frame.cursor)) return;
-        this.publish(key, { taskId, parentSessionId, name, frame });
+        this.publishFrame(key, { taskId, parentSessionId, name }, frame);
       },
       stop.signal,
     ).catch((cause: unknown) => {
       if (stop.signal.aborted) return;
       this.cloudSubscription = undefined;
       this.cloudError = cause instanceof Error ? cause.message : "子任务消息流读取失败";
-      for (const [key, child] of this.snapshot) {
-        if (child.frame?.status !== "ended")
-          this.publish(key, { ...child, error: this.cloudError, retry: this.retryCloud });
-      }
+      this.notify();
     });
   }
 
@@ -109,15 +112,14 @@ export class AgentTreeStream {
     if (!this.active || this.subscriptions.has(key)) return;
     const stop = new AbortController();
     this.subscriptions.set(key, stop);
-    this.publish(key, child);
+    this.publish(key, { ...child, frame: this.snapshot.get(key)?.frame });
     void followDelegatedTaskStream(
       host,
       this.conversationId,
       child.taskId,
       child.parentSessionId,
       (frame) => {
-        if (stop.signal.aborted) return;
-        this.publish(key, { ...child, frame });
+        if (stop.signal.aborted || !this.publishFrame(key, child, frame)) return;
         this.observe(frame.messages, frame.childSessionId);
       },
       stop.signal,
@@ -134,12 +136,19 @@ export class AgentTreeStream {
 
   private publish(key: string, value: ChildStreamSnapshot) {
     this.snapshot = new Map(this.snapshot).set(key, value);
+    this.notify();
+  }
+
+  private notify() {
     this.listeners.forEach((listener) => listener());
   }
 
   start() {
+    if (this.active) return;
     this.active = true;
-    this.observe(this.rootMessages);
+    const messages = this.rootMessages;
+    this.rootMessages = [];
+    this.observe(messages);
   }
 
   dispose() {

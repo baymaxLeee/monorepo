@@ -81,6 +81,27 @@ test("local assistant Markdown links open workspace previews", () => {
   expect(onOpenWorkspaceFile).toHaveBeenCalledWith("reports/demo.md");
 });
 
+test("user supplements align with the assistant text on the left", () => {
+  render(
+    <ChatMessageView
+      {...props}
+      message={{
+        id: "reply",
+        role: "assistant",
+        parts: [{ type: "steering-message", id: "follow-up", parts: [{ type: "text", text: "继续梳理" }] }],
+      }}
+    />,
+  );
+  const supplement = screen.getByRole("complementary", { name: "用户补充" });
+  expect(supplement.contains(screen.getByText("补充"))).toBe(true);
+  expect(supplement.textContent).toContain("继续梳理");
+  expect(supplement.classList.contains("border-dashed")).toBe(true);
+  expect(supplement.classList.contains("max-w-full")).toBe(true);
+  expect(supplement.classList.contains("w-fit")).toBe(true);
+  expect(supplement.classList.contains("mr-auto")).toBe(true);
+  expect(supplement.classList.contains("ml-auto")).toBe(false);
+});
+
 test("received parent Agent messages render as transcript content instead of a send_message tool shell", () => {
   render(
     <ChatMessageView
@@ -99,7 +120,9 @@ test("received parent Agent messages render as transcript content instead of a s
     />,
   );
 
-  expect(screen.getByRole("complementary", { name: "Agent 消息" })).toBeTruthy();
+  const parent = screen.getByRole("complementary", { name: "Agent 消息" });
+  expect(parent.classList.contains("ml-auto")).toBe(true);
+  expect(parent.classList.contains("border-dashed")).toBe(false);
   expect(screen.getByText("主 Agent")).toBeTruthy();
   expect(screen.getByText("需要主 Agent 确认预算边界。")).toBeTruthy();
 });
@@ -740,6 +763,52 @@ test.each(["user", "assistant"] as const)(
   },
 );
 
+test("cancel discards a message draft and Escape respects composition and returns focus", () => {
+  const onEditMessage = vi.fn();
+  render(
+    <ChatMessageView
+      {...props}
+      streaming={false}
+      message={{ id: "short", role: "user", parts: [{ type: "text", text: "原文" }] }}
+      onEditMessage={onEditMessage}
+    />,
+  );
+  const edit = () => screen.getByRole("button", { name: "编辑消息" });
+  const editor = () => screen.getByRole("textbox", { name: "编辑消息" }) as HTMLTextAreaElement;
+  fireEvent.click(edit());
+  fireEvent.change(editor(), { target: { value: "放弃的草稿" } });
+  fireEvent.click(screen.getByRole("button", { name: "取消" }));
+  fireEvent.click(edit());
+  expect(editor().value).toBe("原文");
+  expect(document.activeElement).toBe(editor());
+  fireEvent.keyDown(editor(), { key: "Escape", isComposing: true });
+  expect(document.activeElement).toBe(editor());
+  fireEvent.keyDown(editor(), { key: "Escape" });
+  expect(document.activeElement).toBe(edit());
+  expect(onEditMessage).not.toHaveBeenCalled();
+});
+
+test("a failed edit keeps the draft and clears the error on cancel", async () => {
+  const onEditMessage = vi.fn().mockRejectedValue(new Error("保存失败"));
+  render(
+    <ChatMessageView
+      {...props}
+      streaming={false}
+      message={{ id: "retry", role: "user", parts: [{ type: "text", text: "原文" }] }}
+      onEditMessage={onEditMessage}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "编辑消息" }));
+  expect(screen.queryByRole("button", { name: "编辑消息" })).toBeNull();
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "草稿" } });
+  fireEvent.click(screen.getByRole("button", { name: "保存并重新生成" }));
+  expect((await screen.findByRole("alert")).textContent).toBe("保存失败");
+  expect(screen.getByDisplayValue("草稿")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "取消" }));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(onEditMessage).toHaveBeenCalledTimes(1);
+});
+
 test("message actions keep copy, edit, regenerate, checkpoint, and branch operations beside the message", async () => {
   const writeText = vi.fn(async () => {});
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
@@ -940,6 +1009,34 @@ test("sources wait for the reply to finish and appear with feedback actions", ()
   );
   fireEvent.click(trigger);
   expect(trigger.getAttribute("aria-expanded")).toBe("false");
+});
+
+test("a stable virtual image row opens the current gallery after a later image appears", () => {
+  const first = {
+    type: "file",
+    filename: "one.png",
+    mediaType: "image/png",
+    url: "data:image/png;base64,YQ==",
+  } as const;
+  const second = { ...first, filename: "two.png", url: "data:image/png;base64,Yg==" };
+  const row = (images: ChatMessageViewProps["message"]["parts"]) => (
+    <ChatMessageView
+      {...props}
+      partIndex={0}
+      showFooter={false}
+      message={{ id: "gallery", role: "assistant", parts: images }}
+    />
+  );
+  const view = render(row([first]));
+  const button = screen.getByRole("button", { name: "打开文件 one.png" });
+  view.rerender(row([{ ...first }, second]));
+  expect(screen.getByRole("button", { name: "打开文件 one.png" })).toBe(button);
+  fireEvent.click(button);
+  expect(useChatStore.getState().imagePreview).toMatchObject({
+    index: 0,
+    images: [{ inlineUrl: first.url }, { inlineUrl: second.url }],
+  });
+  useChatStore.getState().closeImagePreview();
 });
 
 test("a local image attachment uses the shared file tag and opens the preview", () => {

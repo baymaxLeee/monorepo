@@ -122,7 +122,12 @@ export function ChatToolPart({
 
   if (kind === "subagent") {
     return (
-      <ChatSubagents conversationId={conversationId} delegatedParentSessionId={delegatedParentSessionId} part={part} />
+      <ChatSubagents
+        errorText={errorText}
+        conversationId={conversationId}
+        delegatedParentSessionId={delegatedParentSessionId}
+        part={part}
+      />
     );
   }
 

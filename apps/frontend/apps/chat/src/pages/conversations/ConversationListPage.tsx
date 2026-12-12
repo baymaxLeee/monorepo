@@ -1,6 +1,11 @@
-import { ChatPrompt, ExecutionPolicy, type AuthorizationMode } from "@repo/ai-elements/conversation";
+import {
+  ChatComposerControls,
+  ChatPrompt,
+  ExecutionPolicy,
+  type AuthorizationMode,
+} from "@repo/ai-elements/conversation";
+import { useChatModels } from "@repo/ai-elements/conversation/hooks/useChatModels";
 import type { PromptInputValue } from "@repo/ai-elements/prompt-input";
-import { listProviders, type ModelProvider } from "@repo/api/ai-gateway";
 import { createConversation, type ReasoningEffort } from "@repo/api/chat";
 import { getDesktopBridge } from "@repo/runtime/desktop";
 import { getErrorMessage, randomId } from "@repo/shared";
@@ -9,7 +14,6 @@ import { useNavigate } from "react-router-dom";
 
 import { localPromptMessageParts, localUIMessageParts } from "../local/local-user-message";
 import { DesktopNewConversationPrompt } from "./DesktopNewConversationPrompt";
-import { NewConversationEndControls } from "./NewConversationControls";
 import { localProjectLabel, NewConversationHero } from "./NewConversationHero";
 import { prepareCloudConversationRequest } from "./prepare-cloud-request";
 import { useDesktopProjects } from "./useDesktopProjects";
@@ -27,8 +31,14 @@ export function ConversationListPage() {
   const pending = useRef(false);
   const cloudDraft = useRef<{ settings: string; requestId: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [models, setModels] = useState<ModelProvider[]>([]);
-  const [selectedModelId, setSelectedModelId] = useState<string | null>(null);
+  const modelChoices = useChatModels();
+  const { models } = modelChoices;
+  const [chosenModelId, setChosenModelId] = useState<string | null>(null);
+  const selectedModelId =
+    models.find((model) => model.id === chosenModelId)?.id ??
+    models.find((model) => model.is_default)?.id ??
+    models[0]?.id ??
+    null;
   const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort>("medium");
   const [localAvailable, setLocalAvailable] = useState<boolean | null>(() => (bridge ? null : false));
   const { projects, project, setProject, selectingProject, createProject } = useDesktopProjects(
@@ -56,22 +66,6 @@ export function ConversationListPage() {
       cancelled = true;
     };
   }, [bridge]);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    void listProviders({ signal: controller.signal, skipErrorNotify: true })
-      .then((providers) => {
-        const chatModels = providers.filter((provider) => provider.provider_kind === "chat" && provider.is_enabled);
-        setModels(chatModels);
-        setSelectedModelId((current) =>
-          chatModels.some((provider) => provider.id === current)
-            ? current
-            : (chatModels.find((provider) => provider.is_default)?.id ?? chatModels[0]?.id ?? null),
-        );
-      })
-      .catch(() => setModels([]));
-    return () => controller.abort();
-  }, []);
 
   async function submit(value: PromptInputValue) {
     if (pending.current || (!value.text.trim() && value.tokens.length === 0)) return;
@@ -136,12 +130,12 @@ export function ConversationListPage() {
       />
     ),
     footerEndRender: () => (
-      <NewConversationEndControls
-        models={models}
+      <ChatComposerControls
+        {...modelChoices}
         selectedModelId={selectedModelId}
-        onSelectModel={setSelectedModelId}
+        onSelectModel={setChosenModelId}
         reasoningEffort={reasoningEffort}
-        onReasoningChange={setReasoningEffort}
+        onReasoningEffortChange={setReasoningEffort}
         disabled={busy}
       />
     ),

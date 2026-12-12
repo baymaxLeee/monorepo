@@ -18,6 +18,7 @@ import { ConversationHostContext, type ConversationHost } from "../lib/session-h
 import { AgentTreeProvider } from "./AgentTreeView";
 import { ChatImagePreview } from "./ChatImagePreview";
 import type { ActiveTodoList } from "./ChatPlanState";
+import { ChatRuntimeStatus } from "./ChatRuntimeStatus";
 import { ChatStream } from "./ChatStream";
 import { MCPAppComposer } from "./MCPAppView";
 import { PendingInputStack, type PendingAgentInput } from "./PendingInputStack";
@@ -39,7 +40,7 @@ export function ConversationSessionView({
   verifyFeedbackReply,
   title,
   headerAction,
-  issue,
+  runtimeStatus,
   composer,
   overlay,
   pendingInputs,
@@ -47,12 +48,12 @@ export function ConversationSessionView({
   promptRef,
   appContext,
   ...stream
-}: Omit<ComponentProps<typeof ChatStream>, "onFeedback" | "ratings"> & {
+}: Omit<ComponentProps<typeof ChatStream>, "onFeedback" | "ratings" | "runtimeFeedback"> & {
   host: ConversationHost;
   verifyFeedbackReply?: Parameters<typeof useMessageFeedback>[2];
   title: string;
   headerAction?: ReactNode;
-  issue?: ReactNode;
+  runtimeStatus?: ComponentProps<typeof ChatRuntimeStatus>;
   composer: (activePlan: ActiveTodoList | null) => ReactNode;
   overlay?: ReactNode;
   appContext?: ReturnType<typeof createMCPAppContext>;
@@ -61,6 +62,11 @@ export function ConversationSessionView({
 }) {
   const [activePlan, setActivePlan] = useState<ActivePlanState | null>(null);
   const conversationId = stream.conversationId;
+  const issue = runtimeStatus?.issue;
+  const failureInComposer =
+    issue?.kind === "quota" || issue?.kind === "session" || runtimeStatus?.modelRetry?.state === "failed";
+  const runtimeActive =
+    runtimeStatus?.contextCompaction?.state === "started" || runtimeStatus?.modelRetry?.state === "retrying";
   const [deliveredIds, setDeliveredIds] = useState<ReadonlySet<string>>(() => new Set());
   const outstanding = pendingInputs?.filter((input) => !deliveredIds.has(input.id));
   useEffect(() => {
@@ -104,6 +110,7 @@ export function ConversationSessionView({
                 inputReceipts={outstanding?.filter((input) => input.state === "not_delivered")}
                 resolveSourceAction={resolveSourceAction}
                 {...stream}
+                runtimeFeedback={failureInComposer ? "failure" : runtimeActive ? "progress" : undefined}
                 onPendingInputsDelivered={setDeliveredIds}
                 ratings={feedback.query.data?.ratings}
                 onFeedback={feedback.query.data ? feedback.save : undefined}
@@ -120,7 +127,7 @@ export function ConversationSessionView({
               </Button>
             </div>
           )}
-          {issue}
+          {runtimeStatus && <ChatRuntimeStatus {...runtimeStatus} />}
           {composer(displayedPlan)}
         </AgentTreeProvider>
       </ConversationHostContext.Provider>

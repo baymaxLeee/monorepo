@@ -822,6 +822,7 @@ test("an SSE error for a failed Turn restores committed history and discards unc
   });
   await chunk({ type: "start", messageId: "assistant" });
   await chunk({ type: "tool-input-start", toolCallId: "preview", toolName: "bash" });
+  await chunk({ type: "data-context-compaction", data: { state: "started", phase: "step" }, transient: true });
   mocks.fetch.mockResolvedValueOnce({
     id: "one",
     interaction_bindings: [],
@@ -852,7 +853,19 @@ test("an SSE error for a failed Turn restores committed history and discards unc
   });
   await waitFor(() => expect(chat.messages.at(-1)?.metadata?.status).toBe("failed"));
   expect(chat.messages.at(-1)?.parts).toEqual([{ type: "step-start" }]);
+  expect(view.result.current.contextCompaction).toBeNull();
+  expect(view.result.current.issue).toEqual({ kind: "session", message: "model failed" });
+  expect(view.result.current.canRetry).toBe(false);
+  mocks.select.mockResolvedValue({
+    id: "one",
+    revision: 4,
+    interaction_bindings: [],
+    active_run_id: null,
+    messages: [{ id: "other", role: "user", content: { parts: [{ type: "text", text: "另一条分支" }] } }],
+  });
+  await act(async () => view.result.current.selectHistory("other"));
   expect(view.result.current.issue).toBeNull();
+  expect(mocks.send).toHaveBeenCalledOnce();
 });
 test("a quota SSE error survives failed Turn hydration as a terminal product issue", async () => {
   const view = await mount();

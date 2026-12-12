@@ -4,11 +4,12 @@ import {
   TraceCollapsible,
   TraceCollapsibleContent,
   TraceCollapsibleTrigger,
+  TraceDescription,
   TraceIcon,
   TraceTitle,
 } from "@repo/design-system/shadcn/trace";
 import { BotIcon } from "lucide-react";
-import type { ComponentProps } from "react";
+import type { ComponentProps, ReactNode } from "react";
 
 import { SessionTraceLine } from "./session-trace-line";
 import { workflowTraceStatus, type WorkflowStatus } from "./workflow";
@@ -23,19 +24,35 @@ export function Subagent(props: SubagentProps) {
 }
 export type SubagentHeaderProps = ComponentProps<typeof TraceCollapsibleTrigger> & {
   name: string;
+  collapsible?: boolean;
+  icon?: ReactNode;
+  statusLabel?: string;
   model?: string;
   status?: WorkflowStatus;
 };
-export function SubagentHeader({ name, model, status, ...props }: SubagentHeaderProps) {
+export function SubagentHeader({
+  name,
+  icon,
+  model,
+  status,
+  statusLabel,
+  collapsible = true,
+  ...props
+}: SubagentHeaderProps) {
+  const summary = (
+    <SessionTraceLine status={workflowTraceStatus(status)}>
+      <TraceIcon>{icon ?? <BotIcon />}</TraceIcon>
+      <TraceTitle title={name} className="font-medium">
+        {name}
+      </TraceTitle>
+      {statusLabel ? <TraceDescription className="text-xs text-current">{statusLabel}</TraceDescription> : null}
+      {model ? <Badge variant="secondary">{model}</Badge> : null}
+    </SessionTraceLine>
+  );
+  if (!collapsible) return summary;
   return (
-    <TraceCollapsibleTrigger {...props}>
-      <SessionTraceLine status={workflowTraceStatus(status)}>
-        <TraceIcon>
-          <BotIcon />
-        </TraceIcon>
-        <TraceTitle>{name}</TraceTitle>
-        {model ? <Badge variant="secondary">{model}</Badge> : null}
-      </SessionTraceLine>
+    <TraceCollapsibleTrigger aria-label={statusLabel ? `${name} · ${statusLabel}` : name} {...props}>
+      {summary}
     </TraceCollapsibleTrigger>
   );
 }

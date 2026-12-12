@@ -7,7 +7,7 @@ export {
   type ChatUIDataTypes,
   type ChatUIMessage,
 } from "./lib/chat-message";
-export { contextCompactionStatusText, modelRetryStatusText, nextSessionSettingsNotice } from "./lib/runtime-status";
+export { nextSessionSettingsNotice } from "./lib/runtime-status";
 export { isClientTool, validateChatMessages } from "./lib/conversation-messages";
 export {
   type InteractionPresentationBinding,

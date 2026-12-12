@@ -1,10 +1,9 @@
 import { Toast as ToastPrimitive } from "@base-ui/react/toast";
 import { Button } from "@repo/design-system/shadcn/button";
+import { toast } from "@repo/design-system/utils/toast-manager";
 import { cn } from "cn";
 import { XIcon, CircleCheckIcon, InfoIcon, TriangleAlertIcon, OctagonXIcon, Loader2Icon } from "lucide-react";
 import * as React from "react";
-
-const toast = ToastPrimitive.createToastManager();
 
 function ToastProvider({ ...props }: ToastPrimitive.Provider.Props) {
   return <ToastPrimitive.Provider {...props} />;

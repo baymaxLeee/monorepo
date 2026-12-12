@@ -16,8 +16,6 @@ import { useShallow } from "zustand/react/shallow";
 
 import { ChatComposer } from "../../components/ChatComposer";
 import type { ReasoningEffort as ComposerReasoningEffort } from "../../components/ChatComposerControls";
-import { ChatRuntimeStatus } from "../../components/ChatRuntimeStatus";
-import { ChatSessionIssue } from "../../components/ChatSessionIssue";
 import type { ChatTranscriptHandle } from "../../components/ChatTranscript";
 import { ConversationSessionView } from "../../components/ConversationSessionView";
 import type { AuthorizationMode } from "../../components/ExecutionPolicy";
@@ -29,7 +27,6 @@ import { validateConversationMessages } from "../../lib/conversation-messages";
 import { buildUserFilePart } from "../../lib/file-parts";
 import { createMCPAppContext } from "../../lib/mcp-app-context";
 import type { ClientToolExecutor, PreparePageContext } from "../../lib/page-tools";
-import { modelRetryStatusText } from "../../lib/runtime-status";
 import { useChatStore } from "../../store/useChatStore";
 
 const EMPTY_ATTACHMENTS: ConversationFile[] = [];
@@ -403,25 +400,15 @@ export function ChatSession({
       onSelectBranch={selectHistory}
       onEditMessage={editMessage}
       onRegenerate={regenerateMessage}
-      issue={
-        issue ? (
-          <ChatSessionIssue
-            issue={issue}
-            onRecover={recover}
-            onRetry={canRetry ? retryRequest : undefined}
-            onStop={stopRun}
-          />
-        ) : modelRetry ? (
-          <p
-            role={modelRetry.state === "retrying" ? "status" : "alert"}
-            className="mx-auto w-full max-w-3xl px-4 text-sm text-muted-foreground"
-          >
-            {modelRetryStatusText(modelRetry)}
-          </p>
-        ) : contextCompaction || sessionSettingsNotice ? (
-          <ChatRuntimeStatus contextCompaction={contextCompaction} settingsPending={sessionSettingsNotice !== null} />
-        ) : null
-      }
+      runtimeStatus={{
+        issue: issue ?? undefined,
+        modelRetry,
+        contextCompaction,
+        settingsPending: sessionSettingsNotice !== null,
+        onRecover: recover,
+        onRetry: canRetry ? retryRequest : undefined,
+        onStop: stopRun,
+      }}
       composer={(activePlan) => (
         <ChatComposer
           id={id}
@@ -434,7 +421,7 @@ export function ChatSession({
           onUpdateAuthorizationMode={updateAuthorizationMode}
           busy={busy || canAppend}
           settingsDisabled={detail?.id !== id}
-          runActive={canAppend}
+          submitWhileLoading={canAppend && (activeRunId ? true : "pending")}
           activatedSkillName={activatedSkillName}
           setActivatedSkillName={setActivatedSkillName}
           traceRefreshKey={traceRefreshKey}

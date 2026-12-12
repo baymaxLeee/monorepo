@@ -70,6 +70,7 @@ const TIER2 = {
 
 // host-owned shared state and notification runtimes must singleton
 const TIER3 = {
+  "@repo/design-system/utils/toast-manager": { singleton: true, requiredVersion: false },
   zustand: { singleton: true, requiredVersion: "^5.0.0", strictVersion: false },
   "zustand/middleware": {
     singleton: true,

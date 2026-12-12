@@ -40,7 +40,7 @@ export function ChatArtifactPreview({ asset, ...props }: ArtifactPreviewProps & 
           contentType="markdown"
           editable={false}
           features={{ blockDrag: false, blockMenu: false, codeBlock: true }}
-          className="h-full min-h-0 w-full"
+          className="h-full min-h-0 w-full px-5 py-2"
         />
       )}
       renderText={(content) => (

@@ -76,7 +76,8 @@ export function ChatMessageFilePart({
           <button
             type="button"
             disabled={!canOpen}
-            title={`预览 ${"filename" in part ? part.filename || part.mediaType : part.mediaType}`}
+            aria-label={`打开文件 ${item.filename || part.mediaType}`}
+            title={`预览 ${item.filename || part.mediaType}`}
             className={cn(
               "max-w-[min(100%,20rem)] transition-colors hover:bg-muted/60",
               variant === "user" && "bg-background/90 shadow-sm",

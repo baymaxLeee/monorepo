@@ -70,7 +70,6 @@ vi.mock("./ChatStream", () => ({
   },
 }));
 
-import { ChatRuntimeStatus } from "./ChatRuntimeStatus";
 import { ConversationSessionView } from "./ConversationSessionView";
 
 function render(element: ReactElement) {
@@ -118,7 +117,7 @@ test("steering, settings, compaction and the collapsed todo survive transcript u
       loading={false}
       branches={[]}
       pendingInputs={[{ id: "pending", text: "继续梳理", mode: "follow-up", state: "accepted" }]}
-      issue={<ChatRuntimeStatus settingsPending contextCompaction={{ state: "started", phase: "history" }} />}
+      runtimeStatus={{ settingsPending: true, contextCompaction: { state: "started", phase: "history" } }}
       scrollRef={createRef()}
       onStatusChange={vi.fn()}
       composer={(plan) => <footer>{plan && <ChatActivePlan plan={plan} />}输入区</footer>}
@@ -126,13 +125,16 @@ test("steering, settings, compaction and the collapsed todo survive transcript u
   );
 
   const pendingRow = screen.getByLabelText("待发送消息");
+  expect(pendingRow.classList.contains("justify-start")).toBe(true);
+  expect(pendingRow.querySelector(".border-dashed")?.textContent).toContain("继续梳理");
+  expect(pendingRow.querySelector(".border-dashed")?.classList.contains("max-w-full")).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "发布计划" }));
   const todo = screen.getByRole("button", { name: /计划：核对结果/ });
   expect(todo.getAttribute("aria-expanded")).toBe("false");
   const runtimeStatus = screen.getByRole("status");
   expect(pendingRow.closest('[data-slot="conversation-virtual-viewport"]')).toBeNull();
   expect(runtimeStatus.textContent).toContain("配置已更新，将在下次模型调用时生效");
-  expect(runtimeStatus.textContent).toContain("正在压缩较早的会话历史");
+  expect(runtimeStatus.textContent).toContain("正在压缩历史消息");
   expect(runtimeStatus.querySelectorAll("p")).toHaveLength(2);
 
   fireEvent.click(screen.getByRole("button", { name: "流式正文 0" }));

@@ -1,10 +1,10 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import { StrictMode, type ComponentProps, type ReactElement } from "react";
+import { Profiler, StrictMode, type ComponentProps, type ReactElement } from "react";
 import { beforeEach, expect, test, vi } from "vitest";
 
 import type { InteractionPresentationBinding } from "../hooks/useInteractionResponseController";
 import type { ChatUIMessage } from "../lib/chat-message";
-import type { DelegatedTaskStreamFrame } from "../lib/delegated-task-stream";
+import { followCloudAgentTree, type DelegatedTaskStreamFrame } from "../lib/delegated-task-stream";
 import { ConversationHostContext, type ConversationHost } from "../lib/session-host";
 import { AgentTreeProvider, AgentTreeObserver } from "./AgentTreeView";
 import { ChatPrompt } from "./ChatPrompt";
@@ -27,6 +27,7 @@ const streamCalls: Array<{
   signal: AbortSignal;
 }> = [];
 vi.mock("../lib/delegated-task-stream", () => ({
+  followCloudAgentTree: vi.fn(),
   followDelegatedTaskStream: vi.fn(
     async (
       _host: unknown,
@@ -69,6 +70,151 @@ beforeEach(() => {
   streamCalls.length = 0;
 });
 
+const worker = {
+  type: "tool-spawn_agent",
+  toolCallId: "start",
+  state: "output-available",
+  input: { task_name: "budget", message: "核算四人露营的费用。" },
+  output: { taskId: "one", name: "budget" },
+} as const;
+
+function runningFrame(cursor: number): DelegatedTaskStreamFrame {
+  return {
+    childSessionId: "session",
+    cursor,
+    status: "working",
+    interactionBindings: [],
+    messages: [
+      {
+        id: "history",
+        role: "user",
+        metadata: { fork: { conversationId: "root", messageId: "old" } },
+        parts: [{ type: "text", text: "父会话的历史" }],
+      },
+      {
+        id: "assignment",
+        role: "user",
+        parts: [{ type: "text", text: "<agent_assignment>内部派发指令</agent_assignment>" }],
+      },
+      {
+        id: "reply",
+        role: "assistant",
+        metadata: { status: "streaming" },
+        parts: [{ type: "text", text: `预算进度 ${cursor}`, state: "streaming" }],
+      },
+    ],
+  };
+}
+
+test("child cards show the actual assignment once without repeating imported turns or framework prompts", async () => {
+  render(
+    <TestConversation value={{ submitInteractionResponse: vi.fn(async () => {}) }}>
+      <ChatSubagents conversationId="root" part={worker} />
+    </TestConversation>,
+  );
+  await act(async () => publish?.(runningFrame(1)));
+  expect(screen.queryByText(/agent_assignment/)).toBeNull();
+  expect(screen.queryByText("父会话的历史")).toBeNull();
+  expect(screen.getByText("预算进度 1")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /任务说明/ }));
+  expect(screen.getAllByText("核算四人露营的费用。")).toHaveLength(1);
+  const card = screen.getByRole("button", { name: /budget.*运行中/ });
+  expect(card.getAttribute("aria-expanded")).toBe("true");
+});
+
+test("text frames leave the composer, sibling and folded task idle and reopening reads the latest cursor", async () => {
+  const other = { ...worker, toolCallId: "start-two", input: { task_name: "packing" }, output: { taskId: "two" } };
+  const messages: ChatUIMessage[] = [{ id: "root-turn", role: "assistant", parts: [worker, other] }];
+  const composer = vi.fn();
+  const sibling = vi.fn();
+  const task = vi.fn();
+  render(
+    <ConversationHostContext.Provider
+      value={{ kind: "local", bridge, submitInteractionResponse: vi.fn(async () => {}) }}
+    >
+      <AgentTreeProvider conversationId="root" rootMessages={messages}>
+        <AgentTreeObserver messages={messages} />
+        <Profiler id="composer" onRender={composer}>
+          <ChatPrompt />
+        </Profiler>
+        <Profiler id="budget" onRender={task}>
+          <ChatSubagents conversationId="root" part={worker} />
+        </Profiler>
+        <Profiler id="packing" onRender={sibling}>
+          <ChatSubagents conversationId="root" part={other} />
+        </Profiler>
+      </AgentTreeProvider>
+    </ConversationHostContext.Provider>,
+  );
+  const stream = streamCalls[0];
+  await act(async () => stream.publish(runningFrame(1)));
+  const card = screen.getByRole("button", { name: /budget.*运行中/ });
+  fireEvent.click(card);
+  composer.mockClear();
+  sibling.mockClear();
+  task.mockClear();
+  for (let cursor = 2; cursor <= 21; cursor++) await act(async () => stream.publish(runningFrame(cursor)));
+  expect([composer.mock.calls.length, sibling.mock.calls.length, task.mock.calls.length]).toEqual([0, 0, 0]);
+  expect(screen.queryByText("预算进度 21")).toBeNull();
+  fireEvent.click(card);
+  expect(screen.getByText("预算进度 21")).toBeTruthy();
+  await act(async () => stream.publish({ ...runningFrame(22), status: "idle", latestTurnOutcome: "completed" }));
+  expect(screen.getByRole("button", { name: /budget.*已完成/ }).getAttribute("aria-expanded")).toBe("true");
+  expect(screen.getByText("预算进度 22")).toBeTruthy();
+  expect(streamCalls).toHaveLength(2);
+  expect(stream.signal.aborted).toBe(false);
+});
+
+test("a cloud disconnect and retry keep the open task and its partial text in place", async () => {
+  const follow = vi.mocked(followCloudAgentTree);
+  const active = Promise.withResolvers<void>();
+  follow.mockReturnValueOnce(active.promise).mockResolvedValueOnce(undefined);
+  const messages: ChatUIMessage[] = [{ id: "msg", role: "assistant", parts: [worker] }];
+  render(
+    <AgentTreeProvider conversationId="root">
+      <AgentTreeObserver messages={messages} />
+      <ChatSubagents conversationId="root" part={worker} />
+      <ChatPrompt />
+    </AgentTreeProvider>,
+  );
+  await act(async () => follow.mock.calls[0][1]({ taskId: "one", name: "budget", frame: runningFrame(2) }));
+  const partial = await screen.findByText("预算进度 2");
+  await act(async () => active.reject(new Error("连接失败")));
+  expect(screen.getByRole("button", { name: "budget · 连接中断" }).getAttribute("aria-expanded")).toBe("true");
+  expect(screen.getByText("预算进度 2")).toBe(partial);
+  fireEvent.click(screen.getByRole("button", { name: "重新连接" }));
+  expect(screen.getByText("预算进度 2")).toBe(partial);
+  await act(async () => follow.mock.calls[1][1]({ taskId: "one", name: "budget", frame: runningFrame(3) }));
+  expect(screen.getByText("预算进度 3")).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("one shared cloud error offers one retry even with several folded or virtualized cards", async () => {
+  const follow = vi.mocked(followCloudAgentTree);
+  follow.mockRejectedValueOnce(new Error("子任务消息流连接失败（403）")).mockResolvedValueOnce(undefined);
+  const other = { ...worker, toolCallId: "two", input: { task_name: "packing" }, output: { taskId: "two" } };
+  const messages: ChatUIMessage[] = [{ id: "msg", role: "assistant", parts: [worker, other] }];
+  const view = render(
+    <AgentTreeProvider conversationId="root">
+      <AgentTreeObserver messages={messages} />
+      <ChatSubagents conversationId="root" part={worker} />
+      <ChatSubagents conversationId="root" part={other} />
+      <ChatPrompt />
+    </AgentTreeProvider>,
+  );
+  await screen.findAllByRole("button", { name: /连接中断/ });
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  expect(follow).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("button", { name: "重新连接" }));
+  expect(follow).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole("alert")).toBeNull();
+  const [, receive, signal] = follow.mock.calls[1];
+  await act(async () => receive({ taskId: "one", name: "budget", frame: runningFrame(3) }));
+  expect(screen.getByText("预算进度 3")).toBeTruthy();
+  view.unmount();
+  expect(signal.aborted).toBe(true);
+});
+
 test("StrictMode reinstalls observation and ignores frames from the disposed subscription", async () => {
   const child = (
     <ChatSubagents
@@ -88,11 +234,11 @@ test("StrictMode reinstalls observation and ignores frames from the disposed sub
     </StrictMode>,
   );
   expect(streamCalls).toHaveLength(2);
-  expect(streamCalls[0]!.signal.aborted).toBe(true);
-  expect(streamCalls[1]!.signal.aborted).toBe(false);
-  await act(async () => streamCalls[0]!.publish(approvalFrame("obsolete-child")));
+  expect(streamCalls[0].signal.aborted).toBe(true);
+  expect(streamCalls[1].signal.aborted).toBe(false);
+  await act(async () => streamCalls[0].publish(approvalFrame("obsolete-child")));
   expect(screen.queryByRole("region", { name: "会话审批" })).toBeNull();
-  await act(async () => streamCalls[1]!.publish(approvalFrame("child")));
+  await act(async () => streamCalls[1].publish(approvalFrame("child")));
   expect(screen.getByRole("region", { name: "会话审批" })).toBeTruthy();
   view.unmount();
   expect(streamCalls.every(({ signal }) => signal.aborted)).toBe(true);
@@ -124,7 +270,7 @@ test("a followup receipt restores the existing child when spawn is outside the h
   );
   const view = render(tree([followup]));
   expect(streamCalls).toHaveLength(1);
-  await act(async () => streamCalls[0]!.publish(approvalFrame("child")));
+  await act(async () => streamCalls[0].publish(approvalFrame("child")));
   expect(screen.getByRole("region", { name: "会话审批" })).toBeTruthy();
   view.rerender(
     tree([
@@ -223,18 +369,29 @@ test("a nested Subagent keeps the root conversation route and authorizes through
   });
 });
 
+test.each([
+  ["tool-wait_agent", "等待子任务"],
+  ["tool-list_agents", "查看子任务"],
+] as const)("%s has no empty disclosure while waiting for the first snapshot", (type, title) => {
+  render(<ChatSubagents part={{ type, toolCallId: "pending", input: {}, state: "input-available" }} />);
+  expect(screen.getByText(title)).toBeTruthy();
+  expect(screen.getByText("进行中")).toBeTruthy();
+  expect(screen.queryByRole("button")).toBeNull();
+});
+
 test("spawn is pending until the child starts", () => {
   render(
     <ChatSubagents
       part={{
         type: "tool-spawn_agent",
         toolCallId: "spawn",
-        input: { task_name: "research" },
+        input: { task_name: "research", message: "汇总资料" },
         state: "input-available",
       }}
     />,
   );
-  expect(screen.getByRole("button", { name: "spawn_agent · 待执行" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "research · 启动中" })).toBeTruthy();
+  expect(screen.getByText("汇总资料")).toBeTruthy();
 });
 
 test("a successful empty list of tasks completes", () => {
@@ -245,11 +402,13 @@ test("a successful empty list of tasks completes", () => {
         toolCallId: "list",
         input: {},
         state: "output-available",
-        output: { tasks: [] },
+        output: { ok: true, status: "completed", data: { tasks: [] } },
       }}
     />,
   );
-  expect(screen.getByRole("button", { name: "list_agents · 已完成" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "查看子任务 · 已完成" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /查看子任务/ }));
+  expect(screen.getByText("当时没有子任务")).toBeTruthy();
 });
 
 test("list_agents shows an idle task without marking its latest Turn successful", () => {
@@ -260,13 +419,64 @@ test("list_agents shows an idle task without marking its latest Turn successful"
         toolCallId: "list",
         input: {},
         state: "output-available",
-        output: { tasks: [{ taskId: "task", name: "worker", status: "idle" }] },
+        output: {
+          ok: true,
+          status: "completed",
+          data: { tasks: [{ taskId: "task", name: "worker", status: "idle" }] },
+        },
       }}
     />,
   );
 
+  fireEvent.click(screen.getByRole("button", { name: /查看子任务/ }));
   expect(screen.getByText("worker · 空闲")).toBeTruthy();
   expect(view.container.querySelectorAll('[data-status="completed"]')).toHaveLength(1);
+});
+
+test.each([
+  ["timeout", "等待超时"],
+  ["activity", "收到更新"],
+  ["input", "收到新输入"],
+])("wait_agent exposes the actual %s result and the contemporaneous task states", (status, label) => {
+  render(
+    <ChatSubagents
+      part={{
+        type: "tool-wait_agent",
+        toolCallId: "wait",
+        state: "output-available",
+        input: {},
+        output: {
+          ok: true,
+          status: "completed",
+          data: { status, tasks: [{ taskId: "t", name: "packing", status: "working" }] },
+        },
+      }}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: `等待子任务 · ${label}` }));
+  const snapshot = screen.getByRole("list", { name: "当时的任务状态" });
+  expect(within(snapshot).getByText("packing · 运行中")).toBeTruthy();
+  expect(snapshot.querySelector('[data-status="running"], .animate-spin')).toBeNull();
+});
+
+test("a failed delegation result does not look like a successful wait", () => {
+  render(
+    <ChatSubagents
+      part={{
+        type: "tool-wait_agent",
+        toolCallId: "wait",
+        state: "output-available",
+        input: {},
+        output: {
+          ok: false,
+          status: "failed",
+          error: { code: "unavailable", message: "子任务不可用", retryable: true },
+        },
+      }}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "等待子任务 · 失败" }));
+  expect(screen.getByRole("alert").textContent).toContain("子任务不可用");
 });
 
 test("send_message stays a regular tool card in the sender transcript", () => {
@@ -277,13 +487,14 @@ test("send_message stays a regular tool card in the sender transcript", () => {
         toolCallId: "send",
         input: { target: "child-task", message: "请先核对成本口径。" },
         state: "output-available",
-        output: { delivered: true },
+        output: { taskId: "child-task", status: "queued" },
       }}
     />,
   );
 
-  expect(screen.getByRole("button", { name: "send_message · 已完成" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "发送消息 · 已入队" }));
   expect(screen.getByText("请先核对成本口径。")).toBeTruthy();
+  expect(screen.queryByText(/child-task/)).toBeNull();
   expect(screen.queryByRole("complementary", { name: "Agent 消息" })).toBeNull();
 });
 
@@ -355,8 +566,8 @@ test("the same Subagent card continues with child reasoning and text across Turn
       ],
     });
   });
+  fireEvent.click(screen.getByRole("button", { name: "worker · 已完成" }));
   expect(screen.getByText("需要主 Agent 决策")).toBeTruthy();
-  expect(screen.getByRole("button", { name: "worker · 已完成" })).toBeTruthy();
   await act(async () => {
     publish?.({
       childSessionId: "child",
@@ -388,9 +599,30 @@ test("the same Subagent card continues with child reasoning and text across Turn
     });
   });
   expect(screen.getAllByRole("button", { name: /worker · 运行中|推理过程/ }).length).toBeGreaterThan(0);
+  expect(screen.queryByText("预算按三年口径继续。")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "主 Agent 追加说明" }));
   expect(screen.getByText("预算按三年口径继续。")).toBeTruthy();
   expect(screen.getByText("正在执行新 Turn")).toBeTruthy();
   expect(screen.getAllByText("需要主 Agent 决策")).toHaveLength(1);
+});
+
+test("a follow-up shows which task received the dispatch without duplicating its transcript", () => {
+  render(
+    <ChatSubagents
+      part={{
+        type: "tool-followup_task",
+        toolCallId: "again",
+        state: "output-available",
+        input: { target: "budget", message: "改成五人" },
+        output: { taskId: "opaque-id" },
+      }}
+    />,
+  );
+  const receipt = screen.getByRole("button", { name: "继续子任务 budget · 已派发" });
+  expect(receipt.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(receipt);
+  expect(screen.getByText("改成五人")).toBeTruthy();
+  expect(screen.queryByText(/opaque-id/)).toBeNull();
 });
 
 const approvalBinding = (sourceSessionId: string): InteractionPresentationBinding => ({
@@ -426,6 +658,40 @@ const approvalFrame = (sourceSessionId: string): DelegatedTaskStreamFrame => ({
   ],
 });
 
+test("unrelated tokens preserve an open approval but a changed command reaches its preview", async () => {
+  const composer = vi.fn();
+  const messages: ChatUIMessage[] = [{ id: "msg", role: "assistant", parts: [worker] }];
+  render(
+    <ConversationHostContext.Provider
+      value={{ kind: "local", bridge, submitInteractionResponse: vi.fn(async () => true) }}
+    >
+      <AgentTreeProvider conversationId="root">
+        <AgentTreeObserver messages={messages} />
+        <Profiler id="composer" onRender={composer}>
+          <ChatPrompt />
+        </Profiler>
+      </AgentTreeProvider>
+    </ConversationHostContext.Provider>,
+  );
+  await act(async () => publish?.(approvalFrame("child")));
+  const original = screen.getByText("ls");
+  composer.mockClear();
+  for (let cursor = 2; cursor < 8; cursor++) {
+    const frame = approvalFrame("child");
+    await act(async () =>
+      publish?.({ ...frame, cursor, messages: [...frame.messages, ...runningFrame(cursor).messages] }),
+    );
+  }
+  expect(composer).not.toHaveBeenCalled();
+  expect(screen.getByText("ls")).toBe(original);
+  const changed = approvalFrame("child");
+  const tool = changed.messages[0].parts[0];
+  if ("input" in tool) tool.input = { command: "pwd" };
+  await act(async () => publish?.({ ...changed, cursor: 8 }));
+  expect(screen.getByText("pwd")).toBeTruthy();
+  expect(screen.queryByText("ls")).toBeNull();
+});
+
 test("collapsed/unmounted child cards still expose descendant approvals only at the root and route exact responses", async () => {
   const submit = vi.fn(async () => true);
   const child = (
@@ -446,7 +712,7 @@ test("collapsed/unmounted child cards still expose descendant approvals only at 
     </TestConversation>,
   );
   await act(async () =>
-    streamCalls[0]!.publish({
+    streamCalls[0].publish({
       ...approvalFrame("child"),
       messages: [
         ...approvalFrame("child").messages,
@@ -467,7 +733,7 @@ test("collapsed/unmounted child cards still expose descendant approvals only at 
     }),
   );
   expect(streamCalls).toHaveLength(2);
-  await act(async () => streamCalls[1]!.publish(approvalFrame("grandchild")));
+  await act(async () => streamCalls[1].publish(approvalFrame("grandchild")));
   const approvals = screen.getByRole("region", { name: "会话审批" });
   expect(within(approvals).getByText("另有 1 项待审批")).toBeTruthy();
   fireEvent.click(within(approvals).getByRole("button", { name: "更多批准选项" }));

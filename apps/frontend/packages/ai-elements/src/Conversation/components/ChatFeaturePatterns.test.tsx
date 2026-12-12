@@ -50,6 +50,35 @@ test("composer filters models and opens the reasoning levels in a second menu", 
   expect(screen.getByDisplayValue("next")).toBe(search);
 });
 
+test("reconnect attempts keep compaction and settings visible in one status until recovery", () => {
+  const compaction = { state: "started", phase: "step" } as const;
+  const retry = { state: "retrying", attempt: 2, maxAttempts: 5, reason: "timeout" } as const;
+  const view = render(<ChatRuntimeStatus settingsPending contextCompaction={compaction} modelRetry={retry} />);
+  const status = screen.getByRole("status");
+  expect(status.textContent).toContain("正在重连");
+  expect(status.textContent).toContain("2/5");
+  expect(status.textContent).toContain("压缩上下文");
+  expect(status.textContent).toContain("连接超时");
+  expect(status.textContent).toContain("配置已更新");
+  expect(screen.queryByRole("alert")).toBeNull();
+  view.rerender(
+    <ChatRuntimeStatus settingsPending contextCompaction={compaction} modelRetry={{ ...retry, attempt: 3 }} />,
+  );
+  expect(screen.getByRole("status")).toBe(status);
+  expect(status.textContent).toContain("3/5");
+  view.rerender(<ChatRuntimeStatus settingsPending contextCompaction={compaction} modelRetry={null} />);
+  expect(status.textContent).toContain("正在压缩上下文");
+  expect(status.textContent).not.toContain("重连");
+  view.rerender(
+    <ChatRuntimeStatus settingsPending={false} contextCompaction={null} modelRetry={{ ...retry, state: "failed" }} />,
+  );
+  expect(screen.getByRole("alert").textContent).toContain("重连失败");
+  expect(screen.getByRole("alert").textContent).toContain("2/5");
+  expect(screen.queryByRole("status")).toBeNull();
+  view.rerender(<ChatRuntimeStatus settingsPending={false} contextCompaction={null} modelRetry={null} />);
+  expect(view.container.childElementCount).toBe(0);
+});
+
 test("runtime status stacks pending settings and compaction outside the model menu", async () => {
   render(
     <>
@@ -64,7 +93,8 @@ test("runtime status stacks pending settings and compaction outside the model me
 
   const status = screen.getByRole("status");
   expect(status.textContent).toContain("配置已更新，将在下次模型调用时生效");
-  expect(status.textContent).toContain("上下文接近上限，正在压缩后继续");
+  expect(status.textContent).toContain("正在压缩上下文");
+  expect(status.textContent).toContain("完成后自动继续");
   expect(status.querySelectorAll("p")).toHaveLength(2);
 
   fireEvent.click(screen.getByRole("button", { name: "模型与推理强度" }));

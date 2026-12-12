@@ -20,6 +20,14 @@ test("module federation consumers still share the runtime package root", () => {
   assert.equal(buildShared("remote")["@repo/shared"].import, false);
 });
 
+test("remotes publish to the platform toast manager without sharing the component library", () => {
+  const manager = "@repo/design-system/utils/toast-manager";
+  assert.deepEqual(buildShared("host")[manager], { singleton: true, requiredVersion: false });
+  assert.deepEqual(buildShared("remote")[manager], { singleton: true, requiredVersion: false, import: false });
+  assert.equal(buildShared("host")["@repo/design-system"], undefined);
+  assert.equal(buildShared("remote")["@repo/design-system"], undefined);
+});
+
 test("editor remotes share the module that registers the gap cursor selection", () => {
   assert.equal(buildShared("remote")["prosemirror-gapcursor"]?.singleton, true);
 });

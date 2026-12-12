@@ -65,6 +65,7 @@ test("a user's reasoning disclosure choice survives streaming updates", () => {
   );
   const { rerender } = render(view(true));
   const trigger = screen.getByRole("button", { name: "思考中…" });
+  expect(trigger.querySelector('[data-slot="trace-line"] .lucide-brain')).toBeTruthy();
   expect(trigger.getAttribute("aria-expanded")).toBe("true");
   fireEvent.click(trigger);
   rerender(view(true));
@@ -84,7 +85,9 @@ test("completed reasoning has the same label after reopening a conversation", ()
   );
   const live = render(view(true));
   live.rerender(view(false));
-  expect(screen.getByRole("button", { name: "思考过程" })).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "思考过程" }).querySelector('[data-slot="trace-line"] .lucide-brain'),
+  ).toBeTruthy();
   live.unmount();
   render(view(false));
   fireEvent.click(screen.getByRole("button", { name: "思考过程" }));

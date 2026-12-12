@@ -340,6 +340,14 @@ function render(element: ReactElement) {
   });
 }
 
+test("a submitted cloud request waits for the confirmed run before enabling steering", async () => {
+  state.status = "submitted";
+  state.serverActiveRunId = null;
+  await mount();
+  expect(screen.getByRole("textbox").getAttribute("data-submit-while-loading")).toBe("pending");
+  expect(state.submitInput).not.toHaveBeenCalled();
+});
+
 test("a running attachment-only follow-up admits the uploaded file to the active run", async () => {
   state.submitInput.mockImplementation(async (_id, runId, input) => ({
     clientMessageId: input.client_message_id,

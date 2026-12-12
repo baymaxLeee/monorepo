@@ -1,8 +1,39 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { parseMarkdownIntoBlocks } from "streamdown";
 import { expect, test, vi } from "vitest";
 
 import { MessageResponse } from "./message-response";
+
+const budget = "| 项目 | 费用 |\n| --- | ---: |\n| 餐垫 | 36 |";
+
+test("fullscreen table contains focus and restores the trigger on Escape", async () => {
+  render(<MessageResponse>{budget}</MessageResponse>);
+  const expand = screen.getByRole("button", { name: "全屏查看" });
+  expand.focus();
+  fireEvent.click(expand);
+  const dialog = await screen.findByRole("dialog");
+  await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+  expect(within(dialog).getByRole("cell", { name: "餐垫" })).toBeTruthy();
+  expect(within(dialog).getByRole("button", { name: "复制表格" })).toBeTruthy();
+  expect(within(dialog).getByRole("button", { name: "下载表格" })).toBeTruthy();
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() => expect(document.activeElement).toBe(expand));
+});
+
+test("table actions follow the configured controls in the transcript and preview", async () => {
+  const { rerender } = render(
+    <MessageResponse controls={{ table: { copy: false, download: false } }}>{budget}</MessageResponse>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "全屏查看" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).queryByRole("button", { name: /复制表格|下载表格/ })).toBeNull();
+  fireEvent.click(within(dialog).getByRole("button", { name: "退出全屏" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  rerender(<MessageResponse controls={{ table: { fullscreen: false } }}>{budget}</MessageResponse>);
+  expect(screen.queryByRole("button", { name: "全屏查看" })).toBeNull();
+  expect(screen.getByRole("button", { name: "复制表格" })).toBeTruthy();
+});
 
 test("unchanged Markdown still responds to presentation and renderer changes", () => {
   const { rerender, container } = render(<MessageResponse className="before">正文</MessageResponse>);

@@ -45,6 +45,45 @@ function eventStream(...frames: DelegatedTaskStreamFrame[]) {
   );
 }
 
+test("observing the SDK tail does not rescan settled tool calls and still discovers a replaced prefix", () => {
+  const read = vi.fn(() => messages[0].parts);
+  const stable = {
+    id: "first",
+    role: "assistant" as const,
+    get parts() {
+      return read();
+    },
+  };
+  const tree = new AgentTreeStream({ kind: "cloud" }, "root");
+  authFetch.mockReset().mockImplementation(() => new Promise(() => {}));
+  try {
+    tree.observe([stable]);
+    read.mockClear();
+    for (let i = 0; i < 20; i++) {
+      tree.observe([stable, { id: "tail", role: "assistant", parts: [{ type: "text", text: String(i) }] }]);
+    }
+    expect(read).not.toHaveBeenCalled();
+    const earlier: ChatUIMessage = {
+      id: "other",
+      role: "assistant",
+      parts: [
+        {
+          type: "tool-spawn_agent",
+          toolCallId: "second",
+          state: "output-available",
+          input: { task_name: "second" },
+          output: { taskId: "two" },
+        },
+      ],
+    };
+    tree.observe([earlier, stable]);
+    expect(tree.getSnapshot().get(childStreamKey("two"))?.name).toBe("second");
+    expect(authFetch).toHaveBeenCalledTimes(1);
+  } finally {
+    tree.dispose();
+  }
+});
+
 test("a cloud reconnect replays snapshots without rolling back a source's cursor", async () => {
   authFetch.mockReset();
   authFetch.mockResolvedValueOnce(eventStream(frame(2)));
@@ -62,6 +101,47 @@ test("a cloud reconnect replays snapshots without rolling back a source's cursor
       "/conversations/root/agents/stream",
       "/conversations/root/agents/stream",
     ]);
+  } finally {
+    tree.dispose();
+  }
+});
+
+test("Desktop reconnect preserves the last visible child and ignores a stale initial frame", async () => {
+  let receive!: Parameters<LocalBridge["subscribe"]>[0];
+  const off = vi.fn();
+  const opened = Promise.withResolvers<LocalStream>();
+  const first = frame(4);
+  const bridge = {
+    subscribe: vi.fn((listener: typeof receive) => {
+      receive = listener;
+      return off;
+    }),
+    openDelegatedTaskStream: vi
+      .fn()
+      .mockResolvedValueOnce({ subscriptionId: "first", frame: first })
+      .mockReturnValueOnce(opened.promise),
+    closeDelegatedTaskStream: vi.fn(async () => {}),
+  };
+  const tree = new AgentTreeStream({ kind: "local", bridge }, "root");
+  const child = () => tree.getSnapshot().get(childStreamKey("task"));
+  try {
+    tree.observe(messages);
+    await vi.waitFor(() => expect(child()?.frame).toBe(first));
+    receive({ type: "delegated-task-stream", subscriptionId: "first", frame: null });
+    await vi.waitFor(() => expect(child()?.error).toContain("断开"));
+    const retry = child()?.retry;
+    retry?.();
+    retry?.();
+    expect(bridge.openDelegatedTaskStream).toHaveBeenCalledTimes(2);
+    expect(child()?.error).toBeUndefined();
+    expect(child()?.frame).toBe(first);
+    opened.resolve({ subscriptionId: "second", frame: frame(2) });
+    await opened.promise;
+    expect(child()?.frame).toBe(first);
+    receive({ type: "delegated-task-stream", subscriptionId: "second", frame: frame(5, "ended") });
+    await vi.waitFor(() => expect(bridge.closeDelegatedTaskStream).toHaveBeenCalledTimes(2));
+    expect(child()?.frame?.cursor).toBe(5);
+    expect(off).toHaveBeenCalledTimes(2);
   } finally {
     tree.dispose();
   }
@@ -111,7 +191,7 @@ test("Desktop child stream closes immediately after an ended initial frame", asy
   expect(bridge.closeDelegatedTaskStream).toHaveBeenCalledWith("subscription");
 });
 
-test("a failed child subscription stays stopped until retry and then exposes its first frame", async () => {
+test("a failed cloud connection stays stopped until one tree retry and then exposes its first frame", async () => {
   authFetch.mockReset();
   authFetch
     .mockResolvedValueOnce(new Response(null, { status: 404 }))
@@ -119,13 +199,17 @@ test("a failed child subscription stays stopped until retry and then exposes its
   const tree = new AgentTreeStream({ kind: "cloud" }, "root");
   const key = childStreamKey("task");
   try {
-    tree.observe([{ ...messages[0]!, metadata: { fork: { conversationId: "original", messageId: "spawn" } } }]);
+    tree.observe([{ ...messages[0], metadata: { fork: { conversationId: "original", messageId: "spawn" } } }]);
     expect(authFetch).not.toHaveBeenCalled();
     tree.observe(messages);
-    await vi.waitFor(() => expect(tree.getSnapshot().get(key)?.error).toContain("404"));
+    await vi.waitFor(() => expect(tree.getCloudError()).toContain("404"));
     tree.observe(messages);
     expect(authFetch).toHaveBeenCalledTimes(1);
-    tree.getSnapshot().get(key)?.retry?.();
+    const previous = tree.getSnapshot();
+    tree.retryCloud();
+    tree.retryCloud();
+    expect(tree.getCloudError()).toBeUndefined();
+    expect(tree.getSnapshot()).toBe(previous);
     await vi.waitFor(() => expect(tree.getSnapshot().get(key)?.frame?.status).toBe("ended"));
     expect(authFetch).toHaveBeenCalledTimes(2);
   } finally {

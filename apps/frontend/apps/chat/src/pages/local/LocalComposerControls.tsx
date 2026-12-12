@@ -1,5 +1,6 @@
 import { ContextUsage } from "@repo/ai-elements";
 import { ChatComposerControls, ExecutionPolicy } from "@repo/ai-elements/conversation";
+import { useChatModels } from "@repo/ai-elements/conversation/hooks/useChatModels";
 import type { LocalSessionSnapshot } from "@repo/runtime/desktop";
 
 type LocalComposerState = Pick<
@@ -25,20 +26,20 @@ export function LocalComposerStartControls({
 }
 
 export function LocalComposerEndControls({
-  models,
   fallbackModel,
   state,
   onModelChange,
   onReasoningChange,
 }: {
-  models: ReadonlyArray<{ id: string; model: string }>;
   fallbackModel: { id: string; model: string };
   state: LocalComposerState;
   onModelChange: (providerId: string) => void;
   onReasoningChange: (reasoningEffort: LocalSessionSnapshot["reasoningEffort"]) => void;
 }) {
+  const { models, onRetryModels } = useChatModels();
   return (
     <ChatComposerControls
+      onRetryModels={onRetryModels}
       models={models.length > 0 ? models : [fallbackModel]}
       selectedModelId={state.providerId}
       onSelectModel={onModelChange}

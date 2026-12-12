@@ -201,7 +201,11 @@ Chat 按 `toolMetadata.agent.source` 识别 MCP，在同一工具行展示 runni
 
 应用 ToolOutcome 继续承载 domain data、partial/blocked/failed 等业务事实； `toModelOutput` 控制给模型的表示。不能用 ToolOutcome 吞掉 Abort、审批拒绝或原生输入错误，也不能把 SDK `toolSearch` 的原生协议结果套入业务 envelope。
 
-委派工具共享 `uiKind: subagent`。`spawn_agent` 的 terminal tool output 返回 taskId、childSessionId 与 durable acceptance 状态。Subagent 卡片通过 root 授权的会话树订阅读取各 ChildSession 的独立游标，复用主消息 renderer，持续展示多个 child Turn 的 text、reasoning、tools 和 source-owned Interaction。卡片使用最新 child Turn 的 journal outcome 展示完成、失败或取消。子任务成功时由子 agent 通过 `send_message(parent)` 主动汇报，Runtime 更新任务生命周期。失败或取消时，Runtime 向 parent mailbox 投递 typed `task_result` framework message，由后续 parent ModelRun 消费。
+委派工具共享 `uiKind: subagent`。`spawn_agent` 的 terminal tool output 返回 taskId、childSessionId 与 durable acceptance 状态。Subagent 卡片通过 root 授权的会话树订阅读取各 ChildSession 的独立游标，复用主消息 renderer，持续展示多个 child Turn 的 text、reasoning、tools 和 source-owned Interaction。卡片使用最新 child Turn 的 journal outcome 展示完成、失败或取消。列表和等待操作中的任务状态只代表工具返回时的快照。
+
+[会话树](../../apps/frontend/packages/ai-elements/src/Conversation/lib/agent-tree-stream.ts)由根会话持有。Cloud 的共享连接失败统一在输入区提供重连，Desktop 的独立订阅失败在对应卡片提供重连。两端在重连期间保留最后一帧，只接受同一子会话游标更大的快照。[子任务卡片](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatDelegatedTask.tsx)折叠时只订阅展示状态，展开后读取最新子会话内容。派发说明取自 `spawn_agent` 的输入，子会话的导入历史和首条框架派发消息不重复展示。主会话的审批区按来源绑定和待审批操作更新，卡片折叠或移出虚拟窗口均不影响审批。
+
+子任务成功时由子 agent 通过 `send_message(parent)` 主动汇报，Runtime 更新任务生命周期。失败或取消时，Runtime 向 parent mailbox 投递 typed `task_result` framework message，由后续 parent ModelRun 消费。
 
 普通文件由主 Agent 在 run sandbox 中生成；Cloud `upload_artifacts` 与两端 `generate_images` / `generate_video` 都保留一个 `uiKind: artifact` 工具结果，并统一返回 `files[]`。共享投影只从这一种结果生成逐文件 `data-file`，没有另一条 Runtime worker 文件批次、媒体产物类型或媒体卡 UI 语义；预览器只根据文件 MIME 选择。
 
@@ -281,6 +285,8 @@ Provider 提供的来源由 `sendSources: true` 进入原生 parts；原生 cita
 `status`、SDK `finishReason` 与具体 part 状态共同解释结果：一次 run 已结束可以仍有等待客户端回答的工具；不能由 `ready`、EOF 或 token usage 推断整个任务完成。单条消息 usage 与整个会话可用上下文不是同一指标，ContextUsage 使用 context manager 的最近一次活动投影快照和模型容量；不把所有历史 token 简单相加当作当前窗口占用。它区分 provider 精确总量与预调用估算，显示 model window、`autoCompactAt`、距自动压缩的余量和 checkpoint 状态；分类占比明确标为估算。Cloud 经 conversation context API 提供，Desktop 经 LocalSessionSnapshot 提供，二者使用同一 shared estimator 和 budget。
 
 对没有原生对应类型的业务动态数据，使用注册的 `data-*`：需要重放的对象给稳定 id，更新同一对象使用同一 id；瞬时通知使用 `transient: true` 和 `onData`。持久数据渲染从 `message.parts` 读取，不能在 `onData` 中另维护一份会与历史漂移的对象集合。标题、Plan、Skill 的具体字段仍归 stream 契约；不为 token、来源、文件、工具进度再发明 data part。
+
+`data-context-compaction`、`data-model-retry` 和待生效的 `data-session-settings` 由共享会话视图在输入框上方展示。压缩完成、重连恢复各自撤销对应提示，重连次数和原因取自事件。该区域不写入消息，不触发续跑。当前轮已确认失败时保留错误原文，只在一处提示；历史消息仍由 metadata 标记失败。
 
 工具结果已能表达的表格/图表/任务快照直接使用工具 UI。只有独立于某次工具调用的业务对象才采用持久 data part。结构化输出若使用 SDK Core 的结构化生成能力，进入主聊天时仍必须选定官方消息承载方式；不把独立 `useObject` 流伪装成 useChat SSE。
 

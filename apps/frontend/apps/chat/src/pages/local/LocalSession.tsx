@@ -4,12 +4,10 @@ import {
   chatMessageMetadataSchema,
   updateInteractionBindings,
   validateChatMessages,
-  ChatRuntimeStatus,
   createMCPAppContext,
   ChatPrompt,
   ConversationSessionView,
   PageToolSession,
-  modelRetryStatusText,
   nextSessionSettingsNotice,
   type InteractionPresentationBinding,
   type SubmitInteractionResponse,
@@ -23,7 +21,6 @@ import type { ChatTranscriptHandle } from "@repo/ai-elements/conversation/compon
 import { useRunInputSubmission } from "@repo/ai-elements/conversation/hooks/useRunInputSubmission";
 import { useChatStore } from "@repo/ai-elements/conversation/store/useChatStore";
 import type { PromptInputRef, PromptInputValue } from "@repo/ai-elements/prompt-input";
-import { listProviders, type ModelProvider } from "@repo/api/ai-gateway";
 import { getLocalInferenceConfig, type GetLocalInferenceConfig200 } from "@repo/api/chat";
 import type { DesktopBridge, LocalSessionSnapshot } from "@repo/runtime/desktop";
 import { getErrorMessage, randomId } from "@repo/shared";
@@ -88,7 +85,6 @@ export function LocalSession({
   const [sessionSettingsNotice, setSessionSettingsNotice] = useState<ChatUIDataTypes["session-settings"] | null>(null);
   const sessionSettingsNoticeRef = useRef<ChatUIDataTypes["session-settings"] | null>(null);
   const [inferenceConfig, setInferenceConfig] = useState<GetLocalInferenceConfig200 | null>(null);
-  const [models, setModels] = useState<ModelProvider[]>([]);
   const appContext = useMemo(
     () =>
       createMCPAppContext(async (callId, _pluginId, name, args, signal) => {
@@ -198,18 +194,6 @@ export function LocalSession({
   );
   const [status, setStatus] = useState(chat.status);
   const scrollRef = useRef<ChatTranscriptHandle>(null);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    void listProviders({ signal: controller.signal, skipErrorNotify: true })
-      .then((providers) => {
-        if (!controller.signal.aborted) {
-          setModels(providers.filter((provider) => provider.provider_kind === "chat" && provider.is_enabled));
-        }
-      })
-      .catch(() => setModels([]));
-    return () => controller.abort();
-  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -337,7 +321,6 @@ export function LocalSession({
     async (value: PromptInputValue) => {
       if (!value.text.trim() && value.tokens.length === 0) return;
       setError(null);
-      setModelRetry(null);
       chat.clearError();
       if (busy || state.status === "waiting") {
         if (!state.turnId) {
@@ -356,6 +339,7 @@ export function LocalSession({
         }
         return;
       }
+      setModelRetry(null);
       setContextCompaction(null);
       pendingPrompt.current = value;
       promptRef.current?.clear();
@@ -386,6 +370,7 @@ export function LocalSession({
     setBindings(snapshot.interactionBindings);
     setHistory({ branches: snapshot.branches, historyCursor: snapshot.historyCursor });
     setState(localSessionState(snapshot));
+    setError(null);
     if (action.type !== "select") await chat.resumeStream();
   }
   const verifyFeedbackReply = useCallback(
@@ -405,6 +390,7 @@ export function LocalSession({
     },
     [bridge, initial.id],
   );
+  const issueMessage = error ?? state.error;
   return (
     <>
       {page && bindings.some((binding) => binding.status === "open") && (
@@ -450,22 +436,17 @@ export function LocalSession({
             ? [{ id: input.id, text: input.text, mode: input.mode, state: input.state }]
             : [],
         )}
-        issue={
-          error || state.error ? (
-            <p role="alert" className="mx-auto w-full max-w-3xl px-4 text-sm text-destructive">
-              {error ?? state.error}
-            </p>
-          ) : modelRetry ? (
-            <p
-              role={modelRetry.state === "retrying" ? "status" : "alert"}
-              className="mx-auto w-full max-w-3xl px-4 text-sm text-muted-foreground"
-            >
-              {modelRetryStatusText(modelRetry)}
-            </p>
-          ) : contextCompaction || sessionSettingsNotice ? (
-            <ChatRuntimeStatus contextCompaction={contextCompaction} settingsPending={sessionSettingsNotice !== null} />
-          ) : null
-        }
+        runtimeStatus={{
+          issue:
+            state.status === "error"
+              ? { kind: "session", message: issueMessage ?? "" }
+              : issueMessage
+                ? { kind: "local", message: issueMessage }
+                : undefined,
+          modelRetry,
+          contextCompaction,
+          settingsPending: sessionSettingsNotice !== null,
+        }}
         composer={(activePlan) => (
           <ChatPrompt
             ref={promptRef}
@@ -490,7 +471,6 @@ export function LocalSession({
             )}
             footerEndRender={() => (
               <LocalComposerEndControls
-                models={models}
                 fallbackModel={{
                   id: state.providerId,
                   model: inferenceConfig?.model ?? "推理模型",

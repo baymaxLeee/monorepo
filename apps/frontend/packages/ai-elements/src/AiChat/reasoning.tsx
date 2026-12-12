@@ -3,10 +3,12 @@ import {
   TraceCollapsible,
   TraceCollapsibleContent,
   TraceCollapsibleTrigger,
+  TraceIcon,
   TraceLine,
   TraceTitle,
 } from "@repo/design-system/shadcn/trace";
 import { cn } from "@repo/shared";
+import { BrainIcon } from "lucide-react";
 import type { ComponentProps } from "react";
 import { createContext, useContext, useState } from "react";
 
@@ -65,6 +67,9 @@ export function ReasoningTrigger({ children, ...props }: ReasoningTriggerProps) 
   return (
     <TraceCollapsibleTrigger {...props}>
       <TraceLine status={isStreaming ? "running" : undefined}>
+        <TraceIcon>
+          <BrainIcon />
+        </TraceIcon>
         <TraceTitle>{children ?? (isStreaming ? "思考中…" : "思考过程")}</TraceTitle>
       </TraceLine>
     </TraceCollapsibleTrigger>

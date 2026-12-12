@@ -132,7 +132,7 @@ export function ToolHeader({
         <SessionTraceLine status={status}>
           <TraceIcon>{icon ?? <WrenchIcon />}</TraceIcon>
           <TraceTitle title={title}>{title ?? derivedName}</TraceTitle>
-          <TraceDescription>
+          <TraceDescription className="text-current">
             {statusLabel ?? (preliminary ? "执行中" : (STATUS_LABELS[state] ?? state))}
             {statusDetail}
           </TraceDescription>

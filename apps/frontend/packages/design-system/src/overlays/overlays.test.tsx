@@ -1,5 +1,6 @@
 import { Dialog, DialogContent, DialogTitle, DialogTrigger, Toaster, toast } from "@repo/design-system";
 import { Popover, PopoverContent, PopoverTrigger } from "@repo/design-system/shadcn/popover";
+import { toast as platformToast } from "@repo/design-system/utils/toast-manager";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, test } from "vitest";
 
@@ -90,6 +91,7 @@ test("Escape closes the popup first and returns focus before closing its dialog"
 });
 
 test("the global toaster displays notifications from the public manager above modal layers", async () => {
+  expect(toast).toBe(platformToast);
   render(<Toaster />);
   act(() => {
     toast.add({ title: "Saved", type: "success" });

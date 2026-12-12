@@ -20,7 +20,7 @@ import {
 } from "../lib/chat-message";
 import { validateConversationMessages } from "../lib/conversation-messages";
 import { PageToolSession, type ClientToolExecutor } from "../lib/page-tools";
-import { nextSessionSettingsNotice } from "../lib/runtime-status";
+import { nextSessionSettingsNotice, type SessionIssue } from "../lib/runtime-status";
 import { createConversationTransport } from "../lib/transport";
 import { useChatStore } from "../store/useChatStore";
 import {
@@ -69,12 +69,7 @@ const QUOTA_FAILURE_MESSAGES = new Set([
   "暂时无法获取 AI token 额度，请稍后重试。",
 ]);
 
-type ChatSessionIssue = {
-  kind: "connection" | "history" | "cancel" | "quota";
-  message: string;
-};
-
-function issueFromStreamError(error: Error): ChatSessionIssue {
+function issueFromStreamError(error: Error): SessionIssue {
   return {
     kind: QUOTA_FAILURE_MESSAGES.has(error.message) ? "quota" : "connection",
     message: error.message,
@@ -89,8 +84,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
   const [historyReady, setHistoryReady] = useState(false);
   const [historyMutationPending, setHistoryMutationPending] = useState(false);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
-  const [issue, setIssue] = useState<ChatSessionIssue | null>(null);
-  const quotaIssueRef = useRef<ChatSessionIssue | null>(null);
+  const [issue, setIssue] = useState<SessionIssue | null>(null);
   const [modelRetry, setModelRetry] = useState<ChatUIDataTypes["model-retry"] | null>(null);
   const [contextCompaction, setContextCompaction] = useState<ChatUIDataTypes["context-compaction"] | null>(null);
   const [contextUsage, setContextUsage] = useState<ChatUIDataTypes["context-usage"] | null>(null);
@@ -142,7 +136,6 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
           }
           const method = init?.method?.toUpperCase();
           if (method === "POST" && response.ok && startsLogicalTurn(init?.body)) {
-            quotaIssueRef.current = null;
             setIssue(null);
             applyConversationSummary(id, { updatedAt: new Date().toISOString() });
           }
@@ -191,9 +184,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
         dataPartSchemas: chatDataPartSchemas,
         onError: (error) => {
           if (error.name !== "AbortError" && connectedChatRef.current === chat) {
-            const nextIssue = issueFromStreamError(error);
-            quotaIssueRef.current = nextIssue.kind === "quota" ? nextIssue : null;
-            setIssue(nextIssue);
+            setIssue(issueFromStreamError(error));
           }
         },
         onData: (dataPart) => {
@@ -288,7 +279,10 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
                   chat.messages = terminal;
                   transport.clearPendingRequest?.();
                   chat.clearError();
-                  setIssue(quotaIssueRef.current);
+                  // The committed failure ends recovery. Keep the stream's message verbatim.
+                  setIssue((current) =>
+                    current?.kind === "connection" ? { kind: "session", message: current.message } : current,
+                  );
                 }
                 if (isDisconnect && next.active_run_id) {
                   setStreamProbe({ runId: next.active_run_id, sequence: ++streamProbeSequenceRef.current });
@@ -424,7 +418,6 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
     setHistoryMutationPending(false);
     setActiveRunId(null);
     setDetail(null);
-    quotaIssueRef.current = null;
     setIssue(null);
     setModelRetry(null);
     sessionSettingsNoticeRef.current = null;
@@ -617,6 +610,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
         historyRevisionRef.current = next.revision;
         setHistoryReady(true);
         setDetail(chatDetail(next));
+        setIssue(null);
         chat.messages = messages;
       } finally {
         if (connectedChatRef.current === chat && historySelectionRef.current === selection) {

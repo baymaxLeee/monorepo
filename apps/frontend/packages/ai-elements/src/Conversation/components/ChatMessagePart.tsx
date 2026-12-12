@@ -15,11 +15,15 @@ import type {
 import type { ChatUIMessage } from "../lib/chat-message";
 import { conversationFileIdFromFilePart, documentIdFromFilePart, inlineFileUrl } from "../lib/file-parts";
 import { workspaceFileDisplayPath, workspaceFileRef } from "../lib/workspace-file-path";
+import { type ImagePreviewRef, useChatStore } from "../store/useChatStore";
 import { shallowEqualSnapshot, shallowEqualSnapshotList } from "./chat-render-cache";
 import { ChatCitedResponse } from "./ChatCitedResponse";
 import { ChatFileTag } from "./ChatFileTag";
 import { ChatMessageFilePart } from "./ChatMessageFilePart";
+import { SteeringBubble } from "./SteeringBubble";
 const ToolPartView = lazy(() => import("./ChatToolPart").then((m) => ({ default: m.ChatToolPart })));
+
+export type MessageImage = ImagePreviewRef & { partIndex: number };
 
 type ChatMessagePartProps = {
   part: ChatUIMessage["parts"][number];
@@ -36,7 +40,7 @@ type ChatMessagePartProps = {
   workspaceRoot?: string;
   resolveSourceHref?: (source: SourceItem) => string | undefined;
   resolveSourceAction?: (source: SourceItem) => (() => Promise<void>) | undefined;
-  onOpenImage: (partIndex: number) => void;
+  imageRefs: MessageImage[];
   interactionBindings?: readonly InteractionPresentationBinding[];
   interactionResponseState?: InteractionResponsePresentationState;
   interactionController?: InteractionResponseController;
@@ -81,11 +85,16 @@ export const ChatMessagePart = memo(function ChatMessagePart({
   workspaceRoot,
   resolveSourceHref,
   resolveSourceAction,
-  onOpenImage,
+  imageRefs,
   interactionBindings,
   interactionResponseState,
   interactionController,
 }: ChatMessagePartProps) {
+  function onOpenImage(index: number) {
+    const selected = imageRefs.findIndex((image) => image.partIndex === index);
+    if (selected >= 0) useChatStore.getState().openImagePreview(conversationId, imageRefs, selected);
+  }
+
   if (part.type === "reasoning") {
     const isReasoningStreaming = streaming && part.state === "streaming";
     if (!isReasoningStreaming && !part.text.trim()) {
@@ -119,13 +128,8 @@ export const ChatMessagePart = memo(function ChatMessagePart({
 
   if (part.type === "steering-message") {
     const parentMessage = part.id.startsWith("agent-message-parent:");
-    const label = parentMessage ? "主 Agent" : "补充";
     return (
-      <aside
-        className="ml-auto w-fit max-w-[80%] rounded-xl bg-muted px-3 py-2 text-sm"
-        aria-label={parentMessage ? "Agent 消息" : "用户补充"}
-      >
-        <span className="mr-2 text-xs font-medium text-muted-foreground">{label}</span>
+      <SteeringBubble source={parentMessage ? "parent" : "user"}>
         {part.parts.map((item, index) =>
           item.type === "text" ? (
             <span key={`${part.id}-${index}`} className="whitespace-pre-wrap break-words">
@@ -137,7 +141,7 @@ export const ChatMessagePart = memo(function ChatMessagePart({
             </span>
           ),
         )}
-      </aside>
+      </SteeringBubble>
     );
   }
 
@@ -291,7 +295,7 @@ function sameMessagePartProps(previous: ChatMessagePartProps, next: ChatMessageP
     previous.workspaceRoot === next.workspaceRoot &&
     previous.resolveSourceHref === next.resolveSourceHref &&
     previous.resolveSourceAction === next.resolveSourceAction &&
-    previous.onOpenImage === next.onOpenImage &&
+    shallowEqualSnapshotList(previous.imageRefs, next.imageRefs) &&
     previous.interactionBindings === next.interactionBindings &&
     previous.interactionResponseState === next.interactionResponseState &&
     previous.interactionController === next.interactionController

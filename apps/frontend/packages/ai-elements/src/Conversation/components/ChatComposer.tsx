@@ -1,11 +1,16 @@
-import { type PromptInputRef, type PromptInputValue, type PromptSlashCommand } from "@repo/ai-elements/prompt-input";
-import { listProviders, type ModelProvider } from "@repo/api/ai-gateway";
+import {
+  type PromptInputProps,
+  type PromptInputRef,
+  type PromptInputValue,
+  type PromptSlashCommand,
+} from "@repo/ai-elements/prompt-input";
 import { type ConversationFile } from "@repo/api/chat";
 import { Badge, toast } from "@repo/design-system";
 import { getErrorMessage } from "@repo/shared";
 import { XIcon } from "lucide-react";
-import { memo, type RefObject, useEffect, useState } from "react";
+import { memo, type RefObject, useState } from "react";
 
+import { useChatModels } from "../hooks/useChatModels";
 import type { ChatUIDataTypes } from "../lib/chat-message";
 import { uploadConversationFile } from "../lib/upload-conversation-file";
 import { ChatComposerControls, type ReasoningEffort } from "./ChatComposerControls";
@@ -25,7 +30,7 @@ type ChatComposerProps = {
   onUpdateAuthorizationMode: (value: AuthorizationMode) => Promise<void>;
   settingsDisabled: boolean;
   busy: boolean;
-  runActive: boolean;
+  submitWhileLoading: PromptInputProps["submitWhileLoading"];
   activatedSkillName: string | null;
   setActivatedSkillName: (name: string | null) => void;
   traceRefreshKey: number;
@@ -35,6 +40,66 @@ type ChatComposerProps = {
   onStop: () => Promise<void>;
   activePlan?: ActiveTodoList | null;
 };
+
+function CloudAuthorization({
+  initialAuthorizationMode,
+  onUpdateAuthorizationMode,
+  settingsDisabled,
+}: Pick<ChatComposerProps, "initialAuthorizationMode" | "onUpdateAuthorizationMode" | "settingsDisabled">) {
+  const [value, setValue] = useState(initialAuthorizationMode);
+  const [saving, setSaving] = useState(false);
+  return (
+    <ExecutionPolicy
+      location="cloud"
+      value={value}
+      onChange={(mode) => {
+        setSaving(true);
+        void onUpdateAuthorizationMode(mode)
+          .then(() => setValue(mode))
+          .catch(() => {})
+          .finally(() => setSaving(false));
+      }}
+      disabled={settingsDisabled || saving}
+    />
+  );
+}
+
+function CloudModelControls({
+  initialModelId,
+  initialReasoningEffort,
+  onUpdateModelBinding,
+  settingsDisabled,
+  ...choices
+}: Pick<ChatComposerProps, "initialModelId" | "initialReasoningEffort" | "onUpdateModelBinding" | "settingsDisabled"> &
+  ReturnType<typeof useChatModels>) {
+  const [modelId, setModelId] = useState(initialModelId);
+  const [effort, setEffort] = useState(initialReasoningEffort);
+  const [saving, setSaving] = useState(false);
+  async function update(providerId: string, reasoningEffort: ReasoningEffort) {
+    setSaving(true);
+    try {
+      await onUpdateModelBinding(providerId, reasoningEffort);
+      setModelId(providerId);
+      setEffort(reasoningEffort);
+    } catch {
+      // The API transport reports the failed update.
+    } finally {
+      setSaving(false);
+    }
+  }
+  return (
+    <ChatComposerControls
+      {...choices}
+      selectedModelId={modelId}
+      onSelectModel={(id) => void update(id, effort)}
+      reasoningEffort={effort}
+      onReasoningEffortChange={(value) => {
+        if (modelId) void update(modelId, value);
+      }}
+      disabled={settingsDisabled || saving}
+    />
+  );
+}
 
 export const ChatComposer = memo(function ChatComposer({
   id,
@@ -47,7 +112,7 @@ export const ChatComposer = memo(function ChatComposer({
   onUpdateAuthorizationMode,
   busy,
   settingsDisabled,
-  runActive,
+  submitWhileLoading,
   activatedSkillName,
   setActivatedSkillName,
   traceRefreshKey,
@@ -57,50 +122,15 @@ export const ChatComposer = memo(function ChatComposer({
   onStop,
   activePlan,
 }: ChatComposerProps) {
-  const [models, setModels] = useState<ModelProvider[]>([]);
-  const [selectedModelId, setSelectedModelId] = useState(initialModelId);
-  const [reasoningEffort, setReasoningEffort] = useState(initialReasoningEffort);
-  const [authorizationMode, setAuthorizationMode] = useState(initialAuthorizationMode);
-
-  const [savingModel, setSavingModel] = useState(false);
-  const [savingPolicy, setSavingPolicy] = useState(false);
-
-  useEffect(() => {
-    setSelectedModelId(initialModelId);
-    setReasoningEffort(initialReasoningEffort);
-    setAuthorizationMode(initialAuthorizationMode);
-  }, [id, initialAuthorizationMode, initialModelId, initialReasoningEffort]);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    void listProviders({ signal: controller.signal, skipErrorNotify: true })
-      .then((providers) =>
-        setModels(providers.filter((provider) => provider.provider_kind === "chat" && provider.is_enabled)),
-      )
-      .catch(() => setModels([]));
-    return () => controller.abort();
-  }, []);
-
-  async function updateModel(providerId: string, effort: ReasoningEffort) {
-    setSavingModel(true);
-    try {
-      await onUpdateModelBinding(providerId, effort);
-      setSelectedModelId(providerId);
-      setReasoningEffort(effort);
-    } catch {
-      // The API transport reports the failed update.
-    } finally {
-      setSavingModel(false);
-    }
-  }
+  const choices = useChatModels();
   return (
     <ChatPrompt
       ref={promptRef}
       activePlan={activePlan}
       disabled={false}
       loading={busy}
-      submitWhileLoading={runActive}
-      placeholder={runActive ? "补充当前任务…" : "发送消息或创建任务…"}
+      submitWhileLoading={submitWhileLoading}
+      placeholder={submitWhileLoading ? "补充当前任务…" : "发送消息或创建任务…"}
       maxFiles={8}
       maxFileSize={10 * 1024 * 1024}
       onError={(message) => toast.add({ type: "error", title: message })}
@@ -170,34 +200,23 @@ export const ChatComposer = memo(function ChatComposer({
       }
       footerStartRender={() => (
         <>
-          <ExecutionPolicy
-            location="cloud"
-            value={authorizationMode}
-            onChange={(value) => {
-              setSavingPolicy(true);
-              void onUpdateAuthorizationMode(value)
-                .then(() => setAuthorizationMode(value))
-                .catch(() => {})
-                .finally(() => setSavingPolicy(false));
-            }}
-            disabled={settingsDisabled || savingPolicy}
+          <CloudAuthorization
+            key={`${id}:${initialAuthorizationMode}`}
+            initialAuthorizationMode={initialAuthorizationMode}
+            onUpdateAuthorizationMode={onUpdateAuthorizationMode}
+            settingsDisabled={settingsDisabled}
           />
           <ChatContextUsage conversationId={id ?? ""} refreshKey={traceRefreshKey} running={busy} live={contextUsage} />
         </>
       )}
       footerEndRender={() => (
-        <ChatComposerControls
-          models={models}
-          selectedModelId={selectedModelId}
-          onSelectModel={(providerId) => {
-            void updateModel(providerId, reasoningEffort);
-          }}
-          reasoningEffort={reasoningEffort}
-          onReasoningEffortChange={(effort) => {
-            if (!selectedModelId) return;
-            void updateModel(selectedModelId, effort);
-          }}
-          disabled={settingsDisabled || savingModel}
+        <CloudModelControls
+          key={JSON.stringify([id, initialModelId, initialReasoningEffort])}
+          {...choices}
+          initialModelId={initialModelId}
+          initialReasoningEffort={initialReasoningEffort}
+          onUpdateModelBinding={onUpdateModelBinding}
+          settingsDisabled={settingsDisabled}
         />
       )}
     />

@@ -5,9 +5,12 @@
 ## 核心约定
 
 - 云端使用 AI SDK `useChat` 与 `DefaultChatTransport` 消费 UIMessage SSE。[本地会话](../../apps/frontend/apps/chat/src/pages/local/LocalSession.tsx)通过[本地传输](../../apps/frontend/apps/chat/src/pages/local/transport.ts)接收同一 UIMessage 协议。初始快照提供交互绑定，`onData` 接收后续变化。
+- 云端与本地会话共用[运行状态区](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatRuntimeStatus.tsx)。压缩和模型重连独立结束，提交补充不会清除重连进度。状态区显示后端的实际次数和原因，保留配置待生效通知。当前失败显示宿主提供的原文，缺失时只显示失败状态。已确认失败的请求不再提供连接恢复或请求重放。
 - 恢复云端消息流时，持久化消息加载并确认 `active_run_id` 后才调用 `resumeStream()`；空闲会话不做探针。`GET /conversations/{id}/stream` 先完整 replay 当前 active message 的语义投影，再接同一 Run 的 live tail；`204 active-detached` 只以 2 秒起步、最长 30 秒退避重试轻量 GET，不轮询完整会话，`204 idle` 才从 PostgreSQL journal 补读一次已提交状态。重复 POST 遇到 `409 active_run_detached` 时转入同一 GET resume 流程。
+- 新会话、云端和本地输入框通过[同一查询](../../apps/frontend/packages/ai-elements/src/Conversation/hooks/useChatModels.ts)读取启用的对话模型。模型列表按用户、租户和工作区隔离，沿用平台 QueryClient 的有效期。切换会话复用新鲜数据，首次加载失败可原地重试。各会话独立保留所选模型、推理深度和授权策略。
 - 新建会话时，云端和此计算机各自默认「请求批准」。每个位置都需单独确认「完全访问」。切换位置保留当前草稿和各自的选择，创建请求只使用所选位置的策略。
 - 普通 MCP 调用和知识库检索复用[工具进度](../../apps/frontend/packages/ai-elements/src/Conversation/components/MCPToolProgress.tsx)。同一调用只显示最新的进度数值、可选总量和消息，总量未知时不推算百分比。进度达到总量后仍等待终态。失败或取消时移除进度，保留可查看的原因。
+- 窄屏下输入区工具可以换行。侧栏和文件预览切换为 Sheet 时，正文与输入草稿保持挂载。云端执行标识确认前允许编辑，确认后由用户发送补充。等待投递和正文中的补充共用[会话样式](../../DESIGN.md)，已投递内容只显示一次。
 - 云端和本地输入框在执行中及等待工具响应时均可修改模型、推理深度与授权策略。菜单显示已保存的选择。同一 Turn 下一次调用模型时读取最新选择，也接收已送达的补充输入。当前模型请求及其待审批工具调用沿用发起时的设置。
 - 显式 Stop 先停止本地读取，再核实云端活动执行并请求取消。仅断开订阅不会停止服务端 Turn。失败时按[恢复协议](../ADR/chat-stream-resumption.md)重新确认状态。
 - cancel API 返回后重新读取持久化消息；未完成的 HTML/image/video/tool 卡片使用 `output-error`，todo 使用 `cancelled`，不得从历史消息继续渲染 loading。

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { expect, test, vi } from "vitest";
 
@@ -288,6 +288,85 @@ test("switching conversations does not inherit lazy history admission and failed
   expect(read.mock.calls.map((args) => args[0])).toEqual(["first-cursor", "second-cursor", "second-cursor"]);
 });
 
+test("runtime feedback replaces only the pending indicator or matching tail failure", () => {
+  const user: ChatUIMessage = { id: "prompt", role: "user", parts: [{ type: "text", text: "继续" }] };
+  const failed: ChatUIMessage = {
+    id: "failed",
+    role: "assistant",
+    parts: [{ type: "text", text: "部分结果" }],
+    metadata: { runId: "run", providerId: "provider", model: "model", status: "failed" },
+  };
+  const transcript = (messages: ChatUIMessage[], runtimeFeedback?: "progress" | "failure") => (
+    <ChatTranscript
+      conversationId="conversation"
+      messages={messages}
+      status={messages.at(-1) === failed ? "ready" : "streaming"}
+      runtimeFeedback={runtimeFeedback}
+      loading={false}
+      branches={[]}
+    />
+  );
+  const view = renderTranscript(transcript([user], "progress"));
+  expect(screen.queryByRole("status")).toBeNull();
+  view.rerender(transcript([user, { id: "empty", role: "assistant", parts: [{ type: "step-start" }] }], "progress"));
+  expect(screen.queryByRole("status")).toBeNull();
+  view.rerender(transcript([user, failed], "failure"));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByText("部分结果")).toBeTruthy();
+  view.rerender(transcript([user, failed]));
+  expect(screen.getByRole("alert").textContent).toContain("本次生成失败");
+  view.rerender(transcript([user, failed, { ...user, id: "new" }], "progress"));
+  expect(screen.getByRole("alert").textContent).toContain("本次生成失败");
+  expect(screen.queryByRole("status")).toBeNull();
+});
+
+test("a shorter viewport follows the pinned end but leaves a reader in history alone", () => {
+  let resize!: () => void;
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(private callback: ResizeObserverCallback) {}
+      observe(target: HTMLElement) {
+        if (target.dataset.slot === "conversation-virtual-viewport") resize = () => this.callback([], this);
+      }
+      disconnect() {}
+      unobserve() {}
+    },
+  );
+  try {
+    const view = renderTranscript(
+      <ChatTranscript conversationId="conversation" messages={[]} status="ready" loading={false} branches={[]} />,
+    );
+    const viewport = screen.getByRole("region", { name: "会话消息" });
+    const scrollTo = vi.fn();
+    let height = 800;
+    Object.defineProperties(viewport, {
+      clientHeight: { get: () => height },
+      clientWidth: { value: 768 },
+      scrollHeight: { value: 2000 },
+      scrollTo: { value: scrollTo },
+    });
+    fireEvent.wheel(viewport);
+    viewport.scrollTop = 1200;
+    fireEvent.scroll(viewport);
+    act(() => resize());
+    scrollTo.mockClear();
+    height = 730;
+    act(() => resize());
+    expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ top: 1270, behavior: "instant" }));
+    fireEvent.wheel(viewport);
+    viewport.scrollTop = 300;
+    fireEvent.scroll(viewport);
+    scrollTo.mockClear();
+    height = 600;
+    act(() => resize());
+    expect(scrollTo).not.toHaveBeenCalled();
+    view.unmount();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 test("a tool-heavy reply mounts only the visible virtual rows", async () => {
   const assistant: ChatUIMessage = {
     id: "tool-heavy",
@@ -314,4 +393,43 @@ test("a tool-heavy reply mounts only the visible virtual rows", async () => {
   expect(await screen.findByRole("button", { name: /read_0/ })).toBeTruthy();
   expect(view.container.querySelectorAll("[data-index]").length).toBeLessThan(20);
   expect(screen.queryByRole("button", { name: /read_99/ })).toBeNull();
+});
+
+test("text deltas do not revisit settled message parts and a replaced prefix still updates", () => {
+  const reads = vi.fn();
+  const parts: ChatUIMessage["parts"] = [{ type: "text", text: "历史消息" }];
+  const first: ChatUIMessage = {
+    id: "first",
+    role: "assistant",
+    get parts() {
+      reads();
+      return parts;
+    },
+  };
+  const question: ChatUIMessage = { id: "question", role: "user", parts: [{ type: "text", text: "继续" }] };
+  const transcript = (text: string, previous = first) => (
+    <ChatTranscript
+      conversationId="conversation"
+      messages={[
+        previous,
+        question,
+        { id: "reply", role: "assistant", parts: [{ type: "text", text, state: "streaming" }] },
+      ]}
+      status="streaming"
+      loading={false}
+      branches={[]}
+    />
+  );
+  const view = renderTranscript(transcript("开始"));
+  const original = screen.getByText("历史消息");
+  reads.mockClear();
+  for (let i = 1; i <= 20; i++) view.rerender(transcript(`进行中 ${i}`));
+  expect(reads).not.toHaveBeenCalled();
+  expect(screen.getByText("历史消息")).toBe(original);
+  expect(screen.getByText("进行中 20")).toBeTruthy();
+  view.rerender(
+    transcript("换了分支", { id: "other", role: "assistant", parts: [{ type: "text", text: "另一条记录" }] }),
+  );
+  expect(screen.queryByText("历史消息")).toBeNull();
+  expect(screen.getByText("另一条记录")).toBeTruthy();
 });

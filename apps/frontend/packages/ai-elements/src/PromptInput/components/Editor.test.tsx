@@ -11,10 +11,25 @@ test("empty draft exposes placeholder state without covering entered text", asyn
   render(<Editor ref={ref} />);
   const input = await screen.findByRole("textbox", { name: "消息" });
   await waitFor(() => expect(input.dataset.empty).toBe("true"));
-  act(() => ref.current?.editor?.commands.insertContent("正文"));
+  await act(() => ref.current?.editor?.commands.insertContent("正文"));
   expect(input.dataset.empty).toBe("false");
   act(() => ref.current?.clear());
   expect(input.dataset.empty).toBe("true");
+});
+
+test("send becomes available for text or a ready file and resets after clearing", async () => {
+  const ref = createRef<PromptInputRef>();
+  render(<Editor ref={ref} />);
+  const send = await screen.findByRole("button", { name: "发送消息" });
+  expect(send.hasAttribute("disabled")).toBe(true);
+  await act(() => ref.current?.editor?.commands.insertContent("  "));
+  expect(send.hasAttribute("disabled")).toBe(true);
+  await act(() => ref.current?.editor?.commands.insertContent("正文"));
+  expect(send.hasAttribute("disabled")).toBe(false);
+  act(() => ref.current?.clear());
+  expect(send.hasAttribute("disabled")).toBe(true);
+  act(() => ref.current?.insertFiles([new File(["草稿"], "plan.txt", { type: "text/plain" })]));
+  expect(send.hasAttribute("disabled")).toBe(false);
 });
 
 test("autofocus focuses the composer without requesting page scroll", async () => {
@@ -96,11 +111,11 @@ test("upload retry changes generic state and removal releases preview resources"
     const view = render(<Editor ref={ref} onFilesAdded={added} />);
     await waitFor(() => expect(ref.current?.editor).toBeTruthy());
     act(() => ref.current?.insertFiles([new File(["image"], "photo.png", { type: "image/png" })]));
-    const token = ref.current!.getValue().tokens[0]!;
+    const token = ref.current!.getValue().tokens[0];
     expect(token.status).toBe("uploading");
     act(() => ref.current?.updateToken(token.id, { status: "failed", error: "network" }));
     fireEvent.click(await screen.findByRole("button", { name: "重试上传 photo.png" }));
-    expect(ref.current!.getValue().tokens[0]!.status).toBe("uploading");
+    expect(ref.current!.getValue().tokens[0].status).toBe("uploading");
     expect(added).toHaveBeenCalledTimes(2);
     fireEvent.click(await screen.findByRole("button", { name: "移除 photo.png" }));
     expect(ref.current!.getValue().files).toEqual({});
@@ -138,7 +153,7 @@ test("steering mode shows Stop while empty and switches to Send when content is 
   expect(stop).toHaveBeenCalledOnce();
   expect(submit).not.toHaveBeenCalled();
 
-  act(() => ref.current?.editor?.commands.insertContent("补充要求"));
+  await act(() => ref.current?.editor?.commands.insertContent("补充要求"));
   expect(screen.queryByRole("button", { name: "停止生成" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "补充当前任务" }));
   expect(submit).toHaveBeenCalledOnce();
@@ -146,6 +161,27 @@ test("steering mode shows Stop while empty and switches to Send when content is 
 
   act(() => ref.current?.clear());
   expect(screen.getByRole("button", { name: "停止生成" })).toBeTruthy();
+});
+
+test("during startup the user can stop or keep typing, then explicitly submit once the run is ready", async () => {
+  const submit = vi.fn();
+  const stop = vi.fn();
+  const error = vi.fn();
+  const ref = createRef<PromptInputRef>();
+  const props = { loading: true, ref, onSubmit: submit, onStop: stop, onError: error };
+  const view = render(<Editor {...props} submitWhileLoading="pending" />);
+  const input = await screen.findByRole("textbox", { name: "消息" });
+  expect(screen.getByRole("button", { name: "停止生成" }).hasAttribute("disabled")).toBe(false);
+  await act(() => ref.current?.editor?.commands.insertContent("轻装露营"));
+  expect(screen.getByRole("button", { name: "任务启动中" }).hasAttribute("disabled")).toBe(true);
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(error).toHaveBeenCalledWith(expect.stringContaining("请稍后再次发送"));
+  expect(stop).not.toHaveBeenCalled();
+  view.rerender(<Editor {...props} submitWhileLoading />);
+  expect(submit).not.toHaveBeenCalled();
+  expect(input.textContent).toBe("轻装露营");
+  fireEvent.click(screen.getByRole("button", { name: "补充当前任务" }));
+  expect(submit).toHaveBeenCalledTimes(1);
 });
 
 test("IME confirmation does not send, plain Enter sends once", async () => {
@@ -165,7 +201,7 @@ test("a native pinyin suffix deletion reaches the document in one composition tr
   render(<Editor ref={ref} defaultValue="nihao" onChange={change} />);
   const input = await screen.findByRole("textbox", { name: "消息" });
   const editor = ref.current!.editor!;
-  act(() => editor.commands.setTextSelection(6));
+  await act(() => editor.commands.setTextSelection(6));
   fireEvent.compositionStart(input);
   change.mockClear();
   const transaction = vi.fn();

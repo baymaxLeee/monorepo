@@ -1,3 +1,4 @@
+import type * as ChatElements from "@repo/ai-elements";
 import type * as AiElements from "@repo/ai-elements/message-response";
 import { fireEvent, render, screen } from "@testing-library/react";
 import type { ComponentProps } from "react";
@@ -8,7 +9,17 @@ import type * as TapParser from "../lib/tap-results";
 import { ChatMessageView, type ChatMessageViewProps } from "./ChatMessageView";
 import { ChatTerminalTool } from "./ChatTerminalTool";
 
-const work = vi.hoisted(() => ({ parseBlock: vi.fn(), parseTap: vi.fn(), terminal: vi.fn() }));
+const work = vi.hoisted(() => ({ parseBlock: vi.fn(), parseTap: vi.fn(), terminal: vi.fn(), row: vi.fn() }));
+vi.mock("@repo/ai-elements", async (original) => {
+  const actual = await original<typeof ChatElements>();
+  return {
+    ...actual,
+    Message: (props: ComponentProps<typeof actual.Message>) => {
+      work.row();
+      return <actual.Message {...props} />;
+    },
+  };
+});
 vi.mock("@repo/ai-elements/message-response", async (original) => {
   const actual = await original<typeof AiElements>();
   const remarkPlugins = [
@@ -51,6 +62,25 @@ function message(text: string, parts: ChatUIMessage["parts"] = []): ChatUIMessag
   return { id: "reply", role: "assistant", parts: [...parts, { type: "text", text, state: "streaming" }] };
 }
 beforeEach(() => vi.clearAllMocks());
+
+test("virtual rows skip unrelated deltas but pick up edits, late sources and header changes", () => {
+  const row = (turn: ChatUIMessage) => <ChatMessageView {...props} message={turn} partIndex={0} showFooter={false} />;
+  const completed = { type: "text", text: "根据[文档](https://example.com/doc)。", state: "done" } as const;
+  const view = render(row(message("输出", [completed])));
+  work.row.mockClear();
+  for (let i = 0; i < 20; i++) view.rerender(row(message(`输出 ${i}`, [{ ...completed }])));
+  expect(work.row).not.toHaveBeenCalled();
+  const cited = message("输出", [
+    completed,
+    { type: "source-url", sourceId: "doc", url: "https://example.com/doc", title: "新来源" },
+  ]);
+  view.rerender(row(cited));
+  expect(screen.getByRole("link", { name: /文档/ }).textContent).toContain("新标签页");
+  view.rerender(row({ ...cited, metadata: { durationMs: 5000 } }));
+  expect(screen.getByText(/用时 5 秒/)).toBeTruthy();
+  view.rerender(row(message("输出", [{ ...completed, text: "已更正" }])));
+  expect(screen.getByText("已更正")).toBeTruthy();
+});
 
 test.each([false, true])("streaming only reparses the unfinished block (sources: %s)", (cited) => {
   const sources: ChatUIMessage["parts"] = cited

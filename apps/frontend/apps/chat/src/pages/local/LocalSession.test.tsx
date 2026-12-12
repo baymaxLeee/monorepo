@@ -1,13 +1,22 @@
+import { ChatRuntimeStatus } from "@repo/ai-elements/conversation";
 import type * as ConversationModule from "@repo/ai-elements/conversation";
 import type { PromptInputRef, PromptInputValue } from "@repo/ai-elements/prompt-input";
 import type { DesktopBridge, DesktopEvent, LocalStream, LocalSessionSnapshot } from "@repo/runtime/desktop";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { ReactNode, Ref } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, fireEvent, render as renderReact, screen, waitFor } from "@testing-library/react";
+import type { ReactElement, ReactNode, Ref } from "react";
 import { beforeEach, expect, test, vi } from "vitest";
 
 import { useLocalArtifact } from "../../stores/useLocalArtifact";
 import { LocalSession } from "./LocalSession";
 import { type LocalChatSnapshot, LocalChatTransport } from "./transport";
+
+function render(element: ReactElement) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return renderReact(element, {
+    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+}
 
 type InteractionController = NonNullable<
   Parameters<typeof ConversationModule.ConversationSessionView>[0]["interactionController"]
@@ -64,7 +73,7 @@ vi.mock("@repo/ai-elements/conversation", async (importOriginal) => ({
   ConversationSessionView: ({
     chat,
     composer,
-    issue,
+    runtimeStatus,
     onOpenWorkspaceFile,
     interactionController,
     runActive,
@@ -74,7 +83,7 @@ vi.mock("@repo/ai-elements/conversation", async (importOriginal) => ({
       messages: Array<{ id: string; role: string; parts: unknown[] }>;
     };
     composer: (activePlan: null) => ReactNode;
-    issue: ReactNode;
+    runtimeStatus: Parameters<typeof ConversationModule.ConversationSessionView>[0]["runtimeStatus"];
     onOpenWorkspaceFile?: (path: string) => void;
     interactionController?: InteractionController;
     runActive?: boolean;
@@ -87,7 +96,7 @@ vi.mock("@repo/ai-elements/conversation", async (importOriginal) => ({
         <button disabled={!onOpenWorkspaceFile} onClick={() => onOpenWorkspaceFile?.("report.md")}>
           report.md
         </button>
-        {issue}
+        <ChatRuntimeStatus {...runtimeStatus} />
         {composer(null)}
         <button
           onClick={() => {
@@ -188,6 +197,7 @@ function fixture(status: LocalSessionSnapshot["status"] = "idle", segment: Local
   };
   const off = vi.fn();
   const listeners = new Set<(event: DesktopEvent) => void>();
+  const submitRunInput = vi.fn(async () => ({ admission: "accepted", turnId: "turn" }));
   const bridge = {
     subscribe: vi.fn((next) => {
       listeners.add(next);
@@ -207,7 +217,7 @@ function fixture(status: LocalSessionSnapshot["status"] = "idle", segment: Local
       return "admitted";
     }),
     getSession: vi.fn(async () => sessionSnapshot),
-    submitRunInput: vi.fn(async () => ({ admission: "accepted", turnId: "turn" })),
+    submitRunInput,
     setModelBinding: vi.fn(async () => {}),
     setAuthorizationMode: vi.fn(async () => {}),
     openStream: vi.fn(async () => ({ sessionSnapshot, segment })),
@@ -215,6 +225,7 @@ function fixture(status: LocalSessionSnapshot["status"] = "idle", segment: Local
   const transport = new LocalChatTransport(bridge, sessionSnapshot.id);
   return {
     sessionSnapshot,
+    submitRunInput,
     bridge,
     transport,
     off,
@@ -309,6 +320,18 @@ test("executes an Agent UI client tool and continues the waiting native turn", a
   );
 });
 
+test.each(["", "Summarization exceeded the available context budget", "任务被中断，请稍后再试。"])(
+  "a failed session shows only the failure state and the exact host message %s",
+  (message) => {
+    const f = fixture("error");
+    f.sessionSnapshot.error = message || null;
+    render(<LocalSession bridge={f.bridge} initial={f.sessionSnapshot} transport={f.transport} />);
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toBe("本次生成失败" + message);
+    expect(screen.queryByRole("button", { name: "重试请求" })).toBeNull();
+  },
+);
+
 test("shows each model reconnect attempt and clears the hint after recovery", async () => {
   const f = fixture("running", {
     id: "segment",
@@ -326,7 +349,12 @@ test("shows each model reconnect attempt and clears the hint after recovery", as
   act(() => {
     void sessionViewApi.chat?.resumeStream();
   });
-  expect((await screen.findByRole("status")).textContent).toContain("模型连接被重置，正在重连（1/5）");
+  const status = await screen.findByRole("status");
+  expect(status.textContent).toContain("连接被重置");
+  expect(status.textContent).toContain("正在重连");
+  fireEvent.click(screen.getByText("发送测试"));
+  await waitFor(() => expect(f.submitRunInput).toHaveBeenCalledOnce());
+  expect(screen.getByRole("status").textContent).toContain("1/5");
 
   act(() => {
     f.emit({
@@ -362,7 +390,7 @@ test("shows automatic context compaction until the shared runtime completes it",
   act(() => {
     void sessionViewApi.chat?.resumeStream();
   });
-  expect((await screen.findByRole("status")).textContent).toContain("正在压缩较早的会话历史");
+  expect((await screen.findByRole("status")).textContent).toContain("正在压缩历史消息");
 
   act(() => {
     f.emit({
@@ -458,11 +486,11 @@ test("stacks pending settings and context compaction in the shared runtime statu
 
   const status = await screen.findByRole("status");
   expect(status.textContent).toContain("配置已更新，将在下次模型调用时生效");
-  expect(status.textContent).toContain("正在压缩较早的会话历史");
+  expect(status.textContent).toContain("正在压缩历史消息");
   expect(status.querySelectorAll("p")).toHaveLength(2);
   fireEvent.click(screen.getByText("发送测试"));
-  await waitFor(() => expect(f.bridge.submitRunInput).toHaveBeenCalledOnce());
-  expect(status.textContent).toContain("正在压缩较早的会话历史");
+  await waitFor(() => expect(f.submitRunInput).toHaveBeenCalledOnce());
+  expect(status.textContent).toContain("正在压缩历史消息");
 });
 
 test("updates context usage from each shared context boundary", async () => {
@@ -539,7 +567,7 @@ test("running input is admitted as a follow-up without creating another turn", a
   fireEvent.click(screen.getByText("发送测试"));
 
   await waitFor(() =>
-    expect(f.bridge.submitRunInput).toHaveBeenCalledWith(
+    expect(f.submitRunInput).toHaveBeenCalledWith(
       "local",
       "turn",
       [{ type: "text", text: "创建文件" }],

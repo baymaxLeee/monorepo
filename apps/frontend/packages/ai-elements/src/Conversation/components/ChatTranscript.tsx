@@ -1,25 +1,12 @@
 import { Button, Spinner } from "@repo/design-system";
 import { cn } from "@repo/shared";
 import { observeElementRect, useVirtualizer } from "@tanstack/react-virtual";
-import { isToolUIPart } from "ai";
-import {
-  type ReactNode,
-  type Ref,
-  memo,
-  useCallback,
-  useImperativeHandle,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { type ReactNode, type Ref, memo, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { useTranscriptHistory, type TranscriptPage } from "../hooks/useTranscriptHistory";
 import type { ChatUIMessage } from "../lib/chat-message";
 import { ChatMessageView, type ChatMessageViewProps } from "./ChatMessageView";
-import { visibleMessageParts } from "./ChatPlanState";
-
-const VirtualChatMessageView = memo(ChatMessageView);
+import { createTranscriptIndex, type TranscriptRow } from "./transcript-rows";
 
 export type ChatTranscriptHandle = { scrollToEnd: () => void };
 
@@ -49,34 +36,9 @@ type ChatTranscriptProps = Pick<
   loading: boolean;
   branches: NonNullable<ChatMessageViewProps["branch"]>[];
   scrollRef?: Ref<ChatTranscriptHandle>;
+  runtimeFeedback?: "progress" | "failure";
   footer?: ReactNode;
 };
-
-type MessageRow = {
-  kind: "message";
-  key: string;
-  message: ChatUIMessage;
-  partIndex?: number;
-  pending: boolean;
-  showHeader: boolean;
-  showFooter: boolean;
-  turnStart: boolean;
-};
-
-type TranscriptRow =
-  | MessageRow
-  | { kind: "loading"; key: string; turnStart?: boolean }
-  | { kind: "empty"; key: string; turnStart?: boolean }
-  | { kind: "pending"; key: string; turnStart?: boolean }
-  | { kind: "footer"; key: string; turnStart?: boolean };
-
-function isPendingAssistantMessage(message: ChatUIMessage | undefined) {
-  if (message?.role !== "assistant") return false;
-  return message.parts.every((part) => {
-    if (part.type === "text" || part.type === "reasoning") return !part.text.trim();
-    return part.type === "step-start";
-  });
-}
 
 function ThinkingStatus() {
   return (
@@ -98,47 +60,51 @@ function EmptyState({ title, description }: { title: string; description: string
   );
 }
 
-function partRowKey(message: ChatUIMessage, index: number) {
-  const part = message.parts[index];
-  if (!part) return `${message.id}:empty:${index}`;
-  if (isToolUIPart(part)) return `${message.id}:tool:${part.toolCallId}`;
-  if (part.type === "reasoning" && part.id) return `${message.id}:reasoning:${part.id}`;
-  return `${message.id}:${part.type}:${index}`;
-}
-
-function messageRows(message: ChatUIMessage, previous: ChatUIMessage | undefined, pending: boolean): MessageRow[] {
-  if (pending || message.role !== "assistant") {
-    return [
-      {
-        kind: "message",
-        key:
-          previous?.role === "user" && message.role === "assistant" ? `reply:${previous.id}` : `message:${message.id}`,
-        message,
-        pending,
-        showHeader: true,
-        showFooter: true,
-        turnStart: true,
-      },
-    ];
-  }
-  const partIndexes = visibleMessageParts(message.parts).flatMap((part, index) => (part ? [index] : []));
-  if (partIndexes.length === 0) partIndexes.push(-1);
-  return partIndexes.map((partIndex, rowIndex) => ({
-    kind: "message",
-    key:
-      rowIndex === 0 && previous?.role === "user"
-        ? `reply:${previous.id}`
-        : partIndex < 0
-          ? `message:${message.id}:footer`
-          : partRowKey(message, partIndex),
-    message,
-    partIndex: partIndex < 0 ? undefined : partIndex,
-    pending: false,
-    showHeader: rowIndex === 0,
-    showFooter: rowIndex === partIndexes.length - 1,
-    turnStart: rowIndex === 0,
-  }));
-}
+// Stable historical rows can skip the measuring wrapper as well as the body.
+const VirtualTranscriptRow = memo(function VirtualTranscriptRow({
+  row,
+  index,
+  measureElement,
+  footer,
+  ...messageProps
+}: Omit<ChatMessageViewProps, "message" | "partIndex" | "showHeader" | "showFooter"> & {
+  row: TranscriptRow;
+  index: number;
+  measureElement: Ref<HTMLDivElement>;
+  footer?: ReactNode;
+}) {
+  return (
+    <div
+      ref={measureElement}
+      data-index={index}
+      data-message-id={row.kind === "message" ? row.message.id : undefined}
+      className={cn(
+        "absolute top-0 left-0 w-full px-4 pb-3",
+        row.turnStart && (row.kind === "message" && row.message.role === "assistant" ? "pt-1" : "pt-4"),
+      )}
+    >
+      {row.kind === "loading" ? (
+        <EmptyState title="加载中" description="正在读取会话..." />
+      ) : row.kind === "empty" ? (
+        <EmptyState title="开始对话" description="输入你的问题，或粘贴、拖入文件开始。" />
+      ) : row.kind === "pending" ? (
+        <ThinkingStatus />
+      ) : row.kind === "footer" ? (
+        footer
+      ) : row.pending ? (
+        <ThinkingStatus />
+      ) : (
+        <ChatMessageView
+          {...messageProps}
+          message={row.message}
+          partIndex={row.partIndex}
+          showHeader={row.showHeader}
+          showFooter={row.showFooter}
+        />
+      )}
+    </div>
+  );
+});
 
 export const ChatTranscript = memo(function ChatTranscript({
   conversationId,
@@ -151,53 +117,61 @@ export const ChatTranscript = memo(function ChatTranscript({
   branches,
   ratings,
   scrollRef,
+  runtimeFeedback,
   footer,
   ...messageProps
 }: ChatTranscriptProps) {
   const history = useTranscriptHistory(conversationId, historyCursor, readHistory);
-  const transcriptMessages = useMemo(() => [...history.messages, ...messages], [history.messages, messages]);
   const busy = runActive || status === "streaming" || status === "submitted";
   const lastMessage = messages.at(-1);
-  const pendingAssistantId = busy && isPendingAssistantMessage(lastMessage) ? lastMessage?.id : undefined;
   const branchBySelectedMessage = useMemo(
     () => new Map([...history.branches, ...branches].map((branch) => [branch.selected_message_id, branch] as const)),
     [branches, history.branches],
   );
-  const rows = useMemo<TranscriptRow[]>(() => {
-    if (loading && transcriptMessages.length === 0)
-      return [{ kind: "loading", key: "loading" } satisfies TranscriptRow];
-    if (transcriptMessages.length === 0) return [{ kind: "empty", key: "empty" } satisfies TranscriptRow];
-    const projected: TranscriptRow[] = transcriptMessages.flatMap((message, index) =>
-      messageRows(message, transcriptMessages[index - 1], message.id === pendingAssistantId),
-    );
-    if (busy && lastMessage?.role === "user")
-      projected.push({ kind: "pending", key: `reply:${lastMessage.id}`, turnStart: false });
-    if (footer) projected.push({ kind: "footer", key: "transcript-footer", turnStart: true });
-    return projected;
-  }, [busy, footer, lastMessage, loading, pendingAssistantId, transcriptMessages]);
+  const projectRows = useMemo(() => createTranscriptIndex(), []);
+  const showPending = busy && !runtimeFeedback;
+  const rows = useMemo(
+    () => projectRows(history.messages, messages, { busy: showPending, loading, footer: Boolean(footer) }),
+    [projectRows, history.messages, messages, showPending, loading, footer],
+  );
   const viewportRef = useRef<HTMLDivElement>(null);
   const lastScrollTopRef = useRef(0);
-  const [atEnd, setAtEnd] = useState(true);
-  const getItemKey = useCallback((index: number) => rows[index]?.key ?? `missing:${index}`, [rows]);
+  const [position, setPosition] = useState<"end" | "expanding" | "away">("end");
   const virtualizer = useVirtualizer({
-    count: rows.length,
+    count: rows.count,
     getScrollElement: () => viewportRef.current,
-    estimateSize: (index) => (rows[index]?.kind === "message" ? 120 : 64),
+    estimateSize: (index) => (rows.at(index)?.kind === "message" ? 120 : 64),
     measureElement: (element) => {
       const height = element.getBoundingClientRect().height;
       return height > 0 ? height : 120;
     },
-    getItemKey,
+    getItemKey: rows.getItemKey,
     initialRect: { width: 768, height: 800 },
     observeElementRect: (instance, callback) =>
-      observeElementRect(instance, (rect) => callback(rect.width || rect.height ? rect : { width: 768, height: 800 })),
-    anchorTo: "end",
+      observeElementRect(instance, (rect) => {
+        // A growing composer shrinks the viewport without resizing a message.
+        // The DOM already reports the new height, while scrollRect still holds the previous one.
+        const lostHeight = (instance.scrollRect?.height ?? 0) - rect.height;
+        const follow =
+          rect.height > 0 &&
+          lostHeight > 0 &&
+          instance.options.anchorTo === "end" &&
+          instance.isAtEnd(lostHeight + instance.options.scrollEndThreshold);
+        callback(rect.width || rect.height ? rect : { width: 768, height: 800 });
+        if (follow) instance.scrollToEnd({ behavior: "instant" });
+      }),
+    // A disclosure grows below the reader's pointer. End anchoring would
+    // otherwise push the clicked header offscreen on every resize frame.
+    anchorTo: position === "expanding" ? "start" : "end",
     followOnAppend: "instant",
     scrollEndThreshold: 80,
     paddingStart: 24,
     overscan: 6,
     directDomUpdates: true,
-    onChange: (instance) => setAtEnd((current) => (current === instance.isAtEnd() ? current : instance.isAtEnd())),
+    onChange: (instance) => {
+      const atEnd = instance.isAtEnd();
+      setPosition((current) => (!atEnd ? "away" : current === "expanding" ? current : "end"));
+    },
   });
   useImperativeHandle(scrollRef, () => ({ scrollToEnd: () => virtualizer.scrollToEnd({ behavior: "instant" }) }), [
     virtualizer,
@@ -210,9 +184,24 @@ export const ChatTranscript = memo(function ChatTranscript({
       <div
         ref={viewportRef}
         data-slot="conversation-virtual-viewport"
+        role="region"
+        aria-label="会话消息"
         tabIndex={0}
         className="scrollbar-none size-full min-h-0 min-w-0 overflow-y-auto overscroll-contain [overflow-anchor:none] outline-none forced-colors:focus-visible:outline-2 forced-colors:focus-visible:-outline-offset-2"
+        onClickCapture={(event) => {
+          if (position !== "end" || !(event.target instanceof Element)) return;
+          if (
+            !event.target.closest('button[aria-expanded="false"]:not([aria-haspopup]), details:not([open]) > summary')
+          )
+            return;
+          virtualizer.cancelScroll();
+          setPosition("expanding");
+        }}
+        onBlurCapture={() => {
+          if (position === "expanding") setPosition(virtualizer.isAtEnd() ? "end" : "away");
+        }}
         onScroll={(event) => {
+          if (position === "expanding") setPosition(virtualizer.isAtEnd() ? "end" : "away");
           const top = event.currentTarget.scrollTop;
           const movingUp = top < lastScrollTopRef.current;
           lastScrollTopRef.current = top;
@@ -227,41 +216,30 @@ export const ChatTranscript = memo(function ChatTranscript({
       >
         <div ref={virtualizer.containerRef} className="relative mx-auto w-full max-w-3xl">
           {virtualItems.map((virtualItem) => {
-            const row = rows[virtualItem.index];
+            const row = rows.at(virtualItem.index);
             if (!row) return null;
             return (
-              <div
+              <VirtualTranscriptRow
                 key={virtualItem.key}
-                ref={virtualizer.measureElement}
-                data-index={virtualItem.index}
-                data-message-id={row.kind === "message" ? row.message.id : undefined}
-                className={cn("absolute top-0 left-0 w-full px-4 pb-3", row.turnStart && "pt-5")}
-              >
-                {row.kind === "loading" ? (
-                  <EmptyState title="加载中" description="正在读取会话..." />
-                ) : row.kind === "empty" ? (
-                  <EmptyState title="开始对话" description="输入你的问题，或粘贴、拖入文件开始。" />
-                ) : row.kind === "pending" ? (
-                  <ThinkingStatus />
-                ) : row.kind === "footer" ? (
-                  footer
-                ) : row.pending ? (
-                  <ThinkingStatus />
-                ) : (
-                  <VirtualChatMessageView
-                    {...messageProps}
-                    message={row.message}
-                    partIndex={row.partIndex}
-                    showHeader={row.showHeader}
-                    showFooter={row.showFooter}
-                    conversationId={conversationId}
-                    streaming={busy && row.message === lastMessage}
-                    branch={row.showFooter ? branchBySelectedMessage.get(row.message.id) : undefined}
-                    rating={row.showFooter ? ratings?.[row.message.id] : undefined}
-                    busy={busy}
-                  />
-                )}
-              </div>
+                measureElement={virtualizer.measureElement}
+                index={virtualItem.index}
+                row={row}
+                footer={row.kind === "footer" ? footer : undefined}
+                {...messageProps}
+                conversationId={conversationId}
+                failureInComposer={
+                  runtimeFeedback === "failure" &&
+                  row.kind === "message" &&
+                  row.showFooter &&
+                  row.message === lastMessage
+                }
+                streaming={busy && row.kind === "message" && row.message === lastMessage}
+                branch={
+                  row.kind === "message" && row.showFooter ? branchBySelectedMessage.get(row.message.id) : undefined
+                }
+                rating={row.kind === "message" && row.showFooter ? ratings?.[row.message.id] : undefined}
+                busy={busy}
+              />
             );
           })}
         </div>
@@ -289,7 +267,7 @@ export const ChatTranscript = memo(function ChatTranscript({
           )}
         </div>
       )}
-      {!atEnd && (
+      {position === "away" && (
         <Button
           type="button"
           size="sm"

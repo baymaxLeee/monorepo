@@ -29,6 +29,9 @@ export function PromptInputActions({
   attachmentsEnabled?: boolean;
 }) {
   const stopsRun = Boolean(loading && onStop && (!submitWhileLoading || !hasContent));
+  const waiting = loading && submitWhileLoading === "pending";
+  const sendDisabled = disabled || attachmentsUploading || (!stopsRun && (!hasContent || waiting));
+  const progress = attachmentsUploading ? "附件上传中" : waiting ? "任务启动中" : null;
   return (
     <InputGroupAddon align="block-end" className="prompt-input-footer min-h-10">
       <div className="prompt-input-tools">
@@ -53,16 +56,14 @@ export function PromptInputActions({
           type={stopsRun ? "button" : "submit"}
           size="icon-xs"
           className={`cursor-pointer rounded-full ${composerControlClassName}`}
-          disabled={loading && !submitWhileLoading ? !onStop : disabled || attachmentsUploading}
-          aria-label={
-            stopsRun ? "停止生成" : attachmentsUploading ? "附件上传中" : loading ? "补充当前任务" : "发送消息"
-          }
+          disabled={loading && !submitWhileLoading ? !onStop : sendDisabled}
+          aria-label={stopsRun ? "停止生成" : (progress ?? (loading ? "补充当前任务" : "发送消息"))}
           onClick={stopsRun ? onStop : undefined}
         >
           {submitLabel ??
             (stopsRun ? (
               <Square className="size-3" />
-            ) : attachmentsUploading ? (
+            ) : progress ? (
               <Loader2 className="size-3 motion-safe:animate-spin" />
             ) : (
               <ArrowUp className="size-3" />

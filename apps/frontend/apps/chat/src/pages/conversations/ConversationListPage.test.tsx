@@ -1,11 +1,21 @@
 import type * as ConversationUI from "@repo/ai-elements/conversation";
 import type { PromptInputValue } from "@repo/ai-elements/prompt-input";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, fireEvent, render as renderReact, screen, waitFor } from "@testing-library/react";
 import type * as Router from "react-router-dom";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { ConversationListPage } from "./ConversationListPage";
+
+function render(
+  element: React.ReactElement,
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
+  return renderReact(element, {
+    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+}
 
 vi.stubGlobal(
   "ResizeObserver",
@@ -150,6 +160,76 @@ beforeEach(() => {
 });
 afterEach(() => {
   Reflect.deleteProperty(globalThis, "desktop");
+});
+
+test("fresh model choices survive a route remount and clearing the platform cache discards them", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, retry: false } } });
+  const mount = () =>
+    render(
+      <MemoryRouter>
+        <ConversationListPage />
+      </MemoryRouter>,
+      client,
+    );
+  const first = mount();
+  expect(await screen.findByText("ark-model")).toBeTruthy();
+  first.unmount();
+  const next = mount();
+  expect(screen.getByText("ark-model")).toBeTruthy();
+  expect(mocks.providers).toHaveBeenCalledTimes(1);
+  next.unmount();
+  client.clear();
+  mocks.providers.mockResolvedValueOnce([
+    { id: "disabled", provider_kind: "chat", is_enabled: false, model: "disabled", is_default: true },
+    { id: "vision", provider_kind: "image", is_enabled: true, model: "image" },
+    { id: "new", provider_kind: "chat", is_enabled: true, model: "new-model" },
+  ]);
+  mount();
+  expect(screen.queryByText("ark-model")).toBeNull();
+  expect(await screen.findByText("new-model")).toBeTruthy();
+  expect(mocks.providers).toHaveBeenCalledTimes(2);
+});
+
+test("leaving the last model picker aborts its request and a late response cannot replace fresh choices", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const old = Promise.withResolvers<unknown[]>();
+  mocks.providers.mockReturnValueOnce(old.promise);
+  const mount = () =>
+    render(
+      <MemoryRouter>
+        <ConversationListPage />
+      </MemoryRouter>,
+      client,
+    );
+  const first = mount();
+  expect(mocks.providers).toHaveBeenCalledOnce();
+  const signal = mocks.providers.mock.calls[0]?.[0].signal as AbortSignal;
+  expect(signal.aborted).toBe(false);
+  first.unmount();
+  expect(signal.aborted).toBe(true);
+  mount();
+  expect(await screen.findByText("ark-model")).toBeTruthy();
+  await act(async () => {
+    old.resolve([{ id: "old", provider_kind: "chat", is_enabled: true, model: "old-model" }]);
+    await old.promise;
+  });
+  expect(screen.queryByText("old-model")).toBeNull();
+  expect(screen.getByText("ark-model")).toBeTruthy();
+  expect(mocks.providers).toHaveBeenCalledTimes(2);
+});
+
+test("a failed model request can be retried without losing the new conversation", async () => {
+  mocks.providers.mockRejectedValueOnce(new Error("unavailable"));
+  render(
+    <MemoryRouter>
+      <ConversationListPage />
+    </MemoryRouter>,
+  );
+  const editor = screen.getByTestId("new-composer");
+  fireEvent.click(await screen.findByRole("button", { name: "重新加载模型" }));
+  expect(await screen.findByText("ark-model")).toBeTruthy();
+  expect(screen.getByTestId("new-composer")).toBe(editor);
+  expect(mocks.create).not.toHaveBeenCalled();
 });
 
 test("new conversation renders the shared cloud composer and submits its request shape", async () => {

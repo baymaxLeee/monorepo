@@ -17,12 +17,13 @@ import {
   Separator,
 } from "@repo/design-system";
 import { useIsMobile } from "@repo/design-system/use-mobile";
-import { AtomIcon, BoxIcon, ChevronRightIcon } from "lucide-react";
+import { AtomIcon, BoxIcon, ChevronRightIcon, RotateCwIcon } from "lucide-react";
 
 import { composerPillClassName } from "../../composer-control-styles";
 
 export interface ChatComposerControlsProps {
   models: ReadonlyArray<{ id: string; model: string }>;
+  onRetryModels?: () => void;
   selectedModelId: string | null;
   onSelectModel?: (id: string) => void;
   reasoningEffort?: ReasoningEffort;
@@ -44,6 +45,7 @@ const REASONING_OPTIONS: Array<{ id: ReasoningEffort; label: string }> = [
 
 export function ChatComposerControls({
   models,
+  onRetryModels,
   selectedModelId,
   onSelectModel,
   reasoningEffort,
@@ -51,6 +53,20 @@ export function ChatComposerControls({
   disabled,
 }: ChatComposerControlsProps) {
   const isMobile = useIsMobile();
+  if (onRetryModels) {
+    return (
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className={`min-w-0 text-xs ${composerPillClassName}`}
+        onClick={onRetryModels}
+      >
+        <RotateCwIcon className="size-3.5" aria-hidden />
+        <span className="truncate">重新加载模型</span>
+      </Button>
+    );
+  }
   const selectedModel = models.find((model) => model.id === selectedModelId);
   const selectedModelLabel = selectedModel?.model ?? "选择模型";
   const reasoningLabel = REASONING_OPTIONS.find((option) => option.id === reasoningEffort)?.label;
@@ -62,7 +78,9 @@ export function ChatComposerControls({
   );
 
   if (!onSelectModel && !onReasoningEffortChange) {
-    return <span className="flex h-8 max-w-80 items-center gap-2 rounded-full px-2.5 text-xs">{triggerContent}</span>;
+    return (
+      <span className="flex h-8 min-w-0 max-w-80 items-center gap-2 rounded-full px-2.5 text-xs">{triggerContent}</span>
+    );
   }
 
   return (
@@ -74,7 +92,8 @@ export function ChatComposerControls({
             variant="ghost"
             size="sm"
             aria-label="模型与推理强度"
-            className={`max-w-80 gap-2 px-2.5 text-xs ${composerPillClassName}`}
+            aria-description={[selectedModelLabel, reasoningLabel].filter(Boolean).join(" · ")}
+            className={`min-w-0 max-w-80 shrink gap-2 px-2.5 text-xs ${composerPillClassName}`}
             disabled={disabled}
           />
         }

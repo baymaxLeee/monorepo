@@ -136,7 +136,7 @@ test("opening and closing the inspector keeps the conversation mounted and its d
   expect(screen.getByRole("complementary", { name: "Artifact 预览" })).toBeTruthy();
   expect(renders.content).not.toHaveBeenCalled();
   await act(async () => useChatStore.getState().closeArtifactPreview());
-  expect((screen.getByRole("textbox") as HTMLInputElement).value).toBe("draft");
+  expect(screen.getByRole<HTMLInputElement>("textbox").value).toBe("draft");
 });
 
 test("the sidebar toggle uses the standard control without resetting the content", async () => {
@@ -145,20 +145,37 @@ test("the sidebar toggle uses the standard control without resetting the content
   expect(screen.queryByRole("button", { name: "展开会话记录" })).toBeNull();
   fireEvent.keyDown(document, { key: "b", ctrlKey: true });
   fireEvent.click(await screen.findByRole("button", { name: "展开会话记录" }));
-  expect((screen.getByRole("textbox") as HTMLInputElement).value).toBe("draft");
+  expect(screen.getByRole<HTMLInputElement>("textbox").value).toBe("draft");
   expect(renders.content).not.toHaveBeenCalled();
+});
+
+async function resizeWorkspace(width: number) {
+  await act(async () => {
+    viewportWidth = width;
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
+    mediaListeners.forEach((notify) => notify());
+  });
+}
+
+test.each([true, false])("restoring desktop panels keeps the draft and sidebar state (open=%s)", async (open) => {
+  await mount();
+  if (!open) fireEvent.keyDown(document, { key: "b", ctrlKey: true });
+  const input = screen.getByRole("textbox");
+  fireEvent.change(input, { target: { value: "draft" } });
+  await resizeWorkspace(767);
+  expect(screen.queryByRole("separator", { name: "调整会话记录宽度" })).toBeNull();
+  await resizeWorkspace(768);
+  expect(screen.getByRole("separator", { name: "调整会话记录宽度" })).toBeTruthy();
+  expect(Boolean(screen.queryByRole("button", { name: "展开会话记录" }))).toBe(!open);
+  expect(screen.getByDisplayValue("draft")).toBe(input);
 });
 
 test("narrow layouts use a modal inspector without remounting the conversation", async () => {
   await mount();
   fireEvent.change(screen.getByRole("textbox"), { target: { value: "draft" } });
-  await act(async () => {
-    viewportWidth = 600;
-    Object.defineProperty(window, "innerWidth", { configurable: true, value: 600 });
-    mediaListeners.forEach((notify) => notify());
-  });
+  await resizeWorkspace(600);
   expect(screen.getByRole("button", { name: "展开会话记录" })).toBeTruthy();
-  expect((screen.getByRole("textbox") as HTMLInputElement).value).toBe("draft");
+  expect(screen.getByRole<HTMLInputElement>("textbox").value).toBe("draft");
   await act(async () => useChatStore.getState().openFilePreview("one", "new.md"));
   expect(await screen.findByRole("dialog", { name: "Artifact 预览" })).toBeTruthy();
   expect(screen.queryByRole("complementary", { name: "Artifact 预览" })).toBeNull();

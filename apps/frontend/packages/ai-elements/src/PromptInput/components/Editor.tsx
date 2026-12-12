@@ -222,6 +222,10 @@ const PromptInputEditor = forwardRef<PromptInputRef, PromptInputProps>((props, r
     if (!value.text.trim() && value.tokens.length === 0) {
       return;
     }
+    if (loading && submitWhileLoading === "pending") {
+      onError?.("任务正在启动，已保留输入，请稍后再次发送。");
+      return;
+    }
     const sendStates = value.tokens.map((token) => token.status ?? "ready");
     // Surface why a mixed text+attachment message won't send instead of
     // silently swallowing the submit: a failed upload needs a retry/remove,

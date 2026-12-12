@@ -13,29 +13,20 @@ import {
 } from "@repo/ai-elements";
 import { type MessageRating, type MessageBranchGroup } from "@repo/api/chat";
 import { Button, Spinner } from "@repo/design-system";
+import { Textarea } from "@repo/design-system/shadcn/textarea";
 import { cn } from "@repo/shared";
 import { isFileUIPart, isReasoningFileUIPart, isToolUIPart } from "ai";
-import {
-  CheckIcon,
-  CopyIcon,
-  PencilIcon,
-  RefreshCwIcon,
-  SaveIcon,
-  ThumbsUpIcon,
-  ThumbsDownIcon,
-  XIcon,
-} from "lucide-react";
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { CheckIcon, CopyIcon, PencilIcon, RefreshCwIcon, ThumbsUpIcon, ThumbsDownIcon } from "lucide-react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import type { InteractionResponseController } from "../hooks/useInteractionResponseController";
 import type { ChatUIMessage } from "../lib/chat-message";
 import { conversationFileIdFromFilePart, documentIdFromFilePart, inlineImageUrl } from "../lib/file-parts";
 import { workspaceFileRef } from "../lib/workspace-file-path";
-import { type ImagePreviewRef, useChatStore } from "../store/useChatStore";
-import { shallowEqualSnapshotList } from "./chat-render-cache";
+import { shallowEqualSnapshot, shallowEqualSnapshotList } from "./chat-render-cache";
 import { ChatCheckpoint } from "./ChatCheckpoint";
 import { Sources } from "./ChatCitedResponse";
-import { ChatMessagePart } from "./ChatMessagePart";
+import { ChatMessagePart, type MessageImage } from "./ChatMessagePart";
 import { visibleMessageParts } from "./ChatPlanState";
 
 const StableSources = memo(
@@ -59,6 +50,7 @@ export interface ChatMessageViewProps {
   partIndex?: number;
   showHeader?: boolean;
   showFooter?: boolean;
+  failureInComposer?: boolean;
   rating?: MessageRating;
   onFeedback?: (id: string, rating: MessageRating | null) => Promise<void>;
   onFork?: (messageId: string) => Promise<void>;
@@ -80,11 +72,12 @@ export interface ChatMessageViewProps {
   busy: boolean;
 }
 
-export function ChatMessageView({
+export const ChatMessageView = memo(function ChatMessageView({
   message,
   partIndex,
   showHeader = true,
   showFooter = true,
+  failureInComposer,
   rating,
   onFeedback,
   onFork,
@@ -107,13 +100,25 @@ export function ChatMessageView({
 }: ChatMessageViewProps) {
   const isUser = message.role === "user";
   const variant = isUser ? "user" : "assistant";
-  const [editing, setEditing] = useState(false);
-  const [editText, setEditText] = useState(() =>
-    message.parts
-      .filter((part) => part.type === "text")
-      .map((part) => part.text)
-      .join("\n"),
-  );
+  const [editText, setEditText] = useState<string | null>(null);
+  const editing = editText !== null;
+  const editorRef = useRef<HTMLTextAreaElement>(null);
+  const editButtonRef = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (editing) editorRef.current?.focus();
+    else if (restoreFocus.current) {
+      restoreFocus.current = false;
+      editButtonRef.current?.focus();
+    }
+  }, [editing]);
+
+  function cancelEdit() {
+    restoreFocus.current = true;
+    setActionError(null);
+    setEditText(null);
+  }
+
   const [actionBusy, setActionBusy] = useState(false);
   const [feedbackBusy, setFeedbackBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -121,101 +126,111 @@ export function ChatMessageView({
   const copyResetRef = useRef<number | null>(null);
 
   const projection = messageViewProjection(message);
-  const { copyText, imageRefs, sources, visibleParts } = projection;
-  const openImagePreview = useChatStore((s) => s.openImagePreview);
+  const { imageRefs, sources, visibleParts } = projection;
+  const text =
+    showFooter && !streaming
+      ? message.parts
+          .filter((part) => part.type === "text")
+          .map((part) => part.text)
+          .join("\n")
+      : "";
+  const copyText = text.trim();
   useEffect(
     () => () => {
       if (copyResetRef.current !== null) window.clearTimeout(copyResetRef.current);
     },
     [],
   );
-  const imageRefsRef = useRef(imageRefs);
-  useLayoutEffect(() => {
-    imageRefsRef.current = imageRefs;
-  }, [imageRefs]);
-  const onOpenImage = useCallback(
-    (partIndex: number) => {
-      const refs = imageRefsRef.current;
-      const idx = refs.findIndex((ref) => ref.partIndex === partIndex);
-      if (idx >= 0) openImagePreview(conversationId, refs, idx);
-    },
-    [conversationId, openImagePreview],
-  );
 
   return (
     <AiMessage from={message.role} className={cn(!isUser && "max-w-full items-stretch")}>
       <div
         data-slot="message-turn-content"
-        className={cn("flex min-w-0 flex-col", isUser ? "ml-auto w-fit max-w-[80%] items-end" : "w-full items-stretch")}
+        className={cn(
+          "flex min-w-0 flex-col",
+          isUser && !editing ? "ml-auto w-fit max-w-[80%] items-end" : "w-full items-stretch",
+        )}
       >
-        <MessageContent
-          className={cn(
-            isUser ? "block leading-6 pointer-coarse:text-base pointer-coarse:leading-6" : "w-full space-y-3",
-          )}
-        >
-          {showHeader && message.role === "assistant" && <TurnDuration durationMs={message.metadata?.durationMs} />}
-          {visibleParts.map(
-            (part, index) =>
-              part &&
-              (partIndex === undefined || partIndex === index) && (
-                <ChatMessagePart
-                  key={partKey(message.id, part, index)}
-                  part={part}
-                  sources={sources}
-                  partIndex={index}
-                  conversationId={conversationId}
-                  delegatedParentSessionId={delegatedParentSessionId}
-                  streaming={streaming}
-                  variant={variant}
-                  onOpenArtifact={onOpenArtifact}
-                  onOpenFile={onOpenFile}
-                  onOpenWorkspaceFile={onOpenWorkspaceFile}
-                  resolveWorkspaceImage={resolveWorkspaceImage}
-                  workspaceRoot={workspaceRoot}
-                  resolveSourceHref={resolveSourceHref}
-                  resolveSourceAction={resolveSourceAction}
-                  onOpenImage={onOpenImage}
-                  interactionBindings={
-                    isToolUIPart(part) ? interactionController?.bindingsFor(message.id, part.toolCallId) : undefined
-                  }
-                  interactionResponseState={
-                    isToolUIPart(part)
-                      ? interactionController?.responseStateFor(message.id, part.toolCallId)
-                      : undefined
-                  }
-                  interactionController={interactionController}
-                />
-              ),
-          )}
-          {showFooter && !isUser && !streaming && (
-            <StableSources
-              sources={sources}
-              resolveSourceHref={resolveSourceHref}
-              resolveSourceAction={resolveSourceAction}
-            />
-          )}
-          {showFooter && !isUser && message.metadata?.status === "failed" ? (
-            <div
-              role="alert"
-              className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
-            >
-              本次生成失败，已保留此前完成的内容。
-            </div>
-          ) : null}
-          {showFooter && !isUser && message.metadata?.status === "cancelled" ? (
-            <div className="rounded-md border px-3 py-2 text-sm text-muted-foreground">本次生成已停止。</div>
-          ) : null}
-        </MessageContent>
+        {(!editing || message.parts.some((part) => part.type !== "text")) && (
+          <MessageContent
+            className={cn(
+              isUser ? "block leading-6 pointer-coarse:text-base pointer-coarse:leading-6" : "w-full space-y-3",
+            )}
+          >
+            {showHeader && message.role === "assistant" && <TurnDuration durationMs={message.metadata?.durationMs} />}
+            {isUser && delegatedParentSessionId && (
+              <span className="mr-2 text-xs font-medium text-muted-foreground">主 Agent</span>
+            )}
+            {(partIndex === undefined ? visibleParts : [visibleParts[partIndex]]).map((part, offset) => {
+              const index = partIndex ?? offset;
+              return (
+                part && (
+                  <ChatMessagePart
+                    key={partKey(message.id, part, index)}
+                    part={part}
+                    sources={sources}
+                    partIndex={index}
+                    conversationId={conversationId}
+                    delegatedParentSessionId={delegatedParentSessionId}
+                    streaming={streaming}
+                    variant={variant}
+                    onOpenArtifact={onOpenArtifact}
+                    onOpenFile={onOpenFile}
+                    onOpenWorkspaceFile={onOpenWorkspaceFile}
+                    resolveWorkspaceImage={resolveWorkspaceImage}
+                    workspaceRoot={workspaceRoot}
+                    resolveSourceHref={resolveSourceHref}
+                    resolveSourceAction={resolveSourceAction}
+                    imageRefs={imageRefs}
+                    interactionBindings={
+                      isToolUIPart(part) ? interactionController?.bindingsFor(message.id, part.toolCallId) : undefined
+                    }
+                    interactionResponseState={
+                      isToolUIPart(part)
+                        ? interactionController?.responseStateFor(message.id, part.toolCallId)
+                        : undefined
+                    }
+                    interactionController={interactionController}
+                  />
+                )
+              );
+            })}
+            {showFooter && !isUser && !streaming && (
+              <StableSources
+                sources={sources}
+                resolveSourceHref={resolveSourceHref}
+                resolveSourceAction={resolveSourceAction}
+              />
+            )}
+            {showFooter && !isUser && !failureInComposer && message.metadata?.status === "failed" ? (
+              <div
+                role="alert"
+                className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
+              >
+                本次生成失败
+              </div>
+            ) : null}
+            {showFooter && !isUser && message.metadata?.status === "cancelled" ? (
+              <div className="rounded-md border px-3 py-2 text-sm text-muted-foreground">本次生成已停止。</div>
+            ) : null}
+          </MessageContent>
+        )}
         {showFooter && editing ? (
           <form
-            className="w-full space-y-2"
+            className="ml-auto w-full max-w-xl space-y-3 rounded-2xl bg-muted p-3 has-[textarea:focus-visible]:ring-2 has-[textarea:focus-visible]:ring-ring/40"
+            onKeyDown={(event) => {
+              if (event.key !== "Escape" || event.nativeEvent.isComposing || actionBusy) return;
+              event.preventDefault();
+              event.stopPropagation();
+              cancelEdit();
+            }}
             onSubmit={(event) => {
               event.preventDefault();
-              if (!editText.trim() || !onEditMessage || actionBusy) return;
+              if (!editText.trim() || !onEditMessage || busy || actionBusy) return;
               setActionBusy(true);
               setActionError(null);
               void onEditMessage(message.id, editedMessageParts(message.parts, editText))
-                .then(() => setEditing(false))
+                .then(() => setEditText(null))
                 .catch((error: unknown) => setActionError(error instanceof Error ? error.message : "编辑失败"))
                 .finally(() => setActionBusy(false));
             }}
@@ -223,25 +238,40 @@ export function ChatMessageView({
             <label className="sr-only" htmlFor={`edit-${message.id}`}>
               编辑消息
             </label>
-            <textarea
+            <Textarea
+              rows={1}
               id={`edit-${message.id}`}
+              ref={editorRef}
+              readOnly={actionBusy}
               value={editText}
               onChange={(event) => setEditText(event.target.value)}
-              className="min-h-24 w-full resize-y rounded-lg border bg-background px-3 py-2 text-sm"
+              className="min-h-6 resize-none rounded-none border-0 px-1 py-0 leading-relaxed focus-visible:ring-0 pointer-coarse:md:text-base dark:bg-transparent"
             />
-            <div className="flex justify-end gap-2">
-              <Button type="button" size="sm" variant="ghost" disabled={actionBusy} onClick={() => setEditing(false)}>
-                <XIcon />
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="rounded-full px-4 pointer-coarse:min-h-11"
+                disabled={actionBusy}
+                onClick={cancelEdit}
+              >
                 取消
               </Button>
-              <Button type="submit" size="sm" disabled={actionBusy || !editText.trim()}>
-                {actionBusy ? <Spinner /> : <SaveIcon />}
+              <Button
+                type="submit"
+                size="sm"
+                className="rounded-full px-4 pointer-coarse:min-h-11"
+                disabled={busy || actionBusy || !editText.trim()}
+              >
+                {actionBusy && <Spinner />}
                 保存并重新生成
               </Button>
             </div>
           </form>
         ) : null}
         {showFooter &&
+        !editing &&
         !streaming &&
         (copyText ||
           (message.role === "assistant" && onFeedback) ||
@@ -255,7 +285,14 @@ export function ChatMessageView({
               isUser ? "self-end justify-end" : "self-start justify-start",
             )}
           >
-            <MessageActions className="flex-wrap">
+            <MessageActions
+              className={cn(
+                "flex-wrap",
+                isUser &&
+                  !copied &&
+                  "motion-safe:transition-opacity pointer-fine:opacity-0 pointer-fine:group-hover/message:opacity-100 pointer-fine:group-focus-within/message:opacity-100",
+              )}
+            >
               {copyText ? (
                 <MessageAction
                   tooltip={copied ? "已复制" : "复制消息"}
@@ -276,12 +313,13 @@ export function ChatMessageView({
               ) : null}
               {isUser && onEditMessage ? (
                 <MessageAction
+                  ref={editButtonRef}
                   tooltip="编辑消息"
                   label="编辑消息"
                   disabled={busy || actionBusy}
                   onClick={() => {
                     setActionError(null);
-                    setEditing(true);
+                    setEditText(text);
                   }}
                 >
                   <PencilIcon />
@@ -299,16 +337,12 @@ export function ChatMessageView({
                       aria-pressed={rating === value}
                       disabled={feedbackBusy}
                       className={cn(rating === value && "bg-accent text-accent-foreground")}
-                      onClick={async () => {
+                      onClick={() => {
                         setFeedbackBusy(true);
                         setActionError(null);
-                        try {
-                          await onFeedback(message.id, rating === value ? null : value);
-                        } catch {
-                          setActionError("评价保存失败，请重试");
-                        } finally {
-                          setFeedbackBusy(false);
-                        }
+                        void onFeedback(message.id, rating === value ? null : value)
+                          .catch(() => setActionError("评价保存失败，请重试"))
+                          .finally(() => setFeedbackBusy(false));
                       }}
                     >
                       {value === "up" ? <ThumbsUpIcon /> : <ThumbsDownIcon />}
@@ -364,13 +398,42 @@ export function ChatMessageView({
       </div>
     </AiMessage>
   );
+}, sameMessageViewProps);
+
+// Virtualized middle rows render a single part. A tail delta also clones the
+// earlier parts, but only citations, the image gallery and the turn heading
+// can change their presentation independently of that part.
+function sameMessageViewProps(previous: ChatMessageViewProps, next: ChatMessageViewProps) {
+  if (previous.message === next.message) return shallowEqualSnapshot(previous, next);
+  const index = next.partIndex;
+  if (index === undefined || next.showFooter !== false) return false;
+  const { message: before, ...previousProps } = previous;
+  const { message: after, ...nextProps } = next;
+  if (
+    before.id !== after.id ||
+    before.role !== "assistant" ||
+    after.role !== "assistant" ||
+    !shallowEqualSnapshot(previousProps, nextProps) ||
+    (next.showHeader !== false && before.metadata?.durationMs !== after.metadata?.durationMs)
+  )
+    return false;
+  const a = messageViewProjection(before);
+  const b = messageViewProjection(after);
+  const previousPart = a.visibleParts[index];
+  const nextPart = b.visibleParts[index];
+  return Boolean(
+    previousPart &&
+    nextPart &&
+    shallowEqualSnapshot(previousPart, nextPart) &&
+    shallowEqualSnapshotList(a.sources, b.sources) &&
+    shallowEqualSnapshotList(a.imageRefs, b.imageRefs),
+  );
 }
 
 type MessageViewProjection = {
   visibleParts: ReturnType<typeof visibleMessageParts>;
-  copyText: string;
   sources: SourceItem[];
-  imageRefs: Array<ImagePreviewRef & { partIndex: number }>;
+  imageRefs: MessageImage[];
 };
 
 const messageViewProjectionCache = new WeakMap<ChatUIMessage, MessageViewProjection>();
@@ -381,11 +444,6 @@ function messageViewProjection(message: ChatUIMessage): MessageViewProjection {
   const urls = new Set<string>();
   const projection: MessageViewProjection = {
     visibleParts: visibleMessageParts(message.parts),
-    copyText: message.parts
-      .filter((part) => part.type === "text")
-      .map((part) => part.text)
-      .join("\n")
-      .trim(),
     sources: message.parts.flatMap((part): SourceItem[] => {
       if (part.type === "source-document") return [part];
       if (part.type !== "source-url" || urls.has(part.url)) return [];
@@ -429,7 +487,7 @@ function messageViewProjection(message: ChatUIMessage): MessageViewProjection {
 
 function TurnDuration({ durationMs }: { durationMs?: number }) {
   if (durationMs === undefined || !Number.isSafeInteger(durationMs) || durationMs < 0) return null;
-  return <p className="text-sm text-muted-foreground">用时 {formatTurnDuration(durationMs)}</p>;
+  return <p className="type-caption text-muted-foreground tabular-nums">用时 {formatTurnDuration(durationMs)}</p>;
 }
 
 function formatTurnDuration(durationMs: number): string {

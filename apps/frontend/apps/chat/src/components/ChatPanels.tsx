@@ -93,15 +93,20 @@ export function ChatPanels() {
     (...args: Parameters<typeof onLayoutChanged>) => {
       onLayoutChanged(...args);
       const [layout, meta] = args;
+      if (layout.history !== undefined) {
+        const visible = layout.history > 0;
+        if (visible !== open) setOpen(visible);
+      }
       if (meta.isUserInteraction && anyInspectorOpen && layout.artifact === 0) closeInspector();
     },
-    [anyInspectorOpen, closeInspector, onLayoutChanged],
+    [anyInspectorOpen, closeInspector, onLayoutChanged, open, setOpen],
   );
   useLayoutEffect(() => {
-    if (isMobile) return;
+    // The group restores its layout when a panel rejoins at a breakpoint.
+    // Only a change to the desktop sidebar state should issue a resize.
     if (open) historyPanel.current?.expand();
     else historyPanel.current?.collapse();
-  }, [open, isMobile, historyPanel]);
+  }, [open, historyPanel]);
 
   return (
     <>
@@ -123,9 +128,6 @@ export function ChatPanels() {
             collapsible
             className="min-w-0 overflow-hidden [contain:layout_paint_style]"
             groupResizeBehavior="preserve-pixel-size"
-            onResize={(size) => {
-              if (size.inPixels > 0 !== open) setOpen(size.inPixels > 0);
-            }}
           >
             <ChatConversationSidebar />
           </ResizablePanel>
