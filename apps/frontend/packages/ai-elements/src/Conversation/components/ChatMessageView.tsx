@@ -158,9 +158,7 @@ export const ChatMessageView = memo(function ChatMessageView({
             )}
           >
             {showHeader && message.role === "assistant" && <TurnDuration durationMs={message.metadata?.durationMs} />}
-            {isUser && delegatedParentSessionId && (
-              <span className="mr-2 text-xs font-medium text-muted-foreground">主 Agent</span>
-            )}
+            {isUser && delegatedParentSessionId && <span className="sr-only">主 Agent</span>}
             {(partIndex === undefined ? visibleParts : [visibleParts[partIndex]]).map((part, offset) => {
               const index = partIndex ?? offset;
               return (

@@ -106,7 +106,15 @@ function runningFrame(cursor: number): DelegatedTaskStreamFrame {
   };
 }
 
-test("child cards show the actual assignment once without repeating imported turns or framework prompts", async () => {
+function parentBubble(text: string) {
+  const message = screen.getByText(text);
+  const bubble = message.closest('[data-slot="bubble"]');
+  expect(bubble?.getAttribute("data-align")).toBe("end");
+  expect(bubble?.closest('[data-slot="message"]')?.getAttribute("data-align")).toBe("end");
+  return message;
+}
+
+test("the child starts with one visible parent bubble, without imported history or framework instructions", async () => {
   render(
     <TestConversation value={{ submitInteractionResponse: vi.fn(async () => {}) }}>
       <ChatSubagents conversationId="root" part={worker} />
@@ -116,10 +124,72 @@ test("child cards show the actual assignment once without repeating imported tur
   expect(screen.queryByText(/agent_assignment/)).toBeNull();
   expect(screen.queryByText("父会话的历史")).toBeNull();
   expect(screen.getByText("预算进度 1")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: /任务说明/ }));
-  expect(screen.getAllByText("核算四人露营的费用。")).toHaveLength(1);
+  const assignment = parentBubble(worker.input.message);
+  expect(screen.queryByRole("button", { name: /任务说明/ })).toBeNull();
+  await act(async () => publish?.(runningFrame(2)));
+  expect(parentBubble(worker.input.message)).toBe(assignment);
   const card = screen.getByRole("button", { name: /budget.*运行中/ });
   expect(card.getAttribute("aria-expanded")).toBe("true");
+});
+
+test("a running child receives one parent supplement after reporting and keeps it on replay", async () => {
+  const follow = vi.mocked(followCloudAgentTree);
+  follow.mockResolvedValueOnce(undefined);
+  const messages: ChatUIMessage[] = [{ id: "root", role: "assistant", parts: [worker] }];
+  render(
+    <AgentTreeProvider conversationId="root">
+      <AgentTreeObserver messages={messages} />
+      <ChatSubagents conversationId="root" part={worker} />
+    </AgentTreeProvider>,
+  );
+  const send = follow.mock.calls[0][1];
+  const publishFrame = async (cursor: number, parts: ChatUIMessage["parts"], completed = false) => {
+    const frame: DelegatedTaskStreamFrame = {
+      childSessionId: "session",
+      cursor,
+      status: completed ? "idle" : "working",
+      latestTurnOutcome: completed ? "completed" : undefined,
+      interactionBindings: [],
+      messages: [
+        { id: "reply", role: "assistant", metadata: { status: completed ? "completed" : "streaming" }, parts },
+      ],
+    };
+    await act(async () => send({ taskId: "one", name: "budget", frame }));
+  };
+  const report: ChatUIMessage["parts"] = [
+    { type: "text", text: "四人两天共 400 元。" },
+    {
+      type: "tool-send_message",
+      toolCallId: "report",
+      state: "output-available",
+      input: { target: "parent", message: "餐费 400 元。" },
+      output: { status: "queued" },
+      toolMetadata: { agent: { uiKind: "subagent" } },
+    },
+  ];
+  await publishFrame(6, report);
+  const receipt = await screen.findByRole("button", { name: "向主 Agent 汇报 · 已入队" });
+  expect(screen.queryByRole("complementary")).toBeNull();
+
+  const delivered: ChatUIMessage["parts"] = [
+    ...report,
+    { type: "steering-message", id: "agent-message-parent:water", parts: [{ type: "text", text: "加上饮用水费。" }] },
+  ];
+  await publishFrame(7, delivered);
+  const note = screen.getByRole("complementary", { name: "主 Agent 补充" });
+  expect(within(note).getByText("加上饮用水费。")).toBeTruthy();
+  expect(note.closest('[data-slot="message"]')?.getAttribute("data-align")).toBe("start");
+  expect(receipt.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+  await publishFrame(6, report);
+  expect(screen.getByRole("complementary")).toBe(note);
+  await publishFrame(8, [...delivered, { type: "step-start" }, { type: "text", text: "合计 440 元。" }], true);
+  fireEvent.click(screen.getByRole("button", { name: /budget.*已完成/ }));
+  const replayed = screen.getByRole("complementary", { name: "主 Agent 补充" });
+  expect(within(replayed).getByText("加上饮用水费。")).toBeTruthy();
+  expect(
+    replayed.compareDocumentPosition(screen.getByText("合计 440 元。")) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
 });
 
 test("text frames leave the composer, sibling and folded task idle and reopening reads the latest cursor", async () => {
@@ -367,6 +437,11 @@ test("a nested Subagent keeps the root conversation route and authorizes through
     taskId: "grandchild-task",
     parentSessionId: "child-session",
   });
+  fireEvent.click(screen.getByRole("button", { name: "grandchild · 已派发" }));
+  const initial = parentBubble("inspect deeper");
+  await act(async () => streamCalls[1].publish(runningFrame(4)));
+  expect(parentBubble("inspect deeper")).toBe(initial);
+  expect(screen.queryByText(/agent_assignment|父会话的历史/)).toBeNull();
 });
 
 test.each([
@@ -495,7 +570,7 @@ test("send_message stays a regular tool card in the sender transcript", () => {
   fireEvent.click(screen.getByRole("button", { name: "发送消息 · 已入队" }));
   expect(screen.getByText("请先核对成本口径。")).toBeTruthy();
   expect(screen.queryByText(/child-task/)).toBeNull();
-  expect(screen.queryByRole("complementary", { name: "Agent 消息" })).toBeNull();
+  expect(screen.queryByRole("complementary", { name: "主 Agent 补充" })).toBeNull();
 });
 
 test.each([
@@ -599,9 +674,8 @@ test("the same Subagent card continues with child reasoning and text across Turn
     });
   });
   expect(screen.getAllByRole("button", { name: /worker · 运行中|推理过程/ }).length).toBeGreaterThan(0);
-  expect(screen.queryByText("预算按三年口径继续。")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "主 Agent 追加说明" }));
-  expect(screen.getByText("预算按三年口径继续。")).toBeTruthy();
+  parentBubble("预算按三年口径继续。");
+  expect(screen.queryByRole("button", { name: "主 Agent 追加说明" })).toBeNull();
   expect(screen.getByText("正在执行新 Turn")).toBeTruthy();
   expect(screen.getAllByText("需要主 Agent 决策")).toHaveLength(1);
 });

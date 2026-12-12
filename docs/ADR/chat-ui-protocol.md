@@ -203,7 +203,9 @@ Chat 按 `toolMetadata.agent.source` 识别 MCP，在同一工具行展示 runni
 
 委派工具共享 `uiKind: subagent`。`spawn_agent` 的 terminal tool output 返回 taskId、childSessionId 与 durable acceptance 状态。Subagent 卡片通过 root 授权的会话树订阅读取各 ChildSession 的独立游标，复用主消息 renderer，持续展示多个 child Turn 的 text、reasoning、tools 和 source-owned Interaction。卡片使用最新 child Turn 的 journal outcome 展示完成、失败或取消。列表和等待操作中的任务状态只代表工具返回时的快照。
 
-[会话树](../../apps/frontend/packages/ai-elements/src/Conversation/lib/agent-tree-stream.ts)由根会话持有。Cloud 的共享连接失败统一在输入区提供重连，Desktop 的独立订阅失败在对应卡片提供重连。两端在重连期间保留最后一帧，只接受同一子会话游标更大的快照。[子任务卡片](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatDelegatedTask.tsx)折叠时只订阅展示状态，展开后读取最新子会话内容。派发说明取自 `spawn_agent` 的输入，子会话的导入历史和首条框架派发消息不重复展示。主会话的审批区按来源绑定和待审批操作更新，卡片折叠或移出虚拟窗口均不影响审批。
+[会话树](../../apps/frontend/packages/ai-elements/src/Conversation/lib/agent-tree-stream.ts)由根会话持有。Cloud 的共享连接失败统一在输入区提供重连，Desktop 的独立订阅失败在对应卡片提供重连。两端在重连期间保留最后一帧，只接受同一子会话游标更大的快照。[子任务卡片](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatDelegatedTask.tsx)折叠时只订阅展示状态，展开后读取最新子会话内容。主会话的审批区按来源绑定和待审批操作更新，卡片折叠或移出虚拟窗口均不影响审批。
+
+每层子会话复用主会话的消息布局。卡片用 `spawn_agent` 的输入展示唯一的首条右侧气泡，排除导入历史和框架派发指令。后续按子会话快照中的顺序和消息类型呈现。`followup_task` 开启新 Turn 的 `role:user` 输入靠右。运行期间送达的 `send_message` 在当前回复的 `steering-message` 位置靠左显示为虚线「补充」。发送工具的回执不生成子会话消息，任务状态变化也不改变已有消息的位置。
 
 子任务成功时由子 agent 通过 `send_message(parent)` 主动汇报，Runtime 更新任务生命周期。失败或取消时，Runtime 向 parent mailbox 投递 typed `task_result` framework message，由后续 parent ModelRun 消费。
 

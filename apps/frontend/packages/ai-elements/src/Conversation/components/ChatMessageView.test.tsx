@@ -102,7 +102,7 @@ test("user supplements align with the assistant text on the left", () => {
   expect(supplement.classList.contains("ml-auto")).toBe(false);
 });
 
-test("received parent Agent messages render as transcript content instead of a send_message tool shell", () => {
+test("a parent message delivered during a child turn uses the same left supplement as human steering", () => {
   render(
     <ChatMessageView
       {...props}
@@ -120,11 +120,13 @@ test("received parent Agent messages render as transcript content instead of a s
     />,
   );
 
-  const parent = screen.getByRole("complementary", { name: "Agent 消息" });
-  expect(parent.classList.contains("ml-auto")).toBe(true);
-  expect(parent.classList.contains("border-dashed")).toBe(false);
-  expect(screen.getByText("主 Agent")).toBeTruthy();
-  expect(screen.getByText("需要主 Agent 确认预算边界。")).toBeTruthy();
+  const parent = screen.getByRole("complementary", { name: "主 Agent 补充" });
+  expect(parent.classList.contains("mr-auto")).toBe(true);
+  expect(parent.classList.contains("ml-auto")).toBe(false);
+  expect(parent.classList.contains("border-dashed")).toBe(true);
+  expect(parent.classList.contains("max-w-full")).toBe(true);
+  expect(parent.contains(screen.getByText("补充"))).toBe(true);
+  expect(parent.textContent).toContain("需要主 Agent 确认预算边界。");
 });
 
 test("persisted local user file parts render as the shared file tag", () => {
