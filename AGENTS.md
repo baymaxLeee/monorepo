@@ -128,4 +128,3 @@ Do not invent limits or orchestration policy.
 - Commit and push only when authorized. Use scoped Conventional Commits and
   the [local CI loop](scripts/README.md#local-ci-and-fast-push). Push via
   `just push` only. Never bypass failures with raw Git, force or hook overrides.
-  Verify remote CI, image publication and deployment separately from push.
