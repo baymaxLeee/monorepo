@@ -1,5 +1,3 @@
-const MAX_COMPACTION_SUMMARY_RESERVE_TOKENS = 6_000;
-const COMPACTION_SUMMARY_FRAMING_TOKENS = 256;
 const DEFAULT_EFFECTIVE_CONTEXT_WINDOW_PERCENT = 95;
 
 export interface ModelContextLimits {
@@ -12,7 +10,6 @@ export interface ModelContextLimits {
 export interface ContextWindowPlan {
   inputCapacity: number;
   compactAt: number;
-  summaryMaxTokens: number;
 }
 
 export interface ContextWindowTokenStatus {
@@ -41,16 +38,7 @@ function usableContextWindow(limits: ModelContextLimits) {
 export function resolveContextWindow(limits: ModelContextLimits): ContextWindowPlan {
   const inputCapacity = Math.max(1, usableContextWindow(limits));
   const compactAt = Math.max(1, Math.min(autoCompactTokenLimit(limits), inputCapacity));
-  const summaryReserve = Math.min(
-    MAX_COMPACTION_SUMMARY_RESERVE_TOKENS,
-    compactAt,
-    Math.max(512, Math.floor(compactAt / 2)),
-  );
-  return {
-    inputCapacity,
-    compactAt,
-    summaryMaxTokens: Math.max(1, summaryReserve - COMPACTION_SUMMARY_FRAMING_TOKENS),
-  };
+  return { inputCapacity, compactAt };
 }
 
 /** Total context window policy.

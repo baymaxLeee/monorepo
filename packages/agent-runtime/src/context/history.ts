@@ -340,10 +340,13 @@ export async function projectRuntimeContext(input: ProjectionInput) {
     end = cut;
   }
   const result = await render(state, end, true);
-  if (result.tokens + fixed > window.inputCapacity)
+  if (result.tokens + fixed > window.inputCapacity) {
+    if (compact && state?.version === COMPACTION_STATE_VERSION)
+      throw new ContextCompactionIneffectiveError("Summarization exceeded the available context budget");
     throw new Error(
       `projected model context exceeds the safe input window (${result.tokens + fixed} > ${window.inputCapacity})`,
     );
+  }
   signal?.throwIfAborted();
   if (compact && state) {
     if (

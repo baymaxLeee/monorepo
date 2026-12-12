@@ -14,7 +14,9 @@ Chat 只持有 Web 产品 conversation 元数据与 Runtime Session 映射。Run
 
 Cloud PostgreSQL 与 Desktop SQLite 以 [`persistence-core.json`](../../schemas/runtime/persistence-core.json)共享同一核心模型；Cloud 只增加分布式 lease/workspace 协调，Desktop 只增加本地 host metadata。shared recovery classifier 从完整 model boundary、Call/Attempt/Interaction 和 effect facts 判定重新采样、恢复本地调用、保持等待、对账或中断。Runtime 不凭 Session 反查 tenant/workspace/user。云端按服务迁移目录顺序升级，Desktop 在打开既有 journal 时检查 schema 版本和应用标识。详见 [交互恢复](../ADR/session-runtime.md#messages-查询与交互恢复)、 [greenfield schema](../ADR/session-runtime.md#runtime-server-数据库采用绿地建模)和 [工具执行](../ADR/tool-execution-and-interactions.md)。
 
-升级共享 Runtime 的上下文投影版本前，先让已建立完整恢复边界的 Turn 在原版本结束，包括等待审批、客户端回执或用户输入的 Turn。跨版本接管会触发[恢复冲突](../ADR/session-runtime.md#messages-查询与交互恢复)。新 Turn 可从原 journal 重新投影，无需清空会话或迁移数据库。排查压缩时要区分主模型占用量、自动审核证据和远端压缩请求大小。主采样成功后仍可能因新工具参数和权限范围触发压缩。查看同一 Turn 的 compaction 和 policy-review 记录，必要证据与动作无法一起放入输入窗口时会在审核调用前拒绝。一次远端压缩可以对应多个 ModelRun，全部成功才推进一次检查点。各次已结算用量独立保留。见[上下文预算与检查点](../ADR/agent-runtime.md#contextinstructions-与-compaction)。
+升级共享 Runtime 的上下文投影版本前，先让已建立完整恢复边界的 Turn 在原版本结束，包括等待审批、客户端回执或用户输入的 Turn。跨版本接管会触发[恢复冲突](../ADR/session-runtime.md#messages-查询与交互恢复)。新 Turn 可从原 journal 重新投影，无需清空会话或迁移数据库。
+
+排查压缩时要区分主模型占用量、自动审核证据和远端压缩请求大小。主采样成功后仍可能因新工具参数和权限范围触发压缩。查看同一 Turn 的 compaction 和 policy-review 记录，必要证据与动作无法一起放入输入窗口时会在审核调用前拒绝。一次压缩可以对应多个 ModelRun。若本地压缩请求超窗，检查同一 ContextChange 下是否有后续的小批次请求。即使各批正常停止，仍须核对完整替换后的输入能否放入安全窗口，单次输出用量包含推理，不能据此判断摘要长度。以 ContextChange 的结算结果确认检查点是否提交。失败时原检查点不变，各次已结算用量独立保留。见[上下文预算与检查点](../ADR/agent-runtime.md#contextinstructions-与-compaction)。
 
 Bash 继续只暴露一个工具和有界读取窗口；实际截断时附带 host-owned 完整日志路径，由模型用同一 Bash 按 byte offset/limit 读取。Cloud 日志位于独立 `/run/output` mount，随 Turn Sandbox 回收且不进入 workspace snapshot；Desktop 日志位于 Session attachment root，随 Session 删除。两端写入失败都不会发布不完整引用。
 

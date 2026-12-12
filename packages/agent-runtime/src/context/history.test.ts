@@ -280,7 +280,7 @@ test("the compactor sees the original page on every read, even when normal sampl
   assert.ok(isSummaryMessage(projected.messages[0]));
 });
 
-test("compactor overflow evicts a delayed provider exchange as a unit", async () => {
+test("compactor overflow keeps a delayed provider exchange in the first successful batch", async () => {
   const provider = { toolName: "search", toolCallId: "provider-id" };
   const model = compactionModel("new summary");
   const stream = model.doStream;
@@ -322,9 +322,12 @@ test("compactor overflow evicts a delayed provider exchange as a unit", async ()
     saveCheckpoint: async (next) => assert.equal(next.coveredThroughMessageId, "model:latest"),
   });
   assert.equal(result.checkpointAdvanced, true);
-  assert.equal(attempts, 2);
-  assert.doesNotMatch(prompts.join(""), /provider-id/);
-  assert.match(prompts.join(""), /latest evidence/);
+  assert.equal(attempts, 3);
+  assert.equal(prompts[0].match(/provider-id/g)?.length, 2);
+  assert.match(prompts[0], /answer/);
+  assert.doesNotMatch(prompts[0], /latest evidence/);
+  assert.doesNotMatch(prompts[1], /provider-id/);
+  assert.match(prompts[1], /new summary.*latest evidence/);
 });
 
 test("invalid hydrated results cannot replace an existing checkpoint", async () => {
@@ -831,7 +834,7 @@ test("a failed branch replacement leaves the last usable checkpoint installed", 
   assert.equal(writes.length, 0);
   await assert.rejects(
     projectRuntimeContext({ ...input, prepareRecent: async () => [message("tail", "y".repeat(20000))] }),
-    /safe input window/,
+    /exceeded the available context budget/,
   );
   assert.equal(writes.length, 0);
   const owner = new AbortController();
@@ -856,17 +859,16 @@ test("a failed branch replacement leaves the last usable checkpoint installed", 
   assert.doesNotMatch(JSON.stringify(result.messages), /other branch facts/);
 });
 
-test("compactor overflow evicts a complete parallel tool step and preserves the preceding checkpoint", async () => {
+test("rebatched parallel results advance one contiguous checkpoint and replay in order", async () => {
   const prompts: string[] = [];
-  const model = compactionModel("short summary");
-  const stream = model.doStream;
+  const model = compactionModel("unused");
   model.doStream = (options) => {
     prompts.push(JSON.stringify(options.prompt));
-    return stream(options);
+    return compactionModel(prompts.length === 1 ? "parallel facts" : "parallel and latest facts").doStream(options);
   };
   let attempts = 0;
   const writes: RuntimeContextCheckpointWrite[] = [];
-  await projectRuntimeContext({
+  const input: Parameters<typeof projectRuntimeContext>[0] = {
     messages: [
       message("old", "covered request"),
       {
@@ -874,10 +876,10 @@ test("compactor overflow evicts a complete parallel tool step and preserves the 
         role: "assistant",
         parts: ["A", "B"].map((id) => ({
           type: "tool-bash" as const,
-          toolCallId: "obsolete-" + id,
+          toolCallId: "parallel-" + id,
           state: "output-available" as const,
           input: { command: id },
-          output: "obsolete-output-" + id,
+          output: "parallel-output-" + id,
         })),
       },
       { id: "next-step", role: "assistant", parts: [{ type: "text", text: "newest evidence ".repeat(200) }] },
@@ -896,17 +898,33 @@ test("compactor overflow evicts a complete parallel tool step and preserves the 
       return invoke();
     },
     saveCheckpoint: async (write) => {
+      assert.equal(prompts.length, 2);
       writes.push(write);
     },
-  });
-  assert.equal(attempts, 2);
-  assert.match(prompts.join(""), /previous durable facts/);
-  assert.doesNotMatch(prompts.join(""), /obsolete-/);
-  assert.match(prompts.join(""), /newest evidence/);
+  };
+  const projected = await projectRuntimeContext(input);
+  assert.equal(attempts, 3);
+  assert.match(prompts[0], /previous durable facts.*parallel-output-A.*parallel-output-B/);
+  assert.doesNotMatch(prompts[0], /newest evidence/);
+  assert.match(prompts[1], /parallel facts.*newest evidence/);
+  assert.doesNotMatch(prompts[1], /parallel-output-|previous durable facts/);
   assert.deepEqual(
-    writes.map((write) => write.coveredThroughMessageId),
-    ["next-step"],
+    writes.map((w) => [w.expectedRevision, w.coveredThroughMessageId]),
+    [[1, "next-step"]],
   );
+  const replay = await projectRuntimeContext({
+    ...input,
+    forceCompaction: false,
+    checkpoint: { ...writes[0], revision: 2 },
+    runCompactionModel: async () => assert.fail("replay must not resummarize"),
+    saveCheckpoint: async () => assert.fail("replay must not install another checkpoint"),
+  });
+  assert.deepEqual(replay.messages, projected.messages);
+  assert.equal(replay.messages.length, 3);
+  assert.match(JSON.stringify(replay.messages[0]), /covered request/);
+  assert.ok(isSummaryMessage(replay.messages[1]));
+  assert.match(JSON.stringify(replay.messages[1]), /parallel and latest facts/);
+  assert.match(JSON.stringify(replay.messages[2]), /continue/);
 });
 
 test("overflow after summarizing part of a tool step leaves the checkpoint untouched", async () => {
@@ -1201,6 +1219,62 @@ test("oversized tool output is summarized together with its call before the next
   );
   assert.match(JSON.stringify(replacement), /recorded evidence/);
   assert.equal(messages.length, 3);
+});
+
+test("complete long summaries fit both the next batch and the final model context", async () => {
+  const summary = "摘".repeat(6_335) + "end of summary";
+  const model = compactionModel(summary);
+  const stream = model.doStream;
+  const prompts: string[] = [];
+  model.doStream = (options) => {
+    assert.equal(options.maxOutputTokens, 128_000);
+    prompts.push(JSON.stringify(options.prompt));
+    return stream(options);
+  };
+  const writes: RuntimeContextCheckpointWrite[] = [];
+  const input: ContextProjectionInput = {
+    history: [fetchStep("one", "A".repeat(500_000)), fetchStep("two", "B".repeat(500_000))],
+    limits: { contextWindow: 512_000, maxOutputTokens: 131_072 },
+    checkpoint: null,
+    model,
+    runCompactionModel: directCompactionModel,
+    saveCheckpoint: async (write) => {
+      writes.push(write);
+    },
+  };
+  const result = await projectRuntimeContextImpl(input);
+  assert.equal(prompts.length, 2);
+  assert.ok(prompts[1].includes(summary));
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].coveredThroughMessageId, "model:two");
+  assert.deepEqual(writes[0].state, { version: COMPACTION_STATE_VERSION, summary });
+  assert.ok(JSON.stringify(result.messages).includes(summary));
+  const replay = await projectRuntimeContextImpl({ ...input, checkpoint: { ...writes[0], revision: 1 } });
+  assert.deepEqual(replay.messages, result.messages);
+  assert.equal(writes.length, 1);
+  assert.equal(prompts.length, 2);
+});
+
+test("a complete summary must fit with the fixed instructions and protected evidence before commit", async () => {
+  const writes: RuntimeContextCheckpointWrite[] = [];
+  await assert.rejects(
+    projectRuntimeContextImpl({
+      history: [
+        fetchStep("old", "evidence ".repeat(2_000)),
+        { ...fetchStep("live", "中".repeat(3_000)), protected: true },
+      ],
+      instructions: "令".repeat(2_000),
+      limits: { contextWindow: 10_000, maxOutputTokens: 5_000 },
+      model: compactionModel("摘".repeat(5_000)),
+      checkpoint: null,
+      runCompactionModel: directCompactionModel,
+      saveCheckpoint: async (next) => {
+        writes.push(next);
+      },
+    }),
+    /exceeded the available context budget/,
+  );
+  assert.deepEqual(writes, []);
 });
 
 test("refuses an oversized summary before replacing the transcript", async () => {

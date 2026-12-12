@@ -4,7 +4,7 @@ import { z } from "zod";
 
 import type { ModelStreamRetryPolicy } from "../../execution/model-port/call/retry.js";
 import { summaryText } from "../../harness/compaction.js";
-import { resolveContextWindow, type ModelContextLimits } from "../budget.js";
+import type { ModelContextLimits } from "../budget.js";
 import { isContextWindowExceeded } from "../overflow.js";
 import { estimateTextTokens } from "../token-estimate.js";
 
@@ -19,7 +19,6 @@ export interface ContextCompactionEvent {
 
 export const COMPACTION_STATE_VERSION = "runtime-context-v1" as const;
 const COMPACTION_PROMPT_OVERHEAD_TOKENS = 1_000;
-const BATCH_TOKEN_RESERVE = 256;
 
 const compactionOutputSchema = z.object({
   summary: z.string().min(1),
@@ -88,10 +87,10 @@ function takeChunk(value: string, cursor: CompactionCursor, budget: number): { b
   };
 }
 
-function takeBatch(messages: string[], cursor: CompactionCursor, previous: string, budget: number) {
+function takeBatch(messages: string[], cursor: CompactionCursor, end: number, previous: string, budget: number) {
   let serialized = "";
   let next = cursor;
-  while (next.messageIndex < messages.length) {
+  while (next.messageIndex < end) {
     const value = messages[next.messageIndex];
     const remainder = value.slice(next.offset);
     const complete = renderMessageChunk(next.messageIndex, next.offset, true, remainder);
@@ -119,7 +118,6 @@ export async function compactTranscript(input: {
   retry?: ModelStreamRetryPolicy;
   runModel: RunCompactionModel;
 }): Promise<RuntimeCompactionState> {
-  const window = resolveContextWindow(input.limits);
   const model = input.retry
     ? wrapLanguageModel({ model: input.model, middleware: input.retry.middleware })
     : input.model;
@@ -131,14 +129,17 @@ export async function compactTranscript(input: {
   let state = input.previous;
   const messages = input.transcript.map(escapePromptData);
   let cursor: CompactionCursor = { messageIndex: 0, offset: 0 };
+  let batchEnd = messages.length;
   while (cursor.messageIndex < messages.length) {
-    const rawPrevious = state ? escapePromptData(state.summary) : "(none)";
-    if (estimateTextTokens(renderPrompt(rawPrevious, "")) >= inputBudget - BATCH_TOKEN_RESERVE) {
+    input.signal?.throwIfAborted();
+    const previous = state ? escapePromptData(state.summary) : "(none)";
+    if (estimateTextTokens(renderPrompt(previous, "")) >= inputBudget) {
       throw new Error("existing compaction summary does not fit the current compaction model input");
     }
-    const previous = rawPrevious;
-    const batch = takeBatch(messages, cursor, previous, inputBudget);
+    const batch = takeBatch(messages, cursor, batchEnd, previous, inputBudget);
+    let committed = false;
     const sample = async () => {
+      let streamError: unknown;
       const result = streamText({
         model,
         instructions: COMPACTION_INSTRUCTIONS,
@@ -146,31 +147,46 @@ export async function compactTranscript(input: {
         maxOutputTokens,
         maxRetries: 0,
         abortSignal: input.signal,
+        onChunk({ chunk }) {
+          if (
+            streamError === undefined &&
+            chunk.type !== "start" &&
+            chunk.type !== "start-step" &&
+            chunk.type !== "error"
+          )
+            committed = true;
+        },
+        onError({ error }) {
+          // The SDK can surface a request rejection as a generic no-output result.
+          streamError ??= error;
+        },
       });
       const [messages, modelUsage, finish] = await Promise.all([
         result.responseMessages,
         result.usage,
         result.finishReason,
-      ]);
+      ]).catch((error) => {
+        throw streamError ?? error;
+      });
+      if (streamError !== undefined) throw streamError;
       return { text: summaryText(messages, finish), usage: modelUsage };
     };
     let sampled: Awaited<ReturnType<typeof sample>>;
     try {
       sampled = await input.runModel(sample);
     } catch (error) {
-      if (!isContextWindowExceeded(error) || cursor.offset !== 0 || messages.length - cursor.messageIndex <= 1)
+      input.signal?.throwIfAborted();
+      const groups = batch.next.messageIndex - cursor.messageIndex;
+      if (committed || !isContextWindowExceeded(error) || cursor.offset !== 0 || batch.next.offset !== 0 || groups < 2)
         throw error;
-      // On local compaction overflow, the compactor discards the oldest eligible
-      // input item and retries the compactor. The already summarized prefix and
-      // newest pending item remain protected.
-      cursor = { messageIndex: cursor.messageIndex + 1, offset: 0 };
+      // A checkpoint covers a contiguous prefix. Only a successful batch may move its start.
+      batchEnd = cursor.messageIndex + Math.floor(groups / 2);
       continue;
     }
-    const summary = sampled.text;
-    if (estimateTextTokens(summary) > window.summaryMaxTokens)
-      throw new Error("Summarization exceeded the available context budget");
-    state = { version: COMPACTION_STATE_VERSION, summary };
+    input.signal?.throwIfAborted();
+    state = { version: COMPACTION_STATE_VERSION, summary: sampled.text };
     cursor = batch.next;
+    batchEnd = messages.length;
   }
   if (!state) throw new Error("context compaction received no messages");
   return state;

@@ -256,7 +256,7 @@ test("accepts the compactor's plain-text summary without requiring structured ou
   assert.equal(result.summary, "durable plain-text summary");
 });
 
-test("gives reasoning and summary text the provider output budget while bounding the installed summary separately", async () => {
+test("gives reasoning and visible summary text the provider output budget", async () => {
   let requestedMaxOutputTokens: number | undefined;
   const model: LanguageModelV4 = {
     specificationVersion: "v4",
@@ -340,50 +340,110 @@ test("retries only the interrupted compaction model call", async () => {
   assert.equal(result.summary, "summary after reconnect");
 });
 
-test("typed compactor overflow drops the oldest eligible input and retries once", async () => {
-  let attempts = 0;
-  let prompt = "";
-  const model: LanguageModelV4 = {
-    specificationVersion: "v4",
-    provider: "test",
-    modelId: "compactor",
-    supportedUrls: {},
-    doGenerate: async () => {
-      throw new Error("stream only");
-    },
-    doStream: async (options) => {
-      prompt = JSON.stringify(options.prompt);
+for (const failure of ["request", "stream", "unwrapped stream"] as const) {
+  test(`a typed ${failure} overflow retries a smaller prefix without skipping any input`, async () => {
+    const prompts: string[] = [];
+    const model = compactionModelForPrompts(prompts);
+    const stream = model.doStream;
+    model.doStream = async (options) => {
+      if (prompts.length > 0) return stream(options);
+      prompts.push(JSON.stringify(options.prompt));
+      const error = Object.assign(new Error("overflow"), { code: "context_length_exceeded" });
+      if (failure === "request") throw error;
       return {
         stream: new ReadableStream({
           start(controller) {
-            controller.enqueue({ type: "stream-start", warnings: [] });
-            controller.enqueue({ type: "text-start", id: "summary" });
-            controller.enqueue({ type: "text-delta", id: "summary", delta: "newer input retained" });
-            controller.enqueue({ type: "text-end", id: "summary" });
-            controller.enqueue(finish);
+            controller.enqueue({ type: "error", error });
             controller.close();
           },
         }),
       };
-    },
-  };
-
-  const result = await compactTranscript({
-    model,
-    limits: { contextWindow: 2_000, maxOutputTokens: 512 },
-    transcript: ["discard on overflow", "must survive overflow"],
-    previous: null,
-    runModel: async (invoke) => {
-      attempts++;
-      if (attempts === 1) throw { code: "context_length_exceeded" };
-      return invoke();
-    },
+    };
+    const result = await compactTranscript({
+      runModel,
+      model,
+      limits: { contextWindow: 2_000, maxOutputTokens: 512 },
+      transcript: ["first evidence", "second evidence"],
+      retry:
+        failure === "unwrapped stream"
+          ? undefined
+          : createModelStreamRetryPolicy({ emit: () => assert.fail("no network retry") }),
+    });
+    assert.equal(prompts.length, 3);
+    assert.match(prompts[0], /first evidence.*second evidence/);
+    assert.match(prompts[1], /first evidence/);
+    assert.doesNotMatch(prompts[1], /second evidence/);
+    assert.match(prompts[2], /previous_compaction.*summary.*second evidence/);
+    assert.doesNotMatch(prompts[2], /first evidence/);
+    assert.equal(result.summary, "summary");
   });
+}
 
-  assert.equal(attempts, 2);
-  assert.doesNotMatch(prompt, /discard on overflow/);
-  assert.match(prompt, /must survive overflow/);
-  assert.equal(result.summary, "newer input retained");
+test("a single rejected group cannot be skipped even when later groups are pending", async () => {
+  let attempts = 0;
+  const error = Object.assign(new Error("overflow"), { code: "context_length_exceeded" });
+  await assert.rejects(
+    compactTranscript({
+      model: compactionModelForPrompts([]),
+      limits: { contextWindow: 2_000, maxOutputTokens: 512 },
+      transcript: ["A".repeat(600), "B".repeat(600)],
+      runModel: async (invoke) => {
+        if (++attempts === 1) throw error;
+        return invoke();
+      },
+    }),
+    (cause) => cause === error,
+  );
+  assert.equal(attempts, 1);
+});
+
+test("cancellation between compaction batches stops before claiming another request", async () => {
+  const owner = new AbortController();
+  let attempts = 0;
+  await assert.rejects(
+    compactTranscript({
+      model: compactionModelForPrompts([]),
+      signal: owner.signal,
+      limits: { contextWindow: 2_000, maxOutputTokens: 512 },
+      transcript: ["A".repeat(600), "B".repeat(600)],
+      runModel: async (invoke) => {
+        attempts++;
+        const result = await invoke();
+        owner.abort();
+        return result;
+      },
+    }),
+    { name: "AbortError" },
+  );
+  assert.equal(attempts, 1);
+});
+
+test("a typed overflow after semantic output never replays the compaction request", async () => {
+  const model = compactionModelForPrompts([]);
+  let calls = 0;
+  model.doStream = async () => {
+    calls++;
+    return {
+      stream: new ReadableStream({
+        start(controller) {
+          controller.enqueue({ type: "text-start", id: "summary" });
+          controller.enqueue({ type: "text-delta", id: "summary", delta: "partial" });
+          controller.enqueue({ type: "error", error: { code: "context_length_exceeded" } });
+          controller.close();
+        },
+      }),
+    };
+  };
+  await assert.rejects(
+    compactTranscript({
+      model,
+      runModel,
+      limits: { contextWindow: 2_000, maxOutputTokens: 512 },
+      transcript: ["first", "second"],
+      retry: createModelStreamRetryPolicy({ emit: () => assert.fail("no network retry") }),
+    }),
+  );
+  assert.equal(calls, 1);
 });
 
 function compactionModelForPrompts(prompts: string[], called?: () => void): LanguageModelV4 {

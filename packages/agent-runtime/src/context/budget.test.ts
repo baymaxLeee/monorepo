@@ -9,14 +9,12 @@ test("computes effective and automatic context-window limits without subtracting
   assert.deepEqual(resolveContextWindow(limits), {
     inputCapacity: 121_600,
     compactAt: 115_200,
-    summaryMaxTokens: 5_744,
   });
 
   const largeOutputModel = { contextWindow: 307_200, maxOutputTokens: 262_144 };
   assert.deepEqual(resolveContextWindow(largeOutputModel), {
     inputCapacity: 291_840,
     compactAt: 276_480,
-    summaryMaxTokens: 5_744,
   });
 });
 

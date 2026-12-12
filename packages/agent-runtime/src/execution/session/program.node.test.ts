@@ -2197,6 +2197,71 @@ test("automatic review budgets attributed evidence and instructions independentl
   assert.equal(change.outcome, "completed");
 });
 
+test("a rejected local batch and its smaller requests settle under one successful context change", async () => {
+  const { session, view } = await recordedPageReads(["first page", "second page"]);
+  const claims: string[] = [];
+  const model = new MockLanguageModelV4({
+    async doStream() {
+      if (claims.length === 1) throw Object.assign(new Error("overflow"), { code: "context_length_exceeded" });
+      return {
+        stream: convertArrayToReadableStream([
+          { type: "stream-start", warnings: [] },
+          { type: "text-start", id: "s" },
+          { type: "text-delta", id: "s", delta: "summary " + claims.length },
+          { type: "text-end", id: "s" },
+          {
+            type: "finish",
+            finishReason: { unified: "stop", raw: "stop" },
+            usage: {
+              inputTokens: { total: 100, noCache: 100, cacheRead: 0, cacheWrite: 0 },
+              outputTokens: { total: 20, text: 20, reasoning: 0 },
+            },
+          },
+        ]),
+      };
+    },
+  });
+  const result = await new ContextEngine().prepare(
+    session.forTurnAttempt("turn-1", 1),
+    view,
+    "next",
+    {
+      modelId: "provider",
+      settingsRevision: 1,
+      async claim(id) {
+        claims.push(id);
+      },
+      context: {
+        generation: {
+          instructionDigest: "i",
+          toolCatalogDigest: "t",
+          workspaceDigest: "w",
+          compactorVersion: "current",
+        },
+        loadCheckpoint: () => null,
+        model,
+        limits: { contextWindow: 20_000, maxOutputTokens: 2_000 },
+      },
+    },
+    undefined,
+    true,
+  );
+  assert.equal(new Set(claims).size, 3);
+  const latest = (await session.load()).view;
+  assert.deepEqual(
+    claims.map((id) => latest.modelRuns[id]?.outcome),
+    ["failed", "completed", "completed"],
+  );
+  assert.deepEqual(
+    Object.values(latest.contextChanges).map((change) => change.outcome),
+    ["completed"],
+  );
+  assert.equal(latest.usage.total.inputTokens, 200);
+  assert.equal(latest.usage.total.outputTokens, 40);
+  assert.match(JSON.stringify(result.messages), /summary 3/);
+  assert.deepEqual(await projectSessionModelMessages(latest), await projectSessionModelMessages(view));
+});
+
 test("each paid compaction batch settles once even when the last request fails before checkpoint installation", async () => {
   const { session, view } = await recordedPageReads(Array(15).fill("q7FdT2Mz".repeat(685)));
   const attempt = session.forTurnAttempt("turn-1", 1);

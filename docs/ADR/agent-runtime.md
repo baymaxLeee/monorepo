@@ -142,7 +142,13 @@ canonical journal 与 bounded model projection 分离。每次 ModelRun 从权�
 
 共享 Runtime 在主模型调用边界核算输出额度。输入预算取当前上下文估算（包含已确认用量及后续增量）与 SDK 最终提示、工具声明和请求选项估算的较大值。输出额度受剩余窗口和配置上限共同约束。Desktop 中继校验授权上限，并将 provider 的结构化溢出传给共享内核。
 
-compaction 只替换 model projection，不删除 canonical history。每个模型步骤在收到语义输出前遇到 typed context overflow，可以强制压缩并重试一次。已产生推理、正文或工具协议输出的步骤终止并保留完成内容。本地压缩模型再次溢出时，只能从本次输入中移除最旧的完整步骤，跨步骤调用按上述合并区间整体取舍。已有摘要和最后一组输入都保留。既有摘要装不进新的 compactor window 时直接失败，不能先截断摘要再让 replacement 声称覆盖完整前缀。如果当前步骤只总结了一半就溢出，压缩失败，原 checkpoint 继续生效。压缩结果从完整 response 中最后一个 assistant message 的全部 visible text part 提取，不能只依赖 convenience `text` accumulator，也不能把 reasoning 或 tool content 冒充摘要；没有合法 assistant text 时 fail closed。所有文本 chunk 和 retained excerpt 按完整 Unicode code point 切分，多模态 user content 保持原始 `text/file/text` part 顺序。安装 replacement 时校验 history/generation binding。本地摘要以 `createSummaryMessage` 标记并转义为不可信历史。[用户输入保留逻辑](../../packages/agent-runtime/src/context/compaction/replacement.ts)通过 `isSummaryMessage` 排除复制后的摘要，正文相同的真实用户输入仍按预算保留。本地 replacement 通过与当前输入相同的 Host file hydration 恢复原生 file part，不能降级为描述文件的文本；provider-native replacement 不附带旧明文历史。失败必须可见并 fail closed；provider 隐式截断和 host 各自压缩都被禁止。模型内容、工具参数和文件内容不得进入普通日志、trace 或错误上报。
+压缩只替换模型看到的消息，完整历史保留在 journal。主采样在语义输出前遇到结构化上下文溢出时，可以强制压缩并重试一次。强制压缩必须缩小输入。已经产生推理、正文或工具协议输出的步骤终止并保留完成内容。
+
+[本地压缩](../../packages/agent-runtime/src/context/compaction/compactor.ts)按顺序处理连续前缀。每批携带上一批的完整摘要。压缩请求在语义输出前遇到结构化上下文溢出时，保持起点和已有摘要不变，将本批完整分组数减半后重试。并行工具步骤、跨步骤调用到回执的合并区间各自构成一组。只有成功才推进游标。单组仍被拒绝、分块中的步骤溢出、既有摘要无法与新输入一起放入窗口或请求被取消时，结束本次压缩并保留原检查点。每次请求单独结算。只有全部批次成功且最终投影通过校验，才按历史前缀与生成配置提交一次检查点。遇到投影版本不匹配的检查点，新 Turn 从 journal 重新投影，避免沿用可能跳过输入的旧摘要。
+
+生成额度覆盖推理与摘要正文。[摘要提取](../../packages/agent-runtime/src/harness/compaction.ts)要求正常停止，拼接最后一条 assistant 消息的可见文本，拒绝空结果、工具调用和截断输出。中间摘要必须完整放入下一批请求。最终摘要用 `createSummaryMessage` 标记并转义为不可信历史，连同指令、工具声明、保留的用户输入和受保护的尾部消息一起按安全输入容量验收。禁止截断摘要后推进检查点。见[分批与回放测试](../../packages/agent-runtime/src/context/history.test.ts)。
+
+[用户输入保留逻辑](../../packages/agent-runtime/src/context/compaction/replacement.ts)通过 `isSummaryMessage` 排除复制后的摘要，正文相同的真实用户输入仍按预算保留。所有文本分块和摘录按完整 Unicode 码点切分。宿主按当前输入的方式恢复原生文件，保持多模态消息的图文顺序。远端原生替换项不附带旧明文历史。禁止 provider 隐式截断或宿主自行压缩。模型内容、工具参数和文件内容不得进入普通日志、trace 或错误上报。
 
 ## 工具 catalog 与暴露
 
