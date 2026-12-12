@@ -867,7 +867,7 @@ test("an SSE error for a failed Turn restores committed history and discards unc
   expect(view.result.current.issue).toBeNull();
   expect(mocks.send).toHaveBeenCalledOnce();
 });
-test("a quota SSE error survives failed Turn hydration as a terminal product issue", async () => {
+test("a warning finishes the stream without retry or connection recovery", async () => {
   const view = await mount();
   const chat = view.result.current.chat;
   let sent!: Promise<void>;
@@ -875,6 +875,14 @@ test("a quota SSE error survives failed Turn hydration as a terminal product iss
     sent = chat.sendMessage({ text: "try it" });
   });
   await chunk({ type: "start", messageId: "assistant" });
+  const metadata = {
+    runId: "assistant",
+    providerId: "provider",
+    model: "model",
+    status: "failed",
+    historyRevision: 1,
+    notice: { level: "warning", code: "USER_TOKEN_QUOTA_EXCEEDED", message: "当前额度不足" },
+  };
   mocks.fetch.mockResolvedValueOnce({
     id: "one",
     interaction_bindings: [],
@@ -887,30 +895,24 @@ test("a quota SSE error survives failed Turn hydration as a terminal product iss
         status: "failed",
         content: {
           parts: [{ type: "step-start" }],
-          metadata: {
-            runId: "assistant",
-            providerId: "provider",
-            model: "model",
-            status: "failed",
-            historyRevision: 1,
-          },
+          metadata,
         },
       },
     ],
   });
   await act(async () => {
     mocks.controller!.enqueue({
-      type: "error",
-      errorText: "当前可用 AI token 额度不足以预留本次请求。",
+      type: "finish",
+      finishReason: "other",
+      messageMetadata: metadata,
     });
     mocks.controller!.close();
     await sent;
   });
-  await waitFor(() => expect(chat.messages.at(-1)?.metadata?.status).toBe("failed"));
-  expect(view.result.current.issue).toEqual({
-    kind: "quota",
-    message: "当前可用 AI token 额度不足以预留本次请求。",
-  });
+  await waitFor(() => expect(chat.messages.at(-1)?.metadata).toEqual(metadata));
+  expect(chat.status).toBe("ready");
+  expect(view.result.current.issue).toBeNull();
+  expect(mocks.send).toHaveBeenCalledOnce();
 });
 test("disconnect after server completion preserves streamed content until explicit resync", async () => {
   const view = await mount();

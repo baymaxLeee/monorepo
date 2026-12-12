@@ -1,3 +1,6 @@
+import type { InferenceRelayError } from "./inference/generated/inference.js";
+
+type QuotaFailure = Pick<Extract<InferenceRelayError, { reason: "quota" }>, "code" | "message">;
 type ErrorShape = {
   cause?: unknown;
   code?: unknown;
@@ -8,13 +11,8 @@ type ErrorShape = {
 
 type QuotaProblem = {
   code?: unknown;
-  balance?: { usedTokens?: unknown; limitTokens?: unknown } | null;
+  balance?: { usedTokens?: unknown; limitTokens?: unknown; remainingTokens?: unknown; reservedTokens?: unknown } | null;
 };
-
-const QUOTA_MESSAGES = {
-  USER_TOKEN_QUOTA_EXCEEDED: "当前可用 AI token 额度不足以预留本次请求。",
-  USER_TOKEN_QUOTA_UNAVAILABLE: "暂时无法获取 AI token 额度，请稍后重试。",
-} as const;
 
 function problemFrom(value: unknown): QuotaProblem | null {
   if (!value || typeof value !== "object") return null;
@@ -30,27 +28,31 @@ function problemFromBody(value: unknown): QuotaProblem | null {
   }
 }
 
-export function quotaFailureMessage(error: unknown, seen = new Set<unknown>()): string | null {
+export function quotaFailure(error: unknown, seen = new Set<unknown>()): QuotaFailure | null {
   if (!error || seen.has(error)) return null;
   seen.add(error);
   const candidate = (typeof error === "object" ? error : { message: error }) as ErrorShape;
   const problems = [problemFrom(candidate.data), problemFromBody(candidate.responseBody), problemFrom(candidate)];
   for (const problem of problems) {
-    const code = typeof problem?.code === "string" ? problem.code : "";
+    if (problem?.code === "USER_TOKEN_QUOTA_UNAVAILABLE")
+      return { code: problem.code, message: "暂时无法获取 AI token 额度，请稍后重试。" };
+    if (problem?.code !== "USER_TOKEN_QUOTA_EXCEEDED") continue;
     const balance = problem?.balance;
     if (
-      code === "USER_TOKEN_QUOTA_EXCEEDED" &&
       typeof balance?.usedTokens === "number" &&
       typeof balance.limitTokens === "number" &&
       balance.usedTokens >= balance.limitTokens
     )
-      return "你的本月 AI token 额度已用完，请联系管理员调整额度。";
-    if (Object.hasOwn(QUOTA_MESSAGES, code)) return QUOTA_MESSAGES[code as keyof typeof QUOTA_MESSAGES];
+      return { code: "USER_TOKEN_QUOTA_EXHAUSTED", message: "你的本月 AI token 额度已用完，请联系管理员调整额度。" };
+    const remaining = balance?.remainingTokens;
+    const available =
+      typeof remaining === "number" && Number.isSafeInteger(remaining) && remaining >= 0
+        ? `当前可用 AI token 额度为 ${remaining.toLocaleString("zh-CN")}，`
+        : "当前可用 AI token 额度";
+    const message = `${available}不足以预留本次请求。`;
+    return typeof balance?.reservedTokens === "number" && balance.reservedTokens > 0
+      ? { code: "USER_TOKEN_QUOTA_RESERVED", message: message + "其他请求正在占用部分额度，请等它们结束后再试。" }
+      : { code: problem.code, message: message + "请缩短上下文或联系管理员调整额度。" };
   }
-  return quotaFailureMessage(candidate.cause, seen);
-}
-
-export function isUserTokenQuotaProblem(value: unknown): boolean {
-  const code = problemFrom(value)?.code;
-  return typeof code === "string" && Object.hasOwn(QUOTA_MESSAGES, code);
+  return quotaFailure(candidate.cause, seen);
 }

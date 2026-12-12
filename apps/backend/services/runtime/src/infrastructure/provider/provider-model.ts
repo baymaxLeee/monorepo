@@ -15,7 +15,7 @@ import {
 } from "@repo/agent-runtime";
 import { streamText, wrapLanguageModel } from "ai";
 
-import { isUserTokenQuotaProblem } from "../../application/quota-errors.js";
+import { quotaFailure } from "../../application/quota-errors.js";
 import { gatewayFetch } from "./provider-url.js";
 
 export const JSON_OBJECT_MODE_INSTRUCTION =
@@ -226,17 +226,21 @@ export function createResponsesFetch(): typeof fetch {
       } catch {
         problem = null;
       }
-      if (isUserTokenQuotaProblem(problem)) {
-        throw new APICallError({
-          message: "AI token quota exceeded",
-          url,
-          requestBodyValues: body,
-          statusCode: response.status,
-          responseHeaders: Object.fromEntries(response.headers.entries()),
-          responseBody,
-          data: problem,
-          isRetryable: false,
-        });
+      const quota = quotaFailure(problem);
+      if (quota) {
+        throw Object.assign(
+          new APICallError({
+            message: quota.message,
+            url,
+            requestBodyValues: body,
+            statusCode: response.status,
+            responseHeaders: Object.fromEntries(response.headers.entries()),
+            responseBody,
+            data: problem,
+            isRetryable: false,
+          }),
+          { code: quota.code },
+        );
       }
     }
     return response.headers.get("content-type")?.includes("text/event-stream")
@@ -372,7 +376,11 @@ function createOpenAICompaction(model: LanguageModelV4, binding: string): Remote
       };
     },
     async compact(input) {
+      let streamError: unknown;
       const result = streamText({
+        onError({ error }) {
+          streamError ??= error;
+        },
         model: input.retry ? wrapLanguageModel({ model, middleware: input.retry.middleware }) : model,
         messages: input.messages,
         instructions: input.instructions,
@@ -396,7 +404,10 @@ function createOpenAICompaction(model: LanguageModelV4, binding: string): Remote
         maxRetries: 0,
         abortSignal: input.signal,
       });
-      const [content, usage] = await Promise.all([result.content, result.usage]);
+      const [content, usage] = await Promise.all([result.content, result.usage]).catch((error) => {
+        throw streamError ?? error;
+      });
+      if (streamError !== undefined) throw streamError;
       const items = content.filter((part) => part.type === "custom" && part.kind === "openai.compaction");
       if (items.length !== 1 || items[0]?.type !== "custom" || content.some((part) => part.type === "tool-call")) {
         throw new Error("Responses compaction did not return a single compaction item");

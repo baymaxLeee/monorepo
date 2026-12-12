@@ -399,7 +399,6 @@ export class DesktopSessionManager {
         providerForRevision: (revision) => this.journal.settings(sessionId, revision).providerId,
         resolveUserFileUrl: (part) => (part.ref ? pathToFileURL(part.ref).href : undefined),
         write: (chunk) => this.emitStreamChunk(sessionId, chunk),
-        publicError: () => "本地会话执行失败",
       }),
     };
   }
@@ -996,8 +995,12 @@ export class DesktopSessionManager {
       const result = await runtime.run(controller.signal);
       Object.assign(sessionSnapshot, this.store.snapshot(sessionSnapshot.id, result.view));
       if (result.status === "cancelled" || result.status === "failed") {
-        sessionSnapshot.error = result.status === "cancelled" ? "已停止，磁盘上的修改仍保留" : result.error.message;
-        sessionSnapshot.messages = finalizeInterruptedMessages(sessionSnapshot.messages, sessionSnapshot.error);
+        const reason =
+          result.status === "cancelled"
+            ? "已停止，磁盘上的修改仍保留"
+            : (sessionSnapshot.error ?? result.error.message);
+        if (result.status === "cancelled") sessionSnapshot.error = reason;
+        sessionSnapshot.messages = finalizeInterruptedMessages(sessionSnapshot.messages, reason);
       }
     } finally {
       try {

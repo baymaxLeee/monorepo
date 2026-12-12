@@ -1,12 +1,8 @@
 import type { LanguageModelV4, LanguageModelV4StreamPart } from "@ai-sdk/provider";
-import {
-  classifyModelNetworkFailure,
-  isContextWindowExceeded,
-  type ModelNetworkFailureReason,
-} from "@repo/agent-runtime";
+import { classifyModelNetworkFailure, modelProviderFailure, modelTransportFailure } from "@repo/agent-runtime";
 
 import { ForbiddenError, RequestError } from "../errors.js";
-import { quotaFailureMessage } from "../quota-errors.js";
+import { quotaFailure } from "../quota-errors.js";
 import {
   inferenceRecordMaxBytes,
   inferenceRequestSchema,
@@ -34,23 +30,13 @@ const responseHeaders = {
 class IncompleteProviderStreamError extends Error {}
 class ProviderProtocolError extends Error {}
 
-const NETWORK_FAILURE_MESSAGES: Record<ModelNetworkFailureReason, string> = {
-  dns: "模型服务域名解析失败",
-  timeout: "模型连接超时",
-  connection_reset: "模型连接被重置",
-  incomplete_stream: "模型响应流提前中断",
-  provider_unavailable: "模型服务暂时不可用",
-};
-
-function safeRelayError(reason: ModelNetworkFailureReason | null): InferenceRelayError {
-  return reason
-    ? { code: "model_connection_failed", message: NETWORK_FAILURE_MESSAGES[reason], retryable: true, reason }
-    : {
-        code: "model_stream_interrupted",
-        message: "模型响应协议错误，请重新发送消息",
-        retryable: false,
-        reason: "protocol",
-      };
+function relayFailure(error: unknown, aborted: boolean): InferenceRelayError {
+  if (aborted || error instanceof ProviderProtocolError) return modelTransportFailure(null);
+  const quota = quotaFailure(error);
+  if (quota) return { ...quota, retryable: false, reason: "quota" };
+  return (
+    modelProviderFailure(error) ?? modelTransportFailure(classifyModelNetworkFailure(error) ?? "incomplete_stream")
+  );
 }
 
 type ProviderStart = { ok: true; stream: ReadableStream<LanguageModelV4StreamPart> } | { ok: false; error: unknown };
@@ -231,37 +217,7 @@ export async function inferenceResponse(
         // This relay classifies the transport failure but never decides replay.
         // The shared Runtime middleware alone applies the semantic commit
         // boundary and refuses retries after text, reasoning or tool protocol.
-        const quotaMessage = quotaFailureMessage(error);
-        if (quotaMessage && !signal.aborted) {
-          enqueue(output, {
-            type: "error",
-            error: {
-              code: "model_request_rejected",
-              message: quotaMessage,
-              retryable: false,
-              reason: "request",
-            } satisfies InferenceRelayError,
-          });
-          output.close();
-          return;
-        }
-        const reason = signal.aborted
-          ? null
-          : error instanceof ProviderProtocolError
-            ? null
-            : (classifyModelNetworkFailure(error) ?? "incomplete_stream");
-        enqueue(output, {
-          type: "error",
-          error:
-            !signal.aborted && isContextWindowExceeded(error)
-              ? ({
-                  code: "context_length_exceeded",
-                  reason: "context",
-                  retryable: false,
-                  message: "模型上下文超出窗口",
-                } satisfies InferenceRelayError)
-              : safeRelayError(reason),
-        });
+        enqueue(output, { type: "error", error: relayFailure(error, signal.aborted) });
         output.close();
       }
     },

@@ -18,6 +18,8 @@ export {
 } from "./harness/turn-cancellation.js";
 export {
   classifyModelNetworkFailure,
+  modelProviderFailure,
+  modelTransportFailure,
   type ModelRetryEvent,
   type ModelNetworkFailureReason,
 } from "./execution/model-port/call/retry.js";
@@ -96,6 +98,7 @@ export { modelAttachmentProjection } from "./harness/messages.js";
 export {
   projectSessionInteractionBindings,
   projectSessionUIMessages,
+  turnNotice,
   projectRuntimeUserParts,
   type RuntimeInteractionPresentationBinding,
 } from "./hosts/runtime/ui-message.js";

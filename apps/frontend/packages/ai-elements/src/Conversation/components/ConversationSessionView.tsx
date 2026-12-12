@@ -63,8 +63,7 @@ export function ConversationSessionView({
   const [activePlan, setActivePlan] = useState<ActivePlanState | null>(null);
   const conversationId = stream.conversationId;
   const issue = runtimeStatus?.issue;
-  const failureInComposer =
-    issue?.kind === "quota" || issue?.kind === "session" || runtimeStatus?.modelRetry?.state === "failed";
+  const failureInComposer = issue?.kind === "session" || runtimeStatus?.modelRetry?.state === "failed";
   const runtimeActive =
     runtimeStatus?.contextCompaction?.state === "started" || runtimeStatus?.modelRetry?.state === "retrying";
   const [deliveredIds, setDeliveredIds] = useState<ReadonlySet<string>>(() => new Set());

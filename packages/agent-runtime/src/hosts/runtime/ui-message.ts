@@ -24,6 +24,7 @@ import type {
   DeliveryRow,
   InteractionRow,
   SessionView,
+  TurnRow,
 } from "../../protocol/session-projection/tables.js";
 import { fileDataChunks } from "../../tools/publication/artifacts.js";
 import { projectToolSources } from "../../tools/research/source-stream.js";
@@ -565,22 +566,53 @@ export function projectSessionInteractionBindings(
   });
 }
 
-export function assistantMetadata(view: SessionView, turnId: string, options: SessionUIMessageProjectionOptions) {
+/** Only errors with an explicit public presentation may supply text to a client. */
+export function turnNotice(turn: TurnRow) {
+  if (turn.outcome !== "failed") return;
+  const error = turn.error;
+  const failure = (code: string, message: string) => ({ level: "error" as const, code, message });
+  switch (error?.code) {
+    case "USER_TOKEN_QUOTA_EXCEEDED":
+    case "USER_TOKEN_QUOTA_EXHAUSTED":
+    case "USER_TOKEN_QUOTA_RESERVED":
+    case "USER_TOKEN_QUOTA_UNAVAILABLE":
+      return { level: "warning" as const, code: error.code, message: error.message };
+    case "model_connection_failed":
+    case "model_stream_interrupted":
+    case "model_request_rejected":
+    case "context_length_exceeded":
+      return failure(error.code, error.message);
+  }
+  if (error?.name === "ContextCompactionIneffectiveError")
+    return failure("context_compaction_ineffective", `上下文压缩失败（${error.message}）`);
+  const stage = turn.modelRunCount ? "模型执行" : "会话准备";
+  const code = error?.code && /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(error.code) ? error.code : "TURN_FAILED";
+  return failure(code, `${stage}失败（${code}，轮次 ${turn.turnId}）`);
+}
+
+export function assistantMetadata(
+  view: SessionView,
+  turnId: string,
+  options: SessionUIMessageProjectionOptions,
+  initialModel?: { providerId: string; model: string },
+) {
   const turn = view.turns[turnId]!;
+  const notice = turnNotice(turn);
   const models = Object.values(view.modelRuns)
     .filter((run) => "turnId" in run.owner && run.owner.turnId === turn.turnId)
     .sort((a, b) => a.introducedAt - b.introducedAt);
   const latest = models.at(-1);
   const providerId = latest && options.providerForRevision?.(latest.settingsRevision);
+  const model = providerId && latest?.modelId ? { providerId, model: latest.modelId } : initialModel;
   const usage = turnUsage(view, turn.turnId);
-  return providerId && latest?.modelId
+  return model
     ? {
         runId: turn.turnId,
-        providerId,
-        model: latest.modelId,
-        responseId: latest.generationId ?? null,
+        ...model,
+        responseId: latest?.generationId ?? null,
         parentResponseId: null,
         historyRevision: turn.introducedAt,
+        ...(notice && { notice }),
         status:
           turn.status === "running"
             ? "streaming"
@@ -601,13 +633,15 @@ export function assistantMetadata(view: SessionView, turnId: string, options: Se
         ...(turn.outcome === "cancelled"
           ? { finishReason: "interrupted" }
           : turn.outcome === "failed"
-            ? { finishReason: "error" }
-            : latest.finishReason && { finishReason: latest.finishReason }),
+            ? { finishReason: notice?.level === "warning" ? "other" : "error" }
+            : latest?.finishReason && { finishReason: latest.finishReason }),
         ...(turn.endedAt && {
           startedAt: turn.startedAt,
           completedAt: turn.endedAt,
           durationMs: Date.parse(turn.endedAt) - Date.parse(turn.startedAt),
         }),
       }
-    : undefined;
+    : notice
+      ? { notice }
+      : undefined;
 }

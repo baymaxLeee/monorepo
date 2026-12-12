@@ -16,7 +16,15 @@ import { Button, Spinner } from "@repo/design-system";
 import { Textarea } from "@repo/design-system/shadcn/textarea";
 import { cn } from "@repo/shared";
 import { isFileUIPart, isReasoningFileUIPart, isToolUIPart } from "ai";
-import { CheckIcon, CopyIcon, PencilIcon, RefreshCwIcon, ThumbsUpIcon, ThumbsDownIcon } from "lucide-react";
+import {
+  CheckIcon,
+  CopyIcon,
+  PencilIcon,
+  RefreshCwIcon,
+  ThumbsUpIcon,
+  ThumbsDownIcon,
+  TriangleAlertIcon,
+} from "lucide-react";
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import type { InteractionResponseController } from "../hooks/useInteractionResponseController";
@@ -99,6 +107,7 @@ export const ChatMessageView = memo(function ChatMessageView({
   busy,
 }: ChatMessageViewProps) {
   const isUser = message.role === "user";
+  const notice = message.metadata?.notice;
   const variant = isUser ? "user" : "assistant";
   const [editText, setEditText] = useState<string | null>(null);
   const editing = editText !== null;
@@ -200,12 +209,24 @@ export const ChatMessageView = memo(function ChatMessageView({
                 resolveSourceAction={resolveSourceAction}
               />
             )}
-            {showFooter && !isUser && !failureInComposer && message.metadata?.status === "failed" ? (
+            {showFooter && !isUser && notice?.level === "warning" ? (
+              <div
+                role="status"
+                className="flex items-start gap-2 rounded-md bg-warning px-3 py-2 text-sm text-warning-foreground"
+              >
+                <TriangleAlertIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+                <span className="whitespace-pre-wrap wrap-anywhere">{notice.message}</span>
+              </div>
+            ) : showFooter &&
+              !isUser &&
+              !failureInComposer &&
+              (notice?.level === "error" || message.metadata?.status === "failed") ? (
               <div
                 role="alert"
-                className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
+                className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm whitespace-pre-wrap wrap-anywhere text-destructive"
               >
                 本次生成失败
+                {notice && <span className="ml-2">{notice.message}</span>}
               </div>
             ) : null}
             {showFooter && !isUser && message.metadata?.status === "cancelled" ? (

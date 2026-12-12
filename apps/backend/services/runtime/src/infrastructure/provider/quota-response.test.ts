@@ -16,7 +16,13 @@ for (const [status, code] of [
       await assert.rejects(
         createResponsesFetch()("https://gateway.example/responses", { method: "POST", body: "{}" }),
         (error: unknown) =>
-          APICallError.isInstance(error) && error.statusCode === status && error.isRetryable === false,
+          APICallError.isInstance(error) &&
+          error.statusCode === status &&
+          error.isRetryable === false &&
+          "code" in error &&
+          error.code === code &&
+          error.message.includes("AI token") &&
+          !error.message.includes("untrusted"),
       );
     } finally {
       globalThis.fetch = originalFetch;

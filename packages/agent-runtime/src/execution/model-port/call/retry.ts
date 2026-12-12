@@ -137,6 +137,56 @@ export function classifyModelNetworkFailure(
   return explicitRetryable === true || error instanceof TypeError ? "provider_unavailable" : null;
 }
 
+const NETWORK_FAILURE_MESSAGES: Record<ModelNetworkFailureReason, string> = {
+  dns: "模型服务域名解析失败",
+  timeout: "模型连接超时",
+  connection_reset: "模型连接被重置",
+  incomplete_stream: "模型响应流提前中断",
+  provider_unavailable: "模型服务暂时不可用",
+};
+
+export function modelTransportFailure(reason: ModelNetworkFailureReason | null) {
+  return reason
+    ? ({ code: "model_connection_failed", message: NETWORK_FAILURE_MESSAGES[reason], retryable: true, reason } as const)
+    : ({
+        code: "model_stream_interrupted",
+        message: "模型响应协议错误，请重新发送消息",
+        retryable: false,
+        reason: "protocol",
+      } as const);
+}
+
+/** Preserve the SDK retry decision without publishing provider bodies or headers. */
+export function modelProviderFailure(error: unknown) {
+  // Committed output prevents replay, but the final diagnosis still describes its cause.
+  if (isContextWindowExceeded(error instanceof CommittedModelStreamError ? error.cause : error)) {
+    return {
+      code: "context_length_exceeded",
+      reason: "context",
+      retryable: false,
+      message: "模型上下文超出窗口",
+    } as const;
+  }
+  if (!APICallError.isInstance(error) && !StreamProviderError.isInstance(error)) return;
+  // A gateway refusal already carries its public code and message.
+  if (APICallError.isInstance(error) && "code" in error) return;
+  if (error.isRetryable) return modelTransportFailure(classifyModelNetworkFailure(error) ?? "provider_unavailable");
+  const status = error.statusCode;
+  const reason =
+    status === 403
+      ? "模型服务拒绝访问，请检查模型权限"
+      : status === 401
+        ? "模型服务认证失败，请检查服务配置"
+        : status === 404
+          ? "模型服务未找到请求的资源，请检查模型配置"
+          : "模型服务拒绝了请求";
+  const message =
+    status && Number.isInteger(status) && status >= 400 && status < 600
+      ? `${reason}（HTTP ${status}）。`
+      : reason + "。";
+  return { code: "model_request_rejected", reason: "request", retryable: false, message } as const;
+}
+
 export function isRetryableNetworkError(error: unknown): boolean {
   return classifyModelNetworkFailure(error) !== null;
 }

@@ -334,13 +334,13 @@ test("a connection failure before semantic output is retryable and keeps the res
   assert.equal(f.calls.length, 1);
 });
 
-test("gateway quota refusal reaches Desktop as a terminal request rejection", async () => {
+test("gateway quota refusal reaches Desktop with a typed non-retryable reason", async () => {
   const error = new APICallError({
     message: "AI token quota exceeded",
     url: "https://gateway.example/responses",
     requestBodyValues: {},
     statusCode: 429,
-    data: { code: "USER_TOKEN_QUOTA_EXCEEDED" },
+    data: { code: "USER_TOKEN_QUOTA_EXCEEDED", balance: { remainingTokens: 157290 } },
     isRetryable: false,
   });
   const f = fixture([], 10_000, undefined, error);
@@ -348,12 +348,36 @@ test("gateway quota refusal reaches Desktop as a terminal request rejection", as
   assert.deepEqual((await responseParts(response)).at(-1), {
     type: "error",
     error: {
+      code: "USER_TOKEN_QUOTA_EXCEEDED",
+      message: "当前可用 AI token 额度为 157,290，不足以预留本次请求。请缩短上下文或联系管理员调整额度。",
+      retryable: false,
+      reason: "quota",
+    },
+  });
+});
+
+test("a definitive provider refusal retains its HTTP cause without leaking the response or retrying", async () => {
+  const error = new APICallError({
+    message: "private diagnostics",
+    url: "https://gateway.example/responses",
+    requestBodyValues: { input: "private" },
+    responseBody: "private response",
+    responseHeaders: { authorization: "private token" },
+    statusCode: 403,
+    isRetryable: false,
+  });
+  const f = fixture([], 10_000, undefined, error);
+  const parts = await responseParts(await inferenceResponse(f.provider, request(), new AbortController().signal));
+  assert.deepEqual(parts.at(-1), {
+    type: "error",
+    error: {
       code: "model_request_rejected",
-      message: "当前可用 AI token 额度不足以预留本次请求。",
+      message: "模型服务拒绝访问，请检查模型权限（HTTP 403）。",
       retryable: false,
       reason: "request",
     },
   });
+  assert.doesNotMatch(JSON.stringify(parts), /private/);
 });
 
 test("a provider connection failure before the stream starts uses the same retryable protocol", async () => {

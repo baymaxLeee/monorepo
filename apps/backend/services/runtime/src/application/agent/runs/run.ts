@@ -33,7 +33,6 @@ import {
 import { logger } from "../../../infrastructure/observability/logger.js";
 import { ConflictError, NotFoundError, RequestError } from "../../errors.js";
 import { publishModelRunSettings, trackModelRunSettings } from "../../model-run-settings.js";
-import { quotaFailureMessage } from "../../quota-errors.js";
 import {
   getSessionRecord,
   openDelegatedSession,
@@ -276,8 +275,6 @@ function describeStreamError(error: unknown): string {
   ) {
     return "已取消。";
   }
-  const quotaMessage = quotaFailureMessage(error);
-  if (quotaMessage) return quotaMessage;
   return "模型调用失败，请稍后重试。";
 }
 
@@ -440,7 +437,6 @@ function startClaimedAgentRun(execution: ClaimedAgentRunExecution) {
         providerForRevision: (revision) => providers.get(revision),
         resolveUserFileUrl: (part) => (part.ref ? sessionFileUrl(session.id, part.ref) : undefined),
         write: (chunk) => writer.write(chunk),
-        publicError: describeStreamError,
       });
       const runtime = createSessionRuntime({
         session: kernelSession,

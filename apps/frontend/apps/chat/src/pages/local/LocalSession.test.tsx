@@ -332,6 +332,25 @@ test.each(["", "Summarization exceeded the available context budget", "任务被
   },
 );
 
+test("a warning before any output restores the draft without surfacing a session failure", async () => {
+  const notice = { level: "warning", code: "USER_TOKEN_QUOTA_EXCEEDED", message: "当前额度不足" };
+  const f = fixture("idle", {
+    id: "segment",
+    nextIndex: 2,
+    chunks: [
+      { type: "start", messageId: "answer" },
+      { type: "finish", finishReason: "other", messageMetadata: { notice } },
+    ],
+  });
+  promptApi.getValue.mockReturnValueOnce({ text: "", tokens: [], files: {}, segments: [] });
+  render(<LocalSession bridge={f.bridge} initial={f.sessionSnapshot} transport={f.transport} />);
+  fireEvent.click(screen.getByText("发送测试"));
+  await waitFor(() => expect(promptApi.setValue).toHaveBeenCalledWith(promptValue));
+  expect(sessionViewApi.chat?.messages.at(-1)).toMatchObject({ metadata: { notice } });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(f.bridge.send).toHaveBeenCalledOnce();
+});
+
 test("shows each model reconnect attempt and clears the hint after recovery", async () => {
   const f = fixture("running", {
     id: "segment",

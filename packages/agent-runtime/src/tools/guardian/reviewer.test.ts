@@ -11,6 +11,31 @@ import { reviewAction } from "../approvals.js";
 import { createModelApprovalReviewer } from "./reviewer.js";
 import { collectTranscript } from "./transcript.js";
 
+test("a refused review reports the model failure to its owner without logging evidence", async (t) => {
+  const errorLog = t.mock.method(console, "error", () => undefined);
+  const failure = Object.assign(new Error("private"), { code: "USER_TOKEN_QUOTA_EXCEEDED" });
+  const reviewer = createModelApprovalReviewer(
+    () =>
+      new MockLanguageModelV4({
+        doStream: async () => {
+          throw failure;
+        },
+      }),
+    async (_request, invoke) => invoke(),
+    async () => [],
+  );
+  await assert.rejects(
+    reviewer.review({
+      toolCallId: "send-1",
+      category: "external-side-effect",
+      reason: "review",
+      action: { toolName: "send_message", authority: {}, policyRevision: "policy", action: {} },
+    }),
+    failure,
+  );
+  assert.equal(errorLog.mock.callCount(), 0);
+});
+
 test("model reviewer receives user intent and returns one structured decision without tools", async () => {
   let stop: "stop" | "length" | "content-filter" = "stop";
   let assessment = {

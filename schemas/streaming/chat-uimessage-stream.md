@@ -42,6 +42,7 @@ The assistant message metadata contract is:
 | `providerId`, `model` | Model of the captured step. The final assistant metadata identifies the last model used in the Turn. Text providers use the single Responses protocol. |
 | `responseId`, `parentResponseId` | Provider response lineage. Null before the first response is accepted. |
 | `status` | `streaming`, `completed`, `failed`, or `cancelled`. |
+| `notice` | Public terminal diagnosis `{code, level, message}` from the committed Turn. The Runtime selects `warning` or `error` and supplies safe display text. If no model binding exists yet, metadata may contain only this notice. |
 | `startedAt`, `completedAt` | ISO timestamps for the logical Turn. The terminal response and history project the same pair from the Turn lifecycle. Running and waiting replies omit the pair. Detached forks retain a snapshot. |
 | `durationMs` | Elapsed milliseconds for the logical Turn, including waits. The runtime records this once at termination. History and forks return the recorded value, and the UI formats it directly. When a measuring process is unavailable, the runtime uses the persisted start and completion timestamps. |
 | `finishReason` | AI SDK unified finish reason when available. |
@@ -50,6 +51,8 @@ The assistant message metadata contract is:
 | `fork` | Persisted branch-history provenance `{conversationId, messageId}`. Copied history replaces old execution metadata with this field; it is not streamed as a new run and never resumes the source provider chain. |
 
 [SessionUIStream](../../packages/agent-runtime/src/hosts/runtime/ui-message-stream.ts) emits metadata for the live message. [projectSessionUIMessages](../../packages/agent-runtime/src/hosts/runtime/ui-message.ts) reconstructs metadata and parts from the same committed Session facts. Execution and recovery use the journal.
+
+Quota refusals settle the Turn as failed. The stream sends the warning on the native `finish` chunk with `finishReason: "other"`. The SDK stays ready for the next explicit submission. A real failure sends `message-metadata` before the native `error` with the same public `errorText`, then `finish` with reason `error`. Readers that stop at the first error already have the diagnosis. Clients render by level and never infer meaning from localized text.
 
 ### 1c. `data-*` parts (the escape hatch) — two flavors
 

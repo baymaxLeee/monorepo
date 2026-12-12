@@ -59,7 +59,11 @@ export function createModelApprovalReviewer(
           deadline.throwIfAborted();
           return runModel(request, async () => {
             deadline.throwIfAborted();
+            let streamError: unknown;
             const stream = streamText({
+              onError({ error }) {
+                streamError ??= error;
+              },
               model: model(),
               instructions: REVIEW_INSTRUCTIONS,
               messages: [{ role: "user", content }],
@@ -72,7 +76,10 @@ export function createModelApprovalReviewer(
               stream.usage,
               stream.finishReason,
               stream.toolCalls,
-            ]);
+            ]).catch((error) => {
+              throw streamError ?? error;
+            });
+            if (streamError !== undefined) throw streamError;
             deadline.throwIfAborted();
             return { decision: completeReview(output, finishReason, calls.length > 0), usage };
           });

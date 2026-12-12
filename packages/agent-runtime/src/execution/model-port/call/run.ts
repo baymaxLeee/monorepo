@@ -77,8 +77,13 @@ export async function executeSessionModelRun(input: {
     providerExecutedOutcomeIds,
     profile: { gateway: provider.startsWith("gateway"), provider: provider.split(".")[0]! },
   });
+  let streamError: unknown;
   const result = streamText({
     ...request,
+    onError({ error }) {
+      // The Turn owns publication. The SDK default logger includes request data.
+      streamError ??= error;
+    },
     onStepEnd: (event) => {
       step = event;
     },
@@ -91,16 +96,11 @@ export async function executeSessionModelRun(input: {
     abortSignal: input.signal,
   });
   const preview = new ModelRunPreview(`${input.turnId}:model:${input.stepNumber}`, input.publishChunk, input.onOutput);
-  let streamError: unknown;
   await preview.publish(
     result.toUIMessageStream({
       sendStart: false,
       sendFinish: false,
       sendSources: true,
-      onError(error) {
-        streamError = error;
-        return "Model stream failed.";
-      },
     }),
     input.signal,
     input.publishFile,

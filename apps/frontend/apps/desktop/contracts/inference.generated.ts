@@ -152,6 +152,17 @@ export const inferenceRelayErrorSchema = z.discriminatedUnion("code", [
     reason: z.literal("context"),
   }),
   z.strictObject({
+    code: z.enum([
+      "USER_TOKEN_QUOTA_EXCEEDED",
+      "USER_TOKEN_QUOTA_EXHAUSTED",
+      "USER_TOKEN_QUOTA_RESERVED",
+      "USER_TOKEN_QUOTA_UNAVAILABLE",
+    ]),
+    message: z.string().min(1).max(200),
+    retryable: z.literal(false),
+    reason: z.literal("quota"),
+  }),
+  z.strictObject({
     code: z.literal("model_request_rejected"),
     message: z.string().min(1).max(200),
     retryable: z.literal(false),

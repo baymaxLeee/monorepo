@@ -15,7 +15,8 @@ import {
 import { fact, toRuntimeSessionCommit, transition } from "../../harness/session-machine/commit.js";
 import { emptySessionView, foldLine } from "../../protocol/session-projection/index.js";
 import { ActiveStreamProjection } from "./active-stream.js";
-import { committedSessionChunks } from "./ui-message-stream.js";
+import { committedSessionChunks, SessionUIStream } from "./ui-message-stream.js";
+import { projectSessionUIMessages } from "./ui-message.js";
 
 class Chat extends AbstractChat<UIMessage> {}
 
@@ -71,8 +72,60 @@ async function reconnect(chunks: UIMessageChunk[]) {
   assert.equal(message!.id, "turn");
   assert.ok(!message!.parts.some((p) => p.type.startsWith("data-") || (p.type === "text" && p.text === "stale")));
   await validateUIMessages({ messages: chat.messages });
-  return { status: chat.status, tools: message!.parts.filter(isToolUIPart), bindings, errors, invocations };
+  return {
+    status: chat.status,
+    metadata: message!.metadata,
+    tools: message!.parts.filter(isToolUIPart),
+    bindings,
+    errors,
+    invocations,
+  };
 }
+
+test("SDK keeps quota notices ready and reports real failures with the same diagnosis as history", async () => {
+  for (const notice of [
+    { level: "warning", code: "USER_TOKEN_QUOTA_EXHAUSTED", message: "本月额度已用完" },
+    { level: "error", code: "model_request_rejected", message: "拒绝访问（HTTP 403）" },
+  ]) {
+    const view = emptySessionView();
+    const chunks: UIMessageChunk[] = [];
+    const stream = new SessionUIStream({ sessionId: "session", turnId: "turn", write: (chunk) => chunks.push(chunk) });
+    const at = "2026-12-02T00:00:00.000Z";
+    const start = toRuntimeSessionCommit(
+      transition([
+        fact("session.started", {}),
+        fact("turn.started", { cause: { policy: "test" }, follows: null, turnId: "turn" }),
+      ]),
+      { at, commitId: "start" },
+    );
+    foldLine(view, start.line, view.position);
+    stream.attach({ sessionId: "session", view, position: view.position }, "turn");
+    const end = toRuntimeSessionCommit(
+      transition([
+        fact("turn.settled", {
+          turnId: "turn",
+          outcome: "failed",
+          error: { code: notice.code, message: notice.message },
+        }),
+      ]),
+      { at, commitId: "end" },
+    );
+    foldLine(view, end.line, view.position);
+    stream.deliver(end.line, view);
+    stream.finish("failed");
+    const result = await reconnect(chunks);
+    const warning = notice.level === "warning";
+    assert.equal(result.status, warning ? "ready" : "error");
+    assert.deepEqual(result.errors, warning ? [] : [notice.message]);
+    assert.deepEqual(result.metadata, { notice });
+    assert.deepEqual(projectSessionUIMessages(view).at(-1)?.metadata, result.metadata);
+    assert.deepEqual(chunks.at(-1), {
+      type: "finish",
+      finishReason: warning ? "other" : "error",
+      messageMetadata: { notice },
+    });
+  }
+});
 
 function opening(interactionId: string, kind: "approval" | "network-approval" = "approval") {
   return fact("interaction.opened", {

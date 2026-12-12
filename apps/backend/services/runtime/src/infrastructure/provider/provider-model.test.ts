@@ -461,6 +461,16 @@ test("normalizes Ark function_call added events that omit arguments", async () =
   }
 });
 
+test("remote compaction retains a quota refusal without logging the request", async (t) => {
+  const errorLog = t.mock.method(console, "error", () => undefined);
+  t.mock.method(globalThis, "fetch", async () => Response.json({ code: "USER_TOKEN_QUOTA_EXCEEDED" }, { status: 429 }));
+  const binding = createProviderModelBinding({ ...provider, baseUrl: "https://api.openai.com/v1" });
+  await assert.rejects(binding.remoteCompaction!.compact({ messages: [{ role: "user", content: "private" }] }), {
+    code: "USER_TOKEN_QUOTA_EXCEEDED",
+  });
+  assert.equal(errorLog.mock.callCount(), 0);
+});
+
 test("Responses compaction chains opaque batches through the installed SDK and expires on model change", async (t) => {
   const requests: Record<string, unknown>[] = [];
   const compactItem = (n: number) => ({ type: "compaction", id: "cmp_" + n, encrypted_content: "sealed_" + n });

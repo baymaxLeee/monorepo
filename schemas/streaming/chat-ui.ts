@@ -16,6 +16,9 @@ export const chatMessageMetadataSchema = z
     responseId: z.string().nullable().optional(),
     parentResponseId: z.string().nullable().optional(),
     status: z.enum(["streaming", "completed", "failed", "cancelled"]).optional(),
+    notice: z
+      .strictObject({ code: z.string().min(1), level: z.enum(["warning", "error"]), message: z.string().min(1) })
+      .optional(),
     startedAt: z.iso.datetime({ offset: true }).optional(),
     completedAt: z.iso.datetime({ offset: true }).optional(),
     durationMs: z.number().int().nonnegative().optional(),
@@ -40,8 +43,8 @@ export const chatMessageMetadataSchema = z
           context.addIssue({ code: "custom", path: [key], message: `${key} is required for run metadata` });
         }
       }
-    } else if (!value.fork) {
-      context.addIssue({ code: "custom", message: "metadata must describe a run or fork provenance" });
+    } else if (!value.fork && !(value.notice && Object.keys(value).length === 1)) {
+      context.addIssue({ code: "custom", message: "metadata must describe a run, notice or fork provenance" });
     }
   });
 

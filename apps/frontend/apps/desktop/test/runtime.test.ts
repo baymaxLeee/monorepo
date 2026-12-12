@@ -588,6 +588,52 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     ]);
   });
 
+  it("finishes a quota refusal as a warning and accepts the next explicit request", async () => {
+    const events: DesktopEvent[] = [];
+    const message = "当前可用 AI token 额度为 157,290，不足以预留本次请求。";
+    const call = vi
+      .fn<DesktopSessionOptions["call"]>()
+      .mockResolvedValueOnce(
+        reply([
+          {
+            type: "error",
+            error: { code: "USER_TOKEN_QUOTA_EXCEEDED", message, retryable: false, reason: "quota" },
+          },
+        ]),
+      )
+      .mockImplementation(async () => reply(text()));
+    const f = await fixture(call, { emit: (event) => events.push(event) });
+    const id = f.sessionSnapshot.id;
+    await f.runtime.send(id, user("first"), randomUUID());
+    const snapshot = await done(f.runtime, id);
+    const notice = { level: "warning", code: "USER_TOKEN_QUOTA_EXCEEDED", message };
+    expect(snapshot).toMatchObject({ status: "idle", error: null });
+    expect(snapshot.messages.at(-1)?.metadata).toMatchObject({ notice });
+    expect(f.runtime.journal.loadProjection(id).view.turns[snapshot.turnId!]!.outcome).toBe("failed");
+    expect(
+      events.filter(
+        (event) => event.type === "runtime-error" || (event.type === "stream" && event.chunk?.type === "error"),
+      ),
+    ).toEqual([]);
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: "stream",
+        chunk: expect.objectContaining({
+          type: "finish",
+          finishReason: "other",
+          messageMetadata: expect.objectContaining({ notice }),
+        }),
+      }),
+    );
+    expect(call).toHaveBeenCalledOnce();
+    await f.runtime.send(id, user("continue"), randomUUID());
+    const resumed = await done(f.runtime, id);
+    expect(resumed.status).toBe("idle");
+    expect(resumed.messages.find((item) => item.id === snapshot.turnId)?.metadata).toMatchObject({ notice });
+    expect(resumed.messages.at(-1)?.metadata).not.toHaveProperty("notice");
+    expect(call).toHaveBeenCalledTimes(2);
+  });
+
   it("does not retry the current model step after partial text", async () => {
     let calls = 0;
     const events: DesktopEvent[] = [];
@@ -619,6 +665,15 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     const completed = await done(f.runtime, f.sessionSnapshot.id);
     expect(completed.status).toBe("error");
     expect(completed.error).toContain("模型连接被重置");
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: "stream",
+        chunk: { type: "error", errorText: completed.error },
+      }),
+    );
+    expect(completed.messages.at(-1)?.metadata).toMatchObject({
+      notice: { level: "error", code: "model_connection_failed", message: completed.error },
+    });
     expect(calls).toBe(1);
     expect(completed.messages.filter((message) => message.role === "user")).toHaveLength(1);
     expect(events.filter((event) => event.type === "stream" && event.chunk?.type === "data-model-retry")).toHaveLength(

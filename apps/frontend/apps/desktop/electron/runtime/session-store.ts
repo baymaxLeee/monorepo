@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url";
 
 import {
   turnInputs,
+  turnNotice,
   projectRuntimeUserParts,
   projectSessionInteractionBindings,
   projectSessionUIMessages,
@@ -220,6 +221,7 @@ export class DesktopSessionStore {
     });
     const active = allTurns.findLast((turn) => turn.status === "running");
     const latest = turns.at(-1);
+    const notice = latest && turnNotice(latest);
     const waiting =
       active && Object.values(view.interactions).some((entry) => entry.status === "open" && "callId" in entry.subject);
     const status: LocalSessionSnapshot["status"] = active
@@ -228,7 +230,7 @@ export class DesktopSessionStore {
         : "running"
       : latest?.outcome === "cancelled"
         ? "cancelled"
-        : latest?.outcome === "failed"
+        : notice?.level === "error"
           ? "error"
           : "idle";
     const projectedTurnId = active?.turnId ?? latest?.turnId;
@@ -244,7 +246,7 @@ export class DesktopSessionStore {
       clientCapabilities: host.clientCapabilities,
       status,
       turnId: active?.turnId ?? latest?.turnId ?? null,
-      error: latest?.error?.message ?? null,
+      error: notice?.level === "error" ? notice.message : null,
       updatedAt: host.updatedAt,
       pendingInputs: projectPendingInputs(view, projectedTurnId),
       contextUsage: host.contextUsage,

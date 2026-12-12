@@ -1,4 +1,5 @@
 import type { ReadExecPolicyRules } from "../../agent/exec-policy-rules.js";
+import { modelProviderFailure } from "../../execution/model-port/call/retry.js";
 import type { SessionCommitPublisher, DeliverSessionLine } from "../../execution/session-events/session-publisher.js";
 import { ActiveTurn, type SessionRuntimeHost } from "../../execution/session/active-turn.js";
 import { settleOwnedTurn } from "../../execution/session/finalization.js";
@@ -103,7 +104,7 @@ async function driveClaimed(input: CreateSessionRuntimeInput, signal: AbortSigna
         const settlement =
           abortKind === "user-cancelled"
             ? { status: "cancelled" as const, reason: "user-cancelled" }
-            : { status: "failed" as const, error: errorInfo(error, "TURN_FAILED") };
+            : { status: "failed" as const, error: errorInfo(modelProviderFailure(error) ?? error, "TURN_FAILED") };
         await settleOwnedTurn(session, owner, settlement);
         outcome = settlement;
       }

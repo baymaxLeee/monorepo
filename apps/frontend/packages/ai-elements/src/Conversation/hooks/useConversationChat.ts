@@ -63,19 +63,6 @@ function startsLogicalTurn(body: BodyInit | null | undefined) {
   }
 }
 
-const QUOTA_FAILURE_MESSAGES = new Set([
-  "你的本月 AI token 额度已用完，请联系管理员调整额度。",
-  "当前可用 AI token 额度不足以预留本次请求。",
-  "暂时无法获取 AI token 额度，请稍后重试。",
-]);
-
-function issueFromStreamError(error: Error): SessionIssue {
-  return {
-    kind: QUOTA_FAILURE_MESSAGES.has(error.message) ? "quota" : "connection",
-    message: error.message,
-  };
-}
-
 export function useConversationChat(id: string, executor?: ClientToolExecutor) {
   const page = useMemo(() => executor && new PageToolSession(executor), [id, executor]);
   const [detail, setDetail] = useState<ReturnType<typeof chatDetail> | null>(null);
@@ -184,7 +171,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
         dataPartSchemas: chatDataPartSchemas,
         onError: (error) => {
           if (error.name !== "AbortError" && connectedChatRef.current === chat) {
-            setIssue(issueFromStreamError(error));
+            setIssue({ kind: "connection", message: error.message });
           }
         },
         onData: (dataPart) => {

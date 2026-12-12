@@ -1530,7 +1530,7 @@ test("one fenced actor owns preparation, failure publication and release", async
   const result = await runtime.run(new AbortController().signal);
   assert.equal(result.status, "failed");
   assert.equal(result.view.turns.turn?.error?.message, "workspace unavailable");
-  assert.deepEqual(events, ["start", "open", "dispose", "failed", "error", "finish", "release"]);
+  assert.deepEqual(events, ["start", "open", "dispose", "failed", "message-metadata", "error", "finish", "release"]);
   await assert.rejects(runtime.run(new AbortController().signal), /already/);
   assert.equal((await session.load()).position, 2);
 });

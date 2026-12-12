@@ -270,7 +270,8 @@ relay 必须满足以下边界：
 - 只传递模型输入、输出、工具声明及工具结果数据；tool call 的审批与执行始终在本地。不得获得本地文件操作权、启动云端 sandbox，或接受上游托管的 shell/文件执行工具。relay 不接受远程控制本地工具的回调通道。
 - 用 AI SDK 的模型与流原语承载单次推理；跨进程模型调用契约归 `schemas/`，不把 Chat 的整轮 UIMessage 流当作模型传输协议。请求大小、输出和预算由服务端约束；准入时预占预算，按结果结算，未确定结果不能当作零消耗无限重试。relay 不按 tenant、用户或 workspace 建立全局 active-request mutex：独立 Session 的模型调用可以并发；若产品套餐或 provider 需要限流，由上层以显式 rate limit/backpressure 策略实现并返回真实错误，不能伪装成模型协议失败。
 - 断连或取消须中止上游请求并释放请求资源。relay 必须在等待 provider 建连期间先建立 HTTP 200 NDJSON，以官方 `stream-start` 开流，并在没有 provider part 时约每 15 秒发送官方 `ping`；provider 自带的重复 `stream-start` 不再转发。流开始后，relay 把 provider error、缺失 finish 或 body 读取失败转换成脱敏的 AI SDK 原生 `error` part 并正常关闭响应；Desktop 把本机 body 截断转换为相同终态。不得用损坏 chunked framing 表达模型失败，也不得向会话暴露 `ERR_INCOMPLETE_CHUNKED_ENCODING` 等 Chromium 传输细节。
-- 模型请求的重试上限为 3 次：仅当失败发生在本次模型 attempt 尚未产出正文、推理或工具协议内容时，共享 Runtime retry middleware 重跑当前 model call；AI SDK `streamRetries` 必须省略，避免缓冲 tool-input 或在部分输出后重放。每次等待采用约 200/400/800 ms 的指数退避和小幅 jitter，并通过 transient `data-model-retry` 显示 1/3、2/3、3/3。成功后状态清除，第 4 次调用仍失败才结束 Turn；后续显式 Turn 仍可继续。
+- [共享模型重试策略](../../packages/agent-runtime/src/execution/model-port/call/retry.ts)仅在尚无正文、推理或工具协议输出时重试当前采样，最多重试五次。优先使用上游重试间隔，否则从约 200 ms 起指数退避并加入抖动。`data-model-retry` 传递原因、次数与上限。省略 SDK `streamRetries`，避免部分输出后重放。
+- 平台额度拒绝和明确不可重试的模型请求失败立即结束当前采样。中继通过[本地推理契约](../../schemas/desktop/inference.ts)给出安全原因，保留可用额度或 HTTP 状态。两端从同一 Turn 结算记录[投影提示](chat-ui-protocol.md)。额度警告不会使本地会话进入错误状态。
 - 每个 retry attempt 使用新的 relay request ID、独立准入和预留记录。输出一旦开始就绝不自动重放，避免重复可见内容和工具副作用。provider 请求当前没有供应商 exactly-once 或可查询结算保证，因此失败 attempt 的 unknown reservation 不能当作零消耗；无法证明上游未执行时保留该记录，而不是伪造成功或隐藏最终失败。
 - 服务端不持久化本地 prompt、响应正文、工具参数/结果、文件字节或会话历史，不使用云端消息表、Redis 回放或内容日志保存它们。只保留必要的请求身份、授权结论、usage、计费及故障元数据；日志、trace、错误采集同样不得携带正文和 secret。配额记录不代表服务端拥有本地会话。
 

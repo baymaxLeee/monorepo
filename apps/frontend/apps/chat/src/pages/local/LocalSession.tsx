@@ -184,6 +184,14 @@ export function LocalSession({
             setState((current) => ({ ...current, contextUsage }));
           }
         },
+        onFinish: ({ message }) => {
+          const pending = pendingPrompt.current;
+          if (!pending || message.metadata?.notice?.level !== "warning") return;
+          if (message.parts.some((part) => part.type !== "step-start")) return;
+          const draft = promptRef.current?.getValue();
+          if (draft && !draft.text && !draft.tokens.length && !Object.keys(draft.files).length)
+            promptRef.current?.setValue(pending);
+        },
         onError: (cause) => {
           const pending = pendingPrompt.current;
           pendingPrompt.current = null;

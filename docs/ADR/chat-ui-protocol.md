@@ -288,7 +288,9 @@ Provider 提供的来源由 `sendSources: true` 进入原生 parts；原生 cita
 
 对没有原生对应类型的业务动态数据，使用注册的 `data-*`：需要重放的对象给稳定 id，更新同一对象使用同一 id；瞬时通知使用 `transient: true` 和 `onData`。持久数据渲染从 `message.parts` 读取，不能在 `onData` 中另维护一份会与历史漂移的对象集合。标题、Plan、Skill 的具体字段仍归 stream 契约；不为 token、来源、文件、工具进度再发明 data part。
 
-`data-context-compaction`、`data-model-retry` 和待生效的 `data-session-settings` 由共享会话视图在输入框上方展示。压缩完成、重连恢复各自撤销对应提示，重连次数和原因取自事件。该区域不写入消息，不触发续跑。当前轮已确认失败时保留错误原文，只在一处提示；历史消息仍由 metadata 标记失败。
+`data-context-compaction`、`data-model-retry` 和待生效的 `data-session-settings` 由共享会话视图在输入框上方展示。压缩完成、重连恢复各自撤销对应提示，重连次数和原因取自事件。该区域不写入消息，不触发续跑。当前轮已确认失败时只在一处显示宿主给出的安全原因。历史消息从同一份 metadata 恢复提示。
+
+[终态提示](../../schemas/streaming/chat-uimessage-stream.md#1b-message-metadata-messagemetadata-message-level-not-a-part)使用 `metadata.notice`，保留稳定的 `code`、展示级别 `level` 和可直接显示的 `message`。Runtime 决定级别和文案，页面不匹配错误字符串。平台额度阻塞以 `finish` 携带警告，SDK 可继续提交，不触发断线恢复。真实故障先发送 `message-metadata`，再发原生 `error`，保证遇错即停的读者也能拿到原因。
 
 工具结果已能表达的表格/图表/任务快照直接使用工具 UI。只有独立于某次工具调用的业务对象才采用持久 data part。结构化输出若使用 SDK Core 的结构化生成能力，进入主聊天时仍必须选定官方消息承载方式；不把独立 `useObject` 流伪装成 useChat SSE。
 

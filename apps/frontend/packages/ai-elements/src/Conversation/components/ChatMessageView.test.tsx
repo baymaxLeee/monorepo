@@ -1163,6 +1163,38 @@ test.each([
   expect(screen.queryByText(/用时/)).toBeNull();
 });
 
+test("renders the host's warning once without a failure or recovery action", () => {
+  const notice = {
+    level: "warning",
+    code: "USER_TOKEN_QUOTA_EXCEEDED",
+    message: "当前可用额度不足，请联系管理员。",
+  } as const;
+  render(
+    <ChatMessageView
+      {...props}
+      streaming={false}
+      message={{ id: "assistant", role: "assistant", parts: [], metadata: { status: "failed", notice } }}
+    />,
+  );
+  expect(screen.getByRole("status").textContent).toBe(notice.message);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByText("本次生成失败")).toBeNull();
+  expect(screen.queryByText("恢复与同步")).toBeNull();
+  expect(screen.queryByText("重试请求")).toBeNull();
+});
+
+test("keeps the host's diagnostic on a failed historical reply", () => {
+  const notice = { level: "error", code: "model_stream_interrupted", message: "模型响应协议错误" } as const;
+  render(
+    <ChatMessageView
+      {...props}
+      streaming={false}
+      message={{ id: "assistant", role: "assistant", parts: [], metadata: { status: "failed", notice } }}
+    />,
+  );
+  expect(screen.getByRole("alert").textContent).toContain(notice.message);
+});
+
 test.each(["failed", "cancelled"] as const)("a %s Turn keeps its duration alongside the outcome", (status) => {
   render(
     <ChatMessageView

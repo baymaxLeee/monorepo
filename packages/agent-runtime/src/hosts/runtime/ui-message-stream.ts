@@ -272,7 +272,6 @@ export interface SessionUIStreamOptions extends SessionUIMessageProjectionOption
   /** One Desktop IPC subscription can outlive a parked physical attempt. */
   readonly keepOpenWhileWaiting?: boolean;
   write(chunk: UIMessageChunk): void;
-  publicError?(error: unknown): string;
 }
 
 /** One subscription to one logical assistant. Both hosts resume a verified
@@ -351,23 +350,12 @@ export class SessionUIStream {
 
   #metadata(view: SessionView) {
     const { turnId, initialModel } = this.options;
-    const turn = view.turns[turnId]!;
-    return (
-      assistantMetadata(view, turnId, this.options) ??
-      (initialModel && {
-        runId: turnId,
-        ...initialModel,
-        responseId: null,
-        parentResponseId: null,
-        historyRevision: turn.introducedAt,
-        status: turn.status === "running" ? "streaming" : turn.outcome,
-      })
-    );
+    return assistantMetadata(view, turnId, this.options, initialModel);
   }
 
   finish(status: "failed" | "cancelled" | "waiting" | "completed" | "interrupted") {
     if (status === "interrupted" || (status === "waiting" && this.options.keepOpenWhileWaiting)) return;
-    const { turnId, publicError } = this.options;
+    const { turnId } = this.options;
     const { view } = this.#cursor!;
     const turn = view.turns[turnId]!;
     const messageMetadata = this.#metadata(view);
@@ -376,15 +364,17 @@ export class SessionUIStream {
       .sort((a, b) => b.introducedAt - a.introducedAt)[0];
     const finishReason =
       turn.outcome === "failed"
-        ? "error"
+        ? messageMetadata?.notice?.level === "warning"
+          ? "other"
+          : "error"
         : turn.outcome === "cancelled"
           ? "interrupted"
           : status === "waiting"
             ? "tool-calls"
             : normalizeAssistantStepFinishReason(last?.finishReason ?? "stop");
-    if (turn.outcome === "failed") {
-      if (messageMetadata) this.write({ type: "message-metadata", messageMetadata });
-      this.write({ type: "error", errorText: publicError?.(turn.error) ?? "Turn failed." });
+    if (messageMetadata?.notice?.level === "error") {
+      this.write({ type: "message-metadata", messageMetadata });
+      this.write({ type: "error", errorText: messageMetadata.notice.message });
     } else if (turn.outcome === "cancelled") {
       this.write({ type: "abort", reason: "cancelled" });
     }

@@ -174,6 +174,8 @@ canonical journal 与 bounded model projection 分离。每次 ModelRun 从权�
 
 一个逻辑 Turn 对应一个稳定 assistant UIMessage 容器。时间线保留各次采样的过程输出，Turn 终结直接提交当前投影的 reply。Call 的 requested/started/settled 和 Interaction 的 opened/settled 是 durable facts；运行中的 token 与 tool-input preview 只存在于 AI SDK live stream。重连先读取当前 materialized live snapshot，进程恢复则只从 journal 重建已提交状态；客户端不能覆盖服务器已提交的 tool part 或 `toolCallId`。Cloud 通过一条根会话 SSE 观察委派树，Runtime 以已提交的父子关系发现子会话。Desktop 通过 IPC 观察同源投影。父 Task 提交 child 关系后即可观察该 ChildSession。物理存储创建前首次快照为游标 0 的 working 状态，随后从该游标消费同一条 source-owned journal stream。root 页面通过 Session tree 授权递归订阅，在同一 Subagent 卡片复用主消息 renderer 展示多次 child Turn。child transcript 不复制到 parent journal 或 parent 模型上下文。根会话的 `AgentTreeStream` 是递归订阅唯一 owner，子卡片仅消费快照；折叠、虚拟化卸载和父页面重渲染不重建 stream。审批区域与消息区复用同一订阅，细节见[工具执行、授权与阻塞交互](tool-execution-and-interactions.md#独立审批入口与授权作用域)。
 
+[共享投影](../../packages/agent-runtime/src/hosts/runtime/ui-message.ts)从 Turn 的已提交错误生成对用户公开的提示。额度预占未通过仍按执行失败结算，产品层按[消息协议](chat-ui-protocol.md)展示警告。真正的故障保留错误状态。模型调用通过 SDK 的 `onError` 捕获首个原因，避免默认日志打印请求正文或无输出异常覆盖拒绝原因。重试边界和审批失败时的拒绝策略保持不变。
+
 页面切换只释放订阅；显式 Stop 才取消 Turn。早到、重复或属于旧 attempt 的 settlement 必须幂等拒绝或返回原结果。
 
 ## 运行中输入、子任务与长任务

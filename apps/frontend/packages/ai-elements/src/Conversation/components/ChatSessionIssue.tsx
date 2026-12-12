@@ -7,7 +7,6 @@ import type { SessionIssue } from "../lib/runtime-status";
 const issueLabels: Record<SessionIssue["kind"], string> = {
   cancel: "停止未确认",
   history: "消息同步失败",
-  quota: "额度限制",
   connection: "连接或生成中断",
   session: "本次生成失败",
   local: "",

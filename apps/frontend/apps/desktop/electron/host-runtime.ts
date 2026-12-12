@@ -4,7 +4,7 @@ import { open } from "node:fs/promises";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 
-import { classifyModelNetworkFailure, type ModelNetworkFailureReason } from "@repo/agent-runtime";
+import { classifyModelNetworkFailure, modelTransportFailure } from "@repo/agent-runtime";
 import { utilityProcess, type UtilityProcess } from "electron";
 import { z } from "zod";
 
@@ -23,25 +23,6 @@ type ActiveRequest = {
   controller: AbortController;
   cancel?: () => Promise<void>;
 };
-
-const NETWORK_FAILURE_MESSAGES: Record<ModelNetworkFailureReason, string> = {
-  dns: "模型服务域名解析失败",
-  timeout: "模型连接超时",
-  connection_reset: "模型连接被重置",
-  incomplete_stream: "模型响应流提前中断",
-  provider_unavailable: "模型服务暂时不可用",
-};
-
-function safeInferenceError(reason: ModelNetworkFailureReason | null): InferenceRelayError {
-  return reason
-    ? { code: "model_connection_failed", message: NETWORK_FAILURE_MESSAGES[reason], retryable: true, reason }
-    : {
-        code: "model_stream_interrupted",
-        message: "模型响应协议错误，请重新发送消息",
-        retryable: false,
-        reason: "protocol",
-      };
-}
 
 async function rejectedResponseMessage(response: Response) {
   let message = `模型请求失败（HTTP ${response.status}）`;
@@ -64,7 +45,7 @@ async function rejectedResponseMessage(response: Response) {
 
 async function rejectedInferenceError(response: Response): Promise<InferenceRelayError> {
   // HTTP errors from the relay precede model output. The Session owns retries.
-  if ([502, 503, 504].includes(response.status)) return safeInferenceError(classifyModelNetworkFailure(response));
+  if ([502, 503, 504].includes(response.status)) return modelTransportFailure(classifyModelNetworkFailure(response));
   return {
     code: "model_request_rejected",
     message: await rejectedResponseMessage(response),
@@ -404,7 +385,7 @@ export class RuntimeHost {
           id,
           part: {
             type: "error",
-            error: safeInferenceError(
+            error: modelTransportFailure(
               abort.signal.aborted
                 ? null
                 : error instanceof IncompleteRelayStreamError
