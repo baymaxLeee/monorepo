@@ -15,6 +15,7 @@ import { estimateReviewTokens } from "../../tools/guardian/prompt.js";
 import type { ApprovalReviewRequest } from "../../tools/guardian/reviewer.js";
 import { collectTranscript } from "../../tools/guardian/transcript.js";
 import { resolveContextWindow } from "../budget.js";
+import { COMPACTION_STATE_VERSION } from "../compaction/compactor.js";
 import { compactionCut, openContextWindow, projectRuntimeContext, type RuntimeContextCheckpoint } from "../history.js";
 import { ContextCompactionIneffectiveError } from "../overflow.js";
 
@@ -46,7 +47,9 @@ async function captureContextRange(
   const checkpoint =
     stored &&
     covered > 0 &&
-    stored.instructionDigest === generation.instructionDigest &&
+    // Local summaries use only the transcript and fixed compaction instructions.
+    // Remote compaction also receives the active model instructions.
+    (stored.state.version === COMPACTION_STATE_VERSION || stored.instructionDigest === generation.instructionDigest) &&
     stored.workspaceDigest === generation.workspaceDigest &&
     stored.toolCatalogDigest === generation.toolCatalogDigest &&
     stored.compactorVersion === generation.compactorVersion &&

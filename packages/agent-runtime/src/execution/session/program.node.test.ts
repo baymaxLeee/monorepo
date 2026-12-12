@@ -2401,6 +2401,93 @@ test("checkpoint replay reserves the prompt budget for users even when child rep
   assert.equal((await session.load()).position, view.position);
 });
 
+test("switching models and permissions reuses a local summary and budgets the current instructions", async () => {
+  const { session, view } = await recordedPageReads(["old evidence " + "x".repeat(42_000), "latest evidence"]);
+  const history = sessionModelHistory(view);
+  const coveredThroughMessageId = history.find((item) => item.source === "model")!.id;
+  const generation = {
+    instructionDigest: canonicalDigest("full-access"),
+    workspaceDigest: "workspace",
+    toolCatalogDigest: "tools",
+    compactorVersion: "current",
+  };
+  const instructions = "risk-based-approval";
+  const context: SessionModelContext = {
+    generation: { ...generation, instructionDigest: canonicalDigest(instructions) },
+    instructions,
+    automaticReview: true,
+    model: new MockLanguageModelV4(),
+    limits: { contextWindow: 20_000, maxOutputTokens: 2_000 },
+    loadCheckpoint: () => ({
+      ...generation,
+      revision: 1,
+      sourceHistoryRevision: view.position,
+      sourceHistoryDigest: historyPrefixDigest(history, coveredThroughMessageId)!,
+      coveredThroughMessageId,
+      state: { version: "runtime-context-v1", summary: "saved summary" },
+    }),
+  };
+  const { messages, inputTokens } = await new ContextEngine().prepare(
+    session.forTurnAttempt("turn-1", 1),
+    view,
+    "next",
+    {
+      context,
+      modelId: "another-model",
+      settingsRevision: 2,
+      async claim() {
+        assert.fail("the covered prefix was sent for compaction again");
+      },
+    },
+  );
+  assert.equal(inputTokens, estimateModelContextTokens(messages) + estimateTextTokens(instructions));
+  assert.match(JSON.stringify(messages), /ask.*saved summary.*latest evidence/);
+  assert.doesNotMatch(JSON.stringify(messages), /old evidence/);
+  const cold = await new ContextEngine().messagesForTools("next", async () => ({ view, context }));
+  assert.deepEqual(cold, messages);
+  assert.equal((await session.load()).position, view.position);
+});
+
+test("checkpoint compatibility requires the original instructions for remote compaction", async () => {
+  const { view } = await recordedPageReads(["original evidence"]);
+  const history = sessionModelHistory(view);
+  const coveredThroughMessageId = history.at(-1)!.id;
+  const generation = {
+    instructionDigest: "original",
+    workspaceDigest: "workspace",
+    toolCatalogDigest: "tools",
+    compactorVersion: "current",
+    remoteBinding: "provider",
+  };
+  const context: SessionModelContext = {
+    generation,
+    model: new MockLanguageModelV4(),
+    limits: { contextWindow: 20_000, maxOutputTokens: 2_000 },
+    loadCheckpoint: () => ({
+      ...generation,
+      revision: 1,
+      sourceHistoryRevision: view.position,
+      sourceHistoryDigest: historyPrefixDigest(history, coveredThroughMessageId)!,
+      coveredThroughMessageId,
+      state: { version: "responses-compaction-v2", binding: "provider", itemId: "id", encryptedContent: "sealed" },
+    }),
+    remoteCompaction: {
+      binding: "provider",
+      message: () => ({ role: "assistant", content: "remote summary" }),
+      async compact() {
+        assert.fail("cold replay must not compact");
+      },
+    },
+  };
+  const replay = (instructionDigest: string) =>
+    new ContextEngine().messagesForTools("next", async () => ({
+      view,
+      context: { ...context, generation: { ...generation, instructionDigest } },
+    }));
+  assert.equal((await replay("original"))[0]?.content, "remote summary");
+  assert.match(JSON.stringify(await replay("changed")), /original evidence/);
+});
+
 test("repeated web reads keep the journal and review evidence intact across cold tool recovery", async () => {
   const { session, view } = await recordedPageReads(["original evidence", "original evidence", "corrected evidence"]);
   const history = sessionModelHistory(view);

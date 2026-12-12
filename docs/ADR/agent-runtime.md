@@ -132,7 +132,9 @@ canonical journal 与 bounded model projection 分离。每次 ModelRun 从权�
 
 同一次投影中，`mapToolResults` 只在当前可见的 ModelRun 里比较本地 `web_fetch` 的纯文本结果。保留第一次完整结果，后续文本完全相同、无 provider 专用选项且引用更短时，结果改为指向首次调用的短文本。相同网址的不同内容各自保留。每次重建窗口都重新选择首份正文。一次准备中，未使用附件占位符的条目复用同一份冻结结果。需要文件的条目在最终投影时按宿主权限读取。已确认用量后的增量取自同一份投影。journal、审批审查和压缩模型仍读取原始结果，工具调用次数与结果身份不变。见[投影测试](../../packages/agent-runtime/src/context/history.test.ts)和[执行测试](../../packages/agent-runtime/src/execution/session/program.node.test.ts)。
 
-[ContextEngine](../../packages/agent-runtime/src/context/engine/context-engine.ts) 在主采样前分别估算各类请求的输入，任一达到压缩阈值便尝试压缩允许覆盖的前缀。主模型按可见投影和已确认用量计量。自动审批预估包含审查指令、按来源封装的记录和结构化输出声明。远端压缩计入原始结果、上次替换项、指令和工具声明。触发压缩的估算写入 ContextChange，主模型的可用输出额度和上下文显示只使用主模型占用量。
+[ContextEngine](../../packages/agent-runtime/src/context/engine/context-engine.ts) 复用检查点时核对历史前缀、工作区、工具目录、投影版本和远端绑定。本地摘要只使用历史和固定压缩指令，切换模型、授权模式或日期引起的采样指令变化不会单独使它失效。远端压缩请求包含采样指令，还须核对指令摘要。复用历史不授予权限。采样和审核使用当前指令、授权与窗口预算。提交检查点和[接管运行中的 Turn](session-runtime.md#messages-查询与交互恢复)仍校验完整绑定。
+
+主采样前分别估算各类请求的输入，任一达到压缩阈值便尝试压缩允许覆盖的前缀。主模型按可见投影和已确认用量计量。自动审批预估包含审查指令、按来源封装的记录和结构化输出声明。远端压缩计入原始结果、上次替换项、指令和工具声明。触发压缩的估算写入 ContextChange，主模型的可用输出额度和上下文显示只使用主模型占用量。
 
 自动审批在领取 policy-review ModelRun 前再按[完整请求](../../packages/agent-runtime/src/tools/guardian/prompt.ts)核算一次，包括新生成的调用、附件、审批原因、冻结动作与权限范围。超过当前模型的安全输入容量时，ContextEngine 只选择最早未结算调用之前的完整历史前缀，保留跨步调用的整体边界。先验证[保留证据](sandbox-execution-modes.md)与动作能一起放入窗口，再沿用主采样的压缩与原子检查点提交路径。审核期间不替换同批工具的签发输入。无可用前缀、必要证据仍超限、压缩失败、取消或证据变化时拒绝本次操作。每次成功的压缩请求独立结算，只有准备成功的审核才会领取审核 ModelRun。
 
