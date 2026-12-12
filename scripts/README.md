@@ -124,8 +124,9 @@ reusable push permission.
 
 The code gate installs only the dependency families selected by the diff, then
 runs scoped lint/type checks, affected tests and affected application builds.
-Tooling changes run repository/tooling checks; when mixed with application changes,
-the two plans are composed and shared setup runs once. Contract regeneration runs
+Documentation and tooling changes install the locked Node workspace before
+`just check-repo` so the skill validator can load the declared YAML parser.
+Mixed application and tooling plans share this installation. Contract regeneration runs
 only for contract sources or a service that actually owns sqlc output. A
 Drizzle-only migration runs database migration integration without regenerating
 unrelated OpenAPI, protobuf or sqlc clients. Unknown ownership and an explicit

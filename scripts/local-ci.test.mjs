@@ -195,6 +195,22 @@ test("invalid bases fail closed instead of selecting no tests", async (t) => {
   const f = fixture(t);
   await assert.rejects(verify(f.root, "missing-base"));
 });
+test("clean checkouts install workspace dependencies once before validating skills and repository guidance", () => {
+  for (const files of [
+    ["docs/ADR/agent-runtime.md"],
+    ["scripts/guidance.mjs"],
+    ["packages/agent-runtime/AGENTS.md", "packages/agent-runtime/src/index.ts"],
+    ["scripts/README.md", "oxlint.config.ts"],
+  ]) {
+    const steps = codePlan("base", files);
+    assert.deepEqual(steps.slice(0, 2), [
+      ["root-dependencies", "pnpm", "install", "--frozen-lockfile"],
+      ["repository", "just", "check-repo"],
+    ]);
+    assert.equal(steps.filter(([name]) => name === "root-dependencies").length, 1);
+  }
+});
+
 test("tooling changes run tooling checks without application tests or builds", () => {
   const steps = codePlan("base-sha", ["scripts/test.mjs", "scripts/README.md"]);
   const rootDependencies = steps.findIndex((step) => step[0] === "root-dependencies");

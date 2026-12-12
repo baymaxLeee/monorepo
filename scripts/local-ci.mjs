@@ -42,12 +42,6 @@ async function snapshot(root) {
 function fullCodePlan(base, files) {
   const forceAll = files === null;
   const paths = files ?? [];
-  if (paths.length && paths.every((path) => path.endsWith(".md"))) {
-    return [
-      ["repository", "just", "check-repo"],
-      ["tooling-tests", "just", "test", "tooling"],
-    ];
-  }
   const steps = [
     ["root-dependencies", "pnpm", "install", "--frozen-lockfile"],
     ["python-dependencies", "uv", "sync", "--project", "apps/backend", "--all-packages", "--locked"],
@@ -104,8 +98,8 @@ function toolingCodePlan(files) {
   const lintFiles = executable.filter((path) => /\.[cm]?[jt]sx?$/.test(path));
   const formatFiles = executable.filter((path) => /\.(?:jsonc?|[cm]?[jt]sx?)$/.test(path));
   const steps = [
-    ["repository", "just", "check-repo"],
     ["root-dependencies", "pnpm", "install", "--frozen-lockfile"],
+    ["repository", "just", "check-repo"],
   ];
   if (lintFiles.length) steps.push(["tooling-lint", "pnpm", "lint:ts", ...lintFiles]);
   if (formatFiles.length) steps.push(["tooling-format", "pnpm", "exec", "oxfmt", "--check", ...formatFiles]);
@@ -136,8 +130,7 @@ export function codePlan(base, files, root = ROOT) {
     );
   }
   const projects = discoverProjects(root);
-  const executableFiles = files.filter((path) => !isDocumentation(path));
-  const changes = executableFiles.map((path) => {
+  const changes = files.map((path) => {
     const owner = ownerOf(projects, root, path);
     return {
       path,
@@ -179,8 +172,6 @@ export function codePlan(base, files, root = ROOT) {
   const pythonBackend = backend.filter(({ runtime }) => runtime === "python");
   const goBackend = backend.filter(({ runtime }) => runtime === "go");
   const steps = [];
-
-  if (files.some(isDocumentation)) steps.push(["repository", "just", "check-repo"]);
 
   if (frontend.length || nodeBackend.length || shared.length)
     steps.push(["root-dependencies", "pnpm", "install", "--frozen-lockfile"]);

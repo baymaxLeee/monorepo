@@ -22,6 +22,42 @@ async function withCommands(commands, run) {
   }
 }
 
+// A running developer stack must never satisfy a fixture's readiness check.
+function localAppArgs(directory) {
+  const preload = path.join(directory, "local-platform.mjs");
+  writeFileSync(
+    preload,
+    `
+    import { readFileSync } from "node:fs";
+    const request = globalThis.fetch;
+    globalThis.fetch = async (url, options) => {
+      if (url !== "http://localhost:3000/") throw new Error("Unexpected readiness URL");
+      const port = readFileSync(process.env.APP_TEST_DIR + "/port", "utf8");
+      return request("http://127.0.0.1:" + port + "/", options);
+    };
+  `,
+  );
+  return ["--import", preload, app];
+}
+
+function devStack(removeSocket) {
+  return `
+touch "$APP_TEST_DIR/.overmind.sock"
+exec ${JSON.stringify(process.execPath)} -e '
+  const fs = require("node:fs");
+  const server = require("node:http").createServer((_, response) => response.end("ok"));
+  server.listen(0, "127.0.0.1", () => {
+    fs.writeFileSync(process.env.APP_TEST_DIR + "/port", String(server.address().port));
+  });
+  process.on("SIGINT", () => {
+    fs.appendFileSync(process.env.APP_TEST_DIR + "/events", "stack-int\\n");
+    if (${removeSocket}) fs.rmSync(process.env.APP_TEST_DIR + "/.overmind.sock", { force: true });
+    process.exit(0);
+  });
+'
+`;
+}
+
 async function waitUntil(predicate, message) {
   const deadline = Date.now() + 5_000;
   while (Date.now() < deadline) {
@@ -52,7 +88,12 @@ test("VPS mode passes the selected root URL to Electron without starting local d
 
 test("a failed local dev stack prevents Electron from launching", async () => {
   await withCommands({ just: "exit 17", pnpm: 'touch "$APP_TEST_DIR/electron-started"' }, (directory, env) => {
-    const result = spawnSync(process.execPath, [app], { cwd: directory, env, encoding: "utf8", timeout: 5000 });
+    const result = spawnSync(process.execPath, localAppArgs(directory), {
+      cwd: directory,
+      env,
+      encoding: "utf8",
+      timeout: 5000,
+    });
     assert.equal(result.status, 1);
     assert.match(result.stderr, /just dev exited with status 17/);
     assert.throws(() => readFileSync(path.join(directory, "electron-started")));
@@ -62,24 +103,12 @@ test("a failed local dev stack prevents Electron from launching", async () => {
 test("Ctrl-C lets the foreground Overmind client stop its owned server", async () => {
   await withCommands(
     {
-      just: `
-touch "$APP_TEST_DIR/.overmind.sock"
-exec ${JSON.stringify(process.execPath)} -e '
-  const fs = require("node:fs");
-  const server = require("node:http").createServer((_, response) => response.end("ok"));
-  server.listen(3000, "127.0.0.1");
-  process.on("SIGINT", () => {
-    fs.appendFileSync(process.env.APP_TEST_DIR + "/events", "stack-int\\n");
-    fs.rmSync(process.env.APP_TEST_DIR + "/.overmind.sock", { force: true });
-    process.exit(0);
-  });
-'
-`,
+      just: devStack(true),
       overmind: 'printf "%s\\n" "$@" > "$APP_TEST_DIR/unexpected-overmind-quit"',
       pnpm: 'touch "$APP_TEST_DIR/electron-started"; trap "exit 0" TERM INT; while :; do sleep 1; done',
     },
     async (directory, env) => {
-      const child = spawn(process.execPath, [app], { cwd: directory, env, stdio: "ignore" });
+      const child = spawn(process.execPath, localAppArgs(directory), { cwd: directory, env, stdio: "ignore" });
       await waitUntil(() => existsSync(path.join(directory, "electron-started")), "Electron did not start");
       child.kill("SIGINT");
       const result = await new Promise((resolve) => {
@@ -98,24 +127,13 @@ exec ${JSON.stringify(process.execPath)} -e '
 test("Ctrl-C falls back to quit when the foreground Overmind client leaves its server behind", async () => {
   await withCommands(
     {
-      just: `
-touch "$APP_TEST_DIR/.overmind.sock"
-exec ${JSON.stringify(process.execPath)} -e '
-  const fs = require("node:fs");
-  const server = require("node:http").createServer((_, response) => response.end("ok"));
-  server.listen(3000, "127.0.0.1");
-  process.on("SIGINT", () => {
-    fs.appendFileSync(process.env.APP_TEST_DIR + "/events", "stack-int\\n");
-    process.exit(0);
-  });
-'
-`,
+      just: devStack(false),
       overmind:
         'printf "overmind-quit\\n" >> "$APP_TEST_DIR/events"; printf "%s\\n" "$@" > "$APP_TEST_DIR/overmind-args"; rm -f "$3"',
       pnpm: 'touch "$APP_TEST_DIR/electron-started"; trap "exit 0" TERM INT; while :; do sleep 1; done',
     },
     async (directory, env) => {
-      const child = spawn(process.execPath, [app], { cwd: directory, env, stdio: "ignore" });
+      const child = spawn(process.execPath, localAppArgs(directory), { cwd: directory, env, stdio: "ignore" });
       await waitUntil(() => existsSync(path.join(directory, "electron-started")), "Electron did not start");
       child.kill("SIGINT");
       const result = await new Promise((resolve) => {

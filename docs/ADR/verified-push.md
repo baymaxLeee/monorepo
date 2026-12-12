@@ -6,7 +6,8 @@
 命令检查远端 main 的祖先关系和目标分支能否快进，并在推送前复核 HEAD 和远端引用。
 复核时若发现引用变动，命令中止，避免误推并发产生的提交。
 
-触发 [build-images](../../.github/workflows/build-images.yml) 时，远端对该 SHA 执行 `just ci-code`。本地需要诊断时，
+触发 [build-images](../../.github/workflows/build-images.yml) 时，远端对该 SHA 执行 `just ci-code`。文档和工具链变更由[同一计划](../../scripts/local-ci.mjs)先安装锁定的 Node 依赖，再运行仓库检查和技能元数据校验。混合应用变更复用这次安装。
+本地需要诊断时，
 `just ci-plan` 展示影响范围，`just ci` 执行检查并留下日志。排查质量、
 镜像发布和部署问题时，分别核对对应 job 的结果。
 
