@@ -94,7 +94,13 @@ export function instructionChain(root, path) {
   if (!statSync(dir).isDirectory()) dir = dirname(dir);
   const chain = [];
   for (;;) {
-    const file = ["AGENTS.override.md", "AGENTS.md"].find((name) => existsSync(join(dir, name)));
+    const file = ["AGENTS.override.md", "AGENTS.md"].find((name) => {
+      const candidate = join(dir, name);
+      if (!existsSync(candidate) || !statSync(candidate).isFile()) return false;
+      if (!within(realpathSync(candidate), realpathSync(root)))
+        throw new Error("Instruction resolves outside the repository");
+      return readFileSync(candidate, "utf8").trim().length > 0;
+    });
     if (file) chain.unshift(relative(root, join(dir, file)).split(sep).join("/"));
     if (dir === root) return chain;
     dir = dirname(dir);

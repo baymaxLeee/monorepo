@@ -1,8 +1,9 @@
-import { existsSync, globSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, posix, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { decisionCandidates, guidanceErrors } from "./guidance.mjs";
 import { consumersOf, discoverProjects, graphErrors, instructionChain, ownerOf } from "./repository.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -88,7 +89,9 @@ export function contextFor(root, input, projects = discoverProjects(root)) {
   const path = target?.path ?? input;
   const instructions = instructionChain(root, path);
   const owner = target ?? ownerOf(projects, root, path);
-  const routes = ["docs/index.md"];
+  const routes = ["docs/index.md", "docs/ADR/README.md"];
+  if (owner?.kind === "services") routes.push("docs/微服务/" + posix.basename(owner.path) + ".md");
+  if (owner?.kind === "apps") routes.push("docs/微前端/" + posix.basename(owner.path) + ".md");
   if (owner?.area === "frontend") routes.push("apps/frontend/AGENTS.md", "DESIGN.md");
   if (owner?.area === "backend") routes.push("services.yaml", "apps/backend/AGENTS.md");
   const relativePath = relative(root, resolve(root, path)).split("\\").join("/") || ".";
@@ -104,6 +107,7 @@ export function contextFor(root, input, projects = discoverProjects(root)) {
     owner: owner?.id ?? null,
     instructions,
     routes: routes.filter((p) => existsSync(join(root, p)) && !instructions.includes(p)),
+    decisions: decisionCandidates(root, owner?.path ?? relativePath),
     dependencies: owner?.dependencies ?? [],
     consumers: owner ? consumersOf(projects, [owner.id]).filter((id) => id !== owner.id) : [],
     commands: owner
@@ -114,37 +118,8 @@ export function contextFor(root, input, projects = discoverProjects(root)) {
   };
 }
 
-export function navigationErrors(root, files) {
-  const errors = [];
-  for (const file of files) {
-    const content = readFileSync(join(root, file), "utf8");
-    for (const [, destination] of content.matchAll(/\[[^\]\n]*\]\(([^)\s]+)\)/g)) {
-      if (/^(?:[a-z]+:|#)/i.test(destination)) continue;
-      const path = decodeURIComponent(destination.split("#")[0]);
-      if (!existsSync(resolve(root, dirname(file), path))) errors.push(`${file}: broken link ${destination}`);
-    }
-  }
-  return errors;
-}
-
 export function checkRepository(root) {
-  const files = globSync(
-    [
-      "AGENTS.md",
-      "DESIGN.md",
-      "README.md",
-      "scripts/{AGENTS,README}.md",
-      ".agents/**/*.md",
-      "apps/{backend,frontend}/AGENTS.md",
-      "apps/{backend,frontend}/{services,libs,apps,packages}/*/AGENTS.md",
-      "docs/**/*.md",
-    ],
-    {
-      cwd: root,
-      exclude: ["docs/plans/**", "docs/baselines/**", "docs/阶段性进展/**", "docs/**/*-plan.md"],
-    },
-  );
-  return [...graphErrors(discoverProjects(root)), ...navigationErrors(root, files)];
+  return [...graphErrors(discoverProjects(root)), ...guidanceErrors(root)];
 }
 
 export function main(args, root = ROOT) {
@@ -159,7 +134,7 @@ export function main(args, root = ROOT) {
   if (command === "check") {
     const errors = checkRepository(root);
     if (errors.length) throw new Error(errors.join("\n"));
-    console.log("Repository graph and navigation checks passed.");
+    console.log("Repository graph, guidance and navigation checks passed.");
   } else if (command === "map") {
     const projects = discoverProjects(root).map(({ id, path, runtime, dependencies }) => ({
       id,
@@ -183,6 +158,7 @@ export function main(args, root = ROOT) {
             ...(context.source ? [`Source: ${context.source}`, `Generated: ${context.generated.join(", ")}`] : []),
             `Instructions: ${context.instructions.join(" -> ") || "none"}`,
             `Read when relevant: ${context.routes.join(", ")}`,
+            ...(context.decisions.length ? [`Candidate ADRs: ${context.decisions.join(", ")}`] : []),
             `Dependencies: ${context.dependencies.join(", ") || "none declared"}`,
             `Consumers: ${context.consumers.join(", ") || "none declared"}`,
             ...Object.values(context.commands),

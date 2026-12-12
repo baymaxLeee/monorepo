@@ -1,6 +1,6 @@
 # Runtime
 
-共享 TypeScript 内核定义交互 Turn、运行中输入、执行权限与插件生命周期。云 Runtime 服务持有云端 Session、run journal、沙箱租约和独立 durable Job。Electron utility process 用同一个内核运行本地 Turn，以 SQLite 和用户绑定的工作区保存本地事实。见 [内核与宿主](../ADR/agent-runtime.md) 和 [云 Session](../ADR/session-runtime.md)。
+共享 TypeScript 内核定义交互 Turn、运行中输入、执行权限与插件生命周期。云 Runtime 服务持有云端 Session、Session journal、沙箱租约和独立 durable Job。Electron utility process 用同一个内核运行本地 Turn，以 SQLite 和用户绑定的工作区保存本地事实。见 [内核与宿主](../ADR/agent-runtime.md) 和 [云 Session](../ADR/session-runtime.md)。
 
 一个 Runtime image 提供三个角色：
 
@@ -10,7 +10,7 @@
 
 Chat 只持有 Web 产品 conversation 元数据与 Runtime Session 映射。Runtime 业务数据使用 PostgreSQL `runtime`；Workflow World 使用独立的 `workflow` database 和官方迁移，不作为业务查询接口。
 
-一个用户任务在会话内保持同一逻辑 Turn ID。ModelRun、immutable ToolCall、ExecutionAttempt、Interaction/Response、PermissionGrant 与 ToolEffect 分别持久化。Interaction 始终归创建它的 source Session/Call；产品路径中的 root Session 只校验 source 属于同一 Session tree，`source_session_id` 定位实际 settlement 和恢复 owner。Child approval 可以投影到 root 页面，但 Interaction/Response 不复制到 parent journal。approval settlement 唤醒 source Session 中的原 Call，不由客户端重放 assistant message，也不要求模型产生权限重试调用。Call 在进入 host code 前原子 claim effect，结果未知时 fail closed。
+一个用户任务在会话内保持同一逻辑 Turn ID。ModelRun、Call、Attempt、Interaction/Response、PermissionGrant 与 Effect 分别持久化。Interaction 始终归创建它的 source Session/Call；产品路径中的 root Session 只校验 source 属于同一 Session tree，`source_session_id` 定位实际 settlement 和恢复 owner。Child approval 可以投影到 root 页面，但 Interaction/Response 不复制到 parent journal。approval settlement 唤醒 source Session 中的原 Call，不由客户端重放 assistant message，也不要求模型产生权限重试调用。Call 在进入 host code 前原子 claim effect，结果未知时 fail closed。
 
 Cloud PostgreSQL 与 Desktop SQLite 以 [`persistence-core.json`](../../schemas/runtime/persistence-core.json)共享同一核心模型；Cloud 只增加分布式 lease/workspace 协调，Desktop 只增加本地 host metadata。shared recovery classifier 从完整 model boundary、Call/Attempt/Interaction 和 effect facts 判定重新采样、恢复本地调用、保持等待、对账或中断。Runtime 不凭 Session 反查 tenant/workspace/user。云端按服务迁移目录顺序升级，Desktop 在打开既有 journal 时检查 schema 版本和应用标识。详见 [交互恢复](../ADR/session-runtime.md#messages-查询与交互恢复)、 [greenfield schema](../ADR/session-runtime.md#runtime-server-数据库采用绿地建模)和 [工具执行](../ADR/tool-execution-and-interactions.md)。
 
@@ -20,4 +20,4 @@ Bash 继续只暴露一个工具和有界读取窗口；实际截断时附带 ho
 
 Runtime 自有 blocking durable Media tools；产品 Memory 由 Chat 等上层宿主授权并投影为冻结 context。上层宿主按 tenant/workspace/user 从 Admin 解析 installation、Skill 与 plugin，并从 AI Gateway 取得短期 opaque provider capability；它只向 Runtime 传递 tenant-neutral 的 capability/snapshot。Runtime 不调用 Admin 或 AI Gateway 恢复业务 scope，只按冻结 snapshot 懒连接 Knowledge、Canvas 与外部 MCP，并在结束、失败或取消时释放资源。当前 `knowledge@platform` 只有 `knowledge_search`，`canvas@platform` 只有只读 `get_canvas_context`，不提供节点更新、生成或故事板提交。完整边界见 [Agent plugin ADR](../ADR/agent-plugins.md)。
 
-本地命令：`pnpm dev:server`、`pnpm dev:worker`、`pnpm dev:sandbox`。验证：`just test backend/runtime`、`just build runtime`、`just check-repo`。
+从仓库根目录执行 `pnpm --dir apps/backend/services/runtime dev:server`。worker 和 sandbox 分别使用同一目录的 `dev:worker` 与 `dev:sandbox`。验证入口为 `just test backend/runtime`、`just build runtime` 和 `just check-repo`。

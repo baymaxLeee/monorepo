@@ -43,7 +43,7 @@ Cloud 与 Desktop 使用同一套权限、审批和执行协议。权限决策�
 
 ## 范围与非目标
 
-包含 Electron 本地执行与推理凭据边界、云端实例生命周期、稳定文件路径、本地 journal 零兼容切换、用户编辑感知、文件恢复、权限和资源回收。继续使用官方 AI SDK 的 Agent、工具循环、消息与流原语，shared kernel 只承担 Turn、上下文、输入、环境、授权、工具 admission 和取消边界。
+本文覆盖 Electron 本地执行与凭据边界、云端实例生命周期、文件与权限恢复及资源回收。两端由共享 `SessionExecution.next` 调用 `driveKernel` 决策，再交给 `TurnStep.run` 分发。AI SDK 提供模型、消息、工具与流原语。[内核与宿主](agent-runtime.md)定义执行职责。
 
 不包含本地与云端同步、跨模式继续原会话、CRDT/OT、通用 Git 替代品、透明迁移运行进程、任意 shell 的 exactly-once 执行，以及无界常驻开发服务器。Git worktree 可以成为本地独立能力，不是直接编辑普通目录的前提。
 
@@ -76,13 +76,13 @@ Cloud 与 Desktop 使用同一套权限、审批和执行协议。权限决策�
 
 上述 execution host 的基础工具还包含 `request_permissions`。它按请求的 turn 或 session scope 申请精确文件或宿主可实施的网络 authority。自动批准和人工批准均通过同一 Call 结算提交持久 grant。它不是产品授权、会话永久批准或 sandbox bypass。
 
-初始 model step 只携带高频且可直接完成工作的热工具。Code Mode 与 subagents 首步可见，支持批量资料处理及独立只读调研。Runtime Media/Memory、source refresh 和 plugin/MCP 等低频或大 schema 工具使用 AI SDK 原生 `deferLoading + tool_search` 渐进激活；`web_search`/`web_fetch` 和 Todo 保持直接可见，Cloud artifact publication 由 Cloud adapter 直接提供。Ask User 与 UI `snapshot/query/act` 依赖 root 产品页面的 client dispatcher，只进入 root Agent 目录；child 的语义或 UI 阻塞通过 mailbox 交给 parent。`tool_search` 是每个 Turn 默认可见的公共工具，即使当前没有 deferred manifest 也保留稳定入口。延迟加载不移出 Turn-frozen catalog，不建立可配置的 per-Agent profile，也不改变 tool approval 或 executor admission。
+初始 model step 只携带高频且可直接完成工作的热工具。Code Mode 与 subagents 首步可见，支持批量资料处理及独立只读调研。Runtime Media/Memory、source refresh 和 plugin/MCP 等低频或大 schema 工具使用 共享[工具目录投影](../../packages/agent-runtime/src/tools/core/loadout.ts)和 `tool_search` 渐进激活；`web_search`/`web_fetch` 和 Todo 保持直接可见，Cloud artifact publication 由 Cloud adapter 直接提供。Ask User 与 UI `snapshot/query/act` 依赖 root 产品页面的 client dispatcher，只进入 root Agent 目录；child 的语义或 UI 阻塞通过 mailbox 交给 parent。`tool_search` 是每个 Turn 默认可见的公共工具，即使当前没有 deferred manifest 也保留稳定入口。延迟加载不移出 Turn-frozen catalog，不建立可配置的 per-Agent profile，也不改变 tool approval 或 executor admission。
 
 固定提示词组装器共用核心策略和执行协议；工作区路径、网络与文件持久化/发布能力是环境事实。变更提示仅作为一次性临时上下文，不写成新用户请求。普通能力问答直接回答，不因工具存在或目录监听而启动检查循环。
 
 ### 执行环境是宿主契约
 
-共享 Agent 核心消费结构化 `ExecutionEnvironment` 和由 `ExecutionHost` 生成的工具 manifests；sandbox manager 另行消费 Turn-frozen `AuthorizationMode`、由该 mode 派生的内部 `PermissionProfile` 与 `ExecPolicy`。模型可见的环境描述只包含据此行动的事实：执行位置、工作区根与持久化、外部 source、网络可用性、进程寿命、交付方式和授权摘要；它不是权限 authority。Docker 网络、Squid、Unix socket、Kubernetes Service、Electron IPC、Seatbelt profile、Storage claim 和文件代际均属于宿主实现，不进入模型契约。
+共享 Agent 核心消费结构化 `ExecutionEnvironment` 和由 `ExecutionHost` 生成的工具 manifests；sandbox manager 另行消费 签发 Call 的 ModelRun 捕获的 `AuthorizationMode`、由该 mode 派生的内部 `PermissionProfile` 与 `ExecPolicy`。模型可见的环境描述只包含据此行动的事实：执行位置、工作区根与持久化、外部 source、网络可用性、进程寿命、交付方式和授权摘要；它不是权限 authority。Docker 网络、Squid、Unix socket、Kubernetes Service、Electron IPC、Seatbelt profile、Storage claim 和文件代际均属于宿主实现，不进入模型契约。
 
 本地与云端都通过 `createToolManifests` 绑定同名 `bash`、`read_file`、`apply_patch` 与 `write_file`，云端按已声明的只读外部 source 能力追加 `refresh_session_sources`，再由 Cloud adapter 注册 `upload_artifacts`。工厂拒绝宿主回调与环境声明不一致。shared instruction renderer 在 Turn 开始时注入固定 `<execution_environment>`；运行中变化以 transcript runtime fact 进入，宿主不能在每个 step 重写 system prompt。Runtime contract 不按 local/cloud 维护两套执行说明。
 
@@ -225,7 +225,7 @@ Electron 仍是现有 Platform 的宿主。Web 与 Electron 共享云端 Chat �
 - AI Gateway 只执行一次物理模型 attempt：调用方先完成 IAM scope 与资源授权，再提交 AI Gateway 签发的短期 opaque provider grant。AI Gateway 在自己的 PostgreSQL 事务中执行平台级用户 token quota 预占、capture 与 usage 结算；未知结果保留 captured 用量，不因断连当作零消耗。本地与云端共享同一平台用户额度，tenant/workspace/product 只作为 attribution。AI Gateway 不保存 prompt、工具结果或文件；调用方继续负责 AI SDK `stream-start`、空闲 `ping` 和 UIMessage 投影，AI Gateway 原样转发 provider HTTP/SSE body 并观测 usage。
 - 工作区创建不产生虚假变更提示。真实 watcher 变更按会话和版本仅通知一次，以 `<runtime_context type="workspace_changes">` 的 user-role runtime fact 进入 transcript，不修改 system prompt，也不被当作新的产品用户请求；普通问候和能力介绍不要求读取目录。
 - native runtime 的运行中补充输入经带 `expectedTurnId` 的受限 IPC admission 写入 shared Delivery；Chat UI 保持 composer 可交互。Kernel 在 action boundary 决定 join 当前 Turn 或 start next Turn。`not_delivered` 持久可见且不自动成为下一 Turn；不存在脱离 journal facts 的 `unconfirmed` 状态。
-- 窗口重载/关闭保留 utility 任务（macOS 应用仍在后台）；退出应用停止执行。崩溃恢复仅恢复 journal，并将运行中工作标记 interrupted，不重放未完成工具。
+- 窗口重载或关闭时，仍在运行的 utility process 持有任务。退出应用会停止执行。崩溃后，[本地 journal](../../apps/frontend/apps/desktop/electron/runtime/journal.ts) 调用 `SessionRecovery.classify`，根据已提交状态保持等待、为原 Turn 领取新 attempt 或结算中断。新 attempt 不继承旧进程句柄。
 - utility 进程意外退出后，Electron main 只允许一次替代进程恢复同一 scope journal；原 IPC 调用失败且不重放，`runtime-ready` 后客户端重新读取权威 thread。替代进程再次退出则 fail closed 并要求重启，不能形成无限崩溃循环。实现验证含真实 Electron + mock provider 集成和真实 macOS 沙箱测试；不代表真实 provider、分发签名或所有 macOS 版本验收。
 
 ### 运行时与权限
@@ -311,7 +311,7 @@ approval 与 sandbox 独立：普通批准仍在当前 OS 策略中执行；审�
 
 ### 分配单位与状态
 
-一个云端 Session 持有持久文件和至多一个以 Session 命名的物理 guest；一个 logical Turn/attempt 同时至多持有该 guest 的一个 generation 写入权。等待续接或失败后的新 attempt 必须分配更大的 workspace generation，再重绑 retained guest 或冷建 guest；两个 generation 不能同时拥有写入权。只读网页工具、模型问答、文件列表、预览、下载和无 guest 时直接提交到 Storage 的文本编辑，不因会话打开而创建实例。
+[实例名](../../apps/backend/services/runtime/src/sandbox/engine.ts)由工作区所属根 Session 决定。子会话携带 environment 加入同一工作区，按各自的 Turn 和 attempt 校验操作。根执行重新取得写入权时分配更大的 workspace generation，重绑保留的 guest 或冷建实例。只读查询、文件列表、预览和无 guest 时直接提交到 Storage 的文本编辑不会创建实例。
 
 ```mermaid
 stateDiagram-v2
@@ -320,22 +320,25 @@ stateDiagram-v2
     Retained --> Restoring: 新 attempt 重绑并对账
     Restoring --> Active: 授权、文件恢复及健康检查完成
     Restoring --> Releasing: 创建或恢复失败
-    Active --> Finalizing: run 结束或取消
-    Finalizing --> Retained: 持久化与 retain 均已提交
-    Finalizing --> Releasing: 初始化失败或明确销毁
+    Active --> Detaching: 根执行退出且仍有成员
+    Detaching --> Detached: 已确认根执行的进程退出
+    Detached --> Finalizing: 最后一个成员退出
+    Active --> Finalizing: 根执行退出且已无成员
+    Active --> Releasing: 子执行退出
+    Finalizing --> Retained: 持久化与 retain 完成
     Retained --> Releasing: 到期、容量驱逐或 Session 清理
-    Releasing --> Absent: 实例删除已确认
+    Releasing --> Absent: 已释放相应执行范围
 ```
 
-这些是职责状态，不要求数据库为 retained guest 再建一套业务状态机。`Absent` 表示没有计算实例，不表示会话或文件不存在；attempt ledger 以 `retained | destroyed | resource_missing | superseded` 记录自己的确定终态，物理 guest 是否仍存在由 controller scope 和硬期限判断。
+图中同时展示 guest 是否存在与执行成员的退出路径。[执行记录](../../apps/backend/services/runtime/src/application/agent/runs/sandbox-executions.ts)按 attempt 保存。子执行退出只释放自己的范围。根执行交回实例时记录 `released` 和具体 outcome，包括 `retained`、`destroyed`、`resource_missing` 或 `superseded`。保留的 guest 仍受控制器硬期限约束。
 
-同一 run 的模型推理间隔和连续工具调用复用实例，不在每条命令后销毁。正常结束先冻结 workspace、提交 Storage 和 effect ledger，再把 guest 标记 retained；后续 run 可以在保温窗口和物理硬期限内复用同一个 Session guest，但必须通过新 generation 重绑，并先与 Storage 当前清单对账。该优化不提供长期 idle Pod，也不让进程、PID、输出日志、source staging、`.home` 或 `/tmp` 跨 attempt 继承。
+同一 run 的模型推理间隔和连续工具调用复用实例，不在每条命令后销毁。[根执行清理](../../apps/backend/services/runtime/src/application/agent/adapters/sandbox-lease.ts)在没有其他成员时才冻结 workspace、提交 Storage 和 effect ledger，再把 guest 标记 retained；后续 run 可以在保温窗口和物理硬期限内复用同一个 Session guest，但必须通过新 generation 重绑，并先与 Storage 当前清单对账。该优化不提供长期 idle Pod，也不让进程、PID、输出日志、source staging、`.home` 或 `/tmp` 跨 attempt 继承。
 
 ### “结束”与“空闲”
 
 回收按工作区代际进行。Turn 结束或退出时收回该执行者的权限。只有全部成员退出后才冻结文件视图。正常推理、工具运行、文件传输和浏览器断线均不会触发全局冻结。
 
-等待用户或运行中子任务若仍属于当前 Turn，Runtime 先写入完整 recovery boundary，再让原 live owner 观察 journal；此 attached wait 不触发 finalizer，也不创建新的执行尝试，原有 PTY/进程可以在同一 Turn 内继续。只有显式 Stop、Turn 终态、硬期限、宿主丢失或 fenced handoff 才关闭该执行者的 process service。owner loss 后的新 attempt 只能恢复已提交文件与语义状态，不能续接旧 PID、PTY、stream 或未确认命令。一次 run 报告完成前必须确认其写进程已退出。
+[共享等待决策](session-runtime.md#sandbox-边界)让已绑定工作区或等待子任务的 owner 保持 journal 订阅，同一 Turn 可以继续使用现有命令会话。未绑定工作区的等待交互可以交回执行权。Stop、终态、硬期限、宿主丢失或接管时关闭旧执行者的进程。新 attempt 只能恢复已提交的文件与语义状态。报告完成前必须确认写进程已退出。
 
 后台进程默认属于当前 run。结束时停止并确认其子孙退出；不允许用 daemonize 绕过回收。不提供通过普通会话 sandbox 永久托管服务的承诺。
 
@@ -356,7 +359,7 @@ stateDiagram-v2
 1. 获取会话执行权并原子分配新的 workspace generation，确认前次写入已收口；重新验证当前权限。
 2. 固定本次读取的持久文件映射和环境版本；优先重绑可复用的 retained guest，不存在或剩余寿命不足时创建新 guest，不从历史模型输出猜测文件内容。
 3. 在尚未开放执行的目录中按 Storage-authoritative 清单对账：摘要相同的路径复用现有字节，变化路径覆盖，Storage 已删除的路径从 guest 删除；同时验证摘要和配额，拒绝路径穿越、逃逸链接及特殊设备文件。
-4. 追平恢复期间已成功提交的用户编辑，再以明确屏障开放文件操作和命令执行。
+4. 恢复期间拒绝与工作区变更冲突的保存请求。确认当前 generation 可写后才开放操作。
 5. 加载会话记录并提供恢复结果；无论 warm/cold，新的 generation 都不继承旧进程 ID、工作终端、完整输出、source staging 或未确定命令的执行权。
 
 已保存内容缺失不能降级为空文件或让模型自行重建。恢复失败保持持久引用不变，删除部分实例并报告具体失败。
@@ -409,7 +412,7 @@ Runtime server 数据库按 [Session Runtime 的绿地模型](session-runtime.md
 
 ### 云端编辑
 
-实例不存在时，用户直接通过 Runtime 保存到 Storage 并更新会话文件引用，不创建沙箱。若实例正在创建，恢复完成前必须追平已提交编辑，再开放工具执行。
+没有活动实例时，用户可以通过 Runtime 直接保存到 Storage 并更新会话文件引用。[工作区编辑](../../apps/backend/services/runtime/src/application/cloud-workspace-edit.ts)在恢复中或归属不确定时返回 `workspace_busy`，客户端确认当前版本后重试。
 
 实例存在时，用户和 Agent 的文件操作通过同一个会话协调入口到达同一工作目录。用户编辑保存携带读取时的基线；冲突保留草稿，不替换令牌重试旧内容，也不自动另存为。
 
@@ -439,7 +442,7 @@ Runtime server 数据库按 [Session Runtime 的绿地模型](session-runtime.md
 | 上传失败或超配额                    | 不推进对应文件引用；报告未保存内容，不默默排除大文件或截断           |
 | 引用已提交但响应丢失                | 同幂等键返回真实结果，不重复创建文件或重复追加内容                   |
 | 用户显式 Stop                       | 停止进程写入，保存可稳定捕获的修改；取消不等于文件回滚               |
-| Chat 或控制器崩溃                   | 独立回收器依据 run/租约与资源身份收敛；有界保存尝试后释放资源        |
+| Runtime server 或控制器崩溃 | 恢复流程依据 attempt、租约和工作区执行记录对账，确认持久化与资源清理结果 |
 | 节点或实例直接丢失                  | 标记执行中断，保留最后已提交文件；未确认写入可能丢失                 |
 | 命令结果未知                        | 不自动重放 shell 或外部副作用；记录未知结果并由新执行明确处理        |
 | 删除会话后旧执行者返回              | tombstone/代际校验拒绝重新发布；仅清理旧实例及其候选                 |
@@ -494,7 +497,7 @@ Runtime server 数据库按 [Session Runtime 的绿地模型](session-runtime.md
 
 云端 [Cloud Kernel host](../../apps/backend/services/runtime/src/application/agent/runs/cloud-kernel-host.ts) 通过 [RunSandbox adapter](../../apps/backend/services/runtime/src/application/agent/adapters/cloud-sandbox.ts) 使用 [Runtime Sandbox Engine](../../apps/backend/services/runtime/src/sandbox/engine.ts)。shared [`driveKernel`](../../packages/agent-runtime/src/execution/core/kernel-host.ts) 独占 ModelRun、Call、Interaction 与 next-action 语义；Cloud 只执行已 claim 的 effect。controller 按 Session 命名物理 guest，按 attempt/generation 管理执行权、期限、finalization 和回收。
 
-云端代码使用稳定路径恢复、warm inventory/Storage 对账、静止文件清单、新增/修改/删除自动提交、内容与路径 generation fencing，以及 `restoring → active → finalizing → released` 的崩溃重试与实例回收。`upload_artifacts` 只承担显式 publication 和正文引用；workspace persistence 不依赖 publication，内部 occurrence 也不进入 shared/public file contract。
+云端代码使用稳定路径恢复、warm inventory/Storage 对账、静止文件清单、新增/修改/删除自动提交、内容与路径 generation fencing，以及成员退出、工作区分离、最终写回和崩溃后的对账回收。`upload_artifacts` 只承担显式 publication 和正文引用；workspace persistence 不依赖 publication，内部 occurrence 也不进入 shared/public file contract。
 
 活跃 run 的在线编辑中，Sandbox guest 先阻止新命令并短暂等待已准入命令结束，再授予带操作 token 的工作区写屏障；Runtime 在屏障内核对磁盘摘要与编辑器 etag，将新字节原子替换到同一路径，再提交 Storage revision 和 Runtime 当前引用。业务提交失败时恢复原字节；无法恢复时保留屏障，使用同一幂等操作重试，不能开放分叉工作区。等待预算耗尽、恢复/收尾状态或其他编辑仍返回 `workspace_busy`，前端保留草稿后重试。每个受控模型 step 对账文件 etag；通知不是事实源。
 
@@ -506,7 +509,7 @@ Runtime server 数据库按 [Session Runtime 的绿地模型](session-runtime.md
 
 - [permission compiler](../../packages/agent-runtime/src/execution/policy/permissions.ts) 实现 `Managed | Disabled | External`、三个内部 profile、绝对路径与精确 `host + port + HTTP(S) protocol` 规范化、同路径 `deny > write > read` 和不削弱 deny-read 的 additional permissions；`:danger-full-access` 唯一编译为 `Disabled`。[authorization compiler](../../packages/agent-runtime/src/execution/policy/authorization-mode.ts) 唯一编译三种产品 mode 的 review disposition 与基础 profile，`full-access` 同样只产生 `Disabled`；[exec policy](../../packages/agent-runtime/src/exec-policy.ts) 将 shell 输入降为 canonical argv/segments，使用 token prefix rule 和保守危险命令 classifier，覆盖 compound/function 中的危险命令并对不完整分类 fail closed。普通 allow rule 不隐式 bypass，只有显式 `bypassSandbox` 且 profile 不含 deny-read 才能解除隔离。
 - shared executor 按完整 Action identity 冻结 Call；`risk-based-approval` reviewer 返回结构化裁决，人工专属规则不进入 reviewer。typed sandbox violation 结算原 Call，后续显式升级由新 Call 审批，不向模型发放 `retryId`； `request_permissions` 只扩展当前 Turn/Session 的有效 grant。现有 [Session execution](../../packages/agent-runtime/src/harness/session-machine/host-transitions.ts) 在 host 副作用前提交 Attempt 与 Effect claim；Host 不生成 Call/Interaction lifecycle facts。
-- [Bash tool](../../packages/agent-runtime/src/tools/execution/shell-tools.ts) 以一个 `bash` manifest 统一启动命令与 `session_id` 续接。[命令会话](../../packages/agent-runtime/src/unified-exec/command-sessions.ts) 只保留有界模型窗口并接收窄 `retainOutput` host port；实际截断时才返回完整日志引用。Cloud supervisor 的启动线程持有该执行范围内所有命令的 Linux 父线程身份，首次请求返回后仍可轮询、写入 stdin 和读取真实退出码。Interaction/任务等待期间同一 live owner 保持 supervisor、sandbox lease 与 process service；关闭执行范围时先终止并回收命令，再释放启动线程。Cloud trusted supervisor 从进程启动起把原始 stdout/stderr 串行写入独立 root-owned `/run/output` mount，受限 guest 只读，写失败终止命令且不发布引用；日志只属于当前 attempt，owner loss/rebind 时清理且不进入 workspace snapshot。Desktop process/output handle 只属于当前 Turn 的 live owner；截断后的日志字节写入 Session attachment root 下的 `.runtime-output`，Seatbelt 只读并在删除 Session 时递归清理，但 replacement attempt 和后续 Turn 都不恢复旧 handle。两个宿主从 [执行工具注册表](../../packages/agent-runtime/src/tools/handlers/shell.ts) 注册同一套执行与文件工具。云端 finalizer 按数据库 checkout 中记录的文件身份、ETag 和路径代际写回；`workspace_effects` 固定每次 create/update/delete 的 base/result revision 与 generation。显式 publication 使用 `toolCallId + artifactIndex` 在同一文件事务中记录精确 Storage revision，不复制业务文件。新 generation 取得写权限后，旧 scope 的 process、file、snapshot、retain 和 destroy control 都会被 guest 原子拒绝；下载在 guest 内取得 scope-bound read lease，并持有到完整流结束或取消清理，因此 writer、retain 和 rebind 都不能跨越仍在读取的旧 generation。Storage 回执与冻结清单的大小或摘要不符时，Runtime 保留 finalizing ledger 和待完成的写回责任；控制器明确返回 `sandbox_not_found` 后才能按实例已消失结案。
+- [Bash tool](../../packages/agent-runtime/src/tools/execution/shell-tools.ts) 以一个 `bash` manifest 统一启动命令与 `session_id` 续接。[命令会话](../../packages/agent-runtime/src/unified-exec/command-sessions.ts) 只保留有界模型窗口并接收窄 `retainOutput` host port；实际截断时才返回完整日志引用。Cloud supervisor 的启动线程持有该执行范围内所有命令的 Linux 父线程身份，首次请求返回后仍可轮询、写入 stdin 和读取真实退出码。绑定工作区的 Interaction 或任务等待期间同一 live owner 保持 supervisor、sandbox lease 与 process service；关闭执行范围时先终止并回收命令，再释放启动线程。Cloud trusted supervisor 从进程启动起把原始 stdout/stderr 串行写入独立 root-owned `/run/output` mount，受限 guest 只读，写失败终止命令且不发布引用；日志只属于当前 attempt，owner loss/rebind 时清理且不进入 workspace snapshot。Desktop process/output handle 只属于当前 Turn 的 live owner；截断后的日志字节写入 Session attachment root 下的 `.runtime-output`，Seatbelt 只读并在删除 Session 时递归清理，但 replacement attempt 和后续 Turn 都不恢复旧 handle。两个宿主从 [执行工具注册表](../../packages/agent-runtime/src/tools/handlers/shell.ts) 注册同一套执行与文件工具。云端 finalizer 按数据库 checkout 中记录的文件身份、ETag 和路径代际写回；`session_workspace_effects` 固定每次 create/update/delete 的 base/result revision 与 generation。显式 publication 使用 `toolCallId + artifactIndex` 在同一文件事务中记录精确 Storage revision，不复制业务文件。新 generation 取得写权限后，旧 scope 的 process、file、snapshot、retain 和 destroy control 都会被 guest 原子拒绝；下载在 guest 内取得 scope-bound read lease，并持有到完整流结束或取消清理，因此 writer、retain 和 rebind 都不能跨越仍在读取的旧 generation。Storage 回执与冻结清单的大小或摘要不符时，Runtime 保留 finalizing ledger 和待完成的写回责任；控制器明确返回 `sandbox_not_found` 后才能按实例已消失结案。
 - Cloud [Session journal](../../apps/backend/services/runtime/src/infrastructure/persistence/session-journal.ts) 与 Desktop [journal](../../apps/frontend/apps/desktop/electron/runtime/journal.ts) 都在进入 host code 前原子 claim Effect，并从同一 semantic commit journal 重放 completed 结果；完整 canonical input digest/tool identity 改变会拒绝，redacted input 只供观察，结果未知的 claimed Effect 必须 reconciliation，不能再次执行。shared [recovery classifier](../../packages/agent-runtime/src/harness/interrupted-attempt.ts) 只从 Session projection 输出恢复 action；两端按 action 原子 claim 新 physical attempt 并重新进入同一 Kernel，Cloud 额外先清理旧 Sandbox 并校验 generation。
 - [Desktop sandbox](../../apps/frontend/apps/desktop/electron/sandbox.ts) 对 managed attempt 编译 Seatbelt 并只允许随机 localhost proxy port，对 disabled attempt 选择 native supervisor 且不加载 `libsandbox`；[Desktop network proxy](../../apps/frontend/apps/desktop/electron/runtime/network-proxy.ts) 只对 managed HTTP/CONNECT 请求实施 endpoint policy。[Cloud sandbox contract](../../apps/backend/services/runtime/src/sandbox/contracts.ts) 强制携带 argv、attempt、process identity 和已选 launch。Linux 隔离 launch 指明根挂载、路径例外与网络路由，原生 launch 只携带 `none` 判别值。Linux [runner](../../apps/backend/services/runtime/sandbox-assets/runtime/runner.py) 对 managed attempt 从只读根构造 bubblewrap 文件视图并启动逐命令 broker；对 disabled attempt 直接 native launch 于既有 guest namespace，不启动 bubblewrap/broker。Docker/gVisor/Pod 仍是 guest 外层边界。Managed broker 校验 endpoint 后签发短期 HMAC capability，[gateway ACL helper](../../apps/backend/services/runtime/sandbox-assets/proxy/endpoint_auth.py) 再核对 protocol、host、port 与 expiry；拒绝立即记录带 environment 的 typed violation并终止原进程。不存在的 deny path 若位于可写父目录下会在启动前 fail closed。Docker 的 `seccomp=unconfined + systempaths=unconfined` 与 Kubernetes 的 `seccompProfile: Unconfined + procMount: Unmasked` 只服务于不含 `SYS_ADMIN` 的 trusted runner 启动 user/mount/PID namespace 和 fresh procfs；managed bubblewrap 随后清空 capabilities，guest helper 在执行目标 argv 前设置 `PR_SET_NO_NEW_PRIVS` 并加载命令级 libseccomp。任一 required enforcement 步骤失败都返回 `sandbox-unavailable`，不执行命令。
 

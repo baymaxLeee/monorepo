@@ -22,7 +22,7 @@
 查某个接口或功能是否仍在使用，先从对应服务的 schema、注册入口或行为测试取证。例如视频工具的名称与完成条件见 [Runtime 工具清单测试](../apps/backend/services/runtime/src/application/agent/tools/builtins/media.test.ts)，Chat 持久化的表见 [Chat migrations](../apps/backend/services/chat/migrations)。重命名服务或移除能力时，同时搜索现行总览、业务说明、ADR 和运行手册里的旧名，更新指向同一事实源的入口。
 
 各服务业务说明从[微服务索引](微服务/index.md)进入，只读任务涉及的服务。
-`just context <path-or-target>` 定位代码与规则，不需要遍历文档树。
+`just context <path-or-target>` 提供代码归属、规则链和按实现链接反查的候选 ADR。再按行为、所有者和旧术语检索，覆盖没有实现链接的规范。
 
 执行规则归最近的 AGENTS，业务解释归主题文档，字段/依赖/端口归 schema 或
 manifest。相邻文档链接引用，不复制一套枚举。实现与规范冲突时先追踪生产者、

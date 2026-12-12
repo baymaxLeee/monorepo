@@ -3,8 +3,13 @@
 Follow the current [Agent Runtime decision](../../docs/ADR/agent-runtime.md). This
 portable package is consumed by Runtime server and the Electron utility process.
 
-- Own the only durable `SessionProgram` and Turn/ModelRun/Call/Interaction state
-  machine, AI SDK single-ModelRun adapter, delivery inbox,
+- Apply the [source trace](../../.agents/skills/refactor/SKILL.md#core-runtime-源码核验)
+  before lifecycle changes or review. `runSessionLoop` admits queued Turns or requests recovery. `SessionExecution.next` waits for committed observations.
+  `driveKernel` selects the next step from the Session projection. Check the
+  [Session decision](../../docs/ADR/session-runtime.md) and [tool execution](../../docs/ADR/tool-execution-and-interactions.md)
+  when changing their invariants.
+- This package owns the Turn/ModelRun/Call/Interaction state machine,
+  AI SDK single-ModelRun adapter, delivery inbox,
   context/instruction projection, tool manifest/outcome,
   local Call executor, execution authority, Interaction/approval policy and
   portable tool registry. Do not add Agent factories/profiles or a second loop,

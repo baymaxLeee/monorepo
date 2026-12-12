@@ -50,7 +50,7 @@ Call 固定 `callId`、owner、tool 名称、canonical input/digest、catalog re
 
 ### Approval、Attempt 与 permit
 
-需要人工决定时，先持久化完整 FrozenExecutionPlan 与 Interaction，Attempt 和物理执行数保持为零。接受后只能恢复该 FrozenExecutionPlan，不能用当前更宽的配置重算。
+执行前审批先持久化 FrozenExecutionPlan 与 Interaction。获准前不创建工具执行 Attempt，也不调用宿主。接受后只恢复原计划，禁止按更宽的配置重算。[运行中网络审批](../../packages/agent-runtime/src/tools/network-approval.ts)发生在已有 Attempt 内。响应只决定当前连接能否继续，不重新启动工具或领取新 Attempt。
 
 Clearance 从 accepted Interaction 和 frozen plan 派生；running Attempt 且 Effect 已 claim 后，Runtime 才从 journal 中的 plan 签发不可序列化复用的 `ExecutionPermit`。Host 无权制造或改写 permit。
 
@@ -123,7 +123,7 @@ Context Engine 在采样前验证 checkpoint 的 history/instruction/catalog/wor
 
 最低回归必须覆盖：
 
-- approval 前零 Attempt/零 execute，decline 零 execute；
+- 执行前审批待定或拒绝时，工具执行 Attempt 和物理执行次数都为零。运行中网络审批不得新增工具执行 Attempt。
 - accepted approval 只恢复 frozen plan，execution contract 漂移 fail closed；
 - full-access 仍保留 hard denial；
 - claim→dispatch 崩溃不永久 park；Host 已完成但 Call 未结算时，恢复仍只执行一次，保留业务失败和原 `modelOutput`；

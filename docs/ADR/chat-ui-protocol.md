@@ -2,7 +2,7 @@
 
 Chat 和 Desktop 共用 AI SDK 的 UIMessage、transport 和工具状态。Chat 校验产品会话与资源权限，Runtime 将 Session 事实写入 journal，并投影出客户端读取的消息。
 
-本主题负责 `useChat ↔ Chat service` 的消息、传输、工具交互与呈现语义。模型循环和上下文策略仍归 [Agent runtime](agent-runtime.md)，执行耐久性归 [Durable execution](durable-execution.md)，文件所有权归 [Files and assets](files-and-assets.md)，视觉与组件约束归 [DESIGN.md](../../DESIGN.md)。跨栈字段与自定义 part 的唯一契约入口是 [Chat UIMessage stream](../../schemas/streaming/chat-uimessage-stream.md)；本文记录职责和取舍，不成为第二份 wire schema。
+本主题负责 `useChat ↔ Cloud / Desktop ↔ Session Runtime` 的消息、传输、工具交互与呈现语义。模型循环和上下文策略仍归 [Agent runtime](agent-runtime.md)，会话耐久性归 [Session Runtime](session-runtime.md)，独立后台任务归 [Durable execution](durable-execution.md)，文件所有权归 [Files and assets](files-and-assets.md)，视觉与组件约束归 [DESIGN.md](../../DESIGN.md)。跨栈字段与自定义 part 的唯一契约入口是 [Chat UIMessage stream](../../schemas/streaming/chat-uimessage-stream.md)；本文记录职责和取舍，不成为第二份 wire schema。
 
 ## 1. 决策与目标
 
@@ -37,26 +37,26 @@ Chat 和 Desktop 共用 AI SDK 的 UIMessage、transport 和工具状态。Chat 
 | [Sources and citations](https://ai-sdk.dev/docs/ai-sdk-core/generating-text#citations) | 检索来源与正文证据分离，原生 `TextUIPart.citations` |
 | [Message metadata](https://ai-sdk.dev/docs/ai-sdk-ui/message-metadata) | 消息级信息使用 metadata，不用并行的 data part |
 | [Streaming custom data](https://ai-sdk.dev/docs/ai-sdk-ui/streaming-data) | 持久/瞬时 data parts、同 ID 更新 |
-| [createUIMessageStream](https://ai-sdk.dev/docs/reference/ai-sdk-ui/create-ui-message-stream) | 合成流的消息所有权、聚合 outcome 和最终持久化 |
+| [createUIMessageStream](https://ai-sdk.dev/docs/reference/ai-sdk-ui/create-ui-message-stream) | 聚合输出与传递本次流的 outcome |
 | [Reading UIMessage streams](https://ai-sdk.dev/docs/ai-sdk-ui/reading-ui-message-streams) | 服务端需要消息快照时复用 SDK 的组装器 |
 | [shadcn AI Elements](https://ui.shadcn.com/docs/ai-elements) | 从官方组合构建 Message、Trace、Sources、Confirmation 等界面 |
 
 SDK API 与协议机制属于官方能力。下文的权限校验、文件发布、历史分支、请求去重及数据库事务是本仓库的设计决定，不声称由 SDK 自动提供。官方示例中的简单存储也不替代本项目的资源权限和并发控制。
 
-安装包核对重点包括 `ai/src/ui/ui-messages.ts`、`ai/src/ui/chat.ts`、 `ai/src/ui/default-chat-transport.ts`、`ai/src/ui-message-stream/` 及 `@ai-sdk/react/src/use-chat.ts`。采用 v7 的服务端 `onEnd`；React 消费端仍是 `onFinish`。这两个回调的职责不同，不能用同名印象替代签名核对。
+协议签名以安装包的 `ai/src/ui/`、`ai/src/ui-message-stream/` 和 `@ai-sdk/react/src/use-chat.ts` 为准。客户端 `onFinish` 处理消费结果。持久化由 Runtime 在发布对应终态之前完成。
 
 ## 3. 产品能力与实现入口
 
 | 能力 | 当前实现与边界 |
 | --- | --- |
-| 原生 SSE 与多 step | [run](../../apps/backend/services/runtime/src/application/agent/runs/run.ts) 组合唯一 start/finish 所有者；[transport](../../apps/frontend/packages/ai-elements/src/Conversation/lib/transport.ts) 使用 `DefaultChatTransport`。连接内直接流式，断线后先 replay active materialized projection，不重放累计 wire log。 |
-| 权威历史与分支 | PostgreSQL 保存 UIMessage journal、父子分支、selected leaf 与单调 history revision；编辑、重新生成、工具续跑和历史选择是不同操作。 |
+| 原生 SSE 与多 step | [共享消息流](../../packages/agent-runtime/src/hosts/runtime/ui-message-stream.ts) 负责公开的 start 和 finish。云端 [transport](../../apps/frontend/packages/ai-elements/src/Conversation/lib/transport.ts) 使用 `DefaultChatTransport`。断线后先恢复活动快照，再订阅同一执行的后续输出。 |
+| 权威历史与分支 | Runtime 的 Session journal 持有历史与分支选择。云端写入 PostgreSQL，本地写入 SQLite。两端按相同规则投影 UIMessage。 |
 | schema 与交互响应 | [共享 metadata/data schema](../../schemas/streaming/chat-ui.ts) 经 `just sync` 生成双端校验器，与 SDK `validateUIMessages` 校验结构；[Session response machine](../../packages/agent-runtime/src/harness/hitl/responses.ts) 持有不可变 subject、响应 schema、去重与 settlement，Cloud/Desktop 只提交结构化 command。 |
 | 来源与引用 | 搜索 ToolOutcome 保留给模型并投影原生 source part；正文消费原生 citations。文档来源只通过 workspace ACL resolver 和 journal 关系生成可打开链接。 |
 | 文件与产物 | 原生 `file`/`reasoning-file` 发布为受权会话资源；两端生成媒体和云端 `upload_artifacts` 结果逐文件投影为持久 `data-file`，图片点击后进入共享 ImagePreview，其他文件进入对应 ArtifactPanel。Desktop 从已提交的 write_file 和 apply_patch 结果生成本地工作区文件标签，终答中的 `./` 相对 Markdown 链接由本地 workspace opener 打开。任意远程 URL 不由 Chat 代取。 |
 | 工具生命周期 | static/dynamic、preliminary、provider-executed、审批和 client tool 使用 SDK 原生状态；业务 ToolOutcome 只承载业务成功/失败数据。委派工具返回任务受理、等待或中断结果。 |
-| 并发与持久化 | `(conversation_id, request_id)` 和完整请求指纹绑定逻辑操作；claim 锁定 revision。工具终态、assistant 消息、run、selected leaf 和 lease 由同一个幂等 finalizer 事务提交。 |
-| 恢复与取消 | subscriber 断开后云端宿主继续执行 Turn，active hub 继续接收输出；前端先 replay materialized active snapshot 并接 live tail。hub 缺失且 Turn 正在执行或取消 时轻量探测 GET，idle 后一次性从 PostgreSQL journal 补读终态。传输或缓存故障不取消 run，显式 Stop 才传播用户取消并由同一 finalizer 收口。 |
+| 并发与持久化 | [云端准入](../../apps/backend/services/runtime/src/application/agent/runs/physical.ts)校验请求身份与历史版本。工具结果按调用提交。Runtime 在同一事务中结算 Turn 和物理 attempt。 |
+| 恢复与取消 | 断连只释放订阅。显式 Stop 请求取消指定 Turn。恢复依据见[活动流恢复](chat-stream-resumption.md)。 |
 | 客户端状态 | 一个 `Chat<ChatUIMessage>` 持有实时消息；完整 hydration 和完成回读都检查会话/操作身份与 revision，迟到响应不能覆盖新 run。 |
 
 ## 4. 终态架构与职责
@@ -64,18 +64,18 @@ SDK API 与协议机制属于官方能力。下文的权限校验、文件发布
 ```mermaid
 flowchart LR
   UI[AI Elements / shadcn 组合] <--> C[Chat 实例 / useChat]
-  C <-->|官方请求语义与 UIMessage SSE| T[DefaultChatTransport + authFetch]
-  T <--> R[Chat 路由与权限校验]
-  R --> H[权威历史与操作校验]
-  H --> A[共享 Runtime Turn / Step / Call / Interaction]
-  A --> M[AI SDK 单次模型 Step]
-  M --> S[原生 UIMessage 转换与业务内容投影]
-  A --> S
-  S --> F[统一消息生命周期与最终持久化]
-  F --> T
-  F --> DB[(PostgreSQL UIMessage)]
-  DB -->|断线补读与终态 hydration| T
-  S <-->|受权文件发布与引用| K[Knowledge / Asset / Storage]
+  C <-->|UIMessage SSE| T[DefaultChatTransport]
+  T <--> R[Chat 认证与产品会话映射]
+  R <--> H[云端 Runtime 宿主]
+  C <-->|本地传输| L[Desktop 宿主]
+  H --> A[共享 Session 执行]
+  L --> A
+  A --> M[AI SDK 单步采样]
+  A -->|提交事实| DB[(Session journal)]
+  DB -->|已提交前缀| S[共享 UIMessage 投影]
+  M -->|生成中预览| S
+  S --> H
+  S --> L
 ```
 
 | 所有者 | 职责 | 不拥有的职责 |
@@ -119,29 +119,29 @@ flowchart LR
 2. **业务结构**：在 `schemas/` 维护 metadata、自有 data parts 和客户端工具输出契约，metadata/data 的运行时 schema 唯一源码为 [chat-ui.ts](../../schemas/streaming/chat-ui.ts)， `just sync` 生成双端模块，`just sync-check` 检查漂移。服务端提供 `metadataSchema/dataSchemas` 和适用的 tool schemas；客户端配置 `messageMetadataSchema/dataPartSchemas`。完整历史也通过 `validateUIMessages`；无消息的会话允许空数组，普通用户消息允许没有 metadata。有 metadata 时严格验证 run/fork 结构，不能用空数组代替失败的历史校验。
 3. **业务权限和状态**：验证消息/工具/审批所属会话、tenant/workspace、当前允许的状态转换及数据来源。结构验证通过不代表允许执行或允许覆盖已存内容。
 
-当前三个自有数据类型保留各自职责：标题为 server→client 的瞬时通知，Plan 执行为客户端持久命令引用，Skill 激活为客户端持久引用。共享 Runtime 将自动标题作为 `session.title-set` 记入会话日志，并向两端投影标题通知。Chat 直接转发 SSE，列表批量读取 Runtime 标题，手动命名优先。服务端也不能接受客户端伪造的标题通知或 run metadata 作为权威状态。
+自定义数据按[流契约](../../schemas/streaming/chat-uimessage-stream.md)区分持久内容与瞬时通知。例如 Runtime 将自动标题作为 `session.title-set` 写入 journal，同时投影标题通知。Chat 转发 SSE 并在列表中读取标题，手动命名优先。客户端提交的通知和 run metadata 不具备写入权。
 
 完整工具集合可能含运行时加载的工具。输出验证使用该次调用的权威定义/schema，不能只因历史工具当前不可调用就丢弃它的结果，也不能让客户端提供自己的验证 schema。
 
-### 5.3 保存 UIMessage，单独投影 ModelMessage
+### 5.3 从同一份 Session 历史投影 UIMessage 和 ModelMessage
 
-消息 journal 保存原生 `id/role/parts/metadata`；message id 在流、数据库和前端一致。新 assistant 消息由服务端确定 id；客户端生成的 user id 在接收时校验并保持稳定，不在持久化时悄悄换成另一个 id。
+[projectSessionUIMessages](../../packages/agent-runtime/src/hosts/runtime/ui-message.ts) 根据已提交的输入、内容、工具和交互事实还原所选路径。当前 Turn 的 assistant 消息以 Turn ID 为标识。审批等待、接管、重连和历史读取使用相同的消息身份。
 
-生成中的消息允许按官方状态递进；等待客户端回答的 assistant 消息继续使用原 id。已终结消息的修改通过新的历史分支表达。流的 `originalMessages` 必须与当前选中的权威历史一致，避免 SDK 把新回复误判为上一条 assistant 的 continuation。
+[projectSessionModelMessages](../../packages/agent-runtime/src/harness/messages.ts) 从同一 Session 投影组装模型历史。裁剪、摘要、工具输出压缩及文件加载只作用于模型请求。UI 进度、瞬时通知和客户端缓存不能成为新的模型输入。
 
-模型上下文从 journal 经过 shared context manager 生成，再使用 `convertToModelMessages`。上下文裁剪、摘要、工具输出压缩和文件字节加载只作用于模型投影，不改写用户能重放的原始消息；Backend 仅在 `context/model-context.ts` 绑定 PostgreSQL checkpoint 和受权文件读取。provider 游标/引用的使用由所选 provider 与有效执行链决定；不会因模型投影需要重建，就把 journal 的 citations、tool metadata 或 custom 内容统一删掉。
+### 5.4 流的发布与执行结算
 
-持久化 data part 不意味着 SDK 自动把它发给模型。每个类型必须显式决定 `convertDataPart` 投影；Plan/Skill 引用由各自业务入口解析，UI 进度没有必要进入模型。
+[单步采样](../../packages/agent-runtime/src/execution/model-port/call/run.ts)通过 `streamText` 发起请求，`onStepEnd` 记录模型步骤。`toUIMessageStream` 关闭子流的 `sendStart`、`sendFinish` 并启用原生来源。公开消息的起止由 [SessionUIStream](../../packages/agent-runtime/src/hosts/runtime/ui-message-stream.ts) 管理。
 
-### 5.4 合成流只设一个持久化所有者
+每个物理 attempt 从一致位置开始。`attach` 先发布快照，[提交发布器](../../packages/agent-runtime/src/execution/session-events/session-publisher.ts)按 journal 位置将后续记录及其提交后的投影交给 `deliver`。流式预览允许在持久化前显示。恢复以已提交事实为准。工具结果和已发布文件在新的模型步骤之前进入有序流。
 
-终态使用一个统一的 UIMessage composition 边界：模型流通过 `toUIMessageStream` 转换，业务来源、文件引用和 data parts 进入同一 composition，最终通过 `createUIMessageStreamResponse` 输出。只有这个完整流的 SDK `onEnd` 执行消息和 run finalizer；内层模型流不能先保存一份缺少额外 parts 的消息。
+[settleOwnedTurn](../../packages/agent-runtime/src/execution/session/finalization.ts)在存储事务内校验执行权，写入 Turn 和 attempt 的终态。工具回执和交互响应有各自的提交点。Chat 服务与 SDK 的流回调均无结算权。
 
-采用外层拥有消息生命周期的组合方式：外层确定 assistant id 和 start；内层关闭 start，保留 SDK 内部 finish 处理以捕获真实 `finishReason`，在合并前过滤内层 finish。所有内容完成后由外层发出最终 finish。不能设置内层 `sendFinish: false` 后仍期望其 `onEnd.finishReason` 有值。聚合器接收子流 outcome，通过官方 `writer.setOutcome` 明确完成/失败/取消；不因为读到某个 error chunk 或流 EOF 就自行猜测整个执行的结局。具体签名以安装版 SDK 为准。
+[driveClaimed](../../packages/agent-runtime/src/hosts/fenced/fenced-actor.ts)在完成、失败或取消后等待发布器覆盖终态记录，再调用 `finish`。等待交互可以结束一次流而保留逻辑 Turn。执行退出时在 `finally` 关闭资源并调用宿主的释放钩子。
 
-来源投影、文件发布和模型输出必须在终结前汇合。可选的会话标题更新失败不会把成功回复标成失败；必须交付的文件发布失败则不能把该文件显示为已保存。SDK 的 finish chunk 不等于数据库提交确认。最外层 `onEnd` 必须 await 关键持久化；失败要使响应流失败、呈现“保存未确认”，恢复后查询权威状态，不能吞错后展示“已保存”。trace 写入仍是观测，不得阻断回复；trace step 缺少完成记录只记为观测缺口，不能据此覆盖 SDK 已确认的成功 outcome。
+[云端宿主](../../apps/backend/services/runtime/src/application/agent/runs/run.ts)通过 `writer.setOutcome` 映射执行返回值。[SSE 传输](../../apps/backend/services/runtime/src/application/agent/streams/live.ts)只负责响应和订阅。连接中断、EOF 或某个错误 chunk 都不足以判定持久化结果。
 
-最终 parts、metadata、run 终态与数据库中的运行租约在 Chat 本地事务边界内一致收口。claim 与 finalizer 统一先锁 conversation 再锁 run，避免租约接替与旧 run 收尾死锁。最终状态以锁内读取为准：已确认取消不能被较早的流快照覆盖；消息状态、metadata 和 run 同步提交。已提交的终态不可被迟到的失败清理或孤儿扫描改写；孤儿回收须重新确认租约仍失效，只清理实际被中断的 run。终态 run、缺失 run 或已过期 lease 不能长期阻塞历史选择和会话删除：持有 conversation 锁的事务会回收陈旧 lease，并把仍标记 active 的过期 run 收口为 interrupted。读取选中历史时先在同一数据库事务中取得 selected leaf，再读取消息图，不能由两个并行连接拼接出“新 pointer + 旧 graph”的不存在快照。断线恢复统一遵循 [Chat 活跃流恢复决策](chat-stream-resumption.md)：completed-step message 和 Run 终态由 PostgreSQL 提供，stream chunk 与 subscriber 不进入事务或恢复输入。外部文件服务请求也在事务之外完成，部分失败由文件 owner 的发布/清理机制处理。取消和失败经过同一幂等 finalizer。需要服务端快照时使用 SDK `readUIMessageStream` 或原生回调，不另写逐 delta reducer。
+必须发布的文件只有在所属服务确认后才可展示为已保存。可选标题更新或 trace 写入失败不能改写 Turn 终态。断线后按[活动流恢复决策](chat-stream-resumption.md)接续或回读已提交状态。
 
 ## 6. 请求、编辑、重新生成与分支
 
@@ -159,9 +159,9 @@ flowchart LR
 | 恢复接收 | `resumeStream` / `useChat` 的 `resume` | GET 原子返回 active snapshot + live tail，不产生新模型调用；`204 active-detached` 只重试轻量 GET，`204 idle` 才一次性从 journal 补读 |
 | 显式停止 | 取消接口 + `chat.stop()` | 取消指定服务端 run，并断开本地接收 |
 
-自动续跑指向的消息不保证是数组末尾；prepare 函数必须结合 SDK 给出的 messageId 选择目标。`id` 必须与路由 conversationId 一致；user/assistant role 不能单独作为“新发送还是重新生成”的判断依据。
+准备请求时按 SDK 提供的目标 `messageId` 定位操作对象。`id` 必须与路由 conversationId 一致。仅凭 role 或数组末项无法区分新消息与重新生成。
 
-业务请求 body 可携带 agent/mode，以及以下应用控制信息：
+业务请求携带以下并发控制信息。
 
 - 选中历史的期望 revision：防止另一标签页或迟到请求覆盖当前分支。
 - 稳定的逻辑请求 id：区分同一次提交的网络重试与用户主动发起的新生成。
@@ -170,13 +170,13 @@ flowchart LR
 
 ### 6.2 历史分支终态
 
-Chat 的存储层保留消息父子关系和当前选中路径；客户端仍只向 SDK 提供选中路径的线性 `UIMessage[]`。分支关系是服务端历史管理数据，不塞进另一套消息 content。
+[Runtime 历史选择](../../apps/backend/services/runtime/src/application/session-runtime.ts)持有选中路径。Chat 校验产品会话权限并转发命令，客户端只把所选路径的线性 `UIMessage[]` 提供给 SDK。
 
 重新生成产生同一父历史下的新 assistant 候选；编辑用户输入产生同一父节点下的新 user 消息及其后续路径。原有完成消息保留，选择其他候选只改变展示和后续上下文，不会重放工具。MessageBranch/MessageActions 负责交互，不承担存储或执行。
 
 一次 run 绑定接受请求时的历史路径。运行中不切换该 run 的历史根；修改或重新生成先结束当前 run，再发起明确的新操作。前端不能将两个候选的 delta 写入同一个消息。
 
-工具产生的文件和外部任务不会因编辑/切换分支自动回滚。新 run 的副作用仍需满足服务端策略和审批，已完成调用不会因挂载历史再次执行。现有 Checkpoint 的“创建新会话及文件快照”是另一项产品操作，继续按所属业务规范执行，不与消息候选选择混用。
+工具产生的文件和外部任务不会因编辑/切换分支自动回滚。新 run 的副作用仍需满足服务端策略和审批，已完成调用不会因挂载历史再次执行。
 
 ## 7. 工具状态、客户端执行与审批
 
@@ -286,7 +286,7 @@ Provider 提供的来源由 `sendSources: true` 进入原生 parts；原生 cita
 
 ### 11.1 恢复传输
 
-Runtime 不保存 active run 的累计原生 SSE。`GET /conversations/{id}/stream` 在进程内 active hub 中原子取得 materialized UIMessage chunk projection 并登记 subscriber，返回从 `start` 开始的完整 replay，再转发同一 Run 的 live tail；`DefaultChatTransport` 使用默认 replay reset 语义。网络失败先保留内存中的部分消息，恢复 replay 到达后以同 message id 重建。hub 缺失且 Turn 正在执行或取消 时返回 `204 active-detached`，客户端只周期重试轻量 GET `/stream`；`204 idle` 才触发一次 PostgreSQL completed-step/terminal hydration。精确重复 POST 已结束或等待客户端输入时返回 `409 run_settled` 并读取 journal；正在执行但无本地 hub 时返回 `409 active_run_detached` 并转入同一 GET resume。显式重试先确认服务端 revision 未前进且无活动 run，只有确认未被 claim 的请求才重新 POST，并复用原始请求内容、目标、revision 和 request_id。revision 已前进时只恢复/同步。停止接口未确认终态时保留“停止未确认”及重试动作。
+Runtime 不保存 active run 的累计原生 SSE。`GET /conversations/{id}/stream` 在进程内 active hub 中原子取得 materialized UIMessage chunk projection 并登记 subscriber，返回从 `start` 开始的完整 replay，再转发同一 Run 的 live tail；`DefaultChatTransport` 使用默认 replay reset 语义。网络失败先保留内存中的部分消息，恢复 replay 到达后以同 message id 重建。hub 缺失且 Turn 正在执行或取消 时返回 `204 active-detached`，客户端只周期重试轻量 GET `/stream`；`204 idle` 才触发一次 从 PostgreSQL 回读已提交的 Session 投影。精确重复 POST 已无可订阅的执行时返回 `409 run_settled` 并读取 journal；正在执行但无本地 hub 时返回 `409 active_run_detached` 并转入同一 GET resume。显式重试先确认服务端 revision 未前进且无活动 run，只有确认未被 claim 的请求才重新 POST，并复用原始请求内容、目标、revision 和 request_id。revision 已前进时只恢复/同步。停止接口未确认终态时保留“停止未确认”及重试动作。
 
 历史加载并通过 schema 验证后，由一个 `useChat` 订阅者仅在权威 detail 指出活动 run 时发起 SDK resume；空闲会话不建立连接。active-detached 期间不轮询完整 conversation/journal，只重试 GET `/stream`，直到重新附着 live hub 或收到 idle；显式“恢复与同步”在 transport 无状态 header 的兼容外壳下仅保留一次权威 history fallback，不形成周期 replay 路径。
 
@@ -294,7 +294,7 @@ Runtime 不保存 active run 的累计原生 SSE。`GET /conversations/{id}/stre
 
 ### 11.2 显式停止
 
-取消请求携带指定 run 身份，服务端校验归属并传播 AbortSignal，等待该 run 的 finalizer。所有未完成/preliminary 工具按取消规则收口；保留已完成部分和产物，业务 todo 的取消规则沿用 runtime 所有者。迟到的取消按 run id 与 attempt fence 拒绝，不能影响下一次生成。
+显式停止先断开本地读取，再核实活动执行身份并请求取消。服务端校验归属并将取消传播给执行者，客户端重新读取已提交状态确认结果。迟到的取消不能影响后续 Turn。
 
 浏览器先 await `chat.stop()` 结束接收，再读取会话权威 `active_run_id`，优先取消该 run并刷新确认；这覆盖 POST 已被 claim、但响应头尚未到达浏览器的窗口。取消接口失败时明确提示“停止未确认”，保留可重试取消/查询入口，不把本地断流当作服务器已停止。
 
@@ -306,7 +306,7 @@ Runtime 不保存 active run 的累计原生 SSE。`GET /conversations/{id}/stre
 | ---------------------- | ----------------------------------------------------------------------- |
 | 正常完成               | 保留当前消息；读取权威元数据/资源变化，防止覆盖较新的交互               |
 | 等待客户端工具/审批    | 保留 SDK 内存中的 parts 和未提交选择，不整体替换消息                    |
-| 网络断线               | 保留部分内容，从 journal 补读 completed step 到终态；禁止自动创建新 run |
+| 网络断线 | 保留可见内容，恢复活动订阅或从 journal 补读已提交状态，禁止自动创建新 Turn |
 | 显式取消               | 显示权威取消结果，后续新请求由用户明确发起                              |
 | provider/协议/存储失败 | 保留已产生内容和失败事实；根据 run 状态提供恢复、重新生成或新请求       |
 | schema 校验失败        | 显示可识别错误，保留原历史和诊断信息；不清空消息继续执行                |
@@ -348,7 +348,7 @@ Runtime 不保存 active run 的累计原生 SSE。`GET /conversations/{id}/stre
 | 用 provider response id 代替会话记录     | 无法完整表达本地交互与分支；保留 journal 并按需投影        |
 | 直接复制演示项目的数据库/权限策略        | 官方示例解释机制；生产并发、授权和资源边界由本项目负责     |
 
-采用终态方案需要消息分支和操作去重的服务端建模、统一流 finalizer、业务 schema 以及受权文件发布。代价换来一致的历史、可验证的执行语义和可扩展的原生 UI。这些边界不扩展为通用工作流引擎，长生命周期业务仍交给 Runtime worker。
+消息历史、请求身份、执行结算和文件发布各有明确的所有者。其代价是需要在断线与恢复时核对多个边界。长生命周期后台任务交给 Runtime worker。
 
 ## 14. 实现入口与验收
 
@@ -357,7 +357,7 @@ Runtime 不保存 active run 的累计原生 SSE。`GET /conversations/{id}/stre
 | 入口 | 当前职责 |
 | --- | --- |
 | [agents route](../../apps/backend/services/runtime/src/api/http/routes/agents.ts) | 识别官方操作、scope/归属校验、恢复与取消响应 |
-| [run](../../apps/backend/services/runtime/src/application/agent/runs/run.ts) | 权威历史、composition、单一 finalizer、请求/run 对应关系 |
+| [云端执行接入](../../apps/backend/services/runtime/src/application/agent/runs/run.ts)、[共享结算](../../packages/agent-runtime/src/execution/session/finalization.ts) | 宿主接收请求和输出 SSE，共享运行时结算 Turn 与 attempt |
 | [Session response machine](../../packages/agent-runtime/src/harness/hitl/responses.ts) 与 [RuntimeSession](../../packages/agent-runtime/src/execution/session/session.ts) | Runtime Interaction settlement 拥有不可变 subject、响应 schema、去重、attempt fencing 和状态转换 |
 | [model file tests](../../apps/backend/services/runtime/src/application/agent/context/model-files.test.ts)、[Backend context adapter](../../apps/backend/services/runtime/src/application/agent/context/model-context.ts)、[shared context projection](../../packages/agent-runtime/src/context/history.ts) | journal 与模型表示分离、数据引用、多模态输入 |
 | [tool manifest](../../packages/agent-runtime/src/tools/core/manifest.ts) | 原生工具定义、业务 outcome、展示 metadata 与 toModelOutput |

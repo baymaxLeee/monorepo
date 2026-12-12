@@ -1,7 +1,7 @@
 # Chat
 
 Chat 是 Web 产品边界，不是 Agent Runtime。它保留产品 conversation 元数据、手动标题（自动标题由 Runtime 提供）、
-Canvas/Project 绑定，以及 product conversation 到 Runtime Session 的映射；messages、Turn、run
+Canvas/Project 绑定，以及 product conversation 到 Runtime Session 的映射；消息投影、Turn、Session
 journal、工具、文件执行、Sandbox 和 detached durable Job 都由 [Runtime](runtime.md) 持有。
 
 ## 模块结构

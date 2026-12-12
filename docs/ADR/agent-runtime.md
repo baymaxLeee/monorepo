@@ -6,7 +6,7 @@
 
 ## 决定
 
-云端 Runtime server 和 Desktop utility process 都通过 [`createSessionRuntime`](../../packages/agent-runtime/src/hosts/fenced/fenced-actor.ts) 绑定当前 Turn 的执行权、工具目录和宿主能力。宿主调用 `run()`。[`runSessionLoop`](../../packages/agent-runtime/src/execution/session/program.ts) 处理跨 Turn 唤醒，[`SessionExecution.runTurnSteps`](../../packages/agent-runtime/src/execution/session/turn.ts) 驱动当前 Turn，[`driveKernel`](../../packages/agent-runtime/src/execution/core/kernel-host.ts) 从已提交的 Session 投影决定下一动作。每个 ModelRun 通过 `executeSessionModelRun` 发起一次 AI SDK 采样。模型签发的本地 Call 各自结算，本批结果齐备后才能进入下一次采样。
+[云端 Runtime server](../../apps/backend/services/runtime/src/application/agent/runs/run.ts) 和 [Desktop utility process](../../apps/frontend/apps/desktop/electron/runtime/session-manager.ts) 都通过 [`createSessionRuntime`](../../packages/agent-runtime/src/hosts/fenced/fenced-actor.ts) 绑定当前 Turn 的执行权、工具目录和宿主能力。宿主调用 `run()`。[`runSessionLoop`](../../packages/agent-runtime/src/execution/session/program.ts) 处理跨 Turn 唤醒，[`SessionExecution.runTurnSteps`](../../packages/agent-runtime/src/execution/session/turn.ts) 驱动当前 Turn，[`driveKernel`](../../packages/agent-runtime/src/execution/core/kernel-host.ts) 从已提交的 Session 投影决定下一动作。主循环每个 ModelRun 通过 `executeSessionModelRun` 发起一次 AI SDK 采样。模型签发的本地 Call 各自结算，本批结果齐备后才能进入下一次采样。
 
 空闲 Session 领取可启动的 Delivery 时创建逻辑 Turn。运行中的纠偏输入、审批响应和子任务回执可以进入已有 Turn。若仍绑定工作区或有运行中的子任务，宿主保持当前 attempt 并等待 journal 推进；其余等待由宿主持久化后交回控制权。
 
@@ -59,15 +59,15 @@ Chat backend 只拥有产品 conversation 元数据、用户授权、capability 
 
 Turn 是一次用户需求到最终回复的逻辑边界；它在审批、客户端工具、崩溃恢复和页面断线时保持同一身份。物理执行 owner 用递增 attempt epoch 区分。
 
-ModelRun 是一次模型采样及其产生的 Calls 集合。进入每个 ModelRun 前，Runtime 原子捕获：
+一次 ModelRun 对应一次模型采样和由它签发的 Call。各项输入有不同的生效边界。
 
-- provider/model/reasoning 设置；
-- instructions 与 context checkpoint；
-- tool catalog/exposure revision；
-- authorization mode 和已有 permission grants；
-- plugin/skill、workspace 与 remote capability binding。
+- Turn 持有产品策略快照、插件与技能绑定。恢复时校验执行环境和已授权能力。
+- 每次采样捕获 provider、model、reasoning 与授权模式对应的设置版本。重试已有 ModelRun 时沿用该版本。
+- [ContextEngine.prepare](../../packages/agent-runtime/src/context/engine/context-engine.ts) 从已提交的历史、指令和检查点构造上下文。工具可见性由当前目录和已提交的发现结果决定。
+- [ActiveTurn](../../packages/agent-runtime/src/execution/session/active-turn.ts) 通过 `callPolicySettingsRevision` 取得签发 Call 时的设置版本。
+- [工具编排器](../../packages/agent-runtime/src/tools/orchestrator.ts) 在规划执行时读取 journal 中仍有效且作用域匹配的授权。审批恢复要校验冻结的计划与授权条件。
 
-设置修改只影响尚未开始的下一 ModelRun；已产生的 Call 使用其签发 ModelRun 的冻结事实。
+设置修改影响后续采样。已签发的 Call 不得因用户切换授权模式而获得更宽的权限。
 
 一个 ModelRun 可以有多个并行 Call。调度遵守 manifest 的并行性与副作用声明；默认工具独占，只有明确声明的只读调用共享 admission。等待审批的调用不授权其他调用，也不让下一 ModelRun 越过未结算的调用。
 
@@ -108,7 +108,7 @@ Turn 受理事务同时写入 Delivery、Turn、首次 physical attempt 和去�
 
 子任务设置 `fork_turns=all` 时，首次 Delivery 从 `child.opened` 之前的父会话 journal 前缀导入历史。延迟调度和崩溃恢复使用同一个位置。
 
-`settleOwnedTurn` 在一笔事务中写入 Turn 终态和 physical attempt 终态，并校验当前执行权。投影位置已变化时，完成动作重新读取 journal。活动 physical attempt 从位置 `P` 的一致快照启动有序 stream，先发布该快照，再由共享 `SessionCommitPublisher` 从 `P` 起读取 journal；每条 line 按自身位置折叠出唯一 post-commit view 后发布，不能依赖写入该 line 的 `RuntimeSession` 对象通知。`publishedState` 在每次决策前等待 publisher 覆盖其读取的 journal 前缀，等待 Interaction 的唤醒发生在同一 line 发布之后；正常结束也要先发布最终前缀再写 `finish`。PostgreSQL `LISTEN/NOTIFY` 与 Desktop `EventTarget` 只是低延迟唤醒提示，按位置补读和有界重查负责丢失最后一条提示后的恢复。旧 attempt 释放 publisher 后不得发布 replacement attempt 的 line。stream/telemetry 发布失败不能把已经 durable 的 append 重新报告为失败。`prepareSessionModelContext` 统一判断压缩条件，checkpoint 记录所覆盖的历史，写入权限取自当前 Turn。Cloud 和 Desktop 提供 provider、checkpoint 读取、文件读取和存储事务。
+`settleOwnedTurn` 在一笔事务中写入 Turn 终态和 physical attempt 终态，并校验当前执行权。投影位置已变化时，完成动作重新读取 journal。活动 physical attempt 从位置 `P` 的一致快照启动有序 stream，先发布该快照，再由共享 `SessionCommitPublisher` 从 `P` 起读取 journal；每条 line 按自身位置折叠出唯一 post-commit view 后发布，不能依赖写入该 line 的 `RuntimeSession` 对象通知。`publishedState` 在每次决策前等待 publisher 覆盖其读取的 journal 前缀，等待 Interaction 的唤醒发生在同一 line 发布之后；正常结束也要先发布最终前缀再写 `finish`。PostgreSQL `LISTEN/NOTIFY` 与 Desktop `EventTarget` 只是低延迟唤醒提示，按位置补读和有界重查负责丢失最后一条提示后的恢复。旧 attempt 释放 publisher 后不得发布 replacement attempt 的 line。stream/telemetry 发布失败不能把已经 durable 的 append 重新报告为失败。
 
 ## Context、instructions 与 compaction
 
@@ -122,7 +122,7 @@ canonical journal 与 bounded model projection 分离。每次 ModelRun 从权�
 
 这些 section 只由 shared Runtime 的 `InstructionPlan` 排序、渲染、diff 和 digest。Cloud 与 Desktop 只提交结构化输入和当前 `SessionView`，不得复制 policy、拼接 host-private prompt 或维护第二套 role 判定。新 Turn 按当时发布的策略和 Turn 开始日期生成指令；首个完整 boundary 及后续 boundary 的 `snapshot.execution.instructions` 只存内置策略段和日期段。恢复从这些冻结段与重新授权的模型、技能、memory 和执行环境重建文本，再核对完整指令摘要；切换模型或授权模式时，下一次模型调用更新对应动态段。只有 root 可为自己的 `ask_user` Call 创建 question Interaction；child 的普通语义问题走 agent mailbox，并在后续新 Turn 获得答案。
 
-无指令快照的历史完整 boundary 由 shared Runtime 按历史策略和可能的宿主日期重建，仅接受完整摘要匹配的文本。下一次写完整 boundary 即持久化冻结段；可从最新完整 boundary 的 `execution.instructions` 检查迁移状态。待所有受支持宿主中仍可恢复的 Turn 都已拥有冻结段或终结后，移除 digest-only 重建和历史策略数据。工具的使用条件、参数语义和生命周期约束属于唯一 tool manifest，不在 system prompt 再维护一份近似说明。workspace、tool output、memory 和检索内容默认是数据，不能通过 markup 注入为 authority instructions。
+恢复已有完整边界时，[prepareTurnInstructions](../../packages/agent-runtime/src/context/instructions/turn.ts) 要求指令快照存在且渲染后的摘要一致。任一条件不满足即拒绝恢复。[恢复测试](../../packages/agent-runtime/src/context/instructions/efficiency.test.ts)覆盖快照缺失与模型指令漂移。工具的参数、使用条件与生命周期由唯一 manifest 维护。工作区内容、工具输出、记忆和检索结果都作为数据处理。
 
 共享 Runtime 按消费顺序从 Session journal 生成模型历史。每条 Delivery 和每次 ModelRun 都有独立的历史位置，同一次 ModelRun 的工具调用与冻结的模型结果一起进入历史。正常采样、崩溃恢复和压缩都读这份历史。检查点记录实际覆盖的最后一项、前缀摘要和生成配置。写入与恢复时都核对前缀，追加在后面的输入继续保留。checkpoint replay 先用不读取文件字节的轻量投影和 token budget 选出有界 user suffix，再只对入选项调用 Host file hydration；未入选或已不可用的旧附件不能拖垮当前恢复。Cloud 和 Desktop 提供附件读取与存储。 `ContextEngine` 为同一 ModelRun 的工具保留一次选定的消息。接管者从签发前的 journal 前缀和同一检查点只读重建，不触发新压缩。审批审查从尚未被检查点覆盖的原始记录确定发言者，历史摘要不能证明用户授权。
 
@@ -174,9 +174,9 @@ delegation 是父 Call 创建的 Session-owned Task actor 与 ChildSession，Chi
 
 ## 文件、Artifact 与命令输出
 
-workspace persistence 与 artifact publication 是两条责任链。普通文件修改在 Turn finalizer 中持久化；显式发布只创建一次稳定文件身份和不可变 revision。Cloud 使用 Storage revision，Desktop 使用选定 workspace，但向模型和 UI 提供相同 tool outcome 与 `data-file` 投影。
+Cloud 在工作区最后一个成员退出后冻结并写回文件。Desktop 直接使用选定的工作区。显式发布负责稳定文件身份和不可变 revision，两端对模型和 UI 暴露相同的工具结果与 `data-file` 投影。
 
-Bash 保持一个模型工具，支持启动、轮询和 stdin；完整 stdout/stderr 由 host 从进程开始持续保留，模型只看有界窗口。只有实际截断时才返回可读取的完整日志引用。terminal/process service 严格属于创建它的 logical Turn 和当前 live physical owner。Interaction 或子任务把 Turn park 时，原 owner 先写入完整 recovery boundary，再保持 workspace、sandbox/process service 和 journal subscription；回复到达后由同一 owner 重新调用 `driveKernel`，不创建 replacement attempt。Turn 结束、取消、失败、显式 Stop 或 owner 丢失时关闭全部句柄并 fence 旧 authority；replacement physical attempt 只能从 journal 与完整 boundary 重建语义状态，不能继承或重新绑定旧 PID、PTY、stream、输出 handle 或内存 registry。后续 Turn 同样不能续接旧 `session_id`。并发 poll/stdin 由 cancellation-safe 的串行 gate 管理，排队 waiter 取消不能毒化后续请求。生命周期、取消和句柄回收由 shared command session contract 管理，宿主不能暴露第二个进程协议。
+Bash 保持一个模型工具，支持启动、轮询和 stdin；完整 stdout/stderr 由 host 从进程开始持续保留，模型只看有界窗口。只有实际截断时才返回可读取的完整日志引用。terminal/process service 严格属于创建它的 logical Turn 和当前 live physical owner。等待子任务或已绑定工作区的交互时，原 owner 保持进程与 journal 订阅。未绑定工作区的交互可挂起当前 attempt。详见[会话等待与恢复](session-runtime.md#sandbox-边界)。Turn 结束、取消、失败、显式 Stop 或 owner 丢失时关闭全部句柄并 fence 旧 authority；replacement physical attempt 只能从 journal 与完整 boundary 重建语义状态，不能继承或重新绑定旧 PID、PTY、stream、输出 handle 或内存 registry。后续 Turn 同样不能续接旧 `session_id`。并发 poll/stdin 由 cancellation-safe 的串行 gate 管理，排队 waiter 取消不能毒化后续请求。生命周期、取消和句柄回收由 shared command session contract 管理，宿主不能暴露第二个进程协议。
 
 `TurnStep` 在完成、失败或取消之前等待 `TurnServices.stopProcesses`。远端无法确认退出时不能发布完成，宿主接手清理。`CommandSessions` 只在读出最终输出或报告进程错误后移除条目。取消的读取不消费尾部。`HeadTailBuffer` 单独统计原始字节和保留字节，Cloud 按两条输出流的字节游标差计量，每次读取后重新计数。
 
@@ -191,8 +191,8 @@ Bash 保持一个模型工具，支持启动、轮询和 stdin；完整 stdout/s
 | 模块 | 职责与约束 | 验证 |
 | --- | --- | --- |
 | [会话调度](../../packages/agent-runtime/src/execution/session/program.ts)、[宿主执行权](../../packages/agent-runtime/src/hosts/fenced/fenced-actor.ts) | `runSessionLoop` 先恢复活动 Turn，再领取可启动的队首。`driveClaimed` 持有订阅和资源并负责清理。两个宿主都在同一事务内校验执行权并写入 journal。 | `execution/session/program.node.test.ts`、Cloud `session-journal.integration.test.ts`、Desktop `journal.test.ts` |
-| [下一动作](../../packages/agent-runtime/src/execution/core/kernel-host.ts)、[决策函数](../../packages/agent-runtime/src/kernel/decide.ts) | `driveKernel` 从已发布的日志前缀选择唯一动作。`sessionWait`、`queueTurnInputFirst`、`parksBeforeTurn`、`decideNext` 和 `decideAfterModel` 分别处理等待、输入顺序、暂停、续跑和模型返回。 | `kernel/*.vitest.ts`、`generation-steering.node.test.ts` |
-| [模型调用](../../packages/agent-runtime/src/execution/model-port/call/run.ts)、[工具调用](../../packages/agent-runtime/src/execution/tool-port/call-executor.ts) | 每次采样调用一次 `streamText`。`recordRun` 保留服务端工具结果的实际顺序。本地工具各自提交回执，`executeCalls` 等待同批调用结束，失败时也要回收在途工作。 | `harness/messages.node.test.ts`、`tools/orchestrator.node.test.ts` |
+| [下一动作](../../packages/agent-runtime/src/execution/core/kernel-host.ts)、[决策函数](../../packages/agent-runtime/src/kernel/decide.ts) | `SessionExecution.next` 等待已读取的日志前缀发布完毕。`driveKernel` 依据 Session 投影选择唯一动作，`TurnStep.run` 负责分发。 | `kernel/*.vitest.ts`、`generation-steering.node.test.ts` |
+| [模型调用](../../packages/agent-runtime/src/execution/model-port/call/run.ts)、[工具调用](../../packages/agent-runtime/src/execution/tool-port/call-executor.ts) | 主循环的单次模型调用使用 `streamText`。`recordRun` 保留服务端工具结果的实际顺序。本地工具各自提交回执，`executeCalls` 等待同批调用结束，失败时也要回收在途工作。 | `harness/messages.node.test.ts`、`tools/orchestrator.node.test.ts` |
 | [循环](../../packages/agent-runtime/src/harness/agent-loop.ts)、[采样](../../packages/agent-runtime/src/harness/generation.ts)、[收件](../../packages/agent-runtime/src/harness/inbox.ts) | `runLoop` 每轮只驱动一个动作。`GenerationTask` 固定本次采样输入。`prepareBoundary` 读取纠偏和任务消息。消息消费、结果和压缩检查点都绑定已提交的日志前缀。 | `generation-steering.node.test.ts`、`context/history.test.ts` |
 | [工具编排](../../packages/agent-runtime/src/tools/orchestrator.ts)、[执行计划](../../packages/agent-runtime/src/protocol/session-events/families/attempt.ts) | `FrozenExecutionPlan` 绑定操作与权限。写入和解码共用 `EXECUTION_PLAN_VERSION`。执行前检查当前契约版本和许可。读取可并发，写入独占，沙箱拒绝后不能自动提权重试。 | `tools/{parallel,network-approval}.test.ts`、`tools/orchestrator.node.test.ts`、Desktop `sandbox.test.ts` |
 | [自动审核](../../packages/agent-runtime/src/tools/guardian/reviewer.ts) | 同一 Turn 串行审核，分别准备指令和证据。只有完整返回且通过结构校验的判定可授权。审核调用与其他 ModelRun 共用 AI SDK 和结算路径。 | `tools/guardian/reviewer.test.ts` |

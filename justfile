@@ -236,11 +236,11 @@ test-list:
 repo-map *args:
     @node scripts/repo.mjs map "$@"
 
-# Locate owner, AGENTS chain, consumers and test commands: <path-or-target> [--json].
+# Locate owner, instructions, candidate ADRs, consumers and tests for <path-or-target> [--json].
 context *args:
     @node scripts/repo.mjs context "$@"
 
-# Validate declared project dependencies and documentation navigation links.
+# Check the dependency graph, project skills, decision index and documentation links.
 check-repo:
     @node scripts/repo.mjs check
     @node scripts/backend-architecture.mjs

@@ -25,7 +25,9 @@ a qualifying decision inside a catch-all merely because one exists.
 
 ## Authoring
 
-1. Read the owner instructions, current contract and only candidate ADR topics.
+1. Read the owner instructions and current contract. Use candidate topics
+   from `just context`, then search by the decision key and affected owners.
+   Include topics that describe a behavior without naming its implementation.
 2. Verify unfamiliar platform choices against installed source/types and current
    primary sources. Separate project policy from vendor requirements.
 3. Update or create the topic with the implementation. Use a stable descriptive
@@ -34,8 +36,10 @@ a qualifying decision inside a catch-all merely because one exists.
    only a concise summary and link; remove duplicated policy.
 5. Replace superseded text in place. Never append an override, changelog,
    progress diary or “new decision supersedes above” layer.
-6. Trace owners, consumers, failure/cleanup paths and tests; run affected checks
-   plus `just check-repo`.
+6. [Recheck the decision against the final implementation](../../.agents/playbooks/change-verification.md#核对决策与实现).
+   Verify ownership, consumers, failure and cleanup in text, diagrams and tables.
+   Run affected checks and `just check-repo`. Index and link validation cannot
+   establish that the descriptions are still true.
 
 ## Content contract
 

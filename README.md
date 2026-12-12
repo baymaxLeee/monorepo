@@ -36,7 +36,8 @@ just test tooling
 ```
 
 导航从实际 manifests 发现 owner、声明依赖和消费者。`repo-map` 与 `context`
-支持 `--json`。源码依赖图不代替服务 binding 或真实 runtime 检查。
+支持 `--json`。`context` 同时给出目录规则与候选 ADR，按[项目指令](.agents/README.md)逐层读取。
+源码依赖图不代替服务 binding 或真实 runtime 检查。
 
 | 命令 | 用途 |
 |---|---|
@@ -45,7 +46,7 @@ just test tooling
 | `just sync` | 从源生成契约与客户端 |
 | `just test <target> [args...]` | 原生 runner，前端包保留 `@repo/` |
 | `just test-affected [base] [scope] [--list]` | 包含本地编辑的影响分析 |
-| `just check-repo` | 依赖边界与文档导航 |
+| `just check-repo` | 依赖边界、项目技能、ADR 索引与文档导航 |
 | `just lint` | 静态检查、类型与既有边界门禁 |
 | `just check` | lint、测试与生成契约检查 |
 | `just fmt` | 必要时执行格式化 |

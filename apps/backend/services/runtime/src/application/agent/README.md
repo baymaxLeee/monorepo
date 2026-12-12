@@ -7,8 +7,8 @@ agent/
 ├── context/        # PostgreSQL checkpoint、文件授权投影、instructions 输入
 ├── adapters/       # Runtime Sandbox、Web Search、插件 Skill asset 与云端 execution host
 ├── tools/          # host catalog 与 Runtime 媒体工具
-├── runs/           # Kernel host、physical attempt、capability snapshot、lease 与 stream finalizer
-├── streams/        # AI SDK-native UIMessage composition and projection
+├── runs/           # 云端执行接入、physical attempt、capability snapshot 与 lease
+├── streams/        # SSE 响应、活动流快照与订阅
 ├── tasks/          # 明确声明的 durable business tasks
 └── observability/  # product run/step/tool lifecycle
 ```
@@ -24,18 +24,18 @@ agent/
 ## Context and tools
 
 - PostgreSQL `session_commits` 是会话事实源，模型请求和 UIMessage 从同一前缀投影。
-- `context/model-context.ts` 只实现数据库 checkpoint CAS 与受权文件转换。budget、recent-tail、compaction state 和 fail-closed checkpoint 安装属于 shared context manager。
+- [model-context.ts](context/model-context.ts)计算工作区摘要并读取检查点。[CloudKernelHost](runs/cloud-kernel-host.ts) 通过 `fileOptions` 注入受权文件读取。[PostgreSQL journal](../../infrastructure/persistence/session-journal.ts) 用 `appendWithContextCheckpoint` 提交检查点及对应事实。预算、裁剪和压缩由共享 ContextEngine 决定。
 - 每次 ModelRun 从 shared journal projection 构造一次 provider request；provider stored continuation 只是可丢弃优化，不得恢复跨 ModelRun 的 SDK loop。
-- 每个 tool 通过自己的 `contextSchema` 获得最小权限数据。schema/description/planning metadata 是工具局部契约；不要在 system prompt 重建工具 router 或 payload 文档。
+- 需要执行上下文的工具通过自己的 `contextSchema` 获取最小权限数据。参数、描述和规划策略归工具契约。MCP 连接由共享 `PluginManager` 管理。
 - `runs/run.ts` 在任何模型调用或 MCP 连接前，读取上层宿主已解析的本轮插件 capability，写入去除 connection grants 的 immutable `session_turn_plugin_snapshots`，再把 shared plugin manifests 合入 `ToolCatalog`。grant 只在进程内存；加载失败、取消或 Turn 结束必须释放已取得资源。
-- 插件 tools 默认由 AI SDK 原生 `tool_search` 渐进披露，并以 `mcp__<server>__<tool>` 命名。当前 `knowledge@platform` 只有 `knowledge_search`， `canvas@platform` 只有只读 `get_canvas_context`；不存在 Runtime 固定 client、旧写 Canvas tools 或 alias。
+- 插件 tools 默认由 共享目录的 `tool_search` 渐进披露，并以 `mcp__<server>__<tool>` 命名。当前 `knowledge@platform` 只有 `knowledge_search`， `canvas@platform` 只有只读 `get_canvas_context`；不存在 Runtime 固定 client、旧写 Canvas tools 或 alias。
 - Skills 渐进披露：初始 instructions 只有 name/description，命中后由 `load_skill` 读取已发布 asset revision 并校验 digest。MCP inventory/schema 必须与 immutable release 一致，漂移 fail closed。
 
 ## Persistence boundaries
 
 - PostgreSQL Session commit journal：Turn、ModelRun、Call、Interaction、Delivery 与 context checkpoint 的唯一语义事实源；physical attempt/lease 只提供恢复 ownership。
 - PostgreSQL `session_turn_plugin_snapshots`：Turn-frozen manifest/activation audit，不含 header、token 或 grant。
-- HTTP UIMessage SSE：进程内 active hub 保存与 AI SDK merge 等价的 materialized message projection 并扇出 subscriber；恢复先 pull-based replay snapshot，再接同一 Run 的 live tail。慢 subscriber 只关闭自身，不向 Run 传播背压。hub 缺失但 Turn unfinished 时返回 `active-detached` 供客户端轻量 GET 探测；只有 `idle` 才一次性回退 PostgreSQL completed-step journal。重复 POST 无本地 hub 时返回明确的 `409 active_run_detached`，不伪装为空成功流。
+- UIMessage SSE 由进程内 hub 维护活动投影和订阅。慢订阅者只关闭自身。有可跟踪执行但缺少匹配 hub 时返回 `active-detached`，客户端只重试轻量 GET。物理 attempt 挂起或已无活动执行时返回 `idle`，从持久化 journal 读取一次。详见[活动流恢复](../../../../../../../docs/ADR/chat-stream-resumption.md)。
 - Workflow World：durable business Job 的 execution resume，不恢复交互 Session Kernel 进程栈。
 - provider response cursor：可丢弃的推理优化，不是上述任何一种持久化。
 

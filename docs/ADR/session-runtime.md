@@ -107,7 +107,11 @@ controller 通过 Docker 或 Kubernetes adapter 管理 guest。生产 K8s 使用
 
 workspace 是 Session 的持久文件状态，guest 是临时计算资源。物理 guest 可在成功 finalization 后短时 retained，但执行权从不跨 attempt：Session 原子递增 `workspace_generation`，guest 的 process/file/snapshot/retain/destroy control 必须在同一操作内校验 `{ session_id, run_id, attempt_epoch, workspace_generation }`。命令以稳定 operation ID 创建/查询，响应丢失先查原命令；checkpoint 必须协调活跃写入。Job 如需文件计算，使用不可变输入与独立输出区，发布时按路径/revision CAS，冲突保留候选结果，不能覆盖用户或前台的新修改。
 
-根 Session 持有实际 guest，子任务和孙任务带自己的 Turn attempt 加入该 guest，共用同一个工作目录。每个成员的命令、取消和释放按自己的 attempt 校验。根 Session 负责工作区恢复与最终发布；某个 Session 的 Interaction 或运行中子任务让其 Turn park 时，该 source owner 写入完整 recovery boundary 后继续持有自己的执行权并等待 journal 活动。Interaction 回复只投递给 source Session 的 live owner；task result 按 mailbox 关系投递给 parent。两者都可让原 physical attempt 继续执行。只有 owner loss 才先终止并 fence 旧进程 authority，再由 replacement attempt 从 durable boundary 恢复；replacement 不接管旧进程句柄。
+根 Session 持有实际 guest，子任务与孙任务通过自己的 Turn attempt 加入并共享工作目录。命令、取消和释放按各自 attempt 校验，工作区恢复与最终发布由根 Session 协调。
+
+[TurnStep.run](../../packages/agent-runtime/src/execution/session/turn-step.ts)区分两种等待。等待子任务或已绑定工作区时，当前 owner 保留执行权并等待 journal 推进。[Desktop](../../apps/frontend/apps/desktop/electron/runtime/desktop-kernel-host.ts)始终按已绑定处理。云端尚未绑定工作区且等待交互时，[parkTurnAttempt](../../apps/backend/services/runtime/src/application/agent/runs/physical.ts)核对日志位置和执行权，保存恢复边界并将物理 attempt 置为 waiting。位置已变化则重新决策。
+
+响应提交给 source Session。仍在线的 owner 从原 attempt 继续。已挂起的 Turn 由新 attempt 从持久边界恢复。子任务结果按 mailbox 关系投递给 parent。接管时旧进程的执行权必须失效，不能沿用旧进程句柄。
 
 Cloud 的 `session_turn_sandbox_executions` 区分进程执行权和环境存续期。父任务退出或失租时，只要会话树内仍有运行中的 assignment 或尚未释放的环境成员，根记录就从 `active` 进入 `detaching`。guest 确认只回收该执行者的进程后进入 `detached`。已派发但尚未使用工具的子会话也能加入原代际。最后一个成员释放且所有 assignment 已结算后，`reconcileSandboxExecutions` 才把根记录推进到 `finalizing`。该记录进入 `released` 前不能给根 Session 分配下一代。失租不会续期旧执行者，也不延长 guest 的硬期限。
 
@@ -115,7 +119,7 @@ Cloud 的 `session_turn_sandbox_executions` 区分进程执行权和环境存续
 
 清理责任必须持久化，server/controller 重启后仍能完成 finalization、retain 或 fenced destroy。成功路径冻结 workspace、提交 Storage/effect、`retain_scope` 后，attempt 才能以 `retained` 终态释放；保存或 retain 失败保持 `finalizing` 供 reconciler 重试。物理硬期限与容量回收仍有界，达到期限不得伪造保存成功。关闭 Session 拒绝新输入与 Job，取消未完成执行，保留历史和资产；删除是独立操作。fork 只复制完整历史切点及对应文件快照，不复制 guest、live Job、审批授权或副作用执行权。
 
-删除由 `finalizeSessionTree` 自底向上结束已物化的子树。Cloud 建子和删除按 Session ID 顺序加锁，建子必须仍有开放的父会话和运行中的 Task。删除事务复核整棵树已结束、没有有效租约、环境已释放，写入所有文件引用的释放意图并删除对应会话。Desktop 通过 SQLite 事务移除整棵子树。已排队的调度在确认父会话不存在后终止。
+删除时，[finalizeSessionTree](../../packages/agent-runtime/src/execution/session/finalization.ts) 先结束当前 Session，再递归处理已物化的子会话，按子节点在前的顺序返回清理清单。Cloud 建子和删除按 Session ID 顺序加锁，建子必须仍有开放的父会话和运行中的 Task。删除事务复核整棵树已结束、没有有效租约、环境已释放，写入所有文件引用的释放意图并删除对应会话。Desktop 通过 SQLite 事务移除整棵子树。已排队的调度在确认父会话不存在后终止。
 
 ## 数据与部署
 

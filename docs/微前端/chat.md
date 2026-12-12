@@ -4,12 +4,12 @@
 
 ## 核心约定
 
-- 消息流使用 AI SDK v7 `useChat` + `DefaultChatTransport`，直接消费原生UIMessage SSE parts。
-- 恢复云端消息流时，持久化消息加载并确认 `active_run_id` 后才调用 `resumeStream()`；空闲会话不做探针。`GET /conversations/{id}/stream` 先完整 replay 当前 active message 的语义投影，再接同一 Run 的 live tail；`204 active-detached` 只以 2 秒起步、最长 30 秒退避重试轻量 GET，不轮询完整会话，`204 idle` 才一次性回退 PostgreSQL completed-step journal。重复 POST 遇到 `409 active_run_detached` 时转入同一 GET resume 流程。
+- 云端使用 AI SDK `useChat` 与 `DefaultChatTransport` 消费 UIMessage SSE。[本地会话](../../apps/frontend/apps/chat/src/pages/local/LocalSession.tsx)通过[本地传输](../../apps/frontend/apps/chat/src/pages/local/transport.ts)接收同一 UIMessage 协议。初始快照提供交互绑定，`onData` 接收后续变化。
+- 恢复云端消息流时，持久化消息加载并确认 `active_run_id` 后才调用 `resumeStream()`；空闲会话不做探针。`GET /conversations/{id}/stream` 先完整 replay 当前 active message 的语义投影，再接同一 Run 的 live tail；`204 active-detached` 只以 2 秒起步、最长 30 秒退避重试轻量 GET，不轮询完整会话，`204 idle` 才从 PostgreSQL journal 补读一次已提交状态。重复 POST 遇到 `409 active_run_detached` 时转入同一 GET resume 流程。
 - 云端和本地输入框在执行中及等待工具响应时均可修改模型、推理深度与授权策略。菜单显示已保存的选择。同一 Turn 下一次调用模型时读取最新选择，也接收已送达的补充输入。当前模型请求及其待审批工具调用沿用发起时的设置。
-- Stop 同时调用 `useChat.stop()` 与 run cancel API；前者断开本地 subscriber，后者才终止服务端 Agent。浏览器断连本身不再等价于 Stop。
+- 显式 Stop 先停止本地读取，再核实云端活动执行并请求取消。仅断开订阅不会停止服务端 Turn。失败时按[恢复协议](../ADR/chat-stream-resumption.md)重新确认状态。
 - cancel API 返回后重新读取持久化消息；未完成的 HTML/image/video/tool 卡片使用 `output-error`，todo 使用 `cancelled`，不得从历史消息继续渲染 loading。
-- 会话路由按 conversation id 隔离 `useChat` 实例；切出会话时只 abort 旧实例的 subscriber，防止多个 running 会话占满浏览器连接池，切回后从 journal 补读已提交 step 并继续跟踪 active run。
+- 会话路由按 conversation id 隔离 `useChat` 实例；切出会话时只 abort 旧实例的 subscriber，防止多个 running 会话占满浏览器连接池，切回后从 journal 补读已提交状态 并继续跟踪 active run。
 - `ask_user` 与 UI client tools 只进入 root Agent 的目录，child 的语义或 UI 阻塞先通过 mailbox 询问 parent。它们由 Runtime 持久化为 Interaction。页面完成明确注册的本地能力后，提交 `sourceSessionId + interactionId + subjectRevision + idempotencyKey + value`；Cloud wire 使用 `source_session_id`。Root 页面也可展示 child/grandchild execution approval，但 root Session 只作为 tree authorization boundary，Runtime 只在 source Session 中结算 Call 并恢复其逻辑 Turn。一个 `ask_user` 卡片可展示多个带稳定 ID 的问题，全部回答后只提交一次结构化 response。AI SDK `addToolOutput` 只能更新当前 Chat 的官方 UI part 投影，不能触发 run 或成为执行权威。
 - Interaction response 的 401 先由 `authFetch` 刷新 token，再以完全相同的 response identity 重放；网络失败也保留同一 `idempotencyKey` 供用户重试，不构造 assistant-message continuation。全部认证重放失败表示 refresh session 已失效，由全局 session 事件触发路由重新认证。失败回调不得用持久化读取覆盖尚未被 Runtime 接纳的用户输入。
 - active POST 与恢复 GET 返回 `x-agent-run-id`，用于 Stop 和执行轨迹查询；无本地 hub 时同时用 `x-agent-run-state: active-detached|idle` 消除 204 歧义。stream 内容仍完全遵循 AI SDK UIMessage 协议。

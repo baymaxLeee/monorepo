@@ -8,11 +8,11 @@ running `just <recipe>` from the repository root.
 | When | Command | Result |
 |---|---|---|
 | Find a project or its exact target ID | `just repo-map [--json]` | Manifest-derived IDs, paths, runtimes and direct declared dependencies |
-| Before editing a known path or target | `just context <path-or-target> [--json]` | Owner, root-to-leaf AGENTS paths, relevant document routes, direct dependencies, transitive consumers and suggested test commands |
+| Before editing a known path or target | `just context <path-or-target> [--json]` | Owner, root-to-leaf AGENTS paths, document routes and candidate ADRs, direct dependencies, transitive consumers and suggested test commands |
 | Trace a wire contract | `just context schemas/proto/storage/v1/storage.proto --json` | Editable source, generated outputs, declared transport consumers and suggested checks |
 | Generate Go, TypeScript and Python RPC bindings | `just gen-proto` | Regenerates all three SDKs from the Buf module |
 | Review REST changes against a commit | `just openapi-changes [base]` | Reports additions, removals and semantic changes. Defaults to HEAD and includes working-tree edits |
-| After changing project structure, dependencies or documentation links | `just check-repo` | Checks the declared project graph and routed Markdown link destinations; exits nonzero on errors |
+| After changing dependencies, instructions, skills or docs | `just check-repo` | Checks the project graph, project skill entries, ADR index and local Markdown links and sections |
 | Find runnable suites and coverage gaps | `just test-list` | Test target IDs and missing suites |
 | Preview tests affected by the working changes | `just test-affected HEAD all --list` | Selected targets only; does not execute tests |
 | Run the selected affected tests | `just test-affected HEAD all` | Native test runners and their results |
@@ -32,7 +32,14 @@ just test-affected HEAD frontend --list
   For unmapped paths outside discovered projects, follow their directory
   instructions and the returned repository checks.
 - `--json` is available on `repo-map` and `context` for structured consumption.
-  Context prints instruction paths, not their contents; it does not run tests.
+  Context lists paths without printing rule contents or executing tests.
+  `instructions` selects the first nonempty `AGENTS.override.md` or `AGENTS.md`
+  per directory. Read those files explicitly. The CLI cannot see the client's
+  working context, fallback configuration or global instructions.
+  `decisions` lists current ADRs with relative links to the owning project or,
+  for unowned paths, the selected path or subtree. Missing links and decisions
+  that mention only a concept require a separate [index search](../docs/ADR/README.md).
+  `routes` includes an existing service or MFE spec with a matching directory name.
 - `test-affected [base] [scope] [--list]` defaults to `HEAD` and `all`.
   Scope is `all`, `frontend`, `backend`, `shared` or `tooling`, not an individual target.
   Supply both positional arguments before `--list`. HEAD includes staged,
@@ -326,9 +333,18 @@ Repository commands enforce pass/fail; the agent diagnoses and repairs failures.
   manifests; shared by test discovery, impact selection and context queries.
 - `repo.mjs`: powers `just repo-map [--json]`,
   `just context <path-or-target> [--json]` and `just check-repo`. Context lists
-  AGENTS from root to leaf without loading source or environment contents.
-  Checks reject unresolved local dependencies, cycles, dependencies on deployable
-  apps/services and broken documentation navigation links. Source import/tag
+  directory rules without loading product source or environment contents.
+- [guidance.mjs](guidance.mjs) derives candidate ADRs from existing links.
+  `just check-repo` checks relative inline links and simple Markdown heading
+  fragments in guidance, current docs, schemas and app/package READMEs.
+  Use stable headings
+  and link each current ADR from [the decision index](../docs/ADR/README.md).
+  Project skills require a matching directory and lowercase hyphenated name,
+  a nonempty description and instructions. Duplicate names and copies of the
+  built-in `skill-creator` and `skill-installer` fail the check. These are project
+  checks. They do not test skill activation or the accuracy of prose.
+  The dependency graph rejects unresolved local dependencies, cycles and
+  dependencies on deployable apps or services. Source import and tag
   enforcement remains with the native stack checks.
 
 ## Helpers

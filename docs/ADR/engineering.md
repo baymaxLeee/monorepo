@@ -4,16 +4,24 @@
 
 ## 单一入口与按需上下文
 
-根 AGENTS 路由任务，各层 AGENTS 只写本范围约束；通用 skill 在 `.agents/skills/`。
-Cursor 入口指向根规则，其他客户端按各自支持的分层规则加载，不复制规则。
-任务计划是临时工作状态，不能成为新的架构权威。
+[根指令](../../AGENTS.md)负责全仓约束与任务路由，子目录规则只补充本地职责。
+按[项目指令加载规则](https://learn.chatgpt.com/docs/agent-configuration/agents-md)，
+会话启动目录决定自动加载的目录链。从根目录执行跨项目任务时，必须另读各目标目录的指令。
+`just context` 显示仓库中适用的文件，无法证明客户端已经读取它们。
 
-`just context <path-or-target>` 返回 owner、根到叶规则链、声明依赖、传递消费者
-与测试命令；`just repo-map --json` 提供机器可读项目目录。信息从 manifests
-发现，不维护第二份手工项目注册表，不读取源码、环境变量或凭据内容。
+项目专项流程放在 `.agents/skills/`。按[官方技能指南](https://learn.chatgpt.com/docs/build-skills)，
+名称和描述用于发现，匹配后才加载正文。强制门禁要有显式路由。创建与维护技能
+统一使用系统内置的 `$skill-creator`，项目不再分发同名副本。触发验证见
+[项目指令与技能](../../.agents/README.md)。
+
+`just context <path-or-target>` 从 manifests 获取 owner、依赖、消费者与测试命令。
+`just repo-map --json` 提供机器可读的项目目录。已有 ADR 中的实现链接提供从项目
+到决策的反向查询，无需另建映射表。没有直接链接的职责变化仍需按索引和语义检索。
+命令只读取导航所需的清单和指令、文档，不打开产品源码、环境变量或凭据。
 
 Node workspace dependency/dev/peer/optional 构成源码依赖图，应用保持叶节点。
-`just check-repo` 拒绝未解析本地依赖、循环、依赖 deployable 和失效文档链接。
+`just check-repo` 拒绝未解析本地依赖、循环、依赖 deployable、失效的本地链接或
+章节、漏登记的 ADR、项目技能入口缺失或命名冲突。范围与限制见[命令说明](../../scripts/README.md#repository-context)。
 前端标签边界仍由 Turbo 执行；后端网络拓扑仍由 services.yaml 管理。
 
 ## 验证
@@ -66,11 +74,10 @@ Agent instructions、ADR 和可执行事实分层维护：根/路径 AGENTS 只�
 边界；字段/端口/版本归 schema、manifest 或配置；测试和检查拒绝错误实现。这样
 agent 先加载短指令，再按任务读取相关决策，不必把整本架构手册塞进每轮 context。
 
-本目录压缩合并原时间序列 ADR，按主题更新正文，删除失效说明，不追加实施日志、
-编号修订层或“新决定覆盖上文”的段落。已有主题拥有同一 decision key 时原地更新；
-当一个决定有独立检索键，并跨多个边界、改变权威来源/生命周期/恢复/权限/资源边界，
-或包含未来会重访的实质取舍时，创建新的描述性 topic ADR，而不是埋入宽泛 catch-all。
-创建/更新算法与内容要求由 [ADR instructions](AGENTS.md) 直接提供给 agent。
+按[决策规则](AGENTS.md)维护主题。已有决定随实现原地改写，历史由 Git 保存。
+[变更验证](../../.agents/playbooks/change-verification.md#核对决策与实现)要求实现者与审查者
+按同一事件核对正文、时序图、生产者和消费者。链接与索引全部有效时，图中写入者、
+权限边界或清理顺序仍可能过时。机械检查无法替代这一步。
 
 这是本仓库为 AI 上下文明确选择的约定。传统 ADR 通常保留旧决定并标记替代；
 这里使用 Git 保存旧版本，工作树只提供当前快照。追溯历史用 `git log -- docs/ADR`
@@ -83,11 +90,6 @@ OpenAI 的工程实践把根指令作为目录，使代理逐步发现知识。�
 `just --list`，服务拓扑交给 manifest，文档索引负责回答“去哪查”。导航检查能发现
 文件消失，仍有效的链接也可能指向过时的说明；涉及服务归属或能力移除时，还需核对
 注册入口、消费者和测试。[OpenAI 的仓库组织实践](https://openai.com/index/harness-engineering/)
-
-多客户端共享目录级 AGENTS。Copilot 的支持范围随 CLI、云代理和 IDE 功能变化；
-Claude Code 的加载受版本、配置与同路径 CLAUDE 文件影响。进入子项目时，
-`just context` 提供可复查的规则链。[Copilot 指令支持范围](https://docs.github.com/en/copilot/reference/custom-instructions-support)、
-[Claude Code 项目指令](https://code.claude.com/docs/en/memory)
 
 ## 参考与适用边界
 
@@ -103,7 +105,7 @@ Claude Code 的加载受版本、配置与同路径 CLAUDE 文件影响。进入
 和 [GDS](https://gds-way.digital.cabinet-office.gov.uk/standards/architecture-decisions.html)
 区分决策历史与当前架构；本仓库采用它们的职责区分，但按用户要求把历史移交 Git。
 
-实现：[repository.mjs](../../scripts/repository.mjs)、[repo.mjs](../../scripts/repo.mjs)、
+实现：[guidance.mjs](../../scripts/guidance.mjs)、[repository.mjs](../../scripts/repository.mjs)、[repo.mjs](../../scripts/repo.mjs)、
 [test-affected.mjs](../../scripts/test-affected.mjs)。验证包括临时真实 workspace/Git
 仓库、错误依赖 fixture、路径继承、runner 参数与退出码；结果在交付时报告，
 不作为永久“检查已通过”声明写入本文。
