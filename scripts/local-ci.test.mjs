@@ -57,6 +57,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const args = process.argv.slice(2);
+if (args[0] === 'fetch' && fs.existsSync('.git/move-head')) {
+  const moved = spawnSync(${JSON.stringify(realGit)}, ['commit', '--allow-empty', '-m', 'concurrent change'], { stdio: 'ignore' });
+  if (moved.status !== 0) process.exit(moved.status ?? 1);
+}
 const marker = path.join(process.cwd(), '.git/move');
 if (fs.existsSync(marker) && args[0] === 'ls-remote' && args.at(-1) === 'refs/heads/feature') {
   const countPath = path.join(process.cwd(), '.git/move-count');
@@ -128,17 +132,35 @@ test("push skips the local code gate and relies on remote CI", async (t) => {
   await push(f.root, "origin", "feature");
   assert.equal(f.git("ls-remote", "origin", "refs/heads/feature").split(/\s/)[0], f.git("rev-parse", "HEAD"));
 });
-test("fast push sends only the selected clean commit", async (t) => {
+test("push sends the selected HEAD and preserves staged, unstaged and untracked work", async (t) => {
   const f = fixture(t);
+  const head = f.git("rev-parse", "HEAD");
+  const tracked = join(f.root, "apps/example.ts");
+  const untracked = join(f.root, "untracked.txt");
+  writeFileSync(tracked, "staged\n");
+  f.git("add", "apps/example.ts");
+  writeFileSync(tracked, "unstaged\n");
+  writeFileSync(untracked, "local\n");
+
   await push(f.root, "origin", "feature");
-  assert.equal(f.git("ls-remote", "origin", "refs/heads/feature").split(/\s/)[0], f.git("rev-parse", "HEAD"));
+  assert.equal(f.git("ls-remote", "origin", "refs/heads/feature").split(/\s/)[0], head);
+  assert.equal(f.git("rev-parse", "HEAD"), head);
+  assert.equal(f.git("show", ":apps/example.ts"), "staged");
+  assert.equal(readFileSync(tracked, "utf8"), "unstaged\n");
+  assert.equal(f.git("ls-files", "--others", "--exclude-standard"), "untracked.txt");
+  assert.equal(readFileSync(untracked, "utf8"), "local\n");
   assert.equal(existsSync(join(f.root, ".git/agent-ci/result.json")), false);
 });
-test("dirty work and wrong destinations are rejected", async (t) => {
+test("push rejects a destination other than the current branch", async (t) => {
   const f = fixture(t);
   await assert.rejects(push(f.root, "origin", "main"), /destination/);
-  writeFileSync(join(f.root, "untracked.txt"), "uncommitted");
-  await assert.rejects(push(f.root, "origin", "feature"), /clean working tree/);
+  assert.equal(f.git("ls-remote", "origin", "refs/heads/main").split(/\s/)[0], f.base);
+});
+test("a concurrent commit during fetch stops the push", async (t) => {
+  const f = fixture(t);
+  writeFileSync(join(f.root, ".git/move-head"), "");
+  await assert.rejects(push(f.root, "origin", "feature"), /HEAD changed/);
+  assert.equal(f.git("ls-remote", "origin", "refs/heads/feature"), "");
 });
 test("a branch behind remote main is rejected before push", async (t) => {
   const f = fixture(t);

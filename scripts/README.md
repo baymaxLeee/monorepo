@@ -172,12 +172,14 @@ Agent procedure:
    snapshot; committing is not a reason to repeat tests or builds. Generated-contract
    differences need review and commit; `sync-check` compares generated files with
    the Git index and reports new untracked outputs.
-5. For an authorized push run `just push origin <current-branch>`. This requires
-   a clean tree, fetches remote main and destination, rejects a branch behind
-   main or a diverged destination, rechecks HEAD and remote refs, then pushes a
-   single fixed SHA. It runs no lint, test or build. Git/ref safety failures never
-   execute push. New feature branches are supported. Main is the
-   repository integration branch; custom release destinations are not supported.
+5. For an authorized push run `just push origin <current-branch>`. The command
+   records the current HEAD and leaves staged, unstaged and untracked changes
+   untouched. It fetches remote main and the destination and rejects a branch
+   behind main or a diverged destination. It rechecks HEAD and the remote refs
+   before pushing the recorded SHA. If a ref moved, review the new commits
+   before retrying. It runs no lint, test or build. New feature branches are
+   supported. Main is the integration branch. Custom release destinations are
+   unsupported.
 
 The local environment includes GitHub CLI. `gh run list --commit <sha>` lists
 workflow runs for a commit, `gh run view <id> --log-failed` shows failed logs,

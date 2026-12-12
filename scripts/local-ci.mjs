@@ -432,15 +432,10 @@ export async function verify(root, baseRef, preview = false, includeImages = fal
     console.log(`CI result: ${reportPath}`);
   }
 }
-function clean(root) {
-  if (git(root, "status", "--porcelain", "--untracked-files=all"))
-    throw new Error("Push requires a clean working tree; review and commit your changes first");
-}
 function remoteHead(root, remote, branch) {
   return git(root, "ls-remote", "--heads", remote, `refs/heads/${branch}`).split(/\s/)[0];
 }
 export async function push(root, remote, branch) {
-  clean(root);
   const head = git(root, "rev-parse", "HEAD");
   if (!git(root, "remote").split("\n").includes(remote)) throw new Error("Use a configured Git remote name");
   if (git(root, "remote", "get-url", "--all", remote) !== git(root, "remote", "get-url", "--push", "--all", remote)) {
@@ -460,7 +455,6 @@ export async function push(root, remote, branch) {
     if (git(root, "merge-base", head, target) !== target)
       throw new Error("Remote branch has diverged; integrate it before push");
   }
-  clean(root);
   if (git(root, "rev-parse", "HEAD") !== head) throw new Error("HEAD changed before push");
   if (remoteHead(root, remote, branch) !== target || remoteHead(root, remote, "main") !== main) {
     throw new Error("Remote moved before push; rerun just push");

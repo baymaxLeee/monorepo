@@ -265,7 +265,7 @@ ci-release-plan base="origin/main":
 ci-release base="origin/main":
     @node scripts/local-ci.mjs release "$@"
 
-# Validate clean Git refs against fresh remote main, then push that exact SHA.
+# Check local and remote refs, then push the selected HEAD while leaving uncommitted work untouched.
 push remote="origin" branch="":
     @node scripts/local-ci.mjs push "$@"
 
