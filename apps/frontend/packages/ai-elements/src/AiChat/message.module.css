@@ -40,6 +40,10 @@
   text-wrap: pretty;
 }
 
+.response > :is(h1, h2, h3, h4, h5, h6)[data-streamdown]:first-child {
+  margin-block-start: 0;
+}
+
 .response [data-streamdown="inline-code"] {
   font-size: var(--text-compact);
   font-weight: inherit;

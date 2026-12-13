@@ -1,13 +1,14 @@
 import { isToolUIPart } from "ai";
 
 import type { ChatUIMessage } from "../lib/chat-message";
-import { visibleMessageParts } from "./ChatPlanState";
+import { turnParts } from "./turn-parts";
 
 type MessageRow = {
   kind: "message";
   key: string;
   message: ChatUIMessage;
   partIndex?: number;
+  expanded?: boolean;
   pending: boolean;
   showHeader: boolean;
   showFooter: boolean;
@@ -37,7 +38,12 @@ function partRowKey(message: ChatUIMessage, index: number) {
   return `${message.id}:${part.type}:${index}`;
 }
 
-function messageRows(message: ChatUIMessage, previous: ChatUIMessage | undefined, pending: boolean): MessageRow[] {
+function messageRows(
+  message: ChatUIMessage,
+  previous: ChatUIMessage | undefined,
+  pending: boolean,
+  opened?: ReadonlySet<string>,
+): MessageRow[] {
   if (pending || message.role !== "assistant") {
     return [
       {
@@ -52,21 +58,26 @@ function messageRows(message: ChatUIMessage, previous: ChatUIMessage | undefined
       },
     ];
   }
-  const partIndexes = visibleMessageParts(message.parts).flatMap((part, index) => (part ? [index] : []));
-  if (partIndexes.length === 0) partIndexes.push(-1);
-  return partIndexes.map((partIndex, rowIndex) => ({
+  const { visible, summary } = turnParts(message);
+  const expanded = opened?.has(message.id) ?? false;
+  const parts = (expanded || !summary ? visible : summary).flatMap((part, index) => (part ? [index] : []));
+  // Keep the disclosure and the answer on separate, stable measured rows.
+  // Reusing the answer's row for a tool briefly shrinks the scroll range.
+  if (summary || !parts.length) parts.unshift(-1);
+  return parts.map((partIndex, rowIndex) => ({
     kind: "message",
     key:
       rowIndex === 0 && previous?.role === "user"
         ? `reply:${previous.id}`
-        : partIndex < 0
-          ? `message:${message.id}:footer`
+        : rowIndex === 0 && summary
+          ? `turn:${message.id}`
           : partRowKey(message, partIndex),
     message,
-    partIndex: partIndex < 0 ? undefined : partIndex,
+    partIndex,
+    expanded,
     pending: false,
     showHeader: rowIndex === 0,
-    showFooter: rowIndex === partIndexes.length - 1,
+    showFooter: rowIndex === parts.length - 1,
     turnStart: rowIndex === 0,
   }));
 }
@@ -75,6 +86,7 @@ function messageRows(message: ChatUIMessage, previous: ChatUIMessage | undefined
 // are immutable. Rebuild their rows on replacement, including edits and forks.
 export function createTranscriptIndex() {
   let previousHistory: readonly ChatUIMessage[] | undefined;
+  let previousOpened: ReadonlySet<string> | undefined;
   let previousPrefix: ChatUIMessage[] = [];
   let prefix: MessageRow[] = [];
   let keys: string[] = [];
@@ -83,22 +95,29 @@ export function createTranscriptIndex() {
   return (
     history: readonly ChatUIMessage[],
     messages: readonly ChatUIMessage[],
-    { busy, loading, footer }: { busy: boolean; loading: boolean; footer: boolean },
+    {
+      busy,
+      loading,
+      footer,
+      opened,
+    }: { busy: boolean; loading: boolean; footer: boolean; opened?: ReadonlySet<string> },
   ) => {
     const prefixChanged =
       history !== previousHistory ||
+      opened !== previousOpened ||
       previousPrefix.length !== Math.max(0, messages.length - 1) ||
       previousPrefix.some((message, index) => messages[index] !== message);
     if (prefixChanged) {
       previousHistory = history;
+      previousOpened = opened;
       previousPrefix = messages.slice(0, -1);
       const settled = history.concat(previousPrefix);
-      prefix = settled.flatMap((message, index) => messageRows(message, settled[index - 1], false));
+      prefix = settled.flatMap((message, index) => messageRows(message, settled[index - 1], false, opened));
     }
 
     const last = messages.at(-1);
     const tail: TranscriptRow[] = last
-      ? messageRows(last, previousPrefix.at(-1) ?? history.at(-1), busy && isPendingAssistantMessage(last))
+      ? messageRows(last, previousPrefix.at(-1) ?? history.at(-1), busy && isPendingAssistantMessage(last), opened)
       : [];
     if (!prefix.length && !last) {
       tail.push(loading ? { kind: "loading", key: "loading" } : { kind: "empty", key: "empty" });

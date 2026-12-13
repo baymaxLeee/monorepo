@@ -367,9 +367,82 @@ test("a shorter viewport follows the pinned end but leaves a reader in history a
   }
 });
 
-test("a tool-heavy reply mounts only the visible virtual rows", async () => {
+test("a settled turn folds its intermediate steps, keeping all final text and one duration", async () => {
+  function transcript(status: "streaming" | "failed" | "cancelled" | "completed") {
+    const message: ChatUIMessage = {
+      id: "reply",
+      role: "assistant",
+      metadata: { status, durationMs: 65_000 },
+      parts: [
+        { type: "text", text: "先查看目录" },
+        {
+          type: "tool-bash",
+          toolMetadata: { agent: { uiKind: "terminal" } },
+          toolCallId: "a",
+          input: { command: "pwd" },
+          state: "output-available",
+          output: { ok: true, status: "completed", data: { exit_code: 0 } },
+        },
+        { type: "step-start" },
+        { type: "text", text: "接下来整理资料" },
+        { type: "step-start" },
+        { type: "reasoning", text: "处理步骤" },
+        { type: "text", text: "整理完毕" },
+        { type: "text", text: "这是总结" },
+      ],
+    };
+    return (
+      <ChatTranscript
+        conversationId="chat"
+        messages={[{ id: "question", role: "user", parts: [{ type: "text", text: "整理资料" }] }, message]}
+        status={status === "streaming" ? "streaming" : "ready"}
+        loading={false}
+        branches={[]}
+      />
+    );
+  }
+  const view = renderTranscript(transcript("streaming"));
+  expect(screen.queryByRole("button", { name: /执行过程/ })).toBeNull();
+  expect(screen.getByText("先查看目录")).toBeTruthy();
+  for (const status of ["failed", "cancelled"] as const) {
+    view.rerender(transcript(status));
+    const disclosure = screen.getByRole("button", { name: /执行过程/ });
+    expect(disclosure.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("先查看目录")).toBeNull();
+    expect(screen.getByText("整理完毕")).toBeTruthy();
+    const notice = screen.getByText(status === "failed" ? /本次生成失败/ : /本次生成已停止/);
+    fireEvent.click(disclosure);
+    expect(screen.getByText("先查看目录")).toBeTruthy();
+    expect(notice.isConnected).toBe(true);
+    fireEvent.click(disclosure);
+  }
+  view.rerender(transcript("completed"));
+  const toggle = await screen.findByRole("button", { name: /执行过程/ });
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.getAllByText(/用时 1 分 5 秒/)).toHaveLength(1);
+  expect(screen.getByText("整理资料")).toBeTruthy();
+  const finalAnswer = screen.getByText("整理完毕");
+  expect(screen.getByText("这是总结")).toBeTruthy();
+  expect(screen.queryByText("先查看目录")).toBeNull();
+  expect(screen.queryByText("接下来整理资料")).toBeNull();
+  expect(screen.queryByText("pwd")).toBeNull();
+  fireEvent.click(toggle);
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  // The measured answer must not be replaced by a shorter tool row and then
+  // regrow on collapse. That clamps a reader near the end to the bottom.
+  expect(screen.getByText("整理完毕")).toBe(finalAnswer);
+  expect(await screen.findByRole("button", { name: /pwd.*已完成/ })).toBeTruthy();
+  expect(screen.getByText("先查看目录")).toBeTruthy();
+  expect(screen.getByText("接下来整理资料")).toBeTruthy();
+  fireEvent.click(toggle);
+  expect(screen.queryByText("先查看目录")).toBeNull();
+  expect(screen.getByText("整理完毕")).toBe(finalAnswer);
+});
+
+test("a tool-heavy reply mounts only the visible virtual rows even when expanded", async () => {
   const assistant: ChatUIMessage = {
     id: "tool-heavy",
+    metadata: { status: "completed" },
     role: "assistant",
     parts: Array.from({ length: 100 }, (_, index) => ({
       type: "dynamic-tool" as const,
@@ -390,6 +463,9 @@ test("a tool-heavy reply mounts only the visible virtual rows", async () => {
     />,
   );
 
+  const toggle = await screen.findByRole("button", { name: /执行过程/ });
+  expect(screen.queryByRole("button", { name: /read_0/ })).toBeNull();
+  fireEvent.click(toggle);
   expect(await screen.findByRole("button", { name: /read_0/ })).toBeTruthy();
   expect(view.container.querySelectorAll("[data-index]").length).toBeLessThan(20);
   expect(screen.queryByRole("button", { name: /read_99/ })).toBeNull();

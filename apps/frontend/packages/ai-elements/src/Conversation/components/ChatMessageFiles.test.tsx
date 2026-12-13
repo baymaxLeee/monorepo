@@ -49,6 +49,26 @@ const image = file("generated-media/turn/images/composition.png", "a", "image/pn
 const video = file("generated-media/turn/video/animation.mp4", "b", "video/mp4");
 const report = file("/workspace/work/tool_test/tool_test_report.md", "c");
 
+test("a file linked only in a folded step stays available, including turns with no final prose", () => {
+  const onOpenFile = vi.fn();
+  const parts: ChatUIMessage["parts"] = [
+    text("准备写入 [进度文件](/workspace/work/tool_test/tool_test_report.md)"),
+    report,
+    { type: "step-start" },
+  ];
+  render(
+    reply(parts, { onOpenFile, message: { id: "reply", role: "assistant", metadata: { status: "completed" }, parts } }),
+  );
+  const toggle = screen.getByRole("button", { name: /执行过程/ });
+  expect(screen.queryByText(/准备写入/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "打开文件 tool_test_report.md" }));
+  expect(onOpenFile).toHaveBeenCalledWith(report.id);
+  fireEvent.click(toggle);
+  expect(screen.getByText(/准备写入/)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "打开文件 进度文件" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "打开文件 tool_test_report.md" })).toBeNull();
+});
+
 test("desktop media links and a written path open from the assistant prose, with no duplicate tool-side tags", () => {
   const onOpenWorkspaceFile = vi.fn();
   const record = file(".tool-test/tool-capabilities.txt", "d", "text/plain");

@@ -111,6 +111,8 @@ flowchart LR
 
 `text-start/delta/end`、`reasoning-start/delta/end`、工具输入/输出 chunk、 `start-step/finish-step`、`start/finish`、`error/abort`、`message-metadata` 是流事件；由 SDK 归并为消息和状态，不能要求每个事件都落成一个持久化 part。SSE 的 `[DONE]` 是传输结束标记，不是业务成功证明。
 
+App 和 Web 的主会话在 `metadata.status` 为 `completed`、`failed` 或 `cancelled` 且工具均已结束时收起 Turn 的中间过程。失败或停止提示独立于过程显示。保留最后一个步骤、工具调用或轮内补充之后的全部正文，以及独立的交付文件。文件引用按当前可见的正文匹配，收起时仍补列只在中间说明中引用的产物。用时来自 `metadata.durationMs`。展开沿用原始 parts 顺序和调用身份。开关只改变视图，不写回消息或触发续跑。
+
 渲染器对原生联合类型做穷尽处理。`custom`、`step-start` 的“不展示”是明确规则；不能通过默认 `return null` 隐藏新增的文件、工具或引用类型。需要诊断的信息进入按需展开的界面，不默认倾倒 provider metadata。
 
 ### 5.2 三层校验

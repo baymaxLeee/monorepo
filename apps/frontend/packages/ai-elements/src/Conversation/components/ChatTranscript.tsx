@@ -7,6 +7,7 @@ import { useTranscriptHistory, type TranscriptPage } from "../hooks/useTranscrip
 import type { ChatUIMessage } from "../lib/chat-message";
 import { ChatMessageView, type ChatMessageViewProps } from "./ChatMessageView";
 import { createTranscriptIndex, type TranscriptRow } from "./transcript-rows";
+import { useExpandedTurns } from "./turn-parts";
 
 export type ChatTranscriptHandle = { scrollToEnd: () => void };
 
@@ -98,6 +99,7 @@ const VirtualTranscriptRow = memo(function VirtualTranscriptRow({
           {...messageProps}
           message={row.message}
           partIndex={row.partIndex}
+          expanded={row.expanded}
           showHeader={row.showHeader}
           showFooter={row.showFooter}
         />
@@ -129,14 +131,16 @@ export const ChatTranscript = memo(function ChatTranscript({
     [branches, history.branches],
   );
   const projectRows = useMemo(() => createTranscriptIndex(), []);
+  const { opened, toggle } = useExpandedTurns(conversationId);
   const showPending = busy && !runtimeFeedback;
   const rows = useMemo(
-    () => projectRows(history.messages, messages, { busy: showPending, loading, footer: Boolean(footer) }),
-    [projectRows, history.messages, messages, showPending, loading, footer],
+    () => projectRows(history.messages, messages, { busy: showPending, loading, footer: Boolean(footer), opened }),
+    [projectRows, history.messages, messages, showPending, loading, footer, opened],
   );
   const viewportRef = useRef<HTMLDivElement>(null);
   const lastScrollTopRef = useRef(0);
-  const [position, setPosition] = useState<"end" | "expanding" | "away">("end");
+  const [atEnd, setAtEnd] = useState(true);
+  const [readingDetails, setReadingDetails] = useState(false);
   const virtualizer = useVirtualizer({
     count: rows.count,
     getScrollElement: () => viewportRef.current,
@@ -160,18 +164,17 @@ export const ChatTranscript = memo(function ChatTranscript({
         callback(rect.width || rect.height ? rect : { width: 768, height: 800 });
         if (follow) instance.scrollToEnd({ behavior: "instant" });
       }),
-    // A disclosure grows below the reader's pointer. End anchoring would
-    // otherwise push the clicked header offscreen on every resize frame.
-    anchorTo: position === "expanding" ? "start" : "end",
+    // Both opening and closing a disclosure resize content below the reader.
+    // Neither is an appended message or a request to follow the end.
+    // A height transition can cross the end threshold on several consecutive
+    // frames. Measurement alone must not resume end anchoring mid-transition.
+    anchorTo: readingDetails ? "start" : "end",
     followOnAppend: "instant",
     scrollEndThreshold: 80,
     paddingStart: 24,
     overscan: 6,
     directDomUpdates: true,
-    onChange: (instance) => {
-      const atEnd = instance.isAtEnd();
-      setPosition((current) => (!atEnd ? "away" : current === "expanding" ? current : "end"));
-    },
+    onChange: (instance) => setAtEnd(instance.isAtEnd()),
   });
   useImperativeHandle(scrollRef, () => ({ scrollToEnd: () => virtualizer.scrollToEnd({ behavior: "instant" }) }), [
     virtualizer,
@@ -189,19 +192,16 @@ export const ChatTranscript = memo(function ChatTranscript({
         tabIndex={0}
         className="scrollbar-none size-full min-h-0 min-w-0 overflow-y-auto overscroll-contain [overflow-anchor:none] outline-none forced-colors:focus-visible:outline-2 forced-colors:focus-visible:-outline-offset-2"
         onClickCapture={(event) => {
-          if (position !== "end" || !(event.target instanceof Element)) return;
-          if (
-            !event.target.closest('button[aria-expanded="false"]:not([aria-haspopup]), details:not([open]) > summary')
-          )
-            return;
+          if (!(event.target instanceof Element)) return;
+          if (!event.target.closest("button[aria-expanded]:not([aria-haspopup]), details > summary")) return;
           virtualizer.cancelScroll();
-          setPosition("expanding");
+          setReadingDetails(true);
         }}
         onBlurCapture={() => {
-          if (position === "expanding") setPosition(virtualizer.isAtEnd() ? "end" : "away");
+          setReadingDetails(false);
         }}
         onScroll={(event) => {
-          if (position === "expanding") setPosition(virtualizer.isAtEnd() ? "end" : "away");
+          setReadingDetails(false);
           const top = event.currentTarget.scrollTop;
           const movingUp = top < lastScrollTopRef.current;
           lastScrollTopRef.current = top;
@@ -226,6 +226,7 @@ export const ChatTranscript = memo(function ChatTranscript({
                 row={row}
                 footer={row.kind === "footer" ? footer : undefined}
                 {...messageProps}
+                onToggleTurn={toggle}
                 conversationId={conversationId}
                 failureInComposer={
                   runtimeFeedback === "failure" &&
@@ -267,7 +268,7 @@ export const ChatTranscript = memo(function ChatTranscript({
           )}
         </div>
       )}
-      {position === "away" && (
+      {!atEnd && (
         <Button
           type="button"
           size="sm"

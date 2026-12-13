@@ -14,6 +14,7 @@ import {
 import { type MessageRating, type MessageBranchGroup } from "@repo/api/chat";
 import { Button, Spinner } from "@repo/design-system";
 import { Textarea } from "@repo/design-system/shadcn/textarea";
+import { TraceCollapsible, TraceCollapsibleTrigger } from "@repo/design-system/shadcn/trace";
 import { cn } from "@repo/shared";
 import { isFileUIPart, isReasoningFileUIPart, isToolUIPart } from "ai";
 import {
@@ -37,7 +38,7 @@ import { ChatCheckpoint } from "./ChatCheckpoint";
 import { Sources } from "./ChatCitedResponse";
 import { UnreferencedFiles, type MessageFileHost } from "./ChatFileTag";
 import { ChatMessagePart, openMessageImage, type MessageImage } from "./ChatMessagePart";
-import { visibleMessageParts } from "./ChatPlanState";
+import { turnParts } from "./turn-parts";
 
 const StableSources = memo(
   function StableSources({
@@ -58,6 +59,8 @@ const StableSources = memo(
 export interface ChatMessageViewProps extends MessageFileHost {
   message: ChatUIMessage;
   partIndex?: number;
+  expanded?: boolean;
+  onToggleTurn?: (id: string) => void;
   showHeader?: boolean;
   showFooter?: boolean;
   failureInComposer?: boolean;
@@ -81,6 +84,8 @@ export interface ChatMessageViewProps extends MessageFileHost {
 export const ChatMessageView = memo(function ChatMessageView({
   message,
   partIndex,
+  expanded,
+  onToggleTurn,
   showHeader = true,
   showFooter = true,
   failureInComposer,
@@ -133,10 +138,15 @@ export const ChatMessageView = memo(function ChatMessageView({
   const copyResetRef = useRef<number | null>(null);
 
   const projection = messageViewProjection(message);
-  const { imageRefs, sources, visibleParts, files } = projection;
+  const { imageRefs, sources, files } = projection;
+  const { visible, summary, answer } = turnParts(message);
+  const [openTurn, setOpenTurn] = useState<string>();
+  const open = expanded ?? openTurn === message.id;
+  const collapsed = summary && !open && (showHeader || onToggleTurn !== undefined);
+  const visibleParts = collapsed ? summary : visible;
   const text =
     showFooter && !streaming
-      ? message.parts
+      ? answer
           .filter((part) => part.type === "text")
           .map((part) => part.text)
           .join("\n")
@@ -164,7 +174,24 @@ export const ChatMessageView = memo(function ChatMessageView({
               isUser ? "block leading-6 pointer-coarse:text-base pointer-coarse:leading-6" : "w-full space-y-3",
             )}
           >
-            {showHeader && message.role === "assistant" && <TurnDuration durationMs={message.metadata?.durationMs} />}
+            {showHeader &&
+              message.role === "assistant" &&
+              (summary ? (
+                <TraceCollapsible
+                  open={open}
+                  onOpenChange={(next) => {
+                    if (onToggleTurn) onToggleTurn(message.id);
+                    else setOpenTurn(next ? message.id : undefined);
+                  }}
+                >
+                  <TraceCollapsibleTrigger className="type-label min-h-6 gap-2 pointer-coarse:min-h-11">
+                    执行过程
+                    <TurnDuration durationMs={message.metadata?.durationMs} />
+                  </TraceCollapsibleTrigger>
+                </TraceCollapsible>
+              ) : (
+                <TurnDuration durationMs={message.metadata?.durationMs} />
+              ))}
             {isUser && delegatedParentSessionId && <span className="sr-only">主 Agent</span>}
             {(partIndex === undefined ? visibleParts : [visibleParts[partIndex]]).map((part, offset) => {
               const index = partIndex ?? offset;
@@ -203,7 +230,7 @@ export const ChatMessageView = memo(function ChatMessageView({
             })}
             {!isUser && (showFooter || partIndex === undefined) && files.items.length > 0 && (
               <UnreferencedFiles
-                parts={message.parts}
+                parts={collapsed ? answer : message.parts}
                 files={files}
                 actions={{
                   workspaceRoot,
@@ -449,8 +476,11 @@ function sameMessageViewProps(previous: ChatMessageViewProps, next: ChatMessageV
     return false;
   const a = messageViewProjection(before);
   const b = messageViewProjection(after);
-  const previousPart = a.visibleParts[index];
-  const nextPart = b.visibleParts[index];
+  const left = turnParts(before);
+  const right = turnParts(after);
+  if (Boolean(left.summary) !== Boolean(right.summary)) return false;
+  const previousPart = left.visible[index];
+  const nextPart = right.visible[index];
   return Boolean(
     previousPart &&
     nextPart &&
@@ -462,7 +492,6 @@ function sameMessageViewProps(previous: ChatMessageViewProps, next: ChatMessageV
 }
 
 type MessageViewProjection = {
-  visibleParts: ReturnType<typeof visibleMessageParts>;
   files: MessageFiles;
   sources: SourceItem[];
   imageRefs: MessageImage[];
@@ -475,7 +504,6 @@ function messageViewProjection(message: ChatUIMessage): MessageViewProjection {
   if (cached) return cached;
   const urls = new Set<string>();
   const projection: MessageViewProjection = {
-    visibleParts: visibleMessageParts(message.parts),
     files: indexMessageFiles(message.parts),
     sources: message.parts.flatMap((part): SourceItem[] => {
       if (part.type === "source-document") return [part];
@@ -520,7 +548,9 @@ function messageViewProjection(message: ChatUIMessage): MessageViewProjection {
 
 function TurnDuration({ durationMs }: { durationMs?: number }) {
   if (durationMs === undefined || !Number.isSafeInteger(durationMs) || durationMs < 0) return null;
-  return <p className="type-caption text-muted-foreground tabular-nums">用时 {formatTurnDuration(durationMs)}</p>;
+  return (
+    <span className="type-label block text-muted-foreground tabular-nums">用时 {formatTurnDuration(durationMs)}</span>
+  );
 }
 
 function formatTurnDuration(durationMs: number): string {
