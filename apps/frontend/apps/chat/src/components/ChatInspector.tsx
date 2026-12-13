@@ -1,5 +1,5 @@
 import { Spinner } from "@repo/design-system";
-import { getDesktopBridge } from "@repo/runtime/desktop";
+import { getDesktopBridge } from "@repo/shared/desktop";
 import { lazy, memo, Suspense } from "react";
 
 import type { LocalArtifact } from "../stores/useLocalArtifact";

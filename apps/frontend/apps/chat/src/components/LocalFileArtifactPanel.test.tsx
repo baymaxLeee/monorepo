@@ -1,4 +1,4 @@
-import type { DesktopBridge } from "@repo/runtime/desktop";
+import type { DesktopBridge } from "@repo/shared/desktop";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createMemoryRouter, Link, RouterProvider } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";

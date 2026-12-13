@@ -1,6 +1,6 @@
 import type { SourceItem } from "@repo/ai-elements";
 import { authorizeDocumentDelivery } from "@repo/api/knowledge";
-import { getDesktopBridge } from "@repo/runtime/desktop";
+import { getDesktopBridge } from "@repo/shared/desktop";
 import { useCallback } from "react";
 
 export function useSourceAction(_conversationId: string) {

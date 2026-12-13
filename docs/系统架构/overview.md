@@ -1,11 +1,11 @@
 # 当前系统架构
 
 Web 请求从 Platform 经过 Gateway 进入产品服务。以对话为例，Chat 校验会话权限，
-将产品 conversation 映射到云端 Runtime Session，代理消息流和取消请求。桌面本地
-执行由 Electron utility process 承载，与云端共用 Runtime 内核。本地 journal 使用 SQLite，云端 journal 使用 Runtime PostgreSQL。Chat 单独保存产品会话及其创建、分叉、删除意图。[会话边界](../ADR/session-runtime.md#session-与-chat-边界)
+将产品 conversation 映射到云端 Runtime Session，代理消息流和取消请求。Desktop 与 CLI 通过[本地 App Server](../ADR/local-app-server.md)执行本地会话，与云端共用 Runtime 内核。本地 journal 使用 SQLite，云端 journal 使用 Runtime PostgreSQL。Chat 单独保存产品会话及其创建、分叉、删除意图。[会话边界](../ADR/session-runtime.md#session-与-chat-边界)
 
 | 查什么 | 事实源 |
 |---|---|
+| CLI、Desktop App 和云端服务如何划分 | [产品矩阵与资源边界](../ADR/client-resource-boundaries.md) |
 | 谁拥有资源、授权和持久状态 | [业务资源与所有权](../领域模型/index.md) |
 | 服务有哪些出站依赖、使用 HTTP 还是 RPC、持有哪些数据库 | [服务清单](../../services.yaml) |
 | 哪些内部接口使用 gRPC、哪些保留 HTTP、SSE 或 MCP | [内部 API 传输决策](../ADR/inner-api-transport.md) |

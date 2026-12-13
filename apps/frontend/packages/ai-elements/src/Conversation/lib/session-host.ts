@@ -1,4 +1,4 @@
-import type { DesktopBridge } from "@repo/runtime/desktop";
+import type { DesktopBridge } from "@repo/shared/desktop";
 import { createContext } from "react";
 
 import type { SubmitInteractionResponse } from "../hooks/useInteractionResponseController";

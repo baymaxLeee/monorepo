@@ -1,0 +1,213 @@
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+import type { LocalEvent, LocalSessionPage, LocalSessionSnapshot, LocalStream } from "@repo/local-agent-runtime/bridge";
+import { LocalClient } from "@repo/local-agent-runtime/client";
+import { holdRuntimeDirectory } from "@repo/local-agent-runtime/home";
+import { expect, it } from "vitest";
+
+const bundle = resolve(import.meta.dirname, "../dist");
+const expiresAt = "2099-01-01T00:00:00Z";
+
+it.skipIf(process.platform !== "darwin")(
+  "standalone CLI and a second client share admission, projection, cancellation and durable history",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "local-clients-"));
+    const home = join(root, "state");
+    const workspace = join(root, "project");
+    await mkdir(workspace);
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let calls = 0;
+    const server = createServer(async (req, res) => {
+      const user = {
+        id: req.headers.authorization === "Bearer other" ? "user-b" : "user-a",
+        activeWorkspace: { tenantId: "test", workspaceId: "workspace", status: "active" },
+      };
+      const json = (value: unknown) => res.end(JSON.stringify(value));
+      res.setHeader("content-type", "application/json");
+      if (req.url === "/api/iam-server/login") {
+        let input = "";
+        for await (const chunk of req) input += chunk;
+        if (JSON.stringify(JSON.parse(input)) !== JSON.stringify({ account: "user", password: "testing" }))
+          res.statusCode = 401;
+        json({ accessToken: "cli", expiresAt, user });
+        return;
+      }
+      if (req.headers.authorization === "Bearer rejected") {
+        res.statusCode = 401;
+        res.end();
+        return;
+      }
+      if (req.url === "/api/iam-server/me") {
+        json(user);
+        return;
+      }
+      if (req.url === "/api/chat-server/local-inference/config?provider_id=provider&reasoning_effort=medium") {
+        json({
+          providerId: "provider",
+          providerName: "test",
+          reasoningEffort: "medium",
+          model: "fixture",
+          instructions: "",
+          contextWindow: 100000,
+          maxOutputTokens: 4096,
+        });
+        return;
+      }
+      if (req.url === "/api/chat-server/local-inference/plugins/resolve") {
+        json({
+          schemaVersion: 1,
+          snapshotId: "empty",
+          snapshotDigest: "sha256:" + "0".repeat(64),
+          workspaceRevision: 1,
+          tenantId: "test",
+          workspaceId: "workspace",
+          resolvedAt: "2026-01-01T00:00:00.000Z",
+          plugins: [],
+          connectionGrants: [],
+        });
+        return;
+      }
+      if (req.url === "/api/chat-server/local-inference/stream") {
+        req.resume();
+        ++calls;
+        res.setHeader("content-type", "application/x-ndjson");
+        const send = (part: unknown) => res.write(JSON.stringify(part) + "\n");
+        send({ type: "stream-start", warnings: [] });
+        send({ type: "text-start", id: "text" });
+        send({ type: "text-delta", id: "text", delta: "开始" });
+        if (calls === 1) {
+          entered.resolve();
+          await release.promise;
+        }
+        if (calls === 2) return;
+        send({ type: "text-delta", id: "text", delta: "完成" });
+        send({ type: "text-end", id: "text" });
+        send({
+          type: "finish",
+          finishReason: { unified: "stop", raw: "stop" },
+          usage: {
+            inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
+            outputTokens: { total: 5, text: 5, reasoning: 0 },
+          },
+        });
+        res.end();
+        return;
+      }
+      res.statusCode = 404;
+      res.end();
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("missing test address");
+    const origin = "http://127.0.0.1:" + address.port;
+    const clients = new Set<LocalClient>();
+    const events: LocalEvent[] = [];
+    const open = async (accessToken: string) => {
+      const conn = await LocalClient.open(bundle, home, { origin, accessToken, expiresAt }, (e) => events.push(e));
+      clients.add(conn);
+      return conn;
+    };
+    function cli(...args: string[]) {
+      const proc = spawn(
+        join(bundle, "baymax"),
+        [...args, "--account", "user", "--origin", origin, "--password-stdin"],
+        { cwd: root, env: { MONOREPO_AGENT_HOME: home, PATH: "/usr/bin:/bin" }, timeout: 12_000 },
+      );
+      let stdout = "",
+        stderr = "";
+      proc.stdout.setEncoding("utf8").on("data", (s) => {
+        stdout += s;
+      });
+      proc.stderr.setEncoding("utf8").on("data", (s) => {
+        stderr += s;
+      });
+      const done = once(proc, "close").then(([code]) => ({ code, stdout, stderr }));
+      proc.stdin.end("testing\n");
+      return { proc, done, read: () => stdout };
+    }
+    const execute = cli("exec", "--workspace", "project", "--provider", "provider", "hello");
+    try {
+      await Promise.race([
+        entered.promise,
+        execute.done.then((result) => {
+          throw new Error(JSON.stringify(result));
+        }),
+      ]);
+      await expect.poll(execute.read).toBe("开始");
+      const [app, peer, other] = await Promise.all([open("app"), open("peer"), open("other")]);
+      await expect(open("rejected")).rejects.toThrow("登录");
+      expect(() => holdRuntimeDirectory(home)).toThrow("占用");
+      expect((await other.call<LocalSessionPage>("list", {})).items).toHaveLength(0);
+      const { items } = await app.call<LocalSessionPage>("list", {});
+      expect(items).toHaveLength(1);
+      expect(items[0]!.workspace).toBe(await realpath(workspace));
+      const id = items[0]!.id;
+      await expect(other.call("get", { id })).rejects.toThrow();
+      const [first, second] = await Promise.all([
+        app.call<LocalStream>("openStream", id),
+        peer.call<LocalStream>("openStream", id),
+      ]);
+      expect(first.segment?.chunks).toContainEqual(expect.objectContaining({ type: "text-delta", delta: "开始" }));
+      expect(second.segment?.id).toBe(first.segment?.id);
+      expect(first.sessionSnapshot.status).toBe("running");
+      await expect(
+        app.call("send", { id, messageId: randomUUID(), parts: [{ type: "text", text: "race" }] }),
+      ).rejects.toThrow("执行");
+      await expect(peer.call("stop", { id, expectedTurnId: randomUUID() })).rejects.toThrow("轮次");
+      await peer.close();
+      release.resolve();
+      const result = await execute.done;
+      expect(result).toMatchObject({ code: 0, stdout: "开始完成\n" });
+      expect(result.stderr).toContain(id);
+      expect(
+        events.some(
+          (e) =>
+            e.type === "stream" &&
+            e.segmentId === first.segment?.id &&
+            e.chunk?.type === "text-delta" &&
+            e.chunk.delta === "完成",
+        ),
+      ).toBe(true);
+      expect(calls).toBe(1);
+      const next = await app.call("send", { id, messageId: randomUUID(), parts: [{ type: "text", text: "again" }] });
+      expect(next).not.toBe(first.segment?.id);
+      await expect.poll(() => calls).toBe(2);
+      const live = await app.call<LocalSessionSnapshot>("get", { id });
+      const stale = await cli("stop", id, "--turn", first.sessionSnapshot.turnId!).done;
+      expect(stale.code).toBe(1);
+      expect((await app.call<LocalSessionSnapshot>("get", { id })).status).toBe("running");
+      expect((await cli("stop", id, "--turn", live.turnId!).done).code).toBe(0);
+      expect((await app.call<LocalSessionSnapshot>("get", { id })).status).toBe("cancelled");
+      await Promise.all([other.close(), app.close()]);
+      const list = await cli("list").done;
+      expect(list.code).toBe(0);
+      expect(list.stdout).toContain(id);
+      const resumed = await cli("resume", id).done;
+      expect(resumed.code).toBe(0);
+      expect(resumed.stderr).toContain("项目 " + (await realpath(workspace)));
+      expect((await cli("resume", id, "--workspace", ".").done).code).toBe(1);
+      expect((await cli("exec", "--workspace", "", "--provider", "provider", "hello").done).code).toBe(1);
+      expect(calls).toBe(2);
+      const local = await cli("exec", "--provider", "provider", "hello").done;
+      expect(local).toMatchObject({ code: 0, stdout: "开始完成\n" });
+      expect((await cli("list").done).stdout).toContain("\t" + (await realpath(root)) + "\n");
+      expect(calls).toBe(3);
+    } finally {
+      release.resolve();
+      if (execute.proc.exitCode === null) execute.proc.kill();
+      await Promise.allSettled([...clients].map((conn) => conn.close()));
+      server.closeAllConnections();
+      server.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  25_000,
+);

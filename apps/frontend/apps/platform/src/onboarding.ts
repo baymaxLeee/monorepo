@@ -1,4 +1,4 @@
-import type { PlatformMembership, PlatformUser } from "@repo/runtime";
+import type { PlatformMembership, PlatformUser } from "@repo/shared/platform";
 
 export const SUPER_ADMIN = "super_admin";
 

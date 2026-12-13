@@ -1,4 +1,3 @@
-import type { DelegatedTaskStreamFrame } from "@repo/agent-runtime";
 import type { UIMessage, UIMessageChunk } from "ai";
 
 export type LocalReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
@@ -142,6 +141,14 @@ export interface LocalStream {
   sessionSnapshot: LocalSessionSnapshot;
   segment: { id: string; chunks: UIMessageChunk[]; nextIndex: number } | null;
 }
+export interface DelegatedTaskStreamFrame {
+  readonly childSessionId: string;
+  readonly cursor: number;
+  readonly status: "working" | "idle" | "ended";
+  readonly latestTurnOutcome?: "completed" | "failed" | "cancelled";
+  readonly messages: UIMessage[];
+  readonly interactionBindings: LocalInteractionBinding[];
+}
 export interface LocalDelegatedTaskStream {
   subscriptionId: string;
   frame: DelegatedTaskStreamFrame;
@@ -151,7 +158,9 @@ export type LocalSessionState = Omit<
   "messages" | "branches" | "historyCursor" | "interactionBindings"
 >;
 
-export type DesktopEvent =
+export type LocalEvent =
+  | { type: "session-changed"; sessionId: string }
+  | { type: "session-removed"; sessionId: string }
   | { type: "stream"; sessionId: string; segmentId: string; index: number; chunk: UIMessageChunk | null }
   | { type: "delegated-task-stream"; subscriptionId: string; frame: DelegatedTaskStreamFrame | null }
   | { type: "session-updated"; sessionSnapshot: LocalSessionState }
@@ -159,27 +168,7 @@ export type DesktopEvent =
   | { type: "runtime-ready" }
   | { type: "runtime-error"; message: string };
 
-// Only these capabilities cross preload. No arbitrary channel, path grant,
-// process spawn, fetch URL or provider credential is exposed to page code.
-export interface DesktopBridge {
-  readonly version: 15;
-  info(): Promise<{ platform: string; localAvailable: boolean; origin: string }>;
-  bindSession(accessToken: string, expiresAt: string): Promise<void>;
-  clearSession(): Promise<void>;
-  refreshSession(): Promise<unknown>;
-  listLocalPlugins(): Promise<InstalledLocalPlugin[]>;
-  importLocalPlugin(): Promise<InstalledLocalPlugin | null>;
-  listSessions(query?: SessionListQuery): Promise<LocalSessionPage>;
-  listProjects(): Promise<string[]>;
-  selectWorkspace(): Promise<string | null>;
-  createSession(
-    workspace: string,
-    providerId: string,
-    reasoningEffort: LocalReasoningEffort,
-    authorizationMode: LocalAuthorizationMode,
-    pluginActivations: LocalPluginActivation[],
-  ): Promise<LocalSessionSnapshot>;
-  referenceFile(id: string, file: File): Promise<string>;
+export interface LocalSessionCommands {
   openDelegatedTaskStream(
     sessionId: string,
     taskId: string,
@@ -225,10 +214,33 @@ export interface DesktopBridge {
   ): Promise<{ admission: "accepted" | "duplicate"; turnId: string }>;
   setAuthorizationMode(id: string, authorizationMode: LocalAuthorizationMode): Promise<void>;
   setModelBinding(id: string, providerId: string, reasoningEffort: LocalReasoningEffort): Promise<void>;
-  stop(id: string): Promise<void>;
+  stop(id: string, expectedTurnId: string): Promise<void>;
+}
+
+// Only these capabilities cross preload. No arbitrary channel, path grant,
+// process spawn, fetch URL or provider credential is exposed to page code.
+export interface DesktopBridge extends LocalSessionCommands {
+  readonly version: 16;
+  info(): Promise<{ platform: string; localAvailable: boolean; origin: string }>;
+  bindSession(accessToken: string, expiresAt: string): Promise<void>;
+  clearSession(): Promise<void>;
+  refreshSession(): Promise<unknown>;
+  listLocalPlugins(): Promise<InstalledLocalPlugin[]>;
+  importLocalPlugin(): Promise<InstalledLocalPlugin | null>;
+  listSessions(query?: SessionListQuery): Promise<LocalSessionPage>;
+  listProjects(): Promise<string[]>;
+  selectWorkspace(): Promise<string | null>;
+  createSession(
+    workspace: string,
+    providerId: string,
+    reasoningEffort: LocalReasoningEffort,
+    authorizationMode: LocalAuthorizationMode,
+    pluginActivations: LocalPluginActivation[],
+  ): Promise<LocalSessionSnapshot>;
+  referenceFile(id: string, file: File): Promise<string>;
   removeSession(id: string): Promise<boolean>;
   listFiles(id: string, path: string): Promise<LocalDirectoryEntry[]>;
   readFile(id: string, path: string): Promise<LocalFile>;
   writeFile(id: string, path: string, content: string, expectedHash: string | null): Promise<{ hash: string }>;
-  subscribe(listener: (event: DesktopEvent) => void): () => void;
+  subscribe(listener: (event: LocalEvent) => void): () => void;
 }

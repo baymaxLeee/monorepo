@@ -78,7 +78,7 @@ test("VPS mode passes the selected root URL to Electron without starting local d
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(readFileSync(path.join(directory, "args"), "utf8").trim().split("\n"), [
       "--dir",
-      "apps/frontend/apps/desktop",
+      "apps/desktop",
       "launch",
       "--platform-url=http://vps.test:8080/",
       "--allow-http",

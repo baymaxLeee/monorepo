@@ -7,7 +7,7 @@ import {
   PageHeaderContent,
   PageTitle,
 } from "@repo/design-system";
-import { usePlatformStore } from "@repo/runtime";
+import { usePlatformStore } from "@repo/shared/platform";
 import { Link } from "react-router-dom";
 
 function NotFoundPage() {

@@ -30,7 +30,7 @@ export function selectTargets(targets, selection) {
   const selected = targets.filter(
     (target) =>
       target.id === selection ||
-      (["backend", "frontend", "shared"].includes(selection) && target.id.startsWith(`${selection}/`)),
+      (["backend", "client", "frontend", "shared"].includes(selection) && target.id.startsWith(`${selection}/`)),
   );
   if (!selected.length) throw new Error(`Unknown test target: ${selection}. Run just test-list.`);
   return selected;

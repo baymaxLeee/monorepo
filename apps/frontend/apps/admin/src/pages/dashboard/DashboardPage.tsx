@@ -11,8 +11,8 @@ import {
   PageHeaderContent,
   PageTitle,
 } from "@repo/design-system";
-import { usePlatformStore } from "@repo/runtime";
 import { getErrorMessage } from "@repo/shared";
+import { usePlatformStore } from "@repo/shared/platform";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { DashboardContent } from "./DashboardContent";

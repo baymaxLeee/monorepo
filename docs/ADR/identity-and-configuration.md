@@ -33,7 +33,7 @@ attempt binding；它的 API、数据库、恢复 envelope 和 plugin context �
 Promise 只保存在 Platform 模块内存。页面不得直接调用生成 IAM 登录/退出/切换
 操作而绕过会话提交或清理。普通身份查询仍使用生成客户端。
 
-`@repo/runtime` 只保存 Platform 注册的鉴权能力入口，不保存凭据、刷新任务或
+`@repo/shared/platform` 只保存 Platform 注册的鉴权能力入口，不保存凭据、刷新任务或
 IAM 请求实现。按应用打包的 `@repo/api` 通过该入口获取请求凭证和请求刷新，
 Chat 用户菜单也通过它请求退出与切换 workspace，避免跨应用源码依赖。
 不得通过 localStorage/sessionStorage 持久化 token 来弥补模块隔离。

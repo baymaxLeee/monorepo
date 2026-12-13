@@ -13,7 +13,7 @@ import {
   DropdownMenuTrigger,
 } from "@repo/design-system";
 import { clearUser as clearObservabilityUser } from "@repo/observability";
-import { getPlatformAuth, type PlatformMembership, usePlatformStore } from "@repo/runtime";
+import { getPlatformAuth, type PlatformMembership, usePlatformStore } from "@repo/shared/platform";
 import { BrainIcon, CheckIcon, LogOutIcon, UserIcon } from "lucide-react";
 import { useTheme } from "next-themes";
 import { useNavigate } from "react-router-dom";

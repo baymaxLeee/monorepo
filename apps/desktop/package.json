@@ -1,0 +1,25 @@
+{
+  "name": "desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/main.cjs",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "package": "node scripts/package.mjs",
+    "typecheck": "node node_modules/@typescript/native/bin/tsc -p tsconfig.json",
+    "test": "vitest run",
+    "launch": "node scripts/develop.mjs"
+  },
+  "dependencies": {
+    "@repo/local-agent-runtime": "workspace:*",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@electron/packager": "20.3.0",
+    "@types/node": "^24.0.0",
+    "@typescript/native": "catalog:",
+    "electron": "45.3.1",
+    "vitest": "catalog:"
+  }
+}

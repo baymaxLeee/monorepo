@@ -9,8 +9,8 @@ import {
   PopoverTrigger,
   Progress,
 } from "@repo/design-system";
-import { usePlatformStore } from "@repo/runtime";
 import { getErrorMessage } from "@repo/shared";
+import { usePlatformStore } from "@repo/shared/platform";
 import { useQuery } from "@tanstack/react-query";
 import { GaugeIcon, RefreshCwIcon } from "lucide-react";
 import { useState } from "react";

@@ -1,5 +1,5 @@
 import { initObservability, installWebVitals } from "@repo/observability";
-import { getDesktopBridge } from "@repo/runtime/desktop";
+import { getDesktopBridge } from "@repo/shared/desktop";
 import { createRoot } from "react-dom/client";
 
 import { App } from "./App";

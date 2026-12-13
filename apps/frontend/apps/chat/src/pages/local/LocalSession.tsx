@@ -22,8 +22,8 @@ import { useIdempotentSubmission } from "@repo/ai-elements/conversation/hooks/us
 import { useChatStore } from "@repo/ai-elements/conversation/store/useChatStore";
 import type { PromptInputRef, PromptInputValue } from "@repo/ai-elements/prompt-input";
 import { getLocalInferenceConfig, type GetLocalInferenceConfig200 } from "@repo/api/chat";
-import type { DesktopBridge, LocalSessionSnapshot } from "@repo/runtime/desktop";
 import { getErrorMessage, randomId } from "@repo/shared";
+import type { DesktopBridge, LocalSessionSnapshot } from "@repo/shared/desktop";
 import { getToolName, isToolUIPart } from "ai";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -232,7 +232,7 @@ export function LocalSession({
     };
     const off = bridge.subscribe((event) => {
       if (event.type === "runtime-error") setError(event.message);
-      if (event.type === "runtime-ready") {
+      if (event.type === "runtime-ready" || (event.type === "session-changed" && event.sessionId === initial.id)) {
         setError(null);
         void transport
           .load()
@@ -467,7 +467,8 @@ export function LocalSession({
             onError={setError}
             onStop={() => {
               page?.stop();
-              void bridge.stop(initial.id).catch((cause) => setError(getErrorMessage(cause)));
+              if (state.turnId)
+                void bridge.stop(initial.id, state.turnId).catch((cause) => setError(getErrorMessage(cause)));
             }}
             onSubmit={(value) => void submit(value)}
             footerStartRender={() => (

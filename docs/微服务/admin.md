@@ -43,7 +43,7 @@ Provider 管理 UI 通过 Gateway 转发到 AI Gateway 的 `/api/ai-gateway-serv
 - 平台级用户 token quota、usage/计费事实与余额（→ AI Gateway）
 - 外部模型 HTTP/SSE 调用和协议适配（→ AI Gateway）
 - Agent Turn/Step、prompt、tool loop、取消与恢复（→ Runtime）
-- MCP 执行与 cleanup（→ Runtime / Desktop utility process）
+- MCP 执行与 cleanup（→ Runtime / Local App Server worker）
 
 ## 加密 / 密钥管理
 

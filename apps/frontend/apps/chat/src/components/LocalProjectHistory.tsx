@@ -1,5 +1,5 @@
 import { Button } from "@repo/design-system";
-import type { DesktopBridge, LocalSessionSummary, SessionListQuery } from "@repo/runtime/desktop";
+import type { DesktopBridge, LocalSessionSummary, SessionListQuery } from "@repo/shared/desktop";
 import { ChevronDownIcon, FolderClosedIcon, FolderOpenIcon } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 

@@ -22,11 +22,10 @@
   },
   "dependencies": {
     "@repo/observability": "workspace:*",
-    "@repo/runtime": "workspace:*",
+    "@repo/shared": "workspace:*",
     "axios": "^1.13.0"
   },
   "devDependencies": {
-    "@repo/shared": "workspace:*",
     "@typescript/native": "catalog:",
     "orval": "8.13.0",
     "typescript": "catalog:",

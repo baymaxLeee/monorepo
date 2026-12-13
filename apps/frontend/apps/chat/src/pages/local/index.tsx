@@ -1,6 +1,6 @@
 import { Skeleton } from "@repo/design-system";
-import { getDesktopBridge } from "@repo/runtime/desktop";
 import { getErrorMessage } from "@repo/shared";
+import { getDesktopBridge } from "@repo/shared/desktop";
 import { type ReactNode, useEffect, useState } from "react";
 import { Navigate, useNavigate, useParams } from "react-router-dom";
 

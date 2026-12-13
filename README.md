@@ -42,6 +42,7 @@ just test tooling
 | 命令 | 用途 |
 |---|---|
 | `just dev` / `just dev-shell` | 组合开发环境 |
+| `just install-cli` | 构建并安装[本地 CLI](apps/cli/README.md)，随后在任意项目目录运行 `baymax` |
 | `just build [target]` | 全量或指定 app/service/stack 构建 |
 | `just sync` | 从源生成契约与客户端 |
 | `just test <target> [args...]` | 原生 runner，前端包保留 `@repo/` |
@@ -60,8 +61,10 @@ just test tooling
 
 | 目录/文件 | 职责 |
 |---|---|
-| `apps/frontend/apps` | Platform host、业务 remotes 与 Electron 桌面应用 |
-| `apps/frontend/packages` | UI、feature、API、runtime 等公共能力 |
+| `apps/cli`、`apps/desktop` | 独立终端和 Electron 桌面入口 |
+| `packages/agent-runtime`、`packages/local-agent-runtime` | 共享执行内核和本地 App Server |
+| `apps/frontend/apps` | Platform host 与业务 remotes |
+| `apps/frontend/packages` | UI、feature、API 与前端共享状态 |
 | `apps/backend/services` | 自有数据库、运行时和部署边界的服务 |
 | `apps/backend/libs` | 有消费者依据的基础设施能力 |
 | `services.yaml` | 后端组合、binding、端口与数据库 |

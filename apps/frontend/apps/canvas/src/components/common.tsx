@@ -27,7 +27,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@repo/design-system";
-import { usePlatformStore } from "@repo/runtime";
+import { usePlatformStore } from "@repo/shared/platform";
 import { Ellipsis, ImageIcon } from "lucide-react";
 import { useEffect, useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
 

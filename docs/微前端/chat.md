@@ -26,4 +26,4 @@
 
 - 图片和视频 Workflow 只返回内部 Ark 临时 URL；Cloud 在生成工具内写入 active sandbox 并走一次统一 artifact publication，Desktop 原子写入 workspace。URL 不进入会话，文件发布后投影统一文件引用，模型可引用该文件继续生成其他媒体。
 
-普通 CRUD 使用 `@repo/api`；禁止跨 MFE import，跨域通信使用 `@repo/runtime` 事件总线。
+普通 CRUD 使用 `@repo/api`；禁止跨 MFE import，跨域通信使用 `@repo/shared/platform` 事件总线。

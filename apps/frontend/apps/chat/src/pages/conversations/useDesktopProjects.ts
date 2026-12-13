@@ -1,5 +1,5 @@
-import type { DesktopBridge } from "@repo/runtime/desktop";
 import { getErrorMessage } from "@repo/shared";
+import type { DesktopBridge } from "@repo/shared/desktop";
 import { useCallback, useEffect, useState } from "react";
 
 export function useDesktopProjects(bridge: DesktopBridge | null, onError: (message: string | null) => void) {

@@ -1,5 +1,5 @@
 import { attachAxios, type MinimalAxiosInstance } from "@repo/observability";
-import { getPlatformAuth, emit, Events } from "@repo/runtime";
+import { getPlatformAuth, emit, Events } from "@repo/shared/platform";
 import axios, { type AxiosError, type AxiosInstance, type AxiosRequestConfig } from "axios";
 
 declare const process: { env: { API_BASE_URL?: string } } | undefined;

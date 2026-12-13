@@ -85,7 +85,8 @@ function wireContext(root, path, projects) {
 
 export function contextFor(root, input, projects = discoverProjects(root)) {
   const target = projects.find((p) => p.id === input);
-  if (!target && /^(frontend|backend)\//.test(input)) throw new Error(`Unknown target: ${input}. Run just repo-map.`);
+  if (!target && /^(frontend|backend|client|shared)\//.test(input))
+    throw new Error(`Unknown target: ${input}. Run just repo-map.`);
   const path = target?.path ?? input;
   const instructions = instructionChain(root, path);
   const owner = target ?? ownerOf(projects, root, path);

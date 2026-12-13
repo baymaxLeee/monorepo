@@ -163,7 +163,7 @@ try {
   }
 
   console.log(`→ Starting Electron with ${url}`);
-  const args = ["--dir", "apps/frontend/apps/desktop", "launch", `--platform-url=${url}`];
+  const args = ["--dir", "apps/desktop", "launch", `--platform-url=${url}`];
   if (mode === "vps" && parsed.protocol === "http:") args.push("--allow-http");
   desktop = spawn("pnpm", args, { stdio: "inherit", detached: true });
   desktopDone = completion(desktop);

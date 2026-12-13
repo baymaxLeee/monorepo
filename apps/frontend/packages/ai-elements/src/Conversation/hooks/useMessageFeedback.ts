@@ -5,7 +5,7 @@ import {
   type SetMessageFeedbackBody,
   type MessageRating,
 } from "@repo/api/chat";
-import { usePlatformStore } from "@repo/runtime";
+import { usePlatformStore } from "@repo/shared/platform";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useMemo } from "react";
 

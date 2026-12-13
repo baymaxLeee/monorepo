@@ -16,7 +16,6 @@
     "@repo/api": "workspace:*",
     "@repo/design-system": "workspace:*",
     "@repo/observability": "workspace:*",
-    "@repo/runtime": "workspace:*",
     "@repo/shared": "workspace:*",
     "@tanstack/react-query": "catalog:",
     "echarts": "6.1.0",

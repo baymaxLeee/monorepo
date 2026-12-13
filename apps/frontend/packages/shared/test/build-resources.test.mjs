@@ -12,6 +12,16 @@ test("build resources retain the frontend root after package consolidation", () 
   assert.equal(frontendRoot, expected);
 });
 
+test("only the platform host provides cross-app state, auth and events", () => {
+  assert.deepEqual(buildShared("host")["@repo/shared/platform"], { singleton: true, requiredVersion: false });
+  assert.deepEqual(buildShared("remote")["@repo/shared/platform"], {
+    singleton: true,
+    requiredVersion: false,
+    import: false,
+  });
+  assert.equal(buildShared("remote")["@repo/shared/desktop"], undefined);
+});
+
 test("module federation consumers still share the runtime package root", () => {
   assert.deepEqual(buildShared("host")["@repo/shared"], {
     singleton: true,

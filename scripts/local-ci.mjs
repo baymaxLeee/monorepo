@@ -167,7 +167,7 @@ export function codePlan(base, files, root = ROOT) {
   const affected = projects.filter(({ id }) => affectedIds.has(id));
   const frontend = affected.filter(({ area }) => area === "frontend");
   const backend = affected.filter(({ area }) => area === "backend");
-  const shared = affected.filter(({ area }) => area === "shared");
+  const shared = affected.filter(({ area }) => area === "shared" || area === "client");
   const nodeBackend = backend.filter(({ runtime }) => runtime === "node");
   const pythonBackend = backend.filter(({ runtime }) => runtime === "python");
   const goBackend = backend.filter(({ runtime }) => runtime === "go");
@@ -225,7 +225,7 @@ export function codePlan(base, files, root = ROOT) {
   }
   if (shared.length) {
     const changed = changes
-      .filter(({ area, path }) => area === "shared" && existsSync(resolve(root, path)))
+      .filter(({ area, path }) => (area === "shared" || area === "client") && existsSync(resolve(root, path)))
       .map(({ path }) => path);
     const lintFiles = changed.filter((path) => /\.[cm]?[jt]sx?$/.test(path));
     const formatFiles = changed.filter((path) => /\.(?:jsonc?|[cm]?[jt]sx?)$/.test(path));
@@ -287,6 +287,10 @@ export function codePlan(base, files, root = ROOT) {
   }
   for (const { area, id, path } of affected.filter(({ kind }) => kind === "apps" || kind === "services")) {
     const name = path.split("/").at(-1);
+    if (area === "client") {
+      steps.push([`build-${id}`, "just", "build", name]);
+      continue;
+    }
     steps.push([
       `build-${id}`,
       "just",

@@ -4,8 +4,8 @@ import type {
   FileArtifactSaveState,
 } from "@repo/ai-elements/conversation/components/FileArtifactPanel";
 import { registerArtifactNavigationGuard } from "@repo/ai-elements/conversation/store/artifactNavigationGuard";
-import type { DesktopBridge, LocalFile } from "@repo/runtime/desktop";
 import { getErrorMessage } from "@repo/shared";
+import type { DesktopBridge, LocalFile } from "@repo/shared/desktop";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 export function useLocalFileEditor(bridge: DesktopBridge, sessionId: string, path: string) {

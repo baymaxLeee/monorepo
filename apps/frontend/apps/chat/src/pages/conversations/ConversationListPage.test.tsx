@@ -45,7 +45,7 @@ vi.mock("@repo/api/ai-gateway", () => ({ listProviders: mocks.providers }));
 vi.mock("@repo/ai-elements/conversation/lib/upload-conversation-file", () => ({
   uploadConversationFile: mocks.upload,
 }));
-vi.mock("@repo/runtime/desktop", () => {
+vi.mock("@repo/shared/desktop", () => {
   const bridge = {
     createSession: mocks.local,
     info: mocks.info,

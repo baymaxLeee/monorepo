@@ -1,5 +1,5 @@
 import { TooltipProvider } from "@repo/design-system";
-import { usePlatformStore, type PlatformUser } from "@repo/runtime";
+import { usePlatformStore, type PlatformUser } from "@repo/shared/platform";
 import { screen } from "@testing-library/react";
 import { ThemeProvider } from "next-themes";
 import { act } from "react";

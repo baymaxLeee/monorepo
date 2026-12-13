@@ -3,7 +3,7 @@
  *
  * - Tier1 React/Router: singleton (hooks/context/router break if duplicated);
  *   React is strictVersion so an incompatible copy fails loudly, not silently.
- * - Tier2 runtime/shared/observability: cross-MFE runtime identity → singleton.
+ * - Tier2 shared/platform/observability: cross-MFE identity → singleton.
  *   (UI kit `components` + `@repo/api` stay normal deps so each app tree-shakes them.)
  * - Tier3 shared state/notifications: singleton where host-owned React context
  *   or global emitters require one runtime identity.
@@ -61,10 +61,10 @@ const TIER1 = {
   },
 };
 
-// runtime core must singleton
+// Share the platform state and observability instances across remotes.
 const TIER2 = {
   "@repo/shared": { singleton: true, requiredVersion: false },
-  "@repo/runtime": { singleton: true, requiredVersion: false },
+  "@repo/shared/platform": { singleton: true, requiredVersion: false },
   "@repo/observability": { singleton: true, requiredVersion: false },
 };
 

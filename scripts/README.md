@@ -27,7 +27,7 @@ just context scripts/repo.mjs
 just test-affected HEAD frontend --list
 ```
 
-- Use exact target IDs from `repo-map`; frontend packages keep `@repo/`, while root cross-stack packages use `shared/<directory>` IDs.
+- Use exact target IDs from `repo-map`; frontend packages keep `@repo/`, CLI and Electron use `client/cli` and `client/desktop`. Root cross-stack packages use `shared/<directory>` IDs.
   Context also accepts repository paths, including files not yet created.
   For unmapped paths outside discovered projects, follow their directory
   instructions and the returned repository checks.
@@ -41,7 +41,7 @@ just test-affected HEAD frontend --list
   that mention only a concept require a separate [index search](../docs/ADR/README.md).
   `routes` includes an existing service or MFE spec with a matching directory name.
 - `test-affected [base] [scope] [--list]` defaults to `HEAD` and `all`.
-  Scope is `all`, `frontend`, `backend`, `shared` or `tooling`, not an individual target.
+  Scope is `all`, `frontend`, `backend`, `client`, `shared` or `tooling`, not an individual target.
   Supply both positional arguments before `--list`. HEAD includes staged,
   unstaged and untracked changes; use the PR base SHA to include committed work.
   For a single target use `just test frontend/@repo/ai-elements`.

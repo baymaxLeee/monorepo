@@ -20,8 +20,8 @@ import {
   toast,
 } from "@repo/design-system";
 import { setUser as setObservabilityUser } from "@repo/observability";
-import { usePlatformStore } from "@repo/runtime";
 import { getErrorMessage } from "@repo/shared";
+import { usePlatformStore } from "@repo/shared/platform";
 import { useEffect, useRef, useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { Link, useNavigate } from "react-router-dom";

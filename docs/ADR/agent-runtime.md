@@ -6,7 +6,7 @@
 
 ## 决定
 
-[云端 Runtime server](../../apps/backend/services/runtime/src/application/agent/runs/run.ts) 和 [Desktop utility process](../../apps/frontend/apps/desktop/electron/runtime/session-manager.ts) 都通过 [`createSessionRuntime`](../../packages/agent-runtime/src/hosts/fenced/fenced-actor.ts) 绑定当前 Turn 的执行权、工具目录和宿主能力。宿主调用 `run()`。[`runSessionLoop`](../../packages/agent-runtime/src/execution/session/program.ts) 处理跨 Turn 唤醒，[`SessionExecution.runTurnSteps`](../../packages/agent-runtime/src/execution/session/turn.ts) 驱动当前 Turn，[`driveKernel`](../../packages/agent-runtime/src/execution/core/kernel-host.ts) 从已提交的 Session 投影决定下一动作。两端与共享包采用 ES2024 编译基线，由[编译测试](../../scripts/typescript-environments.test.mjs)验证原生数组方法、分组和 Promise API 可用且不引入浏览器全局类型。主循环每个 ModelRun 通过 `executeSessionModelRun` 发起一次 AI SDK 采样。模型签发的本地 Call 各自结算，本批结果齐备后才能进入下一次采样。
+[云端 Runtime server](../../apps/backend/services/runtime/src/application/agent/runs/run.ts) 和 [Local App Server worker](../../packages/local-agent-runtime/src/runtime/session-manager.ts) 都通过 [`createSessionRuntime`](../../packages/agent-runtime/src/hosts/fenced/fenced-actor.ts) 绑定当前 Turn 的执行权、工具目录和宿主能力。宿主调用 `run()`。[`runSessionLoop`](../../packages/agent-runtime/src/execution/session/program.ts) 处理跨 Turn 唤醒，[`SessionExecution.runTurnSteps`](../../packages/agent-runtime/src/execution/session/turn.ts) 驱动当前 Turn，[`driveKernel`](../../packages/agent-runtime/src/execution/core/kernel-host.ts) 从已提交的 Session 投影决定下一动作。两端与共享包采用 ES2024 编译基线，由[编译测试](../../scripts/typescript-environments.test.mjs)验证原生数组方法、分组和 Promise API 可用且不引入浏览器全局类型。主循环每个 ModelRun 通过 `executeSessionModelRun` 发起一次 AI SDK 采样。模型签发的本地 Call 各自结算，本批结果齐备后才能进入下一次采样。
 
 空闲 Session 领取可启动的 Delivery 时创建逻辑 Turn。运行中的纠偏输入、审批响应和子任务回执可以进入已有 Turn。若仍绑定工作区或有运行中的子任务，宿主保持当前 attempt 并等待 journal 推进；其余等待由宿主持久化后交回控制权。
 
@@ -43,13 +43,13 @@ Workflow 只承载 detached durable Job 或工具内部可查询的长任务，�
 
 它不拥有 PostgreSQL、SQLite、Electron API、容器、Seatbelt、Storage、Admin/AI Gateway 查询或产品 tenant。宿主只注入真实能力：
 
-| 边界              | Backend Runtime                             | Desktop utility process                     |
+| 边界              | Backend Runtime                             | Local App Server worker                     |
 | ----------------- | ------------------------------------------- | ------------------------------------------- |
 | Session authority | PostgreSQL journal、lease、attempt fencing  | SQLite journal、local owner claim           |
 | execution         | Cloud execution、workspace、Storage adapter | local execution、selected workspace adapter |
 | model             | 上层签发的冻结 provider capability          | 受信 relay capability                       |
-| persistence       | Runtime repository ports                    | Desktop journal ports                       |
-| observation       | server telemetry、SSE                       | Electron/renderer stream                    |
+| persistence       | Runtime repository ports                    | Local journal ports                       |
+| observation       | server telemetry、SSE                       | Desktop / CLI event stream                    |
 
 Backend 与 Desktop 不得定义第二套 Turn loop、ToolCall 状态机、approval policy、context projector、prompt assembler 或工具 schema。宿主能够拒绝无法实施的 capability，但不能静默改变共享产品工具的语义。
 
@@ -233,7 +233,7 @@ Bash 保持一个模型工具，支持启动、轮询和 stdin；完整 stdout/s
 
 - shared kernel：`packages/agent-runtime`；
 - Cloud host：`apps/backend/services/runtime`；
-- Desktop host：`apps/frontend/apps/desktop/electron/runtime`；
+- 本地宿主位于 `packages/local-agent-runtime/src/runtime`，消费者为 `apps/desktop`、`apps/cli`。
 - product proxy：`apps/backend/services/chat`；
 - UI consumer：`apps/frontend/packages/ai-elements/src/Conversation`，由 Chat 和 Desktop 复用；
 - wire contracts：`schemas/`。

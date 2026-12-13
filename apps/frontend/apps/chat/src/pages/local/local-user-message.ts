@@ -1,5 +1,5 @@
 import type { PromptInputValue } from "@repo/ai-elements/prompt-input";
-import type { LocalUserMessagePart } from "@repo/runtime/desktop";
+import type { LocalUserMessagePart } from "@repo/shared/desktop";
 import type { UIMessage } from "ai";
 
 type LocalPromptMessagePart = Extract<UIMessage["parts"][number], { type: "text" | "file" }>;

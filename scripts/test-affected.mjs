@@ -6,7 +6,7 @@ import { consumersOf } from "./repository.mjs";
 import { discoverTargets, runSelections } from "./test.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const scopes = ["backend", "frontend", "shared", "tooling"];
+const scopes = ["backend", "client", "frontend", "shared", "tooling"];
 
 export function changedFiles(root, base) {
   if (base === "all" || /^0+$/.test(base)) return null;
@@ -39,13 +39,15 @@ export function affectedSelections(files, targets, root, scope = "all") {
     }
     // Documentation changes do not alter executable behavior.
     if (/(^|\/)README\.md$/.test(file) || file.startsWith("docs/")) continue;
-    const area = file.startsWith("apps/frontend/")
-      ? "frontend"
-      : file.startsWith("apps/backend/")
-        ? "backend"
-        : file.startsWith("packages/")
-          ? "shared"
-          : null;
+    const area = /^apps\/(cli|desktop)\//.test(file)
+      ? "client"
+      : file.startsWith("apps/frontend/")
+        ? "frontend"
+        : file.startsWith("apps/backend/")
+          ? "backend"
+          : file.startsWith("packages/")
+            ? "shared"
+            : null;
     if (area) {
       const owner = targets.find((target) => {
         const dir = relative(root, target.dir).split("\\").join("/");

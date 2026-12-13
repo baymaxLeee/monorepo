@@ -1,7 +1,7 @@
-import type { DesktopEvent } from "@repo/runtime/desktop";
+import type { LocalEvent } from "@repo/shared/desktop";
 
 export function localSessionState(
-  sessionSnapshot: Extract<DesktopEvent, { type: "session-updated" }>["sessionSnapshot"],
+  sessionSnapshot: Extract<LocalEvent, { type: "session-updated" }>["sessionSnapshot"],
 ) {
   return {
     title: sessionSnapshot.title,

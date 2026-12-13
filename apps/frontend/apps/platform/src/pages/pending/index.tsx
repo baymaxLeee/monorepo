@@ -22,7 +22,7 @@ import {
   toast,
 } from "@repo/design-system";
 import { clearUser as clearObservabilityUser } from "@repo/observability";
-import { type PlatformUser, usePlatformStore } from "@repo/runtime";
+import { type PlatformUser, usePlatformStore } from "@repo/shared/platform";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useShallow } from "zustand/react/shallow";

@@ -1,0 +1,23 @@
+name: local-clients
+on:
+  pull_request:
+    paths:
+      - "apps/cli/**"
+      - "apps/desktop/**"
+      - "packages/**"
+      - "schemas/desktop/**"
+      - "pnpm-workspace.yaml"
+      - "pnpm-lock.yaml"
+      - ".github/workflows/clients.yml"
+jobs:
+  local-clients:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jdx/mise-action@v2
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @repo/local-agent-runtime --filter cli --filter desktop typecheck
+      - run: pnpm lint:ts packages/local-agent-runtime apps/cli apps/desktop
+      - run: pnpm exec turbo boundaries
+      - run: just test shared/local-agent-runtime
+      - run: just test client

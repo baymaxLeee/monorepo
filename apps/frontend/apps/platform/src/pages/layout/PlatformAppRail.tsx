@@ -1,6 +1,6 @@
 import { buttonVariants, Tooltip, TooltipContent, TooltipTrigger } from "@repo/design-system";
-import { usePlatformStore } from "@repo/runtime";
 import { cn } from "@repo/shared";
+import { usePlatformStore } from "@repo/shared/platform";
 import { BoxesIcon, BrushIcon, Grid2X2Icon, MessageCircleIcon, SettingsIcon, type LucideIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useLocation } from "react-router-dom";

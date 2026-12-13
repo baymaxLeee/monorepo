@@ -3,7 +3,7 @@ import {
   recordPageView,
   setUser as setObservabilityUser,
 } from "@repo/observability";
-import { usePlatformStore } from "@repo/runtime";
+import { usePlatformStore } from "@repo/shared/platform";
 import { useEffect } from "react";
 import { Outlet, useLocation } from "react-router-dom";
 

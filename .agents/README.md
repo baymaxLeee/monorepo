@@ -27,7 +27,7 @@
 ```bash
 just context shared/agent-runtime
 just context backend/runtime
-just context frontend/desktop
+just context client/desktop
 just check-repo
 ```
 

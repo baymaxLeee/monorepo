@@ -1,4 +1,4 @@
-import { usePlatformStore } from "@repo/runtime";
+import { usePlatformStore } from "@repo/shared/platform";
 import { useShallow } from "zustand/react/shallow";
 
 /**

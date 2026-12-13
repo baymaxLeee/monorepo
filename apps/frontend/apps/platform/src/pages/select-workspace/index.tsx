@@ -1,6 +1,6 @@
 import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@repo/design-system";
 import { clearUser as clearObservabilityUser } from "@repo/observability";
-import { usePlatformStore } from "@repo/runtime";
+import { usePlatformStore } from "@repo/shared/platform";
 import { UsersIcon } from "lucide-react";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";

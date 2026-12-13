@@ -11,7 +11,7 @@ architecture. Use root `just` commands and start with `just context <path>`.
   and dynamic remote loader. Each remote owns its relative route tree, local shell,
   state, API use and deploy artifact.
 - MFEs never import one another or read another app's private state. Coordinate
-  through URL state, `@repo/runtime` events or authoritative backend state.
+  through URL state, `@repo/shared/platform` events or authoritative backend state.
 - `turbo.json` tags enforce the dependency direction:
   `app -> feature/ui/data/runtime/util`, `feature -> ui/data/runtime/util`,
   `ui -> ui/util`, `data -> runtime/util`, `runtime -> util`. Nothing depends on
@@ -35,7 +35,7 @@ architecture. Use root `just` commands and start with `just context <path>`.
   owns auth refresh and default error notification. Streaming, blob, redirect and
   other raw protocols use only the narrow runtime helpers owned by that package.
   Do not duplicate global error toasts in business code.
-- Platform owns credentials and registers the auth capability in `@repo/runtime`.
+- Platform owns credentials and registers the auth capability in `@repo/shared/platform`.
   Remotes consume the capability without importing Platform or persisting tokens.
 
 ## UI and build ownership

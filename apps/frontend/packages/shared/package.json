@@ -9,7 +9,9 @@
     ".": "./src/index.ts",
     "./typescript-config": "./typescript-config.json",
     "./mf-shared": "./config/mf-shared.mjs",
-    "./rspack": "./config/rspack.mjs"
+    "./rspack": "./config/rspack.mjs",
+    "./platform": "./src/platform/index.ts",
+    "./desktop": "./src/desktop.ts"
   },
   "scripts": {
     "test": "pnpm --dir ../.. test --project @repo/shared",
@@ -20,10 +22,12 @@
     "clsx": "^2.1.1",
     "css-loader": "^7.1.2",
     "style-loader": "^4.0.0",
-    "tailwind-merge": "^2.6.0"
+    "tailwind-merge": "^2.6.0",
+    "zustand": "catalog:"
   },
   "devDependencies": {
     "@typescript/native": "catalog:",
+    "ai": "catalog:",
     "vitest": "catalog:"
   }
 }

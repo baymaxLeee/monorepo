@@ -138,6 +138,7 @@ function affectedByFile(file) {
 
 function isReleaseOnly(file) {
   return (
+    projects.some(({ area, path }) => (area === "client" || area === "shared") && matches(file, path)) ||
     matches(file, "infra/single-vps") ||
     file === ".github/workflows/deploy-single-vps.yml" ||
     file === ".github/workflows/backend.yml" ||

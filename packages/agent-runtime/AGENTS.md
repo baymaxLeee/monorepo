@@ -1,7 +1,7 @@
 # Shared Runtime Agent harness
 
 Follow the current [Agent Runtime decision](../../docs/ADR/agent-runtime.md). This
-portable package is consumed by Runtime server and the Electron utility process.
+portable package is consumed by Runtime server and the Local App Server worker.
 
 ## AI SDK evolution and technology choices
 

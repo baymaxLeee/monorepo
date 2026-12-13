@@ -57,8 +57,13 @@ test("builds only the directly changed backend service", () => {
   ]);
 });
 
-test("expands root shared packages across backend and web consumers", () => {
-  assert.deepEqual(imagePlan(["packages/agent-runtime/core/src/session/turn.ts"]).build, ["runtime", "web"]);
+test("only deployed runtime consumers affect cloud images", () => {
+  assert.deepEqual(imagePlan(["packages/agent-runtime/core/src/session/turn.ts"]).build, ["runtime"]);
+  assert.deepEqual(
+    imagePlan(["packages/local-agent-runtime/src/server.ts", "apps/cli/src/main.ts", "apps/desktop/electron/main.ts"])
+      .build,
+    [],
+  );
 });
 
 test("builds the web image for any frontend workspace change", () => {

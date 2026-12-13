@@ -10,8 +10,8 @@ import {
   type Membership,
   type RegisterInput,
 } from "@repo/api/iam";
-import { registerPlatformAuth } from "@repo/runtime";
-import { getDesktopBridge } from "@repo/runtime/desktop";
+import { getDesktopBridge } from "@repo/shared/desktop";
+import { registerPlatformAuth } from "@repo/shared/platform";
 
 import {
   clearSession,

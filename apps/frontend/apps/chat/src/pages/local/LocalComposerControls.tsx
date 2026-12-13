@@ -1,7 +1,7 @@
 import { ContextUsage } from "@repo/ai-elements";
 import { ChatComposerControls, ExecutionPolicy } from "@repo/ai-elements/conversation";
 import { useChatModels } from "@repo/ai-elements/conversation/hooks/useChatModels";
-import type { LocalSessionSnapshot } from "@repo/runtime/desktop";
+import type { LocalSessionSnapshot } from "@repo/shared/desktop";
 
 type LocalComposerState = Pick<
   LocalSessionSnapshot,

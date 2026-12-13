@@ -2,8 +2,8 @@ import type { AuthSession } from "@repo/api/iam";
 import { afterEach, expect, it, vi } from "vitest";
 
 // Federation bundles API clients per app while sharing the runtime binding.
-const runtime = await import("@repo/runtime");
-vi.doMock("@repo/runtime", () => runtime);
+const runtime = await import("@repo/shared/platform");
+vi.doMock("@repo/shared/platform", () => runtime);
 vi.mock("@repo/observability", () => ({ attachAxios: vi.fn() }));
 
 const session: AuthSession = {

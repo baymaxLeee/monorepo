@@ -1,0 +1,50 @@
+// Generated from schemas/desktop/app-server.ts by just sync. Do not edit.
+import { z } from "zod";
+
+// Private local socket. A connection has exactly one authenticated platform scope.
+export const localProtocol = 1;
+export const localInitialize = z.strictObject({
+  version: z.literal(localProtocol),
+  origin: z.string().url(),
+  accessToken: z.string().min(1).max(16384),
+  expiresAt: z.iso.datetime({ offset: true }),
+});
+export const localRequest = z.strictObject({
+  id: z.uuid(),
+  method: z.enum([
+    "initialize",
+    "authorize",
+    "disconnect",
+    "list",
+    "projects",
+    "listLocalPlugins",
+    "importLocalPlugin",
+    "grantWorkspace",
+    "create",
+    "workspaceFilePath",
+    "importAttachment",
+    "callAppTool",
+    "cancelAppCall",
+    "openStream",
+    "get",
+    "openDelegatedTaskStream",
+    "closeDelegatedTaskStream",
+    "getFeedbackTarget",
+    "forkSession",
+    "changeHistory",
+    "send",
+    "submitInteractionResponse",
+    "submitRunInput",
+    "setAuthorizationMode",
+    "setModelBinding",
+    "stop",
+    "remove",
+    "listFiles",
+    "readFile",
+    "writeFile",
+  ]),
+  params: z.unknown().optional(),
+});
+export type LocalMethod = z.infer<typeof localRequest>["method"];
+export type LocalInitialize = z.infer<typeof localInitialize>;
+export const stopLocalTurn = z.strictObject({ id: z.uuid(), expectedTurnId: z.string().min(1).max(128) });

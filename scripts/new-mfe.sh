@@ -60,7 +60,6 @@ cat > "$MFE_DIR/package.json" <<EOF
     "@repo/api": "workspace:*",
     "@repo/design-system": "workspace:*",
     "@repo/observability": "workspace:*",
-    "@repo/runtime": "workspace:*",
     "@repo/shared": "workspace:*",
     "react": "catalog:",
     "react-dom": "catalog:",

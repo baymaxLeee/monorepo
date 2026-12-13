@@ -15,6 +15,9 @@
 | Agent 插件的 catalog、release、installation、activation、Turn snapshot 与 MCP 生命周期 | [agent-plugins](agent-plugins.md) |
 | Runtime App Server：统一 Session journal、Cloud/Desktop 持久化语义与 durable Job | [session-runtime](session-runtime.md) |
 | 本地/云端 Sandbox、文件、attempt fencing 与恢复边界 | [sandbox-execution-modes](sandbox-execution-modes.md) |
+| Web、Desktop 与 CLI 的产品矩阵、会话归属与安装边界 | [client-resource-boundaries](client-resource-boundaries.md) |
+| 本地共享宿主的发现、独占执行、身份分区、故障恢复与退出 | [local-app-server](local-app-server.md) |
+| 本地 Session 的多客户端订阅、并发输入、审批与停止 | [local-session-clients](local-session-clients.md) |
 | Chat UIMessage 协议、消息操作与呈现 | [chat-ui-protocol](chat-ui-protocol.md) |
 | Chat 活跃流的 materialized snapshot、live subscription 与 journal fallback | [chat-stream-resumption](chat-stream-resumption.md) |
 | Workflow、耐久任务、取消与审批 | [durable-execution](durable-execution.md) |

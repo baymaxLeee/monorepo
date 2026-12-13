@@ -6,7 +6,7 @@ const source = await readFile(resolve(root, "schemas/desktop/inference.ts"), "ut
 const generated = `// Generated from schemas/desktop/inference.ts by just sync. Do not edit.\n${source}`;
 for (const path of [
   "apps/backend/services/runtime/src/application/inference/generated/inference.ts",
-  "apps/frontend/apps/desktop/contracts/inference.generated.ts",
+  "packages/local-agent-runtime/contracts/inference.generated.ts",
 ]) {
   const destination = resolve(root, path);
   if (process.argv.includes("--check")) {
@@ -20,8 +20,8 @@ for (const path of [
 
 const bridge = `// Generated from schemas/desktop/bridge.ts by just sync. Do not edit.\n${await readFile(resolve(root, "schemas/desktop/bridge.ts"), "utf8")}`;
 for (const path of [
-  "apps/frontend/apps/desktop/contracts/bridge.generated.ts",
-  "apps/frontend/packages/runtime/src/generated/desktop.ts",
+  "packages/local-agent-runtime/contracts/bridge.generated.ts",
+  "apps/frontend/packages/shared/src/generated/desktop.ts",
 ]) {
   const destination = resolve(root, path);
   if (process.argv.includes("--check")) {
@@ -31,4 +31,13 @@ for (const path of [
     await mkdir(dirname(destination), { recursive: true });
     await writeFile(destination, bridge);
   }
+}
+
+const server = `// Generated from schemas/desktop/app-server.ts by just sync. Do not edit.\n${await readFile(resolve(root, "schemas/desktop/app-server.ts"), "utf8")}`;
+const serverPath = resolve(root, "packages/local-agent-runtime/contracts/app-server.generated.ts");
+if (process.argv.includes("--check")) {
+  if ((await readFile(serverPath, "utf8").catch(() => null)) !== server)
+    throw new Error("Local App Server contract is stale; run just sync");
+} else {
+  await writeFile(serverPath, server);
 }

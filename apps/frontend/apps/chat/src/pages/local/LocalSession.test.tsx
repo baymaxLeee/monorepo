@@ -1,7 +1,7 @@
 import { ChatRuntimeStatus } from "@repo/ai-elements/conversation";
 import type * as ConversationModule from "@repo/ai-elements/conversation";
 import type { PromptInputRef, PromptInputValue } from "@repo/ai-elements/prompt-input";
-import type { DesktopBridge, DesktopEvent, LocalStream, LocalSessionSnapshot } from "@repo/runtime/desktop";
+import type { DesktopBridge, LocalEvent, LocalStream, LocalSessionSnapshot } from "@repo/shared/desktop";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render as renderReact, screen, waitFor } from "@testing-library/react";
 import type { ReactElement, ReactNode, Ref } from "react";
@@ -196,7 +196,7 @@ function fixture(status: LocalSessionSnapshot["status"] = "idle", segment: Local
     historyCursor: null,
   };
   const off = vi.fn();
-  const listeners = new Set<(event: DesktopEvent) => void>();
+  const listeners = new Set<(event: LocalEvent) => void>();
   const submitRunInput = vi.fn(async () => ({ admission: "accepted", turnId: "turn" }));
   const bridge = {
     subscribe: vi.fn((next) => {
@@ -229,7 +229,7 @@ function fixture(status: LocalSessionSnapshot["status"] = "idle", segment: Local
     bridge,
     transport,
     off,
-    emit: (event: DesktopEvent) => listeners.forEach((next) => next(event)),
+    emit: (event: LocalEvent) => listeners.forEach((next) => next(event)),
   };
 }
 
@@ -690,6 +690,25 @@ test("provides the shared interaction controller while the native turn is waitin
   expect(sessionViewApi.interactionController?.bindingsFor("assistant", "shell")).toEqual([]);
 });
 
+test("joins a peer turn in the open session without submitting or stopping it", async () => {
+  const f = fixture();
+  const view = render(<LocalSession bridge={f.bridge} initial={f.sessionSnapshot} transport={f.transport} />);
+  const calls = vi.mocked(f.bridge.openStream).mock.calls.length;
+  act(() => f.emit({ type: "session-changed", sessionId: "another" }));
+  expect(f.bridge.openStream).toHaveBeenCalledTimes(calls);
+
+  vi.mocked(f.bridge.openStream).mockResolvedValueOnce({
+    sessionSnapshot: { ...f.sessionSnapshot, status: "running", turnId: "peer-turn" },
+    segment: { id: "peer", chunks: [], nextIndex: 0 },
+  });
+  act(() => f.emit({ type: "session-changed", sessionId: "local" }));
+  await waitFor(() => expect(screen.getByTestId("composer-loading").textContent).toBe("true"));
+  expect(f.bridge.openStream).toHaveBeenCalledTimes(calls + 1);
+  view.unmount();
+  expect(f.bridge.send).not.toHaveBeenCalled();
+  expect(f.bridge.stop).not.toHaveBeenCalled();
+});
+
 test("runtime recovery reloads persisted state and navigation only detaches", async () => {
   const f = fixture();
   const view = render(<LocalSession bridge={f.bridge} initial={f.sessionSnapshot} transport={f.transport} />);
@@ -761,9 +780,12 @@ test("stopping the native turn also aborts its page permission and suppresses co
   );
   fireEvent.click(screen.getByText("发送测试"));
   await waitFor(() => expect(execute).toHaveBeenCalledOnce());
+  act(() =>
+    f.emit({ type: "session-updated", sessionSnapshot: { ...f.sessionSnapshot, status: "waiting", turnId: "turn" } }),
+  );
   fireEvent.click(screen.getByText("停止测试"));
   expect(execute.mock.calls[0]?.[2].signal.aborted).toBe(true);
-  expect(f.bridge.stop).toHaveBeenCalledWith(f.sessionSnapshot.id);
+  expect(f.bridge.stop).toHaveBeenCalledWith(f.sessionSnapshot.id, "turn");
   expect(submitInteractionResponse).not.toHaveBeenCalled();
 });
 

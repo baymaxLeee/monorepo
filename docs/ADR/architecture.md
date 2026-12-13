@@ -4,7 +4,15 @@
 
 ## 架构
 
-仓库是多语言、独立部署的产品组合。后端 deployable 在 `apps/backend/services/`，后端专用基础设施在 `apps/backend/libs/`；前端 deployable 在 `apps/frontend/apps/`，浏览器共享能力在 `apps/frontend/packages/`；跨栈 Node 能力在根 `packages/`。所有 JavaScript/TypeScript 项目使用根 `pnpm-workspace.yaml` 与单一 lockfile，Python 和 Go 保留各自原生 workspace，由根 just CLI 统一入口；不把业务服务合并成共享大内核。
+仓库交付三个产品。目录按照产品入口和构建责任划分。
+
+| 产品 | 源码入口 | 交付边界 |
+| --- | --- | --- |
+| [CLI](../../apps/cli/README.md) | `apps/cli/` | 独立的终端程序和本机执行资源 |
+| [Desktop App](../../apps/desktop/README.md) | `apps/desktop/` | 独立的 Electron 安装包。复用浏览器构建产物和本机执行资源 |
+| 云端服务 | `apps/frontend/` 与 `apps/backend/` | Web 入口和在线服务分别部署。Platform 加载 Chat、Canvas 和 Admin 微前端 |
+
+微前端代码与浏览器公共能力分别位于 `apps/frontend/apps/` 和 `apps/frontend/packages/`。后端服务与专用基础设施分别位于 `apps/backend/services/` 和 `apps/backend/libs/`。根 `packages/` 承载跨产品代码。所有 JavaScript/TypeScript 项目使用根 `pnpm-workspace.yaml` 与单一 lockfile，Python 和 Go 保留各自原生 workspace，由根 just CLI 统一入口。
 
 [services.yaml](../../services.yaml) 是后端 runtime、端口、公开路径、binding、数据库和 OpenAPI 产物的唯一组合声明。每个 binding 显式列出 `http`/`rpc` transport，同一依赖可以同时使用两者；校验器据此核对本地、Kubernetes 与 Single-VPS 的 `*_SERVICE_URL`/`*_RPC_TARGET`，不再按调用方名称猜 transport。公开业务服务必须声明可离线重建的 OpenAPI artifact；IAM 也属于该契约链，不再由前端复制身份 DTO。目录发现只能发现代码项目，不能推导服务权限或网络连接。`check-services.py` 验证本地与部署面一致，不生成第二套部署配置。
 
@@ -79,4 +87,4 @@ Runtime sandbox role 单独持有容器/Pod 控制权限，runtime-server 只持
 
 ## Agent harness 的共享判断
 
-Cloud Runtime server 和 Electron utility process 都通过 `@repo/agent-runtime` 的 `createSessionRuntime` 组装交互内核。宿主负责模型传输、工作区、持久化和进程资源。共享包通过 workspace 依赖进入两端的测试与构建选择。执行所有权和宿主接口由 [Agent Runtime ADR](agent-runtime.md)维护。
+[云端服务](../../apps/backend/services/runtime/src/application/agent/runs/run.ts)与[本机宿主](../../packages/local-agent-runtime/src/runtime/session-manager.ts)通过 `@repo/agent-runtime` 的 `createSessionRuntime` 注入持久化、模型和执行环境。本地会话由 CLI 和 Desktop 通过本机 App Server 共享。Web 和 Desktop 通过 Gateway 和 Chat 访问云端会话。[依赖图测试](../../scripts/repository.test.mjs)核对两个宿主对内核的直接依赖，以及两个本地客户端对宿主包的直接依赖。见[产品边界](client-resource-boundaries.md)和[内核契约](agent-runtime.md)。

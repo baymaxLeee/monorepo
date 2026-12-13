@@ -1,6 +1,6 @@
 import type { PromptInputRef } from "@repo/ai-elements/prompt-input";
 import { Button } from "@repo/design-system";
-import { getDesktopBridge } from "@repo/runtime/desktop";
+import { getDesktopBridge } from "@repo/shared/desktop";
 import {
   type MouseEvent,
   type RefObject,

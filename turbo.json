@@ -16,9 +16,25 @@
   },
   "boundaries": {
     "tags": {
+      "local-client": {
+        "dependencies": {
+          "allow": ["local-runtime", "runtime-core"]
+        },
+        "dependents": {
+          "allow": []
+        }
+      },
+      "local-runtime": {
+        "dependencies": {
+          "allow": ["runtime-core"]
+        },
+        "dependents": {
+          "allow": ["local-client"]
+        }
+      },
       "app": {
         "dependencies": {
-          "allow": ["ui", "data", "runtime", "runtime-core", "util", "feature"]
+          "allow": ["ui", "data", "runtime", "util", "feature"]
         },
         "dependents": {
           "allow": []
@@ -31,12 +47,12 @@
       },
       "data": {
         "dependencies": {
-          "allow": ["runtime", "runtime-core", "util"]
+          "allow": ["runtime", "util"]
         }
       },
       "runtime": {
         "dependencies": {
-          "allow": ["runtime-core", "util"]
+          "allow": ["util"]
         }
       },
       "runtime-core": {
@@ -51,7 +67,7 @@
       },
       "feature": {
         "dependencies": {
-          "allow": ["ui", "data", "runtime", "runtime-core", "util"]
+          "allow": ["ui", "data", "runtime", "util"]
         }
       }
     }

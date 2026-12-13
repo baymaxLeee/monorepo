@@ -98,9 +98,23 @@ build target="":
 app *args:
     @node scripts/app.mjs "$@"
 
+# Install the local CLI for this user. Subsequent builds update the same executable.
+install-cli: (build "cli")
+    #!/usr/bin/env bash
+    set -euo pipefail
+    target="$PWD/apps/cli/dist/baymax"
+    entry="$HOME/.local/bin/baymax"
+    mkdir -p "$HOME/.local/bin"
+    if [[ -e "$entry" || -L "$entry" ]]; then
+        [[ -L "$entry" && "$entry" -ef "$target" ]] && exit 0
+        printf 'Refusing to overwrite %s\n' "$entry" >&2
+        exit 1
+    fi
+    ln -s "$target" "$entry"
+
 [positional-arguments]
 desktop-package *args:
-    pnpm --dir apps/frontend/apps/desktop package "$@"
+    pnpm --dir apps/desktop package "$@"
 
 build-frontend:
     @echo "Building frontend..."
@@ -169,7 +183,7 @@ ui-add *args:
 
 # One JS/TS policy for frontend, Node services and repository scripts.
 lint-ts:
-    pnpm lint:ts oxlint.config.ts oxfmt.config.ts scripts packages apps/frontend apps/backend
+    pnpm lint:ts oxlint.config.ts oxfmt.config.ts scripts packages apps/frontend apps/backend apps/cli apps/desktop
     pnpm format:ts:check
 
 fmt-ts:
@@ -178,6 +192,7 @@ fmt-ts:
 typecheck-ts:
     cd apps/backend && just typecheck-node
     pnpm --dir apps/frontend typecheck
+    pnpm --filter @repo/local-agent-runtime --filter cli --filter desktop typecheck
 
 # Native Ruff arguments, including paths, --fix, --check and --diff.
 lint-py *args:

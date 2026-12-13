@@ -174,17 +174,35 @@ test("native and service hosts resolve a shared infrastructure package across st
     name: "runtime",
     dependencies: { "@repo/agent-runtime": "workspace:*" },
   });
-  write("apps/frontend/apps/desktop/package.json", {
-    name: "desktop",
+  write("packages/local-agent-runtime/package.json", {
+    name: "@repo/local-agent-runtime",
     dependencies: { "@repo/agent-runtime": "workspace:*" },
   });
+  for (const name of ["cli", "desktop"])
+    write("apps/" + name + "/package.json", {
+      name,
+      dependencies: { "@repo/local-agent-runtime": "workspace:*" },
+    });
   const projects = discoverProjects(root);
   assert.deepEqual(graphErrors(projects), []);
   assert.deepEqual(consumersOf(projects, ["shared/agent-runtime"]), [
     "backend/runtime",
-    "frontend/desktop",
+    "client/cli",
+    "client/desktop",
     "shared/agent-runtime",
+    "shared/local-agent-runtime",
   ]);
+});
+
+test("only the cloud and local hosts depend directly on the kernel", () => {
+  const projects = discoverProjects(process.cwd());
+  const direct = (id) =>
+    projects
+      .filter((p) => p.dependencies.includes(id))
+      .map((p) => p.id)
+      .sort();
+  assert.deepEqual(direct("shared/agent-runtime"), ["backend/runtime", "shared/local-agent-runtime"]);
+  assert.deepEqual(direct("shared/local-agent-runtime"), ["client/cli", "client/desktop"]);
 });
 
 test("schema context routes a new RPC and design-first HTTP contract to their maintainers", () => {

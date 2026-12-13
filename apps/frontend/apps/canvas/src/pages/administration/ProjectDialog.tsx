@@ -20,7 +20,7 @@ import {
   InputGroupInput,
   toast,
 } from "@repo/design-system";
-import { usePlatformStore } from "@repo/runtime";
+import { usePlatformStore } from "@repo/shared/platform";
 import { useQuery } from "@tanstack/react-query";
 import { Image as ImageIcon, Info, Search, UserRound } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";

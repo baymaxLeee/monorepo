@@ -228,14 +228,15 @@ test("mixed tooling and application changes keep the dependency-aware gate", () 
     "scripts/reset-application-data.sh",
     "apps/backend/services/runtime/migrations/v1.0.0/v1.0.0.0.up.sql",
     "apps/backend/services/runtime/src/application/sessions.ts",
-    "apps/frontend/apps/desktop/electron/runtime/journal.ts",
+    "packages/local-agent-runtime/src/runtime/journal.ts",
   ]);
   assert.equal(steps.filter((step) => step[0] === "root-dependencies").length, 1);
   assert.ok(steps.some((step) => step[0] === "tooling-tests"));
   assert.ok(steps.some((step) => step[0] === "test-backend/runtime"));
-  assert.ok(steps.find((step) => step[0] === "frontend-tests").includes("desktop"));
+  assert.ok(steps.some((step) => step[0] === "test-client/desktop"));
+  assert.ok(steps.some((step) => step[0] === "test-client/cli"));
   assert.ok(steps.some((step) => step[0] === "build-backend/runtime"));
-  assert.ok(steps.some((step) => step[0] === "build-frontend/desktop"));
+  assert.ok(steps.some((step) => step[0] === "build-client/desktop"));
   assert.ok(steps.some((step) => step[0] === "migration-integration"));
   assert.ok(!steps.some((step) => ["all-tests", "contracts", "build", "lint-format-types"].includes(step[0])));
 });
@@ -299,11 +300,7 @@ test("the chat stream contract selects chat producers and consumers instead of t
   assert.ok(steps.some((step) => step[0] === "test-shared/agent-runtime"));
   assert.ok(steps.some((step) => step[0] === "test-backend/runtime"));
   assert.ok(steps.some((step) => step[0] === "test-backend/chat"));
-  assert.ok(
-    steps.some(
-      (step) => step[0] === "frontend-tests" && step.includes("desktop") && step.includes("@repo/ai-elements"),
-    ),
-  );
+  assert.ok(steps.some((step) => step[0] === "frontend-tests" && step.includes("@repo/ai-elements")));
   assert.ok(!steps.some((step) => step[0] === "all-tests" || step[0] === "build"));
 });
 test("SQL sources and migrations verify checked-in sqlc output", () => {

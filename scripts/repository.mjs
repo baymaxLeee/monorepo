@@ -4,6 +4,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 export function discoverProjects(root) {
   const projects = [];
   const routes = [
+    { area: "client", kind: "apps", pattern: "apps/{cli,desktop}" },
     { area: "shared", kind: "packages", pattern: "packages/*" },
     { area: "backend", kind: "services", pattern: "apps/backend/services/*" },
     { area: "backend", kind: "libs", pattern: "apps/backend/libs/*" },

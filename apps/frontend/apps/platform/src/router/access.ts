@@ -1,5 +1,5 @@
 import { type AuthUser } from "@repo/api/iam";
-import { usePlatformStore } from "@repo/runtime";
+import { usePlatformStore } from "@repo/shared/platform";
 import { createContext, type MiddlewareFunction, redirect } from "react-router-dom";
 
 import { bootstrapSession } from "../auth/session";

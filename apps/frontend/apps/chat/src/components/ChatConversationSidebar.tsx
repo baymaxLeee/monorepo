@@ -8,7 +8,7 @@ import {
   Skeleton,
   useSidebar,
 } from "@repo/design-system";
-import { getDesktopBridge, type LocalSessionSummary } from "@repo/runtime/desktop";
+import { getDesktopBridge, type LocalSessionSummary } from "@repo/shared/desktop";
 import { CloudIcon, PanelLeftCloseIcon, SquarePenIcon } from "lucide-react";
 import { memo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";

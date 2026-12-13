@@ -5,20 +5,20 @@
 Module Federation 2.0 + Rspack，配合 React Router data router。platform 是
 唯一浏览器入口和唯一 `RouterProvider`，按需加载多个 mfe-\* remote。
 
-Platform 从 Admin 应用注册中心取得 remote 的 manifest 和挂载路径。Admin、Chat 和 Canvas 独立构建，业务页面由 Platform 按导航加载。Electron 开发模式可加载 Platform URL，打包版从包内加载 Platform 和 remotes，两种入口复用同一套路由。[注册中心适配](../../apps/frontend/apps/platform/src/router/app-registry.ts) · [桌面发行说明](../../apps/frontend/apps/desktop/README.md)
+Platform 从 Admin 应用注册中心取得 remote 的 manifest 和挂载路径。Admin、Chat 和 Canvas 独立构建，业务页面由 Platform 按导航加载。Electron 开发模式可加载 Platform URL，打包版从包内加载 Platform 和 remotes，两种入口复用同一套路由。[注册中心适配](../../apps/frontend/apps/platform/src/router/app-registry.ts) · [桌面发行说明](../../apps/desktop/README.md)
 
 ## 通用规则
 
 参见 `apps/frontend/AGENTS.md`。核心约束:
 
-- MFE 之间禁止互相 import(走 `@repo/runtime` 事件总线)。该约束由 `turbo boundaries`
+- MFE 之间禁止互相 import(走 `@repo/shared/platform` 事件总线)。该约束由 `turbo boundaries`
   的 `app` tag 规则强制执行（`dependents.allow: []`），不只是文档约定
 - API 调用必须走 `@repo/api`(自动生成的类型化客户端从包入口统一导出)
 - Platform 提供 React、Router 和跨应用共享的状态与运行时依赖。编辑器运行时由使用它的 remote 按需提供，具体分组见 [buildShared](../../apps/frontend/packages/shared/config/mf-shared.mjs)。
 - UI 包(`@repo/design-system` / `ai-elements` / `editors` / `viewers`)**不进 MF shared**,
   保持普通 workspace 依赖,让每个 app 按需 tree-shake
 - remote 使用 `import: false` 消费共享依赖，不打包 React、Router 或平台基础包的 fallback
-- 跨 MFE 状态原语放在 `@repo/runtime`；Zustand 版本由 workspace catalog 管理，实际消费者声明依赖
+- 跨 MFE 状态原语放在 `@repo/shared/platform`；Zustand 版本由 workspace catalog 管理，实际消费者声明依赖
 - 子应用私有 store 可以存在于各自 `src/store/`，`create` / `useShallow` 直接从 `zustand` 包导入；MF shared 保证运行时仍消费 host 提供的同一份库
 - remote 产物保留业务代码、服务 API client、业务直接依赖以及 federation entry/chunks
 - Tailwind 仅 platform 构建全局 CSS；remote 不另建 Tailwind/PostCSS，组件自有第三方 CSS 可在 lazy 入口导入

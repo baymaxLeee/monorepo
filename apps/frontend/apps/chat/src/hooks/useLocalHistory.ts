@@ -1,6 +1,6 @@
 import { downloadConversationMarkdown } from "@repo/ai-elements/conversation/lib/download-conversation";
-import type { DesktopBridge, SessionListQuery } from "@repo/runtime/desktop";
 import { getErrorMessage } from "@repo/shared";
+import type { DesktopBridge, SessionListQuery } from "@repo/shared/desktop";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -47,7 +47,10 @@ export function useLocalHistory(bridge: DesktopBridge | null) {
     };
     void load();
     const off = bridge.subscribe((event) => {
-      if (event.type === "runtime-ready") {
+      if (event.type === "session-removed" && currentPath.current === `/platform/chat/local/${event.sessionId}`) {
+        void navigate("/platform/chat/conversations");
+      }
+      if (event.type === "runtime-ready" || event.type === "session-removed") {
         void load();
         void client.resetQueries({ queryKey: localSessionQueries.root });
       }
@@ -68,7 +71,7 @@ export function useLocalHistory(bridge: DesktopBridge | null) {
       live = false;
       off();
     };
-  }, [bridge, client, mutate]);
+  }, [bridge, client, mutate, navigate]);
   async function remove(id: string) {
     if (!bridge) throw new Error("本地会话不可用");
     if (!(await bridge.removeSession(id))) return;

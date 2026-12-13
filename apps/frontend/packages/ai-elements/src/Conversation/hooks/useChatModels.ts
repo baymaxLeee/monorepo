@@ -1,5 +1,5 @@
 import { listProviders, type ModelProvider } from "@repo/api/ai-gateway";
-import { usePlatformStore } from "@repo/runtime";
+import { usePlatformStore } from "@repo/shared/platform";
 import { useQuery } from "@tanstack/react-query";
 import { useShallow } from "zustand/react/shallow";
 

@@ -19,7 +19,7 @@ import {
   usePanelRef,
   useSidebar,
 } from "@repo/design-system";
-import { getDesktopBridge } from "@repo/runtime/desktop";
+import { getDesktopBridge } from "@repo/shared/desktop";
 import { memo, useCallback, useLayoutEffect, useMemo, useSyncExternalStore } from "react";
 import { Outlet, useLocation, useMatch } from "react-router-dom";
 

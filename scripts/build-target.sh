@@ -7,12 +7,14 @@ cd "$ROOT"
 if [ -z "$TARGET" ]; then
   just build-frontend
   just build-backend
+  pnpm --filter cli --filter desktop build
   exit 0
 fi
 
 case "$TARGET" in
   frontend) just build-frontend ;;
   backend) just build-backend ;;
+  cli|desktop) pnpm --dir "apps/$TARGET" build ;;
   *)
     if [ -d "apps/frontend/apps/$TARGET" ] && [ -d "apps/backend/services/$TARGET" ]; then
       (cd apps/frontend && just build "$TARGET")

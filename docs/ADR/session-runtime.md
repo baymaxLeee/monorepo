@@ -109,7 +109,7 @@ workspace 是 Session 的持久文件状态，guest 是临时计算资源。物�
 
 根 Session 持有实际 guest，子任务与孙任务通过自己的 Turn attempt 加入并共享工作目录。命令、取消和释放按各自 attempt 校验，工作区恢复与最终发布由根 Session 协调。
 
-[TurnStep.run](../../packages/agent-runtime/src/execution/session/turn-step.ts)区分两种等待。等待子任务或已绑定工作区时，当前 owner 保留执行权并等待 journal 推进。[Desktop](../../apps/frontend/apps/desktop/electron/runtime/desktop-kernel-host.ts)始终按已绑定处理。云端尚未绑定工作区且等待交互时，[parkTurnAttempt](../../apps/backend/services/runtime/src/application/agent/runs/physical.ts)核对日志位置和执行权，保存恢复边界并将物理 attempt 置为 waiting。位置已变化则重新决策。
+[TurnStep.run](../../packages/agent-runtime/src/execution/session/turn-step.ts)区分两种等待。等待子任务或已绑定工作区时，当前 owner 保留执行权并等待 journal 推进。[本地宿主](../../packages/local-agent-runtime/src/runtime/local-kernel-host.ts)始终按已绑定处理。云端尚未绑定工作区且等待交互时，[parkTurnAttempt](../../apps/backend/services/runtime/src/application/agent/runs/physical.ts)核对日志位置和执行权，保存恢复边界并将物理 attempt 置为 waiting。位置已变化则重新决策。
 
 响应提交给 source Session。仍在线的 owner 从原 attempt 继续。已挂起的 Turn 由新 attempt 从持久边界恢复。子任务结果按 mailbox 关系投递给 parent。接管时旧进程的执行权必须失效，不能沿用旧进程句柄。
 
@@ -135,7 +135,7 @@ Runtime PostgreSQL 从空库建立 `v1.0.0.0` 基线。`FrozenExecutionPlan` 冻
 
 Session 当前设置通过 revision 指向不可变配置，每个 ModelRun 记录实际采样设置。相同设置的重复提交不分配版本，也不发送通知。更改配置只影响后续新采样，恢复已请求的模型调用时沿用原版本。模型与凭据的绑定、版本捕获和通知顺序见[采样与设置](agent-runtime.md#turnmodelrun-与设置)。
 
-契约列出共享表、列、物理类型和事实顺序。云端另保存租约、工作区文件、沙箱归属和产物发布记录。显式发布由 Turn、attempt、tool call 和产物序号定位，文件保存事务记录对应的不可变 Storage revision。跨服务保存失败由文件所属流程对账。核对两端实现可从 [PostgreSQL 契约测试](../../apps/backend/services/runtime/src/infrastructure/persistence/schema-contract.test.ts)和 [Desktop journal 测试](../../apps/frontend/apps/desktop/test/journal.test.ts)进入。
+契约列出共享表、列、物理类型和事实顺序。云端另保存租约、工作区文件、沙箱归属和产物发布记录。显式发布由 Turn、attempt、tool call 和产物序号定位，文件保存事务记录对应的不可变 Storage revision。跨服务保存失败由文件所属流程对账。核对两端实现可从 [PostgreSQL 契约测试](../../apps/backend/services/runtime/src/infrastructure/persistence/schema-contract.test.ts)和 [Desktop journal 测试](../../packages/local-agent-runtime/test/journal.test.ts)进入。
 
 每个 Session 同时至多一个活动 Turn。每个 Turn 的 attempt epoch 唯一递增，租约和沙箱精确绑定 owner。工作区在实际准备时获取 generation，旧 writer 不能推进当前文件。共享 journal 校验 Call 身份和不可变输入。产物记录关联受执行权保护的文件版本。跨服务的结果由各自 owner 对账。
 

@@ -107,7 +107,7 @@ test("reset rejects unknown targets and unsafe remotes", (context) => {
   assert.match(unsafe.stderr, /unsafe VPS remote/);
 });
 
-test("dev reset clears Desktop and Storage before rebuilding from seeds", (context) => {
+test("dev reset clears Local and Storage before rebuilding from seeds", (context) => {
   const setup = fixture();
   context.after(setup.cleanup);
   const repository = resolve(dirname(setup.script), "..");
@@ -126,9 +126,11 @@ test("dev reset clears Desktop and Storage before rebuilding from seeds", (conte
   }
 
   cpSync(join(root, "scripts/reset-application-data.sh"), join(repository, "scripts/reset-application-data.sh"));
-  const desktop = "apps/frontend/apps/desktop";
+  const desktop = "apps/desktop";
   cpSync(join(root, desktop, "scripts/reset-dev-data.mjs"), join(repository, desktop, "scripts/reset-dev-data.mjs"));
-  cpSync(join(root, desktop, "electron/runtime-home.ts"), join(repository, desktop, "electron/runtime-home.ts"));
+  const packages = join(repository, "node_modules/@repo");
+  mkdirSync(packages, { recursive: true });
+  symlinkSync(join(root, "packages/local-agent-runtime"), join(packages, "local-agent-runtime"));
   cpSync(join(root, desktop, "package.json"), join(repository, desktop, "package.json"));
   for (const executable of ["bin/docker", "bin/just", "repo/scripts/db-bootstrap.sh"]) {
     writeFileSync(join(temporary, executable), '#!/bin/sh\necho "$0 $*" >> "$RESET_TEST_LOG"\n', { mode: 0o755 });
@@ -159,7 +161,7 @@ test("dev reset clears Desktop and Storage before rebuilding from seeds", (conte
   }
   const identity = join(project, "sessions", "a".repeat(64));
   mkdirSync(identity, { recursive: true });
-  writeFileSync(join(identity, "runtime-v3.sqlite"), "old schema");
+  writeFileSync(join(identity, "local.sqlite"), "old schema");
   const custom = reset({ MONOREPO_AGENT_HOME: project });
   assert.equal(custom.status, 0, custom.stderr);
   assert.equal(existsSync(identity), false);

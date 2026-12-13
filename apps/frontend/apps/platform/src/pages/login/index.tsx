@@ -14,7 +14,7 @@ import {
   toast,
 } from "@repo/design-system";
 import { setUser as setObservabilityUser } from "@repo/observability";
-import { usePlatformStore } from "@repo/runtime";
+import { usePlatformStore } from "@repo/shared/platform";
 import { Controller, useForm } from "react-hook-form";
 import { Link, useNavigate } from "react-router-dom";
 import { z } from "zod";

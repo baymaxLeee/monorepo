@@ -1,4 +1,4 @@
-import { usePlatformStore, type PlatformUser } from "@repo/runtime";
+import { usePlatformStore, type PlatformUser } from "@repo/shared/platform";
 import { act, render } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 

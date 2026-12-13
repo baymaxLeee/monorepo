@@ -1,4 +1,4 @@
-import type { DesktopBridge, DesktopEvent, LocalStream, LocalSessionSnapshot } from "@repo/runtime/desktop";
+import type { DesktopBridge, LocalEvent, LocalStream, LocalSessionSnapshot } from "@repo/shared/desktop";
 import { describe, expect, test, vi } from "vitest";
 
 import { attachLocalStream, LocalChatTransport } from "./transport";
@@ -36,7 +36,7 @@ function snapshot(): LocalStream {
 }
 
 function fixture(value: LocalStream) {
-  const listeners = new Set<(event: DesktopEvent) => void>();
+  const listeners = new Set<(event: LocalEvent) => void>();
   async function admit() {
     const chunks = value.segment?.chunks ?? [];
     for (const [index, chunk] of [...chunks, null].entries()) {
@@ -46,7 +46,7 @@ function fixture(value: LocalStream) {
     return "admitted";
   }
   const bridge = {
-    subscribe: (listener: (event: DesktopEvent) => void) => {
+    subscribe: (listener: (event: LocalEvent) => void) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
@@ -58,7 +58,7 @@ function fixture(value: LocalStream) {
   return {
     bridge,
     listeners,
-    emit: (event: DesktopEvent) => {
+    emit: (event: LocalEvent) => {
       for (const listener of listeners) listener(event);
     },
   };

@@ -16,7 +16,6 @@
     "@repo/design-system": "workspace:*",
     "@repo/editors": "workspace:*",
     "@repo/observability": "workspace:*",
-    "@repo/runtime": "workspace:*",
     "@repo/shared": "workspace:*",
     "@repo/viewers": "workspace:*",
     "@tanstack/react-query": "catalog:",

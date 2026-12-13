@@ -1,5 +1,5 @@
 import { Avatar, AvatarFallback, AvatarImage, Page, PageTitle } from "@repo/design-system";
-import { usePlatformStore } from "@repo/runtime";
+import { usePlatformStore } from "@repo/shared/platform";
 
 export function ProfilePage() {
   const user = usePlatformStore((state) => state.user);

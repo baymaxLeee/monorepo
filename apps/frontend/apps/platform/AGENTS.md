@@ -14,7 +14,7 @@ stable outer Apps rail.
 - `src/auth/` owns credential/session bootstrap, refresh single-flight, login,
   registration, logout, workspace rotation and Desktop session binding. Auth pages
   use these actions rather than generated lifecycle calls directly.
-- Platform registers auth capability in `@repo/runtime`; remotes and API transport
+- Platform registers auth capability in `@repo/shared/platform`; remotes and API transport
   consume it without holding credentials. `@repo/api` owns transport, not identity.
 - Shared dependency alignment comes only from `@repo/shared/mf-shared`.
 

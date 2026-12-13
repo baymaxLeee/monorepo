@@ -1,4 +1,4 @@
-import { getPlatformAuth } from "@repo/runtime";
+import { getPlatformAuth } from "@repo/shared/platform";
 
 function withAuth(init: RequestInit | undefined): RequestInit {
   const headers = new Headers(init?.headers);

@@ -1,5 +1,5 @@
 import { ErrorBoundary, toast, Toaster, TooltipProvider } from "@repo/design-system";
-import { Events, on, usePlatformStore } from "@repo/runtime";
+import { Events, on, usePlatformStore } from "@repo/shared/platform";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider } from "next-themes";
 import { useEffect } from "react";

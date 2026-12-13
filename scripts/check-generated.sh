@@ -13,8 +13,8 @@ outputs=(
   apps/backend/services/runtime/src/application/inference/generated/inference.ts
   packages/agent-runtime/src/protocol/generated/chat-ui.ts
   apps/frontend/packages/ai-elements/src/Conversation/lib/generated/chat-ui.ts
-  apps/frontend/apps/desktop/contracts/{bridge,inference}.generated.ts
-  apps/frontend/packages/runtime/src/generated/desktop.ts
+  packages/local-agent-runtime/contracts/{bridge,inference,app-server}.generated.ts
+  apps/frontend/packages/shared/src/generated/desktop.ts
   'apps/frontend/packages/api/src/*-server.ts'
   apps/frontend/packages/api/index.ts
 )

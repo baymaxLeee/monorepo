@@ -7,8 +7,8 @@ import {
 import { useChatModels } from "@repo/ai-elements/conversation/hooks/useChatModels";
 import type { PromptInputValue } from "@repo/ai-elements/prompt-input";
 import { createConversation, type ReasoningEffort } from "@repo/api/chat";
-import { getDesktopBridge } from "@repo/runtime/desktop";
 import { getErrorMessage, randomId } from "@repo/shared";
+import { getDesktopBridge } from "@repo/shared/desktop";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 

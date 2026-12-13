@@ -1,12 +1,12 @@
 import { validateChatMessages, type ChatUIMessage } from "@repo/ai-elements/conversation";
-import type { DesktopBridge, DesktopEvent, LocalStream, LocalSessionSnapshot } from "@repo/runtime/desktop";
+import type { DesktopBridge, LocalEvent, LocalStream, LocalSessionSnapshot } from "@repo/shared/desktop";
 import type { ChatTransport, UIMessageChunk } from "ai";
 
 import { localUIMessageParts } from "./local-user-message";
 
 export type LocalChatSnapshot = Omit<LocalSessionSnapshot, "messages"> & { messages: ChatUIMessage[] };
 
-type StreamEvent = Extract<DesktopEvent, { type: "stream" }>;
+type StreamEvent = Extract<LocalEvent, { type: "stream" }>;
 
 // Subscribe before taking the native snapshot, then discard replayed indices.
 // Disconnecting a renderer only detaches its subscription; Stop is explicit.
