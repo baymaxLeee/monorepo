@@ -1,6 +1,6 @@
 # Runtime Agent Host
 
-本目录是 Backend 对共享 `@repo/agent-runtime` Session Kernel 的宿主实现。Session journal、physical attempt、lease、stream sink、云端 sandbox 和能力准入属于 Runtime host；Turn/ModelRun/Call/Interaction 语义、next action、context projection/compaction 和 tool execution scheduling 属于 shared package。
+本目录是 Backend 对共享 `@repo/runtime-core` Session Kernel 的宿主实现。Session journal、physical attempt、lease、stream sink、云端 sandbox 和能力准入属于 Runtime host；Turn/ModelRun/Call/Interaction 语义、next action、context projection/compaction 和 tool execution scheduling 属于 shared package。
 
 ```text
 agent/

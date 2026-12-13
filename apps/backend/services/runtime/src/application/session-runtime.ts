@@ -14,7 +14,7 @@ import {
   type ResponseValue,
   type RuntimeInteractionPresentationBinding,
   type SessionView,
-} from "@repo/agent-runtime";
+} from "@repo/runtime-core";
 import type { UIMessage } from "ai";
 import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
 

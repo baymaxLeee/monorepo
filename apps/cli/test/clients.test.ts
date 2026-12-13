@@ -6,9 +6,9 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import type { LocalEvent, LocalSessionPage, LocalSessionSnapshot, LocalStream } from "@repo/local-agent-runtime/bridge";
-import { LocalClient } from "@repo/local-agent-runtime/client";
-import { holdRuntimeDirectory } from "@repo/local-agent-runtime/home";
+import type { LocalEvent, LocalSessionPage, LocalSessionSnapshot, LocalStream } from "@repo/runtime-local/bridge";
+import { LocalClient } from "@repo/runtime-local/client";
+import { holdRuntimeDirectory } from "@repo/runtime-local/home";
 import { expect, it } from "vitest";
 
 const bundle = resolve(import.meta.dirname, "../dist");

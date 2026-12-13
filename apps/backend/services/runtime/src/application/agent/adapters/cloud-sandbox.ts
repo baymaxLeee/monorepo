@@ -15,7 +15,7 @@ import {
   compilePermissionProfile,
   type PermissionProfile,
   permissionProfileFileAccess,
-} from "@repo/agent-runtime";
+} from "@repo/runtime-core";
 import type { Experimental_SandboxProcess, Experimental_SandboxSession } from "ai";
 
 import type { SandboxProcess } from "#runtime/transport";

@@ -1,6 +1,6 @@
 # 当前决策：Turn-frozen Agent 插件
 
-状态：当前。Admin 已拥有插件资源治理，Chat 已拥有产品选择，Runtime server 与 Local App Server worker 已通过同一个 `@repo/agent-runtime` 插件内核执行 MCP；旧的 Runtime 固定 Knowledge/Canvas tools、私有 MCP provider 和按服务硬编码的插件装配不再是入口。
+状态：当前。Admin 已拥有插件资源治理，Chat 已拥有产品选择，Runtime server 与 Local App Server worker 已通过同一个 `@repo/runtime-core` 插件内核执行 MCP；旧的 Runtime 固定 Knowledge/Canvas tools、私有 MCP provider 和按服务硬编码的插件装配不再是入口。
 
 决策键：如何让系统内置能力和外部 MCP 使用同一套可安装、可审计、可取消且不泄露凭据的插件生命周期，同时保持一个共享 Runtime Turn/Step 状态机，而不引入 Agent/Bot/profile 工厂。
 
@@ -26,7 +26,7 @@ tenant/workspace 只存在于 Admin 与宿主 resolver 的授权输入和返回�
 
 Release digest 覆盖 endpoint、贡献与策略。配置和 secret 属于 installation，不进入 release digest；resolved snapshot digest 刻意排除 connection grants。持久化 projection 使用逐字段白名单，因此未来给 resolve 结果增加敏感字段也不会默认落库。
 
-[`loadMcpServer`](../../packages/agent-runtime/src/plugins/mcp.ts) 按工具注册范围生成审批键。它计算插件 ID、release digest、server、tool 和资源绑定的摘要，`planToolCall` 将其纳入 authority。系统插件的会话授权随身份作用域隔离。外部及本地 grant 没有可核验的稳定账号标识，需要人工批准的调用只能单次授权。建立连接与执行前核对凭据有效期。`plugins/mcp.test.ts` 和 `tools/orchestrator.node.test.ts` 覆盖凭据续期、过期及绑定变化。
+[`loadMcpServer`](../../packages/runtime-core/src/plugins/mcp.ts) 按工具注册范围生成审批键。它计算插件 ID、release digest、server、tool 和资源绑定的摘要，`planToolCall` 将其纳入 authority。系统插件的会话授权随身份作用域隔离。外部及本地 grant 没有可核验的稳定账号标识，需要人工批准的调用只能单次授权。建立连接与执行前核对凭据有效期。`plugins/mcp.test.ts` 和 `tools/orchestrator.node.test.ts` 覆盖凭据续期、过期及绑定变化。
 
 ## 发布、安装与产品选择
 
@@ -44,7 +44,7 @@ Admin 随发行包提供 `knowledge@platform` 与 `canvas@platform` 两个系统
 - `canvas@platform` 的 MCP inventory 只有只读 `get_canvas_context`；
 - 旧 Canvas 更新、节点生成、故事板提交和 Runtime 内建 Knowledge search 不保留 alias 或 fallback。
 
-桌面端通过原生目录选择器导入单个插件包。[本机导入器](../../packages/local-agent-runtime/src/runtime/local-plugins.ts) 只读取包根的 Agent Plugins 1.0.0 `plugin.json`。Skill 正文位于 `skills/<name>/SKILL.md`，可附带 `references/` 文本。可选的 `mcp.json` 通过同版本的 `mcpServers` 声明 `streamable-http` 服务。两个清单均需指定相应的 `$schema`。导入时只校验本地文件，全部通过后才把副本发布到当前身份的安装目录。命令 Hooks、Apps 和 stdio MCP 不受支持。
+桌面端通过原生目录选择器导入单个插件包。[本机导入器](../../packages/runtime-local/src/runtime/local-plugins.ts) 只读取包根的 Agent Plugins 1.0.0 `plugin.json`。Skill 正文位于 `skills/<name>/SKILL.md`，可附带 `references/` 文本。可选的 `mcp.json` 通过同版本的 `mcpServers` 声明 `streamable-http` 服务。两个清单均需指定相应的 `$schema`。导入时只校验本地文件，全部通过后才把副本发布到当前身份的安装目录。命令 Hooks、Apps 和 stdio MCP 不受支持。
 
 新会话可以独立勾选个人插件和可在本机运行的平台插件。云端请求只携带平台选择。用户选中插件后，本机宿主才获取工具清单。外部工具按未知副作用处理，插件目录和 MCP headers 只供本机宿主读取。
 
@@ -55,8 +55,8 @@ Admin 随发行包提供 `knowledge@platform` 与 `canvas@platform` 两个系统
 1. 云端 Chat BFF 校验当前产品会话访问权，从 workspace 配置缓存合成无绑定插件和宿主资源插件的 activation。缓存未命中或 revision 冲突才重新读取配置投影。本地 worker 读取个人本地插件，通过 App Server 和 Chat BFF 解析所选平台插件。系统 release 的执行凭据仅交给云 Runtime。
 2. Chat 每个新 Turn 按缓存 revision 向 Admin resolve 已知 activation。Admin 按 actor 的租户、工作区和角色再次检查 installation、enabled release 与资源绑定。对于 Knowledge 和 Canvas，Admin 以目标服务的 workload 密钥派生独立 Fernet key，将身份和资源绑定封存在有效期 30 分钟的 `X-MCP-Resource-Grant` 中。Runtime 校验固定 endpoint 和系统信任，仅在内存中追加 workload token 及执行签名。资源服务校验签名、解封授权并执行本域授权。普通执行绑定真实 Turn ID 和 epoch，受支持的 MCP App 卡片调用绑定独立请求 ID；历史记录只保留无凭据的调用来源。资源服务兼容已有在途的 v1 Turn 签名。卡片调用单独记录请求 ID、会话、插件、工具及结果状态。
 3. 宿主先持久化去除 grants 的 immutable snapshot，再让 shared `PluginManager` 校验 release、tool policy 与每个 server 恰好一个 grant；workspace 归属已由宿主在投影前校验。
-4. MCP tool 以 `mcp__<server>__<tool>` 进入 Turn-frozen capability catalog。每次采样前，[ModelCatalog.project](../../packages/agent-runtime/src/tools/core/loadout.ts) 读取所选路径已提交的 `tool_search` 成功结果，包括导入历史中已有的发现记录。只有当前目录允许且已发现的延迟工具才进入本次请求。共享 Runtime 将模型调用记为 Call 并控制执行。用户选择 `full-access`（「完全访问权限」）时，共享 Runtime executor 直接执行本轮已激活且不触发显式 forbidden 的 MCP 工具；`ask-for-approval` 对开放目标写入、破坏性动作和未分类调用创建人工 `Interaction`，`risk-based-approval` 对同类调用发起独立 reviewer ModelRun，人工专属风险仍请求用户。已分类且信任范围已知的只读或无副作用工具，以及明确标记 closed 的非破坏性写入可直接执行。审批依据包括 Turn 冻结的 manifest policy 与签发 Call 时的授权模式，远端 annotations 不能提升权限。
-5. 首次实际调用时用官方 `@ai-sdk/mcp` Streamable HTTP client 懒连接；远端 inventory、名称和 schema 必须与 immutable release 一致，否则 fail closed。连接与 inventory 握手上限为 10 秒，`maxRetries: 0`。`external-mcp` 的 HTTP transport 注入 `guarded-fetch` 并拒绝 redirect，阻断私网/loopback/link-local、DNS rebinding 与 redirect SSRF；平台 system 和本机受信 endpoint 不经过该公网限制。关闭时先关闭 MCP client，再关闭 guarded transport。直接执行的 MCP Call 使用 SDK 的 `onProgress`。SDK 按请求关联进度并在请求结束后清理回调。共享执行器只将进度值、可选总量与消息作为同一 Call 的 `preliminary` 快照发布，忽略进度令牌和扩展元数据。进度不改变权限、执行期限、模型历史或结算状态。工具请求的取消信号合并单次调用与 Turn 生命周期。单次调用取消时，SDK 停止读取该请求的 SSE 响应，仍有效的连接可供后续调用复用。连接在 Turn 结束或失去执行权时释放。具体工具的业务 deadline 必须由其 contract 显式声明。见[真实 SDK 与模拟 HTTP 响应测试](../../packages/agent-runtime/src/plugins/mcp.test.ts)。
+4. MCP tool 以 `mcp__<server>__<tool>` 进入 Turn-frozen capability catalog。每次采样前，[ModelCatalog.project](../../packages/runtime-core/src/tools/core/loadout.ts) 读取所选路径已提交的 `tool_search` 成功结果，包括导入历史中已有的发现记录。只有当前目录允许且已发现的延迟工具才进入本次请求。共享 Runtime 将模型调用记为 Call 并控制执行。用户选择 `full-access`（「完全访问权限」）时，共享 Runtime executor 直接执行本轮已激活且不触发显式 forbidden 的 MCP 工具；`ask-for-approval` 对开放目标写入、破坏性动作和未分类调用创建人工 `Interaction`，`risk-based-approval` 对同类调用发起独立 reviewer ModelRun，人工专属风险仍请求用户。已分类且信任范围已知的只读或无副作用工具，以及明确标记 closed 的非破坏性写入可直接执行。审批依据包括 Turn 冻结的 manifest policy 与签发 Call 时的授权模式，远端 annotations 不能提升权限。
+5. 首次实际调用时用官方 `@ai-sdk/mcp` Streamable HTTP client 懒连接；远端 inventory、名称和 schema 必须与 immutable release 一致，否则 fail closed。连接与 inventory 握手上限为 10 秒，`maxRetries: 0`。`external-mcp` 的 HTTP transport 注入 `guarded-fetch` 并拒绝 redirect，阻断私网/loopback/link-local、DNS rebinding 与 redirect SSRF；平台 system 和本机受信 endpoint 不经过该公网限制。关闭时先关闭 MCP client，再关闭 guarded transport。直接执行的 MCP Call 使用 SDK 的 `onProgress`。SDK 按请求关联进度并在请求结束后清理回调。共享执行器只将进度值、可选总量与消息作为同一 Call 的 `preliminary` 快照发布，忽略进度令牌和扩展元数据。进度不改变权限、执行期限、模型历史或结算状态。工具请求的取消信号合并单次调用与 Turn 生命周期。单次调用取消时，SDK 停止读取该请求的 SSE 响应，仍有效的连接可供后续调用复用。连接在 Turn 结束或失去执行权时释放。具体工具的业务 deadline 必须由其 contract 显式声明。见[真实 SDK 与模拟 HTTP 响应测试](../../packages/runtime-core/src/plugins/mcp.test.ts)。
 6. Turn 完成、失败或取消后按逆序 dispose；部分加载失败也释放此前已取得的 client。普通 MCP `isError` 作为统一 `ToolOutcome` 结束对应 Call attempt，并由共享 Runtime 决定是否开始下一 model Step；取消和协议损坏不伪装成业务结果。
 
 外部 MCP 返回的 annotations 或 `_meta` 不是授权来源，不能提升 trust、effect、execution 或 Code Mode 可见性。只有显式发布为 `read + inline + open-world` 的工具可声明 `callableByCodeMode`。tool name、schema 或 inventory 漂移必须发布新 release，不能运行时静默接受。
@@ -75,11 +75,11 @@ Admin 随发行包提供 `knowledge@platform` 与 `canvas@platform` 两个系统
 
 Admin 管理安装和启用，Chat 按 workspace revision 刷新缓存。Runtime 按 Turn 持有并清理 MCP client。
 
-首次准备 Turn 时冻结可用插件。每个 ModelRun 通过 [AI SDK `streamText`](https://ai-sdk.dev/docs/reference/ai-sdk-core/stream-text) 发送当时可见的工具 schema 并收集原生 tool parts。共享 Runtime 接管本地 Call 的审批、执行、暂停和恢复。延迟工具发现由[共享路由](../../packages/agent-runtime/src/tools/router.ts)负责。`@ai-sdk/mcp` Streamable HTTP client 使用官方实现。外部 URL 通过 `transport.fetch` 进行连接校验，参见 [AI SDK MCP 安全指南](https://ai-sdk.dev/docs/ai-sdk-core/mcp-tools#securing-remote-server-urls)。
+首次准备 Turn 时冻结可用插件。每个 ModelRun 通过 [AI SDK `streamText`](https://ai-sdk.dev/docs/reference/ai-sdk-core/stream-text) 发送当时可见的工具 schema 并收集原生 tool parts。共享 Runtime 接管本地 Call 的审批、执行、暂停和恢复。延迟工具发现由[共享路由](../../packages/runtime-core/src/tools/router.ts)负责。`@ai-sdk/mcp` Streamable HTTP client 使用官方实现。外部 URL 通过 `transport.fetch` 进行连接校验，参见 [AI SDK MCP 安全指南](https://ai-sdk.dev/docs/ai-sdk-core/mcp-tools#securing-remote-server-urls)。
 
 本仓库用完整市场 ID 作命名空间，Admin 发布不可变版本，执行宿主按 Turn 获取连接。
 
-云端插件由管理员在工作区管理。桌面端个人插件的[安装和选择方式](../../apps/desktop/README.md)与平台安装相互独立。[导入测试](../../packages/local-agent-runtime/test/local-plugins.test.ts)覆盖清单校验、安装失败清理、身份隔离和恢复时的内容校验。
+云端插件由管理员在工作区管理。桌面端个人插件的[安装和选择方式](../../apps/desktop/README.md)与平台安装相互独立。[导入测试](../../packages/runtime-local/test/local-plugins.test.ts)覆盖清单校验、安装失败清理、身份隔离和恢复时的内容校验。
 
 一个安装包可以同时贡献 Skills 和 MCP 服务。连接与工具发现使用 [MCP SDK](https://modelcontextprotocol.io/docs/sdk) 和 AI SDK，工具授权以当前会话的插件快照和连接身份为准。
 
@@ -87,9 +87,9 @@ Admin 管理安装和启用，Chat 按 workspace revision 刷新缓存。Runtime
 
 ## 实现与验证边界
 
-- shared contract/lifecycle：[plugin types](../../packages/agent-runtime/src/plugins/types.ts)、 [manager](../../packages/agent-runtime/src/plugins/manager.ts)、 [MCP loader](../../packages/agent-runtime/src/plugins/mcp.ts)、 [persistence projection](../../packages/agent-runtime/src/plugins/snapshot.ts)
+- shared contract/lifecycle：[plugin types](../../packages/runtime-core/src/plugins/types.ts)、 [manager](../../packages/runtime-core/src/plugins/manager.ts)、 [MCP loader](../../packages/runtime-core/src/plugins/mcp.ts)、 [persistence projection](../../packages/runtime-core/src/plugins/snapshot.ts)
 - Admin authority：[domain](../../apps/backend/services/admin/internal/domain/agent_plugin.go)、 [application service](../../apps/backend/services/admin/internal/application/agent_plugins.go)、 [HTTP adapter](../../apps/backend/services/admin/internal/api/http/agent_plugins.go)
-- selection/resolve：[Chat projection](../../apps/backend/services/chat/internal/application/projection.go)、 [Runtime run](../../apps/backend/services/runtime/src/application/agent/runs/run.ts)、 [Desktop session manager](../../packages/local-agent-runtime/src/runtime/session-manager.ts)
+- selection/resolve：[Chat projection](../../apps/backend/services/chat/internal/application/projection.go)、 [Runtime run](../../apps/backend/services/runtime/src/application/agent/runs/run.ts)、 [Desktop session manager](../../packages/runtime-local/src/runtime/session-manager.ts)
 - system MCP surfaces：[Knowledge server](../../apps/backend/services/knowledge/src/api/mcp/server.py)、 [Canvas server](../../apps/backend/services/canvas/internal/api/mcp/server.go)
 
 最低验证包括 manifest/trust/binding 拒绝、immutable release、workspace/catalog 双 generation CAS、bounded cache 与取消隔离、历史 binding provenance fail-closed、secret 不回显与不落库、external MCP SSRF transport、inventory/schema drift、lazy discovery、timeout/cancel、部分失败 cleanup、Turn snapshot 幂等、Chat 产品 binding 防覆盖，以及真实 Electron main/preload/utility smoke。生产环境部署执行、真实外部 MCP 可用性和 Desktop 平台 Skill asset loader 仍是独立后续边界，不能由 mock 单测表述为已完成。

@@ -1,0 +1,37 @@
+{
+  "name": "@repo/runtime-core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#kernel/*": "./src/kernel/*",
+    "#shared/*": "./src/shared/*",
+    "#protocol/*": "./src/protocol/*"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./testing": "./src/testing.ts"
+  },
+  "scripts": {
+    "test": "node --import tsx --test \"src/**/*.test.ts\" && vitest run",
+    "typecheck": "node node_modules/@typescript/native/bin/tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@ai-sdk/code-mode": "catalog:",
+    "@ai-sdk/mcp": "catalog:",
+    "@ai-sdk/openai": "catalog:",
+    "@ai-sdk/provider": "catalog:",
+    "@ai-sdk/provider-utils": "catalog:",
+    "@ai-sdk/tool-web-fetch": "catalog:",
+    "@ui-sdk/core": "catalog:",
+    "ai": "catalog:",
+    "guarded-fetch": "catalog:",
+    "zod": "^4.6.5"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@typescript/native": "catalog:",
+    "tsx": "^4.19.0",
+    "vitest": "catalog:"
+  }
+}

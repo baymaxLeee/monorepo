@@ -1,4 +1,4 @@
-import { validateResolvedSnapshot, type ResolvedTurnPluginSnapshot } from "@repo/agent-runtime";
+import { validateResolvedSnapshot, type ResolvedTurnPluginSnapshot } from "@repo/runtime-core";
 import { z } from "zod";
 
 import type { RuntimeProviderCapability, TurnCapabilities } from "../../application/agent/runs/capabilities.js";

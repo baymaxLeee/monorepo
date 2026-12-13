@@ -13,7 +13,7 @@ on:
       - "apps/frontend/justfile"
       - "apps/frontend/packages/ai-elements/src/Conversation/lib/generated/**"
       - "apps/frontend/packages/shared/src/generated/**"
-      - "packages/local-agent-runtime/contracts/**"
+      - "packages/runtime-local/contracts/**"
       - "services.yaml"
       - "apps/backend/uv.lock"
       - "apps/backend/pyproject.toml"
@@ -44,7 +44,7 @@ jobs:
       - run: just sync-check
       - run: pnpm --dir apps/backend --filter @backend/inner-api --fail-if-no-match typecheck
       - run: pnpm --dir apps/frontend typecheck
-      - run: pnpm --filter @repo/local-agent-runtime --filter cli --filter desktop typecheck
+      - run: pnpm --filter @repo/runtime-local --filter cli --filter desktop typecheck
       - run: buf lint schemas/proto
       - run: buf format --diff --exit-code schemas/proto
       - name: Report REST API changes

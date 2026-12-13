@@ -89,7 +89,7 @@ out of source, identifiers, comments, tests and documentation. Preserve required
 license notices and attribution.
 
 Follow the [Runtime decision](docs/ADR/agent-runtime.md). One shared Turn/Step
-state machine lives in `packages/agent-runtime`. Cloud and Desktop inject host
+state machine lives in `packages/runtime-core`. Cloud and Desktop inject host
 ports through `createSessionRuntime`. No configurable Agents/Bots, assembly
 factories, profiles, resolved-Agent contracts or per-Agent capability selection.
 Reuse official AI SDK model, message, stream, tool and artifact primitives.

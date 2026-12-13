@@ -6,7 +6,7 @@
 
 ## 决定
 
-[云端 Runtime server](../../apps/backend/services/runtime/src/application/agent/runs/run.ts) 和 [Local App Server worker](../../packages/local-agent-runtime/src/runtime/session-manager.ts) 都通过 [`createSessionRuntime`](../../packages/agent-runtime/src/hosts/fenced/fenced-actor.ts) 绑定当前 Turn 的执行权、工具目录和宿主能力。宿主调用 `run()`。[`runSessionLoop`](../../packages/agent-runtime/src/execution/session/program.ts) 处理跨 Turn 唤醒，[`SessionExecution.runTurnSteps`](../../packages/agent-runtime/src/execution/session/turn.ts) 驱动当前 Turn，[`driveKernel`](../../packages/agent-runtime/src/execution/core/kernel-host.ts) 从已提交的 Session 投影决定下一动作。两端与共享包采用 ES2024 编译基线，由[编译测试](../../scripts/typescript-environments.test.mjs)验证原生数组方法、分组和 Promise API 可用且不引入浏览器全局类型。主循环每个 ModelRun 通过 `executeSessionModelRun` 发起一次 AI SDK 采样。模型签发的本地 Call 各自结算，本批结果齐备后才能进入下一次采样。
+[云端 Runtime server](../../apps/backend/services/runtime/src/application/agent/runs/run.ts) 和 [Local App Server worker](../../packages/runtime-local/src/runtime/session-manager.ts) 都通过 [`createSessionRuntime`](../../packages/runtime-core/src/hosts/fenced/fenced-actor.ts) 绑定当前 Turn 的执行权、工具目录和宿主能力。宿主调用 `run()`。[`runSessionLoop`](../../packages/runtime-core/src/execution/session/program.ts) 处理跨 Turn 唤醒，[`SessionExecution.runTurnSteps`](../../packages/runtime-core/src/execution/session/turn.ts) 驱动当前 Turn，[`driveKernel`](../../packages/runtime-core/src/execution/core/kernel-host.ts) 从已提交的 Session 投影决定下一动作。两端与共享包采用 ES2024 编译基线，由[编译测试](../../scripts/typescript-environments.test.mjs)验证原生数组方法、分组和 Promise API 可用且不引入浏览器全局类型。主循环每个 ModelRun 通过 `executeSessionModelRun` 发起一次 AI SDK 采样。模型签发的本地 Call 各自结算，本批结果齐备后才能进入下一次采样。
 
 空闲 Session 领取可启动的 Delivery 时创建逻辑 Turn。运行中的纠偏输入、审批响应和子任务回执可以进入已有 Turn。若仍绑定工作区或有运行中的子任务，宿主保持当前 attempt 并等待 journal 推进；其余等待由宿主持久化后交回控制权。
 
@@ -32,7 +32,7 @@ Workflow 只承载 detached durable Job 或工具内部可查询的长任务，�
 
 ## 所有权与模块边界
 
-`@repo/agent-runtime` 拥有：
+`@repo/runtime-core` 拥有：
 
 - Session 唤醒、Turn 循环、ModelRun、Delivery 受理与消费、取消与资源释放；
 - canonical journal 到 model context 的投影、预算和 compaction；
@@ -63,9 +63,9 @@ Turn 是一次用户需求到最终回复的逻辑边界；它在审批、客户
 
 - Turn 持有产品策略快照、插件与技能绑定。恢复时校验执行环境和已授权能力。
 - 每次采样捕获 provider、model、reasoning 与授权模式对应的设置版本。重试已有 ModelRun 时沿用该版本。
-- [ContextEngine.prepare](../../packages/agent-runtime/src/context/engine/context-engine.ts) 从已提交的历史、指令和检查点构造上下文。工具可见性由当前目录和已提交的发现结果决定。
-- [ActiveTurn](../../packages/agent-runtime/src/execution/session/active-turn.ts) 通过 `callPolicySettingsRevision` 取得签发 Call 时的设置版本。
-- [工具编排器](../../packages/agent-runtime/src/tools/orchestrator.ts) 在规划执行时读取 journal 中仍有效且作用域匹配的授权。审批恢复要校验冻结的计划与授权条件。
+- [ContextEngine.prepare](../../packages/runtime-core/src/context/engine/context-engine.ts) 从已提交的历史、指令和检查点构造上下文。工具可见性由当前目录和已提交的发现结果决定。
+- [ActiveTurn](../../packages/runtime-core/src/execution/session/active-turn.ts) 通过 `callPolicySettingsRevision` 取得签发 Call 时的设置版本。
+- [工具编排器](../../packages/runtime-core/src/tools/orchestrator.ts) 在规划执行时读取 journal 中仍有效且作用域匹配的授权。审批恢复要校验冻结的计划与授权条件。
 
 Session 只为实际变化的设置创建版本。首次受理、队列领取和采样切换都要求授权凭据的 provider ID 与模型名匹配所选版本。宿主在写入受理快照前取得匹配的凭据，恢复时核验原版本和冻结的绑定。内核在读取日志位置的同一快照中取得 Session 的设置版本。新采样按该版本复用模型绑定，重试沿用签发版本。通知延迟时，宿主按缺失的版本读取配置。
 
@@ -108,7 +108,7 @@ Turn 受理事务同时写入 Delivery、Turn、首次 physical attempt 和去�
 
 工作区由同一会话树的成员共享。Cloud 宿主等最后一个成员退出后才冻结工作区。代际和接管规则见[会话生命周期](session-runtime.md)。
 
-子任务设置 `fork_turns=all` 时，首次 Delivery 从 `child.opened` 之前的父会话 journal 前缀导入历史。导入消息以唯一的 `id` 和结构化 `parts` 保存。延迟调度和崩溃恢复使用同一个位置。[历史导入](../../packages/agent-runtime/src/hosts/runtime/history.ts)和界面读取同一份[有序日志投影](../../packages/agent-runtime/src/hosts/runtime/transcript.ts)。导入按模型步保留已结算的工具回执和用户中途补充的输入。子任务前缀跳过未结算调用、展示数据和父会话私有附件绑定。分支和子任务都不会从 UI 卡片重新推导模型回执，也不会把历史调用登记为可执行工作。
+子任务设置 `fork_turns=all` 时，首次 Delivery 从 `child.opened` 之前的父会话 journal 前缀导入历史。导入消息以唯一的 `id` 和结构化 `parts` 保存。延迟调度和崩溃恢复使用同一个位置。[历史导入](../../packages/runtime-core/src/hosts/runtime/history.ts)和界面读取同一份[有序日志投影](../../packages/runtime-core/src/hosts/runtime/transcript.ts)。导入按模型步保留已结算的工具回执和用户中途补充的输入。子任务前缀跳过未结算调用、展示数据和父会话私有附件绑定。分支和子任务都不会从 UI 卡片重新推导模型回执，也不会把历史调用登记为可执行工作。
 
 `settleOwnedTurn` 在一笔事务中写入 Turn 终态和 physical attempt 终态，并校验当前执行权。投影位置已变化时，完成动作重新读取 journal。活动 physical attempt 从位置 `P` 的一致快照启动有序 stream，先发布该快照，再由共享 `SessionCommitPublisher` 从 `P` 起读取 journal；每条 line 按自身位置折叠出唯一 post-commit view 后发布，不能依赖写入该 line 的 `RuntimeSession` 对象通知。`publishedState` 在每次决策前等待 publisher 覆盖其读取的 journal 前缀，等待 Interaction 的唤醒发生在同一 line 发布之后；正常结束也要先发布最终前缀再写 `finish`。PostgreSQL `LISTEN/NOTIFY` 与 Desktop `EventTarget` 只是低延迟唤醒提示，按位置补读和有界重查负责丢失最后一条提示后的恢复。旧 attempt 释放 publisher 后不得发布 replacement attempt 的 line。stream/telemetry 发布失败不能把已经 durable 的 append 重新报告为失败。
 
@@ -124,33 +124,33 @@ canonical journal 与 bounded model projection 分离。每次 ModelRun 从权�
 
 这些 section 只由 shared Runtime 的 `InstructionPlan` 排序、渲染、diff 和 digest。Cloud 与 Desktop 只提交结构化输入和当前 `SessionView`，不得复制 policy、拼接 host-private prompt 或维护第二套 role 判定。新 Turn 按当时发布的策略和 Turn 开始日期生成指令；首个完整 boundary 及后续 boundary 的 `snapshot.execution.instructions` 只存内置策略段和日期段。恢复从这些冻结段与重新授权的模型、技能、memory 和执行环境重建文本，再核对完整指令摘要；切换模型或授权模式时，下一次模型调用更新对应动态段。只有 root 可为自己的 `ask_user` Call 创建 question Interaction；child 的普通语义问题走 agent mailbox，并在后续新 Turn 获得答案。
 
-恢复已有完整边界时，[prepareTurnInstructions](../../packages/agent-runtime/src/context/instructions/turn.ts) 要求指令快照存在且渲染后的摘要一致。任一条件不满足即拒绝恢复。[恢复测试](../../packages/agent-runtime/src/context/instructions/efficiency.test.ts)覆盖快照缺失与模型指令漂移。工具的参数、使用条件与生命周期由唯一 manifest 维护。工作区内容、工具输出、记忆和检索结果都作为数据处理。
+恢复已有完整边界时，[prepareTurnInstructions](../../packages/runtime-core/src/context/instructions/turn.ts) 要求指令快照存在且渲染后的摘要一致。任一条件不满足即拒绝恢复。[恢复测试](../../packages/runtime-core/src/context/instructions/efficiency.test.ts)覆盖快照缺失与模型指令漂移。工具的参数、使用条件与生命周期由唯一 manifest 维护。工作区内容、工具输出、记忆和检索结果都作为数据处理。
 
 共享 Runtime 按消费顺序从 Session journal 生成模型历史。每条 Delivery 和每次 ModelRun 都有独立的历史位置，同一次 ModelRun 的工具调用与冻结的模型结果一起进入历史。尚未结算的服务端工具按 journal 的 Call 身份跨多轮本地工具执行保持开放。混合调用只拆分同一响应内已返回的结果。跨审批或跨步骤返回的服务端结果保留原调用的执行方、回执位置与顺序。未结算的调用保护其签发步骤。已结算的跨步骤调用从签发到回执构成一个整体，重叠区间合并。压缩切点落在区间内时退回开头，禁止补造工具结果。正常采样、崩溃恢复和压缩都读这份历史。检查点记录实际覆盖的最后一项、前缀摘要和生成配置。写入与恢复时都核对前缀，追加在后面的输入继续保留。Cloud 和 Desktop 提供附件读取与存储。`ContextEngine` 为同一 ModelRun 的工具保留一次选定的消息。接管者从签发前的 journal 前缀和同一检查点只读重建，不触发新压缩。审批审查从尚未被检查点覆盖的原始记录确定发言者，历史摘要不能证明用户授权。
 
-[模型历史投影](../../packages/agent-runtime/src/context/history.ts)用 AI SDK 的 `validateModelMessages` 校验工具调用与结果。只读检查允许末尾仍有待结算的本地调用。同批审批可以先完成一项。检查时按 journal 来源区分宿主审批回执与真实用户输入，校验工具序列时跳过宿主合成的 user 角色回执，用 SDK 的 `previousMessages` 验证待处理调用未改变。检查结果和审批证据仍包含回执。采样前的轻量投影、附件准备后的最终输入、冷恢复的工具上下文和远端压缩请求都执行严格校验，允许 provider 延后返回结果。失败只报告问题代码和消息位置，不提交新检查点。journal 仍负责判断调用身份、执行方、授权和结算状态。
+[模型历史投影](../../packages/runtime-core/src/context/history.ts)用 AI SDK 的 `validateModelMessages` 校验工具调用与结果。只读检查允许末尾仍有待结算的本地调用。同批审批可以先完成一项。检查时按 journal 来源区分宿主审批回执与真实用户输入，校验工具序列时跳过宿主合成的 user 角色回执，用 SDK 的 `previousMessages` 验证待处理调用未改变。检查结果和审批证据仍包含回执。采样前的轻量投影、附件准备后的最终输入、冷恢复的工具上下文和远端压缩请求都执行严格校验，允许 provider 延后返回结果。失败只报告问题代码和消息位置，不提交新检查点。journal 仍负责判断调用身份、执行方、授权和结算状态。
 
-同一次投影中，`mapToolResults` 只在当前可见的 ModelRun 里比较本地 `web_fetch` 的纯文本结果。保留第一次完整结果，后续文本完全相同、无 provider 专用选项且引用更短时，结果改为指向首次调用的短文本。相同网址的不同内容各自保留。每次重建窗口都重新选择首份正文。一次准备中，未使用附件占位符的条目复用同一份冻结结果。需要文件的条目在最终投影时按宿主权限读取。已确认用量后的增量取自同一份投影。journal、审批审查和压缩模型仍读取原始结果，工具调用次数与结果身份不变。见[投影测试](../../packages/agent-runtime/src/context/history.test.ts)和[执行测试](../../packages/agent-runtime/src/execution/session/program.node.test.ts)。
+同一次投影中，`mapToolResults` 只在当前可见的 ModelRun 里比较本地 `web_fetch` 的纯文本结果。保留第一次完整结果，后续文本完全相同、无 provider 专用选项且引用更短时，结果改为指向首次调用的短文本。相同网址的不同内容各自保留。每次重建窗口都重新选择首份正文。一次准备中，未使用附件占位符的条目复用同一份冻结结果。需要文件的条目在最终投影时按宿主权限读取。已确认用量后的增量取自同一份投影。journal、审批审查和压缩模型仍读取原始结果，工具调用次数与结果身份不变。见[投影测试](../../packages/runtime-core/src/context/history.test.ts)和[执行测试](../../packages/runtime-core/src/execution/session/program.node.test.ts)。
 
-[ContextEngine](../../packages/agent-runtime/src/context/engine/context-engine.ts) 复用检查点时核对历史前缀、工作区、工具目录、投影版本和远端绑定。本地摘要只使用历史和固定压缩指令，切换模型、授权模式或日期引起的采样指令变化不会单独使它失效。远端压缩请求包含采样指令，还须核对指令摘要。复用历史不授予权限。采样和审核使用当前指令、授权与窗口预算。提交检查点和[接管运行中的 Turn](session-runtime.md#messages-查询与交互恢复)仍校验完整绑定。
+[ContextEngine](../../packages/runtime-core/src/context/engine/context-engine.ts) 复用检查点时核对历史前缀、工作区、工具目录、投影版本和远端绑定。本地摘要只使用历史和固定压缩指令，切换模型、授权模式或日期引起的采样指令变化不会单独使它失效。远端压缩请求包含采样指令，还须核对指令摘要。复用历史不授予权限。采样和审核使用当前指令、授权与窗口预算。提交检查点和[接管运行中的 Turn](session-runtime.md#messages-查询与交互恢复)仍校验完整绑定。
 
 主采样前分别估算各类请求的输入，任一达到压缩阈值便尝试压缩允许覆盖的前缀。主模型按可见投影和已确认用量计量。自动审批预估包含审查指令、按来源封装的记录和结构化输出声明。远端压缩计入原始结果、上次替换项、指令和工具声明。触发压缩的估算写入 ContextChange，主模型的可用输出额度和上下文显示只使用主模型占用量。
 
-自动审批在领取 policy-review ModelRun 前再按[完整请求](../../packages/agent-runtime/src/tools/guardian/prompt.ts)核算一次，包括新生成的调用、附件、审批原因、冻结动作与权限范围。超过当前模型的安全输入容量时，ContextEngine 只选择最早未结算调用之前的完整历史前缀，保留跨步调用的整体边界。先验证[保留证据](sandbox-execution-modes.md)与动作能一起放入窗口，再沿用主采样的压缩与原子检查点提交路径。审核期间不替换同批工具的签发输入。无可用前缀、必要证据仍超限、压缩失败、取消或证据变化时拒绝本次操作。每次成功的压缩请求独立结算，只有准备成功的审核才会领取审核 ModelRun。
+自动审批在领取 policy-review ModelRun 前再按[完整请求](../../packages/runtime-core/src/tools/guardian/prompt.ts)核算一次，包括新生成的调用、附件、审批原因、冻结动作与权限范围。超过当前模型的安全输入容量时，ContextEngine 只选择最早未结算调用之前的完整历史前缀，保留跨步调用的整体边界。先验证[保留证据](sandbox-execution-modes.md)与动作能一起放入窗口，再沿用主采样的压缩与原子检查点提交路径。审核期间不替换同批工具的签发输入。无可用前缀、必要证据仍超限、压缩失败、取消或证据变化时拒绝本次操作。每次成功的压缩请求独立结算，只有准备成功的审核才会领取审核 ModelRun。
 
-[远端压缩](../../packages/agent-runtime/src/context/compaction/remote.ts)按完整 journal 区间逐组准备附件，按可用输入窗口分批。后续请求携带上一批的加密替换项和下一批原始消息。每次请求独立领取和结算 ModelRun，所有批次成功并完成最终校验后才安装一次检查点。单个区间装不下、绑定变化、取消或任一批失败都保留原检查点。已结算的用量仍可从 journal 恢复。见 [Responses 传输测试](../../apps/backend/services/runtime/src/infrastructure/provider/provider-model.test.ts)。
+[远端压缩](../../packages/runtime-core/src/context/compaction/remote.ts)按完整 journal 区间逐组准备附件，按可用输入窗口分批。后续请求携带上一批的加密替换项和下一批原始消息。每次请求独立领取和结算 ModelRun，所有批次成功并完成最终校验后才安装一次检查点。单个区间装不下、绑定变化、取消或任一批失败都保留原检查点。已结算的用量仍可从 journal 恢复。见 [Responses 传输测试](../../apps/backend/services/runtime/src/infrastructure/provider/provider-model.test.ts)。
 
-主采样、审批和压缩统一传递 SDK 的 `LanguageModelUsage`。[ModelRun 结算](../../packages/agent-runtime/src/harness/facts.ts)用 `tokenUsage().record` 归一化单次请求的输入、输出、缓存读写和推理用量。[Session 投影](../../packages/agent-runtime/src/protocol/session-projection/fold.ts)只从 `usage.recorded` 汇总用量。累计用量不能代替当前上下文占用。
+主采样、审批和压缩统一传递 SDK 的 `LanguageModelUsage`。[ModelRun 结算](../../packages/runtime-core/src/harness/facts.ts)用 `tokenUsage().record` 归一化单次请求的输入、输出、缓存读写和推理用量。[Session 投影](../../packages/runtime-core/src/protocol/session-projection/fold.ts)只从 `usage.recorded` 汇总用量。累计用量不能代替当前上下文占用。
 
 共享 Runtime 在主模型调用边界核算输出额度。输入预算取当前上下文估算（包含已确认用量及后续增量）与 SDK 最终提示、工具声明和请求选项估算的较大值。输出额度受剩余窗口和配置上限共同约束。Desktop 中继校验授权上限，并将 provider 的结构化溢出传给共享内核。
 
 压缩只替换模型看到的消息，完整历史保留在 journal。主采样在语义输出前遇到结构化上下文溢出时，可以强制压缩并重试一次。强制压缩必须缩小输入。已经产生推理、正文或工具协议输出的步骤终止并保留完成内容。
 
-[本地压缩](../../packages/agent-runtime/src/context/compaction/compactor.ts)按顺序处理连续前缀。每批携带上一批的完整摘要。压缩请求在语义输出前遇到结构化上下文溢出时，保持起点和已有摘要不变，将本批完整分组数减半后重试。并行工具步骤、跨步骤调用到回执的合并区间各自构成一组。只有成功才推进游标。单组仍被拒绝、分块中的步骤溢出、既有摘要无法与新输入一起放入窗口或请求被取消时，结束本次压缩并保留原检查点。每次请求单独结算。只有全部批次成功且最终投影通过校验，才按历史前缀与生成配置提交一次检查点。遇到投影版本不匹配的检查点，新 Turn 从 journal 重新投影，避免沿用可能跳过输入的旧摘要。
+[本地压缩](../../packages/runtime-core/src/context/compaction/compactor.ts)按顺序处理连续前缀。每批携带上一批的完整摘要。压缩请求在语义输出前遇到结构化上下文溢出时，保持起点和已有摘要不变，将本批完整分组数减半后重试。并行工具步骤、跨步骤调用到回执的合并区间各自构成一组。只有成功才推进游标。单组仍被拒绝、分块中的步骤溢出、既有摘要无法与新输入一起放入窗口或请求被取消时，结束本次压缩并保留原检查点。每次请求单独结算。只有全部批次成功且最终投影通过校验，才按历史前缀与生成配置提交一次检查点。遇到投影版本不匹配的检查点，新 Turn 从 journal 重新投影，避免沿用可能跳过输入的旧摘要。
 
-生成额度覆盖推理与摘要正文。[摘要提取](../../packages/agent-runtime/src/harness/compaction.ts)要求正常停止，拼接最后一条 assistant 消息的可见文本，拒绝空结果、工具调用和截断输出。中间摘要必须完整放入下一批请求。最终摘要用 `createSummaryMessage` 标记并转义为不可信历史，连同指令、工具声明、保留的用户输入和受保护的尾部消息一起按安全输入容量验收。禁止截断摘要后推进检查点。见[分批与回放测试](../../packages/agent-runtime/src/context/history.test.ts)。
+生成额度覆盖推理与摘要正文。[摘要提取](../../packages/runtime-core/src/harness/compaction.ts)要求正常停止，拼接最后一条 assistant 消息的可见文本，拒绝空结果、工具调用和截断输出。中间摘要必须完整放入下一批请求。最终摘要用 `createSummaryMessage` 标记并转义为不可信历史，连同指令、工具声明、保留的用户输入和受保护的尾部消息一起按安全输入容量验收。禁止截断摘要后推进检查点。见[分批与回放测试](../../packages/runtime-core/src/context/history.test.ts)。
 
-[本地压缩后的原文保留](../../packages/agent-runtime/src/context/compaction/replacement.ts)按 [journal 来源](../../packages/agent-runtime/src/harness/messages.ts)筛选用户 Delivery 和导入历史中的用户消息。子任务回传、宿主通知、审批回执和旧摘要不占用户原文额度。它们即便使用 SDK 的 `user` 角色也不代表用户发言。摘要由 `isSummaryMessage` 识别，用户引用相同文本仍保留。压缩器照常接收已覆盖的任务证据，未覆盖的消息继续按原顺序进入当前输入。
+[本地压缩后的原文保留](../../packages/runtime-core/src/context/compaction/replacement.ts)按 [journal 来源](../../packages/runtime-core/src/harness/messages.ts)筛选用户 Delivery 和导入历史中的用户消息。子任务回传、宿主通知、审批回执和旧摘要不占用户原文额度。它们即便使用 SDK 的 `user` 角色也不代表用户发言。摘要由 `isSummaryMessage` 识别，用户引用相同文本仍保留。压缩器照常接收已覆盖的任务证据，未覆盖的消息继续按原顺序进入当前输入。
 
 已覆盖的用户正文按共享估算器独立计量，上限 20,000 tokens。轻量投影从最新一条向前选择，按原顺序放在摘要之前。正文及完整请求都能放下时，逐字保留每次输入，包括重复和纠偏。超限时只对边界消息做带标记的首尾摘录，按完整 Unicode 码点切分。优先为正文留出空间，再从近期输入中按原有窗口选择附件并逐项读取。文件、宿主补入的路径和消息封装计入模型总输入。新压缩和冷恢复共用这份投影。远端原生替换项不附带旧明文历史。禁止 provider 隐式截断或宿主自行压缩。模型内容、工具参数和文件内容不得进入普通日志、trace 或错误上报。
 
@@ -158,7 +158,7 @@ canonical journal 与 bounded model projection 分离。每次 ModelRun 从权�
 
 一个工具只有一份共享 name、schema、description、policy、planning metadata、UI metadata 和 terminal outcome。Cloud/Desktop 分别注入 implementation port，不能复制近似 manifest。
 
-小核心是 exposure contract，不是固定工具名单：初始 ModelRun 保留完成读、改、执行、检索、规划、澄清所需的稳定能力；其余通过 `tool_search` 延迟加载。catalog 在 Turn/ModelRun boundary 冻结并持久化 digest，恢复时重建相同 loadout。共享内核从选中分支的已提交 CallResult 和导入历史恢复发现顺序，把允许暴露的定义交给本次单步采样。恢复校验使用边界的历史位置。[ModelCatalog](../../packages/agent-runtime/src/tools/core/loadout.ts) 只在当前执行者内复用最近一次目录投影，每次按指定的日志前缀确定角色和发现顺序。接管后重新构造目录。工具搜索由 Runtime executor 执行。
+小核心是 exposure contract，不是固定工具名单：初始 ModelRun 保留完成读、改、执行、检索、规划、澄清所需的稳定能力；其余通过 `tool_search` 延迟加载。catalog 在 Turn/ModelRun boundary 冻结并持久化 digest，恢复时重建相同 loadout。共享内核从选中分支的已提交 CallResult 和导入历史恢复发现顺序，把允许暴露的定义交给本次单步采样。恢复校验使用边界的历史位置。[ModelCatalog](../../packages/runtime-core/src/tools/core/loadout.ts) 只在当前执行者内复用最近一次目录投影，每次按指定的日志前缀确定角色和发现顺序。接管后重新构造目录。工具搜索由 Runtime executor 执行。
 
 工具按执行 owner 分三类：
 
@@ -174,7 +174,7 @@ canonical journal 与 bounded model projection 分离。每次 ModelRun 从权�
 
 每个执行回复的逻辑 Turn 对应一个稳定 assistant UIMessage 容器。分叉时只导入历史的 Turn 保留在日志里，界面展示导入的消息，不追加空回复。时间线保留各次采样的过程输出，Turn 终结直接提交当前投影的 reply。Call 的 requested/started/settled 和 Interaction 的 opened/settled 是 durable facts；运行中的 token 与 tool-input preview 只存在于 AI SDK live stream。重连先读取当前 materialized live snapshot，进程恢复则只从 journal 重建已提交状态；客户端不能覆盖服务器已提交的 tool part 或 `toolCallId`。Cloud 通过一条根会话 SSE 观察委派树，Runtime 以已提交的父子关系发现子会话。Desktop 通过 IPC 观察同源投影。父 Task 提交 child 关系后即可观察该 ChildSession。物理存储创建前首次快照为游标 0 的 working 状态，随后从该游标消费同一条 source-owned journal stream。root 页面通过 Session tree 授权递归订阅，在同一 Subagent 卡片复用主消息 renderer 展示多次 child Turn。child transcript 不复制到 parent journal 或 parent 模型上下文。根会话的 `AgentTreeStream` 是递归订阅唯一 owner，子卡片仅消费快照；折叠、虚拟化卸载和父页面重渲染不重建 stream。审批区域与消息区复用同一订阅，细节见[工具执行、授权与阻塞交互](tool-execution-and-interactions.md#独立审批入口与授权作用域)。
 
-[共享投影](../../packages/agent-runtime/src/hosts/runtime/ui-message.ts)从 Turn 的已提交错误生成对用户公开的提示。额度预占未通过仍按执行失败结算，产品层按[消息协议](chat-ui-protocol.md)展示警告。真正的故障保留错误状态。模型调用通过 SDK 的 `onError` 捕获首个原因，避免默认日志打印请求正文或无输出异常覆盖拒绝原因。重试边界和审批失败时的拒绝策略保持不变。
+[共享投影](../../packages/runtime-core/src/hosts/runtime/ui-message.ts)从 Turn 的已提交错误生成对用户公开的提示。额度预占未通过仍按执行失败结算，产品层按[消息协议](chat-ui-protocol.md)展示警告。真正的故障保留错误状态。模型调用通过 SDK 的 `onError` 捕获首个原因，避免默认日志打印请求正文或无输出异常覆盖拒绝原因。重试边界和审批失败时的拒绝策略保持不变。
 
 页面切换只释放订阅；显式 Stop 才取消 Turn。早到、重复或属于旧 attempt 的 settlement 必须幂等拒绝或返回原结果。
 
@@ -200,7 +200,7 @@ delegation 是父 Call 创建的 Session-owned Task actor 与 ChildSession，Chi
 
 ## 文件、Artifact 与命令输出
 
-Cloud 在工作区最后一个成员退出后冻结并写回文件。显式发布绑定稳定文件身份和不可变 revision。Desktop 直接使用选定的工作区，生成媒体和原生文件工具在同一路径上共用文件身份。工具在共享 manifest 声明结果用途。[展示投影](../../packages/agent-runtime/src/hosts/runtime/tool-presentation.ts)读取已提交结果，校验允许持久化的业务数据，并在分支中绑定目标资源。通用 Delivery 只校验 SDK 数据部件的类型、身份和 JSON 结构。新的展示类型在协议和投影中定义。只有需要改变执行、等待或恢复语义时，才调整相应的状态转换和执行权限。两端从[同一份协议](../../schemas/streaming/chat-ui.ts)校验并投影已提交的 `data-file`。模型用返回的 `workspace_path` 在回答中写普通 Markdown 链接。[媒体工具](../../packages/agent-runtime/src/tools/media/media.ts)写入前为同批文件分配互不冲突的名称，等待全部写入结束，再按请求顺序返回已发布文件。仅部分图片成功时返回不可自动重试的 `partial`，全部失败或取消时不构造成功批次。当轮已发布的内容没有变化时直接引用。后续 Turn 需要再次交付云端文件时，通过 `upload_artifacts` 发布当轮引用。[正文引用与预览](chat-ui-protocol.md#91-文件身份与正文引用)由 Chat 处理，文件定位不依赖模型编写 ID、流标记或临时下载地址。
+Cloud 在工作区最后一个成员退出后冻结并写回文件。显式发布绑定稳定文件身份和不可变 revision。Desktop 直接使用选定的工作区，生成媒体和原生文件工具在同一路径上共用文件身份。工具在共享 manifest 声明结果用途。[展示投影](../../packages/runtime-core/src/hosts/runtime/tool-presentation.ts)读取已提交结果，校验允许持久化的业务数据，并在分支中绑定目标资源。通用 Delivery 只校验 SDK 数据部件的类型、身份和 JSON 结构。新的展示类型在协议和投影中定义。只有需要改变执行、等待或恢复语义时，才调整相应的状态转换和执行权限。两端从[同一份协议](../../schemas/streaming/chat-ui.ts)校验并投影已提交的 `data-file`。模型用返回的 `workspace_path` 在回答中写普通 Markdown 链接。[媒体工具](../../packages/runtime-core/src/tools/media/media.ts)写入前为同批文件分配互不冲突的名称，等待全部写入结束，再按请求顺序返回已发布文件。仅部分图片成功时返回不可自动重试的 `partial`，全部失败或取消时不构造成功批次。当轮已发布的内容没有变化时直接引用。后续 Turn 需要再次交付云端文件时，通过 `upload_artifacts` 发布当轮引用。[正文引用与预览](chat-ui-protocol.md#91-文件身份与正文引用)由 Chat 处理，文件定位不依赖模型编写 ID、流标记或临时下载地址。
 
 Bash 保持一个模型工具，支持启动、轮询和 stdin；完整 stdout/stderr 由 host 从进程开始持续保留，模型只看有界窗口。只有实际截断时才返回可读取的完整日志引用。terminal/process service 严格属于创建它的 logical Turn 和当前 live physical owner。等待子任务或已绑定工作区的交互时，原 owner 保持进程与 journal 订阅。未绑定工作区的交互可挂起当前 attempt。详见[会话等待与恢复](session-runtime.md#sandbox-边界)。Turn 结束、取消、失败、显式 Stop 或 owner 丢失时关闭全部句柄并 fence 旧 authority；replacement physical attempt 只能从 journal 与完整 boundary 重建语义状态，不能继承或重新绑定旧 PID、PTY、stream、输出 handle 或内存 registry。后续 Turn 同样不能续接旧 `session_id`。并发 poll/stdin 由 cancellation-safe 的串行 gate 管理，排队 waiter 取消不能毒化后续请求。生命周期、取消和句柄回收由 shared command session contract 管理，宿主不能暴露第二个进程协议。
 
@@ -212,18 +212,18 @@ Bash 保持一个模型工具，支持启动、轮询和 stdin；完整 stdout/s
 
 ## 共享模块的职责与验证
 
-下表中的共享模块相对于 [`packages/agent-runtime/src`](../../packages/agent-runtime/src)。Cloud 与 Desktop 持有各自的租约、存储和沙箱。两端按同一份 Session 日志投影执行，客户端快照不能授予工具权限。宿主生产代码只从[包根入口](../../packages/agent-runtime/src/index.ts)引入公开能力。宿主测试通过[独立测试入口](../../packages/agent-runtime/src/testing.ts)构造底层事实与状态转换。[静态检查](../../oxlint.config.ts)禁止生产代码导入该入口。
+下表中的共享模块相对于 [`packages/runtime-core/src`](../../packages/runtime-core/src)。Cloud 与 Desktop 持有各自的租约、存储和沙箱。两端按同一份 Session 日志投影执行，客户端快照不能授予工具权限。宿主生产代码只从[包根入口](../../packages/runtime-core/src/index.ts)引入公开能力。宿主测试通过[独立测试入口](../../packages/runtime-core/src/testing.ts)构造底层事实与状态转换。[静态检查](../../oxlint.config.ts)禁止生产代码导入该入口。
 
 | 模块 | 职责与约束 | 验证 |
 | --- | --- | --- |
-| [会话调度](../../packages/agent-runtime/src/execution/session/program.ts)、[宿主执行权](../../packages/agent-runtime/src/hosts/fenced/fenced-actor.ts) | `runSessionLoop` 先恢复活动 Turn，再领取可启动的队首。`driveClaimed` 持有订阅和资源并负责清理。两个宿主都在同一事务内校验执行权并写入 journal。 | `execution/session/program.node.test.ts`、Cloud `session-journal.integration.test.ts`、Desktop `journal.test.ts` |
-| [下一动作](../../packages/agent-runtime/src/execution/core/kernel-host.ts)、[决策函数](../../packages/agent-runtime/src/kernel/decide.ts) | `SessionExecution.next` 等待已读取的日志前缀发布完毕。`driveKernel` 依据 Session 投影选择唯一动作，`TurnStep.run` 负责分发。 | `kernel/*.vitest.ts`、`generation-steering.node.test.ts` |
-| [模型调用](../../packages/agent-runtime/src/execution/model-port/call/run.ts)、[工具调用](../../packages/agent-runtime/src/execution/tool-port/call-executor.ts) | 主循环的单次模型调用使用 `streamText`。`recordRun` 保留服务端工具结果的实际顺序。[工具注册表](../../packages/agent-runtime/src/tools/registry.ts)在授权执行路径内用 `executeTool` 消费普通和流式输出。只预览 running 快照，最终结果各自提交一次。`executeCalls` 等待同批调用结束，失败时也要回收在途工作。 | `harness/messages.node.test.ts`、`tools/orchestrator.node.test.ts` |
-| [循环](../../packages/agent-runtime/src/harness/agent-loop.ts)、[采样](../../packages/agent-runtime/src/harness/generation.ts)、[收件](../../packages/agent-runtime/src/harness/inbox.ts) | `runLoop` 每轮只驱动一个动作。`GenerationTask` 固定本次采样输入。`prepareBoundary` 读取纠偏和任务消息。消息消费、结果和压缩检查点都绑定已提交的日志前缀。 | `generation-steering.node.test.ts`、`context/history.test.ts` |
-| [工具编排](../../packages/agent-runtime/src/tools/orchestrator.ts)、[执行计划](../../packages/agent-runtime/src/protocol/session-events/families/attempt.ts) | `FrozenExecutionPlan` 绑定操作与权限。写入和解码共用 `EXECUTION_PLAN_VERSION`。执行前检查当前契约版本和许可。读取可并发，写入独占，沙箱拒绝后不能自动提权重试。 | `tools/{parallel,network-approval}.test.ts`、`tools/orchestrator.node.test.ts`、Desktop `sandbox.test.ts` |
-| [自动审核](../../packages/agent-runtime/src/tools/guardian/reviewer.ts) | 同一 Turn 串行审核。先核算含动作的完整输入，再领取审核 ModelRun。只有完整返回且通过结构校验的判定可授权。 | `tools/guardian/reviewer.test.ts`、`execution/session/program.node.test.ts` |
-| [子会话控制](../../packages/agent-runtime/src/agent/control.ts)、[命令会话](../../packages/agent-runtime/src/unified-exec/command-sessions.ts) | 子会话的投递与中断由会话树管理。清理命令只影响当前执行者，其他成员仍能使用共享工作区。 | `runs/delegation.test.ts`、`sandbox-assets/integration/delegation.ts`、`unified-exec/command-sessions.test.ts` |
-| [模型流](../../packages/agent-runtime/src/execution/model-port/stream/emission.ts)、[消息流](../../packages/agent-runtime/src/hosts/runtime/ui-message-stream.ts) | `toUIMessageStream` 发布模型增量。宿主按提交位置订阅、回放和结束。前端通过 `DefaultChatTransport` 和 `useChat` 消费同一协议。 | `hosts/runtime/ui-message-stream.integration.test.ts`、`useConversationChat.test.tsx` |
+| [会话调度](../../packages/runtime-core/src/execution/session/program.ts)、[宿主执行权](../../packages/runtime-core/src/hosts/fenced/fenced-actor.ts) | `runSessionLoop` 先恢复活动 Turn，再领取可启动的队首。`driveClaimed` 持有订阅和资源并负责清理。两个宿主都在同一事务内校验执行权并写入 journal。 | `execution/session/program.node.test.ts`、Cloud `session-journal.integration.test.ts`、Desktop `journal.test.ts` |
+| [下一动作](../../packages/runtime-core/src/execution/core/kernel-host.ts)、[决策函数](../../packages/runtime-core/src/kernel/decide.ts) | `SessionExecution.next` 等待已读取的日志前缀发布完毕。`driveKernel` 依据 Session 投影选择唯一动作，`TurnStep.run` 负责分发。 | `kernel/*.vitest.ts`、`generation-steering.node.test.ts` |
+| [模型调用](../../packages/runtime-core/src/execution/model-port/call/run.ts)、[工具调用](../../packages/runtime-core/src/execution/tool-port/call-executor.ts) | 主循环的单次模型调用使用 `streamText`。`recordRun` 保留服务端工具结果的实际顺序。[工具注册表](../../packages/runtime-core/src/tools/registry.ts)在授权执行路径内用 `executeTool` 消费普通和流式输出。只预览 running 快照，最终结果各自提交一次。`executeCalls` 等待同批调用结束，失败时也要回收在途工作。 | `harness/messages.node.test.ts`、`tools/orchestrator.node.test.ts` |
+| [循环](../../packages/runtime-core/src/harness/agent-loop.ts)、[采样](../../packages/runtime-core/src/harness/generation.ts)、[收件](../../packages/runtime-core/src/harness/inbox.ts) | `runLoop` 每轮只驱动一个动作。`GenerationTask` 固定本次采样输入。`prepareBoundary` 读取纠偏和任务消息。消息消费、结果和压缩检查点都绑定已提交的日志前缀。 | `generation-steering.node.test.ts`、`context/history.test.ts` |
+| [工具编排](../../packages/runtime-core/src/tools/orchestrator.ts)、[执行计划](../../packages/runtime-core/src/protocol/session-events/families/attempt.ts) | `FrozenExecutionPlan` 绑定操作与权限。写入和解码共用 `EXECUTION_PLAN_VERSION`。执行前检查当前契约版本和许可。读取可并发，写入独占，沙箱拒绝后不能自动提权重试。 | `tools/{parallel,network-approval}.test.ts`、`tools/orchestrator.node.test.ts`、Desktop `sandbox.test.ts` |
+| [自动审核](../../packages/runtime-core/src/tools/guardian/reviewer.ts) | 同一 Turn 串行审核。先核算含动作的完整输入，再领取审核 ModelRun。只有完整返回且通过结构校验的判定可授权。 | `tools/guardian/reviewer.test.ts`、`execution/session/program.node.test.ts` |
+| [子会话控制](../../packages/runtime-core/src/agent/control.ts)、[命令会话](../../packages/runtime-core/src/unified-exec/command-sessions.ts) | 子会话的投递与中断由会话树管理。清理命令只影响当前执行者，其他成员仍能使用共享工作区。 | `runs/delegation.test.ts`、`sandbox-assets/integration/delegation.ts`、`unified-exec/command-sessions.test.ts` |
+| [模型流](../../packages/runtime-core/src/execution/model-port/stream/emission.ts)、[消息流](../../packages/runtime-core/src/hosts/runtime/ui-message-stream.ts) | `toUIMessageStream` 发布模型增量。宿主按提交位置订阅、回放和结束。前端通过 `DefaultChatTransport` 和 `useChat` 消费同一协议。 | `hosts/runtime/ui-message-stream.integration.test.ts`、`useConversationChat.test.tsx` |
 
 只有共享内核决定下一动作。SDK 只执行这次模型请求，宿主只执行内核已选择的动作。
 
@@ -231,9 +231,9 @@ Bash 保持一个模型工具，支持启动、轮询和 stdin；完整 stdout/s
 
 主要 owner：
 
-- shared kernel：`packages/agent-runtime`；
+- shared kernel：`packages/runtime-core`；
 - Cloud host：`apps/backend/services/runtime`；
-- 本地宿主位于 `packages/local-agent-runtime/src/runtime`，消费者为 `apps/desktop`、`apps/cli`。
+- 本地宿主位于 `packages/runtime-local/src/runtime`，消费者为 `apps/desktop`、`apps/cli`。
 - product proxy：`apps/backend/services/chat`；
 - UI consumer：`apps/frontend/packages/ai-elements/src/Conversation`，由 Chat 和 Desktop 复用；
 - wire contracts：`schemas/`。

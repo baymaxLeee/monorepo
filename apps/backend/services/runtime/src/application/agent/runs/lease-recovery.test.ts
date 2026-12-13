@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { RuntimeTurnAttemptOwnershipConflictError } from "@repo/agent-runtime";
+import { RuntimeTurnAttemptOwnershipConflictError } from "@repo/runtime-core";
 
 import type { ToolCatalog } from "../tools/catalog.js";
 import { wakeSessionTurn } from "./run.js";

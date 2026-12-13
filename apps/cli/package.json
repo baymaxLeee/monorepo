@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "@earendil-works/pi-tui": "catalog:",
-    "@repo/local-agent-runtime": "workspace:*",
+    "@repo/runtime-local": "workspace:*",
     "diff": "catalog:",
     "lovely-mermaid": "catalog:",
     "lowlight": "catalog:",

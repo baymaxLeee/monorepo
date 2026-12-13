@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import type { ResolvedTurnPluginSnapshot } from "@repo/agent-runtime";
+import type { ResolvedTurnPluginSnapshot } from "@repo/runtime-core";
 
 import { CapabilityBindingError } from "../../application/errors.js";
 import {

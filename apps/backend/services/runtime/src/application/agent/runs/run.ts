@@ -17,7 +17,7 @@ import {
   type SessionContextSnapshot,
   type PersistedTurnRecoverySnapshot,
   RUNTIME_CONTEXT_PROJECTION_VERSION,
-} from "@repo/agent-runtime";
+} from "@repo/runtime-core";
 import { createUIMessageStream, type UIMessage, validateUIMessages } from "ai";
 
 import { type ReasoningEffort } from "#runtime/provider-model";

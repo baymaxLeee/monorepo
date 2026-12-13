@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
 
-import { type SandboxAttempt, compilePermissionProfile } from "@repo/agent-runtime";
-import { TurnServices } from "@repo/agent-runtime/testing";
+import { type SandboxAttempt, compilePermissionProfile } from "@repo/runtime-core";
+import { TurnServices } from "@repo/runtime-core/testing";
 
 import type { SandboxProcess } from "#runtime/transport";
 

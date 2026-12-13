@@ -29,7 +29,7 @@ flowchart LR
     G --> R[Cloud Runtime]
     R --> P[(PostgreSQL)]
     L --> S[(本机 SQLite 与附件)]
-    R -. 调用 .-> K[同一份 agent-runtime 代码]
+    R -. 调用 .-> K[同一份 runtime-core 代码]
     L -. 调用 .-> K
     L -. 授权的推理与平台能力 .-> G
 ```
@@ -71,8 +71,8 @@ CLI 与 Desktop 各自产出完整的本地执行资源。[CLI 构建](../../app
 | [Desktop](../../apps/desktop/electron/main.ts) | 独立 Electron 产品，加载或内置 Web 资源，通过受限桥接访问本机服务 |
 | [云端 Web](../../apps/frontend/AGENTS.md) | Platform 加载业务微前端。跨应用身份和事件经 `@repo/shared/platform` 共享 |
 | [云端服务](../../apps/backend/services/runtime/src/application/agent/runs/run.ts) | Chat 持有产品会话，云端 Runtime 执行并持久化 |
-| [本地运行时](../../packages/local-agent-runtime/package.json) | 公开客户端子入口、构建资源和本地服务。Node 进程独立于渲染和终端生命周期 |
-| [内核](../../packages/agent-runtime/src/index.ts) | 两个宿主调用同一 Session Program，产品入口不能自行创建另一份执行器 |
+| [本地运行时](../../packages/runtime-local/package.json) | 公开客户端子入口、构建资源和本地服务。Node 进程独立于渲染和终端生命周期 |
+| [内核](../../packages/runtime-core/src/index.ts) | 两个宿主调用同一 Session Program，产品入口不能自行创建另一份执行器 |
 
 CLI 与 Desktop 位于 `apps/` 下，分别有自己的 manifest、构建入口、测试环境和发行资源。客户端和本机服务无需依赖微前端 workspace。生成资源由 `schemas/` 管理。协议类型不能把内核依赖引入浏览器。
 

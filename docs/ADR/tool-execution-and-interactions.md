@@ -9,10 +9,10 @@
 | Owner | 拥有 | 不拥有 |
 | --- | --- | --- |
 | AI SDK/provider | 单次模型采样、provider tool、消息与流原语 | 本地工具审批、执行、恢复 |
-| `@repo/agent-runtime` | `driveKernel`、执行策略与工具调度、Interaction、Attempt、Effect、CallResult、context projection | PostgreSQL、SQLite、容器、Seatbelt、产品配置 |
+| `@repo/runtime-core` | `driveKernel`、执行策略与工具调度、Interaction、Attempt、Effect、CallResult、context projection | PostgreSQL、SQLite、容器、Seatbelt、产品配置 |
 | Cloud/Desktop Host | model transport、journal、物理 workspace/process/file 能力、durable operation evidence | Turn 推进、policy、permit、结果解释 |
 
-唯一公开组装入口是 [`createSessionRuntime`](../../packages/agent-runtime/src/hosts/fenced/fenced-actor.ts)。宿主提供 session、owner、stream 和 `open` 等生命周期端口。`driveClaimed` 准备资源，构造 `ActiveTurn`、execution plane 和 `SessionExecution`，在退出时统一释放。宿主仅运行完整 `run()`。共享的 [`executeSessionModelRun`](../../packages/agent-runtime/src/execution/model-port/call/run.ts) 负责单次采样和流式结果。工具 schema 交给模型，执行、审批与恢复留在共享运行时。
+唯一公开组装入口是 [`createSessionRuntime`](../../packages/runtime-core/src/hosts/fenced/fenced-actor.ts)。宿主提供 session、owner、stream 和 `open` 等生命周期端口。`driveClaimed` 准备资源，构造 `ActiveTurn`、execution plane 和 `SessionExecution`，在退出时统一释放。宿主仅运行完整 `run()`。共享的 [`executeSessionModelRun`](../../packages/runtime-core/src/execution/model-port/call/run.ts) 负责单次采样和流式结果。工具 schema 交给模型，执行、审批与恢复留在共享运行时。
 
 ## 规范生命周期
 
@@ -30,7 +30,7 @@ Call
 
 `session_commits` 是语义事实源。关系表只是同事务投影。Host operation store 是物理证据，不是第二套 Call 状态机。
 
-client tool 没有可查询的 Host operation store。共享 Runtime 因此在一个 commit 内写入 frozen plan、running Attempt、claimed/dispatched Effect 与 `client-result` Interaction；不能先暴露 Interaction 再补 dispatch，也不能留下只有 Attempt 的永久 parked 状态。结构化 client response 仍按 subject revision 与当前 Turn owner 原子结算。[页面工具](../../packages/agent-runtime/src/tools/interaction/ui-agent.ts)接受 UI SDK 在动作步骤中返回的可选字符串 `warning`。该提示随步骤结果保留，不授予权限。类型错误时拒绝该响应，原 Interaction 仍可等待有效结果。
+client tool 没有可查询的 Host operation store。共享 Runtime 因此在一个 commit 内写入 frozen plan、running Attempt、claimed/dispatched Effect 与 `client-result` Interaction；不能先暴露 Interaction 再补 dispatch，也不能留下只有 Attempt 的永久 parked 状态。结构化 client response 仍按 subject revision 与当前 Turn owner 原子结算。[页面工具](../../packages/runtime-core/src/tools/interaction/ui-agent.ts)接受 UI SDK 在动作步骤中返回的可选字符串 `warning`。该提示随步骤结果保留，不授予权限。类型错误时拒绝该响应，原 Interaction 仍可等待有效结果。
 
 ### Call 与冻结计划
 
@@ -50,7 +50,7 @@ Call 固定 `callId`、owner、tool 名称、canonical input/digest、catalog re
 
 ### Approval、Attempt 与 permit
 
-执行前审批先持久化 FrozenExecutionPlan 与 Interaction。获准前不创建工具执行 Attempt，也不调用宿主。接受后只恢复原计划，禁止按更宽的配置重算。[运行中网络审批](../../packages/agent-runtime/src/tools/network-approval.ts)发生在已有 Attempt 内。响应只决定当前连接能否继续，不重新启动工具或领取新 Attempt。
+执行前审批先持久化 FrozenExecutionPlan 与 Interaction。获准前不创建工具执行 Attempt，也不调用宿主。接受后只恢复原计划，禁止按更宽的配置重算。[运行中网络审批](../../packages/runtime-core/src/tools/network-approval.ts)发生在已有 Attempt 内。响应只决定当前连接能否继续，不重新启动工具或领取新 Attempt。
 
 Clearance 从 accepted Interaction 和 frozen plan 派生；running Attempt 且 Effect 已 claim 后，Runtime 才从 journal 中的 plan 签发不可序列化复用的 `ExecutionPermit`。Host 无权制造或改写 permit。
 
@@ -105,7 +105,7 @@ root 与 child 在 spawn 时继承有效 authorization policy、sandbox profile 
 
 只有用户明确选择 `approve-execpolicy-amendment` 才产生共享命令规则。有服务端提案时，默认按钮只批准当前 Call。用户从下拉菜单预览完整 argv 前缀后，可选择“允许类似命令”，供当前及后续创建的同一会话树成员使用。Bash 的 `prefix_rule` 是建议，Runtime 核验其能允许全部已解析命令、不含动态展开且不与现有显式策略冲突后采用；没有有效建议时，根据 prompt/allow 裁决选择当前命令的完整 argv，冻结为 `proposedExecPolicyAmendment`。显式 prompt/deny 规则不会被自动提案绕过。响应只能批准该服务端提案，不能提交更宽的前缀。后续 Call 仍经过 exec policy、mandatory deny、当前执行环境和冻结计划校验；所有命令片段匹配规则时才可按前缀授权执行；存在强制读拒绝时，前缀授权完整保留原权限，只有经本次审查的显式升级才可扩大写范围。规则生效前已经打开的审批继续按原 interaction ID 等待用户决定。
 
-[`canonicalizeShellCommand`](../../packages/agent-runtime/src/shell-command/bash.ts) 区分可核实的字面参数和仅用于收紧限制的片段。[`exec-policy.ts`](../../packages/agent-runtime/src/exec-policy.ts) 检查可执行文件名，并用 `BANNED_PREFIX_SUGGESTIONS` 排除权限过宽的解释器和包装命令前缀。写入根路径由 [本地宿主](../../packages/local-agent-runtime/src/sandboxing/seatbelt.ts) 和 [Linux guest](../../apps/backend/services/runtime/sandbox-assets/runtime/bwrap.mts) 在启动时校验，均拒绝可变符号链接。见 `exec-policy.test.ts`、Desktop `sandbox.test.ts` 和 Linux `test_runner.py`。
+[`canonicalizeShellCommand`](../../packages/runtime-core/src/shell-command/bash.ts) 区分可核实的字面参数和仅用于收紧限制的片段。[`exec-policy.ts`](../../packages/runtime-core/src/exec-policy.ts) 检查可执行文件名，并用 `BANNED_PREFIX_SUGGESTIONS` 排除权限过宽的解释器和包装命令前缀。写入根路径由 [本地宿主](../../packages/runtime-local/src/sandboxing/seatbelt.ts) 和 [Linux guest](../../apps/backend/services/runtime/sandbox-assets/runtime/bwrap.mts) 在启动时校验，均拒绝可变符号链接。见 `exec-policy.test.ts`、Desktop `sandbox.test.ts` 和 Linux `test_runner.py`。
 
 源 Session journal 中已应用的人工 rule response 是唯一持久事实。共享 `AgentTreeController.readExecPolicyRules` 校验双向树关系后提供规则投影，只有规划新 Bash 命令时才读取这份投影。终端轮询、其他工具和已经冻结的审批计划无需遍历会话树。两端始终校验本地权限和冻结计划的执行权限。规则不复制到其他 Session 的 approval cache 或 permission grants；只有匹配当前基础执行 policy revision 的规则生效。宿主重启后从 journal 恢复，不依赖内存授权或定时扫描。
 

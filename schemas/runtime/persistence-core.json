@@ -1,6 +1,6 @@
 {
   "version": 11,
-  "source": "@repo/agent-runtime SessionView, RuntimeSessionCommit and RuntimeHostOperationStore",
+  "source": "@repo/runtime-core SessionView, RuntimeSessionCommit and RuntimeHostOperationStore",
   "columnSyntax": {
     "<logical-type>!": "required and NOT NULL",
     "<logical-type>?": "nullable"

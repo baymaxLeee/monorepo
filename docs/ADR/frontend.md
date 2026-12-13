@@ -10,7 +10,7 @@ Platform 是 Web 与 Electron 共用的渲染入口、RouterProvider 和身份/�
 
 `app`、`feature`、`ui`、`data`、`runtime`、`util` 的允许依赖由 [turbo.json](../../turbo.json) 管理，每包声明标签；应用无源码消费者。共享包使用 package exports，不从另包的 src 深入导入。
 
-前端通用资源由 `@repo/shared` 发布。根入口只包含浏览器安全的运行时工具。[`/typescript-config`](../../apps/frontend/packages/shared/typescript-config.json) 为[浏览器构建](../../apps/frontend/packages/shared/config/rspack.mjs)定义 ES2024 基线。`/rspack` 与 `/mf-shared` 仅供 Node 构建配置使用。Desktop、CLI 和本机服务共用[独立的 Node 类型配置](../../packages/local-agent-runtime/typescript-config.json)与[构建脚本](../../packages/local-agent-runtime/scripts/build.mjs)，编译目标也是 ES2024。仅浏览器启用 DOM 类型。[编译探针](../../scripts/typescript-environments.test.mjs)同时验证原生数组方法、分组、Promise 以及环境隔离。
+前端通用资源由 `@repo/shared` 发布。根入口只包含浏览器安全的运行时工具。[`/typescript-config`](../../apps/frontend/packages/shared/typescript-config.json) 为[浏览器构建](../../apps/frontend/packages/shared/config/rspack.mjs)定义 ES2024 基线。`/rspack` 与 `/mf-shared` 仅供 Node 构建配置使用。Desktop、CLI 和本机服务共用[独立的 Node 类型配置](../../packages/runtime-local/typescript-config.json)与[构建脚本](../../packages/runtime-local/scripts/build.mjs)，编译目标也是 ES2024。仅浏览器启用 DOM 类型。[编译探针](../../scripts/typescript-environments.test.mjs)同时验证原生数组方法、分组、Promise 以及环境隔离。
 
 `@repo/shared/platform` 是 Platform 提供的联邦单例，集中导出 Zustand 平台状态、事件总线和鉴权能力注册。凭据只由 Platform 持有。各 remote 禁用本地副本。`@repo/shared/desktop` 只检查原生桥接版本并导出类型，无共享实例。Node 客户端与 App Server 在浏览器 workspace 之外构建。
 

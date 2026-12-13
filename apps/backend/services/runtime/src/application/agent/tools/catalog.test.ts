@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import type { AgentToolPort, ResolvedPluginSet, ResolvedTurnPluginSnapshot } from "@repo/agent-runtime";
+import type { AgentToolPort, ResolvedPluginSet, ResolvedTurnPluginSnapshot } from "@repo/runtime-core";
 
 import { ToolCatalog, type HostPluginContext, type PluginSkillAssetLoader, type TurnPluginLoader } from "./catalog.js";
 import type { DelegationToolContext } from "./context.js";

@@ -6,7 +6,7 @@ import type {
   LocalSessionSummary,
   LocalStream,
   LocalUserMessagePart,
-} from "@repo/local-agent-runtime/bridge";
+} from "@repo/runtime-local/bridge";
 
 import { imageLabel } from "./composer";
 import { answerCommand, answerQuestions, interactionChoices, presentInteraction, questions } from "./interactions";

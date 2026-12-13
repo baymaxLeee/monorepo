@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
 
-import type { ResolvedPluginSkillContribution } from "@repo/agent-runtime";
+import type { ResolvedPluginSkillContribution } from "@repo/runtime-core";
 
 import type { HostPluginContext } from "../tools/catalog.js";
 import { RuntimePluginSkillAssetLoader, type PluginSkillContentSource } from "./plugin-skills.js";

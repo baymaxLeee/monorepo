@@ -9,7 +9,7 @@ import {
   permissionProfileSummary,
   type AuthorizationMode,
   type PermissionProfile,
-} from "@repo/agent-runtime";
+} from "@repo/runtime-core";
 
 import { artifactToolContextSchema } from "../tools/context.js";
 import { requireRunSandbox } from "./cloud-sandbox.js";

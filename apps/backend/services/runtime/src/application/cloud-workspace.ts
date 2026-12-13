@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-import { workspaceMediaType } from "@repo/agent-runtime";
+import { workspaceMediaType } from "@repo/runtime-core";
 
 import { sandboxClient } from "../infrastructure/clients/sandbox.js";
 import type { RuntimeSandboxAdapter } from "../infrastructure/clients/sandbox.js";

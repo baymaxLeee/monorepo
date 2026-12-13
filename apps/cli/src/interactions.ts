@@ -1,4 +1,4 @@
-import type { LocalInteractionBinding, LocalInteractionResponseCommand } from "@repo/local-agent-runtime/bridge";
+import type { LocalInteractionBinding, LocalInteractionResponseCommand } from "@repo/runtime-local/bridge";
 import { z } from "zod";
 
 import type { Terminal } from "./terminal";

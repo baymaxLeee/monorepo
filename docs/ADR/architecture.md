@@ -87,4 +87,4 @@ Runtime sandbox role 单独持有容器/Pod 控制权限，runtime-server 只持
 
 ## Agent harness 的共享判断
 
-[云端服务](../../apps/backend/services/runtime/src/application/agent/runs/run.ts)与[本机宿主](../../packages/local-agent-runtime/src/runtime/session-manager.ts)通过 `@repo/agent-runtime` 的 `createSessionRuntime` 注入持久化、模型和执行环境。本地会话由 CLI 和 Desktop 通过本机 App Server 共享。Web 和 Desktop 通过 Gateway 和 Chat 访问云端会话。[依赖图测试](../../scripts/repository.test.mjs)核对两个宿主对内核的直接依赖，以及两个本地客户端对宿主包的直接依赖。见[产品边界](client-resource-boundaries.md)和[内核契约](agent-runtime.md)。
+[云端服务](../../apps/backend/services/runtime/src/application/agent/runs/run.ts)与[本机宿主](../../packages/runtime-local/src/runtime/session-manager.ts)通过 `@repo/runtime-core` 的 `createSessionRuntime` 注入持久化、模型和执行环境。本地会话由 CLI 和 Desktop 通过本机 App Server 共享。Web 和 Desktop 通过 Gateway 和 Chat 访问云端会话。[依赖图测试](../../scripts/repository.test.mjs)核对两个宿主对内核的直接依赖，以及两个本地客户端对宿主包的直接依赖。见[产品边界](client-resource-boundaries.md)和[内核契约](agent-runtime.md)。

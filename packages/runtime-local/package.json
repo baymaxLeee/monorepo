@@ -1,0 +1,37 @@
+{
+  "name": "@repo/runtime-local",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./build": "./scripts/build.mjs",
+    "./typescript-config": "./typescript-config.json",
+    "./client": "./src/client.ts",
+    "./attachments": "./src/attachment-client.ts",
+    "./home": "./src/runtime-home.ts",
+    "./platform-url": "./src/platform-url.ts",
+    "./auth": "./src/auth.ts",
+    "./bridge": "./contracts/bridge.generated.ts",
+    "./protocol": "./contracts/app-server.generated.ts"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "node node_modules/@typescript/native/bin/tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@ai-sdk/provider": "catalog:",
+    "@repo/runtime-core": "workspace:*",
+    "ai": "catalog:",
+    "guarded-fetch": "catalog:",
+    "yaml": "catalog:",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@rspack/core": "catalog:",
+    "@swc/helpers": "catalog:",
+    "@types/node": "^24.0.0",
+    "@typescript/native": "catalog:",
+    "vitest": "catalog:"
+  }
+}

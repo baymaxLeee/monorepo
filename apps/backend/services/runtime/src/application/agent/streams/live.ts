@@ -1,6 +1,6 @@
 import { getDefaultHighWaterMark } from "node:stream";
 
-import { ActiveStreamProjection } from "@repo/agent-runtime";
+import { ActiveStreamProjection } from "@repo/runtime-core";
 import { createUIMessageStreamResponse, type UIMessageChunk } from "ai";
 
 export class ActiveRunStream {

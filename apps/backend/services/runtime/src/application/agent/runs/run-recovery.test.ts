@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { TurnAbortError, RUNTIME_CONTEXT_PROJECTION_VERSION } from "@repo/agent-runtime";
+import { TurnAbortError, RUNTIME_CONTEXT_PROJECTION_VERSION } from "@repo/runtime-core";
 
 import type { ToolCatalog } from "../tools/catalog.js";
 import type { TurnCapabilities } from "./capabilities.js";

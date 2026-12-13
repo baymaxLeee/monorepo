@@ -1,4 +1,4 @@
-import type { AuthorizationMode } from "@repo/agent-runtime";
+import type { AuthorizationMode } from "@repo/runtime-core";
 
 import type { ReasoningEffort } from "#runtime/provider-model";
 

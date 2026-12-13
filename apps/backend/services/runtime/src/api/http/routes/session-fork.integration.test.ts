@@ -3,8 +3,8 @@ import { randomBytes, randomUUID } from "node:crypto";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { canonicalDigest } from "@repo/agent-runtime";
-import { fact, toRuntimeSessionCommit, transition } from "@repo/agent-runtime/testing";
+import { canonicalDigest } from "@repo/runtime-core";
+import { fact, toRuntimeSessionCommit, transition } from "@repo/runtime-core/testing";
 import { isToolUIPart } from "ai";
 
 import { sessionFileIdFromUrl } from "../../../application/agent/context/file-parts.js";

@@ -11,9 +11,9 @@ outputs=(
   'apps/backend/services/*/internal/infrastructure/persistence/sqlc/*'
   apps/backend/services/runtime/src/infrastructure/transport/schema/runtime-{worker,sandbox}.ts
   apps/backend/services/runtime/src/application/inference/generated/inference.ts
-  packages/agent-runtime/src/protocol/generated/chat-ui.ts
+  packages/runtime-core/src/protocol/generated/chat-ui.ts
   apps/frontend/packages/ai-elements/src/Conversation/lib/generated/chat-ui.ts
-  packages/local-agent-runtime/contracts/{bridge,inference,app-server}.generated.ts
+  packages/runtime-local/contracts/{bridge,inference,app-server}.generated.ts
   apps/frontend/packages/shared/src/generated/desktop.ts
   'apps/frontend/packages/api/src/*-server.ts'
   apps/frontend/packages/api/index.ts

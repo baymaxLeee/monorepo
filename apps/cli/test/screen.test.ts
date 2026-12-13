@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 
-import type { LocalInteractionBinding, LocalSessionSnapshot } from "@repo/local-agent-runtime/bridge";
+import type { LocalInteractionBinding, LocalSessionSnapshot } from "@repo/runtime-local/bridge";
 import { expect, it, vi } from "vitest";
 
 import { stripTerminalSequences, visibleWidth, type NativeClipboard } from "#tui";

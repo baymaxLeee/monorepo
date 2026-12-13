@@ -12,7 +12,7 @@
     "launch": "node scripts/develop.mjs"
   },
   "dependencies": {
-    "@repo/local-agent-runtime": "workspace:*",
+    "@repo/runtime-local": "workspace:*",
     "zod": "catalog:"
   },
   "devDependencies": {

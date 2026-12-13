@@ -14,8 +14,8 @@ import {
   type RuntimeTurnAttemptSettlement,
   type RuntimeSessionRead,
   type SessionView,
-} from "@repo/agent-runtime";
-import { fact, foldLine, RuntimeSession, HostTransitions, toCommitLine, transition } from "@repo/agent-runtime/testing";
+} from "@repo/runtime-core";
+import { fact, foldLine, RuntimeSession, HostTransitions, toCommitLine, transition } from "@repo/runtime-core/testing";
 
 import { projectInteractionBindings, projectSessionUiMessages } from "./session-runtime.js";
 

@@ -7,8 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 
-import type { LocalSessionPage, LocalSessionSnapshot } from "@repo/local-agent-runtime/bridge";
-import { LocalClient } from "@repo/local-agent-runtime/client";
+import type { LocalSessionPage, LocalSessionSnapshot } from "@repo/runtime-local/bridge";
+import { LocalClient } from "@repo/runtime-local/client";
 import { expect, it } from "vitest";
 
 const bundle = join(import.meta.dirname, "../dist");

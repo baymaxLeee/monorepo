@@ -4,7 +4,7 @@ import {
   importSessionFork,
   isSessionForkImport,
   StoredRuntimeSession,
-} from "@repo/agent-runtime";
+} from "@repo/runtime-core";
 
 import { getSql } from "../infrastructure/persistence/index.js";
 import { lockSessionSettings, PostgresRuntimeSessionJournal } from "../infrastructure/persistence/session-journal.js";

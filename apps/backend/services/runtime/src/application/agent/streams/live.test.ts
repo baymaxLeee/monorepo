@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { ActiveStreamProjection, chatDataPartSchemas } from "@repo/agent-runtime";
-import { MODEL_STREAM_RETRIES } from "@repo/agent-runtime/testing";
+import { ActiveStreamProjection, chatDataPartSchemas } from "@repo/runtime-core";
+import { MODEL_STREAM_RETRIES } from "@repo/runtime-core/testing";
 import { readUIMessageStream, type UIMessage, type UIMessageChunk } from "ai";
 
 import {

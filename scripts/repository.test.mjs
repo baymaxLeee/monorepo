@@ -169,28 +169,28 @@ test("public CLI emits parseable JSON and nonzero status for invalid input", () 
 
 test("native and service hosts resolve a shared infrastructure package across stacks", (t) => {
   const { root, write } = fixture(t);
-  write("packages/agent-runtime/package.json", { name: "@repo/agent-runtime" });
+  write("packages/runtime-core/package.json", { name: "@repo/runtime-core" });
   write("apps/backend/services/runtime/package.json", {
     name: "runtime",
-    dependencies: { "@repo/agent-runtime": "workspace:*" },
+    dependencies: { "@repo/runtime-core": "workspace:*" },
   });
-  write("packages/local-agent-runtime/package.json", {
-    name: "@repo/local-agent-runtime",
-    dependencies: { "@repo/agent-runtime": "workspace:*" },
+  write("packages/runtime-local/package.json", {
+    name: "@repo/runtime-local",
+    dependencies: { "@repo/runtime-core": "workspace:*" },
   });
   for (const name of ["cli", "desktop"])
     write("apps/" + name + "/package.json", {
       name,
-      dependencies: { "@repo/local-agent-runtime": "workspace:*" },
+      dependencies: { "@repo/runtime-local": "workspace:*" },
     });
   const projects = discoverProjects(root);
   assert.deepEqual(graphErrors(projects), []);
-  assert.deepEqual(consumersOf(projects, ["shared/agent-runtime"]), [
+  assert.deepEqual(consumersOf(projects, ["shared/runtime-core"]), [
     "backend/runtime",
     "client/cli",
     "client/desktop",
-    "shared/agent-runtime",
-    "shared/local-agent-runtime",
+    "shared/runtime-core",
+    "shared/runtime-local",
   ]);
 });
 
@@ -201,8 +201,8 @@ test("only the cloud and local hosts depend directly on the kernel", () => {
       .filter((p) => p.dependencies.includes(id))
       .map((p) => p.id)
       .sort();
-  assert.deepEqual(direct("shared/agent-runtime"), ["backend/runtime", "shared/local-agent-runtime"]);
-  assert.deepEqual(direct("shared/local-agent-runtime"), ["client/cli", "client/desktop"]);
+  assert.deepEqual(direct("shared/runtime-core"), ["backend/runtime", "shared/runtime-local"]);
+  assert.deepEqual(direct("shared/runtime-local"), ["client/cli", "client/desktop"]);
 });
 
 test("schema context routes a new RPC and design-first HTTP contract to their maintainers", () => {

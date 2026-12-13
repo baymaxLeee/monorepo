@@ -41,7 +41,7 @@
     "@opentelemetry/resources": "^2.9.0",
     "@opentelemetry/sdk-trace-base": "^2.9.0",
     "@opentelemetry/sdk-trace-node": "^2.9.0",
-    "@repo/agent-runtime": "workspace:*",
+    "@repo/runtime-core": "workspace:*",
     "@workflow/world-postgres": "catalog:",
     "ai": "catalog:",
     "drizzle-orm": "^0.44.0",

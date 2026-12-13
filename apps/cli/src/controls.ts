@@ -1,4 +1,4 @@
-import type { LocalSessionState } from "@repo/local-agent-runtime/bridge";
+import type { LocalSessionState } from "@repo/runtime-local/bridge";
 
 import {
   fuzzyFilter,

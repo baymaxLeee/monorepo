@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { MAX_FILE_BYTES } from "@repo/local-agent-runtime/attachments";
+import { MAX_FILE_BYTES } from "@repo/runtime-local/attachments";
 
 import type { NativeClipboard } from "#tui";
 

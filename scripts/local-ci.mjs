@@ -82,7 +82,7 @@ function contractOwners(path) {
     path === "schemas/streaming/chat-uimessage-stream.md" ||
     path === "schemas/codegen/generate-chat-ui.mjs"
   )
-    return ["shared/agent-runtime", "backend/chat", "frontend/@repo/ai-elements"];
+    return ["shared/runtime-core", "backend/chat", "frontend/@repo/ai-elements"];
   if (path === "schemas/openapi/chat-server.json") return ["backend/chat", "frontend/chat"];
   return [];
 }

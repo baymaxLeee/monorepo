@@ -12,8 +12,8 @@ import {
   type ModelRetryEvent,
   type SessionRuntimeHost,
   type ProcessManager,
-} from "@repo/agent-runtime";
-import type { InstructionInput } from "@repo/agent-runtime";
+} from "@repo/runtime-core";
+import type { InstructionInput } from "@repo/runtime-core";
 import type { UIMessageChunk } from "ai";
 
 import { resolveStepProvider } from "../../../infrastructure/clients/step-provider.js";

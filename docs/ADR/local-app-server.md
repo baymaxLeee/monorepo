@@ -20,7 +20,7 @@
 ```mermaid
 flowchart TB
     UI[Platform / Chat] -->|受限 preload| Main[apps/desktop]
-    Main --> Client[local-agent-runtime/client]
+    Main --> Client[runtime-local/client]
     CLI[apps/cli] --> Client
     Client -->|Unix 域套接字| Server[本机 App Server]
     Server -->|身份分区 A| A[本机 worker A]
@@ -31,7 +31,7 @@ flowchart TB
     A --> Model[模型和工具端口]
     Model --> Server
     A --> OS[原生 supervisor / 文件 helper]
-    A -. 调用 .-> Core[packages/agent-runtime]
+    A -. 调用 .-> Core[packages/runtime-core]
     B -. 调用 .-> Core
     Cloud[云端 Runtime] -. 调用 .-> Core
 ```
@@ -40,18 +40,18 @@ flowchart TB
 | --- | --- | --- |
 | [桌面主进程](../../apps/desktop/electron/main.ts)、[preload](../../apps/desktop/electron/preload.ts) | 校验页面来源，管理窗口、Cookie、原生选择和确认、预览句柄 | 页面拿不到通用 RPC、文件句柄、执行器或平台密钥 |
 | [终端](../../apps/cli/src/main.ts) | 参数、登录、目录确认、会话选择、输出、交互和退出码 | 无需 Electron、浏览器凭据、用户自行安装的 Node 或另一个产品的源码 |
-| [客户端库](../../packages/local-agent-runtime/src/client.ts) | 发现、冷启动、握手、请求关联、事件与断开 | 不直接打开 SQLite，不在连接失败时内嵌内核执行 |
-| [App Server](../../packages/local-agent-runtime/src/server.ts) | 连接和身份分区，管理目录授权、插件、订阅、请求分发与会话失效通知 | 客户端不能指定数据库路径、切换到未授权分区或直接控制 worker 生命周期 |
-| [分区宿主](../../packages/local-agent-runtime/src/host-runtime.ts) | worker 拉起和替换、模型流转发、媒体任务和远程取消 | 平台端点由服务固定。App Server 只编排已获权的本机请求，IAM、Admin、Chat 的鉴权与计费权留在平台 |
-| [worker](../../packages/local-agent-runtime/src/runtime-worker.ts)、[会话管理器](../../packages/local-agent-runtime/src/runtime/session-manager.ts) | 校验参数、投影、恢复、工作区、子任务、插件与执行句柄 | 仅通过[内核公共入口](../../packages/agent-runtime/src/index.ts)取得 Turn 执行权 |
-| [执行适配](../../packages/local-agent-runtime/src/runtime/local-kernel-host.ts) | 为每次执行提供模型、上下文、工具和文件环境 | 不维护另一套 Turn、审批或调度规则 |
+| [客户端库](../../packages/runtime-local/src/client.ts) | 发现、冷启动、握手、请求关联、事件与断开 | 不直接打开 SQLite，不在连接失败时内嵌内核执行 |
+| [App Server](../../packages/runtime-local/src/server.ts) | 连接和身份分区，管理目录授权、插件、订阅、请求分发与会话失效通知 | 客户端不能指定数据库路径、切换到未授权分区或直接控制 worker 生命周期 |
+| [分区宿主](../../packages/runtime-local/src/host-runtime.ts) | worker 拉起和替换、模型流转发、媒体任务和远程取消 | 平台端点由服务固定。App Server 只编排已获权的本机请求，IAM、Admin、Chat 的鉴权与计费权留在平台 |
+| [worker](../../packages/runtime-local/src/runtime-worker.ts)、[会话管理器](../../packages/runtime-local/src/runtime/session-manager.ts) | 校验参数、投影、恢复、工作区、子任务、插件与执行句柄 | 仅通过[内核公共入口](../../packages/runtime-core/src/index.ts)取得 Turn 执行权 |
+| [执行适配](../../packages/runtime-local/src/runtime/local-kernel-host.ts) | 为每次执行提供模型、上下文、工具和文件环境 | 不维护另一套 Turn、审批或调度规则 |
 
-两端使用[同一构建入口](../../packages/local-agent-runtime/scripts/build.mjs)产出私有 Node、服务、worker、文件 helper、原生监督程序及授权声明。可以分别发行，两份安装包共用同一套发现规则。安装目录只决定本次启动使用哪套可执行文件。
+两端使用[同一构建入口](../../packages/runtime-local/scripts/build.mjs)产出私有 Node、服务、worker、文件 helper、原生监督程序及授权声明。可以分别发行，两份安装包共用同一套发现规则。安装目录只决定本次启动使用哪套可执行文件。
 
 ## 冷启动和排他
 
-1. [解析运行目录](../../packages/local-agent-runtime/src/runtime-home.ts)，默认 `~/.monorepo-agent`，允许用绝对路径 `MONOREPO_AGENT_HOME` 覆盖。使用实际目录，排除文件系统根目录、其他用户拥有或可写的目录。
-2. [端点解析器](../../packages/local-agent-runtime/src/socket.ts)以目录的设备号和 inode 生成短摘要，在当前用户专属的 0700 目录下提供 Unix 域套接字。路径别名定位同一实例。客户端只在端点不存在或拒绝连接时拉起候选进程，握手失败、权限错误、版本不符都不能触发接管。
+1. [解析运行目录](../../packages/runtime-local/src/runtime-home.ts)，默认 `~/.monorepo-agent`，允许用绝对路径 `MONOREPO_AGENT_HOME` 覆盖。使用实际目录，排除文件系统根目录、其他用户拥有或可写的目录。
+2. [端点解析器](../../packages/runtime-local/src/socket.ts)以目录的设备号和 inode 生成短摘要，在当前用户专属的 0700 目录下提供 Unix 域套接字。路径别名定位同一实例。客户端只在端点不存在或拒绝连接时拉起候选进程，握手失败、权限错误、版本不符都不能触发接管。
 3. 候选进程先取得运行目录上的 Darwin 独占锁。失败者退出成功路径，不清理端点，不打开数据库。胜者核验遗留端点类型后替换失效套接字并开始监听。并发启动不靠 PID 文件或约定启动顺序。
 4. 握手后按身份复用分区。worker 在打开 SQLite 和扫描恢复任务前还要取得分区目录锁。App Server 崩溃、旧 worker 正在关闭的窗口内，新进程不能同时取得该分区执行权。
 5. 同分区初始化共享一项进行中的操作。关闭期间的新连接等上一个 worker 释放资源。开发重置入口也要先取得运行目录锁。进程异常退出由操作系统释放锁，端点遗留本身不授予接管权。
@@ -61,7 +61,7 @@ flowchart TB
 ## 认证、授权与转发
 
 - 同一操作系统用户是本机受信边界。套接字目录权限隔离其他用户，不能隔离故意冒充客户端的同 UID 原生程序。渲染页面只能调用 preload 暴露的特定能力。工具进程按[执行模式](sandbox-execution-modes.md)限制访问。
-- 每条连接独立提供平台根地址和短期凭据。服务通过 [IAM 身份核验](../../packages/local-agent-runtime/src/auth.ts)读取用户和 active workspace，用 origin、用户、租户、平台工作区的有序组合计算分区标识。该标识也是本地用户操作的稳定主体。两端用不同 token 登录同一个身份仍可响应同一个 Interaction。
+- 每条连接独立提供平台根地址和短期凭据。服务通过 [IAM 身份核验](../../packages/runtime-local/src/auth.ts)读取用户和 active workspace，用 origin、用户、租户、平台工作区的有序组合计算分区标识。该标识也是本地用户操作的稳定主体。两端用不同 token 登录同一个身份仍可响应同一个 Interaction。
 - 续期不能在原连接上更换分区。登录失效后停止该端请求和事件投递。另一端仍有有效凭据时，可以继续为同一分区的执行请求平台能力。令牌和刷新 Cookie 不写进 journal，不通过启动参数传递。
 - Desktop 通过原生选择器授权项目。CLI 新建会话时授权启动目录或 `--workspace` 指定的目录，按实际路径提交，不向上查找仓库根目录。待使用授权只属于发起连接。创建时宿主复核实际路径。加入已有会话沿用分区内的项目记录，不为启动目录发放新授权。个人插件通过原生选择器授权导入。模型、文件和工具权限分别校验，目录授权不会替代工具审批。
 - Chat 保留云端会话 API 和受限推理中继。模型请求可能包含用户授权的本机上下文。平台中继不会创建云端会话。应用端不保存 provider 密钥。
@@ -72,9 +72,9 @@ flowchart TB
 
 | 事实 | 权威写入点 | 失败边界 |
 | --- | --- | --- |
-| Session、设置、Turn、Call、Interaction、attempt、恢复凭据 | [LocalJournal](../../packages/local-agent-runtime/src/runtime/journal.ts) 按[共享持久化契约](../../schemas/runtime/persistence-core.json)提交 | 提交前失败回滚，重开按 journal 恢复 |
-| 项目路径、插件选择、标题和展示信息 | [LocalSessionStore](../../packages/local-agent-runtime/src/runtime/session-store.ts) 使用同一个 SQLite 连接 | 创建与首版设置在同一事务。子会话只经父任务投影可见 |
-| 附件与工作目录文件 | [附件目录](../../packages/local-agent-runtime/src/runtime/attachments.ts)及原项目 | 删除先终结执行和提交会话树删除，清完私有附件再删元数据。遗留元数据在下次启动触发清理，项目本身保留 |
+| Session、设置、Turn、Call、Interaction、attempt、恢复凭据 | [LocalJournal](../../packages/runtime-local/src/runtime/journal.ts) 按[共享持久化契约](../../schemas/runtime/persistence-core.json)提交 | 提交前失败回滚，重开按 journal 恢复 |
+| 项目路径、插件选择、标题和展示信息 | [LocalSessionStore](../../packages/runtime-local/src/runtime/session-store.ts) 使用同一个 SQLite 连接 | 创建与首版设置在同一事务。子会话只经父任务投影可见 |
+| 附件与工作目录文件 | [附件目录](../../packages/runtime-local/src/runtime/attachments.ts)及原项目 | 删除先终结执行和提交会话树删除，清完私有附件再删元数据。遗留元数据在下次启动触发清理，项目本身保留 |
 
 单个客户端只消费状态。每次取得物理执行权才调用一次 `createSessionRuntime`。内存里的工作区、进程、订阅句柄随这次执行管理，不能从 SQLite 还原操作系统句柄。
 
@@ -87,6 +87,6 @@ flowchart TB
 | 所有客户端都退出 | App Server 关闭监听并释放锁。冷启动后从未接入客户端的候选也会退出 |
 | worker 崩溃 | 拒绝在途请求，取消 HTTP 传输。服务尝试替换并重开分区，恢复事件通知客户端重读。替换失败停止，不循环启动 |
 | App Server 崩溃 | 客户端报告断开。worker 观察父进程 IPC 断开并清理。重新连接时重新核验身份、锁与 journal，没有业务请求自动重发 |
-| 工具已执行、结果未提交 | 依[执行证据](tool-execution-and-interactions.md#物理-execution-evidence)和[恢复分类](../../packages/agent-runtime/src/harness/interrupted-attempt.ts)裁决。锁和 attempt 只能证明当前执行权，无法证明外部副作用是否发生 |
+| 工具已执行、结果未提交 | 依[执行证据](tool-execution-and-interactions.md#物理-execution-evidence)和[恢复分类](../../packages/runtime-core/src/harness/interrupted-attempt.ts)裁决。锁和 attempt 只能证明当前执行权，无法证明外部副作用是否发生 |
 
-[客户端联调](../../apps/cli/test/clients.test.ts)、[Electron 原生联调](../../apps/desktop/test/electron-smoke.mjs)、[宿主异常退出与并发重连](../../packages/local-agent-runtime/test/server.test.ts)、[worker 恢复](../../packages/local-agent-runtime/test/host-runtime.test.ts)、[目录锁](../../packages/local-agent-runtime/test/runtime-home.test.ts)及[本地运行时测试](../../packages/local-agent-runtime/test/runtime.test.ts)分别覆盖这些边界中的关键路径。开发包、模拟平台、真实进程与正式发行的验收范围不同。正式签名、公证和生产平台接入见[桌面发行说明](../../apps/desktop/README.md)。
+[客户端联调](../../apps/cli/test/clients.test.ts)、[Electron 原生联调](../../apps/desktop/test/electron-smoke.mjs)、[宿主异常退出与并发重连](../../packages/runtime-local/test/server.test.ts)、[worker 恢复](../../packages/runtime-local/test/host-runtime.test.ts)、[目录锁](../../packages/runtime-local/test/runtime-home.test.ts)及[本地运行时测试](../../packages/runtime-local/test/runtime.test.ts)分别覆盖这些边界中的关键路径。开发包、模拟平台、真实进程与正式发行的验收范围不同。正式签名、公证和生产平台接入见[桌面发行说明](../../apps/desktop/README.md)。

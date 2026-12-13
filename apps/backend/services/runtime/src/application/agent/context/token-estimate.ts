@@ -1,4 +1,4 @@
-import { estimateTextTokens } from "@repo/agent-runtime";
+import { estimateTextTokens } from "@repo/runtime-core";
 
 export { estimateTextTokens };
 

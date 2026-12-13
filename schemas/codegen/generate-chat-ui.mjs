@@ -6,7 +6,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const source = await readFile(resolve(root, "schemas/streaming/chat-ui.ts"), "utf8");
 const generated = `// Generated from schemas/streaming/chat-ui.ts by just sync. Do not edit.\n${source}`;
 for (const path of [
-  "packages/agent-runtime/src/protocol/generated/chat-ui.ts",
+  "packages/runtime-core/src/protocol/generated/chat-ui.ts",
   "apps/frontend/packages/ai-elements/src/Conversation/lib/generated/chat-ui.ts",
 ]) {
   const destination = resolve(root, path);

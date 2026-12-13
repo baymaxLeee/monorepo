@@ -9,8 +9,8 @@ import {
   canonicalDigest,
   SessionCommands,
   StoredRuntimeSession,
-} from "@repo/agent-runtime";
-import { sessionModelHistoryDigest, transition } from "@repo/agent-runtime/testing";
+} from "@repo/runtime-core";
+import { sessionModelHistoryDigest, transition } from "@repo/runtime-core/testing";
 import { inArray } from "drizzle-orm";
 
 import { RunSandbox } from "../../src/application/agent/adapters/cloud-sandbox.js";

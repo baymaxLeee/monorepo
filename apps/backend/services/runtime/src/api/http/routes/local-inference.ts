@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 
 import { UploadSessionState } from "@backend/inner-api/gen/storage/v1/storage";
-import { generateImagesInputSchema, generateVideoInputSchema, webSearchInputSchema } from "@repo/agent-runtime";
+import { generateImagesInputSchema, generateVideoInputSchema, webSearchInputSchema } from "@repo/runtime-core";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { defineHandler, defineMiddleware } from "hono/handler";

@@ -10,14 +10,14 @@ import {
   RUNTIME_CONTEXT_PROJECTION_VERSION,
   SessionCommands,
   StoredRuntimeSession,
-} from "@repo/agent-runtime";
+} from "@repo/runtime-core";
 import {
   RUNTIME_SESSION_COMMIT_RESCAN_MS,
   admitAndReceive,
   cancelTurn,
   toRuntimeSessionCommit,
   transition,
-} from "@repo/agent-runtime/testing";
+} from "@repo/runtime-core/testing";
 
 import { createAgentsRoutes } from "../../api/http/routes/agents.js";
 import { cancelRun, registerRunController, releaseRun } from "../../application/agent/runs/lease.js";

@@ -68,15 +68,15 @@ sequenceDiagram
 
 ### 输入和审批怎样只处理一次
 
-- 新消息使用 [admitTurnOwner](../../packages/agent-runtime/src/execution/session/owner-boot.ts) 的事务语义。提交者得到逻辑结果，只有赢得物理执行权的宿主路径才调用内核。客户端断开不会让该授权转移到另一客户端。
+- 新消息使用 [admitTurnOwner](../../packages/runtime-core/src/execution/session/owner-boot.ts) 的事务语义。提交者得到逻辑结果，只有赢得物理执行权的宿主路径才调用内核。客户端断开不会让该授权转移到另一客户端。
 - 运行中输入沿用 [Delivery](../../schemas/streaming/chat-uimessage-stream.md) 的 `follow-up` 与 `next-turn` 区别。内核决定何时消费，客户端不能用停止后重发来模拟插入。未投递的输入要可见，不能变成一次新的隐式提交。
-- 宿主校验根会话与来源的归属，向真正打开 Interaction 的 Session 提交。[响应结算](../../packages/agent-runtime/src/harness/hitl/responses.ts)核对原始主体、版本和回答内容，[会话提交](../../packages/agent-runtime/src/execution/session/session.ts)只有新结算确实使其可推进时才通知执行者。客户端名称和连接 ID 不替代用户身份。
+- 宿主校验根会话与来源的归属，向真正打开 Interaction 的 Session 提交。[响应结算](../../packages/runtime-core/src/harness/hitl/responses.ts)核对原始主体、版本和回答内容，[会话提交](../../packages/runtime-core/src/execution/session/session.ts)只有新结算确实使其可推进时才通知执行者。客户端名称和连接 ID 不替代用户身份。
 - 多端能看见同一个请求不代表都有回答能力。涉及仅图形端可完成的交互时，CLI 显示请求、所需能力和等待状态，不伪造结果。客户端专属交互不能由两端分别执行一次。发起方离开后仍按原请求的能力、受众和终止条件处理。新连接不能改变本轮冻结的工具集合。
 - Stop 与批准交错时，以提交顺序和实际许可为准。已取消的目标不能再取得新的执行许可。操作已经发出时取消其受控进程，按真实结果结算。文件已经被写入不代表取消会回滚写入，结果不明不能自动补做。
 
 ## 快照、增量和重连
 
-[SessionUIStream](../../packages/agent-runtime/src/hosts/runtime/ui-message-stream.ts) 生成公开消息，[ActiveStreamProjection](../../packages/agent-runtime/src/hosts/runtime/active-stream.ts) 生成活跃回复的合并快照。沿用 AI SDK 原生 `UIMessage` 和 `UIMessageChunk`，以及[已注册的扩展](../../schemas/streaming/chat-ui.ts)。CLI 只做终端呈现。推理中继的 provider 数据不能直接当作客户端回复流。
+[SessionUIStream](../../packages/runtime-core/src/hosts/runtime/ui-message-stream.ts) 生成公开消息，[ActiveStreamProjection](../../packages/runtime-core/src/hosts/runtime/active-stream.ts) 生成活跃回复的合并快照。沿用 AI SDK 原生 `UIMessage` 和 `UIMessageChunk`，以及[已注册的扩展](../../schemas/streaming/chat-ui.ts)。CLI 只做终端呈现。推理中继的 provider 数据不能直接当作客户端回复流。
 
 1. **先注册，再取快照**。宿主先登记当前连接对 Session 的订阅，捕获切换点附近的通知。返回同一状态切面上的历史、设置、待答项和当前输出段。历史页与段快照不能同时包含同一份活跃回复。
 2. **接续同一段**。段内从快照给出的下一位置开始消费。已覆盖的旧事件不重复显示，缺口不能跳过。例：十个文本增量合并成一个快照片段，下一条仍按第十个增量之后的位置接续，不能用快照片段数推算。
@@ -88,7 +88,7 @@ sequenceDiagram
 ## 实现与范围
 
 - [本地协议](../../schemas/desktop/app-server.ts)拥有连接和命令集合。[页面桥接](../../schemas/desktop/bridge.ts)只暴露受限能力。停止必须携带目标 Turn。订阅建立在请求之前，发送消息返回当前输出段标识。
-- [会话管理器](../../packages/local-agent-runtime/src/runtime/session-manager.ts)先按分区主体提交，再发布状态与消息流。传入活动轮次的补充输入使用目标 Turn。设置和新一轮提交读取宿主当前版本，未提供离线编辑的客户端版本冲突合并。
+- [会话管理器](../../packages/runtime-local/src/runtime/session-manager.ts)先按分区主体提交，再发布状态与消息流。传入活动轮次的补充输入使用目标 Turn。设置和新一轮提交读取宿主当前版本，未提供离线编辑的客户端版本冲突合并。
 - [图形端](../../apps/frontend/apps/chat/src/pages/local/LocalSession.tsx)在其他客户端发起新轮次或切换历史时重读，[传输层](../../apps/frontend/apps/chat/src/pages/local/transport.ts)合并快照和实时流。[侧栏](../../apps/frontend/apps/chat/src/hooks/useLocalHistory.ts)按分区事件刷新，远端删除后离开已删除会话。
 - [CLI](../../apps/cli/src/main.ts)交互时持续订阅。脚本模式对等待人工处理的任务给出会话标识并退出，终端不执行页面工具和子任务检查器。
 
@@ -130,4 +130,4 @@ sequenceDiagram
 | 同目录两个独立 Session、并发改同一文件、删除其中一个 | 不同 Session 可以并行。旧文件版本冲突可见，仅目标 Session 被删除，另一个仍可用 |
 | 在授权切换、宿主崩溃、工具完成但响应丢失时连接 | 不泄露旧分区。仅合法宿主恢复，已完成结果不重做，无法确认的操作明确暴露不确定性 |
 
-可执行证据包括[伪终端端到端交互](../../apps/cli/test/terminal.test.ts)、[图形端加入其他客户端发起的任务](../../apps/frontend/apps/chat/src/pages/local/LocalSession.test.tsx)、[图形端传输](../../apps/frontend/apps/chat/src/pages/local/transport.test.ts)、[独立 CLI 与订阅者](../../apps/cli/test/clients.test.ts)、[真实 Electron 与独立终端](../../apps/desktop/test/electron-smoke.mjs)、[本机执行与恢复](../../packages/local-agent-runtime/test/runtime.test.ts)。上表是验收场景，开发态联调不能代替已签名发行包与真实平台的完整验证。
+可执行证据包括[伪终端端到端交互](../../apps/cli/test/terminal.test.ts)、[图形端加入其他客户端发起的任务](../../apps/frontend/apps/chat/src/pages/local/LocalSession.test.tsx)、[图形端传输](../../apps/frontend/apps/chat/src/pages/local/transport.test.ts)、[独立 CLI 与订阅者](../../apps/cli/test/clients.test.ts)、[真实 Electron 与独立终端](../../apps/desktop/test/electron-smoke.mjs)、[本机执行与恢复](../../packages/runtime-local/test/runtime.test.ts)。上表是验收场景，开发态联调不能代替已签名发行包与真实平台的完整验证。

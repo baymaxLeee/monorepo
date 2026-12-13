@@ -1,4 +1,4 @@
-import { assembleInstructions } from "@repo/agent-runtime";
+import { assembleInstructions } from "@repo/runtime-core";
 
 import type { ReasoningEffort } from "../../infrastructure/provider/provider-model.js";
 import type { RuntimeProviderCapability } from "../agent/runs/capabilities.js";

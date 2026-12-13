@@ -1,7 +1,7 @@
 import { basename } from "node:path";
 import { clearScreenDown, moveCursor } from "node:readline";
 
-import type { LocalSessionState } from "@repo/local-agent-runtime/bridge";
+import type { LocalSessionState } from "@repo/runtime-local/bridge";
 
 import {
   CombinedAutocompleteProvider,

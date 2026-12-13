@@ -8,7 +8,7 @@
 
 首次需要隔离环境时按根 Session 创建或重绑 guest。子会话加入同一工作区，独立校验各自的执行权。Runtime 从精确 Storage revision 恢复可编辑的会话产物与 Plan，并将用户附件写入只读 `/workspace/sources/attachments/<upload-id>/<filename>`。显式刷新来源时，Knowledge 原件导入 `sources/documents/`。`sources/workspace-manifest.json` 记录 file id、路径、revision、可编辑状态和 ETag。除 `.home` 和 `sources` 外的业务树可写。进程的 cwd 和环境变量不跨命令继承，文件在同一 run 内保留。
 
-- `bash`：唯一模型可见的 shell 工具。`{command,workdir?}` 通过[云端执行端口](../../apps/backend/services/runtime/src/application/agent/adapters/cloud-tools.ts)的 `RunSandbox.runAttempt` 启动；未终止时返回 `session_id`，后续仍用 `bash({session_id,stdin?})` 写入或轮询。Stop 传播 AbortSignal，输出按模型提供的 token budget 保留首尾和遗漏元数据；截断且宿主已保留完整输出时，结果携带日志路径，可用 Bash 按字节分段读取。见[命令会话测试](../../packages/agent-runtime/src/unified-exec/command-sessions.test.ts)。
+- `bash`：唯一模型可见的 shell 工具。`{command,workdir?}` 通过[云端执行端口](../../apps/backend/services/runtime/src/application/agent/adapters/cloud-tools.ts)的 `RunSandbox.runAttempt` 启动；未终止时返回 `session_id`，后续仍用 `bash({session_id,stdin?})` 写入或轮询。Stop 传播 AbortSignal，输出按模型提供的 token budget 保留首尾和遗漏元数据；截断且宿主已保留完整输出时，结果携带日志路径，可用 Bash 按字节分段读取。见[命令会话测试](../../packages/runtime-core/src/unified-exec/command-sessions.test.ts)。
 - `read_file`、`apply_patch`、`write_file`：模型可见的原生 UTF-8 文件工具。shared execution host 在执行前解析并冻结精确路径集合，拒绝 workspace escape、受保护路径和 profile 未授权访问；Cloud adapter 通过条件 upload/delete contract 执行，SHA-256 不匹配时拒绝过期覆盖。它们与 Bash 共用 Turn 级 `execution plane + ProcessManager`、不可伪造的 `ExecutionPermit`、process identity 和 AbortSignal，不从 Runtime Node `fs` 旁路。
 - [云端适配器](../../apps/backend/services/runtime/src/application/agent/adapters/cloud-sandbox.ts)提供二进制与文本读写及 `spawn`。`stdin: true` 返回可写的 `WritableStream<Uint8Array>`，只在所属进程存活时接受输入。
 - 首次需要工作区的 Bash 或文件工具自动导入当前会话 source；`refresh_session_sources` 只导入并返回本轮其他工具随后新增或更新的路径，并通过 `tool_search` 按需加载。
@@ -16,7 +16,7 @@
 - `upload_artifacts` 批量发布当轮交付物。生成媒体已在当轮发布，可直接用返回的路径写[正文文件链接](../ADR/chat-ui-protocol.md#91-文件身份与正文引用)。用户在后续轮次再次索取文件时重新发布引用，内容未变时复用版本。草稿随工作区持久化。
 - Plan mode 用 `write_file`/`apply_patch` 创建或修改 `*-plan.md`，CLI 生成场景仍可用 Bash，并在 `upload_artifacts` 批次中发布；Runtime 以 file id 标记 Plan。
 
-`bash`、`read_file`、`apply_patch`、`write_file` 和云端文件发布直接可见。[共享工具路由](../../packages/agent-runtime/src/tools/router.ts)始终注册 `tool_search`。延迟能力通过所选历史中成功的发现记录进入后续模型请求，仍受当前目录和执行策略限制。
+`bash`、`read_file`、`apply_patch`、`write_file` 和云端文件发布直接可见。[共享工具路由](../../packages/runtime-core/src/tools/router.ts)始终注册 `tool_search`。延迟能力通过所选历史中成功的发现记录进入后续模型请求，仍受当前目录和执行策略限制。
 
 Runtime 在创建前将执行责任登记为 `restoring`，完成恢复后转为 `active`。每个执行者仅拥有自己的进程。`DELETE /sessions/{id}/processes` 撤销退出者的命令权限并等待其进程回收。还有子任务或成员时，根环境经过 `detaching` 进入 `detached`，继续接受已准入的子任务。最后一个成员释放后，根环境进入 `finalizing`，冻结文件树、提交 Storage、保留可复用的 guest 并记录 `released`。未完成初始化的 guest 和退出的子成员经 `releasing` 释放。单个成员退出不会销毁根环境。控制器重启后按原代际恢复清理，过期实例只保留已经提交的文件。浏览器断流只释放订阅。下一代要等待上一代清理结束。
 

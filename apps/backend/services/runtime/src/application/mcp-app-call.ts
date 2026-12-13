@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { findAppCallback, callMcpAppTool, type ResolvedTurnPluginSnapshot } from "@repo/agent-runtime";
+import { findAppCallback, callMcpAppTool, type ResolvedTurnPluginSnapshot } from "@repo/runtime-core";
 
 import { getServerSettings } from "../config/server.js";
 import { attachPlatformMcpCredential, bindAppReadGrants } from "../infrastructure/clients/plugin-capabilities.js";

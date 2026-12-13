@@ -1,4 +1,4 @@
-import type { GenerateImagesInput, GenerateVideoInput } from "@repo/agent-runtime";
+import type { GenerateImagesInput, GenerateVideoInput } from "@repo/runtime-core";
 import { z } from "zod";
 
 import type { MediaCapabilities } from "../../../infrastructure/provider/capability.js";

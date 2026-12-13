@@ -1,4 +1,4 @@
-import { validateResolvedSnapshot, type ResolvedTurnPluginSnapshot } from "@repo/agent-runtime";
+import { validateResolvedSnapshot, type ResolvedTurnPluginSnapshot } from "@repo/runtime-core";
 import { Hono } from "hono";
 import { defineHandler } from "hono/handler";
 import { z } from "zod";

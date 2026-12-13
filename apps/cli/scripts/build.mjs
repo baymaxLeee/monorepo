@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { buildLocalApp } from "@repo/local-agent-runtime/build";
+import { buildLocalApp } from "@repo/runtime-local/build";
 const root = resolve(import.meta.dirname, "..");
 const output = process.argv[2] ? resolve(process.argv[2]) : resolve(root, "dist");
 await buildLocalApp(output, {

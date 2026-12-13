@@ -1,4 +1,4 @@
-import { TurnAbortError } from "@repo/agent-runtime";
+import { TurnAbortError } from "@repo/runtime-core";
 import { and, desc, eq, gt, sql } from "drizzle-orm";
 
 import { getDb } from "../../../infrastructure/persistence/index.js";

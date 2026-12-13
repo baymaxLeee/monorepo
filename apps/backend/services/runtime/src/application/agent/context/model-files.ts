@@ -1,5 +1,5 @@
 import { InnerApiError } from "@backend/inner-api/client";
-import { escapeXmlText } from "@repo/agent-runtime";
+import { escapeXmlText } from "@repo/runtime-core";
 import {
   isFileUIPart,
   isReasoningFileUIPart,

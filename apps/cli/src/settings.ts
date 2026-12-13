@@ -1,4 +1,4 @@
-import type { LocalAuthorizationMode, LocalReasoningEffort, LocalSessionState } from "@repo/local-agent-runtime/bridge";
+import type { LocalAuthorizationMode, LocalReasoningEffort, LocalSessionState } from "@repo/runtime-local/bridge";
 import { z } from "zod";
 
 import type { Terminal } from "./terminal";

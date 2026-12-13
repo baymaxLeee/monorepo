@@ -540,9 +540,9 @@ importers:
       '@opentelemetry/sdk-trace-node':
         specifier: ^2.9.0
         version: 2.9.0(@opentelemetry/api@1.9.1)
-      '@repo/agent-runtime':
+      '@repo/runtime-core':
         specifier: workspace:*
-        version: link:../../../../packages/agent-runtime
+        version: link:../../../../packages/runtime-core
       '@workflow/world-postgres':
         specifier: 'catalog:'
         version: 5.5.0(@opentelemetry/api@1.9.1)(@types/pg@8.20.0)(mysql2@3.22.5(@types/node@24.13.3))(postgres@3.4.9)(sql.js@1.15.1)(supports-color@8.1.1)(typescript@5.9.3)
@@ -604,9 +604,9 @@ importers:
       '@earendil-works/pi-tui':
         specifier: 'catalog:'
         version: 1.10.0
-      '@repo/local-agent-runtime':
+      '@repo/runtime-local':
         specifier: workspace:*
-        version: link:../../packages/local-agent-runtime
+        version: link:../../packages/runtime-local
       diff:
         specifier: 'catalog:'
         version: 8.0.4
@@ -632,9 +632,9 @@ importers:
 
   apps/desktop:
     dependencies:
-      '@repo/local-agent-runtime':
+      '@repo/runtime-local':
         specifier: workspace:*
-        version: link:../../packages/local-agent-runtime
+        version: link:../../packages/runtime-local
       zod:
         specifier: ^4.6.5
         version: 4.6.5
@@ -1578,7 +1578,7 @@ importers:
         specifier: 'catalog:'
         version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@24.13.3)(jsdom@30.1.3)(vite@8.3.5(@types/node@24.13.3)(esbuild@0.28.1)(jiti@2.7.0)(less@4.9.1(supports-color@8.1.1))(terser@5.48.0)(tsx@4.23.15)(yaml@2.9.0))
 
-  packages/agent-runtime:
+  packages/runtime-core:
     dependencies:
       '@ai-sdk/code-mode':
         specifier: 'catalog:'
@@ -1624,14 +1624,14 @@ importers:
         specifier: 'catalog:'
         version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@24.13.3)(jsdom@30.1.3)(vite@8.3.5(@types/node@24.13.3)(esbuild@0.28.2)(jiti@2.7.0)(less@4.9.1(supports-color@10.2.2))(terser@5.48.0)(tsx@4.23.15)(yaml@2.9.0))
 
-  packages/local-agent-runtime:
+  packages/runtime-local:
     dependencies:
       '@ai-sdk/provider':
         specifier: 'catalog:'
         version: 4.0.40
-      '@repo/agent-runtime':
+      '@repo/runtime-core':
         specifier: workspace:*
-        version: link:../agent-runtime
+        version: link:../runtime-core
       ai:
         specifier: ^7.1.4
         version: 7.1.4(zod@4.6.5)

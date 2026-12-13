@@ -1,4 +1,4 @@
-import type { LocalStream } from "@repo/local-agent-runtime/bridge";
+import type { LocalStream } from "@repo/runtime-local/bridge";
 
 import { Box, Text, visibleWidth, truncateToWidth } from "#tui";
 

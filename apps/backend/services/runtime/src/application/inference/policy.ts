@@ -1,5 +1,5 @@
 import type { LanguageModelV4, LanguageModelV4StreamPart } from "@ai-sdk/provider";
-import { classifyModelNetworkFailure, modelProviderFailure, modelTransportFailure } from "@repo/agent-runtime";
+import { classifyModelNetworkFailure, modelProviderFailure, modelTransportFailure } from "@repo/runtime-core";
 
 import { ForbiddenError, RequestError } from "../errors.js";
 import { quotaFailure } from "../quota-errors.js";

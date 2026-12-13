@@ -1,4 +1,4 @@
-import type { DesktopBridge, LocalEvent } from "@repo/local-agent-runtime/bridge";
+import type { DesktopBridge, LocalEvent } from "@repo/runtime-local/bridge";
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 
 const expected = process.argv.find((value) => value.startsWith("--desktop-origin="))?.slice("--desktop-origin=".length);

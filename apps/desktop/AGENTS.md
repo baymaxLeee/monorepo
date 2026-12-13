@@ -9,7 +9,7 @@ Federation remote. Browser product UI remains in Platform/Chat.
 - Validate every IPC sender, frame/origin and payload. Only the native directory
   picker grants a workspace. Provider credentials, cloud conversations and Storage
   uploads remain in their platform owners.
-- Use the public client in `@repo/local-agent-runtime`. The service owns
+- Use the public client in `@repo/runtime-local`. The service owns
   storage, execution, recovery and model requests. Never import the kernel in
   main, preload or renderers. Releasing a connection does not stop another client.
 - Only an authorized native directory selection may import a plugin. Resolve

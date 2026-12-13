@@ -2,11 +2,11 @@ import "./process-output";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { LocalAuth } from "@repo/local-agent-runtime/auth";
-import { LocalClient } from "@repo/local-agent-runtime/client";
-import { resolveRuntimeHome } from "@repo/local-agent-runtime/home";
-import { type PackagedPlatform, platformLaunch, platformUrl } from "@repo/local-agent-runtime/platform-url";
-import type { LocalMethod } from "@repo/local-agent-runtime/protocol";
+import { LocalAuth } from "@repo/runtime-local/auth";
+import { LocalClient } from "@repo/runtime-local/client";
+import { resolveRuntimeHome } from "@repo/runtime-local/home";
+import { type PackagedPlatform, platformLaunch, platformUrl } from "@repo/runtime-local/platform-url";
+import type { LocalMethod } from "@repo/runtime-local/protocol";
 import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, shell } from "electron";
 import { z } from "zod";
 

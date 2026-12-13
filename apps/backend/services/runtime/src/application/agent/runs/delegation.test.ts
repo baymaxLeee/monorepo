@@ -19,7 +19,7 @@ import {
   type RuntimeTurnAttemptRecord,
   type RuntimeTurnAttemptSettlement,
   type SessionView,
-} from "@repo/agent-runtime";
+} from "@repo/runtime-core";
 import {
   readAgentWork,
   publishAgentCompletion,
@@ -27,7 +27,7 @@ import {
   transition,
   turnRequester,
   type AgentTreeHost,
-} from "@repo/agent-runtime/testing";
+} from "@repo/runtime-core/testing";
 
 import { closeSql, getSql } from "../../../infrastructure/persistence/index.js";
 import { PostgresRuntimeSessionJournal } from "../../../infrastructure/persistence/session-journal.js";

@@ -4,7 +4,7 @@
 
 Requests carry a UUID, a method and optional parameters. Responses correlate by UUID and carry either a result or an error. Notifications carry one LocalEvent. The Unix stream uses UTF-8 JSON records terminated by LF. An unterminated record at EOF cannot execute. Attachment bytes use base64 on this hop only. Version mismatches reject the connection. Neither the client nor the server replays an unconfirmed mutation.
 
-[bridge.ts](bridge.ts) owns shared session commands and event types plus the capability-only Electron preload interface. The renderer can use an approved directory picker, request a file reference, confirm removal or issue previews without gaining a raw local transport. The CLI uses the local client directly. Run `just sync` to generate bindings in `packages/local-agent-runtime/contracts` and `@repo/shared/desktop`.
+[bridge.ts](bridge.ts) owns shared session commands and event types plus the capability-only Electron preload interface. The renderer can use an approved directory picker, request a file reference, confirm removal or issue previews without gaining a raw local transport. The CLI uses the local client directly. Run `just sync` to generate bindings in `packages/runtime-local/contracts` and `@repo/shared/desktop`.
 
 The native plugin picker installs a user-selected package into the authenticated scope. Listing and import return only a plugin ID and display name. Local thread creation marks personal activations with `origin: "local"`. Only platform activations cross the inference relay's plugin resolver.
 

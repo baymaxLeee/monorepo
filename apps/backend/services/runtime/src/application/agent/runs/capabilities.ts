@@ -1,4 +1,4 @@
-import { type MemoryDatum, type ResolvedTurnPluginSnapshot, type SkillFileResource } from "@repo/agent-runtime";
+import { type MemoryDatum, type ResolvedTurnPluginSnapshot, type SkillFileResource } from "@repo/runtime-core";
 
 import type { LanguageProviderSnapshot } from "#runtime/provider-model";
 

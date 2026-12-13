@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 
-import { TurnAbortError } from "@repo/agent-runtime";
+import { TurnAbortError } from "@repo/runtime-core";
 import { and, asc, eq, inArray, ne, or, sql, type SQL } from "drizzle-orm";
 import type postgres from "postgres";
 

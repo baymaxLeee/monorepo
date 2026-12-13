@@ -26,7 +26,7 @@ import {
   type RuntimeContextCheckpointRecord,
   type RuntimeHostOperationRecord,
   type SessionView,
-} from "@repo/agent-runtime";
+} from "@repo/runtime-core";
 import type postgres from "postgres";
 
 import { RUN_LEASE_MS } from "../../application/agent/runs/lease-policy.js";

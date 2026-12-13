@@ -1,4 +1,4 @@
 {
-  "extends": "@repo/local-agent-runtime/typescript-config",
+  "extends": "@repo/runtime-local/typescript-config",
   "include": ["src", "test"]
 }

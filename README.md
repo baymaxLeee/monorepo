@@ -62,7 +62,7 @@ just test tooling
 | 目录/文件 | 职责 |
 |---|---|
 | `apps/cli`、`apps/desktop` | 独立终端和 Electron 桌面入口 |
-| `packages/agent-runtime`、`packages/local-agent-runtime` | 共享执行内核和本地 App Server |
+| `packages/runtime-core`、`packages/runtime-local` | 共享执行内核和本地 App Server |
 | `apps/frontend/apps` | Platform host 与业务 remotes |
 | `apps/frontend/packages` | UI、feature、API 与前端共享状态 |
 | `apps/backend/services` | 自有数据库、运行时和部署边界的服务 |

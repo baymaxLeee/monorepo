@@ -199,7 +199,7 @@ test("clean checkouts install workspace dependencies once before validating skil
   for (const files of [
     ["docs/ADR/agent-runtime.md"],
     ["scripts/guidance.mjs"],
-    ["packages/agent-runtime/AGENTS.md", "packages/agent-runtime/src/index.ts"],
+    ["packages/runtime-core/AGENTS.md", "packages/runtime-core/src/index.ts"],
     ["scripts/README.md", "oxlint.config.ts"],
   ]) {
     const steps = codePlan("base", files);
@@ -228,7 +228,7 @@ test("mixed tooling and application changes keep the dependency-aware gate", () 
     "scripts/reset-application-data.sh",
     "apps/backend/services/runtime/migrations/v1.0.0/v1.0.0.0.up.sql",
     "apps/backend/services/runtime/src/application/sessions.ts",
-    "packages/local-agent-runtime/src/runtime/journal.ts",
+    "packages/runtime-local/src/runtime/journal.ts",
   ]);
   assert.equal(steps.filter((step) => step[0] === "root-dependencies").length, 1);
   assert.ok(steps.some((step) => step[0] === "tooling-tests"));
@@ -297,7 +297,7 @@ test("chat app and service changes do not pull in unrelated consumers", () => {
 test("the chat stream contract selects chat producers and consumers instead of the whole repository", () => {
   const steps = codePlan("base-sha", ["schemas/streaming/chat-ui.ts"]);
   assert.ok(steps.some((step) => step[0] === "contracts"));
-  assert.ok(steps.some((step) => step[0] === "test-shared/agent-runtime"));
+  assert.ok(steps.some((step) => step[0] === "test-shared/runtime-core"));
   assert.ok(steps.some((step) => step[0] === "test-backend/runtime"));
   assert.ok(steps.some((step) => step[0] === "test-backend/chat"));
   assert.ok(steps.some((step) => step[0] === "frontend-tests" && step.includes("@repo/ai-elements")));

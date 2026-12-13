@@ -4,7 +4,7 @@ Execution kernel for Web Chat, Desktop, Canvas and future hosts. Read
 [`docs/ADR/session-runtime.md`](../../../../docs/ADR/session-runtime.md) before changing lifecycle or role boundaries.
 
 - Session/Turn/Item/Job/workspace execution facts belong here; Web product presentation stays in Chat.
-- `@repo/agent-runtime` owns the only interactive Turn/Step state machine. AI SDK
+- `@repo/runtime-core` owns the only interactive Turn/Step state machine. AI SDK
   performs one model step at a time; local tools and blocking Interactions are
   executed and resumed by the shared Runtime. A Turn is never a Workflow run.
 - Ordinary tools and artifacts run inline through Sandbox. Workflow is only for detached durable Jobs.
@@ -13,7 +13,7 @@ Execution kernel for Web Chat, Desktop, Canvas and future hosts. Read
 - A Session has at most one active Turn. The journal atomically consumes a queued Delivery, starts its Turn and claims the physical attempt. Only the transaction winner launches execution.
 - Worker writes are fenced by attempt epoch; process loss does not prove the old writer stopped.
 - Runtime business tables never query Workflow World tables. Sandbox guests receive no business credentials.
-- Product tool declarations come from `@repo/agent-runtime`; this service injects
+- Product tool declarations come from `@repo/runtime-core`; this service injects
   Cloud execution/persistence adapters instead of redefining model-facing
   contracts. Runtime must not call Admin to discover media models or credentials:
   an authenticated upper product boundary resolves capabilities and injects the

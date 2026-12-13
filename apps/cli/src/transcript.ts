@@ -1,4 +1,4 @@
-import type { LocalSessionSnapshot, LocalInteractionBinding } from "@repo/local-agent-runtime/bridge";
+import type { LocalSessionSnapshot, LocalInteractionBinding } from "@repo/runtime-local/bridge";
 
 import { Container, Markdown, Spacer, Text } from "#tui";
 

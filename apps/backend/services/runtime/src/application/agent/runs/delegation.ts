@@ -1,4 +1,4 @@
-import { projectDelegatedTaskStreamFrame, type ChildSessionRow, type SessionView } from "@repo/agent-runtime";
+import { projectDelegatedTaskStreamFrame, type ChildSessionRow, type SessionView } from "@repo/runtime-core";
 import { and, eq, ne, or } from "drizzle-orm";
 
 import { getDb } from "../../../infrastructure/persistence/index.js";

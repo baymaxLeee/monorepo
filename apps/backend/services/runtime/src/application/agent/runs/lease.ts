@@ -1,6 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 
-import { TurnAbortError } from "@repo/agent-runtime";
+import { TurnAbortError } from "@repo/runtime-core";
 import { and, eq, gt, sql } from "drizzle-orm";
 
 import { logger } from "../../../infrastructure/observability/logger.js";

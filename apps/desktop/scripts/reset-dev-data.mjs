@@ -2,7 +2,7 @@ import { existsSync, lstatSync, readdirSync, readlinkSync, rmSync } from "node:f
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 
-import { holdRuntimeDirectory, resolveRuntimeHome, scopedSessionDirectory } from "@repo/local-agent-runtime/home";
+import { holdRuntimeDirectory, resolveRuntimeHome, scopedSessionDirectory } from "@repo/runtime-local/home";
 
 import manifest from "../package.json" with { type: "json" };
 

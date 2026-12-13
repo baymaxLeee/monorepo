@@ -10,7 +10,7 @@ import {
   type AgentToolManifest,
   type AuthorizationMode,
   type AgentToolPort,
-} from "@repo/agent-runtime";
+} from "@repo/runtime-core";
 
 import type { MediaCapabilities } from "../../../infrastructure/provider/capability.js";
 import { RequestError } from "../../errors.js";

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-import type { ResolvedPluginSkillContribution } from "@repo/agent-runtime";
+import type { ResolvedPluginSkillContribution } from "@repo/runtime-core";
 
 import { storageClient } from "../../../infrastructure/clients/storage.js";
 import type { HostPluginContext } from "../tools/catalog.js";

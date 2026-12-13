@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 
-import type { ResolvedTurnPluginSnapshot } from "@repo/agent-runtime";
+import type { ResolvedTurnPluginSnapshot } from "@repo/runtime-core";
 
 import { CapabilityBindingError, RequestError } from "../../application/errors.js";
 import type { getServerSettings } from "../../config/server.js";

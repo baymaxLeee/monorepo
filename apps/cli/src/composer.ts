@@ -3,9 +3,9 @@ import { homedir } from "node:os";
 import { basename, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { localFileMediaType, MAX_FILE_PARTS, referenceAttachment } from "@repo/local-agent-runtime/attachments";
-import type { LocalUserMessagePart } from "@repo/local-agent-runtime/bridge";
-import type { LocalClient } from "@repo/local-agent-runtime/client";
+import { localFileMediaType, MAX_FILE_PARTS, referenceAttachment } from "@repo/runtime-local/attachments";
+import type { LocalUserMessagePart } from "@repo/runtime-local/bridge";
+import type { LocalClient } from "@repo/runtime-local/client";
 
 export type DraftPart = { type: "text"; text: string } | { type: "file"; path: string };
 

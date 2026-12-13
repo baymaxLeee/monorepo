@@ -76,4 +76,4 @@ baymax stop SESSION_ID --turn TURN_ID
 
 [产品边界](../../docs/ADR/client-resource-boundaries.md) · [宿主与存储](../../docs/ADR/local-app-server.md) · [会话交互](../../docs/ADR/local-session-clients.md)
 
-运行 `just test client/cli` 验证独立启动和伪终端键盘交互，`just test client/desktop` 验证跨端审批，`just test shared/local-agent-runtime` 验证本地执行、恢复和隔离。
+运行 `just test client/cli` 验证独立启动和伪终端键盘交互，`just test client/desktop` 验证跨端审批，`just test shared/runtime-local` 验证本地执行、恢复和隔离。

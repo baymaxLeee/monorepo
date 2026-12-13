@@ -20,7 +20,7 @@ import {
   type TurnRecovery,
   type TurnRecoveryBoundary as RecoveryBoundary,
   type ContextProjectionBinding,
-} from "@repo/agent-runtime";
+} from "@repo/runtime-core";
 import { and, desc, eq, sql } from "drizzle-orm";
 
 import { getDb, getSql } from "../../../infrastructure/persistence/index.js";

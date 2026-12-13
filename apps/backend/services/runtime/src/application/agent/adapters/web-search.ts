@@ -1,4 +1,4 @@
-import { type WebSearchInput, type WebSearchOutput, ToolBlockedError } from "@repo/agent-runtime";
+import { type WebSearchInput, type WebSearchOutput, ToolBlockedError } from "@repo/runtime-core";
 
 import { getServerSettings } from "../../../config/server.js";
 

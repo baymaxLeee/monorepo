@@ -75,7 +75,7 @@ export default defineConfig({
       rules: {
         "no-restricted-imports": [
           "error",
-          { paths: [{ name: "@repo/agent-runtime/testing", message: "Use the runtime root API outside tests." }] },
+          { paths: [{ name: "@repo/runtime-core/testing", message: "Use the runtime root API outside tests." }] },
         ],
       },
     },

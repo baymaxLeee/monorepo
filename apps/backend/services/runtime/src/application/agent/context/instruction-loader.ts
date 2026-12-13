@@ -1,4 +1,4 @@
-import type { InstructionInput, MemoryDatum } from "@repo/agent-runtime";
+import type { InstructionInput, MemoryDatum } from "@repo/runtime-core";
 
 /** Product memory is projected by the upper host, never loaded from Runtime-owned identity state. */
 export function loadInstructionContext(memories: readonly MemoryDatum[]): InstructionInput {

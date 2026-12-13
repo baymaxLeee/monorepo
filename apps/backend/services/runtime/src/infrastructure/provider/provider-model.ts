@@ -8,11 +8,7 @@ import type {
   LanguageModelV4Middleware,
 } from "@ai-sdk/provider";
 import { APICallError } from "@ai-sdk/provider";
-import {
-  remoteCheckpointSchema,
-  type RemoteCompactionAdapter,
-  type StoredModelContinuation,
-} from "@repo/agent-runtime";
+import { remoteCheckpointSchema, type RemoteCompactionAdapter, type StoredModelContinuation } from "@repo/runtime-core";
 import { streamText, wrapLanguageModel } from "ai";
 
 import { quotaFailure } from "../../application/quota-errors.js";

@@ -8,7 +8,7 @@
 
 ## 决定
 
-`runtime` 是唯一云端 Agent 执行 app。它拥有 Session、messages、Turn journal、云端 execution/workspace 和 durable Job；Turn/ModelRun/Call/Interaction 内核复用 `@repo/agent-runtime`，与 Desktop host 共用同一状态机。`chat` 是 Web 产品 BFF，只拥有产品 conversation 元数据及 `conversation_id -> runtime_session_id` 映射。
+`runtime` 是唯一云端 Agent 执行 app。它拥有 Session、messages、Turn journal、云端 execution/workspace 和 durable Job；Turn/ModelRun/Call/Interaction 内核复用 `@repo/runtime-core`，与 Desktop host 共用同一状态机。`chat` 是 Web 产品 BFF，只拥有产品 conversation 元数据及 `conversation_id -> runtime_session_id` 映射。
 
 Runtime 使用一个镜像、三个显式 command 入口。结构参照 Canvas 的 `cmd` 装配方式：入口负责选择进程角色和该角色配置，业务模块仍统一位于 Runtime 顶层 `api/application/domain/infrastructure`，不存在嵌套的 worker 子项目，也不通过 `RUNTIME_ROLE` 在运行时分支：
 
@@ -83,7 +83,7 @@ Runtime 从 journal 恢复中断的 Call。Runtime 撤下未返回工具结果�
 
 `RuntimeSession.respondToInteraction` 只在创建 Interaction 的 Session 中校验 subject、revision、选择及当前执行权，原子写入响应与结算。`response.submitted.value` 保存实际选择，权限从冻结请求和选择派生。原 owner 在线时继续同一 attempt。没有在线 owner 时，提交后的唤醒经 `runSessionLoop` 进入恢复流程，只有接管执行权才增加 epoch。联网请求只对仍存活的原连接有效。客户端无需回放 assistant message。
 
-受理 Turn 时原子写入 Delivery、Turn、physical attempt 和去密 `recoverySnapshot`。首次宿主准备写入 `session_turn_plugin_snapshots`。接管者重取临时凭据，核对上下文来源及完整插件配置。[SessionRecovery](../../packages/agent-runtime/src/harness/interrupted-attempt.ts) 统一判定取消、等待、可恢复或拒绝恢复，校验上下文来源和 provider 绑定。仅当缺少完整边界时才允许从受理快照准备宿主。完整边界与当前 Turn 或已提交历史不符时，由持有对应 epoch 的执行者结算失败。`session_turn_recovery_boundaries` 每个 Turn 仅保存当前完整边界，记录来源 attempt、历史位置与摘要、指令、工具目录、工作区、压缩版本和远端绑定。关联的 ModelRun 保留原始设置版本。接管时保留原边界的来源代际和工作区摘要。只有通过校验后提交新的采样或等待边界，才能替换该记录。`ActiveTurn.open` 按原历史位置重放并核验边界。完整边界冻结的 `compactorVersion` 与当前投影版本不符时，[恢复校验](../../packages/agent-runtime/src/execution/session/checkpoint.ts)以 `resume_generation_conflict` 拒绝接管。新 Turn 从 journal 构建历史，按[检查点复用条件](agent-runtime.md#contextinstructions-与-compaction)选择本地摘要或远端替换项。跳过不匹配的检查点后，下一次压缩仍按已有 revision 条件写入。凭据、租户身份及派生权限不写入恢复快照。
+受理 Turn 时原子写入 Delivery、Turn、physical attempt 和去密 `recoverySnapshot`。首次宿主准备写入 `session_turn_plugin_snapshots`。接管者重取临时凭据，核对上下文来源及完整插件配置。[SessionRecovery](../../packages/runtime-core/src/harness/interrupted-attempt.ts) 统一判定取消、等待、可恢复或拒绝恢复，校验上下文来源和 provider 绑定。仅当缺少完整边界时才允许从受理快照准备宿主。完整边界与当前 Turn 或已提交历史不符时，由持有对应 epoch 的执行者结算失败。`session_turn_recovery_boundaries` 每个 Turn 仅保存当前完整边界，记录来源 attempt、历史位置与摘要、指令、工具目录、工作区、压缩版本和远端绑定。关联的 ModelRun 保留原始设置版本。接管时保留原边界的来源代际和工作区摘要。只有通过校验后提交新的采样或等待边界，才能替换该记录。`ActiveTurn.open` 按原历史位置重放并核验边界。完整边界冻结的 `compactorVersion` 与当前投影版本不符时，[恢复校验](../../packages/runtime-core/src/execution/session/checkpoint.ts)以 `resume_generation_conflict` 拒绝接管。新 Turn 从 journal 构建历史，按[检查点复用条件](agent-runtime.md#contextinstructions-与-compaction)选择本地摘要或远端替换项。跳过不匹配的检查点后，下一次压缩仍按已有 revision 条件写入。凭据、租户身份及派生权限不写入恢复快照。
 
 Call 的稳定身份是 `(turn_id, call_id)`。executor 在进入 host code 前以当前 lease 原子 claim effect，并把 execution attempt 关联到不可变 Call。完整 canonical input digest 负责身份判等，redacted input 只用于观察。completed Call 可跨物理 attempt 返回已持久化结果；tool/input/authority 不一致直接冲突，任何结果未知的 started effect 都不能执行第二次。
 
@@ -99,7 +99,7 @@ Cloud 的 `reconcileSandboxExecutions` 在回收旧工作区后才允许接管�
 
 Desktop 的 SQLite 和 Cloud 的 PostgreSQL 共享同一套执行权校验。浏览器断线只释放订阅。显式 Stop 锁定目标 Turn 的最新 attempt，包括已挂起的执行。取消请求持久化后阻止接管和新执行，再传播 AbortSignal 并清理资源。等待期间发生交接时，取消方重新检查当前执行者。
 
-Stop 可以只改变 attempt 状态，journal 位置保持不变。因此[提交投影](../../packages/agent-runtime/src/hosts/fenced/session-record.ts)标出交互响应和用户补充、排队输入所属的 Turn。两个宿主在提交事务中读取最新 attempt，由共享 Runtime 校验。只有 `running` 和 `waiting` 接受新输入，联网审批还要求原执行者仍然在线。停止前已受理的输入按原身份返回回执，未投递的补充随 Turn 结算。云端[取消确认](../../apps/backend/services/runtime/src/application/agent/runs/lease.ts)以逻辑 Turn 的结束时间为准。旧 attempt 已中断、恢复方尚未提交终态时，停止仍未确认。
+Stop 可以只改变 attempt 状态，journal 位置保持不变。因此[提交投影](../../packages/runtime-core/src/hosts/fenced/session-record.ts)标出交互响应和用户补充、排队输入所属的 Turn。两个宿主在提交事务中读取最新 attempt，由共享 Runtime 校验。只有 `running` 和 `waiting` 接受新输入，联网审批还要求原执行者仍然在线。停止前已受理的输入按原身份返回回执，未投递的补充随 Turn 结算。云端[取消确认](../../apps/backend/services/runtime/src/application/agent/runs/lease.ts)以逻辑 Turn 的结束时间为准。旧 attempt 已中断、恢复方尚未提交终态时，停止仍未确认。
 
 ## Sandbox 边界
 
@@ -111,7 +111,7 @@ workspace 是 Session 的持久文件状态，guest 是临时计算资源。物�
 
 根 Session 持有实际 guest，子任务与孙任务通过自己的 Turn attempt 加入并共享工作目录。命令、取消和释放按各自 attempt 校验，工作区恢复与最终发布由根 Session 协调。
 
-[TurnStep.run](../../packages/agent-runtime/src/execution/session/turn-step.ts)区分两种等待。等待子任务或已绑定工作区时，当前 owner 保留执行权并等待 journal 推进。[本地宿主](../../packages/local-agent-runtime/src/runtime/local-kernel-host.ts)始终按已绑定处理。云端尚未绑定工作区且等待交互时，[parkTurnAttempt](../../apps/backend/services/runtime/src/application/agent/runs/physical.ts)核对日志位置和执行权，保存恢复边界并将物理 attempt 置为 waiting。位置已变化则重新决策。
+[TurnStep.run](../../packages/runtime-core/src/execution/session/turn-step.ts)区分两种等待。等待子任务或已绑定工作区时，当前 owner 保留执行权并等待 journal 推进。[本地宿主](../../packages/runtime-local/src/runtime/local-kernel-host.ts)始终按已绑定处理。云端尚未绑定工作区且等待交互时，[parkTurnAttempt](../../apps/backend/services/runtime/src/application/agent/runs/physical.ts)核对日志位置和执行权，保存恢复边界并将物理 attempt 置为 waiting。位置已变化则重新决策。
 
 响应提交给 source Session。仍在线的 owner 从原 attempt 继续。已挂起的 Turn 由新 attempt 从持久边界恢复。子任务结果按 mailbox 关系投递给 parent。接管时旧进程的执行权必须失效，不能沿用旧进程句柄。
 
@@ -119,9 +119,9 @@ Cloud 的 `session_turn_sandbox_executions` 区分进程执行权和环境存续
 
 `wait_agent` 从当前 journal 位置订阅输入。投递给当前 Turn 的 follow-up 或子任务寄回的消息可以唤醒等待。排到下一轮的用户消息保留在队列中。
 
-清理责任必须持久化，server/controller 重启后仍能完成 finalization、retain 或 fenced destroy。成功路径冻结 workspace、提交 Storage/effect、`retain_scope` 后，attempt 才能以 `retained` 终态释放；保存或 retain 失败保持 `finalizing` 供 reconciler 重试。物理硬期限与容量回收仍有界，达到期限不得伪造保存成功。关闭 Session 拒绝新输入与 Job，取消未完成执行，保留历史和资产；删除是独立操作。[云端分叉](../../apps/backend/services/runtime/src/application/session-fork.ts)锁定源 Session，拒绝进行中的 Turn 和未释放的沙箱执行。历史截至选定回复，分叉导入本身不产生新回复。工作区取创建分支时的[当前文件快照](editable-conversation-files.md#分支引用与回收)。创建 Session、导入历史和登记文件归属在同一事务中完成。[分支历史](../../packages/agent-runtime/src/hosts/runtime/history.ts)按日志顺序保留模型步、用户纠偏、工具回执和已合并的 `data-file`。附件引用、工具展示结果、冻结的模型结果和文件标签中的发布身份同步绑定到目标 Session。模型只读取对应的模型回执，文件标签不会再次入模。导入不复制 guest、live Job、审批授权或副作用执行权。
+清理责任必须持久化，server/controller 重启后仍能完成 finalization、retain 或 fenced destroy。成功路径冻结 workspace、提交 Storage/effect、`retain_scope` 后，attempt 才能以 `retained` 终态释放；保存或 retain 失败保持 `finalizing` 供 reconciler 重试。物理硬期限与容量回收仍有界，达到期限不得伪造保存成功。关闭 Session 拒绝新输入与 Job，取消未完成执行，保留历史和资产；删除是独立操作。[云端分叉](../../apps/backend/services/runtime/src/application/session-fork.ts)锁定源 Session，拒绝进行中的 Turn 和未释放的沙箱执行。历史截至选定回复，分叉导入本身不产生新回复。工作区取创建分支时的[当前文件快照](editable-conversation-files.md#分支引用与回收)。创建 Session、导入历史和登记文件归属在同一事务中完成。[分支历史](../../packages/runtime-core/src/hosts/runtime/history.ts)按日志顺序保留模型步、用户纠偏、工具回执和已合并的 `data-file`。附件引用、工具展示结果、冻结的模型结果和文件标签中的发布身份同步绑定到目标 Session。模型只读取对应的模型回执，文件标签不会再次入模。导入不复制 guest、live Job、审批授权或副作用执行权。
 
-删除时，[finalizeSessionTree](../../packages/agent-runtime/src/execution/session/finalization.ts) 先结束当前 Session，再递归处理已物化的子会话，按子节点在前的顺序返回清理清单。Cloud 建子和删除按 Session ID 顺序加锁，建子必须仍有开放的父会话和运行中的 Task。删除事务复核整棵树已结束、没有有效租约、环境已释放，写入所有文件引用的释放意图并删除对应会话。Desktop 通过 SQLite 事务移除整棵子树。已排队的调度在确认父会话不存在后终止。
+删除时，[finalizeSessionTree](../../packages/runtime-core/src/execution/session/finalization.ts) 先结束当前 Session，再递归处理已物化的子会话，按子节点在前的顺序返回清理清单。Cloud 建子和删除按 Session ID 顺序加锁，建子必须仍有开放的父会话和运行中的 Task。删除事务复核整棵树已结束、没有有效租约、环境已释放，写入所有文件引用的释放意图并删除对应会话。Desktop 通过 SQLite 事务移除整棵子树。已排队的调度在确认父会话不存在后终止。
 
 ## 数据与部署
 
@@ -131,13 +131,13 @@ Runtime PostgreSQL 从空库建立 `v1.0.0.0` 基线。`FrozenExecutionPlan` 冻
 
 云端 PostgreSQL 和桌面 SQLite 使用同一份[持久化契约](../../schemas/runtime/persistence-core.json)。`session_commits` 按 Session 位置追加。正文、Call、Attempt、Effect、Interaction、Response 和授权通过 journal 折叠，不维护独立的可写副本。共享关系表只保存会话与设置、提交、Turn 与 ModelRun、任务和子会话、宿主操作凭据、执行权、恢复边界、上下文检查点和插件快照。UIMessage 与审查记录从相同事实投影。
 
-[SessionProjectionContext](../../packages/agent-runtime/src/hosts/fenced/session-lines.ts) 保留已提交视图与下一位置。宿主按游标补读其他 writer 提交的后缀，首次打开或读取较早位置时从头校验连续性与摘要。追加和重放使用同一行校验与 reducer。事务校验执行权和位置，提交 journal 与查询所需的行后公布视图。发布失败单独报告，消费者从已知位置补读。
+[SessionProjectionContext](../../packages/runtime-core/src/hosts/fenced/session-lines.ts) 保留已提交视图与下一位置。宿主按游标补读其他 writer 提交的后缀，首次打开或读取较早位置时从头校验连续性与摘要。追加和重放使用同一行校验与 reducer。事务校验执行权和位置，提交 journal 与查询所需的行后公布视图。发布失败单独报告，消费者从已知位置补读。
 
 同一次数据库提交同时保护语义事实和查询投影，完整历史供分支与审计读取。写入和冷恢复按当前事件定义严格校验字段。实时发布、写入和冷恢复均拒绝目录外的事件类型和终态。共享投影按提交复制有变动的表，检查通过后复用该次折叠的结果。旧前缀保持只读，提交失败时丢弃草稿。当前进程的投影可随 Session 上下文释放。
 
 Session 当前设置通过 revision 指向不可变配置，每个 ModelRun 记录实际采样设置。相同设置的重复提交不分配版本，也不发送通知。更改配置只影响后续新采样，恢复已请求的模型调用时沿用原版本。模型与凭据的绑定、版本捕获和通知顺序见[采样与设置](agent-runtime.md#turnmodelrun-与设置)。
 
-契约列出共享表、列、物理类型和事实顺序。云端另保存租约、工作区文件、沙箱归属和产物发布记录。显式发布由 Turn、attempt、tool call 和产物序号定位，文件保存事务记录对应的不可变 Storage revision。跨服务保存失败由文件所属流程对账。核对两端实现可从 [PostgreSQL 契约测试](../../apps/backend/services/runtime/src/infrastructure/persistence/schema-contract.test.ts)和 [Desktop journal 测试](../../packages/local-agent-runtime/test/journal.test.ts)进入。
+契约列出共享表、列、物理类型和事实顺序。云端另保存租约、工作区文件、沙箱归属和产物发布记录。显式发布由 Turn、attempt、tool call 和产物序号定位，文件保存事务记录对应的不可变 Storage revision。跨服务保存失败由文件所属流程对账。核对两端实现可从 [PostgreSQL 契约测试](../../apps/backend/services/runtime/src/infrastructure/persistence/schema-contract.test.ts)和 [Desktop journal 测试](../../packages/runtime-local/test/journal.test.ts)进入。
 
 每个 Session 同时至多一个活动 Turn。每个 Turn 的 attempt epoch 唯一递增，租约和沙箱精确绑定 owner。工作区在实际准备时获取 generation，旧 writer 不能推进当前文件。共享 journal 校验 Call 身份和不可变输入。产物记录关联受执行权保护的文件版本。跨服务的结果由各自 owner 对账。
 
@@ -207,7 +207,7 @@ PostgreSQL integration case 需要启用集成环境。真实 Postgres World 恢
 
 ## 公开实践与适用边界
 
-- [会话调度](../../packages/agent-runtime/src/execution/session/program.ts)按 Session 日志恢复活动 Turn。[执行宿主](../../packages/agent-runtime/src/hosts/fenced/fenced-actor.ts)管理当前执行者的资源。释放计算资源后，日志仍可独立回放。
+- [会话调度](../../packages/runtime-core/src/execution/session/program.ts)按 Session 日志恢复活动 Turn。[执行宿主](../../packages/runtime-core/src/hosts/fenced/fenced-actor.ts)管理当前执行者的资源。释放计算资源后，日志仍可独立回放。
 - [AI SDK](https://ai-sdk.dev/docs/agents/overview)：复用模型/provider、标准消息、ToolCall、ToolResult、provider tool 与 UI stream 原语；本地工具执行和 durable Interaction 由 shared Runtime 拥有。
 - [Workflow 幂等](https://workflow-sdk.dev/docs/foundations/idempotency)、[版本管理](https://workflow-sdk.dev/docs/foundations/versioning)：区分 run 去重与副作用幂等；接口必须核对安装版本，托管版本路由不能套用于自托管 World。
 - [Postgres World](https://github.com/vercel/workflow/blob/main/packages/world-postgres/README.md)、[Hono integration](https://workflow-sdk.dev/docs/getting-started/hono)：验证自托管鉴权、shutdown、重投与官方构建路径。

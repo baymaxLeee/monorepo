@@ -1,11 +1,7 @@
 import { randomUUID } from "node:crypto";
 
-import type {
-  LocalInteractionResponseCommand,
-  LocalSessionSnapshot,
-  LocalStream,
-} from "@repo/local-agent-runtime/bridge";
-import type { LocalClient } from "@repo/local-agent-runtime/client";
+import type { LocalInteractionResponseCommand, LocalSessionSnapshot, LocalStream } from "@repo/runtime-local/bridge";
+import type { LocalClient } from "@repo/runtime-local/client";
 
 import { draftParts, materialize, type DraftPart } from "./composer";
 import { messageText, type Output } from "./output";

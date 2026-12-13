@@ -25,7 +25,7 @@
 ## 走查一个跨端改动
 
 ```bash
-just context shared/agent-runtime
+just context shared/runtime-core
 just context backend/runtime
 just context client/desktop
 just check-repo

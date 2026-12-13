@@ -1,4 +1,4 @@
-import type { LocalSessionSummary } from "@repo/local-agent-runtime/bridge";
+import type { LocalSessionSummary } from "@repo/runtime-local/bridge";
 
 import { fuzzyMatch } from "#tui";
 export interface SessionInfo extends LocalSessionSummary {

@@ -4,11 +4,11 @@ import { clearLine, createInterface, cursorTo } from "node:readline";
 import { Writable } from "node:stream";
 import { parseArgs } from "node:util";
 
-import { sessionSchema } from "@repo/local-agent-runtime/auth";
-import type { LocalEvent, LocalStream, LocalSessionPage, LocalSessionSnapshot } from "@repo/local-agent-runtime/bridge";
-import { LocalClient } from "@repo/local-agent-runtime/client";
-import { resolveRuntimeHome } from "@repo/local-agent-runtime/home";
-import { platformUrl } from "@repo/local-agent-runtime/platform-url";
+import { sessionSchema } from "@repo/runtime-local/auth";
+import type { LocalEvent, LocalStream, LocalSessionPage, LocalSessionSnapshot } from "@repo/runtime-local/bridge";
+import { LocalClient } from "@repo/runtime-local/client";
+import { resolveRuntimeHome } from "@repo/runtime-local/home";
+import { platformUrl } from "@repo/runtime-local/platform-url";
 import { z } from "zod";
 
 import { Output, safeText } from "./output";

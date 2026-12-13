@@ -130,7 +130,7 @@ test("dev reset clears Local and Storage before rebuilding from seeds", (context
   cpSync(join(root, desktop, "scripts/reset-dev-data.mjs"), join(repository, desktop, "scripts/reset-dev-data.mjs"));
   const packages = join(repository, "node_modules/@repo");
   mkdirSync(packages, { recursive: true });
-  symlinkSync(join(root, "packages/local-agent-runtime"), join(packages, "local-agent-runtime"));
+  symlinkSync(join(root, "packages/runtime-local"), join(packages, "runtime-local"));
   cpSync(join(root, desktop, "package.json"), join(repository, desktop, "package.json"));
   for (const executable of ["bin/docker", "bin/just", "repo/scripts/db-bootstrap.sh"]) {
     writeFileSync(join(temporary, executable), '#!/bin/sh\necho "$0 $*" >> "$RESET_TEST_LOG"\n', { mode: 0o755 });

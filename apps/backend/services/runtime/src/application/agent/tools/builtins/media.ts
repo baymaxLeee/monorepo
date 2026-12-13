@@ -6,7 +6,7 @@ import {
   type GenerateImagesInput,
   type GenerateVideoInput,
   type GeneratedMediaOutput,
-} from "@repo/agent-runtime";
+} from "@repo/runtime-core";
 import type { ToolExecutionOptions } from "ai";
 
 import { logger } from "../../../../infrastructure/observability/logger.js";

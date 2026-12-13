@@ -147,7 +147,7 @@ lint-node:
     @just typecheck-node
 
 typecheck-node:
-    @for p in ../../packages/agent-runtime; do echo "=== $p ===" && (cd $p && pnpm run typecheck) || exit 1; done
+    @for p in ../../packages/runtime-core; do echo "=== $p ===" && (cd $p && pnpm run typecheck) || exit 1; done
     @for s in {{ NODE_SERVICES }}; do echo "=== $s ===" && (cd services/$s && pnpm run typecheck) || exit 1; done
 
 typecheck-python:

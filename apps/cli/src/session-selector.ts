@@ -1,4 +1,4 @@
-import type { LocalSessionSnapshot, LocalSessionSummary } from "@repo/local-agent-runtime/bridge";
+import type { LocalSessionSnapshot, LocalSessionSummary } from "@repo/runtime-local/bridge";
 
 import { getKeybindings, getSelectPageIndex, Input, matchesKey, truncateToWidth, wrapTextWithAnsi } from "#tui";
 
