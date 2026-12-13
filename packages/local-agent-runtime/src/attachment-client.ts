@@ -7,7 +7,8 @@ import type { LocalClient } from "./client";
 import { MAX_FILE_BYTES } from "./local-user-message";
 import { localFileMediaType } from "./runtime/media-types";
 
-export { MAX_FILE_PARTS } from "./local-user-message";
+export { MAX_FILE_BYTES, MAX_FILE_PARTS } from "./local-user-message";
+export { localFileMediaType } from "./runtime/media-types";
 
 // Only call after a user has selected this specific file. The worker verifies
 // control directories and owns the mapping from a project path to a reference.

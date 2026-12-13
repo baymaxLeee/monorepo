@@ -1,14 +1,19 @@
 import { randomUUID } from "node:crypto";
 
-import type { LocalInteractionResponseCommand, LocalStream } from "@repo/local-agent-runtime/bridge";
+import type {
+  LocalInteractionResponseCommand,
+  LocalSessionSnapshot,
+  LocalStream,
+} from "@repo/local-agent-runtime/bridge";
 import type { LocalClient } from "@repo/local-agent-runtime/client";
 
 import { draftParts, materialize, type DraftPart } from "./composer";
-import type { Output } from "./output";
-import { settings, type providers, type Setting } from "./settings";
+import { messageText, type Output } from "./output";
+import { cycleSetting, type Cycle, settings, type providers, type Setting } from "./settings";
 import type { Terminal } from "./terminal";
 
 export type Action =
+  | { type: "cycle"; action: Cycle }
   | Setting
   | { type: "respond"; command: LocalInteractionResponseCommand }
   | { type: "input"; line: string; target: string | null };
@@ -26,41 +31,43 @@ export class Session {
     this.output.attach(await this.client.call<LocalStream>("openStream", this.id));
     this.output.present();
   }
+  async refresh() {
+    // The stream is still attached after a rejected command. Its queued chunks own the transcript.
+    this.output.refresh(await this.client.call<LocalSessionSnapshot>("get", { id: this.id }));
+  }
   async send(draft: DraftPart[], target: string | null) {
     const { id, client, output } = this;
     const parts = await materialize(client, id, draft);
     const messageId = randomUUID();
     if (target) {
       await client.call("submitRunInput", { id, expectedTurnId: target, messageId, parts, mode: "follow-up" });
-      output.notice("追加指令已接纳，等待投递");
+      // In the interactive view pendingInputs owns the preview. Only delivery enters the transcript.
+      if (!this.ui) output.notice("追加指令已接纳，等待投递");
     } else {
       const segment = await client.call<string | null>("send", { id, messageId, parts });
       if (!segment) throw new Error("消息未取得执行权，请重新打开会话");
       output.start(segment);
+      this.ui?.transcript.user(messageText(parts));
     }
-    this.ui?.transcript.user(
-      parts
-        .map((part) => (part.type === "file" ? "[附件 " + (part.filename ?? part.mediaType) + "]" : part.text))
-        .join(""),
-    );
   }
   async handle(action: Action) {
     const { id, client, ui, output, enqueue } = this;
     switch (action.type) {
       case "respond":
         return client.call("submitInteractionResponse", { id, command: action.command });
-      case "model":
-        return client.call("setModelBinding", {
-          id,
-          providerId: action.providerId,
-          reasoningEffort: action.reasoningEffort,
-        });
+      case "cycle":
+      case "model": {
+        if (action.type === "cycle" && (!output.snapshot || !ui)) return;
+        const { providerId, reasoningEffort } =
+          action.type === "model" ? action : await cycleSetting(action.action, output.snapshot!, this.load, ui!);
+        return client.call("setModelBinding", { id, providerId, reasoningEffort });
+      }
       case "policy":
         return client.call("setAuthorizationMode", { id, authorizationMode: action.authorizationMode });
     }
     const { target } = action;
     let text = action.line.trim();
-    if (!text) return;
+    if (!text || ui?.command(text)) return;
     if (text === "/stop") {
       if (!target) throw new Error("没有可停止的轮次");
       return client.call("stop", { id, expectedTurnId: target });

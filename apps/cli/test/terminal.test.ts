@@ -5,6 +5,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 
 import type { LocalSessionPage, LocalSessionSnapshot } from "@repo/local-agent-runtime/bridge";
 import { LocalClient } from "@repo/local-agent-runtime/client";
@@ -20,9 +21,17 @@ it.skipIf(process.platform !== "darwin")(
     await mkdir(workspace);
     await symlink(join(bundle, "baymax"), join(root, "baymax"));
     const inner = join(workspace, "业务 note.md"),
-      outside = join(root, "外部资料.md");
+      outside = join(root, "外部资料.md"),
+      image = join(workspace, "出行 截图.png");
     await writeFile(inner, "in project");
     await writeFile(outside, "explicit import");
+    await writeFile(
+      image,
+      Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+        "base64",
+      ),
+    );
     const user = { id: "user", activeWorkspace: { tenantId: "test", workspaceId: "workspace", status: "active" } };
     const expiresAt = "2099-01-01T00:00:00Z";
     const release = Promise.withResolvers<void>();
@@ -106,6 +115,10 @@ it.skipIf(process.platform !== "darwin")(
           );
         } else if (prompts.length === 3) {
           send(tool("bash", { command: "printf x >> approved.txt", sandbox_permissions: "require_escalated" }));
+        } else if (prompts.length === 4) {
+          send(
+            tool("request_permissions", { permissions: { file_system: { read: [outside] } }, reason: "读取测试资料" }),
+          );
         } else {
           send({ type: "text-start", id: "final" });
           send({ type: "text-delta", id: "final", delta: "执行完毕" });
@@ -126,12 +139,17 @@ it.skipIf(process.platform !== "darwin")(
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
     const origin = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
-    const terminal = spawn(
-      "python3",
-      [
-        "-c",
-        `import os, select, subprocess, sys
+    const editor = join(root, "edit.sh");
+    await writeFile(editor, 'printf "%s" "$1" > "$0.path"\nif [ -s "$1" ]; then exit 1; fi\nprintf "外部草稿" > "$1"');
+    const openTerminal = (...args: string[]) =>
+      spawn(
+        "python3",
+        [
+          "-c",
+          `import os, select, subprocess, sys
 master, slave = os.openpty()
+import fcntl, termios, struct
+fcntl.ioctl(slave,termios.TIOCSWINSZ,struct.pack("HHHH",30,100,0,0))
 child = subprocess.Popen(sys.argv[1:], stdin=slave, stdout=slave, stderr=slave, start_new_session=True)
 os.close(slave)
 try:
@@ -150,31 +168,41 @@ try:
 finally:
     os.close(master)
 sys.exit(child.wait())`,
-        "baymax",
-        "--origin",
-        origin,
-      ],
-      {
-        cwd: workspace,
-        env: { MONOREPO_AGENT_HOME: home, PATH: root + ":" + process.env.PATH, TERM: "xterm-256color" },
-        timeout: 35000,
-      },
-    );
+          "baymax",
+          ...args,
+          "--origin",
+          origin,
+        ],
+        {
+          cwd: workspace,
+          env: {
+            EDITOR: "/bin/sh " + editor,
+            MONOREPO_AGENT_HOME: home,
+            PATH: root + ":" + process.env.PATH,
+            TERM: "xterm-256color",
+          },
+          timeout: 35000,
+        },
+      );
+    let terminal = openTerminal();
     const finished = once(terminal, "close");
     let screen = "",
       offset = 0;
-    terminal.stdout.setEncoding("utf8").on("data", (value) => {
-      screen += value;
-    });
-    terminal.stderr.setEncoding("utf8").on("data", (value) => {
-      screen += value;
-    });
+    function record() {
+      terminal.stdout.setEncoding("utf8").on("data", (value) => {
+        screen += value;
+      });
+      terminal.stderr.setEncoding("utf8").on("data", (value) => {
+        screen += value;
+      });
+    }
+    record();
     const enter = (text = "") => {
       terminal.stdin.write(text + "\r");
     };
     const wait = async (text: string) => {
       await expect
-        .poll(() => screen.slice(offset).includes(text), { timeout: 6000, interval: 25 })
+        .poll(() => stripVTControlCharacters(screen.slice(offset)).includes(text), { timeout: 6000, interval: 25 })
         .toBe(true)
         .catch(() => {
           throw new Error(
@@ -193,22 +221,38 @@ sys.exit(child.wait())`,
       await wait("平台账号");
       enter("user");
       await wait("密码");
+      expect(screen).toContain("不显示");
+      expect(screen).not.toMatch(/Infinity|NaN/);
       enter("private-pass");
       await wait("选择模型");
+      expect(screen).toContain("\x1b[?1049h");
+      expect(screen).toContain("\x1b[?1006h");
+      // Reply as a terminal that supports the program status protocol.
+      const statusQuery = "\x1b]7501;?\x1b\\";
+      expect(screen).toContain(statusQuery);
+      terminal.stdin.write(statusQuery);
       expect(screen).not.toMatch(/private-pass|Model disabled|Model image/);
       enter();
-      await wait("/model base");
+      await wait("就绪");
+      expect(screen).toContain("Baymax");
+      expect(screen).toContain("输入消息");
+      enter("先读 @./不存在.md");
+      await wait("找不到附件");
+      expect(screen).not.toContain("ENOENT");
+      expect(screen).toContain("先读 @./不存在.md");
+      expect(prompts).toHaveLength(0);
+      terminal.stdin.write("\x15");
       terminal.stdin.write("/");
       await wait("切换对话模型");
       expect(screen).toContain("调整推理强度");
       terminal.stdin.write("\x1b");
-      await wait("输入消息");
+      await wait("Enter 发送");
       terminal.stdin.write("mo");
       await wait("切换对话模型");
       enter();
       await wait("Model other");
       enter("\x1b[B");
-      await wait("/model other");
+      await wait("Model other · 推理 中等");
       terminal.stdin.write("/eff");
       await wait("调整推理强度");
       terminal.stdin.write("\t");
@@ -216,7 +260,7 @@ sys.exit(child.wait())`,
       enter();
       await wait("推理强度");
       enter("\x1b[B");
-      await wait("/effort 高");
+      await wait("推理 高");
       enter("/permissions");
       await wait("审批模式");
       enter("3");
@@ -226,7 +270,7 @@ sys.exit(child.wait())`,
       enter("/permissions");
       await wait("审批模式");
       enter("2");
-      await wait("/permissions 帮我批准");
+      await wait("推理 高 · 帮我批准");
       peer = await LocalClient.open(bundle, home, { origin, accessToken: "peer", expiresAt }, () => {});
       const { items } = await peer.call<LocalSessionPage>("list", {});
       const id = items[0]!.id;
@@ -238,8 +282,13 @@ sys.exit(child.wait())`,
         reasoningEffort: "high",
       });
       enter("/permissions ask-for-approval");
-      await wait("/permissions 请求批准");
+      await wait("推理 高 · 请求批准");
       const drop = (text: string) => "\x1b[200~" + text + "\x1b[201~";
+      terminal.stdin.write(drop(image));
+      await wait("[Image #1]");
+      expect(screen).not.toContain("截图.png");
+      terminal.stdin.write("\x7f");
+      await wait("输入消息");
       terminal.stdin.write(
         "看一下" + drop(inner.replaceAll(" ", "\\ ")) + "再看" + drop("'" + outside + "'") + "最后总结",
       );
@@ -247,15 +296,16 @@ sys.exit(child.wait())`,
       expect(prompts).toHaveLength(0);
       enter();
       await wait("正在检查文件");
+      expect(stripVTControlCharacters(screen)).toMatch(/运行中 \d+:\d{2}/);
       expect(screen).not.toMatch(/附带文件发送|仅发送原文|\*\*正在检查文件\*\*|`notes.md`|## 进度/);
       expect(screen).toContain("notes.md");
-      expect(screen).toContain("\x1b[36m\x1b[1m› 你");
-      expect(screen).toContain("\x1b[32m\x1b[1m● Baymax");
+      expect(screen).toContain("\x1b[36m› 你");
+      expect(screen).toContain("\x1b[32m● Baymax");
       expect(prompts).toHaveLength(1);
       const active = await get();
       expect(active.messages[0]?.parts.map((part) => part.type)).toEqual(["text", "file", "text", "file", "text"]);
       enter("附加指令-721");
-      await wait("追加指令已接纳");
+      await wait("待投递");
       expect((await get()).turnId).toBe(active.turnId);
       release.resolve();
       await wait("请选择 region");
@@ -267,8 +317,9 @@ sys.exit(child.wait())`,
       enter("自定义回答");
       await wait("printf x >> approved.txt");
       expect(screen).not.toContain('"sandbox_permissions"');
-      expect(screen).toContain("\x1b[35m◇ 工具");
-      expect(screen).toContain("\x1b[33m\x1b[1m?");
+      expect(screen).toContain("\x1b[35m◇");
+      expect(screen).toMatch(/\x1b\[48;(?:5|2);/);
+      expect(screen).toContain("\x1b[33m?");
       expect(prompts[2]).toContain("choice-region");
       expect(prompts[2]).toContain("自定义回答");
       const approval = (await get()).interactionBindings.find((item) => item.status === "open" && item.approvalOptions);
@@ -279,12 +330,108 @@ sys.exit(child.wait())`,
       enter();
       await expect(readFile(join(workspace, "approved.txt"))).rejects.toThrow();
       enter(String(index + 1));
+      await wait("允许本会话");
+      terminal.stdin.write("\x1b[B\x1b[B");
+      await wait("→ 2.");
+      enter();
       await wait("执行完毕");
+      await expect.poll(() => stripVTControlCharacters(screen)).toMatch(/用时(?:不到 1 秒| \d+ 秒)/);
+      expect(prompts[4]).toContain('"scope":"session"');
       expect(await readFile(join(workspace, "approved.txt"), "utf8")).toBe("x");
-      expect(prompts).toHaveLength(4);
+      expect(prompts).toHaveLength(5);
       enter("/exit");
       expect((await finished)[0]).toBe(0);
+      const states = [...screen.matchAll(/\x1b\]7501;state=(\w+):app=baymax\x1b\\/g)].map((match) => match[1]);
+      expect(states).toContain("working");
+      expect(states).toContain("blocked");
+      expect(states.at(-1)).toBe("clear");
       expect(screen).toContain("\x1b[?2004l");
+      expect(screen).toContain("baymax resume " + id);
+      terminal = openTerminal("resume");
+      const resumed = once(terminal, "close");
+      screen = "";
+      offset = 0;
+      record();
+      await wait("平台账号");
+      enter("user");
+      await wait("密码");
+      enter("private-pass");
+      await wait("恢复会话");
+      expect(screen).toContain("\x1b[?1049h");
+      terminal.stdin.write(drop(id.slice(-8)));
+      await wait(id.slice(-8));
+      terminal.stdin.write("\t");
+      await wait("执行完毕");
+      enter();
+      await wait("执行完毕");
+      terminal.stdin.write("\x1b[102;6u执行完毕");
+      await wait("1/1");
+      terminal.stdin.write("\x1b");
+      await wait("项目 with spaces");
+      terminal.stdin.write("\x07");
+      await wait("外部草稿");
+      const tempPath = () => readFile(editor + ".path", "utf8");
+      await expect(readFile(await tempPath())).rejects.toMatchObject({ code: "ENOENT" });
+      terminal.stdin.write("\x07");
+      await wait("保留原稿");
+      await expect(readFile(await tempPath())).rejects.toMatchObject({ code: "ENOENT" });
+      terminal.stdin.write("\x03");
+      await wait("再按 Ctrl+C");
+      enter("/hotkeys");
+      await wait("外部编辑");
+      enter("/fullscreen");
+      await wait("Enter 发送");
+      expect(screen).toContain("\x1b[?1049l");
+      enter("/fullscreen");
+      await wait("执行完毕");
+      terminal.stdin.write("保留模型草稿");
+      await wait("保留模型草稿");
+      terminal.stdin.write("\x0c");
+      await wait("选择模型");
+      terminal.stdin.write("\x1b");
+      await wait("保留模型草稿");
+      terminal.stdin.write("\x15");
+      await wait("输入消息");
+      const createSession = async () =>
+        peer!.call<LocalSessionSnapshot>("create", {
+          workspace: await realpath(workspace),
+          providerId: "base",
+          reasoningEffort: "medium",
+          authorizationMode: "ask-for-approval",
+          pluginActivations: [],
+        });
+      const stale = await createSession();
+      enter("/resume " + stale.id);
+      await wait("恢复会话");
+      await peer.call("remove", stale.id);
+      enter();
+      await wait("切换会话失败");
+      enter("/resume " + id);
+      await wait("恢复会话");
+      terminal.stdin.write("\x1b");
+      await wait("输入消息");
+      const other = await createSession();
+      enter("/resume " + other.id);
+      await wait("恢复会话");
+      enter();
+      await wait("推理 中等");
+      terminal.stdin.write("\x10");
+      await wait("Model other");
+      terminal.stdin.write("\x1b[Z");
+      await wait("推理 高");
+      expect(await peer.call("get", { id: other.id })).toMatchObject({ providerId: "other", reasoningEffort: "high" });
+      enter("/resume 执行完毕");
+      await wait("恢复会话");
+      terminal.stdin.write("\x06");
+      await wait("含正文");
+      enter();
+      await wait("推理 高");
+      enter("/exit");
+      expect((await resumed)[0]).toBe(0);
+      expect(screen.slice(screen.lastIndexOf("baymax resume "))).toContain(id);
+      expect(screen).toContain("\x1b[?1049l");
+      expect(prompts).toHaveLength(5);
+      expect(await readFile(join(workspace, "approved.txt"), "utf8")).toBe("x");
     } finally {
       release.resolve();
       if (terminal.exitCode === null) terminal.kill();

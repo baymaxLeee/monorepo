@@ -10,10 +10,10 @@ const providerSchema = z.object({
   is_enabled: z.boolean(),
   is_default: z.boolean(),
 });
-export async function providers(origin: string, token: string) {
+export async function providers(origin: string, token: string, signal: AbortSignal) {
   const response = await fetch(origin + "/api/ai-gateway-server/providers", {
     redirect: "error",
-    signal: AbortSignal.timeout(15_000),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
     headers: { Authorization: "Bearer " + token },
   });
   if (!response.ok) throw new Error("无法加载当前工作区的模型");
@@ -32,11 +32,17 @@ export function selectModel(
   current: string | undefined,
   choose: (id: string) => void,
   cancel?: () => void,
+  search = "",
 ) {
   const selected = items.findIndex((item) => (current ? item.id === current : item.is_default));
+  ui.models = new Map(items.map((item) => [item.id, item.model]));
   ui.select({
     title: "选择模型",
-    items: items.map((item) => ({ label: item.model, detail: item.id + (item.is_default ? " · 默认" : "") })),
+    search,
+    items: items.map((item) => ({
+      label: (current === item.id ? "✓ " : "") + (item.model || item.id) + (item.is_default ? " · 默认" : ""),
+      detail: item.id,
+    })),
     selected: Math.max(0, selected),
     choose: (index) => choose(items[index]!.id),
     cancel,
@@ -67,21 +73,35 @@ const states = {
   error: "执行失败",
 } satisfies Record<LocalSessionState["status"], string>;
 
-export function statusLine(state: LocalSessionState) {
+export function statusLabels(state: LocalSessionState) {
   const policy = policies.find(({ id }) => id === state.authorizationMode)!;
-  const waiting = state.pendingInputs.filter((input) => input.state === "accepted").length;
-  return [
-    states[state.status],
-    "/model " + state.providerId,
-    "/effort " + effortLabels[state.reasoningEffort],
-    "/permissions " + policy.label,
-    ...(waiting ? [waiting + " 条待投递"] : []),
-  ].join("  ·  ");
+  return {
+    state: states[state.status],
+    effort: effortLabels[state.reasoningEffort],
+    policy: policy.label,
+  };
 }
 
 export type Setting =
   | { type: "policy"; authorizationMode: LocalAuthorizationMode }
   | { type: "model"; providerId: string; reasoningEffort: LocalReasoningEffort };
+
+export type Cycle = "next" | "previous" | "effort";
+export async function cycleSetting(
+  action: Cycle,
+  state: LocalSessionState,
+  load: () => Promise<Provider[]>,
+  ui: Terminal,
+) {
+  const { providerId, reasoningEffort } = state;
+  if (action === "effort")
+    return { providerId, reasoningEffort: efforts[(efforts.indexOf(reasoningEffort) + 1) % efforts.length]! };
+  const items = await load();
+  ui.models = new Map(items.map((item) => [item.id, item.model]));
+  const position = items.findIndex((item) => item.id === providerId);
+  const index = position < 0 ? 0 : (position + (action === "next" ? 1 : -1) + items.length) % items.length;
+  return { providerId: items[index]!.id, reasoningEffort };
+}
 
 export async function settings(
   line: string,
@@ -91,12 +111,12 @@ export async function settings(
   apply: (change: Setting) => void,
 ) {
   const [name, value, extra] = line.split(/\s+/);
-  if (extra) throw new Error("请指定单个选项");
+  if (extra && !(ui && name === "/model")) throw new Error("请指定单个选项");
   if (name === "/model") {
     const items = await load();
     const select = (providerId: string) => apply({ type: "model", providerId, reasoningEffort: state.reasoningEffort });
-    if (value && items.some((item) => item.id === value)) select(value);
-    else if (ui && !value) selectModel(ui, items, state.providerId, select);
+    if (!extra && value && items.some((item) => item.id === value)) select(value);
+    else if (ui) selectModel(ui, items, state.providerId, select, undefined, line.slice(6).trim());
     else throw new Error("可用模型 " + items.map((item) => item.id).join(" · "));
   } else if (name === "/effort") {
     const select = (reasoningEffort: LocalReasoningEffort) =>
@@ -116,9 +136,9 @@ export async function settings(
       const confirm = () => apply({ type: "policy", authorizationMode });
       if (authorizationMode !== "full-access") confirm();
       else if (ui) {
-        ui.transcript.request("完全访问允许以你的本机身份执行命令，读取、修改和删除项目以外的文件。");
         ui.select({
           title: "允许完全访问这台电脑？",
+          prompt: "完全访问允许以你的本机身份执行命令，读取、修改和删除项目以外的文件。",
           items: [{ label: "取消" }, { label: "确认开启完全访问" }],
           selected: 0,
           choose: (index) => {
@@ -141,11 +161,16 @@ export async function settings(
 }
 
 export const commands = [
-  { name: "model", description: "切换对话模型" },
-  { name: "effort", description: "调整推理强度" },
-  { name: "permissions", description: "更改审批模式" },
-  { name: "respond", description: "查看待处理的问题和审批" },
-  { name: "steer", description: "给当前任务追加指令" },
-  { name: "stop", description: "停止当前任务" },
-  { name: "exit", description: "离开会话" },
+  { name: "model", description: "切换对话模型", short: "模型" },
+  { name: "effort", description: "调整推理强度", short: "推理" },
+  { name: "permissions", description: "更改审批模式", short: "权限" },
+  { name: "respond", description: "处理提问和审批", short: "回应" },
+  { name: "steer", description: "追加指令", short: "补充" },
+  { name: "stop", description: "停止当前任务", short: "停止" },
+  { name: "copy", description: "复制最近回复", short: "复制" },
+  { name: "context", description: "查看上下文用量", short: "用量" },
+  { name: "hotkeys", description: "查看快捷键", short: "快捷键" },
+  { name: "resume", description: "搜索并切换会话", short: "恢复" },
+  { name: "fullscreen", description: "切换全屏模式", short: "全屏" },
+  { name: "exit", description: "离开会话", short: "退出" },
 ];

@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 
 import { expect, it } from "vitest";
 
-import { draftParts, pastedText } from "../src/composer";
+import { draftParts, fileToken, pastedPaths } from "../src/composer";
 import { safeText } from "../src/output";
 
 it("preserves ordered prose around a bracketed path, shell escaped paths and file URLs", async ({ onTestFinished }) => {
@@ -15,19 +15,21 @@ it("preserves ordered prose around a bracketed path, shell escaped paths and fil
   await writeFile(path, "file");
   const part = { type: "file", path };
   for (const spelling of [path, path.replaceAll(" ", "\\ "), pathToFileURL(path).href]) {
-    const text = "比较" + pastedText(spelling, "比较", "说明") + "说明";
+    const text = "比较 " + pastedPaths(spelling)!.map(fileToken).join(" ") + " 说明";
     expect(text).toContain("比较 @");
     expect(draftParts(text)).toEqual([{ type: "text", text: "比较 " }, part, { type: "text", text: " 说明" }]);
   }
   const other = join(root, "plain.txt");
   await writeFile(other, "other");
-  const drop = pastedText("'" + path + "' " + pathToFileURL(other).href, "", "");
+  const drop = pastedPaths("'" + path + "' " + pathToFileURL(other).href)!
+    .map(fileToken)
+    .join(" ");
   expect(draftParts(drop.trim())).toEqual([part, { type: "text", text: " " }, { type: "file", path: other }]);
   expect(() => draftParts(Array(9).fill(drop).join(" "))).toThrow("8");
   const prose = "这是路径 " + other + " 不要读取";
-  expect(draftParts(pastedText(prose, "", ""))).toEqual([{ type: "text", text: prose }]);
+  expect(pastedPaths(prose)).toBeUndefined();
   const mixed = other + " 只是路径";
-  expect(pastedText(mixed, "", "")).toBe(mixed);
+  expect(pastedPaths(mixed)).toBeUndefined();
   expect(draftParts("@./README.md")).toEqual([{ type: "file", path: join(process.cwd(), "README.md") }]);
 });
 

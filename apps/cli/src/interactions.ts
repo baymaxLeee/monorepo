@@ -25,6 +25,24 @@ export function answerCommand(
   return { sourceSessionId, interactionId, subjectRevision, idempotencyKey, value };
 }
 
+// A permission grant scopes an acceptance. Ordinary approvals use a distinct option ID.
+export function interactionChoices({ request, approvalOptions }: LocalInteractionBinding) {
+  return (request.options ?? []).map(({ id, label, description: detail }) => {
+    const value: LocalInteractionResponseCommand["value"] = { optionId: id };
+    if (approvalOptions) {
+      const grant = request.kind === "permission-grant";
+      if (grant && id === "approve-for-session") {
+        label = "允许本会话";
+        value.optionId = approvalOptions.acceptOptionId;
+        value.data = { scope: "session" };
+      } else if (id === approvalOptions.acceptOptionId && label === "Allow") label = grant ? "允许本轮" : "允许一次";
+      else if (id === approvalOptions.declineOptionId && label === "Deny") label = "拒绝";
+      else if (id === approvalOptions.sessionOptionId && label === "Allow for session") label = "本会话允许";
+    }
+    return { id, label, detail, value };
+  });
+}
+
 export function questions(input: unknown) {
   return questionsSchema.safeParse(input).data?.questions;
 }
@@ -77,16 +95,17 @@ export function presentInteraction(
         submit(answerQuestions(binding, input, values));
         return;
       }
-      const title = values.length + 1 + "/" + items.length + "  " + question.header + " · " + question.question;
-      ui.transcript.request(title);
+      const progress = items.length > 1 ? values.length + 1 + "/" + items.length + "  " : "";
+      const prompt = progress + (question.header ? question.header + " · " : "") + question.question;
       ui.select({
         title: "选择回答",
+        prompt,
         items: [...question.options.map((o) => ({ label: o.label, detail: o.description })), { label: "自己填写" }],
         selected: 0,
         choose(index) {
           const answer = question.options[index];
           if (answer) next(answer.label);
-          else ui.ask("输入回答，Enter 确认，Esc 暂缓", next);
+          else ui.ask("输入回答", next, prompt);
         },
       });
     };
@@ -98,14 +117,15 @@ export function presentInteraction(
     !request.options?.length
   )
     return false;
-  const options = request.options;
-  ui.transcript.request(request.prompt, approvalDetail(input, request.prompt));
+  const items = interactionChoices(binding);
   ui.select({
     title: request.title ?? "需要授权",
-    items: options.map((o) => ({ label: o.label, detail: o.description })),
+    prompt: request.prompt,
+    detail: approvalDetail(input, request.prompt),
+    items,
     selected: -1,
     choose(index) {
-      submit(answerCommand(binding, { optionId: options[index]!.id }));
+      submit(answerCommand(binding, items[index]!.value));
     },
   });
   return true;

@@ -1,0 +1,57 @@
+import { spawn } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+export interface ExternalEditorOptions {
+  signal: AbortSignal;
+  command: string;
+  content: string;
+}
+
+export type ExternalEditorResult = { status: "complete"; content: string } | { status: "failed"; message: string };
+
+export async function editInExternalEditor(options: ExternalEditorOptions): Promise<ExternalEditorResult> {
+  let directory: string | undefined;
+  try {
+    directory = mkdtempSync(join(tmpdir(), "baymax-editor-"));
+    const filePath = join(directory, "prompt.md");
+    writeFileSync(filePath, options.content, { mode: 0o600 });
+    const [editor, ...editorArgs] = options.command.trim().split(/\s+/);
+    const exit = await new Promise<number | NodeJS.Signals | null>((resolve) => {
+      const child = spawn(editor!, [...editorArgs, filePath], {
+        stdio: "inherit",
+        signal: options.signal,
+      });
+      child.on("error", () => resolve(null));
+      child.on("close", (code, signal) => resolve(code ?? signal));
+    });
+
+    if (exit === null) {
+      return { status: "failed", message: `无法启动编辑器 ${options.command}` };
+    }
+    if (exit !== 0) {
+      return {
+        status: "failed",
+        message: `编辑器退出 ${typeof exit === "number" ? `code ${exit}` : exit}，保留原稿`,
+      };
+    }
+
+    return {
+      status: "complete",
+      content: readFileSync(filePath, "utf-8")
+        .replace(/^\uFEFF/, "")
+        .replace(/\n$/, ""),
+    };
+  } catch (error) {
+    return {
+      status: "failed",
+      message: `编辑失败 ${error instanceof Error ? error.message : String(error)}，保留原稿`,
+    };
+  } finally {
+    try {
+      if (directory) rmSync(directory, { recursive: true, force: true });
+    } catch {
+      // Cleanup is best effort.
+    }
+  }
+}

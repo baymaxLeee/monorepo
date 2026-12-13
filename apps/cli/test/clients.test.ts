@@ -48,6 +48,10 @@ it.skipIf(process.platform !== "darwin")(
         json(user);
         return;
       }
+      if (req.url === "/api/ai-gateway-server/providers") {
+        json([{ id: "provider", model: "fixture", provider_kind: "chat", is_enabled: true, is_default: true }]);
+        return;
+      }
       if (req.url === "/api/chat-server/local-inference/config?provider_id=provider&reasoning_effort=medium") {
         json({
           providerId: "provider",
@@ -115,7 +119,7 @@ it.skipIf(process.platform !== "darwin")(
       clients.add(conn);
       return conn;
     };
-    function cli(...args: string[]) {
+    function withInput(input: string, ...args: string[]) {
       const proc = spawn(
         join(bundle, "baymax"),
         [...args, "--account", "user", "--origin", origin, "--password-stdin"],
@@ -130,9 +134,10 @@ it.skipIf(process.platform !== "darwin")(
         stderr += s;
       });
       const done = once(proc, "close").then(([code]) => ({ code, stdout, stderr }));
-      proc.stdin.end("testing\n");
+      proc.stdin.end("testing\n" + input);
       return { proc, done, read: () => stdout };
     }
+    const cli = (...args: string[]) => withInput("", ...args);
     const execute = cli("exec", "--workspace", "project", "--provider", "provider", "hello");
     try {
       await Promise.race([
@@ -158,6 +163,12 @@ it.skipIf(process.platform !== "darwin")(
       expect(first.segment?.chunks).toContainEqual(expect.objectContaining({ type: "text-delta", delta: "开始" }));
       expect(second.segment?.id).toBe(first.segment?.id);
       expect(first.sessionSnapshot.status).toBe("running");
+      const start = first.segment?.chunks.find((chunk) => chunk.type === "start");
+      expect(start).toMatchObject({
+        messageId: first.sessionSnapshot.turnId,
+        messageMetadata: { startedAt: expect.any(String), status: "streaming" },
+      });
+      expect(second.segment?.chunks.find((chunk) => chunk.type === "start")).toEqual(start);
       await expect(
         app.call("send", { id, messageId: randomUUID(), parts: [{ type: "text", text: "race" }] }),
       ).rejects.toThrow("执行");
@@ -177,6 +188,12 @@ it.skipIf(process.platform !== "darwin")(
         ),
       ).toBe(true);
       expect(calls).toBe(1);
+      const settled = await app.call<LocalSessionSnapshot>("get", { id });
+      const metadata = settled.messages.at(-1)?.metadata;
+      expect(metadata).toMatchObject({ durationMs: expect.any(Number), status: "completed" });
+      expect(start?.messageMetadata).toMatchObject({
+        startedAt: metadata && typeof metadata === "object" && "startedAt" in metadata && metadata.startedAt,
+      });
       const next = await app.call("send", { id, messageId: randomUUID(), parts: [{ type: "text", text: "again" }] });
       expect(next).not.toBe(first.segment?.id);
       await expect.poll(() => calls).toBe(2);
@@ -208,6 +225,9 @@ it.skipIf(process.platform !== "darwin")(
           .split("\n")
           .map((line) => JSON.parse(line)),
       ).toContainEqual(expect.objectContaining({ type: "history", role: "assistant", text: "开始**完成**" }));
+      const pipe = await withInput("/model unavailable\n", "resume", localId!, "--json").done;
+      expect(pipe.stdout).toContain("可用模型 provider");
+      expect(pipe.stdout).not.toContain("\x1b");
       expect((await cli("list").done).stdout).toContain("\t" + (await realpath(root)) + "\n");
       expect(calls).toBe(3);
     } finally {

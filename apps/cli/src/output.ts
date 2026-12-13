@@ -5,14 +5,29 @@ import type {
   LocalSessionState,
   LocalSessionSummary,
   LocalStream,
+  LocalUserMessagePart,
 } from "@repo/local-agent-runtime/bridge";
 
-import { answerCommand, answerQuestions, presentInteraction, questions } from "./interactions";
-import { statusLine } from "./settings";
+import { imageLabel } from "./composer";
+import { answerCommand, answerQuestions, interactionChoices, presentInteraction, questions } from "./interactions";
 import type { Terminal } from "./terminal";
 
 export function safeText(text: string) {
   return text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/gu, "");
+}
+
+type Part = LocalStream["sessionSnapshot"]["messages"][number]["parts"][number] | LocalUserMessagePart;
+
+export function messageText(parts: readonly Part[], interactive = true) {
+  let images = 0;
+  return parts
+    .map((part) => {
+      if (part.type === "text") return part.text;
+      if (interactive && part.type === "file" && part.mediaType.startsWith("image/")) return imageLabel(++images);
+      if (part.type === "file") return "[附件 " + (part.filename ?? part.mediaType) + "]";
+      return "";
+    })
+    .join("");
 }
 
 type StreamEvent = Extract<LocalEvent, { type: "stream" }>;
@@ -48,7 +63,7 @@ export class Output {
     else (diagnostic ? process.stderr : process.stdout).write(safeText(text));
   }
   session(id: string) {
-    this.print({ type: "session", id }, "会话 " + id + "\n", true);
+    if (!this.ui) this.print({ type: "session", id }, "会话 " + id + "\n", true);
   }
   summary(item: LocalSessionSummary) {
     this.print({ type: "summary", item }, [item.id, item.title, item.workspace].join("\t") + "\n");
@@ -71,12 +86,17 @@ export class Output {
           input.state === "not_delivered" &&
           !previous?.pendingInputs.some((item) => item.id === input.id && item.state === input.state)
         )
-          this.notice("追加指令未投递 · " + (input.text || "附件") + (input.reason ? " · " + input.reason : ""));
+          this.notice(
+            "补充未送达 · " +
+              (input.parts ? messageText(input.parts) : input.text) +
+              (input.reason ? " · " + input.reason : ""),
+          );
       }
-      terminal.status = statusLine(snapshot);
-      terminal.running = !!this.activeTurn;
-      terminal.refresh();
-      if (error && error !== previous?.error) terminal.transcript.error(error);
+      terminal.update(snapshot);
+      if (error && error !== previous?.error) {
+        if (status === "cancelled") terminal.transcript.notice(error);
+        else terminal.transcript.error(error);
+      }
       return;
     }
     this.print(
@@ -85,33 +105,38 @@ export class Output {
       true,
     );
   }
-  start(segment: string | null, next = 0) {
-    this.segment = segment;
-    this.next = next;
+  private resetInteractions() {
     this.pending.clear();
-    this.inputs.clear();
-    this.ui?.terminal.transcript.finish();
     if (this.ui?.terminal.interaction) this.ui.terminal.dismiss();
     this.displayed = undefined;
+  }
+  refresh(snapshot: LocalStream["sessionSnapshot"]) {
+    this.state(snapshot);
+    this.resetInteractions();
+    for (const binding of snapshot.interactionBindings) this.binding(binding);
+  }
+  start(segment: string | null, next = 0) {
+    this.ui?.terminal.turnStart();
+    this.segment = segment;
+    this.next = next;
+    this.resetInteractions();
+    this.inputs.clear();
+    this.ui?.terminal.transcript.finish();
   }
   attach({ sessionSnapshot: snapshot, segment }: LocalStream) {
     this.start(segment?.id ?? null, segment?.nextIndex);
     this.state(snapshot);
-    this.print({ type: "workspace", workspace: snapshot.workspace }, "项目 " + snapshot.workspace + "\n", true);
+    if (!this.ui)
+      this.print({ type: "workspace", workspace: snapshot.workspace }, "项目 " + snapshot.workspace + "\n", true);
     const offset = snapshot.messages.findIndex((message) => message.id === this.lastMessageId) + 1;
     for (const message of snapshot.messages.slice(offset)) {
-      const text = message.parts
-        .map((part) =>
-          part.type === "text"
-            ? part.text
-            : part.type === "file"
-              ? "[附件 " + (part.filename ?? part.mediaType) + "]"
-              : "",
-        )
-        .join("");
+      if (this.ui && message.role === "assistant") {
+        this.ui.terminal.transcript.history(message);
+        continue;
+      }
+      const text = messageText(message.parts, Boolean(this.ui));
       if (!text) continue;
-      if (this.ui && message.role === "assistant") this.ui.terminal.transcript.assistant(text);
-      else if (this.ui && message.role === "user") this.ui.terminal.transcript.user(text);
+      if (this.ui && message.role === "user") this.ui.terminal.transcript.user(text);
       else this.print({ type: "history", id: message.id, role: message.role, text }, message.role + "> " + text + "\n");
     }
     this.lastMessageId = snapshot.messages.at(-1)?.id ?? null;
@@ -120,6 +145,7 @@ export class Output {
   }
   private binding(binding: LocalInteractionBinding) {
     const id = binding.interactionId;
+    this.ui?.terminal.transcript.interaction(binding);
     if (binding.status !== "open") {
       this.pending.delete(id);
       if (this.displayed?.interactionId === id) {
@@ -131,19 +157,19 @@ export class Output {
     }
     if (this.pending.get(id)?.subjectRevision === binding.subjectRevision) return;
     this.pending.set(id, binding);
-    const { prompt, options, allowFreeform, display } = binding.request;
+    if (this.ui) return;
+    const { prompt, allowFreeform, display } = binding.request;
     const input = this.inputs.get(binding.toolCallId);
     const items = questions(input);
-    const commands = options?.map((o) => "/choose " + id + " " + o.id + "  " + o.label) ?? [];
+    const commands = interactionChoices(binding).map((o) => "/choose " + id + " " + o.id + "  " + o.label);
     if (items) commands.push("/answer " + id + " " + items.map((q) => q.question).join(" | "));
     else if (allowFreeform || display === "text") commands.push("/answer " + id + " 文本");
     if (!commands.length) commands.push("请在桌面端处理此交互");
-    if (!this.ui)
-      this.print(
-        { type: "interaction", binding, questions: items },
-        "\n" + prompt + "\n" + commands.join("\n") + "\n",
-        true,
-      );
+    this.print(
+      { type: "interaction", binding, questions: items },
+      "\n" + prompt + "\n" + commands.join("\n") + "\n",
+      true,
+    );
   }
   present(force = false) {
     if (!this.ui || this.ui.terminal.busy) return;
@@ -167,30 +193,49 @@ export class Output {
     const answer = args.join(" ");
     if (verb === "/answer" && request.kind === "question")
       return answerQuestions(binding, this.inputs.get(binding.toolCallId), answer.split(/\s+\|\s+/));
-    if (
-      verb === "/choose"
-        ? !request.options?.some((option) => option.id === answer)
-        : !request.allowFreeform && request.display !== "text"
-    )
-      throw new Error("回答不在当前请求的选项内");
-    return answerCommand(binding, verb === "/choose" ? { optionId: answer } : { text: answer });
+    if (verb === "/choose") {
+      const choice = interactionChoices(binding).find((item) => item.id === answer);
+      if (!choice) throw new Error("回答不在当前请求的选项内");
+      return answerCommand(binding, choice.value);
+    }
+    if (!request.allowFreeform && request.display !== "text") throw new Error("回答不在当前请求的选项内");
+    return answerCommand(binding, { text: answer });
   }
   private chunk(chunk: NonNullable<StreamEvent["chunk"]>) {
-    if (chunk.type === "data-interaction-binding") this.binding(chunk.data as LocalInteractionBinding);
-    else if (chunk.type === "tool-input-available") this.inputs.set(chunk.toolCallId, chunk.input);
+    if (chunk.type === "start") this.ui?.terminal.turnStart(chunk.messageMetadata);
+    else if (chunk.type === "data-interaction-binding") this.binding(chunk.data as LocalInteractionBinding);
+    else if (chunk.type === "start-step") this.ui?.terminal.transcript.step();
+    else if (chunk.type === "reset-step") this.ui?.terminal.transcript.resetStep();
+    else if (chunk.type === "finish") {
+      this.ui?.terminal.turnStart();
+      this.ui?.terminal.transcript.complete(chunk.messageMetadata);
+    } else if (chunk.type === "data-file") this.ui?.terminal.transcript.file(chunk.id, chunk.data);
+    else if (chunk.type === "file") this.ui?.terminal.transcript.attachment(chunk.url, messageText([chunk]));
+    else if ("toolCallId" in chunk || chunk.type === "tool-approval-response") {
+      if (chunk.type === "tool-input-available") this.inputs.set(chunk.toolCallId, chunk.input);
+      if (this.ui) {
+        const { transcript } = this.ui.terminal;
+        transcript.tool(chunk);
+        if (chunk.type === "tool-input-available") {
+          for (const binding of this.pending.values())
+            if (binding.toolCallId === chunk.toolCallId) transcript.interaction(binding);
+        }
+      } else if (chunk.type === "tool-input-start") this.print(chunk, "\n工具 " + chunk.toolName + "\n", true);
+    } else if (chunk.type === "reasoning-delta") this.ui?.terminal.transcript.thinking(chunk.delta, chunk.id);
+    else if (chunk.type === "reasoning-end") this.ui?.terminal.transcript.endThinking(chunk.id);
     else if (chunk.type === "text-delta") {
       if (this.ui) this.ui.terminal.transcript.assistant(chunk.delta, chunk.id);
       else this.print(chunk, chunk.delta);
     } else if (chunk.type === "text-end") this.ui?.terminal.transcript.finish(chunk.id);
-    else if (chunk.type === "tool-input-start") {
-      if (this.ui) this.ui.terminal.transcript.tool(chunk.toolName);
-      else this.print(chunk, "\n工具 " + chunk.toolName + "\n", true);
-    } else if (chunk.type === "steering-message")
-      this.print(
-        chunk,
-        "\n已投递 · " + chunk.parts.map((part) => (part.type === "text" ? part.text : "[附件]")).join("") + "\n",
-        true,
-      );
+    else if (chunk.type === "steering-message") {
+      if (this.ui) this.ui.terminal.delivered(chunk.id, messageText(chunk.parts));
+      else
+        this.print(
+          chunk,
+          "\n已投递 · " + chunk.parts.map((part) => (part.type === "text" ? part.text : "[附件]")).join("") + "\n",
+          true,
+        );
+    }
   }
   receive(event: StreamEvent) {
     if (event.segmentId !== this.segment || event.index < this.next) return false;
