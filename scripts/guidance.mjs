@@ -125,13 +125,7 @@ export function guidanceErrors(root) {
     ],
     {
       cwd: root,
-      exclude: [
-        "**/{node_modules,.venv,dist,build,coverage,vendor,.git}/**",
-        "docs/plans/**",
-        "docs/baselines/**",
-        "docs/阶段性进展/**",
-        "docs/**/*-plan.md",
-      ],
+      exclude: ["**/{node_modules,.venv,dist,build,coverage,vendor,.git}/**", "docs/baselines/**"],
     },
   );
   const errors = [...navigationErrors(root, new Set(files)), ...skillErrors(root)];

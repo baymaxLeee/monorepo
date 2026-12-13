@@ -97,13 +97,20 @@ test("context suggests ADRs linked to the owner without mixing siblings or histo
   write("docs/ADR/README.md", "[flow](flow.md)");
   write("docs/ADR/flow.md", "[owner](../../packages/engine/src/old.ts#step)");
   write("docs/ADR/other.md", "[other](../../packages/engine-ui/src/ui.ts)");
-  write("docs/plans/draft.md", "[owner](../../packages/engine)");
+  write("docs/baselines/snapshot.md", "[owner](../../packages/engine)");
   write("docs/ADR/wire.md", "[spec](../../schemas/streaming/wire.md)");
   const context = contextFor(root, "packages/engine/src/new.ts");
   assert.ok(context.routes.includes("docs/ADR/README.md"));
   assert.deepEqual(context.decisions, ["docs/ADR/flow.md"]);
   assert.deepEqual(contextFor(root, "shared/engine").decisions, context.decisions);
   assert.deepEqual(contextFor(root, "schemas/streaming/wire.md").decisions, ["docs/ADR/wire.md"]);
+});
+
+test("repository navigation checks plan filenames outside historical baselines", (t) => {
+  const { root, write } = fixture(t);
+  write("docs/baselines/snapshot.md", "[old](missing.md)");
+  write("docs/deploy/rollout-plan.md", "[step](missing.md)");
+  assert.deepEqual(checkRepository(root), ["docs/deploy/rollout-plan.md: broken link missing.md"]);
 });
 
 test("navigation validates local Markdown headings and ignores external URLs and fenced examples", (t) => {

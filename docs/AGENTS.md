@@ -14,8 +14,8 @@ Do not append revision logs, overrides or a second architecture manual.
   descriptive topic rather than being buried in a broad ADR; follow
   [ADR instructions](ADR/AGENTS.md). Do not create numbered successors or append
   overrides to old decisions.
-- Plans, baselines and progress notes are opt-in history. Read only relevant
-  current topics; do not load chronological history to reconstruct current rules.
+- Use Git history for past plans and progress notes. Consult baselines only for
+  specific historical questions. Read current topics for the rules in effect.
 - Multi-phase work follows the current
   [completion playbook](../.agents/playbooks/change-verification.md#完成时核对), not ADR logs.
 - Verify links, commands and consistency; run `just check-repo`.
