@@ -16,23 +16,23 @@ it("preserves ordered prose around a bracketed path, shell escaped paths and fil
   const part = { type: "file", path };
   for (const spelling of [path, path.replaceAll(" ", "\\ "), pathToFileURL(path).href]) {
     const text = "比较" + pastedText(spelling, "比较", "说明") + "说明";
-    expect(await draftParts(text, true)).toEqual([
-      { type: "text", text: "比较 " },
-      part,
-      { type: "text", text: " 说明" },
-    ]);
-    expect(await draftParts(text, false)).toEqual([{ type: "text", text }]);
+    expect(text).toContain("比较 @");
+    expect(draftParts(text)).toEqual([{ type: "text", text: "比较 " }, part, { type: "text", text: " 说明" }]);
   }
-  await expect(draftParts(Array(9).fill(pathToFileURL(path).href).join(" "), true)).rejects.toThrow("8");
-  expect(await draftParts("'" + path + "' 和 " + pathToFileURL(path).href, true)).toEqual([
-    part,
-    { type: "text", text: " 和 " },
-    part,
-  ]);
+  const other = join(root, "plain.txt");
+  await writeFile(other, "other");
+  const drop = pastedText("'" + path + "' " + pathToFileURL(other).href, "", "");
+  expect(draftParts(drop.trim())).toEqual([part, { type: "text", text: " " }, { type: "file", path: other }]);
+  expect(() => draftParts(Array(9).fill(drop).join(" "))).toThrow("8");
+  const prose = "这是路径 " + other + " 不要读取";
+  expect(draftParts(pastedText(prose, "", ""))).toEqual([{ type: "text", text: prose }]);
+  const mixed = other + " 只是路径";
+  expect(pastedText(mixed, "", "")).toBe(mixed);
+  expect(draftParts("@./README.md")).toEqual([{ type: "file", path: join(process.cwd(), "README.md") }]);
 });
 
-it("does not execute pasted commands or emit terminal overrides", async () => {
+it("does not execute pasted commands or emit terminal overrides", () => {
   const text = "$(touch example) https://example.test/readme @user";
-  expect(await draftParts(text, true)).toEqual([{ type: "text", text }]);
+  expect(draftParts(text)).toEqual([{ type: "text", text }]);
   expect(safeText("\x1b[2J\u202eabc\u0007")).toBe("[2Jabc");
 });

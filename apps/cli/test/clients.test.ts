@@ -87,7 +87,7 @@ it.skipIf(process.platform !== "darwin")(
           await release.promise;
         }
         if (calls === 2) return;
-        send({ type: "text-delta", id: "text", delta: "完成" });
+        send({ type: "text-delta", id: "text", delta: calls === 3 ? "**完成**" : "完成" });
         send({ type: "text-end", id: "text" });
         send({
           type: "finish",
@@ -197,7 +197,17 @@ it.skipIf(process.platform !== "darwin")(
       expect((await cli("exec", "--workspace", "", "--provider", "provider", "hello").done).code).toBe(1);
       expect(calls).toBe(2);
       const local = await cli("exec", "--provider", "provider", "hello").done;
-      expect(local).toMatchObject({ code: 0, stdout: "开始完成\n" });
+      expect(local).toMatchObject({ code: 0, stdout: "开始**完成**\n" });
+      const localId = local.stderr.match(/会话 ([\da-f-]+)/)?.[1];
+      expect(localId).toBeDefined();
+      const replay = await cli("resume", localId!, "--json").done;
+      expect(replay.code).toBe(0);
+      expect(
+        replay.stdout
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line)),
+      ).toContainEqual(expect.objectContaining({ type: "history", role: "assistant", text: "开始**完成**" }));
       expect((await cli("list").done).stdout).toContain("\t" + (await realpath(root)) + "\n");
       expect(calls).toBe(3);
     } finally {

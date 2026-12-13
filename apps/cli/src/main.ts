@@ -27,8 +27,9 @@ const help = [
   "脚本使用 --account 和 --password-stdin 从标准输入读取一行密码。--json 输出 JSON Lines。",
   "新会话默认授权读写启动目录，--workspace DIR 可改选项目。继续会话沿用原项目。",
   "模型请求会发送到平台。新会话使用审批模式。",
-  "交互终端输入 / 打开菜单。支持 /model、/effort、/permissions、/respond、/steer、/stop 和 /exit。",
-  "可以拖入文件和文本，运行中按 Enter 追加指令。非终端可用 /choose 交互ID 选项ID、/answer 交互ID 文本。",
+  "输入 / 查看命令，Tab 补全，Enter 选择。支持 /model、/effort、/permissions、/respond、/steer、/stop 和 /exit。",
+  "拖入文件或输入 @./路径，按 Enter 连同正文一起发送。运行中按 Enter 追加指令。",
+  "非终端可用 /choose 交互ID 选项ID、/answer 交互ID 文本。",
 ].join("\n");
 
 async function run() {
@@ -229,7 +230,7 @@ async function run() {
         })().catch(quit);
     } else {
       const text = args.join(" ");
-      await session.send(text, [{ type: "text", text }], null);
+      await session.send([{ type: "text", text }], null);
     }
     for await (const [item] of queue) {
       const event = item as LocalEvent | Action | { type: "quit" };
@@ -238,20 +239,13 @@ async function run() {
         break;
       }
       if (event.type === "runtime-error") throw new Error(event.message);
-      if (
-        event.type === "input" ||
-        event.type === "respond" ||
-        event.type === "send" ||
-        event.type === "model" ||
-        event.type === "policy"
-      ) {
+      if (event.type === "input" || event.type === "respond" || event.type === "model" || event.type === "policy") {
         if (event.type === "input" && event.line.trim() === "/exit") break;
         try {
           await session.handle(event);
         } catch (error) {
-          output.notice(error instanceof Error ? error.message : "本地请求失败");
+          output.reportError(error instanceof Error ? error.message : "本地请求失败");
           if (event.type === "input") ui?.restore(event.line);
-          if (event.type === "send") ui?.restore(event.text);
           if (event.type === "respond" || event.type === "model" || event.type === "policy") await session.attach();
         }
         output.present();

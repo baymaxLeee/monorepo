@@ -89,7 +89,8 @@ it.skipIf(process.platform !== "darwin")(
         send({ type: "stream-start", warnings: [] });
         if (prompts.length === 1) {
           send({ type: "text-start", id: "initial" });
-          send({ type: "text-delta", id: "initial", delta: "正在检查文件" });
+          send({ type: "text-delta", id: "initial", delta: "## 进度\n\n**正在" });
+          send({ type: "text-delta", id: "initial", delta: "检查文件**，目标是 `notes.md`" });
           await release.promise;
           send({ type: "text-end", id: "initial" });
         } else if (prompts.length === 2) {
@@ -196,15 +197,26 @@ sys.exit(child.wait())`,
       await wait("选择模型");
       expect(screen).not.toMatch(/private-pass|Model disabled|Model image/);
       enter();
-      await wait("base · medium");
-      enter("/model");
+      await wait("/model base");
+      terminal.stdin.write("/");
+      await wait("切换对话模型");
+      expect(screen).toContain("调整推理强度");
+      terminal.stdin.write("\x1b");
+      await wait("输入消息");
+      terminal.stdin.write("mo");
+      await wait("切换对话模型");
+      enter();
       await wait("Model other");
       enter("\x1b[B");
-      await wait("other · medium");
-      enter("/effort");
+      await wait("/model other");
+      terminal.stdin.write("/eff");
+      await wait("调整推理强度");
+      terminal.stdin.write("\t");
+      await wait("/effort ");
+      enter();
       await wait("推理强度");
       enter("\x1b[B");
-      await wait("other · high");
+      await wait("/effort 高");
       enter("/permissions");
       await wait("审批模式");
       enter("3");
@@ -214,7 +226,7 @@ sys.exit(child.wait())`,
       enter("/permissions");
       await wait("审批模式");
       enter("2");
-      await wait("risk-based-approval");
+      await wait("/permissions 帮我批准");
       peer = await LocalClient.open(bundle, home, { origin, accessToken: "peer", expiresAt }, () => {});
       const { items } = await peer.call<LocalSessionPage>("list", {});
       const id = items[0]!.id;
@@ -226,12 +238,20 @@ sys.exit(child.wait())`,
         reasoningEffort: "high",
       });
       enter("/permissions ask-for-approval");
-      await wait("ask-for-approval · idle");
-      enter("看一下 \x1b[200~" + inner.replaceAll(" ", "\\ ") + "\x1b[201~ 再看 '" + outside + "' 最后总结");
-      await wait("附带文件发送");
+      await wait("/permissions 请求批准");
+      const drop = (text: string) => "\x1b[200~" + text + "\x1b[201~";
+      terminal.stdin.write(
+        "看一下" + drop(inner.replaceAll(" ", "\\ ")) + "再看" + drop("'" + outside + "'") + "最后总结",
+      );
+      await wait("2 个附件");
       expect(prompts).toHaveLength(0);
-      enter("1");
+      enter();
       await wait("正在检查文件");
+      expect(screen).not.toMatch(/附带文件发送|仅发送原文|\*\*正在检查文件\*\*|`notes.md`|## 进度/);
+      expect(screen).toContain("notes.md");
+      expect(screen).toContain("\x1b[36m\x1b[1m› 你");
+      expect(screen).toContain("\x1b[32m\x1b[1m● Baymax");
+      expect(prompts).toHaveLength(1);
       const active = await get();
       expect(active.messages[0]?.parts.map((part) => part.type)).toEqual(["text", "file", "text", "file", "text"]);
       enter("附加指令-721");
@@ -246,6 +266,9 @@ sys.exit(child.wait())`,
       await wait("输入回答");
       enter("自定义回答");
       await wait("printf x >> approved.txt");
+      expect(screen).not.toContain('"sandbox_permissions"');
+      expect(screen).toContain("\x1b[35m◇ 工具");
+      expect(screen).toContain("\x1b[33m\x1b[1m?");
       expect(prompts[2]).toContain("choice-region");
       expect(prompts[2]).toContain("自定义回答");
       const approval = (await get()).interactionBindings.find((item) => item.status === "open" && item.approvalOptions);

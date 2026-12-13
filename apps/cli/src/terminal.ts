@@ -1,6 +1,7 @@
-import { styleText } from "node:util";
+import { basename } from "node:path";
 
 import {
+  CombinedAutocompleteProvider,
   Container,
   Editor,
   Input,
@@ -12,8 +13,11 @@ import {
   type Component,
 } from "#tui";
 
-import { pastedText } from "./composer";
+import { draftParts, pastedText } from "./composer";
 import { safeText } from "./output";
+import { commands } from "./settings";
+import { accent, failure, muted, selection } from "./theme";
+import { Transcript } from "./transcript";
 
 interface Picker {
   title: string;
@@ -23,35 +27,75 @@ interface Picker {
   cancel?(): void;
 }
 
-const accent = (text: string) => styleText("cyan", text);
-const muted = (text: string) => styleText("dim", text);
-const theme = { selectedPrefix: accent, selectedText: accent, description: muted, scrollInfo: muted, noMatch: muted };
-
 export class Terminal {
   private readonly screen = new TuiMainScreen(new ProcessTerminal());
-  private readonly history = new Container();
-  private readonly footer = new Text("", 0, 0);
+  readonly transcript = new Transcript(() => this.screen.requestRender());
+  private readonly files = new Text("", 0, 0);
   private readonly controls = new Container();
-  private readonly editor = new Editor(this.screen, { borderColor: muted, selectList: theme });
+  private readonly editor = new Editor(
+    this.screen,
+    { borderColor: muted, selectList: selection },
+    {
+      paddingX: 1,
+      autocompleteMaxVisible: commands.length,
+    },
+  );
   private active: Component = this.editor;
   private optionCount = 0;
-  private partial = "";
-  private line = new Text("", 0, 0);
   private started = false;
   interaction?: string;
   onIdle?: () => void;
-  status = "本机会话";
-  hint = "输入消息  ·  拖入文件  ·  / + Enter 菜单";
+  status = "";
+  running = false;
 
   constructor(
     submit: (line: string) => void,
     private readonly quit: () => void,
   ) {
-    this.screen.addChild(this.history);
-    this.history.addChild(this.line);
-    this.screen.addChild(this.footer);
+    this.screen.addChild(this.transcript);
     this.screen.addChild(this.controls);
+    const footer = new Text("", 0, 0);
+    this.screen.addChild({
+      invalidate: () => footer.invalidate(),
+      render: (width) => {
+        footer.setText(this.help());
+        return footer.render(width);
+      },
+    });
+    const provider = new CombinedAutocompleteProvider(commands, process.cwd());
+    this.editor.setAutocompleteProvider({
+      async getSuggestions(lines, row, col, options) {
+        // File references are deliberate edits. Never complete a path into an attachment.
+        if (row !== 0 || lines.length !== 1 || col !== lines[0]!.length || !/^\/[a-z]*$/i.test(lines[0]!)) return null;
+        const result = await provider.getSuggestions(lines, row, col, options);
+        if (!result) return null;
+        return {
+          prefix: result.prefix,
+          items: result.items
+            .filter((item) => item.value.startsWith(result.prefix.slice(1).toLowerCase()))
+            .map((item) => ({ ...item, label: "/" + item.label })),
+        };
+      },
+      shouldTriggerFileCompletion: () => false,
+      applyCompletion: provider.applyCompletion.bind(provider),
+    });
+    this.editor.onChange = () => {
+      const text = this.editor.getExpandedText();
+      try {
+        const files = text.includes("@")
+          ? draftParts(text).flatMap((part) => (part.type === "file" ? [basename(part.path)] : []))
+          : [];
+        this.files.setText(files.length ? accent(files.length + " 个附件  ·  " + safeText(files.join("  ·  "))) : "");
+      } catch (error) {
+        this.files.setText(failure(safeText(error instanceof Error ? error.message : "附件路径无效")));
+      }
+      this.refresh();
+    };
     this.editor.onSubmit = (text) => {
+      if (text === "/") {
+        this.editor.handleInput("/");
+        return;
+      }
       if (text) {
         this.editor.addToHistory(text);
         submit(text);
@@ -103,6 +147,7 @@ export class Terminal {
   private focus(control: Component, title?: string) {
     this.controls.clear();
     if (title) this.controls.addChild(new Text(accent(safeText(title)), 0, 0));
+    if (control === this.editor) this.controls.addChild(this.files);
     this.controls.addChild(control);
     this.active = control;
     this.screen.setFocus(control);
@@ -121,7 +166,7 @@ export class Terminal {
     }));
     // A confirmation has no default decision. Focus the hint until an explicit selection.
     if (picker.selected < 0) items.push({ value: "", label: "请选择后确认", description: undefined });
-    const list = new SelectList(items, 8, theme);
+    const list = new SelectList(items, 8, selection);
     list.setSelectedIndex(picker.selected < 0 ? items.length - 1 : picker.selected);
     list.onSelect = ({ value }) => {
       if (!value) return;
@@ -152,21 +197,14 @@ export class Terminal {
     if (!this.editor.getText()) this.editor.setText(text);
     this.refresh();
   }
-  write(text: string) {
-    const content = this.partial + safeText(text);
-    const boundary = content.lastIndexOf("\n");
-    if (boundary >= 0) {
-      this.line.setText(content.slice(0, boundary));
-      this.line = new Text("", 0, 0);
-      this.history.addChild(this.line);
-    }
-    this.partial = content.slice(boundary + 1);
-    this.line.setText(this.partial);
-    this.screen.requestRender();
+  private help() {
+    if (this.active instanceof SelectList) return muted("↑↓ 选择   Enter 确认   Esc 返回");
+    if (this.active instanceof Input) return muted("Enter 提交   Esc 返回");
+    if (this.editor.isShowingAutocomplete()) return muted("↑↓ 选择   Tab 补全   Enter 执行   Esc 收起");
+    const hint = this.running ? "Enter 追加指令  ·  /stop 停止" : "输入消息  ·  拖入文件  ·  / 查看命令";
+    return (this.status ? safeText(this.status) + "\n" : "") + muted(hint);
   }
   refresh() {
-    const hint = this.active instanceof SelectList ? "↑↓ 选择   Enter 确认   Esc 返回" : this.hint;
-    this.footer.setText(muted(safeText(this.status + "\n" + hint)));
     this.screen.requestRender();
   }
 }

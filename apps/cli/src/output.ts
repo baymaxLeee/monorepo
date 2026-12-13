@@ -8,6 +8,7 @@ import type {
 } from "@repo/local-agent-runtime/bridge";
 
 import { answerCommand, answerQuestions, presentInteraction, questions } from "./interactions";
+import { statusLine } from "./settings";
 import type { Terminal } from "./terminal";
 
 export function safeText(text: string) {
@@ -43,7 +44,7 @@ export class Output {
   ) {}
   private print(value: unknown, text: string, diagnostic = false) {
     if (this.json) process.stdout.write(JSON.stringify(value) + "\n");
-    else if (this.ui) this.ui.terminal.write(text);
+    else if (this.ui) this.ui.terminal.transcript.notice(text);
     else (diagnostic ? process.stderr : process.stdout).write(safeText(text));
   }
   session(id: string) {
@@ -54,6 +55,10 @@ export class Output {
   }
   notice(message: string) {
     this.print({ type: "notice", message }, message + "\n", true);
+  }
+  reportError(message: string) {
+    if (this.ui) this.ui.terminal.transcript.error(message);
+    else this.notice(message);
   }
   state(snapshot: LocalSessionState) {
     const previous = this.snapshot;
@@ -68,17 +73,11 @@ export class Output {
         )
           this.notice("追加指令未投递 · " + (input.text || "附件") + (input.reason ? " · " + input.reason : ""));
       }
-      const waiting = pendingInputs.filter((item) => item.state === "accepted").length;
-      terminal.status = [
-        providerId,
-        reasoningEffort,
-        authorizationMode,
-        status,
-        ...(waiting ? ["待投递 " + waiting] : []),
-      ].join(" · ");
-      terminal.hint =
-        (this.activeTurn ? "Enter 追加到当前轮次  ·  /stop 停止" : "输入消息  ·  拖入文件") + "  ·  / + Enter 菜单";
+      terminal.status = statusLine(snapshot);
+      terminal.running = !!this.activeTurn;
       terminal.refresh();
+      if (error && error !== previous?.error) terminal.transcript.error(error);
+      return;
     }
     this.print(
       { type: "state", turnId, status, error, providerId, reasoningEffort, authorizationMode, pendingInputs },
@@ -91,6 +90,7 @@ export class Output {
     this.next = next;
     this.pending.clear();
     this.inputs.clear();
+    this.ui?.terminal.transcript.finish();
     if (this.ui?.terminal.interaction) this.ui.terminal.dismiss();
     this.displayed = undefined;
   }
@@ -109,8 +109,10 @@ export class Output {
               : "",
         )
         .join("");
-      if (text)
-        this.print({ type: "history", id: message.id, role: message.role, text }, message.role + "> " + text + "\n");
+      if (!text) continue;
+      if (this.ui && message.role === "assistant") this.ui.terminal.transcript.assistant(text);
+      else if (this.ui && message.role === "user") this.ui.terminal.transcript.user(text);
+      else this.print({ type: "history", id: message.id, role: message.role, text }, message.role + "> " + text + "\n");
     }
     this.lastMessageId = snapshot.messages.at(-1)?.id ?? null;
     for (const chunk of segment?.chunks ?? []) this.chunk(chunk);
@@ -176,9 +178,14 @@ export class Output {
   private chunk(chunk: NonNullable<StreamEvent["chunk"]>) {
     if (chunk.type === "data-interaction-binding") this.binding(chunk.data as LocalInteractionBinding);
     else if (chunk.type === "tool-input-available") this.inputs.set(chunk.toolCallId, chunk.input);
-    else if (chunk.type === "text-delta") this.print(chunk, chunk.delta);
-    else if (chunk.type === "tool-input-start") this.print(chunk, "\n工具 " + chunk.toolName + "\n", true);
-    else if (chunk.type === "steering-message")
+    else if (chunk.type === "text-delta") {
+      if (this.ui) this.ui.terminal.transcript.assistant(chunk.delta, chunk.id);
+      else this.print(chunk, chunk.delta);
+    } else if (chunk.type === "text-end") this.ui?.terminal.transcript.finish(chunk.id);
+    else if (chunk.type === "tool-input-start") {
+      if (this.ui) this.ui.terminal.transcript.tool(chunk.toolName);
+      else this.print(chunk, "\n工具 " + chunk.toolName + "\n", true);
+    } else if (chunk.type === "steering-message")
       this.print(
         chunk,
         "\n已投递 · " + chunk.parts.map((part) => (part.type === "text" ? part.text : "[附件]")).join("") + "\n",

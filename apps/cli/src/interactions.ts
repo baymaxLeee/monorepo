@@ -37,6 +37,28 @@ export function answerQuestions(binding: LocalInteractionBinding, input: unknown
   return answerCommand(binding, { data: { answers } });
 }
 
+const commandInput = z.looseObject({
+  command: z.string(),
+  workdir: z.string().optional(),
+  sandbox_permissions: z.string().optional(),
+  justification: z.string().optional(),
+});
+
+// Keep the complete command and all additional parameters visible before approval.
+export function approvalDetail(input: unknown, prompt: string) {
+  if (input === undefined) return "";
+  const parsed = commandInput.safeParse(input);
+  if (!parsed.success) return JSON.stringify(input, null, 2);
+  const { command, workdir, sandbox_permissions, justification, ...rest } = parsed.data;
+  const lines = ["  $ " + command.replaceAll("\n", "\n    ")];
+  if (workdir !== undefined) lines.push("  工作目录  " + workdir);
+  if (sandbox_permissions !== undefined)
+    lines.push("  权限  " + (sandbox_permissions === "require_escalated" ? "沙箱外执行" : sandbox_permissions));
+  if (justification && justification !== prompt) lines.push("  原因  " + justification);
+  if (Object.keys(rest).length) lines.push(JSON.stringify(rest, null, 2));
+  return lines.join("\n");
+}
+
 export function presentInteraction(
   ui: Terminal,
   binding: LocalInteractionBinding,
@@ -56,9 +78,9 @@ export function presentInteraction(
         return;
       }
       const title = values.length + 1 + "/" + items.length + "  " + question.header + " · " + question.question;
-      ui.write("\n" + title + "\n");
+      ui.transcript.request(title);
       ui.select({
-        title,
+        title: "选择回答",
         items: [...question.options.map((o) => ({ label: o.label, detail: o.description })), { label: "自己填写" }],
         selected: 0,
         choose(index) {
@@ -77,7 +99,7 @@ export function presentInteraction(
   )
     return false;
   const options = request.options;
-  ui.write("\n" + request.prompt + "\n" + (input !== undefined ? JSON.stringify(input, null, 2) + "\n" : ""));
+  ui.transcript.request(request.prompt, approvalDetail(input, request.prompt));
   ui.select({
     title: request.title ?? "需要授权",
     items: options.map((o) => ({ label: o.label, detail: o.description })),

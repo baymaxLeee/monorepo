@@ -42,20 +42,42 @@ export function selectModel(
     cancel,
   });
 }
-const efforts = [
-  "none",
-  "minimal",
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-  "max",
-] as const satisfies readonly LocalReasoningEffort[];
+const effortLabels = {
+  none: "关闭",
+  minimal: "极低",
+  low: "低",
+  medium: "中等",
+  high: "高",
+  xhigh: "很高",
+  max: "最高",
+} satisfies Record<LocalReasoningEffort, string>;
+const efforts = Object.keys(effortLabels) as LocalReasoningEffort[];
 const policies = [
   { id: "ask-for-approval", label: "请求批准", detail: "需要授权的操作由你决定" },
   { id: "risk-based-approval", label: "帮我批准", detail: "自动审核常规操作，必要时仍会询问你" },
   { id: "full-access", label: "完全访问", detail: "允许访问项目以外的文件和运行命令" },
 ] as const satisfies readonly { id: LocalAuthorizationMode; label: string; detail: string }[];
+
+const states = {
+  idle: "就绪",
+  running: "运行中",
+  waiting: "等待处理",
+  interrupted: "已中断",
+  cancelled: "已停止",
+  error: "执行失败",
+} satisfies Record<LocalSessionState["status"], string>;
+
+export function statusLine(state: LocalSessionState) {
+  const policy = policies.find(({ id }) => id === state.authorizationMode)!;
+  const waiting = state.pendingInputs.filter((input) => input.state === "accepted").length;
+  return [
+    states[state.status],
+    "/model " + state.providerId,
+    "/effort " + effortLabels[state.reasoningEffort],
+    "/permissions " + policy.label,
+    ...(waiting ? [waiting + " 条待投递"] : []),
+  ].join("  ·  ");
+}
 
 export type Setting =
   | { type: "policy"; authorizationMode: LocalAuthorizationMode }
@@ -84,7 +106,7 @@ export async function settings(
     else if (ui && !value)
       ui.select({
         title: "推理强度",
-        items: efforts.map((label) => ({ label })),
+        items: efforts.map((id) => ({ label: effortLabels[id], detail: id })),
         selected: efforts.indexOf(state.reasoningEffort),
         choose: (index) => select(efforts[index]!),
       });
@@ -94,7 +116,7 @@ export async function settings(
       const confirm = () => apply({ type: "policy", authorizationMode });
       if (authorizationMode !== "full-access") confirm();
       else if (ui) {
-        ui.write("\n完全访问允许以你的本机身份执行命令，读取、修改和删除项目以外的文件。\n");
+        ui.transcript.request("完全访问允许以你的本机身份执行命令，读取、修改和删除项目以外的文件。");
         ui.select({
           title: "允许完全访问这台电脑？",
           items: [{ label: "取消" }, { label: "确认开启完全访问" }],
@@ -118,15 +140,12 @@ export async function settings(
   }
 }
 
-export function menu(ui: Terminal, submit: (command: string) => void) {
-  const actions = [
-    { label: "/model", detail: "选择模型" },
-    { label: "/effort", detail: "推理强度" },
-    { label: "/permissions", detail: "审批模式" },
-    { label: "/respond", detail: "查看待处理的提问和审批" },
-    { label: "/steer", detail: "追加当前任务指令" },
-    { label: "/stop", detail: "停止当前轮次" },
-    { label: "/exit", detail: "离开会话" },
-  ];
-  ui.select({ title: "会话操作", items: actions, selected: 0, choose: (index) => submit(actions[index]!.label) });
-}
+export const commands = [
+  { name: "model", description: "切换对话模型" },
+  { name: "effort", description: "调整推理强度" },
+  { name: "permissions", description: "更改审批模式" },
+  { name: "respond", description: "查看待处理的问题和审批" },
+  { name: "steer", description: "给当前任务追加指令" },
+  { name: "stop", description: "停止当前任务" },
+  { name: "exit", description: "离开会话" },
+];
