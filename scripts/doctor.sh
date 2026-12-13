@@ -37,16 +37,14 @@ fi
 
 echo ""
 echo "── Docker services ──"
-if docker ps --format '{{.Names}}' 2>/dev/null | grep -q monorepo-postgres; then
-  ok "postgres running"
-else
-  miss "postgres NOT running (try: just up)"
-fi
-if docker ps --format '{{.Names}}' 2>/dev/null | grep -q monorepo-redis; then
-  ok "redis running"
-else
-  miss "redis NOT running (try: just up)"
-fi
+containers="$(docker ps --format '{{.Names}}' 2>/dev/null)"
+for service in postgres redis; do
+  if grep -Fxq "monorepo-$service" <<< "$containers"; then
+    ok "$service running"
+  else
+    miss "$service NOT running (try: just up)"
+  fi
+done
 echo ""
 if [ "$fail" -eq 0 ]; then
   echo "All required tools present. Try: just install && just dev"

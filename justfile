@@ -10,21 +10,14 @@ default:
 up:
     @just up-sandbox
     docker compose --profile observability --profile sandbox up -d --remove-orphans
-    @./scripts/wait-for-postgres.sh
-    @./scripts/workflow-postgres-bootstrap.sh
     @./scripts/db-bootstrap.sh
     @echo "OK Infra up - Redis :6379, Postgres :5432, ClickHouse :8123, OTLP :4318"
 
 up-core:
     @just up-sandbox
     docker compose --profile sandbox up -d --remove-orphans
-    @./scripts/wait-for-postgres.sh
-    @./scripts/workflow-postgres-bootstrap.sh
     @./scripts/db-bootstrap.sh
     @echo "OK Core infra up - Redis :6379, Postgres :5432 (workflow + service DBs + knowledge vectors)"
-
-up-observability:
-    @just up
 
 # Prepare local execution images and the isolated network proxy.
 up-sandbox:
@@ -76,7 +69,7 @@ dev-preflight:
 
 dev-shell:
     @just dev-preflight
-    @./scripts/dev-stack.sh
+    @node scripts/dev-stack.mjs
 
 dev-urls:
     @echo "  ai-gateway: http://localhost:8017/healthz"
@@ -314,9 +307,6 @@ new-service name:
 
 new-mfe name:
     ./scripts/new-mfe.sh {{ name }}
-
-worktree task subagent:
-    ./scripts/worktree.sh {{ task }} {{ subagent }}
 
 doctor:
     @./scripts/doctor.sh

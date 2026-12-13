@@ -6,17 +6,17 @@ DEV_PORTS=(8000 8001 8002 8008 8009 8010 8011 8012 8013 8014 8015 8016 8017 3000
 
 python3 scripts/sync-dev-service-identities.py
 
-if ! docker ps >/dev/null 2>&1; then
+if ! containers="$(docker ps --format '{{.Names}}' 2>/dev/null)"; then
   echo "✗ Docker is not reachable. Start Docker Desktop and retry." >&2
   exit 1
 fi
 
-if ! docker ps --format '{{.Names}}' 2>/dev/null | grep -q '^monorepo-postgres$'; then
+if ! grep -Fxq monorepo-postgres <<< "$containers"; then
   echo "✗ Postgres not running. Run: just up" >&2
   exit 1
 fi
 
-if ! docker ps --format '{{.Names}}' 2>/dev/null | grep -q '^monorepo-redis$'; then
+if ! grep -Fxq monorepo-redis <<< "$containers"; then
   echo "✗ Redis not running. Run: just up" >&2
   exit 1
 fi

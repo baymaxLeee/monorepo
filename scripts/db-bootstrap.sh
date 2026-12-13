@@ -5,43 +5,34 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SERVICES_DIR="$ROOT/apps/backend/services"
 
 PG_CONTAINER="${POSTGRES_CONTAINER:-monorepo-postgres}"
-PG_ADMIN_USER="${POSTGRES_ADMIN_USER:-workflow}"
-PG_ADMIN_PASSWORD="${POSTGRES_ADMIN_PASSWORD:-workflow}"
+echo "→ Waiting for postgres..."
+until docker exec "$PG_CONTAINER" pg_isready -U workflow --quiet 2>/dev/null; do
+  sleep 1
+done
 
-service_has_sql_migrations() {
-  compgen -G "$1/migrations/v*/*.up.sql" >/dev/null
-}
-
-echo "→ discovering service-owned database migrations"
-SERVICE_DIRS=()
-while IFS= read -r service_dir; do
-  if service_has_sql_migrations "$service_dir"; then
-    SERVICE_DIRS+=("$service_dir")
-  fi
-done < <(find "$SERVICES_DIR" -mindepth 1 -maxdepth 1 -type d | sort)
-
-if [ "${#SERVICE_DIRS[@]}" -eq 0 ]; then
-  echo "⚠ no service SQL migrations found under $SERVICES_DIR/*/migrations/v*/*.up.sql" >&2
-  exit 1
+RUNTIME_DIR="$SERVICES_DIR/runtime"
+if [ -f "$RUNTIME_DIR/.env.worker" ]; then
+  echo "→ Setting up workflow-postgres schema..."
+  (cd "$RUNTIME_DIR" && pnpm exec node --env-file=.env.worker node_modules/@workflow/world-postgres/bin/setup.js)
+else
+  echo "⚠ $RUNTIME_DIR/.env.worker missing; skipping workflow-postgres schema setup (run just install)" >&2
 fi
 
-if [ "${RESET_DEMO_DATA:-false}" = "true" ]; then
-  echo "→ resetting service databases"
-  for service_dir in "${SERVICE_DIRS[@]}"; do
-    db="$(basename "$service_dir" | tr '-' '_')"
-    docker exec -i -e PGPASSWORD="$PG_ADMIN_PASSWORD" "$PG_CONTAINER" \
-      psql -v ON_ERROR_STOP=1 -U "$PG_ADMIN_USER" -d postgres \
-      -c "DROP DATABASE IF EXISTS \"$db\" WITH (FORCE);"
-  done
-fi
-
-for service_dir in "${SERVICE_DIRS[@]}"; do
-  service="$(basename "$service_dir")"
+found=false
+for service_dir in "$SERVICES_DIR"/*; do
+  [ -d "$service_dir" ] && [ ! -L "$service_dir" ] || continue
+  compgen -G "$service_dir/migrations/v*/*.up.sql" >/dev/null || continue
+  found=true
+  service="${service_dir##*/}"
   echo "→ preparing database for service: $service"
-  db="$(printf '%s' "$service" | tr '-' '_')"
+  db="${service//-/_}"
   DATABASE_NAME="$db" DATABASE_USER="$db" DATABASE_PASSWORD="$db" \
     "$ROOT/scripts/db-migrate.sh" "$service_dir"
 done
+if [ "$found" = false ]; then
+  echo "⚠ no service SQL migrations found under $SERVICES_DIR/*/migrations/v*/*.up.sql" >&2
+  exit 1
+fi
 
 ADMIN_SEED="$SERVICES_DIR/admin/seed/apps.sql"
 ADMIN_PASSWORD="${ADMIN_POSTGRES_PASSWORD:-admin}"

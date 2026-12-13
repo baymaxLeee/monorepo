@@ -130,13 +130,7 @@ test("dev reset clears Desktop and Storage before rebuilding from seeds", (conte
   cpSync(join(root, desktop, "scripts/reset-dev-data.mjs"), join(repository, desktop, "scripts/reset-dev-data.mjs"));
   cpSync(join(root, desktop, "electron/runtime-home.ts"), join(repository, desktop, "electron/runtime-home.ts"));
   cpSync(join(root, desktop, "package.json"), join(repository, desktop, "package.json"));
-  for (const executable of [
-    "bin/docker",
-    "bin/just",
-    "repo/scripts/wait-for-postgres.sh",
-    "repo/scripts/workflow-postgres-bootstrap.sh",
-    "repo/scripts/db-bootstrap.sh",
-  ]) {
+  for (const executable of ["bin/docker", "bin/just", "repo/scripts/db-bootstrap.sh"]) {
     writeFileSync(join(temporary, executable), '#!/bin/sh\necho "$0 $*" >> "$RESET_TEST_LOG"\n', { mode: 0o755 });
   }
   const env = { ...setup.env, HOME: userHome, XDG_CONFIG_HOME: join(userHome, ".config"), MONOREPO_AGENT_HOME: "" };
@@ -172,5 +166,5 @@ test("dev reset clears Desktop and Storage before rebuilding from seeds", (conte
   assert.equal(existsSync(join(project, "sentinel")), true);
   const calls = readFileSync(setup.log, "utf8");
   assert.match(calls, /bin\/just --justfile .*\/repo\/Justfile up/);
-  assert.doesNotMatch(calls, /wait-for-postgres|workflow-postgres-bootstrap|db-bootstrap/);
+  assert.doesNotMatch(calls, /db-bootstrap/);
 });

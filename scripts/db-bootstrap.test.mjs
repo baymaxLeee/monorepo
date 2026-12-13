@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -30,16 +32,53 @@ test("local application reset rebuilds every data owner from migrations and seed
   assert.match(reset, /--profile observability --profile sandbox/);
   assert.match(reset, /just --justfile "\$ROOT\/Justfile" up/);
   assert.doesNotMatch(reset, /run --rm feedback-analytics-init/);
-  assert.doesNotMatch(reset, /scripts\/(?:wait-for-postgres|workflow-postgres-bootstrap|db-bootstrap)\.sh/);
+  assert.doesNotMatch(reset, /scripts\/db-bootstrap\.sh/);
   assert.doesNotMatch(reset, /docker\s+(?:image|system)\s+prune|docker\s+rmi|--rmi/);
   assert.match(justfile, /reset target remote="":\n\s+@\.\/scripts\/reset\.sh "\$1" "\$2"/);
   assert.doesNotMatch(justfile, /reset-application-data:/);
   assert.doesNotMatch(justfile, /reset-demo-data:/);
 });
 
-test("local database bootstrap normalizes hyphenated service names everywhere", () => {
-  const bootstrap = readFileSync(resolve(root, "scripts/db-bootstrap.sh"), "utf8");
-  const normalizations = bootstrap.match(/tr '-' '_'/g) ?? [];
-  assert.equal(normalizations.length, 2, "reset and migration loops must resolve the same database identity");
-  assert.match(bootstrap, /db="\$\(printf '%s' "\$service" \| tr '-' '_'\)"/);
+test("local startup waits, sets up Workflow and migrates once without dropping databases", (t) => {
+  const cwd = mkdtempSync(resolve(tmpdir(), "bootstrap-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  for (const file of ["justfile", "scripts/db-bootstrap.sh"]) {
+    cpSync(resolve(root, file), resolve(cwd, file));
+  }
+  const services = resolve(cwd, "apps/backend/services");
+  mkdirSync(resolve(services, "runtime"), { recursive: true });
+  writeFileSync(resolve(services, "runtime/.env.worker"), "");
+  mkdirSync(resolve(services, "ai-gateway/migrations/v1"), { recursive: true });
+  writeFileSync(resolve(services, "ai-gateway/migrations/v1/schema.up.sql"), "");
+  for (const [name, command] of Object.entries({
+    docker: 'echo "$*" >> "$LOG"',
+    pnpm: 'echo workflow >> "$LOG"; exit "$SETUP_STATUS"',
+    "scripts/db-migrate.sh": 'echo "migrate $DATABASE_NAME" >> "$LOG"; exit 27',
+  }))
+    writeFileSync(resolve(cwd, name), "#!/bin/sh\n" + command + "\n", { mode: 0o755 });
+  for (const recipe of ["up", "up-core"]) {
+    for (const status of ["0", "42"]) {
+      const log = resolve(cwd, recipe + status);
+      const result = spawnSync("just", [recipe], {
+        cwd,
+        encoding: "utf8",
+        env: {
+          PATH: cwd + ":" + process.env.PATH,
+          LOG: log,
+          RESET_DEMO_DATA: "true",
+          SETUP_STATUS: status,
+        },
+      });
+      assert.equal(result.status, status === "0" ? 27 : 42, result.stderr);
+      const calls = readFileSync(log, "utf8")
+        .trim()
+        .split("\n")
+        .filter((line) => !line.startsWith("compose ") && !line.startsWith("build "));
+      assert.deepEqual(calls, [
+        "exec monorepo-postgres pg_isready -U workflow --quiet",
+        "workflow",
+        ...(status === "0" ? ["migrate ai_gateway"] : []),
+      ]);
+    }
+  }
 });

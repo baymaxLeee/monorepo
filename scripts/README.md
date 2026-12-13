@@ -274,7 +274,8 @@ Repository commands enforce pass/fail; the agent diagnoses and repairs failures.
 
 - `install-deps.sh`: installs tool-managed dependencies, frontend packages,
   backend Python workspace packages, Go service modules, and local `.env` files.
-- `db-bootstrap.sh`: creates every service-owned PostgreSQL database/role,
+- `db-bootstrap.sh`: waits for PostgreSQL, runs Workflow setup when the worker env exists,
+  creates every service-owned PostgreSQL database/role,
   applies pending versioned SQL without discarding data, seeds Admin configuration, and
   bootstraps the IAM super-admin.
 - `db-migrate.sh`: validates immutable SQL history and applies pending versions in
@@ -311,8 +312,9 @@ Repository commands enforce pass/fail; the agent diagnoses and repairs failures.
   synchronizes their exact values into receiver maps; `Procfile.dev` never
   overrides those service-local env files. `just install` invokes `--fix`.
 - `dev-orchestrator.sh`: starts `Procfile.dev` with an installed process
-  manager, falling back to `dev-stack.sh`.
-- `dev-stack.sh`: shell fallback for starting the local demo stack.
+  manager, falling back to `dev-stack.mjs`.
+- `dev-stack.mjs`: runs the same Procfile commands for `just dev-shell` and the
+  fallback. The first exit stops only the process groups started by this run.
 - `doctor.sh`: checks required tools and local Docker services.
 
 ## Tests
@@ -352,14 +354,12 @@ Repository commands enforce pass/fail; the agent diagnoses and repairs failures.
 
 - `build-target.sh`: dispatches root `just build [target]` to frontend/backend
   build recipes.
-- `wait-for-postgres.sh`: waits until the local PostgreSQL container accepts pings.
 - `wait-for-url.sh`: waits for an HTTP endpoint, used for MFE startup ordering.
 
 ## Scaffolding
 
 - `new-service.sh`: creates a Python service skeleton.
 - `new-mfe.sh`: creates a Module Federation remote skeleton.
-- `worktree.sh`: creates a git worktree for truly parallel agent processes.
 
 Runtime local roles use independent files: server loads `apps/backend/services/runtime/.env`,
 worker loads `.env.worker`, and sandbox loads `.env.sandbox` in the same directory.

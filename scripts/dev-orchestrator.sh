@@ -6,7 +6,7 @@ export OTEL_EXPORTER_OTLP_PROTOCOL="${OTEL_EXPORTER_OTLP_PROTOCOL:-http/protobuf
 
 # telemetry reads ClickHouse over HTTP for the admin observability panel. Match
 # the dev compose credentials (see docker-compose.yml observability profile) so
-# the panel shows span counts locally after `just up-observability`.
+# the panel shows span counts locally after `just up`.
 export CLICKHOUSE_HTTP_URL="${CLICKHOUSE_HTTP_URL:-http://localhost:8123}"
 export CHAT_FEEDBACK_CLICKHOUSE_PASSWORD="${CHAT_FEEDBACK_CLICKHOUSE_PASSWORD:-chat-feedback}"
 export CLICKHOUSE_USER="${CLICKHOUSE_USER:-default}"
@@ -29,4 +29,4 @@ fi
 
 echo "No process manager found. Falling back to shell mode."
 echo "  Tip: brew install overmind"
-exec "$(dirname "$0")/dev-stack.sh"
+exec node scripts/dev-stack.mjs
