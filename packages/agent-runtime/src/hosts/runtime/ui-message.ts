@@ -481,6 +481,7 @@ export function assistantMetadata(
         responseId: latest?.generationId ?? null,
         parentResponseId: null,
         historyRevision: turn.introducedAt,
+        startedAt: turn.startedAt,
         ...(notice && { notice }),
         status:
           turn.status === "running"
@@ -505,7 +506,6 @@ export function assistantMetadata(
             ? { finishReason: notice?.level === "warning" ? "other" : "error" }
             : latest?.finishReason && { finishReason: latest.finishReason }),
         ...(turn.endedAt && {
-          startedAt: turn.startedAt,
           completedAt: turn.endedAt,
           durationMs: Date.parse(turn.endedAt) - Date.parse(turn.startedAt),
         }),

@@ -390,16 +390,18 @@ export class LocalSessionManager {
     const last = initialPage.messages.at(-1);
     if (last?.role === "assistant" && last.id === turnId)
       initialPage = { ...initialPage, messages: initialPage.messages.slice(0, -1) };
+    const settings = this.journal.settings(sessionId);
     return {
       id: randomUUID(),
       initialPage,
-      settings: this.journal.settings(sessionId),
+      settings,
       projection: new ActiveStreamProjection(),
       nextIndex: 0,
       statusFrames: new Map(),
       stream: new SessionUIStream({
         sessionId,
         turnId,
+        initialModel: { providerId: settings.providerId, model: settings.model },
         keepOpenWhileWaiting: true,
         localWorkspaceRoot: workspace,
         providerForRevision: (revision) => this.journal.settings(sessionId, revision).providerId,

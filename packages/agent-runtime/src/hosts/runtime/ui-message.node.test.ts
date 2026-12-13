@@ -7,10 +7,44 @@ import { canonicalDigest } from "../../protocol/canonical.js";
 import { emptySessionView, foldLine } from "../../protocol/session-projection/index.js";
 import type { SessionView } from "../../protocol/session-projection/tables.js";
 import { ActiveStreamProjection } from "./active-stream.js";
-import { committedSessionChunks } from "./ui-message-stream.js";
+import { committedSessionChunks, SessionUIStream } from "./ui-message-stream.js";
 import { projectSessionInteractionBindings, projectSessionUIMessages } from "./ui-message.js";
 
 const at = "2026-12-02T00:00:00.000Z";
+
+void test("a live or reattached Turn reports the journal start and only settles duration at the end", () => {
+  const view = emptySessionView();
+  apply(view, [
+    fact("session.started", {}),
+    fact("turn.started", { turnId: "turn", cause: { policy: "test" }, follows: null }),
+  ]);
+  const active = new ActiveStreamProjection();
+  const stream = new SessionUIStream({
+    sessionId: "session",
+    turnId: "turn",
+    initialModel: { providerId: "provider", model: "model" },
+    keepOpenWhileWaiting: true,
+    write: (chunk) => active.apply(chunk),
+  });
+  stream.attach({ sessionId: "session", position: view.position, view }, "turn");
+  stream.finish("waiting");
+  const start = active.snapshot()[0];
+  assert.ok(start?.type === "start");
+  assert.partialDeepStrictEqual(start.messageMetadata, { startedAt: at, status: "streaming" });
+  assert.ok(start.messageMetadata && typeof start.messageMetadata === "object");
+  assert.ok(!("durationMs" in start.messageMetadata) && !("completedAt" in start.messageMetadata));
+  const end = "2026-12-02T00:01:05.000Z";
+  const commit = toRuntimeSessionCommit(transition([fact("turn.settled", { turnId: "turn", outcome: "completed" })]), {
+    at: end,
+    commitId: "done",
+  });
+  foldLine(view, commit.line, view.position);
+  stream.deliver(commit.line, view);
+  stream.finish("completed");
+  const finish = active.snapshot().at(-1);
+  assert.ok(finish?.type === "finish");
+  assert.partialDeepStrictEqual(finish.messageMetadata, { startedAt: at, durationMs: 65000, completedAt: end });
+});
 
 function apply(view: SessionView, facts: Parameters<typeof transition>[0]) {
   const commit = toRuntimeSessionCommit(transition(facts), { at, commitId: String(view.position) });

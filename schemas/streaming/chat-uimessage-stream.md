@@ -43,8 +43,8 @@ The assistant message metadata contract is:
 | `responseId`, `parentResponseId` | Provider response lineage. Null before the first response is accepted. |
 | `status` | `streaming`, `completed`, `failed`, or `cancelled`. |
 | `notice` | Public terminal diagnosis `{code, level, message}` from the committed Turn. The Runtime selects `warning` or `error` and supplies safe display text. If no model binding exists yet, metadata may contain only this notice. |
-| `startedAt`, `completedAt` | ISO timestamps for the logical Turn. The terminal response and history project the same pair from the Turn lifecycle. Running and waiting replies omit the pair. Detached forks retain a snapshot. |
-| `durationMs` | Elapsed milliseconds for the logical Turn, including waits. The runtime records this once at termination. History and forks return the recorded value, and the UI formats it directly. When a measuring process is unavailable, the runtime uses the persisted start and completion timestamps. |
+| `startedAt`, `completedAt` | ISO timestamps for the logical Turn. When a model binding is available, the initial stream and its replay include the committed Turn start, including while waiting. Only settled replies have a completion timestamp. Detached forks retain a snapshot. |
+| `durationMs` | Elapsed milliseconds for the logical Turn, including waits. Only settled replies include this value. The runtime derives it from the committed start and end times for both the live finish and history. Clients may show a live clock from the start time, but display only the runtime duration after settlement. |
 | `finishReason` | AI SDK unified finish reason when available. |
 | `usage` | Input/output/cache/reasoning/total token counters. |
 | `historyRevision` | Conversation journal revision claimed by this logical operation. |
