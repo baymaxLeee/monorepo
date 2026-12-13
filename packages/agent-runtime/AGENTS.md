@@ -3,6 +3,28 @@
 Follow the current [Agent Runtime decision](../../docs/ADR/agent-runtime.md). This
 portable package is consumed by Runtime server and the Local App Server worker.
 
+## Mandatory upstream source review
+
+**Before proposing, implementing or approving any change in this package,
+including a small bug fix, complete the [source trace](../../.agents/skills/refactor/SKILL.md#core-runtime-源码核验)
+for all three upstream repositories.**
+
+1. Read the relevant implementations and tests in **eve** (Session control),
+   **codex** (execution) and **pi** (agent loop). Follow each call path from
+   entry through the decision, state change, side effects and cleanup. Check
+   the relevant failure, cancellation and recovery paths.
+2. Before choosing a solution, report each revision, file, symbol and verified
+   behavior in chat. If a project delegates or lacks the responsibility, show
+   where its boundary lies. If a required trace is incomplete, mark it
+   unverified and stop before deciding or editing the affected path.
+3. Compare the three implementations with the shared Runtime and both hosts.
+   Derive the fix and regression tests from the verified invariants. Reuse
+   established implementations or port their semantics. Explain necessary
+   differences with concrete local constraints. Never invent orchestration
+   rules or infer behavior from API names or documentation alone.
+
+Report comparisons in chat. Follow the [root naming and license rules](../../AGENTS.md#core-runtime).
+
 ## AI SDK evolution and technology choices
 
 Evaluate Vercel AI SDK and related packages in this order. Each choice must
@@ -32,8 +54,8 @@ remove the superseded path.
 
 ## Runtime boundaries
 
-- Apply the [source trace](../../.agents/skills/refactor/SKILL.md#core-runtime-源码核验)
-  before lifecycle changes or review. `runSessionLoop` admits queued Turns or requests recovery. `SessionExecution.next` waits for committed observations.
+- `runSessionLoop` admits queued Turns or requests recovery.
+  `SessionExecution.next` waits for committed observations.
   `driveKernel` selects the next step from the Session projection. Check the
   [Session decision](../../docs/ADR/session-runtime.md) and [tool execution](../../docs/ADR/tool-execution-and-interactions.md)
   when changing their invariants.
