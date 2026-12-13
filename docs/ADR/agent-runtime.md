@@ -200,7 +200,7 @@ delegation 是父 Call 创建的 Session-owned Task actor 与 ChildSession，Chi
 
 ## 文件、Artifact 与命令输出
 
-Cloud 在工作区最后一个成员退出后冻结并写回文件。Desktop 直接使用选定的工作区。显式发布负责稳定文件身份和不可变 revision，两端对模型和 UI 暴露相同的工具结果与 `data-file` 投影。
+Cloud 在工作区最后一个成员退出后冻结并写回文件。显式发布绑定稳定文件身份和不可变 revision。Desktop 直接使用选定的工作区，生成媒体和原生文件工具在同一路径上共用文件身份。两端从[同一份协议](../../schemas/streaming/chat-ui.ts)校验并投影已提交的 `data-file`。模型用返回的 `workspace_path` 在回答中写普通 Markdown 链接。生成媒体已完成发布，内容没有变化时无需再次上传。[正文引用与预览](chat-ui-protocol.md#91-文件身份与正文引用)由 Chat 处理，文件定位不依赖模型编写 ID、流标记或临时下载地址。
 
 Bash 保持一个模型工具，支持启动、轮询和 stdin；完整 stdout/stderr 由 host 从进程开始持续保留，模型只看有界窗口。只有实际截断时才返回可读取的完整日志引用。terminal/process service 严格属于创建它的 logical Turn 和当前 live physical owner。等待子任务或已绑定工作区的交互时，原 owner 保持进程与 journal 订阅。未绑定工作区的交互可挂起当前 attempt。详见[会话等待与恢复](session-runtime.md#sandbox-边界)。Turn 结束、取消、失败、显式 Stop 或 owner 丢失时关闭全部句柄并 fence 旧 authority；replacement physical attempt 只能从 journal 与完整 boundary 重建语义状态，不能继承或重新绑定旧 PID、PTY、stream、输出 handle 或内存 registry。后续 Turn 同样不能续接旧 `session_id`。并发 poll/stdin 由 cancellation-safe 的串行 gate 管理，排队 waiter 取消不能毒化后续请求。生命周期、取消和句柄回收由 shared command session contract 管理，宿主不能暴露第二个进程协议。
 

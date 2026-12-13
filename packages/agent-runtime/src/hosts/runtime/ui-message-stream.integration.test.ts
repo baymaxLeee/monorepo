@@ -13,6 +13,7 @@ import {
 } from "ai";
 
 import { fact, toRuntimeSessionCommit, transition } from "../../harness/session-machine/commit.js";
+import { chatDataPartSchemas } from "../../protocol/generated/chat-ui.js";
 import { emptySessionView, foldLine } from "../../protocol/session-projection/index.js";
 import { ActiveStreamProjection } from "./active-stream.js";
 import { committedSessionChunks, SessionUIStream } from "./ui-message-stream.js";
@@ -41,6 +42,7 @@ async function reconnect(chunks: UIMessageChunk[]) {
   const chat = new Chat({
     id: "session",
     transport,
+    dataPartSchemas: chatDataPartSchemas,
     state: {
       status: "ready",
       error: undefined,
@@ -59,8 +61,8 @@ async function reconnect(chunks: UIMessageChunk[]) {
     onToolCall: ({ toolCall }) => {
       invocations.push(toolCall.toolCallId);
     },
-    onData: ({ data }) => {
-      bindings.push(data);
+    onData: (part) => {
+      if (part.type === "data-interaction-binding") bindings.push(part.data);
     },
     onError: (error) => {
       errors.push(error.message);
@@ -70,12 +72,17 @@ async function reconnect(chunks: UIMessageChunk[]) {
   assert.equal(chat.messages.length, 1);
   const [message] = chat.messages;
   assert.equal(message!.id, "turn");
-  assert.ok(!message!.parts.some((p) => p.type.startsWith("data-") || (p.type === "text" && p.text === "stale")));
-  await validateUIMessages({ messages: chat.messages });
+  assert.ok(
+    !message!.parts.some(
+      (p) => (p.type.startsWith("data-") && p.type !== "data-file") || (p.type === "text" && p.text === "stale"),
+    ),
+  );
+  await validateUIMessages({ messages: chat.messages, dataSchemas: chatDataPartSchemas });
   return {
     status: chat.status,
     metadata: message!.metadata,
     tools: message!.parts.filter(isToolUIPart),
+    files: message!.parts.filter((part) => part.type === "data-file"),
     bindings,
     errors,
     invocations,
@@ -153,7 +160,7 @@ function opening(interactionId: string, kind: "approval" | "network-approval" = 
   });
 }
 
-function fixture(invalid = false) {
+function journal() {
   const view = emptySessionView();
   const live: UIMessageChunk[] = [{ type: "start", messageId: "turn" }, { type: "start-step" }];
   function apply(...facts: Extract<Parameters<typeof transition>[0], readonly unknown[]>) {
@@ -169,6 +176,18 @@ function fixture(invalid = false) {
     fact("turn.started", { cause: { policy: "test" }, follows: null, turnId: "turn" }),
     fact("model.requested", { modelRunId: "m", owner: { turnId: "turn" }, settingsRevision: 1 }),
     fact("model.started", { attempt: 0, modelId: "model", modelRunId: "m" }),
+  );
+  function snapshot() {
+    const projection = new ActiveStreamProjection();
+    for (const chunk of live) projection.apply(chunk);
+    return projection.snapshot();
+  }
+  return { apply, live, snapshot, view };
+}
+
+function fixture(invalid = false) {
+  const f = journal();
+  f.apply(
     fact("call.requested", {
       callId: "shell",
       capability: { kind: "tool", name: "bash" },
@@ -184,13 +203,68 @@ function fixture(invalid = false) {
       }),
     }),
   );
-  function snapshot() {
-    const projection = new ActiveStreamProjection();
-    for (const chunk of live) projection.apply(chunk);
-    return projection.snapshot();
-  }
-  return { apply, live, snapshot, view };
+  return f;
 }
+
+test("published files reconcile by ID in the SDK stream, reconnect snapshot and journal history", async () => {
+  const f = journal();
+  const image = {
+    file_id: "a".repeat(32),
+    filename: "plot.png",
+    title: "图表",
+    media_type: "image/png",
+    workspace_path: "/workspace/plots/plot.png",
+    etag: `"${"b".repeat(32)}"`,
+    updated: false,
+  };
+  const report = {
+    ...image,
+    file_id: "c".repeat(32),
+    filename: "report.md",
+    title: "报告",
+    media_type: "text/markdown",
+    workspace_path: "/workspace/report.md",
+  };
+  const edited = { ...image, updated: true, etag: `"${"d".repeat(32)}"` };
+  for (const [ordinal, files] of [[{ ...image, size_bytes: 7 }], [report, edited]].entries()) {
+    const callId = "publish-" + ordinal;
+    const output = { ok: true, status: "completed", data: { files } };
+    f.apply(
+      fact("call.requested", {
+        callId,
+        capability: {
+          kind: "tool",
+          name: ordinal === 0 ? "generate_images" : "upload_artifacts",
+          metadata: { agent: { source: "builtin", uiKind: "artifact" } },
+        },
+        catalogRevision: "c",
+        executionOwner: "runtime",
+        input: {},
+        inputDigest: "i",
+        ordinal,
+        owner: { modelRunId: "m" },
+      }),
+      fact("call.settled", { callId, modelOutput: { type: "json", value: output }, outcome: "completed", output }),
+    );
+  }
+  const expected = [edited, report].map((data) => ({ type: "data-file", id: data.file_id, data }));
+  assert.equal(f.live.filter((c) => c.type === "data-file").length, 3);
+  assert.deepEqual(
+    f.snapshot().filter((c) => c.type === "data-file"),
+    expected,
+  );
+  for (const frames of [f.live, f.snapshot()]) {
+    const result = await reconnect(frames);
+    assert.deepEqual(result.errors, []);
+    assert.deepEqual(result.files, expected);
+    assert.equal(result.tools.length, 2);
+  }
+  const history = projectSessionUIMessages(f.view);
+  assert.deepEqual(
+    history.at(-1)?.parts.filter((p) => p.type === "data-file"),
+    expected,
+  );
+});
 
 test("GET restores the owning binding and one native invocation across opening and settlement", async () => {
   const f = fixture();

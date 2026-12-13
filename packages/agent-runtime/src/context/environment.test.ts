@@ -53,11 +53,21 @@ const local = {
 } as const satisfies ExecutionEnvironment;
 
 test("execution guidance describes each host’s file delivery boundary", () => {
-  const rendered = attachExecutionEnvironment("core", local);
-  assert.match(rendered, /write_file and apply_patch appear as openable files/u);
-  assert.match(rendered, /deliverables created by shell commands, include a Markdown link/u);
-  assert.match(rendered, /workspace-relative path/u);
-  assert.match(attachExecutionEnvironment("core", environment), /upload_artifacts/u);
+  const desktop = attachExecutionEnvironment("core", local);
+  const cloud = attachExecutionEnvironment("core", environment);
+  for (const rendered of [desktop, cloud]) {
+    assert.match(rendered, /Markdown link/u);
+    assert.match(rendered, /workspace_path/u);
+    assert.match(rendered, /generated media is already published/iu);
+    assert.doesNotMatch(rendered, /data-file|file:\/\/|sandbox:/u);
+  }
+  assert.match(desktop, /write_file.*apply_patch/u);
+  assert.match(desktop, /\[.*?\]\(\.\/[^)]+\)/u);
+  assert.doesNotMatch(desktop, /upload_artifacts/u);
+  assert.match(cloud, /upload_artifacts/u);
+  assert.match(cloud, /new or changed/u);
+  assert.match(cloud, /unchanged/u);
+  assert.match(cloud, /\[.*?\]\(\/workspace\/[^)]+\)/u);
 });
 
 test("local on-request guidance follows the active policy across both approval reviewers", () => {

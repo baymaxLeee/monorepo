@@ -14,20 +14,26 @@ import type {
 } from "../hooks/useInteractionResponseController";
 import type { ChatUIMessage } from "../lib/chat-message";
 import { conversationFileIdFromFilePart, documentIdFromFilePart, inlineFileUrl } from "../lib/file-parts";
+import type { MessageFiles } from "../lib/message-files";
 import { workspaceFileDisplayPath, workspaceFileRef } from "../lib/workspace-file-path";
 import { type ImagePreviewRef, useChatStore } from "../store/useChatStore";
 import { shallowEqualSnapshot, shallowEqualSnapshotList } from "./chat-render-cache";
 import { ChatCitedResponse } from "./ChatCitedResponse";
-import { ChatFileTag } from "./ChatFileTag";
 import { ChatMessageFilePart } from "./ChatMessageFilePart";
 import { SteeringBubble } from "./SteeringBubble";
 const ToolPartView = lazy(() => import("./ChatToolPart").then((m) => ({ default: m.ChatToolPart })));
 
 export type MessageImage = ImagePreviewRef & { partIndex: number };
 
+export function openMessageImage(conversationId: string, images: MessageImage[], partIndex: number) {
+  const selected = images.findIndex((image) => image.partIndex === partIndex);
+  if (selected >= 0) useChatStore.getState().openImagePreview(conversationId, images, selected);
+}
+
 type ChatMessagePartProps = {
   part: ChatUIMessage["parts"][number];
   sources: SourceItem[];
+  files: MessageFiles;
   partIndex: number;
   conversationId: string;
   delegatedParentSessionId?: string;
@@ -73,6 +79,7 @@ function ReferencedImageTag({
 export const ChatMessagePart = memo(function ChatMessagePart({
   part,
   sources,
+  files,
   partIndex,
   conversationId,
   delegatedParentSessionId,
@@ -91,8 +98,7 @@ export const ChatMessagePart = memo(function ChatMessagePart({
   interactionController,
 }: ChatMessagePartProps) {
   function onOpenImage(index: number) {
-    const selected = imageRefs.findIndex((image) => image.partIndex === index);
-    if (selected >= 0) useChatStore.getState().openImagePreview(conversationId, imageRefs, selected);
+    openMessageImage(conversationId, imageRefs, index);
   }
 
   if (part.type === "reasoning") {
@@ -117,6 +123,9 @@ export const ChatMessagePart = memo(function ChatMessagePart({
         text={part.text}
         streaming={streaming}
         sources={sources}
+        files={files}
+        onOpenImage={onOpenImage}
+        onOpenFile={onOpenFile}
         citations={part.citations}
         resolveSourceHref={resolveSourceHref}
         resolveSourceAction={resolveSourceAction}
@@ -155,25 +164,6 @@ export const ChatMessagePart = memo(function ChatMessagePart({
         <SparklesIcon className="size-3" />
         {name}
       </Badge>
-    );
-  }
-
-  if (part.type === "data-file") {
-    const artifact = part.data;
-    const open = artifact.media_type.startsWith("image/")
-      ? () => onOpenImage(partIndex)
-      : artifact.workspace_path && onOpenWorkspaceFile
-        ? () => onOpenWorkspaceFile(artifact.workspace_path!)
-        : onOpenFile
-          ? () => onOpenFile(artifact.file_id)
-          : undefined;
-    return (
-      <ChatFileTag
-        filename={artifact.filename}
-        title={artifact.title}
-        displayPath={workspaceFileDisplayPath(workspaceRoot, artifact.workspace_path ?? artifact.filename)}
-        onOpen={open}
-      />
     );
   }
 
@@ -283,6 +273,7 @@ function sameMessagePartProps(previous: ChatMessagePartProps, next: ChatMessageP
   return (
     shallowEqualSnapshot(previous.part, next.part) &&
     shallowEqualSnapshotList(previous.sources, next.sources) &&
+    (next.part.type !== "text" || shallowEqualSnapshotList(previous.files.items, next.files.items)) &&
     previous.partIndex === next.partIndex &&
     previous.conversationId === next.conversationId &&
     previous.delegatedParentSessionId === next.delegatedParentSessionId &&

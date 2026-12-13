@@ -1,8 +1,9 @@
 import { getToolName, isToolUIPart, type UIMessage } from "ai";
+import { z } from "zod";
 
-import { parseArtifactOutputs } from "../lib/artifact-output";
 import type { ChatUIMessage } from "../lib/chat-message";
 import { toolSettled, toolUiKind } from "../lib/conversation-messages";
+import { publishedWorkspaceFileSchema } from "../lib/generated/chat-ui";
 import { parseToolOutcome } from "../lib/tool-outcome";
 import type { DeliverableCompletion, DeliverableKind, TodoItem } from "./ChatTodoListCard";
 import { parseTodoListOutput } from "./ChatTodoListCard";
@@ -20,6 +21,7 @@ export type ActiveTodoList = {
 // identity. The transcript and composer share these projections until GC.
 const plans = new WeakMap<object, ReturnType<typeof parseTodoListOutput>>();
 const deliveries = new WeakMap<object, DeliverablePartStatus>();
+const publishedBatch = z.object({ files: z.array(publishedWorkspaceFileSchema).min(1) });
 
 function settledPlan(output: unknown) {
   if (!output || typeof output !== "object") return null;
@@ -47,15 +49,16 @@ function deliverablePartStatus(part: ToolPart): DeliverablePartStatus {
   }
   if (part.state !== "output-available" || part.preliminary) return "running";
   const { output } = part;
-  if (!output || typeof output !== "object") return "running";
+  if (!output || typeof output !== "object") return "error";
   const cached = deliveries.get(output);
   if (cached) return cached;
+  const outcome = parseToolOutcome(output);
   const status =
-    parseToolOutcome(output)?.ok === false
-      ? "error"
-      : parseArtifactOutputs(output).length > 0
+    outcome?.status === "running"
+      ? "running"
+      : outcome?.status === "completed" && publishedBatch.safeParse(outcome.data).success
         ? "completed"
-        : "running";
+        : "error";
   deliveries.set(output, status);
   return status;
 }
@@ -111,7 +114,14 @@ export function visibleMessageParts(parts: ChatUIMessage["parts"]): VisibleParts
   const cached = visiblePartsCache.get(parts);
   if (cached) return cached;
   const visible = parts.map((part) => {
-    if (part.type === "source-url" || part.type === "source-document" || part.type === "step-start") return null;
+    // Sources and files are positioned by the message body, outside the tool log.
+    if (
+      part.type === "source-url" ||
+      part.type === "source-document" ||
+      part.type === "data-file" ||
+      part.type === "step-start"
+    )
+      return null;
     // ReactChatState pushes its working message before it starts publishing
     // shallow snapshots. Keep memo comparisons independent of live mutations.
     if (!isToolUIPart(part))

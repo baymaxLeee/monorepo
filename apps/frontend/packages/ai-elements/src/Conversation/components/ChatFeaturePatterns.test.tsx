@@ -326,6 +326,7 @@ test.each([
       streaming={false}
       text={`[定义](${href})`}
       sources={[]}
+      workspaceRoot="/workspace"
       onOpenWorkspaceFile={openWorkspaceFile}
     />,
   );
@@ -333,9 +334,11 @@ test.each([
   expect(openWorkspaceFile).toHaveBeenCalledExactlyOnceWith(path);
 });
 
-test("workspace-relative Markdown stays an ordinary link without a local opener", () => {
+test("unresolved workspace paths cannot navigate to a nonexistent web route", () => {
   render(<ChatCitedResponse streaming={false} text="[本地报告](./reports/local.md)" sources={[]} />);
-  expect(screen.getByRole("link", { name: "本地报告" }).getAttribute("target")).toBe("_blank");
+  expect(screen.getByText("本地报告")).toBeTruthy();
+  expect(screen.queryByRole("link")).toBeNull();
+  expect(screen.queryByRole("button")).toBeNull();
 });
 test("native citations do not duplicate explicit URL fallback citations", () => {
   const url = "https://example.com/evidence";
@@ -462,9 +465,28 @@ test("document citations use the application resolver and unpositioned evidence 
     "/api/chat-server/conversations/c/sources/document/content",
   );
 });
-test.each(["completed", "running", "failed"] as const)(
+const publishedReport = {
+  file_id: "a".repeat(32),
+  filename: "report.md",
+  title: "报告",
+  media_type: "text/markdown",
+  workspace_path: "/workspace/report.md",
+  etag: `"${"a".repeat(32)}"`,
+  updated: false,
+};
+
+const publicationError = { code: "failed", message: "missing file", retryable: false };
+test.each([
+  ["published", { ok: true, status: "completed", data: { files: [publishedReport] } }, "completed"],
+  ["progress", { ok: true, status: "running", progress: { done: 1, total: 2 } }, "running"],
+  ["failure", { ok: false, status: "failed", error: publicationError }, "error"],
+  ["partial", { ok: false, status: "partial", data: { files: [publishedReport] }, error: publicationError }, "error"],
+  ["missing batch", { ok: true, status: "completed", data: publishedReport }, "error"],
+  ["empty batch", { ok: true, status: "completed", data: { files: [] } }, "error"],
+  ["invalid result", null, "error"],
+] as const)(
   "sandbox publication %s settles the associated artifact todo from real outcomes",
-  (status) => {
+  (_case, output, expected) => {
     const todo = {
       type: "tool-update_plan",
       toolCallId: "todo",
@@ -485,16 +507,11 @@ test.each(["completed", "running", "failed"] as const)(
         state: "output-available",
         input: {},
         toolMetadata: { agent: { uiKind: "artifact" } },
-        output:
-          status === "failed"
-            ? { ok: false, status, error: { code: "failed", message: "failed", retryable: false } }
-            : status === "running"
-              ? { ok: true, status, progress: { done: 1, total: 2 } }
-              : { ok: true, status, data: { files: [{ file_id: "file", filename: "report.md" }] } },
+        output,
       },
     ];
     expect(projectActiveTodoList([{ id: "reply", role: "assistant", parts }])?.deliverableCompletion.artifact).toEqual([
-      status === "failed" ? "error" : status,
+      expected,
     ]);
     expect(
       projectActiveTodoList([{ id: "reply", role: "assistant", parts: [...parts, { ...todo, toolCallId: "next" }] }])
@@ -524,7 +541,7 @@ test("a preliminary tool output cannot replace the plan or complete a deliverabl
       preliminary: true,
       toolMetadata: { agent: { uiKind: "artifact" } },
       input: {},
-      output: { ok: true, status: "completed", data: { files: [{ file_id: "file", filename: "report.md" }] } },
+      output: { ok: true, status: "completed", data: { files: [publishedReport] } },
     },
     { ...plan, toolCallId: "next", preliminary: true, output: { ok: true, status: "completed", data: { plan: [] } } },
   ];
@@ -617,7 +634,7 @@ test("a later turn cannot inherit an older plan and an empty snapshot clears the
     toolMetadata: { agent: { uiKind: "artifact" } },
     state: "output-available",
     input: {},
-    output: { ok: true, status: "completed", data: { files: [{ file_id: "file", filename: "later.md" }] } },
+    output: { ok: true, status: "completed", data: { files: [publishedReport] } },
   };
   const messages: ChatUIMessage[] = [
     { id: "plan-owner", role: "assistant", parts: [plan] },

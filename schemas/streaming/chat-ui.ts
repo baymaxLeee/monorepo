@@ -48,6 +48,18 @@ export const chatMessageMetadataSchema = z
     }
   });
 
+// Projection selects these public fields from terminal tool results. The wire
+// part rejects any additional tool-specific or host-private properties.
+export const publishedWorkspaceFileSchema = z.object({
+  file_id: z.string().length(32),
+  filename: z.string().min(1).max(255),
+  title: z.string().min(1).max(255),
+  media_type: z.string().min(1).max(255),
+  etag: z.string().regex(/^"[a-f0-9]{32}"$/),
+  updated: z.boolean(),
+  workspace_path: z.string().min(1).max(4096),
+});
+
 export const chatDataPartSchemas = {
   "conversation-title": z.object({ title: z.string().trim().min(1).max(200) }).strict(),
   "context-compaction": z
@@ -177,17 +189,7 @@ export const chatDataPartSchemas = {
     })
     .strict(),
   "skill-activation": z.object({ name: z.string().min(1).max(120) }).strict(),
-  file: z
-    .object({
-      file_id: z.string().length(32),
-      filename: z.string().min(1).max(255),
-      title: z.string().min(1).max(255),
-      media_type: z.string().min(1).max(255),
-      etag: z.string().regex(/^"[a-f0-9]{32}"$/),
-      updated: z.boolean(),
-      workspace_path: z.string().min(1).max(4096).optional(),
-    })
-    .strict(),
+  file: publishedWorkspaceFileSchema.strict(),
 };
 
 export type ChatMessageMetadata = z.infer<typeof chatMessageMetadataSchema>;

@@ -10,7 +10,8 @@ outputs=(
   apps/backend/services/admin/seed/system-plugins.generated.json
   'apps/backend/services/*/internal/infrastructure/persistence/sqlc/*'
   apps/backend/services/runtime/src/infrastructure/transport/schema/runtime-{worker,sandbox}.ts
-  apps/backend/services/runtime/src/application/{agent/generated/chat-ui,inference/generated/inference}.ts
+  apps/backend/services/runtime/src/application/inference/generated/inference.ts
+  packages/agent-runtime/src/protocol/generated/chat-ui.ts
   apps/frontend/packages/ai-elements/src/Conversation/lib/generated/chat-ui.ts
   apps/frontend/apps/desktop/contracts/{bridge,inference}.generated.ts
   apps/frontend/packages/runtime/src/generated/desktop.ts

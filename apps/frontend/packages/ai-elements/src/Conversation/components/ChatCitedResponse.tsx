@@ -3,17 +3,23 @@ import { MessageResponse } from "@repo/ai-elements/message-response";
 import { isPublicHttpUrl } from "@repo/shared";
 import type { Citation } from "ai";
 import { createContext, useContext, type ComponentProps, type ReactNode } from "react";
+import { defaultComponents, type ExtraProps } from "streamdown";
 
+import {
+  conversationRehypePlugins,
+  fileRemendOptions,
+  type MarkdownFileReference,
+} from "../lib/markdown-file-references";
+import { resolveFileReference, type MessageFiles } from "../lib/message-files";
 import { workspaceFileDisplayPath } from "../lib/workspace-file-path";
-import { ChatFileTag } from "./ChatFileTag";
+import { ChatFileTag, PublishedFileTag, type FileActions } from "./ChatFileTag";
 
-type CitationContextValue = {
+type CitationContextValue = FileActions & {
+  files?: MessageFiles;
   citations: Citation[];
   sources: SourceItem[];
   resolveSourceHref?: (source: SourceItem) => string | undefined;
   resolveSourceAction?: (source: SourceItem) => (() => Promise<void>) | undefined;
-  onOpenWorkspaceFile?: (path: string) => void;
-  workspaceRoot?: string;
 };
 
 const CitationContext = createContext<CitationContextValue>({ citations: [], sources: [] });
@@ -52,17 +58,8 @@ function listedCitationIndex(citation: Citation, sources: SourceItem[]) {
   );
 }
 
-function CitationLink({
-  href,
-  children,
-  node,
-}: {
-  href?: string;
-  children?: ReactNode;
-  node?: { properties: Record<string, unknown> };
-}) {
-  const { citations, sources, resolveSourceHref, resolveSourceAction, onOpenWorkspaceFile, workspaceRoot } =
-    useContext(CitationContext);
+function CitationLink({ href, children }: { href?: string; children?: ReactNode }) {
+  const { citations, sources, resolveSourceHref, resolveSourceAction } = useContext(CitationContext);
   // Match explicit links to native evidence without changing Streamdown's renderer
   // identity when text chunks or late source parts arrive.
   const index = citations.length
@@ -71,7 +68,6 @@ function CitationLink({
         const value = source as Record<string, unknown>;
         return value.url === href && href && isPublicHttpUrl(href);
       });
-  const file = onOpenWorkspaceFile ? workspaceFileFromHref(href, node?.properties.dataAbsoluteFilePath === true) : null;
   return index >= 0 ? (
     <InlineCitation
       source={sources[index]}
@@ -81,13 +77,6 @@ function CitationLink({
     >
       {children}
     </InlineCitation>
-  ) : file ? (
-    <ChatFileTag
-      filename={file.filename}
-      title={file.filename + file.location}
-      displayPath={workspaceFileDisplayPath(workspaceRoot, file.path) + file.location}
-      onOpen={() => onOpenWorkspaceFile?.(file.path)}
-    />
   ) : (
     <a href={href} target="_blank" rel="noreferrer">
       {children}
@@ -95,19 +84,33 @@ function CitationLink({
   );
 }
 
-function workspaceFileFromHref(href: string | undefined, absolute: boolean) {
-  if (!href) return null;
-  try {
-    const url = new URL(href, "https://workspace.invalid");
-    if (url.origin !== "https://workspace.invalid" || url.search || url.hash) return null;
-    const pathname = absolute ? url.pathname : url.pathname.slice(1);
-    const location = pathname.match(/:\d+(?::\d+)?$/u)?.[0] ?? "";
-    const path = decodeURIComponent(pathname.slice(0, pathname.length - location.length));
-    const filename = path.split("/").at(-1);
-    return filename && !path.split("/").includes("..") ? { path, filename, location } : null;
-  } catch {
-    return null;
-  }
+function FileReference({ reference, children }: { reference: MarkdownFileReference; children?: ReactNode }) {
+  const actions = useContext(CitationContext);
+  const match = resolveFileReference(reference, actions.files, actions.workspaceRoot);
+  if (!match) return children;
+  if (match.file) return <PublishedFileTag file={match.file} label={reference.label} actions={actions} />;
+  const { onOpenWorkspaceFile, workspaceRoot } = actions;
+  if (!onOpenWorkspaceFile) return children;
+  const { target, filename, location } = match;
+  return (
+    <ChatFileTag
+      filename={filename}
+      title={filename + location}
+      displayPath={workspaceFileDisplayPath(workspaceRoot, target) + location}
+      onOpen={() => onOpenWorkspaceFile(target)}
+    />
+  );
+}
+
+function InlineSpan({ node, ...props }: ComponentProps<"span"> & ExtraProps) {
+  const reference = node?.data?.fileReference;
+  return reference ? <FileReference reference={reference}>{props.children}</FileReference> : <span {...props} />;
+}
+
+function InlineCode(props: ComponentProps<"code"> & ExtraProps) {
+  const reference = props.node?.data?.fileReference;
+  const code = <defaultComponents.code {...props} />;
+  return reference ? <FileReference reference={reference}>{code}</FileReference> : code;
 }
 
 function CitationMarker({
@@ -133,27 +136,21 @@ function CitationMarker({
   );
 }
 
-const citationComponents = { a: CitationLink, sup: CitationMarker };
+const citationComponents = { a: CitationLink, sup: CitationMarker, span: InlineSpan, inlineCode: InlineCode };
 
 export function ChatCitedResponse({
   text,
   streaming,
   sources,
   citations = [],
+  files,
+  onOpenFile,
+  onOpenImage,
   resolveSourceHref,
   resolveSourceAction,
   onOpenWorkspaceFile,
   workspaceRoot,
-}: {
-  text: string;
-  streaming: boolean;
-  sources: SourceItem[];
-  citations?: Citation[];
-  resolveSourceHref?: (source: SourceItem) => string | undefined;
-  resolveSourceAction?: (source: SourceItem) => (() => Promise<void>) | undefined;
-  onOpenWorkspaceFile?: (path: string) => void;
-  workspaceRoot?: string;
-}) {
+}: Omit<CitationContextValue, "citations"> & { text: string; streaming: boolean; citations?: Citation[] }) {
   const unpositionedCitations = citations.filter(
     (citation) =>
       citation.startIndex === undefined ||
@@ -164,9 +161,25 @@ export function ChatCitedResponse({
   );
   return (
     <CitationContext
-      value={{ citations, sources, resolveSourceHref, resolveSourceAction, onOpenWorkspaceFile, workspaceRoot }}
+      value={{
+        citations,
+        sources,
+        files,
+        resolveSourceHref,
+        resolveSourceAction,
+        onOpenFile,
+        onOpenImage,
+        onOpenWorkspaceFile,
+        workspaceRoot,
+      }}
     >
-      <MessageResponse isAnimating={streaming} components={citationComponents} citations={citations}>
+      <MessageResponse
+        isAnimating={streaming}
+        components={citationComponents}
+        rehypePlugins={conversationRehypePlugins}
+        remend={fileRemendOptions}
+        citations={citations}
+      >
         {text}
       </MessageResponse>
       {unpositionedCitations.length ? (

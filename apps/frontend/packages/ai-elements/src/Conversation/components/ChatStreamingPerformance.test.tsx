@@ -110,6 +110,38 @@ test("late sources update an existing link without reparsing completed Markdown"
   expect(work.parseBlock).not.toHaveBeenCalled();
 });
 
+test("a virtual text row resolves late files and updates the target without reparsing its completed block", () => {
+  const row = (turn: ChatUIMessage) => <ChatMessageView {...props} message={turn} partIndex={0} showFooter={false} />;
+  const completed = { type: "text", text: "请看[报告](report.md)。", state: "done" } as const;
+  const id = "f".repeat(32);
+  const file = {
+    type: "data-file" as const,
+    id,
+    data: {
+      file_id: id,
+      title: "报告",
+      filename: "report.md",
+      workspace_path: "/workspace/report.md",
+      media_type: "text/markdown",
+      etag: `"${id}"`,
+      updated: false,
+    },
+  };
+  const view = render(row(message("输出", [completed])));
+  expect(screen.queryByRole("button")).toBeNull();
+  work.parseBlock.mockClear();
+  view.rerender(row(message("输出", [completed, file])));
+  const button = screen.getByRole("button", { name: "打开文件 报告" });
+  work.row.mockClear();
+  for (let i = 0; i < 20; i++) view.rerender(row(message(`输出 ${i}`, [{ ...completed }, structuredClone(file)])));
+  expect(work.row).not.toHaveBeenCalled();
+  fireEvent.click(button);
+  expect(props.onOpenFile).toHaveBeenCalledExactlyOnceWith(id);
+  view.rerender(row(message("输出", [completed])));
+  expect(screen.queryByRole("button")).toBeNull();
+  expect(work.parseBlock).not.toHaveBeenCalled();
+});
+
 test("completed terminal work is isolated from subsequent text chunks", async () => {
   const tool: ChatUIMessage["parts"][number] = {
     type: "tool-bash",

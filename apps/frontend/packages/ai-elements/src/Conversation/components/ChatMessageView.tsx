@@ -30,11 +30,13 @@ import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { InteractionResponseController } from "../hooks/useInteractionResponseController";
 import type { ChatUIMessage } from "../lib/chat-message";
 import { conversationFileIdFromFilePart, documentIdFromFilePart, inlineImageUrl } from "../lib/file-parts";
+import { indexMessageFiles, type MessageFiles } from "../lib/message-files";
 import { workspaceFileRef } from "../lib/workspace-file-path";
 import { shallowEqualSnapshot, shallowEqualSnapshotList } from "./chat-render-cache";
 import { ChatCheckpoint } from "./ChatCheckpoint";
 import { Sources } from "./ChatCitedResponse";
-import { ChatMessagePart, type MessageImage } from "./ChatMessagePart";
+import { UnreferencedFiles } from "./ChatFileTag";
+import { ChatMessagePart, openMessageImage, type MessageImage } from "./ChatMessagePart";
 import { visibleMessageParts } from "./ChatPlanState";
 
 const StableSources = memo(
@@ -135,7 +137,7 @@ export const ChatMessageView = memo(function ChatMessageView({
   const copyResetRef = useRef<number | null>(null);
 
   const projection = messageViewProjection(message);
-  const { imageRefs, sources, visibleParts } = projection;
+  const { imageRefs, sources, visibleParts, files } = projection;
   const text =
     showFooter && !streaming
       ? message.parts
@@ -176,6 +178,7 @@ export const ChatMessageView = memo(function ChatMessageView({
                     key={partKey(message.id, part, index)}
                     part={part}
                     sources={sources}
+                    files={files}
                     partIndex={index}
                     conversationId={conversationId}
                     delegatedParentSessionId={delegatedParentSessionId}
@@ -202,6 +205,18 @@ export const ChatMessageView = memo(function ChatMessageView({
                 )
               );
             })}
+            {!isUser && (showFooter || partIndex === undefined) && files.items.length > 0 && (
+              <UnreferencedFiles
+                parts={message.parts}
+                files={files}
+                actions={{
+                  workspaceRoot,
+                  onOpenWorkspaceFile,
+                  onOpenFile,
+                  onOpenImage: (index) => openMessageImage(conversationId, imageRefs, index),
+                }}
+              />
+            )}
             {showFooter && !isUser && !streaming && (
               <StableSources
                 sources={sources}
@@ -420,7 +435,7 @@ export const ChatMessageView = memo(function ChatMessageView({
 }, sameMessageViewProps);
 
 // Virtualized middle rows render a single part. A tail delta also clones the
-// earlier parts, but only citations, the image gallery and the turn heading
+// earlier parts, but only citations, file references, the gallery and the heading
 // can change their presentation independently of that part.
 function sameMessageViewProps(previous: ChatMessageViewProps, next: ChatMessageViewProps) {
   if (previous.message === next.message) return shallowEqualSnapshot(previous, next);
@@ -445,12 +460,14 @@ function sameMessageViewProps(previous: ChatMessageViewProps, next: ChatMessageV
     nextPart &&
     shallowEqualSnapshot(previousPart, nextPart) &&
     shallowEqualSnapshotList(a.sources, b.sources) &&
+    (nextPart.type !== "text" || shallowEqualSnapshotList(a.files.items, b.files.items)) &&
     shallowEqualSnapshotList(a.imageRefs, b.imageRefs),
   );
 }
 
 type MessageViewProjection = {
   visibleParts: ReturnType<typeof visibleMessageParts>;
+  files: MessageFiles;
   sources: SourceItem[];
   imageRefs: MessageImage[];
 };
@@ -463,6 +480,7 @@ function messageViewProjection(message: ChatUIMessage): MessageViewProjection {
   const urls = new Set<string>();
   const projection: MessageViewProjection = {
     visibleParts: visibleMessageParts(message.parts),
+    files: indexMessageFiles(message.parts),
     sources: message.parts.flatMap((part): SourceItem[] => {
       if (part.type === "source-document") return [part];
       if (part.type !== "source-url" || urls.has(part.url)) return [];
@@ -475,7 +493,7 @@ function messageViewProjection(message: ChatUIMessage): MessageViewProjection {
           {
             fileId: part.data.file_id,
             version: part.data.etag,
-            workspacePath: part.data.workspace_path ?? undefined,
+            workspacePath: part.data.workspace_path,
             filename: part.data.filename,
             partIndex: index,
           },

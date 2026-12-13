@@ -1,0 +1,423 @@
+import * as chatApi from "@repo/api/chat";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { readUIMessageStream, type UIMessageChunk } from "ai";
+import { afterEach, expect, test, vi } from "vitest";
+
+import type { ChatUIMessage } from "../lib/chat-message";
+import { useChatStore } from "../store/useChatStore";
+import { ChatImagePreview } from "./ChatImagePreview";
+import { ChatMessageView, type ChatMessageViewProps } from "./ChatMessageView";
+import { createTranscriptIndex } from "./transcript-rows";
+
+afterEach(() => {
+  useChatStore.getState().closeImagePreview();
+  vi.restoreAllMocks();
+});
+
+function file(path: string, id: string, mediaType = "text/markdown") {
+  const filename = path.split("/").at(-1)!;
+  const fileId = id.repeat(32);
+  return {
+    type: "data-file" as const,
+    id: fileId,
+    data: {
+      file_id: fileId,
+      filename,
+      title: filename,
+      media_type: mediaType,
+      workspace_path: path,
+      etag: `"${"a".repeat(32)}"`,
+      updated: false,
+    },
+  };
+}
+
+const text = (value: string) => ({ type: "text" as const, text: value });
+function reply(parts: ChatUIMessage["parts"], props: Partial<ChatMessageViewProps> = {}) {
+  return (
+    <ChatMessageView
+      conversationId="conversation"
+      message={{ id: "turn", role: "assistant", parts }}
+      streaming={false}
+      busy={false}
+      {...props}
+    />
+  );
+}
+
+const image = file("generated-media/turn/images/composition.png", "a", "image/png");
+const video = file("generated-media/turn/video/animation.mp4", "b", "video/mp4");
+const report = file("/workspace/work/tool_test/tool_test_report.md", "c");
+
+test("desktop media links and a written path open from the assistant prose, with no duplicate tool-side tags", () => {
+  const onOpenWorkspaceFile = vi.fn();
+  const record = file(".tool-test/tool-capabilities.txt", "d", "text/plain");
+  const { container } = render(
+    reply(
+      [
+        record,
+        image,
+        video,
+        text(
+          "生成的媒体：\n- [测试图像](generated-media/turn/images/composition.png)\n- [测试视频](generated-media/turn/video/animation.mp4)\n\n测试记录保存在 `.tool-test/tool-capabilities.txt`。",
+        ),
+      ],
+      { onOpenWorkspaceFile, workspaceRoot: "/project" },
+    ),
+  );
+
+  expect(container.textContent).not.toContain("[blocked]");
+  expect(container.querySelector("a, img, video")).toBeNull();
+  const [first, second] = screen.getAllByRole("listitem");
+  fireEvent.click(within(first).getByRole("button", { name: "打开文件 测试图像" }));
+  expect(useChatStore.getState().imagePreview).toMatchObject({
+    open: true,
+    images: [{ workspacePath: image.data.workspace_path, fileId: image.id }],
+  });
+  expect(onOpenWorkspaceFile).not.toHaveBeenCalled();
+  fireEvent.click(within(second).getByRole("button", { name: "打开文件 测试视频" }));
+  fireEvent.click(screen.getByRole("button", { name: "打开文件 tool-capabilities.txt" }));
+  expect(onOpenWorkspaceFile.mock.calls).toEqual([[video.data.workspace_path], [record.data.workspace_path]]);
+  expect(screen.getAllByRole("button", { name: /^打开文件/ })).toHaveLength(3);
+});
+
+test("cloud report and media names in inline code use only this message's published files", () => {
+  const onOpenFile = vi.fn();
+  const chart = file("/workspace/generated-media/one/chart.png", "a", "image/png");
+  const clip = file("/workspace/generated-media/two/clip.mp4", "b", "video/mp4");
+  render(
+    reply(
+      [
+        chart,
+        clip,
+        report,
+        text("产物：\n- `tool_test_report.md` — 完整报告\n- `chart.png` — 图\n- `clip.mp4` — 视频"),
+      ],
+      { onOpenFile },
+    ),
+  );
+  const entries = screen.getAllByRole("listitem");
+  for (const entry of entries) fireEvent.click(within(entry).getByRole("button"));
+  expect(onOpenFile.mock.calls).toEqual([[report.id], [clip.id]]);
+  expect(useChatStore.getState().imagePreview).toMatchObject({
+    conversationId: "conversation",
+    images: [{ fileId: chart.id, version: chart.data.etag }],
+  });
+  expect(screen.getAllByRole("button", { name: /^打开文件/ })).toHaveLength(3);
+});
+
+test("only a click opens an authorized image, using the host's own reader and releasing the cloud URL", async () => {
+  const delivery = vi.spyOn(chatApi, "authorizeConversationFileDelivery").mockResolvedValue({
+    url: "data:image/png;base64,cG5n",
+    filename: "chart.png",
+    media_type: "image/png",
+    asset_id: "asset",
+    revision_id: "revision",
+    expires_at: "",
+    size_bytes: 3,
+  });
+  vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:chart");
+  const revoke = vi.spyOn(URL, "revokeObjectURL");
+  const resolveWorkspaceImage = vi.fn(async () => "app://platform/__desktop_preview__/image");
+  const local = render(
+    <>
+      {reply([image, text("请看[构图](composition.png)。")], { resolveWorkspaceImage })}
+      <ChatImagePreview sessionId="conversation" resolveWorkspaceImage={resolveWorkspaceImage} />
+    </>,
+  );
+  expect(resolveWorkspaceImage).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "打开文件 构图" }));
+  expect((await screen.findByRole("img", { name: "composition.png" })).getAttribute("src")).toBe(
+    "app://platform/__desktop_preview__/image",
+  );
+  expect(resolveWorkspaceImage).toHaveBeenCalledExactlyOnceWith(image.data.workspace_path);
+  fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+  local.unmount();
+
+  const chart = file("/workspace/chart.png", "3", "image/png");
+  render(
+    <>
+      {reply([chart, text("![新图](/workspace/chart.png)")])}
+      <ChatImagePreview sessionId="conversation" />
+    </>,
+  );
+  expect(delivery).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "打开文件 新图" }));
+  expect((await screen.findByRole("img", { name: "chart.png" })).getAttribute("src")).toBe("blob:chart");
+  expect(delivery).toHaveBeenCalledExactlyOnceWith("conversation", chart.id, undefined);
+  fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+  expect(revoke).toHaveBeenCalledWith("blob:chart");
+});
+
+test("the same file can be referenced in a paragraph, a table and a later part, with unmentioned results last", () => {
+  const onOpenFile = vi.fn();
+  const pdf = file("/workspace/work/附件 (1).pdf", "d", "application/pdf");
+  const { container } = render(
+    reply(
+      [
+        report,
+        pdf,
+        text(
+          "先看[结论](/workspace/work/tool_test/tool_test_report.md)。\n\n| 附件 |\n| --- |\n| [完整报告](tool_test_report.md) |",
+        ),
+        text("也可再看[报告](tool_test_report.md)。"),
+      ],
+      { onOpenFile },
+    ),
+  );
+  const buttons = screen.getAllByRole("button", { name: /^打开文件/ });
+  expect(buttons.map((button) => button.textContent)).toEqual(["结论", "完整报告", "报告", "附件 (1).pdf"]);
+  expect(buttons[1].closest("td")).toBeTruthy();
+  expect(container.querySelector("a")).toBeNull();
+  for (const button of buttons) fireEvent.click(button);
+  expect(onOpenFile.mock.calls).toEqual([[report.id], [report.id], [report.id], [pdf.id]]);
+});
+
+test("a native citation inside an emphasized file label stays beside the file action", () => {
+  const body = "📄 请看[**报告**](tool_test_report.md)。";
+  const startIndex = body.indexOf("报告");
+  const { container } = render(
+    reply(
+      [
+        report,
+        {
+          ...text(body),
+          citations: [
+            {
+              source: { type: "source", sourceType: "url", id: "s", title: "依据", url: "https://example.com" },
+              startIndex,
+              endIndex: startIndex + 2,
+            },
+          ],
+        },
+      ],
+      { onOpenFile: vi.fn() },
+    ),
+  );
+  expect(screen.getByRole("button", { name: "打开文件 报告" })).toBeTruthy();
+  expect(screen.getByRole("link", { name: "引用：依据" }).textContent).toMatch(/^1/);
+  expect(container.querySelector("button a, a button")).toBeNull();
+});
+
+test("paths decode once and retain descriptive labels and the selected image's original part index", () => {
+  const onOpenWorkspaceFile = vi.fn();
+  const plot = file("work/图表 #1 (新).png", "c", "image/png");
+  const note = file("work/100%20.md", "d");
+  const { container } = render(
+    reply(
+      [
+        image,
+        plot,
+        note,
+        text(
+          "看[**最新**图](./work/图表%20%231%20%28新%29.png)和[`进度`](/repo/work/100%2520.md)，![原图](composition.png)。",
+        ),
+      ],
+      { workspaceRoot: "/repo", onOpenWorkspaceFile },
+    ),
+  );
+  expect(container.querySelector("img,a")).toBeNull();
+  const buttons = screen.getAllByRole("button", { name: /^打开文件/ });
+  expect(buttons.map((b) => b.textContent)).toEqual(["最新图", "进度", "原图"]);
+  fireEvent.click(buttons[0]);
+  expect(useChatStore.getState().imagePreview).toMatchObject({
+    index: 1,
+    images: [{ fileId: image.id }, { fileId: plot.id }],
+  });
+  fireEvent.click(buttons[1]);
+  expect(onOpenWorkspaceFile).toHaveBeenCalledExactlyOnceWith(note.data.workspace_path);
+});
+
+test("a basename must be unique and an explicit path must match its directory", () => {
+  const first = file("one/readme.md", "1");
+  const second = file("two/readme.md", "2");
+  const unique = file("one/summary.md", "3");
+  const onOpenFile = vi.fn();
+  render(
+    reply(
+      [
+        first,
+        second,
+        unique,
+        text(
+          "同名 `readme.md` [不确定](readme.md) [第一份](one/readme.md) [其他目录](./summary.md) [猜测](bad/readme.md)",
+        ),
+      ],
+      { onOpenFile },
+    ),
+  );
+  expect(screen.getByText("readme.md", { selector: "code" })).toBeTruthy();
+  const buttons = screen.getAllByRole("button", { name: /^打开文件/ });
+  expect(buttons.map((b) => b.textContent)).toEqual(["第一份", "readme.md", "summary.md"]);
+  for (const button of buttons) fireEvent.click(button);
+  expect(onOpenFile.mock.calls).toEqual([[first.id], [second.id], [unique.id]]);
+});
+
+test("a line location still refers to the published file, with literal paths taking precedence", () => {
+  const onOpenWorkspaceFile = vi.fn();
+  render(
+    reply(
+      [
+        file("src/model.ts", "a"),
+        file("src/model.ts:42", "b"),
+        text("见[声明](./src/model.ts:9:3)与[原文](/repo/src/model.ts:42)。"),
+      ],
+      { workspaceRoot: "/repo", onOpenWorkspaceFile },
+    ),
+  );
+  const buttons = screen.getAllByRole("button", { name: /^打开文件/ });
+  expect(buttons.map((b) => b.textContent)).toEqual(["声明", "原文"]);
+  for (const button of buttons) fireEvent.click(button);
+  expect(onOpenWorkspaceFile.mock.calls).toEqual([["src/model.ts"], ["src/model.ts:42"]]);
+});
+
+test("code examples, raw markup, math and a website's link label cannot consume published files", () => {
+  const { container } = render(
+    reply(
+      [
+        report,
+        text(
+          [
+            "```md\n[报告](tool_test_report.md)\n`tool_test_report.md`\n```",
+            "[`tool_test_report.md`](https://example.com/report)",
+            '<span data-file-href="tool_test_report.md">原始标签</span>',
+            "$$\n[报告](tool_test_report.md)\n$$",
+          ].join("\n\n"),
+        ),
+      ],
+      { onOpenFile: vi.fn() },
+    ),
+  );
+  expect(container.querySelector("a button")).toBeNull();
+  expect(screen.getByRole("link", { name: "tool_test_report.md" }).getAttribute("href")).toBe(
+    "https://example.com/report",
+  );
+  expect(screen.getByRole("button", { name: "打开文件 tool_test_report.md" })).toBeTruthy();
+});
+
+test("untrusted, ambiguous and out-of-root destinations never navigate, load media or invoke a file opener", () => {
+  const onOpenWorkspaceFile = vi.fn();
+  const invalid = [
+    "javascript:alert(1)",
+    "file:///etc/passwd",
+    "data:text/html,bad",
+    "sandbox:/mnt/data/fake.md",
+    "//example.com/path",
+    "/repo2/secret",
+    "./../secret",
+    "./%2e%2e/secret",
+    "./..:42",
+    "./bad%2fname",
+    "./\\secret",
+    "./bad%5Cname",
+    "./%00",
+    "./bad%ZZ",
+    "./name?download",
+    "./name#item",
+    "missing.md",
+  ];
+  const { container } = render(
+    reply(
+      [
+        text(
+          [
+            ...invalid.map((href, i) => "[bad" + i + "](" + href + ")"),
+            "![remote](https://example.com/pixel.png)",
+            "![fake](./missing.png)",
+          ].join(" "),
+        ),
+      ],
+      { workspaceRoot: "/repo", onOpenWorkspaceFile },
+    ),
+  );
+  expect(container.textContent).not.toContain("[blocked]");
+  expect(container.querySelector("a, button[aria-label^='打开文件'], img")).toBeNull();
+  expect(onOpenWorkspaceFile).not.toHaveBeenCalled();
+});
+
+test("an unregistered absolute link needs a known local workspace root", () => {
+  const path = text("见[文件](/unselected/project/report.md)。");
+  const view = render(reply([path], { onOpenWorkspaceFile: vi.fn() }));
+  expect(view.container.querySelector("a, button[aria-label^='打开文件']")).toBeNull();
+});
+
+test("streaming a split reference, then reconciling a late file by ID, keeps one usable tag", async () => {
+  const updated = { ...image, data: { ...image.data, updated: true, etag: '"' + "b".repeat(32) + '"' } };
+  const chunks: UIMessageChunk[] = [
+    { type: "start", messageId: "turn" },
+    { type: "text-start", id: "answer" },
+    { type: "text-delta", id: "answer", delta: "结果 [图片](generated-media/turn/" },
+    { type: "text-delta", id: "answer", delta: "images/composition.png)" },
+    image,
+    updated,
+    { type: "text-end", id: "answer" },
+    { type: "finish" },
+  ];
+  const stream = new ReadableStream<UIMessageChunk>({
+    start(controller) {
+      for (const chunk of chunks) controller.enqueue(chunk);
+      controller.close();
+    },
+  });
+  const view = render(reply([]));
+  let final: ChatUIMessage | undefined;
+  for await (const message of readUIMessageStream<ChatUIMessage>({ stream, terminateOnError: true })) {
+    final = message;
+    view.rerender(reply(message.parts, { streaming: true }));
+    expect(view.container.textContent).not.toContain("[blocked]");
+    expect(view.container.querySelector("a, img")).toBeNull();
+    const tags = screen.queryAllByRole("button", { name: /^打开文件/ });
+    expect(tags).toHaveLength(message.parts.some((p) => p.type === "data-file") ? 1 : 0);
+  }
+  expect(final?.parts.map((p) => p.type)).toEqual(["text", "data-file"]);
+  view.rerender(reply(final!.parts));
+  fireEvent.click(screen.getByRole("button", { name: "打开文件 图片" }));
+  expect(useChatStore.getState().imagePreview.images).toMatchObject([{ version: updated.data.etag }]);
+});
+
+test("incomplete references never open a path, and cancellation leaves completed work accessible", () => {
+  const props = { onOpenFile: vi.fn() };
+  const view = render(reply([report, text("见 `tool_test_report.md")], { ...props, streaming: true }));
+  expect(view.container.querySelector("p button")).toBeNull();
+  expect(screen.getByRole("button", { name: "打开文件 tool_test_report.md" })).toBeTruthy();
+  const parts = [report, text("见 [测试](/workspace/work/tool_test/tool_test_report.md")];
+  view.rerender(reply(parts, { ...props, streaming: true }));
+  expect(view.container.querySelector("p button")).toBeNull();
+  expect(screen.getByRole("button", { name: "打开文件 tool_test_report.md" })).toBeTruthy();
+  view.rerender(
+    reply(parts, { ...props, message: { id: "turn", role: "assistant", metadata: { status: "cancelled" }, parts } }),
+  );
+  expect(view.container.textContent).not.toContain("[blocked]");
+  fireEvent.click(screen.getByRole("button", { name: "打开文件 tool_test_report.md" }));
+  expect(props.onOpenFile).toHaveBeenCalledExactlyOnceWith(report.id);
+});
+
+test("each streamed prefix of an encoded workspace link remains inert until its closing delimiter", () => {
+  const fileWithSpaces = file("charts/一 月.png", "e", "image/png");
+  const link = "[趋势](./charts/一%20月.png)";
+  const props = { streaming: true, workspaceRoot: "/repo", onOpenWorkspaceFile: vi.fn() };
+  const view = render(reply([fileWithSpaces], props));
+  for (let i = 1; i <= link.length; i++) {
+    view.rerender(reply([fileWithSpaces, text("请看" + link.slice(0, i))], props));
+    expect(view.container.querySelector("a, img")).toBeNull();
+    expect(view.container.textContent).not.toContain("[blocked]");
+    const buttons = screen.getAllByRole("button", { name: /^打开文件/ });
+    expect(buttons.map((button) => button.textContent)).toEqual([i === link.length ? "趋势" : "一 月.png"]);
+  }
+});
+
+test("virtualization skips metadata rows and accounts for links in unmounted parts", () => {
+  const parts = [report, text("[报告](tool_test_report.md)"), video, text("完成。")];
+  const rows = createTranscriptIndex()([], [{ id: "turn", role: "assistant", parts }], {
+    busy: false,
+    loading: false,
+    footer: false,
+  });
+  expect(rows.count).toBe(2);
+  expect(rows.at(0)).toMatchObject({ partIndex: 1, showFooter: false });
+  expect(rows.at(1)).toMatchObject({ partIndex: 3, showFooter: true });
+  const view = render(reply(parts, { onOpenFile: vi.fn(), partIndex: 3 }));
+  expect(screen.getAllByRole("button", { name: /^打开文件/ }).map((b) => b.textContent)).toEqual(["animation.mp4"]);
+  view.rerender(reply([report], { onOpenFile: vi.fn() }));
+  expect(screen.getByRole("button", { name: "打开文件 tool_test_report.md" })).toBeTruthy();
+});

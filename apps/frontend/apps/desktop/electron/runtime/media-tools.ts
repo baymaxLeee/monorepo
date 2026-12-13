@@ -1,11 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, mkdir, open, realpath, rename, rm } from "node:fs/promises";
-import { basename, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, isAbsolute, join, resolve } from "node:path";
 
 import {
   generateImagesInputSchema,
   generateVideoInputSchema,
+  localWorkspaceFile,
   type GenerateImagesInput,
   type GenerateVideoInput,
   type GeneratedMediaOutput,
@@ -182,23 +183,17 @@ async function persistRemoteFile(
       reader.releaseLock();
     }
     await handle.sync();
-    const sha256 = hash.digest("hex");
+    const published = localWorkspaceFile({
+      root: workspace,
+      path: target,
+      sha256: hash.digest("hex"),
+      mediaType: file.mediaType,
+      updated: false,
+    });
+    if (!published) throw new Error("无法在工作区发布媒体文件");
     await handle.close();
     await rename(temporary, target);
-    const workspacePath = relative(workspace, target);
-    return {
-      file_id: createHash("sha256")
-        .update(JSON.stringify([turnId, operationRef, workspacePath]))
-        .digest("hex")
-        .slice(0, 32),
-      filename,
-      title: filename,
-      media_type: file.mediaType,
-      etag: `"${sha256.slice(0, 32)}"`,
-      updated: false,
-      size_bytes: size,
-      workspace_path: workspacePath,
-    };
+    return { ...published, size_bytes: size };
   } catch (error) {
     await handle.close().catch(() => undefined);
     throw error;

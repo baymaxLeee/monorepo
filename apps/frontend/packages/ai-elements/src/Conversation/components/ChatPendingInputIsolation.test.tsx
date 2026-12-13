@@ -66,7 +66,17 @@ test("text deltas do not publish another pending-input delivery event", async ()
 });
 test("twenty text updates reuse the settled plan and files until their outputs change", () => {
   const readPlan = vi.fn(() => [{ step: "整理清单", status: "in_progress", deliverable: "artifact" }]);
-  const readFiles = vi.fn(() => [{ file_id: "list", filename: "list.md" }]);
+  const readFiles = vi.fn(() => [
+    {
+      file_id: "a".repeat(32),
+      filename: "list.md",
+      title: "清单",
+      media_type: "text/markdown",
+      updated: false,
+      etag: `"${"b".repeat(32)}"`,
+      workspace_path: "/workspace/list.md",
+    },
+  ]);
   const plan = {
     ok: true,
     status: "completed",

@@ -550,11 +550,21 @@ test("structured tool failures drive the native header state", async () => {
   expect(screen.queryByRole("button", { name: /fetch\s*已完成/ })).toBeNull();
 });
 
-test("cloud upload stays observable beside the persistent local file tag", () => {
+test("cloud upload stays observable beside the persistent file tag", () => {
   const fileId = "a".repeat(32);
+  const file = {
+    file_id: fileId,
+    filename: "demo.js",
+    title: "demo.js",
+    media_type: "text/javascript",
+    etag: `"${"b".repeat(32)}"`,
+    updated: false,
+    workspace_path: "/workspace/src/demo.js",
+  };
   render(
     <ChatMessageView
       {...props}
+      onOpenWorkspaceFile={undefined}
       message={{
         id: "message",
         role: "assistant",
@@ -568,33 +578,10 @@ test("cloud upload stays observable beside the persistent local file tag", () =>
             output: {
               ok: true,
               status: "completed",
-              data: {
-                files: [
-                  {
-                    file_id: fileId,
-                    filename: "demo.js",
-                    title: "demo.js",
-                    media_type: "text/javascript",
-                    etag: `"${"b".repeat(32)}"`,
-                    updated: false,
-                  },
-                ],
-              },
+              data: { files: [file] },
             },
           },
-          {
-            type: "data-file",
-            id: fileId,
-            data: {
-              file_id: fileId,
-              filename: "demo.js",
-              title: "demo.js",
-              media_type: "text/javascript",
-              etag: `"${"b".repeat(32)}"`,
-              updated: false,
-              workspace_path: "src/demo.js",
-            },
-          },
+          { type: "data-file", id: fileId, data: file },
         ],
       }}
     />,
@@ -602,7 +589,7 @@ test("cloud upload stays observable beside the persistent local file tag", () =>
   expect(screen.getByRole("button", { name: /upload_artifacts\s*已完成/ })).toBeTruthy();
   expect(screen.getAllByText("demo.js")).toHaveLength(1);
   fireEvent.click(screen.getByRole("button", { name: "打开文件 demo.js" }));
-  expect(props.onOpenWorkspaceFile).toHaveBeenCalledWith("src/demo.js");
+  expect(props.onOpenFile).toHaveBeenCalledWith(fileId);
 });
 
 test("generated media stays observable beside one persistent file tag without a preview card", () => {

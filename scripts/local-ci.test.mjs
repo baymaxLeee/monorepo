@@ -296,8 +296,14 @@ test("chat app and service changes do not pull in unrelated consumers", () => {
 test("the chat stream contract selects chat producers and consumers instead of the whole repository", () => {
   const steps = codePlan("base-sha", ["schemas/streaming/chat-ui.ts"]);
   assert.ok(steps.some((step) => step[0] === "contracts"));
+  assert.ok(steps.some((step) => step[0] === "test-shared/agent-runtime"));
+  assert.ok(steps.some((step) => step[0] === "test-backend/runtime"));
   assert.ok(steps.some((step) => step[0] === "test-backend/chat"));
-  assert.ok(steps.some((step) => step[0] === "frontend-tests"));
+  assert.ok(
+    steps.some(
+      (step) => step[0] === "frontend-tests" && step.includes("desktop") && step.includes("@repo/ai-elements"),
+    ),
+  );
   assert.ok(!steps.some((step) => step[0] === "all-tests" || step[0] === "build"));
 });
 test("SQL sources and migrations verify checked-in sqlc output", () => {

@@ -1,8 +1,8 @@
 import { tool, type FlexibleSchema, type ToolExecutionOptions } from "ai";
 import { z } from "zod";
 
+import { publishedWorkspaceFileSchema } from "../../protocol/generated/chat-ui.js";
 import { defineAgentTool, withToolExposure } from "../core/manifest.js";
-import { publishedWorkspaceFileSchema } from "../publication/artifacts.js";
 
 export const imageResolutionSchema = z.enum(["1K", "1.5K", "2K"]);
 export const imageAspectRatioSchema = z.enum(["1:1", "4:3", "3:4", "16:9", "9:16", "3:2", "2:3", "21:9"]);
@@ -46,7 +46,6 @@ export const generateVideoInputSchema = z.object({
 
 export const generatedMediaFileSchema = publishedWorkspaceFileSchema.extend({
   size_bytes: z.number().int().nonnegative(),
-  workspace_path: z.string().min(1).max(4096),
 });
 
 export const generatedMediaOutputSchema = z.object({
@@ -105,7 +104,7 @@ export function createMediaToolManifests<CONTEXT extends Record<string, unknown>
       constraints: [
         "Preserve the user's prompt details and pass every user-designated image workspace_path in reference_paths in the intended order.",
         "Wait for the terminal tool result before answering.",
-        "The host presents the returned files automatically; use its workspace_path for dependent media generation.",
+        "Use each published workspace_path for dependent media generation and Markdown links in your answer.",
       ],
       parallelizable: false,
     },
@@ -149,7 +148,7 @@ export function createMediaToolManifests<CONTEXT extends Record<string, unknown>
       constraints: [
         "Preserve the user's prompt details and pass every user-designated image, video, and audio workspace_path in reference_paths. Keep order within each media type and reference them in the prompt as 图片1/视频1/音频1, etc.",
         "Do not create a storyboard approval workflow. Wait for the terminal tool result before answering.",
-        "The host presents the returned file automatically; use its workspace_path for dependent media generation.",
+        "Use the published workspace_path for dependent media generation and Markdown links in your answer.",
       ],
       parallelizable: false,
     },

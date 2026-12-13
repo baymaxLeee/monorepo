@@ -14,7 +14,7 @@ test("media manifests share one deferred durable contract and return one termina
     generateImages: async () => ({
       files: [
         {
-          file_id: "generated.png",
+          file_id: "a".repeat(32),
           filename: "generated.png",
           title: "generated.png",
           media_type: "image/png",

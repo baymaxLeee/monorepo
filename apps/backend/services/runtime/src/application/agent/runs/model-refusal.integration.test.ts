@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 
+import { chatMessageMetadataSchema } from "@repo/agent-runtime";
+
 import { closeSql, getSql } from "../../../infrastructure/persistence/index.js";
 import { createSession, listMessages } from "../../session-runtime.js";
-import { chatMessageMetadataSchema } from "../chat-ui-schema.js";
 import { ToolCatalog } from "../tools/catalog.js";
 import { createAgentRunResponse } from "./run.js";
 

@@ -13,7 +13,7 @@
 - [云端适配器](../../apps/backend/services/runtime/src/application/agent/adapters/cloud-sandbox.ts)提供二进制与文本读写及 `spawn`。`stdin: true` 返回可写的 `WritableStream<Uint8Array>`，只在所属进程存活时接受输入。
 - 首次需要工作区的 Bash 或文件工具自动导入当前会话 source；`refresh_session_sources` 只导入并返回本轮其他工具随后新增或更新的路径，并通过 `tool_search` 按需加载。
 - 根执行在其他成员退出后才冻结工作区。先停止写进程并取得按 path/size/SHA-256 排序的完整业务文件清单，再自动提交新增、修改和删除。修改追加同一 Asset 的不可变 revision；删除写 tombstone 并推进路径 generation；同路径重建产生新文件身份。watcher 不是完整性依据。
-- `upload_artifacts` 一次批量发布已经位于稳定工作区的完成文件；不承担草稿持久化边界。
+- `upload_artifacts` 批量发布用户需要的新文件或修改后的内容。生成媒体已经发布，内容没有变化时可直接用返回的路径写[正文文件链接](../ADR/chat-ui-protocol.md#91-文件身份与正文引用)。草稿随工作区持久化。
 - Plan mode 用 `write_file`/`apply_patch` 创建或修改 `*-plan.md`，CLI 生成场景仍可用 Bash，并在 `upload_artifacts` 批次中发布；Runtime 以 file id 标记 Plan。
 
 `bash`、`read_file`、`apply_patch`、`write_file` 和云端文件发布直接可见。[共享工具路由](../../packages/agent-runtime/src/tools/router.ts)始终注册 `tool_search`。延迟能力通过所选历史中成功的发现记录进入后续模型请求，仍受当前目录和执行策略限制。

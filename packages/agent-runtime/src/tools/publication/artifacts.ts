@@ -4,6 +4,7 @@ import { tool, type ToolExecutionOptions, type UIMessageChunk } from "ai";
 import { z } from "zod";
 
 import { canonicalDigest } from "../../protocol/canonical.js";
+import { publishedWorkspaceFileSchema } from "../../protocol/generated/chat-ui.js";
 import { defineAgentTool } from "../core/manifest.js";
 import {
   normalizeToolIssue,
@@ -13,16 +14,6 @@ import {
   toolPartial,
   type ToolEmission,
 } from "../core/outcome.js";
-
-export const publishedWorkspaceFileSchema = z.object({
-  file_id: z.string().length(32),
-  filename: z.string().min(1).max(255),
-  title: z.string().min(1).max(255),
-  media_type: z.string().min(1).max(255),
-  etag: z.string().regex(/^"[a-f0-9]{32}"$/),
-  updated: z.boolean(),
-  workspace_path: z.string().min(1).max(4096).optional(),
-});
 
 export type PublishedWorkspaceFile = z.infer<typeof publishedWorkspaceFileSchema>;
 
@@ -83,7 +74,7 @@ export function createUploadArtifactsTool<CONTEXT extends Record<string, unknown
     "upload_artifacts",
     tool<UploadArtifactsInput, ToolEmission<UploadedArtifacts>, CONTEXT>({
       description:
-        "Present completed workspace files in the conversation. Submit their paths in a single batch. Include only requested deliverables; leave drafts and intermediate files in the workspace.",
+        "Publish new or changed workspace deliverables in one batch. Exclude drafts, intermediate files and unchanged published results such as generated media. Link each returned workspace_path in your answer.",
       inputSchema: uploadArtifactsInputSchema,
       ...(options.contextSchema ? { contextSchema: options.contextSchema } : {}),
       execute: async (input, execution) => {
@@ -112,28 +103,40 @@ export function createUploadArtifactsTool<CONTEXT extends Record<string, unknown
   );
 }
 
-function publishedWorkspaceFile(value: unknown): PublishedWorkspaceFile | null {
-  const parsed = publishedWorkspaceFileSchema.safeParse(value);
-  return parsed.success ? parsed.data : null;
-}
-
-function projectedFiles(uiKind: unknown, outcome: unknown): unknown[] {
-  if (!outcome || typeof outcome !== "object" || Array.isArray(outcome)) return [];
-  const data = outcome as Record<string, unknown>;
-  if (uiKind === "artifact") return Array.isArray(data.files) ? data.files : [];
-  return [];
-}
-
 /** Rebuild the same published-file parts from a settled journal Call that the live stream emitted. */
 export function projectToolFiles(toolMetadata: unknown, output: unknown): PublishedWorkspaceFile[] {
-  if (!toolMetadata || typeof toolMetadata !== "object" || Array.isArray(toolMetadata)) return [];
-  const agent = (toolMetadata as Record<string, unknown>).agent;
-  if (!agent || typeof agent !== "object" || Array.isArray(agent)) return [];
-  const uiKind = (agent as Record<string, unknown>).uiKind;
-  return projectedFiles(uiKind, toolOutcomeData(output)).flatMap((value) => {
-    const file = publishedWorkspaceFile(value);
-    return file === null ? [] : [file];
+  if (!toolMetadata || typeof toolMetadata !== "object" || !("agent" in toolMetadata)) return [];
+  const { agent } = toolMetadata;
+  if (!agent || typeof agent !== "object" || !("uiKind" in agent) || agent.uiKind !== "artifact") return [];
+  const data = toolOutcomeData(output);
+  if (!data || typeof data !== "object" || !("files" in data) || !Array.isArray(data.files)) return [];
+  return data.files.flatMap((value) => {
+    const file = publishedWorkspaceFileSchema.safeParse(value);
+    return file.success ? [file.data] : [];
   });
+}
+
+/** All local producers identify the same workspace entry across tools and revisions. */
+export function localWorkspaceFile(input: {
+  root: string;
+  path: string;
+  sha256: string;
+  updated: boolean;
+  mediaType?: string;
+}): PublishedWorkspaceFile | undefined {
+  if (!isAbsolute(input.path)) return;
+  const path = relative(input.root, input.path);
+  if (!path || path === ".." || path.startsWith("../") || isAbsolute(path)) return;
+  const filename = basename(path);
+  return publishedWorkspaceFileSchema.safeParse({
+    file_id: canonicalDigest([input.root, path]).slice(0, 32),
+    filename,
+    title: filename,
+    media_type: input.mediaType ?? workspaceMediaType(filename),
+    workspace_path: path,
+    etag: `"${input.sha256.slice(0, 32)}"`,
+    updated: input.updated,
+  }).data;
 }
 
 const committedWrite = z.object({
@@ -153,21 +156,14 @@ function localWriteFiles(root: string, name: string, output: unknown): Published
         : [];
   return changes.flatMap((change) => {
     const parsed = committedWrite.safeParse(change);
-    if (!parsed.success || !isAbsolute(parsed.data.path)) return [];
-    const path = relative(root, parsed.data.path);
-    if (!path || path === ".." || path.startsWith("../") || isAbsolute(path)) return [];
-    const filename = basename(path);
-    return [
-      {
-        file_id: canonicalDigest([root, path]).slice(0, 32),
-        filename,
-        title: filename,
-        media_type: workspaceMediaType(filename),
-        workspace_path: path,
-        etag: `"${parsed.data.sha256.slice(0, 32)}"`,
-        updated: parsed.data.created === false || parsed.data.before_sha256 !== undefined,
-      },
-    ];
+    if (!parsed.success) return [];
+    const file = localWorkspaceFile({
+      root,
+      path: parsed.data.path,
+      sha256: parsed.data.sha256,
+      updated: parsed.data.created === false || parsed.data.before_sha256 !== undefined,
+    });
+    return file ? [file] : [];
   });
 }
 

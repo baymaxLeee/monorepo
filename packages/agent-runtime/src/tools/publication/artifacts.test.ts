@@ -132,3 +132,21 @@ test("Desktop write projection requires an in-workspace committed revision", () 
     etag: `"${"b".repeat(32)}"`,
   });
 });
+
+test("only committed artifact rows with a workspace path enter file parts, including partial batches", () => {
+  const { workspace_path: _, ...incomplete } = published;
+  const chunk = {
+    type: "tool-output-available" as const,
+    toolCallId: "publish",
+    toolMetadata: { agent: { uiKind: "artifact" } },
+    output: {
+      ok: false,
+      status: "partial",
+      data: { files: [incomplete, { ...published, size_bytes: 7 }] },
+      error: { code: "missing", message: "file missing", retryable: false },
+    },
+  };
+  assert.deepEqual(fileDataChunks(chunk), [{ type: "data-file", id: published.file_id, data: published }]);
+  assert.deepEqual(fileDataChunks({ ...chunk, preliminary: true }), []);
+  assert.deepEqual(fileDataChunks({ ...chunk, output: { ...chunk.output, status: "failed" } }), []);
+});

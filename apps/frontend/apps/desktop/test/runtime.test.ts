@@ -1838,6 +1838,65 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     expect(fetchMock.mock.calls[0]?.[1]?.signal).toBeDefined();
   });
 
+  it("editing generated media keeps the same file identity in the live Turn and restored conversation", async () => {
+    const original = '<svg width="20"/>';
+    const edited = '<svg width="40"/>';
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(original));
+    const events: DesktopEvent[] = [];
+    let step = 0;
+    let path = "";
+    const f = await fixture(
+      async (request) => {
+        function call(toolName: string, input: object) {
+          return reply([{ type: "tool-call", toolName, toolCallId: "call-" + step, input: JSON.stringify(input) }]);
+        }
+        switch (++step) {
+          case 1:
+            return call("tool_search", { query: "generate_images" });
+          case 2:
+            return call("generate_images", {
+              prompts: ["icon"],
+              resolution: "1K",
+              aspect_ratio: "1:1",
+              reference_paths: [],
+            });
+          case 3:
+            path = JSON.stringify(request.options.prompt).match(/"workspace_path":"([^"]*icon\.svg)"/)?.[1] ?? "";
+            return call("read_file", { path });
+          case 4:
+            return call("write_file", {
+              path,
+              content: edited,
+              mode: "overwrite",
+              expected_sha256: createHash("sha256").update(original).digest("hex"),
+            });
+          default:
+            return reply(text());
+        }
+      },
+      {
+        emit: (event) => events.push(event),
+        media: async () => ({
+          kind: "image",
+          files: [{ filename: "icon.svg", mediaType: "image/svg+xml", url: "https://example.com/icon.svg" }],
+          count: 1,
+          failed: 0,
+        }),
+      },
+    );
+    await f.runtime.send(f.sessionSnapshot.id, user("生成并编辑图标"), randomUUID());
+    const completed = await done(f.runtime, f.sessionSnapshot.id);
+    expect(completed.status).toBe("idle");
+    expect(await readFile(join(completed.workspace, path), "utf8")).toBe(edited);
+    const live = events.flatMap((event) =>
+      event.type === "stream" && event.chunk?.type === "data-file" ? [event.chunk] : [],
+    );
+    expect(live).toHaveLength(2);
+    expect(live[1]?.id).toBe(live[0]?.id);
+    expect(live[1]?.data).toMatchObject({ workspace_path: path, updated: true, media_type: "image/svg+xml" });
+    expect(completed.messages.flatMap((m) => m.parts).filter((p) => p.type === "data-file")).toEqual([live[1]]);
+  });
+
   it("exposes ask_user on every root turn and resumes from a validated answer", async () => {
     const requests: InferenceRequest[] = [];
     const f = await fixture(async (request) => {

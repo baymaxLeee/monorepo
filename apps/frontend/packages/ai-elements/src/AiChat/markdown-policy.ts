@@ -1,38 +1,19 @@
 import { harden } from "rehype-harden";
 import { defaultRehypePlugins, type StreamdownProps, type StreamdownTranslations } from "streamdown";
 
-type MarkdownTree = Parameters<ReturnType<typeof harden>>[0];
+// Uploads and generated media use the authenticated file viewer. Markdown
+// must not initiate image requests.
+export const markdownSanitizePlugins = [defaultRehypePlugins.raw, defaultRehypePlugins.sanitize];
+export const markdownUrlPolicy = {
+  allowedImagePrefixes: [],
+  allowDataImages: false,
+  allowedLinkPrefixes: ["*"],
+  allowedProtocols: ["https", "http", "mailto"],
+};
 
-// harden normalizes both relative and absolute file links to a leading slash.
-function markAbsoluteFileLinks() {
-  function visit(node: MarkdownTree | MarkdownTree["children"][number]) {
-    if (node.type === "element" && node.tagName === "a") {
-      const href = node.properties.href;
-      if (typeof href === "string" && href.startsWith("/") && !href.startsWith("//")) {
-        node.properties.dataAbsoluteFilePath = true;
-      }
-    }
-    if ("children" in node) node.children.forEach(visit);
-  }
-  return visit;
-}
-
-// Model-generated images must not make ambient network requests. Uploaded and
-// generated media use the authenticated Artifact/file-part path instead.
-export const markdownRehypePlugins = [
-  defaultRehypePlugins.raw,
-  defaultRehypePlugins.sanitize,
-  markAbsoluteFileLinks,
-  [
-    harden,
-    {
-      allowedImagePrefixes: [],
-      allowDataImages: false,
-      allowedLinkPrefixes: ["*"],
-      allowedProtocols: ["https", "http", "mailto"],
-    },
-  ],
-] satisfies NonNullable<StreamdownProps["rehypePlugins"]>;
+export const markdownRehypePlugins = [...markdownSanitizePlugins, [harden, markdownUrlPolicy]] satisfies NonNullable<
+  StreamdownProps["rehypePlugins"]
+>;
 
 export const markdownTranslations = {
   copyCode: "复制代码",

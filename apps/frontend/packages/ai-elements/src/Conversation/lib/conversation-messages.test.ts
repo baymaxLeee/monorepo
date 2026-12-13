@@ -1,7 +1,25 @@
 import { type ConversationMessage } from "@repo/api/chat";
 import { expect, test } from "vitest";
 
-import { validateConversationMessages } from "./conversation-messages";
+import { validateChatMessages, validateConversationMessages } from "./conversation-messages";
+
+test("hydration requires a workspace path and refuses tool-private data on the public file part", async () => {
+  const id = "a".repeat(32);
+  const data = {
+    file_id: id,
+    filename: "one.png",
+    title: "One",
+    media_type: "image/png",
+    etag: '"' + id + '"',
+    updated: false,
+  };
+  const read = (file: object) =>
+    validateChatMessages([{ id: "turn", role: "assistant", parts: [{ type: "data-file", id, data: file }] }]);
+  const valid = { ...data, workspace_path: "generated-media/one.png" };
+  await expect(read(valid)).resolves.toMatchObject([{ parts: [{ data: valid }] }]);
+  await expect(read(data)).rejects.toThrow("会话消息格式校验失败");
+  await expect(read({ ...valid, url: "https://example.com/private" })).rejects.toThrow("会话消息格式校验失败");
+});
 
 test("hydration accepts empty history and native user or assistant messages without metadata", async () => {
   expect(await validateConversationMessages([])).toEqual([]);

@@ -1,5 +1,7 @@
 import {
   canonicalDigest,
+  chatDataPartSchemas,
+  chatMessageMetadataSchema,
   TurnAbortError,
   RuntimeTurnAttemptOwnershipConflictError,
   SessionUIStream,
@@ -42,7 +44,6 @@ import {
   runtimeSession,
   submitSessionInteractionResponse,
 } from "../../session-runtime.js";
-import { chatDataSchemas, chatMessageMetadataSchema } from "../chat-ui-schema.js";
 import {
   activatedSkillNameFromParts,
   authorizedUserFilePart,
@@ -330,7 +331,7 @@ export async function createAgentRunResponse(
   const uiMessages = await validateUIMessages<AnyUIMessage>({
     messages: uiMessagesInput,
     metadataSchema: chatMessageMetadataSchema.optional(),
-    dataSchemas: chatDataSchemas,
+    dataSchemas: chatDataPartSchemas,
   });
   const latestMessage = uiMessages.at(-1);
   if (!latestMessage) {

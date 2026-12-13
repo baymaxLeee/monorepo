@@ -46,7 +46,7 @@ export {
 export { buildAgentToolRouter, createPortableToolRegistry } from "./tools/core/catalog.js";
 export type { AgentToolManifest } from "./tools/core/types.js";
 export { ToolBlockedError, isToolOutcome, toolOutcomeData } from "./tools/core/outcome.js";
-export { createUploadArtifactsTool, workspaceMediaType } from "./tools/publication/artifacts.js";
+export { createUploadArtifactsTool, localWorkspaceFile, workspaceMediaType } from "./tools/publication/artifacts.js";
 export type { SkillFileResource, SkillSource, SkillSourceEntry } from "./tools/skills/loader.js";
 export type { AgentToolPort } from "./tools/delegation/agent-tools.js";
 export {
@@ -64,6 +64,7 @@ export {
   type GeneratedMediaOutput,
 } from "./tools/media/media.js";
 export { canonicalDigest } from "./protocol/canonical.js";
+export { chatDataPartSchemas, chatMessageMetadataSchema } from "./protocol/generated/chat-ui.js";
 export type {
   AppendCommitResult,
   RuntimeSessionStore,

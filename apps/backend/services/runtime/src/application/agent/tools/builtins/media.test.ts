@@ -9,11 +9,11 @@ test("generated media downloads into the active sandbox and enters the artifact 
   const calls: string[] = [];
   let written = Buffer.alloc(0);
   const published = {
-    file_id: "file-id",
+    file_id: "a".repeat(32),
     filename: "generated.png",
     title: "generated.png",
     media_type: "image/png",
-    etag: '"etag"',
+    etag: `"${"b".repeat(32)}"`,
     updated: false,
     workspace_path: "/workspace/generated-media/task/generated.png",
   };

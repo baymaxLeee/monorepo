@@ -57,6 +57,7 @@ catalog:
   "@tiptap/react": 3.35.2
   "@tiptap/starter-kit": 3.35.2
   "@tiptap/suggestion": 3.35.2
+  "@types/hast": ^3.0.5
   "@types/react": ^19.3.0
   "@types/react-dom": ^19.3.0
   "@typescript/native": npm:typescript@7.0.2
@@ -83,11 +84,15 @@ catalog:
   react-router-dom: ^7.18.1
   recharts: ^3.10.1
   rehype-harden: ^1.1.8
+  remark-parse: ^11.0.0
+  remark-rehype: ^11.1.2
+  remend: 1.4.0
   shadcn: ^4.23.1
   shiki: ^4.5.0
   streamdown: ^2.7.1
   tailwindcss: ^4.1.0
   typescript: ^5.4.0
+  unified: ^11.0.5
   vite: ^8.0.0
   vitest: 5.0.5
   workflow: 5.8.0

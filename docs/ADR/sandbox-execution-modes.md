@@ -302,7 +302,7 @@ approval 与 sandbox 独立：普通批准仍在当前 OS 策略中执行；审�
 ### 文件、进程与恢复
 
 - Agent 直接操作授权目录，例如用户目录下的 `demo.js`；编辑器打开同一文件，不要求上传 Storage 或维护一份云端副本。
-- 本地 file tag 的 `file_id` 是会话内稳定引用，正文 part 仅保存授权工作区相对路径和 ETag；点击后仍通过受限文件 helper 读取。云端 file tag 使用 Runtime 文件身份，不暴露 sandbox 临时路径。两者共享 `data-file` 显示契约，但不共享文件字节或文件 ID 命名空间。
+- Desktop 的媒体生成、`write_file` 和 `apply_patch` 都由[同一函数](../../packages/agent-runtime/src/tools/publication/artifacts.ts)按工作区根和相对路径确定文件 ID，写入摘要确定 ETag。正文点击仍通过受限文件 helper 读取。Cloud 使用 Runtime 文件 ID 和稳定工作区路径。两端按[同一协议](../../schemas/streaming/chat-uimessage-stream.md#file-identity-and-placement)提供文件引用，各自管理权限、文件字节和 ID 命名空间。
 - 本地运行时保存会话、工具结果和必要执行记录；控制数据放在应用受保护目录，避免被 Agent 作为普通工作文件修改。
 - Turn 结束清理其拥有的命令、终端句柄和子进程，不删除用户目录，也不要求退出整个本地 Agent 服务。后续 Turn 取得新的 terminal service；用户自行启动的其他进程不属于清理对象。
 - 显式 Stop 取消本次执行并清理受管理的子孙进程；窗口关闭、应用退出和后台运行的产品行为须明确，不能让脱离父进程的任务成为无主进程。
@@ -500,7 +500,7 @@ Runtime server 数据库按 [Session Runtime 的绿地模型](session-runtime.md
 
 云端 [Cloud Kernel host](../../apps/backend/services/runtime/src/application/agent/runs/cloud-kernel-host.ts) 通过 [RunSandbox adapter](../../apps/backend/services/runtime/src/application/agent/adapters/cloud-sandbox.ts) 使用 [Runtime Sandbox Engine](../../apps/backend/services/runtime/src/sandbox/engine.ts)。shared [`driveKernel`](../../packages/agent-runtime/src/execution/core/kernel-host.ts) 独占 ModelRun、Call、Interaction 与 next-action 语义；Cloud 只执行已 claim 的 effect。controller 按 Session 命名物理 guest，按 attempt/generation 管理执行权、期限、finalization 和回收。
 
-云端代码使用稳定路径恢复、warm inventory/Storage 对账、静止文件清单、新增/修改/删除自动提交、内容与路径 generation fencing，以及成员退出、工作区分离、最终写回和崩溃后的对账回收。`upload_artifacts` 只承担显式 publication 和正文引用；workspace persistence 不依赖 publication，内部 occurrence 也不进入 shared/public file contract。
+云端代码使用稳定路径恢复、warm inventory/Storage 对账、静止文件清单、新增/修改/删除自动提交、内容与路径 generation fencing，以及成员退出、工作区分离、最终写回和崩溃后的对账回收。`upload_artifacts` 批量发布用户需要的新文件或修改后的内容。生成媒体由生成工具发布，内容没有变化时直接引用返回路径。工作区持久化独立于显式发布。每次调用的 occurrence 只记录内部来源，内容相同的保存沿用原 revision。
 
 活跃 run 的在线编辑中，Sandbox guest 先阻止新命令并短暂等待已准入命令结束，再授予带操作 token 的工作区写屏障；Runtime 在屏障内核对磁盘摘要与编辑器 etag，将新字节原子替换到同一路径，再提交 Storage revision 和 Runtime 当前引用。业务提交失败时恢复原字节；无法恢复时保留屏障，使用同一幂等操作重试，不能开放分叉工作区。等待预算耗尽、恢复/收尾状态或其他编辑仍返回 `workspace_busy`，前端保留草稿后重试。每个受控模型 step 对账文件 etag；通知不是事实源。
 
