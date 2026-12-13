@@ -541,34 +541,27 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
     }
 
     const previous = await readView(sql, context, session.incarnation, position);
-    const { view, tables, responseOwner } = projectSessionCommit(
+    const { view, tables, admissionOwner } = projectSessionCommit(
       sessionId,
       previous,
       commit.line,
       turnAttempt?.type === "checkpoint" ? turnAttempt.checkpoint : undefined,
     );
-    if (responseOwner) {
-      const { turnId, liveEpoch } = responseOwner;
+    if (admissionOwner) {
+      const { turnId } = admissionOwner;
       const [lease] = await sql<
         { attempt_epoch: string }[]
       >`SELECT attempt_epoch FROM session_turn_leases WHERE session_id=${sessionId} AND turn_id=${turnId} AND expires_at>clock_timestamp() FOR UPDATE`;
       const [owner] = await sql<
         { attempt_epoch: string; status: string }[]
       >`SELECT attempt_epoch,status FROM session_turn_attempts WHERE session_id=${sessionId} AND turn_id=${turnId} ORDER BY attempt_epoch DESC LIMIT 1 FOR UPDATE`;
-      if (
-        !owner ||
-        !["running", "waiting"].includes(owner.status) ||
-        (liveEpoch !== undefined &&
-          (owner.status !== "running" ||
-            Number(owner.attempt_epoch) !== liveEpoch ||
-            Number(lease?.attempt_epoch) !== liveEpoch))
-      ) {
-        throw new RuntimeTurnAttemptOwnershipConflictError(
-          sessionId,
-          { turnId, attemptEpoch: liveEpoch ?? Number(owner?.attempt_epoch) },
-          "active-write",
-        );
-      }
+      admissionOwner.assertCurrent(
+        owner && {
+          status: owner.status,
+          attemptEpoch: Number(owner.attempt_epoch),
+          live: lease?.attempt_epoch === owner.attempt_epoch,
+        },
+      );
     }
     await sql`
         INSERT INTO session_commits (session_id, position, commit_id, digest, line_json, committed_at)

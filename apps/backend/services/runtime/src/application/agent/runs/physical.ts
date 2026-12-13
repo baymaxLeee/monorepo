@@ -551,25 +551,33 @@ export async function settleInterruptedTurnRecovery(
 export async function getAgentRunById(runId: string, sessionId?: string) {
   const filters = [eq(sessionTurns.id, runId)];
   if (sessionId !== undefined) filters.push(eq(sessionTurns.sessionId, sessionId));
-  const [turn] = await getDb()
-    .select()
+  const [run] = await getDb()
+    .select({
+      id: sessionTurns.id,
+      sessionId: sessionTurns.sessionId,
+      turnStatus: sessionTurns.status,
+      outcome: sessionTurns.outcome,
+      startedAt: sessionTurns.startedAt,
+      endedAt: sessionTurns.endedAt,
+      attemptEpoch: sessionTurnAttempts.attemptEpoch,
+      attemptStatus: sessionTurnAttempts.status,
+    })
     .from(sessionTurns)
+    .leftJoin(
+      sessionTurnAttempts,
+      and(eq(sessionTurnAttempts.sessionId, sessionTurns.sessionId), eq(sessionTurnAttempts.turnId, sessionTurns.id)),
+    )
     .where(and(...filters))
-    .limit(1);
-  if (!turn) return null;
-  const [attempt] = await getDb()
-    .select()
-    .from(sessionTurnAttempts)
-    .where(and(eq(sessionTurnAttempts.sessionId, turn.sessionId), eq(sessionTurnAttempts.turnId, turn.id)))
     .orderBy(desc(sessionTurnAttempts.attemptEpoch))
     .limit(1);
+  if (!run) return null;
   return {
-    id: turn.id,
-    sessionId: turn.sessionId,
-    status: turn.status === "running" ? (attempt?.status ?? "running") : (turn.outcome ?? "failed"),
-    attemptEpoch: attempt?.attemptEpoch ?? 0n,
-    startedAt: turn.startedAt.toISOString(),
-    completedAt: turn.endedAt?.toISOString() ?? null,
+    id: run.id,
+    sessionId: run.sessionId,
+    status: run.turnStatus === "running" ? (run.attemptStatus ?? "running") : (run.outcome ?? "failed"),
+    attemptEpoch: run.attemptEpoch ?? 0n,
+    startedAt: run.startedAt.toISOString(),
+    completedAt: run.endedAt?.toISOString() ?? null,
   };
 }
 

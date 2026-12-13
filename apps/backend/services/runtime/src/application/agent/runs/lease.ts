@@ -22,7 +22,6 @@ const controllers = new Map<
 >();
 const CANCELLATION_POLL_MS = 1_000;
 const CANCELLATION_WAIT_MS = 30_000;
-const TERMINAL_RUN_STATUSES = new Set(["completed", "failed", "cancelled", "interrupted"]);
 
 export function registerRunController(token: RunLeaseToken): AbortSignal {
   const runId = token.runId;
@@ -101,10 +100,10 @@ export async function releaseRun(token: RunLeaseToken): Promise<void> {
   }
 }
 
-export async function cancelRun(sessionId: string, runId: string): Promise<boolean> {
+export async function cancelRun(sessionId: string, runId: string) {
   const target = await requestAgentRunCancellation(sessionId, runId);
-  if (target === "missing") return false;
-  if (target === "terminal") return true;
+  if (target === "missing") return null;
+  if (target === "terminal") return getAgentRunById(runId, sessionId);
   const deadline = Date.now() + CANCELLATION_WAIT_MS;
   while (Date.now() < deadline) {
     const active = controllers.get(runId);
@@ -125,8 +124,9 @@ export async function cancelRun(sessionId: string, runId: string): Promise<boole
       continue;
     }
     const current = await getAgentRunById(runId, sessionId);
-    if (!current || TERMINAL_RUN_STATUSES.has(current.status)) return true;
+    // An interrupted attempt can still have an unsettled logical Turn.
+    if (!current || current.completedAt !== null) return current;
     await delay(CANCELLATION_POLL_MS);
   }
-  return false;
+  return getAgentRunById(runId, sessionId);
 }

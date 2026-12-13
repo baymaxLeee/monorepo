@@ -16,7 +16,7 @@ import {
 import type { TurnCapabilities } from "../../../application/agent/runs/capabilities.js";
 import { delegatedTreeStream } from "../../../application/agent/runs/delegation.js";
 import type { ToolCatalog } from "../../../application/agent/tools/catalog.js";
-import { RequestError } from "../../../application/errors.js";
+import { NotFoundError, RequestError } from "../../../application/errors.js";
 import { callSessionAppTool } from "../../../application/mcp-app-call.js";
 import { mediaCapabilitiesSchema, providerCapabilitySchema } from "../../../infrastructure/provider/capability.js";
 
@@ -262,10 +262,9 @@ export function createAgentsRoutes(dependencies: { toolCatalog: ToolCatalog }) {
     "/:sessionId/agents/runs/:runId/cancel",
     defineHandler({ param: runParamSchema })(async (c, { param }) => {
       const { sessionId, runId } = param;
-      await getAgentRunTrace(sessionId, runId);
-      const cancelled = await cancelRun(sessionId, runId);
-      const run = await getAgentRunTrace(sessionId, runId);
-      return c.json({ cancelled, status: run.status });
+      const run = await cancelRun(sessionId, runId);
+      if (!run) throw new NotFoundError("agent run not found");
+      return c.json({ cancelled: run.completedAt !== null, status: run.status });
     }),
   );
 

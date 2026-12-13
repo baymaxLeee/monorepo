@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { after, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -18,7 +19,8 @@ import {
   transition,
 } from "@repo/agent-runtime/testing";
 
-import { cancelRun } from "../../application/agent/runs/lease.js";
+import { createAgentsRoutes } from "../../api/http/routes/agents.js";
+import { cancelRun, registerRunController, releaseRun } from "../../application/agent/runs/lease.js";
 import { releaseRunLease } from "../../application/agent/runs/ownership.js";
 import {
   bootCloudTurn,
@@ -32,6 +34,7 @@ import {
   persistTurnRecoveryBoundary,
   readAgentRunPluginSnapshot,
   requestAgentRunCancellation,
+  settleInterruptedTurnRecovery,
   settleSessionTurnAttempt,
 } from "../../application/agent/runs/physical.js";
 import { resumeClaimedAgentRun } from "../../application/agent/runs/run.js";
@@ -40,6 +43,7 @@ import {
   reconcileSandboxExecutions,
   type SandboxExecutionReconcilerDependencies,
 } from "../../application/agent/runs/sandbox-executions.js";
+import { acceptAgentRunInput } from "../../application/agent/runs/steering.js";
 import { ToolCatalog } from "../../application/agent/tools/catalog.js";
 import { coordinateCloudWorkspaceUserEdit } from "../../application/cloud-workspace-edit.js";
 import { trackModelRunSettings } from "../../application/model-run-settings.js";
@@ -527,17 +531,13 @@ test(
         settings: { providerId: "provider", model: "model", authorizationMode: "ask-for-approval" },
       });
       const session = new StoredRuntimeSession(sessionId, new PostgresRuntimeSessionJournal());
-      await session.transition({ at: new Date().toISOString(), commitId: "initial" }, (view) =>
-        admitAndReceive(view, {
-          turnId: "turn",
-          delivery: { deliveryId: "initial", parts: [{ kind: "text", text: "first" }] },
-        }),
-      );
+      const claim = await claimSessionTurn(submission(await getSessionRecord(sessionId)));
+      assert.ok("token" in claim);
       assert.equal((await reader.next()).value?.facts[0]?.type, "session.started");
       const pending = reader.next();
       await session.transition({ at: new Date().toISOString(), commitId: "input" }, (view) =>
         SessionCommands.admitTurnInput(view, {
-          turnId: "turn",
+          turnId: claim.token.runId,
           deliveryId: "followup",
           mode: "follow-up",
           principal: { type: "user", id: "user" },
@@ -1030,7 +1030,7 @@ for (const timing of ["after claim", "during renewal"] as const)
           await requestAgentRunCancellation(sessionId, token.runId);
           await resumeClaimedAgentRun(claimed, new ToolCatalog());
         } else {
-          let cancellation: Promise<boolean> | undefined;
+          let cancellation: ReturnType<typeof cancelRun> | undefined;
           t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
             cancellation = cancelRun(sessionId, token.runId);
             const signal = init.signal;
@@ -1041,7 +1041,7 @@ for (const timing of ["after claim", "during renewal"] as const)
             });
           });
           await resumeClaimedAgentRun(claimed, new ToolCatalog());
-          assert.equal(await cancellation, true);
+          assert.equal((await cancellation)?.status, "cancelled");
         }
         const saved = await latestTurnRecoveryBoundary(sessionId, token.runId);
         assert.equal(saved.workspaceDigest, point.workspaceDigest);
@@ -1059,6 +1059,122 @@ for (const timing of ["after claim", "during renewal"] as const)
       }
     },
   );
+
+test(
+  "Stop waits for the logical Turn across interrupted attempt cleanup",
+  { skip: !enabled, timeout: 10000 },
+  async () => {
+    const sessionId = randomUUID();
+    const journal = new PostgresRuntimeSessionJournal();
+    await journal.createSession({
+      sessionId,
+      settings: { providerId: "provider", model: "model", authorizationMode: "ask-for-approval" },
+    });
+    const claim = await claimSessionTurn(submission(await getSessionRecord(sessionId)));
+    assert.ok("token" in claim);
+    const { token } = claim;
+    try {
+      const routes = createAgentsRoutes({ toolCatalog: new ToolCatalog() });
+      const signal = registerRunController(token);
+      const requested = once(signal, "abort");
+      const response = routes.request(`/${sessionId}/agents/runs/${token.runId}/cancel`, { method: "POST" });
+      await requested;
+      await getSql()`UPDATE session_turn_leases SET expires_at=clock_timestamp() WHERE session_id=${sessionId}`;
+      const interrupted = await claimCloudTurnRecovery(token.runId);
+      assert.ok(interrupted?.state === "interrupted");
+      await releaseRun(token);
+      // The physical owner has exited, but the recovery worker has yet to commit turn.settled.
+      await delay(200);
+      await settleInterruptedTurnRecovery(interrupted);
+      assert.deepEqual(await (await response).json(), { cancelled: true, status: "cancelled" });
+    } finally {
+      await releaseRun(token);
+      await getSql()`DELETE FROM sessions WHERE id=${sessionId}`;
+    }
+  },
+);
+
+test(
+  "Stop reports an unconfirmed timeout and only targets the specified Session",
+  { skip: !enabled, timeout: 10000 },
+  async (t) => {
+    const sessionId = randomUUID();
+    const journal = new PostgresRuntimeSessionJournal();
+    await journal.createSession({
+      sessionId,
+      settings: { providerId: "provider", model: "model", authorizationMode: "ask-for-approval" },
+    });
+    try {
+      const claim = await claimSessionTurn(submission(await getSessionRecord(sessionId)));
+      assert.ok("token" in claim);
+      const { token } = claim;
+      assert.equal(await cancelRun(randomUUID(), token.runId), null);
+      const routes = createAgentsRoutes({ toolCatalog: new ToolCatalog() });
+      const stop = () => routes.request(`/${sessionId}/agents/runs/${token.runId}/cancel`, { method: "POST" });
+      const signal = registerRunController(token);
+      try {
+        t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+        const requested = once(signal, "abort");
+        const response = stop();
+        await requested;
+        t.mock.timers.tick(30_001);
+        assert.deepEqual(await (await response).json(), { cancelled: false, status: "cancelling" });
+        assert.equal((await journal.load(sessionId)).view.turns[token.runId]?.status, "running");
+      } finally {
+        t.mock.timers.reset();
+        await releaseRun(token);
+      }
+      assert.deepEqual(await (await stop()).json(), { cancelled: true, status: "cancelled" });
+      const position = (await journal.load(sessionId)).position;
+      assert.deepEqual(await (await stop()).json(), { cancelled: true, status: "cancelled" });
+      assert.equal((await journal.load(sessionId)).position, position);
+    } finally {
+      await getSql()`DELETE FROM sessions WHERE id=${sessionId}`;
+    }
+  },
+);
+
+test("Stop closes new Turn input admission without losing earlier receipts", { skip: !enabled }, async () => {
+  const sessionId = randomUUID();
+  const journal = new PostgresRuntimeSessionJournal();
+  await journal.createSession({
+    sessionId,
+    settings: { providerId: "provider", model: "model", authorizationMode: "ask-for-approval" },
+  });
+  try {
+    const claim = await claimSessionTurn(submission(await getSessionRecord(sessionId)));
+    assert.ok("token" in claim);
+    const { token } = claim;
+    const submit = (clientMessageId: string, mode: "follow-up" | "next-turn" = "follow-up", text = "more") =>
+      acceptAgentRunInput({
+        sessionId,
+        runId: token.runId,
+        principalId: "user",
+        clientMessageId,
+        mode,
+        parts: [{ type: "text", text }],
+      });
+    const first = await submit("before-stop");
+    assert.equal(first.state, "accepted");
+    const before = await journal.load(sessionId);
+    await requestAgentRunCancellation(sessionId, token.runId);
+    for (const mode of ["follow-up", "next-turn"] as const) {
+      await assert.rejects(submit("after-stop-" + mode, mode), {
+        statusCode: 409,
+        code: "agent_run_not_accepting_input",
+      });
+    }
+    assert.deepEqual(await submit("before-stop"), first);
+    await assert.rejects(submit("before-stop", "follow-up", "different"), { code: "run_input_id_conflict" });
+    assert.equal((await journal.load(sessionId)).position, before.position);
+    await settleSessionTurnAttempt(token, { status: "cancelled", reason: "stop" });
+    assert.equal((await submit("before-stop")).state, "not_delivered");
+    await assert.rejects(submit("after-settlement"), { code: "agent_run_not_accepting_input" });
+    assert.equal((await journal.load(sessionId)).view.turns[token.runId]?.outcome, "cancelled");
+  } finally {
+    await getSql()`DELETE FROM sessions WHERE id=${sessionId}`;
+  }
+});
 
 for (const state of ["running", "parked", "terminal"] as const)
   test("PostgreSQL cancellation and ownership handoff at " + state, { skip: !enabled }, async () => {

@@ -312,9 +312,9 @@ Runtime 不保存 active run 的累计原生 SSE。`GET /conversations/{id}/stre
 
 ### 11.2 显式停止
 
-显式停止先断开本地读取，再核实活动执行身份并请求取消。服务端校验归属并将取消传播给执行者，客户端重新读取已提交状态确认结果。迟到的取消不能影响后续 Turn。
+[会话控制器](../../apps/frontend/packages/ai-elements/src/Conversation/hooks/useConversationChat.ts)在停止请求返回前忽略重复点击。浏览器先等待 `chat.stop()` 结束接收，再核对会话的 `active_run_id`。POST 已被认领、响应头尚未到达时，详情提供目标身份。已有目标时只取消匹配的 Turn。目标已结束时直接同步详情。已有下一轮时，重新订阅该轮的流。
 
-浏览器先 await `chat.stop()` 结束接收，再读取会话权威 `active_run_id`，优先取消该 run并刷新确认；这覆盖 POST 已被 claim、但响应头尚未到达浏览器的窗口。取消接口失败时明确提示“停止未确认”，保留可重试取消/查询入口，不把本地断流当作服务器已停止。
+取消回执的 `cancelled` 表示服务端是否已确认目标 Turn 结束。未确认或请求失败时显示“停止未确认”，保留重试入口和现有消息。确认后重新读取持久化结果，展示实际结局。此时读取失败只提示重新同步消息。执行权与提交顺序见[交互恢复](session-runtime.md#messages-查询与交互恢复)。
 
 ### 11.3 错误与完成刷新
 

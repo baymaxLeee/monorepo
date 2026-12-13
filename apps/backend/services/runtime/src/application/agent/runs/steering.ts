@@ -1,4 +1,9 @@
-import { turnInputs, SessionCommands, type UserPart } from "@repo/agent-runtime";
+import {
+  RuntimeTurnAttemptOwnershipConflictError,
+  turnInputs,
+  SessionCommands,
+  type UserPart,
+} from "@repo/agent-runtime";
 import type { Experimental_SteeringMessageUIPart } from "ai";
 
 import { ConflictError, NotFoundError } from "../../errors.js";
@@ -30,6 +35,10 @@ function toUserParts(sessionId: string, parts: Experimental_SteeringMessageUIPar
   });
 }
 
+function runClosedToInput() {
+  return new ConflictError("agent run no longer accepts input", "agent_run_not_accepting_input");
+}
+
 export async function acceptAgentRunInput(
   input: {
     sessionId: string;
@@ -47,13 +56,11 @@ export async function acceptAgentRunInput(
   );
   const parts = toUserParts(input.sessionId, authorized);
   const session = runtimeSession(input.sessionId);
-  const result = await session.transition(
-    { at: new Date().toISOString(), commitId: `${input.clientMessageId}:admitted` },
-    (view) => {
+  const result = await session
+    .transition({ at: new Date().toISOString(), commitId: `${input.clientMessageId}:admitted` }, (view) => {
       const turn = view.turns[input.runId];
       if (!turn) throw new NotFoundError("agent run not found");
-      if (!view.deliveries[input.clientMessageId] && turn.status !== "running")
-        throw new ConflictError("agent run no longer accepts input", "agent_run_not_accepting_input");
+      if (!view.deliveries[input.clientMessageId] && turn.status !== "running") throw runClosedToInput();
       try {
         return SessionCommands.admitTurnInput(view, {
           turnId: input.runId,
@@ -67,8 +74,11 @@ export async function acceptAgentRunInput(
           throw new ConflictError("run input id is already bound to another command", "run_input_id_conflict");
         throw error;
       }
-    },
-  );
+    })
+    .catch((error: unknown) => {
+      if (error instanceof RuntimeTurnAttemptOwnershipConflictError) throw runClosedToInput();
+      throw error;
+    });
   const projection = "projection" in result ? result.projection : await session.load();
   return inputViews(input.runId, projection.view).find((row) => row.clientMessageId === input.clientMessageId)!;
 }

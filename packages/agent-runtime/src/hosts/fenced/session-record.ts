@@ -3,8 +3,8 @@ import { assertSessionLine } from "../../harness/session-machine/lines.js";
 import { canonicalDigest, freezeJson } from "../../protocol/canonical.js";
 import { emptySessionView } from "../../protocol/session-projection/fold.js";
 import type { SessionView } from "../../protocol/session-projection/index.js";
-import { subjectTurn } from "../../protocol/session-projection/selectors.js";
-import type { RuntimeSessionCommit } from "./storage.js";
+import { isAgentMailboxMessage, subjectTurn } from "../../protocol/session-projection/selectors.js";
+import { type RuntimeSessionCommit, RuntimeTurnAttemptOwnershipConflictError } from "./storage.js";
 
 export type RuntimePersistenceValue =
   | null
@@ -79,6 +79,26 @@ export function prepareJournalCommit(submitted: RuntimeSessionCommit): RuntimeSe
   if (line.facts.length === 0) throw new Error("Runtime Session commits must contain at least one fact");
   if (canonicalDigest(line) !== submitted.digest) throw new Error("Runtime Session commit digest is invalid");
   return { commitId: submitted.commitId, digest: submitted.digest, line };
+}
+
+// Stop can change the latest attempt without advancing the journal. Both
+// stores check the locked attempt before appending an external input.
+function admissionOwner(sessionId: string, turnId: string, liveEpoch?: number) {
+  return {
+    turnId,
+    assertCurrent(owner: { attemptEpoch: number; status: string; live: boolean } | undefined) {
+      if (!owner) throw new Error(`Active Turn ${turnId} has no execution attempt`);
+      // Only network approval is bound to a particular live execution.
+      if (liveEpoch === undefined) {
+        if (owner.status === "running" || owner.status === "waiting") return;
+      } else if (owner.status === "running" && owner.live && owner.attemptEpoch === liveEpoch) return;
+      throw new RuntimeTurnAttemptOwnershipConflictError(
+        sessionId,
+        { turnId, attemptEpoch: liveEpoch ?? owner.attemptEpoch },
+        "active-write",
+      );
+    },
+  };
 }
 
 /**
@@ -216,8 +236,6 @@ export function projectSessionCommit(
     primaryKey: RUNTIME_SESSION_PERSISTENCE_PRIMARY_KEYS[table],
     records: tables[table],
   }));
-  // An external answer may advance a parked Turn. Only network approval
-  // targets a particular live execution. Storage checks that epoch under lock.
   const admitted = line.facts.find((fact) => fact.type === "response.admitted");
   const interaction = admitted && previous.interactions[view.responses[admitted.data.responseId].interactionId];
   const turnId = interaction && subjectTurn(previous, interaction);
@@ -225,9 +243,13 @@ export function projectSessionCommit(
   const attempt = target && previous.attempts[target.attemptId];
   if (admitted && (!turnId || (target && attempt?.status !== "running")))
     throw new Error("Interaction has no active subject");
+  const source = line.facts.find((fact) => fact.type === "delivery.admitted")?.data.source;
+  const inputTurnId =
+    source && "turnInput" in source && !isAgentMailboxMessage(source) ? source.targetTurnId : undefined;
+  const admissionTurnId = turnId ?? inputTurnId;
   return {
     view: freezeJson(view),
     tables: tablesChanged,
-    responseOwner: turnId ? { turnId, liveEpoch: attempt?.turnAttemptEpoch } : undefined,
+    admissionOwner: admissionTurnId ? admissionOwner(sessionId, admissionTurnId, attempt?.turnAttemptEpoch) : undefined,
   };
 }

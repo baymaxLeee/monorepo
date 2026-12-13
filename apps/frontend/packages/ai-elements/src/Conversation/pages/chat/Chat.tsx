@@ -166,12 +166,7 @@ export function ChatSession({
   const [status, setStatus] = useState<typeof chat.status>(chat.status);
   const runActive = status === "streaming" || status === "submitted";
   const canAppend = runActive || Boolean(activeRunId);
-  const busy =
-    pageToolWaiting ||
-    !historyReady ||
-    historyMutationPending ||
-    runActive ||
-    (issue !== null && Boolean(detail?.active_run_id));
+  const busy = pageToolWaiting || !historyReady || historyMutationPending || canAppend;
   const updateModelBinding = useCallback(
     async (providerId: string, effort: ComposerReasoningEffort) => {
       await updateConversationModel(id, {
@@ -419,7 +414,7 @@ export function ChatSession({
           onUpdateModelBinding={updateModelBinding}
           initialAuthorizationMode={(detail?.authorization_mode as AuthorizationMode | undefined) ?? "ask-for-approval"}
           onUpdateAuthorizationMode={updateAuthorizationMode}
-          busy={busy || canAppend}
+          busy={busy}
           settingsDisabled={detail?.id !== id}
           submitWhileLoading={canAppend && (activeRunId ? true : "pending")}
           activatedSkillName={activatedSkillName}

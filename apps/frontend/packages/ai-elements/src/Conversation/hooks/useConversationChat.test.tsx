@@ -16,7 +16,6 @@ const mocks = vi.hoisted(() => ({
   action: vi.fn(),
   activity: vi.fn(),
   send: vi.fn(),
-  traceRunId: "run" as string | null,
   pending: null as { body: Record<string, unknown>; messages: ChatUIMessage[] } | null,
   retry: vi.fn(),
   auth: vi.fn(),
@@ -51,17 +50,12 @@ vi.mock("../store/useChatStore", () => {
     bumpTraceRefresh: mocks.action,
     applyConversationSummary: mocks.activity,
   };
-  return {
-    useChatStore: Object.assign((select: (s: typeof store) => unknown) => select(store), {
-      getState: () => ({ ...store, traceRunId: mocks.traceRunId }),
-    }),
-  };
+  return { useChatStore: (select: (s: typeof store) => unknown) => select(store) };
 });
 beforeEach(() => {
   mocks.respond.mockReset();
   mocks.controller = null;
   mocks.pending = null;
-  mocks.traceRunId = "run";
   mocks.send.mockReset();
   mocks.send.mockImplementation(
     async () =>
@@ -86,7 +80,7 @@ beforeEach(() => {
     active_run_id: null,
     revision: 0,
   });
-  mocks.cancel.mockResolvedValue(undefined);
+  mocks.cancel.mockReset().mockResolvedValue({ cancelled: true, status: "cancelled" });
   mocks.reconnect.mockResolvedValue(null);
   mocks.select.mockReset();
 });
@@ -739,8 +733,18 @@ test("history hydration preserves message metadata", async () => {
   );
 });
 
+const runningDetail = {
+  id: "one",
+  interaction_bindings: [],
+  revision: 1,
+  messages: [],
+  attachments: [],
+  active_run_id: "run",
+};
+
 test("explicit stop cancels the server run and refreshes persisted messages", async () => {
   const view = await mount();
+  mocks.fetch.mockResolvedValueOnce(runningDetail);
   const stop = vi.spyOn(view.result.current.chat, "stop");
   await act(async () => {
     await view.result.current.stopRun();
@@ -748,10 +752,10 @@ test("explicit stop cancels the server run and refreshes persisted messages", as
   expect(stop).toHaveBeenCalledOnce();
   expect(mocks.cancel).toHaveBeenCalledWith("one", "run", { skipErrorNotify: true });
   expect(mocks.fetch).toHaveBeenCalledTimes(3);
+  expect(view.result.current.activeRunId).toBeNull();
 });
 
 test("stop discovers and cancels a run claimed before response headers arrived", async () => {
-  mocks.traceRunId = null;
   const view = await mount();
   mocks.fetch
     .mockResolvedValueOnce({
@@ -778,6 +782,7 @@ test("stop discovers and cancels a run claimed before response headers arrived",
 
 test("server cancellation failure still disconnects the local stream", async () => {
   const view = await mount();
+  mocks.fetch.mockResolvedValueOnce(runningDetail);
   mocks.cancel.mockRejectedValueOnce(new Error("offline"));
   const stop = vi.spyOn(view.result.current.chat, "stop");
   await act(async () => {
@@ -785,6 +790,7 @@ test("server cancellation failure still disconnects the local stream", async () 
   });
   expect(stop).toHaveBeenCalledOnce();
   expect(mocks.fetch).toHaveBeenCalledTimes(2);
+  expect(view.result.current.issue?.kind).toBe("cancel");
 });
 
 test("network disconnect preserves the partial reply and authoritative active run", async () => {
@@ -1320,15 +1326,73 @@ test("a pending history selection gates mutations and cannot replace a changed l
   expect(view.result.current.historyMutationPending).toBe(false);
 });
 
-test("cancellation remains unconfirmed until the server reports a terminal run", async () => {
+test.each([{ cancelled: false, status: "cancelling" }, { cancelled: false }])(
+  "cancellation remains unconfirmed until the server confirms the stop (%j)",
+  async (response) => {
+    const view = await mount();
+    mocks.fetch.mockResolvedValueOnce(runningDetail).mockResolvedValueOnce(runningDetail);
+    mocks.cancel.mockResolvedValueOnce(response);
+    await act(async () => view.result.current.stopRun());
+    expect(view.result.current.issue?.kind).toBe("cancel");
+    expect(mocks.fetch).toHaveBeenCalledTimes(2);
+    await act(async () => view.result.current.stopRun());
+    expect(view.result.current.issue).toBeNull();
+    expect(mocks.cancel).toHaveBeenCalledTimes(2);
+  },
+);
+
+test("concurrent Stop actions submit one cancellation and allow a retry after failure", async () => {
   const view = await mount();
-  mocks.cancel.mockResolvedValueOnce({ cancelled: false, status: "cancel_requested" });
-  await act(async () => view.result.current.stopRun());
+  mocks.fetch.mockResolvedValueOnce(runningDetail).mockResolvedValueOnce(runningDetail);
+  const pending = Promise.withResolvers<{ cancelled: boolean }>();
+  mocks.cancel.mockReturnValueOnce(pending.promise);
+  let attempts!: Promise<void[]>;
+  await act(async () => {
+    attempts = Promise.all([view.result.current.stopRun(), view.result.current.stopRun()]);
+  });
+  expect(mocks.cancel).toHaveBeenCalledOnce();
+  await act(async () => {
+    pending.resolve({ cancelled: false });
+    await attempts;
+  });
   expect(view.result.current.issue?.kind).toBe("cancel");
-  expect(mocks.fetch).toHaveBeenCalledTimes(2);
-  mocks.cancel.mockResolvedValueOnce({ cancelled: true, status: "cancelled" });
   await act(async () => view.result.current.stopRun());
+  expect(mocks.cancel).toHaveBeenCalledTimes(2);
   expect(view.result.current.issue).toBeNull();
+});
+
+test("retrying an unconfirmed stop cannot cancel the next active Turn", async () => {
+  mocks.fetch.mockResolvedValue({ ...runningDetail, active_run_id: "first" });
+  const view = await mount();
+  mocks.cancel.mockResolvedValueOnce({ cancelled: false, status: "cancelling" });
+  await act(async () => view.result.current.stopRun());
+  expect(mocks.cancel).toHaveBeenCalledWith("one", "first", { skipErrorNotify: true });
+  mocks.fetch.mockResolvedValue({ ...runningDetail, revision: 2, active_run_id: "second" });
+  await act(async () => view.result.current.stopRun());
+  expect(mocks.cancel).toHaveBeenCalledOnce();
+  expect(view.result.current.activeRunId).toBe("second");
+  expect(mocks.reconnect).toHaveBeenCalledOnce();
+  expect(view.result.current.issue).toBeNull();
+});
+
+test("Stop synchronizes a Turn that already finished without posting another cancellation", async () => {
+  mocks.fetch.mockResolvedValueOnce(runningDetail);
+  const view = await mount();
+  mocks.fetch.mockResolvedValue({ ...runningDetail, revision: 2, active_run_id: null });
+  await act(async () => view.result.current.stopRun());
+  expect(mocks.cancel).not.toHaveBeenCalled();
+  expect(mocks.fetch).toHaveBeenCalledTimes(2);
+  expect(view.result.current.activeRunId).toBeNull();
+});
+
+test("a failed refresh after a confirmed stop only offers history recovery", async () => {
+  mocks.fetch.mockResolvedValueOnce(runningDetail);
+  const view = await mount();
+  mocks.fetch.mockResolvedValueOnce(runningDetail).mockRejectedValueOnce(new Error("offline"));
+  await act(async () => view.result.current.stopRun());
+  expect(mocks.cancel).toHaveBeenCalledOnce();
+  expect(view.result.current.issue?.kind).toBe("history");
+  expect(view.result.current.activeRunId).toBeNull();
 });
 
 test("a malformed history refresh preserves the valid SDK message snapshot", async () => {

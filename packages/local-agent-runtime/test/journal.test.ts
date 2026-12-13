@@ -99,6 +99,52 @@ it("replays committed input then wakes an idle reader for a separate Session wri
   }
 });
 
+it("checks Stop at the SQLite commit even for a writer that read the Turn before cancellation", async () => {
+  const journal = new LocalJournal(await directory("runtime-stop-input-"));
+  const sessionId = "session";
+  const turnId = "turn";
+  const at = new Date().toISOString();
+  try {
+    createSession(journal, sessionId);
+    const session = new StoredRuntimeSession(sessionId, journal);
+    await session.startTurnAttempt(
+      { at, commitId: "start" },
+      {
+        turnId,
+        attemptEpoch: 1,
+        historyRevision: 0,
+        settingsRevision: 1,
+        operation: "delivery",
+        status: "running",
+        startedAt: at,
+      },
+      (view) =>
+        admitAndReceive(view, {
+          turnId,
+          delivery: { deliveryId: "initial", parts: [{ kind: "text", text: "first" }] },
+        }),
+    );
+    const submit = (deliveryId: string) =>
+      session.transition({ at, commitId: deliveryId }, (view) =>
+        SessionCommands.admitTurnInput(view, {
+          turnId,
+          deliveryId,
+          mode: "follow-up",
+          principal: { id: "user", type: "user" },
+          parts: [{ kind: "text", text: "more" }],
+        }),
+      );
+    await submit("before-stop");
+    const before = await session.load();
+    journal.requestTurnCancellation(sessionId, turnId);
+    await expect(submit("after-stop")).rejects.toThrow(RuntimeTurnAttemptOwnershipConflictError);
+    expect((await submit("before-stop")).type).toBe("replayed");
+    expect((await session.load()).position).toBe(before.position);
+  } finally {
+    journal.close();
+  }
+});
+
 it("deletes a Runtime Session tree through the journal owner", async () => {
   const path = await directory("runtime-delete-tree-");
   const journal = new LocalJournal(path);

@@ -97,7 +97,9 @@ Cloud 的 `reconcileSandboxExecutions` 在回收旧工作区后才允许接管�
 
 恢复 runner 只接受已经事务 claim 的 physical attempt。它要求上层宿主续期 `TurnCapabilities`，并在 context projection 前验证 provider、plugin、skill、instruction、tool catalog、workspace、compactor 和 remote generation。它不透明续接旧 JavaScript、provider stream、进程或 shell，也不产生 `resume-next-step` / `regenerate-model` 私有命令。
 
-Desktop 使用 SQLite 实现同一 journal 与 interrupted-attempt ownership contract；Cloud 使用 PostgreSQL 实现相同 contract。浏览器断线仍只释放订阅；显式 Stop 从 journal 中的 active Turn 判断所有权，包含等待子任务但没有 open Interaction 的 parked Turn。持久取消先在 Session-row ownership 下阻止 replacement/新执行，再传播 AbortSignal 和清理责任；若等待态在竞争中换了 attempt，取消方重读当前 owner，而不是把 stale-epoch 失败当作已经停止。
+Desktop 的 SQLite 和 Cloud 的 PostgreSQL 共享同一套执行权校验。浏览器断线只释放订阅。显式 Stop 锁定目标 Turn 的最新 attempt，包括已挂起的执行。取消请求持久化后阻止接管和新执行，再传播 AbortSignal 并清理资源。等待期间发生交接时，取消方重新检查当前执行者。
+
+Stop 可以只改变 attempt 状态，journal 位置保持不变。因此[提交投影](../../packages/agent-runtime/src/hosts/fenced/session-record.ts)标出交互响应和用户补充、排队输入所属的 Turn。两个宿主在提交事务中读取最新 attempt，由共享 Runtime 校验。只有 `running` 和 `waiting` 接受新输入，联网审批还要求原执行者仍然在线。停止前已受理的输入按原身份返回回执，未投递的补充随 Turn 结算。云端[取消确认](../../apps/backend/services/runtime/src/application/agent/runs/lease.ts)以逻辑 Turn 的结束时间为准。旧 attempt 已中断、恢复方尚未提交终态时，停止仍未确认。
 
 ## Sandbox 边界
 

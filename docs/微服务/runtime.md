@@ -14,6 +14,8 @@ Chat 只持有 Web 产品 conversation 元数据与 Runtime Session 映射。[�
 
 Cloud PostgreSQL 与 Desktop SQLite 以 [`persistence-core.json`](../../schemas/runtime/persistence-core.json)共享同一核心模型；Cloud 只增加分布式 lease/workspace 协调，Desktop 只增加本地 host metadata。shared recovery classifier 从完整 model boundary、Call/Attempt/Interaction 和 effect facts 判定重新采样、恢复本地调用、保持等待、对账或中断。Runtime 不凭 Session 反查 tenant/workspace/user。云端按服务迁移目录顺序升级，Desktop 在打开既有 journal 时检查 schema 版本和应用标识。详见 [交互恢复](../ADR/session-runtime.md#messages-查询与交互恢复)、 [greenfield schema](../ADR/session-runtime.md#runtime-server-数据库采用绿地建模)和 [工具执行](../ADR/tool-execution-and-interactions.md)。
 
+排查停止未确认时，核对目标 Turn 的结束时间、最新 attempt 和租约。Stop 持久化后，新提交的补充和排队输入返回 `409 agent_run_not_accepting_input`。执行者失联时，恢复方等待租约过期并清理沙箱，再按[取消与恢复规则](../ADR/session-runtime.md#messages-查询与交互恢复)结算目标 Turn。
+
 升级共享 Runtime 的上下文投影版本前，先让已建立完整恢复边界的 Turn 在原版本结束，包括等待审批、客户端回执或用户输入的 Turn。跨版本接管会触发[恢复冲突](../ADR/session-runtime.md#messages-查询与交互恢复)。新 Turn 可从原 journal 重新投影，无需清空会话或迁移数据库。
 
 排查模型请求被拒时，先查看 Turn 的错误码和[消息提示](../ADR/chat-ui-protocol.md)。[额度处理](../../apps/backend/services/runtime/src/application/quota-errors.ts)区分本月用尽、其他请求正在预占、剩余不足和额度不可用。剩余量为拒绝当时的快照。普通 HTTP 429 不能单独证明平台额度不足。模型服务明确拒绝访问时保留 HTTP 状态，避免把权限问题当作断流重试。

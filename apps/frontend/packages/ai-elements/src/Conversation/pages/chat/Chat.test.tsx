@@ -1,7 +1,7 @@
 import type * as AIElements from "@repo/ai-elements";
 import type { PromptInputValue } from "@repo/ai-elements/prompt-input";
 import type * as Api from "@repo/api";
-import type { InteractionPresentationBinding } from "@repo/api/chat";
+import { getConversation, type InteractionPresentationBinding } from "@repo/api/chat";
 import type * as DesignSystem from "@repo/design-system";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render as renderUI, screen, waitFor } from "@testing-library/react";
@@ -86,7 +86,7 @@ vi.mock("@repo/api/chat", () => ({
   getConversationAgentRunInput: state.getInput,
   listConversationAgentRunInputs: state.listInputs,
   respondToConversationInteraction: state.respond,
-  getConversation: async () => ({
+  getConversation: vi.fn(async () => ({
     interaction_bindings: state.bindings,
     id: "conversation",
     title: "Test",
@@ -104,7 +104,7 @@ vi.mock("@repo/api/chat", () => ({
       role: message.role,
       content: { parts: message.parts },
     })),
-  }),
+  })),
   updateConversationModel: state.updateModel,
   updateConversationAuthorizationMode: state.updatePolicy,
 }));
@@ -289,6 +289,7 @@ vi.mock("@repo/ai-elements/prompt-input", () => ({
 beforeEach(() => {
   state.bindings = [];
   state.respond.mockReset().mockResolvedValue({ outcome: "applied", revision: 1 });
+  state.cancel.mockReset().mockResolvedValue({ cancelled: true, status: "cancelled" });
   state.resumeStream.mockReset();
   state.messages = [{ id: "live", role: "assistant", parts: [{ type: "text", text: "输出" }] }];
   state.status = "streaming";
@@ -575,6 +576,20 @@ test("text deltas do not rerender the composer, and typing/stop remain available
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "停止" })));
   expect(state.stop).toHaveBeenCalledOnce();
   expect(state.cancel).toHaveBeenCalledWith("conversation", "run", { skipErrorNotify: true });
+});
+
+test("a confirmed Stop clears the busy composer when the history read fails", async () => {
+  state.status = "ready";
+  await mount();
+  expect(screen.getByRole("textbox").getAttribute("data-loading")).toBe("true");
+  state.cancel.mockImplementationOnce(async () => {
+    vi.mocked(getConversation).mockRejectedValueOnce(new Error("offline"));
+    return { cancelled: true, status: "cancelled" };
+  });
+  fireEvent.click(screen.getByRole("button", { name: "停止" }));
+  expect(await screen.findByRole("button", { name: "恢复与同步" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "重试停止" })).toBeNull();
+  expect(screen.getByRole("textbox").getAttribute("data-loading")).toBe("false");
 });
 
 test("the latest plan snapshot stays inside the composer above its input while its successor streams", async () => {

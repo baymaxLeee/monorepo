@@ -828,30 +828,25 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
     const context = SessionProjectionContext.open(this, sessionId);
     const incarnation = String(session.incarnation);
     const previous = this.readView(context, incarnation, position);
-    const { view, tables, responseOwner } = projectSessionCommit(
+    const { view, tables, admissionOwner } = projectSessionCommit(
       sessionId,
       previous,
       commit.line,
       turnAttempt?.type === "checkpoint" ? turnAttempt.checkpoint : undefined,
     );
-    if (responseOwner) {
-      const { turnId, liveEpoch } = responseOwner;
+    if (admissionOwner) {
       const owner = this.db
         .prepare(
           "SELECT attempt_epoch,status FROM session_turn_attempts WHERE session_id=? AND turn_id=? ORDER BY attempt_epoch DESC LIMIT 1",
         )
-        .get(sessionId, turnId);
-      if (
-        !owner ||
-        !["running", "waiting"].includes(String(owner.status)) ||
-        (liveEpoch !== undefined && (owner.status !== "running" || Number(owner.attempt_epoch) !== liveEpoch))
-      ) {
-        throw new RuntimeTurnAttemptOwnershipConflictError(
-          sessionId,
-          { turnId, attemptEpoch: liveEpoch ?? Number(owner?.attempt_epoch) },
-          "active-write",
-        );
-      }
+        .get(sessionId, admissionOwner.turnId);
+      admissionOwner.assertCurrent(
+        owner && {
+          status: String(owner.status),
+          attemptEpoch: Number(owner.attempt_epoch),
+          live: owner.status === "running",
+        },
+      );
     }
     this.db
       .prepare(

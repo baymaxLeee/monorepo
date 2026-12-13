@@ -9,6 +9,7 @@ import {
   type RuntimePersistenceRecord,
   type RuntimeSessionPersistenceTableName,
 } from "../hosts/fenced/session-record.js";
+import { RuntimeTurnAttemptOwnershipConflictError } from "../hosts/fenced/storage.js";
 import { canonicalDigest } from "../protocol/canonical.js";
 import { emptySessionView } from "../protocol/session-projection/index.js";
 
@@ -38,6 +39,37 @@ function row(
 }
 
 describe("the Runtime persistence projection", () => {
+  it.each(["follow-up", "next-turn"] as const)("admits %s only against an open attempt", (turnInput) => {
+    const at = "2026-12-02T00:00:00.000Z";
+    const opening = toRuntimeSessionCommit(
+      transition([
+        fact("session.started", {}),
+        fact("turn.started", { turnId: "turn", cause: { policy: "test" }, follows: null }),
+      ]),
+      { at, commitId: "start" },
+    );
+    const { view } = projectSessionCommit("session", emptySessionView(), opening.line);
+    const input = toRuntimeSessionCommit(
+      transition([
+        fact("delivery.admitted", {
+          deliveryId: "message",
+          principal: { type: "user", id: "user" },
+          source: { turnInput, targetTurnId: "turn" },
+          parts: [{ kind: "text", text: "more" }],
+        }),
+      ]),
+      { at, commitId: "input" },
+    );
+    const { admissionOwner } = projectSessionCommit("session", view, input.line);
+    expect(admissionOwner?.turnId).toBe("turn");
+    const check = (status: string) => admissionOwner!.assertCurrent({ attemptEpoch: 2, status, live: false });
+    expect(() => check("running")).not.toThrow();
+    expect(() => check("waiting")).not.toThrow();
+    for (const status of ["cancelling", "interrupted", "cancelled", "completed", "failed"]) {
+      expect(() => check(status)).toThrow(RuntimeTurnAttemptOwnershipConflictError);
+    }
+  });
+
   it("persists the exact approval execution plan beside its binding", () => {
     const view = emptySessionView();
     const action = { command: "publish" };

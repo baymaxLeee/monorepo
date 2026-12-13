@@ -14,8 +14,8 @@
 - 窄屏下输入区工具可以换行。侧栏和文件预览切换为 Sheet 时，正文与输入草稿保持挂载。云端执行标识确认前允许编辑，确认后由用户发送补充。等待投递和正文中的补充共用[会话样式](../../DESIGN.md)，已投递内容只显示一次。
 - 展开[子任务](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatDelegatedTask.tsx)即可按对话顺序阅读委派、补充和回复。每层都以当前子会话为准，新一轮输入靠右，轮内补充靠左。主会话中的发送回执只说明投递状态，子会话按实际收到的消息展示。
 - 云端和本地输入框在执行中及等待工具响应时均可修改模型、推理深度与授权策略。菜单显示已保存的选择。同一 Turn 下一次调用模型时读取最新选择，也接收已送达的补充输入。当前模型请求及其待审批工具调用沿用发起时的设置。
-- 显式 Stop 先停止本地读取，再核实云端活动执行并请求取消。仅断开订阅不会停止服务端 Turn。失败时按[恢复协议](../ADR/chat-stream-resumption.md)重新确认状态。
-- cancel API 返回后重新读取持久化消息；未完成的 HTML/image/video/tool 卡片使用 `output-error`，todo 使用 `cancelled`，不得从历史消息继续渲染 loading。
+- [显式停止](../ADR/chat-ui-protocol.md#112-显式停止)只取消对应的云端 Turn。服务端尚未确认结束时保留消息并显示“停止未确认”，用户可以重试。仅断开订阅不会停止服务端 Turn。
+- 确认结束后重新读取持久化消息。即使同步失败，输入框也结束该轮的忙碌状态，用户可以单独重试同步。取消时未完成的 HTML/image/video/tool 卡片使用 `output-error`，todo 使用 `cancelled`，不得从历史消息继续渲染 loading。
 - 会话路由按 conversation id 隔离 `useChat` 实例；切出会话时只 abort 旧实例的 subscriber，防止多个 running 会话占满浏览器连接池，切回后从 journal 补读已提交状态 并继续跟踪 active run。
 - `ask_user` 与 UI client tools 只进入 root Agent 的目录，child 的语义或 UI 阻塞先通过 mailbox 询问 parent。它们由 Runtime 持久化为 Interaction。页面完成明确注册的本地能力后，提交 `sourceSessionId + interactionId + subjectRevision + idempotencyKey + value`；Cloud wire 使用 `source_session_id`。Root 页面也可展示 child/grandchild execution approval，但 root Session 只作为 tree authorization boundary，Runtime 只在 source Session 中结算 Call 并恢复其逻辑 Turn。一个 `ask_user` 卡片可展示多个带稳定 ID 的问题，全部回答后只提交一次结构化 response。AI SDK `addToolOutput` 只能更新当前 Chat 的官方 UI part 投影，不能触发 run 或成为执行权威。
 - Interaction response 的 401 先由 `authFetch` 刷新 token，再以完全相同的 response identity 重放；网络失败也保留同一 `idempotencyKey` 供用户重试，不构造 assistant-message continuation。全部认证重放失败表示 refresh session 已失效，由全局 session 事件触发路由重新认证。失败回调不得用持久化读取覆盖尚未被 Runtime 接纳的用户输入。

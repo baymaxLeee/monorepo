@@ -86,6 +86,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
   }, [detail?.id, detail?.has_custom_title]);
   const historyRevisionRef = useRef<number | undefined>(undefined);
   const connectedChatRef = useRef<Chat<ChatUIMessage> | null>(null);
+  const stoppingChatRef = useRef<Chat<ChatUIMessage> | null>(null);
   const historySelectionRef = useRef(0);
   const historySelectionPendingRef = useRef(false);
   const retryRequestPendingRef = useRef(false);
@@ -444,33 +445,30 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
     };
   }, [id, chat, clearTraceRun, setTraceRun]);
 
-  const refresh = useCallback(async () => {
-    const snapshot = chat.messages;
-    const next = await getConversation(id, { skipErrorNotify: true });
-    const messages = await validateConversationMessages(next.messages);
-    if (connectedChatRef.current !== chat || chat.messages !== snapshot || isRunning(chat.status)) return;
-    if (next.revision < (historyRevisionRef.current ?? 0)) return;
-    historyRevisionRef.current = next.revision;
-    setHistoryReady(true);
-    setActiveRunId(next.active_run_id);
-    setDetail(chatDetail(next));
-    const pending = transport.getPendingRequest?.();
-    // An unchanged revision proves the POST was never claimed. Keep its exact
-    // local input for the explicit retry action, including edit/regenerate IDs.
-    if (pending && next.revision === pending.body.expected_revision) return;
-    if (next.active_run_id) {
-      if (!pending) {
-        chat.messages = messages;
-        chat.clearError();
-        setIssue(null);
-      }
-      return;
-    }
-    chat.messages = messages;
-    transport.clearPendingRequest?.();
-    chat.clearError();
-    setIssue(null);
-  }, [chat, id, transport]);
+  const refresh = useCallback(
+    async (observed?: ConversationDetail) => {
+      const snapshot = chat.messages;
+      const next = observed ?? (await getConversation(id, { skipErrorNotify: true }));
+      const messages = await validateConversationMessages(next.messages);
+      if (connectedChatRef.current !== chat || chat.messages !== snapshot || isRunning(chat.status)) return;
+      if (next.revision < (historyRevisionRef.current ?? 0)) return;
+      historyRevisionRef.current = next.revision;
+      setHistoryReady(true);
+      setActiveRunId(next.active_run_id);
+      setDetail(chatDetail(next));
+      const pending = transport.getPendingRequest?.();
+      // An unchanged revision proves the POST was never claimed. Keep its exact
+      // local input for the explicit retry action, including edit/regenerate IDs.
+      if (pending && next.revision === pending.body.expected_revision) return;
+      if (next.active_run_id && pending) return next.active_run_id;
+      chat.messages = messages;
+      if (!next.active_run_id) transport.clearPendingRequest?.();
+      chat.clearError();
+      setIssue(null);
+      return next.active_run_id;
+    },
+    [chat, id, transport],
+  );
   useEffect(() => {
     if (!streamProbe) return;
     if (isRunning(chat.status)) {
@@ -548,26 +546,41 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
   }, [canStartHistoryMutation, chat, id, recover, transport]);
 
   const stopRun = useCallback(async () => {
-    page?.stop();
-    await chat.stop();
+    if (connectedChatRef.current !== chat || stoppingChatRef.current === chat) return;
+    stoppingChatRef.current = chat;
+    let confirmed = false;
     try {
-      const authoritative = await getConversation(id, { skipErrorNotify: true });
-      const runId =
-        authoritative.active_run_id ??
-        chat.messages.at(-1)?.metadata?.runId ??
-        detail?.active_run_id ??
-        useChatStore.getState().traceRunId;
-      if (runId) {
-        const result = await cancelConversationAgentRun(id, runId, { skipErrorNotify: true });
-        if (result?.status === "running" || result?.status === "cancel_requested")
-          throw new Error("停止请求已提交，服务端尚未确认结束。请重试确认。");
+      page?.stop();
+      await chat.stop();
+      const observed = await getConversation(id, { skipErrorNotify: true });
+      const runId = observed.active_run_id;
+      // A POST may have been claimed before its headers arrived. Once known,
+      // the Stop target cannot move to a successor while the request is pending.
+      const matches = runId && (!activeRunId || runId === activeRunId);
+      if (matches) {
+        if (connectedChatRef.current === chat) setActiveRunId(runId);
+        const { cancelled } = await cancelConversationAgentRun(id, runId, { skipErrorNotify: true });
+        if (!cancelled) throw new Error("停止请求已提交，服务端尚未确认结束。请重试确认。");
       }
-      await refresh();
+      confirmed = true;
+      const successor = await refresh(matches ? undefined : observed);
+      if (successor) {
+        void chat.resumeStream().catch((error: unknown) => {
+          if (connectedChatRef.current === chat) setIssue({ kind: "connection", message: getErrorMessage(error) });
+        });
+      }
     } catch (error) {
-      if (connectedChatRef.current === chat)
+      if (connectedChatRef.current !== chat) return;
+      if (confirmed) {
+        setActiveRunId(null);
+        setIssue({ kind: "history", message: getErrorMessage(error, "消息同步失败，请重试。") });
+      } else {
         setIssue({ kind: "cancel", message: getErrorMessage(error, "停止未确认，请重试。") });
+      }
+    } finally {
+      if (stoppingChatRef.current === chat) stoppingChatRef.current = null;
     }
-  }, [id, detail?.active_run_id, chat, refresh, page]);
+  }, [id, activeRunId, chat, refresh, page]);
 
   const selectHistory = useCallback(
     async (leafMessageId: string) => {
